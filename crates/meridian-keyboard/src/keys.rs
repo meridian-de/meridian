@@ -23,6 +23,7 @@ use std::{
 
 use adw::prelude::*;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use meridian_glass::{Corners, Tier};
 use meridian_typing::{Key as Pressed, Modifiers, Named};
 
 use crate::{
@@ -68,6 +69,7 @@ pub struct Keys {
     emoji: OnceCell<Rc<EmojiPage>>,
     handle: gtk::Box,
     preview: gtk::Label,
+    preview_card: gtk::Popover,
     frame: gtk::Grid,
     orientation: Cell<Orientation>,
     mode: Cell<Mode>,
@@ -110,18 +112,13 @@ impl Keys {
         plate.append(&toolbar);
         plate.append(&body);
         plate.append(&handle);
-        let preview = gtk::Label::builder()
-            .css_classes(["key-preview"])
-            .can_target(false)
-            .visible(false)
-            .build();
+        let (preview, preview_card) = preview(&plate);
         let frame = gtk::Grid::builder()
             .css_classes(["keyboard-frame"])
             .visible(false)
             .build();
         let root = gtk::Overlay::builder().child(&plate).build();
         root.add_overlay(&frame);
-        root.add_overlay(&preview);
         window.set_child(Some(&root));
         let kept = Kept::new();
         let keys = Rc::new(Self {
@@ -143,6 +140,7 @@ impl Keys {
             emoji: OnceCell::new(),
             handle,
             preview,
+            preview_card,
             frame,
             orientation: Cell::new(Orientation::Landscape),
             mode: Cell::new(Mode::Docked),
@@ -194,29 +192,11 @@ impl Keys {
 
     fn overlay_place(&self, child: &gtk::Widget) -> Option<gtk::gdk::Rectangle> {
         let root = self.window.child()?;
-        if child == self.frame.upcast_ref::<gtk::Widget>() {
-            let bounds = self.body.compute_bounds(&root)?;
-            return Some(rectangle(&bounds));
+        if child != self.frame.upcast_ref::<gtk::Widget>() {
+            return None;
         }
-        let key = self
-            .placed
-            .borrow()
-            .get(self.previewed.get()?)?
-            .button
-            .compute_bounds(&root)?;
-        // As wide as the key and a little more, as tall as it again, its
-        // bottom half way down the key: above the finger pressing it.
-        let width = (f64::from(key.width()) * 1.25).max(48.0);
-        let height = f64::from(key.height()) * 1.4;
-        let x = f64::from(key.x()) + (f64::from(key.width()) - width) / 2.0;
-        let y = f64::from(key.y()) + f64::from(key.height()) / 2.0 - height;
-        let most = f64::from(root.width()) - width;
-        Some(gtk::gdk::Rectangle::new(
-            x.clamp(0.0, most.max(0.0)).round() as i32,
-            y.max(0.0).round() as i32,
-            width.round() as i32,
-            height.round() as i32,
-        ))
+        let bounds = self.body.compute_bounds(&root)?;
+        Some(rectangle(&bounds))
     }
 
     fn follow_field(self: &Rc<Self>) {
@@ -545,6 +525,23 @@ fn pages() -> (gtk::Stack, gtk::Grid) {
         .build();
     pages.add_named(&grid, Some("keys"));
     (pages, grid)
+}
+
+/// A letter pressed, larger above the finger, on a popover over `plate`:
+/// a surface of its own, so that its glass blurs the keys under it.
+fn preview(plate: &gtk::Box) -> (gtk::Label, gtk::Popover) {
+    let preview = gtk::Label::builder().css_classes(["key-preview"]).build();
+    let card = gtk::Popover::builder()
+        .child(&preview)
+        .has_arrow(false)
+        .autohide(false)
+        .can_target(false)
+        .position(gtk::PositionType::Top)
+        .css_classes(["keyboard-card"])
+        .build();
+    card.set_parent(plate);
+    meridian_glass::Glass::shared().make(&preview, Corners::Radius(16), Tier::Menu);
+    (preview, card)
 }
 
 fn side_column() -> gtk::Box {

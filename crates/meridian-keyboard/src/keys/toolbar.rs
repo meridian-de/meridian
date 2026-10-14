@@ -10,6 +10,7 @@ use meridian_i18n::gettext;
 
 use super::{Keys, activate_shell_action, mark, place::Resize};
 use crate::kept::Mode;
+use meridian_glass::{Corners, Glass, Tier};
 
 impl Keys {
     pub(super) fn build_toolbar(self: &Rc<Self>) {
@@ -69,11 +70,12 @@ impl Keys {
     fn modes_button(self: &Rc<Self>) -> gtk::MenuButton {
         let menu = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .css_classes(["keyboard-modes"])
+            .css_classes(["keyboard-modes", "keyboard-card-face"])
             .build();
         let popover = gtk::Popover::builder()
             .child(&menu)
             .has_arrow(false)
+            .css_classes(["keyboard-card"])
             .build();
         let mut choices = Vec::new();
         for mode in Mode::ALL {
@@ -104,7 +106,11 @@ impl Keys {
             choices.push((mode, choice));
         }
         let weak = Rc::downgrade(self);
+        let face = menu.downgrade();
         popover.connect_show(move |_| {
+            if let Some(face) = face.upgrade() {
+                Glass::shared().make(&face, Corners::Radius(16), Tier::Menu);
+            }
             if let Some(keys) = weak.upgrade() {
                 for (mode, choice) in &choices {
                     mark(choice, "on", *mode == keys.mode.get());

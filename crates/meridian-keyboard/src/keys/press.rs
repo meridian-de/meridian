@@ -9,6 +9,7 @@ use std::{rc::Rc, time::Duration};
 
 use adw::prelude::*;
 use gtk::gdk;
+use meridian_glass::{Corners, Glass, Tier};
 use meridian_typing::{Key as Pressed, Modifiers, Named};
 
 use super::{Keys, Shift, mark};
@@ -256,7 +257,7 @@ impl Keys {
         }
         self.put_accents_away();
         self.previewed.set(None);
-        self.preview.set_visible(false);
+        self.preview_card.popdown();
     }
 
     fn key_at(&self, at: (f64, f64)) -> Option<usize> {
@@ -292,13 +293,27 @@ impl Keys {
             return;
         };
         mark(&placed.button, "pressed", true);
-        if previewed {
-            self.preview
-                .set_label(&placed.button.label().unwrap_or_default());
-            self.previewed.set(Some(key));
-            self.preview.set_visible(true);
-            self.preview.queue_resize();
+        if !previewed {
+            return;
         }
+        let Some(bounds) = placed.button.compute_bounds(&self.plate) else {
+            return;
+        };
+        // As wide as the key and a little more, as tall as it again, its
+        // bottom half way down the key: above the finger pressing it.
+        let (width, height) = (f64::from(bounds.width()), f64::from(bounds.height()));
+        self.preview
+            .set_label(&placed.button.label().unwrap_or_default());
+        self.preview.set_size_request(
+            (width * 1.25).max(48.0).round() as i32,
+            (height * 1.4).round() as i32,
+        );
+        self.preview_card
+            .set_pointing_to(Some(&super::rectangle(&bounds)));
+        self.preview_card
+            .set_offset(0, (height / 2.0).round() as i32);
+        self.previewed.set(Some(key));
+        self.preview_card.popup();
     }
 
     fn let_go_of_key(&self, key: usize) {
@@ -307,7 +322,7 @@ impl Keys {
         }
         if self.previewed.get() == Some(key) {
             self.previewed.set(None);
-            self.preview.set_visible(false);
+            self.preview_card.popdown();
         }
     }
 
@@ -337,7 +352,9 @@ impl Keys {
         }) else {
             return;
         };
-        let row = gtk::Box::builder().css_classes(["accents"]).build();
+        let row = gtk::Box::builder()
+            .css_classes(["accents", "keyboard-card-face"])
+            .build();
         // Taking no grab, which would end the finger still holding the
         // letter; the keys put it away as another finger comes down.
         let popover = gtk::Popover::builder()
@@ -346,7 +363,7 @@ impl Keys {
             .autohide(false)
             .position(gtk::PositionType::Top)
             .pointing_to(&super::rectangle(&bounds))
-            .css_classes(["accents"])
+            .css_classes(["accents", "keyboard-card"])
             .build();
         popover.set_parent(&self.grid);
         let upper = self.shift.get() != Shift::Off;
@@ -388,6 +405,7 @@ impl Keys {
         });
         self.put_accents_away();
         popover.popup();
+        Glass::shared().make(&row, Corners::Radius(16), Tier::Menu);
         self.offered.replace(Some(Offered {
             popover,
             choices,

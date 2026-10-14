@@ -62,9 +62,27 @@ window.keyboard {
 .key-preview {
     background: var(--card-background);
     color: var(--card-foreground);
-    border-radius: 12px;
+    border-radius: 16px;
     font-size: 30px;
-    box-shadow: inset 0 0 0 1px var(--card-rim), var(--shadow-card);
+    box-shadow: inset 0 0 0 1px var(--card-rim);
+}
+
+/* The menu of modes and a letter's accents: a card of their own, the
+   popover casting the shadow. */
+popover.keyboard-card > contents {
+    padding: 0;
+    background: none;
+    border: none;
+    border-radius: 16px;
+    box-shadow: var(--shadow-menu);
+}
+
+.keyboard-card-face {
+    padding: 4px;
+    border-radius: 16px;
+    background: var(--card-background);
+    color: var(--card-foreground);
+    box-shadow: inset 0 0 0 1px var(--card-rim);
 }
 
 /* Around the plate while it is resized. */
