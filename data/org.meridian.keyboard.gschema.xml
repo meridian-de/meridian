@@ -48,5 +48,15 @@
       <summary>The side the one-handed keyboard keeps to</summary>
       <description>Its keys are narrowed to this side of the display.</description>
     </key>
+    <key name="extra-keys" type="b">
+      <default>false</default>
+      <summary>A row of extra keys over the on-screen keyboard's</summary>
+      <description>Escape, Tab, Control, Alt and the arrows, as terminals and shortcuts need them, over every page but the one of control keys.</description>
+    </key>
+    <key name="number-row" type="b">
+      <default>false</default>
+      <summary>A row of digits over the on-screen keyboard's letters</summary>
+      <description>Without it, a long press on a key of the top row of letters types the digit its corner shows.</description>
+    </key>
   </schema>
 </schemalist>

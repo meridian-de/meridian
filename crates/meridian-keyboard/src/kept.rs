@@ -1,8 +1,11 @@
 //! What the keyboard keeps of how it was set out: its mode, how tall its
 //! keys are along the bottom and where the floating one is, apart for
-//! landscape and portrait, and the side the one-handed one keeps to.
+//! landscape and portrait, the side the one-handed one keeps to and the
+//! rows it adds.
 
 use gio::prelude::*;
+
+use crate::layout::Extras;
 
 const SCHEMA: &str = "org.meridian.keyboard";
 
@@ -170,6 +173,19 @@ impl Kept {
             Side::Right => "right",
         };
         self.write("one-handed-side", &nick.to_variant());
+    }
+
+    pub fn extras(&self) -> Extras {
+        self.settings
+            .as_ref()
+            .map_or_else(Extras::default, |settings| Extras {
+                keys: settings.boolean("extra-keys"),
+                digits: settings.boolean("number-row"),
+            })
+    }
+
+    pub fn set_extra_keys(&self, shown: bool) {
+        self.write("extra-keys", &shown.to_variant());
     }
 
     /// Runs `changed` as any of it changes, here or elsewhere.

@@ -15,7 +15,6 @@ use meridian_glass::{Corners, Tier};
 use super::{Keys, mark};
 use crate::kept::{Floating, Mode, Orientation, Side};
 
-pub const ROWS: i32 = 4;
 const RADIUS: i32 = 16;
 const FLOATING_WIDTH: i32 = 380;
 const FLOATING_ROW: i32 = 44;
@@ -170,7 +169,8 @@ impl Keys {
         let Some((display, row)) = self.display_and_row() else {
             return;
         };
-        self.pages.set_height_request(row * ROWS);
+        self.pages
+            .set_height_request(row * self.extras.get().rows());
         if let Some(page) = self.emoji.get() {
             page.fit(row);
         }
@@ -444,6 +444,7 @@ impl Keys {
         };
         let (dx, dy) = (to.0 - from.0, to.1 - from.1);
         let (left, bottom, width, row) = start;
+        let rows = self.extras.get().rows();
         let Some(edges) = edges else {
             self.floating.set(Floating {
                 left: Some(left + dx.round() as i32),
@@ -456,7 +457,7 @@ impl Keys {
         };
         if self.mode.get() != Mode::Floating {
             let suits = (f64::from(display.height()) * 0.07).clamp(44.0, 72.0);
-            let tall = suits * height * f64::from(ROWS);
+            let tall = suits * height * f64::from(rows);
             let scale = height * (tall - dy) / tall;
             self.height.set(scale.clamp(HEIGHT_LEAST, HEIGHT_MOST));
             self.fit();
@@ -473,11 +474,11 @@ impl Keys {
             floating.0 = left + width - floating.2;
         }
         if edges.top {
-            floating.3 = (row - dy / ROWS).clamp(ROW_LOWEST, ROW_TALLEST);
+            floating.3 = (row - dy / rows).clamp(ROW_LOWEST, ROW_TALLEST);
         }
         if edges.bottom {
-            floating.3 = (row + dy / ROWS).clamp(ROW_LOWEST, ROW_TALLEST);
-            floating.1 = bottom - (floating.3 - row) * ROWS;
+            floating.3 = (row + dy / rows).clamp(ROW_LOWEST, ROW_TALLEST);
+            floating.1 = bottom - (floating.3 - row) * rows;
         }
         self.floating.set(Floating {
             left: Some(floating.0),

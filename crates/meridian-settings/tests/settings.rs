@@ -1082,6 +1082,7 @@ mod keyboard {
     const MOVE_UP_X: i32 = 806;
     const REMOVE_X: i32 = 846;
     const REPEAT_SWITCH: (i32, i32) = (815, 390);
+    const NUMBER_ROW_SWITCH: (i32, i32) = (840, 508);
 
     fn settings() -> Settings {
         let settings = Settings::start(Session::builder().size(1600, 900).setting(
@@ -1120,6 +1121,13 @@ mod keyboard {
         let settings = settings();
         settings.click(REPEAT_SWITCH.0, REPEAT_SWITCH.1);
         settings.wait_value("org.gnome.desktop.peripherals.keyboard", "repeat", "false");
+    }
+
+    #[test]
+    fn the_on_screen_keyboard_s_number_row() {
+        let settings = settings();
+        settings.click(NUMBER_ROW_SWITCH.0, NUMBER_ROW_SWITCH.1);
+        settings.wait_value("org.meridian.keyboard", "number-row", "true");
     }
 }
 

@@ -49,10 +49,37 @@ pub enum Named {
     PageUp,
     PageDown,
     Delete,
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
 }
 
 impl Named {
-    const ALL: [Self; 13] = [
+    /// F1 to F12, in order.
+    pub const FUNCTIONS: [Self; 12] = [
+        Self::F1,
+        Self::F2,
+        Self::F3,
+        Self::F4,
+        Self::F5,
+        Self::F6,
+        Self::F7,
+        Self::F8,
+        Self::F9,
+        Self::F10,
+        Self::F11,
+        Self::F12,
+    ];
+    const ALL: [Self; 25] = [
         Self::Escape,
         Self::Tab,
         Self::BackSpace,
@@ -66,6 +93,18 @@ impl Named {
         Self::PageUp,
         Self::PageDown,
         Self::Delete,
+        Self::F1,
+        Self::F2,
+        Self::F3,
+        Self::F4,
+        Self::F5,
+        Self::F6,
+        Self::F7,
+        Self::F8,
+        Self::F9,
+        Self::F10,
+        Self::F11,
+        Self::F12,
     ];
 
     fn keysym(self) -> &'static str {
@@ -83,6 +122,18 @@ impl Named {
             Self::PageUp => "Prior",
             Self::PageDown => "Next",
             Self::Delete => "Delete",
+            Self::F1 => "F1",
+            Self::F2 => "F2",
+            Self::F3 => "F3",
+            Self::F4 => "F4",
+            Self::F5 => "F5",
+            Self::F6 => "F6",
+            Self::F7 => "F7",
+            Self::F8 => "F8",
+            Self::F9 => "F9",
+            Self::F10 => "F10",
+            Self::F11 => "F11",
+            Self::F12 => "F12",
         }
     }
 

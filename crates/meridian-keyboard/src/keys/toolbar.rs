@@ -1,5 +1,6 @@
 //! Along the top of the plate: the menu of modes, resize, the emoji, the
-//! clipboard's history and the button sending the keys down; while resized,
+//! clipboard's history, the row of extra keys and the button sending the
+//! keys down; while resized,
 //! Reset and Done instead. Beside the one-handed keys, buttons back to the
 //! whole width and over to the other side.
 
@@ -50,6 +51,13 @@ impl Keys {
                 }
             },
         ));
+        let weak = Rc::downgrade(self);
+        self.extra_keys.connect_clicked(move |_| {
+            if let Some(keys) = weak.upgrade() {
+                keys.kept.set_extra_keys(!keys.extras.get().keys);
+            }
+        });
+        tools.append(&self.extra_keys);
         tools.append(&gtk::Box::builder().hexpand(true).build());
         tools.append(&tool("go-down-symbolic", &gettext("Hide"), || {
             meridian_face::tell_meridian("on-screen-keyboard off");
@@ -156,6 +164,15 @@ impl Keys {
         });
         self.side.append(&self.swap);
     }
+}
+
+pub(super) fn extra_keys_button() -> gtk::Button {
+    gtk::Button::builder()
+        .icon_name("utilities-terminal-symbolic")
+        .tooltip_text(gettext("Extra Keys"))
+        .css_classes(["tool"])
+        .focusable(false)
+        .build()
 }
 
 fn tool(icon: &str, name: &str, clicked: impl Fn() + 'static) -> gtk::Button {

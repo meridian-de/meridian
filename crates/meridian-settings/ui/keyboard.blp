@@ -69,4 +69,13 @@ Adw.PreferencesPage page {
       }
     }
   }
+
+  Adw.PreferencesGroup on_screen_group {
+    title: _("On-Screen Keyboard");
+
+    Adw.SwitchRow number_row {
+      title: _("Number Row");
+      subtitle: _("Digits over the letters. Without it, a long press on the top row of letters types them");
+    }
+  }
 }

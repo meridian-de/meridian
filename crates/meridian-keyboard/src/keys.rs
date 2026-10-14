@@ -2,7 +2,8 @@
 //! up and down: pages of them, which the keys along the bottom turn to, each
 //! typing what it says through the seat, and a toolbar above them. A long
 //! press on a letter offers its accented ones; Backspace held goes on
-//! deleting; shift tapped twice stays on.
+//! deleting. Shift, Control, Alt and Super tapped hold for the next key,
+//! tapped twice stay on, and held down hold while other fingers type.
 //!
 //! A swipe left across the keys deletes a word, one down sends them down,
 //! and a finger slid along the space bar moves the text cursor. The
@@ -16,7 +17,7 @@ mod toolbar;
 
 use std::{
     cell::{Cell, OnceCell, RefCell},
-    collections::HashSet,
+    collections::HashMap,
     rc::Rc,
     time::Instant,
 };
@@ -30,12 +31,12 @@ use crate::{
     clipboard::ClipboardPage,
     emoji::EmojiPage,
     kept::{Floating, Kept, Mode, Orientation, Side},
-    layout::{self, Action, Control, Key, Modifier, Page},
+    layout::{self, Action, Control, Extras, Key, Modifier, Page},
     seat::{Purpose, Seat},
 };
 
 use self::{
-    place::{Dragging, ROWS},
+    place::Dragging,
     press::{Offered, Press},
 };
 
@@ -44,6 +45,13 @@ const NAMESPACE: &str = "keyboard";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shift {
     Off,
+    Capital,
+    Once,
+    Locked,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Latch {
     Once,
     Locked,
 }
@@ -51,6 +59,23 @@ enum Shift {
 struct Placed {
     button: gtk::Button,
     key: Key,
+    face: Option<gtk::Label>,
+}
+
+impl Placed {
+    fn text(&self) -> glib::GString {
+        match &self.face {
+            Some(face) => face.label(),
+            None => self.button.label().unwrap_or_default(),
+        }
+    }
+
+    fn set_text(&self, text: &str) {
+        match &self.face {
+            Some(face) => face.set_label(text),
+            None => self.button.set_label(text),
+        }
+    }
 }
 
 type Built = (Vec<Vec<Key>>, String, bool);
@@ -65,6 +90,7 @@ pub struct Keys {
     body: gtk::Box,
     side: gtk::Box,
     swap: gtk::Button,
+    extra_keys: gtk::Button,
     pages: gtk::Stack,
     grid: gtk::Grid,
     emoji: OnceCell<Rc<EmojiPage>>,
@@ -86,9 +112,10 @@ pub struct Keys {
     previewed: Cell<Option<usize>>,
     offered: RefCell<Option<Offered>>,
     page: Cell<Page>,
+    extras: Cell<Extras>,
     shift: Cell<Shift>,
-    shift_tapped: Cell<Option<Instant>>,
-    modifiers: RefCell<HashSet<Modifier>>,
+    tapped: RefCell<Option<(Action, Instant)>>,
+    modifiers: RefCell<HashMap<Modifier, Latch>>,
     repeating: RefCell<Option<glib::SourceId>>,
     active: Cell<bool>,
     built: RefCell<Option<Built>>,
@@ -137,6 +164,7 @@ impl Keys {
                 .css_classes(["tool"])
                 .focusable(false)
                 .build(),
+            extra_keys: toolbar::extra_keys_button(),
             pages,
             grid,
             emoji: OnceCell::new(),
@@ -157,8 +185,9 @@ impl Keys {
             previewed: Cell::new(None),
             offered: RefCell::default(),
             page: Cell::new(Page::Letters),
+            extras: Cell::new(Extras::default()),
             shift: Cell::new(Shift::Off),
-            shift_tapped: Cell::new(None),
+            tapped: RefCell::default(),
             modifiers: RefCell::default(),
             repeating: RefCell::default(),
             active: Cell::new(false),
@@ -221,7 +250,7 @@ impl Keys {
                 || before.ends_with(['.', '!', '?', '\n']) && field.before.ends_with(' ');
             let capital = field.active && field.capitalized && starts;
             self.shift
-                .set(if capital { Shift::Once } else { Shift::Off });
+                .set(if capital { Shift::Capital } else { Shift::Off });
         }
         self.show_page();
     }
@@ -237,11 +266,17 @@ impl Keys {
     }
 
     /// Shows the page in use: its keys built anew only for another page,
-    /// layout or mode, and otherwise only labeled as shift has them.
+    /// layout, mode or rows added, and otherwise only labeled as shift has
+    /// them.
     fn show_page(self: &Rc<Self>) {
         let (group, layouts, short) = self.group();
         let letters = self.seat.letters(group);
-        let rows = layout::page(self.page.get(), &letters, layouts);
+        let extras = self.kept.extras();
+        mark(&self.extra_keys, "on", extras.keys);
+        if self.extras.replace(extras) != extras {
+            self.fit();
+        }
+        let rows = layout::page(self.page.get(), &letters, layouts, extras);
         let built = (rows, short, self.mode.get() == Mode::Split);
         if self.built.borrow().as_ref() != Some(&built) {
             self.build(&built);
@@ -263,8 +298,9 @@ impl Keys {
         if gap > 0 {
             // The grid gives columns with nothing in them no room.
             let between = gtk::Box::builder().can_target(false).build();
+            let tall = i32::try_from(rows.len()).unwrap_or(1);
             self.grid
-                .attach(&between, middle.cast_signed(), 0, gap.cast_signed(), ROWS);
+                .attach(&between, middle.cast_signed(), 0, gap.cast_signed(), tall);
         }
         for (y, row) in (0..).zip(rows) {
             let mut x = (widest - layout::width(row)) / 2;
@@ -282,12 +318,13 @@ impl Keys {
                     vec![(x + gap, key.width)]
                 };
                 for (at, width) in pieces {
-                    let button = key_button(key, short);
+                    let (button, face) = key_button(key, short);
                     self.grid
                         .attach(&button, at.cast_signed(), y, width.cast_signed(), 1);
                     placed.push(Placed {
                         button,
                         key: key.clone(),
+                        face,
                     });
                 }
                 x = end;
@@ -297,20 +334,24 @@ impl Keys {
     }
 
     fn relabel(&self) {
-        let shift = self.shift.get();
-        let modifiers = self.modifiers.borrow();
+        let (shift, upper) = (self.shift.get(), self.upper());
+        let down = self.held_down();
+        let latched = self.modifiers.borrow();
         for placed in self.placed.borrow().iter() {
             let button = &placed.button;
             match &placed.key.action {
                 Action::Text { plain, shifted } => {
-                    button.set_label(if shift == Shift::Off { plain } else { shifted });
+                    placed.set_text(if upper { shifted } else { plain });
                 }
                 Action::Shift => {
                     button.set_label(if shift == Shift::Locked { "⇪" } else { "⇧" });
-                    mark(button, "on", shift != Shift::Off);
+                    mark(button, "on", upper);
                 }
                 Action::Modifier(modifier) => {
-                    mark(button, "on", modifiers.contains(modifier));
+                    let latch = latched.get(modifier);
+                    let held = down.contains(&placed.key.action);
+                    mark(button, "on", latch.is_some() || held);
+                    mark(button, "locked", latch == Some(&Latch::Locked));
                 }
                 _ => {}
             }
@@ -358,7 +399,7 @@ impl Keys {
     }
 
     fn working_button(self: &Rc<Self>, key: &Key, layout_name: &str) -> gtk::Button {
-        let button = key_button(key, layout_name);
+        let (button, _) = key_button(key, layout_name);
         button.set_can_target(true);
         if key.action == Action::Backspace {
             self.repeats(&button);
@@ -398,6 +439,7 @@ impl Keys {
     }
 
     fn start_deleting(self: &Rc<Self>) {
+        self.use_held_down();
         self.backspace();
         let weak = Rc::downgrade(self);
         let wait = glib::timeout_add_local_once(press::REPEAT_DELAY, move || {
@@ -425,14 +467,15 @@ impl Keys {
     }
 
     fn act(self: &Rc<Self>, action: &Action) {
+        if !holds(action) {
+            self.use_held_down();
+        }
         match action {
             Action::Text { plain, shifted } => {
-                let held = self.held();
-                if held == Modifiers::NONE {
-                    let upper = self.shift.get() != Shift::Off;
-                    self.type_text(if upper { shifted } else { plain });
+                if self.modifiers_held() == Modifiers::NONE {
+                    self.type_text(if self.upper() { shifted } else { plain });
                 } else if let Some(character) = plain.chars().next() {
-                    self.seat.press(Pressed::Character(character), held);
+                    self.seat.press(Pressed::Character(character), self.held());
                     self.let_go_of_modifiers();
                 }
             }
@@ -441,11 +484,20 @@ impl Keys {
             Action::Enter => self.press(Named::Return),
             Action::Control(control) => self.press(named(*control)),
             Action::Modifier(modifier) => {
-                let mut held = self.modifiers.borrow_mut();
-                if !held.remove(modifier) {
-                    held.insert(*modifier);
+                let again = self.tapped_again(action);
+                let mut latched = self.modifiers.borrow_mut();
+                match (latched.get(modifier), again) {
+                    (None, _) => {
+                        latched.insert(*modifier, Latch::Once);
+                    }
+                    (Some(Latch::Once), true) => {
+                        latched.insert(*modifier, Latch::Locked);
+                    }
+                    (Some(_), _) => {
+                        latched.remove(modifier);
+                    }
                 }
-                drop(held);
+                drop(latched);
                 self.relabel();
             }
             Action::Shift => self.tap_shift(),
@@ -463,7 +515,7 @@ impl Keys {
 
     fn type_text(self: &Rc<Self>, text: &str) {
         self.seat.type_text(text);
-        if self.shift.get() == Shift::Once {
+        if matches!(self.shift.get(), Shift::Once | Shift::Capital) {
             self.shift.set(Shift::Off);
             self.relabel();
         }
@@ -480,41 +532,65 @@ impl Keys {
     }
 
     fn tap_shift(&self) {
-        let now = Instant::now();
-        let again = self
-            .shift_tapped
-            .replace(Some(now))
-            .is_some_and(|tapped| now.duration_since(tapped) < press::DOUBLE_TAP);
+        let again = self.tapped_again(&Action::Shift);
         self.shift.set(match (self.shift.get(), again) {
             (Shift::Off, _) => Shift::Once,
             (Shift::Once, true) => Shift::Locked,
-            (Shift::Once | Shift::Locked, _) => Shift::Off,
+            (Shift::Capital | Shift::Once | Shift::Locked, _) => Shift::Off,
         });
         self.relabel();
     }
 
+    fn tapped_again(&self, action: &Action) -> bool {
+        let now = Instant::now();
+        self.tapped
+            .replace(Some((action.clone(), now)))
+            .is_some_and(|(tapped, at)| {
+                tapped == *action && now.duration_since(at) < press::DOUBLE_TAP
+            })
+    }
+
+    fn upper(&self) -> bool {
+        self.shift.get() != Shift::Off || self.held_down().contains(&Action::Shift)
+    }
+
+    fn modifiers_held(&self) -> Modifiers {
+        let down = self.held_down();
+        let latched = self.modifiers.borrow();
+        [
+            (Modifier::Control, Modifiers::CONTROL),
+            (Modifier::Alt, Modifiers::ALT),
+            (Modifier::Super, Modifiers::SUPER),
+        ]
+        .into_iter()
+        .filter(|(modifier, _)| {
+            latched.contains_key(modifier) || down.contains(&Action::Modifier(*modifier))
+        })
+        .fold(Modifiers::NONE, |held, (_, bit)| held | bit)
+    }
+
     fn held(&self) -> Modifiers {
-        let mut held = Modifiers::NONE;
-        for modifier in self.modifiers.borrow().iter() {
-            held = held
-                | match modifier {
-                    Modifier::Control => Modifiers::CONTROL,
-                    Modifier::Alt => Modifiers::ALT,
-                    Modifier::Super => Modifiers::SUPER,
-                };
+        let shift = matches!(self.shift.get(), Shift::Once | Shift::Locked)
+            || self.held_down().contains(&Action::Shift);
+        if shift {
+            self.modifiers_held() | Modifiers::SHIFT
+        } else {
+            self.modifiers_held()
         }
-        if held != Modifiers::NONE && self.shift.get() != Shift::Off {
-            held = held | Modifiers::SHIFT;
-        }
-        held
     }
 
     fn let_go_of_modifiers(&self) {
-        if self.modifiers.borrow().is_empty() {
-            return;
+        let latched = self.modifiers.borrow().len();
+        self.modifiers
+            .borrow_mut()
+            .retain(|_, latch| *latch == Latch::Locked);
+        let shift = self.shift.get() == Shift::Once;
+        if shift {
+            self.shift.set(Shift::Off);
         }
-        self.modifiers.borrow_mut().clear();
-        self.relabel();
+        if shift || latched != self.modifiers.borrow().len() {
+            self.relabel();
+        }
     }
 }
 
@@ -596,13 +672,30 @@ fn floating_handle() -> gtk::Box {
     handle
 }
 
-fn key_button(key: &Key, layout_name: &str) -> gtk::Button {
+fn holds(action: &Action) -> bool {
+    matches!(action, Action::Shift | Action::Modifier(_))
+}
+
+fn key_button(key: &Key, layout_name: &str) -> (gtk::Button, Option<gtk::Label>) {
     let button = gtk::Button::builder()
         .css_classes(["key"])
         .focusable(false)
         .can_focus(false)
         .can_target(false)
         .build();
+    if let (Some(digit), Action::Text { plain, .. }) = (key.digit, &key.action) {
+        let face = gtk::Label::new(Some(plain));
+        let corner = gtk::Label::builder()
+            .label(digit)
+            .css_classes(["key-digit"])
+            .halign(gtk::Align::End)
+            .valign(gtk::Align::Start)
+            .build();
+        let overlay = gtk::Overlay::builder().child(&face).build();
+        overlay.add_overlay(&corner);
+        button.set_child(Some(&overlay));
+        return (button, Some(face));
+    }
     let label = |text: &str| button.set_label(text);
     let icon = |name: &str| button.set_icon_name(name);
     match &key.action {
@@ -617,7 +710,7 @@ fn key_button(key: &Key, layout_name: &str) -> gtk::Button {
         Action::Page(Page::Letters) => label("ABC"),
         Action::Page(Page::Numbers) => label("?123"),
         Action::Page(Page::Symbols) => label("=\\<"),
-        Action::Page(Page::Controls) => label("Ctrl"),
+        Action::Page(Page::Controls) => icon("view-more-horizontal-symbolic"),
         Action::NextLayout => icon("preferences-desktop-locale-symbolic"),
         Action::Control(control) => label(control.label()),
         Action::Modifier(modifier) => label(modifier.label()),
@@ -625,7 +718,7 @@ fn key_button(key: &Key, layout_name: &str) -> gtk::Button {
     if !matches!(key.action, Action::Text { .. }) {
         button.add_css_class("function");
     }
-    button
+    (button, None)
 }
 
 fn mark(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
@@ -658,5 +751,6 @@ fn named(control: Control) -> Named {
         Control::PageUp => Named::PageUp,
         Control::PageDown => Named::PageDown,
         Control::Delete => Named::Delete,
+        Control::Function(number) => Named::FUNCTIONS[usize::from(number - 1)],
     }
 }

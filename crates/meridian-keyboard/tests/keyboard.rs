@@ -1,4 +1,7 @@
-use std::{cell::RefCell, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    time::Duration,
+};
 
 use glib::prelude::*;
 use meridian_testing::{
@@ -10,13 +13,19 @@ const Q: (usize, f64) = (0, 2.0);
 const W: (usize, f64) = (0, 6.0);
 const E: (usize, f64) = (0, 10.0);
 const T: (usize, f64) = (0, 18.0);
+const S: (usize, f64) = (1, 8.0);
 const SHIFT: (usize, f64) = (2, 3.0);
 const BACKSPACE: (usize, f64) = (2, 37.0);
 const NUMBERS: (usize, f64) = (3, 3.0);
 const SPACE: (usize, f64) = (3, 20.0);
 const ONE: (usize, f64) = (0, 2.0);
-const WIDEST: f64 = 40.0;
-const ROWS: f64 = 4.0;
+const CONTROLS: (usize, f64) = (3, 8.0);
+const F5: (usize, f64) = (0, 14.5);
+const CONTROL_SHIFT: (usize, f64) = (2, 2.0);
+const LEFT: (usize, f64) = (2, 18.0);
+const EXTRA_CONTROL: (usize, f64) = (0, 12.5);
+const LETTERS: (f64, f64) = (40.0, 4.0);
+const CONTROL_KEYS: (f64, f64) = (38.0, 4.0);
 /// Between the plate's edges and the keys: its padding, and above them the
 /// toolbar.
 const SIDE: i32 = 6;
@@ -29,9 +38,11 @@ const MODES: i32 = 0;
 const RESIZE: i32 = 1;
 const EMOJI: i32 = 2;
 const CLIPBOARD: i32 = 3;
+const EXTRA_KEYS: i32 = 4;
 const FIRST_MODE: i32 = -118;
 const MODE: i32 = 32;
-const FIRST_ACCENT: i32 = 175;
+const FIRST_OF_E: i32 = 200;
+const FIRST_OF_S: i32 = 75;
 const ACCENT: i32 = 50;
 const ACCENTS_UP: i32 = 60;
 /// Floating, the room round the plate for its shadow, and its handle.
@@ -61,6 +72,7 @@ impl Mode {
 struct Keyboard {
     session: Session,
     keys: RefCell<Client>,
+    grid: Cell<(f64, f64)>,
 }
 
 impl Keyboard {
@@ -73,7 +85,11 @@ impl Keyboard {
         session.compositor().fake(Fake::Touchscreen(true));
         let keys =
             RefCell::new(session.client(session.command(env!("CARGO_BIN_EXE_meridian-keyboard"))));
-        let keyboard = Self { session, keys };
+        let keyboard = Self {
+            session,
+            keys,
+            grid: Cell::new(LETTERS),
+        };
         keyboard.wait_for_surface();
         keyboard
     }
@@ -148,9 +164,10 @@ impl Keyboard {
 
     fn at_in(&self, mode: Mode, (row, across): (usize, f64)) -> (i32, i32) {
         let (x, y, width, height) = self.keys(mode);
+        let (widest, rows) = self.grid.get();
         (
-            x + (across / WIDEST * f64::from(width)) as i32,
-            y + ((row as f64 + 0.5) / ROWS * f64::from(height)) as i32,
+            x + (across / widest * f64::from(width)) as i32,
+            y + ((row as f64 + 0.5) / rows * f64::from(height)) as i32,
         )
     }
 
@@ -216,6 +233,37 @@ impl Keyboard {
 
     fn height(&self) -> i32 {
         self.surface().expect("the keyboard's surface").height
+    }
+
+    fn set_setting(&self, key: &str, value: &str) {
+        let mut command = self.session.command("gsettings");
+        command.args(["set", "org.meridian.keyboard", key, value]);
+        assert!(command.status().expect("gsettings runs").success());
+        std::thread::sleep(Duration::from_millis(300));
+        self.session.compositor().settle();
+    }
+
+    fn finger_down(&self, finger: u32, key: (usize, f64)) {
+        let (x, y) = self.at(key);
+        self.session.compositor().touch(TouchAction::Down {
+            finger,
+            x: f64::from(x),
+            y: f64::from(y),
+        });
+        self.session.compositor().settle();
+    }
+
+    fn finger_up(&self, finger: u32) {
+        self.session.compositor().touch(TouchAction::Up { finger });
+        self.session.compositor().settle();
+    }
+
+    fn show_extra_keys(&self) {
+        self.tap_at(self.tool(EXTRA_KEYS));
+        std::thread::sleep(Duration::from_millis(300));
+        self.session.compositor().settle();
+        let (widest, rows) = LETTERS;
+        self.grid.set((widest, rows + 1.0));
     }
 
     fn setting(&self, key: &str) -> String {
@@ -564,9 +612,9 @@ fn a_letter_held_offers_its_accents_and_types_nothing_itself() {
     let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
     keyboard.bring_up();
     let compositor = keyboard.session.compositor();
-    let (x, y) = keyboard.at(E);
+    let (x, y) = keyboard.at(S);
     let before = compositor.screenshot();
-    keyboard.hold(E);
+    keyboard.hold(S);
     // The accents over the row above the key.
     let shot = compositor.screenshot();
     let offered = (x - 60..x + 60)
@@ -578,8 +626,8 @@ fn a_letter_held_offers_its_accents_and_types_nothing_itself() {
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(editor.typed(), "", "the letter held typed");
     // Lifted where it was held, they stay to be tapped.
-    keyboard.tap_at((x - FIRST_ACCENT, y - ACCENTS_UP));
-    editor.wait_typed("è");
+    keyboard.tap_at((x - FIRST_OF_S, y - ACCENTS_UP));
+    editor.wait_typed("ß");
 }
 
 #[test]
@@ -590,8 +638,8 @@ fn a_letter_held_and_slid_onto_an_accent_types_it() {
     let compositor = keyboard.session.compositor();
     let (x, y) = keyboard.at(E);
     keyboard.hold(E);
-    // Onto the third, ê.
-    let left = FIRST_ACCENT - 2 * ACCENT;
+    // Past its digit onto the third accent, ê.
+    let left = FIRST_OF_E - 3 * ACCENT;
     for step in 1..=5 {
         compositor.touch(TouchAction::Move {
             finger: 0,
@@ -726,4 +774,71 @@ fn gone_over_to_a_built_in_display_the_floating_keys_still_follow_their_handle()
         let after = keyboard.surface().expect("the keyboard's surface");
         (after.x - before.x + 150).abs() <= 2 && (after.y - before.y + 80).abs() <= 2
     });
+}
+
+#[test]
+fn control_held_down_holds_for_every_key_tapped_meanwhile() {
+    let keyboard = Keyboard::start();
+    let window = Window::open(keyboard.session.compositor(), "terminal");
+    keyboard.bring_up();
+    keyboard.show_extra_keys();
+    assert_eq!(keyboard.setting("extra-keys"), "true");
+    let below = |(row, across): (usize, f64)| (row + 1, across);
+    keyboard.finger_down(0, EXTRA_CONTROL);
+    keyboard.finger_down(1, below(E));
+    keyboard.finger_up(1);
+    keyboard.finger_down(1, below(W));
+    keyboard.finger_up(1);
+    keyboard.finger_up(0);
+    keyboard.tap(below(Q));
+    window.wait_pressed(&["Control+e", "Control+w", "q"]);
+}
+
+#[test]
+fn control_tapped_holds_for_one_key_and_tapped_twice_until_tapped_again() {
+    let keyboard = Keyboard::start();
+    let window = Window::open(keyboard.session.compositor(), "terminal");
+    keyboard.bring_up();
+    keyboard.show_extra_keys();
+    let below = |(row, across): (usize, f64)| (row + 1, across);
+    keyboard.tap(EXTRA_CONTROL);
+    keyboard.tap(below(Q));
+    keyboard.tap(below(W));
+    keyboard.tap(EXTRA_CONTROL);
+    keyboard.tap(EXTRA_CONTROL);
+    keyboard.tap(below(E));
+    keyboard.tap(below(T));
+    keyboard.tap(EXTRA_CONTROL);
+    keyboard.tap(below(Q));
+    window.wait_pressed(&["Control+q", "w", "Control+e", "Control+t", "q"]);
+}
+
+#[test]
+fn the_control_page_has_the_function_keys_and_shift_for_the_arrows() {
+    let keyboard = Keyboard::start();
+    let window = Window::open(keyboard.session.compositor(), "terminal");
+    keyboard.bring_up();
+    keyboard.tap(NUMBERS);
+    keyboard.tap(CONTROLS);
+    keyboard.grid.set(CONTROL_KEYS);
+    keyboard.tap(F5);
+    keyboard.tap(CONTROL_SHIFT);
+    keyboard.tap(LEFT);
+    keyboard.tap(LEFT);
+    window.wait_pressed(&["F5", "Shift+Left", "Left"]);
+}
+
+#[test]
+fn a_top_letter_held_types_its_digit_and_the_number_row_types_them_at_once() {
+    let keyboard = Keyboard::start();
+    let window = Window::open(keyboard.session.compositor(), "terminal");
+    keyboard.bring_up();
+    keyboard.hold(Q);
+    keyboard.finger_up(0);
+    window.wait_typed("1");
+    keyboard.set_setting("number-row", "true");
+    keyboard.grid.set((40.0, 5.0));
+    keyboard.tap((0, 6.0));
+    keyboard.tap((1, 2.0));
+    window.wait_typed("12q");
 }

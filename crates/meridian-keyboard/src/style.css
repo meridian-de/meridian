@@ -45,6 +45,10 @@ window.keyboard {
     background: var(--control-pressed);
 }
 
+.keyboard-plate button.tool.on {
+    color: var(--accent-color);
+}
+
 .keyboard-plate button.tool.suggested-action {
     background: var(--accent-bg-color);
     color: var(--accent-fg-color);
@@ -136,6 +140,19 @@ popover.accents button.key.pressed {
 .keyboard-plate button.key.on {
     background: var(--accent-bg-color);
     color: var(--accent-fg-color);
+}
+
+/* A modifier tapped twice, on until tapped again. */
+.keyboard-plate button.key.locked {
+    outline: 2px solid alpha(var(--accent-fg-color), 0.85);
+    outline-offset: -5px;
+}
+
+/* The digit a long press on a letter types. */
+.keyboard-plate .key-digit {
+    margin: 2px 5px;
+    font-size: 11px;
+    opacity: 0.55;
 }
 
 popover.accents button.key {

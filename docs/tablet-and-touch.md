@@ -100,12 +100,21 @@ else, such as in a terminal.
   asks for it starts each sentence with a capital.
 - **A long press** on a letter offers its accented forms, ö or ñ or ł, above
   it; slide the finger onto one and lift to type it, or lift where it is and
-  tap one.
+  tap one. On the top row of letters the digit in the key's corner comes
+  first, and lifting types it.
 - **Backspace** held goes on deleting.
 - **?123** turns to the numbers and the common symbols, and from there to more
-  symbols and to a page of keys with no text: Escape, Tab, the arrows, Home,
-  End, Page Up and Down, Delete, and Ctrl, Alt and Super held for the next key.
+  symbols and to a page of keys with no text: F1 to F12, Escape, Tab, Home,
+  End, Page Up and Down, Delete, the arrows, and Shift, Ctrl, Alt and Super.
   A field for numbers or a PIN opens on the numbers.
+
+Shift, Ctrl, Alt and Super work alike. Tapped, one holds for the next key, so
+Ctrl and then C copies, and Shift and then an arrow selects. Tapped twice
+quickly, it stays on, ringed, until tapped again. Held down with one finger,
+it holds for every key the other fingers type meanwhile.
+
+The Number Row switch in Settings, under Keyboard, puts a row of digits over
+the letters, and the long press on the top row then offers only accents.
 
 A key types as the finger lifts, the one it came down on even if it slid onto
 another meanwhile, and a letter shows larger above the finger while it is
@@ -113,7 +122,8 @@ pressed. A second finger coming down types the first finger's key at once, so
 typing fast with two thumbs keeps the letters in order.
 
 Along the top of the keys is a row of buttons: the keyboard's mode (below), a
-button to resize it, the smiley, the clipboard and the arrow down.
+button to resize it, the smiley, the clipboard, the terminal and the arrow
+down.
 
 - **The smiley** turns to a page of emoji, the ones picked last first, with a
   button for each group along the bottom. The emoji picked are kept alike with
@@ -121,6 +131,9 @@ button to resize it, the smiley, the clipboard and the arrow down.
 - **The clipboard** turns to a page of what was copied, the shell's clipboard
   history, newest first: an entry tapped is typed, and Clear All forgets them.
   While the session is locked the page stays empty.
+- **The terminal** shows or hides a row of extra keys over every page but the
+  one of keys with no text: Escape, Tab, Ctrl, Alt, the arrows, and a key
+  turning to that page. It stays as it was left.
 
 ### Swipes on the keys
 

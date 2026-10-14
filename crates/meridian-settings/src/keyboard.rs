@@ -1,5 +1,5 @@
-//! Keyboard layouts, in the order the session goes through them, and key
-//! repeat.
+//! Keyboard layouts, in the order the session goes through them, key
+//! repeat, and the on-screen keyboard's row of digits.
 
 use std::{
     collections::HashMap,
@@ -81,6 +81,17 @@ pub fn page() -> gtk::Widget {
             }
         }
         None => object::<gtk::Widget>(&builder, "typing_group").set_visible(false),
+    }
+
+    match installed_settings("org.meridian.keyboard") {
+        Some(settings) => settings
+            .bind(
+                "number-row",
+                &object::<adw::SwitchRow>(&builder, "number_row"),
+                "active",
+            )
+            .build(),
+        None => object::<gtk::Widget>(&builder, "on_screen_group").set_visible(false),
     }
     page
 }

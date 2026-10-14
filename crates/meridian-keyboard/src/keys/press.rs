@@ -3,7 +3,9 @@
 //! meanwhile, and another finger coming down types it at once, as thumbs
 //! roll from key to key. Moved across the keys, a finger swipes instead.
 //! Held on a letter, it offers the letter's accents, and slid onto one and
-//! lifted types it; lifted where it was, the accents stay to be tapped.
+//! lifted types it; lifted where it was, the accents stay to be tapped, but
+//! for a letter's digit, which is offered first and typed. Held on shift or
+//! a modifier, it holds that for the keys other fingers type.
 
 use std::{rc::Rc, time::Duration};
 
@@ -12,7 +14,7 @@ use gtk::gdk;
 use meridian_glass::{Corners, Glass, Tier};
 use meridian_typing::{Key as Pressed, Modifiers, Named};
 
-use super::{Keys, Shift, mark};
+use super::{Keys, holds, mark};
 use crate::layout::Action;
 
 /// Two taps on shift this close together keep it on.
@@ -41,6 +43,7 @@ pub struct Offered {
     popover: gtk::Popover,
     choices: Vec<(gtk::Button, String)>,
     picked: Option<usize>,
+    first: Option<usize>,
 }
 
 impl Press {
@@ -92,12 +95,13 @@ impl Keys {
         if self.put_accents_away() {
             return;
         }
-        // The keys under the other fingers type now, before this one's.
+        // The keys under the other fingers type now, before this one's,
+        // but for shift and the modifiers, which go on holding.
         let rolled: Vec<(usize, i32)> = self
             .presses
             .borrow_mut()
             .iter_mut()
-            .filter(|press| !press.done)
+            .filter(|press| !press.done && !self.holds(press.key))
             .filter_map(|press| {
                 press.done = true;
                 press.forget_holding();
@@ -124,7 +128,7 @@ impl Keys {
             if action == Action::Backspace {
                 press.done = true;
                 self.start_deleting();
-            } else if !self.placed.borrow()[index].key.accents().is_empty() {
+            } else if !self.placed.borrow()[index].key.offers().is_empty() {
                 let weak = Rc::downgrade(self);
                 press.held = Some(glib::timeout_add_local_once(LONG_PRESS, move || {
                     if let Some(keys) = weak.upgrade() {
@@ -134,6 +138,9 @@ impl Keys {
             }
         }
         self.presses.borrow_mut().push(press);
+        if self.holds(key) {
+            self.relabel();
+        }
     }
 
     fn moved(self: &Rc<Self>, sequence: Option<&gdk::EventSequence>, at: (f64, f64)) {
@@ -234,6 +241,43 @@ impl Keys {
         if !cancelled && !done {
             self.type_key(key, moved);
         }
+        if self.holds(Some(key)) {
+            self.relabel();
+        }
+    }
+
+    fn holds(&self, key: Option<usize>) -> bool {
+        key.and_then(|key| {
+            self.placed
+                .borrow()
+                .get(key)
+                .map(|placed| holds(&placed.key.action))
+        })
+        .unwrap_or(false)
+    }
+
+    pub(super) fn held_down(&self) -> Vec<Action> {
+        let placed = self.placed.borrow();
+        self.presses
+            .borrow()
+            .iter()
+            .filter_map(|press| placed.get(press.key?))
+            .map(|placed| placed.key.action.clone())
+            .filter(holds)
+            .collect()
+    }
+
+    pub(super) fn use_held_down(&self) {
+        let placed = self.placed.borrow();
+        for press in self.presses.borrow_mut().iter_mut() {
+            if press
+                .key
+                .and_then(|key| placed.get(key))
+                .is_some_and(|placed| holds(&placed.key.action))
+            {
+                press.done = true;
+            }
+        }
     }
 
     fn type_key(self: &Rc<Self>, key: usize, moved: i32) {
@@ -302,8 +346,7 @@ impl Keys {
         // As wide as the key and a little more, as tall as it again, its
         // bottom half way down the key: above the finger pressing it.
         let (width, height) = (f64::from(bounds.width()), f64::from(bounds.height()));
-        self.preview
-            .set_label(&placed.button.label().unwrap_or_default());
+        self.preview.set_label(&placed.text());
         self.preview.set_size_request(
             (width * 1.25).max(48.0).round() as i32,
             (height * 1.4).round() as i32,
@@ -344,9 +387,10 @@ impl Keys {
             return;
         };
         self.let_go_of_key(key);
-        let Some((accents, bounds)) = self.placed.borrow().get(key).and_then(|placed| {
+        let Some((offers, digit, bounds)) = self.placed.borrow().get(key).and_then(|placed| {
             Some((
-                placed.key.accents(),
+                placed.key.offers(),
+                placed.key.digit.is_some(),
                 placed.button.compute_bounds(&self.grid)?,
             ))
         }) else {
@@ -366,13 +410,13 @@ impl Keys {
             .css_classes(["accents", "keyboard-card"])
             .build();
         popover.set_parent(&self.grid);
-        let upper = self.shift.get() != Shift::Off;
+        let upper = self.upper();
         let mut choices = Vec::new();
-        for accent in accents {
+        for accent in offers {
             let text = if upper {
                 accent.to_uppercase()
             } else {
-                (*accent).to_owned()
+                accent.to_owned()
             };
             let choice = gtk::Button::builder()
                 .label(&text)
@@ -406,10 +450,15 @@ impl Keys {
         self.put_accents_away();
         popover.popup();
         Glass::shared().make(&row, Corners::Radius(16), Tier::Menu);
+        let first = digit.then_some(0);
+        if let Some((choice, _)) = first.and_then(|first| choices.get(first)) {
+            mark(choice, "pressed", true);
+        }
         self.offered.replace(Some(Offered {
             popover,
             choices,
-            picked: None,
+            picked: first,
+            first,
         }));
     }
 
@@ -419,7 +468,11 @@ impl Keys {
             return;
         };
         let slid = (at.0 - from.0).hypot(at.1 - from.1) > NEAR;
-        let picked = if slid { offered.choice_at(at) } else { None };
+        let picked = if slid {
+            offered.choice_at(at)
+        } else {
+            offered.first
+        };
         if picked == offered.picked {
             return;
         }

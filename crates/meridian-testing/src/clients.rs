@@ -362,6 +362,20 @@ impl Window {
         });
     }
 
+    /// The keys pressed on it so far, each by its keysym's name after the
+    /// modifiers held for it: "Control+Shift+t".
+    pub fn pressed(&self) -> Vec<String> {
+        self.typed.lock().expect("the text typed").pressed.clone()
+    }
+
+    /// Waits until the keys pressed on it are `keys`.
+    #[track_caller]
+    pub fn wait_pressed(&self, keys: &[&str]) {
+        wait_until(&format!("{keys:?} pressed on the window"), || {
+            self.pressed() == keys
+        });
+    }
+
     /// The evdev codes of the keys pressed on it so far.
     pub fn keys(&self) -> Vec<u32> {
         self.input()
@@ -752,6 +766,19 @@ impl WindowClient {
         let code = xkb::Keycode::new(key + 8);
         let mut typed = self.typed.lock().expect("the text typed");
         let control = keys.mod_name_is_active(xkb::MOD_NAME_CTRL, xkb::STATE_MODS_EFFECTIVE);
+        let mut pressed = String::new();
+        for (modifier, name) in [
+            (xkb::MOD_NAME_CTRL, "Control+"),
+            (xkb::MOD_NAME_ALT, "Alt+"),
+            (xkb::MOD_NAME_LOGO, "Super+"),
+            (xkb::MOD_NAME_SHIFT, "Shift+"),
+        ] {
+            if keys.mod_name_is_active(modifier, xkb::STATE_MODS_EFFECTIVE) {
+                pressed.push_str(name);
+            }
+        }
+        pressed.push_str(&xkb::keysym_get_name(keys.key_get_one_sym(code)));
+        typed.pressed.push(pressed);
         match keys.key_get_one_sym(code) {
             xkb::Keysym::BackSpace if control => typed.delete_word(),
             xkb::Keysym::BackSpace => typed.delete(),
@@ -771,6 +798,7 @@ impl WindowClient {
 struct Typed {
     text: String,
     cursor: usize,
+    pressed: Vec<String>,
 }
 
 impl Typed {
