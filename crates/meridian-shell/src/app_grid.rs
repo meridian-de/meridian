@@ -7,10 +7,6 @@
 //! secondary click on an icon opens its menu, and one on nothing a menu to
 //! sort them by name again. A click on nothing, or Escape, closes an open
 //! folder and then the whole.
-//!
-//! In tablet mode it is the home screen instead: under the windows, there
-//! for as long as tablet mode is, where the desktop's icons are otherwise,
-//! its icons on the bare wallpaper.
 
 mod drags;
 mod folders;
@@ -38,7 +34,6 @@ use crate::{
     motion::{self, Crossfade, Spring, Sprung, Unfold},
     overlays,
     search::{Searchable, remember_started},
-    session,
     slide::{Pose, Slide},
 };
 use meridian_glass::{Corners, Tier};
@@ -122,8 +117,6 @@ pub struct AppGrid {
     stale: Cell<bool>,
     size: Cell<(usize, usize)>,
     closing: Rc<Cell<bool>>,
-    home: Cell<bool>,
-    heard_home: RefCell<Option<glib::JoinHandle<()>>>,
     folders: Option<gio::Settings>,
     shown_listener: RefCell<Option<ShownListener>>,
 }
@@ -237,8 +230,6 @@ impl AppGrid {
             stale: Cell::new(true),
             size: Cell::new((0, 0)),
             closing: Rc::default(),
-            home: Cell::new(false),
-            heard_home: RefCell::default(),
             folders: folders::settings(),
             shown_listener: RefCell::default(),
             shell: Rc::clone(shell),
@@ -246,7 +237,6 @@ impl AppGrid {
         grid.glaze(backdrop.upcast_ref());
         grid.connect(shell);
         grid.add_actions();
-        grid.follow_tablet();
         grid
     }
 
@@ -406,9 +396,8 @@ impl AppGrid {
         });
     }
 
-    /// Whether it is open over everything: the home screen does not count.
     pub fn shown(&self) -> bool {
-        self.window.is_visible() && !self.closing.get() && !self.home.get()
+        self.window.is_visible() && !self.closing.get()
     }
 
     /// Runs `listener` as it opens, with true, and as it closes.
@@ -422,15 +411,8 @@ impl AppGrid {
         }
     }
 
-    /// Opens it or closes it; as the home screen, goes home.
     pub fn toggle(self: &Rc<Self>, monitor: Option<&gdk::Monitor>) {
-        if self.home.get() {
-            glib::spawn_future_local(async {
-                if let Err(error) = session::ask_meridian(&["action", "home"]).await {
-                    tracing::warn!("meridian was not asked to go home: {error}");
-                }
-            });
-        } else if self.shown() {
+        if self.shown() {
             self.close();
         } else {
             self.open(monitor);
@@ -476,17 +458,7 @@ impl AppGrid {
         self.close_folder_now();
     }
 
-    /// Closes it; the home screen closes its open folder, or ends the
-    /// search, instead.
     pub fn close(self: &Rc<Self>) {
-        if self.home.get() {
-            if self.folder_shown.get() {
-                self.close_folder();
-            } else {
-                self.search.set_text("");
-            }
-            return;
-        }
         if !self.shown() {
             return;
         }
@@ -505,115 +477,6 @@ impl AppGrid {
                 grid.tell_shown(false);
             }
         });
-    }
-
-    fn follow_tablet(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        self.shell.tablet.follow(move |on| {
-            if let Some(grid) = weak.upgrade() {
-                grid.be_home(on);
-            }
-        });
-        // Gone home to, the home screen is back at its start.
-        let weak = Rc::downgrade(self);
-        let heard = session::follow_meridian(&["home"], move |event| {
-            if event["event"] == "home"
-                && let Some(grid) = weak.upgrade()
-                && grid.home.get()
-            {
-                grid.search.set_text("");
-                if grid.folder_shown.get() {
-                    grid.close_folder();
-                }
-                grid.show_page(0, true);
-            }
-        });
-        self.heard_home.replace(Some(heard));
-        if self.shell.tablet.on() {
-            self.be_home(true);
-        }
-        // The home screen's pages are laid out again as its display turns,
-        // and it moves as displays come and go.
-        let Some(display) = gdk::Display::default() else {
-            return;
-        };
-        let weak = Rc::downgrade(self);
-        let follow = move |monitor: &gdk::Monitor| {
-            let weak = weak.clone();
-            monitor.connect_geometry_notify(move |monitor| {
-                if let Some(grid) = weak.upgrade()
-                    && grid.home.get()
-                    && home_monitor().as_ref() == Some(monitor)
-                {
-                    grid.lay_out(Some(monitor));
-                }
-            });
-        };
-        let monitors = display.monitors();
-        monitors
-            .iter::<gdk::Monitor>()
-            .flatten()
-            .for_each(|monitor| follow(&monitor));
-        let weak = Rc::downgrade(self);
-        monitors.connect_items_changed(move |monitors, at, _, added| {
-            (at..at + added)
-                .filter_map(|index| monitors.item(index).and_downcast::<gdk::Monitor>())
-                .for_each(|monitor| follow(&monitor));
-            if let Some(grid) = weak.upgrade()
-                && grid.home.get()
-            {
-                grid.lay_out(home_monitor().as_ref());
-            }
-        });
-    }
-
-    fn be_home(self: &Rc<Self>, home: bool) {
-        if self.home.get() == home {
-            return;
-        }
-        if self.shown() {
-            self.shell.overlays.closed(OVERLAY);
-            self.tell_shown(false);
-        }
-        self.home.set(home);
-        self.closing.set(false);
-        self.bare(home);
-        let (layer, keys) = if home {
-            (Layer::Bottom, KeyboardMode::OnDemand)
-        } else {
-            (Layer::Overlay, KeyboardMode::Exclusive)
-        };
-        for window in [&self.window, &self.folder_window] {
-            window.set_layer(layer);
-            window.set_keyboard_mode(keys);
-        }
-        if !home {
-            self.unfold.stop();
-            self.unfold.set(false);
-            self.window.set_visible(false);
-            self.folder_window.set_visible(false);
-            return;
-        }
-        self.lay_out(home_monitor().as_ref());
-        self.window.present();
-        if let Some(surface) = self.window.surface() {
-            surface.set_input_region(None);
-        }
-        self.unfold.to(true, || ());
-    }
-
-    fn bare(&self, bare: bool) {
-        let Some(backdrop) = self.root.child() else {
-            return;
-        };
-        if bare {
-            self.shell.glass.unmake(&backdrop);
-        } else {
-            self.shell
-                .glass
-                .make(&backdrop, Corners::Radius(0), Tier::Backdrop);
-        }
-        backdrop.set_opacity(if bare { 0.0 } else { 1.0 });
     }
 
     fn list_apps(&self) {
@@ -1034,21 +897,6 @@ impl AppGrid {
         }
         self.close();
     }
-}
-
-fn home_monitor() -> Option<gdk::Monitor> {
-    const BUILT_IN: [&str; 3] = ["eDP", "LVDS", "DSI"];
-    let monitors: Vec<gdk::Monitor> = gdk::Display::default()?
-        .monitors()
-        .iter::<gdk::Monitor>()
-        .flatten()
-        .collect();
-    let built_in = monitors.iter().find(|monitor| {
-        monitor
-            .connector()
-            .is_some_and(|connector| BUILT_IN.iter().any(|prefix| connector.starts_with(prefix)))
-    });
-    built_in.or(monitors.first()).cloned()
 }
 
 fn window_over_all(application: &adw::Application, namespace: &str) -> gtk::Window {

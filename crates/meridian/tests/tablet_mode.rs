@@ -10,7 +10,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
 };
 
-use support::{BACKGROUND, Heard, Session, Solid, close_to, frame, solid::Layered, wait_until};
+use support::{Heard, Session, Solid, close_to, frame, solid::Layered, wait_until};
 
 fn tablet_mode(session: &Session) -> bool {
     match session.request(Request::TabletMode) {
@@ -202,7 +202,7 @@ fn dialogs_and_windows_of_one_size_keep_their_own_in_tablet_mode() {
 }
 
 #[test]
-fn the_desktop_icons_are_out_of_sight_in_tablet_mode() {
+fn the_desktop_icons_stay_in_tablet_mode() {
     const ICONS: u32 = 0x30A040;
     let session = Session::start();
     let icons = session.open(
@@ -221,8 +221,6 @@ fn the_desktop_icons_are_out_of_sight_in_tablet_mode() {
     let at = |session: &Session| session.screenshot().pixel(50, 320);
     assert!(close_to(at(&session), [0x30, 0xA0, 0x40]), "no icons");
     hold_tablet_mode(&session, true);
-    assert!(close_to(at(&session), BACKGROUND), "the icons shown");
-    hold_tablet_mode(&session, false);
     assert!(close_to(at(&session), [0x30, 0xA0, 0x40]), "the icons gone");
 }
 

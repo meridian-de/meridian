@@ -101,7 +101,7 @@
       </choices>
       <default>'auto'</default>
       <summary>Tablet mode</summary>
-      <description>Automatic follows the device: a convertible's hinge, or a tablet with no keyboard attached. On or off holds it there. In tablet mode every window is maximized, the app grid is the home screen, and the edges of the touchscreen go home and back.</description>
+      <description>Automatic follows the device: a convertible's hinge, or a tablet with no keyboard attached. On or off holds it there. In tablet mode every window is maximized, and the edges of the touchscreen go home and back.</description>
     </key>
     <key name="rotation-locked" type="b">
       <default>false</default>

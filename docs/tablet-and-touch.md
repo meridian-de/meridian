@@ -3,9 +3,8 @@
 Meridian works on a touchscreen as well as with a mouse. A finger on an app
 reaches it as a touch, and the edges of the screen answer swipes. On a
 tablet, or a convertible folded back, tablet mode turns the desktop into one
-made for fingers: every window fills the screen, the app grid is the home
-screen, the screen turns with the device, and the on-screen keyboard comes up
-for any text field.
+made for fingers: every window fills the screen, the screen turns with the
+device, and the on-screen keyboard comes up for any text field.
 
 ## Tablet mode
 
@@ -22,11 +21,8 @@ In tablet mode:
 
 - Every app window is maximized, and put back as it was when tablet mode ends.
   Dialogs, pictures in picture and windows of a single size keep their size.
-- The app grid is the home screen, its icons on the bare wallpaper, under the
-  windows and always there, on the built-in display (or the first one, with
-  none built in). Going home moves the windows aside to show it, and they come
-  back when tablet mode ends.
-- The desktop's icons are hidden.
+- Going home moves the windows aside to show the desktop, and they come back
+  when tablet mode ends.
 - The built-in display turns with the device, unless the rotation lock holds
   it (see below).
 - The on-screen keyboard comes up for every text field that comes into use,
@@ -153,8 +149,8 @@ accelerometer tells it, through iio-sensor-proxy on the system bus. With no
 built-in display, the only display turns instead. The picture from before
 stays where it was while the apps lay themselves out for the new orientation,
 then fades into it. Fingers on the touchscreen, and a pen drawing on the
-screen itself, turn with the display, and the keyboard and the home screen lay
-out their keys and pages for it. The accelerometer is only read while it can
+screen itself, turn with the display, and the keyboard lays out its keys for
+it. The accelerometer is only read while it can
 turn the display.
 
 The Rotation Lock tile in the Control Center holds the screen as it is, turned

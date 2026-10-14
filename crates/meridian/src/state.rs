@@ -324,8 +324,7 @@ pub struct Shell {
     /// let go of, fading out.
     pub switcher: Option<Switcher>,
     pub switcher_leaving: Option<Switcher>,
-    /// In tablet mode: windows fill their displays, and the app grid takes
-    /// the desktop icons' place.
+    /// In tablet mode: windows fill their displays.
     pub tablet: bool,
     pub on_screen_keyboard: crate::on_screen_keyboard::OnScreenKeyboard,
     /// The arrow a finger going back from a side draws.

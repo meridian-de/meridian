@@ -50,8 +50,8 @@ rather than left to chance.
 - A [settings app](docs/settings.md) covering displays, Wi-Fi, Bluetooth,
   Tailscale, sound per app, power, input, appearance and the rest.
 - A [tablet mode](docs/tablet-and-touch.md) that follows the device: windows
-  fill the screen, the app grid is home, the screen turns with the device, and
-  an on-screen keyboard in your own layouts can float or split.
+  fill the screen, the screen turns with the device, and an on-screen keyboard
+  in your own layouts can float or split.
 
 ### Windows
 

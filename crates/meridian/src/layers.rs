@@ -216,14 +216,9 @@ impl Shell {
     }
 
     /// Whether the layer surfaces of `namespace` are out of sight and reach:
-    /// the desktop icons in tablet mode, where the app grid is the desktop,
-    /// and the on-screen keyboard while it is down.
+    /// the on-screen keyboard while it is down.
     pub fn layer_hidden(&self, namespace: &str) -> bool {
-        match namespace {
-            crate::desktop_icons::NAMESPACE => self.tablet,
-            on_screen_keyboard::NAMESPACE => self.on_screen_keyboard.down(Instant::now()),
-            _ => false,
-        }
+        namespace == on_screen_keyboard::NAMESPACE && self.on_screen_keyboard.down(Instant::now())
     }
 
     /// How far below its place a layer surface `height` tall is drawn and
@@ -386,9 +381,8 @@ impl State {
             layer.layer_surface().send_configure();
         }
         // Show Apps opened over the overview takes its place: the overview
-        // closes under it. As the home screen, under the windows, it stays.
+        // closes under it.
         if layer.namespace().starts_with("app-grid")
-            && layer.layer() == Layer::Overlay
             && has_buffer(surface)
             && self.overview_active()
         {

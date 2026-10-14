@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-13 16:15+0300\n"
+"POT-Creation-Date: 2026-10-14 08:34+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -22,7 +22,7 @@ msgstr ""
 #: crates/meridian-settings/src/shortcuts.rs:187
 #: crates/meridian-settings/src/window.rs:171
 #: crates/meridian-settings/ui/search.blp:6
-#: crates/meridian-shell/src/app_grid.rs:195
+#: crates/meridian-shell/src/app_grid.rs:187
 #: crates/meridian-shell/src/panel/applets.rs:76
 #: crates/meridian-shell/src/search.rs:136
 #: crates/meridian-shell/src/search_card.rs:171
@@ -108,7 +108,7 @@ msgstr ""
 #: crates/meridian-settings/ui/notifications.blp:95
 #: crates/meridian-settings/ui/shortcuts.blp:41
 #: crates/meridian-settings/ui/sound.blp:189
-#: crates/meridian-shell/src/app_grid.rs:1119
+#: crates/meridian-shell/src/app_grid.rs:961
 msgid "Apps"
 msgstr ""
 
@@ -399,23 +399,23 @@ msgstr ""
 msgid "Done"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:83
+#: crates/meridian-keyboard/src/keys/toolbar.rs:82
 msgid "Docked"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:84
+#: crates/meridian-keyboard/src/keys/toolbar.rs:83
 msgid "Floating"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:85
+#: crates/meridian-keyboard/src/keys/toolbar.rs:84
 msgid "Split"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:86
+#: crates/meridian-keyboard/src/keys/toolbar.rs:85
 msgid "One-Handed"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:118
+#: crates/meridian-keyboard/src/keys/toolbar.rs:117
 msgid "Keyboard Mode"
 msgstr ""
 
@@ -1697,7 +1697,7 @@ msgstr ""
 #: crates/meridian-settings/src/notifications.rs:17
 #: crates/meridian-settings/src/window.rs:142
 #: crates/meridian-shell/src/control_center/notifications.rs:254
-#: crates/meridian-shell/src/control_center/notifications.rs:1553
+#: crates/meridian-shell/src/control_center/notifications.rs:1570
 #: crates/meridian-shell/src/search.rs:112
 msgid "Notifications"
 msgstr ""
@@ -1874,13 +1874,13 @@ msgid "Under a minute"
 msgstr ""
 
 #: crates/meridian-settings/src/screen_time.rs:316
-#: crates/meridian-shell/src/control_center/notifications.rs:1941
+#: crates/meridian-shell/src/control_center/notifications.rs:1958
 #, rust-format
 msgid "{minutes} min"
 msgstr ""
 
 #: crates/meridian-settings/src/screen_time.rs:317
-#: crates/meridian-shell/src/control_center/notifications.rs:1942
+#: crates/meridian-shell/src/control_center/notifications.rs:1959
 #, rust-format
 msgid "{hours} h"
 msgstr ""
@@ -4238,7 +4238,7 @@ msgid "Pin to Dock"
 msgstr ""
 
 #: crates/meridian-shell/src/clipboard_history.rs:65
-#: crates/meridian-shell/src/control_center/notifications.rs:1560
+#: crates/meridian-shell/src/control_center/notifications.rs:1577
 msgid "Clear All"
 msgstr ""
 
@@ -4357,20 +4357,20 @@ msgstr ""
 msgid "Mobile"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center/notifications.rs:749
+#: crates/meridian-shell/src/control_center/notifications.rs:756
 msgid "Open Link"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center/notifications.rs:751
+#: crates/meridian-shell/src/control_center/notifications.rs:758
 #, rust-format
 msgid "Open {place}"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center/notifications.rs:814
+#: crates/meridian-shell/src/control_center/notifications.rs:815
 msgid "Reply"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center/notifications.rs:823
+#: crates/meridian-shell/src/control_center/notifications.rs:824
 msgid "Send"
 msgstr ""
 
@@ -4379,31 +4379,31 @@ msgstr ""
 msgid "Copy {code}"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center/notifications.rs:902
+#: crates/meridian-shell/src/control_center/notifications.rs:900
 msgid "Copied"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center/notifications.rs:941
+#: crates/meridian-shell/src/control_center/notifications.rs:939
 msgid "Dismiss"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center/notifications.rs:1634
+#: crates/meridian-shell/src/control_center/notifications.rs:1651
 msgid "Show Less"
 msgstr ""
 
-#: crates/meridian-shell/src/control_center/notifications.rs:1637
+#: crates/meridian-shell/src/control_center/notifications.rs:1654
 #, rust-format
 msgid "{count} More from {app}"
 msgid_plural "{count} More from {app}"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/meridian-shell/src/control_center/notifications.rs:1940
+#: crates/meridian-shell/src/control_center/notifications.rs:1957
 msgid "now"
 msgstr ""
 
 #. Translators: a day of the year, as strftime writes it.
-#: crates/meridian-shell/src/control_center/notifications.rs:1945
+#: crates/meridian-shell/src/control_center/notifications.rs:1962
 msgid "%b %-d"
 msgstr ""
 
@@ -5223,8 +5223,7 @@ msgstr ""
 msgid ""
 "Automatic follows the device: a convertible's hinge, or a tablet with no "
 "keyboard attached. On or off holds it there. In tablet mode every window is "
-"maximized, the app grid is the home screen, and the edges of the touchscreen "
-"go home and back."
+"maximized, and the edges of the touchscreen go home and back."
 msgstr ""
 
 #: data/org.meridian.behaviour.gschema.xml:108

@@ -2702,112 +2702,15 @@ const TOOLS: (i32, i32) = (212, 360);
 const TOOLS_ALPHA: (i32, i32) = (721, 605);
 const TOOLS_BETA: (i32, i32) = (879, 605);
 
-fn app_grid_layer(dock: &Dock) -> Option<String> {
-    dock.session
-        .compositor()
-        .layers()
-        .into_iter()
-        .find(|layer| layer.namespace == "app-grid")
-        .map(|layer| layer.layer)
-}
-
-const WALLPAPER: u32 = 0xd0_d0_d0;
-
-fn home_shown(dock: &Dock) -> bool {
-    let shot = dock.screenshot();
-    (-48..48).step_by(4).any(|dx| {
-        (-48..48)
-            .step_by(4)
-            .any(|dy| !close_to(shot.pixel(TOOLS.0 + dx, TOOLS.1 + dy), WALLPAPER, 40))
-    })
-}
-
-fn go_tablet(dock: &Dock) {
-    dock.gsettings("org.meridian.behaviour", "tablet-mode", "on");
-    wait_until("the home screen under the windows", || {
-        app_grid_layer(dock).as_deref() == Some("bottom")
+#[test]
+fn a_folder_s_icon_without_glass_is_a_card() {
+    let dock =
+        Dock::start_with(in_a_folder(tall()).setting("org/meridian/appearance", "glass", "false"));
+    open_grid(&dock);
+    wait_until("the folder's icon", || {
+        // Its bottom right, where a folder of two shows no app.
+        close_to(dock.screenshot().pixel(TOOLS.0 + 30, TOOLS.1 + 20), CARD, 6)
     });
-    wait_until("the apps shown", || home_shown(dock));
-    dock.settle();
-}
-
-#[test]
-fn in_tablet_mode_the_apps_are_the_home_screen_under_the_windows() {
-    let dock = with_a_folder();
-    let compositor = dock.session.compositor();
-    go_tablet(&dock);
-
-    let (_alpha, window) = dock.open(ALPHA);
-    wait_until("the window maximized", || dock.info(window.id).maximized);
-    dock.settle();
-    let covered = dock.screenshot().pixel(TOOLS.0, TOOLS.1);
-    compositor.chord(&["Super_L", "a"]);
-    wait_until("the window put aside", || {
-        dock.screenshot().pixel(TOOLS.0, TOOLS.1) != covered && home_shown(&dock)
-    });
-    assert_eq!(app_grid_layer(&dock).as_deref(), Some("bottom"));
-
-    dock.gsettings("org.meridian.behaviour", "tablet-mode", "off");
-    wait_until("the home screen gone", || app_grid_layer(&dock).is_none());
-}
-
-#[test]
-fn the_home_screen_s_icons_lie_on_the_bare_wallpaper_glass_or_not() {
-    for glass in [true, false] {
-        let dock = Dock::start_with(in_a_folder(tall()).setting(
-            "org/meridian/appearance",
-            "glass",
-            &glass.to_string(),
-        ));
-        go_tablet(&dock);
-        let beside = dock.screenshot().pixel(40, dock.height / 2);
-        assert!(
-            close_to(beside, WALLPAPER, 6),
-            "with glass {glass}: {:06x} beside the icons",
-            color_of(beside)
-        );
-        // Out of tablet mode, the grid covers the wallpaper again.
-        dock.gsettings("org.meridian.behaviour", "tablet-mode", "off");
-        wait_until("the home screen gone", || app_grid_layer(&dock).is_none());
-        open_grid(&dock);
-    }
-}
-
-#[test]
-fn the_home_screen_is_on_the_display_built_in() {
-    let dock = with_a_folder();
-    let built_in = dock.session.compositor().plug("eDP-1");
-    dock.gsettings("org.meridian.behaviour", "tablet-mode", "on");
-    wait_until("the home screen on the display built in", || {
-        dock.session.compositor().layers().iter().any(|layer| {
-            layer.namespace == "app-grid"
-                && layer.output == built_in.name
-                && layer.width == built_in.width
-        })
-    });
-}
-
-#[test]
-fn a_folder_s_icon_on_the_home_screen_is_glass() {
-    for glass in [true, false] {
-        let dock = Dock::start_with(in_a_folder(tall()).setting(
-            "org/meridian/appearance",
-            "glass",
-            &glass.to_string(),
-        ));
-        go_tablet(&dock);
-        wait_until(&format!("with glass {glass}, the folder's icon"), || {
-            let shot = dock.screenshot();
-            // Its bottom right, where a folder of two shows no app.
-            let icon = shot.pixel(TOOLS.0 + 30, TOOLS.1 + 20);
-            let wanted = if glass {
-                color_of(shot.pixel(dock.width / 2 + 100, 16))
-            } else {
-                CARD
-            };
-            close_to(icon, wanted, 6)
-        });
-    }
 }
 
 #[test]
@@ -3499,28 +3402,6 @@ fn the_dots_go_while_what_is_found_shows() {
         dock.session.compositor().key("BackSpace", KeyAction::Tap);
     }
     wait_until("the dots back", || dots_shown(&dock));
-}
-
-#[test]
-fn a_tap_beside_the_home_screen_s_icons_keeps_its_page_and_going_home_turns_back() {
-    let dock = two_pages();
-    go_tablet(&dock);
-    let compositor = dock.session.compositor();
-    flick(&dock, tile(0, 1).1);
-    compositor.tap_touch(800, 1000);
-    dock.settle();
-    compositor.tap_touch(TOOLS.0, TOOLS.1);
-    dock.wait_launched("00page32");
-    // Searched for, and gone home from: the first page, nothing searched.
-    compositor.tap_touch(800, 65);
-    compositor.type_text("page39");
-    dock.settle();
-    compositor.chord(&["Super_L", "a"]);
-    pause(500);
-    dock.settle();
-    compositor.tap_touch(TOOLS.0, TOOLS.1);
-    dock.wait_launched("00page00");
-    assert_eq!(dock.launches("00page39"), 0, "what was found stayed");
 }
 
 #[test]
