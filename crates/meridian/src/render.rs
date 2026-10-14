@@ -165,11 +165,11 @@ impl Place {
 }
 
 /// The ids a card Meridian draws itself is drawn by: its fill, which its
-/// glass goes under, its rim and shines, and its shadow.
+/// glass goes under, its rim, and its shadow.
 #[derive(Debug)]
 pub struct CardIds {
     pub fill: Id,
-    pub rims: [Id; 3],
+    pub rim: Id,
     pub shadow: SliceIds,
 }
 
@@ -177,7 +177,7 @@ impl CardIds {
     pub fn new() -> Self {
         Self {
             fill: Id::new(),
-            rims: std::array::from_fn(|_| Id::new()),
+            rim: Id::new(),
             shadow: std::array::from_fn(|_| Id::new()),
         }
     }
@@ -693,13 +693,7 @@ impl Painter<'_> {
         if glass {
             self.card_shadow(&snapping.shadow_ids, preview, CORNER_RADIUS, opacity);
             let tint = CardGlass::for_look(self.look).tint;
-            self.glass_pane(
-                (&snapping.id, &snapping.rim_ids),
-                area,
-                radii,
-                tint,
-                opacity,
-            );
+            self.glass_pane((&snapping.id, &snapping.rim_id), area, radii, tint, opacity);
             return;
         }
         let [r, g, b, _] = self.look.accent;
@@ -788,7 +782,7 @@ impl Painter<'_> {
             let radii = Radii::all(switcher::HIGHLIGHT_RADIUS);
             let tint = CardGlass::for_look(self.look).selected;
             if glass {
-                let ids = (&switcher.highlight_id, &switcher.highlight_rim_ids);
+                let ids = (&switcher.highlight_id, &switcher.highlight_rim_id);
                 self.glass_pane(ids, area, radii, tint, alpha);
             } else {
                 self.elements.push(OutputElement::Shape(RoundedRect::new(
@@ -889,9 +883,9 @@ impl Painter<'_> {
         let radii = Radii::all(radius);
         if glass {
             let tint = CardGlass::for_look(self.look).tint;
-            self.glass_pane((&ids.fill, &ids.rims), area, radii, tint, alpha);
+            self.glass_pane((&ids.fill, &ids.rim), area, radii, tint, alpha);
         } else {
-            self.plain_card((&ids.fill, &ids.rims), area, radii, alpha);
+            self.plain_card((&ids.fill, &ids.rim), area, radii, alpha);
         }
     }
 
@@ -921,7 +915,7 @@ impl Painter<'_> {
 
     fn plain_card(
         &mut self,
-        (fill_id, rims): (&Id, &[Id; 3]),
+        (fill_id, rim): (&Id, &Id),
         area: Rectangle<f64, Logical>,
         radii: Radii,
         alpha: f32,
@@ -929,7 +923,7 @@ impl Painter<'_> {
         let look = CardGlass::for_look(self.look);
         self.elements.push(OutputElement::Shape(
             RoundedRect::new(
-                rims[0].clone(),
+                rim.clone(),
                 &self.assets.shaders,
                 area,
                 look.plain_rim,
@@ -950,21 +944,24 @@ impl Painter<'_> {
 
     fn glass_pane(
         &mut self,
-        (tint_id, rims): (&Id, &[Id; 3]),
+        (tint_id, rim_id): (&Id, &Id),
         area: Rectangle<f64, Logical>,
         radii: Radii,
         tint: [f32; 4],
         alpha: f32,
     ) {
         let rim = CardGlass::for_look(self.look).rim;
-        // All round, then moved down and up by a pixel.
-        let insets = [[1.0; 4], [0.0, 1.0, 0.0, -1.0], [0.0, -1.0, 0.0, 1.0]];
-        for ((id, color), inset) in rims.iter().zip(rim).zip(insets) {
-            self.elements.push(OutputElement::Shape(
-                RoundedRect::new(id.clone(), &self.assets.shaders, area, color, radii, alpha)
-                    .hollowed(inset),
-            ));
-        }
+        self.elements.push(OutputElement::Shape(
+            RoundedRect::new(
+                rim_id.clone(),
+                &self.assets.shaders,
+                area,
+                rim,
+                radii,
+                alpha,
+            )
+            .hollowed([1.0; 4]),
+        ));
         self.elements.push(OutputElement::Shape(RoundedRect::new(
             tint_id.clone(),
             &self.assets.shaders,
@@ -1097,9 +1094,9 @@ impl Painter<'_> {
         let radii = Radii::all(radius);
         if glass {
             let tint = CardGlass::for_look(self.look).tint;
-            self.glass_pane((&ids.tint, &ids.rims), card, radii, tint, 1.0);
+            self.glass_pane((&ids.tint, &ids.rim), card, radii, tint, 1.0);
         } else {
-            self.plain_card((&ids.tint, &ids.rims), card, radii, 1.0);
+            self.plain_card((&ids.tint, &ids.rim), card, radii, 1.0);
         }
     }
 

@@ -374,6 +374,10 @@ fn glaze(
         OutputElement::Bounded(bounded) => Some(bounded.bounds()),
         _ => None,
     };
+    let bound = |element| match bounds {
+        Some(bounds) => OutputElement::Bounded(Bounded::new(element, bounds)),
+        None => element,
+    };
     // Topmost first, and a shape added later is over those before it.
     let panes: Vec<OutputElement> = placed
         .iter()
@@ -391,15 +395,11 @@ fn glaze(
                 clarity: clarity as f32,
                 white,
             });
-            match bounds {
-                Some(bounds) => OutputElement::Bounded(Bounded::new(pane, bounds)),
-                None => pane,
-            }
+            bound(pane)
         })
         .collect();
-    let at = index + 1;
     let added = panes.len();
-    elements.splice(at..at, panes);
+    elements.splice(index + 1..=index, panes);
     added
 }
 

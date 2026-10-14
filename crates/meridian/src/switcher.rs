@@ -57,8 +57,8 @@ pub struct Switcher {
     pub title: Option<Title>,
     pub card: CardIds,
     pub highlight_id: Id,
-    /// Of the highlight's rim on glass, and the shine at its top and bottom.
-    pub highlight_rim_ids: [Id; 3],
+    /// Of the highlight's rim on glass.
+    pub highlight_rim_id: Id,
 }
 
 /// A window's picture in the row.
@@ -174,7 +174,7 @@ impl State {
             title: None,
             card: CardIds::new(),
             highlight_id: Id::new(),
-            highlight_rim_ids: [Id::new(), Id::new(), Id::new()],
+            highlight_rim_id: Id::new(),
         });
         self.title_switcher();
     }

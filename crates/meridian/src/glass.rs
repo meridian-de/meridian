@@ -38,9 +38,8 @@ const DEFAULT_FROST: u32 = 4;
 pub struct CardGlass {
     /// Premultiplied.
     pub tint: [f32; 4],
-    /// Premultiplied: its rim, and the shine inside it along the top and
-    /// the bottom.
-    pub rim: [[f32; 4]; 3],
+    /// Premultiplied: its rim all round.
+    pub rim: [f32; 4],
     /// Premultiplied: the tint of a part on it selected, its text's color
     /// at 0.1.
     pub selected: [f32; 4],
@@ -58,7 +57,7 @@ impl CardGlass {
             Self {
                 // #1c1c20 at 0.15.
                 tint: [0.0165, 0.0165, 0.0188, 0.15],
-                rim: [[0.12; 4], [0.2; 4], [0.05; 4]],
+                rim: [0.12; 4],
                 selected: [0.1, 0.1, 0.1, 0.1],
                 contrast: Contrast::Dark,
                 // #36363a and #424247.
@@ -71,8 +70,8 @@ impl CardGlass {
             Self {
                 // #fbfbfd at 0.05.
                 tint: [0.0492, 0.0492, 0.0496, 0.05],
-                // Black at 0.08, white at 0.5, none.
-                rim: [[0.0, 0.0, 0.0, 0.08], [0.5; 4], [0.0; 4]],
+                // Black at 0.08.
+                rim: [0.0, 0.0, 0.0, 0.08],
                 // #1c1c20 at 0.1.
                 selected: [0.011, 0.011, 0.0125, 0.1],
                 contrast: Contrast::Light,
@@ -393,7 +392,7 @@ mod tests {
             assert!(tinted[3] > plain[3] && tinted[3] < plain[3] + 0.2);
             assert!(tinted[1] > tinted[0] && tinted[1] > plain[1]);
         }
-        assert_eq!(plain.rim, tinted.rim);
+        assert_eq!(plain.rim.map(f32::to_bits), tinted.rim.map(f32::to_bits));
         assert_eq!(
             plain.plain.map(f32::to_bits),
             tinted.plain.map(f32::to_bits)

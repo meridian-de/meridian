@@ -211,23 +211,21 @@ fn the_glass_has_a_rim() {
     let _windows = three(&session);
     for dark in [true, false] {
         let shot = glass_switcher(&session, dark);
-        let rim = (207..=208)
-            .map(|y| lightness(shot.pixel(480, y)))
-            .max()
-            .unwrap_or(0);
-        let inside = lightness(shot.pixel(480, 214));
+        let rim = |rows: std::ops::RangeInclusive<i32>, x: i32| {
+            let rows = rows.map(|y| lightness(shot.pixel(x, y)));
+            if dark { rows.max() } else { rows.min() }.unwrap_or(0)
+        };
+        let past = |rim: i32, inside: i32| if dark { rim - inside } else { inside - rim };
+        let (rim_at, inside) = (rim(207..=208, 480), lightness(shot.pixel(480, 214)));
         assert!(
-            rim > inside + 30,
-            "the rim {rim}, inside {inside}, dark {dark}"
+            past(rim_at, inside) > 15,
+            "the rim {rim_at}, inside {inside}, dark {dark}"
         );
         // The highlight around the second picture is a pane of its own.
-        let highlight = (218..=220)
-            .map(|y| lightness(shot.pixel(SECOND.0, y)))
-            .max()
-            .unwrap_or(0);
+        let highlight = rim(218..=220, SECOND.0);
         let in_it = lightness(shot.pixel(SECOND.0, 224));
         assert!(
-            highlight > in_it + 20,
+            past(highlight, in_it) > 15,
             "the highlight's rim {highlight}, in it {in_it}, dark {dark}"
         );
     }

@@ -371,7 +371,7 @@ pub struct Snapping {
     /// The preview's, from frame to frame.
     pub id: Id,
     /// Its rim's and its shadow's, on glass.
-    pub rim_ids: [Id; 3],
+    pub rim_id: Id,
     pub shadow_ids: SliceIds,
     from: Rectangle<f64, Logical>,
     from_opacity: f64,
@@ -398,7 +398,7 @@ impl Snapping {
             snap,
             gaps,
             id: Id::new(),
-            rim_ids: [Id::new(), Id::new(), Id::new()],
+            rim_id: Id::new(),
             shadow_ids: std::array::from_fn(|_| Id::new()),
             from: frame.to_f64(),
             from_opacity: 0.0,

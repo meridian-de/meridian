@@ -77,7 +77,7 @@ pub struct Panel {
 #[derive(Debug, Clone)]
 pub struct PanelIds {
     pub tint: Id,
-    pub rims: [Id; 3],
+    pub rim: Id,
     pub shadow: SliceIds,
 }
 
@@ -85,7 +85,7 @@ impl PanelIds {
     fn new() -> Self {
         Self {
             tint: Id::new(),
-            rims: std::array::from_fn(|_| Id::new()),
+            rim: Id::new(),
             shadow: std::array::from_fn(|_| Id::new()),
         }
     }

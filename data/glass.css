@@ -82,7 +82,6 @@
     --glass-background: alpha(#1c1c20, 0.15);
     --glass-foreground: white;
     --glass-rim: alpha(white, 0.12);
-    --glass-shine: inset 0 1px alpha(white, 0.2), inset 0 -1px alpha(white, 0.05);
     --glass-depth: 0 0 transparent;
     /* A chosen control tints the glass it is set into, rather than hiding it. */
     --glass-accent: alpha(var(--accent-bg-color), 0.75);
@@ -93,18 +92,17 @@
                             var(--glass-tint, transparent) var(--glass-tint-amount, 0%));
     background-color: var(--glass-fill);
     color: var(--glass-foreground);
-    box-shadow: inset 0 0 0 1px var(--glass-rim), var(--glass-shine), var(--glass-depth);
+    box-shadow: inset 0 0 0 1px var(--glass-rim), var(--glass-depth);
 }
 .glass.light {
     --glass-background: alpha(#fbfbfd, 0.05);
     --glass-foreground: #1c1c20;
     /* White on light glass reads as a glare, not an edge. */
     --glass-rim: alpha(black, 0.08);
-    --glass-shine: inset 0 1px alpha(white, 0.5);
 }
-/* A control set into glass catches the light as the glass does. */
+/* A control set into glass has a rim as the glass does. */
 .glass-inset {
-    box-shadow: inset 0 0 0 1px alpha(white, 0.12), inset 0 1px alpha(white, 0.2);
+    box-shadow: inset 0 0 0 1px alpha(white, 0.12);
 }
 /* One filled at rest is filled lightly enough for the glass to show
    through it. One set in only while hovered or chosen keeps its fill, which
@@ -120,7 +118,7 @@
     --control-pressed: var(--plain-control-pressed);
 }
 .glass-inset.light {
-    box-shadow: inset 0 0 0 1px alpha(black, 0.05), inset 0 1px alpha(white, 0.35);
+    box-shadow: inset 0 0 0 1px alpha(black, 0.05);
 }
 .glass.glass-bar {
     --glass-depth: var(--shadow-bar);
@@ -166,7 +164,6 @@ list.boxed-list.dialog-list > row:last-child {
 .glass.glass-backdrop {
     --glass-background: alpha(#101014, 0.25);
     --glass-rim: transparent;
-    --glass-shine: inset 0 0 transparent;
 }
 .glass.glass-backdrop.light {
     --glass-background: alpha(#fbfbfd, 0.08);

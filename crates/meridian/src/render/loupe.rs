@@ -108,7 +108,7 @@ pub fn element(
 
 /// The loupe over text as `view` has it, on an output whose layout starts
 /// at `origin`, shown at `scale`, over what `elements` draw, frontmost
-/// first: the pill's rims, the text and its shadow. None where nothing
+/// first: the pill's rim, the text and its shadow. None where nothing
 /// could be drawn.
 pub fn text_elements(
     renderer: &mut GlesRenderer,
@@ -143,21 +143,18 @@ pub fn text_elements(
     );
     let mut shown = Vec::new();
     let card = CardGlass::for_look(look);
-    let rims: Vec<([f32; 4], [f64; 4])> = if glass {
-        // All round, then moved down and up by a pixel, as glass panes have.
-        card.rim
-            .into_iter()
-            .zip([[1.0; 4], [0.0, 1.0, 0.0, -1.0], [0.0, -1.0, 0.0, 1.0]])
-            .collect()
-    } else {
-        vec![(card.plain_rim, [1.0; 4])]
-    };
-    for ((color, inset), id) in rims.into_iter().zip(&ids.rims) {
-        shown.push(OutputElement::Shape(
-            RoundedRect::new(id.clone(), &assets.shaders, pill, color, radii, view.alpha)
-                .hollowed(inset),
-        ));
-    }
+    let rim = if glass { card.rim } else { card.plain_rim };
+    shown.push(OutputElement::Shape(
+        RoundedRect::new(
+            ids.rim.clone(),
+            &assets.shaders,
+            pill,
+            rim,
+            radii,
+            view.alpha,
+        )
+        .hollowed([1.0; 4]),
+    ));
     shown.push(OutputElement::Card(RoundedTexture::new(
         inner,
         texture,
