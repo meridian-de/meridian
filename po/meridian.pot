@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-14 08:34+0300\n"
+"POT-Creation-Date: 2026-10-14 08:56+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -82,7 +82,7 @@ msgid "Record"
 msgstr ""
 
 #: crates/meridian-applets/src/lib.rs:335
-#: crates/meridian-shell/src/clipboard_history.rs:59
+#: crates/meridian-shell/src/clipboard_history.rs:76
 #: crates/meridian-shell/src/panel/applets.rs:289
 msgid "Clipboard"
 msgstr ""
@@ -367,63 +367,74 @@ msgstr ""
 msgid "No one can log in"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:21
+#: crates/meridian-keyboard/src/clipboard.rs:41
+#: crates/meridian-shell/src/clipboard_history.rs:100
+msgid "Nothing copied yet"
+msgstr ""
+
+#: crates/meridian-keyboard/src/clipboard.rs:51
+#: crates/meridian-shell/src/clipboard_history.rs:82
+#: crates/meridian-shell/src/control_center/notifications.rs:1577
+msgid "Clear All"
+msgstr ""
+
+#: crates/meridian-keyboard/src/keys/toolbar.rs:22
 msgid "Resize"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:29
+#: crates/meridian-keyboard/src/keys/toolbar.rs:30
 #: crates/meridian-shell/src/emoji_picker.rs:85
 msgid "Emoji"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:40
-#: crates/meridian-shell/src/clipboard_history.rs:54
+#: crates/meridian-keyboard/src/keys/toolbar.rs:42
+#: crates/meridian-shell/src/clipboard_history.rs:71
 msgid "Clipboard History"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:44
+#: crates/meridian-keyboard/src/keys/toolbar.rs:54
 #: crates/meridian-shell/src/panel/tray.rs:711
 #: crates/meridian-shell/src/screenshot/bars.rs:216
 msgid "Hide"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:51
+#: crates/meridian-keyboard/src/keys/toolbar.rs:61
 #: crates/meridian-settings/ui/set-shortcut.blp:24
 #: crates/meridian-shell/src/control_center/edit_buttons.rs:34
 #: crates/meridian-shell/src/control_center/edit_buttons.rs:36
 msgid "Reset"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:58
+#: crates/meridian-keyboard/src/keys/toolbar.rs:68
 #: crates/meridian-shell/src/control_center.rs:555
 msgid "Done"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:82
+#: crates/meridian-keyboard/src/keys/toolbar.rs:93
 msgid "Docked"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:83
+#: crates/meridian-keyboard/src/keys/toolbar.rs:94
 msgid "Floating"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:84
+#: crates/meridian-keyboard/src/keys/toolbar.rs:95
 msgid "Split"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:85
+#: crates/meridian-keyboard/src/keys/toolbar.rs:96
 msgid "One-Handed"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:117
+#: crates/meridian-keyboard/src/keys/toolbar.rs:132
 msgid "Keyboard Mode"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:131
+#: crates/meridian-keyboard/src/keys/toolbar.rs:146
 msgid "Full Width"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:138
+#: crates/meridian-keyboard/src/keys/toolbar.rs:153
 msgid "Other Side"
 msgstr ""
 
@@ -4235,15 +4246,6 @@ msgstr ""
 
 #: crates/meridian-shell/src/apps.rs:302
 msgid "Pin to Dock"
-msgstr ""
-
-#: crates/meridian-shell/src/clipboard_history.rs:65
-#: crates/meridian-shell/src/control_center/notifications.rs:1577
-msgid "Clear All"
-msgstr ""
-
-#: crates/meridian-shell/src/clipboard_history.rs:83
-msgid "Nothing copied yet"
 msgstr ""
 
 #: crates/meridian-shell/src/color_picker.rs:64
