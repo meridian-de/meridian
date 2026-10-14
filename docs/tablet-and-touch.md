@@ -105,7 +105,9 @@ button to resize it, the smiley, the clipboard and the arrow down.
 - **The smiley** turns to a page of emoji, the ones picked last first, with a
   button for each group along the bottom. The emoji picked are kept alike with
   the shell's emoji picker.
-- **The clipboard** opens the clipboard history.
+- **The clipboard** turns to a page of what was copied, the shell's clipboard
+  history, newest first: an entry tapped is typed, and Clear All forgets them.
+  While the session is locked the page stays empty.
 
 ### Swipes on the keys
 

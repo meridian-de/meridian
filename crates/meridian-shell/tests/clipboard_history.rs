@@ -1,7 +1,7 @@
 //! The clipboard history, shown on Super+V, and what choosing in it puts
 //! back on the clipboard.
 
-use meridian_testing::{Client, Copier, KeyAction, Session, wait_until};
+use meridian_testing::{Client, Copier, KeyAction, Locker, Locking, Session, wait_until};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 const CARD: [u8; 3] = [0x36, 0x36, 0x3A];
@@ -80,6 +80,44 @@ impl History {
                 .is_ok_and(|pasted| pasted.stdout == text.as_bytes())
         });
     }
+}
+
+fn entries(session: &Session) -> Vec<String> {
+    session
+        .session_bus()
+        .connect()
+        .call_sync(
+            Some("org.meridian.Shell"),
+            "/org/meridian/Shell/ClipboardHistory",
+            "org.meridian.ClipboardHistory",
+            "Entries",
+            None,
+            Some(glib::VariantTy::new("(as)").expect("a type")),
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .expect("the entries")
+        .get::<(Vec<String>,)>()
+        .expect("a list")
+        .0
+}
+
+#[test]
+fn what_was_copied_is_read_over_d_bus_newest_first_but_not_while_locked() {
+    let history = History::start();
+    history.copy("first");
+    history.copy("second");
+    assert_eq!(entries(&history.session), ["second", "first"]);
+    let locker = Locker::lock(history.session.compositor(), 0x00_00_00);
+    locker.wait_for(Locking::Locked);
+    wait_until("nothing told while locked", || {
+        entries(&history.session).is_empty()
+    });
+    locker.unlock();
+    wait_until("told again once unlocked", || {
+        entries(&history.session).len() == 2
+    });
 }
 
 #[test]

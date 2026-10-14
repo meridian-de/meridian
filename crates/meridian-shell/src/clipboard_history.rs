@@ -3,6 +3,10 @@
 //! is shown in a card at the pointer, where Enter or a click puts an entry
 //! back on the clipboard, Delete forgets it, and Escape or a click anywhere
 //! else closes it. An entry that is a color has a dot of it.
+//!
+//! The on-screen keyboard reads it over D-Bus, `Entries` newest first and
+//! `Changed` as they change, for a page of its own; none while the session
+//! is locked, as the keyboard shows over the lock screen too.
 
 mod color;
 
@@ -31,6 +35,15 @@ const KEPT: usize = 25;
 const WIDTH: i32 = 480;
 const LIST_HEIGHT: i32 = 420;
 const SHOWN_CHARS: usize = 300;
+const PATH: &str = "/org/meridian/Shell/ClipboardHistory";
+const INTERFACE: &str = "org.meridian.ClipboardHistory";
+const INTROSPECTION: &str = r#"<node>
+  <interface name="org.meridian.ClipboardHistory">
+    <method name="Entries"><arg type="as" direction="out"/></method>
+    <method name="Clear"/>
+    <signal name="Changed"/>
+  </interface>
+</node>"#;
 
 pub struct ClipboardHistory {
     shell: Rc<Shell>,
@@ -41,6 +54,9 @@ pub struct ClipboardHistory {
     empty: gtk::Label,
     unfold: Unfold,
     closing: Rc<Cell<bool>>,
+    locked: Cell<bool>,
+    heard_lock: RefCell<Option<glib::JoinHandle<()>>>,
+    served: RefCell<Option<(gio::DBusConnection, gio::RegistrationId)>>,
 }
 
 impl ClipboardHistory {
@@ -101,6 +117,9 @@ impl ClipboardHistory {
             entries: RefCell::default(),
             unfold,
             closing: Rc::default(),
+            locked: Cell::new(false),
+            heard_lock: RefCell::default(),
+            served: RefCell::default(),
             window,
             card,
             list,
@@ -119,7 +138,81 @@ impl ClipboardHistory {
             }
         });
         application.add_action(&action);
+        history.serve(application);
         history
+    }
+
+    fn serve(self: &Rc<Self>, application: &adw::Application) {
+        let weak = Rc::downgrade(self);
+        let heard = session::follow_meridian(&["lock"], move |event| {
+            if event["event"] == "lock"
+                && let Some(history) = weak.upgrade()
+            {
+                history.locked.set(event["locked"] == true);
+                history.tell_changed();
+            }
+        });
+        self.heard_lock.replace(Some(heard));
+        let Some(connection) = application.dbus_connection() else {
+            return;
+        };
+        let node = gio::DBusNodeInfo::for_xml(INTROSPECTION).expect("the history's interface");
+        let weak = Rc::downgrade(self);
+        let served = connection
+            .register_object(
+                PATH,
+                &node
+                    .lookup_interface(INTERFACE)
+                    .expect("the history's interface"),
+            )
+            .method_call(move |_, _, _, _, method, _, invocation| {
+                let Some(history) = weak.upgrade() else {
+                    invocation.return_dbus_error(
+                        "org.freedesktop.DBus.Error.Failed",
+                        "the shell is going",
+                    );
+                    return;
+                };
+                match method {
+                    "Entries" => {
+                        let entries: Vec<String> = if history.locked.get() {
+                            Vec::new()
+                        } else {
+                            history.entries.borrow().iter().cloned().collect()
+                        };
+                        invocation.return_value(Some(&(entries,).to_variant()));
+                    }
+                    "Clear" => {
+                        if !history.locked.get() {
+                            history.clear();
+                        }
+                        invocation.return_value(None);
+                    }
+                    _ => invocation
+                        .return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method),
+                }
+            })
+            .build();
+        match served {
+            Ok(registration) => {
+                self.served.replace(Some((connection, registration)));
+            }
+            Err(error) => tracing::warn!("the clipboard history cannot be served: {error}"),
+        }
+    }
+
+    fn tell_changed(&self) {
+        if let Some((connection, _)) = &*self.served.borrow()
+            && let Err(error) = connection.emit_signal(None, PATH, INTERFACE, "Changed", None)
+        {
+            tracing::warn!("the clipboard history's change was not told: {error}");
+        }
+    }
+
+    fn clear(&self) {
+        self.entries.borrow_mut().clear();
+        self.show_entries();
+        self.tell_changed();
     }
 
     fn connect(self: &Rc<Self>, clear: &gtk::Button) {
@@ -140,8 +233,7 @@ impl ClipboardHistory {
         let weak = Rc::downgrade(self);
         clear.connect_clicked(move |_| {
             if let Some(history) = weak.upgrade() {
-                history.entries.borrow_mut().clear();
-                history.show_entries();
+                history.clear();
             }
         });
 
@@ -193,6 +285,7 @@ impl ClipboardHistory {
         if self.window.is_visible() {
             self.show_entries();
         }
+        self.tell_changed();
     }
 
     fn copy_again(&self, index: i32) {
@@ -217,6 +310,7 @@ impl ClipboardHistory {
             self.entries.borrow_mut().remove(at);
         }
         self.show_entries();
+        self.tell_changed();
         let next = self
             .list
             .row_at_index(index)

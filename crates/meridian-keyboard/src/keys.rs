@@ -16,7 +16,7 @@ mod toolbar;
 
 use std::{
     cell::{Cell, OnceCell, RefCell},
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     rc::Rc,
     time::Instant,
 };
@@ -27,6 +27,7 @@ use meridian_glass::{Corners, Tier};
 use meridian_typing::{Key as Pressed, Modifiers, Named};
 
 use crate::{
+    clipboard::ClipboardPage,
     emoji::EmojiPage,
     kept::{Floating, Kept, Mode, Orientation, Side},
     layout::{self, Action, Control, Key, Modifier, Page},
@@ -67,6 +68,7 @@ pub struct Keys {
     pages: gtk::Stack,
     grid: gtk::Grid,
     emoji: OnceCell<Rc<EmojiPage>>,
+    clipboard: OnceCell<Rc<ClipboardPage>>,
     handle: gtk::Box,
     preview: gtk::Label,
     preview_card: gtk::Popover,
@@ -138,6 +140,7 @@ impl Keys {
             pages,
             grid,
             emoji: OnceCell::new(),
+            clipboard: OnceCell::new(),
             handle,
             preview,
             preview_card,
@@ -332,6 +335,26 @@ impl Keys {
         self.fit();
         page.show();
         self.pages.set_visible_child_name("emoji");
+    }
+
+    fn show_clipboard(self: &Rc<Self>) {
+        let page = self.clipboard.get_or_init(|| {
+            let (_, _, short) = self.group();
+            let letters = self.working_button(&Key::new(Action::Page(Page::Letters), 0), &short);
+            let backspace = self.working_button(&Key::new(Action::Backspace, 0), &short);
+            let weak = Rc::downgrade(self);
+            let page =
+                ClipboardPage::new(letters.upcast_ref(), backspace.upcast_ref(), move |text| {
+                    if let Some(keys) = weak.upgrade() {
+                        keys.type_text(text);
+                    }
+                });
+            self.pages.add_named(&page.widget, Some("clipboard"));
+            page
+        });
+        self.fit();
+        page.show();
+        self.pages.set_visible_child_name("clipboard");
     }
 
     fn working_button(self: &Rc<Self>, key: &Key, layout_name: &str) -> gtk::Button {
@@ -636,37 +659,4 @@ fn named(control: Control) -> Named {
         Control::PageDown => Named::PageDown,
         Control::Delete => Named::Delete,
     }
-}
-
-fn activate_shell_action(name: &'static str) {
-    glib::spawn_future_local(async move {
-        let bus = match gio::bus_get_future(gio::BusType::Session).await {
-            Ok(bus) => bus,
-            Err(error) => {
-                tracing::warn!("no session bus to ask the shell for {name}: {error}");
-                return;
-            }
-        };
-        let arguments = (
-            name,
-            Vec::<glib::Variant>::new(),
-            HashMap::<String, glib::Variant>::new(),
-        )
-            .to_variant();
-        if let Err(error) = bus
-            .call_future(
-                Some("org.meridian.Shell"),
-                "/org/meridian/Shell",
-                "org.gtk.Actions",
-                "Activate",
-                Some(&arguments),
-                None,
-                gio::DBusCallFlags::NO_AUTO_START,
-                -1,
-            )
-            .await
-        {
-            tracing::warn!("the shell did not do {name}: {error}");
-        }
-    });
 }

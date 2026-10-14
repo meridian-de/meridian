@@ -174,6 +174,9 @@ impl Keys {
         if let Some(page) = self.emoji.get() {
             page.fit(row);
         }
+        if let Some(page) = self.clipboard.get() {
+            page.fit(row);
+        }
         let width = match self.mode.get() {
             Mode::Floating => self.floating_now(display).2,
             Mode::OneHanded => {

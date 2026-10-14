@@ -8,7 +8,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use meridian_i18n::gettext;
 
-use super::{Keys, activate_shell_action, mark, place::Resize};
+use super::{Keys, mark, place::Resize};
 use crate::kept::Mode;
 use meridian_glass::{Corners, Glass, Tier};
 
@@ -36,10 +36,19 @@ impl Keys {
                 }
             }
         }));
+        let weak = Rc::downgrade(self);
         tools.append(&tool(
             "edit-paste-symbolic",
             &gettext("Clipboard History"),
-            || activate_shell_action("clipboard-history"),
+            move || {
+                if let Some(keys) = weak.upgrade() {
+                    if keys.pages.visible_child_name().as_deref() == Some("clipboard") {
+                        keys.pages.set_visible_child_name("keys");
+                    } else {
+                        keys.show_clipboard();
+                    }
+                }
+            },
         ));
         tools.append(&gtk::Box::builder().hexpand(true).build());
         tools.append(&tool("go-down-symbolic", &gettext("Hide"), || {

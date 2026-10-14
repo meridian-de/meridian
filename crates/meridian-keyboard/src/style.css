@@ -171,3 +171,17 @@ popover.accents button.key {
     min-height: 48px;
     font-size: 28px;
 }
+
+.clipboard-page scrolledwindow {
+    background: none;
+}
+
+.keyboard-plate button.key.clipboard-entry {
+    min-height: 44px;
+    padding: 8px 12px;
+    font-size: 15px;
+}
+
+.clipboard-empty {
+    opacity: 0.6;
+}

@@ -1,7 +1,9 @@
 use std::{cell::RefCell, time::Duration};
 
+use glib::prelude::*;
 use meridian_testing::{
-    Client, Fake, LayerInfo, Path, Session, SessionBuilder, Switch, TouchAction, Window, wait_until,
+    Client, Fake, LayerInfo, Path, Service, Session, SessionBuilder, Switch, TouchAction, Window,
+    wait_until,
 };
 
 const Q: (usize, f64) = (0, 2.0);
@@ -26,6 +28,7 @@ const TOOLS_DOWN: i32 = 22;
 const MODES: i32 = 0;
 const RESIZE: i32 = 1;
 const EMOJI: i32 = 2;
+const CLIPBOARD: i32 = 3;
 const FIRST_MODE: i32 = -118;
 const MODE: i32 = 32;
 const FIRST_ACCENT: i32 = 175;
@@ -525,6 +528,34 @@ fn the_emoji_page_types_an_emoji() {
             .next()
             .is_some_and(|c| u32::from(c) > 0x2000)
     });
+}
+
+#[test]
+fn the_clipboard_page_types_what_the_shell_s_history_holds() {
+    let keyboard = Keyboard::start();
+    let _shell = Service::builder("org.meridian.Shell")
+        .object(
+            "/org/meridian/Shell/ClipboardHistory",
+            r#"<node><interface name="org.meridian.ClipboardHistory">
+                <method name="Entries"><arg type="as" direction="out"/></method>
+                <method name="Clear"/>
+                <signal name="Changed"/>
+            </interface></node>"#,
+            |call| match call.method.as_str() {
+                "Entries" => Ok(Some((vec!["copied last", "copied first"],).to_variant())),
+                _ => Ok(None),
+            },
+        )
+        .start(keyboard.session.session_bus().address());
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    keyboard.tap_at(keyboard.tool(CLIPBOARD));
+    std::thread::sleep(Duration::from_millis(300));
+    keyboard.session.compositor().settle();
+    // The newest first, along the top of the page.
+    let (x, y, width, _) = keyboard.keys(Mode::Docked);
+    keyboard.tap_at((x + width / 2, y + 24));
+    editor.wait_typed("copied last");
 }
 
 #[test]
