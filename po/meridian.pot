@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-14 08:56+0300\n"
+"POT-Creation-Date: 2026-10-14 10:28+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -378,64 +378,68 @@ msgstr ""
 msgid "Clear All"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:22
+#: crates/meridian-keyboard/src/keys/toolbar.rs:23
 msgid "Resize"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:30
+#: crates/meridian-keyboard/src/keys/toolbar.rs:31
 #: crates/meridian-shell/src/emoji_picker.rs:85
 msgid "Emoji"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:42
+#: crates/meridian-keyboard/src/keys/toolbar.rs:43
 #: crates/meridian-shell/src/clipboard_history.rs:71
 msgid "Clipboard History"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:54
+#: crates/meridian-keyboard/src/keys/toolbar.rs:62
 #: crates/meridian-shell/src/panel/tray.rs:711
 #: crates/meridian-shell/src/screenshot/bars.rs:216
 msgid "Hide"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:61
+#: crates/meridian-keyboard/src/keys/toolbar.rs:69
 #: crates/meridian-settings/ui/set-shortcut.blp:24
 #: crates/meridian-shell/src/control_center/edit_buttons.rs:34
 #: crates/meridian-shell/src/control_center/edit_buttons.rs:36
 msgid "Reset"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:68
+#: crates/meridian-keyboard/src/keys/toolbar.rs:76
 #: crates/meridian-shell/src/control_center.rs:555
 msgid "Done"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:93
+#: crates/meridian-keyboard/src/keys/toolbar.rs:101
 msgid "Docked"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:94
+#: crates/meridian-keyboard/src/keys/toolbar.rs:102
 msgid "Floating"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:95
+#: crates/meridian-keyboard/src/keys/toolbar.rs:103
 msgid "Split"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:96
+#: crates/meridian-keyboard/src/keys/toolbar.rs:104
 msgid "One-Handed"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:132
+#: crates/meridian-keyboard/src/keys/toolbar.rs:140
 msgid "Keyboard Mode"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:146
+#: crates/meridian-keyboard/src/keys/toolbar.rs:154
 msgid "Full Width"
 msgstr ""
 
-#: crates/meridian-keyboard/src/keys/toolbar.rs:153
+#: crates/meridian-keyboard/src/keys/toolbar.rs:161
 msgid "Other Side"
+msgstr ""
+
+#: crates/meridian-keyboard/src/keys/toolbar.rs:177
+msgid "Extra Keys"
 msgstr ""
 
 #: crates/meridian-keyring/src/prompt.rs:182
@@ -964,7 +968,7 @@ msgstr ""
 #: crates/meridian-settings/src/control_center.rs:105
 #: crates/meridian-settings/src/date_time.rs:195
 #: crates/meridian-settings/src/dock.rs:151
-#: crates/meridian-settings/src/keyboard.rs:142
+#: crates/meridian-settings/src/keyboard.rs:153
 #: crates/meridian-settings/src/shortcuts.rs:528
 #: crates/meridian-settings/src/shortcuts.rs:576
 #: crates/meridian-settings/src/window_rules.rs:262
@@ -1619,15 +1623,15 @@ msgstr ""
 msgid "Choose an Image"
 msgstr ""
 
-#: crates/meridian-settings/src/keyboard.rs:120
+#: crates/meridian-settings/src/keyboard.rs:131
 msgid "System Default"
 msgstr ""
 
-#: crates/meridian-settings/src/keyboard.rs:121
+#: crates/meridian-settings/src/keyboard.rs:132
 msgid "The layout the session was started with"
 msgstr ""
 
-#: crates/meridian-settings/src/keyboard.rs:134
+#: crates/meridian-settings/src/keyboard.rs:145
 msgid "Move Up"
 msgstr ""
 
@@ -3344,6 +3348,20 @@ msgstr ""
 
 #: crates/meridian-settings/ui/keyboard.blp:34
 msgid "Delay"
+msgstr ""
+
+#: crates/meridian-settings/ui/keyboard.blp:74
+msgid "On-Screen Keyboard"
+msgstr ""
+
+#: crates/meridian-settings/ui/keyboard.blp:77
+msgid "Number Row"
+msgstr ""
+
+#: crates/meridian-settings/ui/keyboard.blp:78
+msgid ""
+"Digits over the letters. Without it, a long press on the top row of letters "
+"types them"
 msgstr ""
 
 #: crates/meridian-settings/ui/mouse.blp:9
@@ -5975,6 +5993,26 @@ msgstr ""
 
 #: data/org.meridian.keyboard.gschema.xml:49
 msgid "Its keys are narrowed to this side of the display."
+msgstr ""
+
+#: data/org.meridian.keyboard.gschema.xml:53
+msgid "A row of extra keys over the on-screen keyboard's"
+msgstr ""
+
+#: data/org.meridian.keyboard.gschema.xml:54
+msgid ""
+"Escape, Tab, Control, Alt and the arrows, as terminals and shortcuts need "
+"them, over every page but the one of control keys."
+msgstr ""
+
+#: data/org.meridian.keyboard.gschema.xml:58
+msgid "A row of digits over the on-screen keyboard's letters"
+msgstr ""
+
+#: data/org.meridian.keyboard.gschema.xml:59
+msgid ""
+"Without it, a long press on a key of the top row of letters types the digit "
+"its corner shows."
 msgstr ""
 
 #: data/org.meridian.notifications.gschema.xml:6
