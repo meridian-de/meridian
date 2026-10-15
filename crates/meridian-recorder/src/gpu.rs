@@ -837,10 +837,15 @@ impl Commands {
 impl Drop for Commands {
     fn drop(&mut self) {
         let device = &self.gpu.device;
-        // SAFETY: what still runs is waited for first.
+        // SAFETY: what still runs is waited for first; what a hung GPU
+        // never finishes stays leaked so GPU memory is never freed while referenced.
         unsafe {
-            if self.running.get() {
-                let _ = device.wait_for_fences(&[self.fence], true, 1_000_000_000);
+            if self.running.get()
+                && device
+                    .wait_for_fences(&[self.fence], true, 1_000_000_000)
+                    .is_err()
+            {
+                return;
             }
             device.destroy_fence(self.fence, None);
             device.destroy_command_pool(self.pool, None);
