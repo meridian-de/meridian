@@ -236,17 +236,16 @@ impl State {
             let Some(window) = self.shell.window(window_icon.window) else {
                 continue;
             };
-            // The picture as it was minimized goes first.
-            if window_icon.resource.version() < 3
-                || !window.mapped
-                || !window.minimized
-                || window.motion.is_some()
-                || window.minimizations != window_icon.previewed
-            {
+            if window_icon.resource.version() < 3 || !window.mapped || !window.minimized {
                 continue;
             }
+            // Live, so that it keeps drawing, though the picture as it was
+            // minimized goes first, sent after this frame.
             live = true;
-            if window.commits != window_icon.drawn {
+            if window.motion.is_none()
+                && window.minimizations == window_icon.previewed
+                && window.commits != window_icon.drawn
+            {
                 window_icon.drawn = window.commits;
                 let size = picture_size(window);
                 self.draw_live_picture(window_icon, size);
