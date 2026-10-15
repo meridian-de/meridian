@@ -15,7 +15,7 @@ use ash::{khr, vk};
 
 use crate::{
     Access, Called, Commands, Device, Dmabuf, Format, Host, Image, Imported, Mapped, Semaphore,
-    Shader, Views, VulkanError, color_range, export_sync_file, format_of,
+    Shader, Timeline, Views, VulkanError, color_range, export_sync_file, format_of,
     image::{Spares, features_for},
     import_sync_file, importable, modifiers,
     pipeline::{Pipelines, Standard},
@@ -375,6 +375,7 @@ pub struct Renderer {
     implicit_sync: bool,
     gpu_time: Duration,
     spares: Arc<Spares>,
+    timeline: Arc<Timeline>,
 }
 
 impl Renderer {
@@ -402,6 +403,7 @@ impl Renderer {
             implicit_sync: true,
             gpu_time: Duration::ZERO,
             spares: Arc::default(),
+            timeline: Timeline::new(device)?,
         };
         let filter = |filter: Filter| match filter {
             Filter::Linear => vk::Filter::LINEAR,
@@ -658,6 +660,7 @@ impl Renderer {
     /// asked; none where the queue keeps no time.
     pub fn take_gpu_time(&mut self) -> Option<Duration> {
         self.device.timestamp_period?;
+        let _ = self.timeline.read();
         for run in &self.runs {
             self.gpu_time += run.commands.gpu_time().unwrap_or_default();
         }
@@ -665,21 +668,30 @@ impl Renderer {
     }
 
     pub(crate) fn begin(&mut self) -> Result<Recording, VulkanError> {
-        let run = match self
+        // An idle run, else the one that ran first if it ended since.
+        let idle = self
             .runs
             .iter()
-            .position(|run| run.commands.done().unwrap_or(false))
-        {
+            .position(|run| run.commands.ticket().is_none());
+        let oldest = self
+            .runs
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, run)| run.commands.ticket())
+            .map(|(at, _)| at);
+        let free =
+            idle.or_else(|| oldest.filter(|&at| self.runs[at].commands.done().unwrap_or(false)));
+        let run = match free {
             Some(free) => free,
             None if self.runs.len() < MOST_RUNS => {
                 self.runs.push(Run {
-                    commands: Commands::new(&self.device, self.device.graphics)?,
+                    commands: Commands::new(&self.device, self.device.graphics, &self.timeline)?,
                     done: Semaphore::exportable(&self.device)?,
                     arena: None,
                 });
                 self.runs.len() - 1
             }
-            None => 0,
+            None => oldest.unwrap_or(0),
         };
         self.spares.let_go(Instant::now());
         // A run reused before its time was taken is counted all the same.
@@ -964,8 +976,9 @@ impl Renderer {
 
     /// Lets go of what ended runs used.
     pub fn cleanup(&mut self) {
+        let _ = self.timeline.read();
         for run in &self.runs {
-            let _ = run.commands.done();
+            run.commands.known_done();
         }
     }
 }

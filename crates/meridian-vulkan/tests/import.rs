@@ -14,8 +14,8 @@ use std::os::fd::AsFd;
 use ash::vk;
 use gbm::{BufferObject, BufferObjectFlags, Format as GbmFormat, Modifier};
 use meridian_vulkan::{
-    Access, Commands, Device, Dmabuf, Host, Imported, Mapped, Plane, Semaphore, VulkanError,
-    format_of, import_sync_file, modifiers,
+    Access, Commands, Device, Dmabuf, Host, Imported, Mapped, Plane, Semaphore, Timeline,
+    VulkanError, format_of, import_sync_file, modifiers,
 };
 use support::{Gpu, gpu};
 
@@ -74,7 +74,8 @@ fn read_back(gpu: &Gpu, imported: &Imported) -> Vec<u8> {
         Host::Reads,
     )
     .expect("a readable buffer");
-    let commands = Commands::new(&gpu.vulkan, gpu.vulkan.graphics).expect("commands");
+    let timeline = Timeline::new(&gpu.vulkan).expect("a timeline");
+    let commands = Commands::new(&gpu.vulkan, gpu.vulkan.graphics, &timeline).expect("commands");
     let buffer = commands.begin().expect("recording");
     imported.acquire(
         buffer,
@@ -200,7 +201,8 @@ fn a_write_reaches_the_cpu_through_the_sync_file() {
         .expect("a linear buffer");
     fill(&mut bo);
     let imported = import(&gpu, &bo, vk::ImageUsageFlags::TRANSFER_DST);
-    let commands = Commands::new(&gpu.vulkan, gpu.vulkan.graphics).expect("commands");
+    let timeline = Timeline::new(&gpu.vulkan).expect("a timeline");
+    let commands = Commands::new(&gpu.vulkan, gpu.vulkan.graphics, &timeline).expect("commands");
     let done = Semaphore::exportable(&gpu.vulkan).expect("a semaphore");
     let buffer = commands.begin().expect("recording");
     imported.acquire(

@@ -12,7 +12,7 @@ mod renderer;
 mod shader;
 mod sync;
 
-pub use commands::{Commands, Semaphore};
+pub use commands::{Commands, Semaphore, Timeline};
 pub use device::{Device, Queue};
 pub use format::{FOURCCS, Format, format_of};
 pub use frame::{Affine, Frame};

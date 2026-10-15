@@ -7,7 +7,10 @@ use std::{
     any::Any,
     cell::{Cell, RefCell},
     os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd},
-    sync::{Arc, PoisonError},
+    sync::{
+        Arc, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -123,6 +126,91 @@ impl Drop for Semaphore {
     }
 }
 
+/// One timeline semaphore that every run signals as it ends, each with the
+/// next value: whether a run ended is one comparison with the value last
+/// read, and reading it once tells for every run.
+pub struct Timeline {
+    device: Arc<Device>,
+    semaphore: vk::Semaphore,
+    last: AtomicU64,
+    reached: AtomicU64,
+}
+
+impl Timeline {
+    /// # Errors
+    /// When the GPU cannot make it.
+    pub fn new(device: &Arc<Device>) -> Result<Arc<Self>, VulkanError> {
+        let mut timeline = vk::SemaphoreTypeCreateInfo::default()
+            .semaphore_type(vk::SemaphoreType::TIMELINE)
+            .initial_value(0);
+        let info = vk::SemaphoreCreateInfo::default().push_next(&mut timeline);
+        // SAFETY: the info is valid for the call.
+        let semaphore =
+            unsafe { device.device.create_semaphore(&info, None) }.called("making a timeline")?;
+        Ok(Arc::new(Self {
+            device: Arc::clone(device),
+            semaphore,
+            last: AtomicU64::new(0),
+            reached: AtomicU64::new(0),
+        }))
+    }
+
+    fn next(&self) -> u64 {
+        self.last.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Whether the GPU reached `value` by the time it was last read.
+    pub fn known_reached(&self, value: u64) -> bool {
+        self.reached.load(Ordering::Relaxed) >= value
+    }
+
+    /// Reads how far the GPU got.
+    ///
+    /// # Errors
+    /// When the GPU is lost.
+    pub fn read(&self) -> Result<(), VulkanError> {
+        // SAFETY: the semaphore is this one's, and a timeline.
+        let value = unsafe {
+            self.device
+                .device
+                .get_semaphore_counter_value(self.semaphore)
+        }
+        .called("asking whether the GPU is done")?;
+        self.reached.fetch_max(value, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn reached(&self, value: u64) -> Result<bool, VulkanError> {
+        if !self.known_reached(value) {
+            self.read()?;
+        }
+        Ok(self.known_reached(value))
+    }
+
+    fn wait(&self, value: u64, nanos: u64) -> Result<(), VulkanError> {
+        if self.known_reached(value) {
+            return Ok(());
+        }
+        let semaphores = [self.semaphore];
+        let values = [value];
+        let info = vk::SemaphoreWaitInfo::default()
+            .semaphores(&semaphores)
+            .values(&values);
+        // SAFETY: the info is valid for the call.
+        unsafe { self.device.device.wait_semaphores(&info, nanos) }
+            .called("waiting for the GPU")?;
+        self.reached.fetch_max(value, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+impl Drop for Timeline {
+    fn drop(&mut self) {
+        // SAFETY: every run that signals it holds it, so none is running.
+        unsafe { self.device.device.destroy_semaphore(self.semaphore, None) };
+    }
+}
+
 /// One command buffer, run on a queue and waited for before it is recorded
 /// again.
 pub struct Commands {
@@ -130,8 +218,8 @@ pub struct Commands {
     queue: Queue,
     pool: vk::CommandPool,
     pub buffer: vk::CommandBuffer,
-    fence: vk::Fence,
-    running: Cell<bool>,
+    timeline: Arc<Timeline>,
+    ticket: Cell<Option<u64>>,
     /// What the run uses, kept alive until it ends.
     kept: RefCell<Vec<Box<dyn Any>>>,
     timer: Option<vk::QueryPool>,
@@ -139,9 +227,15 @@ pub struct Commands {
 }
 
 impl Commands {
+    /// Commands whose runs signal `timeline` as they end.
+    ///
     /// # Errors
     /// When the GPU cannot make them.
-    pub fn new(device: &Arc<Device>, queue: Queue) -> Result<Self, VulkanError> {
+    pub fn new(
+        device: &Arc<Device>,
+        queue: Queue,
+        timeline: &Arc<Timeline>,
+    ) -> Result<Self, VulkanError> {
         let raw = &device.device;
         let info = vk::CommandPoolCreateInfo::default()
             .queue_family_index(queue.family)
@@ -164,10 +258,6 @@ impl Commands {
         }
         .called("making a command buffer")
         .map_err(destroy_pool)?[0];
-        // SAFETY: the info is valid for the call.
-        let fence = unsafe { raw.create_fence(&vk::FenceCreateInfo::default(), None) }
-            .called("making a fence")
-            .map_err(destroy_pool)?;
         let timer = device.timestamp_period.and_then(|_| {
             let info = vk::QueryPoolCreateInfo::default()
                 .query_type(vk::QueryType::TIMESTAMP)
@@ -180,12 +270,18 @@ impl Commands {
             queue,
             pool,
             buffer,
-            fence,
-            running: Cell::new(false),
+            timeline: Arc::clone(timeline),
+            ticket: Cell::new(None),
             kept: RefCell::default(),
             timer,
             timed: Cell::new(false),
         })
+    }
+
+    /// The value the timeline reaches as the last run ends; none when
+    /// nothing runs.
+    pub fn ticket(&self) -> Option<u64> {
+        self.ticket.get()
     }
 
     /// Starts recording anew, after the last run ended.
@@ -229,11 +325,20 @@ impl Commands {
         signal: &[vk::SemaphoreSubmitInfo<'_>],
     ) -> Result<(), VulkanError> {
         let raw = &self.device.device;
+        let ticket = self.timeline.next();
+        let signal: Vec<_> = signal
+            .iter()
+            .copied()
+            .chain([vk::SemaphoreSubmitInfo::default()
+                .semaphore(self.timeline.semaphore)
+                .value(ticket)
+                .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)])
+            .collect();
         let buffers = [vk::CommandBufferSubmitInfo::default().command_buffer(self.buffer)];
         let submit = vk::SubmitInfo2::default()
             .command_buffer_infos(&buffers)
             .wait_semaphore_infos(wait)
-            .signal_semaphore_infos(signal);
+            .signal_semaphore_infos(&signal);
         // SAFETY: the recording is done and the queue is the pool's family's.
         unsafe {
             if let Some(timer) = self.timer {
@@ -246,21 +351,25 @@ impl Commands {
             }
             raw.end_command_buffer(self.buffer)
                 .called("recording commands")?;
-            raw.queue_submit2(self.queue.queue, std::slice::from_ref(&submit), self.fence)
-                .called("running commands")?;
+            raw.queue_submit2(
+                self.queue.queue,
+                std::slice::from_ref(&submit),
+                vk::Fence::null(),
+            )
+            .called("running commands")?;
         }
-        self.running.set(true);
+        self.ticket.set(Some(ticket));
         self.timed.set(self.timer.is_some());
         Ok(())
     }
 
-    /// How long the GPU took over the last run, once and only once it has
-    /// ended; none where the queue keeps no time.
+    /// How long the GPU took over the last run, once and only once it is
+    /// known to have ended; none where the queue keeps no time.
     pub fn gpu_time(&self) -> Option<Duration> {
         let (Some(timer), Some(period)) = (self.timer, self.device.timestamp_period) else {
             return None;
         };
-        if !self.timed.get() || !self.done().unwrap_or(false) {
+        if !self.timed.get() || !self.known_done() {
             return None;
         }
         self.timed.set(false);
@@ -285,16 +394,27 @@ impl Commands {
     /// # Errors
     /// When the GPU is lost.
     pub fn done(&self) -> Result<bool, VulkanError> {
-        if !self.running.get() {
+        let Some(ticket) = self.ticket.get() else {
             return Ok(true);
+        };
+        let ended = self.timeline.reached(ticket)?;
+        if ended {
+            self.ended();
         }
-        // SAFETY: the fence is this one's.
-        let signalled = unsafe { self.device.device.get_fence_status(self.fence) }
-            .called("asking whether the GPU is done")?;
-        if signalled {
-            self.ended()?;
+        Ok(ended)
+    }
+
+    /// Whether the last run ended by the time the timeline was last read;
+    /// what it used is let go of if so.
+    pub fn known_done(&self) -> bool {
+        let ended = self
+            .ticket
+            .get()
+            .is_none_or(|ticket| self.timeline.known_reached(ticket));
+        if ended {
+            self.ended();
         }
-        Ok(signalled)
+        ended
     }
 
     /// Waits for the last run to end, `timeout` at most, none for as long
@@ -303,27 +423,20 @@ impl Commands {
     /// # Errors
     /// When the GPU fails, or does not end the run in time.
     pub fn wait(&self, timeout: Option<Duration>) -> Result<(), VulkanError> {
-        if !self.running.get() {
+        let Some(ticket) = self.ticket.get() else {
             return Ok(());
-        }
+        };
         let nanos = timeout.map_or(u64::MAX, |timeout| {
             u64::try_from(timeout.as_nanos()).unwrap_or(u64::MAX)
         });
-        // SAFETY: the fence is this one's.
-        unsafe {
-            self.device
-                .device
-                .wait_for_fences(&[self.fence], true, nanos)
-        }
-        .called("waiting for the GPU")?;
-        self.ended()
+        self.timeline.wait(ticket, nanos)?;
+        self.ended();
+        Ok(())
     }
 
-    fn ended(&self) -> Result<(), VulkanError> {
-        self.running.set(false);
+    fn ended(&self) {
+        self.ticket.set(None);
         self.kept.borrow_mut().clear();
-        // SAFETY: the fence is signaled and no run is pending on it.
-        unsafe { self.device.device.reset_fences(&[self.fence]) }.called("waiting for the GPU")
     }
 }
 
@@ -338,7 +451,6 @@ impl Drop for Commands {
         let raw = &self.device.device;
         // SAFETY: the last run ended.
         unsafe {
-            raw.destroy_fence(self.fence, None);
             raw.destroy_command_pool(self.pool, None);
             if let Some(timer) = self.timer {
                 raw.destroy_query_pool(timer, None);
