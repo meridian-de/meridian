@@ -1859,6 +1859,7 @@ dependencies = [
  "meridian-displays",
  "meridian-dmem",
  "meridian-glsl",
+ "meridian-kms",
  "meridian-motion",
  "meridian-testing",
  "meridian-vulkan",
@@ -1870,7 +1871,6 @@ dependencies = [
  "serde",
  "serde_json",
  "smithay",
- "smithay-drm-extras",
  "tempfile",
  "thiserror",
  "tracing",
@@ -3167,15 +3167,6 @@ dependencies = [
  "wayland-server",
  "x11rb",
  "xkbcommon",
-]
-
-[[package]]
-name = "smithay-drm-extras"
-version = "0.1.0"
-source = "git+https://github.com/Smithay/smithay.git?rev=79bbed5e1199090d787115614847a79c76607181#79bbed5e1199090d787115614847a79c76607181"
-dependencies = [
- "drm",
- "libdisplay-info",
 ]
 
 [[package]]

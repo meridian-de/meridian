@@ -138,8 +138,9 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
     let ran = state.run(&mut event_loop);
     let goodbye =
         (state.sounds && ran.is_ok()).then(|| sounds::play(&state.environment, "desktop-logout"));
-    if config.login_vt.is_some() {
+    if let Some(vt) = config.login_vt {
         state.go_under_curtain(&mut event_loop);
+        state.leave_for(vt, &mut event_loop);
     }
     state.stop_desktop_icons();
     state.keep_screen_time();

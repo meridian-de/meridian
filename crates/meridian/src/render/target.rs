@@ -20,13 +20,6 @@ impl Target {
         sdr: None,
     };
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by the display backend, which returns with Meridian's own KMS path"
-        )
-    )]
     pub fn of(description: Description) -> Self {
         Self {
             description,

@@ -85,7 +85,7 @@ use smithay::{
 
 use crate::{
     animation::{Kind, Motion, Pose, Spring},
-    backend::{Backend, flip_log::FlipLog, headless::Headless, nested::Nested},
+    backend::{Backend, flip_log::FlipLog, headless::Headless, nested::Nested, tty::Tty},
     buffers::Buffers,
     capture::Captures,
     config::{BackendKind, Config, SettingsSource},
@@ -653,9 +653,7 @@ impl State {
                 Backend::Headless(Box::new(Headless::new(pacing_log())?))
             }
             BackendKind::Nested { .. } => Backend::Nested(Box::new(Nested::new(&handle)?)),
-            BackendKind::Tty => {
-                anyhow::bail!("displays are not driven until Meridian's own KMS path is in")
-            }
+            BackendKind::Tty => Backend::Tty(Box::new(Tty::new(&handle, pacing_log())?)),
         };
         let mut state = Self {
             buffers: Buffers::new(&dh, backend.gpu(), backend.syncobj_device()),
@@ -796,7 +794,7 @@ impl State {
                     state.add_output(config.output_size, None)?;
                 }
             }
-            BackendKind::Tty => {}
+            BackendKind::Tty => state.tty_scan(),
         }
         state.restore_layout();
 
@@ -1125,10 +1123,6 @@ impl State {
         self.next_frame = Some(self.next_frame.map_or(at, |due| due.min(at)));
     }
 
-    #[expect(
-        dead_code,
-        reason = "used by the display backend, which returns with Meridian's own KMS path"
-    )]
     pub(crate) fn frame_queued(&self) -> bool {
         self.next_frame.is_some()
     }

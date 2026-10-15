@@ -213,7 +213,6 @@ impl State {
         if !on && eight_bit::is_held(&self.shell.desktop.eight_bit, &identity(output)) {
             self.backend.set_ten_bit(output, false)?;
         }
-        self.backend.flip_next_frame(output);
         self.queue_frame();
         Ok(())
     }
@@ -248,7 +247,6 @@ impl State {
             match self.backend.set_ten_bit(&output, wanted) {
                 Ok(()) if wanted != on => {
                     info!(name = output.name(), ten_bit = wanted, "colour depth");
-                    self.backend.flip_next_frame(&output);
                     self.queue_frame();
                 }
                 Ok(()) => {}
@@ -410,10 +408,9 @@ impl State {
             {
                 self.heads[index].refresh_following = on;
                 info!(name = output.name(), following = on, "refresh rate");
-                // Nothing on screen changes as a window goes still, and VRR
-                // only changes with a flip.
+                // Nothing on screen changes as a window goes still, and the
+                // change is committed with a frame.
                 if !on && still_at.is_some() {
-                    self.backend.flip_next_frame(&output);
                     self.queue_frame();
                 }
             }

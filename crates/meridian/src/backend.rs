@@ -4,19 +4,9 @@ pub mod flip_log;
 pub mod gpu;
 pub mod headless;
 pub mod nested;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "used by the display backend, which returns with Meridian's own KMS path"
-    )
-)]
 mod rhythm;
-#[expect(
-    dead_code,
-    reason = "used by the display backend, which returns with Meridian's own KMS path"
-)]
 mod signal;
+pub mod tty;
 
 use std::time::{Duration, Instant};
 
@@ -33,26 +23,22 @@ use smithay::{
 pub use gpu::{BufferCopy, Capture, CaptureInto, Drawn, Gpu, Seen};
 use headless::Headless;
 use nested::Nested;
+use tty::Tty;
 
 use crate::{outputs::gamma::Ramps, render::target::Target, settings::Input, state::Shell};
 
 pub enum Backend {
     Headless(Box<Headless>),
     Nested(Box<Nested>),
+    Tty(Box<Tty>),
 }
 
-#[expect(
-    unused_variables,
-    clippy::unused_self,
-    clippy::unnecessary_wraps,
-    clippy::needless_pass_by_value,
-    reason = "the display backend uses what is passed, and returns with Meridian's own KMS path"
-)]
 impl Backend {
     pub fn gpu(&self) -> &Gpu {
         match self {
             Self::Headless(headless) => &headless.gpu,
             Self::Nested(nested) => &nested.gpu,
+            Self::Tty(tty) => &tty.gpu,
         }
     }
 
@@ -60,6 +46,7 @@ impl Backend {
     pub fn syncobj_device(&self) -> Option<DrmDeviceFd> {
         match self {
             Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => tty.syncobj_device(),
         }
     }
 
@@ -67,6 +54,7 @@ impl Backend {
         match self {
             Self::Headless(headless) => &mut headless.gpu,
             Self::Nested(nested) => &mut nested.gpu,
+            Self::Tty(tty) => &mut tty.gpu,
         }
     }
 
@@ -80,6 +68,7 @@ impl Backend {
         match self {
             Self::Headless(headless) => headless.add_output(size, name),
             Self::Nested(nested) => Ok(nested.add_output(size, name)),
+            Self::Tty(_) => bail!("displays are plugged in, not made"),
         }
     }
 
@@ -94,6 +83,7 @@ impl Backend {
                 nested.remove_output(output);
                 Ok(())
             }
+            Self::Tty(_) => bail!("displays are unplugged, not taken away"),
         }
     }
 
@@ -101,6 +91,7 @@ impl Backend {
         match self {
             Self::Headless(headless) => headless.set_mode(output, mode),
             Self::Nested(nested) => nested.set_mode(output, mode),
+            Self::Tty(tty) => tty.set_mode(output, mode),
         }
     }
 
@@ -108,6 +99,7 @@ impl Backend {
         match self {
             Self::Headless(headless) => headless.capture(output, capture),
             Self::Nested(nested) => nested.capture(output, capture),
+            Self::Tty(tty) => tty.capture(output, capture),
         }
     }
 
@@ -117,6 +109,7 @@ impl Backend {
         match self {
             Self::Headless(headless) => headless.render(shell, now),
             Self::Nested(nested) => nested.render(shell, now),
+            Self::Tty(tty) => tty.render(shell, now),
         }
     }
 
@@ -125,6 +118,7 @@ impl Backend {
     pub fn refreshes(&self) -> bool {
         match self {
             Self::Headless(_) | Self::Nested(_) => false,
+            Self::Tty(_) => true,
         }
     }
 
@@ -133,6 +127,7 @@ impl Backend {
     pub fn showing(&self) -> bool {
         match self {
             Self::Headless(_) | Self::Nested(_) => true,
+            Self::Tty(tty) => tty.showing(),
         }
     }
 
@@ -141,6 +136,7 @@ impl Backend {
     pub fn take_held(&mut self) -> Option<Instant> {
         match self {
             Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => tty.take_held(),
         }
     }
 
@@ -150,6 +146,7 @@ impl Backend {
     pub fn next_refresh(&self, output: &Output, now: Instant) -> Option<(Instant, Refresh, u64)> {
         match self {
             Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => tty.next_refresh(output, now),
         }
     }
 
@@ -159,6 +156,7 @@ impl Backend {
         match self {
             Self::Headless(headless) => headless.log_event(kind, what),
             Self::Nested(_) => {}
+            Self::Tty(tty) => tty.log_event(kind, what),
         }
     }
 
@@ -167,6 +165,7 @@ impl Backend {
         match self {
             Self::Headless(headless) => headless.logs_pacing(),
             Self::Nested(_) => false,
+            Self::Tty(tty) => tty.logs_pacing(),
         }
     }
 
@@ -175,6 +174,7 @@ impl Backend {
     pub fn takes_frame(&self) -> bool {
         match self {
             Self::Headless(_) | Self::Nested(_) => true,
+            Self::Tty(tty) => tty.takes_frame(),
         }
     }
 
@@ -184,6 +184,7 @@ impl Backend {
     pub fn frame_due(&self, now: Instant, draw: Option<Duration>) -> Option<Instant> {
         match self {
             Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => tty.frame_due(now, draw),
         }
     }
 
@@ -192,6 +193,7 @@ impl Backend {
     pub fn dmabuf_feedback(&self, output: &Output) -> Option<(&DmabufFeedback, &DmabufFeedback)> {
         match self {
             Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => tty.dmabuf_feedback(output),
         }
     }
 
@@ -200,6 +202,7 @@ impl Backend {
         match self {
             Self::Headless(_) => false,
             Self::Nested(nested) => nested.awaits_frame_on(output),
+            Self::Tty(tty) => tty.awaits_frame_on(output),
         }
     }
 
@@ -213,6 +216,7 @@ impl Backend {
     ) -> Option<OutputPresentationFeedback> {
         match self {
             Self::Headless(_) | Self::Nested(_) => Some(feedback),
+            Self::Tty(tty) => tty.hold_feedback(output, feedback),
         }
     }
 
@@ -223,6 +227,7 @@ impl Backend {
             Self::Headless(_) => false,
             // Its window is shown as the host paces it.
             Self::Nested(_) => true,
+            Self::Tty(tty) => tty.has_variable_refresh_rate(output),
         }
     }
 
@@ -232,6 +237,7 @@ impl Backend {
         match self {
             Self::Headless(_) => !on,
             Self::Nested(_) => true,
+            Self::Tty(tty) => tty.use_variable_refresh_rate(output, on),
         }
     }
 
@@ -240,6 +246,7 @@ impl Backend {
     pub fn ten_bit(&self, output: &Output) -> Option<bool> {
         match self {
             Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => tty.ten_bit(output),
         }
     }
 
@@ -249,6 +256,7 @@ impl Backend {
             Self::Headless(_) | Self::Nested(_) => {
                 bail!("{} cannot show 10 bits a channel", output.name())
             }
+            Self::Tty(tty) => tty.set_ten_bit(output, on),
         }
     }
 
@@ -256,6 +264,7 @@ impl Backend {
     pub fn hdr(&self, output: &Output) -> Option<bool> {
         match self {
             Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => tty.hdr(output),
         }
     }
 
@@ -265,6 +274,7 @@ impl Backend {
     pub fn hdr_peak(&self, output: &Output) -> Option<(f64, f64, bool)> {
         match self {
             Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => tty.hdr_peak(output),
         }
     }
 
@@ -272,6 +282,7 @@ impl Backend {
     pub fn target(&self, output: &Output) -> Target {
         match self {
             Self::Headless(_) | Self::Nested(_) => Target::SDR,
+            Self::Tty(tty) => tty.target(output),
         }
     }
 
@@ -280,6 +291,7 @@ impl Backend {
     pub fn picture_brightness(&self, output: &Output) -> Option<f64> {
         match self {
             Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => tty.picture_brightness(output),
         }
     }
 
@@ -288,6 +300,7 @@ impl Backend {
     pub fn set_picture_brightness(&mut self, output: &Output, level: f64) -> anyhow::Result<()> {
         match self {
             Self::Headless(_) | Self::Nested(_) => bail!("{} cannot show HDR", output.name()),
+            Self::Tty(tty) => tty.set_picture_brightness(output, level),
         }
     }
 
@@ -295,26 +308,39 @@ impl Backend {
     pub fn set_hdr(&mut self, output: &Output, on: bool) -> anyhow::Result<()> {
         match self {
             Self::Headless(_) | Self::Nested(_) => bail!("{} cannot show HDR", output.name()),
+            Self::Tty(tty) => tty.set_hdr(output, on),
         }
     }
 
     /// Where SDR white sits in HDR, in cd/m², and the peak each output is
     /// drawn up to in place of its EDID's.
-    pub fn set_hdr_levels(&mut self, sdr_white: f64, peak: impl Fn(&Output) -> Option<f64>) {}
-
-    /// Flips an output's display at its next frame even if nothing in it
-    /// changed.
-    pub fn flip_next_frame(&mut self, output: &Output) {}
+    pub fn set_hdr_levels(&mut self, sdr_white: f64, peak: impl Fn(&Output) -> Option<f64>) {
+        if let Self::Tty(tty) = self {
+            tty.set_hdr_levels(sdr_white, peak);
+        }
+    }
 
     /// Switches to another virtual terminal, where there are any.
-    pub fn change_vt(&mut self, vt: i32) {}
+    pub fn change_vt(&mut self, vt: i32) {
+        if let Self::Tty(tty) = self {
+            tty.change_vt(vt);
+        }
+    }
 
     /// Sets the mice and touchpads up as the settings say.
-    pub fn configure_devices(&mut self, input: &Input) {}
+    pub fn configure_devices(&mut self, input: &Input) {
+        if let Self::Tty(tty) = self {
+            tty.configure_devices(input);
+        }
+    }
 
     /// Shows the displays at a warmth, in kelvin, where their gamma ramps
     /// can be set.
-    pub fn set_warmth(&mut self, kelvin: f64) {}
+    pub fn set_warmth(&mut self, kelvin: f64) {
+        if let Self::Tty(tty) = self {
+            tty.set_warmth(kelvin);
+        }
+    }
 
     /// How many entries each of an output's gamma ramps has; none where an
     /// app cannot set them.
@@ -322,6 +348,7 @@ impl Backend {
         match self {
             Self::Headless(headless) => headless.gamma_size(output),
             Self::Nested(_) => None,
+            Self::Tty(tty) => tty.gamma_size(output),
         }
     }
 
@@ -331,9 +358,14 @@ impl Backend {
         match self {
             Self::Headless(headless) => headless.gamma_size(output).is_some(),
             Self::Nested(_) => false,
+            Self::Tty(tty) => tty.set_gamma(output, ramps),
         }
     }
 
     /// Lights the keyboards' lock lights as the seat's keyboard has them.
-    pub fn update_leds(&mut self, leds: LedState) {}
+    pub fn update_leds(&mut self, leds: LedState) {
+        if let Self::Tty(tty) = self {
+            tty.update_leds(leds);
+        }
+    }
 }

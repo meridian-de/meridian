@@ -1,0 +1,1274 @@
+//! The displays and input devices of a seat, taken over from a virtual
+//! terminal through the session's seat manager: displays driven through
+//! Meridian's own atomic mode setting, input through libinput.
+
+mod console;
+mod input;
+mod pacing;
+mod picture;
+mod screen;
+
+use std::{
+    os::fd::{AsFd, OwnedFd},
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, anyhow};
+use libdisplay_info::info::Info;
+use meridian_kms::{
+    self as kms, Connector, Crtc, Flip as KmsFlip, Objects, Plane,
+    drm::control::{ModeTypeFlags, PlaneType},
+};
+use smithay::{
+    backend::{
+        drm::{DrmDeviceFd, DrmNode, NodeType},
+        input::InputEvent,
+        libinput::{LibinputInputBackend, LibinputSessionInterface},
+        session::{Event as SessionEvent, Session, libseat::LibSeatSession},
+        udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu},
+    },
+    desktop::utils::OutputPresentationFeedback,
+    input::keyboard::LedState,
+    output::{Mode, Output, PhysicalProperties},
+    reexports::{
+        calloop::{EventLoop, Interest, LoopHandle, Mode as Trigger, PostAction, generic::Generic},
+        input::{
+            self as libinput, DeviceCapability, Libinput, event::switch::Switch as LibinputSwitch,
+        },
+        rustix::fs::OFlags,
+        wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind,
+    },
+    utils::{DeviceFd, Monotonic, Time, Transform},
+    wayland::{dmabuf::DmabufFeedback, presentation::Refresh},
+};
+use tracing::{info, warn};
+
+use self::{
+    console::Console,
+    pacing::{deadline, lead, sequence_at, shown_at},
+    picture::{Picture, drew},
+    screen::{Screen, ScreenHdr},
+};
+use super::{
+    Backend,
+    flip_log::{Flip, FlipLog},
+    gpu::{Capture, Gpu},
+    signal,
+};
+use crate::{
+    night_light,
+    outputs::gamma::Ramps,
+    render::target::Target,
+    settings::Input,
+    state::{FRAME, Shell, State, refresh_period},
+};
+
+const KEY_A_CODE: u32 = 30;
+const SDR_WHITE: f64 = 203.0;
+
+const XR30: u32 = u32::from_le_bytes(*b"XR30");
+const XB30: u32 = u32::from_le_bytes(*b"XB30");
+const XR24: u32 = u32::from_le_bytes(*b"XR24");
+const XB24: u32 = u32::from_le_bytes(*b"XB24");
+/// What displays are scanned out in, preferred first: ten bits a channel
+/// where the GPU and display take them, else eight. Opaque formats, as a
+/// primary plane shows no alpha.
+const TEN_BIT_FORMATS: [u32; 4] = [XR30, XB30, XR24, XB24];
+const EIGHT_BIT_FORMATS: [u32; 2] = [XR24, XB24];
+
+const LEAVING: Duration = Duration::from_secs(1);
+/// How long Meridian waits as it ends for a frame on its way to a display.
+const LAST_FLIP: Duration = Duration::from_millis(100);
+
+pub struct Tty {
+    pub gpu: Gpu,
+    sampled: Option<DmabufFeedback>,
+    session: LibSeatSession,
+    libinput: Libinput,
+    device: kms::Device,
+    card: libc::dev_t,
+    handle: LoopHandle<'static, State>,
+    screens: Vec<Screen>,
+    devices: Vec<libinput::Device>,
+    console: Console,
+    warmth: f64,
+    sdr_white: f64,
+    held: Option<Instant>,
+    log: Option<FlipLog>,
+}
+
+impl Tty {
+    /// Takes the seat, drives the displays of the GPU they hang off and
+    /// draws with it, and reads the seat's input devices, their events
+    /// handled on `handle`.
+    pub fn new(handle: &LoopHandle<'static, State>, log: Option<FlipLog>) -> anyhow::Result<Self> {
+        let (mut session, notifier) =
+            LibSeatSession::new().map_err(|error| anyhow!("taking the seat: {error}"))?;
+        let seat = session.seat();
+        let path = gpu_path(&seat)?;
+        let udev = UdevBackend::new(&seat).context("watching the seat's devices")?;
+        let node =
+            DrmNode::from_path(&path).with_context(|| format!("{} is no GPU", path.display()))?;
+        info!(gpu = %path.display(), seat, "taking over the displays");
+
+        let fd: OwnedFd = session
+            .open(
+                &path,
+                OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
+            )
+            .map_err(|error| anyhow!("opening {}: {error}", path.display()))?;
+        let card = rustix::fs::fstat(&fd)
+            .with_context(|| format!("reading {}", path.display()))?
+            .st_rdev;
+        let device = kms::Device::new(fd).context("driving the displays")?;
+        // Started away from the terminal in front, as a login screen starts
+        // a session, what is shown is another session's, not the console's.
+        let console = match device.objects() {
+            Ok(objects) if session.is_active() => Console::of(&objects),
+            Ok(_) => Console::default(),
+            Err(error) => {
+                warn!("the console's displays are not kept: {error}");
+                Console::default()
+            }
+        };
+        let gpu = Gpu::vulkan(
+            node.node_with_type(NodeType::Render)
+                .and_then(Result::ok)
+                .unwrap_or(node),
+        )?;
+        if session.is_active() {
+            console::draw_first(&device, gpu.node().dev_id());
+        }
+
+        let mut libinput = Libinput::new_with_udev::<LibinputSessionInterface<LibSeatSession>>(
+            session.clone().into(),
+        );
+        libinput
+            .udev_assign_seat(&seat)
+            .map_err(|()| anyhow!("reading the input devices of {seat}"))?;
+        // A context made while the session is away has none of the devices, and
+        // a resume only takes them up after a suspend.
+        if !session.is_active() {
+            libinput.suspend();
+        }
+
+        insert(
+            handle,
+            LibinputInputBackend::new(libinput.clone()),
+            |event, (), state| {
+                state.tty_input(event);
+            },
+        )?;
+        insert(handle, notifier, |event, (), state| {
+            state.tty_session(event);
+        })?;
+        let flips = device
+            .card()
+            .as_fd()
+            .try_clone_to_owned()
+            .context("watching the displays")?;
+        insert(
+            handle,
+            Generic::new(flips, Interest::READ, Trigger::Level),
+            |_, _, state| {
+                state.tty_flips();
+                Ok(PostAction::Continue)
+            },
+        )?;
+        let dev_id = node.dev_id();
+        insert(handle, udev, move |event, _, state| {
+            if let UdevEvent::Changed { device_id } = event
+                && device_id == dev_id
+            {
+                state.tty_scan();
+            }
+        })?;
+
+        Ok(Self {
+            sampled: gpu.dmabuf_feedback(),
+            gpu,
+            session,
+            libinput,
+            device,
+            card,
+            handle: handle.clone(),
+            screens: Vec::new(),
+            devices: Vec::new(),
+            console,
+            warmth: f64::from(night_light::NEUTRAL),
+            sdr_white: SDR_WHITE,
+            held: None,
+            log,
+        })
+    }
+
+    fn wake(&self) {
+        self.handle.insert_idle(State::queue_frame);
+    }
+
+    fn screen(&self, output: &Output) -> Option<&Screen> {
+        self.screens.iter().find(|screen| screen.output == *output)
+    }
+
+    fn screen_mut(&mut self, output: &Output) -> Option<&mut Screen> {
+        self.screens
+            .iter_mut()
+            .find(|screen| screen.output == *output)
+    }
+
+    /// Shows every display at a warmth, through its LUT, but those an app
+    /// set the ramps of.
+    pub fn set_warmth(&mut self, kelvin: f64) {
+        self.warmth = kelvin;
+        for screen in &mut self.screens {
+            shade(screen, kelvin);
+        }
+        self.wake();
+    }
+
+    pub fn gamma_size(&self, output: &Output) -> Option<usize> {
+        let screen = self.screen(output)?;
+        let size = screen.crtc.gamma_length;
+        (size > 0 && screen.crtc.props.get("GAMMA_LUT").is_some()).then_some(size as usize)
+    }
+
+    /// Shows a display through an app's gamma ramps, or with none at the
+    /// night light's warmth again. Refused in HDR, whose LUT makes the
+    /// signal.
+    pub fn set_gamma(&mut self, output: &Output, ramps: Option<Ramps>) -> bool {
+        let warmth = self.warmth;
+        let Some(screen) = self.screen_mut(output) else {
+            return false;
+        };
+        if ramps.is_some() && screen.hdr_on() {
+            return false;
+        }
+        screen.gamma = ramps;
+        let shaded = shade(screen, warmth);
+        self.wake();
+        shaded
+    }
+
+    pub fn change_vt(&mut self, vt: i32) {
+        if let Err(error) = self.session.change_vt(vt) {
+            warn!("cannot switch to virtual terminal {vt}: {error}");
+        }
+    }
+
+    pub fn configure_devices(&mut self, input: &Input) {
+        for device in &mut self.devices {
+            input::configure(device, input);
+        }
+    }
+
+    pub fn update_leds(&mut self, leds: LedState) {
+        for device in &mut self.devices {
+            if device.has_capability(DeviceCapability::Keyboard) {
+                device.led_update(leds.into());
+            }
+        }
+    }
+
+    /// Shows a mode the display lists, in buffers of its size.
+    pub fn set_mode(&mut self, output: &Output, mode: Mode) -> anyhow::Result<()> {
+        let ask = self.session.is_active();
+        let index = self
+            .screens
+            .iter()
+            .position(|screen| screen.output == *output)
+            .ok_or_else(|| anyhow!("{} is gone", output.name()))?;
+        let screen = &mut self.screens[index];
+        let listed = screen
+            .modes
+            .iter()
+            .copied()
+            .find(|&listed| Mode::from(listed) == mode)
+            .ok_or_else(|| anyhow!("{} does not list that mode", output.name()))?;
+        let before = screen.wanted.mode;
+        screen.wanted.mode = Some(listed);
+        let fourccs = fourccs_for(screen.ten_bit == Some(true));
+        if let Err(error) = screen.make_swapchain(&self.device, &mut self.gpu, fourccs, ask) {
+            screen.wanted.mode = before;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Whether an output's connector and CRTC let its refresh rate follow
+    /// what is drawn.
+    pub fn has_variable_refresh_rate(&self, output: &Output) -> bool {
+        self.screen(output).is_some_and(|screen| {
+            screen.connector.vrr_capable() && screen.crtc.props.get("VRR_ENABLED").is_some()
+        })
+    }
+
+    /// Lets an output's refresh rate follow what is drawn from its next
+    /// frame on, or not. False when it cannot.
+    pub fn use_variable_refresh_rate(&mut self, output: &Output, on: bool) -> bool {
+        if on && !self.has_variable_refresh_rate(output) {
+            return false;
+        }
+        let Some(screen) = self.screen_mut(output) else {
+            return false;
+        };
+        screen.wanted.vrr = on;
+        true
+    }
+
+    /// Whether an output shows 10 bits a color channel; none where it
+    /// cannot.
+    pub fn ten_bit(&self, output: &Output) -> Option<bool> {
+        self.screen(output)?.ten_bit
+    }
+
+    /// Shows 10 bits a color channel on an output, or 8, the link to its
+    /// display held to 8 as well.
+    pub fn set_ten_bit(&mut self, output: &Output, on: bool) -> anyhow::Result<()> {
+        if !self.session.is_active() {
+            return Err(anyhow!("the displays are with another session"));
+        }
+        let index = self
+            .screens
+            .iter()
+            .position(|screen| screen.output == *output)
+            .ok_or_else(|| anyhow!("{} is gone", output.name()))?;
+        let screen = &mut self.screens[index];
+        if screen.ten_bit.is_none() {
+            return Err(anyhow!("{} cannot show 10 bits a channel", output.name()));
+        }
+        if !on && screen.hdr_on() {
+            return Err(anyhow!("{} shows HDR, which needs 10 bits", output.name()));
+        }
+        let wanted: &[u32] = if on {
+            &TEN_BIT_FORMATS[..2]
+        } else {
+            &EIGHT_BIT_FORMATS
+        };
+        if !screen
+            .fourcc()
+            .is_some_and(|fourcc| wanted.contains(&fourcc))
+        {
+            screen
+                .make_swapchain(&self.device, &mut self.gpu, wanted, true)
+                .map_err(|_| {
+                    anyhow!(
+                        "{} cannot be shown in {} bits a channel",
+                        output.name(),
+                        if on { 10 } else { 8 }
+                    )
+                })?;
+        }
+        screen.ten_bit = Some(on);
+        if let Some((low, high)) = screen
+            .connector
+            .props
+            .get("max bpc")
+            .and_then(kms::Prop::range)
+        {
+            screen.wanted.max_bpc = Some(if on { high } else { 8.clamp(low, high) });
+        }
+        Ok(())
+    }
+
+    pub fn target(&self, output: &Output) -> Target {
+        self.screen(output)
+            .map_or(Target::SDR, |screen| screen.target)
+    }
+
+    /// Whether an output shows HDR; none where it cannot.
+    pub fn hdr(&self, output: &Output) -> Option<bool> {
+        self.screen(output)?.hdr.as_ref().map(|hdr| hdr.on)
+    }
+
+    /// The peak an output in HDR is drawn up to, in cd/m², the one it is
+    /// drawn up to without one set, and whether its EDID gives that; none
+    /// where it cannot show HDR.
+    pub fn hdr_peak(&self, output: &Output) -> Option<(f64, f64, bool)> {
+        let hdr = self.screen(output)?.hdr.as_ref()?;
+        Some((hdr.levels().1, hdr.info.peak, hdr.info.peak_said))
+    }
+
+    /// How much of its light an output in HDR shows, from 0 to 1; none
+    /// where it cannot show HDR.
+    pub fn picture_brightness(&self, output: &Output) -> Option<f64> {
+        Some(self.screen(output)?.hdr.as_ref()?.picture)
+    }
+
+    /// Dims the picture of an output in HDR to `level` of its light.
+    pub fn set_picture_brightness(&mut self, output: &Output, level: f64) -> anyhow::Result<()> {
+        let warmth = self.warmth;
+        let screen = self
+            .screen_mut(output)
+            .ok_or_else(|| anyhow!("{} is gone", output.name()))?;
+        let Some(hdr) = &mut screen.hdr else {
+            return Err(anyhow!("{} cannot show HDR", output.name()));
+        };
+        hdr.picture = level.clamp(0.0, 1.0);
+        if screen.hdr_on() {
+            shade(screen, warmth);
+            self.wake();
+        }
+        Ok(())
+    }
+
+    /// Switches an output to HDR, 10 bits a channel and all, or back. A
+    /// modeset.
+    pub fn set_hdr(&mut self, output: &Output, on: bool) -> anyhow::Result<()> {
+        if !self.session.is_active() {
+            return Err(anyhow!("the displays are with another session"));
+        }
+        let index = self
+            .screens
+            .iter()
+            .position(|screen| screen.output == *output)
+            .ok_or_else(|| anyhow!("{} is gone", output.name()))?;
+        if self.screens[index].hdr.is_none() {
+            return Err(anyhow!("{} cannot show HDR", output.name()));
+        }
+        if on {
+            self.set_ten_bit(output, true)?;
+        }
+        let screen = &mut self.screens[index];
+        if let Some(hdr) = &mut screen.hdr {
+            hdr.on = on;
+        }
+        signal_hdr(screen);
+        screen.retarget(self.sdr_white);
+        shade(screen, self.warmth);
+        Ok(())
+    }
+
+    /// Where SDR white sits on the outputs in HDR, in cd/m², and the peak
+    /// each is drawn up to in place of its EDID's, as `peak` has it.
+    pub fn set_hdr_levels(&mut self, sdr_white: f64, peak: impl Fn(&Output) -> Option<f64>) {
+        self.sdr_white = sdr_white;
+        for screen in &mut self.screens {
+            let wanted = peak(&screen.output);
+            let Some(hdr) = &mut screen.hdr else {
+                continue;
+            };
+            hdr.peak = wanted;
+            screen.retarget(sdr_white);
+            if screen.hdr_on() {
+                shade(screen, self.warmth);
+            }
+        }
+    }
+
+    pub fn showing(&self) -> bool {
+        self.session.is_active()
+    }
+
+    /// When a frame drawn on an output at `now` would be shown, how the
+    /// display refreshes, and the sequence that refresh would have.
+    pub fn next_refresh(&self, output: &Output, now: Instant) -> Option<(Instant, Refresh, u64)> {
+        let screen = self.screen(output)?;
+        let refresh = screen.refresh();
+        let period = refresh_period(output).unwrap_or(FRAME);
+        let variable = matches!(refresh, Refresh::Variable(_));
+        let at = shown_at(now, screen.refreshed, period, variable);
+        let sequence = screen
+            .sequence
+            .map_or(0, |last| sequence_at(last, screen.refreshed, at, period));
+        Some((at, refresh, sequence))
+    }
+
+    /// Writes an event of a `kind` into the pacing log, while it is kept.
+    pub fn log_event(&mut self, kind: &str, what: std::fmt::Arguments<'_>) {
+        if let Some(log) = &mut self.log
+            && let Err(error) = log.event(kind, what)
+        {
+            warn!("the pacing log stops: {error}");
+            self.log = None;
+        }
+    }
+
+    pub fn logs_pacing(&self) -> bool {
+        self.log.is_some()
+    }
+
+    /// Whether a frame drawn now could be queued on some display.
+    pub fn takes_frame(&self) -> bool {
+        !self.session.is_active()
+            || self.screens.is_empty()
+            || self.screens.iter().any(|screen| !screen.queued)
+    }
+
+    /// When the next frame is to be drawn: at the earliest deadline of the
+    /// lit displays free to take one, else of those waiting to show one.
+    /// `draw` is the longest a frame took to draw lately, if one was drawn.
+    pub fn frame_due(&self, now: Instant, draw: Option<Duration>) -> Option<Instant> {
+        if !self.session.is_active() {
+            return None;
+        }
+        let lit = || self.screens.iter().filter(|screen| !screen.dark);
+        let due = |screen: &Screen| {
+            let period = refresh_period(&screen.output).unwrap_or(FRAME);
+            deadline(
+                now,
+                screen.refreshed,
+                screen.drawn_for,
+                period,
+                lead(draw, period),
+                screen.following(),
+                screen.queued,
+            )
+        };
+        lit()
+            .filter(|screen| !screen.queued)
+            .map(due)
+            .min()
+            .or_else(|| lit().map(due).min())
+    }
+
+    /// When a display holding what changed for a game's next frame shows it
+    /// anyway, if one does.
+    pub fn take_held(&mut self) -> Option<Instant> {
+        self.held.take()
+    }
+
+    /// The buffers a window covering an output is best handed over in, and
+    /// those for every other surface.
+    pub fn dmabuf_feedback(&self, output: &Output) -> Option<(&DmabufFeedback, &DmabufFeedback)> {
+        let screen = self.screen(output)?;
+        Some((screen.scanout.as_ref()?, self.sampled.as_ref()?))
+    }
+
+    /// The card, for clients' timelines of explicit sync to be imported on.
+    pub fn syncobj_device(&self) -> Option<DrmDeviceFd> {
+        let fd = self.device.card().as_fd().try_clone_to_owned().ok()?;
+        Some(DrmDeviceFd::new(DeviceFd::from(fd)))
+    }
+
+    /// Whether a frame waits for an output's display to show it.
+    pub fn awaits_frame_on(&self, output: &Output) -> bool {
+        self.screen(output).is_some_and(|screen| screen.queued)
+    }
+
+    /// Keeps what clients asked to hear of the frame queued on an output,
+    /// to tell them once the display shows it; gives it back when none is.
+    pub fn hold_feedback(
+        &mut self,
+        output: &Output,
+        feedback: OutputPresentationFeedback,
+    ) -> Option<OutputPresentationFeedback> {
+        match self
+            .screens
+            .iter_mut()
+            .find(|screen| screen.output == *output && screen.queued)
+        {
+            Some(screen) => {
+                screen.feedback = Some(feedback);
+                None
+            }
+            None => Some(feedback),
+        }
+    }
+
+    pub fn capture(&mut self, output: &Output, capture: Capture) {
+        match self.screen_mut(output) {
+            Some(screen) => screen.captures.push(capture),
+            None => capture.fail("the output is gone"),
+        }
+    }
+
+    /// Queues a frame on every display that shows what it did and has
+    /// shown its last one, and hands out the pictures waiting for a frame.
+    /// The outputs whose picture changed.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each display drawn, held or left dark, and its captures handed out"
+    )]
+    pub fn render(&mut self, shell: &mut Shell, now: Instant) -> Vec<Output> {
+        let mut changed = Vec::new();
+        let active = self.session.is_active();
+        let animating = shell.animating();
+        let logging = self.log.is_some();
+        for screen in &mut self.screens {
+            let shown =
+                shell.outputs.contains(&screen.output) && !shell.unlit.contains(&screen.output);
+            if !active || !shown {
+                for capture in screen.captures.drain(..) {
+                    capture.fail("the output is turned off");
+                }
+                if active && !screen.dark {
+                    screen.dark = true;
+                    if let Err(error) = screen.turn_off(&self.device) {
+                        warn!("{} did not turn off: {error}", screen.output.name());
+                    }
+                }
+                continue;
+            }
+            // Its last frame not shown yet, a display draws nothing now: what
+            // it would show, glass blurred and all, is only for captures.
+            if screen.queued && !screen.dark && screen.captures.is_empty() {
+                continue;
+            }
+            if screen.fourcc().is_none() {
+                let fourccs = fourccs_for(screen.ten_bit == Some(true));
+                if let Err(error) =
+                    screen.make_swapchain(&self.device, &mut self.gpu, fourccs, true)
+                {
+                    warn!("{} cannot be shown: {error:#}", screen.output.name());
+                    continue;
+                }
+            }
+            let started = Instant::now();
+            let clear = screen.target.color(shell.desktop.look.wallpaper.primary);
+            let period = refresh_period(&screen.output).unwrap_or(FRAME);
+            let following = screen.following();
+            // Drawn as it will be when shown, so motion keeps an even pace
+            // however late after a refresh drawing starts.
+            let at = shown_at(now, screen.refreshed, period, following);
+            let mut painted = self.gpu.output_elements(
+                &screen.output,
+                &screen.target,
+                shell,
+                at,
+                true,
+                &mut screen.panes,
+            );
+            if screen.dark {
+                screen.dark = false;
+                screen.forget_queued();
+                screen.forget_contents();
+            }
+            let covering = shell.covering_in_front(&screen.output);
+            let game = covering.map(|window| (window.id, window.frames));
+            let committed = covering.map(|window| window.committed);
+            let picture = Picture::of(&painted);
+            // Meridian's own animations are never held.
+            let waits = following && game.is_some() && game == screen.game && !animating;
+            // A frame showing what the last did would still flip, and under
+            // VRR any flip pushes the game's next frame back by up to a
+            // refresh.
+            let unchanged = waits && picture.same_as(&screen.picture);
+            let held = (waits && !unchanged)
+                .then(|| screen.held(now, period, &picture, shell.desktop.full_rate_pointer))
+                .flatten();
+            let free = !screen.queued;
+            let drew = logging.then(|| drew(&painted.elements));
+            if let Some((due, reason)) = held {
+                self.held = Some(self.held.map_or(due, |held| held.min(due)));
+                screen.hold = Some(reason);
+                if let Some(log) = &mut self.log
+                    && let Err(error) = log.hold(
+                        &screen.output.name(),
+                        now,
+                        reason,
+                        due,
+                        committed,
+                        &picture.changes(&screen.picture),
+                    )
+                {
+                    warn!("the pacing log stops: {error}");
+                    self.log = None;
+                }
+            } else if free && !unchanged && {
+                let elements = if screen.captures.is_empty() {
+                    std::mem::take(&mut painted.elements)
+                } else {
+                    painted.elements.clone()
+                };
+                screen.queue(&mut self.gpu, &self.device, elements, clear)
+            } {
+                screen.flip = Flip {
+                    frame: now,
+                    started,
+                    ended: Instant::now(),
+                    aimed: (!following).then_some(at),
+                    held: screen.hold.take(),
+                    direct: false,
+                    drew,
+                    committed,
+                    changes: logging.then(|| picture.changes(&screen.picture)),
+                };
+                if game.map(|(id, _)| id) != screen.game.map(|(id, _)| id) {
+                    screen.rhythm.forget();
+                }
+                screen.queued_game = game.is_some() && game != screen.game;
+                screen.game = game;
+                screen.queued_at = now;
+                screen.picture = picture;
+                changed.push(screen.output.clone());
+            }
+            if free {
+                screen.drawn_for = Some(at);
+            }
+            self.gpu.hand_out(
+                &mut screen.captures,
+                &screen.output,
+                &screen.target,
+                shell,
+                at,
+                &painted,
+            );
+        }
+        changed
+    }
+
+    fn connect(&mut self, objects: &Objects, connector: &Connector, crtc: &Crtc) -> Option<Output> {
+        let name = connector.name.clone();
+        if connector.non_desktop() {
+            info!(
+                name,
+                "a display not for the desktop is left for clients to lease"
+            );
+            return None;
+        }
+        let plane = primary_plane(objects, crtc, &self.screens)?;
+        let modes = &connector.modes;
+        let shown = (connector.crtc == Some(crtc.handle))
+            .then_some(crtc.mode)
+            .flatten();
+        let preferred = modes
+            .iter()
+            .find(|mode| mode.mode_type().contains(ModeTypeFlags::PREFERRED))
+            .or_else(|| modes.first())
+            .copied()?;
+        // The shown mode itself, since a listed twin can differ in flags
+        // enough to need a modeset.
+        let initial = shown
+            .filter(|&shown| {
+                modes
+                    .iter()
+                    .any(|&mode| Mode::from(mode) == Mode::from(shown))
+            })
+            .unwrap_or(preferred);
+        let info = signal::display_info(&self.device, connector);
+        let (make, product, serial) = info
+            .as_ref()
+            .map(|info| (info.make(), info.model(), info.serial()))
+            .unwrap_or_default();
+        let named = |text: Option<String>| text.unwrap_or_else(|| "Unknown".to_owned());
+        let (width, height) = connector.size.unwrap_or((0, 0));
+        let output = Output::new(
+            name,
+            PhysicalProperties {
+                size: (width.cast_signed(), height.cast_signed()).into(),
+                subpixel: connector.subpixel.into(),
+                make: named(make),
+                model: named(product),
+                serial_number: named(serial),
+            },
+        );
+        for &mode in modes {
+            output.add_mode(mode.into());
+        }
+        output.set_preferred(preferred.into());
+        output.change_current_state(Some(initial.into()), Some(Transform::Normal), None, None);
+        let left_lit = objects
+            .planes
+            .iter()
+            .filter(|lit| {
+                lit.handle != plane.handle
+                    && lit.crtc == Some(crtc.handle)
+                    && lit.framebuffer.is_some()
+            })
+            .cloned()
+            .collect();
+        let mut screen = Screen::new(
+            output.clone(),
+            (connector.clone(), crtc.clone(), plane),
+            left_lit,
+            initial,
+            longest_wait(info.as_ref()),
+        );
+        let takes_ten = info.as_ref().is_some_and(takes_ten_bits);
+        let ask = self.session.is_active();
+        if let Err(error) =
+            screen.make_swapchain(&self.device, &mut self.gpu, fourccs_for(takes_ten), ask)
+        {
+            warn!("{} cannot be driven: {error:#}", output.name());
+            return None;
+        }
+        screen.ten_bit = (takes_ten
+            && screen
+                .fourcc()
+                .is_some_and(|fourcc| TEN_BIT_FORMATS[..2].contains(&fourcc)))
+        .then_some(true);
+        screen.hdr = screen
+            .ten_bit
+            .and(info.as_ref())
+            .and_then(|info| signal::hdr_info(info, connector))
+            .map(|info| ScreenHdr {
+                info,
+                peak: None,
+                on: false,
+                picture: 1.0,
+            });
+        screen.scanout = self
+            .gpu
+            .scanout_feedback(self.card, &screen.plane_formats());
+        adopt(&mut screen, self.sdr_white, self.warmth);
+        self.screens.push(screen);
+        Some(output)
+    }
+
+    fn disconnect(&mut self, index: usize) -> Output {
+        let mut screen = self.screens.remove(index);
+        // Its CRTC is let go of before the framebuffers it shows go.
+        if self.session.is_active()
+            && let Err(error) = screen.turn_off(&self.device)
+        {
+            warn!("{} did not turn off: {error}", screen.output.name());
+        }
+        for capture in screen.captures {
+            capture.fail("the output is gone");
+        }
+        screen.output
+    }
+
+    fn scan(&mut self) -> (Vec<Output>, Vec<Output>) {
+        let objects = match self.device.objects() {
+            Ok(objects) => objects,
+            Err(error) => {
+                warn!("cannot list the displays: {error}");
+                return (Vec::new(), Vec::new());
+            }
+        };
+        let mut unplugged = Vec::new();
+        let mut index = 0;
+        while index < self.screens.len() {
+            let handle = self.screens[index].connector.handle;
+            let connected = objects
+                .connectors
+                .iter()
+                .any(|connector| connector.handle == handle && connector.connected);
+            if connected {
+                index += 1;
+            } else {
+                unplugged.push(self.disconnect(index));
+            }
+        }
+        let undriven: Vec<&Connector> = objects
+            .connectors
+            .iter()
+            .filter(|connector| {
+                connector.connected
+                    && !connector.non_desktop()
+                    && !self
+                        .screens
+                        .iter()
+                        .any(|screen| screen.connector.handle == connector.handle)
+            })
+            .collect();
+        let taken = self
+            .screens
+            .iter()
+            .fold(0, |taken, screen| taken | screen.crtc.bit());
+        let with_plane = objects
+            .crtcs
+            .iter()
+            .filter(|crtc| primary_plane(&objects, crtc, &self.screens).is_some())
+            .fold(0, |crtcs, crtc| crtcs | crtc.bit());
+        let possible: Vec<u32> = undriven
+            .iter()
+            .map(|connector| connector.possible_crtcs & with_plane)
+            .collect();
+        let current: Vec<Option<usize>> = undriven
+            .iter()
+            .map(|connector| {
+                let crtc = connector.crtc?;
+                objects.crtcs.iter().position(|known| known.handle == crtc)
+            })
+            .collect();
+        let mut plugged = Vec::new();
+        for (connector, crtc) in kms::pair(&possible, &current, taken) {
+            plugged.extend(self.connect(&objects, undriven[connector], &objects.crtcs[crtc]));
+        }
+        (plugged, unplugged)
+    }
+}
+
+/// Takes the signal as whoever had the display last left it, so that going
+/// between the login screen and a session does not blank it: HDR stays HDR
+/// where it is shown at 10 bits, else goes back to SDR. The display is
+/// shaded at `warmth`.
+fn adopt(screen: &mut Screen, sdr_white: f64, warmth: f64) {
+    let signalled = signal::signalled(&screen.connector);
+    let shown = signalled && screen.ten_bit == Some(true);
+    if let Some(hdr) = &mut screen.hdr {
+        hdr.on = shown;
+    }
+    if signalled || screen.hdr_on() {
+        signal_hdr(screen);
+    }
+    screen.retarget(sdr_white);
+    shade(screen, warmth);
+}
+
+fn signal_hdr(screen: &mut Screen) {
+    let on = screen.hdr.as_ref().filter(|hdr| hdr.on);
+    screen.wanted.colorspace = signal::colorspace(&screen.connector, on.is_some());
+    screen.wanted.metadata = on.map(|hdr| signal::metadata(&hdr.info));
+}
+
+fn shade(screen: &mut Screen, kelvin: f64) -> bool {
+    if screen.crtc.props.get("GAMMA_LUT").is_none() {
+        return false;
+    }
+    if let Some(hdr) = screen.hdr.as_ref().filter(|hdr| hdr.on) {
+        let gains = night_light::gains(kelvin).map(|gain| gain * hdr.picture);
+        let lut = signal::pq_lut(&screen.crtc, hdr.levels(), gains);
+        let shaded = lut.is_some();
+        screen.wanted.lut = lut;
+        return shaded;
+    }
+    if let Some(ramps) = &screen.gamma {
+        screen.wanted.lut = Some(signal::ramps_lut(ramps));
+        return true;
+    }
+    let size = screen.crtc.gamma_length as usize;
+    // At no warmth the picture goes through as it is.
+    screen.wanted.lut = (size > 0 && kelvin < f64::from(night_light::NEUTRAL))
+        .then(|| signal::ramps_lut(&night_light::ramps(kelvin, size)));
+    true
+}
+
+impl Drop for Tty {
+    fn drop(&mut self) {
+        let active = self.session.is_active();
+        let console = !self.console.is_empty();
+        if active {
+            self.await_flips(LAST_FLIP);
+            self.let_go(console);
+        }
+        let handed = active && console && self.console.hand_back(&self.device);
+        if !handed {
+            // Away, the frames shown may still be ours, whoever has the
+            // displays not having shown one of theirs yet.
+            for screen in &mut self.screens {
+                screen.leave_shown();
+            }
+        }
+    }
+}
+
+impl State {
+    /// Goes to the terminal `vt`, and waits a while at most for it to be in
+    /// front, so that the displays go straight from this session to what is
+    /// there, such as a waiting login screen, bypassing the console.
+    pub fn leave_for(&mut self, vt: i32, event_loop: &mut EventLoop<'static, State>) {
+        let Some(tty) = self.tty() else {
+            return;
+        };
+        if !tty.session.is_active() {
+            return;
+        }
+        tty.change_vt(vt);
+        let deadline = Instant::now() + LEAVING;
+        while self.tty().is_some_and(|tty| tty.session.is_active()) {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                warn!("virtual terminal {vt} did not come to the front");
+                return;
+            };
+            if let Err(error) = event_loop.dispatch(Some(left), self) {
+                warn!("cannot wait for virtual terminal {vt}: {error}");
+                return;
+            }
+        }
+    }
+
+    fn tty(&mut self) -> Option<&mut Tty> {
+        match &mut self.backend {
+            Backend::Tty(tty) => Some(tty),
+            Backend::Headless(_) | Backend::Nested(_) => None,
+        }
+    }
+
+    pub(crate) fn tty_scan(&mut self) {
+        let Some(tty) = self.tty() else {
+            return;
+        };
+        let (plugged, unplugged) = tty.scan();
+        for output in &unplugged {
+            self.output_unplugged(output);
+        }
+        for output in &plugged {
+            self.output_plugged(output);
+        }
+        if !plugged.is_empty() {
+            self.follow_hdr_levels();
+            self.restore_ten_bit();
+            self.restore_layout();
+        }
+    }
+
+    fn tty_input(&mut self, mut event: InputEvent<LibinputInputBackend>) {
+        let input = self.shell.desktop.input.clone();
+        let leds = self
+            .seat
+            .get_keyboard()
+            .map(|keyboard| keyboard.led_state());
+        if let Some(tty) = self.tty() {
+            match &mut event {
+                InputEvent::DeviceAdded { device } => {
+                    input::configure(device, &input);
+                    if let Some(leds) = leds
+                        && device.has_capability(DeviceCapability::Keyboard)
+                    {
+                        device.led_update(leds.into());
+                    }
+                    tty.devices.push(device.clone());
+                }
+                InputEvent::DeviceRemoved { device } => {
+                    tty.devices.retain(|known| known != device);
+                }
+                _ => {}
+            }
+        }
+        match &event {
+            InputEvent::DeviceAdded { device } => {
+                let id = smithay::backend::input::Device::id(device);
+                if device.keyboard_has_key(KEY_A_CODE) == Ok(true) {
+                    self.letter_keyboard(&id, true);
+                }
+                if device.switch_has_switch(LibinputSwitch::TabletMode) == Ok(true) {
+                    self.tablet_switch_present(&id, true);
+                }
+                // Only touchscreens and tablets on a display are calibrated.
+                if device.has_capability(DeviceCapability::TabletTool)
+                    && device.config_calibration_has_matrix()
+                {
+                    self.display_pens.insert(id);
+                }
+            }
+            InputEvent::DeviceRemoved { device } => {
+                let id = smithay::backend::input::Device::id(device);
+                self.letter_keyboard(&id, false);
+                self.tablet_switch_present(&id, false);
+                self.display_pens.remove(&id);
+            }
+            _ => {}
+        }
+        self.process_input(event);
+    }
+
+    fn tty_session(&mut self, event: SessionEvent) {
+        let Some(tty) = self.tty() else {
+            return;
+        };
+        match event {
+            SessionEvent::PauseSession => {
+                info!("the session is paused");
+                tty.libinput.suspend();
+                tty.let_go(false);
+            }
+            SessionEvent::ActivateSession => {
+                info!("the session is back");
+                console::draw_first(&tty.device, tty.gpu.node().dev_id());
+                if tty.libinput.resume().is_err() {
+                    warn!("the input devices did not come back");
+                }
+                let objects = tty.device.objects().ok();
+                for screen in &mut tty.screens {
+                    screen.taken_back();
+                    if let Some(objects) = &objects {
+                        screen.read_again(objects);
+                    }
+                    adopt(screen, tty.sdr_white, tty.warmth);
+                }
+                self.tty_scan();
+                self.curtain_returning();
+                // Another session may have left the link otherwise, and one
+                // started away from the front could not set it.
+                self.restore_ten_bit();
+                self.restore_hdr();
+                self.queue_frame();
+            }
+        }
+    }
+
+    fn tty_flips(&mut self) {
+        let Some(tty) = self.tty() else {
+            return;
+        };
+        let flips = match tty.device.flips() {
+            Ok(flips) => flips,
+            Err(error) => {
+                warn!("{error}");
+                return;
+            }
+        };
+        for flip in flips {
+            self.tty_shown(flip);
+        }
+    }
+
+    fn tty_shown(&mut self, flip: KmsFlip) {
+        let Some(tty) = self.tty() else {
+            return;
+        };
+        let monotonic = tty.device.caps().monotonic;
+        let mut shown = None;
+        if let Some(screen) = tty
+            .screens
+            .iter_mut()
+            .find(|screen| screen.crtc.handle == flip.crtc)
+        {
+            screen.shown();
+            let now = Instant::now();
+            screen.refreshed = if monotonic {
+                now.checked_sub(monotonic_now().saturating_sub(flip.time))
+                    .unwrap_or(now)
+            } else {
+                now
+            };
+            screen.sequence = Some(u64::from(flip.sequence));
+            let period = refresh_period(&screen.output).unwrap_or(FRAME);
+            let late = screen
+                .flip
+                .aimed
+                .is_some_and(|aimed| screen.refreshed > aimed + period / 2);
+            let game = std::mem::take(&mut screen.queued_game);
+            if game {
+                screen.rhythm.shown(screen.refreshed);
+            }
+            if let Some(log) = &mut tty.log
+                && let Err(error) = log.write(
+                    &screen.output.name(),
+                    screen.refreshed,
+                    Some(flip.sequence),
+                    &screen.flip,
+                    game,
+                    late,
+                )
+            {
+                warn!("the pacing log stops: {error}");
+                tty.log = None;
+            }
+            if let Some(mut feedback) = screen.feedback.take() {
+                let refresh = screen.refresh();
+                let (time, flags) = if monotonic {
+                    (
+                        Time::<Monotonic>::from(flip.time),
+                        Kind::Vsync | Kind::HwClock | Kind::HwCompletion,
+                    )
+                } else {
+                    (
+                        Time::<Monotonic>::from(monotonic_now()),
+                        Kind::Vsync | Kind::HwCompletion,
+                    )
+                };
+                feedback.presented(time, refresh, u64::from(flip.sequence), flags);
+            }
+            shown = Some((screen.refreshed, late));
+        }
+        if let Some((refreshed, late)) = shown {
+            self.shell.performance.shown(refreshed, late);
+        }
+        if self.frame_queued() {
+            self.queue_frame();
+        }
+    }
+}
+
+impl Tty {
+    fn await_flips(&mut self, longest: Duration) {
+        let until = Instant::now() + longest;
+        while self.screens.iter().any(|screen| screen.queued) {
+            let Some(left) = until.checked_duration_since(Instant::now()) else {
+                return;
+            };
+            let card = self.device.card();
+            if !meridian_vulkan::wait_for(card.as_fd(), Some(left)).unwrap_or(false) {
+                return;
+            }
+            for flip in self.device.flips().unwrap_or_default() {
+                if let Some(screen) = self
+                    .screens
+                    .iter_mut()
+                    .find(|screen| screen.crtc.handle == flip.crtc)
+                {
+                    screen.shown();
+                }
+            }
+        }
+    }
+
+    fn let_go(&mut self, console: bool) {
+        for screen in &mut self.screens {
+            screen.wanted.lut = screen
+                .hdr
+                .as_ref()
+                .filter(|hdr| hdr.on && !console)
+                .and_then(|hdr| signal::pq_lut(&screen.crtc, hdr.levels(), [1.0; 3]));
+            if let Err(error) = screen.commit_signal(&self.device) {
+                warn!("{} is left as it was: {error}", screen.output.name());
+            }
+        }
+    }
+}
+
+fn monotonic_now() -> Duration {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    Duration::new(now.tv_sec.cast_unsigned(), now.tv_nsec as u32)
+}
+
+fn fourccs_for(ten_bit: bool) -> &'static [u32] {
+    if ten_bit {
+        &TEN_BIT_FORMATS
+    } else {
+        &EIGHT_BIT_FORMATS
+    }
+}
+
+fn primary_plane(objects: &Objects, crtc: &Crtc, screens: &[Screen]) -> Option<Plane> {
+    objects
+        .planes
+        .iter()
+        .find(|plane| {
+            plane.kind == PlaneType::Primary
+                && plane.shows_on(crtc)
+                && !screens
+                    .iter()
+                    .any(|screen| screen.plane.handle == plane.handle)
+        })
+        .cloned()
+}
+
+fn gpu_path(seat: &str) -> anyhow::Result<PathBuf> {
+    if let Some(path) = primary_gpu(seat).context("looking for the seat's GPU")? {
+        return Ok(path);
+    }
+    all_gpus(seat)
+        .context("looking for the seat's GPUs")?
+        .into_iter()
+        .find(|path| DrmNode::from_path(path).is_ok_and(|node| node.ty() == NodeType::Primary))
+        .ok_or_else(|| anyhow!("the seat {seat} has no GPU"))
+}
+
+/// One period at the display's lowest VRR rate from its EDID plus 2 Hz of
+/// margin, at most 1/30 s.
+fn longest_wait(info: Option<&Info>) -> Duration {
+    let lowest = info.and_then(|info| {
+        info.edid()?
+            .display_descriptors()
+            .iter()
+            .find_map(libdisplay_info::edid::DisplayDescriptorRef::range_limits)
+            .map(|limits| limits.min_vert_rate_hz)
+    });
+    let hertz = lowest
+        .filter(|&hertz| hertz > 0)
+        .map_or(30, |hertz| (hertz + 2).max(30));
+    Duration::from_secs(1) / hertz.cast_unsigned()
+}
+
+fn takes_ten_bits(info: &Info) -> bool {
+    info.edid()
+        .and_then(|edid| edid.video_input_digital()?.color_bit_depth)
+        .is_some_and(|bits| bits >= 10)
+}
+
+fn insert<S, F>(handle: &LoopHandle<'static, State>, source: S, callback: F) -> anyhow::Result<()>
+where
+    S: smithay::reexports::calloop::EventSource + 'static,
+    F: FnMut(S::Event, &mut S::Metadata, &mut State) -> S::Ret + 'static,
+{
+    handle
+        .insert_source(source, callback)
+        .map_err(|error| anyhow!("watching the seat: {}", error.error))?;
+    Ok(())
+}

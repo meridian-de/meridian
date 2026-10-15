@@ -16,10 +16,6 @@ use crate::{
 };
 
 impl State {
-    #[expect(
-        dead_code,
-        reason = "used by the display backend, which returns with Meridian's own KMS path"
-    )]
     pub(crate) fn process_input<B: InputBackend>(&mut self, event: InputEvent<B>) {
         match event {
             InputEvent::DeviceAdded { device } => {

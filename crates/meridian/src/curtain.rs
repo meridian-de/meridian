@@ -105,10 +105,6 @@ impl State {
         }
     }
 
-    #[expect(
-        dead_code,
-        reason = "used by the display backend, which returns with Meridian's own KMS path"
-    )]
     pub(crate) fn curtain_returning(&mut self) {
         let animations = self.shell.desktop.animations;
         if !animations.enabled || self.shell.curtain.as_ref().is_some_and(Curtain::holding) {

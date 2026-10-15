@@ -174,10 +174,6 @@ impl Gpu {
 
     /// As `dmabuf_feedback`, the formats a display's plane shows as they
     /// are put first, on the device `display` driving it.
-    #[expect(
-        dead_code,
-        reason = "used by the display backend, which returns with Meridian's own KMS path"
-    )]
     pub fn scanout_feedback(
         &self,
         display: libc::dev_t,

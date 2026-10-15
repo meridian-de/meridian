@@ -233,7 +233,6 @@ impl Dispatch2<MeridianHdrDisplayV1, State> for Followed {
                 state.switch(resource, &name, |state, output| {
                     state.backend.set_ten_bit(output, enabled != 0)?;
                     info!(name = output.name(), ten_bit = enabled != 0, "colour depth");
-                    state.backend.flip_next_frame(output);
                     state.queue_frame();
                     Ok(())
                 });

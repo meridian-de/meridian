@@ -298,7 +298,36 @@ impl<T: Image> Element<T> {
         }
     }
 
-    fn same_as(&self, other: &Self) -> bool {
+    /// The same, holding nothing that must outlive drawing it: to compare
+    /// a later frame's against without keeping a client's buffer.
+    pub fn bare(&self) -> Self {
+        Self {
+            id: self.id,
+            geometry: self.geometry,
+            draw: self.draw.clone(),
+            alpha: self.alpha,
+            opaque: Vec::new(),
+            clip: self.clip,
+            held: None,
+        }
+    }
+
+    /// What it draws, by name: a color, a texture, or the shader's.
+    pub fn kind(&self) -> &'static str {
+        match &self.draw {
+            Draw::Solid(_) => "solid",
+            Draw::Texture(_) => "texture",
+            Draw::Effect { shader, .. } => shader.name,
+        }
+    }
+
+    /// The count its changing content was at as it was made.
+    pub fn content_count(&self) -> Option<u64> {
+        Some(self.draw.sampled()?.content.as_ref()?.count)
+    }
+
+    /// Whether both draw the same where they are, but for content.
+    pub fn same_as(&self, other: &Self) -> bool {
         self.geometry == other.geometry
             && self.clip == other.clip
             && self.alpha.to_bits() == other.alpha.to_bits()

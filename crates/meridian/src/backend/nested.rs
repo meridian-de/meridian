@@ -576,7 +576,7 @@ impl State {
     fn nested(&mut self) -> Option<&mut Nested> {
         match &mut self.backend {
             Backend::Nested(nested) => Some(nested),
-            Backend::Headless(_) => None,
+            Backend::Headless(_) | Backend::Tty(_) => None,
         }
     }
 

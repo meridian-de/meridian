@@ -27,6 +27,7 @@ libdisplay-info = { version = "0.3", features = ["v0_2"] }
 meridian-accent = { workspace = true, features = ["gio"] }
 meridian-displays.workspace = true
 meridian-dmem.workspace = true
+meridian-kms.workspace = true
 meridian-motion.workspace = true
 meridian-vulkan.workspace = true
 pangocairo = "0.22"
@@ -36,7 +37,6 @@ reis = { workspace = true, features = ["calloop"] }
 rustix = { workspace = true, features = ["event", "fs", "net", "process", "stdio", "thread"] }
 serde.workspace = true
 serde_json.workspace = true
-smithay-drm-extras.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

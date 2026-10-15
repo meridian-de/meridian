@@ -154,13 +154,6 @@ impl Performance {
 
     /// A display showed the last frame drawn at `at`, `late` when a
     /// refresh or more after the one it was drawn for.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by the display backend, which returns with Meridian's own KMS path"
-        )
-    )]
     pub fn shown(&mut self, at: Instant, late: bool) {
         if let Some(frame) = self.frames.back_mut().filter(|frame| frame.shown.is_none()) {
             frame.shown = Some(at);

@@ -40,6 +40,7 @@ meridian-face = { path = "crates/meridian-face" }
 meridian-glass = { path = "crates/meridian-glass" }
 meridian-glsl = { path = "crates/meridian-glsl" }
 meridian-i18n = { path = "crates/meridian-i18n" }
+meridian-kms = { path = "crates/meridian-kms" }
 meridian-media = { path = "crates/meridian-media" }
 meridian-motion = { path = "crates/meridian-motion" }
 meridian-tailscale = { path = "crates/meridian-tailscale" }
@@ -56,7 +57,6 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # Master carries protocols and fixes the last release (0.7.0, 2025-06) does not.
 smithay = { git = "https://github.com/Smithay/smithay.git", rev = "79bbed5e1199090d787115614847a79c76607181", default-features = false }
-smithay-drm-extras = { git = "https://github.com/Smithay/smithay.git", rev = "79bbed5e1199090d787115614847a79c76607181" }
 tempfile = "3.27"
 thiserror = "2.0"
 tracing = "0.1"
