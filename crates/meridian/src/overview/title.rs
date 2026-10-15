@@ -1,12 +1,11 @@
 //! The selected window's title, drawn in a pill.
 
 use smithay::{
-    backend::{
-        allocator::Fourcc,
-        renderer::element::{Id, memory::MemoryRenderBuffer},
-    },
-    utils::{Logical, Size, Transform},
+    backend::allocator::Fourcc,
+    utils::{Logical, Size},
 };
+
+use crate::scene::{Id, Pixels};
 
 /// The title's pill: text inset, how far below the window, how wide at most.
 pub const TITLE_PAD_X: f64 = 12.0;
@@ -21,7 +20,7 @@ const TITLE_MAX_WIDTH: f64 = 360.0;
 pub struct Title {
     /// The text alone, in its ink; the GPU paints the pill under it, if
     /// any.
-    pub text: MemoryRenderBuffer,
+    pub text: Pixels,
     pub size: Size<i32, Logical>,
     pub pill: Id,
 }
@@ -59,13 +58,11 @@ pub(crate) fn draw_title(title: &str, font: &str, [red, green, blue]: [f64; 3]) 
     surface.flush();
     let data = surface.data().expect("the only reference to the image");
     Title {
-        text: MemoryRenderBuffer::from_slice(
-            &data,
-            Fourcc::Argb8888,
+        text: Pixels::new(
+            data.to_vec(),
+            Fourcc::Argb8888 as u32,
             (text_width, text_height),
             1,
-            Transform::Normal,
-            None,
         ),
         size: (width, height).into(),
         pill: Id::new(),

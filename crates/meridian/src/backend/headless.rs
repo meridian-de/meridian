@@ -2,11 +2,8 @@
 //! for tests, and for running where there is no display.
 
 use anyhow::{Context, anyhow};
+use meridian_vulkan::Texture;
 use smithay::{
-    backend::{
-        allocator::Fourcc,
-        renderer::{Bind, Offscreen, damage::OutputDamageTracker},
-    },
     output::{Mode, Output, PhysicalProperties, Subpixel},
     utils::{Physical, Size, Transform},
 };
@@ -19,9 +16,9 @@ use super::{
     gpu::{Capture, Gpu},
 };
 use crate::{
-    config::RendererKind,
     render::{glass::Panes, target::Target},
-    renderer::GpuTexture,
+    renderer,
+    scene::{self, Tracker},
     state::Shell,
 };
 
@@ -40,18 +37,18 @@ pub struct Headless {
 
 struct Screen {
     output: Output,
-    target: GpuTexture,
-    damage: OutputDamageTracker,
+    target: Texture,
+    damage: Tracker<Texture>,
     drawn: bool,
     captures: Vec<Capture>,
     panes: Panes,
 }
 
 impl Headless {
-    pub fn new(renderer: RendererKind, log: Option<FlipLog>) -> anyhow::Result<Self> {
+    pub fn new(log: Option<FlipLog>) -> anyhow::Result<Self> {
         info!("drawing headless outputs");
         Ok(Self {
-            gpu: Gpu::any(renderer)?,
+            gpu: Gpu::any()?,
             outputs: Vec::new(),
             made: 0,
             log,
@@ -96,16 +93,10 @@ impl Headless {
         };
         output.change_current_state(Some(mode), Some(Transform::Normal), None, None);
         output.set_preferred(mode);
-        let target = self
-            .gpu
-            .renderer
-            .create_buffer(
-                Fourcc::Abgr8888,
-                size.to_logical(1).to_buffer(1, Transform::Normal),
-            )
+        let target = renderer::texture(&mut self.gpu.renderer, (size.w, size.h))
             .context("making an output's image")?;
         self.outputs.push(Screen {
-            damage: OutputDamageTracker::from_output(&output),
+            damage: Tracker::default(),
             output: output.clone(),
             target,
             drawn: false,
@@ -134,13 +125,7 @@ impl Headless {
             .iter_mut()
             .find(|screen| screen.output == *output)
             .ok_or_else(|| anyhow!("{} is gone", output.name()))?;
-        screen.target = self
-            .gpu
-            .renderer
-            .create_buffer(
-                Fourcc::Abgr8888,
-                mode.size.to_logical(1).to_buffer(1, Transform::Normal),
-            )
+        screen.target = renderer::texture(&mut self.gpu.renderer, (mode.size.w, mode.size.h))
             .context("making an output's image")?;
         screen.drawn = false;
         Ok(())
@@ -172,7 +157,7 @@ impl Headless {
             // Only memory, the output shows the cursor only where a picture
             // of it asks for it.
             let cursor = screen.captures.iter().any(|capture| capture.cursor);
-            let elements = self.gpu.output_elements(
+            let mut painted = self.gpu.output_elements(
                 &screen.output,
                 &Target::SDR,
                 shell,
@@ -180,24 +165,41 @@ impl Headless {
                 cursor,
                 &mut screen.panes,
             );
-            let age = usize::from(screen.drawn);
-            let Ok(mut framebuffer) = self.gpu.renderer.bind(&mut screen.target) else {
-                continue;
+            let elements = if screen.captures.is_empty() {
+                std::mem::take(&mut painted.elements)
+            } else {
+                painted.elements.clone()
             };
-            let rendered = screen.damage.render_output(
-                &mut self.gpu.renderer,
-                &mut framebuffer,
-                age,
-                &elements,
-                shell.desktop.look.wallpaper.primary,
-            );
-            if rendered
-                .as_ref()
-                .is_ok_and(|result| result.damage.is_some_and(|damage| !damage.is_empty()))
-            {
-                changed.push(screen.output.clone());
+            let transform = screen.output.current_transform();
+            let (width, height) = screen.target.size();
+            let size =
+                transform.transform_size(Size::from((width.cast_signed(), height.cast_signed())));
+            let age = usize::from(screen.drawn);
+            let clear = shell.desktop.look.wallpaper.primary;
+            screen.drawn = false;
+            let drawn = screen.damage.frame(elements, size, age, clear);
+            if drawn.is_empty() {
+                screen.drawn = true;
+            } else {
+                let rendered = self
+                    .gpu
+                    .renderer
+                    .frame(&screen.target, (width, height))
+                    .and_then(|mut frame| {
+                        scene::draw(&mut frame, &drawn, size, transform, clear)?;
+                        frame.finish()
+                    });
+                match rendered {
+                    Ok(_) => {
+                        screen.drawn = true;
+                        changed.push(screen.output.clone());
+                    }
+                    Err(error) => {
+                        tracing::warn!("{} could not be drawn: {error}", screen.output.name());
+                        screen.damage.reset();
+                    }
+                }
             }
-            screen.drawn = rendered.is_ok();
             if screen.drawn {
                 self.gpu.hand_out(
                     &mut screen.captures,
@@ -205,9 +207,7 @@ impl Headless {
                     &Target::SDR,
                     shell,
                     now,
-                    &elements,
-                    cursor,
-                    &mut screen.panes,
+                    &painted,
                 );
             }
         }

@@ -1,6 +1,5 @@
-//! What an output shows, as render elements, topmost first.
+//! What an output shows, as scene elements, topmost first.
 
-pub mod bounded;
 pub mod glass;
 pub mod lamp;
 pub mod loupe;
@@ -11,23 +10,11 @@ pub mod target;
 pub mod titlebar;
 pub mod wallpaper;
 
-use std::time::Instant;
+use std::{ops::Range, time::Instant};
 
-use anyhow::Context;
+use meridian_vulkan::{Renderer, Texture};
 use smithay::{
-    backend::renderer::{
-        Renderer, Texture,
-        element::{
-            AsRenderElements, Element, Id, Kind,
-            memory::MemoryRenderBufferRenderElement,
-            solid::SolidColorRenderElement,
-            surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
-            texture::TextureRenderElement,
-            utils::{CropRenderElement, Relocate, RelocateRenderElement, RescaleRenderElement},
-        },
-        utils::{CommitCounter, RendererSurfaceStateUserData},
-    },
-    desktop::{LayerMap, LayerSurface, PopupManager, WindowSurfaceType, layer_map_for_output},
+    desktop::{LayerMap, LayerSurface, PopupManager, layer_map_for_output},
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
     output::Output,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
@@ -39,15 +26,11 @@ use smithay::{
 };
 
 use self::{
-    bounded::Bounded,
-    glass::{GlassElement, GlassShaders},
-    lamp::{LampElement, LampShader},
-    loupe::{LoupeElement, LoupeShader},
-    rounded::{Radii, RoundedRect, RoundedSurface, RoundedTexture, Shaders},
+    rounded::{Radii, RoundedRect, rounded_surface, shaped},
     shadow::{Cast, Shadows, SliceIds},
-    target::{Target, Targeted},
-    titlebar::{ButtonIcon, ICON_SIZE, TitlebarShader, TitlebarShape},
-    wallpaper::WallpaperShaders,
+    target::Target,
+    titlebar::{ButtonIcons, ICON_SIZE},
+    wallpaper::Uploaded,
 };
 use crate::{
     animation::Pose,
@@ -56,12 +39,12 @@ use crate::{
     cursor::Cursor,
     curtain::Curtain,
     glass::CardGlass,
-    layers::{BELOW, stacked},
+    layers::{BELOW, layer_geometry, stacked},
     lock::Locked,
     on_screen_keyboard,
     overview::{self, CardShown, Overview, WorkspaceThumbnail},
     performance,
-    renderer::{GpuRenderer, GpuTexture},
+    scene::{self, Draw, Element, Id, Pixels, Sampled},
     settings::{BACKDROP, Look},
     shell::output_area,
     snap_layouts::{self, SnapLayouts},
@@ -77,57 +60,16 @@ use crate::{
 const DIM: f32 = 0.3;
 const SNAP_PREVIEW: f32 = 0.35;
 
-/// A surface moved and stretched along with the window it belongs to.
-pub type Posed<E> = RelocateRenderElement<RescaleRenderElement<E>>;
+/// One thing an output shows.
+pub type OutputElement = Element<Texture>;
 
-smithay::backend::renderer::element::render_elements! {
-    pub OutputElement<=GpuRenderer>;
-    Surface = Posed<WaylandSurfaceRenderElement<GpuRenderer>>,
-    Content = Posed<RoundedSurface>,
-    Clipped = CropRenderElement<Posed<RoundedSurface>>,
-    Buffer = MemoryRenderBufferRenderElement<GpuRenderer>,
-    Texture = TextureRenderElement<GpuTexture>,
-    Shape = RoundedRect,
-    Card = RoundedTexture,
-    Titlebar = TitlebarShape,
-    Icon = ButtonIcon,
-    Solid = SolidColorRenderElement,
-    Glass = GlassElement,
-    Lamp = LampElement,
-    Loupe = LoupeElement,
-    Bounded = Bounded,
-    TargetedSurface = Targeted<Posed<WaylandSurfaceRenderElement<GpuRenderer>>>,
-    TargetedBuffer = Targeted<MemoryRenderBufferRenderElement<GpuRenderer>>,
-    TargetedTexture = Targeted<TextureRenderElement<GpuTexture>>,
-}
-
-/// What drawing windows takes besides the renderer.
-#[derive(Debug)]
+/// What drawing windows takes besides the renderer: what is kept on the
+/// GPU from frame to frame.
+#[derive(Debug, Default)]
 pub struct Assets {
-    pub shaders: Shaders,
     pub shadows: Shadows,
-    pub glass: GlassShaders,
-    pub lamp: LampShader,
-    pub loupe: LoupeShader,
-    pub wallpaper: WallpaperShaders,
-    pub titlebar: TitlebarShader,
-}
-
-impl Assets {
-    /// # Errors
-    /// When the renderer refuses a shader or an image.
-    pub fn new(renderer: &mut GpuRenderer) -> anyhow::Result<Self> {
-        Ok(Self {
-            shaders: Shaders::compile(renderer).context("compiling the shaders")?,
-            shadows: Shadows::new(renderer).context("baking the shadows")?,
-            glass: GlassShaders::compile(renderer).context("compiling the glass shaders")?,
-            lamp: LampShader::compile(renderer).context("compiling the lamp shader")?,
-            loupe: LoupeShader::compile(renderer).context("compiling the loupe shader")?,
-            wallpaper: WallpaperShaders::compile(renderer)
-                .context("compiling the wallpaper shaders")?,
-            titlebar: TitlebarShader::compile(renderer).context("compiling the titlebar shader")?,
-        })
-    }
+    pub icons: ButtonIcons,
+    pub wallpaper: Uploaded,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -143,6 +85,43 @@ impl Place {
 
     fn physical_rect(&self, rect: Rectangle<f64, Logical>) -> Rectangle<f64, Physical> {
         Rectangle::new(self.physical(rect.loc), rect.size.to_physical(self.scale))
+    }
+}
+
+/// The pixels a rectangle covers, each edge rounded to the nearest: two
+/// rectangles that meet still do once both are.
+pub fn edges(rect: Rectangle<f64, Physical>) -> Rectangle<i32, Physical> {
+    let loc = rect.loc.to_i32_round();
+    let end = (rect.loc + rect.size.to_point()).to_i32_round::<i32>();
+    Rectangle::new(loc, (end - loc).to_size())
+}
+
+/// All of a texture, as it is.
+pub fn whole(texture: &Texture) -> Sampled<Texture> {
+    let (width, height) = texture.size();
+    Sampled {
+        image: texture.clone(),
+        src: Rectangle::from_size((f64::from(width), f64::from(height)).into()),
+        transform: Transform::Normal,
+        content: None,
+    }
+}
+
+/// What an output shows, topmost first: which of it is the cursor, and
+/// where the wallpaper starts.
+#[derive(Debug, Default)]
+pub struct Painted {
+    pub elements: Vec<OutputElement>,
+    pub cursor: Range<usize>,
+    pub wallpaper: usize,
+}
+
+impl Painted {
+    /// The elements but the cursor's.
+    pub fn without_cursor(&self) -> Vec<OutputElement> {
+        let mut elements = self.elements[..self.cursor.start].to_vec();
+        elements.extend_from_slice(&self.elements[self.cursor.end..]);
+        elements
     }
 }
 
@@ -171,8 +150,7 @@ impl Default for CardIds {
     }
 }
 
-/// What an output shows, the cursor too when `cursor`, and where among it
-/// the wallpaper starts.
+/// What an output shows, the cursor too when `cursor`.
 #[expect(
     clippy::too_many_lines,
     reason = "the layers of an output, bottom to top, in the order they stack"
@@ -182,7 +160,7 @@ impl Default for CardIds {
     reason = "the renderer, the output, what it shows and what it is drawn in"
 )]
 pub fn output_elements(
-    renderer: &mut GpuRenderer,
+    renderer: &mut Renderer,
     assets: &Assets,
     output: &Output,
     target: &Target,
@@ -190,7 +168,7 @@ pub fn output_elements(
     now: Instant,
     cursor: bool,
     blackout: Option<&[WindowId]>,
-) -> (Vec<OutputElement>, usize) {
+) -> Painted {
     let dimmed: Vec<f32> = shell
         .windows
         .iter()
@@ -201,21 +179,14 @@ pub fn output_elements(
         origin: output.current_location(),
         scale: Scale::from(output.current_scale().fractional_scale()),
     };
-    let mut painter = Painter {
-        renderer,
-        assets,
-        look: &shell.desktop.look,
-        place,
-        target,
-        now,
-        elements: Vec::new(),
-        blackout,
-        spaces: Vec::new(),
-    };
+    let mut painter = Painter::new(renderer, assets, &shell.desktop.look, target, place, now);
+    painter.blackout = blackout;
     painter.curtain(output, shell.curtain.as_ref());
+    let cursor_start = painter.elements.len();
     if cursor {
         painter.cursor(&shell.cursor, shell.pointer);
     }
+    let cursor = cursor_start..painter.elements.len();
     painter.performance(
         output,
         shell.performance.panel.as_ref(),
@@ -228,11 +199,11 @@ pub fn output_elements(
         painter.keyboard_over_lock(output, shell);
     }
     if painter.lock(output, shell.locked.as_ref()) {
-        let none = painter.elements.len();
-        return (
-            target::convert(painter.elements, target, &assets.shaders, &painter.spaces),
-            none,
-        );
+        return Painted {
+            wallpaper: painter.elements.len(),
+            elements: painter.elements,
+            cursor,
+        };
     }
     if let Some(icon) = &shell.drag_icon {
         painter.drag_icon(icon, shell.drag_finger.map_or(shell.pointer, |(_, at)| at));
@@ -264,10 +235,8 @@ pub fn output_elements(
             .filter(|leaving| leaving.over == window)
         {
             let pose = leaving.motion.pose(painter.now, leaving.snapshot.pose());
-            let element = leaving
-                .snapshot
-                .element(painter.renderer, painter.place, pose);
-            painter.elements.push(OutputElement::Texture(element));
+            let element = leaving.snapshot.element(painter.place, pose);
+            painter.picture(element);
         }
     };
     leaving_over(&mut painter, None);
@@ -309,13 +278,12 @@ pub fn output_elements(
             Some(id) if windows_ids.contains(&id) => Some(id) == above,
             _ => above.is_none(),
         };
-        let shown = |closing: &&Closing| painter.blackout.is_none() || !closing.kept_out;
+        let blackout = painter.blackout.is_some();
+        let shown = |closing: &&Closing| !blackout || !closing.kept_out;
         for closing in gone.iter().rev().filter(stays).filter(shown) {
             let pose = closing.motion.pose(painter.now, closing.snapshot.pose());
-            let element = closing
-                .snapshot
-                .element(painter.renderer, painter.place, pose);
-            painter.elements.push(OutputElement::Texture(element));
+            let element = closing.snapshot.element(painter.place, pose);
+            painter.picture(element);
         }
     };
     closings_under(&mut painter, None);
@@ -381,106 +349,56 @@ pub fn output_elements(
     }
     let wallpaper = painter.elements.len();
     painter.wallpaper(output, shell, bounds);
-    (
-        target::convert(painter.elements, target, &assets.shaders, &painter.spaces),
+    Painted {
+        elements: painter.elements,
+        cursor,
         wallpaper,
-    )
+    }
 }
 
 /// The pointer's image by itself, its top left corner at the origin.
 pub struct CursorImage {
-    pub elements: Vec<RelocateRenderElement<OutputElement>>,
+    pub elements: Vec<OutputElement>,
     /// Where the image is around the pointer, which is at the origin.
     pub area: Rectangle<i32, Physical>,
 }
 
 /// The pointer's image at `scale`. None while it is hidden.
 pub fn cursor_image(
-    renderer: &mut GpuRenderer,
+    renderer: &mut Renderer,
     assets: &Assets,
     shell: &Shell,
     scale: f64,
     now: Instant,
 ) -> Option<CursorImage> {
-    let scale = Scale::from(scale);
-    let mut painter = Painter {
+    let place = Place {
+        origin: Point::default(),
+        scale: Scale::from(scale),
+    };
+    let mut painter = Painter::new(
         renderer,
         assets,
-        look: &shell.desktop.look,
-        target: &Target::SDR,
-        place: Place {
-            origin: Point::default(),
-            scale,
-        },
+        &shell.desktop.look,
+        &Target::SDR,
+        place,
         now,
-        elements: Vec::new(),
-        blackout: None,
-        spaces: Vec::new(),
-    };
+    );
     painter.cursor(&shell.cursor, Point::default());
     let area = painter
         .elements
         .iter()
-        .map(|element| element.geometry(scale))
+        .map(|element| element.geometry)
         .reduce(Rectangle::merge)?;
     let elements = painter
         .elements
         .into_iter()
-        .map(|element| {
-            RelocateRenderElement::from_element(
-                element,
-                Point::default() - area.loc,
-                Relocate::Relative,
-            )
-        })
+        .map(|element| element.moved(Point::default() - area.loc))
         .collect();
     Some(CursorImage { elements, area })
 }
 
-fn window_surface_elements(
-    renderer: &mut GpuRenderer,
-    surface: &WlSurface,
-    location: Point<i32, Physical>,
-    scale: Scale<f64>,
-    alpha: f32,
-) -> Vec<WaylandSurfaceRenderElement<GpuRenderer>> {
-    if surface.is_alive() {
-        return render_elements_from_surface_tree(
-            renderer,
-            surface,
-            location,
-            scale,
-            alpha,
-            Kind::Unspecified,
-        );
-    }
-    with_states(surface, |states| {
-        let offset = states
-            .data_map
-            .get::<RendererSurfaceStateUserData>()?
-            .lock()
-            .ok()?
-            .view()?
-            .offset
-            .to_f64()
-            .to_physical(scale);
-        WaylandSurfaceRenderElement::from_surface(
-            renderer,
-            surface,
-            states,
-            location.to_f64() + offset,
-            alpha,
-            Kind::Unspecified,
-        )
-        .ok()
-        .flatten()
-    })
-    .into_iter()
-    .collect()
-}
-
 struct Painter<'a> {
-    renderer: &'a mut GpuRenderer,
+    renderer: &'a mut Renderer,
     assets: &'a Assets,
     look: &'a Look,
     place: Place,
@@ -488,7 +406,29 @@ struct Painter<'a> {
     now: Instant,
     elements: Vec<OutputElement>,
     blackout: Option<&'a [WindowId]>,
-    spaces: Vec<(Id, Conversion)>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Posing {
+    origin: Point<f64, Physical>,
+    stretch: Scale<f64>,
+    moved: Point<f64, Physical>,
+}
+
+impl Default for Posing {
+    fn default() -> Self {
+        Self {
+            origin: Point::default(),
+            stretch: Scale::from(1.0),
+            moved: Point::default(),
+        }
+    }
+}
+
+impl Posing {
+    fn in_place(&self) -> bool {
+        self.moved == Point::default() && self.stretch == Scale::from(1.0)
+    }
 }
 
 const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
@@ -518,7 +458,7 @@ impl Framing {
             1.0
         };
         let titlebar = f64::from(window.titlebar_height()) * decor;
-        let geometry = window.surface.geometry();
+        let geometry = window.geometry();
         Self {
             pose,
             decor,
@@ -537,11 +477,174 @@ impl Framing {
     }
 }
 
-fn whole(texture: &GpuTexture) -> Rectangle<f64, Logical> {
-    Rectangle::from_size(texture.size().to_logical(1, Transform::Normal).to_f64())
-}
+impl<'a> Painter<'a> {
+    fn new(
+        renderer: &'a mut Renderer,
+        assets: &'a Assets,
+        look: &'a Look,
+        target: &'a Target,
+        place: Place,
+        now: Instant,
+    ) -> Self {
+        Self {
+            renderer,
+            assets,
+            look,
+            place,
+            target,
+            now,
+            elements: Vec::new(),
+            blackout: None,
+        }
+    }
 
-impl Painter<'_> {
+    fn shape(&mut self, mut rect: RoundedRect) {
+        rect.recolor(|color| self.target.color(color));
+        self.elements.push(rect.element(self.place.scale));
+    }
+
+    fn picture(&mut self, mut element: OutputElement) {
+        if let Draw::Texture(sampled) = element.draw {
+            element.draw = shaped(sampled, element.geometry, None, self.target.sdr);
+        }
+        self.elements.push(element);
+    }
+
+    fn texture(&mut self, id: Id, frame: Rectangle<f64, Logical>, texture: &Texture, alpha: f32) {
+        let mut element = Element::new(
+            id,
+            edges(self.place.physical_rect(frame)),
+            Draw::Texture(whole(texture)),
+        );
+        element.alpha = alpha;
+        self.picture(element);
+    }
+
+    fn rounded_texture(
+        &mut self,
+        id: Id,
+        frame: Rectangle<f64, Logical>,
+        texture: &Texture,
+        radius: f64,
+        alpha: f32,
+    ) {
+        let shape = self.place.physical_rect(frame);
+        let dst = edges(shape);
+        let radii = Radii::all(radius).scaled(self.place.scale.x);
+        let mut element = Element::new(
+            id,
+            dst,
+            shaped(whole(texture), dst, Some((shape, radii)), self.target.sdr),
+        );
+        element.alpha = alpha;
+        self.elements.push(element);
+    }
+
+    fn pixels(
+        &mut self,
+        pixels: &Pixels,
+        at: Point<f64, Logical>,
+        size: Option<Size<f64, Logical>>,
+        alpha: f32,
+    ) {
+        let texture = match pixels.texture(self.renderer) {
+            Ok(texture) => texture,
+            Err(error) => {
+                tracing::warn!("a picture cannot be drawn: {error}");
+                return;
+            }
+        };
+        let size = size.unwrap_or_else(|| pixels.logical_size().to_f64());
+        let mut element = Element::new(
+            pixels.id(),
+            edges(self.place.physical_rect(Rectangle::new(at, size))),
+            Draw::Texture(whole(&texture)),
+        );
+        element.alpha = alpha;
+        self.picture(element);
+    }
+
+    fn icon(
+        &mut self,
+        id: Id,
+        texture: Texture,
+        area: Rectangle<f64, Logical>,
+        color: [f32; 4],
+        alpha: f32,
+    ) {
+        let color = self.target.color(color);
+        self.elements.push(titlebar::icon(
+            id,
+            texture,
+            (area, self.place.scale),
+            color,
+            alpha,
+        ));
+    }
+
+    fn solid(&mut self, id: Id, area: Rectangle<i32, Physical>, color: [f32; 4]) {
+        self.elements.push(Element::new(
+            id,
+            area,
+            Draw::Solid(self.target.color(color)),
+        ));
+    }
+
+    fn surface_tree(&mut self, surface: &WlSurface, origin: Point<f64, Physical>, alpha: f32) {
+        self.posed_surface_tree(surface, origin, alpha, Posing::default());
+    }
+
+    fn posed_surface_tree(
+        &mut self,
+        surface: &WlSurface,
+        origin: Point<f64, Physical>,
+        alpha: f32,
+        posing: Posing,
+    ) {
+        let elements = self.tree(surface, origin, alpha, posing);
+        let conversions = conversions(surface, self.target);
+        self.elements
+            .extend(elements.into_iter().map(|mut element| {
+                let conversion = conversions
+                    .iter()
+                    .find(|(id, _)| *id == element.id)
+                    .map(|&(_, conversion)| conversion);
+                match (element.draw, conversion) {
+                    (Draw::Texture(sampled), Some(conversion)) => {
+                        element.draw = shaped(sampled, element.geometry, None, Some(conversion));
+                    }
+                    (Draw::Solid(color), Some(conversion)) => {
+                        element.draw = Draw::Solid(conversion.apply(color));
+                    }
+                    (draw, _) => element.draw = draw,
+                }
+                element
+            }));
+    }
+
+    fn tree(
+        &mut self,
+        surface: &WlSurface,
+        origin: Point<f64, Physical>,
+        alpha: f32,
+        posing: Posing,
+    ) -> Vec<OutputElement> {
+        let Posing {
+            origin: from,
+            stretch,
+            moved,
+        } = posing;
+        let at = Point::from((
+            moved.x + from.x + (origin.x - from.x) * stretch.x,
+            moved.y + from.y + (origin.y - from.y) * stretch.y,
+        ));
+        let scale = Scale::from((
+            self.place.scale.x * stretch.x,
+            self.place.scale.y * stretch.y,
+        ));
+        scene::surface_elements(self.renderer, surface, at, scale, alpha)
+    }
+
     fn window_on_workspace(
         &mut self,
         window: &mut Window,
@@ -560,13 +663,10 @@ impl Painter<'_> {
         }
         let area = output_area(output).to_f64();
         let slid = Rectangle::new(area.loc + Point::from((offset, 0.0)), area.size);
-        let bounds = self.place.physical_rect(slid).to_i32_round();
+        let bounds = edges(self.place.physical_rect(slid));
         let drawn = self.elements.split_off(start);
-        self.elements.extend(
-            drawn
-                .into_iter()
-                .map(|element| OutputElement::Bounded(Bounded::new(element, bounds))),
-        );
+        self.elements
+            .extend(drawn.into_iter().map(|element| element.clipped(bounds)));
     }
 
     fn window(&mut self, window: &mut Window, pose: Pose, dimmed: f32) {
@@ -580,15 +680,15 @@ impl Painter<'_> {
         }
         let bent = window.motion.and_then(|motion| motion.bent(self.now));
         if let (Some(lamp), Some(along)) = (&window.lamp, bent) {
-            let element = lamp.element(&self.assets.lamp, self.place, along, self.now);
-            self.elements.push(OutputElement::Lamp(element));
+            let element = lamp.element(self.place, along, self.now, self.target.sdr);
+            self.elements.push(element);
             return;
         }
         let reshaping = window.motion.and_then(|motion| motion.reshaping(self.now));
         if let (Some(before), Some(share)) = (&window.reshaped, reshaping) {
-            let elements = before.elements(self.renderer, self.place, pose, share as f32);
-            self.elements
-                .extend(elements.into_iter().map(OutputElement::Texture));
+            for element in before.elements(self.place, pose, share as f32) {
+                self.picture(element);
+            }
         }
         let framing = Framing::new(window, pose);
         if dimmed > 0.0 {
@@ -607,26 +707,18 @@ impl Painter<'_> {
         } else {
             SCRATCHPAD_DIM
         };
-        self.elements.push(OutputElement::Shape(RoundedRect::new(
-            pane.clone(),
-            &self.assets.shaders,
-            area,
-            tint,
-            Radii::default(),
-            alpha,
-        )));
+        self.shape(RoundedRect::new(*pane, area, tint, Radii::default(), alpha));
     }
 
     fn blacked_out(&mut self, window: &Window, pose: Pose) {
         let framing = Framing::new(window, pose);
-        self.elements.push(OutputElement::Shape(RoundedRect::new(
-            window.ids.blackout.clone(),
-            &self.assets.shaders,
+        self.shape(RoundedRect::new(
+            window.ids.blackout,
             Rectangle::new(pose.frame.loc - self.place.origin.to_f64(), pose.frame.size),
             BLACK,
             Radii::all(framing.radius()),
             pose.alpha,
-        )));
+        ));
         if window.gets_shadow() && pose.round > 0.0 {
             self.shadow(window, &framing);
         }
@@ -637,34 +729,30 @@ impl Painter<'_> {
         let in_use = window.in_use.value(self.now) as f32;
         let looks = [(true, in_use), (false, 1.0 - in_use)];
         for (active, share) in looks.into_iter().filter(|&(_, share)| share > 0.0) {
-            self.elements.extend(
-                self.assets
-                    .shadows
-                    .elements(
-                        self.renderer,
-                        &window.ids.shadow[usize::from(active)],
-                        Cast::Window { active },
-                        framing.pose.frame,
-                        framing.decor,
-                        (self.place.origin, self.place.scale),
-                        alpha * share,
-                    )
-                    .into_iter()
-                    .map(OutputElement::Texture),
+            let pieces = self.assets.shadows.elements(
+                self.renderer,
+                &window.ids.shadow[usize::from(active)],
+                Cast::Window { active },
+                framing.pose.frame,
+                framing.decor,
+                (self.place.origin, self.place.scale),
+                alpha * share,
             );
+            for piece in pieces {
+                self.picture(piece);
+            }
         }
     }
 
     fn dim(&mut self, window: &Window, framing: &Framing, dimmed: f32) {
         let frame = framing.pose.frame;
-        self.elements.push(OutputElement::Shape(RoundedRect::new(
-            window.ids.dim.clone(),
-            &self.assets.shaders,
+        self.shape(RoundedRect::new(
+            window.ids.dim,
             Rectangle::new(frame.loc - self.place.origin.to_f64(), frame.size),
             [0.0, 0.0, 0.0, DIM],
             Radii::all(framing.radius()),
             framing.pose.alpha * dimmed,
-        )));
+        ));
     }
 
     fn snap_preview(&mut self, snapping: &Snapping, glass: bool) {
@@ -674,20 +762,25 @@ impl Painter<'_> {
         let opacity = snapping.opacity(self.now) as f32;
         if glass {
             self.card_shadow(&snapping.shadow_ids, preview, CORNER_RADIUS, opacity);
-            let tint = CardGlass::for_look(self.look).tint;
-            self.glass_pane((&snapping.id, &snapping.rim_id), area, radii, tint, opacity);
+            let card = CardGlass::for_look(self.look);
+            self.glass_pane(
+                (&snapping.id, &snapping.rim_id),
+                area,
+                radii,
+                card.tint,
+                opacity,
+            );
             return;
         }
         let [r, g, b, _] = self.look.accent;
         let alpha = SNAP_PREVIEW;
-        self.elements.push(OutputElement::Shape(RoundedRect::new(
-            snapping.id.clone(),
-            &self.assets.shaders,
+        self.shape(RoundedRect::new(
+            snapping.id,
             area,
             [r * alpha, g * alpha, b * alpha, alpha],
             radii,
             opacity,
-        )));
+        ));
     }
 
     fn switcher_thumbnails(&mut self, switcher: &Switcher, alpha: f32) {
@@ -700,31 +793,16 @@ impl Painter<'_> {
                 .blackout
                 .is_some_and(|out| out.contains(&thumbnail.window))
             {
-                self.elements.push(OutputElement::Shape(RoundedRect::new(
-                    thumbnail.element.clone(),
-                    &self.assets.shaders,
+                self.shape(RoundedRect::new(
+                    thumbnail.element,
                     Rectangle::new(thumbnail.frame.loc - origin, thumbnail.frame.size),
                     BLACK,
                     Radii::default(),
                     alpha,
-                )));
+                ));
                 continue;
             }
-            self.elements.push(OutputElement::Texture(
-                TextureRenderElement::from_static_texture(
-                    thumbnail.element.clone(),
-                    self.renderer.context_id(),
-                    self.place.physical(thumbnail.frame.loc),
-                    texture.clone(),
-                    1,
-                    Transform::Normal,
-                    Some(alpha),
-                    Some(whole(texture)),
-                    Some(thumbnail.frame.size.to_i32_round()),
-                    None,
-                    Kind::Unspecified,
-                ),
-            ));
+            self.texture(thumbnail.element, thumbnail.frame, texture, alpha);
         }
     }
 
@@ -741,17 +819,7 @@ impl Painter<'_> {
             let text = title.size.to_f64()
                 - Size::from((2.0 * overview::TITLE_PAD_X, 2.0 * overview::TITLE_PAD_Y));
             let at = switcher::title_at(switcher.panel, text);
-            if let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
-                self.renderer,
-                self.place.physical(at),
-                &title.text,
-                Some(alpha),
-                None,
-                None,
-                Kind::Unspecified,
-            ) {
-                self.elements.push(OutputElement::Buffer(element));
-            }
+            self.pixels(&title.text, at, None, alpha);
         }
         self.switcher_thumbnails(switcher, alpha);
         if switcher.selected_slot().is_some() {
@@ -762,19 +830,19 @@ impl Painter<'_> {
                 slot.size + reach.to_size().upscale(2.0),
             );
             let radii = Radii::all(switcher::HIGHLIGHT_RADIUS);
-            let tint = CardGlass::for_look(self.look).selected;
+            let card = CardGlass::for_look(self.look);
+            let tint = card.selected;
             if glass {
                 let ids = (&switcher.highlight_id, &switcher.highlight_rim_id);
                 self.glass_pane(ids, area, radii, tint, alpha);
             } else {
-                self.elements.push(OutputElement::Shape(RoundedRect::new(
-                    switcher.highlight_id.clone(),
-                    &self.assets.shaders,
+                self.shape(RoundedRect::new(
+                    switcher.highlight_id,
                     area,
                     tint,
                     radii,
                     alpha,
-                )));
+                ));
             }
         }
         self.card(
@@ -796,7 +864,7 @@ impl Painter<'_> {
         }
         let frame = arrow.frame();
         let pixels = (ICON_SIZE * self.place.scale.x).ceil() as u32;
-        let icon = self.assets.titlebar.icon(
+        let icon = self.assets.icons.icon(
             self.renderer,
             &self.look.icon_theme,
             "go-previous-symbolic",
@@ -810,10 +878,8 @@ impl Painter<'_> {
             } else {
                 [0.0, 0.0, 0.0, 0.8]
             };
-            self.elements.push(OutputElement::Icon(ButtonIcon::new(
-                arrow.icon.clone(),
-                CommitCounter::default(),
-                &self.assets.titlebar,
+            self.icon(
+                arrow.icon,
                 texture,
                 Rectangle::new(
                     corner - self.place.origin.to_f64(),
@@ -821,7 +887,7 @@ impl Painter<'_> {
                 ),
                 color,
                 shown,
-            )));
+            );
         }
         self.card(
             &arrow.card,
@@ -842,14 +908,13 @@ impl Painter<'_> {
         } else {
             [0.0, 0.0, 0.0, 0.8]
         };
-        self.elements.push(OutputElement::Shape(RoundedRect::new(
-            handle.id.clone(),
-            &self.assets.shaders,
+        self.shape(RoundedRect::new(
+            handle.id,
             Rectangle::new(frame.loc - self.place.origin.to_f64(), frame.size),
             color,
             Radii::all(frame.size.h / 2.0),
             1.0,
-        )));
+        ));
     }
 
     fn card(
@@ -864,8 +929,8 @@ impl Painter<'_> {
         let area = Rectangle::new(frame.loc - self.place.origin.to_f64(), frame.size);
         let radii = Radii::all(radius);
         if glass {
-            let tint = CardGlass::for_look(self.look).tint;
-            self.glass_pane((&ids.fill, &ids.rim), area, radii, tint, alpha);
+            let card = CardGlass::for_look(self.look);
+            self.glass_pane((&ids.fill, &ids.rim), area, radii, card.tint, alpha);
         } else {
             self.plain_card((&ids.fill, &ids.rim), area, radii, alpha);
         }
@@ -878,21 +943,18 @@ impl Painter<'_> {
         radius: i32,
         alpha: f32,
     ) {
-        self.elements.extend(
-            self.assets
-                .shadows
-                .elements(
-                    self.renderer,
-                    ids,
-                    Cast::Card { radius },
-                    frame,
-                    1.0,
-                    (self.place.origin, self.place.scale),
-                    alpha,
-                )
-                .into_iter()
-                .map(OutputElement::Texture),
+        let pieces = self.assets.shadows.elements(
+            self.renderer,
+            ids,
+            Cast::Card { radius },
+            frame,
+            1.0,
+            (self.place.origin, self.place.scale),
+            alpha,
         );
+        for piece in pieces {
+            self.picture(piece);
+        }
     }
 
     fn plain_card(
@@ -903,25 +965,8 @@ impl Painter<'_> {
         alpha: f32,
     ) {
         let look = CardGlass::for_look(self.look);
-        self.elements.push(OutputElement::Shape(
-            RoundedRect::new(
-                rim.clone(),
-                &self.assets.shaders,
-                area,
-                look.plain_rim,
-                radii,
-                alpha,
-            )
-            .hollowed([1.0; 4]),
-        ));
-        self.elements.push(OutputElement::Shape(RoundedRect::new(
-            fill_id.clone(),
-            &self.assets.shaders,
-            area,
-            look.plain,
-            radii,
-            alpha,
-        )));
+        self.shape(RoundedRect::new(*rim, area, look.plain_rim, radii, alpha).hollowed([1.0; 4]));
+        self.shape(RoundedRect::new(*fill_id, area, look.plain, radii, alpha));
     }
 
     fn glass_pane(
@@ -933,25 +978,8 @@ impl Painter<'_> {
         alpha: f32,
     ) {
         let rim = CardGlass::for_look(self.look).rim;
-        self.elements.push(OutputElement::Shape(
-            RoundedRect::new(
-                rim_id.clone(),
-                &self.assets.shaders,
-                area,
-                rim,
-                radii,
-                alpha,
-            )
-            .hollowed([1.0; 4]),
-        ));
-        self.elements.push(OutputElement::Shape(RoundedRect::new(
-            tint_id.clone(),
-            &self.assets.shaders,
-            area,
-            tint,
-            radii,
-            alpha,
-        )));
+        self.shape(RoundedRect::new(*rim_id, area, rim, radii, alpha).hollowed([1.0; 4]));
+        self.shape(RoundedRect::new(*tint_id, area, tint, radii, alpha));
     }
 
     fn snap_layouts(&mut self, output: &Output, layouts: Option<&SnapLayouts>, glass: bool) {
@@ -970,14 +998,13 @@ impl Painter<'_> {
             } else {
                 snap_layouts::PART_COLOR
             };
-            self.elements.push(OutputElement::Shape(RoundedRect::new(
-                part.id.clone(),
-                &self.assets.shaders,
+            self.shape(RoundedRect::new(
+                part.id,
                 Rectangle::new(part.area.loc - origin, part.area.size),
                 color,
                 Radii::all(snap_layouts::PART_RADIUS),
                 alpha,
-            )));
+            ));
         }
         self.card(
             &layouts.card,
@@ -996,15 +1023,11 @@ impl Painter<'_> {
         let size = output_area(output)
             .size
             .to_physical_precise_round(self.place.scale);
-        self.elements
-            .push(OutputElement::Solid(SolidColorRenderElement::new(
-                curtain.id.clone(),
-                Rectangle::from_size(size),
-                // Drawn again as it moves.
-                (alpha * 1000.0) as usize,
-                [0.0, 0.0, 0.0, alpha],
-                Kind::Unspecified,
-            )));
+        self.solid(
+            curtain.id,
+            Rectangle::from_size(size),
+            [0.0, 0.0, 0.0, alpha],
+        );
     }
 
     fn theme_fade(&mut self, output: &Output, fade: Option<&ThemeFade>) {
@@ -1022,23 +1045,16 @@ impl Painter<'_> {
         else {
             return;
         };
-        self.elements.push(OutputElement::Texture(
-            TextureRenderElement::from_static_texture(
-                picture.id.clone(),
-                self.renderer.context_id(),
-                self.place.physical(Point::default()),
-                picture.texture.clone(),
-                1,
-                transform,
-                Some(alpha),
-                Some(Rectangle::from_size(
-                    picture.texture.size().to_logical(1, transform).to_f64(),
-                )),
-                Some(output_area(output).size),
-                None,
-                Kind::Unspecified,
-            ),
-        ));
+        // Drawn in the display's colors already.
+        let mut sampled = whole(&picture.texture);
+        sampled.transform = transform;
+        let mut element = Element::new(
+            picture.id,
+            edges(self.place.physical_rect(output_area(output).to_f64())),
+            Draw::Texture(sampled),
+        );
+        element.alpha = alpha;
+        self.elements.push(element);
     }
 
     fn performance(&mut self, output: &Output, panel: Option<&performance::Panel>, glass: bool) {
@@ -1053,17 +1069,7 @@ impl Painter<'_> {
         ));
         let origin = self.place.origin.to_f64();
         let text = origin + at + Point::from((performance::PADDING, performance::PADDING));
-        if let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
-            self.renderer,
-            self.place.physical(text),
-            &panel.text,
-            None,
-            None,
-            None,
-            Kind::Unspecified,
-        ) {
-            self.elements.push(OutputElement::Buffer(element));
-        }
+        self.pixels(&panel.text, text, None, 1.0);
         let ids = &panel.ids;
         let radius = performance::RADIUS;
         self.card_shadow(
@@ -1075,8 +1081,8 @@ impl Painter<'_> {
         let card = Rectangle::new(at, size);
         let radii = Radii::all(radius);
         if glass {
-            let tint = CardGlass::for_look(self.look).tint;
-            self.glass_pane((&ids.tint, &ids.rim), card, radii, tint, 1.0);
+            let look = CardGlass::for_look(self.look);
+            self.glass_pane((&ids.tint, &ids.rim), card, radii, look.tint, 1.0);
         } else {
             self.plain_card((&ids.tint, &ids.rim), card, radii, 1.0);
         }
@@ -1093,26 +1099,15 @@ impl Painter<'_> {
         ));
         let alpha = overview.content(self.now) as f32;
         let text = at + Point::from((overview::TITLE_PAD_X, overview::TITLE_PAD_Y));
-        if let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
-            self.renderer,
-            self.place.physical(text),
-            &title.text,
-            Some(alpha),
-            None,
-            None,
-            Kind::Unspecified,
-        ) {
-            self.elements.push(OutputElement::Buffer(element));
-        }
+        self.pixels(&title.text, text, None, alpha);
         let size = title.size.to_f64();
-        self.elements.push(OutputElement::Shape(RoundedRect::new(
-            title.pill.clone(),
-            &self.assets.shaders,
+        self.shape(RoundedRect::new(
+            title.pill,
             Rectangle::new(at - self.place.origin.to_f64(), size),
             overview::TITLE_PILL,
             Radii::all(size.h / 2.0),
             alpha,
-        )));
+        ));
     }
 
     fn spread_window(
@@ -1135,7 +1130,7 @@ impl Painter<'_> {
         let area = overview::close_button(pose.frame);
         let origin = self.place.origin.to_f64();
         let pixels = (ICON_SIZE * self.place.scale.x).ceil() as u32;
-        let icon = self.assets.titlebar.icon(
+        let icon = self.assets.icons.icon(
             self.renderer,
             &self.look.icon_theme,
             "window-close-symbolic",
@@ -1143,10 +1138,8 @@ impl Painter<'_> {
         );
         if let Some(texture) = icon {
             let inset = (overview::CLOSE_SIZE - ICON_SIZE) / 2.0;
-            self.elements.push(OutputElement::Icon(ButtonIcon::new(
-                overview.close_icon.clone(),
-                CommitCounter::default(),
-                &self.assets.titlebar,
+            self.icon(
+                overview.close_icon,
                 texture,
                 Rectangle::new(
                     area.loc - origin + Point::from((inset, inset)),
@@ -1154,16 +1147,15 @@ impl Painter<'_> {
                 ),
                 [1.0; 4],
                 alpha,
-            )));
+            );
         }
-        self.elements.push(OutputElement::Shape(RoundedRect::new(
-            overview.close_button.clone(),
-            &self.assets.shaders,
+        self.shape(RoundedRect::new(
+            overview.close_button,
             Rectangle::new(area.loc - origin, area.size),
             overview::CLOSE_COLOR,
             Radii::all(overview::CLOSE_SIZE / 2.0),
             alpha,
-        )));
+        ));
     }
 
     fn overview_highlight(&mut self, overview: &Overview, selected: Option<(WindowId, Pose, f64)>) {
@@ -1182,14 +1174,13 @@ impl Painter<'_> {
             pose.frame.size + reach.to_size().upscale(2.0),
         );
         let radius = f64::from(CORNER_RADIUS) * scale * pose.round + overview::HIGHLIGHT;
-        self.elements.push(OutputElement::Shape(RoundedRect::new(
-            overview.highlight.clone(),
-            &self.assets.shaders,
+        self.shape(RoundedRect::new(
+            overview.highlight,
             area,
             overview::HIGHLIGHT_COLOR,
             Radii::all(radius),
             shown,
-        )));
+        ));
     }
 
     fn overview_backdrop(
@@ -1211,7 +1202,7 @@ impl Painter<'_> {
         let look = &shell.desktop.look;
         let picture =
             (shell.picture.as_ref()).filter(|_| look.wallpaper.picture_uri(look.dark).is_some());
-        let glass = shell.desktop.glass.then_some(&self.assets.glass);
+        let glass = shell.desktop.glass;
         let cards = overview.cards(output, self.now);
         let backing = wallpaper::backing(
             self.renderer,
@@ -1230,26 +1221,13 @@ impl Painter<'_> {
         for card in cards {
             self.card_layers(output, shell, &card, overview.cover(self.now) as f32);
             if let Some(backing) = &backing {
-                let inner = TextureRenderElement::from_static_texture(
-                    backing.cards[card.index].clone(),
-                    self.renderer.context_id(),
-                    self.place.physical(card.frame.loc),
-                    backing.texture.clone(),
-                    1,
-                    Transform::Normal,
-                    Some(card.alpha * overview.cover(self.now) as f32),
-                    Some(whole(&backing.texture)),
-                    Some(card.frame.size.to_i32_round()),
-                    None,
-                    Kind::Unspecified,
+                self.rounded_texture(
+                    backing.cards[card.index],
+                    card.frame,
+                    &backing.texture,
+                    card.radius,
+                    card.alpha * overview.cover(self.now) as f32,
                 );
-                self.elements.push(OutputElement::Card(RoundedTexture::new(
-                    inner,
-                    backing.texture.clone(),
-                    &self.assets.shaders,
-                    self.place.physical_rect(card.frame),
-                    Radii::all(card.radius).scaled(self.place.scale.x),
-                )));
             }
         }
         let size = output_area(output).size;
@@ -1266,30 +1244,15 @@ impl Painter<'_> {
         } else {
             BACKDROP
         };
-        self.elements.push(OutputElement::Shape(RoundedRect::new(
-            overview.dim.clone(),
-            &self.assets.shaders,
+        self.shape(RoundedRect::new(
+            overview.dim,
             Rectangle::from_size(size.to_f64()),
             color,
             Radii::default(),
             alpha,
-        )));
+        ));
         if let Some((id, texture)) = frosted {
-            self.elements.push(OutputElement::Texture(
-                TextureRenderElement::from_static_texture(
-                    id,
-                    self.renderer.context_id(),
-                    self.place.physical(output_area(output).loc.to_f64()),
-                    texture.clone(),
-                    1,
-                    Transform::Normal,
-                    Some(alpha),
-                    Some(whole(&texture)),
-                    Some(size),
-                    None,
-                    Kind::Unspecified,
-                ),
-            ));
+            self.texture(id, output_area(output).to_f64(), &texture, alpha);
         }
     }
 
@@ -1307,14 +1270,13 @@ impl Painter<'_> {
             .filter(|covered| covered.workspace == thumbnail.workspace)
         {
             if let Some(picture) = thumbnail.picture_of(covered.frame) {
-                self.elements.push(OutputElement::Shape(RoundedRect::new(
-                    covered.id.clone(),
-                    &self.assets.shaders,
+                self.shape(RoundedRect::new(
+                    covered.id,
                     Rectangle::new(picture.loc - origin, picture.size),
                     BLACK,
                     Radii::default(),
                     shown,
-                )));
+                ));
             }
         }
         if wanting {
@@ -1324,14 +1286,13 @@ impl Painter<'_> {
                 frame.loc.x + frame.size.w - inset - across,
                 frame.loc.y + inset,
             ));
-            self.elements.push(OutputElement::Shape(RoundedRect::new(
-                thumbnail.mark.clone(),
-                &self.assets.shaders,
+            self.shape(RoundedRect::new(
+                thumbnail.mark,
                 Rectangle::new(corner - origin, (across, across).into()),
                 [r, g, b, 1.0],
                 Radii::all(across / 2.0),
                 shown,
-            )));
+            ));
         }
     }
 
@@ -1357,7 +1318,7 @@ impl Painter<'_> {
                 .map(|window| Covered {
                     workspace: window.workspace,
                     frame: window.frame(),
-                    id: window.ids.blackout_picture.clone(),
+                    id: window.ids.blackout_picture,
                 })
                 .collect()
         });
@@ -1376,26 +1337,7 @@ impl Painter<'_> {
                 shown,
             );
             if let Some(texture) = &thumbnail.texture {
-                let inner = TextureRenderElement::from_static_texture(
-                    thumbnail.element.clone(),
-                    self.renderer.context_id(),
-                    self.place.physical(thumbnail.frame.loc),
-                    texture.clone(),
-                    1,
-                    Transform::Normal,
-                    Some(shown),
-                    Some(whole(texture)),
-                    Some(thumbnail.frame.size.to_i32_round()),
-                    None,
-                    Kind::Unspecified,
-                );
-                self.elements.push(OutputElement::Card(RoundedTexture::new(
-                    inner,
-                    texture.clone(),
-                    &self.assets.shaders,
-                    self.place.physical_rect(thumbnail.frame),
-                    Radii::all(radius).scaled(self.place.scale.x),
-                )));
+                self.rounded_texture(thumbnail.element, thumbnail.frame, texture, radius, shown);
             }
             let Some(ring) = ringed
                 .iter()
@@ -1409,9 +1351,8 @@ impl Painter<'_> {
                 [r, g, b, 1.0]
             };
             let reach = Point::from((overview::WORKSPACE_RING, overview::WORKSPACE_RING));
-            self.elements.push(OutputElement::Shape(RoundedRect::new(
-                thumbnail.ring.clone(),
-                &self.assets.shaders,
+            self.shape(RoundedRect::new(
+                thumbnail.ring,
                 Rectangle::new(
                     thumbnail.frame.loc - origin - reach,
                     thumbnail.frame.size + reach.to_size().upscale(2.0),
@@ -1419,7 +1360,7 @@ impl Painter<'_> {
                 color,
                 Radii::all(radius + overview::WORKSPACE_RING),
                 shown,
-            )));
+            ));
         }
     }
 
@@ -1433,14 +1374,17 @@ impl Painter<'_> {
             self.renderer,
             &self.assets.wallpaper,
             output,
+            self.place.scale,
             wallpaper,
             picture,
             bounds,
             fading,
         ) {
-            Ok(elements) => self
-                .elements
-                .extend(elements.into_iter().map(OutputElement::Texture)),
+            Ok(elements) => {
+                for element in elements {
+                    self.picture(element);
+                }
+            }
             Err(error) => tracing::warn!("cannot draw the wallpaper: {error}"),
         }
     }
@@ -1482,47 +1426,31 @@ impl Painter<'_> {
         alpha: f32,
         shell: &Shell,
     ) {
-        let Some(mut geometry) = map.layer_geometry(surface).filter(|_| alpha > 0.0) else {
+        let Some(mut geometry) = layer_geometry(map, surface).filter(|_| alpha > 0.0) else {
             return;
         };
         geometry.loc.y += shell.layer_lowered(surface, geometry.size.h, self.now);
         if self.blackout.is_some() && surface.user_data().get::<Prompt>().is_some() {
-            self.elements.push(OutputElement::Shape(RoundedRect::new(
-                Id::from_wayland_resource(surface.wl_surface()),
-                &self.assets.shaders,
+            self.shape(RoundedRect::new(
+                scene::surface_id(surface.wl_surface()),
                 geometry.to_f64(),
                 BLACK,
                 Radii::default(),
                 alpha,
-            )));
+            ));
             return;
         }
-        let origin =
-            (geometry.loc - surface.geometry().loc).to_physical_precise_round(self.place.scale);
-        self.keep_spaces(surface.wl_surface());
-        for (popup, _) in PopupManager::popups_for_surface(surface.wl_surface()) {
-            self.keep_spaces(popup.wl_surface());
+        let origin = geometry.loc;
+        let scale = self.place.scale;
+        let physical =
+            |at: Point<i32, Logical>| at.to_physical_precise_round::<f64, i32>(scale).to_f64();
+        if !BELOW.contains(&layer) {
+            for (popup, offset) in PopupManager::popups_for_surface(surface.wl_surface()) {
+                let at = physical(origin + offset - popup.geometry().loc);
+                self.surface_tree(popup.wl_surface(), at, alpha);
+            }
         }
-        let elements: Vec<WaylandSurfaceRenderElement<GpuRenderer>> = if BELOW.contains(&layer) {
-            render_elements_from_surface_tree(
-                self.renderer,
-                surface.wl_surface(),
-                origin,
-                self.place.scale,
-                alpha,
-                Kind::Unspecified,
-            )
-        } else {
-            surface.render_elements(self.renderer, origin, self.place.scale, alpha)
-        };
-        self.elements.extend(elements.into_iter().map(|element| {
-            OutputElement::Surface(posed(
-                element,
-                Point::default(),
-                Scale::from(1.0),
-                Point::default(),
-            ))
-        }));
+        self.surface_tree(surface.wl_surface(), physical(origin), alpha);
     }
 
     fn card_layers(&mut self, output: &Output, shell: &Shell, card: &CardShown, cover: f32) {
@@ -1532,43 +1460,35 @@ impl Painter<'_> {
             card.frame.size.w / f64::from(area.size.w.max(1)),
             card.frame.size.h / f64::from(area.size.h.max(1)),
         ));
-        let moved = self.place.physical(card.frame.loc).to_i32_round();
+        let posing = Posing {
+            origin: Point::default(),
+            stretch,
+            moved: self
+                .place
+                .physical(card.frame.loc)
+                .to_i32_round::<i32>()
+                .to_f64(),
+        };
         let shape = self.place.physical_rect(card.frame);
         let radii = Radii::all(card.radius).scaled(self.place.scale.x);
-        let in_place = moved == Point::default() && stretch == Scale::from(1.0);
-        let shaders = &self.assets.shaders;
+        let in_place = posing.in_place();
         for &layer in &BELOW {
             for surface in &stacked(&map, layer) {
                 let alpha = shell.layer_shown(surface.namespace(), self.now) * card.alpha * cover;
-                let Some(geometry) = map.layer_geometry(surface).filter(|_| alpha > 0.0) else {
+                let Some(geometry) = layer_geometry(&map, surface).filter(|_| alpha > 0.0) else {
                     continue;
                 };
-                let origin = (geometry.loc - surface.geometry().loc)
-                    .to_physical_precise_round(self.place.scale);
-                let elements: Vec<WaylandSurfaceRenderElement<GpuRenderer>> =
-                    render_elements_from_surface_tree(
-                        self.renderer,
-                        surface.wl_surface(),
-                        origin,
-                        self.place.scale,
-                        alpha,
-                        Kind::Unspecified,
-                    );
-                self.elements.extend(elements.into_iter().map(|element| {
-                    OutputElement::Content(posed(
-                        RoundedSurface::new(
-                            element,
-                            shaders,
-                            shape,
-                            radii,
-                            in_place,
-                            self.target.sdr,
-                        ),
-                        Point::default(),
-                        stretch,
-                        moved,
-                    ))
-                }));
+                let origin = geometry
+                    .loc
+                    .to_physical_precise_round::<f64, i32>(self.place.scale)
+                    .to_f64();
+                let elements = self.tree(surface.wl_surface(), origin, alpha, posing);
+                let sdr = self.target.sdr;
+                self.elements.extend(
+                    elements
+                        .into_iter()
+                        .map(|element| rounded_surface(element, shape, radii, in_place, sdr)),
+                );
             }
         }
     }
@@ -1578,30 +1498,15 @@ impl Painter<'_> {
         for &layer in &BELOW {
             for surface in &stacked(&map, layer) {
                 let alpha = shell.layer_shown(surface.namespace(), self.now);
-                let Some(geometry) = map.layer_geometry(surface).filter(|_| alpha > 0.0) else {
+                let Some(geometry) = layer_geometry(&map, surface).filter(|_| alpha > 0.0) else {
                     continue;
                 };
-                let origin = geometry.loc - surface.geometry().loc;
+                let origin = geometry.loc;
                 for (popup, offset) in PopupManager::popups_for_surface(surface.wl_surface()) {
                     let at = (origin + offset - popup.geometry().loc)
-                        .to_physical_precise_round(self.place.scale);
-                    let elements: Vec<WaylandSurfaceRenderElement<GpuRenderer>> =
-                        render_elements_from_surface_tree(
-                            self.renderer,
-                            popup.wl_surface(),
-                            at,
-                            self.place.scale,
-                            alpha,
-                            Kind::Unspecified,
-                        );
-                    self.elements.extend(elements.into_iter().map(|element| {
-                        OutputElement::Surface(posed(
-                            element,
-                            Point::default(),
-                            Scale::from(1.0),
-                            Point::default(),
-                        ))
-                    }));
+                        .to_physical_precise_round::<f64, i32>(self.place.scale)
+                        .to_f64();
+                    self.surface_tree(popup.wl_surface(), at, alpha);
                 }
             }
         }
@@ -1616,45 +1521,14 @@ impl Painter<'_> {
             .size
             .to_physical_precise_round(self.place.scale);
         if self.blackout.is_some() {
-            self.elements
-                .push(OutputElement::Solid(SolidColorRenderElement::new(
-                    locked.cover.clone(),
-                    Rectangle::from_size(size),
-                    0,
-                    BLACK,
-                    Kind::Unspecified,
-                )));
+            self.solid(locked.cover, Rectangle::from_size(size), BLACK);
             return true;
         }
         if let Some(surface) = locked.surface_on(output) {
-            self.keep_spaces(surface);
-            let surfaces: Vec<WaylandSurfaceRenderElement<GpuRenderer>> =
-                render_elements_from_surface_tree(
-                    self.renderer,
-                    surface,
-                    Point::default(),
-                    self.place.scale,
-                    shown,
-                    Kind::Unspecified,
-                );
-            self.elements.extend(surfaces.into_iter().map(|element| {
-                OutputElement::Surface(posed(
-                    element,
-                    Point::default(),
-                    Scale::from(1.0),
-                    Point::default(),
-                ))
-            }));
+            self.surface_tree(surface, Point::default(), shown);
         }
-        self.elements
-            .push(OutputElement::Solid(SolidColorRenderElement::new(
-                locked.cover.clone(),
-                Rectangle::from_size(size),
-                // Drawn again as it fades in, and once left behind.
-                (shown * 1000.0) as usize * 2 + usize::from(locked.abandoned()),
-                locked.cover_color().map(|channel| channel * shown),
-                Kind::Unspecified,
-            )));
+        let cover = locked.cover_color().map(|channel| channel * shown);
+        self.solid(locked.cover, Rectangle::from_size(size), cover);
         shown >= 1.0
     }
 
@@ -1675,42 +1549,15 @@ impl Painter<'_> {
                 let origin = self
                     .place
                     .physical(pointer - hotspot.to_f64())
-                    .to_i32_round();
-                self.keep_spaces(surface);
-                let surfaces: Vec<WaylandSurfaceRenderElement<GpuRenderer>> =
-                    render_elements_from_surface_tree(
-                        self.renderer,
-                        surface,
-                        origin,
-                        self.place.scale,
-                        1.0,
-                        Kind::Cursor,
-                    );
-                self.elements.extend(surfaces.into_iter().map(|element| {
-                    OutputElement::Surface(posed(
-                        element,
-                        Point::default(),
-                        Scale::from(1.0),
-                        Point::default(),
-                    ))
-                }));
+                    .to_i32_round::<i32>()
+                    .to_f64();
+                self.surface_tree(surface, origin, 1.0);
             }
             CursorImageStatus::Named(icon) => {
                 let Some(frame) = cursor.frame(*icon, self.now) else {
                     return;
                 };
-                let at = self.place.physical(pointer - frame.hotspot.to_f64());
-                if let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
-                    self.renderer,
-                    at,
-                    &frame.buffer,
-                    None,
-                    None,
-                    None,
-                    Kind::Cursor,
-                ) {
-                    self.elements.push(OutputElement::Buffer(element));
-                }
+                self.pixels(&frame.buffer, pointer - frame.hotspot.to_f64(), None, 1.0);
             }
         }
     }
@@ -1718,48 +1565,17 @@ impl Painter<'_> {
     fn drag_icon(&mut self, icon: &DragIcon, pointer: Point<f64, Logical>) {
         let place = self.place;
         let origin = (pointer - place.origin.to_f64() + icon.offset.to_f64())
-            .to_physical_precise_round(place.scale);
-        self.keep_spaces(&icon.surface);
-        let surfaces: Vec<WaylandSurfaceRenderElement<GpuRenderer>> =
-            render_elements_from_surface_tree(
-                self.renderer,
-                &icon.surface,
-                origin,
-                place.scale,
-                1.0,
-                Kind::Unspecified,
-            );
-        self.elements.extend(surfaces.into_iter().map(|element| {
-            OutputElement::Surface(posed(
-                element,
-                Point::default(),
-                Scale::from(1.0),
-                Point::default(),
-            ))
-        }));
+            .to_physical_precise_round::<f64, i32>(place.scale)
+            .to_f64();
+        self.surface_tree(&icon.surface, origin, 1.0);
     }
 
     fn method_popup(&mut self, surface: &WlSurface, at: Point<i32, Logical>) {
-        self.keep_spaces(surface);
         let place = self.place;
-        let origin = (at - place.origin).to_physical_precise_round(place.scale);
-        let surfaces: Vec<WaylandSurfaceRenderElement<GpuRenderer>> =
-            render_elements_from_surface_tree(
-                self.renderer,
-                surface,
-                origin,
-                place.scale,
-                1.0,
-                Kind::Unspecified,
-            );
-        self.elements.extend(surfaces.into_iter().map(|element| {
-            OutputElement::Surface(posed(
-                element,
-                Point::default(),
-                Scale::from(1.0),
-                Point::default(),
-            ))
-        }));
+        let origin = (at - place.origin)
+            .to_physical_precise_round::<f64, i32>(place.scale)
+            .to_f64();
+        self.surface_tree(surface, origin, 1.0);
     }
 
     fn surfaces(&mut self, window: &mut Window, framing: &Framing) {
@@ -1771,35 +1587,29 @@ impl Painter<'_> {
             .physical(framing.real_content.loc.to_f64())
             .to_i32_round::<i32>();
         let size = framing.real_content.size;
-        let stretch = Scale::from((
-            framing.content.size.w / f64::from(size.w.max(1)),
-            framing.content.size.h / f64::from(size.h.max(1)),
-        ));
-        let moved = place.physical(framing.content.loc).to_i32_round::<i32>() - real_origin;
+        let posing = Posing {
+            origin: real_origin.to_f64(),
+            stretch: Scale::from((
+                framing.content.size.w / f64::from(size.w.max(1)),
+                framing.content.size.h / f64::from(size.h.max(1)),
+            )),
+            moved: (place.physical(framing.content.loc).to_i32_round::<i32>() - real_origin)
+                .to_f64(),
+        };
         let surface_origin = |offset: Point<i32, Logical>| {
             (framing.real_content.loc - place.origin + offset)
-                .to_physical_precise_round(place.scale)
+                .to_physical_precise_round::<f64, i32>(place.scale)
+                .to_f64()
         };
 
         for (popup, offset) in PopupManager::popups_for_surface(window.wl_surface()) {
-            self.keep_spaces(popup.wl_surface());
-            let surfaces: Vec<WaylandSurfaceRenderElement<GpuRenderer>> =
-                render_elements_from_surface_tree(
-                    self.renderer,
-                    popup.wl_surface(),
-                    surface_origin(offset - popup.geometry().loc),
-                    place.scale,
-                    alpha,
-                    Kind::Unspecified,
-                );
-            self.elements.extend(surfaces.into_iter().map(|element| {
-                OutputElement::Surface(posed(element, real_origin, stretch, moved))
-            }));
+            let origin = surface_origin(offset - popup.geometry().loc);
+            self.posed_surface_tree(popup.wl_surface(), origin, alpha, posing);
         }
 
         self.titlebar(window, framing);
 
-        let in_place = moved == Point::default() && stretch == Scale::from(1.0);
+        let in_place = posing.in_place();
         // A tile whose client has yet to take a smaller size asked of it is
         // cut to that size, not drawn over the tiles beside it.
         let asked = window
@@ -1817,59 +1627,41 @@ impl Painter<'_> {
             Radii::all(framing.radius())
         }
         .scaled(place.scale.x);
-        let surfaces = window_surface_elements(
-            self.renderer,
+        let surfaces = self.tree(
             window.wl_surface(),
             surface_origin(framing.surface_offset),
-            place.scale,
             alpha,
+            posing,
         );
-        let shaders = &self.assets.shaders;
         let conversions = conversions(window.wl_surface(), self.target);
-        let own = Id::from_wayland_resource(window.wl_surface());
-        let real_shape = place
-            .physical_rect(framing.real_content.to_f64())
-            .to_i32_round::<i32>();
-        let clip = shape.to_i32_round();
+        let own = scene::surface_id(window.wl_surface());
+        let content = edges(place.physical_rect(framing.content));
+        let clip = edges(shape);
         for element in surfaces {
             let conversion = conversions
                 .iter()
-                .find(|(id, _)| id == element.id())
+                .find(|(id, _)| *id == element.id)
                 .map(|&(_, conversion)| conversion);
             // A surface reaching out of the window, a menu some clients draw
             // on a surface of its own, is not the window's to round or cut;
             // one over most of it is what the client draws its window on, as
             // browsers do, larger than it for a while as it shrinks.
-            let geometry = element.geometry(place.scale);
-            let reaching_out = *element.id() != own
-                && !lies_within(geometry, real_shape)
-                && !covers_most(geometry, real_shape);
-            let element = posed(
-                RoundedSurface::new(
-                    element,
-                    shaders,
-                    shape,
-                    if reaching_out {
-                        Radii::default()
-                    } else {
-                        radii
-                    },
-                    in_place,
-                    conversion,
-                ),
-                real_origin,
-                stretch,
-                moved,
-            );
+            let reaching_out = element.id != own
+                && !lies_within(element.geometry, content)
+                && !covers_most(element.geometry, content);
+            let radii = if reaching_out {
+                Radii::default()
+            } else {
+                radii
+            };
+            let element = rounded_surface(element, shape, radii, in_place, conversion);
             // What a client draws outside its geometry, a shadow or a
             // margin of its own, is not shown.
-            if own_shape || reaching_out {
-                self.elements.push(OutputElement::Content(element));
-            } else if let Some(element) =
-                CropRenderElement::from_element(element, place.scale, clip)
-            {
-                self.elements.push(OutputElement::Clipped(element));
-            }
+            self.elements.push(if own_shape || reaching_out {
+                element
+            } else {
+                element.clipped(clip)
+            });
         }
     }
 
@@ -1898,19 +1690,8 @@ impl Painter<'_> {
             // A size alone would cut the buffer to it rather than scale it.
             let size = posed.then(|| {
                 Size::<f64, Logical>::from((title.size.w * stretch.0, title.size.h * stretch.1))
-                    .to_i32_round()
             });
-            if let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
-                self.renderer,
-                self.place.physical(at),
-                &title.buffer,
-                Some(framing.pose.alpha * shows),
-                posed.then(|| Rectangle::from_size(title.size)),
-                size,
-                Kind::Unspecified,
-            ) {
-                self.elements.push(OutputElement::Buffer(element));
-            }
+            self.pixels(&title.buffer, at, size, framing.pose.alpha * shows);
         }
         let maximize = if paint.maximized {
             "window-restore-symbolic"
@@ -1934,7 +1715,7 @@ impl Painter<'_> {
             };
             let Some(texture) =
                 self.assets
-                    .titlebar
+                    .icons
                     .icon(self.renderer, &self.look.icon_theme, name, pixels)
             else {
                 *glyph = true;
@@ -1944,33 +1725,28 @@ impl Painter<'_> {
             let corner = middle - Point::from((ICON_SIZE / 2.0, ICON_SIZE / 2.0));
             let at = area.loc - self.place.origin.to_f64()
                 + Point::from((corner.x * stretch.0, corner.y * stretch.1));
-            self.elements.push(OutputElement::Icon(ButtonIcon::new(
-                id.clone(),
-                window.titlebar.commit,
-                &self.assets.titlebar,
+            self.icon(
+                *id,
                 texture,
                 Rectangle::new(at, (ICON_SIZE * stretch.0, ICON_SIZE * stretch.1).into()),
                 paint.foreground,
                 framing.pose.alpha,
-            )));
+            );
         }
-        self.elements
-            .push(OutputElement::Titlebar(TitlebarShape::new(
-                window.ids.titlebar.clone(),
-                window.titlebar.commit,
-                &self.assets.titlebar,
+        let mut paint = paint;
+        paint.background = self.target.color(paint.background);
+        paint.foreground = self.target.color(paint.foreground);
+        self.elements.push(titlebar::titlebar(
+            window.ids.titlebar,
+            (
                 Rectangle::new(area.loc - self.place.origin.to_f64(), area.size),
-                bar,
-                paint,
-                glyphs,
-                framing.pose.alpha,
-            )));
-    }
-}
-
-impl Painter<'_> {
-    fn keep_spaces(&mut self, root: &WlSurface) {
-        self.spaces.extend(conversions(root, self.target));
+                self.place.scale,
+            ),
+            bar,
+            &paint,
+            glyphs,
+            framing.pose.alpha,
+        ));
     }
 }
 
@@ -1980,14 +1756,14 @@ fn conversions(root: &WlSurface, target: &Target) -> Vec<(Id, Conversion)> {
         root,
         (),
         |_, _, ()| TraversalAction::DoChildren(()),
-        |surface, states, ()| {
+        |_, states, ()| {
             let description = states
                 .cached_state
                 .get::<SurfaceColor>()
                 .current()
                 .description;
             if let Some(conversion) = target.conversion(description.as_ref()) {
-                found.push((Id::from_wayland_resource(surface), conversion));
+                found.push((scene::surface_id_of(states), conversion));
             }
         },
         |_, _, ()| true,
@@ -2010,26 +1786,13 @@ fn lies_within(surface: Rectangle<i32, Physical>, content: Rectangle<i32, Physic
     .contains_rect(surface)
 }
 
-fn posed<E: Element>(
-    element: E,
-    origin: Point<i32, Physical>,
-    stretch: Scale<f64>,
-    moved: Point<i32, Physical>,
-) -> Posed<E> {
-    RelocateRenderElement::from_element(
-        RescaleRenderElement::from_element(element, origin, stretch),
-        moved,
-        Relocate::Relative,
-    )
-}
-
 /// A surface and where its origin is in the layout.
 pub type SurfaceHit = (WlSurface, Point<f64, Logical>);
 
 /// Whether a point in the layout falls on one of the window's surfaces, and
 /// where in it.
 pub fn surface_under(window: &Window, point: Point<f64, Logical>) -> Option<SurfaceHit> {
-    let geometry = window.surface.geometry();
+    let geometry = window.geometry();
     let origin = (window.content_origin() - geometry.loc).to_f64();
     let within = point - origin;
     if window.decorated
@@ -2039,8 +1802,26 @@ pub fn surface_under(window: &Window, point: Point<f64, Logical>) -> Option<Surf
     {
         return None;
     }
-    window
-        .surface
-        .surface_under(within, WindowSurfaceType::ALL)
+    tree_under(window.wl_surface(), within, geometry.loc, true)
         .map(|(surface, location)| (surface, origin + location.to_f64()))
+}
+
+/// The topmost surface holding `point` of the popups of `root`, which they
+/// are placed from `popups_from` in, then, with `own`, of its own tree; and
+/// where that surface's origin is, all from the origin of `root`.
+pub fn tree_under(
+    root: &WlSurface,
+    point: Point<f64, Logical>,
+    popups_from: Point<i32, Logical>,
+    own: bool,
+) -> Option<(WlSurface, Point<i32, Logical>)> {
+    PopupManager::popups_for_surface(root)
+        .find_map(|(popup, location)| {
+            let origin = popups_from + location - popup.geometry().loc;
+            scene::under(popup.wl_surface(), point, origin)
+        })
+        .or_else(|| {
+            own.then(|| scene::under(root, point, Point::default()))
+                .flatten()
+        })
 }

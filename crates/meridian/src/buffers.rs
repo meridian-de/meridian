@@ -4,14 +4,8 @@
 //! (viewporter) as at scales between whole ones (fractional-scale), and when
 //! it was shown (presentation-time).
 
-use std::cell::Cell;
-
 use smithay::{
-    backend::{
-        allocator::dmabuf::Dmabuf,
-        drm::DrmDeviceFd,
-        renderer::utils::{Buffer, with_renderer_surface_state},
-    },
+    backend::{allocator::dmabuf::Dmabuf, drm::DrmDeviceFd},
     reexports::{
         calloop::{EventSource, Interest},
         wayland_server::{Client, DisplayHandle, Resource, protocol::wl_surface::WlSurface},
@@ -41,11 +35,6 @@ pub struct Buffers {
     dmabuf: DmabufState,
     _dmabuf_global: DmabufGlobal,
     syncobj: Option<DrmSyncobjState>,
-    /// Buffers with a release point a surface went on from while a frame
-    /// drawn from them may still be on its way to a display: letting one
-    /// go signals its client it may draw into it again, which must wait
-    /// for the GPU to be done reading it.
-    replaced: Vec<Buffer>,
     _single_pixel: SinglePixelBufferState,
     _viewporter: ViewporterState,
     _fractional_scale: FractionalScaleManagerState,
@@ -70,7 +59,6 @@ impl Buffers {
             dmabuf,
             _dmabuf_global: global,
             syncobj,
-            replaced: Vec::new(),
             _single_pixel: SinglePixelBufferState::new::<State>(display),
             _viewporter: ViewporterState::new::<State>(display),
             _fractional_scale: FractionalScaleManagerState::new::<State>(display),
@@ -82,49 +70,6 @@ impl Buffers {
 impl DrmSyncobjHandler for State {
     fn drm_syncobj_state(&mut self) -> Option<&mut DrmSyncobjState> {
         self.buffers.syncobj.as_mut()
-    }
-}
-
-struct ExplicitBuffer(Cell<bool>);
-
-impl Buffers {
-    /// Keeps the buffer a surface committed away from, when its release
-    /// point would otherwise be signaled at once. Before the commit is
-    /// applied for drawing.
-    pub(crate) fn keep_replaced(&mut self, surface: &WlSurface) {
-        let replaced = with_states(surface, |states| {
-            let replacing = states
-                .cached_state
-                .get::<SurfaceAttributes>()
-                .current()
-                .buffer
-                .is_some();
-            let explicit = states
-                .cached_state
-                .get::<DrmSyncobjCachedState>()
-                .current()
-                .release_point
-                .is_some();
-            let shown = states
-                .data_map
-                .get_or_insert(|| ExplicitBuffer(Cell::new(false)));
-            replacing && shown.0.replace(explicit)
-        });
-        if let Some(buffer) = replaced
-            .then(|| with_renderer_surface_state(surface, |state| state.buffer().cloned()))
-            .flatten()
-            .flatten()
-        {
-            self.replaced.push(buffer);
-        }
-    }
-
-    pub(crate) fn holds_replaced(&self) -> bool {
-        !self.replaced.is_empty()
-    }
-
-    pub(crate) fn release_replaced(&mut self) {
-        self.replaced.clear();
     }
 }
 

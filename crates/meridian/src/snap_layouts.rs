@@ -5,7 +5,6 @@
 use std::time::{Duration, Instant};
 
 use smithay::{
-    backend::renderer::element::Id,
     output::Output,
     utils::{Logical, Point, Rectangle},
 };
@@ -13,6 +12,7 @@ use smithay::{
 use crate::{
     animation::{Animated, Spring},
     render::CardIds,
+    scene::Id,
     settings::{TileGaps, WindowButton},
     shell::output_area,
     state::State,

@@ -122,7 +122,7 @@ impl State {
                 floating.size.w,
                 floating.size.h - window.framed_titlebar_height(),
             ))),
-            (None, false) => Some(window.surface.geometry().size),
+            (None, false) => Some(window.geometry().size),
             (None, true) => self
                 .shell
                 .window_sizes

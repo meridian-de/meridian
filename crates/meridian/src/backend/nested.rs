@@ -4,6 +4,7 @@
 use std::{collections::HashMap, fs::OpenOptions, io, os::fd::OwnedFd, time::Instant};
 
 use anyhow::{Context, anyhow};
+use meridian_vulkan::Texture;
 use smithay::{
     backend::{
         allocator::{
@@ -13,7 +14,6 @@ use smithay::{
         },
         drm::DrmDeviceFd,
         input::{Axis, AxisRelativeDirection, AxisSource, ButtonState, InputTime, KeyState},
-        renderer::{Bind, Color32F, damage::OutputDamageTracker},
     },
     input::{keyboard::Keycode, pointer::AxisFrame},
     output::{Mode, Output, PhysicalProperties, Subpixel},
@@ -61,11 +61,10 @@ use super::{
     gpu::{Capture, Gpu},
 };
 use crate::{
-    config::RendererKind,
     keyboard::KeyOrigin,
     outputs::{Change, Setting},
     render::{OutputElement, glass::Panes, target::Target},
-    renderer::GpuRenderer,
+    scene::{self, Tracker},
     shell::output_area,
     state::{Shell, State},
 };
@@ -95,7 +94,7 @@ struct Screen {
     toplevel: XdgToplevel,
     decoration: Option<ZxdgToplevelDecorationV1>,
     swapchain: Swapchain<GbmAllocator<DrmDeviceFd>>,
-    damage: OutputDamageTracker,
+    damage: Tracker<Texture>,
     held: Vec<Slot<GbmBuffer>>,
     /// The host has said how the window is to be, so it may be drawn.
     configured: bool,
@@ -170,10 +169,7 @@ enum Said {
 impl Nested {
     /// Connects to the host compositor and draws with the first GPU, the
     /// host's events handled on `handle`.
-    pub fn new(
-        handle: &LoopHandle<'static, State>,
-        kind: RendererKind,
-    ) -> anyhow::Result<Self> {
+    pub fn new(handle: &LoopHandle<'static, State>) -> anyhow::Result<Self> {
         let connection = Connection::connect_to_env().context("connecting to the host")?;
         let (globals, mut queue) =
             registry_queue_init::<Host>(&connection).context("listing the host's globals")?;
@@ -182,7 +178,7 @@ impl Nested {
             .roundtrip(&mut host)
             .context("asking the host which buffers it takes")?;
 
-        let gpu = Gpu::any(kind)?;
+        let gpu = Gpu::any()?;
         let path = gpu
             .node()
             .dev_path()
@@ -194,7 +190,7 @@ impl Nested {
             .with_context(|| format!("opening {}", path.display()))?;
         let gbm = GbmDevice::new(DrmDeviceFd::new(DeviceFd::from(OwnedFd::from(file))))
             .context("allocating on the GPU")?;
-        let rendered = gpu.renderer.dmabuf_render_formats();
+        let rendered = gpu.render_formats();
         let (format, modifiers) = COLOR_FORMATS
             .into_iter()
             .find_map(|code| {
@@ -279,7 +275,7 @@ impl Nested {
 
         self.screens.push(Screen {
             id,
-            damage: OutputDamageTracker::from_output(&output),
+            damage: Tracker::default(),
             output: output.clone(),
             surface,
             xdg_surface,
@@ -352,7 +348,7 @@ impl Nested {
                 }
                 continue;
             }
-            let elements = self.gpu.output_elements(
+            let painted = self.gpu.output_elements(
                 &screen.output,
                 &Target::SDR,
                 shell,
@@ -360,10 +356,10 @@ impl Nested {
                 true,
                 &mut screen.panes,
             );
-            let clear: Color32F = shell.desktop.look.wallpaper.primary.into();
+            let clear = shell.desktop.look.wallpaper.primary;
             if screen.configured
                 && !screen.queued
-                && screen.draw(&mut self.gpu.renderer, &self.host, &elements, clear)
+                && screen.draw(&mut self.gpu, &self.host, painted.elements.clone(), clear)
             {
                 changed.push(screen.output.clone());
             }
@@ -373,9 +369,7 @@ impl Nested {
                 &Target::SDR,
                 shell,
                 now,
-                &elements,
-                true,
-                &mut screen.panes,
+                &painted,
             );
         }
         self.flush();
@@ -413,10 +407,10 @@ impl Nested {
 impl Screen {
     fn draw(
         &mut self,
-        renderer: &mut GpuRenderer,
+        gpu: &mut Gpu,
         host: &Host,
-        elements: &[OutputElement],
-        clear: Color32F,
+        elements: Vec<OutputElement>,
+        clear: [f32; 4],
     ) -> bool {
         let slot = match self.swapchain.acquire() {
             Ok(Some(slot)) => slot,
@@ -426,7 +420,7 @@ impl Screen {
                 return false;
             }
         };
-        let mut dmabuf = match slot.export() {
+        let dmabuf = match slot.export() {
             Ok(dmabuf) => dmabuf,
             Err(error) => {
                 warn!(
@@ -441,32 +435,37 @@ impl Screen {
         let Some(HostBuffer(buffer)) = slot.userdata().get::<HostBuffer>() else {
             return false;
         };
-        let damage = {
-            let Ok(mut target) = renderer.bind(&mut dmabuf) else {
+        let target = match gpu.target(&dmabuf) {
+            Ok(target) => target,
+            Err(error) => {
+                warn!("{} cannot be drawn into: {error}", self.output.name());
                 return false;
-            };
-            match self.damage.render_output(
-                renderer,
-                &mut target,
-                usize::from(slot.age()),
-                elements,
-                clear,
-            ) {
-                Ok(result) => {
-                    // The host reads the buffer once it has it: the GPU must
-                    // be done with it first.
-                    let _ = result.sync.wait();
-                    result.damage.cloned()
-                }
-                Err(error) => {
-                    warn!("{} could not be drawn: {error}", self.output.name());
-                    return false;
-                }
             }
         };
-        let Some(damage) = damage.filter(|damage| !damage.is_empty()) else {
+        let transform = self.output.current_transform();
+        let (width, height) = target.size();
+        let size =
+            transform.transform_size(Size::from((width.cast_signed(), height.cast_signed())));
+        let drawn = self
+            .damage
+            .frame(elements, size, usize::from(slot.age()), clear);
+        if drawn.is_empty() {
             return false;
-        };
+        }
+        let damage = drawn.damage.clone();
+        // The host waits for the run to end through the buffer's own fence.
+        let rendered = gpu
+            .renderer
+            .frame(&target, (width, height))
+            .and_then(|mut frame| {
+                scene::draw(&mut frame, &drawn, size, transform, clear)?;
+                frame.finish()
+            });
+        if let Err(error) = rendered {
+            warn!("{} could not be drawn: {error}", self.output.name());
+            self.damage.reset();
+            return false;
+        }
         self.surface.attach(Some(buffer), 0, 0);
         for rect in damage {
             self.surface
@@ -577,7 +576,7 @@ impl State {
     fn nested(&mut self) -> Option<&mut Nested> {
         match &mut self.backend {
             Backend::Nested(nested) => Some(nested),
-            Backend::Headless(_) | Backend::Tty(_) => None,
+            Backend::Headless(_) => None,
         }
     }
 

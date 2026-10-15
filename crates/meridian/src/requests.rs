@@ -28,7 +28,7 @@ use crate::{
     },
     gestures::Gesture,
     keyboard::KeyOrigin,
-    layers::usable_area,
+    layers::{layer_geometry, usable_area},
     overview::Overview,
     picking::Pick,
     security::sandbox_of,
@@ -464,7 +464,7 @@ impl State {
         for output in &self.shell.outputs {
             let map = layer_map_for_output(output);
             for layer in map.layers() {
-                let Some(geometry) = map.layer_geometry(layer) else {
+                let Some(geometry) = layer_geometry(&map, layer) else {
                     continue;
                 };
                 let at = geometry.loc + output.current_location();

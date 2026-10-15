@@ -18,7 +18,11 @@ use smithay::{
         Buffer as _,
         dmabuf::{Dmabuf, WeakDmabuf},
     },
-    reexports::wayland_server::protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
+    output::Output,
+    reexports::wayland_server::{
+        Resource,
+        protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
+    },
     utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     wayland::{
         alpha_modifier::AlphaModifierSurfaceCachedState,
@@ -415,7 +419,12 @@ pub fn committed(surface: &WlSurface, client_scale: f64) {
 
 /// The id a surface's element is drawn by.
 pub fn id(surface: &WlSurface) -> Id {
-    with_states(surface, |states| state_of(states).borrow().id)
+    with_states(surface, id_of)
+}
+
+/// The same, from the surface's states, as a walk of its tree has them.
+pub fn id_of(states: &SurfaceData) -> Id {
+    state_of(states).borrow().id
 }
 
 /// Whether a surface shows a buffer.
@@ -430,12 +439,121 @@ pub fn is_mapped(surface: &WlSurface) -> bool {
 
 /// How a surface shows its buffer; none while it shows none.
 pub fn view(surface: &WlSurface) -> Option<View> {
-    with_states(surface, |states| {
-        states
-            .data_map
-            .get::<RefCell<State>>()
-            .and_then(|state| state.borrow().view)
-    })
+    with_states(surface, view_of)
+}
+
+/// The same, from the surface's states, as a walk of its tree has them.
+pub fn view_of(states: &SurfaceData) -> Option<View> {
+    states
+        .data_map
+        .get::<RefCell<State>>()
+        .and_then(|state| state.borrow().view)
+}
+
+/// What a surface and the subsurfaces it shows cover, its origin at
+/// `location`.
+pub fn bbox(surface: &WlSurface, location: Point<i32, Logical>) -> Rectangle<i32, Logical> {
+    let mut covered = Rectangle::new(location, Size::default());
+    with_surface_tree_downward(
+        surface,
+        location,
+        |_, states, location| match view_of(states) {
+            Some(view) => {
+                let at = *location + view.offset;
+                covered = covered.merge(Rectangle::new(at, view.dst));
+                TraversalAction::DoChildren(at)
+            }
+            None => TraversalAction::SkipChildren,
+        },
+        |_, _, _| {},
+        |_, _, _| true,
+    );
+    covered
+}
+
+/// The topmost surface of a tree, its origin at `location`, whose input
+/// region holds `point`, and where that surface's origin is.
+pub fn under(
+    surface: &WlSurface,
+    point: Point<f64, Logical>,
+    location: Point<i32, Logical>,
+) -> Option<(WlSurface, Point<i32, Logical>)> {
+    let found = RefCell::new(None);
+    // Topmost first: the walk ends at the first surface holding the point.
+    with_surface_tree_downward(
+        surface,
+        location,
+        |_, states, location| match view_of(states) {
+            Some(view) => TraversalAction::DoChildren(*location + view.offset),
+            None => TraversalAction::SkipChildren,
+        },
+        |surface, states, location| {
+            let Some(view) = view_of(states) else {
+                return;
+            };
+            let at = *location + view.offset;
+            let within = point - at.to_f64();
+            if !Rectangle::from_size(view.dst).to_f64().contains(within) {
+                return;
+            }
+            let mut attributes = states.cached_state.get::<SurfaceAttributes>();
+            let takes = attributes
+                .current()
+                .input_region
+                .as_ref()
+                .is_none_or(|region| region.contains(within.to_i32_floor()));
+            if takes {
+                *found.borrow_mut() = Some((surface.clone(), at));
+            }
+        },
+        |_, _, _| found.borrow().is_none(),
+    );
+    found.into_inner()
+}
+
+/// Tells the surfaces of a tree whether they show on `output`, of which
+/// `overlap` is what shows, from the tree's origin: entered where a
+/// surface overlaps it, left where none does or the surface shows nothing.
+pub fn shown_on(output: &Output, overlap: Option<Rectangle<i32, Logical>>, surface: &WlSurface) {
+    with_surface_tree_downward(
+        surface,
+        Some(Point::default()),
+        // Surfaces under one that shows nothing show nothing either, but
+        // are still walked to be told they left.
+        |_, states, location| {
+            TraversalAction::DoChildren(
+                location.and_then(|location| Some(location + view_of(states)?.offset)),
+            )
+        },
+        |surface, states, location| {
+            let shown = location.zip(view_of(states)).zip(overlap).is_some_and(
+                |((location, view), overlap)| {
+                    overlap.overlaps(Rectangle::new(location + view.offset, view.dst))
+                },
+            );
+            if shown {
+                output.enter(surface);
+            } else {
+                output.leave(surface);
+            }
+        },
+        |_, _, _| true,
+    );
+}
+
+/// Whether what a surface shows hides all of `rect`, in its own
+/// coordinates; from its states, as a walk of its tree has them.
+pub fn hides(states: &SurfaceData, rect: Rectangle<i32, Logical>) -> bool {
+    states
+        .data_map
+        .get::<RefCell<State>>()
+        .is_some_and(|state| {
+            state
+                .borrow()
+                .opaque
+                .iter()
+                .any(|opaque| opaque.contains_rect(rect))
+        })
 }
 
 /// Keeps a value alive until the GPU is done with the frame drawing the
@@ -450,7 +568,9 @@ impl std::fmt::Debug for Held {
 }
 
 /// The elements of a surface and its subsurfaces at `location`, topmost
-/// first, at `scale`, faded to `alpha`.
+/// first, at `scale`, faded to `alpha`. Once the surface is destroyed, as
+/// its client quits, its subsurfaces are forgotten, and only what it shows
+/// itself is left to draw its way out with.
 pub fn elements(
     renderer: &mut Renderer,
     surface: &WlSurface,
@@ -458,6 +578,17 @@ pub fn elements(
     scale: Scale<f64>,
     alpha: f32,
 ) -> Vec<Element<Texture>> {
+    if !surface.is_alive() {
+        return with_states(surface, |states| {
+            let state = states.data_map.get::<RefCell<State>>()?;
+            element_of(&mut state.borrow_mut(), renderer, location, scale, alpha)
+                .inspect_err(|error| warn!("a surface cannot be drawn: {error}"))
+                .ok()
+                .flatten()
+        })
+        .into_iter()
+        .collect();
+    }
     let mut elements = Vec::new();
     with_surface_tree_downward(
         surface,

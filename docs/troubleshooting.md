@@ -75,10 +75,9 @@ forcing high clocks evens them out.
 
 ## Something draws wrong
 
-The performance overlay (Super+Shift+F12) names the renderer at its foot.
-Setting `MERIDIAN_RENDERER=gles` in the session's environment draws with
-OpenGL ES instead of Vulkan; if that draws right, the difference is a bug worth
-reporting with what was on screen.
+The performance overlay (Super+Shift+F12) names the renderer and the GPU at its
+foot. A picture of what was on screen, from `meridian screenshot`, and those two
+lines make a bug report about drawing easy to follow.
 
 ## X11 apps look small
 

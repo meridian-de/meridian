@@ -5,7 +5,6 @@
 use std::time::Instant;
 
 use smithay::{
-    backend::renderer::element::Id,
     output::Output,
     utils::{Logical, Point},
 };
@@ -14,6 +13,7 @@ use crate::{
     animation::Spring,
     layers::usable_area,
     outputs::carried,
+    scene::Id,
     shell::output_area,
     state::State,
     window::{WindowId, center},
@@ -21,20 +21,11 @@ use crate::{
 };
 
 /// What the scratchpad keeps besides its windows.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Scratchpad {
     /// The glass under its windows.
     pub pane: Id,
     before: Option<WindowId>,
-}
-
-impl Default for Scratchpad {
-    fn default() -> Self {
-        Self {
-            pane: Id::new(),
-            before: None,
-        }
-    }
 }
 
 impl State {

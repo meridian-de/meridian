@@ -24,11 +24,12 @@ use meridian_vulkan::{Params, Shader};
 use smithay::utils::{Buffer, Physical, Point, Rectangle, Size, Transform};
 
 pub use damage::{Drawn, Tracker};
-pub use draw::draw;
-pub(crate) use draw::{affine, instances, projection, texture_matrix};
+pub(crate) use draw::{affine, instances, projection, sampling_matrix, texture_matrix};
+pub use draw::{draw, draw_into, pass};
 pub use pixels::Pixels;
 pub use surface::{
-    Held, View, committed, elements as surface_elements, id as surface_id, is_mapped, view,
+    Held, View, bbox, committed, elements as surface_elements, hides, id as surface_id,
+    id_of as surface_id_of, is_mapped, shown_on, under, view, view_of,
 };
 
 /// Identifies one thing drawn from frame to frame: a surface, a shadow, a
@@ -259,6 +260,19 @@ impl<T> Element<T> {
             self.clip
                 .map_or(clip, |kept| kept.intersection(clip).unwrap_or_default()),
         );
+        self
+    }
+
+    /// Moved by `offset`, with its clip and where it is opaque.
+    #[must_use]
+    pub fn moved(mut self, offset: Point<i32, Physical>) -> Self {
+        self.geometry.loc += offset;
+        if let Some(clip) = &mut self.clip {
+            clip.loc += offset;
+        }
+        for rect in &mut self.opaque {
+            rect.loc += offset;
+        }
         self
     }
 

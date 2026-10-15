@@ -4,7 +4,6 @@ use std::{cell::Cell, fmt, sync::Arc, time::Instant};
 
 use serde::{Deserialize, Serialize};
 use smithay::{
-    backend::renderer::element::Id,
     desktop::Window as SurfaceWindow,
     output::Output,
     reexports::{
@@ -28,6 +27,7 @@ use crate::{
     glass::glass_of,
     grabs::Edges,
     render::{lamp::Lamp, shadow::SliceIds, snapshot::Reshaped},
+    scene::{self, Id},
     tiling::{Fit, TILED, Tile},
     titlebar::{self, Titlebar},
     workspaces::WorkspaceId,
@@ -74,6 +74,7 @@ pub struct Window {
     pub id: WindowId,
     pub surface: SurfaceWindow,
     root: WlSurface,
+    bbox: Rectangle<i32, Logical>,
     x11_asked: Cell<X11Asked>,
     /// The surface of the window an X11 dialog is transient for.
     pub x11_parent: Option<WlSurface>,
@@ -232,6 +233,7 @@ impl Window {
             id,
             surface,
             root,
+            bbox: Rectangle::default(),
             x11_asked: Cell::default(),
             x11_parent: None,
             x11_pid: None,
@@ -439,7 +441,7 @@ impl Window {
         let taken = toplevel.with_committed_state(|state| {
             state.map(|state| (state.size, state.states.contains(XdgState::Resizing)))
         });
-        taken == Some(asked) && !asked.1 && asked.0 == Some(self.surface.geometry().size)
+        taken == Some(asked) && !asked.1 && asked.0 == Some(self.geometry().size)
     }
 
     /// Tells an X11 window where it now is, when that moved: X11 apps
@@ -519,7 +521,7 @@ impl Window {
         self.caught_up()
             && self
                 .asked_size()
-                .is_none_or(|asked| asked == self.surface.geometry().size)
+                .is_none_or(|asked| asked == self.geometry().size)
     }
 
     /// Whether the client has taken the size last asked of it.
@@ -539,7 +541,7 @@ impl Window {
         let taken = self.taken_size();
         let size = match asked {
             Some(size) if asked != taken => size,
-            _ => self.surface.geometry().size,
+            _ => self.geometry().size,
         };
         Rectangle::new(
             self.location,
@@ -614,7 +616,7 @@ impl Window {
     /// Drawing nothing around its window, neither Meridian's frame nor a
     /// shadow of its own, as games do.
     pub fn bare(&self) -> bool {
-        !self.decorated && self.surface.geometry().loc == Point::default()
+        !self.decorated && self.geometry().loc == Point::default()
     }
 
     /// Over all of `output`, in front of its panels: fullscreen on it, or
@@ -685,10 +687,45 @@ impl Window {
         }
     }
 
+    /// Takes in a commit to its surfaces.
+    pub fn surfaces_committed(&mut self) {
+        self.bbox = scene::bbox(&self.root, Point::default());
+    }
+
+    /// What its surfaces cover, from the root surface's origin: for an X11
+    /// window, its buffer, or the size it was last given before it has one.
+    pub fn bbox(&self) -> Rectangle<i32, Logical> {
+        match self.x11() {
+            Some(x11) => Rectangle::from_size(
+                scene::view(&self.root).map_or_else(|| x11.last_configure().size, |view| view.dst),
+            ),
+            None => self.bbox,
+        }
+    }
+
+    /// The window's geometry its client set, within what its surfaces
+    /// cover, or all they cover when it set none; an X11 window's is its
+    /// buffer less the frame its client draws around it.
+    pub fn geometry(&self) -> Rectangle<i32, Logical> {
+        let bbox = self.bbox();
+        if let Some(x11) = self.x11() {
+            return bbox - x11.frame_extents();
+        }
+        with_states(&self.root, |states| {
+            states
+                .cached_state
+                .get::<SurfaceCachedState>()
+                .current()
+                .geometry
+                .and_then(|geometry| geometry.intersection(bbox))
+        })
+        .unwrap_or(bbox)
+    }
+
     /// The window without what the client draws outside its geometry, and the
     /// titlebar above it when there is one, in the layout.
     pub fn frame(&self) -> Rectangle<i32, Logical> {
-        let size = self.surface.geometry().size;
+        let size = self.geometry().size;
         Rectangle::new(
             self.location,
             (size.w, size.h + self.titlebar_height()).into(),

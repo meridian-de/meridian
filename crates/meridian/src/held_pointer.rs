@@ -130,7 +130,7 @@ impl State {
         at: Point<f64, Logical>,
     ) -> Option<Point<f64, Logical>> {
         let window = self.shell.window_by_surface(surface)?;
-        let geometry = window.surface.geometry();
+        let geometry = window.geometry();
         Some((window.content_origin() - geometry.loc).to_f64() + at)
     }
 }

@@ -3,29 +3,18 @@
 
 use std::time::Instant;
 
+use meridian_vulkan::{Renderer, Texture, VulkanError};
 use smithay::{
-    backend::{
-        allocator::Fourcc,
-        renderer::{
-            Bind, Color32F, Frame, Offscreen, Renderer,
-            element::{
-                Id, Kind, RenderElement,
-                surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
-                texture::TextureRenderElement,
-            },
-            utils::draw_render_elements,
-        },
-    },
-    desktop::utils::bbox_from_surface_tree,
     output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
 };
 
-use super::{Assets, Painter, Place, shadow::Shadows, target::Target, whole};
+use super::{Assets, OutputElement, Painter, Place, edges, shadow::Shadows, target::Target, whole};
 use crate::{
     animation::Pose,
-    renderer::{GpuRenderer, GpuTexture, RenderError},
+    renderer,
+    scene::{self, Draw, Element, Id, Sampled},
     settings::Look,
     shell::output_area,
     state::Shell,
@@ -33,10 +22,12 @@ use crate::{
     workspaces::WorkspaceId,
 };
 
+const CLEAR: [f32; 4] = [0.0; 4];
+
 #[derive(Debug)]
 pub struct Snapshot {
     id: Id,
-    texture: GpuTexture,
+    texture: Texture,
     pose: Pose,
     area: Rectangle<i32, Logical>,
 }
@@ -47,37 +38,27 @@ impl Snapshot {
     /// # Errors
     /// When the renderer cannot make or draw into the texture.
     pub fn take(
-        renderer: &mut GpuRenderer,
+        renderer: &mut Renderer,
         assets: &Assets,
         look: &Look,
         window: &mut Window,
         blocked: bool,
         scale: f64,
-    ) -> Result<Self, RenderError> {
+    ) -> Result<Self, VulkanError> {
         let pose = window.rest_pose();
         let frame = window.frame();
         let area = drawn_area(window);
         let size: Size<i32, Physical> = area.size.to_f64().to_physical(scale).to_i32_ceil();
-
-        let mut painter = Painter {
-            renderer,
-            assets,
-            look,
-            target: &Target::SDR,
-            place: Place {
-                origin: area.loc,
-                scale: Scale::from(scale),
-            },
-            now: Instant::now(),
-            elements: Vec::new(),
-            blackout: None,
-            spaces: Vec::new(),
+        let place = Place {
+            origin: area.loc,
+            scale: Scale::from(scale),
         };
+        let mut painter = Painter::new(renderer, assets, look, &Target::SDR, place, Instant::now());
         painter.window(window, pose, f32::from(u8::from(blocked)));
         let elements = painter.elements;
         Ok(Self {
             id: Id::new(),
-            texture: draw(renderer, size, scale, &elements)?,
+            texture: draw(renderer, size, elements)?,
             pose,
             area: Rectangle::new(area.loc - frame.loc, area.size),
         })
@@ -89,25 +70,23 @@ impl Snapshot {
     /// # Errors
     /// When the renderer cannot make or draw into the texture.
     pub fn of_surface(
-        renderer: &mut GpuRenderer,
+        renderer: &mut Renderer,
         surface: &WlSurface,
         origin: Point<i32, Logical>,
         scale: f64,
-    ) -> Result<Self, RenderError> {
-        let area = bbox_from_surface_tree(surface, origin);
+    ) -> Result<Self, VulkanError> {
+        let area = scene::bbox(surface, origin);
         let size: Size<i32, Physical> = area.size.to_f64().to_physical(scale).to_i32_ceil();
-        let elements: Vec<WaylandSurfaceRenderElement<GpuRenderer>> =
-            render_elements_from_surface_tree(
-                renderer,
-                surface,
-                (origin - area.loc).to_physical_precise_round(scale),
-                scale,
-                1.0,
-                Kind::Unspecified,
-            );
+        let elements = scene::surface_elements(
+            renderer,
+            surface,
+            (origin - area.loc).to_f64().to_physical(scale),
+            Scale::from(scale),
+            1.0,
+        );
         Ok(Self {
             id: Id::new(),
-            texture: draw(renderer, size, scale, &elements)?,
+            texture: draw(renderer, size, elements)?,
             pose: Pose::at(area, false),
             area: Rectangle::from_size(area.size),
         })
@@ -119,43 +98,33 @@ impl Snapshot {
     }
 
     /// The element it is drawn as.
-    pub fn id(&self) -> &Id {
-        &self.id
+    pub fn id(&self) -> Id {
+        self.id
     }
 
     pub(crate) fn area(&self) -> Rectangle<i32, Logical> {
         self.area
     }
 
-    pub(crate) fn texture(&self) -> &GpuTexture {
+    pub(crate) fn texture(&self) -> &Texture {
         &self.texture
     }
 
-    pub(super) fn element(
-        &self,
-        renderer: &GpuRenderer,
-        place: Place,
-        pose: Pose,
-    ) -> TextureRenderElement<GpuTexture> {
+    pub(super) fn element(&self, place: Place, pose: Pose) -> OutputElement {
         let scale = if self.pose.frame.size.w > 0.0 {
             pose.frame.size.w / self.pose.frame.size.w
         } else {
             1.0
         };
         let area = self.area.to_f64().upscale(scale);
-        TextureRenderElement::from_static_texture(
-            self.id.clone(),
-            renderer.context_id(),
-            place.physical(pose.frame.loc + area.loc),
-            self.texture.clone(),
-            1,
-            Transform::Normal,
-            Some(pose.alpha),
-            Some(whole(&self.texture)),
-            Some(area.size.to_i32_round()),
-            None,
-            Kind::Unspecified,
-        )
+        let shown = Rectangle::new(pose.frame.loc + area.loc, area.size);
+        let mut element = Element::new(
+            self.id,
+            edges(place.physical_rect(shown)),
+            Draw::Texture(whole(&self.texture)),
+        );
+        element.alpha = pose.alpha;
+        element
     }
 }
 
@@ -178,13 +147,7 @@ impl Reshaped {
         }
     }
 
-    pub(super) fn elements(
-        &self,
-        renderer: &GpuRenderer,
-        place: Place,
-        pose: Pose,
-        share: f32,
-    ) -> [TextureRenderElement<GpuTexture>; 2] {
+    pub(super) fn elements(&self, place: Place, pose: Pose, share: f32) -> [OutputElement; 2] {
         let snapshot = &self.snapshot;
         let from = snapshot.pose.frame.size;
         let area = snapshot.area.to_f64();
@@ -202,22 +165,21 @@ impl Reshaped {
         let top = titlebar - area.loc.y;
         let x = pose.frame.loc.x + area.loc.x * wide;
         let width = area.size.w * wide;
-        let texture = whole(&snapshot.texture);
+        let texture = whole(&snapshot.texture).src;
         let texels = texture.size.h / area.size.h;
         let part = |id: &Id, loc: Point<f64, Logical>, size: Size<f64, Logical>, src| {
-            TextureRenderElement::from_static_texture(
-                id.clone(),
-                renderer.context_id(),
-                place.physical(loc),
-                snapshot.texture.clone(),
-                1,
-                Transform::Normal,
-                Some(pose.alpha * share),
-                Some(src),
-                Some(size.to_i32_round()),
-                None,
-                Kind::Unspecified,
-            )
+            let mut element = Element::new(
+                *id,
+                edges(place.physical_rect(Rectangle::new(loc, size))),
+                Draw::Texture(Sampled {
+                    image: snapshot.texture.clone(),
+                    src,
+                    transform: Transform::Normal,
+                    content: None,
+                }),
+            );
+            element.alpha = pose.alpha * share;
+            element
         };
         [
             part(
@@ -239,22 +201,13 @@ impl Reshaped {
     }
 }
 
-fn draw<E: RenderElement<GpuRenderer>>(
-    renderer: &mut GpuRenderer,
+fn draw(
+    renderer: &mut Renderer,
     size: Size<i32, Physical>,
-    scale: f64,
-    elements: &[E],
-) -> Result<GpuTexture, RenderError> {
-    let mut texture = renderer.create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())?;
-    {
-        let mut target = renderer.bind(&mut texture)?;
-        let mut frame = renderer.render(&mut target, size, Transform::Normal)?;
-        let whole = [Rectangle::from_size(size)];
-        frame.clear(Color32F::TRANSPARENT, &whole)?;
-        draw_render_elements::<GpuRenderer, _, _>(&mut frame, scale, elements, &whole)?;
-        // Only ever drawn from on this same context, which keeps the order.
-        let _ = frame.finish()?;
-    }
+    elements: Vec<OutputElement>,
+) -> Result<Texture, VulkanError> {
+    let texture = renderer::texture(renderer, (size.w, size.h))?;
+    scene::draw_into(renderer, &texture, elements, size, Transform::Normal, CLEAR)?;
     Ok(texture)
 }
 
@@ -263,46 +216,29 @@ fn draw<E: RenderElement<GpuRenderer>>(
 ///
 /// # Errors
 /// When the renderer cannot draw into the target.
-pub fn picture<T>(
-    renderer: &mut GpuRenderer,
+pub fn picture(
+    renderer: &mut Renderer,
     assets: &Assets,
     look: &Look,
     window: &mut Window,
     blocked: bool,
     size: Size<i32, Logical>,
-    target: &mut T,
-) -> Result<(), RenderError>
-where
-    GpuRenderer: Bind<T>,
-{
+    target: &Texture,
+) -> Result<(), VulkanError> {
     let frame = window.frame();
     let pose = Pose {
         frame: Rectangle::new(frame.loc.to_f64(), size.to_f64()),
         ..window.rest_pose()
     };
-    let mut painter = Painter {
-        renderer,
-        assets,
-        look,
-        target: &Target::SDR,
-        place: Place {
-            origin: frame.loc,
-            scale: Scale::from(1.0),
-        },
-        now: Instant::now(),
-        elements: Vec::new(),
-        blackout: None,
-        spaces: Vec::new(),
+    let place = Place {
+        origin: frame.loc,
+        scale: Scale::from(1.0),
     };
+    let mut painter = Painter::new(renderer, assets, look, &Target::SDR, place, Instant::now());
     painter.window(window, pose, f32::from(u8::from(blocked)));
     let elements = painter.elements;
     let size: Size<i32, Physical> = (size.w, size.h).into();
-    let mut framebuffer = renderer.bind(target)?;
-    let mut frame = renderer.render(&mut framebuffer, size, Transform::Normal)?;
-    let whole = [Rectangle::from_size(size)];
-    frame.clear(Color32F::TRANSPARENT, &whole)?;
-    draw_render_elements::<GpuRenderer, _, _>(&mut frame, 1.0, &elements, &whole)?;
-    let _ = frame.finish()?;
+    scene::draw_into(renderer, target, elements, size, Transform::Normal, CLEAR)?;
     Ok(())
 }
 
@@ -315,19 +251,16 @@ where
     clippy::too_many_arguments,
     reason = "the renderer, the shell and the target a workspace is drawn into"
 )]
-pub fn workspace<T>(
-    renderer: &mut GpuRenderer,
+pub fn workspace(
+    renderer: &mut Renderer,
     assets: &Assets,
     shell: &mut Shell,
     output: &Output,
     workspace: WorkspaceId,
     hidden: &[WindowId],
     size: Size<i32, Physical>,
-    target: &mut T,
-) -> Result<(), RenderError>
-where
-    GpuRenderer: Bind<T>,
-{
+    target: &Texture,
+) -> Result<(), VulkanError> {
     let area = output_area(output);
     let scale = Scale::from(f64::from(size.w) / f64::from(area.size.w.max(1)));
     let blocked: Vec<bool> = shell
@@ -341,20 +274,12 @@ where
         .map(output_area)
         .reduce(Rectangle::merge)
         .unwrap_or_default();
-    let mut painter = Painter {
-        renderer,
-        assets,
-        look: &shell.desktop.look,
-        target: &Target::SDR,
-        place: Place {
-            origin: area.loc,
-            scale,
-        },
-        now: Instant::now(),
-        elements: Vec::new(),
-        blackout: None,
-        spaces: Vec::new(),
+    let place = Place {
+        origin: area.loc,
+        scale,
     };
+    let look = &shell.desktop.look;
+    let mut painter = Painter::new(renderer, assets, look, &Target::SDR, place, Instant::now());
     for (window, blocked) in shell.windows.iter_mut().zip(blocked).rev() {
         if shell.workspaces.holds(window, workspace)
             && window.shown()
@@ -367,19 +292,14 @@ where
     }
     painter.wallpaper(output, shell, bounds);
     let elements = painter.elements;
-    let mut framebuffer = renderer.bind(target)?;
-    let mut frame = renderer.render(&mut framebuffer, size, Transform::Normal)?;
-    let whole = [Rectangle::from_size(size)];
-    frame.clear(Color32F::TRANSPARENT, &whole)?;
-    draw_render_elements::<GpuRenderer, _, _>(&mut frame, scale, &elements, &whole)?;
-    let _ = frame.finish()?;
+    scene::draw_into(renderer, target, elements, size, Transform::Normal, CLEAR)?;
     Ok(())
 }
 
 fn drawn_area(window: &Window) -> Rectangle<i32, Logical> {
     let frame = window.frame();
-    let geometry = window.surface.geometry();
-    let mut surfaces = window.surface.bbox();
+    let geometry = window.geometry();
+    let mut surfaces = window.bbox();
     surfaces.loc += window.content_origin() - geometry.loc;
     let framed = if window.gets_shadow() {
         let margin = Shadows::margin();

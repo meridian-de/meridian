@@ -7,11 +7,13 @@ use std::{
 };
 
 use smithay::{
-    backend::{allocator::Fourcc, renderer::element::memory::MemoryRenderBuffer},
+    backend::allocator::Fourcc,
     input::pointer::{CursorIcon, CursorImageStatus},
-    utils::{Logical, Point, Transform},
+    utils::{Logical, Point},
 };
 use tracing::warn;
+
+use crate::scene::Pixels;
 
 /// How large the cursor is when nothing says otherwise.
 const SIZE: u32 = 24;
@@ -36,7 +38,7 @@ struct Shape {
 
 #[derive(Debug)]
 pub struct Frame {
-    pub buffer: MemoryRenderBuffer,
+    pub buffer: Pixels,
     /// Where in the image the pointer is.
     pub hotspot: Point<i32, Logical>,
     delay: Duration,
@@ -216,13 +218,11 @@ fn frames(images: &[xcursor::parser::Image], pixels: u32, scale: i32) -> Vec<Fra
         .map(|image| Frame {
             // In the order of the file whatever the field's name: words
             // of alpha, red, green and blue, the low byte first.
-            buffer: MemoryRenderBuffer::from_slice(
-                &image.pixels_rgba,
-                Fourcc::Argb8888,
+            buffer: Pixels::new(
+                image.pixels_rgba.clone(),
+                Fourcc::Argb8888 as u32,
                 (image.width.cast_signed(), image.height.cast_signed()),
                 scale,
-                Transform::Normal,
-                None,
             ),
             hotspot: Point::from((image.xhot.cast_signed(), image.yhot.cast_signed()))
                 .downscale(scale),
@@ -265,14 +265,7 @@ fn arrow(pixels: u32, scale: i32) -> Frame {
         .collect();
     Frame {
         // Cairo's premultiplied ARGB in native order, as on little-endian.
-        buffer: MemoryRenderBuffer::from_slice(
-            &rows,
-            Fourcc::Argb8888,
-            (side, side),
-            scale,
-            Transform::Normal,
-            None,
-        ),
+        buffer: Pixels::new(rows, Fourcc::Argb8888 as u32, (side, side), scale),
         hotspot: Point::from((1, 1)),
         delay: Duration::ZERO,
     }

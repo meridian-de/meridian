@@ -91,7 +91,7 @@ impl Instance {
                         let ran = state.run(&mut event_loop);
                         state.remember_window_sizes();
                         state.stop_desktop_icons();
-                        let errors = state.backend.gpu().renderer.validation_errors();
+                        let errors = state.backend.gpu().renderer.device().validation_errors();
                         ran.and_then(|()| {
                             if errors == 0 {
                                 Ok(())

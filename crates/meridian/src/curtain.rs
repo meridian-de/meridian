@@ -5,15 +5,12 @@
 
 use std::time::{Duration, Instant};
 
-use smithay::{
-    backend::renderer::{element::Id, utils::with_renderer_surface_state},
-    desktop::layer_map_for_output,
-    reexports::calloop::EventLoop,
-};
+use smithay::{desktop::layer_map_for_output, reexports::calloop::EventLoop};
 use tracing::warn;
 
 use crate::{
     animation::{Animated, Spring},
+    scene::{self, Id},
     state::State,
 };
 
@@ -89,10 +86,7 @@ impl State {
         let desktop = self.shell.outputs.iter().any(|output| {
             layer_map_for_output(output).layers().any(|layer| {
                 layer.namespace() != crate::desktop_icons::NAMESPACE
-                    && with_renderer_surface_state(layer.wl_surface(), |state| {
-                        state.buffer().is_some()
-                    })
-                    .unwrap_or(false)
+                    && scene::is_mapped(layer.wl_surface())
             })
         });
         // A lock hides the wallpaper and the layers alike.
@@ -111,6 +105,10 @@ impl State {
         }
     }
 
+    #[expect(
+        dead_code,
+        reason = "used by the display backend, which returns with Meridian's own KMS path"
+    )]
     pub(crate) fn curtain_returning(&mut self) {
         let animations = self.shell.desktop.animations;
         if !animations.enabled || self.shell.curtain.as_ref().is_some_and(Curtain::holding) {

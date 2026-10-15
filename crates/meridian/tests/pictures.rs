@@ -1,9 +1,9 @@
 //! Scenes drawn as the pictures stored beside this file show them, but for
 //! rounding: windows with their frames and shadows, glass, the overview,
 //! color conversion, the color picker's loupe, Alt+Tab's switcher, and
-//! outputs scaled and turned. The pictures were drawn by the GLES renderer
-//! Meridian had before; with `MERIDIAN_WRITE_PICTURES` set, each scene's
-//! picture is written anew from what is drawn now.
+//! outputs scaled and turned. The pictures were first drawn by the GLES
+//! renderer Meridian had before; with `MERIDIAN_WRITE_PICTURES` set, each
+//! scene's picture is written anew from what is drawn now.
 
 mod support;
 

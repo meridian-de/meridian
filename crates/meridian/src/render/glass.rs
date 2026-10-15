@@ -9,34 +9,24 @@ mod pane;
 
 use std::{collections::HashMap, time::Instant};
 
+use meridian_vulkan::{Renderer, Texture, VulkanError};
 use smithay::{
-    backend::{
-        allocator::Fourcc,
-        renderer::{
-            Bind, Color32F, Frame, Offscreen, Renderer, Texture,
-            element::{Element, Id},
-            utils::with_renderer_surface_state,
-        },
-    },
     desktop::{WindowSurfaceType, layer_map_for_output},
     output::Output,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
-    utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
+    utils::{Logical, Physical, Point, Rectangle, Size},
 };
 
-pub use self::pane::GlassElement;
 use self::{
     backdrop::Backdrop,
     chain::Chain,
-    pane::{Placed, pane_params},
+    pane::{Pane, Placed, pane_params},
 };
-use super::{OutputElement, bounded::Bounded};
+use super::{OutputElement, target::Target};
 use crate::{
     glass::{CardGlass, Contrast, Glass, glass_of},
-    renderer::{
-        GpuRenderer, GpuTexture, Program, RenderError, program,
-        programs::{blur_first, glass},
-    },
+    renderer::{self, programs::glass},
+    scene::{self, Id},
 };
 
 /// What is behind is drawn this much further out than the blur reaches, so
@@ -45,28 +35,6 @@ use crate::{
 const SLACK: i32 = 32;
 const WALLPAPER_FROST: u32 = 5;
 const CLEAREST: f64 = 1.5;
-
-/// The programs glass is drawn with, compiled once per renderer.
-#[derive(Debug, Clone)]
-pub struct GlassShaders {
-    first: Program<blur_first::Params>,
-    down: Program<blur_first::Params>,
-    up: Program<blur_first::Params>,
-    pane: Program<glass::Params>,
-}
-
-impl GlassShaders {
-    /// # Errors
-    /// When the GPU driver refuses a shader.
-    pub fn compile(renderer: &mut GpuRenderer) -> Result<Self, RenderError> {
-        Ok(Self {
-            first: program!(renderer, blur_first)?,
-            down: program!(renderer, blur_down)?,
-            up: program!(renderer, blur_up)?,
-            pane: program!(renderer, glass)?,
-        })
-    }
-}
 
 /// What an output keeps of the glass on it from frame to frame, by the
 /// element of the surface it is under.
@@ -79,8 +47,6 @@ pub struct Panes {
 struct Glazed {
     backdrop: Backdrop,
     ids: Vec<Id>,
-    shown: Vec<Placed>,
-    contrast: Contrast,
 }
 
 /// A panel Meridian draws on glass itself, as Alt+Tab's, the snap layouts',
@@ -179,7 +145,7 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
 /// fades as it closes.
 pub struct Pictured<'a> {
     /// The picture's element.
-    pub id: &'a Id,
+    pub id: Id,
     pub glass: &'a Glass,
     /// Where the surface is in the picture, and the picture's size, both
     /// as it was taken.
@@ -216,53 +182,42 @@ fn thinned(frost: u32, clarity: f64) -> (u32, f32) {
 /// from `wallpaper` on are the wallpaper.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the renderer, the shaders and what lies under the glass"
+    reason = "the renderer, the output and what lies under the glass"
 )]
 pub fn frost(
-    renderer: &mut GpuRenderer,
-    shaders: &GlassShaders,
-    output: &Output,
+    renderer: &mut Renderer,
+    (output, target): (&Output, &Target),
     glazed: &[WlSurface],
     pictured: &[Pictured<'_>],
     mut wallpaper: usize,
-    clear: Color32F,
-    (clarity, white): (f64, f32),
+    clear: [f32; 4],
+    clarity: f64,
     panes: &mut Panes,
     elements: &mut Vec<OutputElement>,
 ) {
-    let scale = Scale::from(output.current_scale().fractional_scale());
     let Some(size) = output.current_mode().map(|mode| mode.size) else {
         return;
     };
-    let whole = Rectangle::from_size(size);
+    let whole = Rectangle::from_size(output.current_transform().transform_size(size));
     let mut found: Vec<Found> = glazed
         .iter()
         .filter(|surface| surface.is_alive())
-        .filter_map(|surface| find(surface, output, elements, scale))
+        .filter_map(|surface| find(surface, output, elements))
         .chain(
             pictured
                 .iter()
-                .filter_map(|pictured| find_pictured(pictured, elements, scale)),
+                .filter_map(|pictured| find_pictured(pictured, elements)),
         )
         .collect();
     found.sort_by_key(|found| std::cmp::Reverse(found.index));
     panes
         .surfaces
-        .retain(|key, _| found.iter().any(|found| elements[found.index].id() == key));
+        .retain(|key, _| found.iter().any(|found| elements[found.index].id == *key));
 
     for found in found {
         let below = found.index < wallpaper;
         let added = glaze(
-            renderer,
-            shaders,
-            scale,
-            whole,
-            clear,
-            (clarity, white),
-            panes,
-            elements,
-            wallpaper,
-            found,
+            renderer, target, whole, clear, clarity, panes, elements, wallpaper, found,
         );
         if below {
             wallpaper += added;
@@ -272,15 +227,14 @@ pub fn frost(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "the renderer, the shaders and what lies under the glass"
+    reason = "the renderer, the output and what lies under the glass"
 )]
 fn glaze(
-    renderer: &mut GpuRenderer,
-    shaders: &GlassShaders,
-    scale: Scale<f64>,
+    renderer: &mut Renderer,
+    target: &Target,
     whole: Rectangle<i32, Physical>,
-    clear: Color32F,
-    (clarity, white): (f64, f32),
+    clear: [f32; 4],
+    clarity: f64,
     panes: &mut Panes,
     elements: &mut Vec<OutputElement>,
     wallpaper: usize,
@@ -291,7 +245,7 @@ fn glaze(
         walled,
     }: Found,
 ) -> usize {
-    let key = elements[index].id().clone();
+    let key = elements[index].id;
     let Some(bounds) = placed
         .iter()
         .map(|shape| shape.extent().to_i32_up::<i32>())
@@ -313,15 +267,13 @@ fn glaze(
             return 0;
         };
         let area = evened(area, 1 << halvings, whole);
-        match Backdrop::new(renderer, area, (halvings, spread), scale) {
+        match Backdrop::new(renderer, area, (halvings, spread)) {
             Ok(backdrop) => {
                 panes.surfaces.insert(
-                    key.clone(),
+                    key,
                     Glazed {
                         backdrop,
                         ids: Vec::new(),
-                        shown: Vec::new(),
-                        contrast: Contrast::None,
                     },
                 );
             }
@@ -339,45 +291,39 @@ fn glaze(
     } else {
         &elements[index + 1..]
     };
-    if let Err(error) = glazed.backdrop.update(renderer, shaders, behind, clear) {
+    if let Err(error) = glazed.backdrop.update(renderer, behind, clear) {
         tracing::warn!("cannot blur what is behind glass: {error}");
         return 0;
-    }
-    if glazed.shown != placed || glazed.contrast != glass.contrast {
-        glazed.shown.clone_from(&placed);
-        glazed.contrast = glass.contrast;
-        glazed.backdrop.commit.increment();
     }
     glazed
         .ids
         .resize_with(placed.len().max(glazed.ids.len()), Id::new);
-    // Bounded with its surface, as while its workspace slides.
-    let bounds = match &elements[index] {
-        OutputElement::Bounded(bounded) => Some(bounded.bounds()),
-        _ => None,
-    };
-    let bound = |element| match bounds {
-        Some(bounds) => OutputElement::Bounded(Bounded::new(element, bounds)),
+    // Cut as its surface is, as while its workspace slides.
+    let clip = elements[index].clip;
+    let bound = |element: OutputElement| match clip {
+        Some(clip) => element.clipped(clip),
         None => element,
     };
     // Topmost first, and a shape added later is over those before it.
+    let backdrop = &glazed.backdrop;
     let panes: Vec<OutputElement> = placed
         .iter()
         .zip(&glazed.ids)
         .rev()
         .map(|(shape, id)| {
-            let pane = OutputElement::Glass(GlassElement {
-                id: id.clone(),
-                commit: glazed.backdrop.commit,
-                program: shaders.pane.clone(),
-                blur: glazed.backdrop.blurred().clone(),
-                area: glazed.backdrop.area,
-                shape: *shape,
-                contrast: glass.contrast,
-                clarity: clarity as f32,
-                white,
-            });
-            bound(pane)
+            bound(
+                Pane {
+                    id: *id,
+                    blur: backdrop.blurred().clone(),
+                    history: backdrop.history.clone(),
+                    area: backdrop.area,
+                    shape: *shape,
+                    contrast: glass.contrast,
+                    clarity: clarity as f32,
+                    white: target.white(),
+                }
+                .element(),
+            )
         })
         .collect();
     let added = panes.len();
@@ -385,16 +331,11 @@ fn glaze(
     added
 }
 
-fn find(
-    surface: &WlSurface,
-    output: &Output,
-    elements: &[OutputElement],
-    scale: Scale<f64>,
-) -> Option<Found> {
+fn find(surface: &WlSurface, output: &Output, elements: &[OutputElement]) -> Option<Found> {
     let glass = glass_of(surface)?;
-    let id = Id::from_wayland_resource(surface);
-    let index = elements.iter().position(|element| *element.id() == id)?;
-    let view = with_renderer_surface_state(surface, |state| state.view()).flatten()?;
+    let id = scene::surface_id(surface);
+    let index = elements.iter().position(|element| element.id == id)?;
+    let view = scene::view(surface)?;
     let walled = layer_map_for_output(output)
         .layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)
         .is_some_and(|layer| layer.namespace() == WALLED);
@@ -404,26 +345,20 @@ fn find(
         glass,
         Point::default(),
         view.dst.to_f64(),
-        scale,
     )
     .map(|found| Found { walled, ..found })
 }
 
-fn find_pictured(
-    pictured: &Pictured<'_>,
-    elements: &[OutputElement],
-    scale: Scale<f64>,
-) -> Option<Found> {
+fn find_pictured(pictured: &Pictured<'_>, elements: &[OutputElement]) -> Option<Found> {
     let index = elements
         .iter()
-        .position(|element| element.id() == pictured.id)?;
+        .position(|element| element.id == pictured.id)?;
     place(
         index,
         &elements[index],
         pictured.glass.clone(),
         pictured.surface,
         pictured.size,
-        scale,
     )
 }
 
@@ -433,14 +368,13 @@ fn place(
     glass: Glass,
     surface: Point<i32, Logical>,
     size: Size<f64, Logical>,
-    scale: Scale<f64>,
 ) -> Option<Found> {
     if size.w <= 0.0 || size.h <= 0.0 {
         return None;
     }
-    let geometry = element.geometry(scale).to_f64();
+    let geometry = element.geometry.to_f64();
     let stretch = (geometry.size.w / size.w, geometry.size.h / size.h);
-    let alpha = element.alpha();
+    let alpha = element.alpha;
     let placed = glass
         .shapes
         .iter()
@@ -479,49 +413,30 @@ fn place(
 ///
 /// # Errors
 /// When the GPU refuses a texture or a pass.
-pub fn frosted(
-    renderer: &mut GpuRenderer,
-    shaders: &GlassShaders,
-    picture: &GpuTexture,
-) -> Result<GpuTexture, RenderError> {
-    let size = picture.size();
-    let mut chain = Chain::new(
+pub fn frosted(renderer: &mut Renderer, picture: &Texture) -> Result<Texture, VulkanError> {
+    let (width, height) = picture.size();
+    let size = Size::from((width.cast_signed(), height.cast_signed()));
+    let mut chain = Chain::new(renderer, size, WALLPAPER_FROST, 1.0, false)?;
+    chain.blur(renderer, picture)?;
+    let blurred = chain.blurred().clone();
+    let (width, height) = blurred.size();
+    let half = Size::<f64, Physical>::from((f64::from(width), f64::from(height)));
+    let encoded = renderer::texture(renderer, (width.cast_signed(), height.cast_signed()))?;
+    scene::pass(
         renderer,
-        (size.w, size.h).into(),
-        WALLPAPER_FROST,
-        1.0,
-        false,
-    )?;
-    chain.blur(renderer, shaders, picture)?;
-    let blurred = chain.blurred();
-    let half = blurred.size();
-    let mut encoded: GpuTexture = renderer.create_buffer(Fourcc::Abgr8888, half)?;
-    let whole = Rectangle::from_size(Size::<i32, Physical>::from((half.w, half.h)));
-    let flat = (f64::from(half.w), f64::from(half.h));
-    let mut target = renderer.bind(&mut encoded)?;
-    let mut frame = renderer.render(&mut target, whole.size, Transform::Normal)?;
-    frame.clear(Color32F::TRANSPARENT, &[whole])?;
-    frame.render_texture_with(
-        blurred,
-        Rectangle::from_size(half.to_f64()),
-        whole,
-        &[whole],
-        &[],
-        Transform::Normal,
-        1.0,
-        &shaders.pane,
+        &glass::SHADER,
         &pane_params(
-            whole.size.to_f64(),
+            half,
             (0.0, 0.0),
-            flat,
+            (half.w, half.h),
             [0.0; 4],
             Contrast::None,
             0.0,
             1.0,
         ),
+        Some(&blurred),
+        &encoded,
     )?;
-    let _ = frame.finish()?;
-    drop(target);
     Ok(encoded)
 }
 

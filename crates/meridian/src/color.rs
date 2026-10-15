@@ -155,6 +155,13 @@ impl Description {
     /// What a display in HDR is drawn in: BT.2020 primaries, gamma 2.2 from
     /// its black to its peak, SDR white at `sdr_white`. The CRTC's LUT turns
     /// that into the PQ signal.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by the display backend, which returns with Meridian's own KMS path"
+        )
+    )]
     pub fn hdr(black: f64, peak: f64, sdr_white: f64) -> Self {
         Self {
             transfer: TransferFunction::Gamma22,

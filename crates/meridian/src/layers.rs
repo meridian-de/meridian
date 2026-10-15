@@ -10,17 +10,16 @@ use std::{
 };
 
 use smithay::{
-    backend::renderer::utils::{RendererSurfaceStateUserData, with_renderer_surface_state},
     desktop::{
         LayerMap, LayerSurface, PopupKind, WindowSurfaceType, find_popup_root_surface,
-        get_popup_toplevel_coords, layer_map_for_output, utils::bbox_from_surface_tree,
+        get_popup_toplevel_coords, layer_map_for_output,
     },
     output::Output,
     reexports::wayland_server::{
         Resource,
         protocol::{wl_output::WlOutput, wl_surface::WlSurface},
     },
-    utils::{Logical, Point, Rectangle},
+    utils::{Logical, Point, Rectangle, Size},
     wayland::{
         compositor::{TraversalAction, with_states, with_surface_tree_downward},
         shell::{
@@ -39,7 +38,8 @@ use crate::{
     blackout::Prompt,
     glass::glass_of,
     on_screen_keyboard,
-    render::SurfaceHit,
+    render::{SurfaceHit, tree_under},
+    scene,
     shell::output_area,
     state::{Leaving, Shell, State},
     window::Window,
@@ -112,14 +112,22 @@ pub fn area_above_keys(output: &Output) -> Rectangle<i32, Logical> {
     area
 }
 
+/// Where a layer surface is on the output `map` lays it out on, and how
+/// large it shows.
+pub fn layer_geometry(map: &LayerMap, layer: &LayerSurface) -> Option<Rectangle<i32, Logical>> {
+    let location = map.layer_geometry(layer)?.loc;
+    let size = scene::view(layer.wl_surface()).map_or_else(Size::default, |view| view.dst);
+    Some(Rectangle::new(location, size))
+}
+
 /// Whether a surface has something to show.
 pub fn has_buffer(surface: &WlSurface) -> bool {
-    with_renderer_surface_state(surface, |state| state.buffer().is_some()).unwrap_or(false)
+    scene::is_mapped(surface)
 }
 
 /// Where a layer surface is, in the layout.
 pub fn layer_location(output: &Output, layer: &LayerSurface) -> Option<Point<i32, Logical>> {
-    let geometry = layer_map_for_output(output).layer_geometry(layer)?;
+    let geometry = layer_geometry(&layer_map_for_output(output), layer)?;
     Some(geometry.loc + output.current_location())
 }
 
@@ -323,7 +331,7 @@ impl State {
         let from = snapshot.pose();
         let to = Pose { alpha: 0.0, ..from };
         let glass = glass_of(popup.wl_surface()).map(|glass| {
-            let drawn = bbox_from_surface_tree(popup.wl_surface(), origin);
+            let drawn = scene::bbox(popup.wl_surface(), origin);
             (glass, origin - drawn.loc)
         });
         if let Some(motion) = self.shell.motion(Kind::Close, from, Some(to)) {
@@ -340,7 +348,7 @@ impl State {
         let (surface, local) = window.icon.as_ref()?;
         let origin = match self.layer_of(surface) {
             Some((output, layer)) => {
-                layer_map_for_output(&output).layer_geometry(&layer)?.loc
+                layer_geometry(&layer_map_for_output(&output), &layer)?.loc
                     + output.current_location()
             }
             None => self
@@ -580,10 +588,12 @@ fn desktop_menu_under(
             if shell.layer_hidden(surface.namespace()) {
                 return None;
             }
-            let location = map.layer_geometry(&surface)?.loc - surface.geometry().loc;
-            let (hit, at) = surface.surface_under(
+            let location = layer_geometry(&map, &surface)?.loc;
+            let (hit, at) = tree_under(
+                surface.wl_surface(),
                 within - location.to_f64(),
-                WindowSurfaceType::POPUP | WindowSurfaceType::SUBSURFACE,
+                Point::default(),
+                false,
             )?;
             let origin = (output.current_location() + location + at).to_f64();
             Some((surface, (hit, origin)))
@@ -606,11 +616,15 @@ fn layer_under(
             if shell.layer_hidden(surface.namespace()) || !keep(&surface) {
                 return None;
             }
-            let geometry = map.layer_geometry(&surface)?;
+            let geometry = layer_geometry(&map, &surface)?;
             let lowered = shell.layer_lowered(&surface, geometry.size.h, now);
-            let location = geometry.loc + Point::from((0, lowered)) - surface.geometry().loc;
-            let (hit, at) =
-                surface.surface_under(within - location.to_f64(), WindowSurfaceType::ALL)?;
+            let location = geometry.loc + Point::from((0, lowered));
+            let (hit, at) = tree_under(
+                surface.wl_surface(),
+                within - location.to_f64(),
+                Point::default(),
+                true,
+            )?;
             let origin = (output.current_location() + location + at).to_f64();
             Some((surface, (hit, origin)))
         })
@@ -619,25 +633,15 @@ fn layer_under(
 
 fn drawn_opaque(window: &Window) -> bool {
     let root = window.wl_surface();
-    let Some(whole) = with_renderer_surface_state(root, |state| state.surface_size())
-        .flatten()
-        .map(Rectangle::from_size)
-    else {
+    let Some(whole) = scene::view(root).map(|view| Rectangle::from_size(view.dst)) else {
         return false;
     };
     // The states are read from the walk's own: asking for a surface's there
     // would take a lock the walk holds.
     let placed = |states: &smithay::wayland::compositor::SurfaceData,
                   parent: Point<i32, Logical>| {
-        let state = states.data_map.get::<RendererSurfaceStateUserData>()?;
-        let state = state.lock().ok()?;
-        let view = state.view()?;
-        let at = parent + view.offset;
-        let opaque = state.opaque_regions().is_some_and(|regions| {
-            regions
-                .iter()
-                .any(|region| Rectangle::new(region.loc + at, region.size).contains_rect(whole))
-        });
+        let at = parent + scene::view_of(states)?.offset;
+        let opaque = scene::hides(states, Rectangle::new(whole.loc - at, whole.size));
         Some((at, opaque))
     };
     let opaque = Cell::new(false);

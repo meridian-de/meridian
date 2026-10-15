@@ -2,14 +2,14 @@
 //! how it is laid out and painted, and where its buttons are.
 
 use smithay::{
-    backend::{
-        allocator::Fourcc,
-        renderer::{element::memory::MemoryRenderBuffer, utils::CommitCounter},
-    },
-    utils::{Logical, Point, Rectangle, Size, Transform},
+    backend::allocator::Fourcc,
+    utils::{Logical, Point, Rectangle, Size},
 };
 
-use crate::settings::{Look, WindowButton};
+use crate::{
+    scene::Pixels,
+    settings::{Look, WindowButton},
+};
 
 pub const HEIGHT: i32 = 40;
 
@@ -101,7 +101,7 @@ pub struct Paint {
 /// The title, laid out and drawn, and where on the bar it goes.
 #[derive(Debug)]
 pub struct Title {
-    pub buffer: MemoryRenderBuffer,
+    pub buffer: Pixels,
     pub at: Point<f64, Logical>,
     pub size: Size<f64, Logical>,
 }
@@ -115,12 +115,9 @@ struct Written {
     scale: i32,
 }
 
-/// A window's titlebar: what the GPU paints it with, counted as it changes,
-/// and its title, drawn again only when it changes.
+/// A window's titlebar: its title, drawn again only when it changes.
 #[derive(Debug, Default)]
 pub struct Titlebar {
-    pub commit: CommitCounter,
-    painted: Option<(Paint, String)>,
     title: Option<(Written, Option<Title>)>,
 }
 
@@ -185,15 +182,6 @@ impl Titlebar {
                 right_edge = right_edge.min(center - SLOT_WIDTH / 2.0);
             }
         }
-        if self
-            .painted
-            .as_ref()
-            .is_none_or(|(painted, theme)| *painted != paint || *theme != look.icon_theme)
-        {
-            self.painted = Some((paint, look.icon_theme.clone()));
-            self.commit.increment();
-        }
-
         // Centered on the whole bar, shrunk evenly so it never runs under the
         // buttons of either side.
         let half = (width / 2.0 - left_edge).min(right_edge - width / 2.0) - TITLE_MARGIN;
@@ -319,13 +307,11 @@ fn write(written: &Written, (left, middle): (f64, f64)) -> Option<Title> {
     let data = surface.data().expect("the only reference to the image");
     // Cairo's ARGB32 is native-endian, which is DRM's ARGB8888 on
     // little-endian machines.
-    let buffer = MemoryRenderBuffer::from_slice(
-        &data,
-        Fourcc::Argb8888,
+    let buffer = Pixels::new(
+        data.to_vec(),
+        Fourcc::Argb8888 as u32,
         (width * scale, height * scale),
         scale,
-        Transform::Normal,
-        None,
     );
     Some(Title {
         buffer,

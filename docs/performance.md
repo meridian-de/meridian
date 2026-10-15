@@ -2,10 +2,8 @@
 
 ## Drawing through Vulkan
 
-Meridian draws through its own Vulkan renderer, and falls back to OpenGL ES
-where Vulkan does not start, as on a GPU without a Vulkan 1.3 driver. Setting
-`MERIDIAN_RENDERER` to `vulkan` or `gles` in the session's environment picks one
-outright; with `vulkan`, the session does not start if Vulkan cannot.
+Meridian draws through its own Vulkan renderer, which needs a GPU with a Vulkan
+1.3 driver.
 
 ## Drawing on demand
 

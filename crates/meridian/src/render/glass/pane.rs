@@ -1,17 +1,16 @@
 //! One shape of glass as the output draws it: the blur of what is behind,
 //! cut to the shape and kept within the contrast what goes over it needs.
 
-use smithay::{
-    backend::renderer::{
-        element::{Element, Id, Kind, RenderElement, UnderlyingStorage},
-        utils::CommitCounter,
-    },
-    utils::{Buffer, Physical, Rectangle, Scale, Transform, user_data::UserDataMap},
-};
+use std::rc::Rc;
+
+use meridian_vulkan::Texture;
+use smithay::utils::{Physical, Rectangle, Transform};
 
 use crate::{
     glass::Contrast,
-    renderer::{GpuFrame, GpuRenderer, GpuTexture, Program, RenderError, programs::glass},
+    render::OutputElement,
+    renderer::programs::glass,
+    scene::{Content, Draw, Element, History, Id, Input, Sampled},
 };
 
 /// A shape of glass as it is drawn on the output.
@@ -40,12 +39,12 @@ impl Placed {
 
 /// The blur behind one shape of glass.
 #[derive(Debug, Clone)]
-pub struct GlassElement {
+pub struct Pane {
     pub id: Id,
-    pub commit: CommitCounter,
-    pub program: Program<glass::Params>,
     /// In light, as large as `area`.
-    pub blur: GpuTexture,
+    pub blur: Texture,
+    /// The blur's changes.
+    pub history: Rc<History>,
     /// Where the blur is on the output, in its pixels.
     pub area: Rectangle<i32, Physical>,
     pub shape: Placed,
@@ -56,75 +55,41 @@ pub struct GlassElement {
     pub white: f32,
 }
 
-impl Element for GlassElement {
-    fn id(&self) -> &Id {
-        &self.id
-    }
-
-    fn current_commit(&self) -> CommitCounter {
-        self.commit
-    }
-
-    fn src(&self) -> Rectangle<f64, Buffer> {
-        let geometry = self.geometry(Scale::from(1.0));
-        Rectangle::new(
+impl Pane {
+    pub fn element(self) -> OutputElement {
+        let geometry = self.shape.extent().to_i32_up();
+        let origin = self.shape.rect.loc - self.area.loc.to_f64();
+        let size = self.shape.rect.size;
+        let params = pane_params(
+            self.area.size.to_f64(),
+            (origin.x, origin.y),
+            (size.w, size.h),
+            self.shape.radii,
+            self.contrast,
+            self.clarity,
+            self.white,
+        );
+        let src = Rectangle::new(
             (
                 f64::from(geometry.loc.x - self.area.loc.x),
                 f64::from(geometry.loc.y - self.area.loc.y),
             )
                 .into(),
             (f64::from(geometry.size.w), f64::from(geometry.size.h)).into(),
-        )
-    }
-
-    fn geometry(&self, _scale: Scale<f64>) -> Rectangle<i32, Physical> {
-        self.shape.extent().to_i32_up()
-    }
-
-    fn alpha(&self) -> f32 {
-        self.shape.opacity
-    }
-
-    fn kind(&self) -> Kind {
-        Kind::Unspecified
-    }
-}
-
-impl RenderElement<GpuRenderer> for GlassElement {
-    fn draw(
-        &self,
-        frame: &mut GpuFrame<'_, '_>,
-        src: Rectangle<f64, Buffer>,
-        dst: Rectangle<i32, Physical>,
-        damage: &[Rectangle<i32, Physical>],
-        _opaque_regions: &[Rectangle<i32, Physical>],
-        _cache: Option<&UserDataMap>,
-    ) -> Result<(), RenderError> {
-        let origin = self.shape.rect.loc - self.area.loc.to_f64();
-        let size = self.shape.rect.size;
-        frame.render_texture_with(
-            &self.blur,
+        );
+        let input = Input::Texture(Sampled {
+            image: self.blur,
             src,
-            dst,
-            damage,
-            &[],
-            Transform::Normal,
-            self.shape.opacity,
-            &self.program,
-            &pane_params(
-                self.area.size.to_f64(),
-                (origin.x, origin.y),
-                (size.w, size.h),
-                self.shape.radii,
-                self.contrast,
-                self.clarity,
-                self.white,
-            ),
-        )
-    }
-
-    fn underlying_storage(&self, _renderer: &mut GpuRenderer) -> Option<UnderlyingStorage<'_>> {
-        None
+            transform: Transform::Normal,
+            content: Some(Content::of(&self.history)),
+        });
+        let mut element = Element::new(
+            self.id,
+            geometry,
+            Draw::effect(&glass::SHADER, &params, input),
+        );
+        element.alpha = self.shape.opacity;
+        element
     }
 }
 

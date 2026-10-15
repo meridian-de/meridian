@@ -1,8 +1,6 @@
-//! The compositor's shaders, for both renderers: each program's GLES source
-//! put together from the pieces in `src/render/shaders`, and the same
-//! carried over to Vulkan and compiled to SPIR-V. Each program gets a
-//! parameter struct that sets its GLES uniforms and fills its Vulkan
-//! uniform block alike.
+//! The compositor's shaders: each program put together from the pieces in
+//! `src/render/shaders`, carried over to Vulkan's GLSL and compiled to
+//! SPIR-V, with a parameter struct that fills its uniform block.
 
 use std::{env, fmt::Write as _, fs, path::PathBuf};
 
@@ -112,17 +110,6 @@ fn defining<'a>(defines: impl IntoIterator<Item = &'a str>) -> String {
         })
 }
 
-fn gles(program: &Program) -> String {
-    let source = spliced(program.file);
-    match program.kind {
-        Kind::Texture => source.replace(
-            "//_DEFINES_",
-            &format!("{}//_DEFINES_", defining(program.defines.iter().copied())),
-        ),
-        Kind::Pixel => format!("{}{source}", defining(program.defines.iter().copied())),
-    }
-}
-
 fn vulkan(program: &Program) -> String {
     let defines = defining(program.defines.iter().copied().chain(["DEBUG_FLAGS"]));
     let source = spliced(program.file);
@@ -142,28 +129,11 @@ fn rust_type(ty: Ty) -> &'static str {
     }
 }
 
-fn uniform_type(ty: Ty) -> &'static str {
-    match ty {
-        Ty::Float => "_1f",
-        Ty::Vec2 => "_2f",
-        Ty::Vec3 => "_3f",
-        Ty::Vec4 => "_4f",
-        Ty::Mat3 => "Matrix3x3",
-    }
-}
-
-fn module(
-    program: &Program,
-    uniforms: &[Uniform],
-    size: u32,
-    out: &str,
-    same_as: Option<&str>,
-) -> String {
+fn module(program: &Program, uniforms: &[Uniform], size: u32, out: &str, same_as: bool) -> String {
     let name = program.name;
     let sampled = program.kind == Kind::Texture;
     let mut code = format!(
         "pub mod {name} {{\n\
-         \x20   pub const GLES: &str = include_str!(\"{out}/{name}.gles.frag\");\n\n\
          \x20   pub const SHADER: meridian_vulkan::Shader = meridian_vulkan::Shader {{\n\
          \x20       name: \"{name}\",\n\
          \x20       spirv: include_bytes!(\"{out}/{name}.frag.spv\"),\n\
@@ -171,11 +141,8 @@ fn module(
          \x20       params: {size},\n\
          \x20   }};\n\n"
     );
-    if let Some(earlier) = same_as {
-        let _ = writeln!(
-            code,
-            "    pub type Params = super::{earlier}::Params;\n}}\n"
-        );
+    if same_as {
+        code.push_str("}\n\n");
         return code;
     }
     code.push_str(
@@ -189,34 +156,7 @@ fn module(
             rust_type(uniform.ty)
         );
     }
-    code.push_str("    }\n\n    impl crate::renderer::Uniforms for Params {\n");
-    code.push_str("        fn names() -> Vec<smithay::backend::renderer::gles::UniformName<'static>> {\n            vec![\n");
-    for uniform in uniforms {
-        let _ = writeln!(
-            code,
-            "                smithay::backend::renderer::gles::UniformName::new(\"{}\", smithay::backend::renderer::gles::UniformType::{}),",
-            uniform.name,
-            uniform_type(uniform.ty)
-        );
-    }
-    code.push_str("            ]\n        }\n\n");
-    code.push_str("        fn uniforms(&self) -> Vec<smithay::backend::renderer::gles::Uniform<'static>> {\n            vec![\n");
-    for uniform in uniforms {
-        let value = if uniform.ty == Ty::Mat3 {
-            format!(
-                "smithay::backend::renderer::gles::UniformValue::Matrix3x3 {{ matrices: vec![std::array::from_fn(|at| self.{}[at / 3][at % 3])], transpose: false }}",
-                uniform.name
-            )
-        } else {
-            format!("self.{}", uniform.name)
-        };
-        let _ = writeln!(
-            code,
-            "                smithay::backend::renderer::gles::Uniform::new(\"{}\", {value}),",
-            uniform.name
-        );
-    }
-    code.push_str("            ]\n        }\n    }\n\n");
+    code.push_str("    }\n\n");
     let _ = write!(
         code,
         "    impl meridian_vulkan::Params for Params {{\n\
@@ -258,12 +198,10 @@ fn main() {
          #[cfg(test)]\n\
          pub const MOST_REACH: i32 = {MOST_REACH};\n\n"
     );
-    let mut taken: Vec<(Vec<Uniform>, &str)> = Vec::new();
+    let mut taken: Vec<Vec<Uniform>> = Vec::new();
     for program in &PROGRAMS {
         let name = program.name;
         fs::create_dir_all(&out).expect("the out dir can be made");
-        fs::write(out.join(format!("{name}.gles.frag")), gles(program))
-            .expect("the GLES source can be written");
         let preprocessed = meridian_glsl::preprocess(
             &vulkan(program),
             Stage::Fragment,
@@ -275,10 +213,7 @@ fn main() {
             .unwrap_or_else(|error| panic!("carrying {name} over to Vulkan: {error}"));
         meridian_glsl::compile(&translated.source, Stage::Fragment, name, &out)
             .unwrap_or_else(|error| panic!("{error}"));
-        let same_as = taken
-            .iter()
-            .find(|(uniforms, _)| *uniforms == translated.uniforms)
-            .map(|&(_, earlier)| earlier);
+        let same_as = taken.contains(&translated.uniforms);
         code.push_str(&module(
             program,
             &translated.uniforms,
@@ -286,9 +221,20 @@ fn main() {
             out_name,
             same_as,
         ));
-        if same_as.is_none() {
-            taken.push((translated.uniforms, name));
+        if !same_as {
+            taken.push(translated.uniforms);
         }
     }
+    let _ = writeln!(
+        code,
+        "/// Every shader, to make known to the renderer.\n\
+         pub const ALL: [&meridian_vulkan::Shader; {}] = [{}];",
+        PROGRAMS.len(),
+        PROGRAMS
+            .iter()
+            .map(|program| format!("&{}::SHADER", program.name))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
     fs::write(out.join("programs.rs"), code).expect("the programs can be written");
 }

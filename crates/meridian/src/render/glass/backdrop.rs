@@ -1,23 +1,16 @@
 //! What is behind one glass surface on one output: drawn again on its own
 //! where it changed, and blurred again only then.
 
-use smithay::{
-    backend::{
-        allocator::Fourcc,
-        renderer::{
-            Bind, Color32F, Offscreen,
-            damage::{self, OutputDamageTracker},
-            element::utils::{Relocate, RelocateRenderElement},
-            utils::CommitCounter,
-        },
-    },
-    utils::{Physical, Point, Rectangle, Scale, Transform},
-};
+use std::rc::Rc;
 
-use super::{GlassShaders, chain::Chain};
+use meridian_vulkan::{Renderer, Texture, VulkanError};
+use smithay::utils::{Buffer, Physical, Point, Rectangle, Size, Transform};
+
+use super::chain::Chain;
 use crate::{
     render::OutputElement,
-    renderer::{GpuRenderer, GpuTexture, RenderError},
+    renderer,
+    scene::{self, History, Tracker},
 };
 
 #[derive(Debug)]
@@ -27,31 +20,29 @@ pub struct Backdrop {
     /// How many times it is halved, and how far each pass spreads.
     pub halvings: u32,
     pub spread: f32,
-    damage: OutputDamageTracker,
-    behind: GpuTexture,
+    damage: Tracker<Texture>,
+    behind: Texture,
     drawn: bool,
     chain: Chain,
-    /// Goes up each time the blur changes.
-    pub commit: CommitCounter,
+    /// Changes each time the blur does.
+    pub history: Rc<History>,
 }
 
 impl Backdrop {
     pub fn new(
-        renderer: &mut GpuRenderer,
+        renderer: &mut Renderer,
         area: Rectangle<i32, Physical>,
         (halvings, spread): (u32, f32),
-        scale: Scale<f64>,
-    ) -> Result<Self, RenderError> {
-        let size = (area.size.w.max(1), area.size.h.max(1)).into();
+    ) -> Result<Self, VulkanError> {
         Ok(Self {
             area,
             halvings,
             spread,
-            damage: OutputDamageTracker::new(area.size, scale, Transform::Normal),
-            behind: renderer.create_buffer(Fourcc::Abgr8888, size)?,
+            damage: Tracker::default(),
+            behind: renderer::texture(renderer, (area.size.w, area.size.h))?,
             drawn: false,
             chain: Chain::new(renderer, area.size, halvings, spread, true)?,
-            commit: CommitCounter::default(),
+            history: Rc::new(History::default()),
         })
     }
 
@@ -59,37 +50,35 @@ impl Backdrop {
     /// if anything did.
     pub fn update(
         &mut self,
-        renderer: &mut GpuRenderer,
-        shaders: &GlassShaders,
+        renderer: &mut Renderer,
         below: &[OutputElement],
-        clear: Color32F,
-    ) -> Result<(), RenderError> {
+        clear: [f32; 4],
+    ) -> Result<(), VulkanError> {
         let offset = Point::from((-self.area.loc.x, -self.area.loc.y));
-        let below: Vec<_> = below
+        let below: Vec<OutputElement> = below
             .iter()
-            .map(|element| RelocateRenderElement::from_element(element, offset, Relocate::Relative))
+            .map(|element| element.clone().moved(offset))
             .collect();
         let age = usize::from(self.drawn);
-        let mut target = renderer.bind(&mut self.behind)?;
-        let drawn = self
-            .damage
-            .render_output(renderer, &mut target, age, &below, clear);
-        drop(target);
-        self.drawn = drawn.is_ok();
-        let changed = match drawn {
-            Ok(result) => result.damage.is_some_and(|damage| !damage.is_empty()),
-            Err(damage::Error::Rendering(error)) => return Err(error),
-            Err(damage::Error::OutputNoMode(_)) => return Err(RenderError::NoSize),
-        };
-        if changed {
-            self.chain.blur(renderer, shaders, &self.behind)?;
-            self.commit.increment();
+        self.drawn = false;
+        let drawn = self.damage.frame(below, self.area.size, age, clear);
+        if drawn.is_empty() {
+            self.drawn = true;
+            return Ok(());
         }
+        let mut frame = renderer.frame(&self.behind, self.behind.size())?;
+        scene::draw(&mut frame, &drawn, self.area.size, Transform::Normal, clear)?;
+        frame.finish()?;
+        self.drawn = true;
+        self.chain.blur(renderer, &self.behind)?;
+        let (width, height) = self.blurred().size();
+        let whole = Size::<i32, Buffer>::from((width.cast_signed(), height.cast_signed()));
+        self.history.changed(vec![Rectangle::from_size(whole)]);
         Ok(())
     }
 
     /// The blur, in light, as large as the area.
-    pub fn blurred(&self) -> &GpuTexture {
+    pub fn blurred(&self) -> &Texture {
         self.chain.blurred()
     }
 }

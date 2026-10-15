@@ -9,25 +9,23 @@ pub mod screencopy;
 use std::{
     cell::RefCell,
     rc::Rc,
-    sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-    },
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
 use crate::{
-    backend::{BufferCopy, Capture, CaptureInto, Drawn, Gpu},
+    backend::{BufferCopy, Capture, CaptureInto, Drawn, Gpu, Seen},
     control::Image,
     render::{self, CursorImage},
     security::unsandboxed,
     state::State,
     window::{Window, WindowId},
 };
+use meridian_vulkan::Ended;
 use smithay::{
     backend::{
         allocator::{Fourcc, Modifier},
-        renderer::{Color32F, buffer_dimensions, damage::OutputDamageTracker, sync::SyncPoint},
+        renderer::buffer_dimensions,
     },
     output::{Output, WeakOutput},
     reexports::{
@@ -75,22 +73,21 @@ struct Geometry {
 struct Shown {
     changed: AtomicBool,
     commits: AtomicU64,
-    seen: Mutex<Option<(Geometry, Arc<Mutex<OutputDamageTracker>>)>>,
+    seen: RefCell<Option<(Geometry, Rc<Seen>)>>,
 }
 
 impl Shown {
-    fn seen(&self, geometry: Geometry) -> Arc<Mutex<OutputDamageTracker>> {
-        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+    fn seen(&self, geometry: Geometry) -> Rc<Seen> {
+        let mut seen = self.seen.borrow_mut();
         match &*seen {
-            Some((kept, tracker)) if *kept == geometry => tracker.clone(),
+            Some((kept, kept_seen)) if *kept == geometry => kept_seen.clone(),
             _ => {
-                let tracker = Arc::new(Mutex::new(OutputDamageTracker::new(
-                    geometry.size,
-                    geometry.scale,
+                let fresh = Rc::new(Seen::new(
+                    geometry.transform.transform_size(geometry.size),
                     geometry.transform,
-                )));
-                *seen = Some((geometry, tracker.clone()));
-                tracker
+                ));
+                *seen = Some((geometry, fresh.clone()));
+                fresh
             }
         }
     }
@@ -153,7 +150,7 @@ fn target(source: &ImageCaptureSource) -> Option<Target> {
 }
 
 fn shown(data: &smithay::utils::user_data::UserDataMap) -> &Shown {
-    data.insert_if_missing_threadsafe(|| Shown {
+    data.insert_if_missing(|| Shown {
         changed: AtomicBool::new(true),
         ..Shown::default()
     });
@@ -161,7 +158,7 @@ fn shown(data: &smithay::utils::user_data::UserDataMap) -> &Shown {
 }
 
 fn window_geometry(window: &Window) -> Geometry {
-    let size = window.surface.geometry().size;
+    let size = window.geometry().size;
     Geometry {
         size: (size.w.max(1), size.h.max(1)).into(),
         scale: 1.0,
@@ -251,7 +248,7 @@ pub fn write_into(buffer: &WlBuffer, image: &Image) -> bool {
     written.unwrap_or(false)
 }
 
-fn deliver(frame: Frame, drawn: &Drawn, geometry: Geometry, handle: &LoopHandle<'static, State>) {
+fn deliver(frame: Frame, drawn: Drawn, geometry: Geometry, handle: &LoopHandle<'static, State>) {
     let shown = monotonic(drawn.shown);
     let area = geometry
         .transform
@@ -270,7 +267,7 @@ fn deliver(frame: Frame, drawn: &Drawn, geometry: Geometry, handle: &LoopHandle<
             .to_buffer(1, geometry.transform, &area)
         })
         .collect();
-    when_reached(&drawn.sync, handle, move || {
+    when_reached(drawn.end, handle, move || {
         frame.success(geometry.transform, damage, shown);
     });
 }
@@ -287,17 +284,20 @@ fn monotonic(at: Instant) -> Duration {
 }
 
 fn when_reached(
-    sync: &SyncPoint,
+    end: Option<Ended>,
     handle: &LoopHandle<'static, State>,
     then: impl FnOnce() + 'static,
 ) {
-    if sync.is_reached() {
+    let Some(end) = end.filter(|end| !end.reached().unwrap_or(true)) else {
         then();
         return;
-    }
-    let Some(fence) = sync.export() else {
-        if sync.wait().is_err() {
-            warn!("waiting for the GPU to finish a frame was interrupted");
+    };
+    let Some(fence) = end
+        .sync_file()
+        .and_then(|fence| fence.try_clone_to_owned().ok())
+    else {
+        if end.wait(None).is_err() {
+            warn!("waiting for the GPU to finish a frame failed");
         }
         then();
         return;
@@ -360,7 +360,7 @@ impl State {
                 let cursor = session.draw_cursor();
                 let (waiting, handle) = (self.captures.waiting.clone(), self.loop_handle.clone());
                 let done = Box::new(move |drawn: Result<Option<Drawn>, &str>| match drawn {
-                    Ok(Some(drawn)) => deliver(frame, &drawn, geometry, &handle),
+                    Ok(Some(drawn)) => deliver(frame, drawn, geometry, &handle),
                     Ok(None) => waiting.borrow_mut().push((session, frame)),
                     Err(_) => frame.fail(CaptureFailureReason::Unknown),
                 });
@@ -400,13 +400,13 @@ impl State {
                 let kept_out = self.shell.kept_out().contains(&id);
                 let gpu = self.backend.gpu_mut();
                 let (elements, clear) = if kept_out {
-                    (Vec::new(), Color32F::BLACK)
+                    (Vec::new(), [0.0, 0.0, 0.0, 1.0])
                 } else {
-                    (gpu.window_elements(window), Color32F::TRANSPARENT)
+                    (gpu.window_elements(window), [0.0; 4])
                 };
-                match gpu.copy(&buffer, &seen, &elements, clear) {
+                match gpu.copy(&buffer, &seen, elements, clear) {
                     Ok(Some(drawn)) => {
-                        deliver(frame, &drawn, geometry, &self.loop_handle);
+                        deliver(frame, drawn, geometry, &self.loop_handle);
                         None
                     }
                     Ok(None) => Some((session, frame)),
@@ -527,9 +527,9 @@ impl State {
             transform: Transform::Normal,
         };
         let seen = shown(session.user_data()).seen(geometry);
-        match gpu.copy(&buffer, &seen, &elements, Color32F::TRANSPARENT) {
+        match gpu.copy(&buffer, &seen, elements, [0.0; 4]) {
             Ok(Some(drawn)) => {
-                deliver(frame, &drawn, geometry, &self.loop_handle);
+                deliver(frame, drawn, geometry, &self.loop_handle);
                 None
             }
             Ok(None) => Some((session, frame)),

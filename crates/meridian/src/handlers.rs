@@ -9,13 +9,10 @@ use std::{
 };
 
 use smithay::{
-    backend::{
-        input::InputTime,
-        renderer::{buffer_dimensions, utils::on_commit_buffer_handler},
-    },
+    backend::{input::InputTime, renderer::buffer_dimensions},
     desktop::{
         PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy,
-        find_popup_root_surface, get_popup_toplevel_coords, utils::bbox_from_surface_tree,
+        find_popup_root_surface, get_popup_toplevel_coords,
     },
     input::{
         Seat, SeatHandler, SeatState,
@@ -85,6 +82,7 @@ use crate::{
     glass::glass_of,
     layers::layer_location,
     root_drop::RootDrop,
+    scene,
     shell::output_area,
     state::{ClientState, DragIcon, Leaving, State},
     window::WindowId,
@@ -114,14 +112,16 @@ impl CompositorHandler for State {
     }
 
     fn commit(&mut self, surface: &WlSurface) {
-        self.buffers.keep_replaced(surface);
         let drew = brings_buffer(surface);
         // A synced subsurface's state is taken with its parent's commit,
         // where the walk from the window finds it.
         if drew && self.backend.logs_pacing() && !is_sync_subsurface(surface) {
             self.log_buffers(surface);
         }
-        on_commit_buffer_handler::<Self>(surface);
+        let client_scale = surface.client().map_or(1.0, |client| {
+            self.client_compositor_state(&client).client_scale()
+        });
+        scene::committed(surface, client_scale);
         if let Some(icon) = self
             .shell
             .drag_icon
@@ -681,7 +681,7 @@ impl State {
             None => (Kind::Close, Pose { alpha: 0.0, ..from }),
         };
         let glass = glass_of(&icon.surface).map(|glass| {
-            let drawn = bbox_from_surface_tree(&icon.surface, origin);
+            let drawn = scene::bbox(&icon.surface, origin);
             (glass, origin - drawn.loc)
         });
         if let Some(motion) = self.shell.motion(kind, from, Some(to)) {

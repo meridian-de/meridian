@@ -281,12 +281,7 @@ impl State {
         if self
             .backend
             .gpu_mut()
-            .draw_picture(
-                &mut self.shell,
-                window_icon.window,
-                size,
-                &mut buffer.dmabuf,
-            )
+            .draw_picture_into(&mut self.shell, window_icon.window, size, &buffer.dmabuf)
             .is_some()
         {
             buffer.held = true;

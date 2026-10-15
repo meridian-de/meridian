@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use smithay::{
-    backend::{input::InputTime, renderer::element::Id},
+    backend::input::InputTime,
     output::Output,
     reexports::{
         wayland_protocols::ext::session_lock::v1::server::ext_session_lock_v1::ExtSessionLockV1,
@@ -25,6 +25,7 @@ use crate::{
     curtain::Curtain,
     layers::has_buffer,
     render::SurfaceHit,
+    scene::Id,
     shell::output_area,
     state::State,
 };

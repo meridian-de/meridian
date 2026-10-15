@@ -12,12 +12,11 @@ use std::{
 
 use anyhow::Context;
 use smithay::{
-    backend::{input::TouchSlot, renderer::element::RenderElementStates},
+    backend::input::TouchSlot,
     desktop::{
         LayerSurface, PopupGrab, PopupManager, layer_map_for_output,
         utils::{
             OutputPresentationFeedback, send_frames_surface_tree,
-            surface_presentation_feedback_flags_from_states,
             take_presentation_feedback_surface_tree,
         },
     },
@@ -86,7 +85,7 @@ use smithay::{
 
 use crate::{
     animation::{Kind, Motion, Pose, Spring},
-    backend::{Backend, flip_log::FlipLog, headless::Headless, nested::Nested, tty::Tty},
+    backend::{Backend, flip_log::FlipLog, headless::Headless, nested::Nested},
     buffers::Buffers,
     capture::Captures,
     config::{BackendKind, Config, SettingsSource},
@@ -651,17 +650,12 @@ impl State {
         let pacing_log = || config.pacing_log.as_deref().and_then(FlipLog::open);
         let backend = match config.backend {
             BackendKind::Headless { .. } => {
-                Backend::Headless(Box::new(Headless::new(config.renderer, pacing_log())?))
+                Backend::Headless(Box::new(Headless::new(pacing_log())?))
             }
-            BackendKind::Nested { .. } => {
-                Backend::Nested(Box::new(Nested::new(&handle, config.renderer)?))
+            BackendKind::Nested { .. } => Backend::Nested(Box::new(Nested::new(&handle)?)),
+            BackendKind::Tty => {
+                anyhow::bail!("displays are not driven until Meridian's own KMS path is in")
             }
-            BackendKind::Tty => Backend::Tty(Box::new(Tty::new(
-                &handle,
-                &dh,
-                config.renderer,
-                pacing_log(),
-            )?)),
         };
         let mut state = Self {
             buffers: Buffers::new(&dh, backend.gpu(), backend.syncobj_device()),
@@ -802,7 +796,7 @@ impl State {
                     state.add_output(config.output_size, None)?;
                 }
             }
-            BackendKind::Tty => state.tty_scan(),
+            BackendKind::Tty => {}
         }
         state.restore_layout();
 
@@ -1131,6 +1125,10 @@ impl State {
         self.next_frame = Some(self.next_frame.map_or(at, |due| due.min(at)));
     }
 
+    #[expect(
+        dead_code,
+        reason = "used by the display backend, which returns with Meridian's own KMS path"
+    )]
     pub(crate) fn frame_queued(&self) -> bool {
         self.next_frame.is_some()
     }
@@ -1148,16 +1146,13 @@ impl State {
         self.shell.animating()
             || self.shell.performance.panel.is_some()
             || self.shell.cursor.animated()
-            || self.buffers.holds_replaced()
+            || self.backend.gpu().renderer.running()
             || !self.waits.windows.is_empty()
             || !self.waits.idle.is_empty()
     }
 
     pub(crate) fn frame(&mut self) {
         self.next_frame = None;
-        if !self.backend.awaits_frame() {
-            self.buffers.release_replaced();
-        }
         self.carry_window();
         self.shell.find_covering();
         let now = Instant::now();
@@ -1179,17 +1174,20 @@ impl State {
         self.draw_overview();
         self.lift_curtain(now);
         let dark = self.shell.desktop.look.dark;
-        let (renderer, clients) = (&self.backend.gpu().renderer, &self.clients);
+        let (gpu, clients) = (self.backend.gpu(), &self.clients);
         let windows = self.shell.windows.len();
         self.shell.performance.write(now, dark, || Session {
-            renderer: renderer.describe(),
+            renderer: gpu.describe(),
             up: now.saturating_duration_since(self.started),
             windows,
             clients: clients.load(Ordering::Relaxed),
         });
         let started = Instant::now();
+        self.backend.gpu_mut().cleanup();
         let changed = self.backend.render(&mut self.shell, now);
-        self.backend.gpu_mut().renderer.flush();
+        if let Err(error) = self.backend.gpu_mut().renderer.flush() {
+            tracing::warn!("the GPU did not take the frame's work: {error}");
+        }
         let ended = Instant::now();
         let gpu = self.backend.gpu_mut().renderer.take_gpu_time();
         self.shell.performance.gpu_finished(gpu);
@@ -1247,7 +1245,7 @@ impl State {
     }
 
     pub(crate) fn frame_early(&mut self, input: bool) {
-        if self.early_frame || !matches!(self.backend, Backend::Tty(_)) {
+        if self.early_frame || !self.backend.refreshes() {
             return;
         }
         self.early_frame = true;
@@ -1305,8 +1303,9 @@ impl State {
         for output in &self.shell.outputs {
             let mut feedback = OutputPresentationFeedback::new(output);
             let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());
-            let states = self.backend.element_states(output);
-            let flags = |surface: &WlSurface, _: &SurfaceData| zero_copy(surface, states);
+            // Every frame is drawn, none shown from a client's buffer as
+            // it is.
+            let flags = |_: &WlSurface, _: &SurfaceData| wp_presentation_feedback::Kind::empty();
             // Commits since a frame still waiting to be shown go with the
             // next one drawn there.
             let taking = taking.contains(output);
@@ -1417,15 +1416,6 @@ impl State {
     pub fn flush(&mut self) {
         let _ = self.display.flush_clients();
     }
-}
-
-fn zero_copy(
-    surface: &WlSurface,
-    states: Option<&RenderElementStates>,
-) -> wp_presentation_feedback::Kind {
-    states.map_or(wp_presentation_feedback::Kind::empty(), |states| {
-        surface_presentation_feedback_flags_from_states(surface, None, states)
-    })
 }
 
 pub(crate) fn refresh_period(output: &Output) -> Option<Duration> {

@@ -18,7 +18,7 @@ use std::{
 };
 
 use smithay::{
-    desktop::{WindowSurfaceType, utils::send_frames_surface_tree},
+    desktop::utils::send_frames_surface_tree,
     input::pointer::CursorIcon,
     output::Output,
     reexports::{
@@ -44,7 +44,7 @@ use smithay::{
     },
     xwayland::{
         X11Surface, X11Wm, XWayland, XWaylandClientData, XWaylandEvent, XwmHandler,
-        xwm::{Reorder, ResizeEdge, WmInputModel, WmWindowProperty, XwmId},
+        xwm::{Reorder, ResizeEdge, WmInputModel, WmWindowProperty, WmWindowType, XwmId},
     },
 };
 use tracing::{info, warn};
@@ -63,6 +63,7 @@ use x11rb::{
 use crate::{
     control::{Image, WindowChange},
     render::SurfaceHit,
+    scene,
     shell::output_area,
     state::{Shell, State},
     window::{Window, WindowId},
@@ -463,14 +464,18 @@ impl State {
 }
 
 impl Shell {
-    /// The X11 menu or tooltip at `point`, topmost first.
+    /// The X11 menu or tooltip at `point`, topmost first. A dragged icon
+    /// is never there, so what is under it gets the drop.
     pub fn x11_menu_under(&self, point: Point<f64, Logical>) -> Option<SurfaceHit> {
-        self.x11_menus.iter().rev().find_map(|menu| {
-            let at = menu.last_configure().loc;
-            let (surface, origin) =
-                menu.surface_under(point - at.to_f64(), at, WindowSurfaceType::ALL)?;
-            Some((surface, origin.to_f64()))
-        })
+        self.x11_menus
+            .iter()
+            .rev()
+            .filter(|menu| menu.window_type() != Some(WmWindowType::Dnd))
+            .find_map(|menu| {
+                let at = menu.last_configure().loc;
+                let (surface, origin) = scene::under(&menu.wl_surface()?, point - at.to_f64(), at)?;
+                Some((surface, origin.to_f64()))
+            })
     }
 }
 
@@ -598,9 +603,7 @@ impl XwmHandler for State {
             .is_some_and(|window| !window.fitted() && !window.fullscreen());
         if let Some(window) = self.shell.window(id) {
             if floating && (w.is_some() || h.is_some()) {
-                let had = window
-                    .asked_size()
-                    .unwrap_or(window.surface.geometry().size);
+                let had = window.asked_size().unwrap_or(window.geometry().size);
                 window.ask_size(Some(Size::from((asked(w, had.w), asked(h, had.h)))));
             }
             window.configure_anyway();

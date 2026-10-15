@@ -3,79 +3,57 @@
 
 use std::{cell::RefCell, sync::Arc};
 
+use meridian_vulkan::{Renderer, Texture, VulkanError};
 use smithay::{
-    backend::{
-        allocator::Fourcc,
-        renderer::{
-            Bind, Color32F, Frame, ImportMem, Offscreen, Renderer, Texture,
-            element::{Id, Kind, texture::TextureRenderElement},
-        },
-    },
     output::Output,
-    utils::{Buffer, Logical, Physical, Rectangle, Size, Transform},
+    utils::{Buffer, Logical, Physical, Rectangle, Scale, Size, Transform},
 };
 
-use super::glass::GlassShaders;
+use super::{OutputElement, whole};
 use crate::{
     renderer::{
-        GpuRenderer, GpuTexture, Program, RenderError, program,
+        self,
         programs::{premultiply, wallpaper_colors, wallpaper_picture},
     },
+    scene::{self, Draw, Element, Id, Input, Sampled},
     settings::{Placement, Shading, Wallpaper},
     wallpaper::Picture,
 };
 
-#[derive(Debug)]
-pub struct WallpaperShaders {
-    colors: Program<wallpaper_colors::Params>,
-    premultiply: Program<premultiply::Params>,
-    picture: Program<wallpaper_picture::Params>,
-    uploaded: RefCell<Option<(Arc<Picture>, GpuTexture)>>,
-}
+/// The picture last put on the GPU, and where it is there: kept only while
+/// outputs are painted from it, as large as it is, which for a picture of
+/// 8K is more than a hundred MiB of graphics memory.
+#[derive(Debug, Default)]
+pub struct Uploaded(RefCell<Option<(Arc<Picture>, Texture)>>);
 
-impl WallpaperShaders {
-    /// # Errors
-    /// When the GPU driver refuses a shader.
-    pub fn compile(renderer: &mut GpuRenderer) -> Result<Self, RenderError> {
-        Ok(Self {
-            colors: program!(renderer, wallpaper_colors)?,
-            premultiply: program!(renderer, premultiply)?,
-            picture: program!(renderer, wallpaper_picture)?,
-            uploaded: RefCell::new(None),
-        })
-    }
-
+impl Uploaded {
     fn texture(
         &self,
-        renderer: &mut GpuRenderer,
+        renderer: &mut Renderer,
         picture: &Arc<Picture>,
-    ) -> Result<GpuTexture, RenderError> {
-        if let Some((uploaded, texture)) = &*self.uploaded.borrow()
+    ) -> Result<Texture, VulkanError> {
+        if let Some((uploaded, texture)) = &*self.0.borrow()
             && Arc::ptr_eq(uploaded, picture)
         {
             return Ok(texture.clone());
         }
-        let size: Size<i32, Buffer> = (picture.width, picture.height).into();
-        let straight = renderer.import_memory(&picture.pixels, Fourcc::Abgr8888, size, false)?;
-        let mut texture: GpuTexture = renderer.create_buffer(Fourcc::Abgr8888, size)?;
-        {
-            let whole = Rectangle::from_size((size.w, size.h).into());
-            let mut target = renderer.bind(&mut texture)?;
-            let mut frame = renderer.render(&mut target, whole.size, Transform::Normal)?;
-            frame.render_texture_with(
-                &straight,
-                Rectangle::from_size(size.to_f64()),
-                whole,
-                &[Rectangle::from_size(whole.size)],
-                &[],
-                Transform::Normal,
-                1.0,
-                &self.premultiply,
-                &premultiply::Params {},
-            )?;
-            let _ = frame.finish()?;
-        }
-        *self.uploaded.borrow_mut() = Some((picture.clone(), texture.clone()));
+        let (width, height) = (picture.width, picture.height);
+        let straight = renderer.import_memory(
+            &picture.pixels,
+            smithay::backend::allocator::Fourcc::Abgr8888 as u32,
+            (width.max(0).cast_unsigned(), height.max(0).cast_unsigned()),
+            width.max(0) as usize * 4,
+            false,
+        )?;
+        let texture = renderer::texture(renderer, (width, height))?;
+        scene::pass(
+            renderer,
+            &premultiply::SHADER,
+            &premultiply::Params {},
+            Some(&straight),
+            &texture,
+        )?;
+        *self.0.borrow_mut() = Some((picture.clone(), texture.clone()));
         Ok(texture)
     }
 }
@@ -105,36 +83,36 @@ impl PartialEq for Painted {
 
 #[derive(Debug, Default)]
 struct Drawn {
-    now: Option<(Painted, Id, GpuTexture)>,
-    before: Option<(Id, GpuTexture)>,
+    now: Option<(Painted, Id, Texture)>,
+    before: Option<(Id, Texture)>,
     backing: Option<Kept>,
 }
 
-type Kept = (Vec<Id>, Option<(Id, GpuTexture)>);
+type Kept = (Vec<Id>, Option<(Id, Texture)>);
 
 /// An output's wallpaper as the overview shows it.
 pub struct Backing {
     /// For the wallpaper in each card, new whenever it is painted again.
     pub cards: Vec<Id>,
-    pub texture: GpuTexture,
+    pub texture: Texture,
     /// Blurred, for behind the cards, when asked for.
-    pub frosted: Option<(Id, GpuTexture)>,
+    pub frosted: Option<(Id, Texture)>,
 }
 
 fn refresh(
-    renderer: &mut GpuRenderer,
-    shaders: &WallpaperShaders,
+    renderer: &mut Renderer,
+    uploaded: &Uploaded,
     drawn: &mut Drawn,
     painted: Painted,
-) -> Result<(), RenderError> {
+) -> Result<(), VulkanError> {
     if drawn.now.as_ref().is_none_or(|(now, _, _)| *now != painted) {
-        let texture = paint(renderer, shaders, &painted)?;
+        let texture = paint(renderer, uploaded, &painted)?;
         // A new id, for the whole output to be drawn again.
         let before = drawn.now.replace((painted, Id::new(), texture));
         drawn.before = before.map(|(_, id, texture)| (id, texture));
         drawn.backing = None;
     } else {
-        shaders.uploaded.borrow_mut().take();
+        uploaded.0.borrow_mut().take();
     }
     Ok(())
 }
@@ -165,90 +143,85 @@ fn drawn_of(output: &Output) -> &RefCell<Drawn> {
 }
 
 /// An output's wallpaper as painted for its size and place in a layout
-/// spanning `bounds`, and over it, while `fading` is some, the wallpaper
-/// as it was that much.
+/// spanning `bounds`, shown at `scale`, and over it, while `fading` is
+/// some, the wallpaper as it was that much.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the renderer, the output and the wallpaper with its fade"
+)]
 pub fn elements(
-    renderer: &mut GpuRenderer,
-    shaders: &WallpaperShaders,
+    renderer: &mut Renderer,
+    uploaded: &Uploaded,
     output: &Output,
+    scale: Scale<f64>,
     wallpaper: &Wallpaper,
     picture: Option<&Arc<Picture>>,
     bounds: Rectangle<i32, Logical>,
     fading: Option<f32>,
-) -> Result<Vec<TextureRenderElement<GpuTexture>>, RenderError> {
+) -> Result<Vec<OutputElement>, VulkanError> {
     let Some(painted) = painted(output, wallpaper, picture, bounds) else {
         return Ok(Vec::new());
     };
-    let area = painted.area;
+    let geometry =
+        Rectangle::from_size(painted.area.size.to_f64().to_physical(scale).to_i32_round());
     let mut drawn = drawn_of(output).borrow_mut();
-    refresh(renderer, shaders, &mut drawn, painted)?;
+    refresh(renderer, uploaded, &mut drawn, painted)?;
     if fading.is_none() {
         drawn.before = None;
     }
-    let element = |id: &Id, texture: &GpuTexture, alpha: Option<f32>| {
-        TextureRenderElement::from_static_texture(
-            id.clone(),
-            renderer.context_id(),
-            (0.0, 0.0),
-            texture.clone(),
-            1,
-            Transform::Normal,
-            alpha,
-            Some(super::whole(texture)),
-            Some(area.size),
-            alpha
-                .is_none()
-                .then(|| vec![Rectangle::from_size(texture.size())]),
-            Kind::Unspecified,
-        )
+    let element = |id: Id, texture: &Texture, alpha: Option<f32>| {
+        let mut element = Element::new(id, geometry, Draw::Texture(whole(texture)));
+        match alpha {
+            Some(alpha) => element.alpha = alpha,
+            None => element.opaque = vec![geometry],
+        }
+        element
     };
     let before = drawn
         .before
         .as_ref()
         .zip(fading)
-        .map(|((id, texture), alpha)| element(id, texture, Some(alpha)));
+        .map(|((id, texture), alpha)| element(*id, texture, Some(alpha)));
     let now = drawn
         .now
         .as_ref()
-        .map(|(_, id, texture)| element(id, texture, None));
+        .map(|(_, id, texture)| element(*id, texture, None));
     Ok(before.into_iter().chain(now).collect())
 }
 
 /// An output's wallpaper for the overview, for `cards` cards, blurred as
-/// well when `frost` is some; kept until the wallpaper is painted again.
+/// well when `frost`; kept until the wallpaper is painted again.
 ///
 /// # Errors
 /// When the GPU refuses to paint or blur it.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the renderer, the shaders and the picture with its fit"
+    reason = "the renderer, the output and the picture with its fit"
 )]
 pub fn backing(
-    renderer: &mut GpuRenderer,
-    shaders: &WallpaperShaders,
-    frost: Option<&GlassShaders>,
+    renderer: &mut Renderer,
+    uploaded: &Uploaded,
+    frost: bool,
     output: &Output,
     wallpaper: &Wallpaper,
     picture: Option<&Arc<Picture>>,
     bounds: Rectangle<i32, Logical>,
     cards: usize,
-) -> Result<Option<Backing>, RenderError> {
+) -> Result<Option<Backing>, VulkanError> {
     let Some(painted) = painted(output, wallpaper, picture, bounds) else {
         return Ok(None);
     };
     let mut drawn = drawn_of(output).borrow_mut();
-    refresh(renderer, shaders, &mut drawn, painted)?;
+    refresh(renderer, uploaded, &mut drawn, painted)?;
     let Some(texture) = drawn.now.as_ref().map(|(_, _, texture)| texture.clone()) else {
         return Ok(None);
     };
     let (ids, blurred) = drawn.backing.get_or_insert_with(|| (Vec::new(), None));
     ids.resize_with(cards.max(ids.len()), Id::new);
-    if blurred.is_none()
-        && let Some(glass) = frost
-    {
-        *blurred = Some((Id::new(), super::glass::frosted(renderer, glass, &texture)?));
+    if blurred.is_none() && frost {
+        *blurred = Some((Id::new(), super::glass::frosted(renderer, &texture)?));
     }
-    if frost.is_none() {
+    if !frost {
         *blurred = None;
     }
     Ok(Some(Backing {
@@ -259,10 +232,10 @@ pub fn backing(
 }
 
 fn paint(
-    renderer: &mut GpuRenderer,
-    shaders: &WallpaperShaders,
+    renderer: &mut Renderer,
+    uploaded: &Uploaded,
     painted: &Painted,
-) -> Result<GpuTexture, RenderError> {
+) -> Result<Texture, VulkanError> {
     let Painted {
         wallpaper,
         picture,
@@ -273,87 +246,111 @@ fn paint(
     let size: Size<i32, Physical> = (size.w.max(1), size.h.max(1)).into();
     let picture = picture
         .as_ref()
-        .map(|picture| shaders.texture(renderer, picture))
+        .map(|picture| uploaded.texture(renderer, picture))
         .transpose()?;
-    let mut canvas: GpuTexture =
-        renderer.create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())?;
+    let canvas = renderer::texture(renderer, (size.w, size.h))?;
     let whole = Rectangle::from_size(size);
-    let mut target = renderer.bind(&mut canvas)?;
-    let mut frame = renderer.render(&mut target, size, Transform::Normal)?;
-    let color = |[r, g, b, _]: [f32; 4]| Color32F::new(r, g, b, 1.0);
-    match wallpaper.shading {
-        Shading::Solid => frame.clear(color(wallpaper.primary), &[whole])?,
-        shading => frame.render_shape(
-            &shaders.colors,
-            Rectangle::from_size((f64::from(size.w), f64::from(size.h)).into()),
-            whole,
-            (size.w, size.h).into(),
-            None,
-            1.0,
-            &wallpaper_colors::Params {
-                primary: color(wallpaper.primary).components(),
-                secondary: color(wallpaper.secondary).components(),
-                vertical: if shading == Shading::Vertical {
-                    1.0
-                } else {
-                    0.0
-                },
-            },
-        )?,
-    }
+    let opaque = |[r, g, b, _]: [f32; 4]| [r, g, b, 1.0];
+    // Topmost first.
+    let mut elements = Vec::new();
     if let Some(texture) = picture {
-        let scale = (
-            f64::from(size.w) / f64::from(area.size.w.max(1)),
-            f64::from(size.h) / f64::from(area.size.h.max(1)),
+        elements.push(picture_element(wallpaper, texture, size, *area, *bounds));
+    }
+    if wallpaper.shading != Shading::Solid {
+        let params = wallpaper_colors::Params {
+            primary: opaque(wallpaper.primary),
+            secondary: opaque(wallpaper.secondary),
+            vertical: if wallpaper.shading == Shading::Vertical {
+                1.0
+            } else {
+                0.0
+            },
+        };
+        let space = Input::Space {
+            src: Rectangle::from_size((f64::from(size.w), f64::from(size.h)).into()),
+            size: Size::from((size.w, size.h)),
+        };
+        let mut colors = Element::new(
+            Id::new(),
+            whole,
+            Draw::effect(&wallpaper_colors::SHADER, &params, space),
         );
-        // For a spanned picture, the whole layout as this output sees it.
-        let target = if wallpaper.placement == Placement::Spanned {
-            Rectangle::new(
-                (
-                    f64::from(bounds.loc.x - area.loc.x) * scale.0,
-                    f64::from(bounds.loc.y - area.loc.y) * scale.1,
-                )
-                    .into(),
-                (
-                    f64::from(bounds.size.w) * scale.0,
-                    f64::from(bounds.size.h) * scale.1,
-                )
-                    .into(),
+        colors.opaque = vec![whole];
+        elements.push(colors);
+    }
+    scene::draw_into(
+        renderer,
+        &canvas,
+        elements,
+        size,
+        Transform::Normal,
+        opaque(wallpaper.primary),
+    )?;
+    Ok(canvas)
+}
+
+fn picture_element(
+    wallpaper: &Wallpaper,
+    texture: Texture,
+    size: Size<i32, Physical>,
+    area: Rectangle<i32, Logical>,
+    bounds: Rectangle<i32, Logical>,
+) -> OutputElement {
+    let whole = Rectangle::from_size(size);
+    let (width, height) = texture.size();
+    let texture_size = Size::<i32, Buffer>::from((width.cast_signed(), height.cast_signed()));
+    let scale = (
+        f64::from(size.w) / f64::from(area.size.w.max(1)),
+        f64::from(size.h) / f64::from(area.size.h.max(1)),
+    );
+    // For a spanned picture, the whole layout as this output sees it.
+    let target = if wallpaper.placement == Placement::Spanned {
+        Rectangle::new(
+            (
+                f64::from(bounds.loc.x - area.loc.x) * scale.0,
+                f64::from(bounds.loc.y - area.loc.y) * scale.1,
             )
-        } else {
-            whole.to_f64()
-        };
-        let (src, dest) = placed(wallpaper.placement, texture.size(), target);
-        let dest: Rectangle<i32, Physical> = dest.to_i32_round();
-        let texel = [1.0 / texture.size().w as f32, 1.0 / texture.size().h as f32];
-        let footprint = [
-            (src.size.w / f64::from(dest.size.w.max(1))) as f32,
-            (src.size.h / f64::from(dest.size.h.max(1))) as f32,
-        ];
-        let tiled = if wallpaper.placement == Placement::Tiled {
-            1.0
-        } else {
-            0.0
-        };
-        frame.render_texture_with(
-            &texture,
-            src,
-            dest,
-            &[Rectangle::from_size(dest.size)],
-            &[],
-            Transform::Normal,
-            1.0,
-            &shaders.picture,
+                .into(),
+            (
+                f64::from(bounds.size.w) * scale.0,
+                f64::from(bounds.size.h) * scale.1,
+            )
+                .into(),
+        )
+    } else {
+        whole.to_f64()
+    };
+    let (src, dest) = placed(wallpaper.placement, texture_size, target);
+    let dest: Rectangle<i32, Physical> = dest.to_i32_round();
+    let texel = [1.0 / width as f32, 1.0 / height as f32];
+    let footprint = [
+        (src.size.w / f64::from(dest.size.w.max(1))) as f32,
+        (src.size.h / f64::from(dest.size.h.max(1))) as f32,
+    ];
+    let tiled = if wallpaper.placement == Placement::Tiled {
+        1.0
+    } else {
+        0.0
+    };
+    let input = Input::Texture(Sampled {
+        image: texture,
+        src,
+        transform: Transform::Normal,
+        content: None,
+    });
+    Element::new(
+        Id::new(),
+        dest,
+        Draw::effect(
+            &wallpaper_picture::SHADER,
             &wallpaper_picture::Params {
                 texel,
                 footprint,
                 tiled,
             },
-        )?;
-    }
-    let _ = frame.finish()?;
-    drop(target);
-    Ok(canvas)
+            input,
+        ),
+    )
 }
 
 fn placed(

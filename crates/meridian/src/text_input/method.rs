@@ -3,10 +3,7 @@
 //! candidates, shown under the text cursor.
 
 use smithay::{
-    backend::{
-        input::{InputTime, KeyState, Keycode},
-        renderer::utils::with_renderer_surface_state,
-    },
+    backend::input::{InputTime, KeyState, Keycode},
     desktop::{WindowSurfaceType, layer_map_for_output},
     input::{
         SeatHandler,
@@ -32,7 +29,9 @@ use tracing::warn;
 
 use super::{Composed, Said};
 use crate::{
+    layers::layer_geometry,
     render::SurfaceHit,
+    scene,
     security::unsandboxed,
     shell::output_area,
     state::{Shell, State},
@@ -96,9 +95,7 @@ impl Shell {
             .popups()
             .iter()
             .filter_map(|popup| {
-                let size =
-                    with_renderer_surface_state(&popup.surface, |surface| surface.surface_size())
-                        .flatten()?;
+                let size = scene::view(&popup.surface)?.dst;
                 let below = cursor.loc.y + cursor.size.h;
                 let fits_below = below + size.h <= area.loc.y + area.size.h;
                 let y = if fits_below || cursor.loc.y - size.h < area.loc.y {
@@ -132,12 +129,12 @@ impl Shell {
 
     pub(crate) fn surface_origin(&self, surface: &WlSurface) -> Option<Point<i32, Logical>> {
         if let Some(window) = self.window_by_surface(surface) {
-            return Some(window.content_origin() - window.surface.geometry().loc);
+            return Some(window.content_origin() - window.geometry().loc);
         }
         self.outputs.iter().find_map(|output| {
             let map = layer_map_for_output(output);
             let layer = map.layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)?;
-            let geometry = map.layer_geometry(layer)?;
+            let geometry = layer_geometry(&map, layer)?;
             Some(output.current_location() + geometry.loc - layer.geometry().loc)
         })
     }

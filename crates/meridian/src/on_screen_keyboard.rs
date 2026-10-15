@@ -34,7 +34,7 @@ use smithay::{
 use crate::{
     animation::{Kind, Spring},
     control::{Response, Switch},
-    layers::{stacked, usable_area},
+    layers::{layer_geometry, stacked, usable_area},
     shell::output_area,
     state::State,
     window::WindowId,
@@ -170,7 +170,7 @@ impl State {
             let layer = map
                 .layers()
                 .find(|layer| layer.namespace() == NAMESPACE && docked(layer))?;
-            Some((output.clone(), map.layer_geometry(layer)?.size.h))
+            Some((output.clone(), layer_geometry(&map, layer)?.size.h))
         })
     }
 

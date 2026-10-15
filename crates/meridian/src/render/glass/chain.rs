@@ -2,23 +2,26 @@
 //! each pass spreading every texel over its neighbors, so that each halving
 //! about doubles how far the blur reaches.
 
+use meridian_vulkan::{Renderer, Texture, VulkanError};
 use smithay::{
-    backend::{
-        allocator::Fourcc,
-        renderer::{Bind, Color32F, Frame, Offscreen, Renderer, Texture},
-    },
-    utils::{Physical, Rectangle, Size, Transform},
+    backend::allocator::Fourcc,
+    utils::{Physical, Size},
 };
 
-use super::GlassShaders;
-use crate::renderer::{GpuRenderer, GpuTexture, Program, RenderError, programs::blur_first};
+use crate::{
+    renderer::{
+        self,
+        programs::{blur_down, blur_first, blur_up},
+    },
+    scene,
+};
 
 /// The textures a picture of one size is blurred through. They hold light,
 /// in half floats: averaged as encoded, dark and light meeting make a
 /// darker middle than the light they add up to, and eight bits band.
 #[derive(Debug)]
 pub struct Chain {
-    levels: Vec<GpuTexture>,
+    levels: Vec<Texture>,
     whole: bool,
     spread: f32,
 }
@@ -28,16 +31,16 @@ impl Chain {
     /// spreading `spread` of its usual reach, the blur ending at their size
     /// when `whole`, at half of it otherwise.
     pub fn new(
-        renderer: &mut GpuRenderer,
+        renderer: &mut Renderer,
         size: Size<i32, Physical>,
         halvings: u32,
         spread: f32,
         whole: bool,
-    ) -> Result<Self, RenderError> {
+    ) -> Result<Self, VulkanError> {
         let levels = (u32::from(!whole)..=halvings)
             .map(|level| {
                 let size = halved(size, level);
-                renderer.create_buffer(Fourcc::Abgr16161616f, (size.w, size.h).into())
+                renderer::texture_of(renderer, Fourcc::Abgr16161616f, (size.w, size.h))
             })
             .collect::<Result<_, _>>()?;
         Ok(Self {
@@ -48,33 +51,28 @@ impl Chain {
     }
 
     /// Blurs `picture`, encoded as drawn, into the first level.
-    pub fn blur(
-        &mut self,
-        renderer: &mut GpuRenderer,
-        shaders: &GlassShaders,
-        picture: &GpuTexture,
-    ) -> Result<(), RenderError> {
+    pub fn blur(&mut self, renderer: &mut Renderer, picture: &Texture) -> Result<(), VulkanError> {
         let mut from = picture.clone();
         let down = usize::from(self.whole);
-        for (index, level) in self.levels[down..].iter_mut().enumerate() {
-            let program = if index == 0 {
-                &shaders.first
+        for (index, level) in self.levels[down..].iter().enumerate() {
+            let shader = if index == 0 {
+                &blur_first::SHADER
             } else {
-                &shaders.down
+                &blur_down::SHADER
             };
-            pass(renderer, program, &from, level, self.spread)?;
+            pass(renderer, shader, &from, level, self.spread)?;
             from = level.clone();
         }
         let last = self.levels.len() - 1;
-        for level in self.levels[..last].iter_mut().rev() {
-            pass(renderer, &shaders.up, &from, level, self.spread)?;
+        for level in self.levels[..last].iter().rev() {
+            pass(renderer, &blur_up::SHADER, &from, level, self.spread)?;
             from = level.clone();
         }
         Ok(())
     }
 
     /// The blur, in light.
-    pub fn blurred(&self) -> &GpuTexture {
+    pub fn blurred(&self) -> &Texture {
         &self.levels[0]
     }
 }
@@ -88,33 +86,23 @@ fn halved(size: Size<i32, Physical>, times: u32) -> Size<i32, Physical> {
 }
 
 fn pass(
-    renderer: &mut GpuRenderer,
-    program: &Program<blur_first::Params>,
-    from: &GpuTexture,
-    into: &mut GpuTexture,
+    renderer: &mut Renderer,
+    shader: &'static meridian_vulkan::Shader,
+    from: &Texture,
+    into: &Texture,
     spread: f32,
-) -> Result<(), RenderError> {
-    let source = from.size();
-    let size = into.size();
-    let whole = Rectangle::from_size(Size::<i32, Physical>::from((size.w, size.h)));
-    let mut target = renderer.bind(into)?;
-    let mut frame = renderer.render(&mut target, whole.size, Transform::Normal)?;
-    frame.clear(Color32F::TRANSPARENT, &[whole])?;
-    frame.render_texture_with(
-        from,
-        Rectangle::from_size(source.to_f64()),
-        whole,
-        &[whole],
-        &[],
-        Transform::Normal,
-        1.0,
-        program,
+) -> Result<(), VulkanError> {
+    let (width, height) = from.size();
+    scene::pass(
+        renderer,
+        shader,
         &blur_first::Params {
-            texel: [1.0 / source.w as f32, 1.0 / source.h as f32],
+            texel: [1.0 / width as f32, 1.0 / height as f32],
             spread,
         },
+        Some(from),
+        into,
     )?;
-    let _ = frame.finish()?;
     Ok(())
 }
 

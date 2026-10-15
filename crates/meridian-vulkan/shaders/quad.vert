@@ -2,7 +2,7 @@
 
 // A rectangle of the target, one instance per damaged piece, drawn as a
 // strip of two triangles. The matrices take it to clip space and to the
-// texture's coordinates, as the GLES renderer's do; both are affine.
+// texture's coordinates; both are affine.
 layout(push_constant) uniform Standard {
     mat3x2 matrix;
     mat3x2 tex_matrix;

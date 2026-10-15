@@ -6,24 +6,19 @@
 
 use std::{cell::RefCell, collections::HashMap};
 
+use meridian_vulkan::{Renderer, Texture, VulkanError};
 use smithay::{
-    backend::{
-        allocator::Fourcc,
-        renderer::{
-            Bind, Color32F, Frame, Offscreen, Renderer, Texture,
-            element::{Id, Kind, texture::TextureRenderElement},
-        },
-    },
-    utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
+    backend::allocator::Fourcc,
+    utils::{Buffer, Logical, Point, Rectangle, Scale, Transform},
 };
 
-use meridian_vulkan::Params;
-
+use super::OutputElement;
 use crate::{
     renderer::{
-        GpuRenderer, GpuTexture, Program, RenderError, Uniforms, program,
+        self,
         programs::{shadow, shadow_blur, shadow_shape},
     },
+    scene::{self, Draw, Element, Id, Sampled},
     window::CORNER_RADIUS,
 };
 
@@ -174,11 +169,10 @@ impl Baked {
 
     fn bake(
         &self,
-        renderer: &mut GpuRenderer,
-        programs: &Programs,
+        renderer: &mut Renderer,
         look: &Look,
         scale: i32,
-    ) -> Result<GpuTexture, RenderError> {
+    ) -> Result<Texture, VulkanError> {
         let side = self.size * scale;
         let scale = f64::from(scale);
         let layer = |layer: &Layer| {
@@ -200,36 +194,20 @@ impl Baked {
         };
         // Half floats hold each layer's shape and blur, for what is left of
         // them to be no coarser than the byte the shadow ends as.
-        let mut texture = |format| renderer.create_buffer(format, (side, side).into());
-        let mut shape: GpuTexture = texture(Fourcc::Abgr16161616f)?;
-        let mut across: GpuTexture = texture(Fourcc::Abgr16161616f)?;
-        let mut baked: GpuTexture = texture(Fourcc::Abgr8888)?;
-        let whole = Rectangle::<i32, Physical>::from_size((side, side).into());
-        {
-            let mut target = renderer.bind(&mut shape)?;
-            let mut frame = renderer.render(&mut target, whole.size, Transform::Normal)?;
-            frame.clear(Color32F::TRANSPARENT, &[whole])?;
-            frame.render_shape(
-                &programs.shape,
-                Rectangle::from_size((1.0, 1.0).into()),
-                whole,
-                Size::from((1, 1)),
-                None,
-                1.0,
-                &placed,
-            )?;
-            let _ = frame.finish()?;
-        }
-        pass(
+        let shape = renderer::texture_of(renderer, Fourcc::Abgr16161616f, (side, side))?;
+        let across = renderer::texture_of(renderer, Fourcc::Abgr16161616f, (side, side))?;
+        let baked = renderer::texture(renderer, (side, side))?;
+        scene::pass(renderer, &shadow_shape::SHADER, &placed, None, &shape)?;
+        scene::pass(
             renderer,
-            &programs.blur,
-            &shape,
-            &mut across,
+            &shadow_blur::SHADER,
             &shadow_blur::Params {
                 image: side as f32,
                 deviation: [first[1], second[1]],
                 axis: [1.0, 0.0],
             },
+            Some(&shape),
+            &across,
         )?;
         let composed = shadow::Params {
             image: placed.image,
@@ -241,7 +219,7 @@ impl Baked {
             outline: look.outline as f32,
             tucked: (look.tucked * scale) as f32,
         };
-        pass(renderer, &programs.compose, &across, &mut baked, &composed)?;
+        scene::pass(renderer, &shadow::SHADER, &composed, Some(&across), &baked)?;
         Ok(baked)
     }
 
@@ -318,46 +296,10 @@ pub struct Slice {
     pub dest: Rectangle<i32, Logical>,
 }
 
-fn pass<P: Params + Uniforms>(
-    renderer: &mut GpuRenderer,
-    program: &Program<P>,
-    from: &GpuTexture,
-    into: &mut GpuTexture,
-    params: &P,
-) -> Result<(), RenderError> {
-    let source = from.size();
-    let size = into.size();
-    let whole = Rectangle::<i32, Physical>::from_size((size.w, size.h).into());
-    let mut target = renderer.bind(into)?;
-    let mut frame = renderer.render(&mut target, whole.size, Transform::Normal)?;
-    frame.clear(Color32F::TRANSPARENT, &[whole])?;
-    frame.render_texture_with(
-        from,
-        Rectangle::from_size(source.to_f64()),
-        whole,
-        &[whole],
-        &[],
-        Transform::Normal,
-        1.0,
-        program,
-        params,
-    )?;
-    let _ = frame.finish()?;
-    Ok(())
-}
-
-#[derive(Debug)]
-struct Programs {
-    shape: Program<shadow_shape::Params>,
-    blur: Program<shadow_blur::Params>,
-    compose: Program<shadow::Params>,
-}
-
 /// The shadows of windows and cards, on the GPU.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Shadows {
-    programs: Programs,
-    textures: RefCell<HashMap<(Cast, i32), GpuTexture>>,
+    textures: RefCell<HashMap<(Cast, i32), Texture>>,
 }
 
 /// The ids a shadow is drawn with, one for each piece, kept from frame to
@@ -365,29 +307,6 @@ pub struct Shadows {
 pub type SliceIds = [Id; 8];
 
 impl Shadows {
-    /// # Errors
-    /// When the renderer cannot take the images.
-    pub fn new(renderer: &mut GpuRenderer) -> Result<Self, RenderError> {
-        let programs = Programs {
-            shape: program!(renderer, shadow_shape)?,
-            blur: program!(renderer, shadow_blur)?,
-            compose: program!(renderer, shadow)?,
-        };
-        let mut textures = HashMap::new();
-        for active in [true, false] {
-            let cast = Cast::Window { active };
-            let look = cast.look();
-            textures.insert(
-                (cast, 1),
-                Baked::measure(&look).bake(renderer, &programs, &look, 1)?,
-            );
-        }
-        Ok(Self {
-            programs,
-            textures: RefCell::new(textures),
-        })
-    }
-
     /// How far past a window's frame its shadow can reach.
     pub fn margin() -> i32 {
         Baked::measure(&ACTIVE)
@@ -395,13 +314,13 @@ impl Shadows {
             .max(Baked::measure(&INACTIVE).margin)
     }
 
-    fn texture(&self, renderer: &mut GpuRenderer, cast: Cast, scale: i32) -> Option<GpuTexture> {
+    fn texture(&self, renderer: &mut Renderer, cast: Cast, scale: i32) -> Option<Texture> {
         let mut textures = self.textures.borrow_mut();
         if let Some(texture) = textures.get(&(cast, scale)) {
             return Some(texture.clone());
         }
         let look = cast.look();
-        match Baked::measure(&look).bake(renderer, &self.programs, &look, scale) {
+        match Baked::measure(&look).bake(renderer, &look, scale) {
             Ok(texture) => {
                 textures.insert((cast, scale), texture.clone());
                 Some(texture)
@@ -422,14 +341,14 @@ impl Shadows {
     )]
     pub fn elements(
         &self,
-        renderer: &mut GpuRenderer,
+        renderer: &mut Renderer,
         ids: &SliceIds,
         cast: Cast,
         frame: Rectangle<f64, Logical>,
         scale: f64,
         output: (Point<i32, Logical>, Scale<f64>),
         alpha: f32,
-    ) -> Vec<TextureRenderElement<GpuTexture>> {
+    ) -> Vec<OutputElement> {
         let (origin, output_scale) = output;
         let bake = baked_scale(output_scale.x.max(output_scale.y));
         let Some(texture) = self.texture(renderer, cast, bake) else {
@@ -437,6 +356,12 @@ impl Shadows {
         };
         let baked = Baked::measure(&cast.look());
         let size = (frame.size.to_f64().downscale(scale)).to_i32_round();
+        let physical = |point: Point<i32, Logical>| {
+            (point - origin)
+                .to_f64()
+                .to_physical(output_scale)
+                .to_i32_round()
+        };
         baked
             .slices(size.w, size.h)
             .into_iter()
@@ -461,27 +386,21 @@ impl Shadows {
                 let top = edge(dest.loc.y, frame.loc.y, size.h);
                 let right = edge(dest.loc.x + dest.size.w, frame.loc.x, size.w);
                 let bottom = edge(dest.loc.y + dest.size.h, frame.loc.y, size.h);
-                let location = Point::<i32, Logical>::from((left, top)) - origin;
-                TextureRenderElement::from_static_texture(
-                    id.clone(),
-                    renderer.context_id(),
-                    location.to_f64().to_physical(output_scale),
-                    texture.clone(),
-                    bake,
-                    Transform::Normal,
-                    Some(alpha),
-                    Some(Rectangle::new(
-                        (f64::from(slice.source.loc.x), f64::from(slice.source.loc.y)).into(),
-                        (
-                            f64::from(slice.source.size.w),
-                            f64::from(slice.source.size.h),
-                        )
-                            .into(),
-                    )),
-                    Some((right - left, bottom - top).into()),
-                    None,
-                    Kind::Unspecified,
-                )
+                let start = physical(Point::from((left, top)));
+                let end = physical(Point::from((right, bottom)));
+                let source = slice.source.to_f64().upscale(f64::from(bake));
+                let mut element = Element::new(
+                    *id,
+                    Rectangle::new(start, (end - start).to_size()),
+                    Draw::Texture(Sampled {
+                        image: texture.clone(),
+                        src: source,
+                        transform: Transform::Normal,
+                        content: None,
+                    }),
+                );
+                element.alpha = alpha;
+                element
             })
             .collect()
     }
@@ -490,27 +409,22 @@ impl Shadows {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        backend::gpu::{Gpu, read},
-        renderer::programs::MOST_REACH,
-    };
+    use crate::{backend::gpu::Gpu, renderer::programs::MOST_REACH};
 
     const FOCUSED: Cast = Cast::Window { active: true };
     const UNFOCUSED: Cast = Cast::Window { active: false };
     const CARD: Cast = Cast::Card { radius: 28 };
 
     fn baked(cast: Cast, scale: i32) -> (Baked, i32, Vec<u8>) {
-        let mut gpu = Gpu::any(crate::config::RendererKind::from_env()).expect("a GPU");
-        let shadows = Shadows::new(&mut gpu.renderer).expect("the shadows bake");
-        let mut texture = shadows
+        let mut gpu = Gpu::any().expect("a GPU");
+        let texture = Shadows::default()
             .texture(&mut gpu.renderer, cast, scale)
             .expect("the shadow bakes");
         let baked = Baked::measure(&cast.look());
         let side = baked.size * scale;
-        let target = gpu.renderer.bind(&mut texture).unwrap();
-        let image = read(
+        let image = renderer::read(
             &mut gpu.renderer,
-            &target,
+            &texture,
             Rectangle::from_size((side, side).into()),
         )
         .expect("the shadow reads back");

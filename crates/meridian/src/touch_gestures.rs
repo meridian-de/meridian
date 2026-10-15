@@ -15,7 +15,6 @@ use std::{
 use glib::prelude::*;
 use smithay::{
     backend::input::{ButtonState, InputTime},
-    backend::renderer::element::Id,
     input::keyboard::Keysym,
     output::Output,
     reexports::calloop::timer::{TimeoutAction, Timer},
@@ -29,6 +28,7 @@ use crate::{
     gestures::Gesture,
     keyboard::KeyOrigin,
     render::CardIds,
+    scene::Id,
     shell::output_area,
     state::State,
     window::WindowId,

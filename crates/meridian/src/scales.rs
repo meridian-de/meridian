@@ -3,11 +3,11 @@
 //! and wp-fractional-scale for scales between whole ones.
 
 use smithay::{
-    desktop::{PopupManager, layer_map_for_output, space::SpaceElement},
+    desktop::{PopupManager, layer_map_for_output},
     input::pointer::CursorImageStatus,
     output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::Rectangle,
+    utils::{Logical, Rectangle},
     wayland::{
         compositor::{
             TraversalAction, send_surface_state, with_states, with_surface_tree_downward,
@@ -16,26 +16,37 @@ use smithay::{
     },
 };
 
-use crate::{color::management, shell::output_area, state::State};
+use crate::{color::management, scene, shell::output_area, state::State, window::Window};
+
+fn tell_shown(window: &Window, output: &Output, overlap: Option<Rectangle<i32, Logical>>) {
+    let root = window.wl_surface();
+    scene::shown_on(output, overlap, root);
+    for (popup, location) in PopupManager::popups_for_surface(root) {
+        let overlap = overlap.map(|overlap| Rectangle::new(overlap.loc - location, overlap.size));
+        scene::shown_on(output, overlap, popup.wl_surface());
+    }
+}
 
 impl State {
     pub(crate) fn tell_outputs(&self) {
         let outputs = &self.shell.outputs;
         for window in &self.shell.windows {
             let frame = window.frame();
-            let origin = window.content_origin() - window.surface.geometry().loc;
+            let origin = window.content_origin() - window.geometry().loc;
             let mut largest: Option<(&Output, i32)> = None;
             for output in outputs {
                 let overlap = output_area(output)
                     .intersection(frame)
                     .filter(|_| self.shell.shows(window));
                 let Some(overlap) = overlap else {
-                    window.surface.output_leave(output);
+                    tell_shown(window, output, None);
                     continue;
                 };
-                window
-                    .surface
-                    .output_enter(output, Rectangle::new(overlap.loc - origin, overlap.size));
+                tell_shown(
+                    window,
+                    output,
+                    Some(Rectangle::new(overlap.loc - origin, overlap.size)),
+                );
                 let area = overlap.size.w * overlap.size.h;
                 if largest.is_none_or(|(_, most)| area > most) {
                     largest = Some((output, area));

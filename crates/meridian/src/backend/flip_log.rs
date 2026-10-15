@@ -38,6 +38,10 @@ pub struct Flip {
     pub drew: Option<String>,
 }
 
+#[expect(
+    dead_code,
+    reason = "used by the display backend, which returns with Meridian's own KMS path"
+)]
 impl Flip {
     pub fn new(now: Instant) -> Self {
         Self {
@@ -65,6 +69,10 @@ impl FlipLog {
             })
     }
 
+    #[expect(
+        dead_code,
+        reason = "used by the display backend, which returns with Meridian's own KMS path"
+    )]
     pub fn write(
         &mut self,
         output: &str,
@@ -102,6 +110,10 @@ impl FlipLog {
             .write_all(format!("{kind} at={at:.3} {what}\n").as_bytes())
     }
 
+    #[expect(
+        dead_code,
+        reason = "used by the display backend, which returns with Meridian's own KMS path"
+    )]
     pub fn hold(
         &mut self,
         output: &str,

@@ -6,6 +6,8 @@ use std::{cell::RefCell, rc::Rc};
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 use smithay::utils::{Buffer, Logical, Size, Transform};
 
+use super::Id;
+
 /// A picture of straight rows of pixels, `scale` of them to each logical
 /// pixel. A changed picture is a new one.
 #[derive(Debug, Clone)]
@@ -13,6 +15,7 @@ pub struct Pixels(Rc<Picture>);
 
 #[derive(Debug)]
 struct Picture {
+    id: Id,
     data: Box<[u8]>,
     fourcc: u32,
     size: Size<i32, Buffer>,
@@ -24,12 +27,18 @@ impl Pixels {
     /// Rows of `size.w` pixels of `fourcc`, packed.
     pub fn new(data: impl Into<Box<[u8]>>, fourcc: u32, size: (i32, i32), scale: i32) -> Self {
         Self(Rc::new(Picture {
+            id: Id::new(),
             data: data.into(),
             fourcc,
             size: Size::from(size),
             scale: scale.max(1),
             texture: RefCell::new(None),
         }))
+    }
+
+    /// What it is drawn by.
+    pub fn id(&self) -> Id {
+        self.0.id
     }
 
     pub fn size(&self) -> Size<i32, Buffer> {

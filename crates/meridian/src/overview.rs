@@ -16,10 +16,7 @@ use std::{
 
 use glib::prelude::*;
 use smithay::{
-    backend::{
-        input::{AxisSource, InputTime},
-        renderer::element::Id,
-    },
+    backend::input::{AxisSource, InputTime},
     input::{keyboard::Keysym, pointer::AxisFrame},
     output::Output,
     utils::{Logical, Point, Rectangle},
@@ -32,10 +29,12 @@ use self::search::Search;
 pub(crate) use self::title::{DARK_INK, WHITE_INK, draw_title};
 pub use self::title::{TITLE_BELOW, TITLE_PAD_X, TITLE_PAD_Y, TITLE_PILL, Title};
 use crate::gestures::{Hold, rubber, snap};
+use meridian_vulkan::Texture;
+
 use crate::{
     animation::{Animated, Kind, Motion, Pose, Spring},
     layers::usable_area,
-    renderer::GpuTexture,
+    scene::Id,
     shell::output_area,
     state::{Shell, State},
     window::{Window, WindowId, center},
@@ -129,7 +128,7 @@ pub struct WorkspaceThumbnail {
     pub output: Output,
     pub workspace: WorkspaceId,
     pub frame: Rectangle<f64, Logical>,
-    pub texture: Option<GpuTexture>,
+    pub texture: Option<Texture>,
     /// New with each picture, for the output to see it changed.
     pub element: Id,
     pub ring: Id,

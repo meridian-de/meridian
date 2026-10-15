@@ -1,12 +1,14 @@
 //! A planned frame drawn on the GPU: each element over its rectangles,
-//! bottom first, placed as the GLES renderer placed quads, so that the
-//! matrices the compositor's shaders are given line up the same.
+//! bottom first, with the matrices the compositor's shaders were written
+//! for, which the GLES renderer they come from gave them.
 
 use glam::{Affine2, Mat3, Vec2};
-use meridian_vulkan::{self as vulkan, Standard, Texture, VulkanError};
+use meridian_vulkan::{
+    self as vulkan, Ended, Params, Renderer, Shader, Standard, Texture, VulkanError,
+};
 use smithay::utils::{Buffer, Physical, Rectangle, Size, Transform};
 
-use super::{Draw, Drawn, Element, Image, Input, Sampled};
+use super::{Draw, Drawn, Element, Image, Input, Sampled, Tracker};
 
 impl Image for Texture {
     fn same(&self, other: &Self) -> bool {
@@ -47,6 +49,74 @@ pub fn draw(
         }
     }
     Ok(())
+}
+
+/// Draws `elements`, topmost first, into all of `target` from nothing, as
+/// an output `size` large turned by `transform` shows them, cleared to
+/// `clear` where no element covers it opaque: a picture drawn once, not an
+/// output followed from frame to frame.
+///
+/// # Errors
+/// When the GPU fails to take a draw.
+pub fn draw_into(
+    renderer: &mut Renderer,
+    target: &Texture,
+    elements: Vec<Element<Texture>>,
+    size: Size<i32, Physical>,
+    transform: Transform,
+    clear: [f32; 4],
+) -> Result<Ended, VulkanError> {
+    let mut tracker = Tracker::default();
+    let drawn = tracker.frame(elements, size, 0, clear);
+    let mut frame = renderer.frame(target, target.size())?;
+    draw(&mut frame, &drawn, size, transform, clear)?;
+    frame.finish()
+}
+
+/// Draws all of `target` with `shader`, from all of `from` when it samples
+/// a texture: one pass of an effect that takes a picture into another.
+///
+/// # Errors
+/// When the GPU fails to take the draw.
+pub fn pass<P: Params>(
+    renderer: &mut Renderer,
+    shader: &'static Shader,
+    params: &P,
+    from: Option<&Texture>,
+    target: &Texture,
+) -> Result<Ended, VulkanError> {
+    let (width, height) = target.size();
+    let size = Size::from((width.cast_signed(), height.cast_signed()));
+    let whole = Rectangle::from_size(size);
+    let tex_matrix = match from {
+        Some(texture) => {
+            let (width, height) = texture.size();
+            let sampled = Sampled {
+                image: texture.clone(),
+                src: Rectangle::from_size((f64::from(width), f64::from(height)).into()),
+                transform: Transform::Normal,
+                content: None,
+            };
+            sampling_matrix(&sampled, size)
+        }
+        None => texture_matrix(
+            Rectangle::from_size((1.0, 1.0).into()),
+            whole,
+            Size::from((1, 1)),
+            Transform::Normal,
+        ),
+    };
+    let quads = instances(&[whole], size, (0, 0));
+    let mut frame = renderer.frame(target, (width, height))?;
+    frame.effect(
+        shader,
+        params,
+        from,
+        standard(projection(size, Transform::Normal), tex_matrix, 1.0),
+        &quads,
+        false,
+    )?;
+    frame.finish()
 }
 
 fn element_into(
@@ -140,11 +210,12 @@ pub(crate) fn sampling_matrix<T: Image>(sampled: &Sampled<T>, dst: Size<i32, Phy
 }
 
 pub(crate) fn projection(size: Size<i32, Physical>, transform: Transform) -> Mat3 {
-    let size = transform.transform_size(size);
     let (w, h) = (size.w as f32, size.h as f32);
     let ortho = Affine2::from_cols_array(&[2.0 / w, 0.0, 0.0, -2.0 / h, -1.0, 1.0]);
     let flip180 = Affine2::from_cols_array(&[1.0, 0.0, 0.0, -1.0, 0.0, 0.0]);
-    Mat3::from(flip180 * transform.matrix() * ortho)
+    // The output's transform turns its buffer into what it shows; drawing
+    // goes the other way.
+    Mat3::from(flip180 * transform.invert().matrix() * ortho)
 }
 
 pub(crate) fn texture_matrix(

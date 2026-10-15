@@ -4,7 +4,6 @@
 use std::time::Instant;
 
 use smithay::{
-    backend::renderer::utils::with_renderer_surface_state,
     output::Output,
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
@@ -27,6 +26,7 @@ use crate::{
     render::SurfaceHit,
     render::lamp::Lamp,
     render::snapshot::Reshaped,
+    scene,
     settings::{MinimizeEffect, TileGaps, WindowButton},
     state::{Closing, State},
     tiling::{Fit, Tile},
@@ -206,12 +206,12 @@ impl State {
         let Some(window) = self
             .shell
             .windows
-            .iter()
+            .iter_mut()
             .find(|window| window.wl_surface() == root)
         else {
             return;
         };
-        window.surface.on_commit();
+        window.surfaces_committed();
         let id = window.id;
         let was_mapped = window.mapped;
         let configured = window.configured();
@@ -237,8 +237,7 @@ impl State {
         }
         self.keep_resize_anchor(id);
         self.keep_opened(id);
-        let has_buffer = with_renderer_surface_state(root, |surface| surface.buffer().is_some())
-            .unwrap_or(false);
+        let has_buffer = scene::is_mapped(root);
         match (was_mapped, has_buffer) {
             (false, true) => self.map(id),
             (true, false) => self.unmap(id),

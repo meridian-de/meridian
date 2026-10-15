@@ -718,7 +718,7 @@ impl State {
                 let window = self
                     .shell
                     .window(self.toplevels.window_by_identifier(identifier)?)?;
-                let geometry = window.surface.geometry().size;
+                let geometry = window.geometry().size;
                 size = (geometry.w, geometry.h);
                 let area = Rectangle::from_size((geometry.w.max(1), geometry.h.max(1)).into());
                 (
@@ -840,7 +840,7 @@ impl State {
                     self.toplevels
                         .window_by_identifier(device.window.as_deref()?)?,
                 )?;
-                let size = window.surface.geometry().size;
+                let size = window.geometry().size;
                 // A capture of the window shows its surface, under the
                 // titlebar.
                 let inside = Point::from((
@@ -888,7 +888,7 @@ impl State {
                             .and_then(|identifier| self.toplevels.window_by_identifier(identifier))
                             .and_then(|window| self.shell.window(window))
                             .is_some_and(|window| {
-                                let size = window.surface.geometry().size;
+                                let size = window.geometry().size;
                                 (size.w, size.h) != device.size
                             })
                 });

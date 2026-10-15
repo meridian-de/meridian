@@ -224,7 +224,7 @@ impl Pipelines {
             .line_width(1.0);
         let multisample = vk::PipelineMultisampleStateCreateInfo::default()
             .rasterization_samples(vk::SampleCountFlags::TYPE_1);
-        // Premultiplied, as the GLES renderer blends.
+        // Premultiplied, as the shaders give their colors.
         let attachments = [vk::PipelineColorBlendAttachmentState::default()
             .blend_enable(blend)
             .src_color_blend_factor(vk::BlendFactor::ONE)

@@ -12,17 +12,15 @@ use std::{
 };
 
 use smithay::{
-    backend::{
-        allocator::Fourcc,
-        renderer::element::{Id, memory::MemoryRenderBuffer},
-    },
-    utils::{Logical, Size, Transform},
+    backend::allocator::Fourcc,
+    utils::{Logical, Size},
 };
 
 use crate::{
     control::FrameNumbers,
     overview::{DARK_INK, WHITE_INK},
     render::shadow::SliceIds,
+    scene::{Id, Pixels},
 };
 
 const SPAN: Duration = Duration::from_secs(1);
@@ -84,7 +82,7 @@ pub struct Session {
 /// The numbers as text, in the style's ink, for the GPU to lay on a card.
 #[derive(Debug)]
 pub struct Panel {
-    pub text: MemoryRenderBuffer,
+    pub text: Pixels,
     /// Of the text.
     pub size: Size<i32, Logical>,
     pub ids: PanelIds,
@@ -156,6 +154,13 @@ impl Performance {
 
     /// A display showed the last frame drawn at `at`, `late` when a
     /// refresh or more after the one it was drawn for.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by the display backend, which returns with Meridian's own KMS path"
+        )
+    )]
     pub fn shown(&mut self, at: Instant, late: bool) {
         if let Some(frame) = self.frames.back_mut().filter(|frame| frame.shown.is_none()) {
             frame.shown = Some(at);
@@ -313,14 +318,7 @@ fn draw_panel(text: &str, [red, green, blue]: [f64; 3], ids: PanelIds) -> Panel 
     surface.flush();
     let data = surface.data().expect("the only reference to the image");
     Panel {
-        text: MemoryRenderBuffer::from_slice(
-            &data,
-            Fourcc::Argb8888,
-            (width, height),
-            1,
-            Transform::Normal,
-            None,
-        ),
+        text: Pixels::new(data.to_vec(), Fourcc::Argb8888 as u32, (width, height), 1),
         size: (width, height).into(),
         ids,
     }

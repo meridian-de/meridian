@@ -3,34 +3,20 @@
 //! beside the pointer. And the one over text a finger selects: the text
 //! there larger in a pill with a card's rim and shadow.
 
-use smithay::{
-    backend::{
-        allocator::Fourcc,
-        renderer::{
-            Bind, Color32F, Offscreen, Renderer, Texture,
-            damage::OutputDamageTracker,
-            element::{
-                Element, Id, Kind, RenderElement, UnderlyingStorage,
-                texture::TextureRenderElement,
-                utils::{Relocate, RelocateRenderElement},
-            },
-            utils::{CommitCounter, DamageSet},
-        },
-    },
-    utils::{
-        Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform, user_data::UserDataMap,
-    },
-};
+use meridian_vulkan::{Renderer, Texture, VulkanError};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 
 use super::{
     Assets, CardIds, OutputElement,
-    rounded::{Radii, RoundedRect, RoundedTexture},
+    rounded::{Radii, RoundedRect, shaped},
     shadow::Cast,
+    target::Target,
     whole,
 };
 use crate::{
     glass::CardGlass,
-    renderer::{GpuFrame, GpuRenderer, GpuTexture, Program, RenderError, program, programs::loupe},
+    renderer::{self, programs::loupe},
+    scene::{self, Draw, Element, Id, Input},
     settings::Look,
     text_loupe::View,
 };
@@ -40,34 +26,21 @@ const ZOOM: i32 = 12;
 const RADIUS: f64 = 20.0;
 const GAP: f64 = 24.0;
 
-/// The program the loupe is drawn with, compiled once per renderer.
-#[derive(Debug, Clone)]
-pub struct LoupeShader(Program<loupe::Params>);
-
-impl LoupeShader {
-    /// # Errors
-    /// When the GPU driver refuses the shader.
-    pub fn compile(renderer: &mut GpuRenderer) -> Result<Self, RenderError> {
-        Ok(Self(program!(renderer, loupe)?))
-    }
-}
-
 /// The loupe for a pointer on the pixel `picked` of an output `output_size`
-/// large, shown at `scale`, over what `elements` draw: none where nothing
-/// could be drawn.
+/// large, shown at `scale`, over what `elements` draw, the cursor left out:
+/// none where nothing could be drawn.
 pub fn element(
-    renderer: &mut GpuRenderer,
-    shader: &LoupeShader,
+    renderer: &mut Renderer,
     elements: &[OutputElement],
     picked: Point<i32, Physical>,
     output_size: Size<i32, Physical>,
     scale: Scale<f64>,
-) -> Option<LoupeElement> {
+) -> Option<OutputElement> {
     let around = Rectangle::new(
         picked - Point::from((TEXELS / 2, TEXELS / 2)),
         Size::from((TEXELS, TEXELS)),
     );
-    let texture = pixels_around(renderer, elements, around, scale)
+    let texture = pixels_around(renderer, elements, around)
         .inspect_err(|error| tracing::warn!("no loupe: {error}"))
         .ok()?;
     let side = f64::from(TEXELS * ZOOM) * scale.x;
@@ -88,187 +61,102 @@ pub fn element(
         Size::from((side, side)),
     )
     .to_i32_round();
+    let shown = geometry.size.to_f64();
+    let params = loupe::Params {
+        texels: [TEXELS as f32, TEXELS as f32],
+        size: [shown.w as f32, shown.h as f32],
+        radius: (RADIUS * scale.x) as f32,
+    };
     // Drawn anew each frame, as what is under the pointer and where it is
     // change.
-    Some(LoupeElement {
-        id: Id::new(),
-        program: shader.0.clone(),
-        texture,
+    Some(Element::new(
+        Id::new(),
         geometry,
-        radius: RADIUS * scale.x,
-    })
+        Draw::effect(&loupe::SHADER, &params, Input::Texture(whole(&texture))),
+    ))
 }
 
 /// The loupe over text as `view` has it, on an output whose layout starts
-/// at `origin`, shown at `scale`, over what `elements` draw, frontmost
-/// first: the pill's rim, the text and its shadow. None where nothing
-/// could be drawn.
+/// at `origin`, shown at `scale` in `target`, over what `elements` draw,
+/// the cursor left out, frontmost first: the pill's rim, the text and its
+/// shadow. None where nothing could be drawn.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what the loupe shows, where, and in what look"
+)]
 pub fn text_elements(
-    renderer: &mut GpuRenderer,
+    renderer: &mut Renderer,
     assets: &Assets,
     elements: &[OutputElement],
     view: View,
     ids: &CardIds,
     (origin, scale): (Point<i32, Logical>, Scale<f64>),
+    target: &Target,
     (look, glass): (&Look, bool),
 ) -> Option<Vec<OutputElement>> {
     let local =
         |rect: Rectangle<f64, Logical>| Rectangle::new(rect.loc - origin.to_f64(), rect.size);
     let around = local(view.source).to_physical(scale).to_i32_round();
-    let texture = pixels_around(renderer, elements, around, scale)
+    let texture = pixels_around(renderer, elements, around)
         .inspect_err(|error| tracing::warn!("no loupe over the text: {error}"))
         .ok()?;
     let pill = local(view.pill);
     let radius = pill.size.h / 2.0;
     let radii = Radii::all(radius);
-    let inner = TextureRenderElement::from_static_texture(
-        Id::new(),
-        renderer.context_id(),
-        pill.loc.to_physical(scale),
-        texture.clone(),
-        1,
-        Transform::Normal,
-        Some(view.alpha),
-        Some(whole(&texture)),
-        Some(pill.size.to_i32_round()),
-        None,
-        Kind::Unspecified,
-    );
     let mut shown = Vec::new();
     let card = CardGlass::for_look(look);
+    let mut shape = |rect: RoundedRect| {
+        let mut rect = rect;
+        rect.recolor(|color| target.color(color));
+        shown.push(rect.element(scale));
+    };
     let rim = if glass { card.rim } else { card.plain_rim };
-    shown.push(OutputElement::Shape(
-        RoundedRect::new(
-            ids.rim.clone(),
-            &assets.shaders,
-            pill,
-            rim,
-            radii,
-            view.alpha,
-        )
-        .hollowed([1.0; 4]),
-    ));
-    shown.push(OutputElement::Card(RoundedTexture::new(
-        inner,
-        texture,
-        &assets.shaders,
-        pill.to_physical(scale),
-        radii.scaled(scale.x),
-    )));
-    shown.extend(
-        assets
-            .shadows
-            .elements(
-                renderer,
-                &ids.shadow,
-                Cast::Card {
-                    radius: radius.round() as i32,
-                },
-                view.pill,
-                1.0,
-                (origin, scale),
-                view.alpha,
-            )
-            .into_iter()
-            .map(OutputElement::Texture),
+    shape(RoundedRect::new(ids.rim, pill, rim, radii, view.alpha).hollowed([1.0; 4]));
+    let dst = pill.to_physical_precise_round(scale);
+    let mut text = Element::new(
+        ids.fill,
+        dst,
+        shaped(
+            whole(&texture),
+            dst,
+            Some((pill.to_physical(scale), radii.scaled(scale.x))),
+            None,
+        ),
     );
+    text.alpha = view.alpha;
+    shown.push(text);
+    shown.extend(assets.shadows.elements(
+        renderer,
+        &ids.shadow,
+        Cast::Card {
+            radius: radius.round() as i32,
+        },
+        view.pill,
+        1.0,
+        (origin, scale),
+        view.alpha,
+    ));
     Some(shown)
 }
 
 fn pixels_around(
-    renderer: &mut GpuRenderer,
+    renderer: &mut Renderer,
     elements: &[OutputElement],
     around: Rectangle<i32, Physical>,
-    scale: Scale<f64>,
-) -> Result<GpuTexture, RenderError> {
+) -> Result<Texture, VulkanError> {
     let offset = Point::from((-around.loc.x, -around.loc.y));
-    let shown: Vec<_> = elements
+    let shown: Vec<OutputElement> = elements
         .iter()
-        .filter(|element| element.kind() != Kind::Cursor)
-        .map(|element| RelocateRenderElement::from_element(element, offset, Relocate::Relative))
+        .map(|element| element.clone().moved(offset))
         .collect();
-    let mut texture: GpuTexture =
-        renderer.create_buffer(Fourcc::Abgr8888, (around.size.w, around.size.h).into())?;
-    let mut target = renderer.bind(&mut texture)?;
-    OutputDamageTracker::new(around.size, scale, Transform::Normal).render_output(
+    let texture = renderer::texture(renderer, (around.size.w, around.size.h))?;
+    scene::draw_into(
         renderer,
-        &mut target,
-        0,
-        &shown,
-        Color32F::BLACK,
+        &texture,
+        shown,
+        around.size,
+        Transform::Normal,
+        [0.0, 0.0, 0.0, 1.0],
     )?;
-    drop(target);
     Ok(texture)
-}
-
-#[derive(Debug, Clone)]
-pub struct LoupeElement {
-    id: Id,
-    program: Program<loupe::Params>,
-    texture: GpuTexture,
-    geometry: Rectangle<i32, Physical>,
-    radius: f64,
-}
-
-impl Element for LoupeElement {
-    fn id(&self) -> &Id {
-        &self.id
-    }
-
-    fn current_commit(&self) -> CommitCounter {
-        CommitCounter::default()
-    }
-
-    fn src(&self) -> Rectangle<f64, Buffer> {
-        Rectangle::from_size(self.texture.size().to_f64())
-    }
-
-    fn geometry(&self, _scale: Scale<f64>) -> Rectangle<i32, Physical> {
-        self.geometry
-    }
-
-    fn damage_since(
-        &self,
-        _scale: Scale<f64>,
-        _commit: Option<CommitCounter>,
-    ) -> DamageSet<i32, Physical> {
-        DamageSet::from_slice(&[Rectangle::from_size(self.geometry.size)])
-    }
-
-    fn kind(&self) -> Kind {
-        Kind::Unspecified
-    }
-}
-
-impl RenderElement<GpuRenderer> for LoupeElement {
-    fn draw(
-        &self,
-        frame: &mut GpuFrame<'_, '_>,
-        src: Rectangle<f64, Buffer>,
-        dst: Rectangle<i32, Physical>,
-        damage: &[Rectangle<i32, Physical>],
-        _opaque_regions: &[Rectangle<i32, Physical>],
-        _cache: Option<&UserDataMap>,
-    ) -> Result<(), RenderError> {
-        let size = self.geometry.size.to_f64();
-        frame.render_texture_with(
-            &self.texture,
-            src,
-            dst,
-            damage,
-            &[],
-            Transform::Normal,
-            1.0,
-            &self.program,
-            &loupe::Params {
-                texels: [TEXELS as f32, TEXELS as f32],
-                size: [size.w as f32, size.h as f32],
-                radius: self.radius as f32,
-            },
-        )
-    }
-
-    fn underlying_storage(&self, _renderer: &mut GpuRenderer) -> Option<UnderlyingStorage<'_>> {
-        None
-    }
 }

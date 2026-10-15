@@ -6,12 +6,14 @@
 
 use std::time::{Duration, Instant};
 
-use smithay::{backend::renderer::element::Id, output::Output, utils::Transform};
+use smithay::{output::Output, utils::Transform};
+
+use meridian_vulkan::Texture;
 
 use crate::{
     animation::{Animated, Spring},
     render::{glass::Panes, target::Target},
-    renderer::GpuTexture,
+    scene::Id,
     settings::Look,
     state::State,
 };
@@ -29,7 +31,7 @@ pub struct ThemeFade {
 #[derive(Debug)]
 pub struct Picture {
     pub output: Output,
-    pub texture: GpuTexture,
+    pub texture: Texture,
     pub id: Id,
     /// How the output was turned.
     pub transform: Transform,
@@ -76,7 +78,7 @@ impl State {
         for output in outputs {
             let gpu = self.backend.gpu_mut();
             // Glass drawn afresh, as the picture is drawn once.
-            let elements = gpu.output_elements(
+            let painted = gpu.output_elements(
                 &output,
                 &Target::SDR,
                 &mut self.shell,
@@ -84,8 +86,8 @@ impl State {
                 false,
                 &mut Panes::default(),
             );
-            let clear = self.shell.desktop.look.wallpaper.primary.into();
-            if let Some(texture) = gpu.output_texture(&output, clear, &elements) {
+            let clear = Target::SDR.color(self.shell.desktop.look.wallpaper.primary);
+            if let Some(texture) = gpu.output_texture(&output, clear, painted.elements) {
                 pictures.push(Picture {
                     transform: output.current_transform(),
                     output,

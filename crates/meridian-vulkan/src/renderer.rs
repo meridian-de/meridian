@@ -1108,6 +1108,12 @@ impl Renderer {
         self.waits.push(sync_file);
     }
 
+    /// Whether a run submitted is not known to have ended: what it keeps
+    /// alive is let go of at the first cleanup after it does.
+    pub fn running(&self) -> bool {
+        self.runs.iter().any(|run| run.commands.ticket().is_some())
+    }
+
     /// Lets go of what ended runs used.
     pub fn cleanup(&mut self) {
         let _ = self.timeline.read();

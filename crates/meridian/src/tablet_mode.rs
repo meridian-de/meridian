@@ -117,6 +117,10 @@ impl State {
         self.tablet_mode.device
     }
 
+    #[expect(
+        dead_code,
+        reason = "used by the display backend, which returns with Meridian's own KMS path"
+    )]
     pub(crate) fn tablet_switch_present(&mut self, device: &str, present: bool) {
         let tablet = &mut self.tablet_mode;
         if present {

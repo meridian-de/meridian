@@ -75,6 +75,13 @@ pub fn gains(kelvin: f64) -> [f64; 3] {
 }
 
 /// A gamma ramp of `size` entries for each of red, green and blue.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "used by the display backend, which returns with Meridian's own KMS path"
+    )
+)]
 pub fn ramps(kelvin: f64, size: usize) -> [Vec<u16>; 3] {
     let last = size.saturating_sub(1).max(1) as f64;
     gains(kelvin).map(|gain| {
