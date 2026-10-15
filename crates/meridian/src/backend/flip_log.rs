@@ -34,6 +34,8 @@ pub struct Flip {
     pub changes: Option<String>,
     /// A client's buffer was put on the display itself, not drawn on.
     pub direct: bool,
+    /// It was shown at once, not at the refresh.
+    pub torn: bool,
     /// The elements shown, while the log is kept.
     pub drew: Option<String>,
 }
@@ -49,6 +51,7 @@ impl Flip {
             committed: None,
             changes: None,
             direct: false,
+            torn: false,
             drew: None,
         }
     }
@@ -89,7 +92,11 @@ impl FlipLog {
             u8::from(game),
             flip.held.unwrap_or("-"),
             at(flip.committed),
-            if flip.direct { "direct" } else { "drawn" },
+            match (flip.direct, flip.torn) {
+                (true, true) => "torn",
+                (true, false) => "direct",
+                (false, _) => "drawn",
+            },
             flip.drew.as_deref().unwrap_or("-"),
             flip.changes.as_deref().unwrap_or("-"),
         );

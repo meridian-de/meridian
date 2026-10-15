@@ -110,9 +110,26 @@ enum Queued {
 #[derive(Clone)]
 struct Scanned {
     framebuffer: Rc<Framebuffer>,
-    #[expect(dead_code, reason = "only kept")]
     held: Held,
     size: (u32, u32),
+}
+
+impl Scanned {
+    fn laid_out_as(&self, other: &Self) -> bool {
+        let (this, that) = (&self.held.dmabuf, &other.held.dmabuf);
+        self.size == other.size
+            && this.format() == that.format()
+            && this.strides().eq(that.strides())
+            && this.offsets().eq(that.offsets())
+    }
+}
+
+fn format_of(dmabuf: &Dmabuf) -> Format {
+    let format = dmabuf.format();
+    Format {
+        fourcc: format.code as u32,
+        modifier: format.modifier.into(),
+    }
 }
 
 /// Formats whose fourth channel, if any, is padding.
@@ -161,6 +178,9 @@ pub(super) struct Screen {
     unscannable: Vec<WeakDmabuf>,
     primary_queued: Queued,
     direct_shown: Option<Scanned>,
+    async_refused: bool,
+    /// The frame queued is shown at once, torn, not at the next refresh.
+    pub torn: bool,
     /// The overlay planes it has, and how long each window fit for one has
     /// stayed so.
     pub overlays: Vec<Overlay>,
@@ -241,6 +261,8 @@ impl Screen {
             unscannable: Vec::new(),
             primary_queued: Queued::Kept,
             direct_shown: None,
+            async_refused: false,
+            torn: false,
             wanted_cursor: CursorShown::Off,
             committed_cursor: CursorShown::Unknown,
             wanted: Signal {
@@ -276,9 +298,10 @@ impl Screen {
         self.hdr.as_ref().is_some_and(|hdr| hdr.on)
     }
 
-    /// Whether its refresh rate follows what is drawn, as last committed.
+    /// Whether it shows frames as they are drawn: its refresh rate follows
+    /// them, as last committed, or the last was flipped to at once.
     pub fn following(&self) -> bool {
-        self.committed.as_ref().is_some_and(|signal| signal.vrr)
+        self.torn || self.committed.as_ref().is_some_and(|signal| signal.vrr)
     }
 
     pub fn refresh(&self) -> Refresh {
@@ -555,7 +578,7 @@ impl Screen {
             Primary::Kept
         };
         let fence = ended.as_ref().and_then(vulkan::Ended::sync_file);
-        let committed = self.commit(device, &primary, fence, modeset);
+        let committed = self.commit(device, &primary, fence, modeset, false);
         let Some(swapchain) = &mut self.swapchain else {
             return false;
         };
@@ -568,6 +591,7 @@ impl Screen {
                     Primary::Slot(slot) => swapchain.queue_kept(slot),
                     Primary::Kept | Primary::Client(_) => {}
                 }
+                self.torn = false;
                 self.proven = true;
                 changed || cursor_changed || overlays_changed || from_client
             }
@@ -636,10 +660,16 @@ impl Screen {
     }
 
     /// Queues the client buffer `element` shows on the primary plane as it
-    /// is, with what changed of the signal and of the cursor; whether what
-    /// the display shows changes, none where the card does not take the
-    /// buffer, for it to be drawn instead.
-    pub fn queue_direct(&mut self, device: &Device, element: &OutputElement) -> Option<bool> {
+    /// is, with what changed of the signal and of the cursor, at once where
+    /// `tearing` and the card can; whether what the display shows changes,
+    /// none where the card does not take the buffer, for it to be drawn
+    /// instead.
+    pub fn queue_direct(
+        &mut self,
+        device: &Device,
+        element: &OutputElement,
+        tearing: bool,
+    ) -> Option<bool> {
         let held = element.held.clone()?;
         let dmabuf = held.dmabuf.clone();
         let framebuffer = self.framebuffer_of(device, &dmabuf)?;
@@ -666,8 +696,30 @@ impl Screen {
                 size: (size.w.cast_unsigned(), size.h.cast_unsigned()),
             })
         };
-        match self.commit(device, &primary, None, false) {
-            Ok(()) => Some(!same || cursor_changed || overlays_changed),
+        // A flip at once may change the buffer alone, for one laid out as
+        // the one shown.
+        let immediate = tearing
+            && device.caps().async_flips
+            && !self.async_refused
+            && !signal_changed
+            && !cursor_changed
+            && !overlays_changed
+            && self.plane.flips_at_once(format_of(&dmabuf))
+            && match (&primary, &self.direct_shown) {
+                (Primary::Client(next), Some(shown)) => next.laid_out_as(shown),
+                _ => false,
+            };
+        let mut committed = self.commit(device, &primary, None, false, immediate);
+        if immediate && let Err(error) = &committed {
+            tracing::info!("{} waits for the refresh: {error}", self.output.name());
+            self.async_refused = true;
+            committed = self.commit(device, &primary, None, false, false);
+        }
+        match committed {
+            Ok(()) => {
+                self.torn = immediate && !self.async_refused;
+                Some(!same || cursor_changed || overlays_changed)
+            }
             Err(error) => {
                 tracing::debug!(
                     "{} could not show a client's buffer as it is: {error}",
@@ -887,6 +939,7 @@ impl Screen {
         primary: &Primary,
         fence: Option<BorrowedFd<'_>>,
         modeset: bool,
+        immediate: bool,
     ) -> Result<(), KmsError> {
         let framebuffer = match primary {
             Primary::Kept => None,
@@ -914,7 +967,7 @@ impl Screen {
             Commit {
                 modeset,
                 nonblocking: true,
-                immediate: false,
+                immediate,
             },
         )?;
         self.cursor_queued();

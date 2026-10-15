@@ -679,7 +679,10 @@ impl Tty {
                 // A window covering the display is shown as it is where the
                 // card takes its buffer, and drawn where it does not.
                 let shown = match screen.covering(&elements) {
-                    Some(element) => screen.queue_direct(&self.device, element),
+                    Some(element) => {
+                        let tearing = shell.tearing(&screen.output);
+                        screen.queue_direct(&self.device, element, tearing)
+                    }
                     None => None,
                 };
                 direct = shown.is_some();
@@ -700,6 +703,7 @@ impl Tty {
                     aimed: (!following).then_some(at),
                     held: screen.hold.take(),
                     direct,
+                    torn: direct && screen.torn,
                     drew,
                     committed,
                     changes: logging.then(|| picture.changes(&screen.picture)),
@@ -1183,6 +1187,11 @@ impl State {
                 // there is to see.
                 let flags = if screen.flip.direct {
                     flags | Kind::ZeroCopy
+                } else {
+                    flags
+                };
+                let flags = if screen.flip.torn {
+                    flags - Kind::Vsync
                 } else {
                     flags
                 };

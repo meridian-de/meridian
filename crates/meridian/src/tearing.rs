@@ -22,7 +22,10 @@ use smithay::{
     },
 };
 
-use crate::{shell::output_area, state::State};
+use crate::{
+    shell::output_area,
+    state::{Shell, State},
+};
 
 #[derive(Debug, Clone, Copy, Default)]
 struct Hint {
@@ -54,17 +57,16 @@ pub fn wants_tearing(surface: &WlSurface) -> bool {
     })
 }
 
-impl State {
+impl Shell {
     /// Whether an output shows what it shows as soon as it is drawn: its
     /// front window is over all of it, fullscreen or covering it, and asked
     /// to be.
     pub fn tearing(&self, output: &Output) -> bool {
         let area = output_area(output);
-        self.shell
-            .windows
+        self.windows
             .iter()
             .rev()
-            .find(|window| self.shell.shows(window) && window.frame().overlaps(area))
+            .find(|window| self.shows(window) && window.frame().overlaps(area))
             .is_some_and(|window| {
                 (window.fullscreen() || window.covering.is_some())
                     && wants_tearing(window.wl_surface())
