@@ -109,16 +109,20 @@ impl Default for Config {
 /// What the outputs are drawn with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RendererKind {
+    /// Vulkan where it starts, GLES where it does not.
+    VulkanOrGles,
     Gles,
     Vulkan,
 }
 
 impl RendererKind {
-    /// As `MERIDIAN_RENDERER` names it, GLES when it names none.
+    /// As `MERIDIAN_RENDERER` names it, `vulkan` or `gles`; Vulkan where it
+    /// starts when it names neither.
     pub fn from_env() -> Self {
         match std::env::var_os("MERIDIAN_RENDERER") {
             Some(renderer) if renderer == "vulkan" => Self::Vulkan,
-            _ => Self::Gles,
+            Some(renderer) if renderer == "gles" => Self::Gles,
+            _ => Self::VulkanOrGles,
         }
     }
 }

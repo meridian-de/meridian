@@ -158,17 +158,40 @@ impl Gpu {
         })
     }
 
+    /// Made by `vulkan` or by `gles`, as `renderer` asks.
+    pub fn chosen(
+        renderer: RendererKind,
+        vulkan: impl FnOnce() -> anyhow::Result<Self>,
+        gles: impl FnOnce() -> anyhow::Result<Self>,
+    ) -> anyhow::Result<Self> {
+        match renderer {
+            RendererKind::Vulkan => vulkan(),
+            RendererKind::Gles => gles(),
+            RendererKind::VulkanOrGles => vulkan().or_else(|error| {
+                tracing::warn!("drawing with GLES, as Vulkan does not start: {error:#}");
+                gles()
+            }),
+        }
+    }
+
     /// Draws with `renderer` on the first GPU that has a render node.
+    pub fn any(renderer: RendererKind) -> anyhow::Result<Self> {
+        Self::chosen(
+            renderer,
+            || {
+                let node = first_render_node()?;
+                tracing::info!(node = ?node.dev_path(), "drawing on the GPU through Vulkan");
+                Self::vulkan(node)
+            },
+            Self::any_gles,
+        )
+    }
+
     #[expect(
         unsafe_code,
         reason = "EGL displays are made through Smithay's unsafe constructors"
     )]
-    pub fn any(renderer: RendererKind) -> anyhow::Result<Self> {
-        if renderer == RendererKind::Vulkan {
-            let node = first_render_node()?;
-            tracing::info!(node = ?node.dev_path(), "drawing on the GPU through Vulkan");
-            return Self::vulkan(node);
-        }
+    fn any_gles() -> anyhow::Result<Self> {
         let (device, node) = EGLDevice::enumerate()
             .context("listing EGL devices")?
             .find_map(|device| {

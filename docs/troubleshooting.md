@@ -73,6 +73,13 @@ overlay (Super+Shift+F12) shows how far apart frames come. Uneven frames under a
 frame cap often come from the GPU clocking down between frames: on amdgpu,
 forcing high clocks evens them out.
 
+## Something draws wrong
+
+The performance overlay (Super+Shift+F12) names the renderer at its foot.
+Setting `MERIDIAN_RENDERER=gles` in the session's environment draws with
+OpenGL ES instead of Vulkan; if that draws right, the difference is a bug worth
+reporting with what was on screen.
+
 ## X11 apps look small
 
 On a scaled display, X11 apps draw at the largest scale themselves. One that

@@ -442,13 +442,16 @@ impl Tty {
             Console::default()
         };
         let gbm = GbmDevice::new(fd).context("allocating on the GPU")?;
-        let gpu = match renderer {
-            RendererKind::Vulkan => Gpu::vulkan(
-                node.node_with_type(NodeType::Render)
-                    .and_then(Result::ok)
-                    .unwrap_or(node),
-            )?,
-            RendererKind::Gles => {
+        let gpu = Gpu::chosen(
+            renderer,
+            || {
+                Gpu::vulkan(
+                    node.node_with_type(NodeType::Render)
+                        .and_then(Result::ok)
+                        .unwrap_or(node),
+                )
+            },
+            || {
                 // SAFETY: the display is only used from this thread, with its
                 // context.
                 let egl =
@@ -457,9 +460,9 @@ impl Tty {
                     .ok()
                     .and_then(|device| device.try_get_render_node().ok().flatten())
                     .unwrap_or(node);
-                Gpu::gles(&egl, render_node)?
-            }
-        };
+                Gpu::gles(&egl, render_node)
+            },
+        )?;
         let render_formats = gpu.renderer.dmabuf_render_formats();
         // Any client buffer may be put on a plane: smithay knows the device a
         // buffer was drawn on only from linux-dmabuf's set_sampling_device,

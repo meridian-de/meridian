@@ -1,5 +1,12 @@
 # Performance
 
+## Drawing through Vulkan
+
+Meridian draws through its own Vulkan renderer, and falls back to OpenGL ES
+where Vulkan does not start, as on a GPU without a Vulkan 1.3 driver. Setting
+`MERIDIAN_RENDERER` to `vulkan` or `gles` in the session's environment picks one
+outright; with `vulkan`, the session does not start if Vulkan cannot.
+
 ## Drawing on demand
 
 Meridian draws only when something changed: a window drew, input came, an
@@ -78,3 +85,5 @@ Super+Shift+F12, or Frame Rate and Delays on the Behaviour page, shows a card at
 the top right of every display: how many frames a second change the picture,
 how far apart frames are drawn and shown, how many a display showed a refresh
 late, how long drawing one takes, and how long input waits to reach the screen.
+Below them it shows how long the session has run, how many windows are open and
+clients connected, and which renderer draws, on what GPU.
