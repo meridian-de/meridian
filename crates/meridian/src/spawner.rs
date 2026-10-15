@@ -274,11 +274,22 @@ fn hand_over(command: &mut Command, moved: &[OwnedFd]) {
     if moved.is_empty() {
         return;
     }
-    let raw: Vec<i32> = moved.iter().map(AsRawFd::as_raw_fd).collect();
-    // SAFETY: only dup2 runs between fork and exec, which is safe there, on
-    // descriptors `moved` keeps open through the spawn.
+    let mut raw: Vec<i32> = moved.iter().map(AsRawFd::as_raw_fd).collect();
+    let above = i32::try_from(raw.len()).map_or(i32::MAX, |count| 3 + count);
+    // SAFETY: only fcntl and dup2 run between fork and exec, which are safe
+    // there, on descriptors `moved` keeps open through the spawn; nothing
+    // is allocated.
     unsafe {
         command.pre_exec(move || {
+            // Copied above every place first, so that no descriptor is
+            // overwritten before it is moved, and none already in its place
+            // keeps its close-on-exec flag. The copies close on exec.
+            for fd in &mut raw {
+                *fd = libc::fcntl(*fd, libc::F_DUPFD_CLOEXEC, above);
+                if *fd < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
             for (to, &fd) in (3..).zip(&raw) {
                 if libc::dup2(fd, to) < 0 {
                     return Err(io::Error::last_os_error());
