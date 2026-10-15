@@ -6,9 +6,10 @@
 use std::{
     os::fd::{AsRawFd, BorrowedFd, IntoRawFd, OwnedFd},
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicI32, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use ash::vk;
@@ -119,6 +120,8 @@ pub struct Image {
     pub size: (u32, u32),
     /// The layout the last command recorded on it left it in.
     pub layout: Layout,
+    usage: vk::ImageUsageFlags,
+    pub(crate) spares: Option<Arc<Spares>>,
 }
 
 impl Image {
@@ -188,6 +191,8 @@ impl Image {
             format,
             size: (width, height),
             layout: Layout::default(),
+            usage,
+            spares: None,
         };
         // SAFETY: the memory was allocated for this image.
         unsafe { raw.bind_image_memory(image, memory, 0) }.called("making an image")?;
@@ -198,6 +203,20 @@ impl Image {
 
 impl Drop for Image {
     fn drop(&mut self) {
+        if let Some(spares) = self.spares.take() {
+            spares.keep(Self {
+                device: Arc::clone(&self.device),
+                image: std::mem::take(&mut self.image),
+                memory: std::mem::take(&mut self.memory),
+                views: std::mem::take(&mut self.views),
+                format: self.format,
+                size: self.size,
+                layout: Layout::default(),
+                usage: self.usage,
+                spares: None,
+            });
+            return;
+        }
         let device = &self.device.device;
         // SAFETY: whoever drops it waited for the GPU to be done with it.
         unsafe {
@@ -205,6 +224,49 @@ impl Drop for Image {
             device.destroy_image(self.image, None);
             device.free_memory(self.memory, None);
         }
+    }
+}
+
+const SPARE_FOR: Duration = Duration::from_secs(1);
+/// The most bytes of images kept so, the oldest let go of first.
+const MOST_SPARE_BYTES: usize = 64 << 20;
+
+/// Images let go of, kept a while so that one made and dropped frame after
+/// frame, as a moving pane's blur is, is not made anew each time. Each
+/// comes back once the last run using it ended, and in no known layout.
+#[derive(Default)]
+pub(crate) struct Spares(Mutex<Vec<(Image, Instant)>>);
+
+impl Spares {
+    fn keep(&self, image: Image) {
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.push((image, Instant::now()));
+        let bytes = |image: &Image| {
+            image.size.0 as usize * image.size.1 as usize * image.format.bytes_per_pixel()
+        };
+        while kept.iter().map(|(image, _)| bytes(image)).sum::<usize>() > MOST_SPARE_BYTES {
+            kept.remove(0);
+        }
+    }
+
+    pub(crate) fn take(
+        &self,
+        fourcc: u32,
+        size: (u32, u32),
+        usage: vk::ImageUsageFlags,
+    ) -> Option<Image> {
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let at = kept.iter().rposition(|(image, _)| {
+            (image.format.fourcc, image.size, image.usage) == (fourcc, size, usage)
+        })?;
+        Some(kept.swap_remove(at).0)
+    }
+
+    pub(crate) fn let_go(&self, now: Instant) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|&(_, since)| now.saturating_duration_since(since) < SPARE_FOR);
     }
 }
 

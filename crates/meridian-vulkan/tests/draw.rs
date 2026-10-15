@@ -8,8 +8,8 @@ use std::os::fd::AsFd;
 
 use gbm::{BufferObject, BufferObjectFlags, Format as GbmFormat, Modifier};
 use meridian_vulkan::{
-    Affine, Dmabuf, Filter, Params, Plane, Region, Renderer, Shader, Standard, Texture, put,
-    put_mat3,
+    Affine, Dmabuf, Filter, Params, Plane, Region, Renderer, Shader, Standard, Texture,
+    VulkanError, put, put_mat3,
 };
 use support::{Gpu, gpu};
 
@@ -89,6 +89,42 @@ fn a_solid_fill_reads_back() {
         pixels
             .chunks_exact(4)
             .all(|pixel| pixel == [255, 0, 0, 255])
+    );
+}
+
+#[test]
+fn an_image_empty_or_larger_than_the_gpu_makes_is_refused() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    for size in [(0, 24), (40, 0), (1 << 20, 1)] {
+        let made = renderer.create_texture(ABGR, size);
+        assert!(
+            matches!(made, Err(VulkanError::Size(..))),
+            "{size:?} made: {:?}",
+            made.err()
+        );
+    }
+    let pixels = vec![0; 4 << 20];
+    let made = renderer.import_memory(&pixels, ARGB, (1 << 20, 1), 4 << 20, false);
+    assert!(matches!(made, Err(VulkanError::Size(..))));
+}
+
+#[test]
+fn a_texture_made_after_one_alike_was_let_go_draws_as_a_new_one() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (40, 24);
+    let first = renderer.create_texture(ABGR, size).expect("a target");
+    clear(&mut renderer, &first, [1.0, 0.0, 0.0, 1.0]);
+    let _ = read(&mut renderer, &first);
+    drop(first);
+    let second = renderer.create_texture(ABGR, size).expect("a target");
+    clear(&mut renderer, &second, [0.0, 1.0, 0.0, 1.0]);
+    let pixels = read(&mut renderer, &second);
+    assert!(
+        pixels
+            .chunks_exact(4)
+            .all(|pixel| pixel == [0, 255, 0, 255])
     );
 }
 

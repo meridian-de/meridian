@@ -8,7 +8,7 @@ use std::{
     fmt,
     os::fd::{AsFd, BorrowedFd, OwnedFd},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use ash::{khr, vk};
@@ -16,7 +16,7 @@ use ash::{khr, vk};
 use crate::{
     Access, Called, Commands, Device, Dmabuf, Format, Host, Image, Imported, Mapped, Semaphore,
     Shader, Views, VulkanError, color_range, export_sync_file, format_of,
-    image::features_for,
+    image::{Spares, features_for},
     import_sync_file, importable, modifiers,
     pipeline::{Pipelines, Standard},
 };
@@ -374,6 +374,7 @@ pub struct Renderer {
     pub upscale: Filter,
     implicit_sync: bool,
     gpu_time: Duration,
+    spares: Arc<Spares>,
 }
 
 impl Renderer {
@@ -400,6 +401,7 @@ impl Renderer {
             upscale: Filter::Linear,
             implicit_sync: true,
             gpu_time: Duration::ZERO,
+            spares: Arc::default(),
         };
         let filter = |filter: Filter| match filter {
             Filter::Linear => vk::Filter::LINEAR,
@@ -490,7 +492,11 @@ impl Renderer {
             | vk::ImageUsageFlags::COLOR_ATTACHMENT
             | vk::ImageUsageFlags::TRANSFER_SRC
             | vk::ImageUsageFlags::TRANSFER_DST;
-        let image = Image::new(&self.device, fourcc, size, usage)?;
+        let mut image = match self.spares.take(fourcc, size, usage) {
+            Some(image) => image,
+            None => Image::new(&self.device, fourcc, size, usage)?,
+        };
+        image.spares = Some(Arc::clone(&self.spares));
         Ok(Texture(Arc::new(TextureInner {
             storage: Storage::Own(image),
             y_inverted: false,
@@ -675,6 +681,7 @@ impl Renderer {
             }
             None => 0,
         };
+        self.spares.let_go(Instant::now());
         // A run reused before its time was taken is counted all the same.
         self.runs[run].commands.wait(None)?;
         self.gpu_time += self.runs[run].commands.gpu_time().unwrap_or_default();
