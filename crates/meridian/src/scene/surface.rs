@@ -413,6 +413,11 @@ pub fn committed(surface: &WlSurface, client_scale: f64) {
     );
 }
 
+/// The id a surface's element is drawn by.
+pub fn id(surface: &WlSurface) -> Id {
+    with_states(surface, |states| state_of(states).borrow().id)
+}
+
 /// Whether a surface shows a buffer.
 pub fn is_mapped(surface: &WlSurface) -> bool {
     with_states(surface, |states| {

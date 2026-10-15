@@ -102,6 +102,13 @@ impl<T> Drawn<'_, T> {
     }
 }
 
+impl<T> Tracker<T> {
+    /// The elements of the last frame planned, topmost first.
+    pub fn elements(&self) -> &[Element<T>] {
+        &self.last
+    }
+}
+
 impl<T: Image> Tracker<T> {
     /// Forgets what was drawn, so the next frame draws everything: for a
     /// frame that failed to draw after it was planned.
@@ -188,7 +195,10 @@ impl<T: Image> Tracker<T> {
             let instance = self.instances.entry(element.id).or_insert(0);
             let key = (element.id, *instance);
             *instance += 1;
-            let Some(on) = element.geometry.intersection(output) else {
+            let Some(area) = element.area() else {
+                continue;
+            };
+            let Some(on) = area.intersection(output) else {
                 continue;
             };
             let visible = if opaque.is_empty() {
@@ -207,18 +217,20 @@ impl<T: Image> Tracker<T> {
                         damage.extend(
                             kept.count
                                 .and_then(|count| element.content_damage(count))
-                                .unwrap_or_else(|| vec![element.geometry]),
+                                .unwrap_or_else(|| vec![area]),
                         );
                     }
                 }
-                Some((_, before)) => damage.extend([element.geometry, before.geometry]),
-                None => damage.push(element.geometry),
+                Some((_, before)) => {
+                    damage.extend([Some(area), before.area()].into_iter().flatten());
+                }
+                None => damage.push(area),
             }
             opaque.extend(
                 element
                     .opaque
                     .iter()
-                    .filter_map(|rect| rect.intersection(output)),
+                    .filter_map(|rect| rect.intersection(on)),
             );
             was.push(rank);
             shown.push(Shown {
@@ -238,7 +250,7 @@ impl<T: Image> Tracker<T> {
                 .iter()
                 .zip(showing)
                 .filter(|(_, showing)| !showing)
-                .map(|(gone, _)| self.last[gone.at].geometry),
+                .filter_map(|(gone, _)| self.last[gone.at].area()),
         );
         damage.extend(Rect::subtract_rects_many(
             self.last_opaque.iter().copied(),
@@ -260,9 +272,9 @@ fn reordered<T>(was: &[Option<usize>], elements: &[Element<T>], shown: &[Shown])
         };
         for (below, under) in shown.iter().enumerate().skip(above + 1) {
             if was[below].is_some_and(|under_was| under_was < top_was)
-                && let Some(overlap) = elements[top.at]
-                    .geometry
-                    .intersection(elements[under.at].geometry)
+                && let (Some(top), Some(under)) =
+                    (elements[top.at].area(), elements[under.at].area())
+                && let Some(overlap) = top.intersection(under)
             {
                 damage.push(overlap);
             }
@@ -578,6 +590,38 @@ mod tests {
             2,
             "only the second instance moved"
         );
+    }
+
+    #[test]
+    fn a_clipped_element_shows_damages_and_hides_only_within_its_clip() {
+        let mut tracker = Tracker::default();
+        let (top, under) = (Id::new(), Id::new());
+        let clipped =
+            |color| opaque(solid(top, rect(10, 10, 40, 40), color)).clipped(rect(30, 30, 50, 50));
+        let below = solid(under, rect(0, 0, 100, 100), 0.5);
+        frame(&mut tracker, &[clipped(1.0), below.clone()]);
+        assert_eq!(
+            frame(&mut tracker, &[clipped(0.2), below.clone()]),
+            vec![rect(30, 30, 20, 20)]
+        );
+        let drawn = tracker.frame(vec![clipped(0.2), below], Size::from(SIZE), 0, CLEAR);
+        let (_, over) = &drawn.draws[1];
+        assert_eq!(over, &vec![rect(30, 30, 20, 20)]);
+        let (_, under_drawn) = &drawn.draws[0];
+        assert!(
+            under_drawn
+                .iter()
+                .all(|rect| rect.intersection(rect_hidden()).is_none())
+        );
+        let shown: i32 = under_drawn
+            .iter()
+            .map(|rect| rect.size.w * rect.size.h)
+            .sum();
+        assert_eq!(shown, 100 * 100 - 20 * 20);
+    }
+
+    fn rect_hidden() -> Rect {
+        rect(30, 30, 20, 20)
     }
 
     #[test]

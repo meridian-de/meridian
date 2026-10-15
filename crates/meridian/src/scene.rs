@@ -10,6 +10,7 @@
 
 mod damage;
 mod draw;
+mod pixels;
 mod surface;
 
 use std::{
@@ -19,13 +20,16 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use meridian_vulkan::Shader;
+use meridian_vulkan::{Params, Shader};
 use smithay::utils::{Buffer, Physical, Point, Rectangle, Size, Transform};
 
 pub use damage::{Drawn, Tracker};
 pub use draw::draw;
 pub(crate) use draw::{affine, instances, projection, texture_matrix};
-pub use surface::{Held, View, committed, elements as surface_elements, is_mapped, view};
+pub use pixels::Pixels;
+pub use surface::{
+    Held, View, committed, elements as surface_elements, id as surface_id, is_mapped, view,
+};
 
 /// Identifies one thing drawn from frame to frame: a surface, a shadow, a
 /// titlebar. The same id may be drawn more than once in a frame.
@@ -166,6 +170,19 @@ pub enum Draw<T> {
     },
 }
 
+impl<T> Draw<T> {
+    /// `shader` drawn from `input` with `params`.
+    pub fn effect<P: Params>(shader: &'static Shader, params: &P, input: Input<T>) -> Self {
+        let mut block = vec![0; P::SIZE];
+        params.write(&mut block);
+        Self::Effect {
+            shader,
+            params: block.into(),
+            input,
+        }
+    }
+}
+
 impl<T: Image> Draw<T> {
     fn same_as(&self, other: &Self) -> bool {
         match (self, other) {
@@ -226,9 +243,32 @@ pub struct Element<T> {
     pub alpha: f32,
     /// Where it covers what is under it whole, in output pixels.
     pub opaque: Vec<Rectangle<i32, Physical>>,
+    /// The only part of the output it shows on, its draw left as it is: a
+    /// window cut to its frame, or kept to its workspace while it slides.
+    pub clip: Option<Rectangle<i32, Physical>>,
     /// What must outlive the GPU's drawing of it, as the client buffer its
     /// texture reads.
     pub held: Option<Held>,
+}
+
+impl<T> Element<T> {
+    /// Shown only within `clip` too.
+    #[must_use]
+    pub fn clipped(mut self, clip: Rectangle<i32, Physical>) -> Self {
+        self.clip = Some(
+            self.clip
+                .map_or(clip, |kept| kept.intersection(clip).unwrap_or_default()),
+        );
+        self
+    }
+
+    /// Where it shows, in output pixels: its geometry within its clip.
+    pub fn area(&self) -> Option<Rectangle<i32, Physical>> {
+        match self.clip {
+            Some(clip) => self.geometry.intersection(clip),
+            None => Some(self.geometry).filter(|geometry| !geometry.is_empty()),
+        }
+    }
 }
 
 impl<T: Image> Element<T> {
@@ -239,12 +279,14 @@ impl<T: Image> Element<T> {
             draw,
             alpha: 1.0,
             opaque: Vec::new(),
+            clip: None,
             held: None,
         }
     }
 
     fn same_as(&self, other: &Self) -> bool {
         self.geometry == other.geometry
+            && self.clip == other.clip
             && self.alpha.to_bits() == other.alpha.to_bits()
             && self.draw.same_as(&other.draw)
     }
@@ -253,10 +295,12 @@ impl<T: Image> Element<T> {
         let sampled = self.draw.sampled()?;
         let content = sampled.content.as_ref()?;
         let damage = content.history.since(count)?;
+        let area = self.area()?;
         Some(
             damage
                 .into_iter()
                 .filter_map(|rect| buffer_to_output(sampled, self.geometry, rect))
+                .filter_map(|rect| rect.intersection(area))
                 .collect(),
         )
     }
