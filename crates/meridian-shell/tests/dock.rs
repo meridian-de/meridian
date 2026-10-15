@@ -636,12 +636,15 @@ fn the_wheel_over_the_dock_goes_between_workspaces() {
     wait_until("a second workspace", || compositor.workspaces() >= 2);
     let (x, y) = dock.dock_centre();
     compositor.move_pointer(x, y);
-    compositor.scroll(0.0, 1.0);
+    // The dock hears of the second workspace after the compositor counts
+    // it, so a notch before then finds no workspace to go to. There is
+    // none past the second either way, so turning again cannot overshoot.
     wait_until("the second workspace shown", || {
+        compositor.scroll(0.0, 1.0);
         compositor.shown_workspace() == 2
     });
-    compositor.scroll(0.0, -1.0);
     wait_until("the first workspace shown again", || {
+        compositor.scroll(0.0, -1.0);
         compositor.shown_workspace() == 1
     });
 }
