@@ -10,7 +10,6 @@ publish = false
 
 [dependencies]
 rustix = { workspace = true, features = ["fs"] }
-tracing.workspace = true
 wayland-client.workspace = true
 wayland-protocols-misc.workspace = true
 

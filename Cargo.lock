@@ -2349,7 +2349,6 @@ name = "meridian-typing"
 version = "0.1.0"
 dependencies = [
  "rustix 1.1.5",
- "tracing",
  "wayland-client",
  "wayland-protocols-misc",
  "xkbcommon",
