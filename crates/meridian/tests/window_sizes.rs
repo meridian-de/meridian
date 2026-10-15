@@ -8,7 +8,7 @@ use std::path::Path;
 
 use meridian::control::{Request, Switch};
 
-use support::{Session, Solid, frame, solid::Running};
+use support::{Session, Solid, frame, solid::Running, wait_until};
 
 fn remembering(file: &Path) -> Session {
     let file = file.to_owned();
@@ -55,7 +55,11 @@ fn a_window_opens_as_large_as_the_last_of_its_app_was_in_the_middle() {
     let session = remembering(&file);
     let (client, id) = placed(&session, (100, 80), (500, 390));
     close(&session, client, id);
-    assert!(file.exists(), "nothing kept in {}", file.display());
+    // Written on a thread of its own.
+    wait_until(
+        || file.exists(),
+        &format!("anything kept in {}", file.display()),
+    );
 
     let (_client, window) = session.open_window(kept());
     session.settle();
