@@ -14,8 +14,10 @@ use std::{
     time::Duration,
 };
 
-use glam::{Affine2, Mat3, Vec2};
+use glam::{Mat3, Vec2};
 use meridian_vulkan::{self as vulkan, Region, Shader, Standard, VulkanError};
+
+use crate::scene::{affine, instances, projection, texture_matrix};
 use smithay::{
     backend::{
         allocator::{
@@ -327,71 +329,6 @@ impl RendererSuper for VulkanRenderer {
     where
         'buffer: 'frame,
         Self: 'frame;
-}
-
-fn projection(size: Size<i32, Physical>, transform: Transform) -> Mat3 {
-    let size = transform.transform_size(size);
-    let (w, h) = (size.w as f32, size.h as f32);
-    let ortho = Affine2::from_cols_array(&[2.0 / w, 0.0, 0.0, -2.0 / h, -1.0, 1.0]);
-    let flip180 = Affine2::from_cols_array(&[1.0, 0.0, 0.0, -1.0, 0.0, 0.0]);
-    Mat3::from(flip180 * transform.matrix() * ortho)
-}
-
-fn texture_matrix(
-    src: Rectangle<f64, BufferCoord>,
-    dst: Rectangle<i32, Physical>,
-    texture: Size<i32, BufferCoord>,
-    transform: Transform,
-) -> Mat3 {
-    let turned = transform.transform_size(src.size);
-    let scale = turned.to_f64() / dst.size.to_f64();
-    let translation = match transform {
-        Transform::Normal | Transform::Flipped90 => Vec2::ZERO,
-        Transform::_90 => Vec2::new(0.0, turned.w as f32),
-        Transform::_180 => Vec2::new(turned.w as f32, turned.h as f32),
-        Transform::_270 => Vec2::new(turned.h as f32, 0.0),
-        Transform::Flipped => Vec2::new(turned.w as f32, 0.0),
-        Transform::Flipped180 => Vec2::new(0.0, turned.h as f32),
-        Transform::Flipped270 => Vec2::new(turned.h as f32, turned.w as f32),
-    };
-    let matrix = Affine2::from_scale(Vec2::new(
-        (1.0 / f64::from(texture.w)) as f32,
-        (1.0 / f64::from(texture.h)) as f32,
-    )) * Affine2::from_translation(Vec2::new(src.loc.x as f32, src.loc.y as f32))
-        * Affine2::from_translation(translation)
-        * transform.matrix()
-        * Affine2::from_scale(Vec2::new(scale.x as f32, scale.y as f32));
-    Mat3::from(matrix)
-}
-
-fn affine(matrix: Mat3) -> vulkan::Affine {
-    [
-        [matrix.x_axis.x, matrix.x_axis.y],
-        [matrix.y_axis.x, matrix.y_axis.y],
-        [matrix.z_axis.x, matrix.z_axis.y],
-    ]
-}
-
-fn instances(
-    damage: &[Rectangle<i32, Physical>],
-    size: Size<i32, Physical>,
-    origin: (i32, i32),
-) -> Vec<[f32; 4]> {
-    damage
-        .iter()
-        .filter_map(|rect| {
-            let loc = rect.loc.constrain(Rectangle::from_size(size));
-            let clamped = rect.size.clamp((0, 0), (size.to_point() - loc).to_size());
-            (clamped.w > 0 && clamped.h > 0).then(|| {
-                [
-                    (origin.0 + loc.x) as f32,
-                    (origin.1 + loc.y) as f32,
-                    clamped.w as f32,
-                    clamped.h as f32,
-                ]
-            })
-        })
-        .collect()
 }
 
 impl Renderer for VulkanRenderer {

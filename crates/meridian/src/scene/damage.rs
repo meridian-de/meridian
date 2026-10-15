@@ -1,0 +1,612 @@
+//! What changed on an output since the frame its buffer last showed, from
+//! comparing the elements drawn then with those drawn now.
+//!
+//! Damage comes from the draw data itself, not from elements saying they
+//! changed: an element drawn differently in any way damages where it was
+//! and where it is. Content that changes in place, a client drawing into
+//! the same buffer, damages only where its history says it changed.
+
+use std::{
+    collections::{HashMap, VecDeque},
+    hash::{BuildHasherDefault, Hasher},
+};
+
+use smithay::utils::{Physical, Rectangle, Size};
+
+use super::{Element, Id, Image};
+
+/// The most frames back a buffer's age is followed; an older buffer is
+/// drawn whole.
+const KEPT_FRAMES: usize = 4;
+const MOST_RECTS: usize = 32;
+
+type Rect = Rectangle<i32, Physical>;
+
+type Key = (Id, u32);
+
+#[derive(Default)]
+struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_u64(u64::from(byte));
+        }
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+
+    fn write_u32(&mut self, value: u32) {
+        self.write_u64(u64::from(value));
+    }
+}
+
+type Map<K, V> = HashMap<K, V, BuildHasherDefault<IdHasher>>;
+
+#[derive(Debug)]
+struct Shown {
+    at: usize,
+    key: Key,
+    count: Option<u64>,
+    visible: Vec<Rect>,
+}
+
+/// Follows what an output showed from frame to frame, keeping each
+/// frame's elements as the next is compared with, rather than copies.
+#[derive(Debug)]
+pub struct Tracker<T> {
+    last: Vec<Element<T>>,
+    shown: Vec<Shown>,
+    by_key: Map<Key, usize>,
+    last_opaque: Vec<Rect>,
+    frames: VecDeque<Vec<Rect>>,
+    size: Option<Size<i32, Physical>>,
+    clear: Option<[u32; 4]>,
+    instances: Map<Id, u32>,
+}
+
+impl<T> Default for Tracker<T> {
+    fn default() -> Self {
+        Self {
+            last: Vec::new(),
+            shown: Vec::new(),
+            by_key: Map::default(),
+            last_opaque: Vec::new(),
+            frames: VecDeque::new(),
+            size: None,
+            clear: None,
+            instances: Map::default(),
+        }
+    }
+}
+
+/// What a frame draws: the damage, and over it each element to draw,
+/// bottom first, with the rectangles it is drawn over; the clear color
+/// under the rectangles no element covers opaque.
+#[derive(Debug)]
+pub struct Drawn<'a, T> {
+    pub damage: Vec<Rect>,
+    pub draws: Vec<(&'a Element<T>, Vec<Rect>)>,
+    pub clear: Vec<Rect>,
+}
+
+impl<T> Drawn<'_, T> {
+    pub fn is_empty(&self) -> bool {
+        self.damage.is_empty()
+    }
+}
+
+impl<T: Image> Tracker<T> {
+    /// Forgets what was drawn, so the next frame draws everything: for a
+    /// frame that failed to draw after it was planned.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Plans a frame of `elements`, topmost first, on an output `size`
+    /// large whose buffer showed what was drawn `age` frames ago (none for
+    /// a buffer never drawn into), cleared to `clear` where nothing is.
+    /// The elements are kept to compare the next frame with.
+    pub fn frame(
+        &mut self,
+        elements: Vec<Element<T>>,
+        size: Size<i32, Physical>,
+        age: usize,
+        clear: [f32; 4],
+    ) -> Drawn<'_, T> {
+        let output = Rect::from_size(size);
+        let (mut damage, opaque, shown) = self.compared(&elements, output);
+        let clear_bits = clear.map(f32::to_bits);
+        if self.size != Some(size) || self.clear != Some(clear_bits) {
+            damage = vec![output];
+        }
+        damage.retain_mut(|rect| rect.intersection(output).map(|on| *rect = on).is_some());
+        let total = if age == 0 || self.frames.len() + 1 < age {
+            vec![output]
+        } else {
+            let older = self.frames.iter().take(age - 1).flatten().copied();
+            shaped(damage.iter().copied().chain(older).collect(), output)
+        };
+
+        self.size = Some(size);
+        self.clear = Some(clear_bits);
+        self.last_opaque.clone_from(&opaque);
+        self.last = elements;
+        self.by_key.clear();
+        self.by_key.extend(
+            shown
+                .iter()
+                .enumerate()
+                .map(|(rank, shown)| (shown.key, rank)),
+        );
+        self.shown = shown;
+        if total.is_empty() {
+            return Drawn {
+                damage: total,
+                draws: Vec::new(),
+                clear: Vec::new(),
+            };
+        }
+        self.frames.push_front(damage);
+        self.frames.truncate(KEPT_FRAMES);
+        let last = &self.last;
+        let draws = self
+            .shown
+            .iter()
+            .rev()
+            .filter_map(|shown| {
+                let over = intersected(&total, &shown.visible);
+                (!over.is_empty()).then(|| (&last[shown.at], over))
+            })
+            .collect();
+        let clear = Rect::subtract_rects_many(total.clone(), opaque);
+        Drawn {
+            damage: total,
+            draws,
+            clear,
+        }
+    }
+
+    fn compared(
+        &mut self,
+        elements: &[Element<T>],
+        output: Rect,
+    ) -> (Vec<Rect>, Vec<Rect>, Vec<Shown>) {
+        let mut damage = Vec::new();
+        let mut opaque: Vec<Rect> = Vec::new();
+        let mut shown: Vec<Shown> = Vec::with_capacity(elements.len());
+        // Where each shown element was among the last shown, if it was.
+        let mut was: Vec<Option<usize>> = Vec::with_capacity(elements.len());
+        self.instances.clear();
+        for (at, element) in elements.iter().enumerate() {
+            let instance = self.instances.entry(element.id).or_insert(0);
+            let key = (element.id, *instance);
+            *instance += 1;
+            let Some(on) = element.geometry.intersection(output) else {
+                continue;
+            };
+            let visible = if opaque.is_empty() {
+                vec![on]
+            } else {
+                Rect::subtract_rects_many(vec![on], opaque.iter().copied())
+            };
+            if visible.is_empty() {
+                continue;
+            }
+            let count = count_of(element);
+            let rank = self.by_key.get(&key).copied();
+            match rank.map(|rank| (&self.shown[rank], &self.last[self.shown[rank].at])) {
+                Some((kept, before)) if element.same_as(before) => {
+                    if count != kept.count {
+                        damage.extend(
+                            kept.count
+                                .and_then(|count| element.content_damage(count))
+                                .unwrap_or_else(|| vec![element.geometry]),
+                        );
+                    }
+                }
+                Some((_, before)) => damage.extend([element.geometry, before.geometry]),
+                None => damage.push(element.geometry),
+            }
+            opaque.extend(
+                element
+                    .opaque
+                    .iter()
+                    .filter_map(|rect| rect.intersection(output)),
+            );
+            was.push(rank);
+            shown.push(Shown {
+                at,
+                key,
+                count,
+                visible,
+            });
+        }
+        damage.extend(reordered(&was, elements, &shown));
+        let mut showing = vec![false; self.shown.len()];
+        for rank in was.iter().flatten() {
+            showing[*rank] = true;
+        }
+        damage.extend(
+            self.shown
+                .iter()
+                .zip(showing)
+                .filter(|(_, showing)| !showing)
+                .map(|(gone, _)| self.last[gone.at].geometry),
+        );
+        damage.extend(Rect::subtract_rects_many(
+            self.last_opaque.iter().copied(),
+            opaque.iter().copied(),
+        ));
+        (damage, opaque, shown)
+    }
+}
+
+fn reordered<T>(was: &[Option<usize>], elements: &[Element<T>], shown: &[Shown]) -> Vec<Rect> {
+    // Kept in order, as nearly every frame is: nothing swapped.
+    if was.iter().flatten().is_sorted() {
+        return Vec::new();
+    }
+    let mut damage = Vec::new();
+    for (above, top) in shown.iter().enumerate() {
+        let Some(top_was) = was[above] else {
+            continue;
+        };
+        for (below, under) in shown.iter().enumerate().skip(above + 1) {
+            if was[below].is_some_and(|under_was| under_was < top_was)
+                && let Some(overlap) = elements[top.at]
+                    .geometry
+                    .intersection(elements[under.at].geometry)
+            {
+                damage.push(overlap);
+            }
+        }
+    }
+    damage
+}
+
+fn count_of<T: Image>(element: &Element<T>) -> Option<u64> {
+    Some(element.draw.sampled()?.content.as_ref()?.count)
+}
+
+fn intersected(a: &[Rect], b: &[Rect]) -> Vec<Rect> {
+    a.iter()
+        .flat_map(|a| b.iter().filter_map(move |b| a.intersection(*b)))
+        .collect()
+}
+
+fn shaped(mut rects: Vec<Rect>, output: Rect) -> Vec<Rect> {
+    rects.retain_mut(|rect| match rect.intersection(output) {
+        Some(on) => {
+            *rect = on;
+            true
+        }
+        None => false,
+    });
+    rects.sort_by_key(|rect| std::cmp::Reverse(rect.size.w * rect.size.h));
+    let mut kept: Vec<Rect> = Vec::with_capacity(rects.len());
+    for rect in rects {
+        if !kept.iter().any(|bigger| bigger.contains_rect(rect)) {
+            kept.push(rect);
+        }
+    }
+    if kept.len() > MOST_RECTS {
+        let around = kept.iter().copied().reduce(Rect::merge).unwrap_or(output);
+        return vec![around];
+    }
+    // Apart, as each is drawn over on its own: where two overlapped, what is
+    // translucent would be blended in twice.
+    let mut apart: Vec<Rect> = Vec::with_capacity(kept.len());
+    for rect in kept {
+        let new = Rect::subtract_rects_many(vec![rect], apart.iter().copied());
+        apart.extend(new);
+    }
+    apart
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use smithay::utils::{Buffer, Point};
+
+    use super::*;
+    use crate::scene::{
+        Content, Draw, History,
+        tests::{Picture, rect, texture},
+    };
+
+    const SIZE: (i32, i32) = (100, 100);
+    const CLEAR: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+
+    fn solid(id: Id, geometry: Rect, color: f32) -> Element<Picture> {
+        Element::new(id, geometry, Draw::Solid([color, 0.0, 0.0, 1.0]))
+    }
+
+    fn opaque(mut element: Element<Picture>) -> Element<Picture> {
+        element.opaque = vec![element.geometry];
+        element
+    }
+
+    fn frame(tracker: &mut Tracker<Picture>, elements: &[Element<Picture>]) -> Vec<Rect> {
+        tracker
+            .frame(elements.to_vec(), Size::from(SIZE), 1, CLEAR)
+            .damage
+    }
+
+    fn whole() -> Vec<Rect> {
+        vec![rect(0, 0, 100, 100)]
+    }
+
+    #[test]
+    fn the_first_frame_and_an_unknown_buffer_draw_everything() {
+        let mut tracker = Tracker::default();
+        let element = solid(Id::new(), rect(10, 10, 10, 10), 1.0);
+        assert_eq!(frame(&mut tracker, std::slice::from_ref(&element)), whole());
+        let drawn = tracker.frame(vec![element], Size::from(SIZE), 0, CLEAR);
+        assert_eq!(drawn.damage, whole());
+    }
+
+    #[test]
+    fn nothing_changed_draws_nothing() {
+        let mut tracker = Tracker::default();
+        let elements = [solid(Id::new(), rect(10, 10, 10, 10), 1.0)];
+        frame(&mut tracker, &elements);
+        let drawn = tracker.frame(elements.to_vec(), Size::from(SIZE), 1, CLEAR);
+        assert!(drawn.is_empty());
+        assert!(drawn.draws.is_empty());
+    }
+
+    #[test]
+    fn an_element_drawn_differently_damages_where_it_is_without_saying_so() {
+        let mut tracker = Tracker::default();
+        let id = Id::new();
+        frame(&mut tracker, &[solid(id, rect(10, 10, 10, 10), 1.0)]);
+        assert_eq!(
+            frame(&mut tracker, &[solid(id, rect(10, 10, 10, 10), 0.5)]),
+            vec![rect(10, 10, 10, 10)]
+        );
+        let mut faded = solid(id, rect(10, 10, 10, 10), 0.5);
+        faded.alpha = 0.9;
+        assert_eq!(frame(&mut tracker, &[faded]), vec![rect(10, 10, 10, 10)]);
+    }
+
+    #[test]
+    fn a_moved_element_damages_where_it_was_and_where_it_is() {
+        let mut tracker = Tracker::default();
+        let id = Id::new();
+        frame(&mut tracker, &[solid(id, rect(10, 10, 10, 10), 1.0)]);
+        let mut damage = frame(&mut tracker, &[solid(id, rect(50, 50, 10, 10), 1.0)]);
+        damage.sort_by_key(|rect| rect.loc.x);
+        assert_eq!(damage, vec![rect(10, 10, 10, 10), rect(50, 50, 10, 10)]);
+    }
+
+    #[test]
+    fn an_element_gone_damages_where_it_was() {
+        let mut tracker = Tracker::default();
+        let (a, b) = (Id::new(), Id::new());
+        frame(
+            &mut tracker,
+            &[
+                solid(a, rect(10, 10, 10, 10), 1.0),
+                solid(b, rect(60, 60, 5, 5), 1.0),
+            ],
+        );
+        assert_eq!(
+            frame(&mut tracker, &[solid(a, rect(10, 10, 10, 10), 1.0)]),
+            vec![rect(60, 60, 5, 5)]
+        );
+    }
+
+    #[test]
+    fn content_drawn_into_in_place_damages_only_where_it_changed() {
+        let mut tracker = Tracker::default();
+        let id = Id::new();
+        let history = Rc::new(History::default());
+        history.changed(vec![]);
+        let image = Picture(1, (40, 40));
+        let element = |history: &Rc<History>| {
+            Element::new(
+                id,
+                rect(0, 0, 40, 40),
+                texture(image.clone(), Some(Content::of(history))),
+            )
+        };
+        frame(&mut tracker, &[element(&history)]);
+        history.changed(vec![Rectangle::<i32, Buffer>::new(
+            Point::from((5, 5)),
+            Size::from((2, 3)),
+        )]);
+        assert_eq!(
+            frame(&mut tracker, &[element(&history)]),
+            vec![rect(5, 5, 2, 3)]
+        );
+        for _ in 0..20 {
+            history.changed(vec![]);
+        }
+        assert_eq!(
+            frame(&mut tracker, &[element(&history)]),
+            vec![rect(0, 0, 40, 40)],
+            "changes longer ago than kept damage all of it"
+        );
+    }
+
+    #[test]
+    fn what_is_hidden_under_an_opaque_element_is_not_drawn_nor_damages() {
+        let mut tracker = Tracker::default();
+        let (top, under) = (Id::new(), Id::new());
+        let cover = opaque(solid(top, rect(0, 0, 50, 50), 1.0));
+        frame(
+            &mut tracker,
+            &[cover.clone(), solid(under, rect(10, 10, 10, 10), 1.0)],
+        );
+        assert!(
+            frame(
+                &mut tracker,
+                &[cover.clone(), solid(under, rect(10, 10, 10, 10), 0.2)]
+            )
+            .is_empty()
+        );
+        let alone = [cover];
+        let drawn = tracker.frame(alone.to_vec(), Size::from(SIZE), 0, CLEAR);
+        assert_eq!(drawn.draws.len(), 1);
+        assert!(
+            drawn
+                .clear
+                .iter()
+                .all(|rect| rect.intersection(rect_cover()).is_none())
+        );
+    }
+
+    fn rect_cover() -> Rect {
+        rect(0, 0, 50, 50)
+    }
+
+    #[test]
+    fn an_opaque_element_gone_uncovers_what_it_hid() {
+        let mut tracker = Tracker::default();
+        let (top, under) = (Id::new(), Id::new());
+        let below = solid(under, rect(10, 10, 10, 10), 1.0);
+        frame(
+            &mut tracker,
+            &[opaque(solid(top, rect(0, 0, 50, 50), 1.0)), below.clone()],
+        );
+        let damage = frame(&mut tracker, &[below]);
+        assert_eq!(damage, vec![rect(0, 0, 50, 50)]);
+    }
+
+    #[test]
+    fn two_overlapping_elements_swapped_damage_only_where_they_overlap() {
+        let mut tracker = Tracker::default();
+        let (a, b, far) = (Id::new(), Id::new(), Id::new());
+        let first = solid(a, rect(0, 0, 30, 30), 1.0);
+        let second = solid(b, rect(20, 20, 30, 30), 0.5);
+        let away = solid(far, rect(80, 80, 10, 10), 0.1);
+        frame(&mut tracker, &[first.clone(), second.clone(), away.clone()]);
+        assert_eq!(
+            frame(&mut tracker, &[second, first, away]),
+            vec![rect(20, 20, 10, 10)]
+        );
+    }
+
+    #[test]
+    fn an_element_added_on_top_leaves_those_under_it_alone() {
+        let mut tracker = Tracker::default();
+        let (a, b) = (Id::new(), Id::new());
+        let under = solid(a, rect(0, 0, 60, 60), 1.0);
+        frame(&mut tracker, std::slice::from_ref(&under));
+        assert_eq!(
+            frame(&mut tracker, &[solid(b, rect(70, 70, 10, 10), 1.0), under]),
+            vec![rect(70, 70, 10, 10)]
+        );
+    }
+
+    #[test]
+    fn an_old_buffer_gets_the_damage_of_every_frame_since_it_showed() {
+        let mut tracker = Tracker::default();
+        let id = Id::new();
+        frame(&mut tracker, &[solid(id, rect(0, 0, 10, 10), 1.0)]);
+        frame(&mut tracker, &[solid(id, rect(20, 0, 10, 10), 1.0)]);
+        let last = [solid(id, rect(40, 0, 10, 10), 1.0)];
+        let drawn = tracker.frame(last.to_vec(), Size::from(SIZE), 2, CLEAR);
+        let mut damage = drawn.damage;
+        damage.sort_by_key(|rect| rect.loc.x);
+        assert_eq!(
+            damage,
+            vec![rect(0, 0, 10, 10), rect(20, 0, 10, 10), rect(40, 0, 10, 10)]
+        );
+        let drawn = tracker.frame(last.to_vec(), Size::from(SIZE), 9, CLEAR);
+        assert_eq!(drawn.damage, whole(), "older than kept");
+    }
+
+    #[test]
+    fn a_new_size_or_clear_colour_draws_everything() {
+        let mut tracker = Tracker::default();
+        let elements = [solid(Id::new(), rect(0, 0, 10, 10), 1.0)];
+        frame(&mut tracker, &elements);
+        let drawn = tracker.frame(elements.to_vec(), Size::from(SIZE), 1, [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(drawn.damage, whole());
+        let drawn = tracker.frame(
+            elements.to_vec(),
+            Size::from((50, 50)),
+            1,
+            [1.0, 1.0, 1.0, 1.0],
+        );
+        assert_eq!(drawn.damage, vec![rect(0, 0, 50, 50)]);
+    }
+
+    #[test]
+    fn each_element_is_drawn_bottom_first_only_where_damaged_and_visible() {
+        let mut tracker = Tracker::default();
+        let (top, under) = (Id::new(), Id::new());
+        let cover = opaque(solid(top, rect(0, 0, 50, 100), 1.0));
+        let below = solid(under, rect(0, 0, 100, 100), 0.5);
+        let both = [cover, below];
+        let drawn = tracker.frame(both.to_vec(), Size::from(SIZE), 0, CLEAR);
+        assert_eq!(drawn.draws.len(), 2);
+        assert_eq!(drawn.draws[0].0.id, under);
+        assert_eq!(drawn.draws[0].1, vec![rect(50, 0, 50, 100)]);
+        assert_eq!(drawn.draws[1].0.id, top);
+    }
+
+    #[test]
+    fn the_same_element_drawn_twice_is_followed_as_two() {
+        let mut tracker = Tracker::default();
+        let id = Id::new();
+        frame(
+            &mut tracker,
+            &[
+                solid(id, rect(0, 0, 10, 10), 1.0),
+                solid(id, rect(50, 50, 10, 10), 1.0),
+            ],
+        );
+        assert_eq!(
+            frame(
+                &mut tracker,
+                &[
+                    solid(id, rect(0, 0, 10, 10), 1.0),
+                    solid(id, rect(60, 50, 10, 10), 1.0)
+                ]
+            )
+            .len(),
+            2,
+            "only the second instance moved"
+        );
+    }
+
+    #[test]
+    fn too_many_rectangles_become_the_one_around_them() {
+        let rects: Vec<Rect> = (0..40).map(|x| rect(x * 2, 0, 1, 1)).collect();
+        assert_eq!(shaped(rects, rect(0, 0, 100, 100)), vec![rect(0, 0, 79, 1)]);
+        let nested = vec![rect(0, 0, 10, 10), rect(2, 2, 3, 3)];
+        assert_eq!(
+            shaped(nested, rect(0, 0, 100, 100)),
+            vec![rect(0, 0, 10, 10)]
+        );
+    }
+
+    #[test]
+    fn damage_that_overlaps_is_drawn_over_once() {
+        let mut tracker = Tracker::default();
+        let moving = Id::new();
+        frame(&mut tracker, &[solid(moving, rect(10, 10, 30, 30), 1.0)]);
+        let damage = frame(&mut tracker, &[solid(moving, rect(20, 20, 30, 30), 1.0)]);
+        for (index, a) in damage.iter().enumerate() {
+            for b in &damage[index + 1..] {
+                assert!(!a.overlaps(*b), "{a:?} and {b:?} overlap");
+            }
+        }
+        let area: i32 = damage.iter().map(|rect| rect.size.w * rect.size.h).sum();
+        assert_eq!(
+            area,
+            30 * 30 * 2 - 20 * 20,
+            "the old and the new place, once"
+        );
+    }
+}

@@ -1,0 +1,376 @@
+//! What an output shows, as a list of plain draw data rebuilt every frame
+//! from the shell's state, topmost first, and what changed of it since a
+//! frame drawn before.
+
+#![expect(
+    dead_code,
+    unused_imports,
+    reason = "outputs draw through the scene once the Painter builds it"
+)]
+
+mod damage;
+mod draw;
+
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+use meridian_vulkan::Shader;
+use smithay::utils::{Buffer, Physical, Point, Rectangle, Size, Transform};
+
+pub use damage::{Drawn, Tracker};
+pub use draw::draw;
+pub(crate) use draw::{affine, instances, projection, texture_matrix};
+
+/// Identifies one thing drawn from frame to frame: a surface, a shadow, a
+/// titlebar. The same id may be drawn more than once in a frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Id(u64);
+
+impl Id {
+    pub fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl Default for Id {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A picture on the GPU, compared by which picture it is.
+pub trait Image: Clone {
+    fn same(&self, other: &Self) -> bool;
+    fn size(&self) -> Size<i32, Buffer>;
+    /// Whether its rows are stored bottom first.
+    fn y_inverted(&self) -> bool;
+}
+
+/// How many times a picture's content was drawn into, and where each time,
+/// the last few kept.
+#[derive(Debug, Default)]
+pub struct History {
+    changes: RefCell<VecDeque<Change>>,
+}
+
+type Change = (u64, Vec<Rectangle<i32, Buffer>>);
+
+/// The most changes a history keeps: a frame drawn longer ago than this
+/// many changes draws the whole picture again.
+const KEPT_CHANGES: usize = 16;
+
+impl History {
+    /// Notes that the content changed where `damage` says: the count it is
+    /// at now.
+    pub fn changed(&self, damage: Vec<Rectangle<i32, Buffer>>) -> u64 {
+        let mut changes = self.changes.borrow_mut();
+        let count = changes.back().map_or(1, |(count, _)| count + 1);
+        changes.push_back((count, damage));
+        if changes.len() > KEPT_CHANGES {
+            changes.pop_front();
+        }
+        count
+    }
+
+    /// The count of the last change, zero before any.
+    pub fn count(&self) -> u64 {
+        self.changes.borrow().back().map_or(0, |(count, _)| *count)
+    }
+
+    /// Where the content changed after it was at `count`; none when that
+    /// is longer ago than the history keeps.
+    pub fn since(&self, count: u64) -> Option<Vec<Rectangle<i32, Buffer>>> {
+        let changes = self.changes.borrow();
+        let now = changes.back().map_or(0, |(count, _)| *count);
+        if count >= now {
+            return Some(Vec::new());
+        }
+        let first = changes.front().map_or(now, |(count, _)| *count);
+        if count + 1 < first {
+            return None;
+        }
+        Some(
+            changes
+                .iter()
+                .filter(|(at, _)| *at > count)
+                .flat_map(|(_, damage)| damage.iter().copied())
+                .collect(),
+        )
+    }
+}
+
+/// A picture's content where it changes over time: its history and the
+/// count it was at when the element was made.
+#[derive(Debug, Clone)]
+pub struct Content {
+    pub history: Rc<History>,
+    pub count: u64,
+}
+
+impl Content {
+    pub fn of(history: &Rc<History>) -> Self {
+        Self {
+            history: Rc::clone(history),
+            count: history.count(),
+        }
+    }
+}
+
+/// A texture drawn over an element's geometry.
+#[derive(Debug, Clone)]
+pub struct Sampled<T> {
+    pub image: T,
+    /// The part of it drawn, in its pixels.
+    pub src: Rectangle<f64, Buffer>,
+    /// How its pixels are turned to be drawn.
+    pub transform: Transform,
+    /// Its content, where it changes while it stays the same texture: a
+    /// client's buffer drawn into again. None when it never changes.
+    pub content: Option<Content>,
+}
+
+impl<T: Image> Sampled<T> {
+    fn same_as(&self, other: &Self) -> bool {
+        self.image.same(&other.image) && self.src == other.src && self.transform == other.transform
+    }
+}
+
+/// What an effect shader draws from: a texture, or coordinates across `src`
+/// of a space `size` large, for a shape drawn from nothing.
+#[derive(Debug, Clone)]
+pub enum Input<T> {
+    Texture(Sampled<T>),
+    Space {
+        src: Rectangle<f64, Buffer>,
+        size: Size<i32, Buffer>,
+    },
+}
+
+/// What an element draws.
+#[derive(Debug, Clone)]
+pub enum Draw<T> {
+    Solid([f32; 4]),
+    Texture(Sampled<T>),
+    /// A shader with its parameters as its uniform block holds them.
+    Effect {
+        shader: &'static Shader,
+        params: Rc<[u8]>,
+        input: Input<T>,
+    },
+}
+
+impl<T: Image> Draw<T> {
+    fn same_as(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Solid(a), Self::Solid(b)) => a.map(f32::to_bits) == b.map(f32::to_bits),
+            (Self::Texture(a), Self::Texture(b)) => a.same_as(b),
+            (
+                Self::Effect {
+                    shader: a,
+                    params: a_params,
+                    input: a_input,
+                },
+                Self::Effect {
+                    shader: b,
+                    params: b_params,
+                    input: b_input,
+                },
+            ) => {
+                std::ptr::eq(*a, *b)
+                    && a_params == b_params
+                    && match (a_input, b_input) {
+                        (Input::Texture(a), Input::Texture(b)) => a.same_as(b),
+                        (
+                            Input::Space {
+                                src: a,
+                                size: a_size,
+                            },
+                            Input::Space {
+                                src: b,
+                                size: b_size,
+                            },
+                        ) => a == b && a_size == b_size,
+                        _ => false,
+                    }
+            }
+            _ => false,
+        }
+    }
+
+    fn sampled(&self) -> Option<&Sampled<T>> {
+        match self {
+            Self::Texture(sampled)
+            | Self::Effect {
+                input: Input::Texture(sampled),
+                ..
+            } => Some(sampled),
+            _ => None,
+        }
+    }
+}
+
+/// One thing drawn on an output.
+#[derive(Debug, Clone)]
+pub struct Element<T> {
+    pub id: Id,
+    /// Where it is drawn, in output pixels.
+    pub geometry: Rectangle<i32, Physical>,
+    pub draw: Draw<T>,
+    pub alpha: f32,
+    /// Where it covers what is under it whole, in output pixels.
+    pub opaque: Vec<Rectangle<i32, Physical>>,
+}
+
+impl<T: Image> Element<T> {
+    pub fn new(id: Id, geometry: Rectangle<i32, Physical>, draw: Draw<T>) -> Self {
+        Self {
+            id,
+            geometry,
+            draw,
+            alpha: 1.0,
+            opaque: Vec::new(),
+        }
+    }
+
+    fn same_as(&self, other: &Self) -> bool {
+        self.geometry == other.geometry
+            && self.alpha.to_bits() == other.alpha.to_bits()
+            && self.draw.same_as(&other.draw)
+    }
+
+    fn content_damage(&self, count: u64) -> Option<Vec<Rectangle<i32, Physical>>> {
+        let sampled = self.draw.sampled()?;
+        let content = sampled.content.as_ref()?;
+        let damage = content.history.since(count)?;
+        Some(
+            damage
+                .into_iter()
+                .filter_map(|rect| buffer_to_output(sampled, self.geometry, rect))
+                .collect(),
+        )
+    }
+}
+
+/// Where a rectangle of a texture's pixels lands in output pixels, drawn
+/// over `geometry`: through the inverse of the very matrix the texture is
+/// sampled with, so damage and drawing cannot disagree; grown by a texel
+/// where the drawing scales it, as the linear filter textures are drawn
+/// with reads the texels around each.
+fn buffer_to_output<T: Image>(
+    sampled: &Sampled<T>,
+    geometry: Rectangle<i32, Physical>,
+    rect: Rectangle<i32, Buffer>,
+) -> Option<Rectangle<i32, Physical>> {
+    let turned = sampled.transform.transform_size(sampled.src.size);
+    let scaled = (turned.w - f64::from(geometry.size.w)).abs() > f64::EPSILON
+        || (turned.h - f64::from(geometry.size.h)).abs() > f64::EPSILON;
+    let grow = i32::from(scaled);
+    let rect = Rectangle::<i32, Buffer>::new(
+        Point::from((rect.loc.x - grow, rect.loc.y - grow)),
+        Size::from((rect.size.w + 2 * grow, rect.size.h + 2 * grow)),
+    )
+    .to_f64()
+    .intersection(sampled.src)?;
+    let size = sampled.image.size().to_f64();
+    let to_texture = draw::sampling_matrix(sampled, geometry.size);
+    let to_local = to_texture.inverse();
+    let corners = [
+        (rect.loc.x, rect.loc.y),
+        (rect.loc.x + rect.size.w, rect.loc.y),
+        (rect.loc.x, rect.loc.y + rect.size.h),
+        (rect.loc.x + rect.size.w, rect.loc.y + rect.size.h),
+    ]
+    .map(|(x, y)| {
+        to_local.transform_point2(glam::Vec2::new((x / size.w) as f32, (y / size.h) as f32))
+    });
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for corner in corners {
+        x0 = x0.min(corner.x);
+        y0 = y0.min(corner.y);
+        x1 = x1.max(corner.x);
+        y1 = y1.max(corner.y);
+    }
+    // A hair inside a pixel edge is that edge, not the next pixel.
+    let (x0, y0) = ((x0 + 1e-3).floor() as i32, (y0 + 1e-3).floor() as i32);
+    let (x1, y1) = ((x1 - 1e-3).ceil() as i32, (y1 - 1e-3).ceil() as i32);
+    Rectangle::new(
+        Point::from((geometry.loc.x + x0, geometry.loc.y + y0)),
+        Size::from((x1 - x0, y1 - y0)),
+    )
+    .intersection(geometry)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// A picture that is only a number and a size, for what does not touch
+    /// the GPU.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct Picture(pub u32, pub (i32, i32));
+
+    impl Image for Picture {
+        fn same(&self, other: &Self) -> bool {
+            self == other
+        }
+
+        fn size(&self) -> Size<i32, Buffer> {
+            Size::from(self.1)
+        }
+
+        fn y_inverted(&self) -> bool {
+            false
+        }
+    }
+
+    pub fn rect(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Physical> {
+        Rectangle::new(Point::from((x, y)), Size::from((w, h)))
+    }
+
+    pub fn texture(image: Picture, content: Option<Content>) -> Draw<Picture> {
+        let (w, h) = image.1;
+        Draw::Texture(Sampled {
+            src: Rectangle::from_size(Size::from((f64::from(w), f64::from(h)))),
+            image,
+            transform: Transform::Normal,
+            content,
+        })
+    }
+
+    #[test]
+    fn a_history_says_what_changed_since_a_count_while_it_keeps_it() {
+        let history = History::default();
+        assert_eq!(history.count(), 0);
+        let buffer = |x| Rectangle::<i32, Buffer>::new(Point::from((x, 0)), Size::from((1, 1)));
+        for x in 0..20 {
+            history.changed(vec![buffer(x)]);
+        }
+        assert_eq!(history.count(), 20);
+        assert_eq!(history.since(20), Some(Vec::new()));
+        assert_eq!(history.since(18), Some(vec![buffer(18), buffer(19)]));
+        assert_eq!(history.since(4), Some((4..20).map(buffer).collect()));
+        assert_eq!(history.since(3), None);
+    }
+
+    #[test]
+    fn a_change_of_a_texture_drawn_larger_lands_scaled_and_a_texel_wider() {
+        let draw = texture(Picture(1, (100, 50)), None);
+        let Draw::Texture(sampled) = draw else {
+            unreachable!()
+        };
+        let changed = Rectangle::<i32, Buffer>::new(Point::from((10, 10)), Size::from((10, 10)));
+        assert_eq!(
+            buffer_to_output(&sampled, rect(0, 0, 200, 100), changed),
+            Some(rect(18, 18, 24, 24))
+        );
+        assert_eq!(
+            buffer_to_output(&sampled, rect(5, 5, 100, 50), changed),
+            Some(rect(15, 15, 10, 10))
+        );
+    }
+}
