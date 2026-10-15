@@ -13,7 +13,7 @@ use super::{
     Dock, STACK_KEY,
     items::{BADGE_SIZE, Item, Kind},
 };
-use crate::apps::open_uri;
+use crate::{apps::open_uri, menu};
 
 const SHOWN_FILES: usize = 24;
 const REREAD_MSEC: u64 = 300;
@@ -268,6 +268,7 @@ impl Dock {
         for cell in &cells {
             glass.make_while(cell, Corners::Radius(10), meridian_glass::lit);
         }
+        menu::glass_tooltips(glass, column.upcast_ref());
     }
 
     pub(super) fn open_or_remove_stack(&self, key: &str, open: bool) {
