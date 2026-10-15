@@ -1,15 +1,17 @@
-//! The same scenes drawn with GLES and with Vulkan, which must show the
-//! same pixels but for rounding: windows with their frames and shadows,
-//! glass, the overview, color conversion, the color picker's loupe and a
-//! scaled output.
+//! Scenes drawn as the pictures stored beside this file show them, but for
+//! rounding: windows with their frames and shadows, glass, the overview,
+//! color conversion, the color picker's loupe, Alt+Tab's switcher, and
+//! outputs scaled and turned. The pictures were drawn by the GLES renderer
+//! Meridian had before; with `MERIDIAN_WRITE_PICTURES` set, each scene's
+//! picture is written anew from what is drawn now.
 
 mod support;
 
-use meridian::{
-    config::RendererKind,
-    control::{Image, Request, Switch},
-};
+use std::path::PathBuf;
+
+use meridian::control::{Image, KeyAction, Request, Switch};
 use smithay::utils::Size;
+use wayland_client::protocol::wl_output::Transform;
 
 use support::{
     Session, Solid, displays,
@@ -23,9 +25,8 @@ const MOST: u8 = 40;
 
 type Scene = fn(&Session) -> Vec<Running>;
 
-fn shot(renderer: RendererKind, scene: Scene) -> Image {
+fn shot(scene: Scene) -> Image {
     let session = Session::configured(|config| {
-        config.renderer = renderer;
         config.output_size = Some(Size::from((800, 500)));
     });
     let _clients = scene(&session);
@@ -33,14 +34,57 @@ fn shot(renderer: RendererKind, scene: Scene) -> Image {
     session.screenshot()
 }
 
-fn same_on_both(name: &str, scene: Scene) {
-    let gles = shot(RendererKind::Gles, scene);
-    let vulkan = shot(RendererKind::Vulkan, scene);
-    assert_eq!((gles.width, gles.height), (vulkan.width, vulkan.height));
-    let differences: Vec<u8> = gles
+fn picture_path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/pictures")
+        .join(format!("{name}.png"))
+}
+
+fn read_picture(name: &str) -> Image {
+    let path = picture_path(name);
+    let file =
+        std::fs::File::open(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    let mut reader = png::Decoder::new(std::io::BufReader::new(file))
+        .read_info()
+        .expect("a PNG");
+    let mut pixels = vec![0; reader.output_buffer_size().expect("a size")];
+    let info = reader
+        .next_frame(&mut pixels)
+        .expect("the picture's pixels");
+    assert_eq!(info.color_type, png::ColorType::Rgba, "{}", path.display());
+    pixels.truncate(info.buffer_size());
+    Image {
+        width: info.width,
+        height: info.height,
+        pixels,
+    }
+}
+
+fn opaque(image: &Image) -> impl Fn(u32, u32) -> [u8; 4] + '_ {
+    move |x, y| {
+        let at = ((y * image.width + x) * 4) as usize;
+        [
+            image.pixels[at],
+            image.pixels[at + 1],
+            image.pixels[at + 2],
+            255,
+        ]
+    }
+}
+
+fn same_as_picture(name: &str, scene: Scene) {
+    let drawn = shot(scene);
+    let (width, height) = (drawn.width, drawn.height);
+    if std::env::var_os("MERIDIAN_WRITE_PICTURES").is_some() {
+        support::write_png(&picture_path(name), width, height, opaque(&drawn));
+        return;
+    }
+    let picture = read_picture(name);
+    assert_eq!((picture.width, picture.height), (width, height));
+    let differences: Vec<u8> = picture
         .pixels
         .chunks_exact(4)
-        .zip(vulkan.pixels.chunks_exact(4))
+        .zip(drawn.pixels.chunks_exact(4))
         .map(|(a, b)| {
             a[..3]
                 .iter()
@@ -55,19 +99,14 @@ fn same_on_both(name: &str, scene: Scene) {
     if most <= MOST && off * 1000 <= differences.len() * EDGES {
         return;
     }
-    let directory = std::env::temp_dir().join("meridian-renderers");
+    let directory = std::env::temp_dir().join("meridian-pictures");
     std::fs::create_dir_all(&directory).expect("a directory for the pictures");
-    let (width, height) = (gles.width, gles.height);
-    let at = |x: u32, y: u32| ((y * width + x) * 4) as usize;
-    for (suffix, image) in [("gles", &gles), ("vulkan", &vulkan)] {
+    for (suffix, image) in [("stored", &picture), ("drawn", &drawn)] {
         support::write_png(
             &directory.join(format!("{name}-{suffix}.png")),
             width,
             height,
-            |x, y| {
-                let pixel = &image.pixels[at(x, y)..at(x, y) + 3];
-                [pixel[0], pixel[1], pixel[2], 255]
-            },
+            opaque(image),
         );
     }
     support::write_png(
@@ -172,32 +211,60 @@ fn scaled(session: &Session) -> Vec<Running> {
     windows(session)
 }
 
+fn switcher(session: &Session) -> Vec<Running> {
+    session.change_settings(|desktop| desktop.glass = true);
+    let clients = windows(session);
+    session.settle();
+    session.key("Alt_L", KeyAction::Press);
+    session.key("Tab", KeyAction::Tap);
+    clients
+}
+
+fn rotated(session: &Session) -> Vec<Running> {
+    let ask = displays::Ask {
+        transform: Some(Transform::_90),
+        ..displays::Ask::default()
+    };
+    displays::configure(session.connect(), "HEADLESS-1", &ask, false);
+    windows(session)
+}
+
 #[test]
 fn windows_frames_and_shadows_match() {
-    same_on_both("windows", windows);
+    same_as_picture("windows", windows);
 }
 
 #[test]
 fn glass_matches() {
-    same_on_both("glass", glass);
+    same_as_picture("glass", glass);
 }
 
 #[test]
 fn the_overview_matches() {
-    same_on_both("overview", overview);
+    same_as_picture("overview", overview);
 }
 
 #[test]
 fn colour_conversion_matches() {
-    same_on_both("converted", converted);
+    same_as_picture("converted", converted);
 }
 
 #[test]
 fn the_loupe_matches() {
-    same_on_both("loupe", loupe);
+    same_as_picture("loupe", loupe);
 }
 
 #[test]
 fn a_scaled_output_matches() {
-    same_on_both("scaled", scaled);
+    same_as_picture("scaled", scaled);
+}
+
+#[test]
+fn the_switcher_matches() {
+    same_as_picture("switcher", switcher);
+}
+
+#[test]
+fn a_rotated_output_matches() {
+    same_as_picture("rotated", rotated);
 }
