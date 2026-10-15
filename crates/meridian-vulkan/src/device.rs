@@ -1,0 +1,356 @@
+//! The GPU a DRM node names, opened with what Meridian needs of it.
+
+#![expect(unsafe_code, reason = "Vulkan is called through raw function pointers")]
+
+use std::{
+    ffi::{CStr, c_char, c_void},
+    rc::Rc,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+use ash::{ext, khr, vk};
+
+use crate::{Called, VulkanError};
+
+const REQUIRED: [&CStr; 7] = [
+    ext::physical_device_drm::NAME,
+    khr::external_memory_fd::NAME,
+    ext::external_memory_dma_buf::NAME,
+    ext::image_drm_format_modifier::NAME,
+    ext::queue_family_foreign::NAME,
+    khr::external_semaphore_fd::NAME,
+    khr::external_fence_fd::NAME,
+];
+
+/// A queue and the family it is of.
+#[derive(Debug, Clone, Copy)]
+pub struct Queue {
+    pub family: u32,
+    pub queue: vk::Queue,
+}
+
+pub struct Device {
+    // Holds the loader loaded for as long as anything made through it: the
+    // instance and device are destroyed through its function pointers.
+    _entry: ash::Entry,
+    pub instance: ash::Instance,
+    pub physical: vk::PhysicalDevice,
+    pub device: ash::Device,
+    /// Draws, computes and copies.
+    pub graphics: Queue,
+    /// Whether the queues were made at high priority, ahead of apps.
+    pub prioritized: bool,
+    memory: vk::PhysicalDeviceMemoryProperties,
+    pub memory_fd: khr::external_memory_fd::Device,
+    validation: Option<Validation>,
+}
+
+const VALIDATION_LAYER: &CStr = c"VK_LAYER_KHRONOS_validation";
+
+struct Validation {
+    debug_utils: ext::debug_utils::Instance,
+    messenger: vk::DebugUtilsMessengerEXT,
+    // Boxed so the callback's pointer to it stays put.
+    errors: Box<AtomicUsize>,
+}
+
+unsafe extern "system" fn validated(
+    severity: vk::DebugUtilsMessageSeverityFlagsEXT,
+    _: vk::DebugUtilsMessageTypeFlagsEXT,
+    data: *const vk::DebugUtilsMessengerCallbackDataEXT<'_>,
+    errors: *mut c_void,
+) -> vk::Bool32 {
+    // SAFETY: the layer hands a valid message for the call, and the counter
+    // the messenger was made with, which outlives it.
+    let (message, errors) = unsafe {
+        (
+            (*data).message_as_c_str().unwrap_or_default(),
+            &*errors.cast::<AtomicUsize>(),
+        )
+    };
+    let message = message.to_string_lossy();
+    if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::ERROR) {
+        errors.fetch_add(1, Ordering::Relaxed);
+        tracing::error!("{message}");
+    } else {
+        tracing::warn!("{message}");
+    }
+    vk::FALSE
+}
+
+fn messenger_info(errors: &AtomicUsize) -> vk::DebugUtilsMessengerCreateInfoEXT<'static> {
+    vk::DebugUtilsMessengerCreateInfoEXT::default()
+        .message_severity(
+            vk::DebugUtilsMessageSeverityFlagsEXT::ERROR
+                | vk::DebugUtilsMessageSeverityFlagsEXT::WARNING,
+        )
+        .message_type(
+            vk::DebugUtilsMessageTypeFlagsEXT::VALIDATION
+                | vk::DebugUtilsMessageTypeFlagsEXT::PERFORMANCE,
+        )
+        .pfn_user_callback(Some(validated))
+        .user_data(std::ptr::from_ref(errors).cast_mut().cast())
+}
+
+fn has(extensions: &[vk::ExtensionProperties], name: &CStr) -> bool {
+    extensions
+        .iter()
+        .any(|extension| extension.extension_name_as_c_str() == Ok(name))
+}
+
+impl Device {
+    /// The GPU of DRM node `node`, its primary or its render node, as the
+    /// kernel numbers them (`st_rdev`). With `validate`, every call is
+    /// checked by the validation layer, synchronization too, when it is
+    /// installed.
+    ///
+    /// # Errors
+    /// When there is no Vulkan, no Vulkan device for the node, or it lacks
+    /// what Meridian needs.
+    pub fn open(node: u64, validate: bool) -> Result<Rc<Self>, VulkanError> {
+        // SAFETY: the entry is kept in the device, so the loader stays
+        // loaded until everything made through it is destroyed.
+        let entry = unsafe { ash::Entry::load() }
+            .map_err(|error| VulkanError::NoVulkan(error.to_string()))?;
+        let validate = validate && {
+            // SAFETY: the entry is loaded.
+            let layers = unsafe { entry.enumerate_instance_layer_properties() }.unwrap_or_default();
+            let found = layers
+                .iter()
+                .any(|layer| layer.layer_name_as_c_str() == Ok(VALIDATION_LAYER));
+            if !found {
+                tracing::warn!("the Vulkan validation layer is not installed");
+            }
+            found
+        };
+        let errors = Box::new(AtomicUsize::new(0));
+        let application = vk::ApplicationInfo::default()
+            .application_name(c"meridian")
+            .api_version(vk::API_VERSION_1_3);
+        let layers = [VALIDATION_LAYER.as_ptr()];
+        let extensions = [ext::debug_utils::NAME.as_ptr()];
+        let on = vk::TRUE;
+        let settings = [vk::LayerSettingEXT {
+            p_layer_name: VALIDATION_LAYER.as_ptr(),
+            p_setting_name: c"validate_sync".as_ptr(),
+            ty: vk::LayerSettingTypeEXT::BOOL32,
+            value_count: 1,
+            p_values: std::ptr::from_ref(&on).cast(),
+            ..Default::default()
+        }];
+        let mut layer_settings = vk::LayerSettingsCreateInfoEXT::default().settings(&settings);
+        let mut messenger = messenger_info(&errors);
+        let mut info = vk::InstanceCreateInfo::default().application_info(&application);
+        if validate {
+            info = info
+                .enabled_layer_names(&layers)
+                .enabled_extension_names(&extensions)
+                .push_next(&mut layer_settings)
+                .push_next(&mut messenger);
+        }
+        // SAFETY: the create info and its chain live through the call.
+        let instance = unsafe { entry.create_instance(&info, None) }
+            .map_err(|error| VulkanError::NoVulkan(error.to_string()))?;
+        let validation = validate
+            .then(|| {
+                let debug_utils = ext::debug_utils::Instance::new(&entry, &instance);
+                // SAFETY: the info is valid for the call; the counter it
+                // points to is kept with the messenger.
+                unsafe { debug_utils.create_debug_utils_messenger(&messenger_info(&errors), None) }
+                    .ok()
+                    .map(|messenger| Validation {
+                        debug_utils,
+                        messenger,
+                        errors,
+                    })
+            })
+            .flatten();
+        match Self::on(&instance, node) {
+            Ok((physical, device, graphics, prioritized)) => {
+                // SAFETY: the device comes from this instance.
+                let memory = unsafe { instance.get_physical_device_memory_properties(physical) };
+                let memory_fd = khr::external_memory_fd::Device::new(&instance, &device);
+                Ok(Rc::new(Self {
+                    _entry: entry,
+                    instance,
+                    physical,
+                    device,
+                    graphics,
+                    prioritized,
+                    memory,
+                    memory_fd,
+                    validation,
+                }))
+            }
+            Err(error) => {
+                // SAFETY: nothing else was made with it; the entry is still
+                // here, so the loader is too.
+                unsafe {
+                    if let Some(validation) = &validation {
+                        validation
+                            .debug_utils
+                            .destroy_debug_utils_messenger(validation.messenger, None);
+                    }
+                    instance.destroy_instance(None);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// How many errors the validation layer found so far, none when it is
+    /// off.
+    pub fn validation_errors(&self) -> usize {
+        self.validation
+            .as_ref()
+            .map_or(0, |validation| validation.errors.load(Ordering::Relaxed))
+    }
+
+    fn on(
+        instance: &ash::Instance,
+        node: u64,
+    ) -> Result<(vk::PhysicalDevice, ash::Device, Queue, bool), VulkanError> {
+        let wanted = (
+            i64::from(rustix::fs::major(node)),
+            i64::from(rustix::fs::minor(node)),
+        );
+        // SAFETY: the instance is alive.
+        let physicals =
+            unsafe { instance.enumerate_physical_devices() }.called("listing the GPUs")?;
+        let (physical, extensions) = physicals
+            .into_iter()
+            .find_map(|physical| {
+                // SAFETY: the device comes from this instance.
+                let extensions =
+                    unsafe { instance.enumerate_device_extension_properties(physical) }.ok()?;
+                if !has(&extensions, ext::physical_device_drm::NAME) {
+                    return None;
+                }
+                let mut drm = vk::PhysicalDeviceDrmPropertiesEXT::default();
+                let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut drm);
+                // SAFETY: the chain is valid for the call.
+                unsafe { instance.get_physical_device_properties2(physical, &mut properties) };
+                let render =
+                    drm.has_render == vk::TRUE && (drm.render_major, drm.render_minor) == wanted;
+                let primary =
+                    drm.has_primary == vk::TRUE && (drm.primary_major, drm.primary_minor) == wanted;
+                (render || primary).then_some((physical, extensions))
+            })
+            .ok_or(VulkanError::NoDevice(node))?;
+        // SAFETY: the device comes from this instance.
+        let version = unsafe { instance.get_physical_device_properties(physical) }.api_version;
+        if version < vk::API_VERSION_1_3 {
+            return Err(VulkanError::Missing("Vulkan 1.3"));
+        }
+        if let Some(missing) = REQUIRED.iter().find(|name| !has(&extensions, name)) {
+            return Err(VulkanError::Missing(
+                missing.to_str().unwrap_or("an extension"),
+            ));
+        }
+        // SAFETY: the device comes from this instance.
+        let families = unsafe { instance.get_physical_device_queue_family_properties(physical) };
+        let family = families
+            .iter()
+            .position(|family| {
+                family
+                    .queue_flags
+                    .contains(vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE)
+            })
+            .and_then(|index| u32::try_from(index).ok())
+            .ok_or(VulkanError::Missing("a graphics queue"))?;
+
+        let mut names: Vec<*const c_char> = REQUIRED.iter().map(|name| name.as_ptr()).collect();
+        let priority = has(&extensions, khr::global_priority::NAME);
+        if priority {
+            names.push(khr::global_priority::NAME.as_ptr());
+        }
+        let create = |high: bool| {
+            let priorities = [1.0];
+            let mut global = vk::DeviceQueueGlobalPriorityCreateInfoKHR::default()
+                .global_priority(vk::QueueGlobalPriorityKHR::HIGH);
+            let mut queue = vk::DeviceQueueCreateInfo::default()
+                .queue_family_index(family)
+                .queue_priorities(&priorities);
+            if high {
+                queue = queue.push_next(&mut global);
+            }
+            let queues = [queue];
+            let mut vulkan12 =
+                vk::PhysicalDeviceVulkan12Features::default().timeline_semaphore(true);
+            let mut vulkan13 = vk::PhysicalDeviceVulkan13Features::default()
+                .synchronization2(true)
+                .dynamic_rendering(true);
+            let mut features = vk::PhysicalDeviceFeatures2::default()
+                .push_next(&mut vulkan12)
+                .push_next(&mut vulkan13);
+            let info = vk::DeviceCreateInfo::default()
+                .queue_create_infos(&queues)
+                .enabled_extension_names(&names)
+                .push_next(&mut features);
+            // SAFETY: every name and chained struct lives through the call.
+            unsafe { instance.create_device(physical, &info, None) }
+        };
+        // High priority is the kernel's to grant; without the right to it,
+        // the device is made at the normal one.
+        let (device, prioritized) = match priority.then(|| create(true)) {
+            Some(Ok(device)) => (device, true),
+            Some(Err(vk::Result::ERROR_NOT_PERMITTED_KHR)) | None => {
+                (create(false).called("opening the GPU")?, false)
+            }
+            Some(Err(error)) => return Err(VulkanError::Call("opening the GPU", error)),
+        };
+        if !prioritized {
+            tracing::info!("drawing at the GPU's normal priority");
+        }
+        // SAFETY: the queue was asked for above.
+        let queue = unsafe { device.get_device_queue(family, 0) };
+        Ok((physical, device, Queue { family, queue }, prioritized))
+    }
+
+    /// The first memory type of `bits` with all of `flags`.
+    pub fn memory_type(&self, bits: u32, flags: vk::MemoryPropertyFlags) -> Option<u32> {
+        (0..self.memory.memory_type_count).find(|&index| {
+            bits & (1 << index) != 0
+                && self.memory.memory_types[index as usize]
+                    .property_flags
+                    .contains(flags)
+        })
+    }
+
+    /// Memory for `requirements`, with these properties.
+    ///
+    /// # Errors
+    /// When there is no such memory, or not enough of it.
+    pub fn allocate(
+        &self,
+        requirements: vk::MemoryRequirements,
+        flags: vk::MemoryPropertyFlags,
+        what: &'static str,
+    ) -> Result<vk::DeviceMemory, VulkanError> {
+        let index = self
+            .memory_type(requirements.memory_type_bits, flags)
+            .ok_or(VulkanError::NoMemory(what))?;
+        let info = vk::MemoryAllocateInfo::default()
+            .allocation_size(requirements.size)
+            .memory_type_index(index);
+        // SAFETY: the info is valid for the call.
+        unsafe { self.device.allocate_memory(&info, None) }.called(what)
+    }
+}
+
+impl Drop for Device {
+    fn drop(&mut self) {
+        // SAFETY: everything made on the device holds it alive, so it is all
+        // gone by now; the entry outlives this, as fields drop after.
+        unsafe {
+            let _ = self.device.device_wait_idle();
+            self.device.destroy_device(None);
+            if let Some(validation) = &self.validation {
+                validation
+                    .debug_utils
+                    .destroy_debug_utils_messenger(validation.messenger, None);
+            }
+            self.instance.destroy_instance(None);
+        }
+    }
+}

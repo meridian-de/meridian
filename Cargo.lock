@@ -2354,6 +2354,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-vulkan"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "gbm",
+ "rustix 1.1.5",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
 name = "meridian-watchdog"
 version = "0.1.0"
 dependencies = [

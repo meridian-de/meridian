@@ -1,0 +1,677 @@
+//! Images: the GPU's own, and dmabufs other processes and the display share
+//! with it.
+
+#![expect(unsafe_code, reason = "Vulkan is called through raw function pointers")]
+
+use std::{
+    cell::Cell,
+    os::fd::{AsRawFd, BorrowedFd, IntoRawFd, OwnedFd},
+    rc::Rc,
+};
+
+use ash::vk;
+
+use crate::{Called, Device, Format, VulkanError, format_of};
+
+/// One plane of a dmabuf, as its exporter describes it.
+#[derive(Debug, Clone, Copy)]
+pub struct Plane<'a> {
+    pub fd: BorrowedFd<'a>,
+    pub offset: u32,
+    pub stride: u32,
+}
+
+/// A buffer shared as dmabufs: its size, DRM format and modifier, and the
+/// planes the modifier lays it out in.
+#[derive(Debug, Clone, Copy)]
+pub struct Dmabuf<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub fourcc: u32,
+    pub modifier: u64,
+    pub planes: &'a [Plane<'a>],
+}
+
+pub fn color_range() -> vk::ImageSubresourceRange {
+    vk::ImageSubresourceRange::default()
+        .aspect_mask(vk::ImageAspectFlags::COLOR)
+        .level_count(1)
+        .layer_count(1)
+}
+
+fn view(
+    device: &ash::Device,
+    image: vk::Image,
+    format: Format,
+    usage: vk::ImageUsageFlags,
+    what: &'static str,
+) -> Result<vk::ImageView, VulkanError> {
+    let viewed = vk::ImageUsageFlags::SAMPLED
+        | vk::ImageUsageFlags::STORAGE
+        | vk::ImageUsageFlags::COLOR_ATTACHMENT;
+    if !usage.intersects(viewed) {
+        return Ok(vk::ImageView::null());
+    }
+    let info = vk::ImageViewCreateInfo::default()
+        .image(image)
+        .view_type(vk::ImageViewType::TYPE_2D)
+        .format(format.vk)
+        .components(format.components())
+        .subresource_range(color_range());
+    // SAFETY: the info is valid for the call.
+    unsafe { device.create_image_view(&info, None) }.called(what)
+}
+
+/// An image in memory of the GPU's own, tiled as the GPU likes best.
+pub struct Image {
+    device: Rc<Device>,
+    pub image: vk::Image,
+    memory: vk::DeviceMemory,
+    /// Null unless the image is drawn into or sampled.
+    pub view: vk::ImageView,
+    pub format: Format,
+    pub size: (u32, u32),
+    /// The layout the last command recorded on it left it in.
+    pub layout: Cell<vk::ImageLayout>,
+}
+
+impl Image {
+    /// # Errors
+    /// When Meridian does not draw `fourcc`, or the GPU cannot make it.
+    pub fn new(
+        device: &Rc<Device>,
+        fourcc: u32,
+        (width, height): (u32, u32),
+        usage: vk::ImageUsageFlags,
+    ) -> Result<Self, VulkanError> {
+        let format = format_of(fourcc).ok_or(VulkanError::Format(fourcc))?;
+        // An image larger than the format allows, or empty, is no error
+        // Vulkan reports: making one is undefined.
+        // SAFETY: the physical device comes from this instance.
+        let allowed = unsafe {
+            device.instance.get_physical_device_image_format_properties(
+                device.physical,
+                format.vk,
+                vk::ImageType::TYPE_2D,
+                vk::ImageTiling::OPTIMAL,
+                usage,
+                vk::ImageCreateFlags::empty(),
+            )
+        }
+        .called("asking what images the GPU makes")?
+        .max_extent;
+        if width == 0 || height == 0 || width > allowed.width || height > allowed.height {
+            return Err(VulkanError::Size(width, height));
+        }
+        let info = vk::ImageCreateInfo::default()
+            .image_type(vk::ImageType::TYPE_2D)
+            .format(format.vk)
+            .extent(vk::Extent3D {
+                width,
+                height,
+                depth: 1,
+            })
+            .mip_levels(1)
+            .array_layers(1)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .tiling(vk::ImageTiling::OPTIMAL)
+            .usage(usage)
+            .initial_layout(vk::ImageLayout::UNDEFINED);
+        let raw = &device.device;
+        // SAFETY: the info is valid for the call.
+        let image = unsafe { raw.create_image(&info, None) }.called("making an image")?;
+        // SAFETY: the image was just made.
+        let requirements = unsafe { raw.get_image_memory_requirements(image) };
+        let memory = match device.allocate(
+            requirements,
+            vk::MemoryPropertyFlags::DEVICE_LOCAL,
+            "an image",
+        ) {
+            Ok(memory) => memory,
+            Err(error) => {
+                // SAFETY: the image is not used.
+                unsafe { raw.destroy_image(image, None) };
+                return Err(error);
+            }
+        };
+        let mut made = Self {
+            device: Rc::clone(device),
+            image,
+            memory,
+            view: vk::ImageView::null(),
+            format,
+            size: (width, height),
+            layout: Cell::new(vk::ImageLayout::UNDEFINED),
+        };
+        // SAFETY: the memory was allocated for this image.
+        unsafe { raw.bind_image_memory(image, memory, 0) }.called("making an image")?;
+        made.view = view(raw, image, format, usage, "making an image")?;
+        Ok(made)
+    }
+}
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        let device = &self.device.device;
+        // SAFETY: whoever drops it waited for the GPU to be done with it; a
+        // null view is ignored.
+        unsafe {
+            device.destroy_image_view(self.view, None);
+            device.destroy_image(self.image, None);
+            device.free_memory(self.memory, None);
+        }
+    }
+}
+
+/// A dmabuf taken in as an image. Its memory is shared with the process
+/// that made it, so every use takes it over from that process
+/// (`QUEUE_FAMILY_FOREIGN_EXT`) and gives it back after.
+pub struct Imported {
+    device: Rc<Device>,
+    pub image: vk::Image,
+    memory: Vec<vk::DeviceMemory>,
+    /// Null unless the image is drawn into or sampled.
+    pub view: vk::ImageView,
+    pub format: Format,
+    pub size: (u32, u32),
+    pub modifier: u64,
+}
+
+/// The modifiers of `format` the GPU tiles images in, with how many memory
+/// planes each takes and what it can do with them.
+pub fn modifiers(device: &Device, format: vk::Format) -> Vec<vk::DrmFormatModifierProperties2EXT> {
+    let mut list = vk::DrmFormatModifierPropertiesList2EXT::default();
+    let mut properties = vk::FormatProperties2::default().push_next(&mut list);
+    // SAFETY: the chain is valid for the call; this one asks the count.
+    unsafe {
+        device.instance.get_physical_device_format_properties2(
+            device.physical,
+            format,
+            &mut properties,
+        );
+    }
+    let mut modifiers = vec![
+        vk::DrmFormatModifierProperties2EXT::default();
+        list.drm_format_modifier_count as usize
+    ];
+    let mut list = vk::DrmFormatModifierPropertiesList2EXT::default()
+        .drm_format_modifier_properties(&mut modifiers);
+    let mut properties = vk::FormatProperties2::default().push_next(&mut list);
+    // SAFETY: as above, with room for every modifier.
+    unsafe {
+        device.instance.get_physical_device_format_properties2(
+            device.physical,
+            format,
+            &mut properties,
+        );
+    }
+    let count = list.drm_format_modifier_count as usize;
+    modifiers.truncate(count);
+    modifiers
+}
+
+fn features_for(usage: vk::ImageUsageFlags) -> vk::FormatFeatureFlags2 {
+    let mut features = vk::FormatFeatureFlags2::empty();
+    if usage.contains(vk::ImageUsageFlags::SAMPLED) {
+        features |= vk::FormatFeatureFlags2::SAMPLED_IMAGE;
+    }
+    if usage.contains(vk::ImageUsageFlags::COLOR_ATTACHMENT) {
+        features |= vk::FormatFeatureFlags2::COLOR_ATTACHMENT;
+    }
+    if usage.contains(vk::ImageUsageFlags::TRANSFER_SRC) {
+        features |= vk::FormatFeatureFlags2::TRANSFER_SRC;
+    }
+    if usage.contains(vk::ImageUsageFlags::TRANSFER_DST) {
+        features |= vk::FormatFeatureFlags2::TRANSFER_DST;
+    }
+    features
+}
+
+/// Whether a dmabuf of `format` with `modifier` can be made an image of
+/// `usage` as large as `size`.
+pub fn importable(
+    device: &Device,
+    format: vk::Format,
+    modifier: u64,
+    usage: vk::ImageUsageFlags,
+    disjoint: bool,
+    (width, height): (u32, u32),
+) -> bool {
+    let mut drm = vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
+        .drm_format_modifier(modifier)
+        .sharing_mode(vk::SharingMode::EXCLUSIVE);
+    let mut external = vk::PhysicalDeviceExternalImageFormatInfo::default()
+        .handle_type(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
+    let flags = if disjoint {
+        vk::ImageCreateFlags::DISJOINT
+    } else {
+        vk::ImageCreateFlags::empty()
+    };
+    let info = vk::PhysicalDeviceImageFormatInfo2::default()
+        .format(format)
+        .ty(vk::ImageType::TYPE_2D)
+        .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
+        .usage(usage)
+        .flags(flags)
+        .push_next(&mut drm)
+        .push_next(&mut external);
+    let mut external_properties = vk::ExternalImageFormatProperties::default();
+    let mut properties = vk::ImageFormatProperties2::default().push_next(&mut external_properties);
+    // SAFETY: the chains are valid for the call.
+    let supported = unsafe {
+        device
+            .instance
+            .get_physical_device_image_format_properties2(device.physical, &info, &mut properties)
+    };
+    let extent = properties.image_format_properties.max_extent;
+    supported.is_ok()
+        && external_properties
+            .external_memory_properties
+            .external_memory_features
+            .contains(vk::ExternalMemoryFeatureFlags::IMPORTABLE)
+        && width <= extent.width
+        && height <= extent.height
+}
+
+fn one_file(planes: &[Plane<'_>]) -> bool {
+    let ids: Vec<Option<(u64, u64)>> = planes
+        .iter()
+        .map(|plane| {
+            rustix::fs::fstat(plane.fd)
+                .ok()
+                .map(|stat| (stat.st_dev, stat.st_ino))
+        })
+        .collect();
+    ids.first()
+        .is_some_and(|first| first.is_some() && ids.iter().all(|id| id == first))
+}
+
+fn check(
+    device: &Device,
+    dmabuf: &Dmabuf<'_>,
+    usage: vk::ImageUsageFlags,
+) -> Result<(Format, bool), VulkanError> {
+    let format = format_of(dmabuf.fourcc).ok_or(VulkanError::Format(dmabuf.fourcc))?;
+    let unimportable = || VulkanError::Unimportable(dmabuf.fourcc, dmabuf.modifier);
+    let planes = dmabuf.planes;
+    if planes.is_empty() || planes.len() > 4 {
+        return Err(VulkanError::Planes(planes.len()));
+    }
+    let modifier = modifiers(device, format.vk)
+        .into_iter()
+        .find(|modifier| modifier.drm_format_modifier == dmabuf.modifier)
+        .ok_or_else(unimportable)?;
+    if modifier.drm_format_modifier_plane_count as usize != planes.len() {
+        return Err(VulkanError::Planes(planes.len()));
+    }
+    let disjoint = planes.len() > 1 && !one_file(planes);
+    let needed = features_for(usage)
+        | if disjoint {
+            vk::FormatFeatureFlags2::DISJOINT
+        } else {
+            vk::FormatFeatureFlags2::empty()
+        };
+    if !modifier
+        .drm_format_modifier_tiling_features
+        .contains(needed)
+        || !importable(
+            device,
+            format.vk,
+            dmabuf.modifier,
+            usage,
+            disjoint,
+            (dmabuf.width, dmabuf.height),
+        )
+    {
+        return Err(unimportable());
+    }
+    Ok((format, disjoint))
+}
+
+impl Imported {
+    /// Takes `dmabuf` in, for `usage`.
+    ///
+    /// # Errors
+    /// When Meridian does not draw its format, or the GPU does not take it
+    /// with its modifier and planes.
+    pub fn new(
+        device: &Rc<Device>,
+        dmabuf: &Dmabuf<'_>,
+        usage: vk::ImageUsageFlags,
+    ) -> Result<Self, VulkanError> {
+        let (format, disjoint) = check(device, dmabuf, usage)?;
+        let planes = dmabuf.planes;
+        let layouts: Vec<vk::SubresourceLayout> = planes
+            .iter()
+            .map(|plane| vk::SubresourceLayout {
+                offset: u64::from(plane.offset),
+                row_pitch: u64::from(plane.stride),
+                ..Default::default()
+            })
+            .collect();
+        let mut explicit = vk::ImageDrmFormatModifierExplicitCreateInfoEXT::default()
+            .drm_format_modifier(dmabuf.modifier)
+            .plane_layouts(&layouts);
+        let mut external = vk::ExternalMemoryImageCreateInfo::default()
+            .handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
+        let info = vk::ImageCreateInfo::default()
+            .flags(if disjoint {
+                vk::ImageCreateFlags::DISJOINT
+            } else {
+                vk::ImageCreateFlags::empty()
+            })
+            .image_type(vk::ImageType::TYPE_2D)
+            .format(format.vk)
+            .extent(vk::Extent3D {
+                width: dmabuf.width,
+                height: dmabuf.height,
+                depth: 1,
+            })
+            .mip_levels(1)
+            .array_layers(1)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
+            .usage(usage)
+            .sharing_mode(vk::SharingMode::EXCLUSIVE)
+            .initial_layout(vk::ImageLayout::UNDEFINED)
+            .push_next(&mut explicit)
+            .push_next(&mut external);
+        let raw = &device.device;
+        // SAFETY: the info and its chain are valid for the call.
+        let image = unsafe { raw.create_image(&info, None) }.called("taking in a dmabuf")?;
+        let mut imported = Self {
+            device: Rc::clone(device),
+            image,
+            memory: Vec::new(),
+            view: vk::ImageView::null(),
+            format,
+            size: (dmabuf.width, dmabuf.height),
+            modifier: dmabuf.modifier,
+        };
+        // From here a failure drops `imported`, which lets go of what was
+        // made so far.
+        let memories = if disjoint { planes.len() } else { 1 };
+        let aspects = [
+            vk::ImageAspectFlags::MEMORY_PLANE_0_EXT,
+            vk::ImageAspectFlags::MEMORY_PLANE_1_EXT,
+            vk::ImageAspectFlags::MEMORY_PLANE_2_EXT,
+            vk::ImageAspectFlags::MEMORY_PLANE_3_EXT,
+        ];
+        let mut binds = Vec::with_capacity(memories);
+        for (plane, aspect) in planes.iter().zip(aspects).take(memories) {
+            let memory = imported.import_plane(plane.fd, disjoint.then_some(aspect))?;
+            imported.memory.push(memory);
+            binds.push((memory, aspect));
+        }
+        let mut plane_infos: Vec<vk::BindImagePlaneMemoryInfo> = binds
+            .iter()
+            .map(|&(_, aspect)| vk::BindImagePlaneMemoryInfo::default().plane_aspect(aspect))
+            .collect();
+        let infos: Vec<vk::BindImageMemoryInfo> = binds
+            .iter()
+            .zip(plane_infos.iter_mut())
+            .map(|(&(memory, _), plane)| {
+                let info = vk::BindImageMemoryInfo::default()
+                    .image(image)
+                    .memory(memory);
+                if disjoint {
+                    info.push_next(plane)
+                } else {
+                    info
+                }
+            })
+            .collect();
+        // SAFETY: each memory was imported for this image, or its plane.
+        unsafe { raw.bind_image_memory2(&infos) }.called("taking in a dmabuf")?;
+        imported.view = view(raw, image, format, usage, "taking in a dmabuf")?;
+        Ok(imported)
+    }
+
+    /// Records taking the image over from the process that shares it, into
+    /// `layout` for `access` at `stage`. What that process left is kept:
+    /// shared memory is in the general layout outside of Vulkan.
+    pub fn acquire(
+        &self,
+        buffer: vk::CommandBuffer,
+        layout: vk::ImageLayout,
+        stage: vk::PipelineStageFlags2,
+        access: vk::AccessFlags2,
+    ) {
+        let barrier = vk::ImageMemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::NONE)
+            .dst_stage_mask(stage)
+            .dst_access_mask(access)
+            .old_layout(vk::ImageLayout::GENERAL)
+            .new_layout(layout)
+            .src_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT)
+            .dst_queue_family_index(self.device.graphics.family)
+            .image(self.image)
+            .subresource_range(color_range());
+        self.barrier(buffer, barrier);
+    }
+
+    /// Records giving the image back after the commands before, which left
+    /// it in `layout` after `access` at `stage`.
+    pub fn release(
+        &self,
+        buffer: vk::CommandBuffer,
+        layout: vk::ImageLayout,
+        stage: vk::PipelineStageFlags2,
+        access: vk::AccessFlags2,
+    ) {
+        let barrier = vk::ImageMemoryBarrier2::default()
+            .src_stage_mask(stage)
+            .src_access_mask(access)
+            .dst_stage_mask(vk::PipelineStageFlags2::NONE)
+            .old_layout(layout)
+            .new_layout(vk::ImageLayout::GENERAL)
+            .src_queue_family_index(self.device.graphics.family)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT)
+            .image(self.image)
+            .subresource_range(color_range());
+        self.barrier(buffer, barrier);
+    }
+
+    fn barrier(&self, buffer: vk::CommandBuffer, barrier: vk::ImageMemoryBarrier2<'_>) {
+        let barriers = [barrier];
+        let dependency = vk::DependencyInfo::default().image_memory_barriers(&barriers);
+        // SAFETY: the buffer is recording, on the graphics queue's family.
+        unsafe {
+            self.device
+                .device
+                .cmd_pipeline_barrier2(buffer, &dependency);
+        };
+    }
+
+    fn import_plane(
+        &self,
+        fd: BorrowedFd<'_>,
+        aspect: Option<vk::ImageAspectFlags>,
+    ) -> Result<vk::DeviceMemory, VulkanError> {
+        let device = &self.device;
+        let raw = &device.device;
+        let owned: OwnedFd = fd.try_clone_to_owned().map_err(|_| {
+            VulkanError::Call("taking in a dmabuf", vk::Result::ERROR_TOO_MANY_OBJECTS)
+        })?;
+        let mut fd_properties = vk::MemoryFdPropertiesKHR::default();
+        // SAFETY: the descriptor is a dmabuf, open through the call.
+        unsafe {
+            device.memory_fd.get_memory_fd_properties(
+                vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT,
+                owned.as_raw_fd(),
+                &mut fd_properties,
+            )
+        }
+        .called("taking in a dmabuf")?;
+        let requirements = match aspect {
+            Some(aspect) => {
+                let mut plane =
+                    vk::ImagePlaneMemoryRequirementsInfo::default().plane_aspect(aspect);
+                let info = vk::ImageMemoryRequirementsInfo2::default()
+                    .image(self.image)
+                    .push_next(&mut plane);
+                let mut requirements = vk::MemoryRequirements2::default();
+                // SAFETY: the image is disjoint, so each plane has its own.
+                unsafe { raw.get_image_memory_requirements2(&info, &mut requirements) };
+                requirements.memory_requirements
+            }
+            // SAFETY: the image was just made.
+            None => unsafe { raw.get_image_memory_requirements(self.image) },
+        };
+        let index = device
+            .memory_type(
+                requirements.memory_type_bits & fd_properties.memory_type_bits,
+                vk::MemoryPropertyFlags::empty(),
+            )
+            .ok_or(VulkanError::NoMemory("a dmabuf"))?;
+        let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(self.image);
+        let mut import = vk::ImportMemoryFdInfoKHR::default()
+            .handle_type(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT)
+            .fd(owned.as_raw_fd());
+        let mut allocate = vk::MemoryAllocateInfo::default()
+            .allocation_size(requirements.size)
+            .memory_type_index(index)
+            .push_next(&mut import);
+        // A dedicated allocation names the whole image, which a disjoint
+        // plane is not.
+        if aspect.is_none() {
+            allocate = allocate.push_next(&mut dedicated);
+        }
+        // SAFETY: the chain is valid for the call. Vulkan owns the
+        // descriptor once the import succeeds, and only then.
+        let memory =
+            unsafe { raw.allocate_memory(&allocate, None) }.called("taking in a dmabuf")?;
+        let _ = owned.into_raw_fd();
+        Ok(memory)
+    }
+}
+
+impl Drop for Imported {
+    fn drop(&mut self) {
+        let device = &self.device.device;
+        // SAFETY: whoever drops it waited for the GPU to be done with it; a
+        // null view or image is ignored.
+        unsafe {
+            device.destroy_image_view(self.view, None);
+            device.destroy_image(self.image, None);
+            for memory in self.memory.drain(..) {
+                device.free_memory(memory, None);
+            }
+        }
+    }
+}
+
+/// A buffer the CPU reads what the GPU wrote into, or writes what the GPU
+/// is to read.
+pub struct Readable {
+    device: Rc<Device>,
+    pub buffer: vk::Buffer,
+    memory: vk::DeviceMemory,
+    mapped: *mut u8,
+    pub size: usize,
+}
+
+impl Readable {
+    /// # Errors
+    /// When the GPU has no memory the CPU can see.
+    pub fn new(
+        device: &Rc<Device>,
+        size: usize,
+        usage: vk::BufferUsageFlags,
+    ) -> Result<Self, VulkanError> {
+        let raw = &device.device;
+        let info = vk::BufferCreateInfo::default()
+            .size(size as u64)
+            .usage(usage)
+            .sharing_mode(vk::SharingMode::EXCLUSIVE);
+        // SAFETY: the info is valid for the call.
+        let buffer = unsafe { raw.create_buffer(&info, None) }.called("making a buffer")?;
+        // SAFETY: the buffer was just made.
+        let requirements = unsafe { raw.get_buffer_memory_requirements(buffer) };
+        let memory = device
+            .allocate(
+                requirements,
+                vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_CACHED,
+                "a buffer",
+            )
+            .or_else(|_| {
+                device.allocate(
+                    requirements,
+                    vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+                    "a buffer",
+                )
+            })
+            .inspect_err(|_| {
+                // SAFETY: the buffer is not used.
+                unsafe { raw.destroy_buffer(buffer, None) };
+            })?;
+        let mut readable = Self {
+            device: Rc::clone(device),
+            buffer,
+            memory,
+            mapped: std::ptr::null_mut(),
+            size,
+        };
+        // SAFETY: the memory was allocated for this buffer, and is mapped
+        // whole for as long as it lives.
+        unsafe {
+            raw.bind_buffer_memory(buffer, memory, 0)
+                .called("making a buffer")?;
+            readable.mapped = raw
+                .map_memory(memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty())
+                .called("mapping a buffer")?
+                .cast();
+        }
+        Ok(readable)
+    }
+
+    /// What the GPU wrote, once it is done writing.
+    pub fn bytes(&self) -> &[u8] {
+        let range = vk::MappedMemoryRange::default()
+            .memory(self.memory)
+            .size(vk::WHOLE_SIZE);
+        // SAFETY: the memory is mapped whole and the GPU is done with it;
+        // invalidating makes uncached writes visible.
+        unsafe {
+            let _ = self
+                .device
+                .device
+                .invalidate_mapped_memory_ranges(std::slice::from_ref(&range));
+            std::slice::from_raw_parts(self.mapped, self.size)
+        }
+    }
+
+    /// Room to write what the GPU is to read, while it is not reading.
+    pub fn bytes_mut(&mut self) -> &mut [u8] {
+        // SAFETY: the memory is mapped whole, and borrowed mutably here.
+        unsafe { std::slice::from_raw_parts_mut(self.mapped, self.size) }
+    }
+
+    /// Makes what was written visible to the GPU, for memory that is not
+    /// coherent.
+    pub fn flush(&self) {
+        let range = vk::MappedMemoryRange::default()
+            .memory(self.memory)
+            .size(vk::WHOLE_SIZE);
+        // SAFETY: the memory is mapped whole.
+        let _ = unsafe {
+            self.device
+                .device
+                .flush_mapped_memory_ranges(std::slice::from_ref(&range))
+        };
+    }
+}
+
+impl Drop for Readable {
+    fn drop(&mut self) {
+        let device = &self.device.device;
+        // SAFETY: the GPU is done with it; unmapped only if it was mapped.
+        unsafe {
+            if !self.mapped.is_null() {
+                device.unmap_memory(self.memory);
+            }
+            device.destroy_buffer(self.buffer, None);
+            device.free_memory(self.memory, None);
+        }
+    }
+}

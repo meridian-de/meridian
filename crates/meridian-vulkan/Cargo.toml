@@ -1,0 +1,21 @@
+[package]
+name = "meridian-vulkan"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The GPU through Vulkan, as the compositor and the recorder draw and copy on it"
+repository.workspace = true
+publish = false
+
+[dependencies]
+ash.workspace = true
+rustix = { workspace = true, features = ["fs"] }
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+gbm.workspace = true
+
+[lints]
+workspace = true

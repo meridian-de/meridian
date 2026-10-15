@@ -13,7 +13,7 @@ name = "meridian-recorder"
 path = "src/main.rs"
 
 [dependencies]
-ash = "0.38"
+ash.workspace = true
 clap = { version = "4.6", features = ["derive"] }
 drm.workspace = true
 gbm.workspace = true
