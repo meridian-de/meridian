@@ -706,9 +706,12 @@ impl Readable {
 impl Drop for Readable {
     fn drop(&mut self) {
         let device = &self.gpu.device;
-        // SAFETY: the GPU is done with it.
+        // SAFETY: the GPU is done with it, and the memory is unmapped only
+        // if `made` got as far as mapping it.
         unsafe {
-            device.unmap_memory(self.memory);
+            if !self.mapped.is_null() {
+                device.unmap_memory(self.memory);
+            }
             device.destroy_buffer(self.buffer, None);
             device.free_memory(self.memory, None);
         }
