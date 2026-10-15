@@ -96,7 +96,9 @@ impl Gpu {
             )
         }
         .map_err(|error| GpuError::NoVulkan(error.to_string()))?;
-        match Self::on(entry, &instance, device) {
+        // A clone, so that the loader stays loaded for destroy_instance
+        // when `on` fails and drops its entry.
+        match Self::on(entry.clone(), &instance, device) {
             Ok(gpu) => Ok(Rc::new(gpu)),
             Err(error) => {
                 // SAFETY: nothing was made with it.
