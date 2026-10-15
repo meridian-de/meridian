@@ -1712,7 +1712,12 @@ fn what_is_said_over_an_icon_thrown_away_keeps_its_glass_as_it_fades() {
             break;
         }
         fading += 1;
-        assert!(spill(&image) > 8, "the glass went before the pill");
+        // The glass fades along with the pill, keeping about the share of
+        // the red it shows at rest.
+        assert!(
+            spill(&image) * 4 > tint(&image),
+            "the glass went before the pill"
+        );
     }
     assert!(fading >= 2, "the pill was gone at once");
 }
