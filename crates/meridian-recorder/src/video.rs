@@ -865,7 +865,7 @@ impl VideoEncoder {
             return Err(GpuError::Encode(status.cast_signed()));
         }
         let bytes = flight.bitstream.bytes();
-        let start = offset as usize;
+        let start = (offset as usize).min(bytes.len());
         let end = (start + written as usize).min(bytes.len());
         Ok(Some((
             at,
