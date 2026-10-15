@@ -3,20 +3,26 @@
 //! beyond them, and when it showed what.
 
 use std::{
-    os::fd::AsRawFd,
+    os::fd::{AsRawFd, BorrowedFd},
+    rc::Rc,
     time::{Duration, Instant},
 };
 
 use meridian_kms::{
-    Commit, Connector, Crtc, Device, Format, KmsError, MOD_INVALID, MOD_LINEAR, Plane, Request,
-    Swapchain, drm::control::Mode,
+    Commit, Connector, Crtc, Device, DmabufPlane, Format, Framebuffer, KmsError, MOD_INVALID,
+    MOD_LINEAR, Plane, Request, Swapchain,
+    drm::control::{Mode, framebuffer},
 };
 use meridian_vulkan::{self as vulkan, Texture};
 use smithay::{
-    backend::allocator::{Fourcc, Modifier, format::FormatSet},
+    backend::allocator::{
+        Buffer as _, Fourcc, Modifier,
+        dmabuf::{Dmabuf, WeakDmabuf},
+        format::FormatSet,
+    },
     desktop::utils::OutputPresentationFeedback,
     output::Output,
-    utils::{Physical, Point, Rectangle, Size, Transform},
+    utils::{Buffer, Physical, Point, Rectangle, Size, Transform},
     wayland::{dmabuf::DmabufFeedback, presentation::Refresh},
 };
 use tracing::warn;
@@ -34,7 +40,7 @@ use crate::{
     color::Description,
     outputs::gamma::Ramps,
     render::{OutputElement, Painted, glass::Panes, target::Target},
-    scene::{self, Tracker},
+    scene::{self, Draw, Held, Tracker},
     state::{FRAME, refresh_period},
     window::WindowId,
 };
@@ -88,6 +94,34 @@ impl ScreenHdr {
     }
 }
 
+enum Primary {
+    Kept,
+    Slot(usize),
+    Client(Scanned),
+}
+
+enum Queued {
+    Kept,
+    Swapchain,
+    Client(Scanned),
+}
+
+#[derive(Clone)]
+struct Scanned {
+    framebuffer: Rc<Framebuffer>,
+    #[expect(dead_code, reason = "only kept")]
+    held: Held,
+    size: (u32, u32),
+}
+
+/// Formats whose fourth channel, if any, is padding.
+const OPAQUE_FOURCCS: [u32; 4] = [
+    u32::from_le_bytes(*b"XR24"),
+    u32::from_le_bytes(*b"XB24"),
+    u32::from_le_bytes(*b"XR30"),
+    u32::from_le_bytes(*b"XB30"),
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CursorShown {
     Unknown,
@@ -122,6 +156,10 @@ pub(super) struct Screen {
     failing: bool,
     /// The cursor's own plane, where it has one.
     pub cursor: Option<CursorPlane>,
+    scanned: Vec<(WeakDmabuf, Rc<Framebuffer>)>,
+    unscannable: Vec<WeakDmabuf>,
+    primary_queued: Queued,
+    direct_shown: Option<Scanned>,
     wanted_cursor: CursorShown,
     committed_cursor: CursorShown,
     pub wanted: Signal,
@@ -192,6 +230,10 @@ impl Screen {
             proven: false,
             failing: false,
             cursor: None,
+            scanned: Vec::new(),
+            unscannable: Vec::new(),
+            primary_queued: Queued::Kept,
+            direct_shown: None,
             wanted_cursor: CursorShown::Off,
             committed_cursor: CursorShown::Unknown,
             wanted: Signal {
@@ -275,6 +317,7 @@ impl Screen {
     /// Lets go of the frame queued, which the display will not show.
     pub fn forget_queued(&mut self) {
         self.queued = false;
+        self.primary_queued = Queued::Kept;
         self.queued_game = false;
         self.feedback = None;
         if let Some(swapchain) = &mut self.swapchain {
@@ -286,6 +329,7 @@ impl Screen {
     /// known, and set again in full with the next frame.
     pub fn taken_back(&mut self) {
         self.forget_queued();
+        self.direct_shown = None;
         self.committed = None;
         self.committed_cursor = CursorShown::Unknown;
         if let Some(swapchain) = &mut self.swapchain {
@@ -318,6 +362,14 @@ impl Screen {
     /// The display showed the frame queued.
     pub fn shown(&mut self) {
         self.queued = false;
+        match std::mem::replace(&mut self.primary_queued, Queued::Kept) {
+            Queued::Kept => {}
+            Queued::Swapchain => self.direct_shown = None,
+            Queued::Client(scanned) => self.direct_shown = Some(scanned),
+        }
+        // Buffers their clients let go of free their memory once off the
+        // display.
+        self.scanned.retain(|(known, _)| !known.is_gone());
         let Some(swapchain) = &mut self.swapchain else {
             return;
         };
@@ -411,7 +463,8 @@ impl Screen {
 
     fn takes(&self, device: &Device, swapchain: &Swapchain) -> bool {
         let mut request = Request::new();
-        let Ok(_blobs) = self.build(&mut request, device, swapchain, Some(0), None, None) else {
+        let first = (swapchain.slot(0).framebuffer(), swapchain.size());
+        let Ok(_blobs) = self.build(&mut request, device, Some(first), None, None) else {
             return false;
         };
         device.test(
@@ -435,6 +488,8 @@ impl Screen {
     ) -> bool {
         let signal_changed = self.committed.as_ref() != Some(&self.wanted);
         let cursor_changed = self.cursor.is_some() && self.committed_cursor != self.wanted_cursor;
+        // A client's buffer shown as it is gives way to the swapchain's.
+        let from_client = self.direct_shown.is_some();
         let Some(swapchain) = &self.swapchain else {
             return false;
         };
@@ -450,7 +505,7 @@ impl Screen {
             transform.transform_size(Size::from((width.cast_signed(), height.cast_signed())));
         let drawn = self.damage.frame(elements, size, age, clear);
         let changed = !drawn.is_empty();
-        if !changed && !signal_changed && !cursor_changed {
+        if !changed && !signal_changed && !cursor_changed && !from_client {
             return false;
         }
         let ended = if changed {
@@ -472,52 +527,32 @@ impl Screen {
         } else {
             None
         };
-        let modeset = self
-            .committed
-            .as_ref()
-            .is_none_or(|committed| self.wanted.modeset_from(committed));
+        self.damage.let_go_of_held();
+        let modeset = self.modeset();
         // The primary plane flips to a frame that changed, or to set the
-        // display up: then what the buffer holds is the last frame, whole.
-        let primary = (changed || modeset).then_some(slot);
-        let mut request = Request::new();
+        // display up or take it back from a client's buffer: then what the
+        // buffer holds is the last frame, whole.
+        let primary = if changed || modeset || from_client {
+            Primary::Slot(slot)
+        } else {
+            Primary::Kept
+        };
         let fence = ended.as_ref().and_then(vulkan::Ended::sync_file);
-        let built = self
-            .build(
-                &mut request,
-                device,
-                swapchain,
-                primary,
-                fence.map(|fd| fd.as_raw_fd()),
-                self.committed.as_ref().filter(|_| !modeset),
-            )
-            .and_then(|blobs| {
-                self.build_cursor(&mut request, modeset)?;
-                Ok(blobs)
-            });
-        let committed = built.and_then(|_blobs| {
-            device.commit(
-                &request,
-                Commit {
-                    modeset,
-                    nonblocking: true,
-                    immediate: false,
-                },
-            )
-        });
+        let committed = self.commit(device, &primary, fence, modeset);
         let Some(swapchain) = &mut self.swapchain else {
             return false;
         };
         match committed {
             Ok(()) => {
-                if let Some(slot) = primary {
-                    swapchain.queue(slot);
+                match primary {
+                    Primary::Slot(slot) if changed => swapchain.queue(slot),
+                    // Flipped to as it is, it holds the frame the tracker
+                    // last counted for it.
+                    Primary::Slot(slot) => swapchain.queue_kept(slot),
+                    Primary::Kept | Primary::Client(_) => {}
                 }
-                self.cursor_queued();
-                self.committed = Some(self.wanted.clone());
-                self.queued = true;
                 self.proven = true;
-                self.failing = false;
-                changed || cursor_changed
+                changed || cursor_changed || from_client
             }
             Err(error) => {
                 if changed {
@@ -535,6 +570,174 @@ impl Screen {
                 false
             }
         }
+    }
+
+    /// The topmost of `elements` where its client's buffer covers the whole
+    /// display, opaque and as it is, for the primary plane to show the
+    /// buffer itself: in SDR, on a display not turned, set up already.
+    pub fn covering<'a>(&self, elements: &'a [OutputElement]) -> Option<&'a OutputElement> {
+        if self.target != Target::SDR
+            || self.output.current_transform() != Transform::Normal
+            || self.modeset()
+        {
+            return None;
+        }
+        let (width, height) = self.wanted.mode?.size();
+        let size = Size::<i32, Buffer>::from((i32::from(width), i32::from(height)));
+        let whole = Rectangle::from_size(Size::<i32, Physical>::from((size.w, size.h)));
+        let element = elements.first()?;
+        let Draw::Texture(sampled) = &element.draw else {
+            return None;
+        };
+        let dmabuf = &element.held.as_ref()?.dmabuf;
+        let format = dmabuf.format();
+        let opaque = OPAQUE_FOURCCS.contains(&(format.code as u32))
+            || element
+                .opaque
+                .iter()
+                .any(|region| region.contains_rect(whole));
+        let shown = element.geometry == whole
+            && element.alpha.to_bits() == 1.0f32.to_bits()
+            && element.clip.is_none_or(|clip| clip.contains_rect(whole))
+            && sampled.transform == Transform::Normal
+            && !dmabuf.y_inverted()
+            && dmabuf.size() == size
+            && sampled.src == Rectangle::from_size(size.to_f64())
+            && opaque
+            && self.plane.takes(Format {
+                fourcc: format.code as u32,
+                modifier: format.modifier.into(),
+            })
+            && !self.unscannable.iter().any(|weak| *weak == dmabuf.weak());
+        shown.then_some(element)
+    }
+
+    /// Queues the client buffer `element` shows on the primary plane as it
+    /// is, with what changed of the signal and of the cursor; whether what
+    /// the display shows changes, none where the card does not take the
+    /// buffer, for it to be drawn instead.
+    pub fn queue_direct(&mut self, device: &Device, element: &OutputElement) -> Option<bool> {
+        let held = element.held.clone()?;
+        let dmabuf = held.dmabuf.clone();
+        let framebuffer = self.framebuffer_of(device, &dmabuf)?;
+        let same = self
+            .direct_shown
+            .as_ref()
+            .is_some_and(|shown| Rc::ptr_eq(&shown.framebuffer, &framebuffer));
+        let signal_changed = self.committed.as_ref() != Some(&self.wanted);
+        let cursor_changed = self.cursor.is_some() && self.committed_cursor != self.wanted_cursor;
+        if same && !signal_changed && !cursor_changed {
+            return Some(false);
+        }
+        let primary = if same {
+            Primary::Kept
+        } else {
+            let size = dmabuf.size();
+            Primary::Client(Scanned {
+                framebuffer,
+                held,
+                size: (size.w.cast_unsigned(), size.h.cast_unsigned()),
+            })
+        };
+        match self.commit(device, &primary, None, false) {
+            Ok(()) => Some(!same || cursor_changed),
+            Err(error) => {
+                tracing::debug!(
+                    "{} could not show a client's buffer as it is: {error}",
+                    self.output.name()
+                );
+                self.unscannable.retain(|weak| !weak.is_gone());
+                self.unscannable.push(dmabuf.weak());
+                None
+            }
+        }
+    }
+
+    /// A framebuffer of a client's dmabuf, made once and kept while the
+    /// client cycles through its buffers; none where the card refuses it.
+    fn framebuffer_of(&mut self, device: &Device, dmabuf: &Dmabuf) -> Option<Rc<Framebuffer>> {
+        let weak = dmabuf.weak();
+        if let Some((_, framebuffer)) = self.scanned.iter().find(|(known, _)| *known == weak) {
+            return Some(Rc::clone(framebuffer));
+        }
+        let planes: Vec<DmabufPlane<'_>> = dmabuf
+            .handles()
+            .zip(dmabuf.offsets())
+            .zip(dmabuf.strides())
+            .map(|((fd, offset), stride)| DmabufPlane { fd, offset, stride })
+            .collect();
+        let size = dmabuf.size();
+        let format = dmabuf.format();
+        let made = device.framebuffer(
+            (size.w.cast_unsigned(), size.h.cast_unsigned()),
+            format.code as u32,
+            format.modifier.into(),
+            &planes,
+        );
+        match made {
+            Ok(framebuffer) => {
+                let framebuffer = Rc::new(framebuffer);
+                self.scanned.push((weak, Rc::clone(&framebuffer)));
+                Some(framebuffer)
+            }
+            Err(error) => {
+                tracing::debug!("a client's buffer cannot be shown as it is: {error}");
+                self.unscannable.retain(|known| !known.is_gone());
+                self.unscannable.push(weak);
+                None
+            }
+        }
+    }
+
+    fn modeset(&self) -> bool {
+        self.committed
+            .as_ref()
+            .is_none_or(|committed| self.wanted.modeset_from(committed))
+    }
+
+    fn commit(
+        &mut self,
+        device: &Device,
+        primary: &Primary,
+        fence: Option<BorrowedFd<'_>>,
+        modeset: bool,
+    ) -> Result<(), KmsError> {
+        let framebuffer = match primary {
+            Primary::Kept => None,
+            Primary::Slot(slot) => self
+                .swapchain
+                .as_ref()
+                .map(|swapchain| (swapchain.slot(*slot).framebuffer(), swapchain.size())),
+            Primary::Client(scanned) => Some((scanned.framebuffer.handle(), scanned.size)),
+        };
+        let mut request = Request::new();
+        let before = self.committed.as_ref().filter(|_| !modeset);
+        let _blobs = self.build(
+            &mut request,
+            device,
+            framebuffer,
+            fence.map(|fd| fd.as_raw_fd()),
+            before,
+        )?;
+        self.build_cursor(&mut request, modeset)?;
+        device.commit(
+            &request,
+            Commit {
+                modeset,
+                nonblocking: true,
+                immediate: false,
+            },
+        )?;
+        self.cursor_queued();
+        self.committed = Some(self.wanted.clone());
+        self.queued = true;
+        self.failing = false;
+        self.primary_queued = match primary {
+            Primary::Kept => Queued::Kept,
+            Primary::Slot(_) => Queued::Swapchain,
+            Primary::Client(scanned) => Queued::Client(scanned.clone()),
+        };
+        Ok(())
     }
 
     fn cursor_queued(&mut self) {
@@ -690,8 +893,7 @@ impl Screen {
         &self,
         request: &mut Request,
         device: &Device,
-        swapchain: &Swapchain,
-        slot: Option<usize>,
+        framebuffer: Option<(framebuffer::Handle, (u32, u32))>,
         fence: Option<i32>,
         before: Option<&Signal>,
     ) -> Result<Vec<meridian_kms::Blob>, KmsError> {
@@ -714,17 +916,11 @@ impl Screen {
             }
         }
         blobs.extend(self.build_signal(request, device, before)?);
-        let Some(slot) = slot else {
+        let Some((framebuffer, (width, height))) = framebuffer else {
             return Ok(blobs);
         };
         let (plane, props) = (self.plane.handle, &self.plane.props);
-        let (width, height) = swapchain.size();
-        request.set(
-            plane,
-            props,
-            "FB_ID",
-            raw(swapchain.slot(slot).framebuffer()),
-        )?;
+        request.set(plane, props, "FB_ID", raw(framebuffer))?;
         request.set(plane, props, "CRTC_ID", raw(crtc))?;
         request.set(plane, props, "SRC_X", 0)?;
         request.set(plane, props, "SRC_Y", 0)?;
@@ -889,7 +1085,9 @@ impl Screen {
     /// Lets go of the framebuffer shown without taking it off the display,
     /// for whoever has it next to find it shown.
     pub fn leave_shown(&mut self) {
-        if let Some(swapchain) = &mut self.swapchain {
+        if let Some(scanned) = &self.direct_shown {
+            scanned.framebuffer.leave();
+        } else if let Some(swapchain) = &mut self.swapchain {
             swapchain.leave_shown();
         }
     }

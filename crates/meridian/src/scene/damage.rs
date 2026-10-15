@@ -107,6 +107,16 @@ impl<T> Tracker<T> {
     pub fn elements(&self) -> &[Element<T>] {
         &self.last
     }
+
+    /// Lets go of what the elements of the last frame hold for the GPU,
+    /// once their frame was drawn and holds it itself: a client's buffer
+    /// kept here would stay its client's to wait for while nothing is drawn,
+    /// as while its window is shown from that buffer itself.
+    pub fn let_go_of_held(&mut self) {
+        for element in &mut self.last {
+            element.held = None;
+        }
+    }
 }
 
 impl<T: Image> Tracker<T> {

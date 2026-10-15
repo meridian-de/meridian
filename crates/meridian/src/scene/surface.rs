@@ -559,7 +559,12 @@ pub fn hides(states: &SurfaceData, rect: Rectangle<i32, Logical>) -> bool {
 /// Keeps a value alive until the GPU is done with the frame drawing the
 /// element that holds it.
 #[derive(Clone)]
-pub struct Held(pub Rc<dyn Any>);
+pub struct Held {
+    pub keep: Rc<dyn Any>,
+    /// The client's dmabuf backing the element, eligible for direct plane
+    /// scanout without GPU compositing.
+    pub dmabuf: Dmabuf,
+}
 
 impl std::fmt::Debug for Held {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -682,10 +687,13 @@ fn element_of(
             .filter_map(|rect| rect.intersection(geometry))
             .collect();
     }
-    if matches!(state.kind, Some(Kind::Gpu(_)))
+    if let Some(Kind::Gpu(dmabuf)) = &state.kind
         && let Some(attached) = &state.attached
     {
-        element.held = Some(Held(Rc::clone(attached) as Rc<dyn Any>));
+        element.held = Some(Held {
+            keep: Rc::clone(attached) as Rc<dyn Any>,
+            dmabuf: dmabuf.clone(),
+        });
     }
     Ok(Some(element))
 }

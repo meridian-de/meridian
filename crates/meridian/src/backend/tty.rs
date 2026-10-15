@@ -649,6 +649,7 @@ impl Tty {
                 .flatten();
             let free = !screen.queued;
             let drew = logging.then(|| drew(&painted.elements));
+            let direct;
             if let Some((due, reason)) = held {
                 self.held = Some(self.held.map_or(due, |held| held.min(due)));
                 screen.hold = Some(reason);
@@ -673,7 +674,14 @@ impl Tty {
                 } else {
                     painted.elements.clone()
                 };
-                screen.queue(&mut self.gpu, &self.device, elements, clear)
+                // A window covering the display is shown as it is where the
+                // card takes its buffer, and drawn where it does not.
+                let shown = match screen.covering(&elements) {
+                    Some(element) => screen.queue_direct(&self.device, element),
+                    None => None,
+                };
+                direct = shown.is_some();
+                shown.unwrap_or_else(|| screen.queue(&mut self.gpu, &self.device, elements, clear))
             } {
                 screen.flip = Flip {
                     frame: now,
@@ -681,7 +689,7 @@ impl Tty {
                     ended: Instant::now(),
                     aimed: (!following).then_some(at),
                     held: screen.hold.take(),
-                    direct: false,
+                    direct,
                     drew,
                     committed,
                     changes: logging.then(|| picture.changes(&screen.picture)),
@@ -1156,6 +1164,13 @@ impl State {
                         Time::<Monotonic>::from(monotonic_now()),
                         Kind::Vsync | Kind::HwCompletion,
                     )
+                };
+                // Shown from its own buffer, the covering window is all
+                // there is to see.
+                let flags = if screen.flip.direct {
+                    flags | Kind::ZeroCopy
+                } else {
+                    flags
                 };
                 feedback.presented(time, refresh, u64::from(flip.sequence), flags);
             }
