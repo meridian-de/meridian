@@ -93,6 +93,24 @@ fn a_solid_fill_reads_back() {
 }
 
 #[test]
+fn the_gpu_says_how_long_a_frame_took_once() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    if gpu.vulkan.timestamp_period.is_none() {
+        return;
+    }
+    let size = (256, 256);
+    let target = renderer.create_texture(ABGR, size).expect("a target");
+    renderer.take_gpu_time();
+    clear(&mut renderer, &target, [0.0, 0.0, 1.0, 1.0]);
+    let _ = read(&mut renderer, &target);
+    let took = renderer.take_gpu_time().expect("a time");
+    assert!(took > std::time::Duration::ZERO, "{took:?}");
+    assert!(took < std::time::Duration::from_millis(100), "{took:?}");
+    assert_eq!(renderer.take_gpu_time(), Some(std::time::Duration::ZERO));
+}
+
+#[test]
 fn damage_draws_only_where_it_says() {
     let gpu = gpu();
     let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");

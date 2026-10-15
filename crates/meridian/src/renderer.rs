@@ -108,6 +108,15 @@ impl GpuRenderer {
         }
     }
 
+    /// How long the GPU took over what it finished drawing since this was
+    /// last asked, where it says.
+    pub fn take_gpu_time(&mut self) -> Option<std::time::Duration> {
+        match self {
+            Self::Gles(_) => None,
+            Self::Vulkan(renderer) => renderer.take_gpu_time(),
+        }
+    }
+
     /// How many errors Vulkan's validation layers found in how it drew,
     /// when they check it.
     pub fn validation_errors(&self) -> usize {

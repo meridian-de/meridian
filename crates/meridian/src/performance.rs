@@ -1,7 +1,7 @@
 //! How frames come along: how many a second change the picture, how far
 //! apart they are drawn and shown, how many a display showed a refresh
-//! late, how long drawing one takes, and how long input waits to reach the
-//! screen. Shown, when asked, on a card at the top right of every
+//! late, how long drawing one takes on the CPU and on the GPU, and how long
+//! input waits to reach the screen. Shown, when asked, on a card at the top right of every
 //! output, under the zones layer surfaces keep, with how long the session
 //! has run, what is open in it and what draws it.
 
@@ -44,12 +44,16 @@ pub struct Performance {
     frames: VecDeque<Frame>,
     pub panel: Option<Panel>,
     written: Option<Instant>,
+    /// What the GPU took over work it finished since the last frame that
+    /// changed the picture; none where it does not say.
+    gpu: Option<Duration>,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct Frame {
     drawn: Instant,
     drawing: Duration,
+    gpu: Option<Duration>,
     input: Option<Instant>,
     shown: Option<Instant>,
     late: bool,
@@ -62,6 +66,7 @@ struct Summary {
     flips: Option<(Duration, Duration)>,
     late: usize,
     drawing: (Duration, Duration),
+    gpu: Option<(Duration, Duration)>,
     input: Option<(Duration, Duration)>,
 }
 
@@ -114,6 +119,13 @@ impl Performance {
         self.input.get_or_insert(at);
     }
 
+    /// The GPU finished work that took it `time`, where it says.
+    pub fn gpu_finished(&mut self, time: Option<Duration>) {
+        if let Some(time) = time {
+            *self.gpu.get_or_insert_default() += time;
+        }
+    }
+
     /// A frame drawn from `started` to `ended`, which `changed` the picture
     /// or did not.
     pub fn drawn(&mut self, started: Instant, ended: Instant, changed: bool) {
@@ -127,6 +139,7 @@ impl Performance {
         self.frames.push_back(Frame {
             drawn: ended,
             drawing: ended.saturating_duration_since(started),
+            gpu: self.gpu.take(),
             input,
             shown: None,
             late: false,
@@ -199,6 +212,7 @@ impl Performance {
             .map(|pair| pair[1].saturating_duration_since(pair[0]))
             .collect();
         let drawing: Vec<Duration> = frames.iter().map(|frame| frame.drawing).collect();
+        let gpu: Vec<Duration> = frames.iter().filter_map(|frame| frame.gpu).collect();
         let input: Vec<Duration> = frames
             .iter()
             .filter_map(|frame| {
@@ -212,6 +226,7 @@ impl Performance {
             flips: (!flips.is_empty()).then(|| spread(&flips)),
             late: frames.iter().filter(|frame| frame.late).count(),
             drawing: spread(&drawing),
+            gpu: (!gpu.is_empty()).then(|| spread(&gpu)),
             input: (!input.is_empty()).then(|| spread(&input)),
         }
     }
@@ -231,6 +246,7 @@ fn describe(summary: &Summary, session: &Session) -> String {
         ("frame", Some(summary.apart)),
         ("shown", summary.flips),
         ("draw ", Some(summary.drawing)),
+        ("gpu  ", summary.gpu),
         ("input", summary.input),
     ];
     for (label, spread) in rows {
@@ -391,6 +407,21 @@ mod tests {
         let text = describe(&summary, &session());
         assert!(text.contains("shown  10.5 ms  max  14.0"), "{text}");
         assert!(text.contains("late      1"), "{text}");
+    }
+
+    #[test]
+    fn gpu_time_counts_toward_the_next_frame_that_changes_the_picture() {
+        let start = Instant::now();
+        let mut performance = Performance::default();
+        performance.gpu_finished(Some(2 * MS));
+        performance.drawn(start, start + MS, false);
+        performance.gpu_finished(Some(MS));
+        performance.drawn(start + 10 * MS, start + 11 * MS, true);
+        performance.gpu_finished(None);
+        performance.drawn(start + 20 * MS, start + 21 * MS, true);
+        let summary = performance.summary(start + 30 * MS);
+        assert_eq!(summary.gpu, Some((3 * MS, 3 * MS)));
+        assert!(describe(&summary, &session()).contains("gpu     3.0 ms  max   3.0"));
     }
 
     #[test]

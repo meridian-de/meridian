@@ -11,6 +11,7 @@ use std::{
     marker::PhantomData,
     os::fd::{AsFd, OwnedFd},
     sync::Arc,
+    time::Duration,
 };
 
 use glam::{Affine2, Mat3, Vec2};
@@ -229,6 +230,11 @@ impl VulkanRenderer {
     /// The formats and modifiers of dmabufs it draws into.
     pub fn render_formats(&self) -> &FormatSet {
         &self.render_formats
+    }
+
+    /// How long the GPU took over what ended since this was last asked.
+    pub fn take_gpu_time(&mut self) -> Option<Duration> {
+        self.core.take_gpu_time()
     }
 
     /// The GPU's name.

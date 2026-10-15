@@ -119,6 +119,8 @@ pub struct Commands {
     running: Cell<bool>,
     /// What the run uses, kept alive until it ends.
     kept: RefCell<Vec<Box<dyn Any>>>,
+    timer: Option<vk::QueryPool>,
+    timed: Cell<bool>,
 }
 
 impl Commands {
@@ -151,6 +153,13 @@ impl Commands {
         let fence = unsafe { raw.create_fence(&vk::FenceCreateInfo::default(), None) }
             .called("making a fence")
             .map_err(destroy_pool)?;
+        let timer = device.timestamp_period.and_then(|_| {
+            let info = vk::QueryPoolCreateInfo::default()
+                .query_type(vk::QueryType::TIMESTAMP)
+                .query_count(2);
+            // SAFETY: the info is valid for the call.
+            unsafe { raw.create_query_pool(&info, None) }.ok()
+        });
         Ok(Self {
             device: Arc::clone(device),
             queue,
@@ -159,6 +168,8 @@ impl Commands {
             fence,
             running: Cell::new(false),
             kept: RefCell::default(),
+            timer,
+            timed: Cell::new(false),
         })
     }
 
@@ -179,7 +190,12 @@ impl Commands {
                     .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
             )
             .called("recording commands")?;
+            if let Some(timer) = self.timer {
+                raw.cmd_reset_query_pool(self.buffer, timer, 0, 2);
+                raw.cmd_write_timestamp2(self.buffer, vk::PipelineStageFlags2::NONE, timer, 0);
+            }
         }
+        self.timed.set(false);
         Ok(self.buffer)
     }
 
@@ -205,13 +221,47 @@ impl Commands {
             .signal_semaphore_infos(signal);
         // SAFETY: the recording is done and the queue is the pool's family's.
         unsafe {
+            if let Some(timer) = self.timer {
+                raw.cmd_write_timestamp2(
+                    self.buffer,
+                    vk::PipelineStageFlags2::ALL_COMMANDS,
+                    timer,
+                    1,
+                );
+            }
             raw.end_command_buffer(self.buffer)
                 .called("recording commands")?;
             raw.queue_submit2(self.queue.queue, std::slice::from_ref(&submit), self.fence)
                 .called("running commands")?;
         }
         self.running.set(true);
+        self.timed.set(self.timer.is_some());
         Ok(())
+    }
+
+    /// How long the GPU took over the last run, once and only once it has
+    /// ended; none where the queue keeps no time.
+    pub fn gpu_time(&self) -> Option<Duration> {
+        let (Some(timer), Some(period)) = (self.timer, self.device.timestamp_period) else {
+            return None;
+        };
+        if !self.timed.get() || !self.done().unwrap_or(false) {
+            return None;
+        }
+        self.timed.set(false);
+        let mut ticks = [0u64; 2];
+        // SAFETY: the run that wrote both timestamps ended.
+        unsafe {
+            self.device.device.get_query_pool_results(
+                timer,
+                0,
+                &mut ticks,
+                vk::QueryResultFlags::TYPE_64,
+            )
+        }
+        .ok()?;
+        let nanos = ticks[1].saturating_sub(ticks[0]) as f64 * f64::from(period);
+        Some(Duration::from_nanos(nanos as u64))
     }
 
     /// Whether the last run ended, without waiting; what it used is let go
@@ -275,6 +325,9 @@ impl Drop for Commands {
         unsafe {
             raw.destroy_fence(self.fence, None);
             raw.destroy_command_pool(self.pool, None);
+            if let Some(timer) = self.timer {
+                raw.destroy_query_pool(timer, None);
+            }
         }
     }
 }

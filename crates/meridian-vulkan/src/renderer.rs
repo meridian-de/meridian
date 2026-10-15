@@ -8,6 +8,7 @@ use std::{
     fmt,
     os::fd::{AsFd, BorrowedFd, OwnedFd},
     sync::Arc,
+    time::Duration,
 };
 
 use ash::{khr, vk};
@@ -337,10 +338,7 @@ impl Readback {
 ///
 /// # Errors
 /// When polling it fails.
-pub fn wait_for(
-    sync_file: BorrowedFd<'_>,
-    timeout: Option<std::time::Duration>,
-) -> Result<bool, VulkanError> {
+pub fn wait_for(sync_file: BorrowedFd<'_>, timeout: Option<Duration>) -> Result<bool, VulkanError> {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     let timeout = timeout.map(|timeout| Timespec {
         tv_sec: timeout.as_secs().cast_signed(),
@@ -375,6 +373,7 @@ pub struct Renderer {
     pub downscale: Filter,
     pub upscale: Filter,
     implicit_sync: bool,
+    gpu_time: Duration,
 }
 
 impl Renderer {
@@ -400,6 +399,7 @@ impl Renderer {
             downscale: Filter::Linear,
             upscale: Filter::Linear,
             implicit_sync: true,
+            gpu_time: Duration::ZERO,
         };
         let filter = |filter: Filter| match filter {
             Filter::Linear => vk::Filter::LINEAR,
@@ -648,6 +648,16 @@ impl Renderer {
         Ok(())
     }
 
+    /// How long the GPU took over the runs that ended since this was last
+    /// asked; none where the queue keeps no time.
+    pub fn take_gpu_time(&mut self) -> Option<Duration> {
+        self.device.timestamp_period?;
+        for run in &self.runs {
+            self.gpu_time += run.commands.gpu_time().unwrap_or_default();
+        }
+        Some(std::mem::take(&mut self.gpu_time))
+    }
+
     pub(crate) fn begin(&mut self) -> Result<Recording, VulkanError> {
         let run = match self
             .runs
@@ -665,6 +675,9 @@ impl Renderer {
             }
             None => 0,
         };
+        // A run reused before its time was taken is counted all the same.
+        self.runs[run].commands.wait(None)?;
+        self.gpu_time += self.runs[run].commands.gpu_time().unwrap_or_default();
         let buffer = self.runs[run].commands.begin()?;
         let mut recording = Recording {
             run,

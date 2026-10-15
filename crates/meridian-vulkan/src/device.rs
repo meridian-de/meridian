@@ -43,6 +43,9 @@ pub struct Device {
     pub graphics: Queue,
     /// Whether the queues were made at high priority, ahead of apps.
     pub prioritized: bool,
+    /// Nanoseconds a tick of the queue's timestamps lasts; none where it
+    /// keeps no time.
+    pub timestamp_period: Option<f32>,
     memory: vk::PhysicalDeviceMemoryProperties,
     pub memory_fd: khr::external_memory_fd::Device,
     validation: Option<Validation>,
@@ -177,6 +180,16 @@ impl Device {
                 // SAFETY: the device comes from this instance.
                 let memory = unsafe { instance.get_physical_device_memory_properties(physical) };
                 let memory_fd = khr::external_memory_fd::Device::new(&instance, &device);
+                // SAFETY: the device comes from this instance.
+                let period = unsafe { instance.get_physical_device_properties(physical) }
+                    .limits
+                    .timestamp_period;
+                // SAFETY: the device comes from this instance.
+                let families =
+                    unsafe { instance.get_physical_device_queue_family_properties(physical) };
+                let timed = families
+                    .get(graphics.family as usize)
+                    .is_some_and(|family| family.timestamp_valid_bits > 0);
                 Ok(Arc::new(Self {
                     _entry: entry,
                     instance,
@@ -184,6 +197,7 @@ impl Device {
                     device,
                     graphics,
                     prioritized,
+                    timestamp_period: (timed && period > 0.0).then_some(period),
                     memory,
                     memory_fd,
                     validation,
