@@ -628,10 +628,17 @@ impl State {
         let pacing_log = || config.pacing_log.as_deref().and_then(FlipLog::open);
         let backend = match config.backend {
             BackendKind::Headless { .. } => {
-                Backend::Headless(Box::new(Headless::new(pacing_log())?))
+                Backend::Headless(Box::new(Headless::new(config.renderer, pacing_log())?))
             }
-            BackendKind::Nested { .. } => Backend::Nested(Box::new(Nested::new(&handle)?)),
-            BackendKind::Tty => Backend::Tty(Box::new(Tty::new(&handle, &dh, pacing_log())?)),
+            BackendKind::Nested { .. } => {
+                Backend::Nested(Box::new(Nested::new(&handle, config.renderer)?))
+            }
+            BackendKind::Tty => Backend::Tty(Box::new(Tty::new(
+                &handle,
+                &dh,
+                config.renderer,
+                pacing_log(),
+            )?)),
         };
         let mut state = Self {
             buffers: Buffers::new(&dh, backend.gpu(), backend.syncobj_device()),

@@ -8,7 +8,7 @@
 use std::time::{Duration, Instant};
 
 use smithay::{
-    backend::renderer::{element::Id, gles::GlesTexture},
+    backend::renderer::element::Id,
     input::keyboard::{Keysym, ModifiersState},
     output::Output,
     utils::{Logical, Point, Rectangle, Size},
@@ -20,6 +20,7 @@ use crate::{
     layers::usable_area,
     overview::{DARK_INK, Title, WHITE_INK, draw_title},
     render::CardIds,
+    renderer::GpuTexture,
     settings::Modifiers,
     state::State,
     window::{Window, WindowId},
@@ -69,7 +70,7 @@ pub struct Thumbnail {
     /// layout.
     pub slot: Rectangle<f64, Logical>,
     pub frame: Rectangle<f64, Logical>,
-    pub texture: Option<GlesTexture>,
+    pub texture: Option<GpuTexture>,
     /// New with each picture, for the output to see it changed.
     pub element: Id,
     drawn: Option<u64>,

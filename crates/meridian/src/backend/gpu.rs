@@ -27,7 +27,7 @@ use smithay::{
                 Element, Kind, RenderElement,
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
             },
-            gles::{GlesRenderer, GlesTexture},
+            gles::GlesRenderer,
             sync::SyncPoint,
         },
     },
@@ -42,6 +42,7 @@ use smithay::{
 
 use crate::{
     capture::write_into,
+    config::RendererKind,
     control::Image,
     picking::{Pick, pixel_under},
     render::{
@@ -51,6 +52,7 @@ use crate::{
         snapshot::{self, Snapshot},
         target::Target,
     },
+    renderer::{GpuRenderer, GpuTexture, vulkan::VulkanRenderer},
     shell::output_area,
     state::Shell,
     window::{Window, WindowId},
@@ -58,7 +60,7 @@ use crate::{
 };
 
 pub struct Gpu {
-    pub renderer: GlesRenderer,
+    pub renderer: GpuRenderer,
     node: DrmNode,
     allocator: Option<GbmAllocator<DrmDeviceFd>>,
     pub assets: Assets,
@@ -124,13 +126,27 @@ impl Gpu {
         unsafe_code,
         reason = "EGL contexts are made through Smithay's unsafe constructors"
     )]
-    pub fn new(display: &EGLDisplay, node: DrmNode) -> anyhow::Result<Self> {
+    pub fn gles(display: &EGLDisplay, node: DrmNode) -> anyhow::Result<Self> {
         let context = EGLContext::new_with_priority(display, ContextPriority::High)
             .context("creating an EGL context")?;
         // SAFETY: the context was made for this renderer alone, which is only
         // used from this thread.
-        let mut renderer =
+        let renderer =
             unsafe { GlesRenderer::new(context) }.context("starting the GLES renderer")?;
+        Self::with(GpuRenderer::Gles(renderer), node)
+    }
+
+    /// Draws through Vulkan on the GPU with `node`, checked by the
+    /// validation layers when `MERIDIAN_VULKAN_VALIDATION` is set.
+    pub fn vulkan(node: DrmNode) -> anyhow::Result<Self> {
+        let validate = std::env::var_os("MERIDIAN_VULKAN_VALIDATION").is_some();
+        let device = meridian_vulkan::Device::open(node.dev_id(), validate)
+            .context("opening the GPU through Vulkan")?;
+        let renderer = VulkanRenderer::new(&device).context("starting the Vulkan renderer")?;
+        Self::with(GpuRenderer::Vulkan(renderer), node)
+    }
+
+    fn with(mut renderer: GpuRenderer, node: DrmNode) -> anyhow::Result<Self> {
         let allocator = allocator_on(node)
             .inspect_err(|error| tracing::warn!("cannot allocate buffers for clients: {error:#}"))
             .ok();
@@ -142,12 +158,17 @@ impl Gpu {
         })
     }
 
-    /// Draws with the first GPU that has a render node.
+    /// Draws with `renderer` on the first GPU that has a render node.
     #[expect(
         unsafe_code,
         reason = "EGL displays are made through Smithay's unsafe constructors"
     )]
-    pub fn any() -> anyhow::Result<Self> {
+    pub fn any(renderer: RendererKind) -> anyhow::Result<Self> {
+        if renderer == RendererKind::Vulkan {
+            let node = first_render_node()?;
+            tracing::info!(node = ?node.dev_path(), "drawing on the GPU through Vulkan");
+            return Self::vulkan(node);
+        }
         let (device, node) = EGLDevice::enumerate()
             .context("listing EGL devices")?
             .find_map(|device| {
@@ -158,7 +179,7 @@ impl Gpu {
         tracing::info!(node = ?device.render_device_path().ok(), "drawing on the GPU");
         // SAFETY: the display is only used from this thread, with its context.
         let display = unsafe { EGLDisplay::new(device) }.context("opening the EGL display")?;
-        Self::new(&display, node)
+        Self::gles(&display, node)
     }
 
     pub fn node(&self) -> DrmNode {
@@ -196,7 +217,7 @@ impl Gpu {
 
     /// The formats the GPU draws into.
     pub fn render_formats(&self) -> FormatSet {
-        self.renderer.egl_context().dmabuf_render_formats().clone()
+        self.renderer.dmabuf_render_formats()
     }
 
     /// Whether a client's buffer can be drawn.
@@ -250,7 +271,7 @@ impl Gpu {
         id: WindowId,
         size: Size<i32, Logical>,
     ) -> Option<Image> {
-        let mut texture: GlesTexture = self
+        let mut texture: GpuTexture = self
             .renderer
             .create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())
             .ok()?;
@@ -288,7 +309,7 @@ impl Gpu {
         target: &mut T,
     ) -> Option<()>
     where
-        GlesRenderer: Bind<T>,
+        GpuRenderer: Bind<T>,
     {
         let blocked = shell.modal_child(id).is_some();
         let window = shell.windows.iter_mut().find(|window| window.id == id)?;
@@ -312,7 +333,7 @@ impl Gpu {
         shell: &mut Shell,
         id: WindowId,
         size: Size<i32, Logical>,
-        texture: &mut Option<GlesTexture>,
+        texture: &mut Option<GpuTexture>,
     ) -> bool {
         if texture
             .as_ref()
@@ -341,7 +362,7 @@ impl Gpu {
         workspace: WorkspaceId,
         hidden: &[WindowId],
         size: Size<i32, Physical>,
-        texture: &mut Option<GlesTexture>,
+        texture: &mut Option<GpuTexture>,
     ) -> bool {
         if texture
             .as_ref()
@@ -440,7 +461,7 @@ impl Gpu {
     pub fn window_elements(
         &mut self,
         window: &Window,
-    ) -> Vec<WaylandSurfaceRenderElement<GlesRenderer>> {
+    ) -> Vec<WaylandSurfaceRenderElement<GpuRenderer>> {
         let geometry = window.surface.geometry();
         render_elements_from_surface_tree(
             &mut self.renderer,
@@ -463,7 +484,7 @@ impl Gpu {
         clear: Color32F,
     ) -> Result<Option<Drawn>, &'static str>
     where
-        E: RenderElement<GlesRenderer>,
+        E: RenderElement<GpuRenderer>,
     {
         let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
         let (damage, _) = seen
@@ -484,7 +505,7 @@ impl Gpu {
         } else {
             let size = buffer_dimensions(buffer)
                 .ok_or("the buffer is neither shared memory nor a GPU buffer")?;
-            let mut texture: GlesTexture = self
+            let mut texture: GpuTexture = self
                 .renderer
                 .create_buffer(Fourcc::Abgr8888, size)
                 .map_err(|_| "no memory to draw the frame in")?;
@@ -635,14 +656,14 @@ impl Gpu {
         output: &Output,
         clear: Color32F,
         elements: &[OutputElement],
-    ) -> Option<GlesTexture> {
+    ) -> Option<GpuTexture> {
         let scale = output.current_scale().fractional_scale();
         let size = crate::shell::output_area(output)
             .size
             .to_f64()
             .to_physical(scale)
             .to_i32_round();
-        let mut texture: GlesTexture = self
+        let mut texture: GpuTexture = self
             .renderer
             .create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())
             .inspect_err(|error| tracing::warn!("no texture for a picture of an output: {error}"))
@@ -666,7 +687,7 @@ impl Gpu {
         region: Rectangle<i32, Physical>,
     ) -> Option<Image> {
         let size = output.current_mode()?.size;
-        let mut texture: GlesTexture = self
+        let mut texture: GpuTexture = self
             .renderer
             .create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())
             .ok()?;
@@ -769,8 +790,8 @@ fn allocator_on(node: DrmNode) -> anyhow::Result<GbmAllocator<DrmDeviceFd>> {
 
 /// The pixels of `region` of what `framebuffer` holds, top row first.
 pub fn read(
-    renderer: &mut GlesRenderer,
-    framebuffer: &<GlesRenderer as RendererSuper>::Framebuffer<'_>,
+    renderer: &mut GpuRenderer,
+    framebuffer: &<GpuRenderer as RendererSuper>::Framebuffer<'_>,
     region: Rectangle<i32, Physical>,
 ) -> Option<Image> {
     let buffer_region = Rectangle::new(
@@ -800,4 +821,21 @@ pub fn read(
         height,
         pixels,
     })
+}
+
+fn first_render_node() -> anyhow::Result<DrmNode> {
+    let mut paths: Vec<_> = std::fs::read_dir("/dev/dri")
+        .context("listing /dev/dri")?
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("renderD"))
+        })
+        .collect();
+    paths.sort();
+    paths
+        .iter()
+        .find_map(|path| DrmNode::from_path(path).ok())
+        .ok_or_else(|| anyhow!("no GPU with a render node"))
 }

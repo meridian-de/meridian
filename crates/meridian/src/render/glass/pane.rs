@@ -4,13 +4,15 @@
 use smithay::{
     backend::renderer::{
         element::{Element, Id, Kind, RenderElement, UnderlyingStorage},
-        gles::{GlesError, GlesFrame, GlesRenderer, GlesTexProgram, GlesTexture, Uniform},
         utils::CommitCounter,
     },
     utils::{Buffer, Physical, Rectangle, Scale, Transform, user_data::UserDataMap},
 };
 
-use crate::glass::Contrast;
+use crate::{
+    glass::Contrast,
+    renderer::{GpuFrame, GpuRenderer, GpuTexture, Program, RenderError, programs::glass},
+};
 
 /// A shape of glass as it is drawn on the output.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -41,9 +43,9 @@ impl Placed {
 pub struct GlassElement {
     pub id: Id,
     pub commit: CommitCounter,
-    pub program: GlesTexProgram,
+    pub program: Program<glass::Params>,
     /// In light, as large as `area`.
-    pub blur: GlesTexture,
+    pub blur: GpuTexture,
     /// Where the blur is on the output, in its pixels.
     pub area: Rectangle<i32, Physical>,
     pub shape: Placed,
@@ -88,19 +90,19 @@ impl Element for GlassElement {
     }
 }
 
-impl RenderElement<GlesRenderer> for GlassElement {
+impl RenderElement<GpuRenderer> for GlassElement {
     fn draw(
         &self,
-        frame: &mut GlesFrame<'_, '_>,
+        frame: &mut GpuFrame<'_, '_>,
         src: Rectangle<f64, Buffer>,
         dst: Rectangle<i32, Physical>,
         damage: &[Rectangle<i32, Physical>],
         _opaque_regions: &[Rectangle<i32, Physical>],
         _cache: Option<&UserDataMap>,
-    ) -> Result<(), GlesError> {
+    ) -> Result<(), RenderError> {
         let origin = self.shape.rect.loc - self.area.loc.to_f64();
         let size = self.shape.rect.size;
-        frame.render_texture_from_to(
+        frame.render_texture_with(
             &self.blur,
             src,
             dst,
@@ -108,8 +110,8 @@ impl RenderElement<GlesRenderer> for GlassElement {
             &[],
             Transform::Normal,
             self.shape.opacity,
-            Some(&self.program),
-            &pane_uniforms(
+            &self.program,
+            &pane_params(
                 self.area.size.to_f64(),
                 (origin.x, origin.y),
                 (size.w, size.h),
@@ -121,7 +123,7 @@ impl RenderElement<GlesRenderer> for GlassElement {
         )
     }
 
-    fn underlying_storage(&self, _renderer: &mut GlesRenderer) -> Option<UnderlyingStorage<'_>> {
+    fn underlying_storage(&self, _renderer: &mut GpuRenderer) -> Option<UnderlyingStorage<'_>> {
         None
     }
 }
@@ -129,7 +131,7 @@ impl RenderElement<GlesRenderer> for GlassElement {
 /// What glass.frag takes, all in the blur's pixels: its size, where the
 /// shape is on it and how its corners round; how clear it is, and where SDR
 /// white is in its light.
-pub fn pane_uniforms(
+pub fn pane_params(
     blur: smithay::utils::Size<f64, Physical>,
     origin: (f64, f64),
     size: (f64, f64),
@@ -137,21 +139,21 @@ pub fn pane_uniforms(
     contrast: Contrast,
     clarity: f32,
     white: f32,
-) -> Vec<Uniform<'static>> {
+) -> glass::Params {
     let contrast: f32 = match contrast {
         Contrast::None => 0.0,
         Contrast::Dark => 1.0,
         Contrast::Light => 2.0,
     };
-    vec![
-        Uniform::new("blur_size", (blur.w as f32, blur.h as f32)),
-        Uniform::new("shape_origin", (origin.0 as f32, origin.1 as f32)),
-        Uniform::new("shape_size", (size.0 as f32, size.1 as f32)),
-        Uniform::new("radii", radii.map(|radius| radius as f32)),
-        Uniform::new("contrast", contrast),
-        Uniform::new("clarity", clarity),
-        Uniform::new("white", white),
-    ]
+    glass::Params {
+        blur_size: [blur.w as f32, blur.h as f32],
+        shape_origin: [origin.0 as f32, origin.1 as f32],
+        shape_size: [size.0 as f32, size.1 as f32],
+        radii: radii.map(|radius| radius as f32),
+        contrast,
+        clarity,
+        white,
+    }
 }
 
 #[cfg(test)]

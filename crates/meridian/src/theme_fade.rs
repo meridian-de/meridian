@@ -6,15 +6,12 @@
 
 use std::time::{Duration, Instant};
 
-use smithay::{
-    backend::renderer::{element::Id, gles::GlesTexture},
-    output::Output,
-    utils::Transform,
-};
+use smithay::{backend::renderer::element::Id, output::Output, utils::Transform};
 
 use crate::{
     animation::{Animated, Spring},
     render::{glass::Panes, target::Target},
+    renderer::GpuTexture,
     settings::Look,
     state::State,
 };
@@ -32,7 +29,7 @@ pub struct ThemeFade {
 #[derive(Debug)]
 pub struct Picture {
     pub output: Output,
-    pub texture: GlesTexture,
+    pub texture: GpuTexture,
     pub id: Id,
     /// How the output was turned.
     pub transform: Transform,

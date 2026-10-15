@@ -5,22 +5,20 @@
 use smithay::{
     backend::{
         allocator::Fourcc,
-        renderer::{
-            Bind, Color32F, Frame, Offscreen, Renderer, Texture,
-            gles::{GlesError, GlesRenderer, GlesTexProgram, GlesTexture, Uniform},
-        },
+        renderer::{Bind, Color32F, Frame, Offscreen, Renderer, Texture},
     },
     utils::{Physical, Rectangle, Size, Transform},
 };
 
 use super::GlassShaders;
+use crate::renderer::{GpuRenderer, GpuTexture, Program, RenderError, programs::blur_first};
 
 /// The textures a picture of one size is blurred through. They hold light,
 /// in half floats: averaged as encoded, dark and light meeting make a
 /// darker middle than the light they add up to, and eight bits band.
 #[derive(Debug)]
 pub struct Chain {
-    levels: Vec<GlesTexture>,
+    levels: Vec<GpuTexture>,
     whole: bool,
     spread: f32,
 }
@@ -30,12 +28,12 @@ impl Chain {
     /// spreading `spread` of its usual reach, the blur ending at their size
     /// when `whole`, at half of it otherwise.
     pub fn new(
-        renderer: &mut GlesRenderer,
+        renderer: &mut GpuRenderer,
         size: Size<i32, Physical>,
         halvings: u32,
         spread: f32,
         whole: bool,
-    ) -> Result<Self, GlesError> {
+    ) -> Result<Self, RenderError> {
         let levels = (u32::from(!whole)..=halvings)
             .map(|level| {
                 let size = halved(size, level);
@@ -52,10 +50,10 @@ impl Chain {
     /// Blurs `picture`, encoded as drawn, into the first level.
     pub fn blur(
         &mut self,
-        renderer: &mut GlesRenderer,
+        renderer: &mut GpuRenderer,
         shaders: &GlassShaders,
-        picture: &GlesTexture,
-    ) -> Result<(), GlesError> {
+        picture: &GpuTexture,
+    ) -> Result<(), RenderError> {
         let mut from = picture.clone();
         let down = usize::from(self.whole);
         for (index, level) in self.levels[down..].iter_mut().enumerate() {
@@ -76,7 +74,7 @@ impl Chain {
     }
 
     /// The blur, in light.
-    pub fn blurred(&self) -> &GlesTexture {
+    pub fn blurred(&self) -> &GpuTexture {
         &self.levels[0]
     }
 }
@@ -90,19 +88,19 @@ fn halved(size: Size<i32, Physical>, times: u32) -> Size<i32, Physical> {
 }
 
 fn pass(
-    renderer: &mut GlesRenderer,
-    program: &GlesTexProgram,
-    from: &GlesTexture,
-    into: &mut GlesTexture,
+    renderer: &mut GpuRenderer,
+    program: &Program<blur_first::Params>,
+    from: &GpuTexture,
+    into: &mut GpuTexture,
     spread: f32,
-) -> Result<(), GlesError> {
+) -> Result<(), RenderError> {
     let source = from.size();
     let size = into.size();
     let whole = Rectangle::from_size(Size::<i32, Physical>::from((size.w, size.h)));
     let mut target = renderer.bind(into)?;
     let mut frame = renderer.render(&mut target, whole.size, Transform::Normal)?;
     frame.clear(Color32F::TRANSPARENT, &[whole])?;
-    frame.render_texture_from_to(
+    frame.render_texture_with(
         from,
         Rectangle::from_size(source.to_f64()),
         whole,
@@ -110,11 +108,11 @@ fn pass(
         &[],
         Transform::Normal,
         1.0,
-        Some(program),
-        &[
-            Uniform::new("texel", (1.0 / source.w as f32, 1.0 / source.h as f32)),
-            Uniform::new("spread", spread),
-        ],
+        program,
+        &blur_first::Params {
+            texel: [1.0 / source.w as f32, 1.0 / source.h as f32],
+            spread,
+        },
     )?;
     let _ = frame.finish()?;
     Ok(())

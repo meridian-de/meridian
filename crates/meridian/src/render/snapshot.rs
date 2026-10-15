@@ -13,7 +13,6 @@ use smithay::{
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
                 texture::TextureRenderElement,
             },
-            gles::{GlesError, GlesRenderer, GlesTexture},
             utils::draw_render_elements,
         },
     },
@@ -26,6 +25,7 @@ use smithay::{
 use super::{Assets, Painter, Place, shadow::Shadows, target::Target, whole};
 use crate::{
     animation::Pose,
+    renderer::{GpuRenderer, GpuTexture, RenderError},
     settings::Look,
     shell::output_area,
     state::Shell,
@@ -36,7 +36,7 @@ use crate::{
 #[derive(Debug)]
 pub struct Snapshot {
     id: Id,
-    texture: GlesTexture,
+    texture: GpuTexture,
     pose: Pose,
     area: Rectangle<i32, Logical>,
 }
@@ -47,13 +47,13 @@ impl Snapshot {
     /// # Errors
     /// When the renderer cannot make or draw into the texture.
     pub fn take(
-        renderer: &mut GlesRenderer,
+        renderer: &mut GpuRenderer,
         assets: &Assets,
         look: &Look,
         window: &mut Window,
         blocked: bool,
         scale: f64,
-    ) -> Result<Self, GlesError> {
+    ) -> Result<Self, RenderError> {
         let pose = window.rest_pose();
         let frame = window.frame();
         let area = drawn_area(window);
@@ -89,14 +89,14 @@ impl Snapshot {
     /// # Errors
     /// When the renderer cannot make or draw into the texture.
     pub fn of_surface(
-        renderer: &mut GlesRenderer,
+        renderer: &mut GpuRenderer,
         surface: &WlSurface,
         origin: Point<i32, Logical>,
         scale: f64,
-    ) -> Result<Self, GlesError> {
+    ) -> Result<Self, RenderError> {
         let area = bbox_from_surface_tree(surface, origin);
         let size: Size<i32, Physical> = area.size.to_f64().to_physical(scale).to_i32_ceil();
-        let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+        let elements: Vec<WaylandSurfaceRenderElement<GpuRenderer>> =
             render_elements_from_surface_tree(
                 renderer,
                 surface,
@@ -127,16 +127,16 @@ impl Snapshot {
         self.area
     }
 
-    pub(crate) fn texture(&self) -> &GlesTexture {
+    pub(crate) fn texture(&self) -> &GpuTexture {
         &self.texture
     }
 
     pub(super) fn element(
         &self,
-        renderer: &GlesRenderer,
+        renderer: &GpuRenderer,
         place: Place,
         pose: Pose,
-    ) -> TextureRenderElement<GlesTexture> {
+    ) -> TextureRenderElement<GpuTexture> {
         let scale = if self.pose.frame.size.w > 0.0 {
             pose.frame.size.w / self.pose.frame.size.w
         } else {
@@ -180,11 +180,11 @@ impl Reshaped {
 
     pub(super) fn elements(
         &self,
-        renderer: &GlesRenderer,
+        renderer: &GpuRenderer,
         place: Place,
         pose: Pose,
         share: f32,
-    ) -> [TextureRenderElement<GlesTexture>; 2] {
+    ) -> [TextureRenderElement<GpuTexture>; 2] {
         let snapshot = &self.snapshot;
         let from = snapshot.pose.frame.size;
         let area = snapshot.area.to_f64();
@@ -239,19 +239,19 @@ impl Reshaped {
     }
 }
 
-fn draw<E: RenderElement<GlesRenderer>>(
-    renderer: &mut GlesRenderer,
+fn draw<E: RenderElement<GpuRenderer>>(
+    renderer: &mut GpuRenderer,
     size: Size<i32, Physical>,
     scale: f64,
     elements: &[E],
-) -> Result<GlesTexture, GlesError> {
+) -> Result<GpuTexture, RenderError> {
     let mut texture = renderer.create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())?;
     {
         let mut target = renderer.bind(&mut texture)?;
         let mut frame = renderer.render(&mut target, size, Transform::Normal)?;
         let whole = [Rectangle::from_size(size)];
         frame.clear(Color32F::TRANSPARENT, &whole)?;
-        draw_render_elements::<GlesRenderer, _, _>(&mut frame, scale, elements, &whole)?;
+        draw_render_elements::<GpuRenderer, _, _>(&mut frame, scale, elements, &whole)?;
         // Only ever drawn from on this same context, which keeps the order.
         let _ = frame.finish()?;
     }
@@ -264,16 +264,16 @@ fn draw<E: RenderElement<GlesRenderer>>(
 /// # Errors
 /// When the renderer cannot draw into the target.
 pub fn picture<T>(
-    renderer: &mut GlesRenderer,
+    renderer: &mut GpuRenderer,
     assets: &Assets,
     look: &Look,
     window: &mut Window,
     blocked: bool,
     size: Size<i32, Logical>,
     target: &mut T,
-) -> Result<(), GlesError>
+) -> Result<(), RenderError>
 where
-    GlesRenderer: Bind<T>,
+    GpuRenderer: Bind<T>,
 {
     let frame = window.frame();
     let pose = Pose {
@@ -301,7 +301,7 @@ where
     let mut frame = renderer.render(&mut framebuffer, size, Transform::Normal)?;
     let whole = [Rectangle::from_size(size)];
     frame.clear(Color32F::TRANSPARENT, &whole)?;
-    draw_render_elements::<GlesRenderer, _, _>(&mut frame, 1.0, &elements, &whole)?;
+    draw_render_elements::<GpuRenderer, _, _>(&mut frame, 1.0, &elements, &whole)?;
     let _ = frame.finish()?;
     Ok(())
 }
@@ -316,7 +316,7 @@ where
     reason = "the renderer, the shell and the target a workspace is drawn into"
 )]
 pub fn workspace<T>(
-    renderer: &mut GlesRenderer,
+    renderer: &mut GpuRenderer,
     assets: &Assets,
     shell: &mut Shell,
     output: &Output,
@@ -324,9 +324,9 @@ pub fn workspace<T>(
     hidden: &[WindowId],
     size: Size<i32, Physical>,
     target: &mut T,
-) -> Result<(), GlesError>
+) -> Result<(), RenderError>
 where
-    GlesRenderer: Bind<T>,
+    GpuRenderer: Bind<T>,
 {
     let area = output_area(output);
     let scale = Scale::from(f64::from(size.w) / f64::from(area.size.w.max(1)));
@@ -371,7 +371,7 @@ where
     let mut frame = renderer.render(&mut framebuffer, size, Transform::Normal)?;
     let whole = [Rectangle::from_size(size)];
     frame.clear(Color32F::TRANSPARENT, &whole)?;
-    draw_render_elements::<GlesRenderer, _, _>(&mut frame, scale, &elements, &whole)?;
+    draw_render_elements::<GpuRenderer, _, _>(&mut frame, scale, &elements, &whole)?;
     let _ = frame.finish()?;
     Ok(())
 }

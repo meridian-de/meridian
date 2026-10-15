@@ -45,6 +45,7 @@ mod priority;
 mod protocols;
 mod realtime;
 mod render;
+mod renderer;
 mod requests;
 mod root_drop;
 mod rotation;

@@ -8,7 +8,6 @@ use smithay::{
             Bind, Color32F, Offscreen,
             damage::{self, OutputDamageTracker},
             element::utils::{Relocate, RelocateRenderElement},
-            gles::{GlesError, GlesRenderer, GlesTexture},
             utils::CommitCounter,
         },
     },
@@ -16,7 +15,10 @@ use smithay::{
 };
 
 use super::{GlassShaders, chain::Chain};
-use crate::render::OutputElement;
+use crate::{
+    render::OutputElement,
+    renderer::{GpuRenderer, GpuTexture, RenderError},
+};
 
 #[derive(Debug)]
 pub struct Backdrop {
@@ -26,7 +28,7 @@ pub struct Backdrop {
     pub halvings: u32,
     pub spread: f32,
     damage: OutputDamageTracker,
-    behind: GlesTexture,
+    behind: GpuTexture,
     drawn: bool,
     chain: Chain,
     /// Goes up each time the blur changes.
@@ -35,11 +37,11 @@ pub struct Backdrop {
 
 impl Backdrop {
     pub fn new(
-        renderer: &mut GlesRenderer,
+        renderer: &mut GpuRenderer,
         area: Rectangle<i32, Physical>,
         (halvings, spread): (u32, f32),
         scale: Scale<f64>,
-    ) -> Result<Self, GlesError> {
+    ) -> Result<Self, RenderError> {
         let size = (area.size.w.max(1), area.size.h.max(1)).into();
         Ok(Self {
             area,
@@ -57,11 +59,11 @@ impl Backdrop {
     /// if anything did.
     pub fn update(
         &mut self,
-        renderer: &mut GlesRenderer,
+        renderer: &mut GpuRenderer,
         shaders: &GlassShaders,
         below: &[OutputElement],
         clear: Color32F,
-    ) -> Result<(), GlesError> {
+    ) -> Result<(), RenderError> {
         let offset = Point::from((-self.area.loc.x, -self.area.loc.y));
         let below: Vec<_> = below
             .iter()
@@ -77,7 +79,7 @@ impl Backdrop {
         let changed = match drawn {
             Ok(result) => result.damage.is_some_and(|damage| !damage.is_empty()),
             Err(damage::Error::Rendering(error)) => return Err(error),
-            Err(damage::Error::OutputNoMode(_)) => return Err(GlesError::UnknownSize),
+            Err(damage::Error::OutputNoMode(_)) => return Err(RenderError::NoSize),
         };
         if changed {
             self.chain.blur(renderer, shaders, &self.behind)?;
@@ -87,7 +89,7 @@ impl Backdrop {
     }
 
     /// The blur, in light, as large as the area.
-    pub fn blurred(&self) -> &GlesTexture {
+    pub fn blurred(&self) -> &GpuTexture {
         self.chain.blurred()
     }
 }

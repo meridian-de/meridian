@@ -194,6 +194,12 @@ pub struct Conversion {
 }
 
 impl Conversion {
+    /// The matrix as three columns, as shaders take it.
+    pub fn to_output(self) -> [[f32; 3]; 3] {
+        let [m0, m1, m2, m3, m4, m5, m6, m7, m8] = self.matrix;
+        [[m0, m1, m2], [m3, m4, m5], [m6, m7, m8]]
+    }
+
     /// None when there is nothing to convert.
     pub fn between(from: &Description, to: &Description) -> Option<Self> {
         if from == to {

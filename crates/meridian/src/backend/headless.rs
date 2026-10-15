@@ -5,7 +5,7 @@ use anyhow::{Context, anyhow};
 use smithay::{
     backend::{
         allocator::Fourcc,
-        renderer::{Bind, Offscreen, damage::OutputDamageTracker, gles::GlesTexture},
+        renderer::{Bind, Offscreen, damage::OutputDamageTracker},
     },
     output::{Mode, Output, PhysicalProperties, Subpixel},
     utils::{Physical, Size, Transform},
@@ -19,7 +19,9 @@ use super::{
     gpu::{Capture, Gpu},
 };
 use crate::{
+    config::RendererKind,
     render::{glass::Panes, target::Target},
+    renderer::GpuTexture,
     state::Shell,
 };
 
@@ -38,7 +40,7 @@ pub struct Headless {
 
 struct Screen {
     output: Output,
-    target: GlesTexture,
+    target: GpuTexture,
     damage: OutputDamageTracker,
     drawn: bool,
     captures: Vec<Capture>,
@@ -46,10 +48,10 @@ struct Screen {
 }
 
 impl Headless {
-    pub fn new(log: Option<FlipLog>) -> anyhow::Result<Self> {
+    pub fn new(renderer: RendererKind, log: Option<FlipLog>) -> anyhow::Result<Self> {
         info!("drawing headless outputs");
         Ok(Self {
-            gpu: Gpu::any()?,
+            gpu: Gpu::any(renderer)?,
             outputs: Vec::new(),
             made: 0,
             log,

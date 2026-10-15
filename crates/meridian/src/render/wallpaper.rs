@@ -9,64 +9,47 @@ use smithay::{
         renderer::{
             Bind, Color32F, Frame, ImportMem, Offscreen, Renderer, Texture,
             element::{Id, Kind, texture::TextureRenderElement},
-            gles::{
-                GlesError, GlesPixelProgram, GlesRenderer, GlesTexProgram, GlesTexture, Uniform,
-                UniformName, UniformType,
-            },
         },
     },
     output::Output,
     utils::{Buffer, Logical, Physical, Rectangle, Size, Transform},
 };
 
-use super::{glass::GlassShaders, spliced};
+use super::glass::GlassShaders;
 use crate::{
+    renderer::{
+        GpuRenderer, GpuTexture, Program, RenderError, program,
+        programs::{premultiply, wallpaper_colors, wallpaper_picture},
+    },
     settings::{Placement, Shading, Wallpaper},
     wallpaper::Picture,
 };
 
 #[derive(Debug)]
 pub struct WallpaperShaders {
-    colors: GlesPixelProgram,
-    premultiply: GlesTexProgram,
-    picture: GlesTexProgram,
-    uploaded: RefCell<Option<(Arc<Picture>, GlesTexture)>>,
+    colors: Program<wallpaper_colors::Params>,
+    premultiply: Program<premultiply::Params>,
+    picture: Program<wallpaper_picture::Params>,
+    uploaded: RefCell<Option<(Arc<Picture>, GpuTexture)>>,
 }
 
 impl WallpaperShaders {
     /// # Errors
     /// When the GPU driver refuses a shader.
-    pub fn compile(renderer: &mut GlesRenderer) -> Result<Self, GlesError> {
+    pub fn compile(renderer: &mut GpuRenderer) -> Result<Self, RenderError> {
         Ok(Self {
-            colors: renderer.compile_custom_pixel_shader(
-                spliced(include_str!("shaders/wallpaper_colors.frag")),
-                &[
-                    UniformName::new("primary", UniformType::_4f),
-                    UniformName::new("secondary", UniformType::_4f),
-                    UniformName::new("vertical", UniformType::_1f),
-                ],
-            )?,
-            premultiply: renderer.compile_custom_texture_shader(
-                spliced(include_str!("shaders/premultiply.frag")),
-                &[],
-            )?,
-            picture: renderer.compile_custom_texture_shader(
-                spliced(include_str!("shaders/wallpaper_picture.frag")),
-                &[
-                    UniformName::new("texel", UniformType::_2f),
-                    UniformName::new("footprint", UniformType::_2f),
-                    UniformName::new("tiled", UniformType::_1f),
-                ],
-            )?,
+            colors: program!(renderer, wallpaper_colors)?,
+            premultiply: program!(renderer, premultiply)?,
+            picture: program!(renderer, wallpaper_picture)?,
             uploaded: RefCell::new(None),
         })
     }
 
     fn texture(
         &self,
-        renderer: &mut GlesRenderer,
+        renderer: &mut GpuRenderer,
         picture: &Arc<Picture>,
-    ) -> Result<GlesTexture, GlesError> {
+    ) -> Result<GpuTexture, RenderError> {
         if let Some((uploaded, texture)) = &*self.uploaded.borrow()
             && Arc::ptr_eq(uploaded, picture)
         {
@@ -74,12 +57,12 @@ impl WallpaperShaders {
         }
         let size: Size<i32, Buffer> = (picture.width, picture.height).into();
         let straight = renderer.import_memory(&picture.pixels, Fourcc::Abgr8888, size, false)?;
-        let mut texture: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, size)?;
+        let mut texture: GpuTexture = renderer.create_buffer(Fourcc::Abgr8888, size)?;
         {
             let whole = Rectangle::from_size((size.w, size.h).into());
             let mut target = renderer.bind(&mut texture)?;
             let mut frame = renderer.render(&mut target, whole.size, Transform::Normal)?;
-            frame.render_texture_from_to(
+            frame.render_texture_with(
                 &straight,
                 Rectangle::from_size(size.to_f64()),
                 whole,
@@ -87,8 +70,8 @@ impl WallpaperShaders {
                 &[],
                 Transform::Normal,
                 1.0,
-                Some(&self.premultiply),
-                &[],
+                &self.premultiply,
+                &premultiply::Params {},
             )?;
             let _ = frame.finish()?;
         }
@@ -122,28 +105,28 @@ impl PartialEq for Painted {
 
 #[derive(Debug, Default)]
 struct Drawn {
-    now: Option<(Painted, Id, GlesTexture)>,
-    before: Option<(Id, GlesTexture)>,
+    now: Option<(Painted, Id, GpuTexture)>,
+    before: Option<(Id, GpuTexture)>,
     backing: Option<Kept>,
 }
 
-type Kept = (Vec<Id>, Option<(Id, GlesTexture)>);
+type Kept = (Vec<Id>, Option<(Id, GpuTexture)>);
 
 /// An output's wallpaper as the overview shows it.
 pub struct Backing {
     /// For the wallpaper in each card, new whenever it is painted again.
     pub cards: Vec<Id>,
-    pub texture: GlesTexture,
+    pub texture: GpuTexture,
     /// Blurred, for behind the cards, when asked for.
-    pub frosted: Option<(Id, GlesTexture)>,
+    pub frosted: Option<(Id, GpuTexture)>,
 }
 
 fn refresh(
-    renderer: &mut GlesRenderer,
+    renderer: &mut GpuRenderer,
     shaders: &WallpaperShaders,
     drawn: &mut Drawn,
     painted: Painted,
-) -> Result<(), GlesError> {
+) -> Result<(), RenderError> {
     if drawn.now.as_ref().is_none_or(|(now, _, _)| *now != painted) {
         let texture = paint(renderer, shaders, &painted)?;
         // A new id, for the whole output to be drawn again.
@@ -185,14 +168,14 @@ fn drawn_of(output: &Output) -> &RefCell<Drawn> {
 /// spanning `bounds`, and over it, while `fading` is some, the wallpaper
 /// as it was that much.
 pub fn elements(
-    renderer: &mut GlesRenderer,
+    renderer: &mut GpuRenderer,
     shaders: &WallpaperShaders,
     output: &Output,
     wallpaper: &Wallpaper,
     picture: Option<&Arc<Picture>>,
     bounds: Rectangle<i32, Logical>,
     fading: Option<f32>,
-) -> Result<Vec<TextureRenderElement<GlesTexture>>, GlesError> {
+) -> Result<Vec<TextureRenderElement<GpuTexture>>, RenderError> {
     let Some(painted) = painted(output, wallpaper, picture, bounds) else {
         return Ok(Vec::new());
     };
@@ -202,7 +185,7 @@ pub fn elements(
     if fading.is_none() {
         drawn.before = None;
     }
-    let element = |id: &Id, texture: &GlesTexture, alpha: Option<f32>| {
+    let element = |id: &Id, texture: &GpuTexture, alpha: Option<f32>| {
         TextureRenderElement::from_static_texture(
             id.clone(),
             renderer.context_id(),
@@ -241,7 +224,7 @@ pub fn elements(
     reason = "the renderer, the shaders and the picture with its fit"
 )]
 pub fn backing(
-    renderer: &mut GlesRenderer,
+    renderer: &mut GpuRenderer,
     shaders: &WallpaperShaders,
     frost: Option<&GlassShaders>,
     output: &Output,
@@ -249,7 +232,7 @@ pub fn backing(
     picture: Option<&Arc<Picture>>,
     bounds: Rectangle<i32, Logical>,
     cards: usize,
-) -> Result<Option<Backing>, GlesError> {
+) -> Result<Option<Backing>, RenderError> {
     let Some(painted) = painted(output, wallpaper, picture, bounds) else {
         return Ok(None);
     };
@@ -276,10 +259,10 @@ pub fn backing(
 }
 
 fn paint(
-    renderer: &mut GlesRenderer,
+    renderer: &mut GpuRenderer,
     shaders: &WallpaperShaders,
     painted: &Painted,
-) -> Result<GlesTexture, GlesError> {
+) -> Result<GpuTexture, RenderError> {
     let Painted {
         wallpaper,
         picture,
@@ -292,7 +275,7 @@ fn paint(
         .as_ref()
         .map(|picture| shaders.texture(renderer, picture))
         .transpose()?;
-    let mut canvas: GlesTexture =
+    let mut canvas: GpuTexture =
         renderer.create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())?;
     let whole = Rectangle::from_size(size);
     let mut target = renderer.bind(&mut canvas)?;
@@ -300,25 +283,22 @@ fn paint(
     let color = |[r, g, b, _]: [f32; 4]| Color32F::new(r, g, b, 1.0);
     match wallpaper.shading {
         Shading::Solid => frame.clear(color(wallpaper.primary), &[whole])?,
-        shading => frame.render_pixel_shader_to(
+        shading => frame.render_shape(
             &shaders.colors,
             Rectangle::from_size((f64::from(size.w), f64::from(size.h)).into()),
             whole,
             (size.w, size.h).into(),
             None,
             1.0,
-            &[
-                Uniform::new("primary", color(wallpaper.primary).components()),
-                Uniform::new("secondary", color(wallpaper.secondary).components()),
-                Uniform::new(
-                    "vertical",
-                    if shading == Shading::Vertical {
-                        1.0
-                    } else {
-                        0.0
-                    },
-                ),
-            ],
+            &wallpaper_colors::Params {
+                primary: color(wallpaper.primary).components(),
+                secondary: color(wallpaper.secondary).components(),
+                vertical: if shading == Shading::Vertical {
+                    1.0
+                } else {
+                    0.0
+                },
+            },
         )?,
     }
     if let Some(texture) = picture {
@@ -345,17 +325,17 @@ fn paint(
         };
         let (src, dest) = placed(wallpaper.placement, texture.size(), target);
         let dest: Rectangle<i32, Physical> = dest.to_i32_round();
-        let texel = (1.0 / texture.size().w as f32, 1.0 / texture.size().h as f32);
-        let footprint = (
+        let texel = [1.0 / texture.size().w as f32, 1.0 / texture.size().h as f32];
+        let footprint = [
             (src.size.w / f64::from(dest.size.w.max(1))) as f32,
             (src.size.h / f64::from(dest.size.h.max(1))) as f32,
-        );
+        ];
         let tiled = if wallpaper.placement == Placement::Tiled {
             1.0
         } else {
             0.0
         };
-        frame.render_texture_from_to(
+        frame.render_texture_with(
             &texture,
             src,
             dest,
@@ -363,12 +343,12 @@ fn paint(
             &[],
             Transform::Normal,
             1.0,
-            Some(&shaders.picture),
-            &[
-                Uniform::new("texel", texel),
-                Uniform::new("footprint", footprint),
-                Uniform::new("tiled", tiled),
-            ],
+            &shaders.picture,
+            &wallpaper_picture::Params {
+                texel,
+                footprint,
+                tiled,
+            },
         )?;
     }
     let _ = frame.finish()?;

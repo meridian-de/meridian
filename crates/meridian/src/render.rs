@@ -25,7 +25,6 @@ use smithay::{
             texture::TextureRenderElement,
             utils::{CropRenderElement, Relocate, RelocateRenderElement, RescaleRenderElement},
         },
-        gles::{GlesRenderer, GlesTexture},
         utils::{CommitCounter, RendererSurfaceStateUserData},
     },
     desktop::{LayerMap, LayerSurface, PopupManager, WindowSurfaceType, layer_map_for_output},
@@ -62,6 +61,7 @@ use crate::{
     on_screen_keyboard,
     overview::{self, CardShown, Overview, WorkspaceThumbnail},
     performance,
+    renderer::{GpuRenderer, GpuTexture},
     settings::{BACKDROP, Look},
     shell::output_area,
     snap_layouts::{self, SnapLayouts},
@@ -81,12 +81,12 @@ const SNAP_PREVIEW: f32 = 0.35;
 pub type Posed<E> = RelocateRenderElement<RescaleRenderElement<E>>;
 
 smithay::backend::renderer::element::render_elements! {
-    pub OutputElement<=GlesRenderer>;
-    Surface = Posed<WaylandSurfaceRenderElement<GlesRenderer>>,
+    pub OutputElement<=GpuRenderer>;
+    Surface = Posed<WaylandSurfaceRenderElement<GpuRenderer>>,
     Content = Posed<RoundedSurface>,
     Clipped = CropRenderElement<Posed<RoundedSurface>>,
-    Buffer = MemoryRenderBufferRenderElement<GlesRenderer>,
-    Texture = TextureRenderElement<GlesTexture>,
+    Buffer = MemoryRenderBufferRenderElement<GpuRenderer>,
+    Texture = TextureRenderElement<GpuTexture>,
     Shape = RoundedRect,
     Card = RoundedTexture,
     Titlebar = TitlebarShape,
@@ -96,9 +96,9 @@ smithay::backend::renderer::element::render_elements! {
     Lamp = LampElement,
     Loupe = LoupeElement,
     Bounded = Bounded,
-    TargetedSurface = Targeted<Posed<WaylandSurfaceRenderElement<GlesRenderer>>>,
-    TargetedBuffer = Targeted<MemoryRenderBufferRenderElement<GlesRenderer>>,
-    TargetedTexture = Targeted<TextureRenderElement<GlesTexture>>,
+    TargetedSurface = Targeted<Posed<WaylandSurfaceRenderElement<GpuRenderer>>>,
+    TargetedBuffer = Targeted<MemoryRenderBufferRenderElement<GpuRenderer>>,
+    TargetedTexture = Targeted<TextureRenderElement<GpuTexture>>,
 }
 
 /// What drawing windows takes besides the renderer.
@@ -116,7 +116,7 @@ pub struct Assets {
 impl Assets {
     /// # Errors
     /// When the renderer refuses a shader or an image.
-    pub fn new(renderer: &mut GlesRenderer) -> anyhow::Result<Self> {
+    pub fn new(renderer: &mut GpuRenderer) -> anyhow::Result<Self> {
         Ok(Self {
             shaders: Shaders::compile(renderer).context("compiling the shaders")?,
             shadows: Shadows::new(renderer).context("baking the shadows")?,
@@ -128,24 +128,6 @@ impl Assets {
             titlebar: TitlebarShader::compile(renderer).context("compiling the titlebar shader")?,
         })
     }
-}
-
-fn spliced(source: &str) -> String {
-    const PIECES: [(&str, &str); 8] = [
-        ("//_SAMPLED_", include_str!("render/shaders/sampled.glsl")),
-        ("//_SHAPE_", include_str!("render/shaders/shape.glsl")),
-        ("//_DEBUG_", include_str!("render/shaders/debug.glsl")),
-        ("//_COVERAGE_", include_str!("render/shaders/coverage.glsl")),
-        ("//_GAUSS_", include_str!("render/shaders/gauss.glsl")),
-        ("//_LIGHT_", include_str!("render/shaders/light.glsl")),
-        ("//_DITHER_", include_str!("render/shaders/dither.glsl")),
-        ("//_COLOR_", include_str!("render/shaders/color.glsl")),
-    ];
-    PIECES
-        .iter()
-        .fold(source.to_owned(), |source, (mark, piece)| {
-            source.replace(mark, piece)
-        })
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -200,7 +182,7 @@ impl Default for CardIds {
     reason = "the renderer, the output, what it shows and what it is drawn in"
 )]
 pub fn output_elements(
-    renderer: &mut GlesRenderer,
+    renderer: &mut GpuRenderer,
     assets: &Assets,
     output: &Output,
     target: &Target,
@@ -414,7 +396,7 @@ pub struct CursorImage {
 
 /// The pointer's image at `scale`. None while it is hidden.
 pub fn cursor_image(
-    renderer: &mut GlesRenderer,
+    renderer: &mut GpuRenderer,
     assets: &Assets,
     shell: &Shell,
     scale: f64,
@@ -456,12 +438,12 @@ pub fn cursor_image(
 }
 
 fn window_surface_elements(
-    renderer: &mut GlesRenderer,
+    renderer: &mut GpuRenderer,
     surface: &WlSurface,
     location: Point<i32, Physical>,
     scale: Scale<f64>,
     alpha: f32,
-) -> Vec<WaylandSurfaceRenderElement<GlesRenderer>> {
+) -> Vec<WaylandSurfaceRenderElement<GpuRenderer>> {
     if surface.is_alive() {
         return render_elements_from_surface_tree(
             renderer,
@@ -498,7 +480,7 @@ fn window_surface_elements(
 }
 
 struct Painter<'a> {
-    renderer: &'a mut GlesRenderer,
+    renderer: &'a mut GpuRenderer,
     assets: &'a Assets,
     look: &'a Look,
     place: Place,
@@ -555,7 +537,7 @@ impl Framing {
     }
 }
 
-fn whole(texture: &GlesTexture) -> Rectangle<f64, Logical> {
+fn whole(texture: &GpuTexture) -> Rectangle<f64, Logical> {
     Rectangle::from_size(texture.size().to_logical(1, Transform::Normal).to_f64())
 }
 
@@ -1521,7 +1503,7 @@ impl Painter<'_> {
         for (popup, _) in PopupManager::popups_for_surface(surface.wl_surface()) {
             self.keep_spaces(popup.wl_surface());
         }
-        let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = if BELOW.contains(&layer) {
+        let elements: Vec<WaylandSurfaceRenderElement<GpuRenderer>> = if BELOW.contains(&layer) {
             render_elements_from_surface_tree(
                 self.renderer,
                 surface.wl_surface(),
@@ -1563,7 +1545,7 @@ impl Painter<'_> {
                 };
                 let origin = (geometry.loc - surface.geometry().loc)
                     .to_physical_precise_round(self.place.scale);
-                let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+                let elements: Vec<WaylandSurfaceRenderElement<GpuRenderer>> =
                     render_elements_from_surface_tree(
                         self.renderer,
                         surface.wl_surface(),
@@ -1603,7 +1585,7 @@ impl Painter<'_> {
                 for (popup, offset) in PopupManager::popups_for_surface(surface.wl_surface()) {
                     let at = (origin + offset - popup.geometry().loc)
                         .to_physical_precise_round(self.place.scale);
-                    let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+                    let elements: Vec<WaylandSurfaceRenderElement<GpuRenderer>> =
                         render_elements_from_surface_tree(
                             self.renderer,
                             popup.wl_surface(),
@@ -1646,7 +1628,7 @@ impl Painter<'_> {
         }
         if let Some(surface) = locked.surface_on(output) {
             self.keep_spaces(surface);
-            let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+            let surfaces: Vec<WaylandSurfaceRenderElement<GpuRenderer>> =
                 render_elements_from_surface_tree(
                     self.renderer,
                     surface,
@@ -1695,7 +1677,7 @@ impl Painter<'_> {
                     .physical(pointer - hotspot.to_f64())
                     .to_i32_round();
                 self.keep_spaces(surface);
-                let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+                let surfaces: Vec<WaylandSurfaceRenderElement<GpuRenderer>> =
                     render_elements_from_surface_tree(
                         self.renderer,
                         surface,
@@ -1738,7 +1720,7 @@ impl Painter<'_> {
         let origin = (pointer - place.origin.to_f64() + icon.offset.to_f64())
             .to_physical_precise_round(place.scale);
         self.keep_spaces(&icon.surface);
-        let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+        let surfaces: Vec<WaylandSurfaceRenderElement<GpuRenderer>> =
             render_elements_from_surface_tree(
                 self.renderer,
                 &icon.surface,
@@ -1761,7 +1743,7 @@ impl Painter<'_> {
         self.keep_spaces(surface);
         let place = self.place;
         let origin = (at - place.origin).to_physical_precise_round(place.scale);
-        let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+        let surfaces: Vec<WaylandSurfaceRenderElement<GpuRenderer>> =
             render_elements_from_surface_tree(
                 self.renderer,
                 surface,
@@ -1801,7 +1783,7 @@ impl Painter<'_> {
 
         for (popup, offset) in PopupManager::popups_for_surface(window.wl_surface()) {
             self.keep_spaces(popup.wl_surface());
-            let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+            let surfaces: Vec<WaylandSurfaceRenderElement<GpuRenderer>> =
                 render_elements_from_surface_tree(
                     self.renderer,
                     popup.wl_surface(),

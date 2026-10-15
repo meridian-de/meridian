@@ -152,21 +152,34 @@ fn uniform_type(ty: Ty) -> &'static str {
     }
 }
 
-fn module(program: &Program, uniforms: &[Uniform], size: u32, out: &str) -> String {
+fn module(
+    program: &Program,
+    uniforms: &[Uniform],
+    size: u32,
+    out: &str,
+    same_as: Option<&str>,
+) -> String {
     let name = program.name;
     let sampled = program.kind == Kind::Texture;
     let mut code = format!(
         "pub mod {name} {{\n\
-         \x20   use smithay::backend::renderer::gles::{{Uniform, UniformName, UniformType, UniformValue}};\n\n\
          \x20   pub const GLES: &str = include_str!(\"{out}/{name}.gles.frag\");\n\n\
          \x20   pub const SHADER: meridian_vulkan::Shader = meridian_vulkan::Shader {{\n\
          \x20       name: \"{name}\",\n\
          \x20       spirv: include_bytes!(\"{out}/{name}.frag.spv\"),\n\
          \x20       sampled: {sampled},\n\
          \x20       params: {size},\n\
-         \x20   }};\n\n\
-         \x20   #[derive(Debug, Clone, Copy, Default, PartialEq)]\n\
-         \x20   pub struct Params {{\n"
+         \x20   }};\n\n"
+    );
+    if let Some(earlier) = same_as {
+        let _ = writeln!(
+            code,
+            "    pub type Params = super::{earlier}::Params;\n}}\n"
+        );
+        return code;
+    }
+    code.push_str(
+        "    #[derive(Debug, Clone, Copy, Default, PartialEq)]\n    pub struct Params {\n",
     );
     for uniform in uniforms {
         let _ = writeln!(
@@ -176,22 +189,22 @@ fn module(program: &Program, uniforms: &[Uniform], size: u32, out: &str) -> Stri
             rust_type(uniform.ty)
         );
     }
-    code.push_str("    }\n\n    impl Params {\n");
-    code.push_str("        pub fn names() -> Vec<UniformName<'static>> {\n            vec![\n");
+    code.push_str("    }\n\n    impl crate::renderer::Uniforms for Params {\n");
+    code.push_str("        fn names() -> Vec<smithay::backend::renderer::gles::UniformName<'static>> {\n            vec![\n");
     for uniform in uniforms {
         let _ = writeln!(
             code,
-            "                UniformName::new(\"{}\", UniformType::{}),",
+            "                smithay::backend::renderer::gles::UniformName::new(\"{}\", smithay::backend::renderer::gles::UniformType::{}),",
             uniform.name,
             uniform_type(uniform.ty)
         );
     }
     code.push_str("            ]\n        }\n\n");
-    code.push_str("        pub fn uniforms(&self) -> Vec<Uniform<'static>> {\n            vec![\n");
+    code.push_str("        fn uniforms(&self) -> Vec<smithay::backend::renderer::gles::Uniform<'static>> {\n            vec![\n");
     for uniform in uniforms {
         let value = if uniform.ty == Ty::Mat3 {
             format!(
-                "UniformValue::Matrix3x3 {{ matrices: vec![std::array::from_fn(|at| self.{}[at / 3][at % 3])], transpose: false }}",
+                "smithay::backend::renderer::gles::UniformValue::Matrix3x3 {{ matrices: vec![std::array::from_fn(|at| self.{}[at / 3][at % 3])], transpose: false }}",
                 uniform.name
             )
         } else {
@@ -199,7 +212,7 @@ fn module(program: &Program, uniforms: &[Uniform], size: u32, out: &str) -> Stri
         };
         let _ = writeln!(
             code,
-            "                Uniform::new(\"{}\", {value}),",
+            "                smithay::backend::renderer::gles::Uniform::new(\"{}\", {value}),",
             uniform.name
         );
     }
@@ -242,8 +255,10 @@ fn main() {
     let mut code = format!(
         "// Made by build.rs from src/render/shaders.\n\n\
          /// Pixels either side of a pixel that a shadow's blur takes in at most.\n\
+         #[cfg(test)]\n\
          pub const MOST_REACH: i32 = {MOST_REACH};\n\n"
     );
+    let mut taken: Vec<(Vec<Uniform>, &str)> = Vec::new();
     for program in &PROGRAMS {
         let name = program.name;
         fs::create_dir_all(&out).expect("the out dir can be made");
@@ -260,12 +275,20 @@ fn main() {
             .unwrap_or_else(|error| panic!("carrying {name} over to Vulkan: {error}"));
         meridian_glsl::compile(&translated.source, Stage::Fragment, name, &out)
             .unwrap_or_else(|error| panic!("{error}"));
+        let same_as = taken
+            .iter()
+            .find(|(uniforms, _)| *uniforms == translated.uniforms)
+            .map(|&(_, earlier)| earlier);
         code.push_str(&module(
             program,
             &translated.uniforms,
             translated.size,
             out_name,
+            same_as,
         ));
+        if same_as.is_none() {
+            taken.push((translated.uniforms, name));
+        }
     }
     fs::write(out.join("programs.rs"), code).expect("the programs can be written");
 }

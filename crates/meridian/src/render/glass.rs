@@ -15,9 +15,6 @@ use smithay::{
         renderer::{
             Bind, Color32F, Frame, Offscreen, Renderer, Texture,
             element::{Element, Id},
-            gles::{
-                GlesError, GlesRenderer, GlesTexProgram, GlesTexture, UniformName, UniformType,
-            },
             utils::with_renderer_surface_state,
         },
     },
@@ -31,10 +28,16 @@ pub use self::pane::GlassElement;
 use self::{
     backdrop::Backdrop,
     chain::Chain,
-    pane::{Placed, pane_uniforms},
+    pane::{Placed, pane_params},
 };
-use super::{OutputElement, bounded::Bounded, spliced};
-use crate::glass::{CardGlass, Contrast, Glass, glass_of};
+use super::{OutputElement, bounded::Bounded};
+use crate::{
+    glass::{CardGlass, Contrast, Glass, glass_of},
+    renderer::{
+        GpuRenderer, GpuTexture, Program, RenderError, program,
+        programs::{blur_first, glass},
+    },
+};
 
 /// What is behind is drawn this much further out than the blur reaches, so
 /// that glass growing a little, as a dock does while its icons grow, keeps
@@ -46,42 +49,21 @@ const CLEAREST: f64 = 1.5;
 /// The programs glass is drawn with, compiled once per renderer.
 #[derive(Debug, Clone)]
 pub struct GlassShaders {
-    first: GlesTexProgram,
-    down: GlesTexProgram,
-    up: GlesTexProgram,
-    pane: GlesTexProgram,
+    first: Program<blur_first::Params>,
+    down: Program<blur_first::Params>,
+    up: Program<blur_first::Params>,
+    pane: Program<glass::Params>,
 }
 
 impl GlassShaders {
     /// # Errors
     /// When the GPU driver refuses a shader.
-    pub fn compile(renderer: &mut GlesRenderer) -> Result<Self, GlesError> {
-        let texel = [
-            UniformName::new("texel", UniformType::_2f),
-            UniformName::new("spread", UniformType::_1f),
-        ];
-        let down = |first: &str| {
-            spliced(include_str!("shaders/blur_down.frag")).replace("//_FIRST_", first)
-        };
+    pub fn compile(renderer: &mut GpuRenderer) -> Result<Self, RenderError> {
         Ok(Self {
-            first: renderer.compile_custom_texture_shader(down("#define FIRST"), &texel)?,
-            down: renderer.compile_custom_texture_shader(down(""), &texel)?,
-            up: renderer.compile_custom_texture_shader(
-                spliced(include_str!("shaders/blur_up.frag")),
-                &texel,
-            )?,
-            pane: renderer.compile_custom_texture_shader(
-                spliced(include_str!("shaders/glass.frag")),
-                &[
-                    UniformName::new("blur_size", UniformType::_2f),
-                    UniformName::new("shape_origin", UniformType::_2f),
-                    UniformName::new("shape_size", UniformType::_2f),
-                    UniformName::new("radii", UniformType::_4f),
-                    UniformName::new("contrast", UniformType::_1f),
-                    UniformName::new("clarity", UniformType::_1f),
-                    UniformName::new("white", UniformType::_1f),
-                ],
-            )?,
+            first: program!(renderer, blur_first)?,
+            down: program!(renderer, blur_down)?,
+            up: program!(renderer, blur_up)?,
+            pane: program!(renderer, glass)?,
         })
     }
 }
@@ -230,14 +212,14 @@ fn thinned(frost: u32, clarity: f64) -> (u32, f32) {
 
 /// Puts the blur of what is behind each glass surface, and each picture of
 /// one, among the elements right under it, bottom first, so that glass over
-/// glass shows it blurred. The elements from `wallpaper` on are the
-/// wallpaper.
+/// glass shows it blurred. The elements
+/// from `wallpaper` on are the wallpaper.
 #[expect(
     clippy::too_many_arguments,
     reason = "the renderer, the shaders and what lies under the glass"
 )]
 pub fn frost(
-    renderer: &mut GlesRenderer,
+    renderer: &mut GpuRenderer,
     shaders: &GlassShaders,
     output: &Output,
     glazed: &[WlSurface],
@@ -293,7 +275,7 @@ pub fn frost(
     reason = "the renderer, the shaders and what lies under the glass"
 )]
 fn glaze(
-    renderer: &mut GlesRenderer,
+    renderer: &mut GpuRenderer,
     shaders: &GlassShaders,
     scale: Scale<f64>,
     whole: Rectangle<i32, Physical>,
@@ -498,10 +480,10 @@ fn place(
 /// # Errors
 /// When the GPU refuses a texture or a pass.
 pub fn frosted(
-    renderer: &mut GlesRenderer,
+    renderer: &mut GpuRenderer,
     shaders: &GlassShaders,
-    picture: &GlesTexture,
-) -> Result<GlesTexture, GlesError> {
+    picture: &GpuTexture,
+) -> Result<GpuTexture, RenderError> {
     let size = picture.size();
     let mut chain = Chain::new(
         renderer,
@@ -513,13 +495,13 @@ pub fn frosted(
     chain.blur(renderer, shaders, picture)?;
     let blurred = chain.blurred();
     let half = blurred.size();
-    let mut encoded: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, half)?;
+    let mut encoded: GpuTexture = renderer.create_buffer(Fourcc::Abgr8888, half)?;
     let whole = Rectangle::from_size(Size::<i32, Physical>::from((half.w, half.h)));
     let flat = (f64::from(half.w), f64::from(half.h));
     let mut target = renderer.bind(&mut encoded)?;
     let mut frame = renderer.render(&mut target, whole.size, Transform::Normal)?;
     frame.clear(Color32F::TRANSPARENT, &[whole])?;
-    frame.render_texture_from_to(
+    frame.render_texture_with(
         blurred,
         Rectangle::from_size(half.to_f64()),
         whole,
@@ -527,8 +509,8 @@ pub fn frosted(
         &[],
         Transform::Normal,
         1.0,
-        Some(&shaders.pane),
-        &pane_uniforms(
+        &shaders.pane,
+        &pane_params(
             whole.size.to_f64(),
             (0.0, 0.0),
             flat,

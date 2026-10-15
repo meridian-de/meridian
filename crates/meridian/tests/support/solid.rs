@@ -13,7 +13,9 @@ use std::{
 
 use smithay::{
     input::keyboard::xkb,
-    reexports::gbm::{BufferObject, BufferObjectFlags, Device as GbmDevice, Format as GbmFormat},
+    reexports::gbm::{
+        BufferObject, BufferObjectFlags, Device as GbmDevice, Format as GbmFormat, Modifier,
+    },
 };
 
 use wayland_client::{
@@ -1647,11 +1649,12 @@ fn dmabuf(
 ) -> (wl_buffer::WlBuffer, BufferObject<()>) {
     let (w, h) = (width.unsigned_abs(), height.unsigned_abs());
     let mut object = device
-        .create_buffer_object::<()>(
+        .create_buffer_object_with_modifiers2::<()>(
             w,
             h,
             GbmFormat::Argb8888,
-            BufferObjectFlags::LINEAR | BufferObjectFlags::RENDERING,
+            [Modifier::Linear].into_iter(),
+            BufferObjectFlags::RENDERING,
         )
         .expect("a buffer on the GPU");
     let row = w as usize * 4;

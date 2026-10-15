@@ -6,8 +6,7 @@ uniform vec4 color;
 uniform vec2 shape_size;
 uniform vec4 radii;
 // Hollowed, the shape less itself moved in from its left, top, right and
-// bottom by these pixels and rounded by inner_radii: a rim, or a shine
-// along one side.
+// bottom by these pixels and rounded by inner_radii: a rim.
 uniform float hollow;
 uniform vec4 inset;
 uniform vec4 inner_radii;

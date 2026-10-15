@@ -18,7 +18,7 @@ use glib::prelude::*;
 use smithay::{
     backend::{
         input::{AxisSource, InputTime},
-        renderer::{element::Id, gles::GlesTexture},
+        renderer::element::Id,
     },
     input::{keyboard::Keysym, pointer::AxisFrame},
     output::Output,
@@ -35,6 +35,7 @@ use crate::gestures::{Hold, rubber, snap};
 use crate::{
     animation::{Animated, Kind, Motion, Pose, Spring},
     layers::usable_area,
+    renderer::GpuTexture,
     shell::output_area,
     state::{Shell, State},
     window::{Window, WindowId, center},
@@ -128,7 +129,7 @@ pub struct WorkspaceThumbnail {
     pub output: Output,
     pub workspace: WorkspaceId,
     pub frame: Rectangle<f64, Logical>,
-    pub texture: Option<GlesTexture>,
+    pub texture: Option<GpuTexture>,
     /// New with each picture, for the output to see it changed.
     pub element: Id,
     pub ring: Id,

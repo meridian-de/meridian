@@ -19,6 +19,10 @@ use crate::{
     x11::Xwayland,
 };
 
+#[derive(Debug, thiserror::Error)]
+#[error("Vulkan's validation layers found {0} errors in how the compositor drew")]
+struct Misdrawn(usize);
+
 enum Message {
     Request(Request, mpsc::Sender<Response>),
     Connect(UnixStream),
@@ -87,7 +91,14 @@ impl Instance {
                         let ran = state.run(&mut event_loop);
                         state.remember_window_sizes();
                         state.stop_desktop_icons();
-                        ran
+                        let errors = state.backend.gpu().renderer.validation_errors();
+                        ran.and_then(|()| {
+                            if errors == 0 {
+                                Ok(())
+                            } else {
+                                Err(Misdrawn(errors).into())
+                            }
+                        })
                     }
                     Err(error) => {
                         let _ = started.send(Err(error));
@@ -167,7 +178,10 @@ impl Drop for Instance {
         let _ = self.request(Request::Quit);
         if let Some(thread) = self.thread.take() {
             match thread.join() {
-                Ok(Err(error)) => tracing::error!("{error:#}"),
+                Ok(Err(error)) => match error.downcast_ref::<Misdrawn>() {
+                    Some(misdrawn) if !thread::panicking() => panic!("{misdrawn}"),
+                    _ => tracing::error!("{error:#}"),
+                },
                 Err(_) => tracing::error!("the compositor thread panicked"),
                 Ok(Ok(())) => {}
             }

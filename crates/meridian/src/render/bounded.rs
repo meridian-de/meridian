@@ -5,13 +5,13 @@
 use smithay::{
     backend::renderer::{
         element::{Element, Id, Kind, RenderElement},
-        gles::{GlesError, GlesFrame, GlesRenderer},
         utils::{CommitCounter, DamageSet, OpaqueRegions},
     },
     utils::{Buffer, Physical, Point, Rectangle, Scale, Transform, user_data::UserDataMap},
 };
 
 use super::OutputElement;
+use crate::renderer::{GpuFrame, GpuRenderer, RenderError};
 
 pub struct Bounded {
     element: Box<OutputElement>,
@@ -104,16 +104,16 @@ impl Element for Bounded {
     }
 }
 
-impl RenderElement<GlesRenderer> for Bounded {
+impl RenderElement<GpuRenderer> for Bounded {
     fn draw(
         &self,
-        frame: &mut GlesFrame<'_, '_>,
+        frame: &mut GpuFrame<'_, '_>,
         src: Rectangle<f64, Buffer>,
         dst: Rectangle<i32, Physical>,
         damage: &[Rectangle<i32, Physical>],
         opaque_regions: &[Rectangle<i32, Physical>],
         cache: Option<&UserDataMap>,
-    ) -> Result<(), GlesError> {
+    ) -> Result<(), RenderError> {
         let bounds = self.from(dst.loc);
         let damage: Vec<_> = within(damage.iter().copied(), bounds).collect();
         if damage.is_empty() {
@@ -125,11 +125,11 @@ impl RenderElement<GlesRenderer> for Bounded {
 
     fn capture_framebuffer(
         &self,
-        frame: &mut GlesFrame<'_, '_>,
+        frame: &mut GpuFrame<'_, '_>,
         src: Rectangle<f64, Buffer>,
         dst: Rectangle<i32, Physical>,
         cache: &UserDataMap,
-    ) -> Result<(), GlesError> {
+    ) -> Result<(), RenderError> {
         self.element.capture_framebuffer(frame, src, dst, cache)
     }
 }

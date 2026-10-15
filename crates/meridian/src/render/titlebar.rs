@@ -11,10 +11,6 @@ use smithay::{
         renderer::{
             ImportMem, Texture,
             element::{Element, Id, Kind, RenderElement, UnderlyingStorage},
-            gles::{
-                GlesError, GlesFrame, GlesPixelProgram, GlesRenderer, GlesTexProgram, GlesTexture,
-                Uniform, UniformName, UniformType,
-            },
             utils::CommitCounter,
         },
     },
@@ -22,53 +18,38 @@ use smithay::{
 };
 use tracing::warn;
 
-use super::spliced;
-use crate::{icons::IconTheme, titlebar::Paint};
+use crate::{
+    icons::IconTheme,
+    renderer::{
+        GpuFrame, GpuRenderer, GpuTexture, Program, RenderError, program,
+        programs::{symbolic, titlebar},
+    },
+    titlebar::Paint,
+};
 
 /// The size symbolic icons are drawn at, in logical pixels.
 pub const ICON_SIZE: f64 = 16.0;
 
 #[derive(Debug)]
 pub struct TitlebarShader {
-    program: GlesPixelProgram,
-    symbolic: GlesTexProgram,
+    program: Program<titlebar::Params>,
+    symbolic: Program<symbolic::Params>,
     icons: RefCell<ButtonIcons>,
 }
 
 #[derive(Debug, Default)]
 struct ButtonIcons {
     theme: Option<(String, IconTheme)>,
-    textures: HashMap<(&'static str, u32), Option<GlesTexture>>,
+    textures: HashMap<(&'static str, u32), Option<GpuTexture>>,
 }
 
 impl TitlebarShader {
     /// # Errors
     /// When the GPU driver refuses the shader.
-    pub fn compile(renderer: &mut GlesRenderer) -> Result<Self, GlesError> {
-        let float = |name: &'static str| UniformName::new(name, UniformType::_1f);
-        let program = renderer.compile_custom_pixel_shader(
-            spliced(include_str!("shaders/titlebar.frag")),
-            &[
-                UniformName::new("bar_size", UniformType::_2f),
-                float("pixel"),
-                float("radius"),
-                UniformName::new("background", UniformType::_4f),
-                UniformName::new("foreground", UniformType::_4f),
-                float("close"),
-                float("maximize"),
-                float("minimize"),
-                float("maximized"),
-                UniformName::new("glyphs", UniformType::_3f),
-                UniformName::new("discs", UniformType::_3f),
-            ],
-        )?;
-        let symbolic = renderer.compile_custom_texture_shader(
-            spliced(include_str!("shaders/symbolic.frag")),
-            &[UniformName::new("color", UniformType::_4f)],
-        )?;
+    pub fn compile(renderer: &mut GpuRenderer) -> Result<Self, RenderError> {
         Ok(Self {
-            program,
-            symbolic,
+            program: program!(renderer, titlebar)?,
+            symbolic: program!(renderer, symbolic)?,
             icons: RefCell::new(ButtonIcons::default()),
         })
     }
@@ -76,11 +57,11 @@ impl TitlebarShader {
     /// The icon `name` of `theme`, `pixels` square, if the theme has it.
     pub fn icon(
         &self,
-        renderer: &mut GlesRenderer,
+        renderer: &mut GpuRenderer,
         theme: &str,
         name: &'static str,
         pixels: u32,
-    ) -> Option<GlesTexture> {
+    ) -> Option<GpuTexture> {
         let mut icons = self.icons.borrow_mut();
         if icons
             .theme
@@ -105,7 +86,7 @@ impl TitlebarShader {
     }
 }
 
-fn upload(renderer: &mut GlesRenderer, file: &Path, pixels: u32) -> anyhow::Result<GlesTexture> {
+fn upload(renderer: &mut GpuRenderer, file: &Path, pixels: u32) -> anyhow::Result<GpuTexture> {
     let side = i32::try_from(pixels)?;
     let pixbuf = Pixbuf::from_file_at_scale(file, side, side, false)?;
     anyhow::ensure!(
@@ -130,7 +111,7 @@ fn upload(renderer: &mut GlesRenderer, file: &Path, pixels: u32) -> anyhow::Resu
 pub struct TitlebarShape {
     id: Id,
     commit: CommitCounter,
-    program: GlesPixelProgram,
+    program: Program<titlebar::Params>,
     area: Rectangle<f64, Logical>,
     bar: Size<f64, Logical>,
     paint: Paint,
@@ -199,46 +180,43 @@ impl Element for TitlebarShape {
     }
 }
 
-impl RenderElement<GlesRenderer> for TitlebarShape {
+impl RenderElement<GpuRenderer> for TitlebarShape {
     fn draw(
         &self,
-        frame: &mut GlesFrame<'_, '_>,
+        frame: &mut GpuFrame<'_, '_>,
         src: Rectangle<f64, Buffer>,
         dst: Rectangle<i32, Physical>,
         damage: &[Rectangle<i32, Physical>],
         _opaque_regions: &[Rectangle<i32, Physical>],
         _cache: Option<&smithay::utils::user_data::UserDataMap>,
-    ) -> Result<(), GlesError> {
+    ) -> Result<(), RenderError> {
         let paint = &self.paint;
         let pixel = (self.bar.w / f64::from(dst.size.w.max(1))) as f32;
         let center = |button: Option<f32>| button.unwrap_or(-1.0);
-        frame.render_pixel_shader_to(
+        frame.render_shape(
             &self.program,
             src,
             dst,
             Size::from((1, 1)),
             Some(damage),
             self.alpha,
-            &[
-                Uniform::new("bar_size", (self.bar.w as f32, self.bar.h as f32)),
-                Uniform::new("pixel", pixel),
-                Uniform::new("radius", paint.radius),
-                Uniform::new("background", paint.background),
-                Uniform::new("foreground", paint.foreground),
-                Uniform::new("close", center(paint.close)),
-                Uniform::new("maximize", center(paint.maximize)),
-                Uniform::new("minimize", center(paint.minimize)),
-                Uniform::new("maximized", if paint.maximized { 1.0_f32 } else { 0.0 }),
-                Uniform::new(
-                    "glyphs",
-                    self.glyphs.map(|glyph| f32::from(u8::from(glyph))),
-                ),
-                Uniform::new("discs", paint.discs),
-            ],
+            &titlebar::Params {
+                bar_size: [self.bar.w as f32, self.bar.h as f32],
+                pixel,
+                radius: paint.radius,
+                background: paint.background,
+                foreground: paint.foreground,
+                close: center(paint.close),
+                maximize: center(paint.maximize),
+                minimize: center(paint.minimize),
+                maximized: if paint.maximized { 1.0 } else { 0.0 },
+                glyphs: self.glyphs.map(|glyph| f32::from(u8::from(glyph))),
+                discs: paint.discs,
+            },
         )
     }
 
-    fn underlying_storage(&self, _renderer: &mut GlesRenderer) -> Option<UnderlyingStorage<'_>> {
+    fn underlying_storage(&self, _renderer: &mut GpuRenderer) -> Option<UnderlyingStorage<'_>> {
         None
     }
 }
@@ -248,8 +226,8 @@ impl RenderElement<GlesRenderer> for TitlebarShape {
 pub struct ButtonIcon {
     id: Id,
     commit: CommitCounter,
-    program: GlesTexProgram,
-    texture: GlesTexture,
+    program: Program<symbolic::Params>,
+    texture: GpuTexture,
     area: Rectangle<f64, Logical>,
     color: [f32; 4],
     alpha: f32,
@@ -265,7 +243,7 @@ impl ButtonIcon {
         id: Id,
         commit: CommitCounter,
         shader: &TitlebarShader,
-        texture: GlesTexture,
+        texture: GpuTexture,
         area: Rectangle<f64, Logical>,
         color: [f32; 4],
         alpha: f32,
@@ -308,17 +286,17 @@ impl Element for ButtonIcon {
     }
 }
 
-impl RenderElement<GlesRenderer> for ButtonIcon {
+impl RenderElement<GpuRenderer> for ButtonIcon {
     fn draw(
         &self,
-        frame: &mut GlesFrame<'_, '_>,
+        frame: &mut GpuFrame<'_, '_>,
         src: Rectangle<f64, Buffer>,
         dst: Rectangle<i32, Physical>,
         damage: &[Rectangle<i32, Physical>],
         _opaque_regions: &[Rectangle<i32, Physical>],
         _cache: Option<&smithay::utils::user_data::UserDataMap>,
-    ) -> Result<(), GlesError> {
-        frame.render_texture_from_to(
+    ) -> Result<(), RenderError> {
+        frame.render_texture_with(
             &self.texture,
             src,
             dst,
@@ -326,12 +304,12 @@ impl RenderElement<GlesRenderer> for ButtonIcon {
             &[],
             Transform::Normal,
             self.alpha,
-            Some(&self.program),
-            &[Uniform::new("color", self.color)],
+            &self.program,
+            &symbolic::Params { color: self.color },
         )
     }
 
-    fn underlying_storage(&self, _renderer: &mut GlesRenderer) -> Option<UnderlyingStorage<'_>> {
+    fn underlying_storage(&self, _renderer: &mut GpuRenderer) -> Option<UnderlyingStorage<'_>> {
         None
     }
 }

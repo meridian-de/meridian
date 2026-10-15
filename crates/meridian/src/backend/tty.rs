@@ -30,7 +30,6 @@ use smithay::{
                 Element, Id, Kind as ElementKind, RenderElementPresentationState,
                 RenderElementStates, RenderingReason,
             },
-            gles::GlesRenderer,
             utils::CommitCounter,
         },
         session::{Event as SessionEvent, Session, libseat::LibSeatSession},
@@ -77,9 +76,11 @@ use super::{
 };
 use crate::{
     color::Description,
+    config::RendererKind,
     night_light,
     outputs::gamma::Ramps,
     render::{OutputElement, glass::Panes, target::Target},
+    renderer::GpuRenderer,
     settings::{AccelProfile, ClickMethod, Input, SendEvents},
     state::{FRAME, Shell, State, refresh_period},
     window::WindowId,
@@ -411,6 +412,7 @@ impl Tty {
     pub fn new(
         handle: &LoopHandle<'static, State>,
         display: &DisplayHandle,
+        renderer: RendererKind,
         log: Option<FlipLog>,
     ) -> anyhow::Result<Self> {
         let (mut session, notifier) =
@@ -440,14 +442,25 @@ impl Tty {
             Console::default()
         };
         let gbm = GbmDevice::new(fd).context("allocating on the GPU")?;
-        // SAFETY: the display is only used from this thread, with its context.
-        let egl = unsafe { EGLDisplay::new(gbm.clone()) }.context("opening the EGL display")?;
-        let render_node = EGLDevice::device_for_display(&egl)
-            .ok()
-            .and_then(|device| device.try_get_render_node().ok().flatten())
-            .unwrap_or(node);
-        let gpu = Gpu::new(&egl, render_node)?;
-        let render_formats = gpu.renderer.egl_context().dmabuf_render_formats().clone();
+        let gpu = match renderer {
+            RendererKind::Vulkan => Gpu::vulkan(
+                node.node_with_type(NodeType::Render)
+                    .and_then(Result::ok)
+                    .unwrap_or(node),
+            )?,
+            RendererKind::Gles => {
+                // SAFETY: the display is only used from this thread, with its
+                // context.
+                let egl =
+                    unsafe { EGLDisplay::new(gbm.clone()) }.context("opening the EGL display")?;
+                let render_node = EGLDevice::device_for_display(&egl)
+                    .ok()
+                    .and_then(|device| device.try_get_render_node().ok().flatten())
+                    .unwrap_or(node);
+                Gpu::gles(&egl, render_node)?
+            }
+        };
+        let render_formats = gpu.renderer.dmabuf_render_formats();
         // Any client buffer may be put on a plane: smithay knows the device a
         // buffer was drawn on only from linux-dmabuf's set_sampling_device,
         // which Mesa does not send, and Meridian draws and shows on one GPU.
@@ -598,7 +611,7 @@ impl Tty {
             .use_mode(
                 drm_mode,
                 &mut self.gpu.renderer,
-                &DrmOutputRenderElements::<GlesRenderer, OutputElement>::default(),
+                &DrmOutputRenderElements::<GpuRenderer, OutputElement>::default(),
             )
             .map_err(|error| anyhow!("{error}"))?;
         screen.forget_queued();
@@ -671,7 +684,7 @@ impl Tty {
             EIGHT_BIT_FORMATS
         };
         if !formats.contains(&screen.drm.format()) {
-            let rendered = self.gpu.renderer.egl_context().dmabuf_render_formats();
+            let rendered = self.gpu.renderer.dmabuf_render_formats();
             let switched = formats.into_iter().any(|code| {
                 let modifiers = rendered
                     .iter()
@@ -1262,7 +1275,7 @@ impl Screen {
 
     fn draw(
         &mut self,
-        renderer: &mut GlesRenderer,
+        renderer: &mut GpuRenderer,
         elements: &[OutputElement],
         clear: Color32F,
     ) -> bool {

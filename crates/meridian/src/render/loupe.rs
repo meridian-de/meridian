@@ -14,10 +14,6 @@ use smithay::{
                 texture::TextureRenderElement,
                 utils::{Relocate, RelocateRenderElement},
             },
-            gles::{
-                GlesError, GlesFrame, GlesRenderer, GlesTexProgram, GlesTexture, Uniform,
-                UniformName, UniformType,
-            },
             utils::{CommitCounter, DamageSet},
         },
     },
@@ -30,9 +26,14 @@ use super::{
     Assets, CardIds, OutputElement,
     rounded::{Radii, RoundedRect, RoundedTexture},
     shadow::Cast,
-    spliced, whole,
+    whole,
 };
-use crate::{glass::CardGlass, settings::Look, text_loupe::View};
+use crate::{
+    glass::CardGlass,
+    renderer::{GpuFrame, GpuRenderer, GpuTexture, Program, RenderError, program, programs::loupe},
+    settings::Look,
+    text_loupe::View,
+};
 
 const TEXELS: i32 = 11;
 const ZOOM: i32 = 12;
@@ -41,21 +42,13 @@ const GAP: f64 = 24.0;
 
 /// The program the loupe is drawn with, compiled once per renderer.
 #[derive(Debug, Clone)]
-pub struct LoupeShader(GlesTexProgram);
+pub struct LoupeShader(Program<loupe::Params>);
 
 impl LoupeShader {
     /// # Errors
     /// When the GPU driver refuses the shader.
-    pub fn compile(renderer: &mut GlesRenderer) -> Result<Self, GlesError> {
-        let program = renderer.compile_custom_texture_shader(
-            spliced(include_str!("shaders/loupe.frag")),
-            &[
-                UniformName::new("texels", UniformType::_2f),
-                UniformName::new("size", UniformType::_2f),
-                UniformName::new("radius", UniformType::_1f),
-            ],
-        )?;
-        Ok(Self(program))
+    pub fn compile(renderer: &mut GpuRenderer) -> Result<Self, RenderError> {
+        Ok(Self(program!(renderer, loupe)?))
     }
 }
 
@@ -63,7 +56,7 @@ impl LoupeShader {
 /// large, shown at `scale`, over what `elements` draw: none where nothing
 /// could be drawn.
 pub fn element(
-    renderer: &mut GlesRenderer,
+    renderer: &mut GpuRenderer,
     shader: &LoupeShader,
     elements: &[OutputElement],
     picked: Point<i32, Physical>,
@@ -111,7 +104,7 @@ pub fn element(
 /// first: the pill's rim, the text and its shadow. None where nothing
 /// could be drawn.
 pub fn text_elements(
-    renderer: &mut GlesRenderer,
+    renderer: &mut GpuRenderer,
     assets: &Assets,
     elements: &[OutputElement],
     view: View,
@@ -183,26 +176,27 @@ pub fn text_elements(
 }
 
 fn pixels_around(
-    renderer: &mut GlesRenderer,
+    renderer: &mut GpuRenderer,
     elements: &[OutputElement],
     around: Rectangle<i32, Physical>,
     scale: Scale<f64>,
-) -> Result<GlesTexture, GlesError> {
+) -> Result<GpuTexture, RenderError> {
     let offset = Point::from((-around.loc.x, -around.loc.y));
     let shown: Vec<_> = elements
         .iter()
         .filter(|element| element.kind() != Kind::Cursor)
         .map(|element| RelocateRenderElement::from_element(element, offset, Relocate::Relative))
         .collect();
-    let mut texture: GlesTexture =
+    let mut texture: GpuTexture =
         renderer.create_buffer(Fourcc::Abgr8888, (around.size.w, around.size.h).into())?;
     let mut target = renderer.bind(&mut texture)?;
-    OutputDamageTracker::new(around.size, scale, Transform::Normal)
-        .render_output(renderer, &mut target, 0, &shown, Color32F::BLACK)
-        .map_err(|error| match error {
-            smithay::backend::renderer::damage::Error::Rendering(error) => error,
-            smithay::backend::renderer::damage::Error::OutputNoMode(_) => GlesError::UnknownSize,
-        })?;
+    OutputDamageTracker::new(around.size, scale, Transform::Normal).render_output(
+        renderer,
+        &mut target,
+        0,
+        &shown,
+        Color32F::BLACK,
+    )?;
     drop(target);
     Ok(texture)
 }
@@ -210,8 +204,8 @@ fn pixels_around(
 #[derive(Debug, Clone)]
 pub struct LoupeElement {
     id: Id,
-    program: GlesTexProgram,
-    texture: GlesTexture,
+    program: Program<loupe::Params>,
+    texture: GpuTexture,
     geometry: Rectangle<i32, Physical>,
     radius: f64,
 }
@@ -246,18 +240,18 @@ impl Element for LoupeElement {
     }
 }
 
-impl RenderElement<GlesRenderer> for LoupeElement {
+impl RenderElement<GpuRenderer> for LoupeElement {
     fn draw(
         &self,
-        frame: &mut GlesFrame<'_, '_>,
+        frame: &mut GpuFrame<'_, '_>,
         src: Rectangle<f64, Buffer>,
         dst: Rectangle<i32, Physical>,
         damage: &[Rectangle<i32, Physical>],
         _opaque_regions: &[Rectangle<i32, Physical>],
         _cache: Option<&UserDataMap>,
-    ) -> Result<(), GlesError> {
+    ) -> Result<(), RenderError> {
         let size = self.geometry.size.to_f64();
-        frame.render_texture_from_to(
+        frame.render_texture_with(
             &self.texture,
             src,
             dst,
@@ -265,16 +259,16 @@ impl RenderElement<GlesRenderer> for LoupeElement {
             &[],
             Transform::Normal,
             1.0,
-            Some(&self.program),
-            &[
-                Uniform::new("texels", (TEXELS as f32, TEXELS as f32)),
-                Uniform::new("size", (size.w as f32, size.h as f32)),
-                Uniform::new("radius", self.radius as f32),
-            ],
+            &self.program,
+            &loupe::Params {
+                texels: [TEXELS as f32, TEXELS as f32],
+                size: [size.w as f32, size.h as f32],
+                radius: self.radius as f32,
+            },
         )
     }
 
-    fn underlying_storage(&self, _renderer: &mut GlesRenderer) -> Option<UnderlyingStorage<'_>> {
+    fn underlying_storage(&self, _renderer: &mut GpuRenderer) -> Option<UnderlyingStorage<'_>> {
         None
     }
 }

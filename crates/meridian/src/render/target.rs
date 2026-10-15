@@ -7,7 +7,6 @@ use smithay::backend::renderer::{
     element::{
         Element, Id, Kind, RenderElement, UnderlyingStorage, solid::SolidColorRenderElement,
     },
-    gles::{GlesError, GlesFrame, GlesRenderer, GlesTexProgram},
     utils::{CommitCounter, DamageSet, OpaqueRegions},
 };
 use smithay::utils::{
@@ -15,7 +14,10 @@ use smithay::utils::{
 };
 
 use super::{OutputElement, rounded::Shaders};
-use crate::color::{Conversion, Description, OUTPUT};
+use crate::{
+    color::{Conversion, Description, OUTPUT},
+    renderer::{GpuFrame, GpuRenderer, Program, RenderError, programs::rounded_texture_converted},
+};
 
 /// The color space a display is drawn in.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -126,7 +128,7 @@ fn converted(
             OutputElement::Icon(icon)
         }
         OutputElement::Card(mut card) => {
-            card.convert(*sdr, shaders);
+            card.convert(*sdr);
             OutputElement::Card(card)
         }
         OutputElement::Lamp(mut lamp) => {
@@ -149,12 +151,15 @@ fn converted(
 #[derive(Debug)]
 pub struct Targeted<E> {
     inner: E,
-    program: GlesTexProgram,
+    program: Program<rounded_texture_converted::Params>,
     conversion: Conversion,
 }
 
 impl<E> Targeted<E> {
-    fn new(inner: E, (program, conversion): (GlesTexProgram, Conversion)) -> Self {
+    fn new(
+        inner: E,
+        (program, conversion): (Program<rounded_texture_converted::Params>, Conversion),
+    ) -> Self {
         Self {
             inner,
             program,
@@ -209,28 +214,28 @@ impl<E: Element> Element for Targeted<E> {
     }
 }
 
-impl<E: RenderElement<GlesRenderer>> RenderElement<GlesRenderer> for Targeted<E> {
+impl<E: RenderElement<GpuRenderer>> RenderElement<GpuRenderer> for Targeted<E> {
     fn draw(
         &self,
-        frame: &mut GlesFrame<'_, '_>,
+        frame: &mut GpuFrame<'_, '_>,
         src: Rectangle<f64, Buffer>,
         dst: Rectangle<i32, Physical>,
         damage: &[Rectangle<i32, Physical>],
         opaque_regions: &[Rectangle<i32, Physical>],
         cache: Option<&UserDataMap>,
-    ) -> Result<(), GlesError> {
-        frame.override_default_tex_program(
-            self.program.clone(),
-            super::rounded::unshaped_uniforms(&self.conversion),
-        );
+    ) -> Result<(), RenderError> {
+        frame.override_program(
+            &self.program,
+            &super::rounded::unshaped_params(&self.conversion),
+        )?;
         let drawn = self
             .inner
             .draw(frame, src, dst, damage, opaque_regions, cache);
-        frame.clear_tex_program_override();
+        frame.clear_program_override();
         drawn
     }
 
-    fn underlying_storage(&self, _renderer: &mut GlesRenderer) -> Option<UnderlyingStorage<'_>> {
+    fn underlying_storage(&self, _renderer: &mut GpuRenderer) -> Option<UnderlyingStorage<'_>> {
         None
     }
 }

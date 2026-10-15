@@ -71,6 +71,7 @@ pub struct Config {
     /// Plays the login sound as the session comes out, and the logout
     /// sound as it ends.
     pub sounds: bool,
+    pub renderer: RendererKind,
 }
 
 impl Default for Config {
@@ -100,6 +101,24 @@ impl Default for Config {
             window_sizes: None,
             screen_time: None,
             pacing_log: None,
+            renderer: RendererKind::from_env(),
+        }
+    }
+}
+
+/// What the outputs are drawn with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RendererKind {
+    Gles,
+    Vulkan,
+}
+
+impl RendererKind {
+    /// As `MERIDIAN_RENDERER` names it, GLES when it names none.
+    pub fn from_env() -> Self {
+        match std::env::var_os("MERIDIAN_RENDERER") {
+            Some(renderer) if renderer == "vulkan" => Self::Vulkan,
+            _ => Self::Gles,
         }
     }
 }

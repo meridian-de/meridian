@@ -13,7 +13,7 @@ use smithay::{
         },
         drm::DrmDeviceFd,
         input::{Axis, AxisRelativeDirection, AxisSource, ButtonState, InputTime, KeyState},
-        renderer::{Bind, Color32F, damage::OutputDamageTracker, gles::GlesRenderer},
+        renderer::{Bind, Color32F, damage::OutputDamageTracker},
     },
     input::{keyboard::Keycode, pointer::AxisFrame},
     output::{Mode, Output, PhysicalProperties, Subpixel},
@@ -61,9 +61,11 @@ use super::{
     gpu::{Capture, Gpu},
 };
 use crate::{
+    config::RendererKind,
     keyboard::KeyOrigin,
     outputs::{Change, Setting},
     render::{OutputElement, glass::Panes, target::Target},
+    renderer::GpuRenderer,
     shell::output_area,
     state::{Shell, State},
 };
@@ -168,7 +170,10 @@ enum Said {
 impl Nested {
     /// Connects to the host compositor and draws with the first GPU, the
     /// host's events handled on `handle`.
-    pub fn new(handle: &LoopHandle<'static, State>) -> anyhow::Result<Self> {
+    pub fn new(
+        handle: &LoopHandle<'static, State>,
+        kind: RendererKind,
+    ) -> anyhow::Result<Self> {
         let connection = Connection::connect_to_env().context("connecting to the host")?;
         let (globals, mut queue) =
             registry_queue_init::<Host>(&connection).context("listing the host's globals")?;
@@ -177,7 +182,7 @@ impl Nested {
             .roundtrip(&mut host)
             .context("asking the host which buffers it takes")?;
 
-        let gpu = Gpu::any()?;
+        let gpu = Gpu::any(kind)?;
         let path = gpu
             .node()
             .dev_path()
@@ -189,7 +194,7 @@ impl Nested {
             .with_context(|| format!("opening {}", path.display()))?;
         let gbm = GbmDevice::new(DrmDeviceFd::new(DeviceFd::from(OwnedFd::from(file))))
             .context("allocating on the GPU")?;
-        let rendered = gpu.renderer.egl_context().dmabuf_render_formats();
+        let rendered = gpu.renderer.dmabuf_render_formats();
         let (format, modifiers) = COLOR_FORMATS
             .into_iter()
             .find_map(|code| {
@@ -408,7 +413,7 @@ impl Nested {
 impl Screen {
     fn draw(
         &mut self,
-        renderer: &mut GlesRenderer,
+        renderer: &mut GpuRenderer,
         host: &Host,
         elements: &[OutputElement],
         clear: Color32F,
