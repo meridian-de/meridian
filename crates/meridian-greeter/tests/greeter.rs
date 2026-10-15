@@ -298,6 +298,14 @@ fn the_login_screen_goes_and_fails_once_mdm_does() {
     let mut login = greeter(&session, &socket);
     let (stream, _) = listener.accept().unwrap();
     wait_until("the login screen", || middle(&session) != desktop);
+    // Faded in whole, as the login screen only holds the lock from then
+    // on, and lets go of no lock it does not hold.
+    let mut last = middle(&session);
+    wait_until("the login screen in whole", || {
+        thread::sleep(Duration::from_millis(200));
+        let now = middle(&session);
+        std::mem::replace(&mut last, now) == now
+    });
     drop(stream);
     assert_eq!(login.wait().code(), Some(1), "it said {:?}", login.heard());
     wait_until("the login screen gone", || middle(&session) == desktop);
