@@ -1,0 +1,12 @@
+[package]
+name = "meridian-glsl"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Shaders compiled to SPIR-V at build time, and the GLES ones carried over to Vulkan"
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

@@ -10,12 +10,16 @@ publish = false
 
 [dependencies]
 ash.workspace = true
-rustix = { workspace = true, features = ["fs"] }
+rustix = { workspace = true, features = ["event", "fs"] }
 thiserror.workspace = true
 tracing.workspace = true
 
+[build-dependencies]
+meridian-glsl.workspace = true
+
 [dev-dependencies]
 gbm.workspace = true
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

@@ -71,6 +71,17 @@ const FORMATS: [Format; 10] = [
     },
 ];
 
+/// Every format Meridian draws.
+pub const FOURCCS: [u32; 10] = {
+    let mut fourccs = [0; 10];
+    let mut at = 0;
+    while at < FORMATS.len() {
+        fourccs[at] = FORMATS[at].fourcc;
+        at += 1;
+    }
+    fourccs
+};
+
 /// The Vulkan format a buffer of `fourcc` is read as, if Meridian draws it.
 pub fn format_of(fourcc: u32) -> Option<Format> {
     FORMATS

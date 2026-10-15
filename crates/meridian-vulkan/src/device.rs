@@ -4,15 +4,17 @@
 
 use std::{
     ffi::{CStr, c_char, c_void},
-    rc::Rc,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use ash::{ext, khr, vk};
 
 use crate::{Called, VulkanError};
 
-const REQUIRED: [&CStr; 7] = [
+const REQUIRED: [&CStr; 8] = [
     ext::physical_device_drm::NAME,
     khr::external_memory_fd::NAME,
     ext::external_memory_dma_buf::NAME,
@@ -20,6 +22,7 @@ const REQUIRED: [&CStr; 7] = [
     ext::queue_family_foreign::NAME,
     khr::external_semaphore_fd::NAME,
     khr::external_fence_fd::NAME,
+    khr::push_descriptor::NAME,
 ];
 
 /// A queue and the family it is of.
@@ -71,6 +74,10 @@ unsafe extern "system" fn validated(
     let message = message.to_string_lossy();
     if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::ERROR) {
         errors.fetch_add(1, Ordering::Relaxed);
+        // Tests log nowhere, and an error must be seen to be fixed.
+        if !tracing::dispatcher::has_been_set() {
+            eprintln!("{message}");
+        }
         tracing::error!("{message}");
     } else {
         tracing::warn!("{message}");
@@ -107,7 +114,7 @@ impl Device {
     /// # Errors
     /// When there is no Vulkan, no Vulkan device for the node, or it lacks
     /// what Meridian needs.
-    pub fn open(node: u64, validate: bool) -> Result<Rc<Self>, VulkanError> {
+    pub fn open(node: u64, validate: bool) -> Result<Arc<Self>, VulkanError> {
         // SAFETY: the entry is kept in the device, so the loader stays
         // loaded until everything made through it is destroyed.
         let entry = unsafe { ash::Entry::load() }
@@ -170,7 +177,7 @@ impl Device {
                 // SAFETY: the device comes from this instance.
                 let memory = unsafe { instance.get_physical_device_memory_properties(physical) };
                 let memory_fd = khr::external_memory_fd::Device::new(&instance, &device);
-                Ok(Rc::new(Self {
+                Ok(Arc::new(Self {
                     _entry: entry,
                     instance,
                     physical,

@@ -1,0 +1,415 @@
+//! A frame drawn into a texture: quads gathered as they come, then
+//! recorded in one go when it is finished, every barrier ahead of the
+//! drawing.
+
+#![expect(unsafe_code, reason = "Vulkan is called through raw function pointers")]
+
+use std::os::fd::OwnedFd;
+
+use ash::vk;
+
+use crate::{
+    Params, Shader, VulkanError,
+    pipeline::{Fragment, PARAMS, Standard, TEXTURE},
+    renderer::{Renderer, Texture, Use, after, before, push_standard},
+};
+
+/// From a rectangle of the target's pixels to the texture's coordinates,
+/// and to clip space: affine, three columns of two.
+pub type Affine = [[f32; 2]; 3];
+
+struct Draw {
+    fragment: Fragment,
+    texture: Option<usize>,
+    sampler: vk::Sampler,
+    standard: Standard,
+    first: u32,
+    count: u32,
+    params: Option<(usize, usize)>,
+    blend: bool,
+}
+
+pub struct Frame<'r> {
+    renderer: &'r mut Renderer,
+    target: Texture,
+    size: (u32, u32),
+    draws: Vec<Draw>,
+    /// What goes into the arena: rectangles, then uniform blocks, each
+    /// aligned as Vulkan has them read.
+    data: Vec<u8>,
+    sampled: Vec<Texture>,
+    waits: Vec<OwnedFd>,
+}
+
+impl Renderer {
+    /// Starts drawing into `target`, `size` of it.
+    ///
+    /// # Errors
+    /// When the target cannot be drawn into.
+    pub fn frame(&mut self, target: &Texture, size: (u32, u32)) -> Result<Frame<'_>, VulkanError> {
+        let (width, height) = target.size();
+        if size.0 > width || size.1 > height || size.0 == 0 || size.1 == 0 {
+            return Err(VulkanError::Misuse("a frame larger than its target"));
+        }
+        Ok(Frame {
+            renderer: self,
+            target: target.clone(),
+            size,
+            draws: Vec::new(),
+            data: Vec::new(),
+            sampled: Vec::new(),
+            waits: Vec::new(),
+        })
+    }
+}
+
+impl Frame<'_> {
+    pub fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    pub fn renderer(&mut self) -> &mut Renderer {
+        self.renderer
+    }
+
+    fn instances(&mut self, rects: &[[f32; 4]]) -> (u32, u32) {
+        let start = self.data.len().next_multiple_of(16);
+        self.data.resize(start, 0);
+        for rect in rects {
+            for value in rect {
+                self.data.extend_from_slice(&value.to_ne_bytes());
+            }
+        }
+        ((start / 16) as u32, rects.len() as u32)
+    }
+
+    fn block(
+        &mut self,
+        shader: &Shader,
+        size: usize,
+        write: impl FnOnce(&mut [u8]),
+    ) -> Result<Option<(usize, usize)>, VulkanError> {
+        if shader.params != size {
+            return Err(VulkanError::Misuse("parameters of another shader"));
+        }
+        if size == 0 {
+            return Ok(None);
+        }
+        let start = self
+            .data
+            .len()
+            .next_multiple_of(self.renderer.uniform_align);
+        self.data.resize(start + size, 0);
+        write(&mut self.data[start..start + size]);
+        Ok(Some((start, size)))
+    }
+
+    fn sample(&mut self, texture: &Texture) -> Result<usize, VulkanError> {
+        if texture.same(&self.target) {
+            return Err(VulkanError::Misuse("a texture drawn into itself"));
+        }
+        if let Some(at) = self
+            .sampled
+            .iter()
+            .position(|sampled| sampled.same(texture))
+        {
+            return Ok(at);
+        }
+        self.sampled.push(texture.clone());
+        Ok(self.sampled.len() - 1)
+    }
+
+    /// Fills `rects` with `color`, premultiplied, over what is there or in
+    /// its place.
+    pub fn solid(&mut self, matrix: Affine, rects: &[[f32; 4]], color: [f32; 4], blend: bool) {
+        if rects.is_empty() {
+            return;
+        }
+        let (first, count) = self.instances(rects);
+        self.draws.push(Draw {
+            fragment: Fragment::Solid,
+            texture: None,
+            sampler: vk::Sampler::null(),
+            standard: Standard {
+                matrix,
+                color,
+                ..Standard::default()
+            },
+            first,
+            count,
+            params: None,
+            blend,
+        });
+    }
+
+    /// Draws `texture` over `rects`, as `standard` places it.
+    ///
+    /// # Errors
+    /// When the texture is the target.
+    pub fn texture(
+        &mut self,
+        texture: &Texture,
+        standard: Standard,
+        rects: &[[f32; 4]],
+        blend: bool,
+    ) -> Result<(), VulkanError> {
+        if rects.is_empty() {
+            return Ok(());
+        }
+        let texture = self.sample(texture)?;
+        let (first, count) = self.instances(rects);
+        self.draws.push(Draw {
+            fragment: Fragment::Texture,
+            texture: Some(texture),
+            sampler: self.renderer.sampler(),
+            standard,
+            first,
+            count,
+            params: None,
+            blend,
+        });
+        Ok(())
+    }
+
+    /// Draws with `shader`, from `texture` when it samples one, over
+    /// `rects`.
+    ///
+    /// # Errors
+    /// When the parameters are another shader's, a texture is missing or
+    /// given where none is sampled, or it is the target.
+    pub fn effect<P: Params>(
+        &mut self,
+        shader: &Shader,
+        params: &P,
+        texture: Option<&Texture>,
+        standard: Standard,
+        rects: &[[f32; 4]],
+        blend: bool,
+    ) -> Result<(), VulkanError> {
+        self.effect_with(
+            shader,
+            P::SIZE,
+            |block| params.write(block),
+            texture,
+            standard,
+            rects,
+            blend,
+        )
+    }
+
+    /// The same, the uniform block written already, as `Params::write`
+    /// writes it.
+    ///
+    /// # Errors
+    /// As `effect`.
+    pub fn effect_block(
+        &mut self,
+        shader: &Shader,
+        block: &[u8],
+        texture: Option<&Texture>,
+        standard: Standard,
+        rects: &[[f32; 4]],
+        blend: bool,
+    ) -> Result<(), VulkanError> {
+        self.effect_with(
+            shader,
+            block.len(),
+            |into| into.copy_from_slice(block),
+            texture,
+            standard,
+            rects,
+            blend,
+        )
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "what a quad is drawn with")]
+    fn effect_with(
+        &mut self,
+        shader: &Shader,
+        size: usize,
+        write: impl FnOnce(&mut [u8]),
+        texture: Option<&Texture>,
+        standard: Standard,
+        rects: &[[f32; 4]],
+        blend: bool,
+    ) -> Result<(), VulkanError> {
+        if rects.is_empty() {
+            return Ok(());
+        }
+        if shader.sampled != texture.is_some() {
+            return Err(VulkanError::Misuse(
+                "a texture for a shader that samples none, or none for one that does",
+            ));
+        }
+        let texture = texture.map(|texture| self.sample(texture)).transpose()?;
+        let params = self.block(shader, size, write)?;
+        let (first, count) = self.instances(rects);
+        self.draws.push(Draw {
+            fragment: Fragment::Effect(shader.name),
+            texture,
+            sampler: self.renderer.sampler(),
+            standard,
+            first,
+            count,
+            params,
+            blend,
+        });
+        Ok(())
+    }
+
+    /// Waits for `sync_file` before drawing.
+    pub fn wait(&mut self, sync_file: OwnedFd) {
+        self.waits.push(sync_file);
+    }
+
+    /// Records and submits what was drawn: the sync file that signals when
+    /// it is done.
+    ///
+    /// # Errors
+    /// When the GPU fails to record or run it.
+    pub fn finish(self) -> Result<OwnedFd, VulkanError> {
+        let Self {
+            renderer,
+            target,
+            size,
+            draws,
+            data,
+            sampled,
+            waits,
+        } = self;
+        let mut recording = renderer.begin()?;
+        let device = std::sync::Arc::clone(renderer.device());
+        for sync_file in waits {
+            recording.wait(&device, sync_file)?;
+        }
+        let buffer = recording.buffer;
+        let arena = if data.is_empty() {
+            vk::Buffer::null()
+        } else {
+            let arena = renderer.arena(&recording, data.len())?;
+            arena.bytes_mut()[..data.len()].copy_from_slice(&data);
+            arena.flush();
+            arena.buffer
+        };
+
+        let mut barriers: Vec<_> = sampled
+            .iter()
+            .map(|texture| before(texture, Use::Sampled))
+            .collect();
+        barriers.push(before(&target, Use::Target));
+        renderer.barriers(buffer, &barriers);
+        for texture in &sampled {
+            recording.touch(texture, Use::Sampled);
+        }
+        recording.touch(&target, Use::Target);
+
+        record(renderer, buffer, &target, size, &draws, &sampled, arena)?;
+
+        let releases: Vec<_> = sampled
+            .iter()
+            .filter_map(|texture| after(texture, Use::Sampled))
+            .chain(after(&target, Use::Target))
+            .collect();
+        renderer.barriers(buffer, &releases);
+        recording.keep(sampled);
+        recording.keep(target);
+        renderer.submit(recording)
+    }
+}
+
+fn record(
+    renderer: &Renderer,
+    buffer: vk::CommandBuffer,
+    target: &Texture,
+    size: (u32, u32),
+    draws: &[Draw],
+    sampled: &[Texture],
+    arena: vk::Buffer,
+) -> Result<(), VulkanError> {
+    let raw = &renderer.device().device;
+    let (width, height) = size;
+    let attachments = [vk::RenderingAttachmentInfo::default()
+        .image_view(target.drawn_view())
+        .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+        .load_op(vk::AttachmentLoadOp::LOAD)
+        .store_op(vk::AttachmentStoreOp::STORE)];
+    let whole = vk::Rect2D::default().extent(vk::Extent2D { width, height });
+    let rendering = vk::RenderingInfo::default()
+        .render_area(whole)
+        .layer_count(1)
+        .color_attachments(&attachments);
+    let format = target.format().vk;
+    let mut bound = vk::Pipeline::null();
+    // SAFETY: the buffer is recording; the target is in the attachment
+    // layout and every sampled texture in the sampled one, by the
+    // barriers above; each draw's instances and uniforms are in the
+    // arena, which the run keeps.
+    unsafe {
+        raw.cmd_begin_rendering(buffer, &rendering);
+        raw.cmd_set_viewport(
+            buffer,
+            0,
+            &[vk::Viewport {
+                x: 0.0,
+                y: 0.0,
+                width: width as f32,
+                height: height as f32,
+                min_depth: 0.0,
+                max_depth: 1.0,
+            }],
+        );
+        raw.cmd_set_scissor(buffer, 0, &[whole]);
+        if arena != vk::Buffer::null() {
+            raw.cmd_bind_vertex_buffers(buffer, 0, &[arena], &[0]);
+        }
+        for draw in draws {
+            let pipeline = renderer.pipelines.get(draw.fragment, format, draw.blend)?;
+            if pipeline != bound {
+                raw.cmd_bind_pipeline(buffer, vk::PipelineBindPoint::GRAPHICS, pipeline);
+                bound = pipeline;
+            }
+            let images = draw.texture.map(|at| {
+                [vk::DescriptorImageInfo::default()
+                    .sampler(draw.sampler)
+                    .image_view(sampled[at].sampled_view())
+                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)]
+            });
+            let buffers = draw.params.map(|(offset, range)| {
+                [vk::DescriptorBufferInfo::default()
+                    .buffer(arena)
+                    .offset(offset as u64)
+                    .range(range as u64)]
+            });
+            let mut writes = Vec::with_capacity(2);
+            if let Some(images) = &images {
+                writes.push(
+                    vk::WriteDescriptorSet::default()
+                        .dst_binding(TEXTURE)
+                        .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                        .image_info(images),
+                );
+            }
+            if let Some(buffers) = &buffers {
+                writes.push(
+                    vk::WriteDescriptorSet::default()
+                        .dst_binding(PARAMS)
+                        .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                        .buffer_info(buffers),
+                );
+            }
+            if !writes.is_empty() {
+                renderer.push.cmd_push_descriptor_set(
+                    buffer,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    renderer.pipelines.layout,
+                    0,
+                    &writes,
+                );
+            }
+            push_standard(renderer, buffer, &draw.standard);
+            raw.cmd_draw(buffer, 4, draw.count, 0, draw.first);
+        }
+        raw.cmd_end_rendering(buffer);
+    }
+    Ok(())
+}

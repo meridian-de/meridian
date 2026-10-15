@@ -1,0 +1,438 @@
+//! Frames drawn on the GPU and read back: solid quads, textures placed by
+//! their matrices, blending, damage, uploads, padded targets, a carried-over GLES shader
+//! with a uniform block, and dmabufs drawn from and into.
+
+mod support;
+
+use std::os::fd::AsFd;
+
+use gbm::{BufferObject, BufferObjectFlags, Format as GbmFormat, Modifier};
+use meridian_vulkan::{
+    Affine, Dmabuf, Filter, Params, Plane, Region, Renderer, Shader, Standard, Texture, put,
+    put_mat3,
+};
+use support::{Gpu, gpu};
+
+const ABGR: u32 = u32::from_le_bytes(*b"AB24");
+const ARGB: u32 = u32::from_le_bytes(*b"AR24");
+const ABGR_HALF: u32 = u32::from_le_bytes(*b"AB4H");
+const XBGR: u32 = u32::from_le_bytes(*b"XB24");
+
+fn projection((width, height): (u32, u32)) -> Affine {
+    [
+        [2.0 / width as f32, 0.0],
+        [0.0, 2.0 / height as f32],
+        [-1.0, -1.0],
+    ]
+}
+
+fn coordinates((width, height): (u32, u32)) -> Affine {
+    [
+        [1.0 / width as f32, 0.0],
+        [0.0, 1.0 / height as f32],
+        [0.0, 0.0],
+    ]
+}
+
+fn whole((width, height): (u32, u32)) -> [f32; 4] {
+    [0.0, 0.0, width as f32, height as f32]
+}
+
+fn region((width, height): (u32, u32)) -> Region {
+    Region {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    }
+}
+
+fn read(renderer: &mut Renderer, texture: &Texture) -> Vec<u8> {
+    renderer
+        .read(texture, region(texture.size()))
+        .expect("the texture is read back")
+        .rgba()
+        .expect("the copy ends")
+}
+
+fn pixel(pixels: &[u8], width: u32, (x, y): (u32, u32)) -> [u8; 4] {
+    let at = (y * width + x) as usize * 4;
+    pixels[at..at + 4].try_into().expect("four bytes")
+}
+
+fn pattern(x: u32, y: u32) -> [u8; 4] {
+    [x as u8 * 3, y as u8 * 7, 0x80, 0xff]
+}
+
+fn pattern_bytes((width, height): (u32, u32)) -> Vec<u8> {
+    (0..height)
+        .flat_map(|y| (0..width).flat_map(move |x| pattern(x, y)))
+        .collect()
+}
+
+fn clear(renderer: &mut Renderer, target: &Texture, color: [f32; 4]) {
+    let size = target.size();
+    let mut frame = renderer.frame(target, size).expect("a frame");
+    frame.solid(projection(size), &[whole(size)], color, false);
+    frame.finish().expect("the frame is drawn");
+}
+
+#[test]
+fn a_solid_fill_reads_back() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (40, 24);
+    let target = renderer.create_texture(ABGR, size).expect("a target");
+    clear(&mut renderer, &target, [1.0, 0.0, 0.0, 1.0]);
+    let pixels = read(&mut renderer, &target);
+    assert!(
+        pixels
+            .chunks_exact(4)
+            .all(|pixel| pixel == [255, 0, 0, 255])
+    );
+}
+
+#[test]
+fn damage_draws_only_where_it_says() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (40, 24);
+    let target = renderer.create_texture(ABGR, size).expect("a target");
+    clear(&mut renderer, &target, [0.0, 0.0, 1.0, 1.0]);
+    let mut frame = renderer.frame(&target, size).expect("a frame");
+    frame.solid(
+        projection(size),
+        &[[4.0, 2.0, 10.0, 6.0], [30.0, 20.0, 5.0, 4.0]],
+        [0.0, 1.0, 0.0, 1.0],
+        false,
+    );
+    frame.finish().expect("the frame is drawn");
+    let pixels = read(&mut renderer, &target);
+    let green = [0, 255, 0, 255];
+    let blue = [0, 0, 255, 255];
+    assert_eq!(pixel(&pixels, 40, (4, 2)), green);
+    assert_eq!(pixel(&pixels, 40, (13, 7)), green);
+    assert_eq!(pixel(&pixels, 40, (14, 7)), blue);
+    assert_eq!(pixel(&pixels, 40, (34, 23)), green);
+    assert_eq!(pixel(&pixels, 40, (29, 23)), blue);
+    assert_eq!(pixel(&pixels, 40, (0, 0)), blue);
+}
+
+#[test]
+fn blending_is_premultiplied() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (8, 8);
+    let target = renderer.create_texture(ABGR, size).expect("a target");
+    clear(&mut renderer, &target, [0.0, 0.0, 1.0, 1.0]);
+    let mut frame = renderer.frame(&target, size).expect("a frame");
+    // Half-covering red, premultiplied.
+    frame.solid(projection(size), &[whole(size)], [0.5, 0.0, 0.0, 0.5], true);
+    frame.finish().expect("the frame is drawn");
+    let [red, green, blue, alpha] = pixel(&read(&mut renderer, &target), 8, (3, 3));
+    assert!(red.abs_diff(128) <= 1, "{red}");
+    assert_eq!(green, 0);
+    assert!(blue.abs_diff(128) <= 1, "{blue}");
+    assert_eq!(alpha, 255);
+}
+
+#[test]
+fn a_texture_draws_where_its_matrices_put_it() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    renderer.downscale = Filter::Nearest;
+    renderer.upscale = Filter::Nearest;
+    let size = (32, 16);
+    let texture = renderer
+        .import_memory(&pattern_bytes(size), ABGR, size, 32 * 4, false)
+        .expect("the pixels are taken in");
+    let target = renderer.create_texture(ABGR, size).expect("a target");
+    let mut frame = renderer.frame(&target, size).expect("a frame");
+    let standard = Standard {
+        matrix: projection(size),
+        tex_matrix: coordinates(size),
+        alpha: 1.0,
+        ..Standard::default()
+    };
+    frame
+        .texture(&texture, standard, &[whole(size)], false)
+        .expect("the texture is drawn");
+    frame.finish().expect("the frame is drawn");
+    assert_eq!(read(&mut renderer, &target), pattern_bytes(size));
+
+    // Turned half a turn: the texture's last pixel lands first.
+    let mut frame = renderer.frame(&target, size).expect("a frame");
+    let turned = Standard {
+        tex_matrix: [[-1.0 / 32.0, 0.0], [0.0, -1.0 / 16.0], [1.0, 1.0]],
+        ..standard
+    };
+    frame
+        .texture(&texture, turned, &[whole(size)], false)
+        .expect("the texture is drawn");
+    frame.finish().expect("the frame is drawn");
+    let pixels = read(&mut renderer, &target);
+    assert_eq!(pixel(&pixels, 32, (0, 0)), pattern(31, 15));
+    assert_eq!(pixel(&pixels, 32, (31, 15)), pattern(0, 0));
+}
+
+#[test]
+fn an_upload_changes_only_its_region() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (16, 8);
+    let texture = renderer
+        .import_memory(&pattern_bytes(size), ABGR, size, 16 * 4, false)
+        .expect("the pixels are taken in");
+    let white = vec![0xff; 16 * 8 * 4];
+    renderer
+        .upload(
+            &texture,
+            &white,
+            16 * 4,
+            &[Region {
+                x: 2,
+                y: 3,
+                width: 4,
+                height: 2,
+            }],
+        )
+        .expect("the region is uploaded");
+    let pixels = read(&mut renderer, &texture);
+    assert_eq!(pixel(&pixels, 16, (2, 3)), [0xff; 4]);
+    assert_eq!(pixel(&pixels, 16, (5, 4)), [0xff; 4]);
+    assert_eq!(pixel(&pixels, 16, (6, 4)), pattern(6, 4));
+    assert_eq!(pixel(&pixels, 16, (2, 5)), pattern(2, 5));
+}
+
+#[test]
+fn a_padded_target_is_drawn_into_and_samples_opaque() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (8, 4);
+    let padded = renderer
+        .create_texture(XBGR, size)
+        .expect("a padded target");
+    clear(&mut renderer, &padded, [0.0, 0.5, 0.0, 0.5]);
+    let target = renderer.create_texture(ABGR, size).expect("a target");
+    clear(&mut renderer, &target, [0.0, 0.0, 0.0, 0.0]);
+    let mut frame = renderer.frame(&target, size).expect("a frame");
+    let standard = Standard {
+        matrix: projection(size),
+        tex_matrix: coordinates(size),
+        alpha: 1.0,
+        ..Standard::default()
+    };
+    frame
+        .texture(&padded, standard, &[whole(size)], false)
+        .expect("the padded target is drawn");
+    frame.finish().expect("the frame is drawn");
+    let [red, green, blue, alpha] = pixel(&read(&mut renderer, &target), 8, (3, 2));
+    assert_eq!(
+        (red, blue, alpha),
+        (0, 0, 255),
+        "the padding reads as opaque"
+    );
+    assert!(green.abs_diff(128) <= 1, "{green}");
+}
+
+#[test]
+fn a_half_float_target_reads_back_as_bytes() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (8, 4);
+    let target = renderer.create_texture(ABGR_HALF, size).expect("a target");
+    clear(&mut renderer, &target, [1.0, 0.5, 0.0, 1.0]);
+    let [red, green, blue, alpha] = pixel(&read(&mut renderer, &target), 8, (1, 1));
+    assert_eq!((red, blue, alpha), (255, 0, 255));
+    assert!(green.abs_diff(128) <= 1, "{green}");
+}
+
+struct Swapped {
+    scale: f32,
+    tint_color: [f32; 3],
+    swap: [[f32; 3]; 3],
+    offset: [f32; 2],
+}
+
+impl Params for Swapped {
+    const SIZE: usize = 96;
+
+    fn write(&self, block: &mut [u8]) {
+        put(block, 0, &[self.scale]);
+        put(block, 16, &self.tint_color);
+        put_mat3(block, 32, &self.swap);
+        put(block, 80, &self.offset);
+    }
+}
+
+const PARAMS: Shader = Shader {
+    name: "params",
+    spirv: include_bytes!(concat!(env!("OUT_DIR"), "/shaders/params.frag.spv")),
+    sampled: true,
+    params: 96,
+};
+
+#[test]
+fn a_carried_over_shader_reads_its_uniforms() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    renderer.register(&PARAMS).expect("the shader is taken");
+    let size = (4, 4);
+    // Red 0.4 everywhere.
+    let red: Vec<u8> = std::iter::repeat_n([102, 0, 0, 255], 16)
+        .flatten()
+        .collect();
+    let texture = renderer
+        .import_memory(&red, ABGR, size, 16, false)
+        .expect("the pixels are taken in");
+    let target = renderer.create_texture(ABGR, size).expect("a target");
+    let mut frame = renderer.frame(&target, size).expect("a frame");
+    // Red moved into blue, halved; a little green and red added.
+    let params = Swapped {
+        scale: 0.5,
+        tint_color: [0.0, 0.25, 0.0],
+        swap: [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+        offset: [0.5, 0.0],
+    };
+    let standard = Standard {
+        matrix: projection(size),
+        tex_matrix: coordinates(size),
+        alpha: 1.0,
+        ..Standard::default()
+    };
+    frame
+        .effect(
+            &PARAMS,
+            &params,
+            Some(&texture),
+            standard,
+            &[whole(size)],
+            false,
+        )
+        .expect("the shader draws");
+    frame.finish().expect("the frame is drawn");
+    let [r, g, b, a] = pixel(&read(&mut renderer, &target), 4, (2, 2));
+    assert!(r.abs_diff(128) <= 1, "{r}");
+    assert!(g.abs_diff(64) <= 1, "{g}");
+    assert!(b.abs_diff(51) <= 1, "{b}");
+    assert_eq!(a, 255);
+}
+
+#[test]
+fn parameters_of_another_shader_are_refused() {
+    struct Small;
+    impl Params for Small {
+        const SIZE: usize = 16;
+        fn write(&self, _: &mut [u8]) {}
+    }
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    renderer.register(&PARAMS).expect("the shader is taken");
+    let size = (4, 4);
+    let texture = renderer.create_texture(ABGR, size).expect("a texture");
+    let target = renderer.create_texture(ABGR, size).expect("a target");
+    let mut frame = renderer.frame(&target, size).expect("a frame");
+    assert!(
+        frame
+            .effect(
+                &PARAMS,
+                &Small,
+                Some(&texture),
+                Standard::default(),
+                &[whole(size)],
+                false
+            )
+            .is_err()
+    );
+}
+
+fn linear_bo(gpu: &Gpu, size: (u32, u32)) -> BufferObject<()> {
+    gpu.gbm
+        .create_buffer_object_with_modifiers2::<()>(
+            size.0,
+            size.1,
+            GbmFormat::Argb8888,
+            [Modifier::Linear].into_iter(),
+            BufferObjectFlags::RENDERING,
+        )
+        .expect("a linear buffer")
+}
+
+fn import(renderer: &mut Renderer, bo: &BufferObject<()>, target: bool) -> Texture {
+    let fd = bo.fd_for_plane(0).expect("the plane exports");
+    let planes = [Plane {
+        fd: fd.as_fd(),
+        offset: bo.offset(0),
+        stride: bo.stride_for_plane(0),
+    }];
+    let dmabuf = Dmabuf {
+        width: bo.width(),
+        height: bo.height(),
+        fourcc: ARGB,
+        modifier: u64::from(bo.modifier()),
+        planes: &planes,
+    };
+    renderer
+        .import_dmabuf(&dmabuf, false, target)
+        .expect("the dmabuf is taken in")
+}
+
+#[test]
+fn a_dmabuf_drawn_into_reaches_its_owner() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (16, 8);
+    let bo = linear_bo(&gpu, size);
+    let target = import(&mut renderer, &bo, true);
+    clear(&mut renderer, &target, [1.0, 0.5, 0.0, 1.0]);
+    // Read through Vulkan, and through GBM, which waits for the fence the
+    // frame handed the buffer.
+    let [r, g, b, a] = pixel(&read(&mut renderer, &target), 16, (5, 5));
+    assert_eq!((r, b, a), (255, 0, 255));
+    assert!(g.abs_diff(128) <= 1, "{g}");
+    let mapped = bo
+        .map(0, 0, size.0, size.1, |mapped| {
+            let at = 5 * mapped.stride() as usize + 5 * 4;
+            mapped.buffer()[at..at + 4].to_vec()
+        })
+        .expect("the buffer maps");
+    // Blue, green, red, alpha in memory.
+    assert_eq!((mapped[0], mapped[2], mapped[3]), (0, 255, 255));
+    assert!(mapped[1].abs_diff(128) <= 1, "{}", mapped[1]);
+}
+
+#[test]
+fn a_dmabuf_draws_as_its_owner_filled_it() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    renderer.downscale = Filter::Nearest;
+    renderer.upscale = Filter::Nearest;
+    let size = (16, 8);
+    let mut bo = linear_bo(&gpu, size);
+    bo.map_mut(0, 0, size.0, size.1, |mapped| {
+        let stride = mapped.stride() as usize;
+        let bytes = mapped.buffer_mut();
+        for y in 0..size.1 {
+            for x in 0..size.0 {
+                let [r, g, b, a] = pattern(x, y);
+                let at = y as usize * stride + x as usize * 4;
+                bytes[at..at + 4].copy_from_slice(&[b, g, r, a]);
+            }
+        }
+    })
+    .expect("the buffer maps");
+    let texture = import(&mut renderer, &bo, false);
+    let target = renderer.create_texture(ABGR, size).expect("a target");
+    let mut frame = renderer.frame(&target, size).expect("a frame");
+    let standard = Standard {
+        matrix: projection(size),
+        tex_matrix: coordinates(size),
+        alpha: 1.0,
+        ..Standard::default()
+    };
+    frame
+        .texture(&texture, standard, &[whole(size)], false)
+        .expect("the texture is drawn");
+    frame.finish().expect("the frame is drawn");
+    assert_eq!(read(&mut renderer, &target), pattern_bytes(size));
+}

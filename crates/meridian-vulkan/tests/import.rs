@@ -7,55 +7,19 @@
     reason = "Vulkan commands are recorded through raw function pointers"
 )]
 
-use std::{fs::File, os::fd::AsFd, rc::Rc};
+mod support;
+
+use std::os::fd::AsFd;
 
 use ash::vk;
 use gbm::{BufferObject, BufferObjectFlags, Format as GbmFormat, Modifier};
 use meridian_vulkan::{
-    Access, Commands, Device, Dmabuf, Imported, Plane, Readable, Semaphore, VulkanError, format_of,
-    import_sync_file, modifiers,
+    Access, Commands, Device, Dmabuf, Host, Imported, Mapped, Plane, Semaphore, VulkanError,
+    format_of, import_sync_file, modifiers,
 };
+use support::{Gpu, gpu};
 
 const SIZE: (u32, u32) = (64, 32);
-
-fn render_node() -> File {
-    let mut nodes: Vec<_> = std::fs::read_dir("/dev/dri")
-        .expect("/dev/dri")
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| {
-            path.file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with("renderD"))
-        })
-        .collect();
-    nodes.sort();
-    let node = nodes.first().expect("a render node");
-    File::options()
-        .read(true)
-        .write(true)
-        .open(node)
-        .expect("the render node opens")
-}
-
-struct Gpu {
-    gbm: gbm::Device<File>,
-    vulkan: Rc<Device>,
-}
-
-impl Drop for Gpu {
-    fn drop(&mut self) {
-        if !std::thread::panicking() {
-            assert_eq!(self.vulkan.validation_errors(), 0, "Vulkan was used right");
-        }
-    }
-}
-
-fn gpu() -> Gpu {
-    let file = render_node();
-    let node = rustix::fs::fstat(&file).expect("the node stats").st_rdev;
-    let vulkan = Device::open(node, true).expect("Vulkan opens the render node");
-    let gbm = gbm::Device::new(file).expect("GBM on the render node");
-    Gpu { gbm, vulkan }
-}
 
 fn pattern(x: u32, y: u32) -> [u8; 4] {
     [x as u8 * 3, y as u8 * 7, 0x80, 0xff]
@@ -103,10 +67,11 @@ fn import(gpu: &Gpu, bo: &BufferObject<()>, usage: vk::ImageUsageFlags) -> Impor
 
 fn read_back(gpu: &Gpu, imported: &Imported) -> Vec<u8> {
     let (width, height) = SIZE;
-    let readable = Readable::new(
+    let readable = Mapped::new(
         &gpu.vulkan,
         (width * height * 4) as usize,
         vk::BufferUsageFlags::TRANSFER_DST,
+        Host::Reads,
     )
     .expect("a readable buffer");
     let commands = Commands::new(&gpu.vulkan, gpu.vulkan.graphics).expect("commands");

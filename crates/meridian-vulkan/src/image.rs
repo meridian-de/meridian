@@ -4,9 +4,11 @@
 #![expect(unsafe_code, reason = "Vulkan is called through raw function pointers")]
 
 use std::{
-    cell::Cell,
     os::fd::{AsRawFd, BorrowedFd, IntoRawFd, OwnedFd},
-    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicI32, Ordering},
+    },
 };
 
 use ash::vk;
@@ -39,47 +41,91 @@ pub fn color_range() -> vk::ImageSubresourceRange {
         .layer_count(1)
 }
 
-fn view(
+/// The views to sample the image through and to draw into it, each null
+/// when `usage` has no such use. They differ for a format with padding,
+/// sampled as opaque, which a view drawn into cannot swizzle.
+fn views(
     device: &ash::Device,
     image: vk::Image,
     format: Format,
     usage: vk::ImageUsageFlags,
     what: &'static str,
-) -> Result<vk::ImageView, VulkanError> {
-    let viewed = vk::ImageUsageFlags::SAMPLED
-        | vk::ImageUsageFlags::STORAGE
-        | vk::ImageUsageFlags::COLOR_ATTACHMENT;
-    if !usage.intersects(viewed) {
-        return Ok(vk::ImageView::null());
+) -> Result<Views, VulkanError> {
+    let make = |components| {
+        let info = vk::ImageViewCreateInfo::default()
+            .image(image)
+            .view_type(vk::ImageViewType::TYPE_2D)
+            .format(format.vk)
+            .components(components)
+            .subresource_range(color_range());
+        // SAFETY: the info is valid for the call.
+        unsafe { device.create_image_view(&info, None) }.called(what)
+    };
+    let mut views = Views::default();
+    if usage.contains(vk::ImageUsageFlags::SAMPLED) {
+        views.sampled = make(format.components())?;
     }
-    let info = vk::ImageViewCreateInfo::default()
-        .image(image)
-        .view_type(vk::ImageViewType::TYPE_2D)
-        .format(format.vk)
-        .components(format.components())
-        .subresource_range(color_range());
-    // SAFETY: the info is valid for the call.
-    unsafe { device.create_image_view(&info, None) }.called(what)
+    if usage.contains(vk::ImageUsageFlags::COLOR_ATTACHMENT) {
+        views.drawn = make(vk::ComponentMapping::default()).inspect_err(|_| {
+            // SAFETY: the view was just made and is not used; a null one is
+            // ignored.
+            unsafe { device.destroy_image_view(views.sampled, None) };
+        })?;
+    }
+    Ok(views)
+}
+
+/// The views of an image, null for a use it was not made for.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Views {
+    pub sampled: vk::ImageView,
+    pub drawn: vk::ImageView,
+}
+
+impl Views {
+    /// # Safety
+    /// The GPU is done with the views.
+    unsafe fn destroy(self, device: &ash::Device) {
+        // SAFETY: as the caller promises; a null view is ignored.
+        unsafe {
+            device.destroy_image_view(self.sampled, None);
+            device.destroy_image_view(self.drawn, None);
+        }
+    }
+}
+
+/// The layout an image is in, as recorded so far.
+#[derive(Debug, Default)]
+pub struct Layout(AtomicI32);
+
+impl Layout {
+    /// Notes that the image is in `layout` from now on: the one it was in.
+    pub fn replace(&self, layout: vk::ImageLayout) -> vk::ImageLayout {
+        vk::ImageLayout::from_raw(self.0.swap(layout.as_raw(), Ordering::Relaxed))
+    }
+
+    pub fn get(&self) -> vk::ImageLayout {
+        vk::ImageLayout::from_raw(self.0.load(Ordering::Relaxed))
+    }
 }
 
 /// An image in memory of the GPU's own, tiled as the GPU likes best.
 pub struct Image {
-    device: Rc<Device>,
+    device: Arc<Device>,
     pub image: vk::Image,
     memory: vk::DeviceMemory,
-    /// Null unless the image is drawn into or sampled.
-    pub view: vk::ImageView,
+    pub views: Views,
     pub format: Format,
     pub size: (u32, u32),
     /// The layout the last command recorded on it left it in.
-    pub layout: Cell<vk::ImageLayout>,
+    pub layout: Layout,
 }
 
 impl Image {
     /// # Errors
     /// When Meridian does not draw `fourcc`, or the GPU cannot make it.
     pub fn new(
-        device: &Rc<Device>,
+        device: &Arc<Device>,
         fourcc: u32,
         (width, height): (u32, u32),
         usage: vk::ImageUsageFlags,
@@ -135,17 +181,17 @@ impl Image {
             }
         };
         let mut made = Self {
-            device: Rc::clone(device),
+            device: Arc::clone(device),
             image,
             memory,
-            view: vk::ImageView::null(),
+            views: Views::default(),
             format,
             size: (width, height),
-            layout: Cell::new(vk::ImageLayout::UNDEFINED),
+            layout: Layout::default(),
         };
         // SAFETY: the memory was allocated for this image.
         unsafe { raw.bind_image_memory(image, memory, 0) }.called("making an image")?;
-        made.view = view(raw, image, format, usage, "making an image")?;
+        made.views = views(raw, image, format, usage, "making an image")?;
         Ok(made)
     }
 }
@@ -153,10 +199,9 @@ impl Image {
 impl Drop for Image {
     fn drop(&mut self) {
         let device = &self.device.device;
-        // SAFETY: whoever drops it waited for the GPU to be done with it; a
-        // null view is ignored.
+        // SAFETY: whoever drops it waited for the GPU to be done with it.
         unsafe {
-            device.destroy_image_view(self.view, None);
+            self.views.destroy(device);
             device.destroy_image(self.image, None);
             device.free_memory(self.memory, None);
         }
@@ -167,14 +212,15 @@ impl Drop for Image {
 /// that made it, so every use takes it over from that process
 /// (`QUEUE_FAMILY_FOREIGN_EXT`) and gives it back after.
 pub struct Imported {
-    device: Rc<Device>,
+    device: Arc<Device>,
     pub image: vk::Image,
     memory: Vec<vk::DeviceMemory>,
-    /// Null unless the image is drawn into or sampled.
-    pub view: vk::ImageView,
+    pub views: Views,
     pub format: Format,
     pub size: (u32, u32),
     pub modifier: u64,
+    /// What it was taken in for.
+    pub usage: vk::ImageUsageFlags,
 }
 
 /// The modifiers of `format` the GPU tiles images in, with how many memory
@@ -210,7 +256,7 @@ pub fn modifiers(device: &Device, format: vk::Format) -> Vec<vk::DrmFormatModifi
     modifiers
 }
 
-fn features_for(usage: vk::ImageUsageFlags) -> vk::FormatFeatureFlags2 {
+pub(crate) fn features_for(usage: vk::ImageUsageFlags) -> vk::FormatFeatureFlags2 {
     let mut features = vk::FormatFeatureFlags2::empty();
     if usage.contains(vk::ImageUsageFlags::SAMPLED) {
         features |= vk::FormatFeatureFlags2::SAMPLED_IMAGE;
@@ -335,7 +381,7 @@ impl Imported {
     /// When Meridian does not draw its format, or the GPU does not take it
     /// with its modifier and planes.
     pub fn new(
-        device: &Rc<Device>,
+        device: &Arc<Device>,
         dmabuf: &Dmabuf<'_>,
         usage: vk::ImageUsageFlags,
     ) -> Result<Self, VulkanError> {
@@ -380,13 +426,14 @@ impl Imported {
         // SAFETY: the info and its chain are valid for the call.
         let image = unsafe { raw.create_image(&info, None) }.called("taking in a dmabuf")?;
         let mut imported = Self {
-            device: Rc::clone(device),
+            device: Arc::clone(device),
             image,
             memory: Vec::new(),
-            view: vk::ImageView::null(),
+            views: Views::default(),
             format,
             size: (dmabuf.width, dmabuf.height),
             modifier: dmabuf.modifier,
+            usage,
         };
         // From here a failure drops `imported`, which lets go of what was
         // made so far.
@@ -423,13 +470,15 @@ impl Imported {
             .collect();
         // SAFETY: each memory was imported for this image, or its plane.
         unsafe { raw.bind_image_memory2(&infos) }.called("taking in a dmabuf")?;
-        imported.view = view(raw, image, format, usage, "taking in a dmabuf")?;
+        imported.views = views(raw, image, format, usage, "taking in a dmabuf")?;
         Ok(imported)
     }
 
     /// Records taking the image over from the process that shares it, into
     /// `layout` for `access` at `stage`. What that process left is kept:
-    /// shared memory is in the general layout outside of Vulkan.
+    /// shared memory is in the general layout outside of Vulkan. It comes
+    /// after every semaphore the run waits for, which the barrier chains
+    /// on by starting from all commands.
     pub fn acquire(
         &self,
         buffer: vk::CommandBuffer,
@@ -437,8 +486,19 @@ impl Imported {
         stage: vk::PipelineStageFlags2,
         access: vk::AccessFlags2,
     ) {
-        let barrier = vk::ImageMemoryBarrier2::default()
-            .src_stage_mask(vk::PipelineStageFlags2::NONE)
+        let barrier = self.acquiring(layout, stage, access);
+        self.barrier(buffer, barrier);
+    }
+
+    /// The barrier `acquire` records, to record with others.
+    pub fn acquiring(
+        &self,
+        layout: vk::ImageLayout,
+        stage: vk::PipelineStageFlags2,
+        access: vk::AccessFlags2,
+    ) -> vk::ImageMemoryBarrier2<'static> {
+        vk::ImageMemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
             .dst_stage_mask(stage)
             .dst_access_mask(access)
             .old_layout(vk::ImageLayout::GENERAL)
@@ -446,8 +506,7 @@ impl Imported {
             .src_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT)
             .dst_queue_family_index(self.device.graphics.family)
             .image(self.image)
-            .subresource_range(color_range());
-        self.barrier(buffer, barrier);
+            .subresource_range(color_range())
     }
 
     /// Records giving the image back after the commands before, which left
@@ -459,7 +518,18 @@ impl Imported {
         stage: vk::PipelineStageFlags2,
         access: vk::AccessFlags2,
     ) {
-        let barrier = vk::ImageMemoryBarrier2::default()
+        let barrier = self.releasing(layout, stage, access);
+        self.barrier(buffer, barrier);
+    }
+
+    /// The barrier `release` records, to record with others.
+    pub fn releasing(
+        &self,
+        layout: vk::ImageLayout,
+        stage: vk::PipelineStageFlags2,
+        access: vk::AccessFlags2,
+    ) -> vk::ImageMemoryBarrier2<'static> {
+        vk::ImageMemoryBarrier2::default()
             .src_stage_mask(stage)
             .src_access_mask(access)
             .dst_stage_mask(vk::PipelineStageFlags2::NONE)
@@ -468,8 +538,7 @@ impl Imported {
             .src_queue_family_index(self.device.graphics.family)
             .dst_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT)
             .image(self.image)
-            .subresource_range(color_range());
-        self.barrier(buffer, barrier);
+            .subresource_range(color_range())
     }
 
     fn barrier(&self, buffer: vk::CommandBuffer, barrier: vk::ImageMemoryBarrier2<'_>) {
@@ -550,9 +619,9 @@ impl Drop for Imported {
     fn drop(&mut self) {
         let device = &self.device.device;
         // SAFETY: whoever drops it waited for the GPU to be done with it; a
-        // null view or image is ignored.
+        // null image is ignored.
         unsafe {
-            device.destroy_image_view(self.view, None);
+            self.views.destroy(device);
             device.destroy_image(self.image, None);
             for memory in self.memory.drain(..) {
                 device.free_memory(memory, None);
@@ -561,23 +630,42 @@ impl Drop for Imported {
     }
 }
 
-/// A buffer the CPU reads what the GPU wrote into, or writes what the GPU
-/// is to read.
-pub struct Readable {
-    device: Rc<Device>,
+/// A buffer mapped for the CPU: what the GPU wrote, read back, or what it
+/// is to read, written ahead.
+pub struct Mapped {
+    device: Arc<Device>,
     pub buffer: vk::Buffer,
     memory: vk::DeviceMemory,
     mapped: *mut u8,
     pub size: usize,
 }
 
-impl Readable {
+/// Which way data goes through a mapped buffer, which decides the memory
+/// that suits it best.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Host {
+    /// The CPU reads what the GPU wrote: cached memory.
+    Reads,
+    /// The CPU writes what the GPU reads: memory the GPU reads fastest,
+    /// written through.
+    Writes,
+}
+
+// SAFETY: the pointer is to memory the buffer owns and keeps mapped; it is
+// only reached through `&self` to read and `&mut self` to write, as any
+// owned bytes would be.
+unsafe impl Send for Mapped {}
+// SAFETY: as above, shared references only ever read.
+unsafe impl Sync for Mapped {}
+
+impl Mapped {
     /// # Errors
     /// When the GPU has no memory the CPU can see.
     pub fn new(
-        device: &Rc<Device>,
+        device: &Arc<Device>,
         size: usize,
         usage: vk::BufferUsageFlags,
+        host: Host,
     ) -> Result<Self, VulkanError> {
         let raw = &device.device;
         let info = vk::BufferCreateInfo::default()
@@ -588,25 +676,20 @@ impl Readable {
         let buffer = unsafe { raw.create_buffer(&info, None) }.called("making a buffer")?;
         // SAFETY: the buffer was just made.
         let requirements = unsafe { raw.get_buffer_memory_requirements(buffer) };
+        let visible = vk::MemoryPropertyFlags::HOST_VISIBLE;
+        let preferred = match host {
+            Host::Reads => visible | vk::MemoryPropertyFlags::HOST_CACHED,
+            Host::Writes => visible | vk::MemoryPropertyFlags::DEVICE_LOCAL,
+        };
         let memory = device
-            .allocate(
-                requirements,
-                vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_CACHED,
-                "a buffer",
-            )
-            .or_else(|_| {
-                device.allocate(
-                    requirements,
-                    vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
-                    "a buffer",
-                )
-            })
+            .allocate(requirements, preferred, "a buffer")
+            .or_else(|_| device.allocate(requirements, visible, "a buffer"))
             .inspect_err(|_| {
                 // SAFETY: the buffer is not used.
                 unsafe { raw.destroy_buffer(buffer, None) };
             })?;
         let mut readable = Self {
-            device: Rc::clone(device),
+            device: Arc::clone(device),
             buffer,
             memory,
             mapped: std::ptr::null_mut(),
@@ -662,7 +745,7 @@ impl Readable {
     }
 }
 
-impl Drop for Readable {
+impl Drop for Mapped {
     fn drop(&mut self) {
         let device = &self.device.device;
         // SAFETY: the GPU is done with it; unmapped only if it was mapped.

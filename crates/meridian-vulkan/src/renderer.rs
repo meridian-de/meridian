@@ -1,0 +1,978 @@
+//! Drawing on the GPU: textures, the runs of commands that fill them, draw
+//! into them and read them back, and the fences each run hands out.
+
+#![expect(unsafe_code, reason = "Vulkan is called through raw function pointers")]
+
+use std::{
+    any::Any,
+    fmt,
+    os::fd::{AsFd, BorrowedFd, OwnedFd},
+    sync::Arc,
+};
+
+use ash::{khr, vk};
+
+use crate::{
+    Access, Called, Commands, Device, Dmabuf, Format, Host, Image, Imported, Mapped, Semaphore,
+    Shader, Views, VulkanError, color_range, export_sync_file, format_of,
+    image::features_for,
+    import_sync_file, importable, modifiers,
+    pipeline::{Pipelines, Standard},
+};
+
+/// How a texture is sampled where it is drawn smaller or larger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Filter {
+    #[default]
+    Linear,
+    Nearest,
+}
+
+/// A rectangle of a texture's pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Region {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Region {
+    fn within(self, (width, height): (u32, u32)) -> Self {
+        let x = self.x.min(width);
+        let y = self.y.min(height);
+        Self {
+            x,
+            y,
+            width: self.width.min(width - x),
+            height: self.height.min(height - y),
+        }
+    }
+
+    fn offset(self) -> vk::Offset3D {
+        vk::Offset3D {
+            x: self.x.cast_signed(),
+            y: self.y.cast_signed(),
+            z: 0,
+        }
+    }
+
+    fn extent(self) -> vk::Extent3D {
+        vk::Extent3D {
+            width: self.width,
+            height: self.height,
+            depth: 1,
+        }
+    }
+}
+
+enum Storage {
+    Own(Image),
+    Shared {
+        image: Imported,
+        files: Vec<OwnedFd>,
+    },
+}
+
+struct TextureInner {
+    storage: Storage,
+    y_inverted: bool,
+}
+
+/// An image the GPU draws from or into: its own, or a dmabuf shared with a
+/// client or the display.
+#[derive(Clone)]
+pub struct Texture(Arc<TextureInner>);
+
+// Textures are kept with the surfaces they show, which may be handed
+// between threads.
+const _: () = {
+    const fn shared<T: Send + Sync>() {}
+    shared::<Texture>();
+};
+
+impl fmt::Debug for Texture {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Texture")
+            .field("size", &self.size())
+            .field("format", &self.format().fourcc)
+            .field("shared", &self.is_shared())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Texture {
+    pub fn size(&self) -> (u32, u32) {
+        match &self.0.storage {
+            Storage::Own(image) => image.size,
+            Storage::Shared { image, .. } => image.size,
+        }
+    }
+
+    pub fn format(&self) -> Format {
+        match &self.0.storage {
+            Storage::Own(image) => image.format,
+            Storage::Shared { image, .. } => image.format,
+        }
+    }
+
+    pub fn y_inverted(&self) -> bool {
+        self.0.y_inverted
+    }
+
+    pub fn is_shared(&self) -> bool {
+        matches!(self.0.storage, Storage::Shared { .. })
+    }
+
+    /// Whether it can be read back: a dmabuf whose modifier does not let
+    /// it be copied from cannot.
+    pub fn readable(&self) -> bool {
+        match &self.0.storage {
+            Storage::Own(_) => true,
+            Storage::Shared { image, .. } => {
+                image.usage.contains(vk::ImageUsageFlags::TRANSFER_SRC)
+            }
+        }
+    }
+
+    /// Whether both are the same image.
+    pub fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    pub(crate) fn image(&self) -> vk::Image {
+        match &self.0.storage {
+            Storage::Own(image) => image.image,
+            Storage::Shared { image, .. } => image.image,
+        }
+    }
+
+    fn views(&self) -> Views {
+        match &self.0.storage {
+            Storage::Own(image) => image.views,
+            Storage::Shared { image, .. } => image.views,
+        }
+    }
+
+    pub(crate) fn sampled_view(&self) -> vk::ImageView {
+        self.views().sampled
+    }
+
+    pub(crate) fn drawn_view(&self) -> vk::ImageView {
+        self.views().drawn
+    }
+
+    fn files(&self) -> &[OwnedFd] {
+        match &self.0.storage {
+            Storage::Own(_) => &[],
+            Storage::Shared { files, .. } => files,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Use {
+    Sampled,
+    Target,
+    CopySource,
+    CopyTarget,
+}
+
+impl Use {
+    fn layout(self) -> (vk::ImageLayout, vk::PipelineStageFlags2, vk::AccessFlags2) {
+        match self {
+            Self::Sampled => (
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::PipelineStageFlags2::FRAGMENT_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+            ),
+            Self::Target => (
+                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                vk::AccessFlags2::COLOR_ATTACHMENT_READ | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+            ),
+            Self::CopySource => (
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                vk::PipelineStageFlags2::ALL_TRANSFER,
+                vk::AccessFlags2::TRANSFER_READ,
+            ),
+            Self::CopyTarget => (
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::PipelineStageFlags2::ALL_TRANSFER,
+                vk::AccessFlags2::TRANSFER_WRITE,
+            ),
+        }
+    }
+
+    fn writes(self) -> bool {
+        matches!(self, Self::Target | Self::CopyTarget)
+    }
+}
+
+pub(crate) fn before(texture: &Texture, wanted: Use) -> vk::ImageMemoryBarrier2<'static> {
+    let (layout, stage, access) = wanted.layout();
+    match &texture.0.storage {
+        Storage::Own(image) => {
+            let old = image.layout.replace(layout);
+            vk::ImageMemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+                .src_access_mask(vk::AccessFlags2::MEMORY_WRITE)
+                .dst_stage_mask(stage)
+                .dst_access_mask(access)
+                .old_layout(old)
+                .new_layout(layout)
+                .image(image.image)
+                .subresource_range(color_range())
+        }
+        Storage::Shared { image, .. } => image.acquiring(layout, stage, access),
+    }
+}
+
+pub(crate) fn after(texture: &Texture, used: Use) -> Option<vk::ImageMemoryBarrier2<'static>> {
+    let (layout, stage, access) = used.layout();
+    match &texture.0.storage {
+        Storage::Own(_) => None,
+        Storage::Shared { image, .. } => Some(image.releasing(layout, stage, access)),
+    }
+}
+
+struct Upload {
+    staging: Mapped,
+    texture: Texture,
+    regions: Vec<vk::BufferImageCopy>,
+}
+
+struct Run {
+    commands: Commands,
+    done: Semaphore,
+    arena: Option<Mapped>,
+}
+
+pub(crate) struct Recording {
+    run: usize,
+    pub buffer: vk::CommandBuffer,
+    waits: Vec<Semaphore>,
+    shared: Vec<(Texture, Access)>,
+    kept: Vec<Box<dyn Any>>,
+}
+
+impl Recording {
+    /// Waits for `sync_file` before any of the run's commands.
+    pub fn wait(&mut self, device: &Arc<Device>, sync_file: OwnedFd) -> Result<(), VulkanError> {
+        self.waits
+            .push(Semaphore::from_sync_file(device, sync_file)?);
+        Ok(())
+    }
+
+    /// Notes a dmabuf the run uses, to wait for its fences first and hand
+    /// it the run's after.
+    pub fn touch(&mut self, texture: &Texture, used: Use) {
+        if !texture.is_shared() {
+            return;
+        }
+        let access = if used.writes() {
+            Access::Write
+        } else {
+            Access::Read
+        };
+        match self
+            .shared
+            .iter_mut()
+            .find(|(touched, _)| touched.same(texture))
+        {
+            Some((_, kept)) if access == Access::Write => *kept = Access::Write,
+            Some(_) => {}
+            None => self.shared.push((texture.clone(), access)),
+        }
+    }
+
+    pub fn keep(&mut self, value: impl Any) {
+        self.kept.push(Box::new(value));
+    }
+}
+
+/// A picture read back from a texture, there once the run that copies it
+/// ends.
+pub struct Readback {
+    mapped: Arc<Mapped>,
+    sync_file: OwnedFd,
+    width: u32,
+    height: u32,
+    swapped: bool,
+    /// Copied from a texture whose fourth channel is padding.
+    opaque: bool,
+}
+
+impl Readback {
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// The sync file that signals once the picture is there.
+    pub fn sync_file(&self) -> BorrowedFd<'_> {
+        self.sync_file.as_fd()
+    }
+
+    /// The picture as red, green, blue and alpha bytes, rows top first,
+    /// waiting for the GPU to copy it.
+    ///
+    /// # Errors
+    /// When waiting for the GPU fails.
+    pub fn rgba(&self) -> Result<Vec<u8>, VulkanError> {
+        wait_for(self.sync_file.as_fd(), None)?;
+        let mut pixels = self.mapped.bytes().to_vec();
+        for pixel in pixels.chunks_exact_mut(4) {
+            if self.swapped {
+                pixel.swap(0, 2);
+            }
+            if self.opaque {
+                pixel[3] = u8::MAX;
+            }
+        }
+        Ok(pixels)
+    }
+}
+
+/// Waits for a sync file to signal, `timeout` at most.
+///
+/// # Errors
+/// When polling it fails.
+pub fn wait_for(
+    sync_file: BorrowedFd<'_>,
+    timeout: Option<std::time::Duration>,
+) -> Result<bool, VulkanError> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let timeout = timeout.map(|timeout| Timespec {
+        tv_sec: timeout.as_secs().cast_signed(),
+        tv_nsec: i64::from(timeout.subsec_nanos()),
+    });
+    let mut fds = [PollFd::new(&sync_file, PollFlags::IN)];
+    loop {
+        match poll(&mut fds, timeout.as_ref()) {
+            Ok(ready) => return Ok(ready > 0),
+            Err(rustix::io::Errno::INTR) => {}
+            Err(_) => {
+                return Err(VulkanError::Call(
+                    "waiting for a sync file",
+                    vk::Result::ERROR_UNKNOWN,
+                ));
+            }
+        }
+    }
+}
+
+const MOST_RUNS: usize = 16;
+
+pub struct Renderer {
+    device: Arc<Device>,
+    pub(crate) pipelines: Pipelines,
+    samplers: [vk::Sampler; 4],
+    pub(crate) push: khr::push_descriptor::Device,
+    runs: Vec<Run>,
+    uploads: Vec<Upload>,
+    waits: Vec<OwnedFd>,
+    pub(crate) uniform_align: usize,
+    pub downscale: Filter,
+    pub upscale: Filter,
+    implicit_sync: bool,
+}
+
+impl Renderer {
+    /// # Errors
+    /// When the GPU cannot make the pipelines' layout or the samplers.
+    pub fn new(device: &Arc<Device>) -> Result<Self, VulkanError> {
+        // SAFETY: the device comes from this instance.
+        let limits = unsafe {
+            device
+                .instance
+                .get_physical_device_properties(device.physical)
+        }
+        .limits;
+        let mut renderer = Self {
+            device: Arc::clone(device),
+            pipelines: Pipelines::new(device)?,
+            samplers: [vk::Sampler::null(); 4],
+            push: khr::push_descriptor::Device::new(&device.instance, &device.device),
+            runs: Vec::new(),
+            uploads: Vec::new(),
+            waits: Vec::new(),
+            uniform_align: limits.min_uniform_buffer_offset_alignment.max(16) as usize,
+            downscale: Filter::Linear,
+            upscale: Filter::Linear,
+            implicit_sync: true,
+        };
+        let filter = |filter: Filter| match filter {
+            Filter::Linear => vk::Filter::LINEAR,
+            Filter::Nearest => vk::Filter::NEAREST,
+        };
+        for (at, (down, up)) in [
+            (Filter::Linear, Filter::Linear),
+            (Filter::Linear, Filter::Nearest),
+            (Filter::Nearest, Filter::Linear),
+            (Filter::Nearest, Filter::Nearest),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let info = vk::SamplerCreateInfo::default()
+                .min_filter(filter(down))
+                .mag_filter(filter(up))
+                .mipmap_mode(vk::SamplerMipmapMode::NEAREST)
+                .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+                .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+                .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+                .max_lod(0.25);
+            // SAFETY: the info is valid for the call.
+            renderer.samplers[at] =
+                unsafe { device.device.create_sampler(&info, None) }.called("making a sampler")?;
+        }
+        Ok(renderer)
+    }
+
+    pub fn device(&self) -> &Arc<Device> {
+        &self.device
+    }
+
+    pub(crate) fn sampler(&self) -> vk::Sampler {
+        let at = match (self.downscale, self.upscale) {
+            (Filter::Linear, Filter::Linear) => 0,
+            (Filter::Linear, Filter::Nearest) => 1,
+            (Filter::Nearest, Filter::Linear) => 2,
+            (Filter::Nearest, Filter::Nearest) => 3,
+        };
+        self.samplers[at]
+    }
+
+    /// Makes `shader` known, to draw with.
+    ///
+    /// # Errors
+    /// When the GPU refuses it.
+    pub fn register(&self, shader: &Shader) -> Result<(), VulkanError> {
+        self.pipelines.register(shader)
+    }
+
+    /// The formats and modifiers dmabufs are taken in with for `usage`.
+    pub fn dmabuf_formats(&self, usage: vk::ImageUsageFlags) -> Vec<(u32, u64)> {
+        let mut formats = Vec::new();
+        for fourcc in crate::format::FOURCCS {
+            let Some(format) = format_of(fourcc) else {
+                continue;
+            };
+            for modifier in modifiers(&self.device, format.vk) {
+                let features = modifier.drm_format_modifier_tiling_features;
+                if features.contains(features_for(usage))
+                    && importable(
+                        &self.device,
+                        format.vk,
+                        modifier.drm_format_modifier,
+                        usage,
+                        false,
+                        (1, 1),
+                    )
+                {
+                    formats.push((fourcc, modifier.drm_format_modifier));
+                }
+            }
+        }
+        formats
+    }
+
+    /// An image of the GPU's own, to draw into, draw from and read back.
+    ///
+    /// # Errors
+    /// When Meridian does not draw `fourcc`, or the GPU cannot make it.
+    pub fn create_texture(
+        &mut self,
+        fourcc: u32,
+        size: (u32, u32),
+    ) -> Result<Texture, VulkanError> {
+        let usage = vk::ImageUsageFlags::SAMPLED
+            | vk::ImageUsageFlags::COLOR_ATTACHMENT
+            | vk::ImageUsageFlags::TRANSFER_SRC
+            | vk::ImageUsageFlags::TRANSFER_DST;
+        let image = Image::new(&self.device, fourcc, size, usage)?;
+        Ok(Texture(Arc::new(TextureInner {
+            storage: Storage::Own(image),
+            y_inverted: false,
+        })))
+    }
+
+    /// Takes a dmabuf in, to draw from or, with `target`, into.
+    ///
+    /// # Errors
+    /// When the GPU does not take it, or its planes cannot be kept.
+    pub fn import_dmabuf(
+        &mut self,
+        dmabuf: &Dmabuf<'_>,
+        y_inverted: bool,
+        target: bool,
+    ) -> Result<Texture, VulkanError> {
+        let main = if target {
+            vk::ImageUsageFlags::COLOR_ATTACHMENT
+        } else {
+            vk::ImageUsageFlags::SAMPLED
+        };
+        // Read back if the modifier allows, else only what it is for.
+        let image = Imported::new(
+            &self.device,
+            dmabuf,
+            main | vk::ImageUsageFlags::TRANSFER_SRC,
+        )
+        .or_else(|_| Imported::new(&self.device, dmabuf, main))?;
+        let mut files: Vec<OwnedFd> = Vec::new();
+        let mut seen = Vec::new();
+        for plane in dmabuf.planes {
+            let id = rustix::fs::fstat(plane.fd)
+                .map(|stat| (stat.st_dev, stat.st_ino))
+                .ok();
+            if id.is_some() && seen.contains(&id) {
+                continue;
+            }
+            seen.push(id);
+            files.push(plane.fd.try_clone_to_owned().map_err(|_| {
+                VulkanError::Call("keeping a dmabuf", vk::Result::ERROR_TOO_MANY_OBJECTS)
+            })?);
+        }
+        Ok(Texture(Arc::new(TextureInner {
+            storage: Storage::Shared { image, files },
+            y_inverted,
+        })))
+    }
+
+    /// A texture holding `data`, rows `stride` bytes apart.
+    ///
+    /// # Errors
+    /// When Meridian does not draw `fourcc`, `data` is too short, or the GPU
+    /// cannot make the texture.
+    pub fn import_memory(
+        &mut self,
+        data: &[u8],
+        fourcc: u32,
+        size: (u32, u32),
+        stride: usize,
+        y_inverted: bool,
+    ) -> Result<Texture, VulkanError> {
+        let usage = vk::ImageUsageFlags::SAMPLED
+            | vk::ImageUsageFlags::COLOR_ATTACHMENT
+            | vk::ImageUsageFlags::TRANSFER_SRC
+            | vk::ImageUsageFlags::TRANSFER_DST;
+        let image = Image::new(&self.device, fourcc, size, usage)?;
+        let texture = Texture(Arc::new(TextureInner {
+            storage: Storage::Own(image),
+            y_inverted,
+        }));
+        let whole = Region {
+            x: 0,
+            y: 0,
+            width: size.0,
+            height: size.1,
+        };
+        self.upload(&texture, data, stride, &[whole])?;
+        Ok(texture)
+    }
+
+    /// Copies `regions` of `data`, an image as large as `texture` with rows
+    /// `stride` bytes apart, into it, before the next run draws.
+    ///
+    /// # Errors
+    /// When the texture is a dmabuf, `data` is too short, or there is no
+    /// memory to stage it in.
+    pub fn upload(
+        &mut self,
+        texture: &Texture,
+        data: &[u8],
+        stride: usize,
+        regions: &[Region],
+    ) -> Result<(), VulkanError> {
+        if texture.is_shared() {
+            return Err(VulkanError::Misuse("a dmabuf is written by its owner"));
+        }
+        let pixel = texture.format().bytes_per_pixel();
+        let size = texture.size();
+        let regions: Vec<Region> = regions
+            .iter()
+            .map(|region| region.within(size))
+            .filter(|region| region.width > 0 && region.height > 0)
+            .collect();
+        if regions.is_empty() {
+            return Ok(());
+        }
+        let needed = |region: &Region| {
+            (region.y as usize + region.height as usize - 1) * stride
+                + (region.x as usize + region.width as usize) * pixel
+        };
+        if regions.iter().any(|region| needed(region) > data.len()) {
+            return Err(VulkanError::Misuse("the pixels are fewer than the texture"));
+        }
+        let total: usize = regions
+            .iter()
+            .map(|region| {
+                (region.width as usize * region.height as usize * pixel).next_multiple_of(8)
+            })
+            .sum();
+        let mut staging = Mapped::new(
+            &self.device,
+            total,
+            vk::BufferUsageFlags::TRANSFER_SRC,
+            Host::Writes,
+        )?;
+        let mut copies = Vec::with_capacity(regions.len());
+        let mut offset = 0;
+        let bytes = staging.bytes_mut();
+        for region in &regions {
+            let row = region.width as usize * pixel;
+            for line in 0..region.height as usize {
+                let from = (region.y as usize + line) * stride + region.x as usize * pixel;
+                let to = offset + line * row;
+                bytes[to..to + row].copy_from_slice(&data[from..from + row]);
+            }
+            copies.push(
+                vk::BufferImageCopy::default()
+                    .buffer_offset(offset as u64)
+                    .image_subresource(
+                        vk::ImageSubresourceLayers::default()
+                            .aspect_mask(vk::ImageAspectFlags::COLOR)
+                            .layer_count(1),
+                    )
+                    .image_offset(region.offset())
+                    .image_extent(region.extent()),
+            );
+            offset += (row * region.height as usize).next_multiple_of(8);
+        }
+        staging.flush();
+        self.uploads.push(Upload {
+            staging,
+            texture: texture.clone(),
+            regions: copies,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn begin(&mut self) -> Result<Recording, VulkanError> {
+        let run = match self
+            .runs
+            .iter()
+            .position(|run| run.commands.done().unwrap_or(false))
+        {
+            Some(free) => free,
+            None if self.runs.len() < MOST_RUNS => {
+                self.runs.push(Run {
+                    commands: Commands::new(&self.device, self.device.graphics)?,
+                    done: Semaphore::exportable(&self.device)?,
+                    arena: None,
+                });
+                self.runs.len() - 1
+            }
+            None => 0,
+        };
+        let buffer = self.runs[run].commands.begin()?;
+        let mut recording = Recording {
+            run,
+            buffer,
+            waits: Vec::new(),
+            shared: Vec::new(),
+            kept: Vec::new(),
+        };
+        for sync_file in std::mem::take(&mut self.waits) {
+            recording.wait(&self.device, sync_file)?;
+        }
+        let uploads = std::mem::take(&mut self.uploads);
+        // One barrier before each copy: two uploads to one texture write
+        // it one after the other.
+        for upload in &uploads {
+            self.barriers(buffer, &[before(&upload.texture, Use::CopyTarget)]);
+            // SAFETY: the buffer is recording; the texture is in the layout
+            // copies write to, the staging buffer holds every region.
+            unsafe {
+                self.device.device.cmd_copy_buffer_to_image(
+                    buffer,
+                    upload.staging.buffer,
+                    upload.texture.image(),
+                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    &upload.regions,
+                );
+            }
+        }
+        if !uploads.is_empty() {
+            recording.keep(uploads);
+        }
+        Ok(recording)
+    }
+
+    pub(crate) fn barriers(
+        &self,
+        buffer: vk::CommandBuffer,
+        barriers: &[vk::ImageMemoryBarrier2<'_>],
+    ) {
+        if barriers.is_empty() {
+            return;
+        }
+        let dependency = vk::DependencyInfo::default().image_memory_barriers(barriers);
+        // SAFETY: the buffer is recording.
+        unsafe {
+            self.device
+                .device
+                .cmd_pipeline_barrier2(buffer, &dependency);
+        }
+    }
+
+    pub(crate) fn arena(
+        &mut self,
+        recording: &Recording,
+        size: usize,
+    ) -> Result<&mut Mapped, VulkanError> {
+        let run = &mut self.runs[recording.run];
+        if run.arena.as_ref().is_none_or(|arena| arena.size < size) {
+            run.arena = Some(Mapped::new(
+                &self.device,
+                size.next_power_of_two().max(4096),
+                vk::BufferUsageFlags::VERTEX_BUFFER | vk::BufferUsageFlags::UNIFORM_BUFFER,
+                Host::Writes,
+            )?);
+        }
+        Ok(run
+            .arena
+            .as_mut()
+            .unwrap_or_else(|| unreachable!("made above")))
+    }
+
+    pub(crate) fn submit(&mut self, mut recording: Recording) -> Result<OwnedFd, VulkanError> {
+        for (texture, access) in &recording.shared {
+            if !self.implicit_sync {
+                break;
+            }
+            for file in texture.files() {
+                match export_sync_file(file.as_fd(), *access) {
+                    Ok(fence) => recording
+                        .waits
+                        .push(Semaphore::from_sync_file(&self.device, fence)?),
+                    Err(error) => {
+                        tracing::warn!(
+                            "dmabufs are drawn without waiting for their fences: {error}"
+                        );
+                        self.implicit_sync = false;
+                    }
+                }
+            }
+        }
+        let waits: Vec<_> = recording
+            .waits
+            .iter()
+            .map(|wait| wait.wait_info(vk::PipelineStageFlags2::ALL_COMMANDS))
+            .collect();
+        let run = &self.runs[recording.run];
+        let signal = [run.done.wait_info(vk::PipelineStageFlags2::ALL_COMMANDS)];
+        run.commands.submit(&waits, &signal)?;
+        let sync_file = run.done.export_sync_file()?;
+        if self.implicit_sync {
+            for (texture, access) in &recording.shared {
+                for file in texture.files() {
+                    if let Err(error) = import_sync_file(file.as_fd(), sync_file.as_fd(), *access) {
+                        tracing::warn!("a dmabuf was not handed the GPU's fence: {error}");
+                    }
+                }
+            }
+        }
+        let commands = &run.commands;
+        commands.keep(std::mem::take(&mut recording.waits));
+        commands.keep(std::mem::take(&mut recording.shared));
+        commands.keep(std::mem::take(&mut recording.kept));
+        Ok(sync_file)
+    }
+
+    /// Copies `region` of `texture` back, as red, green, blue and alpha
+    /// bytes: directly from an 8-bit texture, converted on the way from
+    /// any other.
+    ///
+    /// # Errors
+    /// When the GPU cannot copy it or there is no memory to copy it into.
+    pub fn read(&mut self, texture: &Texture, region: Region) -> Result<Readback, VulkanError> {
+        let region = region.within(texture.size());
+        if region.width == 0 || region.height == 0 {
+            return Err(VulkanError::Misuse("nothing to read back"));
+        }
+        let format = texture.format();
+        let eight_bit = [vk::Format::R8G8B8A8_UNORM, vk::Format::B8G8R8A8_UNORM];
+        let direct = eight_bit.contains(&format.vk);
+        let mapped = Arc::new(Mapped::new(
+            &self.device,
+            region.width as usize * region.height as usize * 4,
+            vk::BufferUsageFlags::TRANSFER_DST,
+            Host::Reads,
+        )?);
+        if !texture.readable() {
+            return Err(VulkanError::Misuse(
+                "a dmabuf whose modifier cannot be copied from",
+            ));
+        }
+        let mut recording = self.begin()?;
+        let buffer = recording.buffer;
+        recording.touch(texture, Use::CopySource);
+        self.barriers(buffer, &[before(texture, Use::CopySource)]);
+        let (source, offset) = if direct {
+            (texture.image(), region.offset())
+        } else {
+            self.converted(&mut recording, texture, region)?
+        };
+        let layers = vk::ImageSubresourceLayers::default()
+            .aspect_mask(vk::ImageAspectFlags::COLOR)
+            .layer_count(1);
+        let raw = &self.device.device;
+        let copy = vk::BufferImageCopy::default()
+            .image_subresource(layers)
+            .image_offset(offset)
+            .image_extent(region.extent());
+        let to_host = vk::MemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
+            .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+            .dst_stage_mask(vk::PipelineStageFlags2::HOST)
+            .dst_access_mask(vk::AccessFlags2::HOST_READ);
+        // SAFETY: the buffer is recording; the source is in the layout
+        // copies read and the buffer holds the region.
+        unsafe {
+            raw.cmd_copy_image_to_buffer(
+                buffer,
+                source,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                mapped.buffer,
+                &[copy],
+            );
+            raw.cmd_pipeline_barrier2(
+                buffer,
+                &vk::DependencyInfo::default().memory_barriers(&[to_host]),
+            );
+        }
+        if let Some(release) = after(texture, Use::CopySource) {
+            self.barriers(buffer, &[release]);
+        }
+        recording.keep(Arc::clone(&mapped));
+        recording.keep(texture.clone());
+        let sync_file = self.submit(recording)?;
+        Ok(Readback {
+            mapped,
+            sync_file,
+            width: region.width,
+            height: region.height,
+            swapped: direct && format.vk == vk::Format::B8G8R8A8_UNORM,
+            opaque: !format.alpha,
+        })
+    }
+
+    fn converted(
+        &self,
+        recording: &mut Recording,
+        texture: &Texture,
+        region: Region,
+    ) -> Result<(vk::Image, vk::Offset3D), VulkanError> {
+        let buffer = recording.buffer;
+        let layers = vk::ImageSubresourceLayers::default()
+            .aspect_mask(vk::ImageAspectFlags::COLOR)
+            .layer_count(1);
+        let converted = Image::new(
+            &self.device,
+            u32::from_le_bytes(*b"AB24"),
+            (region.width, region.height),
+            vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::TRANSFER_SRC,
+        )?;
+        let into = |old, new, src_access, dst_access| {
+            vk::ImageMemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
+                .src_access_mask(src_access)
+                .dst_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
+                .dst_access_mask(dst_access)
+                .old_layout(old)
+                .new_layout(new)
+                .image(converted.image)
+                .subresource_range(color_range())
+        };
+        self.barriers(
+            buffer,
+            &[into(
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::AccessFlags2::NONE,
+                vk::AccessFlags2::TRANSFER_WRITE,
+            )],
+        );
+        let far = |region: Region| vk::Offset3D {
+            x: (region.x + region.width).cast_signed(),
+            y: (region.y + region.height).cast_signed(),
+            z: 1,
+        };
+        let whole = Region {
+            x: 0,
+            y: 0,
+            width: region.width,
+            height: region.height,
+        };
+        let blit = vk::ImageBlit::default()
+            .src_subresource(layers)
+            .src_offsets([region.offset(), far(region)])
+            .dst_subresource(layers)
+            .dst_offsets([whole.offset(), far(whole)]);
+        // SAFETY: the buffer is recording; both images are in the layouts
+        // named.
+        unsafe {
+            self.device.device.cmd_blit_image(
+                buffer,
+                texture.image(),
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                converted.image,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &[blit],
+                vk::Filter::NEAREST,
+            );
+        }
+        self.barriers(
+            buffer,
+            &[into(
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                vk::AccessFlags2::TRANSFER_WRITE,
+                vk::AccessFlags2::TRANSFER_READ,
+            )],
+        );
+        let image = converted.image;
+        recording.keep(converted);
+        Ok((image, whole.offset()))
+    }
+
+    /// Has the next run wait for `sync_file` before any of its commands.
+    pub fn wait(&mut self, sync_file: OwnedFd) {
+        self.waits.push(sync_file);
+    }
+
+    /// Lets go of what ended runs used.
+    pub fn cleanup(&mut self) {
+        for run in &self.runs {
+            let _ = run.commands.done();
+        }
+    }
+}
+
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        // SAFETY: waiting for the device to go idle needs nothing.
+        let _ = unsafe { self.device.device.device_wait_idle() };
+        // SAFETY: the GPU is idle, so nothing uses the samplers.
+        unsafe {
+            for sampler in self.samplers {
+                self.device.device.destroy_sampler(sampler, None);
+            }
+        }
+    }
+}
+
+pub(crate) fn push_standard(renderer: &Renderer, buffer: vk::CommandBuffer, standard: &Standard) {
+    // SAFETY: the buffer is recording with the pipelines' layout, whose
+    // range covers the standard push constants for both stages.
+    unsafe {
+        renderer.device.device.cmd_push_constants(
+            buffer,
+            renderer.pipelines.layout,
+            vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+            0,
+            &standard.bytes(),
+        );
+    }
+}

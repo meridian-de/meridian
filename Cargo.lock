@@ -1858,8 +1858,10 @@ dependencies = [
  "meridian-accent",
  "meridian-displays",
  "meridian-dmem",
+ "meridian-glsl",
  "meridian-motion",
  "meridian-testing",
+ "meridian-vulkan",
  "pangocairo",
  "png",
  "regex",
@@ -2021,6 +2023,10 @@ dependencies = [
  "wayland-client",
  "wayland-scanner",
 ]
+
+[[package]]
+name = "meridian-glsl"
+version = "0.1.0"
 
 [[package]]
 name = "meridian-greeter"
@@ -2359,9 +2365,11 @@ version = "0.1.0"
 dependencies = [
  "ash",
  "gbm",
+ "meridian-glsl",
  "rustix 1.1.5",
  "thiserror",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

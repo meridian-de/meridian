@@ -5,16 +5,26 @@
 mod commands;
 mod device;
 mod format;
+mod frame;
 mod image;
+mod pipeline;
+mod renderer;
+mod shader;
 mod sync;
 
 pub use commands::{Commands, Semaphore};
 pub use device::{Device, Queue};
-pub use format::{Format, format_of};
-pub use image::{Dmabuf, Image, Imported, Plane, Readable, color_range, importable, modifiers};
+pub use format::{FOURCCS, Format, format_of};
+pub use frame::{Affine, Frame};
+pub use image::{
+    Dmabuf, Host, Image, Imported, Mapped, Plane, Views, color_range, importable, modifiers,
+};
+pub use pipeline::Standard;
+pub use renderer::{Filter, Readback, Region, Renderer, Texture, wait_for};
+pub use shader::{Params, Shader, put, put_mat3};
 pub use sync::{Access, export_sync_file, import_sync_file};
 
-use ash::vk;
+pub use ash::vk;
 
 #[derive(Debug, thiserror::Error)]
 pub enum VulkanError {
@@ -34,6 +44,10 @@ pub enum VulkanError {
     Unimportable(u32, u64),
     #[error("a dmabuf with {0} planes")]
     Planes(usize),
+    #[error("the shader {0} was never registered")]
+    UnknownShader(&'static str),
+    #[error("{0}")]
+    Misuse(&'static str),
     #[error("the GPU cannot make a {0}x{1} image")]
     Size(u32, u32),
 }

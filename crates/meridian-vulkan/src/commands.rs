@@ -7,7 +7,7 @@ use std::{
     any::Any,
     cell::{Cell, RefCell},
     os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd},
-    rc::Rc,
+    sync::Arc,
     time::Duration,
 };
 
@@ -18,7 +18,7 @@ use crate::{Called, Device, Queue, VulkanError};
 /// A binary semaphore, signaled by one run and waited for by another, or
 /// by whoever its sync file is handed to.
 pub struct Semaphore {
-    device: Rc<Device>,
+    device: Arc<Device>,
     pub semaphore: vk::Semaphore,
 }
 
@@ -27,7 +27,7 @@ impl Semaphore {
     ///
     /// # Errors
     /// When the GPU cannot make it.
-    pub fn exportable(device: &Rc<Device>) -> Result<Self, VulkanError> {
+    pub fn exportable(device: &Arc<Device>) -> Result<Self, VulkanError> {
         let mut export = vk::ExportSemaphoreCreateInfo::default()
             .handle_types(vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD);
         let info = vk::SemaphoreCreateInfo::default().push_next(&mut export);
@@ -35,7 +35,7 @@ impl Semaphore {
         let semaphore =
             unsafe { device.device.create_semaphore(&info, None) }.called("making a semaphore")?;
         Ok(Self {
-            device: Rc::clone(device),
+            device: Arc::clone(device),
             semaphore,
         })
     }
@@ -44,7 +44,7 @@ impl Semaphore {
     ///
     /// # Errors
     /// When the GPU does not take the sync file.
-    pub fn from_sync_file(device: &Rc<Device>, sync_file: OwnedFd) -> Result<Self, VulkanError> {
+    pub fn from_sync_file(device: &Arc<Device>, sync_file: OwnedFd) -> Result<Self, VulkanError> {
         // SAFETY: the info is valid for the call.
         let semaphore = unsafe {
             device
@@ -53,7 +53,7 @@ impl Semaphore {
         }
         .called("making a semaphore")?;
         let made = Self {
-            device: Rc::clone(device),
+            device: Arc::clone(device),
             semaphore,
         };
         let fd = sync_file.as_raw_fd();
@@ -111,7 +111,7 @@ impl Drop for Semaphore {
 /// One command buffer, run on a queue and waited for before it is recorded
 /// again.
 pub struct Commands {
-    device: Rc<Device>,
+    device: Arc<Device>,
     queue: Queue,
     pool: vk::CommandPool,
     pub buffer: vk::CommandBuffer,
@@ -124,7 +124,7 @@ pub struct Commands {
 impl Commands {
     /// # Errors
     /// When the GPU cannot make them.
-    pub fn new(device: &Rc<Device>, queue: Queue) -> Result<Self, VulkanError> {
+    pub fn new(device: &Arc<Device>, queue: Queue) -> Result<Self, VulkanError> {
         let raw = &device.device;
         let info = vk::CommandPoolCreateInfo::default()
             .queue_family_index(queue.family)
@@ -152,7 +152,7 @@ impl Commands {
             .called("making a fence")
             .map_err(destroy_pool)?;
         Ok(Self {
-            device: Rc::clone(device),
+            device: Arc::clone(device),
             queue,
             pool,
             buffer,
