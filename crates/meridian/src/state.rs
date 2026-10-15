@@ -653,7 +653,7 @@ impl State {
                 Backend::Headless(Box::new(Headless::new(pacing_log())?))
             }
             BackendKind::Nested { .. } => Backend::Nested(Box::new(Nested::new(&handle)?)),
-            BackendKind::Tty => Backend::Tty(Box::new(Tty::new(&handle, pacing_log())?)),
+            BackendKind::Tty => Backend::Tty(Box::new(Tty::new(&handle, &dh, pacing_log())?)),
         };
         let mut state = Self {
             buffers: Buffers::new(&dh, backend.gpu(), backend.syncobj_device()),

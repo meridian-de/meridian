@@ -4,6 +4,7 @@
 
 mod console;
 mod input;
+mod lease;
 mod overlay;
 mod pacing;
 mod picture;
@@ -19,7 +20,7 @@ use anyhow::{Context, anyhow};
 use libdisplay_info::info::Info;
 use meridian_kms::{
     self as kms, Connector, Crtc, Flip as KmsFlip, Objects, Plane,
-    drm::control::{ModeTypeFlags, PlaneType},
+    drm::control::{ModeTypeFlags, PlaneType, connector, crtc, plane},
 };
 use smithay::{
     backend::{
@@ -39,6 +40,7 @@ use smithay::{
         },
         rustix::fs::OFlags,
         wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind,
+        wayland_server::DisplayHandle,
     },
     utils::{DeviceFd, Monotonic, Time, Transform},
     wayland::{dmabuf::DmabufFeedback, presentation::Refresh},
@@ -47,6 +49,7 @@ use tracing::{info, warn};
 
 use self::{
     console::Console,
+    lease::{Leases, Lendable},
     overlay::Overlay,
     pacing::{deadline, lead, sequence_at, shown_at},
     picture::{Picture, drew},
@@ -98,13 +101,18 @@ pub struct Tty {
     sdr_white: f64,
     held: Option<Instant>,
     log: Option<FlipLog>,
+    leases: Leases,
 }
 
 impl Tty {
     /// Takes the seat, drives the displays of the GPU they hang off and
     /// draws with it, and reads the seat's input devices, their events
     /// handled on `handle`.
-    pub fn new(handle: &LoopHandle<'static, State>, log: Option<FlipLog>) -> anyhow::Result<Self> {
+    pub fn new(
+        handle: &LoopHandle<'static, State>,
+        display: &DisplayHandle,
+        log: Option<FlipLog>,
+    ) -> anyhow::Result<Self> {
         let (mut session, notifier) =
             LibSeatSession::new().map_err(|error| anyhow!("taking the seat: {error}"))?;
         let seat = session.seat();
@@ -202,6 +210,7 @@ impl Tty {
             sdr_white: SDR_WHITE,
             held: None,
             log,
+            leases: Leases::new(display, &path),
         })
     }
 
@@ -741,7 +750,7 @@ impl Tty {
             );
             return None;
         }
-        let plane = primary_plane(objects, crtc, &self.screens)?;
+        let plane = self.primary_plane(objects, crtc)?;
         let modes = &connector.modes;
         let shown = (connector.crtc == Some(crtc.handle))
             .then_some(crtc.mode)
@@ -873,6 +882,7 @@ impl Tty {
                 unplugged.push(self.disconnect(index));
             }
         }
+        self.lend_out(&objects);
         let undriven: Vec<&Connector> = objects
             .connectors
             .iter()
@@ -885,14 +895,27 @@ impl Tty {
                         .any(|screen| screen.connector.handle == connector.handle)
             })
             .collect();
+        let lent: Vec<crtc::Handle> = self
+            .leases
+            .given()
+            .iter()
+            .flat_map(|given| given.crtcs.iter().copied())
+            .collect();
         let taken = self
             .screens
             .iter()
-            .fold(0, |taken, screen| taken | screen.crtc.bit());
+            .map(|screen| &screen.crtc)
+            .chain(
+                objects
+                    .crtcs
+                    .iter()
+                    .filter(|crtc| lent.contains(&crtc.handle)),
+            )
+            .fold(0, |taken, crtc| taken | crtc.bit());
         let with_plane = objects
             .crtcs
             .iter()
-            .filter(|crtc| primary_plane(&objects, crtc, &self.screens).is_some())
+            .filter(|crtc| self.primary_plane(&objects, crtc).is_some())
             .fold(0, |crtcs, crtc| crtcs | crtc.bit());
         let possible: Vec<u32> = undriven
             .iter()
@@ -910,6 +933,83 @@ impl Tty {
             plugged.extend(self.connect(&objects, undriven[connector], &objects.crtcs[crtc]));
         }
         (plugged, unplugged)
+    }
+
+    fn lend_out(&mut self, objects: &Objects) {
+        let gone: Vec<connector::Handle> = self
+            .leases
+            .given()
+            .iter()
+            .flat_map(|given| given.connectors.iter().copied())
+            .filter(|handle| {
+                !objects
+                    .connectors
+                    .iter()
+                    .any(|connector| connector.handle == *handle && connector.connected)
+            })
+            .collect();
+        self.leases.revoke(self.device.card(), &gone);
+        let lendable: Vec<Lendable> = objects
+            .connectors
+            .iter()
+            .filter(|connector| {
+                self.session.is_active()
+                    && connector.connected
+                    && connector.non_desktop()
+                    && !self
+                        .leases
+                        .given()
+                        .iter()
+                        .any(|given| given.connectors.contains(&connector.handle))
+            })
+            .map(|connector| Lendable {
+                connector: connector.handle,
+                name: connector.name.clone(),
+                description: signal::display_info(&self.device, connector)
+                    .and_then(|info| Some(format!("{} {}", info.make()?, info.model()?)))
+                    .unwrap_or_else(|| connector.name.clone()),
+            })
+            .collect();
+        self.leases.offer(&lendable);
+    }
+
+    fn primary_plane(&self, objects: &Objects, crtc: &Crtc) -> Option<Plane> {
+        objects
+            .planes
+            .iter()
+            .find(|plane| {
+                plane.kind == PlaneType::Primary
+                    && plane.shows_on(crtc)
+                    && !self
+                        .screens
+                        .iter()
+                        .any(|screen| screen.plane.handle == plane.handle)
+                    && !self
+                        .leases
+                        .given()
+                        .iter()
+                        .any(|given| given.planes.contains(&plane.handle))
+            })
+            .cloned()
+    }
+
+    fn free_crtcs<'a>(&self, objects: &'a Objects) -> Vec<(&'a Crtc, plane::Handle)> {
+        objects
+            .crtcs
+            .iter()
+            .filter(|crtc| {
+                !self
+                    .screens
+                    .iter()
+                    .any(|screen| screen.crtc.handle == crtc.handle)
+                    && !self
+                        .leases
+                        .given()
+                        .iter()
+                        .any(|given| given.crtcs.contains(&crtc.handle))
+            })
+            .filter_map(|crtc| Some((crtc, self.primary_plane(objects, crtc)?.handle)))
+            .collect()
     }
 }
 
@@ -1086,6 +1186,7 @@ impl State {
                 info!("the session is paused");
                 tty.libinput.suspend();
                 tty.let_go(false);
+                tty.leases.offer(&[]);
             }
             SessionEvent::ActivateSession => {
                 info!("the session is back");
@@ -1256,20 +1357,6 @@ fn fourccs_for(ten_bit: bool) -> &'static [u32] {
     } else {
         &EIGHT_BIT_FORMATS
     }
-}
-
-fn primary_plane(objects: &Objects, crtc: &Crtc, screens: &[Screen]) -> Option<Plane> {
-    objects
-        .planes
-        .iter()
-        .find(|plane| {
-            plane.kind == PlaneType::Primary
-                && plane.shows_on(crtc)
-                && !screens
-                    .iter()
-                    .any(|screen| screen.plane.handle == plane.handle)
-        })
-        .cloned()
 }
 
 fn cursor_plane(objects: &Objects, crtc: &Crtc, screens: &[Screen]) -> Option<Plane> {
