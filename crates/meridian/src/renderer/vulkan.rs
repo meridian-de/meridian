@@ -178,6 +178,7 @@ pub struct VulkanRenderer {
     targets: HashMap<WeakDmabuf, VulkanTexture>,
     formats: FormatSet,
     render_formats: FormatSet,
+    name: String,
 }
 
 impl std::fmt::Debug for VulkanRenderer {
@@ -208,6 +209,7 @@ impl VulkanRenderer {
         Ok(Self {
             formats: format_set(core.dmabuf_formats(sampled)),
             render_formats: format_set(core.dmabuf_formats(drawn)),
+            name: device.name(),
             core,
             context: ContextId::new(),
             debug: DebugFlags::empty(),
@@ -227,6 +229,11 @@ impl VulkanRenderer {
     /// The formats and modifiers of dmabufs it draws into.
     pub fn render_formats(&self) -> &FormatSet {
         &self.render_formats
+    }
+
+    /// The GPU's name.
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     /// How many errors the validation layers found, when they check it.

@@ -13,7 +13,7 @@ use tracing::warn;
 
 use crate::{
     control::Sandbox,
-    state::{ClientState, State},
+    state::{ClientState, Counted, State},
 };
 
 /// Whether a client may see privileged globals: it did not come through a
@@ -45,6 +45,7 @@ impl SecurityContextHandler for State {
             .insert_source(source, move |stream, (), state| {
                 let data = ClientState {
                     security_context: Some(context.clone()),
+                    counted: Some(Counted::new(&state.clients)),
                     ..ClientState::default()
                 };
                 if let Err(error) = state.display.insert_client(stream, Arc::new(data)) {

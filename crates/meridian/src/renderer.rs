@@ -100,6 +100,14 @@ impl GpuRenderer {
         }
     }
 
+    /// Which renderer it is, and on what GPU where it knows.
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Gles(_) => "GLES".to_owned(),
+            Self::Vulkan(renderer) => format!("Vulkan\n{}", renderer.name()),
+        }
+    }
+
     /// How many errors Vulkan's validation layers found in how it drew,
     /// when they check it.
     pub fn validation_errors(&self) -> usize {

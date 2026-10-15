@@ -2,7 +2,8 @@
 //! apart they are drawn and shown, how many a display showed a refresh
 //! late, how long drawing one takes, and how long input waits to reach the
 //! screen. Shown, when asked, on a card at the top right of every
-//! output, under the zones layer surfaces keep.
+//! output, under the zones layer surfaces keep, with how long the session
+//! has run, what is open in it and what draws it.
 
 use std::{
     collections::VecDeque,
@@ -62,6 +63,16 @@ struct Summary {
     late: usize,
     drawing: (Duration, Duration),
     input: Option<(Duration, Duration)>,
+}
+
+/// The session the numbers are of.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Session {
+    /// Which renderer draws it, on what GPU.
+    pub renderer: String,
+    pub up: Duration,
+    pub windows: usize,
+    pub clients: usize,
 }
 
 /// The numbers as text, in the style's ink, for the GPU to lay on a card.
@@ -150,7 +161,7 @@ impl Performance {
 
     /// Writes the numbers down again, now and then, while shown, dark on a
     /// light style.
-    pub fn write(&mut self, now: Instant, dark: bool) {
+    pub fn write(&mut self, now: Instant, dark: bool, session: impl FnOnce() -> Session) {
         if !self.shown {
             self.panel = None;
             self.written = None;
@@ -163,7 +174,7 @@ impl Performance {
             return;
         }
         self.written = Some(now);
-        let text = describe(&self.summary(now));
+        let text = describe(&self.summary(now), &session());
         let ids = self
             .panel
             .take()
@@ -213,7 +224,7 @@ fn spread(durations: &[Duration]) -> (Duration, Duration) {
     (total / count, most)
 }
 
-fn describe(summary: &Summary) -> String {
+fn describe(summary: &Summary, session: &Session) -> String {
     let ms = |duration: Duration| duration.as_secs_f64() * 1000.0;
     let mut text = format!("{} fps", summary.frames);
     let rows = [
@@ -238,6 +249,17 @@ fn describe(summary: &Summary) -> String {
         }
     }
     let _ = write!(text, "\nlate  {:5}", summary.late);
+    let up = session.up.as_secs();
+    let _ = write!(
+        text,
+        "\n\nup    {}:{:02}:{:02}\nwindows {:3}\nclients {:3}\n{}",
+        up / 3600,
+        up / 60 % 60,
+        up % 60,
+        session.windows,
+        session.clients,
+        session.renderer
+    );
     text
 }
 
@@ -281,6 +303,26 @@ mod tests {
     use super::*;
 
     const MS: Duration = Duration::from_millis(1);
+
+    fn session() -> Session {
+        Session {
+            renderer: "Vulkan\nA GPU".to_owned(),
+            up: Duration::from_secs(3725),
+            windows: 3,
+            clients: 7,
+        }
+    }
+
+    #[test]
+    fn the_session_follows_the_numbers() {
+        let start = Instant::now();
+        let performance = Performance::default();
+        let text = describe(&performance.summary(start), &session());
+        assert!(
+            text.ends_with("\n\nup    1:02:05\nwindows   3\nclients   7\nVulkan\nA GPU"),
+            "{text}"
+        );
+    }
 
     #[test]
     fn frames_that_change_nothing_do_not_count() {
@@ -346,7 +388,7 @@ mod tests {
             Some((Duration::from_micros(10_500), 14 * MS))
         );
         assert_eq!(summary.late, 1);
-        let text = describe(&summary);
+        let text = describe(&summary, &session());
         assert!(text.contains("shown  10.5 ms  max  14.0"), "{text}");
         assert!(text.contains("late      1"), "{text}");
     }
@@ -359,7 +401,7 @@ mod tests {
         performance.drawn(start + 10 * MS, start + 12 * MS, true);
         let summary = performance.summary(start + 20 * MS);
         assert_eq!(summary.flips, None);
-        assert!(describe(&summary).contains("shown     -"));
+        assert!(describe(&summary, &session()).contains("shown     -"));
         assert_eq!(performance.longest_draw(start + 20 * MS), Some(3 * MS));
         assert_eq!(performance.longest_draw(start + 1005 * MS), Some(2 * MS));
         assert_eq!(performance.longest_draw(start + 1100 * MS), None);

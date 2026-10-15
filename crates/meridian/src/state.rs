@@ -3,7 +3,10 @@ use std::{
     collections::{HashMap, HashSet},
     ffi::OsString,
     os::unix::net::UnixStream,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -102,7 +105,7 @@ use crate::{
     night_light::{self, Warmth},
     outputs::{Head, gamma::GammaControls, management::OutputManagement, power::PowerManagement},
     overview::Overview,
-    performance::Performance,
+    performance::{Performance, Session},
     pointer::HotCorner,
     priority::Priority,
     realtime,
@@ -141,6 +144,8 @@ pub struct State {
     stopped: Cell<bool>,
     pub loop_handle: LoopHandle<'static, State>,
     pub started: Instant,
+    /// The Wayland clients connected, Xwayland's own aside.
+    pub clients: Arc<AtomicUsize>,
     last_frame: Instant,
     next_frame: Option<Instant>,
     pub(crate) hidden_told: Instant,
@@ -568,6 +573,24 @@ pub struct Waits {
 pub struct ClientState {
     pub compositor_state: CompositorClientState,
     pub security_context: Option<SecurityContext>,
+    #[expect(dead_code, reason = "held for its drop, which counts the client out")]
+    pub counted: Option<Counted>,
+}
+
+/// Counts a client among those connected for as long as its data lives.
+pub struct Counted(Arc<AtomicUsize>);
+
+impl Counted {
+    pub fn new(count: &Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Self(Arc::clone(count))
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 impl ClientData for ClientState {
@@ -694,6 +717,7 @@ impl State {
             stopped: Cell::new(false),
             loop_handle: handle.clone(),
             started: Instant::now(),
+            clients: Arc::default(),
             last_frame: Instant::now(),
             next_frame: Some(Instant::now()),
             hidden_told: Instant::now(),
@@ -1013,10 +1037,13 @@ impl State {
     }
 
     pub fn add_client(&mut self, stream: UnixStream) {
-        if let Err(error) = self
-            .display
-            .insert_client(stream, Arc::new(ClientState::default()))
-        {
+        if let Err(error) = self.display.insert_client(
+            stream,
+            Arc::new(ClientState {
+                counted: Some(Counted::new(&self.clients)),
+                ..ClientState::default()
+            }),
+        ) {
             tracing::warn!("client refused: {error}");
         }
     }
@@ -1152,7 +1179,14 @@ impl State {
         self.draw_overview();
         self.lift_curtain(now);
         let dark = self.shell.desktop.look.dark;
-        self.shell.performance.write(now, dark);
+        let (renderer, clients) = (&self.backend.gpu().renderer, &self.clients);
+        let windows = self.shell.windows.len();
+        self.shell.performance.write(now, dark, || Session {
+            renderer: renderer.describe(),
+            up: now.saturating_duration_since(self.started),
+            windows,
+            clients: clients.load(Ordering::Relaxed),
+        });
         let started = Instant::now();
         let changed = self.backend.render(&mut self.shell, now);
         self.shell

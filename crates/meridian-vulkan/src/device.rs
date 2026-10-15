@@ -207,6 +207,16 @@ impl Device {
 
     /// How many errors the validation layer found so far, none when it is
     /// off.
+    /// The GPU's name, as its driver gives it.
+    pub fn name(&self) -> String {
+        // SAFETY: the physical device comes from this instance.
+        let properties = unsafe { self.instance.get_physical_device_properties(self.physical) };
+        properties
+            .device_name_as_c_str()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
     pub fn validation_errors(&self) -> usize {
         self.validation
             .as_ref()
