@@ -1,0 +1,25 @@
+[package]
+name = "meridian-kms"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The displays of a GPU through kernel mode setting, as the compositor drives them"
+repository.workspace = true
+publish = false
+
+[dependencies]
+drm.workspace = true
+drm-ffi.workspace = true
+gbm.workspace = true
+libc.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+meridian-vulkan.workspace = true
+rustix = { workspace = true, features = ["fs"] }
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true
