@@ -255,6 +255,7 @@ pub(crate) struct Recording {
     waits: Vec<Semaphore>,
     shared: Vec<(Texture, Access)>,
     kept: Vec<Box<dyn Any>>,
+    arena_used: usize,
 }
 
 impl Recording {
@@ -319,6 +320,9 @@ impl Ended {
     /// # Errors
     /// When the GPU is lost.
     pub fn reached(&self) -> Result<bool, VulkanError> {
+        if !self.timeline.submitted(self.value) {
+            return Ok(false);
+        }
         self.timeline.reached(self.value)
     }
 
@@ -328,6 +332,11 @@ impl Ended {
     /// # Errors
     /// When the GPU fails, or does not end it in time.
     pub fn wait(&self, timeout: Option<Duration>) -> Result<(), VulkanError> {
+        if !self.timeline.submitted(self.value) {
+            return Err(VulkanError::Misuse(
+                "waiting for frames not submitted, never flushed",
+            ));
+        }
         let nanos = timeout.map_or(u64::MAX, |timeout| {
             u64::try_from(timeout.as_nanos()).unwrap_or(u64::MAX)
         });
@@ -425,6 +434,7 @@ pub struct Renderer {
     gpu_time: Duration,
     spares: Arc<Spares>,
     timeline: Arc<Timeline>,
+    open: Option<Recording>,
 }
 
 impl Renderer {
@@ -453,6 +463,7 @@ impl Renderer {
             gpu_time: Duration::ZERO,
             spares: Arc::default(),
             timeline: Timeline::new(device)?,
+            open: None,
         };
         let filter = |filter: Filter| match filter {
             Filter::Linear => vk::Filter::LINEAR,
@@ -717,6 +728,13 @@ impl Renderer {
     }
 
     pub(crate) fn begin(&mut self) -> Result<Recording, VulkanError> {
+        if let Some(mut recording) = self.open.take() {
+            for sync_file in std::mem::take(&mut self.waits) {
+                recording.wait(&self.device, sync_file)?;
+            }
+            self.record_uploads(&mut recording);
+            return Ok(recording);
+        }
         // An idle run, else the one that ran first if it ended since.
         let idle = self
             .runs
@@ -753,10 +771,17 @@ impl Renderer {
             waits: Vec::new(),
             shared: Vec::new(),
             kept: Vec::new(),
+            arena_used: 0,
         };
         for sync_file in std::mem::take(&mut self.waits) {
             recording.wait(&self.device, sync_file)?;
         }
+        self.record_uploads(&mut recording);
+        Ok(recording)
+    }
+
+    fn record_uploads(&mut self, recording: &mut Recording) {
+        let buffer = recording.buffer;
         let uploads = std::mem::take(&mut self.uploads);
         // One barrier before each copy: two uploads to one texture write
         // it one after the other.
@@ -777,7 +802,6 @@ impl Renderer {
         if !uploads.is_empty() {
             recording.keep(uploads);
         }
-        Ok(recording)
     }
 
     pub(crate) fn barriers(
@@ -799,22 +823,64 @@ impl Renderer {
 
     pub(crate) fn arena(
         &mut self,
-        recording: &Recording,
-        size: usize,
-    ) -> Result<&mut Mapped, VulkanError> {
+        recording: &mut Recording,
+        data: &[u8],
+    ) -> Result<(vk::Buffer, usize), VulkanError> {
         let run = &mut self.runs[recording.run];
-        if run.arena.as_ref().is_none_or(|arena| arena.size < size) {
-            run.arena = Some(Mapped::new(
+        let mut offset = recording
+            .arena_used
+            .next_multiple_of(self.uniform_align.max(16));
+        if run
+            .arena
+            .as_ref()
+            .is_none_or(|arena| arena.size < offset + data.len())
+        {
+            let larger = Mapped::new(
                 &self.device,
-                size.next_power_of_two().max(4096),
+                (offset + data.len()).next_power_of_two().max(4096),
                 vk::BufferUsageFlags::VERTEX_BUFFER | vk::BufferUsageFlags::UNIFORM_BUFFER,
                 Host::Writes,
-            )?);
+            )?;
+            if let Some(old) = run.arena.replace(larger)
+                && offset > 0
+            {
+                recording.kept.push(Box::new(old));
+            }
+            offset = 0;
         }
-        Ok(run
+        let arena = run
             .arena
             .as_mut()
-            .unwrap_or_else(|| unreachable!("made above")))
+            .unwrap_or_else(|| unreachable!("made above"));
+        arena.bytes_mut()[offset..offset + data.len()].copy_from_slice(data);
+        arena.flush();
+        recording.arena_used = offset + data.len();
+        Ok((arena.buffer, offset))
+    }
+
+    /// Ends a frame recorded into `recording`: submitted now when it
+    /// touches a dmabuf, kept open for the next frames otherwise.
+    pub(crate) fn end_frame(&mut self, recording: Recording) -> Result<Ended, VulkanError> {
+        if !recording.shared.is_empty() {
+            return self.submit(recording, false);
+        }
+        self.open = Some(recording);
+        Ok(Ended {
+            timeline: Arc::clone(&self.timeline),
+            value: self.timeline.upcoming(),
+            sync_file: None,
+        })
+    }
+
+    /// Submits the frames recorded and not yet submitted.
+    ///
+    /// # Errors
+    /// When the GPU fails to run them.
+    pub fn flush(&mut self) -> Result<(), VulkanError> {
+        match self.open.take() {
+            Some(recording) => self.submit(recording, false).map(drop),
+            None => Ok(()),
+        }
     }
 
     pub(crate) fn submit(

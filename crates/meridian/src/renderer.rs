@@ -108,6 +108,15 @@ impl GpuRenderer {
         }
     }
 
+    /// Has the GPU run what was drawn and not handed on yet: a renderer
+    /// that gathers its frames and submits them together waits for this
+    /// once the compositor's frame is drawn.
+    pub fn flush(&mut self) {
+        if let Self::Vulkan(renderer) = self {
+            renderer.flush();
+        }
+    }
+
     /// How long the GPU took over what it finished drawing since this was
     /// last asked, where it says.
     pub fn take_gpu_time(&mut self) -> Option<std::time::Duration> {

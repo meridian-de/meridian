@@ -242,6 +242,14 @@ impl VulkanRenderer {
         &self.render_formats
     }
 
+    /// Submits the frames drawn into textures of the GPU's own and not
+    /// submitted yet.
+    pub fn flush(&mut self) {
+        if let Err(error) = self.core.flush() {
+            tracing::warn!("frames drawn were not run: {error}");
+        }
+    }
+
     /// How long the GPU took over what ended since this was last asked.
     pub fn take_gpu_time(&mut self) -> Option<Duration> {
         self.core.take_gpu_time()

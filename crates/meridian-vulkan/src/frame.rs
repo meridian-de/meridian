@@ -283,12 +283,9 @@ impl Frame<'_> {
         }
         let buffer = recording.buffer;
         let arena = if data.is_empty() {
-            vk::Buffer::null()
+            (vk::Buffer::null(), 0)
         } else {
-            let arena = renderer.arena(&recording, data.len())?;
-            arena.bytes_mut()[..data.len()].copy_from_slice(&data);
-            arena.flush();
-            arena.buffer
+            renderer.arena(&mut recording, &data)?
         };
 
         let mut barriers: Vec<_> = sampled
@@ -312,7 +309,7 @@ impl Frame<'_> {
         renderer.barriers(buffer, &releases);
         recording.keep(sampled);
         recording.keep(target);
-        renderer.submit(recording, false)
+        renderer.end_frame(recording)
     }
 }
 
@@ -323,7 +320,7 @@ fn record(
     size: (u32, u32),
     draws: &[Draw],
     sampled: &[Texture],
-    arena: vk::Buffer,
+    (arena, base): (vk::Buffer, usize),
 ) -> Result<(), VulkanError> {
     let raw = &renderer.device().device;
     let (width, height) = size;
@@ -359,7 +356,7 @@ fn record(
         );
         raw.cmd_set_scissor(buffer, 0, &[whole]);
         if arena != vk::Buffer::null() {
-            raw.cmd_bind_vertex_buffers(buffer, 0, &[arena], &[0]);
+            raw.cmd_bind_vertex_buffers(buffer, 0, &[arena], &[base as u64]);
         }
         for draw in draws {
             let pipeline = renderer.pipelines.get(draw.fragment, format, draw.blend)?;
@@ -376,7 +373,7 @@ fn record(
             let buffers = draw.params.map(|(offset, range)| {
                 [vk::DescriptorBufferInfo::default()
                     .buffer(arena)
-                    .offset(offset as u64)
+                    .offset((base + offset) as u64)
                     .range(range as u64)]
             });
             let mut writes = Vec::with_capacity(2);

@@ -1189,6 +1189,7 @@ impl State {
         });
         let started = Instant::now();
         let changed = self.backend.render(&mut self.shell, now);
+        self.backend.gpu_mut().renderer.flush();
         let ended = Instant::now();
         let gpu = self.backend.gpu_mut().renderer.take_gpu_time();
         self.shell.performance.gpu_finished(gpu);

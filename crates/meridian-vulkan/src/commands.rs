@@ -159,6 +159,14 @@ impl Timeline {
         self.last.fetch_add(1, Ordering::Relaxed) + 1
     }
 
+    pub(crate) fn upcoming(&self) -> u64 {
+        self.last.load(Ordering::Relaxed) + 1
+    }
+
+    pub(crate) fn submitted(&self, value: u64) -> bool {
+        self.last.load(Ordering::Relaxed) >= value
+    }
+
     /// Whether the GPU reached `value` by the time it was last read.
     pub fn known_reached(&self, value: u64) -> bool {
         self.reached.load(Ordering::Relaxed) >= value

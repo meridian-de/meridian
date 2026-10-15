@@ -456,7 +456,7 @@ fn a_dmabuf_drawn_into_reaches_its_owner() {
 }
 
 #[test]
-fn only_a_frame_into_a_dmabuf_hands_out_a_sync_file() {
+fn a_frame_into_a_dmabuf_is_submitted_at_once_with_a_sync_file() {
     let gpu = gpu();
     let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
     let size = (16, 8);
@@ -466,6 +466,9 @@ fn only_a_frame_into_a_dmabuf_hands_out_a_sync_file() {
     let ended = frame.finish().expect("the frame is drawn");
     assert!(ended.sync_file().is_none());
     assert!(ended.of(&renderer));
+    assert!(!ended.reached().expect("the GPU answers"));
+    assert!(ended.wait(None).is_err(), "a frame not yet submitted");
+    renderer.flush().expect("the frame is submitted");
     ended.wait(None).expect("the frame ends");
     assert!(ended.reached().expect("the GPU answers"));
 
