@@ -28,6 +28,7 @@ meridian-accent = { workspace = true, features = ["gio"] }
 meridian-displays.workspace = true
 meridian-dmem.workspace = true
 meridian-motion.workspace = true
+meridian-vulkan.workspace = true
 pangocairo = "0.22"
 png.workspace = true
 regex = "1.13"
@@ -44,6 +45,9 @@ wayland-protocols = { workspace = true, features = ["unstable"] }
 wayland-scanner.workspace = true
 x11rb = { version = "0.13", features = ["res"] }
 xcursor = "0.3"
+
+[build-dependencies]
+meridian-glsl.workspace = true
 
 [dependencies.smithay]
 workspace = true
