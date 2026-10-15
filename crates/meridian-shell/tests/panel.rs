@@ -1319,7 +1319,10 @@ fn tooltip_text(image: &Image, top: i32, width: i32) -> Option<(i32, i32)> {
 
 #[test]
 fn the_calendar_fades_out_as_it_closes() {
-    let panel = Panel::start_with(&[("org/gnome/desktop/interface", "enable-animations", "true")]);
+    let panel = Panel::start_with(&[
+        ("org/gnome/desktop/interface", "enable-animations", "true"),
+        ("org/meridian/appearance", "animation-speed", "0.25"),
+    ]);
     let compositor = panel.session.compositor();
     let width = compositor.outputs()[0].width;
     let clock = (width / 2, 16);
@@ -1327,7 +1330,7 @@ fn the_calendar_fades_out_as_it_closes() {
     compositor.click(clock.0, clock.1);
     wait_until("the calendar to open", || panel.card_top(clock.0).is_some());
     // Past the way in.
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    std::thread::sleep(std::time::Duration::from_millis(1600));
     compositor.settle();
     let inside = (clock.0, panel.card_top(clock.0).expect("a card") + 8);
     let card = panel.screenshot().pixel(inside.0, inside.1);
