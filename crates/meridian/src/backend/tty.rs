@@ -503,7 +503,13 @@ impl Tty {
     pub fn takes_frame(&self) -> bool {
         !self.session.is_active()
             || self.screens.is_empty()
-            || self.screens.iter().any(|screen| !screen.queued)
+            || self.screens.iter().any(|screen| {
+                !screen.queued
+                    || screen
+                        .pending
+                        .as_ref()
+                        .is_some_and(|pending| pending.lost(Instant::now()))
+            })
     }
 
     /// When the next frame is to be drawn: at the earliest deadline of the
@@ -610,6 +616,34 @@ impl Tty {
                     }
                 }
                 continue;
+            }
+            // A frame the display never showed is let go of, for the next to
+            // take its place; the kernel refuses it while that one is still
+            // on its way.
+            if screen.queued
+                && let Some(pending) = screen.pending.as_ref().filter(|pending| pending.lost(now))
+            {
+                let unsignalled = pending.unsignalled();
+                warn!(
+                    "{} never showed the frame queued {:?} ago ({}), waiting on {unsignalled:?}",
+                    screen.output.name(),
+                    now.saturating_duration_since(pending.at),
+                    pending.what,
+                );
+                if let Some(log) = &mut self.log
+                    && let Err(error) = log.event(
+                        "lost",
+                        format_args!(
+                            "output={} {} unsignalled={unsignalled:?}",
+                            screen.output.name(),
+                            pending.what
+                        ),
+                    )
+                {
+                    warn!("the pacing log stops: {error}");
+                    self.log = None;
+                }
+                screen.forget_queued();
             }
             // Its last frame not shown yet, a display draws nothing now: what
             // it would show, glass blurred and all, is only for captures.

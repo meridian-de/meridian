@@ -3,7 +3,7 @@
 //! beyond them, and when it showed what.
 
 use std::{
-    os::fd::{AsRawFd, BorrowedFd},
+    os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -52,6 +52,8 @@ const AR24: u32 = u32::from_le_bytes(*b"AR24");
 /// waits up to this long for the game's next frame instead of breaking its
 /// pace.
 const GAME_HOLD: Duration = Duration::from_millis(33);
+/// How long a frame queued may take to show before it is taken as lost.
+const LOST_FLIP: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(super) struct Signal {
@@ -92,6 +94,30 @@ impl ScreenHdr {
     /// Its black and peak, in cd/m².
     pub fn levels(&self) -> (f64, f64) {
         (self.info.black, self.peak.unwrap_or(self.info.peak))
+    }
+}
+
+pub(super) struct Pending {
+    pub at: Instant,
+    pub what: String,
+    fences: Vec<(&'static str, OwnedFd)>,
+}
+
+impl Pending {
+    /// Whether it should have shown by `now`.
+    pub fn lost(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.at) > LOST_FLIP
+    }
+
+    /// The fences it waits on that have not signaled.
+    pub fn unsignalled(&self) -> Vec<&'static str> {
+        self.fences
+            .iter()
+            .filter(|(_, fence)| {
+                !vulkan::wait_for(fence.as_fd(), Some(Duration::ZERO)).unwrap_or(false)
+            })
+            .map(|(name, _)| *name)
+            .collect()
     }
 }
 
@@ -191,6 +217,8 @@ pub(super) struct Screen {
     committed: Option<Signal>,
     /// A frame is waiting for the display to show it.
     pub queued: bool,
+    /// What that frame carries, to tell what held it up if it never shows.
+    pub pending: Option<Pending>,
     /// What clients asked to hear of that frame, told once it is shown.
     pub feedback: Option<OutputPresentationFeedback>,
     /// The buffers a window covering the display is best handed over in:
@@ -271,6 +299,7 @@ impl Screen {
             },
             committed: None,
             queued: false,
+            pending: None,
             feedback: None,
             scanout: None,
             dark: false,
@@ -347,6 +376,7 @@ impl Screen {
     /// Lets go of the frame queued, which the display will not show.
     pub fn forget_queued(&mut self) {
         self.queued = false;
+        self.pending = None;
         self.primary_queued = Queued::Kept;
         for overlay in &mut self.overlays {
             overlay.forget_queued();
@@ -398,6 +428,7 @@ impl Screen {
     /// The display showed the frame queued.
     pub fn shown(&mut self) {
         self.queued = false;
+        self.pending = None;
         match std::mem::replace(&mut self.primary_queued, Queued::Kept) {
             Queued::Kept => {}
             Queued::Swapchain => self.direct_shown = None,
@@ -949,6 +980,37 @@ impl Screen {
                 .map(|swapchain| (swapchain.slot(*slot).framebuffer(), swapchain.size())),
             Primary::Client(scanned) => Some((scanned.framebuffer.handle(), scanned.size)),
         };
+        let cursor_changed = self.cursor.is_some() && self.committed_cursor != self.wanted_cursor;
+        let mut fences = Vec::new();
+        if let Some(fence) = fence.and_then(|fd| fd.try_clone_to_owned().ok()) {
+            fences.push(("frame", fence));
+        }
+        if cursor_changed
+            && let Some(fence) = self
+                .cursor
+                .as_ref()
+                .and_then(|cursor| cursor.fence.as_ref())
+                .and_then(vulkan::Ended::sync_file)
+                .and_then(|fd| fd.try_clone_to_owned().ok())
+        {
+            fences.push(("cursor", fence));
+        }
+        let what = format!(
+            "primary={} cursor={} overlays={} signal={} modeset={} immediate={}",
+            match primary {
+                Primary::Kept => "kept",
+                Primary::Slot(_) => "drawn",
+                Primary::Client(_) => "client",
+            },
+            if cursor_changed { "changed" } else { "kept" },
+            self.overlays
+                .iter()
+                .filter(|overlay| overlay.changed())
+                .count(),
+            u8::from(self.committed.as_ref() != Some(&self.wanted)),
+            u8::from(modeset),
+            u8::from(immediate),
+        );
         let mut request = Request::new();
         let before = self.committed.as_ref().filter(|_| !modeset);
         let _blobs = self.build(
@@ -976,6 +1038,11 @@ impl Screen {
         }
         self.committed = Some(self.wanted.clone());
         self.queued = true;
+        self.pending = Some(Pending {
+            at: Instant::now(),
+            what,
+            fences,
+        });
         self.failing = false;
         self.primary_queued = match primary {
             Primary::Kept => Queued::Kept,
