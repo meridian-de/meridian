@@ -413,9 +413,18 @@ fn systemd_is_told_of_the_session_starts_it_and_forgets_it_after() {
         heard.recv_timeout(WAIT).expect("StopUnit"),
         "StopUnit meridian-session.target replace"
     );
+    // Where meridian-keyring is installed the session points ssh at its
+    // agent too, and takes that back with the rest.
+    let agent = if set.contains(" SSH_AUTH_SOCK=") {
+        " SSH_AUTH_SOCK"
+    } else {
+        ""
+    };
     assert_eq!(
         heard.recv_timeout(WAIT).expect("UnsetEnvironment"),
-        "UnsetEnvironment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP \
-         XDG_SESSION_TYPE MERIDIAN_SOCKET DESKTOP_SESSION XCURSOR_THEME XCURSOR_SIZE"
+        format!(
+            "UnsetEnvironment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP \
+             XDG_SESSION_TYPE MERIDIAN_SOCKET DESKTOP_SESSION XCURSOR_THEME XCURSOR_SIZE{agent}"
+        )
     );
 }
