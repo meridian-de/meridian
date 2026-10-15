@@ -70,7 +70,7 @@ impl Picture {
     }
 }
 
-fn unchanged(now: &[OutputElement], then: &[OutputElement]) -> bool {
+pub(super) fn unchanged(now: &[OutputElement], then: &[OutputElement]) -> bool {
     now.len() == then.len()
         && now.iter().zip(then).all(|(element, old)| {
             element.id == old.id

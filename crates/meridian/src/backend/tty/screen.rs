@@ -8,15 +8,15 @@ use std::{
 };
 
 use meridian_kms::{
-    Commit, Connector, Crtc, Device, Format, KmsError, MOD_INVALID, Plane, Request, Swapchain,
-    drm::control::Mode,
+    Commit, Connector, Crtc, Device, Format, KmsError, MOD_INVALID, MOD_LINEAR, Plane, Request,
+    Swapchain, drm::control::Mode,
 };
 use meridian_vulkan::{self as vulkan, Texture};
 use smithay::{
     backend::allocator::{Fourcc, Modifier, format::FormatSet},
     desktop::utils::OutputPresentationFeedback,
     output::Output,
-    utils::Size,
+    utils::{Physical, Point, Rectangle, Size, Transform},
     wayland::{dmabuf::DmabufFeedback, presentation::Refresh},
 };
 use tracing::warn;
@@ -28,16 +28,18 @@ use super::{
         rhythm::Rhythm,
         signal::{HdrInfo, OutputMetadata},
     },
-    picture::Picture,
+    picture::{Picture, unchanged},
 };
 use crate::{
     color::Description,
     outputs::gamma::Ramps,
-    render::{OutputElement, glass::Panes, target::Target},
+    render::{OutputElement, Painted, glass::Panes, target::Target},
     scene::{self, Tracker},
     state::{FRAME, refresh_period},
     window::WindowId,
 };
+
+const AR24: u32 = u32::from_le_bytes(*b"AR24");
 
 /// Under VRR every queued frame starts a refresh, so another client's change
 /// waits up to this long for the game's next frame instead of breaking its
@@ -86,6 +88,21 @@ impl ScreenHdr {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CursorShown {
+    Unknown,
+    Off,
+    At(usize, Point<i32, Physical>),
+}
+
+pub(super) struct CursorPlane {
+    pub plane: Plane,
+    swapchain: Swapchain,
+    targets: Vec<Texture>,
+    images: Vec<Vec<OutputElement>>,
+    fence: Option<vulkan::Ended>,
+}
+
 pub(super) struct Screen {
     pub output: Output,
     pub connector: Connector,
@@ -103,6 +120,10 @@ pub(super) struct Screen {
     refused: Vec<Format>,
     proven: bool,
     failing: bool,
+    /// The cursor's own plane, where it has one.
+    pub cursor: Option<CursorPlane>,
+    wanted_cursor: CursorShown,
+    committed_cursor: CursorShown,
     pub wanted: Signal,
     committed: Option<Signal>,
     /// A frame is waiting for the display to show it.
@@ -170,6 +191,9 @@ impl Screen {
             refused: Vec::new(),
             proven: false,
             failing: false,
+            cursor: None,
+            wanted_cursor: CursorShown::Off,
+            committed_cursor: CursorShown::Unknown,
             wanted: Signal {
                 mode: Some(mode),
                 ..Signal::default()
@@ -263,6 +287,7 @@ impl Screen {
     pub fn taken_back(&mut self) {
         self.forget_queued();
         self.committed = None;
+        self.committed_cursor = CursorShown::Unknown;
         if let Some(swapchain) = &mut self.swapchain {
             swapchain.released();
         }
@@ -297,6 +322,9 @@ impl Screen {
             return;
         };
         swapchain.shown();
+        if let Some(cursor) = &mut self.cursor {
+            cursor.swapchain.shown();
+        }
         // The frame shown may be the last of a swapchain replaced since.
         if swapchain.shown_framebuffer().is_some() {
             self.retired = None;
@@ -383,7 +411,7 @@ impl Screen {
 
     fn takes(&self, device: &Device, swapchain: &Swapchain) -> bool {
         let mut request = Request::new();
-        let Ok(_blobs) = self.build(&mut request, device, swapchain, 0, None, None) else {
+        let Ok(_blobs) = self.build(&mut request, device, swapchain, Some(0), None, None) else {
             return false;
         };
         device.test(
@@ -396,8 +424,8 @@ impl Screen {
     }
 
     /// Draws what changed into a free buffer and queues it, with what
-    /// changed of the signal; whether it queued a frame that differs from
-    /// the last.
+    /// changed of the signal and of the cursor on its plane; whether what
+    /// the display shows changes.
     pub fn queue(
         &mut self,
         gpu: &mut Gpu,
@@ -406,6 +434,7 @@ impl Screen {
         clear: [f32; 4],
     ) -> bool {
         let signal_changed = self.committed.as_ref() != Some(&self.wanted);
+        let cursor_changed = self.cursor.is_some() && self.committed_cursor != self.wanted_cursor;
         let Some(swapchain) = &self.swapchain else {
             return false;
         };
@@ -421,7 +450,7 @@ impl Screen {
             transform.transform_size(Size::from((width.cast_signed(), height.cast_signed())));
         let drawn = self.damage.frame(elements, size, age, clear);
         let changed = !drawn.is_empty();
-        if !changed && !signal_changed {
+        if !changed && !signal_changed && !cursor_changed {
             return false;
         }
         let ended = if changed {
@@ -441,24 +470,30 @@ impl Screen {
                 }
             }
         } else {
-            // What it holds is the last frame drawn, whole: shown again
-            // with the signal that changed.
             None
         };
         let modeset = self
             .committed
             .as_ref()
             .is_none_or(|committed| self.wanted.modeset_from(committed));
+        // The primary plane flips to a frame that changed, or to set the
+        // display up: then what the buffer holds is the last frame, whole.
+        let primary = (changed || modeset).then_some(slot);
         let mut request = Request::new();
         let fence = ended.as_ref().and_then(vulkan::Ended::sync_file);
-        let built = self.build(
-            &mut request,
-            device,
-            swapchain,
-            slot,
-            fence.map(|fd| fd.as_raw_fd()),
-            self.committed.as_ref().filter(|_| !modeset),
-        );
+        let built = self
+            .build(
+                &mut request,
+                device,
+                swapchain,
+                primary,
+                fence.map(|fd| fd.as_raw_fd()),
+                self.committed.as_ref().filter(|_| !modeset),
+            )
+            .and_then(|blobs| {
+                self.build_cursor(&mut request, modeset)?;
+                Ok(blobs)
+            });
         let committed = built.and_then(|_blobs| {
             device.commit(
                 &request,
@@ -474,12 +509,15 @@ impl Screen {
         };
         match committed {
             Ok(()) => {
-                swapchain.queue(slot);
+                if let Some(slot) = primary {
+                    swapchain.queue(slot);
+                }
+                self.cursor_queued();
                 self.committed = Some(self.wanted.clone());
                 self.queued = true;
                 self.proven = true;
                 self.failing = false;
-                changed
+                changed || cursor_changed
             }
             Err(error) => {
                 if changed {
@@ -499,12 +537,161 @@ impl Screen {
         }
     }
 
+    fn cursor_queued(&mut self) {
+        let Some(cursor) = &mut self.cursor else {
+            return;
+        };
+        if let CursorShown::At(slot, _) = self.wanted_cursor {
+            cursor.swapchain.queue(slot);
+        }
+        cursor.fence = None;
+        self.committed_cursor = self.wanted_cursor;
+    }
+
+    /// Takes up `plane` for the cursor, in buffers of the size the card
+    /// says, where the plane and the GPU both take linear ARGB8888.
+    pub fn take_cursor_plane(&mut self, device: &Device, gpu: &mut Gpu, plane: Plane) {
+        let format = Format {
+            fourcc: AR24,
+            modifier: MOD_LINEAR,
+        };
+        if !plane.takes(format) || !renders(&gpu.render_formats(), format) {
+            return;
+        }
+        let made = Swapchain::new(device, device.caps().cursor, AR24, Some(&[MOD_LINEAR]))
+            .map_err(anyhow::Error::new)
+            .and_then(|swapchain| Ok((import_all(gpu, &swapchain)?, swapchain)));
+        let (targets, swapchain) = match made {
+            Ok(made) => made,
+            Err(error) => {
+                warn!(
+                    "the cursor on {} is drawn with the rest: {error:#}",
+                    self.output.name()
+                );
+                return;
+            }
+        };
+        self.cursor = Some(CursorPlane {
+            plane,
+            images: vec![Vec::new(); swapchain.len()],
+            targets: targets.into_iter().flatten().collect(),
+            swapchain,
+            fence: None,
+        });
+    }
+
+    /// Puts the cursor `painted` shows on its plane where it can go there:
+    /// in SDR, on a display not turned, fitting the plane's buffers.
+    /// Whether it did, for the rest to be drawn without it.
+    pub fn place_cursor(&mut self, gpu: &mut Gpu, painted: &Painted) -> bool {
+        self.wanted_cursor = CursorShown::Off;
+        let shown = &painted.elements[painted.cursor.clone()];
+        if shown.is_empty()
+            || self.target != Target::SDR
+            || self.output.current_transform() != Transform::Normal
+        {
+            return false;
+        }
+        let Some(cursor) = &mut self.cursor else {
+            return false;
+        };
+        let Some(area) = shown
+            .iter()
+            .map(|element| element.geometry)
+            .reduce(Rectangle::merge)
+        else {
+            return false;
+        };
+        let (width, height) = cursor.swapchain.size();
+        if area.size.w > width.cast_signed() || area.size.h > height.cast_signed() {
+            return false;
+        }
+        let origin = Point::default() - area.loc;
+        let image: Vec<OutputElement> = shown
+            .iter()
+            .map(|element| element.bare().moved(origin))
+            .collect();
+        let slot = if let Some(slot) = cursor
+            .images
+            .iter()
+            .position(|held| unchanged(held, &image))
+        {
+            slot
+        } else {
+            let Some((slot, _)) = cursor.swapchain.acquire() else {
+                return false;
+            };
+            // Drawn from the elements as painted, which keep the
+            // buffers they show until the GPU is done with them.
+            let drawn = scene::draw_into(
+                &mut gpu.renderer,
+                &cursor.targets[slot],
+                shown
+                    .iter()
+                    .map(|element| element.clone().moved(origin))
+                    .collect(),
+                Size::from((width.cast_signed(), height.cast_signed())),
+                Transform::Normal,
+                [0.0; 4],
+            );
+            match drawn {
+                Ok(ended) => cursor.fence = Some(ended),
+                Err(error) => {
+                    warn!("the cursor could not be drawn: {error}");
+                    return false;
+                }
+            }
+            cursor.images[slot] = image;
+            slot
+        };
+        self.wanted_cursor = CursorShown::At(slot, area.loc);
+        true
+    }
+
+    fn build_cursor(&self, request: &mut Request, all: bool) -> Result<(), KmsError> {
+        let Some(cursor) = &self.cursor else {
+            return Ok(());
+        };
+        if !all && self.committed_cursor == self.wanted_cursor {
+            return Ok(());
+        }
+        let (plane, props) = (cursor.plane.handle, &cursor.plane.props);
+        let CursorShown::At(slot, at) = self.wanted_cursor else {
+            request.set(plane, props, "FB_ID", 0)?;
+            return request.set(plane, props, "CRTC_ID", 0);
+        };
+        let (width, height) = cursor.swapchain.size();
+        request.set(
+            plane,
+            props,
+            "FB_ID",
+            raw(cursor.swapchain.slot(slot).framebuffer()),
+        )?;
+        request.set(plane, props, "CRTC_ID", raw(self.crtc.handle))?;
+        request.set(plane, props, "SRC_X", 0)?;
+        request.set(plane, props, "SRC_Y", 0)?;
+        request.set(plane, props, "SRC_W", u64::from(width) << 16)?;
+        request.set(plane, props, "SRC_H", u64::from(height) << 16)?;
+        // Signed, a cursor half off the display's top left.
+        request.set(plane, props, "CRTC_X", i64::from(at.x).cast_unsigned())?;
+        request.set(plane, props, "CRTC_Y", i64::from(at.y).cast_unsigned())?;
+        request.set(plane, props, "CRTC_W", u64::from(width))?;
+        request.set(plane, props, "CRTC_H", u64::from(height))?;
+        if let Some(fence) = cursor.fence.as_ref().and_then(vulkan::Ended::sync_file)
+            && props.get("IN_FENCE_FD").is_some()
+        {
+            let fd = fence.as_raw_fd().cast_unsigned();
+            request.set(plane, props, "IN_FENCE_FD", u64::from(fd))?;
+        }
+        Ok(())
+    }
+
     fn build(
         &self,
         request: &mut Request,
         device: &Device,
         swapchain: &Swapchain,
-        slot: usize,
+        slot: Option<usize>,
         fence: Option<i32>,
         before: Option<&Signal>,
     ) -> Result<Vec<meridian_kms::Blob>, KmsError> {
@@ -527,6 +714,9 @@ impl Screen {
             }
         }
         blobs.extend(self.build_signal(request, device, before)?);
+        let Some(slot) = slot else {
+            return Ok(blobs);
+        };
         let (plane, props) = (self.plane.handle, &self.plane.props);
         let (width, height) = swapchain.size();
         request.set(
@@ -636,7 +826,11 @@ impl Screen {
         request.set(self.connector.handle, &self.connector.props, "CRTC_ID", 0)?;
         request.set(crtc, crtc_props, "ACTIVE", 0)?;
         request.set(crtc, crtc_props, "MODE_ID", 0)?;
-        for plane in std::iter::once(&self.plane).chain(&self.left_lit) {
+        let cursor = self.cursor.as_ref().map(|cursor| &cursor.plane);
+        for plane in std::iter::once(&self.plane)
+            .chain(&self.left_lit)
+            .chain(cursor)
+        {
             request.set(plane.handle, &plane.props, "FB_ID", 0)?;
             request.set(plane.handle, &plane.props, "CRTC_ID", 0)?;
         }

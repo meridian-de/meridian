@@ -666,7 +666,9 @@ impl Tty {
                     self.log = None;
                 }
             } else if free && !unchanged && {
-                let elements = if screen.captures.is_empty() {
+                let elements = if screen.place_cursor(&mut self.gpu, &painted) {
+                    painted.without_cursor()
+                } else if screen.captures.is_empty() {
                     std::mem::take(&mut painted.elements)
                 } else {
                     painted.elements.clone()
@@ -801,6 +803,9 @@ impl Tty {
         screen.scanout = self
             .gpu
             .scanout_feedback(self.card, &screen.plane_formats());
+        if let Some(plane) = cursor_plane(objects, crtc, &self.screens) {
+            screen.take_cursor_plane(&self.device, &mut self.gpu, plane);
+        }
         adopt(&mut screen, self.sdr_white, self.warmth);
         self.screens.push(screen);
         Some(output)
@@ -1225,6 +1230,23 @@ fn primary_plane(objects: &Objects, crtc: &Crtc, screens: &[Screen]) -> Option<P
                 && !screens
                     .iter()
                     .any(|screen| screen.plane.handle == plane.handle)
+        })
+        .cloned()
+}
+
+fn cursor_plane(objects: &Objects, crtc: &Crtc, screens: &[Screen]) -> Option<Plane> {
+    objects
+        .planes
+        .iter()
+        .find(|plane| {
+            plane.kind == PlaneType::Cursor
+                && plane.shows_on(crtc)
+                && !screens.iter().any(|screen| {
+                    screen
+                        .cursor
+                        .as_ref()
+                        .is_some_and(|cursor| cursor.plane.handle == plane.handle)
+                })
         })
         .cloned()
 }
