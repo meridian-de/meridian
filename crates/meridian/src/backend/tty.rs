@@ -4,6 +4,7 @@
 
 mod console;
 mod input;
+mod overlay;
 mod pacing;
 mod picture;
 mod screen;
@@ -46,6 +47,7 @@ use tracing::{info, warn};
 
 use self::{
     console::Console,
+    overlay::Overlay,
     pacing::{deadline, lead, sequence_at, shown_at},
     picture::{Picture, drew},
     screen::{Screen, ScreenHdr},
@@ -681,7 +683,15 @@ impl Tty {
                     None => None,
                 };
                 direct = shown.is_some();
-                shown.unwrap_or_else(|| screen.queue(&mut self.gpu, &self.device, elements, clear))
+                shown.unwrap_or_else(|| {
+                    let mut elements = elements;
+                    screen.assign_overlays(
+                        &self.device,
+                        &mut elements,
+                        !shell.desktop.overlay_planes_off,
+                    );
+                    screen.queue(&mut self.gpu, &self.device, elements, clear)
+                })
             } {
                 screen.flip = Flip {
                     frame: now,
@@ -813,6 +823,10 @@ impl Tty {
             .scanout_feedback(self.card, &screen.plane_formats());
         if let Some(plane) = cursor_plane(objects, crtc, &self.screens) {
             screen.take_cursor_plane(&self.device, &mut self.gpu, plane);
+        }
+        // One each, for every display to have one where the card has few.
+        if let Some(plane) = overlay_plane(objects, crtc, &screen.plane, &self.screens) {
+            screen.overlays.push(Overlay::new(plane));
         }
         adopt(&mut screen, self.sdr_white, self.warmth);
         self.screens.push(screen);
@@ -1261,6 +1275,30 @@ fn cursor_plane(objects: &Objects, crtc: &Crtc, screens: &[Screen]) -> Option<Pl
                         .cursor
                         .as_ref()
                         .is_some_and(|cursor| cursor.plane.handle == plane.handle)
+                })
+        })
+        .cloned()
+}
+
+fn overlay_plane(
+    objects: &Objects,
+    crtc: &Crtc,
+    primary: &Plane,
+    screens: &[Screen],
+) -> Option<Plane> {
+    let zpos = |plane: &Plane| plane.props.value("zpos");
+    objects
+        .planes
+        .iter()
+        .find(|plane| {
+            plane.kind == PlaneType::Overlay
+                && plane.shows_on(crtc)
+                && zpos(plane) > zpos(primary)
+                && !screens.iter().any(|screen| {
+                    screen
+                        .overlays
+                        .iter()
+                        .any(|overlay| overlay.plane.handle == plane.handle)
                 })
         })
         .cloned()

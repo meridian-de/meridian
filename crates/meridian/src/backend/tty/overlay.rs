@@ -1,0 +1,319 @@
+//! Windows shown from their own buffers on overlay planes above the frame
+//! drawn, guarded against the flicker of a window going on and off one: a
+//! window goes on only once it stayed fit for a while, longer each time it
+//! came off, a layout the card has not shown yet is tried with
+//! `TEST_ONLY` first, and a window comes off in the commit that draws it again.
+
+use std::rc::Rc;
+
+use meridian_kms::{Format, Framebuffer, KmsError, Plane, Request, drm::control::crtc};
+use smithay::utils::{Physical, Rectangle};
+
+use super::screen::raw;
+use crate::scene::{Held, Id};
+
+/// The frames a window stays fit for before it goes on a plane, at first.
+const STABLE_FRAMES: u32 = 10;
+/// The most frames it waits, after coming off again and again.
+const MOST_FRAMES: u32 = 240;
+/// How many frames a window that stopped being fit is remembered.
+const REMEMBERED_FRAMES: u32 = 600;
+
+#[derive(Clone)]
+pub(super) struct OnPlane {
+    pub id: Id,
+    pub framebuffer: Rc<Framebuffer>,
+    #[expect(dead_code, reason = "only kept")]
+    pub held: Held,
+    pub format: Format,
+    pub src: [u64; 4],
+    pub dst: Rectangle<i32, Physical>,
+}
+
+impl OnPlane {
+    fn laid_out_as(&self, other: &Self) -> bool {
+        self.format == other.format && self.src == other.src && self.dst == other.dst
+    }
+
+    fn same_as(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.framebuffer, &other.framebuffer) && self.laid_out_as(other)
+    }
+}
+
+pub(super) struct Overlay {
+    pub plane: Plane,
+    pub wanted: Option<OnPlane>,
+    committed: Committed,
+    queued: bool,
+    shown: Option<OnPlane>,
+}
+
+enum Committed {
+    Unknown,
+    Off,
+    On(OnPlane),
+}
+
+impl Overlay {
+    pub fn new(plane: Plane) -> Self {
+        Self {
+            plane,
+            wanted: None,
+            committed: Committed::Unknown,
+            queued: false,
+            shown: None,
+        }
+    }
+
+    /// The window it shows as last committed.
+    pub fn committed_id(&self) -> Option<Id> {
+        match &self.committed {
+            Committed::On(on) => Some(on.id),
+            Committed::Unknown | Committed::Off => None,
+        }
+    }
+
+    /// Whether what is wanted differs from what was committed.
+    pub fn changed(&self) -> bool {
+        match (&self.wanted, &self.committed) {
+            (Some(wanted), Committed::On(committed)) => !wanted.same_as(committed),
+            (None, Committed::Off) => false,
+            _ => true,
+        }
+    }
+
+    /// Whether what is wanted is a layout the card has not taken yet.
+    pub fn untried(&self) -> bool {
+        match (&self.wanted, &self.committed) {
+            (Some(wanted), Committed::On(committed)) => !wanted.laid_out_as(committed),
+            (Some(_), _) => true,
+            (None, _) => false,
+        }
+    }
+
+    /// Sets in `request` what it is wanted to show on `crtc`, if it differs
+    /// from what was committed or `all`.
+    pub fn build(
+        &self,
+        request: &mut Request,
+        crtc: crtc::Handle,
+        all: bool,
+    ) -> Result<(), KmsError> {
+        if !all && !self.changed() {
+            return Ok(());
+        }
+        let (plane, props) = (self.plane.handle, &self.plane.props);
+        let Some(on) = &self.wanted else {
+            request.set(plane, props, "FB_ID", 0)?;
+            return request.set(plane, props, "CRTC_ID", 0);
+        };
+        request.set(plane, props, "FB_ID", raw(on.framebuffer.handle()))?;
+        request.set(plane, props, "CRTC_ID", raw(crtc))?;
+        let [x, y, width, height] = on.src;
+        request.set(plane, props, "SRC_X", x)?;
+        request.set(plane, props, "SRC_Y", y)?;
+        request.set(plane, props, "SRC_W", width)?;
+        request.set(plane, props, "SRC_H", height)?;
+        let dst = on.dst;
+        request.set(plane, props, "CRTC_X", i64::from(dst.loc.x).cast_unsigned())?;
+        request.set(plane, props, "CRTC_Y", i64::from(dst.loc.y).cast_unsigned())?;
+        request.set(
+            plane,
+            props,
+            "CRTC_W",
+            u64::from(dst.size.w.cast_unsigned()),
+        )?;
+        request.set(
+            plane,
+            props,
+            "CRTC_H",
+            u64::from(dst.size.h.cast_unsigned()),
+        )
+    }
+
+    /// What is wanted was committed.
+    pub fn queued_now(&mut self) {
+        self.committed = self.wanted.clone().map_or(Committed::Off, Committed::On);
+        self.queued = true;
+    }
+
+    /// The display showed what was queued; the buffer it showed before is
+    /// the client's again.
+    pub fn shown(&mut self) {
+        if std::mem::take(&mut self.queued) {
+            self.shown = match &self.committed {
+                Committed::On(on) => Some(on.clone()),
+                Committed::Unknown | Committed::Off => None,
+            };
+        }
+    }
+
+    pub fn forget_queued(&mut self) {
+        self.queued = false;
+    }
+
+    /// Another session had the display.
+    pub fn taken_back(&mut self) {
+        self.committed = Committed::Unknown;
+        self.queued = false;
+        self.shown = None;
+    }
+
+    /// Lets go of the buffer shown without taking it off the display.
+    pub fn leave_shown(&self) {
+        if let Some(shown) = &self.shown {
+            shown.framebuffer.leave();
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Promotions {
+    streaks: Vec<Streak>,
+}
+
+struct Streak {
+    id: Id,
+    geometry: Rectangle<i32, Physical>,
+    frames: u32,
+    needed: u32,
+    /// The frames since it was last fit.
+    unfit: u32,
+}
+
+impl Promotions {
+    /// Takes in a frame's `fit` windows, with where each is, and the windows
+    /// on a plane as it came; the fit ones that may be on a plane. One on a
+    /// plane may move there; one that is not yet waits until it stays put.
+    pub fn frame(&mut self, fit: &[(Id, Rectangle<i32, Physical>)], on: &[Id]) -> Vec<Id> {
+        for streak in &mut self.streaks {
+            if !fit.iter().any(|(id, _)| *id == streak.id) {
+                if streak.frames > 0 && on.contains(&streak.id) {
+                    streak.needed = (streak.needed * 2).min(MOST_FRAMES);
+                }
+                streak.frames = 0;
+                streak.unfit += 1;
+            }
+        }
+        self.streaks
+            .retain(|streak| streak.unfit < REMEMBERED_FRAMES);
+        let mut promoted = Vec::new();
+        for &(id, geometry) in fit {
+            let index = self
+                .streaks
+                .iter()
+                .position(|streak| streak.id == id)
+                .unwrap_or_else(|| {
+                    self.streaks.push(Streak {
+                        id,
+                        geometry,
+                        frames: 0,
+                        needed: STABLE_FRAMES,
+                        unfit: 0,
+                    });
+                    self.streaks.len() - 1
+                });
+            let streak = &mut self.streaks[index];
+            streak.unfit = 0;
+            streak.frames = if streak.geometry == geometry || on.contains(&id) {
+                streak.frames + 1
+            } else {
+                1
+            };
+            streak.geometry = geometry;
+            if streak.frames >= streak.needed {
+                promoted.push(id);
+            }
+        }
+        promoted
+    }
+
+    /// The card did not take `id` on a plane: it waits the longest before
+    /// it is tried again.
+    pub fn refused(&mut self, id: Id) {
+        if let Some(streak) = self.streaks.iter_mut().find(|streak| streak.id == id) {
+            streak.frames = 0;
+            streak.needed = MOST_FRAMES;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(x: i32) -> Rectangle<i32, Physical> {
+        Rectangle::new((x, 0).into(), (100, 100).into())
+    }
+
+    fn frames(
+        promotions: &mut Promotions,
+        fit: &[(Id, Rectangle<i32, Physical>)],
+        on: &[Id],
+        count: u32,
+    ) -> Vec<Id> {
+        let mut promoted = Vec::new();
+        for _ in 0..count {
+            promoted = promotions.frame(fit, on);
+        }
+        promoted
+    }
+
+    #[test]
+    fn a_window_goes_on_a_plane_once_it_stayed_put() {
+        let mut promotions = Promotions::default();
+        let video = Id::new();
+        assert!(frames(&mut promotions, &[(video, at(0))], &[], STABLE_FRAMES - 1).is_empty());
+        assert!(
+            promotions.frame(&[(video, at(5))], &[]).is_empty(),
+            "moved, it starts again"
+        );
+        assert!(frames(&mut promotions, &[(video, at(5))], &[], STABLE_FRAMES - 2).is_empty());
+        assert_eq!(promotions.frame(&[(video, at(5))], &[]), [video]);
+        assert_eq!(
+            promotions.frame(&[(video, at(9))], &[video]),
+            [video],
+            "on a plane, it moves there"
+        );
+    }
+
+    #[test]
+    fn a_window_that_came_off_waits_longer_each_time() {
+        let mut promotions = Promotions::default();
+        let video = Id::new();
+        let fit = [(video, at(0))];
+        assert_eq!(frames(&mut promotions, &fit, &[], STABLE_FRAMES), [video]);
+        promotions.frame(&[], &[video]);
+        assert!(frames(&mut promotions, &fit, &[], STABLE_FRAMES * 2 - 1).is_empty());
+        assert_eq!(promotions.frame(&fit, &[]), [video]);
+        promotions.frame(&[], &[video]);
+        assert!(frames(&mut promotions, &fit, &[], STABLE_FRAMES * 4 - 1).is_empty());
+        assert_eq!(promotions.frame(&fit, &[]), [video]);
+    }
+
+    #[test]
+    fn a_window_the_card_refused_waits_the_longest() {
+        let mut promotions = Promotions::default();
+        let video = Id::new();
+        let fit = [(video, at(0))];
+        frames(&mut promotions, &fit, &[], STABLE_FRAMES);
+        promotions.refused(video);
+        assert!(frames(&mut promotions, &fit, &[], MOST_FRAMES - 1).is_empty());
+        assert_eq!(promotions.frame(&fit, &[]), [video]);
+    }
+
+    #[test]
+    fn a_window_long_unfit_is_forgotten() {
+        let mut promotions = Promotions::default();
+        let video = Id::new();
+        let fit = [(video, at(0))];
+        frames(&mut promotions, &fit, &[], STABLE_FRAMES);
+        promotions.frame(&[], &[video]);
+        frames(&mut promotions, &[], &[], REMEMBERED_FRAMES);
+        assert_eq!(
+            frames(&mut promotions, &fit, &[], STABLE_FRAMES),
+            [video],
+            "back to the first wait"
+        );
+    }
+}

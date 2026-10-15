@@ -43,6 +43,7 @@ const ORIENTATIONS: [(u32, &str); 4] = [
 ];
 const VARIABLE_REFRESH_RATE: &str = "variable-refresh-rate";
 const FULL_RATE_POINTER: &str = "full-rate-pointer";
+const OVERLAY_PLANES: &str = "overlay-planes";
 const SDR_BRIGHTNESS: &str = "sdr-brightness";
 const BRIGHTNESS_OFF: &str = "brightness-off";
 
@@ -66,6 +67,7 @@ struct Rows {
     hdr_peak: adw::SpinRow,
     default_peak: RefCell<Option<(Identity, u32)>>,
     ten_bit: adw::SwitchRow,
+    overlay_planes: adw::SwitchRow,
     scale: adw::ComboRow,
     orientation: adw::ComboRow,
     brightness: adw::SwitchRow,
@@ -406,6 +408,12 @@ impl Displays {
                     "Smoother gradients; off can help a display that flickers",
                 ))
                 .build(),
+            overlay_planes: adw::SwitchRow::builder()
+                .title(gettext("Overlay Planes"))
+                .subtitle(gettext(
+                    "Videos and games go to the display directly; off can help a display that flickers",
+                ))
+                .build(),
             scale: combo_row(&gettext("Scale")),
             orientation: combo_row(&gettext("Orientation")),
             brightness: adw::SwitchRow::builder()
@@ -425,22 +433,8 @@ impl Displays {
         );
         rows.variable_refresh_rate_for
             .set_subtitle(&gettext("Everything can make some displays flicker"));
-        if let Some(settings) = &self.settings {
-            bind_choices(
-                &rows.variable_refresh_rate_for,
-                settings,
-                VARIABLE_REFRESH_RATE,
-                vec!["fullscreen".to_variant(), "always".to_variant()],
-                None,
-            );
-            settings
-                .bind(SDR_BRIGHTNESS, &rows.sdr_brightness, "value")
-                .build();
-            settings
-                .bind(FULL_RATE_POINTER, &rows.full_rate_pointer, "active")
-                .build();
-        }
-        let widgets: [&gtk::Widget; 13] = [
+        self.bind_shared(&rows);
+        let widgets: [&gtk::Widget; 14] = [
             rows.enabled.upcast_ref(),
             rows.resolution.upcast_ref(),
             rows.refresh.upcast_ref(),
@@ -451,6 +445,7 @@ impl Displays {
             rows.sdr_brightness.upcast_ref(),
             rows.hdr_peak.upcast_ref(),
             rows.ten_bit.upcast_ref(),
+            rows.overlay_planes.upcast_ref(),
             rows.scale.upcast_ref(),
             rows.orientation.upcast_ref(),
             rows.brightness.upcast_ref(),
@@ -466,6 +461,28 @@ impl Displays {
         self.connect_rows(&rows);
         self.rows.borrow_mut().push(Rc::clone(&rows));
         rows
+    }
+
+    fn bind_shared(&self, rows: &Rows) {
+        let Some(settings) = &self.settings else {
+            return;
+        };
+        bind_choices(
+            &rows.variable_refresh_rate_for,
+            settings,
+            VARIABLE_REFRESH_RATE,
+            vec!["fullscreen".to_variant(), "always".to_variant()],
+            None,
+        );
+        settings
+            .bind(SDR_BRIGHTNESS, &rows.sdr_brightness, "value")
+            .build();
+        settings
+            .bind(FULL_RATE_POINTER, &rows.full_rate_pointer, "active")
+            .build();
+        settings
+            .bind(OVERLAY_PLANES, &rows.overlay_planes, "active")
+            .build();
     }
 
     fn connect_rows(self: &Rc<Self>, rows: &Rc<Rows>) {
@@ -595,6 +612,8 @@ impl Displays {
             .set_visible(head.enabled && head.variable_refresh_rate && self.settings.is_some());
         rows.full_rate_pointer
             .set_visible(head.enabled && head.variable_refresh_rate && self.settings.is_some());
+        rows.overlay_planes
+            .set_visible(head.enabled && self.settings.is_some());
         self.show_color(rows, head);
         rows.brightness
             .set_visible(head.enabled && self.settings.is_some());

@@ -64,6 +64,11 @@
       <summary>Whether the pointer moves at the full refresh rate over games</summary>
       <description>While a display's refresh rate follows a fullscreen window, the pointer is shown with the window's frames. On, it is shown on its own as it moves, up to the display's top rate, which changes the rate as it moves and can make some displays flicker.</description>
     </key>
+    <key name="overlay-planes" type="b">
+      <default>true</default>
+      <summary>Whether windows can be shown on overlay planes</summary>
+      <description>A window with nothing over it, as a video or a game, is shown by the display from its own buffer, without being drawn into the rest. Off, every window is drawn, which can help a display that flickers.</description>
+    </key>
     <key name="external-brightness" type="b">
       <default>true</default>
       <summary>Whether displays plugged in by cable have their brightness set</summary>

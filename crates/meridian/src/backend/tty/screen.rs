@@ -34,13 +34,14 @@ use super::{
         rhythm::Rhythm,
         signal::{HdrInfo, OutputMetadata},
     },
+    overlay::{OnPlane, Overlay, Promotions},
     picture::{Picture, unchanged},
 };
 use crate::{
     color::Description,
     outputs::gamma::Ramps,
     render::{OutputElement, Painted, glass::Panes, target::Target},
-    scene::{self, Draw, Held, Tracker},
+    scene::{self, Draw, Held, Id, Tracker},
     state::{FRAME, refresh_period},
     window::WindowId,
 };
@@ -160,6 +161,10 @@ pub(super) struct Screen {
     unscannable: Vec<WeakDmabuf>,
     primary_queued: Queued,
     direct_shown: Option<Scanned>,
+    /// The overlay planes it has, and how long each window fit for one has
+    /// stayed so.
+    pub overlays: Vec<Overlay>,
+    promotions: Promotions,
     wanted_cursor: CursorShown,
     committed_cursor: CursorShown,
     pub wanted: Signal,
@@ -230,6 +235,8 @@ impl Screen {
             proven: false,
             failing: false,
             cursor: None,
+            overlays: Vec::new(),
+            promotions: Promotions::default(),
             scanned: Vec::new(),
             unscannable: Vec::new(),
             primary_queued: Queued::Kept,
@@ -318,6 +325,9 @@ impl Screen {
     pub fn forget_queued(&mut self) {
         self.queued = false;
         self.primary_queued = Queued::Kept;
+        for overlay in &mut self.overlays {
+            overlay.forget_queued();
+        }
         self.queued_game = false;
         self.feedback = None;
         if let Some(swapchain) = &mut self.swapchain {
@@ -330,6 +340,9 @@ impl Screen {
     pub fn taken_back(&mut self) {
         self.forget_queued();
         self.direct_shown = None;
+        for overlay in &mut self.overlays {
+            overlay.taken_back();
+        }
         self.committed = None;
         self.committed_cursor = CursorShown::Unknown;
         if let Some(swapchain) = &mut self.swapchain {
@@ -366,6 +379,9 @@ impl Screen {
             Queued::Kept => {}
             Queued::Swapchain => self.direct_shown = None,
             Queued::Client(scanned) => self.direct_shown = Some(scanned),
+        }
+        for overlay in &mut self.overlays {
+            overlay.shown();
         }
         // Buffers their clients let go of free their memory once off the
         // display.
@@ -488,6 +504,7 @@ impl Screen {
     ) -> bool {
         let signal_changed = self.committed.as_ref() != Some(&self.wanted);
         let cursor_changed = self.cursor.is_some() && self.committed_cursor != self.wanted_cursor;
+        let overlays_changed = self.overlays.iter().any(Overlay::changed);
         // A client's buffer shown as it is gives way to the swapchain's.
         let from_client = self.direct_shown.is_some();
         let Some(swapchain) = &self.swapchain else {
@@ -505,7 +522,7 @@ impl Screen {
             transform.transform_size(Size::from((width.cast_signed(), height.cast_signed())));
         let drawn = self.damage.frame(elements, size, age, clear);
         let changed = !drawn.is_empty();
-        if !changed && !signal_changed && !cursor_changed && !from_client {
+        if !changed && !signal_changed && !cursor_changed && !overlays_changed && !from_client {
             return false;
         }
         let ended = if changed {
@@ -552,7 +569,7 @@ impl Screen {
                     Primary::Kept | Primary::Client(_) => {}
                 }
                 self.proven = true;
-                changed || cursor_changed || from_client
+                changed || cursor_changed || overlays_changed || from_client
             }
             Err(error) => {
                 if changed {
@@ -560,6 +577,12 @@ impl Screen {
                 }
                 if !std::mem::replace(&mut self.failing, true) {
                     warn!("{} did not take its frame: {error}", self.output.name());
+                }
+                // Tried alone, the overlays may still not go with the rest.
+                for overlay in &self.overlays {
+                    if let Some(on) = &overlay.wanted {
+                        self.promotions.refused(on.id);
+                    }
                 }
                 // Taken in and drawn, a format the card calls invalid is the
                 // card's to refuse.
@@ -626,7 +649,11 @@ impl Screen {
             .is_some_and(|shown| Rc::ptr_eq(&shown.framebuffer, &framebuffer));
         let signal_changed = self.committed.as_ref() != Some(&self.wanted);
         let cursor_changed = self.cursor.is_some() && self.committed_cursor != self.wanted_cursor;
-        if same && !signal_changed && !cursor_changed {
+        for overlay in &mut self.overlays {
+            overlay.wanted = None;
+        }
+        let overlays_changed = self.overlays.iter().any(Overlay::changed);
+        if same && !signal_changed && !cursor_changed && !overlays_changed {
             return Some(false);
         }
         let primary = if same {
@@ -640,7 +667,7 @@ impl Screen {
             })
         };
         match self.commit(device, &primary, None, false) {
-            Ok(()) => Some(!same || cursor_changed),
+            Ok(()) => Some(!same || cursor_changed || overlays_changed),
             Err(error) => {
                 tracing::debug!(
                     "{} could not show a client's buffer as it is: {error}",
@@ -651,6 +678,165 @@ impl Screen {
                 None
             }
         }
+    }
+
+    /// Takes the windows of `elements` that go on overlay planes out of
+    /// them, for the frame drawn to show what is under them, where
+    /// `allowed`: those whose own buffer shows them as they are, opaque, with
+    /// nothing over them, that stayed so for long enough, in layouts the card
+    /// takes.
+    pub fn assign_overlays(
+        &mut self,
+        device: &Device,
+        elements: &mut Vec<OutputElement>,
+        allowed: bool,
+    ) {
+        let on: Vec<Id> = self
+            .overlays
+            .iter()
+            .filter_map(Overlay::committed_id)
+            .collect();
+        for overlay in &mut self.overlays {
+            overlay.wanted = None;
+        }
+        if self.overlays.is_empty() {
+            return;
+        }
+        let fit: Vec<(Id, Rectangle<i32, Physical>)> = if allowed
+            && self.target == Target::SDR
+            && self.output.current_transform() == Transform::Normal
+            && !self.modeset()
+            && let Some(mode) = self.wanted.mode
+        {
+            let (width, height) = mode.size();
+            let whole = Rectangle::from_size((i32::from(width), i32::from(height)).into());
+            elements
+                .iter()
+                .enumerate()
+                .filter(|(index, element)| {
+                    self.fits_overlay(element, whole)
+                        && !elements[..*index].iter().any(|above| {
+                            above
+                                .area()
+                                .is_some_and(|area| area.overlaps(element.geometry))
+                        })
+                })
+                .map(|(_, element)| (element.id, element.geometry))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let promoted = self.promotions.frame(&fit, &on);
+        // A window on a plane stays on it; the rest take the planes left.
+        let mut order: Vec<Id> = promoted
+            .iter()
+            .copied()
+            .filter(|id| on.contains(id))
+            .collect();
+        order.extend(promoted.iter().copied().filter(|id| !on.contains(id)));
+        for id in order {
+            let Some(element) = elements.iter().find(|element| element.id == id) else {
+                continue;
+            };
+            let Some(on_plane) = self.on_plane(device, element) else {
+                continue;
+            };
+            let free = |overlay: &Overlay| {
+                overlay.wanted.is_none()
+                    && overlay.plane.takes(on_plane.format)
+                    && overlay
+                        .committed_id()
+                        .is_none_or(|shown| shown == id || !promoted.contains(&shown))
+            };
+            let index = self
+                .overlays
+                .iter()
+                .position(|overlay| overlay.committed_id() == Some(id) && free(overlay))
+                .or_else(|| self.overlays.iter().position(free));
+            if let Some(index) = index {
+                self.overlays[index].wanted = Some(on_plane);
+            }
+        }
+        if self.overlays.iter().any(Overlay::untried) {
+            let mut request = Request::new();
+            let taken = self
+                .overlays
+                .iter()
+                .try_for_each(|overlay| overlay.build(&mut request, self.crtc.handle, false))
+                .is_ok_and(|()| device.test(&request, Commit::default()));
+            if !taken {
+                tracing::debug!("{} keeps its windows drawn", self.output.name());
+                for overlay in &mut self.overlays {
+                    if overlay.untried()
+                        && let Some(on) = overlay.wanted.take()
+                    {
+                        self.promotions.refused(on.id);
+                    }
+                }
+            }
+        }
+        let shown: Vec<Id> = self
+            .overlays
+            .iter()
+            .filter_map(|overlay| overlay.wanted.as_ref().map(|on| on.id))
+            .collect();
+        elements.retain(|element| !shown.contains(&element.id));
+    }
+
+    fn fits_overlay(&self, element: &OutputElement, whole: Rectangle<i32, Physical>) -> bool {
+        let Draw::Texture(sampled) = &element.draw else {
+            return false;
+        };
+        let Some(held) = &element.held else {
+            return false;
+        };
+        let format = held.dmabuf.format();
+        let opaque = OPAQUE_FOURCCS.contains(&(format.code as u32))
+            || element
+                .opaque
+                .iter()
+                .any(|region| region.contains_rect(element.geometry));
+        !element.geometry.is_empty()
+            && whole.contains_rect(element.geometry)
+            && element.alpha.to_bits() == 1.0f32.to_bits()
+            && element
+                .clip
+                .is_none_or(|clip| clip.contains_rect(element.geometry))
+            && sampled.transform == Transform::Normal
+            && !held.dmabuf.y_inverted()
+            && !sampled.src.is_empty()
+            && opaque
+            && !self
+                .unscannable
+                .iter()
+                .any(|weak| *weak == held.dmabuf.weak())
+    }
+
+    fn on_plane(&mut self, device: &Device, element: &OutputElement) -> Option<OnPlane> {
+        let Draw::Texture(sampled) = &element.draw else {
+            return None;
+        };
+        let held = element.held.clone()?;
+        let framebuffer = self.framebuffer_of(device, &held.dmabuf)?;
+        let format = held.dmabuf.format();
+        let fixed = |value: f64| (value * 65536.0).round() as u64;
+        let src = sampled.src;
+        Some(OnPlane {
+            id: element.id,
+            framebuffer,
+            format: Format {
+                fourcc: format.code as u32,
+                modifier: format.modifier.into(),
+            },
+            src: [
+                fixed(src.loc.x),
+                fixed(src.loc.y),
+                fixed(src.size.w),
+                fixed(src.size.h),
+            ],
+            dst: element.geometry,
+            held,
+        })
     }
 
     /// A framebuffer of a client's dmabuf, made once and kept while the
@@ -720,6 +906,9 @@ impl Screen {
             before,
         )?;
         self.build_cursor(&mut request, modeset)?;
+        for overlay in &self.overlays {
+            overlay.build(&mut request, self.crtc.handle, modeset)?;
+        }
         device.commit(
             &request,
             Commit {
@@ -729,6 +918,9 @@ impl Screen {
             },
         )?;
         self.cursor_queued();
+        for overlay in &mut self.overlays {
+            overlay.queued_now();
+        }
         self.committed = Some(self.wanted.clone());
         self.queued = true;
         self.failing = false;
@@ -1023,9 +1215,11 @@ impl Screen {
         request.set(crtc, crtc_props, "ACTIVE", 0)?;
         request.set(crtc, crtc_props, "MODE_ID", 0)?;
         let cursor = self.cursor.as_ref().map(|cursor| &cursor.plane);
+        let overlays = self.overlays.iter().map(|overlay| &overlay.plane);
         for plane in std::iter::once(&self.plane)
             .chain(&self.left_lit)
             .chain(cursor)
+            .chain(overlays)
         {
             request.set(plane.handle, &plane.props, "FB_ID", 0)?;
             request.set(plane.handle, &plane.props, "CRTC_ID", 0)?;
@@ -1090,6 +1284,9 @@ impl Screen {
         } else if let Some(swapchain) = &mut self.swapchain {
             swapchain.leave_shown();
         }
+        for overlay in &self.overlays {
+            overlay.leave_shown();
+        }
     }
 }
 
@@ -1132,6 +1329,6 @@ fn import_all(gpu: &mut Gpu, swapchain: &Swapchain) -> anyhow::Result<Vec<Option
         .collect()
 }
 
-fn raw(handle: impl Into<u32>) -> u64 {
+pub(super) fn raw(handle: impl Into<u32>) -> u64 {
     u64::from(handle.into())
 }

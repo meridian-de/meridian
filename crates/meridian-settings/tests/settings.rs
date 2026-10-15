@@ -918,8 +918,8 @@ mod displays {
     const MIRRORED: i32 = 137;
     // With one display on there is no arrangement.
     const FIRST_DISPLAY_ALONE: i32 = 136;
-    const SCALE_ROW: i32 = 110;
-    const ORIENTATION_ROW: i32 = 165;
+    const SCALE_ROW: i32 = 165;
+    const ORIENTATION_ROW: i32 = 220;
     const KEEP: (i32, i32) = (480, 472);
     const REVERT: (i32, i32) = (480, 528);
 
@@ -1035,10 +1035,10 @@ mod displays {
     #[test]
     fn brightness_of_each_display_and_of_all() {
         // One display, its group, then the brightness of all.
-        const BRIGHTNESS_CONTROL: i32 = 357;
-        const EXTERNAL: i32 = 475;
-        const SAME: i32 = 530;
-        const LOWEST_UP: (i32, i32) = (845, 585);
+        const BRIGHTNESS_CONTROL: i32 = 412;
+        const EXTERNAL: i32 = 530;
+        const SAME: i32 = 585;
+        const LOWEST_UP: (i32, i32) = (845, 640);
         let settings = Settings::start(Session::builder().size(1600, 900)).tall(TALL_HEIGHT);
         settings.open(Page::Displays);
         settings.click(SWITCH_X, BRIGHTNESS_CONTROL);
@@ -3216,8 +3216,8 @@ mod night_light {
 
     const DISPLAYS: &str = "org.meridian.displays";
     // Under the one display and the brightness.
-    const NIGHT_LIGHT: i32 = 703;
-    const ONLY_AT_NIGHT: i32 = 758;
+    const NIGHT_LIGHT: i32 = 758;
+    const ONLY_AT_NIGHT: i32 = 813;
 
     fn settings() -> Settings {
         let settings = Settings::standard().tall(900);

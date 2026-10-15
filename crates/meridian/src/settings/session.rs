@@ -380,6 +380,7 @@ impl Store {
             desktop.variable_refresh_rate_always =
                 displays.string("variable-refresh-rate") == "always";
             desktop.full_rate_pointer = displays.boolean("full-rate-pointer");
+            desktop.overlay_planes_off = !displays.boolean("overlay-planes");
             desktop.night_light = read_night_light(displays);
         }
         desktop.live_previews = self

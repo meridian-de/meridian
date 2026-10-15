@@ -41,6 +41,9 @@ pub struct Desktop {
     /// The pointer is shown as it moves over a window the refresh rate
     /// follows, decoupled from the window's frame rate.
     pub full_rate_pointer: bool,
+    /// Every window is drawn into the frame, none shown on an overlay
+    /// plane.
+    pub overlay_planes_off: bool,
     /// Minimized windows keep drawing, and docks are given their pictures
     /// again as they change.
     pub live_previews: bool,
