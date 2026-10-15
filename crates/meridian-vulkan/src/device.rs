@@ -5,7 +5,7 @@
 use std::{
     ffi::{CStr, c_char, c_void},
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -48,6 +48,8 @@ pub struct Device {
     pub timestamp_period: Option<f32>,
     memory: vk::PhysicalDeviceMemoryProperties,
     pub memory_fd: khr::external_memory_fd::Device,
+    pub semaphore_fd: khr::external_semaphore_fd::Device,
+    pub(crate) spare_semaphores: Mutex<Vec<vk::Semaphore>>,
     validation: Option<Validation>,
 }
 
@@ -180,6 +182,7 @@ impl Device {
                 // SAFETY: the device comes from this instance.
                 let memory = unsafe { instance.get_physical_device_memory_properties(physical) };
                 let memory_fd = khr::external_memory_fd::Device::new(&instance, &device);
+                let semaphore_fd = khr::external_semaphore_fd::Device::new(&instance, &device);
                 // SAFETY: the device comes from this instance.
                 let period = unsafe { instance.get_physical_device_properties(physical) }
                     .limits
@@ -200,6 +203,8 @@ impl Device {
                     timestamp_period: (timed && period > 0.0).then_some(period),
                     memory,
                     memory_fd,
+                    semaphore_fd,
+                    spare_semaphores: Mutex::default(),
                     validation,
                 }))
             }
@@ -375,6 +380,14 @@ impl Drop for Device {
         // gone by now; the entry outlives this, as fields drop after.
         unsafe {
             let _ = self.device.device_wait_idle();
+            for semaphore in self
+                .spare_semaphores
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner)
+                .drain(..)
+            {
+                self.device.destroy_semaphore(semaphore, None);
+            }
             self.device.destroy_device(None);
             if let Some(validation) = &self.validation {
                 validation

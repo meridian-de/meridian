@@ -7,7 +7,7 @@ use std::{
     any::Any,
     cell::{Cell, RefCell},
     os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd},
-    sync::Arc,
+    sync::{Arc, PoisonError},
     time::Duration,
 };
 
@@ -20,6 +20,7 @@ use crate::{Called, Device, Queue, VulkanError};
 pub struct Semaphore {
     device: Arc<Device>,
     pub semaphore: vk::Semaphore,
+    spare: bool,
 }
 
 impl Semaphore {
@@ -37,6 +38,7 @@ impl Semaphore {
         Ok(Self {
             device: Arc::clone(device),
             semaphore,
+            spare: false,
         })
     }
 
@@ -45,16 +47,25 @@ impl Semaphore {
     /// # Errors
     /// When the GPU does not take the sync file.
     pub fn from_sync_file(device: &Arc<Device>, sync_file: OwnedFd) -> Result<Self, VulkanError> {
-        // SAFETY: the info is valid for the call.
-        let semaphore = unsafe {
-            device
-                .device
-                .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
-        }
-        .called("making a semaphore")?;
+        let spare = device
+            .spare_semaphores
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop();
+        let semaphore = match spare {
+            Some(semaphore) => semaphore,
+            // SAFETY: the info is valid for the call.
+            None => unsafe {
+                device
+                    .device
+                    .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
+            }
+            .called("making a semaphore")?,
+        };
         let made = Self {
             device: Arc::clone(device),
             semaphore,
+            spare: true,
         };
         let fd = sync_file.as_raw_fd();
         // Sync files are only ever imported temporarily: the payload goes
@@ -64,11 +75,10 @@ impl Semaphore {
             .flags(vk::SemaphoreImportFlags::TEMPORARY)
             .handle_type(vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD)
             .fd(fd);
-        let external =
-            ash::khr::external_semaphore_fd::Device::new(&device.instance, &device.device);
         // SAFETY: the info is valid for the call; Vulkan owns the
         // descriptor once the import succeeds, and only then.
-        unsafe { external.import_semaphore_fd(&info) }.called("waiting for a sync file")?;
+        unsafe { device.semaphore_fd.import_semaphore_fd(&info) }
+            .called("waiting for a sync file")?;
         let _ = sync_file.into_raw_fd();
         Ok(made)
     }
@@ -79,16 +89,13 @@ impl Semaphore {
     /// # Errors
     /// When the GPU cannot export it.
     pub fn export_sync_file(&self) -> Result<OwnedFd, VulkanError> {
-        let external = ash::khr::external_semaphore_fd::Device::new(
-            &self.device.instance,
-            &self.device.device,
-        );
         let info = vk::SemaphoreGetFdInfoKHR::default()
             .semaphore(self.semaphore)
             .handle_type(vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD);
         // SAFETY: a signal of this semaphore was submitted, as SYNC_FD
         // export asks.
-        let fd = unsafe { external.get_semaphore_fd(&info) }.called("handing out a sync file")?;
+        let fd = unsafe { self.device.semaphore_fd.get_semaphore_fd(&info) }
+            .called("handing out a sync file")?;
         // SAFETY: the descriptor is new, and the caller's alone.
         Ok(unsafe { OwnedFd::from_raw_fd(fd) })
     }
@@ -102,6 +109,14 @@ impl Semaphore {
 
 impl Drop for Semaphore {
     fn drop(&mut self) {
+        if self.spare {
+            self.device
+                .spare_semaphores
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(self.semaphore);
+            return;
+        }
         // SAFETY: no run that uses it is still running: runs keep what they
         // use until they end.
         unsafe { self.device.device.destroy_semaphore(self.semaphore, None) };
