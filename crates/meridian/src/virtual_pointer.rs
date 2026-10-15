@@ -181,7 +181,8 @@ impl Dispatch2<ZwlrVirtualPointerV1, State> for VirtualPointer {
                 }
             }
             Request::Frame => {
-                if let Some(frame) = self.axes.lock().expect("the scroll frame").take() {
+                let frame = self.axes.lock().expect("the scroll frame").take();
+                if let Some(frame) = frame {
                     state.pointer_scrolled(frame);
                 }
             }
