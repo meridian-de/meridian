@@ -789,9 +789,11 @@ fn a_window_coming_back_out_of_its_icon_casts_its_shadow_no_further_than_at_rest
     while Instant::now() < deadline && seen < 5 {
         let shot = session.screenshot();
         // Its top while it still pours out of the icon, below where it
-        // rests.
-        let Some(top) = (window.y + 10..window.y + window.height)
+        // rests: found from above, as below it white breaks around the
+        // title.
+        let Some(top) = (window.y - 10..window.y + window.height)
             .find(|&y| white(shot.pixel(middle, y)) && white(shot.pixel(middle, y + 4)))
+            .filter(|&top| top >= window.y + 10)
         else {
             continue;
         };
