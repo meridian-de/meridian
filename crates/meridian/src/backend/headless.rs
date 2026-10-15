@@ -5,7 +5,7 @@ use anyhow::{Context, anyhow};
 use meridian_vulkan::Texture;
 use smithay::{
     output::{Mode, Output, PhysicalProperties, Subpixel},
-    utils::{Physical, Size, Transform},
+    utils::{Physical, Rectangle, Size, Transform},
 };
 use std::time::Instant;
 
@@ -27,6 +27,9 @@ const REFRESH_MILLIHERTZ: i32 = 60_000;
 /// How many entries an output's gamma ramps have: it takes them as a
 /// display does, though nothing of them shows in memory.
 const GAMMA_SIZE: usize = 256;
+/// How many images an output draws into in turn, as a display's swapchain
+/// does, so that each frame is drawn over one a few frames old.
+const IMAGES: usize = 3;
 
 pub struct Headless {
     pub gpu: Gpu,
@@ -37,7 +40,7 @@ pub struct Headless {
 
 struct Screen {
     output: Output,
-    target: Texture,
+    images: Images,
     damage: Tracker<Texture>,
     drawn: bool,
     captures: Vec<Capture>,
@@ -93,12 +96,11 @@ impl Headless {
         };
         output.change_current_state(Some(mode), Some(Transform::Normal), None, None);
         output.set_preferred(mode);
-        let target = renderer::texture(&mut self.gpu.renderer, (size.w, size.h))
-            .context("making an output's image")?;
+        let images = Images::new(&mut self.gpu, size)?;
         self.outputs.push(Screen {
             damage: Tracker::default(),
             output: output.clone(),
-            target,
+            images,
             drawn: false,
             captures: Vec::new(),
             panes: Panes::default(),
@@ -125,10 +127,23 @@ impl Headless {
             .iter_mut()
             .find(|screen| screen.output == *output)
             .ok_or_else(|| anyhow!("{} is gone", output.name()))?;
-        screen.target = renderer::texture(&mut self.gpu.renderer, (mode.size.w, mode.size.h))
-            .context("making an output's image")?;
+        screen.images = Images::new(&mut self.gpu, mode.size)?;
         screen.drawn = false;
         Ok(())
+    }
+
+    /// What `output` holds as drawn frame by frame, damage on damage: the
+    /// image its last frame was drawn into.
+    pub fn drawn_image(&mut self, output: &Output) -> anyhow::Result<crate::control::Image> {
+        let screen = self
+            .outputs
+            .iter()
+            .find(|screen| screen.output == *output)
+            .ok_or_else(|| anyhow!("{} is gone", output.name()))?;
+        let texture = screen.images.last().context("nothing is drawn yet")?;
+        let (width, height) = texture.size();
+        let whole = Rectangle::from_size((width.cast_signed(), height.cast_signed()).into());
+        renderer::read(&mut self.gpu.renderer, texture, whole).context("reading the image back")
     }
 
     pub fn capture(&mut self, output: &Output, capture: Capture) {
@@ -171,32 +186,35 @@ impl Headless {
                 painted.elements.clone()
             };
             let transform = screen.output.current_transform();
-            let (width, height) = screen.target.size();
+            let (index, age) = screen.images.next();
+            let target = screen.images.textures[index].clone();
+            let (width, height) = target.size();
             let size =
                 transform.transform_size(Size::from((width.cast_signed(), height.cast_signed())));
-            let age = usize::from(screen.drawn);
             let clear = shell.desktop.look.wallpaper.primary;
             screen.drawn = false;
             let drawn = screen.damage.frame(elements, size, age, clear);
             if drawn.is_empty() {
                 screen.drawn = true;
             } else {
-                let rendered = self
-                    .gpu
-                    .renderer
-                    .frame(&screen.target, (width, height))
-                    .and_then(|mut frame| {
-                        scene::draw(&mut frame, &drawn, size, transform, clear)?;
-                        frame.finish()
-                    });
+                let rendered =
+                    self.gpu
+                        .renderer
+                        .frame(&target, (width, height))
+                        .and_then(|mut frame| {
+                            scene::draw(&mut frame, &drawn, size, transform, clear)?;
+                            frame.finish()
+                        });
                 match rendered {
                     Ok(_) => {
+                        screen.images.drawn(index);
                         screen.drawn = true;
                         changed.push(screen.output.clone());
                     }
                     Err(error) => {
                         tracing::warn!("{} could not be drawn: {error}", screen.output.name());
                         screen.damage.reset();
+                        screen.images.forget();
                     }
                 }
             }
@@ -212,5 +230,54 @@ impl Headless {
             }
         }
         changed
+    }
+}
+
+struct Images {
+    textures: Vec<Texture>,
+    drawn: Vec<u64>,
+    frames: u64,
+}
+
+impl Images {
+    fn new(gpu: &mut Gpu, size: Size<i32, Physical>) -> anyhow::Result<Self> {
+        let textures = (0..IMAGES)
+            .map(|_| renderer::texture(&mut gpu.renderer, (size.w, size.h)))
+            .collect::<Result<_, _>>()
+            .context("making an output's images")?;
+        Ok(Self {
+            textures,
+            drawn: vec![0; IMAGES],
+            frames: 0,
+        })
+    }
+
+    fn next(&self) -> (usize, usize) {
+        let index = (0..IMAGES)
+            .min_by_key(|&index| self.drawn[index])
+            .unwrap_or(0);
+        let drawn = self.drawn[index];
+        let age = if drawn == 0 {
+            0
+        } else {
+            usize::try_from(self.frames + 1 - drawn).unwrap_or(0)
+        };
+        (index, age)
+    }
+
+    fn drawn(&mut self, index: usize) {
+        self.frames += 1;
+        self.drawn[index] = self.frames;
+    }
+
+    fn forget(&mut self) {
+        self.drawn.fill(0);
+    }
+
+    fn last(&self) -> Option<&Texture> {
+        (0..IMAGES)
+            .filter(|&index| self.drawn[index] != 0)
+            .max_by_key(|&index| self.drawn[index])
+            .map(|index| &self.textures[index])
     }
 }

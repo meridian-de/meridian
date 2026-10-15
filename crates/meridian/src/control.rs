@@ -211,6 +211,9 @@ pub enum Shot {
     /// The window at a point of the layout, alone, with its shadow, on
     /// nothing.
     WindowAt(i32, i32),
+    /// What the output named holds as drawn frame by frame (without
+    /// redrawing): only of outputs that are memory.
+    Drawn(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -19,7 +19,7 @@ use smithay::{
 };
 
 use crate::{
-    backend::{Capture, CaptureInto},
+    backend::{Backend, Capture, CaptureInto},
     content_type::{self, content_of},
     control::{
         Event, KeyAction, LayerInfo, LayoutSwitch, OutputInfo, Place, PointerAction, Rect, Reply,
@@ -617,6 +617,24 @@ impl State {
                         frame: Some([frame.loc.x, frame.loc.y, frame.size.w, frame.size.h]),
                     },
                     None => Response::error(format!("no window to picture at {x},{y}")),
+                });
+            }
+            Shot::Drawn(name) => {
+                let output = self
+                    .heads
+                    .iter()
+                    .find(|head| head.output.name() == name)
+                    .map(|head| head.output.clone());
+                let image = match (&mut self.backend, output) {
+                    (_, None) => Err(format!("no output named {name}")),
+                    (Backend::Headless(headless), Some(output)) => headless
+                        .drawn_image(&output)
+                        .map_err(|error| format!("{error:#}")),
+                    _ => Err(format!("{name} is no output in memory")),
+                };
+                return reply.send(match image {
+                    Ok(image) => Response::Screenshot { image, frame: None },
+                    Err(error) => Response::error(error),
                 });
             }
             Shot::Screen => (self.shell.outputs.first().cloned(), None),
