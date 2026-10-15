@@ -292,6 +292,55 @@ impl Recording {
     }
 }
 
+/// How a run ends: the value the renderer's timeline reaches then, and a
+/// sync file that signals then where one was taken out.
+pub struct Ended {
+    timeline: Arc<Timeline>,
+    value: u64,
+    sync_file: Option<OwnedFd>,
+}
+
+impl fmt::Debug for Ended {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Ended")
+            .field("value", &self.value)
+            .field("sync_file", &self.sync_file)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Ended {
+    pub fn sync_file(&self) -> Option<BorrowedFd<'_>> {
+        self.sync_file.as_ref().map(AsFd::as_fd)
+    }
+
+    /// Whether it ended, without waiting.
+    ///
+    /// # Errors
+    /// When the GPU is lost.
+    pub fn reached(&self) -> Result<bool, VulkanError> {
+        self.timeline.reached(self.value)
+    }
+
+    /// Waits for it to end, `timeout` at most, none for as long as it
+    /// takes.
+    ///
+    /// # Errors
+    /// When the GPU fails, or does not end it in time.
+    pub fn wait(&self, timeout: Option<Duration>) -> Result<(), VulkanError> {
+        let nanos = timeout.map_or(u64::MAX, |timeout| {
+            u64::try_from(timeout.as_nanos()).unwrap_or(u64::MAX)
+        });
+        self.timeline.wait(self.value, nanos)
+    }
+
+    /// Whether it is a run of `renderer`, which runs after it on the same
+    /// queue in order.
+    pub fn of(&self, renderer: &Renderer) -> bool {
+        Arc::ptr_eq(&self.timeline, &renderer.timeline)
+    }
+}
+
 /// A picture read back from a texture, there once the run that copies it
 /// ends.
 pub struct Readback {
@@ -768,7 +817,11 @@ impl Renderer {
             .unwrap_or_else(|| unreachable!("made above")))
     }
 
-    pub(crate) fn submit(&mut self, mut recording: Recording) -> Result<OwnedFd, VulkanError> {
+    pub(crate) fn submit(
+        &mut self,
+        mut recording: Recording,
+        export: bool,
+    ) -> Result<Ended, VulkanError> {
         for (texture, access) in &recording.shared {
             if !self.implicit_sync {
                 break;
@@ -793,10 +846,16 @@ impl Renderer {
             .map(|wait| wait.wait_info(vk::PipelineStageFlags2::ALL_COMMANDS))
             .collect();
         let run = &self.runs[recording.run];
+        // Taking a sync file out costs a call to the kernel, and closing it
+        // another: a run only the GPU waits for, on this queue, needs none.
+        let export = export || !recording.shared.is_empty();
         let signal = [run.done.wait_info(vk::PipelineStageFlags2::ALL_COMMANDS)];
-        run.commands.submit(&waits, &signal)?;
-        let sync_file = run.done.export_sync_file()?;
-        if self.implicit_sync {
+        run.commands
+            .submit(&waits, if export { &signal } else { &[] })?;
+        let sync_file = export.then(|| run.done.export_sync_file()).transpose()?;
+        if self.implicit_sync
+            && let Some(sync_file) = &sync_file
+        {
             for (texture, access) in &recording.shared {
                 for file in texture.files() {
                     if let Err(error) = import_sync_file(file.as_fd(), sync_file.as_fd(), *access) {
@@ -809,7 +868,13 @@ impl Renderer {
         commands.keep(std::mem::take(&mut recording.waits));
         commands.keep(std::mem::take(&mut recording.shared));
         commands.keep(std::mem::take(&mut recording.kept));
-        Ok(sync_file)
+        Ok(Ended {
+            timeline: Arc::clone(&self.timeline),
+            value: commands
+                .ticket()
+                .unwrap_or_else(|| unreachable!("submitted above")),
+            sync_file,
+        })
     }
 
     /// Copies `region` of `texture` back, as red, green, blue and alpha
@@ -879,7 +944,10 @@ impl Renderer {
         }
         recording.keep(Arc::clone(&mapped));
         recording.keep(texture.clone());
-        let sync_file = self.submit(recording)?;
+        let sync_file = self
+            .submit(recording, true)?
+            .sync_file
+            .unwrap_or_else(|| unreachable!("asked for"));
         Ok(Readback {
             mapped,
             sync_file,

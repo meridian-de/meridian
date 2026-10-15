@@ -20,7 +20,7 @@ pub use image::{
     Dmabuf, Host, Image, Imported, Mapped, Plane, Views, color_range, importable, modifiers,
 };
 pub use pipeline::Standard;
-pub use renderer::{Filter, Readback, Region, Renderer, Texture, wait_for};
+pub use renderer::{Ended, Filter, Readback, Region, Renderer, Texture, wait_for};
 pub use shader::{Params, Shader, put, put_mat3};
 pub use sync::{Access, export_sync_file, import_sync_file};
 

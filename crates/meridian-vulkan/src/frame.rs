@@ -9,7 +9,7 @@ use std::os::fd::OwnedFd;
 use ash::vk;
 
 use crate::{
-    Params, Shader, VulkanError,
+    Ended, Params, Shader, VulkanError,
     pipeline::{Fragment, PARAMS, Standard, TEXTURE},
     renderer::{Renderer, Texture, Use, after, before, push_standard},
 };
@@ -262,12 +262,11 @@ impl Frame<'_> {
         self.waits.push(sync_file);
     }
 
-    /// Records and submits what was drawn: the sync file that signals when
-    /// it is done.
+    /// Records and submits what was drawn: how the run drawing it ends.
     ///
     /// # Errors
     /// When the GPU fails to record or run it.
-    pub fn finish(self) -> Result<OwnedFd, VulkanError> {
+    pub fn finish(self) -> Result<Ended, VulkanError> {
         let Self {
             renderer,
             target,
@@ -313,7 +312,7 @@ impl Frame<'_> {
         renderer.barriers(buffer, &releases);
         recording.keep(sampled);
         recording.keep(target);
-        renderer.submit(recording)
+        renderer.submit(recording, false)
     }
 }
 

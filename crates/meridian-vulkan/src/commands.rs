@@ -180,14 +180,14 @@ impl Timeline {
         Ok(())
     }
 
-    fn reached(&self, value: u64) -> Result<bool, VulkanError> {
+    pub(crate) fn reached(&self, value: u64) -> Result<bool, VulkanError> {
         if !self.known_reached(value) {
             self.read()?;
         }
         Ok(self.known_reached(value))
     }
 
-    fn wait(&self, value: u64, nanos: u64) -> Result<(), VulkanError> {
+    pub(crate) fn wait(&self, value: u64, nanos: u64) -> Result<(), VulkanError> {
         if self.known_reached(value) {
             return Ok(());
         }

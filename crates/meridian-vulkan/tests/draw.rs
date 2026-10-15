@@ -456,6 +456,29 @@ fn a_dmabuf_drawn_into_reaches_its_owner() {
 }
 
 #[test]
+fn only_a_frame_into_a_dmabuf_hands_out_a_sync_file() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (16, 8);
+    let own = renderer.create_texture(ABGR, size).expect("a target");
+    let mut frame = renderer.frame(&own, size).expect("a frame");
+    frame.solid(projection(size), &[whole(size)], [1.0; 4], false);
+    let ended = frame.finish().expect("the frame is drawn");
+    assert!(ended.sync_file().is_none());
+    assert!(ended.of(&renderer));
+    ended.wait(None).expect("the frame ends");
+    assert!(ended.reached().expect("the GPU answers"));
+
+    let bo = linear_bo(&gpu, size);
+    let shared = import(&mut renderer, &bo, true);
+    let mut frame = renderer.frame(&shared, size).expect("a frame");
+    frame.solid(projection(size), &[whole(size)], [1.0; 4], false);
+    let ended = frame.finish().expect("the frame is drawn");
+    let sync_file = ended.sync_file().expect("a sync file");
+    assert!(meridian_vulkan::wait_for(sync_file, None).expect("the sync file polls"));
+}
+
+#[test]
 fn a_dmabuf_draws_as_its_owner_filled_it() {
     let gpu = gpu();
     let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");

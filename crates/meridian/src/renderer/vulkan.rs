@@ -9,13 +9,13 @@ use std::{
     cell::{OnceCell, RefCell},
     collections::HashMap,
     marker::PhantomData,
-    os::fd::{AsFd, OwnedFd},
+    os::fd::OwnedFd,
     sync::Arc,
     time::Duration,
 };
 
 use glam::{Affine2, Mat3, Vec2};
-use meridian_vulkan::{self as vulkan, Region, Shader, Standard, VulkanError, wait_for};
+use meridian_vulkan::{self as vulkan, Region, Shader, Standard, VulkanError};
 use smithay::{
     backend::{
         allocator::{
@@ -92,28 +92,38 @@ impl Texture for VulkanTarget<'_> {
     }
 }
 
-/// A frame's end: the sync file of the run that draws it.
+/// A frame's end: when the run that draws it ends, and its sync file where
+/// one was taken out.
 #[derive(Debug)]
-pub struct SyncFile(OwnedFd);
+pub struct RunEnd(vulkan::Ended);
 
-impl Fence for SyncFile {
+impl Fence for RunEnd {
     fn is_signaled(&self) -> bool {
-        wait_for(self.0.as_fd(), Some(std::time::Duration::ZERO)).unwrap_or(false)
+        self.0.reached().unwrap_or(true)
     }
 
     fn wait(&self) -> Result<(), Interrupted> {
-        wait_for(self.0.as_fd(), None)
-            .map(|_| ())
-            .map_err(|_| Interrupted)
+        self.0.wait(None).map_err(|_| Interrupted)
     }
 
     fn is_exportable(&self) -> bool {
-        true
+        self.0.sync_file().is_some()
     }
 
     fn export(&self) -> Option<OwnedFd> {
-        self.0.try_clone().ok()
+        self.0.sync_file()?.try_clone_to_owned().ok()
     }
+}
+
+fn to_wait(core: &vulkan::Renderer, sync: &SyncPoint) -> Option<OwnedFd> {
+    if sync.get::<RunEnd>().is_some_and(|end| end.0.of(core)) {
+        return None;
+    }
+    let sync_file = sync.export();
+    if sync_file.is_none() {
+        let _ = sync.wait();
+    }
+    sync_file
 }
 
 /// A picture read back, its bytes once the copy ends.
@@ -436,11 +446,8 @@ impl Renderer for VulkanRenderer {
     }
 
     fn wait(&mut self, sync: &SyncPoint) -> Result<(), Self::Error> {
-        match sync.export() {
-            Some(sync_file) => self.core.wait(sync_file),
-            None => {
-                let _ = sync.wait();
-            }
+        if let Some(sync_file) = to_wait(&self.core, sync) {
+            self.core.wait(sync_file);
         }
         Ok(())
     }
@@ -662,11 +669,9 @@ impl Frame for VulkanFrame<'_> {
     }
 
     fn wait(&mut self, sync: &SyncPoint) -> Result<(), Self::Error> {
-        match sync.export() {
-            Some(sync_file) => self.core().wait(sync_file),
-            None => {
-                let _ = sync.wait();
-            }
+        let frame = self.core();
+        if let Some(sync_file) = to_wait(frame.renderer(), sync) {
+            frame.wait(sync_file);
         }
         Ok(())
     }
@@ -676,7 +681,7 @@ impl Frame for VulkanFrame<'_> {
             .frame
             .take()
             .unwrap_or_else(|| unreachable!("a frame is finished once"));
-        Ok(SyncPoint::from(SyncFile(frame.finish()?)))
+        Ok(SyncPoint::from(RunEnd(frame.finish()?)))
     }
 }
 
