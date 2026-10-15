@@ -103,6 +103,9 @@ enum Command {
     Color(ColorCommand),
     /// Which app CPU time and VRAM are prioritized for, and its systemd unit.
     Priority(Plain),
+    /// The frames of the last second that changed the picture: how many,
+    /// how long the CPU and the GPU took over them, and how many were late.
+    Performance(Plain),
     /// Goes on printing what happens, a line each.
     Event(EventCommand),
     /// Runs what a shortcut can, or lists what there is.
@@ -606,6 +609,7 @@ fn main() -> ExitCode {
         | Command::KeyboardLayout(KeyboardLayoutCommand { client, .. })
         | Command::Overview(OverviewCommand { client, .. })
         | Command::Priority(Plain { client })
+        | Command::Performance(Plain { client })
         | Command::Input(InputCommand { client, .. })
         | Command::Action(ActionCommand { client, .. })
         | Command::Shortcut(Plain { client })

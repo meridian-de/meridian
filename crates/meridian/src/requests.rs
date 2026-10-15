@@ -42,6 +42,15 @@ use crate::{
 const QUIET: Duration = Duration::from_millis(120);
 
 impl State {
+    fn performance_request(&self) -> Response {
+        Response::Performance(self.shell.performance.numbers(Instant::now()))
+    }
+
+    fn wait_idle(&mut self, timeout: Duration, reply: Reply) {
+        let now = Instant::now();
+        self.waits.idle.push((now, now + timeout, reply));
+    }
+
     pub(crate) fn handle_request(&mut self, request: Request, reply: Reply) {
         let window_missing = |id: WindowId| Response::error(format!("no window with id {id}"));
         let response = match request {
@@ -127,6 +136,7 @@ impl State {
             Request::Pen(action) => self.inject_pen(action),
             Request::Touch(action) => self.inject_touch(action),
             Request::Priority => self.priority_request(),
+            Request::Performance => self.performance_request(),
             Request::Key { keysym, action } => self.inject_key(&keysym, action),
             Request::Type(text) => self.type_request(&text),
             Request::Screenshot(shot) => return self.screenshot(shot, reply),
@@ -135,11 +145,7 @@ impl State {
             }
             Request::PickColor => return self.pick(Pick::Color, reply),
             Request::PickWindow => return self.pick(Pick::Window, reply),
-            Request::WaitIdle { timeout } => {
-                let now = Instant::now();
-                self.waits.idle.push((now, now + timeout, reply));
-                return;
-            }
+            Request::WaitIdle { timeout } => return self.wait_idle(timeout, reply),
             request => self.desktop_request(request),
         };
         reply.send(response);

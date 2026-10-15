@@ -49,6 +49,9 @@ pub enum Request {
     Touch(TouchAction),
     /// Which app is prioritized for CPU time and for graphics memory.
     Priority,
+    /// How frames came over the last second, as the performance overlay
+    /// shows it.
+    Performance,
     /// A key, found by its keysym in the keymap, with Shift when it is on the
     /// shifted level.
     Key {
@@ -302,6 +305,18 @@ pub enum PointerAction {
     },
 }
 
+/// The frames that changed the picture over the last second: how many, how
+/// long drawing them took on the CPU and on the GPU, on average and at most,
+/// and how many a display showed late.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FrameNumbers {
+    pub frames: usize,
+    pub drawing: (std::time::Duration, std::time::Duration),
+    /// None where the renderer does not say.
+    pub gpu: Option<(std::time::Duration, std::time::Duration)>,
+    pub late: usize,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Response {
     Done,
@@ -324,6 +339,7 @@ pub enum Response {
         cpu: Prioritized,
         vram: Prioritized,
     },
+    Performance(FrameNumbers),
     /// How many workspaces there are, and the number of the one shown.
     Workspaces {
         count: usize,

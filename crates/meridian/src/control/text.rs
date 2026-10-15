@@ -103,6 +103,7 @@ pub fn parse(
         ("lock", []) => single(Request::Action(Action::LockScreen)),
         ("layer", []) => single(Request::Layers),
         ("priority", []) => single(Request::Priority),
+        ("performance", []) => single(Request::Performance),
         ("color", []) => single(Request::PickColor),
         ("quit", []) => single(Request::Quit),
         ("keyboard-layout", arguments) => keyboard_layout(arguments),
@@ -142,8 +143,8 @@ pub fn parse(
         },
         ("dock-reach", _) => Err("dock-reach takes a number of pixels".into()),
         (
-            "output" | "layer" | "priority" | "color" | "quit" | "input" | "test" | "shortcut"
-            | "rule" | "version" | "pointer" | "lock" | "tablet",
+            "output" | "layer" | "priority" | "performance" | "color" | "quit" | "input" | "test"
+            | "shortcut" | "rule" | "version" | "pointer" | "lock" | "tablet",
             [first, ..],
         ) => Err(format!("{noun} does not take {first}").into()),
         (other, _) => Err(format!("unknown request {other}").into()),
@@ -558,6 +559,20 @@ pub fn encode(response: &Response) -> Value {
         Response::Priority { cpu, vram } => {
             json!({ "ok": true, "priority": { "cpu": cpu, "vram": vram } })
         }
+        Response::Performance(numbers) => {
+            let ms = |(average, most): (Duration, Duration)| {
+                [average.as_secs_f64() * 1000.0, most.as_secs_f64() * 1000.0]
+            };
+            json!({
+                "ok": true,
+                "performance": {
+                    "frames": numbers.frames,
+                    "drawing_ms": ms(numbers.drawing),
+                    "gpu_ms": numbers.gpu.map(ms),
+                    "late": numbers.late,
+                }
+            })
+        }
         Response::KeyboardLayouts {
             names,
             short,
@@ -591,6 +606,7 @@ pub fn encode(response: &Response) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::control::FrameNumbers;
 
     fn windows(matching: &WindowMatch) -> Vec<WindowId> {
         match matching {
@@ -673,6 +689,22 @@ mod tests {
         );
         assert_eq!(mistake("test chassis boat"), "no chassis boat");
         assert_eq!(mistake("tablet on"), "tablet does not take on");
+    }
+
+    #[test]
+    fn frame_numbers_are_told_in_milliseconds() {
+        assert_eq!(requests("performance"), [Request::Performance]);
+        let ms = Duration::from_millis;
+        let told = encode(&Response::Performance(FrameNumbers {
+            frames: 60,
+            drawing: (ms(1), ms(3)),
+            gpu: None,
+            late: 2,
+        }));
+        assert_eq!(told["performance"]["frames"], 60);
+        assert_eq!(told["performance"]["drawing_ms"][1], 3.0);
+        assert!(told["performance"]["gpu_ms"].is_null());
+        assert_eq!(told["performance"]["late"], 2);
     }
 
     #[test]

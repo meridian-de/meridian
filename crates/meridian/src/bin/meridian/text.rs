@@ -28,6 +28,9 @@ pub fn answer(request: &str, answer: &Value) -> Option<String> {
         let of = |name: &str| serde_json::from_value::<Prioritized>(priority[name].clone()).ok();
         return Some(priority_text(&[("CPU", of("cpu")?), ("VRAM", of("vram")?)]));
     }
+    if let Some(performance) = field("performance") {
+        return Some(performance_text(&performance));
+    }
     if let Some(Value::String(color)) = field("color") {
         return Some(color);
     }
@@ -410,6 +413,23 @@ fn columns(rows: Vec<Vec<String>>) -> Vec<String> {
         .collect()
 }
 
+fn performance_text(performance: &Value) -> String {
+    let span = |name: &str| match &performance[name] {
+        Value::Array(pair) => match (pair[0].as_f64(), pair[1].as_f64()) {
+            (Some(average), Some(most)) => format!("{average:.2} ms, at most {most:.2} ms"),
+            _ => "-".to_owned(),
+        },
+        _ => "-".to_owned(),
+    };
+    format!(
+        "frames    {}\ndrawing   {}\ngpu       {}\nlate      {}",
+        performance["frames"],
+        span("drawing_ms"),
+        span("gpu_ms"),
+        performance["late"]
+    )
+}
+
 fn priority_text(resources: &[(&str, Prioritized)]) -> String {
     let apps: Vec<String> = resources
         .iter()
@@ -492,6 +512,22 @@ mod tests {
                 &serde_json::json!({ "ok": true, "layouts": ["English (US)", "German"], "active": 2 })
             ),
             Some("  1  English (US)\n* 2  German".to_owned())
+        );
+    }
+
+    #[test]
+    fn frame_numbers_read_as_a_row_each() {
+        let told = serde_json::json!({ "ok": true, "performance": {
+            "frames": 60, "drawing_ms": [0.274, 0.5], "gpu_ms": null, "late": 1
+        } });
+        assert_eq!(
+            answer("performance", &told).as_deref(),
+            Some(
+                "frames    60\n\
+                 drawing   0.27 ms, at most 0.50 ms\n\
+                 gpu       -\n\
+                 late      1"
+            )
         );
     }
 

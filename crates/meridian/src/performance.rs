@@ -20,6 +20,7 @@ use smithay::{
 };
 
 use crate::{
+    control::FrameNumbers,
     overview::{DARK_INK, WHITE_INK},
     render::shadow::SliceIds,
 };
@@ -194,6 +195,17 @@ impl Performance {
             .map_or_else(PanelIds::new, |panel| panel.ids);
         let ink = if dark { WHITE_INK } else { DARK_INK };
         self.panel = Some(draw_panel(&text, ink, ids));
+    }
+
+    /// The numbers over the last second.
+    pub fn numbers(&self, now: Instant) -> FrameNumbers {
+        let summary = self.summary(now);
+        FrameNumbers {
+            frames: summary.frames,
+            drawing: summary.drawing,
+            gpu: summary.gpu,
+            late: summary.late,
+        }
     }
 
     fn summary(&self, now: Instant) -> Summary {
