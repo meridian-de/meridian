@@ -165,7 +165,10 @@ fn address(definition: &str) -> Option<String> {
     let tag = &definition[start..start + definition[start..].find('>')?];
     let attribute = |name: &str| {
         let at = tag.find(&format!(" {name}="))? + name.len() + 2;
-        let quote = tag[at..].chars().next()?;
+        let quote = tag[at..]
+            .chars()
+            .next()
+            .filter(|&quote| quote == '\'' || quote == '"')?;
         let value = &tag[at + 1..];
         Some(value[..value.find(quote)?].to_owned())
     };
@@ -212,6 +215,11 @@ mod tests {
             Some("fd00::1/64".to_owned())
         );
         assert_eq!(address("<network><bridge name='br0'/></network>"), None);
+    }
+
+    #[test]
+    fn an_unquoted_address_is_none() {
+        assert_eq!(address("<ip address=é192.168.122.1é>"), None);
     }
 
     #[test]
