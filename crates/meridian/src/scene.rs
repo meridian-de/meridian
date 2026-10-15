@@ -10,6 +10,7 @@
 
 mod damage;
 mod draw;
+mod surface;
 
 use std::{
     cell::RefCell,
@@ -24,6 +25,7 @@ use smithay::utils::{Buffer, Physical, Point, Rectangle, Size, Transform};
 pub use damage::{Drawn, Tracker};
 pub use draw::draw;
 pub(crate) use draw::{affine, instances, projection, texture_matrix};
+pub use surface::{Held, View, committed, elements as surface_elements, is_mapped, view};
 
 /// Identifies one thing drawn from frame to frame: a surface, a shadow, a
 /// titlebar. The same id may be drawn more than once in a frame.
@@ -224,6 +226,9 @@ pub struct Element<T> {
     pub alpha: f32,
     /// Where it covers what is under it whole, in output pixels.
     pub opaque: Vec<Rectangle<i32, Physical>>,
+    /// What must outlive the GPU's drawing of it, as the client buffer its
+    /// texture reads.
+    pub held: Option<Held>,
 }
 
 impl<T: Image> Element<T> {
@@ -234,6 +239,7 @@ impl<T: Image> Element<T> {
             draw,
             alpha: 1.0,
             opaque: Vec::new(),
+            held: None,
         }
     }
 

@@ -4,7 +4,7 @@
 
 #![expect(unsafe_code, reason = "Vulkan is called through raw function pointers")]
 
-use std::os::fd::OwnedFd;
+use std::{any::Any, os::fd::OwnedFd};
 
 use ash::vk;
 
@@ -39,6 +39,8 @@ pub struct Frame<'r> {
     data: Vec<u8>,
     sampled: Vec<Texture>,
     waits: Vec<OwnedFd>,
+    /// Kept alive until the run drawing the frame ends.
+    kept: Vec<Box<dyn Any>>,
 }
 
 impl Renderer {
@@ -59,6 +61,7 @@ impl Renderer {
             data: Vec::new(),
             sampled: Vec::new(),
             waits: Vec::new(),
+            kept: Vec::new(),
         })
     }
 }
@@ -262,6 +265,12 @@ impl Frame<'_> {
         self.waits.push(sync_file);
     }
 
+    /// Keeps `value` alive until the GPU is done with the frame: what a
+    /// texture drawn in it must outlive, as the buffer it shows.
+    pub fn keep(&mut self, value: impl Any) {
+        self.kept.push(Box::new(value));
+    }
+
     /// Records and submits what was drawn: how the run drawing it ends.
     ///
     /// # Errors
@@ -275,6 +284,7 @@ impl Frame<'_> {
             data,
             sampled,
             waits,
+            kept,
         } = self;
         let mut recording = renderer.begin()?;
         let device = std::sync::Arc::clone(renderer.device());
@@ -309,6 +319,7 @@ impl Frame<'_> {
         renderer.barriers(buffer, &releases);
         recording.keep(sampled);
         recording.keep(target);
+        recording.keep(kept);
         renderer.end_frame(recording)
     }
 }
