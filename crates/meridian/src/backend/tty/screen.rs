@@ -34,6 +34,7 @@ use super::{
         rhythm::Rhythm,
         signal::{HdrInfo, OutputMetadata},
     },
+    committer::Committer,
     overlay::{OnPlane, Overlay, Promotions},
     picture::{Picture, unchanged},
 };
@@ -101,6 +102,8 @@ pub(super) struct Pending {
     pub at: Instant,
     pub what: String,
     fences: Vec<(&'static str, OwnedFd)>,
+    /// The commit's number, which its failure names.
+    pub serial: u64,
 }
 
 impl Pending {
@@ -200,6 +203,7 @@ pub(super) struct Screen {
     /// such as a login screen's cursor, turned off as it is taken over.
     pub left_lit: Vec<Plane>,
     pub modes: Vec<Mode>,
+    commits: Committer,
     swapchain: Option<Swapchain>,
     retired: Option<Swapchain>,
     targets: Vec<Option<Texture>>,
@@ -277,11 +281,13 @@ impl Screen {
         left_lit: Vec<Plane>,
         mode: Mode,
         longest: Duration,
+        commits: Committer,
     ) -> Self {
         let now = Instant::now();
         Self {
             output,
             modes: connector.modes.clone(),
+            commits,
             connector,
             crtc,
             plane,
@@ -383,6 +389,12 @@ impl Screen {
         if let Some(swapchain) = &mut self.swapchain {
             swapchain.forget_contents();
         }
+    }
+
+    /// Waits a while at most for the commits handed to its thread to be
+    /// done.
+    pub fn wait_for_commits(&self) {
+        self.commits.idle();
     }
 
     /// Lets go of the frame queued, which the display will not show.
@@ -1035,25 +1047,29 @@ impl Screen {
         );
         let mut request = Request::new();
         let before = self.committed.as_ref().filter(|_| !modeset);
-        let _blobs = self.build(
+        // The thread commits it after this returns, with a fence of its own.
+        let fence = fence.and_then(|fd| fd.try_clone_to_owned().ok());
+        let blobs = self.build(
             &mut request,
             device,
             framebuffer,
-            fence.map(|fd| fd.as_raw_fd()),
+            fence.as_ref().map(AsRawFd::as_raw_fd),
             before,
         )?;
-        self.build_cursor(&mut request, modeset)?;
+        let cursor_fence = self.build_cursor(&mut request, modeset)?;
         for overlay in &self.overlays {
             overlay.build(&mut request, self.crtc.handle, modeset)?;
         }
-        device.commit(
-            &request,
-            Commit {
-                modeset,
-                nonblocking: true,
-                immediate,
-            },
-        )?;
+        let how = Commit {
+            modeset,
+            event: true,
+            immediate,
+        };
+        // Refused here, the caller can still show the frame otherwise.
+        device.check(&request, how)?;
+        let serial = self
+            .commits
+            .commit(request, how, (blobs, fence, cursor_fence))?;
         self.cursor_queued();
         for overlay in &mut self.overlays {
             overlay.queued_now();
@@ -1064,6 +1080,7 @@ impl Screen {
             at: Instant::now(),
             what,
             fences,
+            serial,
         });
         self.failing = false;
         self.primary_queued = match primary {
@@ -1075,6 +1092,7 @@ impl Screen {
     }
 
     fn cursor_off(&mut self, device: &Device) -> Result<(), KmsError> {
+        self.commits.idle();
         let mut request = Request::new();
         self.build_cursor(&mut request, true)?;
         device.commit(&request, Commit::default())?;
@@ -1193,17 +1211,18 @@ impl Screen {
         true
     }
 
-    fn build_cursor(&self, request: &mut Request, all: bool) -> Result<(), KmsError> {
+    fn build_cursor(&self, request: &mut Request, all: bool) -> Result<Option<OwnedFd>, KmsError> {
         let Some(cursor) = &self.cursor else {
-            return Ok(());
+            return Ok(None);
         };
         if !all && self.committed_cursor == self.wanted_cursor {
-            return Ok(());
+            return Ok(None);
         }
         let (plane, props) = (cursor.plane.handle, &cursor.plane.props);
         let CursorShown::At(slot, at) = self.wanted_cursor else {
             request.set(plane, props, "FB_ID", 0)?;
-            return request.set(plane, props, "CRTC_ID", 0);
+            request.set(plane, props, "CRTC_ID", 0)?;
+            return Ok(None);
         };
         let (width, height) = cursor.swapchain.size();
         request.set(
@@ -1222,13 +1241,17 @@ impl Screen {
         request.set(plane, props, "CRTC_Y", i64::from(at.y).cast_unsigned())?;
         request.set(plane, props, "CRTC_W", u64::from(width))?;
         request.set(plane, props, "CRTC_H", u64::from(height))?;
-        if let Some(fence) = cursor.fence.as_ref().and_then(vulkan::Ended::sync_file)
-            && props.get("IN_FENCE_FD").is_some()
-        {
+        let fence = cursor
+            .fence
+            .as_ref()
+            .and_then(vulkan::Ended::sync_file)
+            .filter(|_| props.get("IN_FENCE_FD").is_some())
+            .and_then(|fence| fence.try_clone_to_owned().ok());
+        if let Some(fence) = &fence {
             let fd = fence.as_raw_fd().cast_unsigned();
             request.set(plane, props, "IN_FENCE_FD", u64::from(fd))?;
         }
-        Ok(())
+        Ok(fence)
     }
 
     fn build(
@@ -1350,6 +1373,7 @@ impl Screen {
         if before == &self.wanted || self.wanted.modeset_from(before) {
             return Ok(());
         }
+        self.commits.idle();
         let mut request = Request::new();
         let _blobs = self.build_signal(&mut request, device, Some(before))?;
         device.commit(&request, Commit::default())?;
@@ -1359,6 +1383,7 @@ impl Screen {
 
     /// Turns the display off: its CRTC, its connector and its planes.
     pub fn turn_off(&mut self, device: &Device) -> Result<(), KmsError> {
+        self.commits.idle();
         let mut request = Request::new();
         let (crtc, crtc_props) = (self.crtc.handle, &self.crtc.props);
         request.set(self.connector.handle, &self.connector.props, "CRTC_ID", 0)?;

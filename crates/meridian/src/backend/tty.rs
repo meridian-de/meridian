@@ -2,6 +2,7 @@
 //! terminal through the session's seat manager: displays driven through
 //! Meridian's own atomic mode setting, input through libinput.
 
+mod committer;
 mod console;
 mod input;
 mod lease;
@@ -13,6 +14,7 @@ mod screen;
 use std::{
     os::fd::{AsFd, OwnedFd},
     path::PathBuf,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -34,7 +36,11 @@ use smithay::{
     input::keyboard::LedState,
     output::{Mode, Output, PhysicalProperties},
     reexports::{
-        calloop::{EventLoop, Interest, LoopHandle, Mode as Trigger, PostAction, generic::Generic},
+        calloop::{
+            EventLoop, Interest, LoopHandle, Mode as Trigger, PostAction,
+            channel::{self, Sender},
+            generic::Generic,
+        },
         input::{
             self as libinput, DeviceCapability, Libinput, event::switch::Switch as LibinputSwitch,
         },
@@ -48,6 +54,7 @@ use smithay::{
 use tracing::{info, warn};
 
 use self::{
+    committer::{Committer, Failed},
     console::Console,
     lease::{Leases, Lendable},
     overlay::Overlay,
@@ -102,6 +109,7 @@ pub struct Tty {
     held: Option<Instant>,
     log: Option<FlipLog>,
     leases: Leases,
+    failed: Sender<Failed>,
 }
 
 impl Tty {
@@ -186,6 +194,12 @@ impl Tty {
                 Ok(PostAction::Continue)
             },
         )?;
+        let (failed, failures) = channel::channel();
+        insert(handle, failures, |event, (), state| {
+            if let channel::Event::Msg(failed) = event {
+                state.tty_failed(&failed);
+            }
+        })?;
         let dev_id = node.dev_id();
         insert(handle, udev, move |event, _, state| {
             if let UdevEvent::Changed { device_id } = event
@@ -211,6 +225,7 @@ impl Tty {
             held: None,
             log,
             leases: Leases::new(display, &path),
+            failed,
         })
     }
 
@@ -848,6 +863,7 @@ impl Tty {
             left_lit,
             initial,
             longest_wait(info.as_ref()),
+            self.committer(crtc),
         );
         let takes_ten = info.as_ref().is_some_and(takes_ten_bits);
         let ask = self.session.is_active();
@@ -885,6 +901,14 @@ impl Tty {
         adopt(&mut screen, self.sdr_white, self.warmth);
         self.screens.push(screen);
         Some(output)
+    }
+
+    fn committer(&self, crtc: &Crtc) -> Committer {
+        Committer::new(
+            Arc::clone(self.device.card()),
+            crtc.handle,
+            self.failed.clone(),
+        )
     }
 
     fn disconnect(&mut self, index: usize) -> Output {
@@ -1107,6 +1131,9 @@ impl Drop for Tty {
             self.await_flips(LAST_FLIP);
             self.let_go(console);
         }
+        for screen in &self.screens {
+            screen.wait_for_commits();
+        }
         let handed = active && console && self.console.hand_back(&self.device);
         if !handed {
             // Away, the frames shown may still be ours, whoever has the
@@ -1252,6 +1279,32 @@ impl State {
                 self.queue_frame();
             }
         }
+    }
+
+    fn tty_failed(&mut self, failed: &Failed) {
+        let Some(tty) = self.tty() else {
+            return;
+        };
+        let Some(screen) = tty.screens.iter_mut().find(|screen| {
+            screen.crtc.handle == failed.crtc
+                && screen
+                    .pending
+                    .as_ref()
+                    .is_some_and(|pending| pending.serial == failed.serial)
+        }) else {
+            return;
+        };
+        warn!(
+            "{} did not take its frame ({}): {}",
+            screen.output.name(),
+            screen
+                .pending
+                .as_ref()
+                .map_or("", |pending| pending.what.as_str()),
+            failed.error,
+        );
+        screen.forget_queued();
+        self.queue_frame();
     }
 
     fn tty_flips(&mut self) {

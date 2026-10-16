@@ -4,11 +4,12 @@
 //!
 //! The GPU driver's own threads, which the loop hands its drawing to and
 //! waits on every frame, are asked for with it: left behind the apps, they
-//! would hold the loop up behind them anyway.
+//! would hold the loop up behind them anyway. So are the threads the
+//! displays' frames are committed from, which join as displays come.
 //!
 //! A realtime thread that never sleeps would hold its CPU from everything
 //! else. The kernel counts how long each runs without sleeping; at a soft
-//! limit the loop and the driver's threads go back to normal scheduling,
+//! limit the loop and the threads with it go back to normal scheduling,
 //! well before the hard limit, where the kernel would kill them, and ask
 //! again a little later, later each time one keeps running too long. Back
 //! to normal, the loop still runs ahead of the apps at a raised nice level,
@@ -71,13 +72,14 @@ const LOOK: Duration = Duration::from_secs(1);
 /// compilers are left out: they run long, and the loop seldom waits on them.
 const DRIVER_THREADS: [&str; 3] = ["gl", "gdrv", "cs"];
 
-const MOST_THREADS: usize = 8;
+const MOST_THREADS: usize = 16;
 
 static THREADS: [AtomicI32; MOST_THREADS] = [const { AtomicI32::new(0) }; MOST_THREADS];
 static SOFT_LIMIT: AtomicU64 = AtomicU64::new(HARD / 2);
 static HARD_LIMIT: AtomicU64 = AtomicU64::new(HARD);
 static RAN_LONG: AtomicBool = AtomicBool::new(false);
 static KEEPER: Mutex<Option<Keeper>> = Mutex::new(None);
+static JOINED: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Answer {
@@ -107,10 +109,11 @@ pub fn start(address: Option<String>) {
     }
     let mut threads = vec![rustix::thread::gettid().as_raw_nonzero().get()];
     threads.extend(driver_threads());
+    threads.extend(std::mem::take(
+        &mut *JOINED.lock().unwrap_or_else(PoisonError::into_inner),
+    ));
     threads.truncate(MOST_THREADS);
-    for (index, kept) in THREADS.iter().enumerate() {
-        kept.store(threads.get(index).copied().unwrap_or(0), Ordering::Relaxed);
-    }
+    put_back_on_signal(&threads);
     if let Err(error) = put_back_when_too_long() {
         warn!("the loop is not realtime: nothing puts it back once it runs too long: {error}");
         return;
@@ -129,6 +132,47 @@ pub fn start(address: Option<String>) {
         refused: 0,
     });
     ask(&threads, address);
+}
+
+/// Has thread `tid` run at realtime priority with the loop, asked for as
+/// the loop next turns, unless it has as many as it keeps already.
+pub fn join(tid: i32) {
+    let mut keeper = keeper();
+    let Some(keeper) = keeper.as_mut() else {
+        JOINED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(tid);
+        return;
+    };
+    if keeper.threads.len() >= MOST_THREADS {
+        warn!("thread {tid} is not realtime: the loop has {MOST_THREADS} already");
+        return;
+    }
+    keeper.threads.push(tid);
+    put_back_on_signal(&keeper.threads);
+    keeper.due = true;
+}
+
+/// Lets thread `tid`, about to end, go from those run at realtime priority.
+pub fn leave(tid: i32) {
+    let mut keeper = keeper();
+    match keeper.as_mut() {
+        Some(keeper) => {
+            keeper.threads.retain(|&kept| kept != tid);
+            put_back_on_signal(&keeper.threads);
+        }
+        None => JOINED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|&kept| kept != tid),
+    }
+}
+
+fn put_back_on_signal(threads: &[i32]) {
+    for (index, kept) in THREADS.iter().enumerate() {
+        kept.store(threads.get(index).copied().unwrap_or(0), Ordering::Relaxed);
+    }
 }
 
 fn driver_threads() -> Vec<i32> {
@@ -264,7 +308,7 @@ fn ask_rtkit(bus: &gio::DBusConnection, threads: &[u64]) -> Answer {
         warn!("the loop is not realtime: rtkit wants it to run {hard}µs at most: {error}");
         return Answer::Absent;
     }
-    let Some((&looping, driver)) = threads.split_first() else {
+    let Some((&looping, others)) = threads.split_first() else {
         return Answer::Absent;
     };
     if let Err(error) = call(
@@ -279,15 +323,15 @@ fn ask_rtkit(bus: &gio::DBusConnection, threads: &[u64]) -> Answer {
         warn!("the loop is not realtime: {error}");
         return refusal(&error);
     }
-    for &thread in driver {
+    for &thread in others {
         if let Err(error) = realtime(thread) {
-            warn!("the GPU driver's thread {thread} is not realtime: {error}");
+            warn!("thread {thread} the loop waits on is not realtime: {error}");
             return refusal(&error);
         }
     }
     info!(
-        "the loop and {} of the GPU driver's threads run at realtime priority",
-        driver.len()
+        "the loop and {} threads it waits on run at realtime priority",
+        others.len()
     );
     Answer::Granted
 }

@@ -6,7 +6,7 @@ use drm::control::{
     property,
 };
 
-use crate::{Device, KmsError, Props};
+use crate::{Card, Device, KmsError, Props};
 
 /// How a commit is applied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -14,8 +14,8 @@ pub struct Commit {
     /// Whether it may turn displays on or off, or change their modes or
     /// links: a moment of black.
     pub modeset: bool,
-    /// Returns at once, an event coming once the displays show it.
-    pub nonblocking: bool,
+    /// An event comes once the displays show it.
+    pub event: bool,
     /// Flips immediately without waiting for vblank (tearing allowed).
     pub immediate: bool,
 }
@@ -26,8 +26,8 @@ impl Commit {
         if self.modeset {
             flags |= AtomicCommitFlags::ALLOW_MODESET;
         }
-        if self.nonblocking {
-            flags |= AtomicCommitFlags::NONBLOCK | AtomicCommitFlags::PAGE_FLIP_EVENT;
+        if self.event {
+            flags |= AtomicCommitFlags::PAGE_FLIP_EVENT;
         }
         if self.immediate {
             flags |= AtomicCommitFlags::PAGE_FLIP_ASYNC;
@@ -72,24 +72,45 @@ impl Request {
     }
 }
 
-impl Device {
-    /// Applies `request` as `how` says.
+impl Card {
+    /// Applies `request` as `how` says, returning once the displays show
+    /// it.
     ///
     /// # Errors
     /// When the card refuses it; nothing of it is applied then.
     pub fn commit(&self, request: &Request, how: Commit) -> Result<(), KmsError> {
-        self.card()
-            .atomic_commit(how.flags(), request.0.clone())
+        self.atomic_commit(how.flags(), request.0.clone())
             .map_err(|error| KmsError::Call("committing", error))
+    }
+}
+
+impl Device {
+    /// Applies `request` as `how` says, returning once the displays show
+    /// it.
+    ///
+    /// # Errors
+    /// When the card refuses it; nothing of it is applied then.
+    pub fn commit(&self, request: &Request, how: Commit) -> Result<(), KmsError> {
+        self.card().commit(request, how)
+    }
+
+    /// Checks that the card would take `request` as `how` says, nothing of
+    /// it applied.
+    ///
+    /// # Errors
+    /// When the card would refuse it.
+    pub fn check(&self, request: &Request, how: Commit) -> Result<(), KmsError> {
+        let flags =
+            (how.flags() - AtomicCommitFlags::PAGE_FLIP_EVENT) | AtomicCommitFlags::TEST_ONLY;
+        self.card()
+            .atomic_commit(flags, request.0.clone())
+            .map_err(|error| KmsError::Call("checking a commit", error))
     }
 
     /// Whether the card would take `request` as `how` says, nothing of it
     /// applied.
     pub fn test(&self, request: &Request, how: Commit) -> bool {
-        let flags =
-            (how.flags() - AtomicCommitFlags::NONBLOCK - AtomicCommitFlags::PAGE_FLIP_EVENT)
-                | AtomicCommitFlags::TEST_ONLY;
-        self.card().atomic_commit(flags, request.0.clone()).is_ok()
+        self.check(request, how).is_ok()
     }
 }
 
