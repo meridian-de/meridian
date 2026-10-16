@@ -980,6 +980,12 @@ impl Screen {
                 .map(|swapchain| (swapchain.slot(*slot).framebuffer(), swapchain.size())),
             Primary::Client(scanned) => Some((scanned.framebuffer.handle(), scanned.size)),
         };
+        if modeset
+            && matches!(self.committed_cursor, CursorShown::At(..))
+            && !matches!(self.wanted_cursor, CursorShown::At(..))
+        {
+            self.cursor_off(device)?;
+        }
         let cursor_changed = self.cursor.is_some() && self.committed_cursor != self.wanted_cursor;
         let mut fences = Vec::new();
         if let Some(fence) = fence.and_then(|fd| fd.try_clone_to_owned().ok()) {
@@ -1049,6 +1055,14 @@ impl Screen {
             Primary::Slot(_) => Queued::Swapchain,
             Primary::Client(scanned) => Queued::Client(scanned.clone()),
         };
+        Ok(())
+    }
+
+    fn cursor_off(&mut self, device: &Device) -> Result<(), KmsError> {
+        let mut request = Request::new();
+        self.build_cursor(&mut request, true)?;
+        device.commit(&request, Commit::default())?;
+        self.committed_cursor = CursorShown::Off;
         Ok(())
     }
 
