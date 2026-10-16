@@ -13,6 +13,7 @@ mod dock;
 mod emoji_picker;
 mod graph;
 mod gtk_loupe;
+mod gtk_theme;
 mod marquee;
 mod menu;
 mod monitor;
@@ -144,6 +145,7 @@ struct Started {
     _dark_style_hours: Option<Rc<Schedule>>,
     _accent: Option<Rc<Accent>>,
     _cursor: Option<Rc<cursor::Cursor>>,
+    _gtk_theme: Option<Rc<gtk_theme::GtkTheme>>,
     _sounds: Rc<sounds::Changes>,
     _pairing: Rc<pairing::Pairing>,
     _power_button: Rc<power_button::PowerButton>,
@@ -207,6 +209,7 @@ fn main() -> glib::ExitCode {
             _dark_style_hours: dark_style_hours(),
             _accent: shell.glass.accent().and_then(Accent::follow),
             _cursor: cursor::Cursor::follow(),
+            _gtk_theme: gtk_theme::GtkTheme::follow(),
             _sounds: sounds::Changes::follow(),
             _pairing: pairing::Pairing::start(&shell),
             _power_button: power_button::PowerButton::start(application),
