@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-14 10:28+0300\n"
+"POT-Creation-Date: 2026-10-16 23:03+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -82,7 +82,8 @@ msgid "Record"
 msgstr ""
 
 #: crates/meridian-applets/src/lib.rs:335
-#: crates/meridian-shell/src/clipboard_history.rs:76
+#: crates/meridian-settings/ui/privacy.blp:38
+#: crates/meridian-shell/src/clipboard_history.rs:81
 #: crates/meridian-shell/src/panel/applets.rs:289
 msgid "Clipboard"
 msgstr ""
@@ -368,12 +369,12 @@ msgid "No one can log in"
 msgstr ""
 
 #: crates/meridian-keyboard/src/clipboard.rs:41
-#: crates/meridian-shell/src/clipboard_history.rs:100
+#: crates/meridian-shell/src/clipboard_history.rs:105
 msgid "Nothing copied yet"
 msgstr ""
 
 #: crates/meridian-keyboard/src/clipboard.rs:51
-#: crates/meridian-shell/src/clipboard_history.rs:82
+#: crates/meridian-shell/src/clipboard_history.rs:87
 #: crates/meridian-shell/src/control_center/notifications.rs:1577
 msgid "Clear All"
 msgstr ""
@@ -388,7 +389,8 @@ msgid "Emoji"
 msgstr ""
 
 #: crates/meridian-keyboard/src/keys/toolbar.rs:43
-#: crates/meridian-shell/src/clipboard_history.rs:71
+#: crates/meridian-settings/ui/privacy.blp:41
+#: crates/meridian-shell/src/clipboard_history.rs:76
 msgid "Clipboard History"
 msgstr ""
 
@@ -768,7 +770,7 @@ msgid "Allow taking the keyboard and mouse?"
 msgstr ""
 
 #: crates/meridian-portal/src/question.rs:57
-#: crates/meridian-settings/src/privacy.rs:217
+#: crates/meridian-settings/src/privacy.rs:232
 msgid "An application"
 msgstr ""
 
@@ -932,7 +934,7 @@ msgstr ""
 
 #: crates/meridian-settings/src/appearance.rs:895
 #: crates/meridian-settings/src/connection_details.rs:465
-#: crates/meridian-settings/src/displays.rs:365
+#: crates/meridian-settings/src/displays.rs:368
 #: crates/meridian-settings/src/tailscale.rs:145
 #: crates/meridian-settings/ui/fonts.blp:65
 #: crates/meridian-settings/ui/fonts.blp:78
@@ -1434,140 +1436,150 @@ msgstr ""
 msgid "Landscape (Flipped)"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:351
+#: crates/meridian-settings/src/displays.rs:354
 #: crates/meridian-settings/ui/displays.blp:7
 msgid "Arrangement"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:394
+#: crates/meridian-settings/src/displays.rs:397
 msgid "Turned On"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:396
+#: crates/meridian-settings/src/displays.rs:399
 msgid "Resolution"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:397
+#: crates/meridian-settings/src/displays.rs:400
 msgid "Refresh Rate"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:399
+#: crates/meridian-settings/src/displays.rs:402
 msgid "Variable Refresh Rate"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:400
+#: crates/meridian-settings/src/displays.rs:403
 msgid "Refreshes as fast as the picture changes"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:402
+#: crates/meridian-settings/src/displays.rs:405
 msgid "Variable Refresh Rate For"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:404
+#: crates/meridian-settings/src/displays.rs:407
 msgid "Full Rate Pointer in Games"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:405
+#: crates/meridian-settings/src/displays.rs:408
 msgid "Smoother, but can make some displays flicker"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:408
+#: crates/meridian-settings/src/displays.rs:411
 #: crates/meridian-shell/src/control_center.rs:691
 #: crates/meridian-shell/src/control_center/hdr.rs:48
 msgid "HDR"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:409
+#: crates/meridian-settings/src/displays.rs:412
 msgid "Brighter highlights and deeper colors"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:412
+#: crates/meridian-settings/src/displays.rs:415
 msgid "SDR Brightness"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:413
+#: crates/meridian-settings/src/displays.rs:416
 msgid "White of what is not made for HDR, in cd/m²"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:417
+#: crates/meridian-settings/src/displays.rs:420
 msgid "Peak Brightness"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:424
+#: crates/meridian-settings/src/displays.rs:427
 msgid "10-Bit Color"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:426
+#: crates/meridian-settings/src/displays.rs:429
 msgid "Smoother gradients; off can help a display that flickers"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:429
+#: crates/meridian-settings/src/displays.rs:433
+msgid "Overlay Planes"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:435
+msgid ""
+"Videos and games go to the display directly; off can help a display that "
+"flickers"
+msgstr ""
+
+#: crates/meridian-settings/src/displays.rs:438
 #: crates/meridian-settings/ui/appearance.blp:521
 msgid "Scale"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:430
+#: crates/meridian-settings/src/displays.rs:439
 msgid "Orientation"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:432
+#: crates/meridian-settings/src/displays.rs:441
 msgid "Brightness Control"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:433
+#: crates/meridian-settings/src/displays.rs:442
 msgid "Sliders and keys set its brightness"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:443
+#: crates/meridian-settings/src/displays.rs:452
 msgid "Everything"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:443
+#: crates/meridian-settings/src/displays.rs:452
 msgid "Fullscreen Windows"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:447
+#: crates/meridian-settings/src/displays.rs:456
 msgid "Everything can make some displays flicker"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:568
+#: crates/meridian-settings/src/displays.rs:587
 #, rust-format
 msgid "Brightest HDR is drawn, in cd/m²; the display says {peak}"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:572
+#: crates/meridian-settings/src/displays.rs:591
 msgid "Brightest HDR is drawn, in cd/m²; the display does not say"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:681
+#: crates/meridian-settings/src/displays.rs:702
 msgid "Flipped"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:777
+#: crates/meridian-settings/src/displays.rs:798
 msgid "The displays have no resolution in common"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:788
+#: crates/meridian-settings/src/displays.rs:809
 msgid "There are no settings to keep the primary display in"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:809
+#: crates/meridian-settings/src/displays.rs:830
 msgid "The displays could not be set up that way"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:816
+#: crates/meridian-settings/src/displays.rs:837
 msgid "Keep These Display Settings?"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:818
+#: crates/meridian-settings/src/displays.rs:839
 msgid "Revert"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:819
+#: crates/meridian-settings/src/displays.rs:840
 msgid "Keep Changes"
 msgstr ""
 
-#: crates/meridian-settings/src/displays.rs:826
+#: crates/meridian-settings/src/displays.rs:847
 #, rust-format
 msgid "The previous settings come back in {seconds} second"
 msgid_plural "The previous settings come back in {seconds} seconds"
@@ -1808,24 +1820,24 @@ msgstr ""
 msgid "Hibernate"
 msgstr ""
 
-#: crates/meridian-settings/src/privacy.rs:29
+#: crates/meridian-settings/src/privacy.rs:30
 msgid "Shares the screen without asking"
 msgstr ""
 
-#: crates/meridian-settings/src/privacy.rs:33
+#: crates/meridian-settings/src/privacy.rs:34
 msgid "Controls this computer without asking"
 msgstr ""
 
-#: crates/meridian-settings/src/privacy.rs:149
+#: crates/meridian-settings/src/privacy.rs:164
 msgid "No app shares the screen or controls this computer without asking"
 msgstr ""
 
-#: crates/meridian-settings/src/privacy.rs:151
+#: crates/meridian-settings/src/privacy.rs:166
 msgid ""
 "Apps allowed to start again without asking. Forget one to be asked next time."
 msgstr ""
 
-#: crates/meridian-settings/src/privacy.rs:234
+#: crates/meridian-settings/src/privacy.rs:249
 msgid "Forget"
 msgstr ""
 
@@ -3727,29 +3739,33 @@ msgstr ""
 msgid "Lock as the login screen or another terminal is switched to"
 msgstr ""
 
-#: crates/meridian-settings/ui/privacy.blp:38
+#: crates/meridian-settings/ui/privacy.blp:42
+msgid "Keep the text copied since login, in memory only"
+msgstr ""
+
+#: crates/meridian-settings/ui/privacy.blp:47
 msgid "Remembered Sharing"
 msgstr ""
 
-#: crates/meridian-settings/ui/privacy.blp:50
+#: crates/meridian-settings/ui/privacy.blp:59
 msgid "Keyrings"
 msgstr ""
 
-#: crates/meridian-settings/ui/privacy.blp:52
+#: crates/meridian-settings/ui/privacy.blp:61
 msgid ""
 "Each keyring keeps its passwords under a password of its own. The login "
 "keyring opens when you log in."
 msgstr ""
 
-#: crates/meridian-settings/ui/privacy.blp:65
+#: crates/meridian-settings/ui/privacy.blp:74
 msgid "Saved Passwords"
 msgstr ""
 
-#: crates/meridian-settings/ui/privacy.blp:77
+#: crates/meridian-settings/ui/privacy.blp:86
 msgid "SSH Keys"
 msgstr ""
 
-#: crates/meridian-settings/ui/privacy.blp:79
+#: crates/meridian-settings/ui/privacy.blp:88
 msgid ""
 "The keys in your .ssh folder. Each is unlocked the first time ssh uses it, "
 "and stays unlocked until you log out or lock it here."
@@ -4047,15 +4063,15 @@ msgstr ""
 msgid "Center"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:157
+#: crates/meridian-settings/ui/top-bar.blp:158
 msgid "Sources"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:158
+#: crates/meridian-settings/ui/top-bar.blp:159
 msgid "Where applets are found besides the applets folder in your data folder"
 msgstr ""
 
-#: crates/meridian-settings/ui/top-bar.blp:163
+#: crates/meridian-settings/ui/top-bar.blp:164
 msgid "Add Source"
 msgstr ""
 
@@ -5389,6 +5405,17 @@ msgid ""
 "to, so that switching back asks for the password."
 msgstr ""
 
+#: data/org.meridian.behaviour.gschema.xml:206
+msgid "Clipboard history"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:207
+msgid ""
+"The shell keeps the text copied since login, in memory only, to be put back "
+"on the clipboard from its history. Turned off, it reads nothing copied and "
+"forgets what it kept; copying and pasting work as before."
+msgstr ""
+
 #: data/org.meridian.control-center.gschema.xml:6
 msgid "The controls on the Control Center, in order"
 msgstr ""
@@ -5519,37 +5546,48 @@ msgid ""
 msgstr ""
 
 #: data/org.meridian.displays.gschema.xml:69
-msgid "Whether displays plugged in by cable have their brightness set"
+msgid "Whether windows can be shown on overlay planes"
 msgstr ""
 
 #: data/org.meridian.displays.gschema.xml:70
 msgid ""
-"Over DDC/CI, for displays that take it. Off, their buses are never opened."
+"A window with nothing over it, as a video or a game, is shown by the display "
+"from its own buffer, without being drawn into the rest. Off, every window is "
+"drawn, which can help a display that flickers."
 msgstr ""
 
 #: data/org.meridian.displays.gschema.xml:74
-msgid "Whether every display has the same brightness"
+msgid "Whether displays plugged in by cable have their brightness set"
 msgstr ""
 
 #: data/org.meridian.displays.gschema.xml:75
+msgid ""
+"Over DDC/CI, for displays that take it. Off, their buses are never opened."
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:79
+msgid "Whether every display has the same brightness"
+msgstr ""
+
+#: data/org.meridian.displays.gschema.xml:80
 msgid ""
 "When the brightness of one display is set, every other display is set to the "
 "same level."
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:80
+#: data/org.meridian.displays.gschema.xml:85
 msgid "The lowest brightness a display is set to"
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:81
+#: data/org.meridian.displays.gschema.xml:86
 msgid "From 0 to 1; sliders and keys stop there."
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:85
+#: data/org.meridian.displays.gschema.xml:90
 msgid "Displays whose brightness is left alone"
 msgstr ""
 
-#: data/org.meridian.displays.gschema.xml:86
+#: data/org.meridian.displays.gschema.xml:91
 msgid "By connector, such as DP-1."
 msgstr ""
 
