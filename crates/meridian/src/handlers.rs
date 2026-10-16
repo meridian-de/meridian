@@ -71,7 +71,6 @@ use smithay::{
         },
         xdg_foreign::{XdgForeignHandler, XdgForeignState},
     },
-    xwayland::XWaylandClientData,
 };
 
 use crate::{
@@ -93,9 +92,6 @@ impl CompositorHandler for State {
     }
 
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
-        if let Some(xwayland) = client.get_data::<XWaylandClientData>() {
-            return &xwayland.compositor_state;
-        }
         &client
             .get_data::<ClientState>()
             .expect("every client has its state")

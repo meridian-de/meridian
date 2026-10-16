@@ -1,0 +1,796 @@
+//! The clipboard and primary selection between X11 and Wayland apps: an X11
+//! client's selection is offered to Wayland apps and read for them, and
+//! what a Wayland app copied is offered to X11 clients and handed to them.
+//! What is read either way goes through pipes, in chunks the other side
+//! takes at its own pace, never held in full when it is large.
+
+use std::{
+    collections::HashMap,
+    os::fd::{AsFd, BorrowedFd, OwnedFd},
+};
+
+use rustix::{event::PollFlags, fs::OFlags, io::Errno, pipe::PipeFlags};
+use tracing::debug;
+use x11rb::{
+    connection::Connection as _,
+    protocol::{
+        xfixes::{ConnectionExt as _, SelectionEventMask, SelectionNotifyEvent as OwnerNotify},
+        xproto::{
+            Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, CreateWindowAux,
+            EventMask, PropMode, Property, PropertyNotifyEvent, SELECTION_NOTIFY_EVENT, Screen,
+            SelectionNotifyEvent, SelectionRequestEvent, Window as XWindow, WindowClass,
+        },
+    },
+    rust_connection::RustConnection,
+    wrapper::ConnectionExt as _,
+};
+
+use super::{Failed, Handled, Heard, atoms::Atoms, properties::answer};
+
+/// The most of a selection put in one property; larger ones go in chunks
+/// of it (ICCCM 2.7.2). Servers take far larger requests, but say nothing
+/// of how large, so this follows what wlroots found to work.
+const CHUNK: usize = 64 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Selection {
+    Clipboard,
+    Primary,
+}
+
+struct Proxy {
+    atom: Atom,
+    window: XWindow,
+    ours: bool,
+    offered: Vec<String>,
+    taken: u32,
+}
+
+struct Incoming {
+    fd: OwnedFd,
+    stage: Stage,
+}
+
+enum Stage {
+    Converting,
+    Waiting,
+    Writing {
+        data: Vec<u8>,
+        written: usize,
+        chunked: bool,
+    },
+}
+
+struct Outgoing {
+    request: SelectionRequestEvent,
+    fd: Option<OwnedFd>,
+    data: Vec<u8>,
+    chunked: bool,
+    unread: bool,
+    ended: bool,
+}
+
+pub struct Selections {
+    clipboard: Proxy,
+    primary: Proxy,
+    incoming: HashMap<XWindow, Incoming>,
+    outgoing: HashMap<XWindow, Outgoing>,
+    names: HashMap<Atom, String>,
+    interned: HashMap<String, Atom>,
+    released: Vec<XWindow>,
+}
+
+impl Selections {
+    pub fn new(
+        conn: &RustConnection,
+        screen: &Screen,
+        atoms: &Atoms,
+    ) -> Result<Self, x11rb::errors::ReplyOrIdError> {
+        let clipboard = Proxy::new(conn, screen, atoms.CLIPBOARD)?;
+        let primary = Proxy::new(conn, screen, atoms.PRIMARY)?;
+        // X11 clients hand what they copied to a clipboard manager as they
+        // exit; owning it, and refusing at once, spares them waiting for
+        // one there is not.
+        conn.set_selection_owner(
+            clipboard.window,
+            atoms.CLIPBOARD_MANAGER,
+            x11rb::CURRENT_TIME,
+        )?;
+        Ok(Self {
+            clipboard,
+            primary,
+            incoming: HashMap::new(),
+            outgoing: HashMap::new(),
+            names: HashMap::new(),
+            interned: HashMap::new(),
+            released: Vec::new(),
+        })
+    }
+
+    /// The windows the selections are handled on.
+    pub fn owns(&self, window: XWindow) -> bool {
+        window == self.clipboard.window
+            || window == self.primary.window
+            || self.incoming.contains_key(&window)
+    }
+
+    /// Requestors done with, whose windows the manager stops listening to.
+    pub fn take_released(&mut self) -> Vec<XWindow> {
+        std::mem::take(&mut self.released)
+    }
+
+    fn proxy(&mut self, selection: Selection) -> &mut Proxy {
+        match selection {
+            Selection::Clipboard => &mut self.clipboard,
+            Selection::Primary => &mut self.primary,
+        }
+    }
+
+    fn by_atom(&self, atom: Atom) -> Option<Selection> {
+        if atom == self.clipboard.atom {
+            Some(Selection::Clipboard)
+        } else if atom == self.primary.atom {
+            Some(Selection::Primary)
+        } else {
+            None
+        }
+    }
+
+    /// Offers `mime_types` to X11 clients in `selection`, or stops offering
+    /// anything there.
+    pub fn own(
+        &mut self,
+        conn: &RustConnection,
+        atoms: &Atoms,
+        selection: Selection,
+        mime_types: Option<Vec<String>>,
+    ) -> Handled {
+        if let Some(mime_types) = mime_types {
+            // Interned now, so TARGETS is answered without waiting.
+            self.intern(conn, atoms, &mime_types)?;
+            let proxy = self.proxy(selection);
+            proxy.offered = mime_types;
+            proxy.ours = true;
+            conn.set_selection_owner(proxy.window, proxy.atom, x11rb::CURRENT_TIME)?;
+            return Ok(());
+        }
+        let proxy = self.proxy(selection);
+        if proxy.ours {
+            proxy.ours = false;
+            proxy.offered.clear();
+            conn.set_selection_owner(x11rb::NONE, proxy.atom, proxy.taken)?;
+        }
+        Ok(())
+    }
+
+    /// Reads `selection`, which an X11 client owns, as `mime_type` into
+    /// `fd`.
+    pub fn read(
+        &mut self,
+        conn: &RustConnection,
+        atoms: &Atoms,
+        screen: &Screen,
+        selection: Selection,
+        mime_type: &str,
+        fd: OwnedFd,
+    ) -> Handled {
+        let target = self.atom_of(conn, atoms, mime_type)?;
+        if let Err(error) = rustix::fs::fcntl_setfl(&fd, OFlags::WRONLY | OFlags::NONBLOCK) {
+            return Err(Failed::Refused(format!("a selection's pipe: {error}")));
+        }
+        let window = conn.generate_id()?;
+        conn.create_window(
+            x11rb::COPY_DEPTH_FROM_PARENT,
+            window,
+            screen.root,
+            0,
+            0,
+            1,
+            1,
+            0,
+            WindowClass::INPUT_ONLY,
+            x11rb::COPY_FROM_PARENT,
+            &CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+        )?;
+        let atom = self.proxy(selection).atom;
+        conn.convert_selection(
+            window,
+            atom,
+            target,
+            atoms._WL_SELECTION,
+            x11rb::CURRENT_TIME,
+        )?;
+        self.incoming.insert(
+            window,
+            Incoming {
+                fd,
+                stage: Stage::Converting,
+            },
+        );
+        Ok(())
+    }
+
+    /// A selection changed hands: an X11 client's is read for what it
+    /// offers.
+    pub fn owner_changed(
+        &mut self,
+        conn: &RustConnection,
+        atoms: &Atoms,
+        event: &OwnerNotify,
+    ) -> Result<Option<Heard>, Failed> {
+        let Some(selection) = self.by_atom(event.selection) else {
+            return Ok(None);
+        };
+        let proxy = self.proxy(selection);
+        if event.owner == proxy.window {
+            proxy.taken = event.selection_timestamp;
+            return Ok(None);
+        }
+        proxy.ours = false;
+        proxy.offered.clear();
+        if event.owner == x11rb::NONE {
+            return Ok(Some(Heard::Cleared(selection)));
+        }
+        let window = proxy.window;
+        conn.convert_selection(
+            window,
+            event.selection,
+            atoms.TARGETS,
+            atoms._WL_SELECTION,
+            event.selection_timestamp,
+        )?;
+        Ok(None)
+    }
+
+    /// An owner answered a conversion: what an X11 client offers, or what
+    /// it put for a Wayland app to read.
+    pub fn notified(
+        &mut self,
+        conn: &RustConnection,
+        atoms: &Atoms,
+        event: &SelectionNotifyEvent,
+    ) -> Result<Option<Heard>, Failed> {
+        if let Some(selection) = self.by_atom(event.selection)
+            && event.requestor == self.proxy(selection).window
+        {
+            if event.target != atoms.TARGETS {
+                return Ok(None);
+            }
+            return self.offered(conn, atoms, selection, event.property);
+        }
+        let Some(incoming) = self.incoming.get_mut(&event.requestor) else {
+            return Ok(None);
+        };
+        if !matches!(incoming.stage, Stage::Converting) {
+            return Ok(None);
+        }
+        if event.property == x11rb::NONE {
+            self.finish_incoming(conn, event.requestor)?;
+            return Ok(None);
+        }
+        let Some(reply) = answer(conn.get_property(
+            false,
+            event.requestor,
+            atoms._WL_SELECTION,
+            AtomEnum::ANY,
+            0,
+            u32::MAX / 4,
+        )?)?
+        else {
+            self.finish_incoming(conn, event.requestor)?;
+            return Ok(None);
+        };
+        if reply.type_ == atoms.INCR {
+            // Deleting it asks for the first chunk.
+            conn.delete_property(event.requestor, atoms._WL_SELECTION)?;
+            incoming.stage = Stage::Waiting;
+        } else {
+            incoming.stage = Stage::Writing {
+                data: reply.value,
+                written: 0,
+                chunked: false,
+            };
+        }
+        Ok(None)
+    }
+
+    fn offered(
+        &mut self,
+        conn: &RustConnection,
+        atoms: &Atoms,
+        selection: Selection,
+        property: Atom,
+    ) -> Result<Option<Heard>, Failed> {
+        if property == x11rb::NONE {
+            return Ok(Some(Heard::Cleared(selection)));
+        }
+        let window = self.proxy(selection).window;
+        let targets = answer(conn.get_property(
+            true,
+            window,
+            atoms._WL_SELECTION,
+            AtomEnum::ATOM,
+            0,
+            4096,
+        )?)?;
+        let targets: Vec<Atom> = targets
+            .as_ref()
+            .and_then(|reply| reply.value32())
+            .map(|targets| {
+                targets
+                    .filter(|&target| {
+                        ![
+                            atoms.TARGETS,
+                            atoms.TIMESTAMP,
+                            atoms.MULTIPLE,
+                            atoms.DELETE,
+                            atoms.SAVE_TARGETS,
+                            atoms.INCR,
+                        ]
+                        .contains(&target)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut mime_types: Vec<String> = Vec::with_capacity(targets.len());
+        for mime_type in self.names_of(conn, atoms, &targets)? {
+            if !mime_types.contains(&mime_type) {
+                mime_types.push(mime_type);
+            }
+        }
+        Ok(Some(Heard::Offered(selection, mime_types)))
+    }
+
+    /// An X11 client asks for what a Wayland app copied.
+    pub fn requested(
+        &mut self,
+        conn: &RustConnection,
+        atoms: &Atoms,
+        event: &SelectionRequestEvent,
+    ) -> Result<Option<Heard>, Failed> {
+        let mut request = *event;
+        // Clients from before ICCCM 2 name no property (ICCCM 2.2).
+        if request.property == x11rb::NONE {
+            request.property = request.target;
+        }
+        let Some(selection) = self.by_atom(request.selection) else {
+            refuse(conn, &request)?;
+            return Ok(None);
+        };
+        let proxy = self.proxy(selection);
+        let stale = request.time != x11rb::CURRENT_TIME && request.time < proxy.taken;
+        if !proxy.ours
+            || request.owner != proxy.window
+            || request.requestor == proxy.window
+            || stale
+        {
+            refuse(conn, &request)?;
+            return Ok(None);
+        }
+        let (taken, offered) = (proxy.taken, proxy.offered.clone());
+        match request.target {
+            target if target == atoms.TARGETS => {
+                let mut targets = vec![atoms.TARGETS, atoms.TIMESTAMP];
+                for mime_type in &offered {
+                    targets.push(self.atom_of(conn, atoms, mime_type)?);
+                }
+                conn.change_property32(
+                    PropMode::REPLACE,
+                    request.requestor,
+                    request.property,
+                    AtomEnum::ATOM,
+                    &targets,
+                )?;
+                grant(conn, &request)?;
+            }
+            target if target == atoms.TIMESTAMP => {
+                conn.change_property32(
+                    PropMode::REPLACE,
+                    request.requestor,
+                    request.property,
+                    AtomEnum::INTEGER,
+                    &[taken],
+                )?;
+                grant(conn, &request)?;
+            }
+            target if target == atoms.DELETE => grant(conn, &request)?,
+            target => {
+                let mime_type = self.names_of(conn, atoms, &[target])?.pop();
+                let Some(mime_type) = mime_type.filter(|mime_type| offered.contains(mime_type))
+                else {
+                    refuse(conn, &request)?;
+                    return Ok(None);
+                };
+                let (read, write) = match pipe() {
+                    Ok(pipe) => pipe,
+                    Err(error) => {
+                        refuse(conn, &request)?;
+                        return Err(Failed::Refused(format!("no pipe for a selection: {error}")));
+                    }
+                };
+                if let Some(stale) = self.outgoing.remove(&request.requestor)
+                    && !stale.chunked
+                {
+                    refuse(conn, &stale.request)?;
+                }
+                self.outgoing.insert(
+                    request.requestor,
+                    Outgoing {
+                        request,
+                        fd: Some(read),
+                        data: Vec::new(),
+                        chunked: false,
+                        unread: false,
+                        ended: false,
+                    },
+                );
+                return Ok(Some(Heard::Wanted {
+                    selection,
+                    mime_type,
+                    fd: write,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// A property changed on a transfer's window: the owner's next chunk
+    /// came, or the requestor took the last one given.
+    pub fn property_changed(
+        &mut self,
+        conn: &RustConnection,
+        atoms: &Atoms,
+        event: &PropertyNotifyEvent,
+    ) -> Handled {
+        if event.state == Property::NEW_VALUE
+            && event.atom == atoms._WL_SELECTION
+            && let Some(incoming) = self.incoming.get_mut(&event.window)
+            && matches!(incoming.stage, Stage::Waiting)
+        {
+            let reply = answer(conn.get_property(
+                false,
+                event.window,
+                atoms._WL_SELECTION,
+                AtomEnum::ANY,
+                0,
+                u32::MAX / 4,
+            )?)?;
+            match reply {
+                Some(reply) if !reply.value.is_empty() => {
+                    incoming.stage = Stage::Writing {
+                        data: reply.value,
+                        written: 0,
+                        chunked: true,
+                    };
+                }
+                _ => self.finish_incoming(conn, event.window)?,
+            }
+            return Ok(());
+        }
+        if event.state == Property::DELETE
+            && let Some(outgoing) = self.outgoing.get_mut(&event.window)
+            && outgoing.chunked
+            && outgoing.request.property == event.atom
+        {
+            outgoing.unread = false;
+            if outgoing.ended {
+                self.outgoing.remove(&event.window);
+                self.released.push(event.window);
+            }
+        }
+        Ok(())
+    }
+
+    /// A window is gone, and any transfer it took part in.
+    pub fn window_destroyed(&mut self, window: XWindow) {
+        self.incoming.remove(&window);
+        self.outgoing.remove(&window);
+    }
+
+    /// The pipes the manager waits on, and what for.
+    pub fn waiting(&self) -> Vec<(BorrowedFd<'_>, PollFlags)> {
+        let writing = self
+            .incoming
+            .values()
+            .filter(|incoming| matches!(incoming.stage, Stage::Writing { .. }))
+            .map(|incoming| (incoming.fd.as_fd(), PollFlags::OUT));
+        let reading = self
+            .outgoing
+            .values()
+            .filter(|outgoing| outgoing.data.len() < CHUNK)
+            .filter_map(|outgoing| Some((outgoing.fd.as_ref()?.as_fd(), PollFlags::IN)));
+        writing.chain(reading).collect()
+    }
+
+    /// Moves every transfer on as far as its pipe lets it.
+    pub fn pump(&mut self, conn: &RustConnection, atoms: &Atoms) -> Handled {
+        let windows: Vec<XWindow> = self.incoming.keys().copied().collect();
+        for window in windows {
+            self.pump_incoming(conn, atoms, window)?;
+        }
+        let requestors: Vec<XWindow> = self.outgoing.keys().copied().collect();
+        for requestor in requestors {
+            self.pump_outgoing(conn, atoms, requestor)?;
+        }
+        Ok(())
+    }
+
+    fn pump_incoming(&mut self, conn: &RustConnection, atoms: &Atoms, window: XWindow) -> Handled {
+        let Some(incoming) = self.incoming.get_mut(&window) else {
+            return Ok(());
+        };
+        let Stage::Writing {
+            data,
+            written,
+            chunked,
+        } = &mut incoming.stage
+        else {
+            return Ok(());
+        };
+        while *written < data.len() {
+            match rustix::io::write(&incoming.fd, &data[*written..]) {
+                Ok(count) => *written += count,
+                Err(Errno::AGAIN) => return Ok(()),
+                Err(Errno::INTR) => {}
+                Err(error) => {
+                    debug!("a selection's reader went away: {error}");
+                    return self.finish_incoming(conn, window);
+                }
+            }
+        }
+        if *chunked {
+            // Deleting it asks for the next chunk, only now that this one
+            // is out: a slow reader slows the owner down.
+            conn.delete_property(window, atoms._WL_SELECTION)?;
+            incoming.stage = Stage::Waiting;
+            Ok(())
+        } else {
+            self.finish_incoming(conn, window)
+        }
+    }
+
+    fn finish_incoming(&mut self, conn: &RustConnection, window: XWindow) -> Handled {
+        if self.incoming.remove(&window).is_some() {
+            conn.destroy_window(window)?;
+        }
+        Ok(())
+    }
+
+    fn pump_outgoing(
+        &mut self,
+        conn: &RustConnection,
+        atoms: &Atoms,
+        requestor: XWindow,
+    ) -> Handled {
+        let Some(outgoing) = self.outgoing.get_mut(&requestor) else {
+            return Ok(());
+        };
+        let mut failed = false;
+        while let Some(fd) = &outgoing.fd
+            && outgoing.data.len() < CHUNK
+        {
+            let had = outgoing.data.len();
+            outgoing.data.resize(CHUNK, 0);
+            match rustix::io::read(fd, &mut outgoing.data[had..]) {
+                Ok(0) => {
+                    outgoing.data.truncate(had);
+                    outgoing.fd = None;
+                }
+                Ok(count) => outgoing.data.truncate(had + count),
+                Err(Errno::AGAIN) => {
+                    outgoing.data.truncate(had);
+                    break;
+                }
+                Err(Errno::INTR) => outgoing.data.truncate(had),
+                Err(error) => {
+                    debug!("a selection's writer failed: {error}");
+                    outgoing.data.truncate(had);
+                    outgoing.fd = None;
+                    failed = true;
+                }
+            }
+        }
+        let request = outgoing.request;
+        if !outgoing.chunked {
+            if failed {
+                self.outgoing.remove(&requestor);
+                return refuse(conn, &request);
+            }
+            if outgoing.fd.is_none() {
+                conn.change_property8(
+                    PropMode::REPLACE,
+                    request.requestor,
+                    request.property,
+                    request.target,
+                    &outgoing.data,
+                )?;
+                self.outgoing.remove(&requestor);
+                return grant(conn, &request);
+            }
+            if outgoing.data.len() < CHUNK {
+                return Ok(());
+            }
+            // Too large for one property: given in chunks, each once the
+            // requestor deleted the one before.
+            conn.change_window_attributes(
+                request.requestor,
+                &ChangeWindowAttributesAux::new()
+                    .event_mask(EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY),
+            )?;
+            conn.change_property32(
+                PropMode::REPLACE,
+                request.requestor,
+                request.property,
+                atoms.INCR,
+                &[u32::try_from(CHUNK).unwrap_or(u32::MAX)],
+            )?;
+            outgoing.chunked = true;
+            outgoing.unread = true;
+            return grant(conn, &request);
+        }
+        if outgoing.unread || outgoing.ended {
+            return Ok(());
+        }
+        if outgoing.data.is_empty() && outgoing.fd.is_none() {
+            conn.change_property8(
+                PropMode::REPLACE,
+                request.requestor,
+                request.property,
+                request.target,
+                &[],
+            )?;
+            outgoing.ended = true;
+            outgoing.unread = true;
+        } else if outgoing.data.len() >= CHUNK || outgoing.fd.is_none() {
+            let rest = outgoing.data.split_off(outgoing.data.len().min(CHUNK));
+            let chunk = std::mem::replace(&mut outgoing.data, rest);
+            conn.change_property8(
+                PropMode::REPLACE,
+                request.requestor,
+                request.property,
+                request.target,
+                &chunk,
+            )?;
+            outgoing.unread = true;
+        }
+        Ok(())
+    }
+
+    fn atom_of(
+        &mut self,
+        conn: &RustConnection,
+        atoms: &Atoms,
+        mime_type: &str,
+    ) -> Result<Atom, Failed> {
+        self.intern(conn, atoms, std::slice::from_ref(&mime_type.to_owned()))?;
+        Ok(self.known_atom(atoms, mime_type).unwrap_or(x11rb::NONE))
+    }
+
+    fn known_atom(&self, atoms: &Atoms, mime_type: &str) -> Option<Atom> {
+        match mime_type {
+            "text/plain" => Some(atoms.TEXT),
+            "text/plain;charset=utf-8" => Some(atoms.UTF8_STRING),
+            _ => self.interned.get(mime_type).copied(),
+        }
+    }
+
+    fn intern(&mut self, conn: &RustConnection, atoms: &Atoms, mime_types: &[String]) -> Handled {
+        let mut asked = Vec::new();
+        for mime_type in mime_types {
+            if self.known_atom(atoms, mime_type).is_none() {
+                asked.push((mime_type, conn.intern_atom(false, mime_type.as_bytes())?));
+            }
+        }
+        for (mime_type, cookie) in asked {
+            if let Some(reply) = answer(cookie)? {
+                self.interned.insert(mime_type.clone(), reply.atom);
+                self.names.insert(reply.atom, mime_type.clone());
+            }
+        }
+        Ok(())
+    }
+
+    fn names_of(
+        &mut self,
+        conn: &RustConnection,
+        atoms: &Atoms,
+        targets: &[Atom],
+    ) -> Result<Vec<String>, Failed> {
+        let mut asked = Vec::new();
+        for &target in targets {
+            if target != atoms.TEXT
+                && target != atoms.UTF8_STRING
+                && !self.names.contains_key(&target)
+            {
+                asked.push((target, conn.get_atom_name(target)?));
+            }
+        }
+        for (target, cookie) in asked {
+            if let Some(reply) = answer(cookie)?
+                && let Ok(name) = String::from_utf8(reply.name)
+            {
+                self.interned.insert(name.clone(), target);
+                self.names.insert(target, name);
+            }
+        }
+        Ok(targets
+            .iter()
+            .filter_map(|&target| match target {
+                target if target == atoms.TEXT => Some("text/plain".to_owned()),
+                target if target == atoms.UTF8_STRING => {
+                    Some("text/plain;charset=utf-8".to_owned())
+                }
+                target => self.names.get(&target).cloned(),
+            })
+            .collect())
+    }
+}
+
+impl Proxy {
+    fn new(
+        conn: &RustConnection,
+        screen: &Screen,
+        atom: Atom,
+    ) -> Result<Self, x11rb::errors::ReplyOrIdError> {
+        let window = conn.generate_id()?;
+        conn.create_window(
+            x11rb::COPY_DEPTH_FROM_PARENT,
+            window,
+            screen.root,
+            0,
+            0,
+            1,
+            1,
+            0,
+            WindowClass::INPUT_ONLY,
+            x11rb::COPY_FROM_PARENT,
+            &CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+        )?;
+        conn.xfixes_select_selection_input(
+            window,
+            atom,
+            SelectionEventMask::SET_SELECTION_OWNER
+                | SelectionEventMask::SELECTION_WINDOW_DESTROY
+                | SelectionEventMask::SELECTION_CLIENT_CLOSE,
+        )?;
+        Ok(Self {
+            atom,
+            window,
+            ours: false,
+            offered: Vec::new(),
+            taken: x11rb::CURRENT_TIME,
+        })
+    }
+}
+
+fn pipe() -> rustix::io::Result<(OwnedFd, OwnedFd)> {
+    let (read, write) = rustix::pipe::pipe_with(PipeFlags::CLOEXEC)?;
+    rustix::fs::fcntl_setfl(&read, OFlags::NONBLOCK)?;
+    Ok((read, write))
+}
+
+fn grant(conn: &RustConnection, request: &SelectionRequestEvent) -> Handled {
+    notify(conn, request, request.property)
+}
+
+pub fn refuse(conn: &RustConnection, request: &SelectionRequestEvent) -> Handled {
+    notify(conn, request, x11rb::NONE)
+}
+
+fn notify(conn: &RustConnection, request: &SelectionRequestEvent, property: Atom) -> Handled {
+    conn.send_event(
+        false,
+        request.requestor,
+        EventMask::NO_EVENT,
+        SelectionNotifyEvent {
+            response_type: SELECTION_NOTIFY_EVENT,
+            sequence: 0,
+            time: request.time,
+            requestor: request.requestor,
+            selection: request.selection,
+            target: request.target,
+            property,
+        },
+    )?;
+    Ok(())
+}

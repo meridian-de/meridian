@@ -18,6 +18,7 @@ mod support;
 
 use meridian_testing::{Copier, Session, Window, wait_until};
 use support::{
+    clipboard::{Controller, Held},
     displays::{self, Ask, Outcome},
     toplevels::{Dock, Told},
 };
@@ -191,12 +192,12 @@ impl X11Window {
             // Blue, opaque, as 32 bit pixels in the server's byte order.
             let pixels: Vec<u8> =
                 [0xC0u8, 0x60, 0x30, 0xFF].repeat(usize::from(width) * usize::from(height));
-            loop {
-                let event = connection.wait_for_event();
-                if let (Ok(Event::KeyPress(_)), Some(keys)) = (&event, &self.keys) {
+            // Until its connection is gone, as when its window is closed.
+            while let Ok(event) = connection.wait_for_event() {
+                if let (Event::KeyPress(_), Some(keys)) = (&event, &self.keys) {
                     keys.fetch_add(1, Ordering::Relaxed);
                 }
-                if let Ok(Event::Expose(_)) = event {
+                if let Event::Expose(_) = event {
                     connection
                         .put_image(
                             ImageFormat::Z_PIXMAP,
@@ -591,5 +592,216 @@ fn the_dock_is_given_the_icon_an_x11_program_set() {
     compositor.wait_window("game");
     dock.heard().wait_for("the program's icon", |told| {
         matches!(told, Told::Icon { image: Some(picture), .. } if picture.middle == 0xFF30_C060)
+    });
+}
+
+fn x11_tool(session: &Session, tool: &str, args: &[&str]) -> String {
+    let mut command = session.command("timeout");
+    command.arg("5").arg(tool).args(args);
+    let output = command.output().unwrap();
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// Text of `length` bytes, its letters cycling so that a chunk out of place
+/// shows.
+fn long_text(length: usize) -> String {
+    (b'a'..=b'z').cycle().take(length).map(char::from).collect()
+}
+
+fn copy_on_x11(session: &Session, text: &str) {
+    use std::io::Write;
+    let mut copy = session.command("xclip");
+    copy.args(["-i", "-selection", "clipboard"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null());
+    let mut copying = copy.spawn().unwrap();
+    copying
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
+    // It goes on serving the selection in a child of its own.
+    copying.wait().unwrap();
+}
+
+#[test]
+fn what_an_x11_app_copies_reaches_wayland_apps() {
+    let session = Session::builder().x11().start();
+    let reader = Controller::new(session.compositor().connect());
+    copy_on_x11(&session, "copied on X11");
+    reader.heard().wait_for("the text copied on X11", |held| {
+        *held == Held::Clipboard(Some("copied on X11".to_owned()))
+    });
+}
+
+#[test]
+fn a_large_copy_crosses_from_x11_in_chunks() {
+    let session = Session::builder().x11().start();
+    let reader = Controller::new(session.compositor().connect());
+    // Larger than one request takes, so the owner hands it in chunks.
+    let text = long_text(3 << 20);
+    copy_on_x11(&session, &text);
+    reader.heard().wait_for("the large text whole", |held| {
+        *held == Held::Clipboard(Some(text.clone()))
+    });
+}
+
+#[test]
+fn a_large_copy_crosses_to_x11_in_chunks() {
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    let copier = Copier::new(compositor);
+    let text = long_text(1 << 20);
+    copier.copy(&text);
+    wait_until("the large text on the X11 clipboard", || {
+        x11_tool(&session, "xclip", &["-o", "-selection", "clipboard"]) == text
+    });
+}
+
+#[test]
+fn an_x11_window_takes_the_title_its_app_gives_it() {
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    X11Window {
+        title: "before",
+        ..X11Window::default()
+    }
+    .open(&session);
+    let window = compositor.wait_window("before");
+    x11_tool(
+        &session,
+        "xdotool",
+        &[
+            "search",
+            "--name",
+            "^before$",
+            "set_window",
+            "--name",
+            "after",
+        ],
+    );
+    wait_until("the new title", || {
+        compositor.window(window.id).title == "after"
+    });
+}
+
+#[test]
+fn an_x11_window_without_a_close_protocol_is_closed_with_its_app() {
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    X11Window {
+        title: "doomed",
+        ..X11Window::default()
+    }
+    .open(&session);
+    let window = compositor.wait_window("doomed");
+    compositor.close(window.id);
+    wait_until("the window gone", || {
+        compositor
+            .windows()
+            .iter()
+            .all(|shown| shown.id != window.id)
+    });
+}
+
+#[test]
+fn an_x11_app_asked_to_close_its_window_does() {
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    let mut terminal = session.command("xterm");
+    terminal.args(["-T", "terminal"]);
+    let _terminal = session.client(terminal);
+    let window = compositor.wait_window("terminal");
+    compositor.close(window.id);
+    wait_until("the terminal gone", || {
+        compositor
+            .windows()
+            .iter()
+            .all(|shown| shown.id != window.id)
+    });
+}
+
+#[test]
+fn an_x11_app_maximizes_its_window_and_back() {
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    X11Window {
+        title: "growing",
+        ..X11Window::default()
+    }
+    .open(&session);
+    let window = compositor.wait_window("growing");
+    for (change, maximized) in [("add", true), ("remove", false)] {
+        let states = format!("{change},maximized_vert,maximized_horz");
+        x11_tool(&session, "wmctrl", &["-r", "growing", "-b", &states]);
+        wait_until("the window as its app asked", || {
+            compositor.window(window.id).maximized == maximized
+        });
+    }
+}
+
+#[test]
+fn an_x11_app_minimizes_its_window() {
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    X11Window {
+        title: "shy",
+        ..X11Window::default()
+    }
+    .open(&session);
+    let window = compositor.wait_window("shy");
+    x11_tool(
+        &session,
+        "xdotool",
+        &["search", "--name", "^shy$", "windowminimize"],
+    );
+    wait_until("the window minimized", || {
+        compositor.window(window.id).minimized
+    });
+}
+
+#[test]
+fn an_x11_window_asking_for_the_focus_asks_for_attention() {
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    X11Window {
+        title: "eager",
+        ..X11Window::default()
+    }
+    .open(&session);
+    let window = compositor.wait_window("eager");
+    let _wayland = Window::open(compositor, "wayland");
+    wait_until("the Wayland window in front", || {
+        compositor
+            .windows()
+            .iter()
+            .any(|shown| shown.title == "wayland" && shown.focused)
+    });
+    x11_tool(&session, "wmctrl", &["-a", "eager"]);
+    wait_until("the X11 window asking for attention", || {
+        compositor.window(window.id).attention
+    });
+    assert!(!compositor.window(window.id).focused, "it took the focus");
+}
+
+#[test]
+fn x11_apps_find_the_window_manager_and_its_windows() {
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    X11Window {
+        title: "listed",
+        ..X11Window::default()
+    }
+    .open(&session);
+    compositor.wait_window("listed");
+    assert!(
+        x11_tool(&session, "wmctrl", &["-m"]).contains("Name: Meridian"),
+        "no window manager named"
+    );
+    wait_until("the window listed", || {
+        x11_tool(&session, "wmctrl", &["-l"])
+            .lines()
+            .any(|line| line.ends_with(" listed"))
     });
 }

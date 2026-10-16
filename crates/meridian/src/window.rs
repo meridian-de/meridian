@@ -4,21 +4,30 @@ use std::{cell::Cell, fmt, sync::Arc, time::Instant};
 
 use serde::{Deserialize, Serialize};
 use smithay::{
-    desktop::Window as SurfaceWindow,
+    desktop::{
+        PopupManager,
+        utils::{
+            OutputPresentationFeedback, send_dmabuf_feedback_surface_tree,
+            send_frames_surface_tree, take_presentation_feedback_surface_tree,
+        },
+    },
     output::Output,
     reexports::{
-        wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
+        wayland_protocols::{
+            wp::presentation_time::server::wp_presentation_feedback,
+            xdg::shell::server::xdg_toplevel::State as XdgState,
+        },
         wayland_server::{Resource, protocol::wl_surface::WlSurface},
     },
     utils::{Logical, Point, Rectangle, Size},
     wayland::{
-        compositor::with_states,
+        compositor::{SurfaceData, with_states},
+        dmabuf::DmabufFeedback,
         shell::xdg::{
             SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData, dialog::ToplevelDialogHint,
         },
         xdg_toplevel_tag::XdgToplevelTagSurfaceData,
     },
-    xwayland::X11Surface,
 };
 
 use crate::{
@@ -31,6 +40,7 @@ use crate::{
     tiling::{Fit, TILED, Tile},
     titlebar::{self, Titlebar},
     workspaces::WorkspaceId,
+    xwayland::{X11Window, wm::States},
 };
 
 /// Frames are rounded to what libadwaita windows use.
@@ -70,16 +80,20 @@ pub enum Anchor {
 }
 
 #[derive(Debug)]
+enum Role {
+    Xdg(ToplevelSurface),
+    X11(X11Window),
+}
+
+#[derive(Debug)]
 pub struct Window {
     pub id: WindowId,
-    pub surface: SurfaceWindow,
+    role: Role,
     root: WlSurface,
     bbox: Rectangle<i32, Logical>,
     x11_asked: Cell<X11Asked>,
     /// The surface of the window an X11 dialog is transient for.
     pub x11_parent: Option<WlSurface>,
-    /// The process of an X11 window's app, as the X11 server knew it.
-    pub x11_pid: Option<i32>,
     /// Top left of the frame, titlebar included, in the layout.
     pub location: Point<i32, Logical>,
     pub mapped: bool,
@@ -215,28 +229,22 @@ struct X11Asked {
 impl Window {
     pub fn new(id: WindowId, toplevel: ToplevelSurface, workspace: WorkspaceId) -> Self {
         let root = toplevel.wl_surface().clone();
-        Self::of(
-            id,
-            SurfaceWindow::new_wayland_window(toplevel),
-            root,
-            workspace,
-        )
+        Self::of(id, Role::Xdg(toplevel), root, workspace)
     }
 
     /// An X11 app's window, drawn on `root`.
-    pub fn new_x11(id: WindowId, x11: X11Surface, root: WlSurface, workspace: WorkspaceId) -> Self {
-        Self::of(id, SurfaceWindow::new_x11_window(x11), root, workspace)
+    pub fn new_x11(id: WindowId, x11: X11Window, root: WlSurface, workspace: WorkspaceId) -> Self {
+        Self::of(id, Role::X11(x11), root, workspace)
     }
 
-    fn of(id: WindowId, surface: SurfaceWindow, root: WlSurface, workspace: WorkspaceId) -> Self {
+    fn of(id: WindowId, role: Role, root: WlSurface, workspace: WorkspaceId) -> Self {
         Self {
             id,
-            surface,
+            role,
             root,
             bbox: Rectangle::default(),
             x11_asked: Cell::default(),
             x11_parent: None,
-            x11_pid: None,
             location: Point::default(),
             mapped: false,
             minimized: false,
@@ -284,16 +292,65 @@ impl Window {
 
     /// The xdg toplevel of a Wayland app's window.
     pub fn toplevel(&self) -> Option<&ToplevelSurface> {
-        self.surface.toplevel()
+        match &self.role {
+            Role::Xdg(toplevel) => Some(toplevel),
+            Role::X11(_) => None,
+        }
     }
 
     /// The X11 window of an X11 app's window.
-    pub fn x11(&self) -> Option<&X11Surface> {
-        self.surface.x11_surface()
+    pub fn x11(&self) -> Option<&X11Window> {
+        match &self.role {
+            Role::Xdg(_) => None,
+            Role::X11(x11) => Some(x11),
+        }
     }
 
     pub fn wl_surface(&self) -> &WlSurface {
         &self.root
+    }
+
+    fn surface_trees(&self) -> impl Iterator<Item = WlSurface> {
+        let popups = PopupManager::popups_for_surface(&self.root)
+            .map(|(popup, _)| popup.wl_surface().clone());
+        std::iter::once(self.root.clone()).chain(popups)
+    }
+
+    /// Lets its surfaces draw their next frame for `output`.
+    pub fn send_frame(
+        &self,
+        output: &Output,
+        time: std::time::Duration,
+        throttle: Option<std::time::Duration>,
+        on_output: impl FnMut(&WlSurface, &SurfaceData) -> Option<Output> + Copy,
+    ) {
+        for surface in self.surface_trees() {
+            send_frames_surface_tree(&surface, output, time, throttle, on_output);
+        }
+    }
+
+    /// Tells its surfaces which buffers suit `output`.
+    pub fn send_dmabuf_feedback<'a>(
+        &self,
+        output: &Output,
+        on_output: impl FnMut(&WlSurface, &SurfaceData) -> Option<Output> + Copy,
+        feedback: impl Fn(&WlSurface, &SurfaceData) -> &'a DmabufFeedback + Copy,
+    ) {
+        for surface in self.surface_trees() {
+            send_dmabuf_feedback_surface_tree(&surface, output, on_output, feedback);
+        }
+    }
+
+    /// Takes what its surfaces asked to hear of the frame on `output`.
+    pub fn take_presentation_feedback(
+        &self,
+        taken: &mut OutputPresentationFeedback,
+        on_output: impl FnMut(&WlSurface, &SurfaceData) -> Option<Output> + Copy,
+        flags: impl FnMut(&WlSurface, &SurfaceData) -> wp_presentation_feedback::Kind + Copy,
+    ) {
+        for surface in self.surface_trees() {
+            take_presentation_feedback_surface_tree(&surface, taken, on_output, flags);
+        }
     }
 
     /// The size the client was last asked to take, if any.
@@ -409,13 +466,18 @@ impl Window {
             return;
         };
         let asked = self.x11_asked.get();
-        let _ = x11.set_maximized(asked.maximized);
-        let _ = x11.set_fullscreen(asked.fullscreen);
-        let _ = x11.set_activated(asked.activated);
-        let _ = x11.configure(self.x11_place(x11));
+        let mut states = States::empty();
+        states.set(States::MAXIMIZED, asked.maximized);
+        states.set(States::FULLSCREEN, asked.fullscreen);
+        states.set(States::FOCUSED, asked.activated);
+        x11.set_states(
+            states,
+            States::MAXIMIZED | States::FULLSCREEN | States::FOCUSED,
+        );
+        x11.configure(self.x11_place(x11));
     }
 
-    fn x11_place(&self, x11: &X11Surface) -> Rectangle<i32, Logical> {
+    fn x11_place(&self, x11: &X11Window) -> Rectangle<i32, Logical> {
         let extents = x11.frame_extents();
         let shadows = Size::from((extents.left + extents.right, extents.top + extents.bottom));
         let size = self
@@ -450,7 +512,7 @@ impl Window {
         if let Some(x11) = self.x11().filter(|x11| !x11.is_override_redirect()) {
             let place = self.x11_place(x11);
             if x11.last_configure().loc != place.loc {
-                let _ = x11.configure(place);
+                x11.configure(place);
             }
         }
     }
@@ -459,9 +521,7 @@ impl Window {
     pub fn close(&self) {
         match (self.toplevel(), self.x11()) {
             (Some(toplevel), _) => toplevel.send_close(),
-            (None, Some(x11)) => {
-                let _ = x11.close();
-            }
+            (None, Some(x11)) => x11.close(),
             (None, None) => {}
         }
     }

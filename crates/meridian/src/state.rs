@@ -79,9 +79,7 @@ use smithay::{
         xdg_system_bell::XdgSystemBellState,
         xdg_toplevel_icon::XdgToplevelIconManager,
         xdg_toplevel_tag::XdgToplevelTagManager,
-        xwayland_shell::XWaylandShellState,
     },
-    xwayland::X11Surface,
 };
 
 use crate::{
@@ -192,6 +190,8 @@ pub struct State {
     pub sounds: bool,
     /// Running X11 apps, unless the config leaves them out.
     pub x11: Option<Xwayland>,
+    /// What Wayland apps copied, offered to each Xwayland as it starts.
+    pub copied_on_wayland: crate::x11::Copied,
     /// Following the session's settings, unless they are fixed.
     pub settings: Option<Watcher>,
     pub waits: Waits,
@@ -225,7 +225,6 @@ pub struct State {
 
     pub compositor_state: CompositorState,
     pub xdg_shell_state: XdgShellState,
-    pub xwayland_shell_state: XWaylandShellState,
     pub _xdg_decoration_state: XdgDecorationState,
     pub _xdg_dialog_state: XdgDialogState,
     pub shm_state: ShmState,
@@ -304,7 +303,7 @@ pub struct Shell {
     pub drag_finger: Option<(TouchSlot, Point<f64, Logical>)>,
     /// X11 menus and tooltips shown, bottom to top, drawn over the windows
     /// where they put themselves.
-    pub x11_menus: Vec<X11Surface>,
+    pub x11_menus: Vec<crate::xwayland::X11Window>,
     /// Apps' text fields and the input method typing into them.
     pub text_input: TextInput,
     /// The wallpaper's picture: the one shown, and the URI of the one
@@ -577,6 +576,8 @@ pub struct ClientState {
     pub security_context: Option<SecurityContext>,
     #[expect(dead_code, reason = "held for its drop, which counts the client out")]
     pub counted: Option<Counted>,
+    /// The client is Xwayland, Meridian's own.
+    pub xwayland: bool,
 }
 
 /// Counts a client among those connected for as long as its data lives.
@@ -651,6 +652,7 @@ impl State {
         CommitTimingManagerState::unmanaged::<Self>(&dh);
         ContentTypeState::new::<Self>(&dh);
         crate::seat::tablet::create_global(&dh);
+        crate::xwayland::shell::create_global(&dh);
         let pacing_log = || config.pacing_log.as_deref().and_then(FlipLog::open);
         let backend = match config.backend {
             BackendKind::Headless { .. } => {
@@ -664,7 +666,6 @@ impl State {
             backend,
             compositor_state: CompositorState::new_v6::<Self>(&dh),
             xdg_shell_state: XdgShellState::new::<Self>(&dh),
-            xwayland_shell_state: XWaylandShellState::new::<Self>(&dh),
             _xdg_decoration_state: XdgDecorationState::new::<Self>(&dh),
             _xdg_dialog_state: XdgDialogState::new::<Self>(&dh),
             shm_state: ShmState::new::<Self>(&dh, Vec::new()),
@@ -746,6 +747,7 @@ impl State {
             session: None,
             sounds: config.sounds,
             x11: None,
+            copied_on_wayland: crate::x11::Copied::default(),
             settings: None,
             waits: Waits::default(),
             subscribers: Vec::new(),
@@ -1288,9 +1290,7 @@ impl State {
                 .iter()
                 .filter(|window| window.mapped && window.minimized)
             {
-                window
-                    .surface
-                    .send_frame(output, time, Some(Duration::ZERO), on_output);
+                window.send_frame(output, time, Some(Duration::ZERO), on_output);
             }
         }
         let pictured = self
@@ -1326,12 +1326,8 @@ impl State {
             let taking = taking.contains(output);
             let homed = |(_, home): &&(&Window, Option<Output>)| home.as_ref() == Some(output);
             for (window, _) in told.iter().filter(homed).filter(|_| taking) {
-                window
-                    .surface
-                    .send_frame(output, time, Some(Duration::ZERO), on_output);
-                window
-                    .surface
-                    .take_presentation_feedback(&mut feedback, on_output, flags);
+                window.send_frame(output, time, Some(Duration::ZERO), on_output);
+                window.take_presentation_feedback(&mut feedback, on_output, flags);
             }
             for layer in layer_map_for_output(output).layers().filter(|_| taking) {
                 layer.send_frame(output, time, Some(Duration::ZERO), on_output);
@@ -1420,9 +1416,7 @@ impl State {
                 } else {
                     sampled
                 };
-                window
-                    .surface
-                    .send_dmabuf_feedback(output, on_output, |_, _| feedback);
+                window.send_dmabuf_feedback(output, on_output, |_, _| feedback);
             }
         }
     }

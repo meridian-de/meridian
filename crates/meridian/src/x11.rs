@@ -10,10 +10,9 @@
 use std::{
     collections::HashMap,
     fs,
-    os::{fd::OwnedFd, unix::fs::PermissionsExt, unix::net::UnixStream},
-    path::Path,
-    process::Stdio,
-    sync::{Arc, mpsc},
+    os::fd::OwnedFd,
+    rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -22,13 +21,13 @@ use smithay::{
     input::pointer::CursorIcon,
     output::Output,
     reexports::{
-        calloop::{RegistrationToken, channel},
+        calloop::{Interest, Mode, PostAction, RegistrationToken, channel, generic::Generic},
         wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_server::{Client, Resource, protocol::wl_surface::WlSurface},
     },
-    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size},
+    utils::{Logical, Point, SERIAL_COUNTER, Size},
     wayland::{
-        compositor::SurfaceData,
+        compositor::{self, RectangleKind, RegionAttributes, SurfaceAttributes, SurfaceData},
         selection::{
             SelectionTarget,
             data_device::{
@@ -40,84 +39,65 @@ use smithay::{
                 request_primary_client_selection, set_primary_selection,
             },
         },
-        xwayland_shell::{XWaylandShellHandler, XWaylandShellState},
-    },
-    xwayland::{
-        X11Surface, X11Wm, XWayland, XWaylandClientData, XWaylandEvent, XwmHandler,
-        xwm::{Reorder, ResizeEdge, WmInputModel, WmWindowProperty, WmWindowType, XwmId},
     },
 };
 use tracing::{info, warn};
-use x11rb::{
-    connection::Connection,
-    protocol::{
-        res::{ClientIdMask, ClientIdSpec, ConnectionExt as _},
-        xproto::{
-            AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask, InputFocus,
-            Window as XWindow,
-        },
-    },
-    rust_connection::RustConnection,
-};
+use x11rb::protocol::xproto::Window as XWindow;
 
 use crate::{
     control::{Image, WindowChange},
     render::SurfaceHit,
     scene,
     shell::output_area,
-    state::{Shell, State},
+    state::{ClientState, Shell, State},
     window::{Window, WindowId},
+    xwayland::{
+        Opaque, Shared, X11Window,
+        server::{Display, Readiness, Server},
+        wm::{self, Asked, Edge, Geometry, Heard, Selection, Setting, States, WindowType},
+    },
 };
 
-const SOCKETS: &str = "/tmp/.X11-unix";
-/// The largest of the icons an X11 window sets that is taken.
-const LARGEST_ICON: u32 = 256;
 const DPI: f64 = 96.0;
 /// How long Xwayland runs for before it is started again when it ends.
 const RESTARTED_AFTER: Duration = Duration::from_secs(10);
 
 pub struct Xwayland {
-    display: u32,
+    server: Server,
     client: Client,
-    starting: RegistrationToken,
-    wm: Option<X11Wm>,
-    own: Option<Own>,
-    focused: Option<XWindow>,
-    scale: f64,
+    shared: Rc<Shared>,
+    starting: Option<RegistrationToken>,
+    hearing: Option<RegistrationToken>,
+    windows: HashMap<XWindow, X11Window>,
+    surfaces_by_serial: HashMap<u64, WlSurface>,
+    windows_by_serial: HashMap<u64, XWindow>,
+    last_serial: u64,
     started: Instant,
     /// The icon each X11 window set itself, as Wine gives a program's
     /// windows the one in its executable.
     pub icons: HashMap<XWindow, Arc<Image>>,
 }
 
-struct Own {
-    connection: Arc<RustConnection>,
-    atoms: Atoms,
-    reading: mpsc::Sender<Lookup>,
+/// The types of what Wayland apps copied, by selection.
+#[derive(Debug, Default)]
+pub struct Copied {
+    clipboard: Option<Vec<String>>,
+    primary: Option<Vec<String>>,
 }
 
-#[derive(Clone, Copy)]
-struct Atoms {
-    protocols: u32,
-    take_focus: u32,
-    icon: u32,
-}
-
-enum Heard {
-    Connected(Arc<RustConnection>, Atoms, mpsc::Sender<Lookup>),
-    Icon(XWindow, Option<Image>),
-    Pid(XWindow, Option<i32>),
-}
-
-enum Lookup {
-    Icon(XWindow),
-    Pid(XWindow),
+impl Copied {
+    fn of(&mut self, selection: Selection) -> &mut Option<Vec<String>> {
+        match selection {
+            Selection::Clipboard => &mut self.clipboard,
+            Selection::Primary => &mut self.primary,
+        }
+    }
 }
 
 impl Xwayland {
     /// The display's name, as `DISPLAY` has it.
     pub fn name(&self) -> String {
-        format!(":{}", self.display)
+        self.server.display.name()
     }
 }
 
@@ -132,125 +112,127 @@ impl State {
     }
 
     fn start_xwayland(&mut self, display: Option<u32>) {
-        if let Err(error) = make_sockets_directory() {
-            warn!("no X11 apps: {SOCKETS}: {error}");
-            return;
-        }
-        let spawned = XWayland::spawn(
-            &self.display,
-            display,
-            std::iter::empty::<(&str, &str)>(),
-            std::iter::empty::<&str>(),
-            true,
-            Stdio::null(),
-            Stdio::null(),
-            |_| (),
-        );
-        let (xwayland, client) = match spawned {
-            Ok(spawned) => spawned,
+        let started = Display::take(display).and_then(|(display, sockets)| {
+            let (server, wayland) = Server::start(display, &sockets)?;
+            let watched = server
+                .ready_fd()
+                .map(|fd| fd.try_clone_to_owned())
+                .transpose()?;
+            Ok((server, wayland, watched))
+        });
+        let (server, wayland, watched) = match started {
+            Ok(started) => started,
             Err(error) => {
                 warn!("no X11 apps: Xwayland does not start: {error}");
                 return;
             }
         };
-        let display = xwayland.display_number();
-        let starting = self
-            .loop_handle
-            .insert_source(xwayland, |event, (), state| match event {
-                XWaylandEvent::Ready { x11_socket, .. } => state.xwayland_ready(x11_socket),
-                XWaylandEvent::Error => {
-                    warn!("no X11 apps: Xwayland ended as it started");
-                    if let Some(x11) = state.x11.take() {
-                        state.loop_handle.remove(x11.starting);
-                    }
-                }
-            });
-        let starting = match starting {
-            Ok(token) => token,
+        let data = ClientState {
+            xwayland: true,
+            ..ClientState::default()
+        };
+        let client = match self.display.insert_client(wayland, Arc::new(data)) {
+            Ok(client) => client,
+            Err(error) => {
+                warn!("no X11 apps: Xwayland is not taken as a client: {error}");
+                return;
+            }
+        };
+        let starting = watched.map(|fd| {
+            self.loop_handle.insert_source(
+                Generic::new(fd, Interest::READ, Mode::Level),
+                |_, _, state| Ok(state.xwayland_readiness()),
+            )
+        });
+        let starting = match starting.transpose() {
+            Ok(starting) => starting,
             Err(error) => {
                 warn!("no X11 apps: {error}");
                 return;
             }
         };
         self.x11 = Some(Xwayland {
-            display,
+            server,
             client,
+            shared: Rc::new(Shared::new()),
             starting,
-            wm: None,
-            own: None,
-            focused: None,
-            scale: 1.0,
+            hearing: None,
+            windows: HashMap::new(),
+            surfaces_by_serial: HashMap::new(),
+            windows_by_serial: HashMap::new(),
+            last_serial: 0,
             started: Instant::now(),
             icons: HashMap::new(),
         });
         self.scale_x11();
     }
 
-    fn xwayland_ready(&mut self, socket: UnixStream) {
-        let handle = self.loop_handle.clone();
-        let (theme, size) = self.shell.cursor.theme();
-        let (theme, size) = (theme.to_owned(), size);
+    fn xwayland_readiness(&mut self) -> PostAction {
+        let Some(x11) = &mut self.x11 else {
+            return PostAction::Remove;
+        };
+        match x11.server.readiness() {
+            Readiness::Waiting => PostAction::Continue,
+            Readiness::Ready(stream) => {
+                x11.starting = None;
+                self.xwayland_ready(stream);
+                PostAction::Remove
+            }
+            Readiness::Failed => {
+                warn!("no X11 apps: Xwayland ended as it started");
+                x11.starting = None;
+                self.x11 = None;
+                PostAction::Remove
+            }
+        }
+    }
+
+    fn xwayland_ready(&mut self, stream: std::os::unix::net::UnixStream) {
+        let (told, heard) = channel::channel();
+        let hearing = self
+            .loop_handle
+            .insert_source(heard, |event, (), state: &mut State| {
+                if let channel::Event::Msg(heard) = event {
+                    state.heard_from_x11(heard);
+                }
+            });
         let Some(x11) = &mut self.x11 else {
             return;
         };
-        let wm = match X11Wm::start_wm(handle.clone(), &self.display, socket, x11.client.clone()) {
-            Ok(wm) => wm,
+        let hearing = match hearing {
+            Ok(hearing) => hearing,
+            Err(error) => {
+                warn!("no X11 apps: {error}");
+                return;
+            }
+        };
+        x11.hearing = Some(hearing);
+        let link = match wm::start(stream, told) {
+            Ok(link) => link,
             Err(error) => {
                 warn!("no X11 apps: cannot manage Xwayland's windows: {error}");
                 return;
             }
         };
+        x11.shared.connect(link);
         info!("X11 apps on {}", x11.name());
-        let wm = x11.wm.insert(wm);
-        set_cursor(wm, &theme, size, x11.scale);
-        set_xsettings(wm, x11.scale);
-        let (told, heard) = channel::channel();
-        let inserted = handle.insert_source(heard, |event, (), state: &mut State| {
-            let (channel::Event::Msg(heard), Some(x11)) = (event, &mut state.x11) else {
-                return;
-            };
-            match heard {
-                Heard::Connected(connection, atoms, reading) => {
-                    x11.own = Some(Own {
-                        connection,
-                        atoms,
-                        reading,
-                    });
-                    for window in state.shell.windows.iter().filter_map(Window::x11) {
-                        x11.read_icon(window);
-                        x11.look_up_pid(window);
-                    }
-                    let focused = state
-                        .seat
-                        .get_keyboard()
-                        .and_then(|keyboard| keyboard.current_focus());
-                    state.focus_x11(focused.as_ref());
-                }
-                Heard::Icon(window, image) => {
-                    match image {
-                        Some(image) => x11.icons.insert(window, Arc::new(image)),
-                        None => x11.icons.remove(&window),
-                    };
-                }
-                Heard::Pid(window, pid) => state.x11_pid_found(window, pid),
+        let scale = x11.shared.scale();
+        let (theme, size) = self.shell.cursor.theme();
+        if let Some(cursor) = cursor(theme, size, scale) {
+            x11.shared.ask(cursor);
+        }
+        x11.shared.ask(xsettings(scale));
+        // What was copied before it ran.
+        for selection in [Selection::Clipboard, Selection::Primary] {
+            if let Some(mime_types) = self.copied_on_wayland.of(selection).clone() {
+                x11.shared.ask(Asked::Own {
+                    selection,
+                    mime_types: Some(mime_types),
+                });
             }
-        });
-        if let Err(error) = inserted {
-            warn!("X11 windows are not given the keyboard: {error}");
-            return;
         }
-        let name = x11.name();
-        let read = std::thread::Builder::new()
-            .name("x11-reader".to_owned())
-            .spawn(move || {
-                // Ends with the X server, or with Meridian's end of it.
-                if let Err(error) = read(&name, &told) {
-                    info!("stopped reading from the X11 server: {error}");
-                }
-            });
-        if let Err(error) = read {
-            warn!("X11 windows are not given the keyboard: {error}");
-        }
+        let focused = self.keyboard_focus();
+        self.focus_x11(focused.as_ref());
     }
 
     pub(crate) fn tell_x11(&mut self) {
@@ -270,22 +252,33 @@ impl State {
         let Some(x11) = &mut self.x11 else {
             return;
         };
-        if x11.scale.total_cmp(&scale).is_eq() {
+        if x11.shared.scale().total_cmp(&scale).is_eq() {
             return;
         }
-        x11.scale = scale;
-        if let Some(data) = x11.client.get_data::<XWaylandClientData>() {
+        // Windows keep their place in the layout, their size in the
+        // server's pixels following the scale.
+        let places: Vec<_> = x11
+            .windows
+            .values()
+            .filter(|window| !window.is_override_redirect())
+            .map(|window| (window.clone(), window.last_configure()))
+            .collect();
+        x11.shared.set_scale(scale);
+        for (window, place) in places {
+            window.keep_place(place);
+        }
+        if let Some(data) = x11.client.get_data::<ClientState>() {
             data.compositor_state.set_client_scale(scale);
         }
         // Outputs are told anew at the scale their X11 server sees them.
         for output in &self.shell.outputs {
             output.change_current_state(None, None, None, None);
         }
-        if let Some(wm) = &mut x11.wm {
-            let (theme, size) = self.shell.cursor.theme();
-            set_cursor(wm, theme, size, scale);
-            set_xsettings(wm, scale);
+        let (theme, size) = self.shell.cursor.theme();
+        if let Some(cursor) = cursor(theme, size, scale) {
+            x11.shared.ask(cursor);
         }
+        x11.shared.ask(xsettings(scale));
         for window in &self.shell.windows {
             if window.x11().is_some() {
                 window.configure_anyway();
@@ -297,63 +290,25 @@ impl State {
         let window = focused
             .and_then(|surface| self.shell.window_by_surface(surface))
             .and_then(Window::x11)
-            .cloned();
-        let Some(x11) = &mut self.x11 else {
-            return;
-        };
-        let Some(own) = &x11.own else {
-            return;
-        };
-        let connection = &own.connection;
-        match window {
-            Some(window) => {
-                let model = window.input_model();
-                if matches!(model, WmInputModel::Passive | WmInputModel::LocallyActive) {
-                    let _ = connection
-                        .set_input_focus(InputFocus::NONE, window.window_id(), x11rb::CURRENT_TIME)
-                        .map(x11rb::cookie::VoidCookie::ignore_error);
-                }
-                if matches!(
-                    model,
-                    WmInputModel::LocallyActive | WmInputModel::GloballyActive
-                ) {
-                    let event = ClientMessageEvent::new(
-                        32,
-                        window.window_id(),
-                        own.atoms.protocols,
-                        [own.atoms.take_focus, x11rb::CURRENT_TIME, 0, 0, 0],
-                    );
-                    let _ = connection
-                        .send_event(false, window.window_id(), EventMask::NO_EVENT, event)
-                        .map(x11rb::cookie::VoidCookie::ignore_error);
-                }
-                x11.focused = Some(window.window_id());
-                // Above the others on X11 too, which X11 apps placing their
-                // own windows go by.
-                if let Some(wm) = &mut x11.wm {
-                    let _ = wm.raise_window(&window);
-                }
-            }
-            None if x11.focused.take().is_some() => {
-                let _ = connection
-                    .set_input_focus(InputFocus::NONE, x11rb::NONE, x11rb::CURRENT_TIME)
-                    .map(x11rb::cookie::VoidCookie::ignore_error);
-            }
-            None => {}
+            .map(X11Window::window_id);
+        if let Some(x11) = &self.x11 {
+            x11.shared.ask(Asked::Focus(window));
         }
-        let _ = connection.flush();
     }
 
     pub(crate) fn app_pid(&self, window: &Window) -> Option<i32> {
-        if window.x11().is_some() {
-            return window.x11_pid;
+        if let Some(x11) = window.x11() {
+            return x11.pid();
         }
         let client = window.wl_surface().client()?;
         Some(client.get_credentials(&self.display).ok()?.pid)
     }
 
     pub(crate) fn tell_x11_menus_drawn(&self) {
-        let time = self.started.elapsed();
+        let Some(x11) = &self.x11 else {
+            return;
+        };
+        let time = x11.started.elapsed();
         for output in &self.shell.outputs {
             let area = output_area(output);
             let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());
@@ -362,36 +317,28 @@ impl State {
                 .x11_menus
                 .iter()
                 .filter(|menu| area.contains(menu.last_configure().loc))
-                .filter_map(X11Surface::wl_surface);
+                .filter_map(X11Window::wl_surface);
             for menu in menus {
                 send_frames_surface_tree(&menu, output, time, Some(Duration::ZERO), on_output);
             }
         }
     }
 
-    fn add_x11_window(&mut self, x11: X11Surface, surface: &WlSurface) {
+    fn add_x11_window(&mut self, x11: X11Window, surface: &WlSurface) {
         if self.shell.window_by_surface(surface).is_some() {
             return;
         }
         let id = self.shell.next_window_id();
         Self::watch_window(id, surface);
-        if let Some(xwayland) = &self.x11 {
-            xwayland.read_icon(&x11);
-            xwayland.look_up_pid(&x11);
-        }
         self.shell.x11_menus.retain(|menu| *menu != x11);
         let filled = self.x11_filled_output(&x11);
         let (fullscreen, maximized) = (x11.is_fullscreen(), x11.is_maximized());
         let parent = self.x11_parent(&x11);
-        let wants_frame = !x11.is_decorated() && !x11.is_override_redirect();
-        // What the client says until the server, asked away from the loop,
-        // answers.
-        let pid = x11.pid().and_then(|pid| i32::try_from(pid).ok());
+        let wants_frame = !x11.frameless() && !x11.is_override_redirect();
         let workspace = self.current_workspace();
         let mut window = Window::new_x11(id, x11, surface.clone(), workspace);
         window.x11_parent = parent;
         window.wants_frame = wants_frame;
-        window.x11_pid = pid;
         self.shell.windows.push(window);
         // States it set itself before it was shown, as a game opening
         // fullscreen does, are preserved on map.
@@ -407,7 +354,7 @@ impl State {
         self.toplevel_committed(surface);
     }
 
-    fn x11_filled_output(&self, x11: &X11Surface) -> Option<Output> {
+    fn x11_filled_output(&self, x11: &X11Window) -> Option<Output> {
         if !x11.is_override_redirect() {
             return None;
         }
@@ -419,7 +366,7 @@ impl State {
             .cloned()
     }
 
-    fn x11_window(&self, x11: &X11Surface) -> Option<WindowId> {
+    fn x11_window(&self, x11: &X11Window) -> Option<WindowId> {
         self.shell
             .windows
             .iter()
@@ -427,8 +374,8 @@ impl State {
             .map(|window| window.id)
     }
 
-    fn x11_parent(&self, x11: &X11Surface) -> Option<WlSurface> {
-        let parent = x11.is_transient_for()?;
+    fn x11_parent(&self, x11: &X11Window) -> Option<WlSurface> {
+        let parent = x11.transient_for()?;
         self.shell
             .windows
             .iter()
@@ -436,7 +383,7 @@ impl State {
             .map(|window| window.wl_surface().clone())
     }
 
-    fn x11_grab(&self, x11: &X11Surface) -> Option<(WindowId, u32)> {
+    fn x11_grab(&self, x11: &X11Window) -> Option<(WindowId, u32)> {
         let pointer = self.seat.get_pointer()?;
         if !pointer.is_grabbed() {
             return None;
@@ -449,9 +396,11 @@ impl State {
         let Some(x11) = self.x11.take() else {
             return;
         };
-        let display = x11.display;
+        let display = x11.server.display.number;
         let soon = x11.started.elapsed() < RESTARTED_AFTER;
-        self.loop_handle.remove(x11.starting);
+        for token in [x11.starting, x11.hearing].into_iter().flatten() {
+            self.loop_handle.remove(token);
+        }
         self.shell.x11_menus.clear();
         drop(x11);
         if soon {
@@ -461,170 +410,222 @@ impl State {
         warn!("Xwayland ended; starting it again");
         self.start_xwayland(Some(display));
     }
-}
 
-impl Shell {
-    /// The X11 menu or tooltip at `point`, topmost first. A dragged icon
-    /// is never there, so what is under it gets the drop.
-    pub fn x11_menu_under(&self, point: Point<f64, Logical>) -> Option<SurfaceHit> {
-        self.x11_menus
-            .iter()
-            .rev()
-            .filter(|menu| menu.window_type() != Some(WmWindowType::Dnd))
-            .find_map(|menu| {
-                let at = menu.last_configure().loc;
-                let (surface, origin) = scene::under(&menu.wl_surface()?, point - at.to_f64(), at)?;
-                Some((surface, origin.to_f64()))
-            })
+    fn known_x11(&self, window: XWindow) -> Option<X11Window> {
+        self.x11.as_ref()?.windows.get(&window).cloned()
     }
-}
 
-impl Xwayland {
-    fn read_icon(&self, window: &X11Surface) {
-        if let Some(own) = &self.own {
-            let _ = own.reading.send(Lookup::Icon(window.window_id()));
+    fn heard_from_x11(&mut self, heard: Heard) {
+        match heard {
+            Heard::Created {
+                window,
+                override_redirect,
+                geometry,
+                properties,
+            } => {
+                if let Some(x11) = &mut self.x11 {
+                    let created = X11Window::new(
+                        window,
+                        &x11.shared,
+                        override_redirect,
+                        geometry,
+                        properties,
+                    );
+                    x11.windows.insert(window, created);
+                }
+            }
+            Heard::MapRequest { window, states } => {
+                if let Some(x11) = self.known_x11(window) {
+                    x11.set_override_redirect(false);
+                    x11.set_client_states(states);
+                    x11.map();
+                }
+            }
+            Heard::OverrideMapped(window) => {
+                if let Some(x11) = self.known_x11(window) {
+                    x11.set_override_redirect(true);
+                    if self.x11_window(&x11).is_none() && !self.shell.x11_menus.contains(&x11) {
+                        self.shell.x11_menus.push(x11);
+                    }
+                }
+            }
+            Heard::Unmapped(window) => self.x11_unmapped(window),
+            Heard::Destroyed(window) => {
+                self.x11_unmapped(window);
+                if let Some(x11) = &mut self.x11 {
+                    x11.windows.remove(&window);
+                    x11.icons.remove(&window);
+                }
+            }
+            Heard::ConfigureRequest {
+                window,
+                x,
+                y,
+                width,
+                height,
+            } => self.x11_configure_request(window, x, y, width, height),
+            Heard::Placed { window, geometry } => self.x11_placed(window, geometry),
+            Heard::Properties { window, properties } => {
+                if let Some(x11) = self.known_x11(window) {
+                    let had = x11.set_properties(properties);
+                    self.x11_properties_changed(&x11, &had);
+                }
+            }
+            Heard::StateRequest {
+                window,
+                states,
+                mask,
+            } => self.x11_state_request(window, states, mask),
+            Heard::Minimize(window) => {
+                if let Some(id) = self.known_x11(window).and_then(|x11| self.x11_window(&x11)) {
+                    self.set_minimized(id, true);
+                }
+            }
+            Heard::MoveResize { window, edge } => self.x11_move_resize(window, edge),
+            Heard::Activate { window, active } => self.x11_activate(window, active),
+            Heard::SurfaceSerial { window, serial } => self.x11_serial_heard(window, serial),
+            Heard::Icon(window, image) => {
+                if let Some(x11) = &mut self.x11 {
+                    match image {
+                        Some(image) => x11.icons.insert(window, Arc::new(image)),
+                        None => x11.icons.remove(&window),
+                    };
+                }
+            }
+            Heard::Pid(window, pid) => self.x11_pid_found(window, pid),
+            Heard::Offered(selection, mime_types) => self.x11_offered(selection, mime_types),
+            Heard::Cleared(selection) => self.x11_cleared(selection),
+            Heard::Wanted {
+                selection,
+                mime_type,
+                fd,
+            } => self.x11_wanted(selection, mime_type, fd),
+            // Not from within its own window manager's events.
+            Heard::Gone => {
+                self.loop_handle.insert_idle(State::restart_xwayland);
+            }
         }
     }
 
-    fn look_up_pid(&self, window: &X11Surface) {
-        if let Some(own) = &self.own {
-            let _ = own.reading.send(Lookup::Pid(window.window_id()));
+    fn x11_offered(&mut self, selection: Selection, mime_types: Vec<String>) {
+        *self.copied_on_wayland.of(selection) = None;
+        match selection {
+            Selection::Clipboard => {
+                set_data_device_selection(&self.display, &self.seat, mime_types, ());
+            }
+            Selection::Primary => {
+                set_primary_selection(&self.display, &self.seat, mime_types, ());
+            }
         }
     }
-}
 
-impl State {
-    fn x11_pid_found(&mut self, window: XWindow, pid: Option<i32>) {
-        let Some(pid) = pid else {
+    fn x11_cleared(&mut self, selection: Selection) {
+        match selection {
+            Selection::Clipboard => {
+                if current_data_device_selection_userdata(&self.seat).is_some() {
+                    clear_data_device_selection(&self.display, &self.seat);
+                }
+            }
+            Selection::Primary => {
+                if current_primary_selection_userdata(&self.seat).is_some() {
+                    clear_primary_selection(&self.display, &self.seat);
+                }
+            }
+        }
+    }
+
+    fn x11_wanted(&mut self, selection: Selection, mime_type: String, fd: OwnedFd) {
+        let sent = match selection {
+            Selection::Clipboard => request_data_device_client_selection(&self.seat, mime_type, fd)
+                .map_err(|error| error.to_string()),
+            Selection::Primary => request_primary_client_selection(&self.seat, mime_type, fd)
+                .map_err(|error| error.to_string()),
+        };
+        if let Err(error) = sent {
+            warn!("cannot hand an X11 app what is copied: {error}");
+        }
+    }
+
+    fn x11_unmapped(&mut self, window: XWindow) {
+        let Some(x11) = self.known_x11(window) else {
             return;
         };
-        let Some(found) = self
-            .shell
-            .windows
-            .iter_mut()
-            .find(|found| found.x11().is_some_and(|x11| x11.window_id() == window))
-        else {
-            return;
-        };
-        if found.x11_pid == Some(pid) {
-            return;
-        }
-        found.x11_pid = Some(pid);
-        let id = found.id;
-        if self.focused() == Some(id) {
-            self.prioritize(Some(id));
-        }
-    }
-}
-
-impl XWaylandShellHandler for State {
-    fn xwayland_shell_state(&mut self) -> &mut XWaylandShellState {
-        &mut self.xwayland_shell_state
-    }
-
-    fn surface_associated(&mut self, _xwm: XwmId, surface: WlSurface, window: X11Surface) {
-        // Menus and tooltips are drawn as they are; one filling a display,
-        // as a game's fullscreen window placed by itself is, is a window.
-        if !window.is_override_redirect() || self.x11_filled_output(&window).is_some() {
-            self.add_x11_window(window, &surface);
-        }
-    }
-}
-
-impl XwmHandler for State {
-    fn xwm_state(&mut self, _xwm: XwmId) -> &mut X11Wm {
-        self.x11
-            .as_mut()
-            .and_then(|x11| x11.wm.as_mut())
-            .expect("X11 events come while the window manager runs")
-    }
-
-    fn new_window(&mut self, _xwm: XwmId, _window: X11Surface) {}
-
-    fn new_override_redirect_window(&mut self, _xwm: XwmId, _window: X11Surface) {}
-
-    fn map_window_request(&mut self, _xwm: XwmId, window: X11Surface) {
-        if let Err(error) = window.set_mapped(true) {
-            warn!("an X11 window not shown: {error}");
-        }
-    }
-
-    fn mapped_override_redirect_window(&mut self, _xwm: XwmId, window: X11Surface) {
-        if self.x11_window(&window).is_none() {
-            self.shell.x11_menus.push(window);
-        }
-    }
-
-    fn unmapped_window(&mut self, _xwm: XwmId, window: X11Surface) {
-        self.shell.x11_menus.retain(|menu| *menu != window);
+        self.shell.x11_menus.retain(|menu| *menu != x11);
         let surface = self
-            .x11_window(&window)
+            .x11_window(&x11)
             .and_then(|id| self.shell.window(id))
             .map(|shown| shown.wl_surface().clone());
         if let Some(surface) = surface {
             self.remove_window(&surface);
         }
-        if !window.is_override_redirect() {
-            let _ = window.set_mapped(false);
+        if let Some((surface, hook)) = x11.set_surface(None, None) {
+            compositor::remove_pre_commit_hook(&surface, &hook);
+        }
+        if let Some(xwayland) = &mut self.x11 {
+            xwayland
+                .windows_by_serial
+                .retain(|_, paired| *paired != window);
         }
     }
 
-    fn destroyed_window(&mut self, _xwm: XwmId, window: X11Surface) {
-        self.shell.x11_menus.retain(|menu| *menu != window);
-        if let Some(x11) = &mut self.x11 {
-            x11.icons.remove(&window.window_id());
-        }
-    }
-
-    fn configure_request(
+    fn x11_configure_request(
         &mut self,
-        _xwm: XwmId,
-        window: X11Surface,
+        window: XWindow,
         x: Option<i32>,
         y: Option<i32>,
-        w: Option<u32>,
-        h: Option<u32>,
-        _reorder: Option<Reorder>,
+        width: Option<u32>,
+        height: Option<u32>,
     ) {
-        let asked = |given: Option<u32>, had: i32| given.map_or(had, u32::cast_signed);
-        let Some(id) = self.x11_window(&window) else {
+        let Some(x11) = self.known_x11(window) else {
+            return;
+        };
+        let scale = self.x11.as_ref().map_or(1.0, |x11| x11.shared.scale());
+        let logical = |value: i32| (f64::from(value) / scale).round() as i32;
+        let (x, y) = (x.map(logical), y.map(logical));
+        let (width, height) = (
+            width.map(|width| logical(width.cast_signed())),
+            height.map(|height| logical(height.cast_signed())),
+        );
+        let Some(id) = self.x11_window(&x11) else {
             // Not shown yet: it starts as it asks.
-            let mut geometry = window.last_configure();
+            let mut geometry = x11.last_configure();
             geometry.loc = Point::from((x.unwrap_or(geometry.loc.x), y.unwrap_or(geometry.loc.y)));
-            geometry.size = Size::from((asked(w, geometry.size.w), asked(h, geometry.size.h)));
-            let _ = window.configure(geometry);
+            geometry.size = Size::from((
+                width.unwrap_or(geometry.size.w),
+                height.unwrap_or(geometry.size.h),
+            ));
+            x11.configure(geometry);
             return;
         };
         // A floating window takes the size it asks for; where windows go,
         // and the size of any other, is Meridian's to say.
-        let floating = self
-            .shell
-            .window(id)
-            .is_some_and(|window| !window.fitted() && !window.fullscreen());
-        if let Some(window) = self.shell.window(id) {
-            if floating && (w.is_some() || h.is_some()) {
-                let had = window.asked_size().unwrap_or(window.geometry().size);
-                window.ask_size(Some(Size::from((asked(w, had.w), asked(h, had.h)))));
-            }
-            window.configure_anyway();
+        let Some(shown) = self.shell.window(id) else {
+            return;
+        };
+        let floating = !shown.fitted() && !shown.fullscreen();
+        if floating && (width.is_some() || height.is_some()) {
+            let had = shown.asked_size().unwrap_or(shown.geometry().size);
+            shown.ask_size(Some(Size::from((
+                width.unwrap_or(had.w),
+                height.unwrap_or(had.h),
+            ))));
         }
+        shown.configure_anyway();
     }
 
-    fn configure_notify(
-        &mut self,
-        _xwm: XwmId,
-        window: X11Surface,
-        _geometry: Rectangle<i32, Logical>,
-        _above: Option<XWindow>,
-    ) {
-        if !window.is_override_redirect() {
+    fn x11_placed(&mut self, window: XWindow, geometry: Geometry) {
+        let Some(x11) = self.known_x11(window) else {
+            return;
+        };
+        x11.set_geometry(geometry);
+        if !x11.is_override_redirect() {
             return;
         }
-        let filled = self.x11_filled_output(&window);
-        match (self.x11_window(&window), filled) {
+        let filled = self.x11_filled_output(&x11);
+        match (self.x11_window(&x11), filled) {
             (None, Some(_)) => {
-                if let Some(surface) = window.wl_surface() {
-                    self.add_x11_window(window, &surface);
+                if let Some(surface) = x11.wl_surface() {
+                    self.add_x11_window(x11, &surface);
                 }
             }
             (Some(id), None) => {
@@ -635,7 +636,7 @@ impl XwmHandler for State {
                 if let Some(surface) = surface {
                     self.remove_window(&surface);
                 }
-                self.shell.x11_menus.push(window);
+                self.shell.x11_menus.push(x11);
             }
             (Some(id), Some(output)) => {
                 let moved = self
@@ -650,111 +651,80 @@ impl XwmHandler for State {
         }
     }
 
-    fn property_notify(&mut self, _xwm: XwmId, window: X11Surface, property: WmWindowProperty) {
-        match property {
-            WmWindowProperty::Title => {
-                if let Some(id) = self.x11_window(&window)
-                    && self.shell.window(id).is_some_and(|window| window.mapped)
-                {
-                    self.notify(WindowChange::Title, id);
-                }
-            }
-            WmWindowProperty::MotifHints => {
-                if let Some(id) = self.x11_window(&window)
-                    && let Some(shown) = self.shell.window_mut(id)
-                {
-                    shown.wants_frame = !window.is_decorated();
-                    self.apply_titlebar_rule(id);
-                }
-            }
-            WmWindowProperty::TransientFor => {
-                let parent = self.x11_parent(&window);
-                if let Some(id) = self.x11_window(&window)
-                    && let Some(window) = self.shell.window_mut(id)
-                {
-                    window.x11_parent = parent;
-                }
-            }
-            WmWindowProperty::Other(atom)
-                if self
-                    .x11
-                    .as_ref()
-                    .and_then(|x11| x11.own.as_ref())
-                    .is_some_and(|own| own.atoms.icon == atom) =>
-            {
-                if let Some(x11) = &self.x11 {
-                    x11.read_icon(&window);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn maximize_request(&mut self, _xwm: XwmId, window: X11Surface) {
-        if let Some(id) = self.x11_window(&window) {
-            self.set_maximized(id, true);
-        }
-    }
-
-    fn unmaximize_request(&mut self, _xwm: XwmId, window: X11Surface) {
-        if let Some(id) = self.x11_window(&window) {
-            self.set_maximized(id, false);
-        }
-    }
-
-    fn fullscreen_request(&mut self, _xwm: XwmId, window: X11Surface) {
-        if let Some(id) = self.x11_window(&window) {
-            self.set_fullscreen(id, true);
-        }
-    }
-
-    fn unfullscreen_request(&mut self, _xwm: XwmId, window: X11Surface) {
-        if let Some(id) = self.x11_window(&window) {
-            self.set_fullscreen(id, false);
-        }
-    }
-
-    fn minimize_request(&mut self, _xwm: XwmId, window: X11Surface) {
-        if let Some(id) = self.x11_window(&window) {
-            self.set_minimized(id, true);
-        }
-    }
-
-    fn resize_request(&mut self, _xwm: XwmId, window: X11Surface, _button: u32, edge: ResizeEdge) {
-        if let Some((id, button)) = self.x11_grab(&window) {
-            let edge = match edge {
-                ResizeEdge::Top => xdg_toplevel::ResizeEdge::Top,
-                ResizeEdge::Bottom => xdg_toplevel::ResizeEdge::Bottom,
-                ResizeEdge::Left => xdg_toplevel::ResizeEdge::Left,
-                ResizeEdge::TopLeft => xdg_toplevel::ResizeEdge::TopLeft,
-                ResizeEdge::BottomLeft => xdg_toplevel::ResizeEdge::BottomLeft,
-                ResizeEdge::Right => xdg_toplevel::ResizeEdge::Right,
-                ResizeEdge::TopRight => xdg_toplevel::ResizeEdge::TopRight,
-                ResizeEdge::BottomRight => xdg_toplevel::ResizeEdge::BottomRight,
-            };
-            self.start_resize(id, edge.into(), button, SERIAL_COUNTER.next_serial());
-        }
-    }
-
-    fn move_request(&mut self, _xwm: XwmId, window: X11Surface, _button: u32) {
-        if let Some((id, button)) = self.x11_grab(&window) {
-            self.start_move(id, button, SERIAL_COUNTER.next_serial());
-        }
-    }
-
-    fn active_window_request(
-        &mut self,
-        _xwm: XwmId,
-        window: X11Surface,
-        _timestamp: u32,
-        currently_active: Option<X11Surface>,
-    ) {
-        let Some(id) = self.x11_window(&window) else {
+    fn x11_properties_changed(&mut self, x11: &X11Window, had: &wm::Properties) {
+        let Some(id) = self.x11_window(x11) else {
             return;
         };
-        let focused = self.focused().and_then(|id| self.shell.window(id));
-        let from_focused = currently_active
-            .is_some_and(|active| focused.is_some_and(|focused| focused.x11() == Some(&active)));
+        if x11.title() != had.title && self.shell.window(id).is_some_and(|window| window.mapped) {
+            self.notify(WindowChange::Title, id);
+        }
+        if x11.frameless() != had.frameless
+            && let Some(shown) = self.shell.window_mut(id)
+        {
+            shown.wants_frame = !x11.frameless();
+            self.apply_titlebar_rule(id);
+        }
+        if x11.transient_for() != had.transient_for {
+            let parent = self.x11_parent(x11);
+            if let Some(shown) = self.shell.window_mut(id) {
+                shown.x11_parent = parent;
+            }
+        }
+    }
+
+    fn x11_state_request(&mut self, window: XWindow, states: States, mask: States) {
+        let Some(x11) = self.known_x11(window) else {
+            return;
+        };
+        // A dialog's own say on whether it is modal is taken as it is.
+        if mask.contains(States::MODAL) {
+            x11.set_states(states, States::MODAL);
+        }
+        let Some(id) = self.x11_window(&x11) else {
+            return;
+        };
+        if mask.contains(States::MAXIMIZED) {
+            self.set_maximized(id, states.contains(States::MAXIMIZED));
+        }
+        if mask.contains(States::FULLSCREEN) {
+            self.set_fullscreen(id, states.contains(States::FULLSCREEN));
+        }
+        if mask.contains(States::DEMANDS_ATTENTION) && states.contains(States::DEMANDS_ATTENTION) {
+            self.want_attention(id);
+        }
+    }
+
+    fn x11_move_resize(&mut self, window: XWindow, edge: Option<Edge>) {
+        let Some((id, button)) = self.known_x11(window).and_then(|x11| self.x11_grab(&x11)) else {
+            return;
+        };
+        let Some(edge) = edge else {
+            self.start_move(id, button, SERIAL_COUNTER.next_serial());
+            return;
+        };
+        let edge = match edge {
+            Edge::Top => xdg_toplevel::ResizeEdge::Top,
+            Edge::Bottom => xdg_toplevel::ResizeEdge::Bottom,
+            Edge::Left => xdg_toplevel::ResizeEdge::Left,
+            Edge::TopLeft => xdg_toplevel::ResizeEdge::TopLeft,
+            Edge::BottomLeft => xdg_toplevel::ResizeEdge::BottomLeft,
+            Edge::Right => xdg_toplevel::ResizeEdge::Right,
+            Edge::TopRight => xdg_toplevel::ResizeEdge::TopRight,
+            Edge::BottomRight => xdg_toplevel::ResizeEdge::BottomRight,
+        };
+        self.start_resize(id, edge.into(), button, SERIAL_COUNTER.next_serial());
+    }
+
+    fn x11_activate(&mut self, window: XWindow, active: Option<XWindow>) {
+        let Some(id) = self.known_x11(window).and_then(|x11| self.x11_window(&x11)) else {
+            return;
+        };
+        let from_focused = active.is_some_and(|active| {
+            self.focused()
+                .and_then(|id| self.shell.window(id))
+                .and_then(Window::x11)
+                .is_some_and(|focused| focused.window_id() == active)
+        });
         if from_focused {
             self.focus(Some(id));
         } else {
@@ -762,75 +732,106 @@ impl XwmHandler for State {
         }
     }
 
-    // X11 apps read the clipboard whatever has the keyboard, as they would
-    // on X11, where nothing stops them.
-    fn allow_selection_access(&mut self, _xwm: XwmId, _selection: SelectionTarget) -> bool {
+    fn x11_serial_heard(&mut self, window: XWindow, serial: u64) {
+        let Some(xwayland) = &mut self.x11 else {
+            return;
+        };
+        xwayland
+            .surfaces_by_serial
+            .retain(|_, surface| surface.is_alive());
+        match xwayland.surfaces_by_serial.remove(&serial) {
+            Some(surface) => self.x11_matched(window, &surface),
+            None => {
+                xwayland.windows_by_serial.insert(serial, window);
+            }
+        }
+    }
+
+    /// A surface of Xwayland's was given `serial`: matched now if the
+    /// window manager heard it first. False when it is not above the last
+    /// one given, as every serial must be.
+    pub(crate) fn x11_serial_committed(&mut self, surface: &WlSurface, serial: u64) -> bool {
+        let Some(xwayland) = &mut self.x11 else {
+            return true;
+        };
+        if serial <= xwayland.last_serial {
+            return false;
+        }
+        xwayland.last_serial = serial;
+        match xwayland.windows_by_serial.remove(&serial) {
+            Some(window) => self.x11_matched(window, surface),
+            None => {
+                xwayland.surfaces_by_serial.insert(serial, surface.clone());
+            }
+        }
         true
     }
 
-    fn send_selection(
-        &mut self,
-        _xwm: XwmId,
-        selection: SelectionTarget,
-        mime_type: String,
-        fd: OwnedFd,
-    ) {
-        let sent = match selection {
-            SelectionTarget::Clipboard => {
-                request_data_device_client_selection(&self.seat, mime_type, fd)
-                    .map_err(|error| error.to_string())
-            }
-            SelectionTarget::Primary => request_primary_client_selection(&self.seat, mime_type, fd)
-                .map_err(|error| error.to_string()),
+    fn x11_matched(&mut self, window: XWindow, surface: &WlSurface) {
+        let Some(x11) = self.known_x11(window) else {
+            return;
         };
-        if let Err(error) = sent {
-            warn!("cannot hand an X11 app what is copied: {error}");
+        let hook =
+            compositor::add_pre_commit_hook::<State, _>(surface, move |state, _, surface| {
+                state.lay_x11_opaque_region(window, surface);
+            });
+        if let Some((before, hook)) = x11.set_surface(Some(surface.clone()), Some(hook)) {
+            compositor::remove_pre_commit_hook(&before, &hook);
+        }
+        if !x11.is_override_redirect() || self.x11_filled_output(&x11).is_some() {
+            self.add_x11_window(x11, surface);
         }
     }
 
-    fn new_selection(&mut self, _xwm: XwmId, selection: SelectionTarget, mime_types: Vec<String>) {
-        match selection {
-            SelectionTarget::Clipboard => {
-                set_data_device_selection(&self.display, &self.seat, mime_types, ());
-            }
-            SelectionTarget::Primary => {
-                set_primary_selection(&self.display, &self.seat, mime_types, ());
-            }
+    fn lay_x11_opaque_region(&self, window: XWindow, surface: &WlSurface) {
+        let Some(x11) = self.known_x11(window) else {
+            return;
+        };
+        let region = match x11.opaque_region() {
+            Opaque::Lay(rects) => Some(RegionAttributes {
+                rects: rects
+                    .into_iter()
+                    .map(|rect| (RectangleKind::Add, rect))
+                    .collect(),
+            }),
+            Opaque::Clear => None,
+            Opaque::Leave => return,
+        };
+        compositor::with_states(surface, |states| {
+            states
+                .cached_state
+                .get::<SurfaceAttributes>()
+                .pending()
+                .opaque_region = region;
+        });
+    }
+
+    fn x11_pid_found(&mut self, window: XWindow, pid: i32) {
+        let Some(x11) = self.known_x11(window) else {
+            return;
+        };
+        if !x11.set_found_pid(pid) {
+            return;
+        }
+        if let Some(id) = self.x11_window(&x11)
+            && self.focused() == Some(id)
+        {
+            self.prioritize(Some(id));
         }
     }
 
-    fn cleared_selection(&mut self, _xwm: XwmId, selection: SelectionTarget) {
-        match selection {
-            SelectionTarget::Clipboard => {
-                if current_data_device_selection_userdata(&self.seat).is_some() {
-                    clear_data_device_selection(&self.display, &self.seat);
-                }
-            }
-            SelectionTarget::Primary => {
-                if current_primary_selection_userdata(&self.seat).is_some() {
-                    clear_primary_selection(&self.display, &self.seat);
-                }
-            }
-        }
-    }
-
-    fn disconnected(&mut self, _xwm: XwmId) {
-        // Not from within its own window manager's events.
-        self.loop_handle.insert_idle(State::restart_xwayland);
-    }
-}
-
-impl State {
     pub(crate) fn offer_selection_to_x11(
         &mut self,
         target: SelectionTarget,
         mime_types: Option<Vec<String>>,
     ) {
-        let Some(wm) = self.x11.as_mut().and_then(|x11| x11.wm.as_mut()) else {
-            return;
-        };
-        if let Err(error) = wm.new_selection(target, mime_types) {
-            warn!("X11 apps are not offered what is copied: {error}");
+        let selection = selection_of(target);
+        self.copied_on_wayland.of(selection).clone_from(&mime_types);
+        if let Some(x11) = &self.x11 {
+            x11.shared.ask(Asked::Own {
+                selection,
+                mime_types,
+            });
         }
     }
 
@@ -840,16 +841,40 @@ impl State {
         mime_type: String,
         fd: OwnedFd,
     ) {
-        let Some(wm) = self.x11.as_mut().and_then(|x11| x11.wm.as_mut()) else {
-            return;
-        };
-        if let Err(error) = wm.send_selection(target, mime_type, fd) {
-            warn!("cannot read what an X11 app copied: {error}");
+        if let Some(x11) = &self.x11 {
+            x11.shared.ask(Asked::Read {
+                selection: selection_of(target),
+                mime_type,
+                fd,
+            });
         }
     }
 }
 
-fn set_cursor(wm: &mut X11Wm, theme: &str, size: u32, scale: f64) {
+fn selection_of(target: SelectionTarget) -> Selection {
+    match target {
+        SelectionTarget::Clipboard => Selection::Clipboard,
+        SelectionTarget::Primary => Selection::Primary,
+    }
+}
+
+impl Shell {
+    /// The X11 menu or tooltip at `point`, topmost first. A dragged icon
+    /// is never there, so what is under it gets the drop.
+    pub fn x11_menu_under(&self, point: Point<f64, Logical>) -> Option<SurfaceHit> {
+        self.x11_menus
+            .iter()
+            .rev()
+            .filter(|menu| menu.window_type() != Some(WindowType::Dnd))
+            .find_map(|menu| {
+                let at = menu.last_configure().loc;
+                let (surface, origin) = scene::under(&menu.wl_surface()?, point - at.to_f64(), at)?;
+                Some((surface, origin.to_f64()))
+            })
+    }
+}
+
+fn cursor(theme: &str, size: u32, scale: f64) -> Option<Asked> {
     let pixels = (f64::from(size) * scale).round() as u32;
     let theme = xcursor::CursorTheme::load(theme);
     let image = std::iter::once(CursorIcon::Default.name())
@@ -861,28 +886,21 @@ fn set_cursor(wm: &mut X11Wm, theme: &str, size: u32, scale: f64) {
             images
                 .into_iter()
                 .min_by_key(|image| image.size.abs_diff(pixels))
-        });
-    let Some(image) = image else {
-        return;
-    };
-    let (Ok(width), Ok(height), Ok(x), Ok(y)) = (
-        u16::try_from(image.width),
-        u16::try_from(image.height),
-        u16::try_from(image.xhot),
-        u16::try_from(image.yhot),
-    ) else {
-        return;
-    };
-    if let Err(error) = wm.set_cursor(
-        &image.pixels_rgba,
-        Size::from((width, height)),
-        Point::from((x, y)),
-    ) {
-        warn!("X11 windows have no cursor of their own: {error}");
-    }
+        })?;
+    Some(Asked::Cursor {
+        width: u16::try_from(image.width).ok()?,
+        height: u16::try_from(image.height).ok()?,
+        hotspot: (
+            u16::try_from(image.xhot).ok()?,
+            u16::try_from(image.yhot).ok()?,
+        ),
+        // Premultiplied ARGB in this machine's order, as the server takes
+        // a cursor's pixels.
+        pixels: image.pixels_argb,
+    })
 }
 
-fn set_xsettings(wm: &mut X11Wm, scale: f64) {
+fn xsettings(scale: f64) -> Asked {
     // GTK scales its windows by a whole number only, and its text by the
     // rest.
     let whole = scale.floor().max(1.0);
@@ -892,114 +910,31 @@ fn set_xsettings(wm: &mut X11Wm, scale: f64) {
         ("Gdk/WindowScalingFactor", whole as i32),
         ("Gdk/UnscaledDPI", dpi(DPI * scale / whole)),
     ];
-    let settings = settings
-        .into_iter()
-        .map(|(name, value)| (name.to_owned(), value.into()));
-    if let Err(error) = wm.set_xsettings(settings) {
-        warn!("X11 apps are not told their scale: {error}");
-    }
+    Asked::Settings(
+        settings
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), Setting::from(value)))
+            .collect(),
+    )
 }
 
-fn make_sockets_directory() -> std::io::Result<()> {
-    if !Path::new(SOCKETS).is_dir() {
-        fs::create_dir_all(SOCKETS)?;
-        fs::set_permissions(SOCKETS, fs::Permissions::from_mode(0o1777))?;
-    }
-    Ok(())
-}
+#[cfg(test)]
+mod tests {
+    use super::xsettings;
+    use crate::xwayland::wm::{Asked, Setting};
 
-#[derive(Debug, thiserror::Error)]
-enum ReadError {
-    #[error(transparent)]
-    Connect(#[from] x11rb::errors::ConnectError),
-    #[error(transparent)]
-    Connection(#[from] x11rb::errors::ConnectionError),
-    #[error(transparent)]
-    Reply(#[from] x11rb::errors::ReplyError),
-}
-
-fn read(name: &str, told: &channel::Sender<Heard>) -> Result<(), ReadError> {
-    let (connection, _) = x11rb::connect(Some(name))?;
-    let connection = Arc::new(connection);
-    let atom = |name: &[u8]| -> Result<u32, ReadError> {
-        Ok(connection.intern_atom(false, name)?.reply()?.atom)
-    };
-    let atoms = Atoms {
-        protocols: atom(b"WM_PROTOCOLS")?,
-        take_focus: atom(b"WM_TAKE_FOCUS")?,
-        icon: atom(b"_NET_WM_ICON")?,
-    };
-    let (reading, asked) = mpsc::channel();
-    if told
-        .send(Heard::Connected(Arc::clone(&connection), atoms, reading))
-        .is_err()
-    {
-        return Ok(());
-    }
-    for lookup in asked {
-        let heard = match lookup {
-            Lookup::Icon(window) => {
-                let icon = connection
-                    .get_property(
-                        false,
-                        window,
-                        atoms.icon,
-                        AtomEnum::CARDINAL,
-                        0,
-                        u32::MAX / 4,
-                    )?
-                    .reply()
-                    .ok()
-                    .and_then(|icon| largest_icon(&icon.value32()?.collect::<Vec<u32>>()));
-                Heard::Icon(window, icon)
-            }
-            Lookup::Pid(window) => {
-                let client = ClientIdSpec {
-                    client: window,
-                    mask: ClientIdMask::LOCAL_CLIENT_PID,
-                };
-                // A server without X-Resource leaves the client's own say.
-                let pid = connection
-                    .res_query_client_ids(&[client])
-                    .ok()
-                    .and_then(|cookie| cookie.reply().ok())
-                    .and_then(|reply| reply.ids.first()?.value.first().copied())
-                    .filter(|&pid| pid != 0)
-                    .and_then(|pid| i32::try_from(pid).ok());
-                Heard::Pid(window, pid)
-            }
+    #[test]
+    fn a_scale_of_one_and_a_half_is_told_as_dpi_and_a_whole_factor() {
+        let Asked::Settings(settings) = xsettings(1.5) else {
+            panic!("settings");
         };
-        if told.send(heard).is_err() {
-            return Ok(());
-        }
+        assert_eq!(
+            settings,
+            [
+                ("Xft/DPI".to_owned(), Setting::Integer(147_456)),
+                ("Gdk/WindowScalingFactor".to_owned(), Setting::Integer(1)),
+                ("Gdk/UnscaledDPI".to_owned(), Setting::Integer(147_456)),
+            ]
+        );
     }
-    Ok(())
-}
-
-fn largest_icon(numbers: &[u32]) -> Option<Image> {
-    let mut icons = Vec::new();
-    let mut rest = numbers;
-    while let [width, height, after @ ..] = rest {
-        let count = usize::try_from(width.checked_mul(*height)?).ok()?;
-        let pixels = after.get(..count)?;
-        icons.push((*width, *height, pixels));
-        rest = &after[count..];
-    }
-    let (width, height, pixels) = icons
-        .into_iter()
-        .filter(|&(width, height, _)| width > 0 && width <= LARGEST_ICON && height <= LARGEST_ICON)
-        .max_by_key(|&(width, height, _)| width * height)?;
-    let pixels = pixels
-        .iter()
-        .flat_map(|&argb| {
-            let [alpha, red, green, blue] = argb.to_be_bytes();
-            let times = |channel: u8| (u16::from(channel) * u16::from(alpha) / 255) as u8;
-            [times(red), times(green), times(blue), alpha]
-        })
-        .collect();
-    Some(Image {
-        width,
-        height,
-        pixels,
-    })
 }

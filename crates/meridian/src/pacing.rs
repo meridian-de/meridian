@@ -155,12 +155,8 @@ impl State {
             let flags = |_: &WlSurface, _: &SurfaceData| wp_presentation_feedback::Kind::empty();
             let mut feedback = OutputPresentationFeedback::new(&output);
             for window in windows() {
-                window
-                    .surface
-                    .send_frame(&output, time, Some(Duration::ZERO), on_output);
-                window
-                    .surface
-                    .take_presentation_feedback(&mut feedback, on_output, flags);
+                window.send_frame(&output, time, Some(Duration::ZERO), on_output);
+                window.take_presentation_feedback(&mut feedback, on_output, flags);
             }
             feedback.discarded();
         }

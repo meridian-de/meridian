@@ -46,7 +46,7 @@ udev = "0.9"
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["unstable"] }
 wayland-scanner.workspace = true
-x11rb = { version = "0.13", features = ["res"] }
+x11rb = { version = "0.13", features = ["composite", "render", "res", "xfixes"] }
 xcursor = "0.3"
 
 [build-dependencies]
@@ -61,7 +61,6 @@ features = [
     "desktop",
     "renderer_gl",
     "wayland_frontend",
-    "xwayland",
 ]
 
 [dev-dependencies]
