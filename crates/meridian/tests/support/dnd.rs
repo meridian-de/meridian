@@ -53,7 +53,10 @@ pub enum Dragged {
     Cancelled,
 }
 
-fn beside(surface: &WlSurface) -> (Connection, EventQueue<Dragging>, GlobalList, WlDataDevice) {
+fn beside(
+    surface: &WlSurface,
+    version: u32,
+) -> (Connection, EventQueue<Dragging>, GlobalList, WlDataDevice) {
     let backend = surface
         .backend()
         .upgrade()
@@ -62,7 +65,7 @@ fn beside(surface: &WlSurface) -> (Connection, EventQueue<Dragging>, GlobalList,
     let (globals, queue) = registry_queue_init::<Dragging>(&connection).expect("the globals");
     let handle = queue.handle();
     let manager: WlDataDeviceManager = globals
-        .bind(&handle, 3..=3, ())
+        .bind(&handle, version..=version, ())
         .expect("wl_data_device_manager");
     let seat: WlSeat = globals.bind(&handle, 1..=1, ()).expect("wl_seat");
     let device = manager.get_data_device(&seat, &handle, ());
@@ -97,12 +100,43 @@ fn run(
 
 /// Takes the text dropped on a window.
 pub fn accept(surface: &WlSurface) -> Listener<Dragged> {
+    accept_as(surface, 3)
+}
+
+/// Takes the text dropped on a window, as a client of the data device of
+/// `version` does: one older than 3 knows no drag actions.
+pub fn accept_as(surface: &WlSurface, version: u32) -> Listener<Dragged> {
     let turns = Turns::of(surface).clone();
     let (connection, queue, _, _) = {
         let _turn = turns.hold();
-        beside(surface)
+        beside(surface, version)
     };
     run(turns, connection, queue, None)
+}
+
+/// Starts dragging text from a window, as the press with this serial asks,
+/// and destroys the drag's source at once.
+pub fn drag_and_destroy(surface: &WlSurface, serial: u32) {
+    let turns = Turns::of(surface).clone();
+    let _turn = turns.hold();
+    let (connection, mut queue, globals, device) = beside(surface, 3);
+    let handle = queue.handle();
+    let manager: WlDataDeviceManager = globals
+        .bind(&handle, 3..=3, ())
+        .expect("wl_data_device_manager");
+    let source = manager.create_data_source(&handle, ());
+    source.offer(TEXT.to_owned());
+    source.set_actions(DndAction::Copy);
+    device.start_drag(Some(&source), surface, None, serial);
+    source.destroy();
+    let mut dragging = Dragging {
+        connection,
+        heard: mpsc::channel().0,
+        text: None,
+        offer: None,
+        done: false,
+    };
+    queue.roundtrip(&mut dragging).expect("the requests taken");
 }
 
 /// Starts dragging text from a window, as the press with this serial asks;
@@ -144,7 +178,7 @@ fn start(
 ) -> Listener<Dragged> {
     let turns = Turns::of(surface).clone();
     let turn = turns.hold();
-    let (connection, queue, globals, device) = beside(surface);
+    let (connection, queue, globals, device) = beside(surface, 3);
     let handle = queue.handle();
     let manager: WlDataDeviceManager = globals
         .bind(&handle, 3..=3, ())
@@ -251,7 +285,9 @@ impl Dispatch<WlDataDevice, ()> for Dragging {
                 ..
             } => {
                 offer.accept(serial, Some(TEXT.to_owned()));
-                offer.set_actions(DndAction::Copy, DndAction::Copy);
+                if offer.version() >= 3 {
+                    offer.set_actions(DndAction::Copy, DndAction::Copy);
+                }
                 dragging.offer = Some(offer);
                 let _ = dragging.connection.flush();
                 dragging.hear(Dragged::Entered);
@@ -264,7 +300,9 @@ impl Dispatch<WlDataDevice, ()> for Dragging {
             wl_data_device::Event::Drop => {
                 if let Some(offer) = dragging.offer.take() {
                     let text = dragging.read(&offer);
-                    offer.finish();
+                    if offer.version() >= 3 {
+                        offer.finish();
+                    }
                     offer.destroy();
                     let _ = dragging.connection.flush();
                     dragging.hear(Dragged::Dropped(text));

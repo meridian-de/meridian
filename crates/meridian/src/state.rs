@@ -61,11 +61,6 @@ use smithay::{
         presentation::Refresh,
         relative_pointer::RelativePointerManagerState,
         security_context::{SecurityContext, SecurityContextState},
-        selection::{
-            data_device::DataDeviceState, ext_data_control::DataControlState,
-            primary_selection::PrimarySelectionState,
-            wlr_data_control::DataControlState as WlrDataControlState,
-        },
         session_lock::SessionLockManagerState,
         shell::{
             wlr_layer::WlrLayerShellState,
@@ -162,8 +157,6 @@ pub struct State {
     pub workspace_scroll: f64,
     pub(crate) swipe: Option<crate::gestures::Swipe>,
     pub(crate) pinch: Option<crate::gestures::Pinch>,
-    /// How the drag under way ends.
-    pub drag_ending: Option<std::sync::Arc<crate::root_drop::Ending>>,
     /// Toplevel drags clients made, and the one whose drag is on.
     pub toplevel_drags: Vec<XdgToplevelDragV1>,
     pub carried: Option<XdgToplevelDragV1>,
@@ -190,8 +183,6 @@ pub struct State {
     pub sounds: bool,
     /// Running X11 apps, unless the config leaves them out.
     pub x11: Option<Xwayland>,
-    /// What Wayland apps copied, offered to each Xwayland as it starts.
-    pub copied_on_wayland: crate::x11::Copied,
     /// Following the session's settings, unless they are fixed.
     pub settings: Option<Watcher>,
     pub waits: Waits,
@@ -234,13 +225,7 @@ pub struct State {
     pub tablets: Tablets,
     pub _security_context_state: SecurityContextState,
     pub _virtual_keyboard_state: VirtualKeyboardManagerState,
-    pub data_device_state: DataDeviceState,
-    pub primary_selection_state: PrimarySelectionState,
-    /// Reads and sets the clipboard without a focused surface, as the
-    /// portal does.
-    pub data_control_state: DataControlState,
-    /// The same, for clipboard managers that predate ext-data-control.
-    pub wlr_data_control_state: WlrDataControlState,
+    pub selections: crate::selection::Selections,
     pub xdg_activation_state: XdgActivationState,
     pub xdg_foreign_state: XdgForeignState,
     pub layer_shell_state: WlrLayerShellState,
@@ -633,7 +618,7 @@ impl State {
             })
             .map_err(|error| anyhow::anyhow!("listening for wallpapers: {error}"))?;
 
-        let primary_selection_state = PrimarySelectionState::new::<Self>(&dh);
+        crate::selection::create_globals(&dh);
         glass::create_global(&dh);
         hdr::create_global(&dh);
         crate::color::management::create_global(&dh);
@@ -670,18 +655,7 @@ impl State {
             _xdg_dialog_state: XdgDialogState::new::<Self>(&dh),
             shm_state: ShmState::new::<Self>(&dh, Vec::new()),
             _output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&dh),
-            data_device_state: DataDeviceState::new::<Self>(&dh),
-            data_control_state: DataControlState::new::<Self, _>(
-                &dh,
-                Some(&primary_selection_state),
-                unsandboxed,
-            ),
-            wlr_data_control_state: WlrDataControlState::new::<Self, _>(
-                &dh,
-                Some(&primary_selection_state),
-                unsandboxed,
-            ),
-            primary_selection_state,
+            selections: crate::selection::Selections::default(),
             toplevels: Toplevels::new(&dh),
             dock: Dock::new(&dh),
             _toplevel_icons: XdgToplevelIconManager::new::<Self>(&dh),
@@ -731,7 +705,6 @@ impl State {
             workspace_scroll: 0.0,
             swipe: None,
             pinch: None,
-            drag_ending: None,
             toplevel_drags: Vec::new(),
             carried: None,
             socket_name,
@@ -747,7 +720,6 @@ impl State {
             session: None,
             sounds: config.sounds,
             x11: None,
-            copied_on_wayland: crate::x11::Copied::default(),
             settings: None,
             waits: Waits::default(),
             subscribers: Vec::new(),

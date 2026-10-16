@@ -16,7 +16,7 @@ use support::{
     BACKGROUND, BLUE, Heard, RED, Session, Solid, assert_color, close_to,
     dnd::{self, Dragged, ICON},
     handoff,
-    heard::Shell,
+    heard::{Pointing, Shell},
     sandbox::{APP_ID, ENGINE, INSTANCE_ID, Sandbox, globals},
     solid::{Layered, Running},
     toplevels::{Dock, Told},
@@ -321,6 +321,15 @@ fn text_dragged_from_one_window_drops_on_another() {
         *heard == Dragged::Dropped("meridian-drag".to_owned())
     });
     dragging.wait_for("the drag finishing", |heard| *heard == Dragged::Finished);
+    // Done with its offer, the target is still connected.
+    session.settle();
+    assert!(
+        session
+            .windows()
+            .iter()
+            .any(|window| window.id == target_id),
+        "the target was disconnected"
+    );
 }
 
 #[test]
@@ -520,6 +529,63 @@ fn a_drag_let_go_over_a_window_that_takes_none_is_cancelled() {
     session.settle();
     pointer(&session, PointerAction::Release(BTN_LEFT));
     dragging.wait_for("the drag cancelled", |heard| *heard == Dragged::Cancelled);
+}
+
+#[test]
+fn a_drop_on_a_window_too_old_for_drag_actions_finishes_once_read() {
+    let session = Session::start();
+    let [(source, source_id), (target, target_id)] = side_by_side(&session);
+    session.settle();
+    let dropped = dnd::accept_as(&surface(&target), 2);
+    let dragging = start_drag(&session, &source, source_id, None);
+    pointer_to(&session, center(&session, target_id));
+    dropped.wait_for("the drag over the target", |heard| {
+        *heard == Dragged::Entered
+    });
+    session.settle();
+    pointer(&session, PointerAction::Release(BTN_LEFT));
+    dropped.wait_for("the drop", |heard| {
+        *heard == Dragged::Dropped("meridian-drag".to_owned())
+    });
+    dragging.wait_for("the drag finishing", |heard| *heard == Dragged::Finished);
+}
+
+#[test]
+fn a_drag_whose_source_is_destroyed_ends() {
+    let session = Session::start();
+    let rgb = |[r, g, b]: [u8; 3]| u32::from_be_bytes([0, r, g, b]);
+    let [(source, source_id), (target, target_id)] =
+        [("alpha", RED, 60), ("beta", BLUE, 500)].map(|(app_id, color, x)| {
+            let (client, window) =
+                session.open_window(Solid::new(app_id, rgb(color)).hearing_pointer());
+            session.move_window(window.id, x, 100);
+            (client, window.id)
+        });
+    session.settle();
+    let dropped = dnd::accept(&surface(&target));
+    pointer_to(&session, center(&session, source_id));
+    let mark = source.heard().mark();
+    pointer(&session, PointerAction::Press(BTN_LEFT));
+    let Heard::Pressed { serial } = source.heard().wait_since(mark, "the press", |heard| {
+        matches!(heard, Heard::Pressed { .. })
+    }) else {
+        unreachable!()
+    };
+    dnd::drag_and_destroy(&surface(&source), serial);
+    session.settle();
+    let mark = target.heard().mark();
+    pointer_to(&session, center(&session, target_id));
+    target
+        .heard()
+        .wait_since(mark, "the pointer over the other window", |heard| {
+            matches!(heard, Heard::Pointer(Pointing::Motion(..)))
+        });
+    pointer(&session, PointerAction::Release(BTN_LEFT));
+    session.settle();
+    assert!(
+        !dropped.heard().contains(&Dragged::Entered),
+        "the drag went on over the other window"
+    );
 }
 
 #[test]

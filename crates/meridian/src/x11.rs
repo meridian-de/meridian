@@ -10,7 +10,7 @@
 use std::{
     collections::HashMap,
     fs,
-    os::fd::OwnedFd,
+    os::fd::{AsFd, OwnedFd},
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -26,20 +26,7 @@ use smithay::{
         wayland_server::{Client, Resource, protocol::wl_surface::WlSurface},
     },
     utils::{Logical, Point, SERIAL_COUNTER, Size},
-    wayland::{
-        compositor::{self, RectangleKind, RegionAttributes, SurfaceAttributes, SurfaceData},
-        selection::{
-            SelectionTarget,
-            data_device::{
-                clear_data_device_selection, current_data_device_selection_userdata,
-                request_data_device_client_selection, set_data_device_selection,
-            },
-            primary_selection::{
-                clear_primary_selection, current_primary_selection_userdata,
-                request_primary_client_selection, set_primary_selection,
-            },
-        },
-    },
+    wayland::compositor::{self, RectangleKind, RegionAttributes, SurfaceAttributes, SurfaceData},
 };
 use tracing::{info, warn};
 use x11rb::protocol::xproto::Window as XWindow;
@@ -76,22 +63,6 @@ pub struct Xwayland {
     /// The icon each X11 window set itself, as Wine gives a program's
     /// windows the one in its executable.
     pub icons: HashMap<XWindow, Arc<Image>>,
-}
-
-/// The types of what Wayland apps copied, by selection.
-#[derive(Debug, Default)]
-pub struct Copied {
-    clipboard: Option<Vec<String>>,
-    primary: Option<Vec<String>>,
-}
-
-impl Copied {
-    fn of(&mut self, selection: Selection) -> &mut Option<Vec<String>> {
-        match selection {
-            Selection::Clipboard => &mut self.clipboard,
-            Selection::Primary => &mut self.primary,
-        }
-    }
 }
 
 impl Xwayland {
@@ -224,7 +195,7 @@ impl State {
         x11.shared.ask(xsettings(scale));
         // What was copied before it ran.
         for selection in [Selection::Clipboard, Selection::Primary] {
-            if let Some(mime_types) = self.copied_on_wayland.of(selection).clone() {
+            if let Some(mime_types) = self.selections.client_mime_types(selection) {
                 x11.shared.ask(Asked::Own {
                     selection,
                     mime_types: Some(mime_types),
@@ -403,6 +374,10 @@ impl State {
         }
         self.shell.x11_menus.clear();
         drop(x11);
+        // What its apps copied went with them.
+        for selection in [Selection::Clipboard, Selection::Primary] {
+            self.x11_clear_selection(selection);
+        }
         if soon {
             warn!("no X11 apps: Xwayland ended soon after it started");
             return;
@@ -493,56 +468,17 @@ impl State {
                 }
             }
             Heard::Pid(window, pid) => self.x11_pid_found(window, pid),
-            Heard::Offered(selection, mime_types) => self.x11_offered(selection, mime_types),
-            Heard::Cleared(selection) => self.x11_cleared(selection),
+            Heard::Offered(selection, mime_types) => self.x11_set_selection(selection, mime_types),
+            Heard::Cleared(selection) => self.x11_clear_selection(selection),
             Heard::Wanted {
                 selection,
                 mime_type,
                 fd,
-            } => self.x11_wanted(selection, mime_type, fd),
+            } => self.send_selection_to_x11(selection, mime_type, fd.as_fd()),
             // Not from within its own window manager's events.
             Heard::Gone => {
                 self.loop_handle.insert_idle(State::restart_xwayland);
             }
-        }
-    }
-
-    fn x11_offered(&mut self, selection: Selection, mime_types: Vec<String>) {
-        *self.copied_on_wayland.of(selection) = None;
-        match selection {
-            Selection::Clipboard => {
-                set_data_device_selection(&self.display, &self.seat, mime_types, ());
-            }
-            Selection::Primary => {
-                set_primary_selection(&self.display, &self.seat, mime_types, ());
-            }
-        }
-    }
-
-    fn x11_cleared(&mut self, selection: Selection) {
-        match selection {
-            Selection::Clipboard => {
-                if current_data_device_selection_userdata(&self.seat).is_some() {
-                    clear_data_device_selection(&self.display, &self.seat);
-                }
-            }
-            Selection::Primary => {
-                if current_primary_selection_userdata(&self.seat).is_some() {
-                    clear_primary_selection(&self.display, &self.seat);
-                }
-            }
-        }
-    }
-
-    fn x11_wanted(&mut self, selection: Selection, mime_type: String, fd: OwnedFd) {
-        let sent = match selection {
-            Selection::Clipboard => request_data_device_client_selection(&self.seat, mime_type, fd)
-                .map_err(|error| error.to_string()),
-            Selection::Primary => request_primary_client_selection(&self.seat, mime_type, fd)
-                .map_err(|error| error.to_string()),
-        };
-        if let Err(error) = sent {
-            warn!("cannot hand an X11 app what is copied: {error}");
         }
     }
 
@@ -822,11 +758,9 @@ impl State {
 
     pub(crate) fn offer_selection_to_x11(
         &mut self,
-        target: SelectionTarget,
+        selection: Selection,
         mime_types: Option<Vec<String>>,
     ) {
-        let selection = selection_of(target);
-        self.copied_on_wayland.of(selection).clone_from(&mime_types);
         if let Some(x11) = &self.x11 {
             x11.shared.ask(Asked::Own {
                 selection,
@@ -837,24 +771,17 @@ impl State {
 
     pub(crate) fn read_x11_selection(
         &mut self,
-        target: SelectionTarget,
+        selection: Selection,
         mime_type: String,
         fd: OwnedFd,
     ) {
         if let Some(x11) = &self.x11 {
             x11.shared.ask(Asked::Read {
-                selection: selection_of(target),
+                selection,
                 mime_type,
                 fd,
             });
         }
-    }
-}
-
-fn selection_of(target: SelectionTarget) -> Selection {
-    match target {
-        SelectionTarget::Clipboard => Selection::Clipboard,
-        SelectionTarget::Primary => Selection::Primary,
     }
 }
 

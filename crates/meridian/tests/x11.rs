@@ -636,6 +636,80 @@ fn what_an_x11_app_copies_reaches_wayland_apps() {
 }
 
 #[test]
+fn what_a_wayland_app_copied_leaves_the_x11_clipboard_when_it_quits() {
+    let session = Session::builder().x11().start();
+    let copier = Copier::new(session.compositor());
+    copier.copy("copied on Wayland");
+    let targets = || {
+        x11_tool(
+            &session,
+            "xclip",
+            &["-o", "-selection", "clipboard", "-t", "TARGETS"],
+        )
+    };
+    wait_until("the text offered to X11 apps", || {
+        targets().contains("UTF8_STRING")
+    });
+    drop(copier);
+    wait_until("nothing offered to X11 apps", || targets().is_empty());
+}
+
+fn kill_xwayland(session: &Session) {
+    let display = session
+        .compositor()
+        .x11_display()
+        .unwrap()
+        .trim_start_matches(':');
+    let socket = format!("/tmp/.X11-unix/X{display}");
+    let unix = fs::read_to_string("/proc/net/unix").unwrap();
+    let inodes: Vec<String> = unix
+        .lines()
+        .filter(|line| line.ends_with(&socket))
+        .filter_map(|line| line.split_whitespace().nth(6).map(str::to_owned))
+        .collect();
+    let holds_socket = |pid: &str| {
+        fs::read_dir(format!("/proc/{pid}/fd")).is_ok_and(|fds| {
+            fds.flatten().any(|fd| {
+                fs::read_link(fd.path()).is_ok_and(|link| {
+                    inodes
+                        .iter()
+                        .any(|inode| link.to_string_lossy() == format!("socket:[{inode}]"))
+                })
+            })
+        })
+    };
+    let xwayland = fs::read_dir("/proc")
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .find(|pid| {
+            fs::read_to_string(format!("/proc/{pid}/comm"))
+                .is_ok_and(|comm| comm.trim() == "Xwayland")
+                && holds_socket(pid)
+        })
+        .expect("the session's Xwayland");
+    let pid = rustix::process::Pid::from_raw(xwayland.parse().unwrap()).unwrap();
+    rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
+}
+
+#[test]
+fn what_x11_apps_copied_goes_when_xwayland_ends() {
+    let session = Session::builder().x11().start();
+    let reader = Controller::new(session.compositor().connect());
+    copy_on_x11(&session, "copied on X11");
+    reader.heard().wait_for("the text copied on X11", |held| {
+        *held == Held::Clipboard(Some("copied on X11".to_owned()))
+    });
+    let mark = reader.heard().mark();
+    kill_xwayland(&session);
+    reader
+        .heard()
+        .wait_since(mark, "the clipboard emptied", |held| {
+            *held == Held::Clipboard(None)
+        });
+}
+
+#[test]
 fn a_large_copy_crosses_from_x11_in_chunks() {
     let session = Session::builder().x11().start();
     let reader = Controller::new(session.compositor().connect());

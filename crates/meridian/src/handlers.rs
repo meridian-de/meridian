@@ -3,8 +3,6 @@
 use std::{
     cell::RefCell,
     collections::VecDeque,
-    os::fd::OwnedFd,
-    sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
@@ -16,7 +14,6 @@ use smithay::{
     },
     input::{
         Seat, SeatHandler, SeatState,
-        dnd::{DnDGrab, DndGrabHandler, DndTarget, GrabType, Source},
         keyboard::LedState,
         pointer::{CursorImageStatus, Focus},
     },
@@ -43,20 +40,6 @@ use smithay::{
         },
         dmabuf::get_dmabuf,
         output::OutputHandler,
-        selection::{
-            SelectionHandler, SelectionSource, SelectionTarget,
-            data_device::{
-                DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler, set_data_device_focus,
-            },
-            ext_data_control::{DataControlHandler, DataControlState},
-            primary_selection::{
-                PrimarySelectionHandler, PrimarySelectionState, set_primary_focus,
-            },
-            wlr_data_control::{
-                DataControlHandler as WlrDataControlHandler,
-                DataControlState as WlrDataControlState,
-            },
-        },
         shell::{
             wlr_layer::KeyboardInteractivity,
             xdg::{
@@ -79,10 +62,9 @@ use crate::{
     control::WindowChange,
     glass::glass_of,
     layers::layer_location,
-    root_drop::RootDrop,
     scene,
     shell::output_area,
-    state::{ClientState, DragIcon, Leaving, State},
+    state::{ClientState, Leaving, State},
     window::WindowId,
 };
 
@@ -197,148 +179,12 @@ impl SeatHandler for State {
         self.backend.update_leds(leds);
     }
 
-    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
+    fn focus_changed(&mut self, _seat: &Seat<Self>, focused: Option<&WlSurface>) {
         self.text_input_focus(focused);
         let client = focused.and_then(|surface| self.display.get_client(surface.id()).ok());
-        set_data_device_focus(&self.display, seat, client.clone());
-        set_primary_focus(&self.display, seat, client);
+        self.selection_focus(client.map(|client| client.id()));
         self.focus_x11(focused);
         self.shortcuts_follow_focus(focused);
-    }
-}
-
-impl SelectionHandler for State {
-    type SelectionUserData = ();
-
-    fn new_selection(
-        &mut self,
-        target: SelectionTarget,
-        source: Option<SelectionSource>,
-        _seat: Seat<Self>,
-    ) {
-        self.offer_selection_to_x11(target, source.map(|source| source.mime_types()));
-    }
-
-    fn send_selection(
-        &mut self,
-        target: SelectionTarget,
-        mime_type: String,
-        fd: OwnedFd,
-        _seat: Seat<Self>,
-        _user_data: &(),
-    ) {
-        self.read_x11_selection(target, mime_type, fd);
-    }
-}
-
-impl DataDeviceHandler for State {
-    fn data_device_state(&mut self) -> &mut DataDeviceState {
-        &mut self.data_device_state
-    }
-}
-
-impl PrimarySelectionHandler for State {
-    fn primary_selection_state(&mut self) -> &mut PrimarySelectionState {
-        &mut self.primary_selection_state
-    }
-}
-
-impl DataControlHandler for State {
-    fn data_control_state(&mut self) -> &mut DataControlState {
-        &mut self.data_control_state
-    }
-}
-
-impl WlrDataControlHandler for State {
-    fn data_control_state(&mut self) -> &mut WlrDataControlState {
-        &mut self.wlr_data_control_state
-    }
-}
-
-impl DndGrabHandler for State {
-    fn dropped(
-        &mut self,
-        _target: Option<DndTarget<'_, Self>>,
-        validated: bool,
-        _seat: Seat<Self>,
-        _location: Point<f64, Logical>,
-    ) {
-        let taken = self.drag_ending.as_ref().is_some_and(|ending| {
-            (validated && ending.accepted.load(Ordering::Relaxed))
-                || ending.taken.load(Ordering::Relaxed)
-        });
-        if !taken {
-            self.play_drag_icon_leaving();
-        }
-        self.shell.drag_icon = None;
-        self.shell.drag_finger = None;
-        self.drag_ending = None;
-        self.carried = None;
-    }
-
-    fn cancelled(&mut self, _seat: Seat<Self>, _location: Point<f64, Logical>) {
-        self.play_drag_icon_leaving();
-        self.shell.drag_icon = None;
-        self.shell.drag_finger = None;
-        self.drag_ending = None;
-        self.carried = None;
-    }
-}
-
-impl WaylandDndGrabHandler for State {
-    fn dnd_requested<S: Source>(
-        &mut self,
-        source: S,
-        icon: Option<WlSurface>,
-        seat: Seat<Self>,
-        serial: Serial,
-        grab: GrabType,
-    ) {
-        // Taken by the pointer or a finger, from where it went down.
-        let start = match grab {
-            GrabType::Pointer => seat
-                .get_pointer()
-                .and_then(|pointer| pointer.grab_start_data())
-                .map(|start| (start.location, None)),
-            GrabType::Touch => seat
-                .get_touch()
-                .and_then(|touch| touch.grab_start_data())
-                .map(|start| (start.location, Some(start))),
-        };
-        let Some((from, touch_start)) = start else {
-            source.cancel();
-            return;
-        };
-        let thrown_away = source.metadata().is_some_and(|offered| {
-            offered
-                .mime_types
-                .iter()
-                .any(|mime_type| mime_type == meridian_motion::THROWN_AWAY)
-        });
-        self.shell.drag_icon = icon.map(|surface| DragIcon {
-            surface,
-            offset: Point::default(),
-            home: (!thrown_away).then_some(from),
-        });
-        self.shell.drag_finger = touch_start.as_ref().map(|start| (start.slot, from));
-        // The drag holds the pointer now, not the menus it came out of.
-        self.menu_press = None;
-        if let Some(source) = (&source as &dyn std::any::Any).downcast_ref::<smithay::reexports::wayland_server::protocol::wl_data_source::WlDataSource>() {
-            self.carry_with(source);
-        }
-        let (source, ending) = RootDrop::new(source);
-        self.drag_ending = Some(ending);
-        if let Some(start) = touch_start {
-            if let Some(touch) = seat.get_touch() {
-                let grab = DnDGrab::new_touch(&self.display, start, source, seat);
-                touch.set_grab(self, grab, serial);
-            }
-        } else if let Some(pointer) = seat.get_pointer()
-            && let Some(start) = pointer.grab_start_data()
-        {
-            let grab = DnDGrab::new_pointer(&self.display, start, source, seat);
-            pointer.set_grab(self, grab, serial, Focus::Keep);
-        }
     }
 }
 
@@ -622,7 +468,7 @@ impl XdgForeignHandler for State {
 }
 
 impl State {
-    fn play_drag_icon_leaving(&mut self) {
+    pub(crate) fn play_drag_icon_leaving(&mut self) {
         let Some(icon) = self.shell.drag_icon.take() else {
             return;
         };
