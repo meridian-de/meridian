@@ -25,7 +25,7 @@ use smithay::utils::{Buffer, Physical, Point, Rectangle, Size, Transform};
 
 pub use damage::{Drawn, Tracker};
 pub(crate) use draw::{affine, instances, projection, sampling_matrix, texture_matrix};
-pub use draw::{draw, draw_into, pass};
+pub use draw::{draw, draw_into, pass, pass_over};
 pub use pixels::Pixels;
 pub use surface::{
     Held, View, bbox, committed, elements as surface_elements, hides, id as surface_id,

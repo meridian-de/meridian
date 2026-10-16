@@ -86,6 +86,23 @@ pub fn pass<P: Params>(
     target: &Texture,
 ) -> Result<Ended, VulkanError> {
     let (width, height) = target.size();
+    let whole = Rectangle::from_size(Size::from((width.cast_signed(), height.cast_signed())));
+    pass_over(renderer, shader, params, from, target, &[whole])
+}
+
+/// The same pass drawing only `rects` of `target`, the rest of it kept.
+///
+/// # Errors
+/// When the GPU fails to take the draw.
+pub fn pass_over<P: Params>(
+    renderer: &mut Renderer,
+    shader: &'static Shader,
+    params: &P,
+    from: Option<&Texture>,
+    target: &Texture,
+    rects: &[Rectangle<i32, Physical>],
+) -> Result<Ended, VulkanError> {
+    let (width, height) = target.size();
     let size = Size::from((width.cast_signed(), height.cast_signed()));
     let whole = Rectangle::from_size(size);
     let tex_matrix = match from {
@@ -106,7 +123,7 @@ pub fn pass<P: Params>(
             Transform::Normal,
         ),
     };
-    let quads = instances(&[whole], size, (0, 0));
+    let quads = instances(rects, size, (0, 0));
     let mut frame = renderer.frame(target, (width, height))?;
     frame.effect(
         shader,

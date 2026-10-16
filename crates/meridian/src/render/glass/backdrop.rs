@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use meridian_vulkan::{Renderer, Texture, VulkanError};
-use smithay::utils::{Buffer, Physical, Point, Rectangle, Size, Transform};
+use smithay::utils::{Physical, Point, Rectangle, Transform};
 
 use super::chain::Chain;
 use crate::{
@@ -70,10 +70,18 @@ impl Backdrop {
         scene::draw(&mut frame, &drawn, self.area.size, Transform::Normal, clear)?;
         frame.finish()?;
         self.drawn = true;
-        self.chain.blur(renderer, &self.behind)?;
-        let (width, height) = self.blurred().size();
-        let whole = Size::<i32, Buffer>::from((width.cast_signed(), height.cast_signed()));
-        self.history.changed(vec![Rectangle::from_size(whole)]);
+        let blurred = self.chain.blur(renderer, &self.behind, &drawn.damage)?;
+        self.history.changed(
+            blurred
+                .into_iter()
+                .map(|rect| {
+                    Rectangle::new(
+                        (rect.loc.x, rect.loc.y).into(),
+                        (rect.size.w, rect.size.h).into(),
+                    )
+                })
+                .collect(),
+        );
         Ok(())
     }
 

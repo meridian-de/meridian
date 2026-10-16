@@ -417,7 +417,7 @@ pub fn frosted(renderer: &mut Renderer, picture: &Texture) -> Result<Texture, Vu
     let (width, height) = picture.size();
     let size = Size::from((width.cast_signed(), height.cast_signed()));
     let mut chain = Chain::new(renderer, size, WALLPAPER_FROST, 1.0, false)?;
-    chain.blur(renderer, picture)?;
+    chain.blur(renderer, picture, &[Rectangle::from_size(size)])?;
     let blurred = chain.blurred().clone();
     let (width, height) = blurred.size();
     let half = Size::<f64, Physical>::from((f64::from(width), f64::from(height)));
