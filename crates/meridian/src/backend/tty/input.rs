@@ -1,6 +1,6 @@
 //! The mice and touchpads, set up as the settings say.
 
-use smithay::reexports::input::{
+use input::{
     self as libinput, AccelProfile as LibinputAccel, ClickMethod as LibinputClick, ScrollMethod,
     SendEventsMode,
 };

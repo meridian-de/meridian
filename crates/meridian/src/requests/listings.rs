@@ -1,10 +1,8 @@
 //! What is asked to be listed or started: shortcuts, window rules, input
 //! devices, programs, and displays turned dark.
 
-use smithay::{
-    backend::input::{Device, DeviceCapability},
-    input::keyboard::{Keysym, xkb},
-};
+use input::{Device, DeviceCapability};
+use smithay::input::keyboard::{Keysym, xkb};
 
 use crate::{
     control::{DeviceInfo, Request, Response, RuleInfo, ShortcutInfo},
@@ -62,7 +60,7 @@ fn quoted(word: &str) -> String {
     }
 }
 
-pub(crate) fn device_info(device: &impl Device) -> DeviceInfo {
+pub(crate) fn device_info(device: &Device) -> DeviceInfo {
     let has = |capability| device.has_capability(capability);
     let pointer = if has(DeviceCapability::Gesture) {
         "touchpad"
@@ -82,7 +80,7 @@ pub(crate) fn device_info(device: &impl Device) -> DeviceInfo {
     .map(|(_, kind)| kind.to_owned())
     .collect();
     DeviceInfo {
-        name: device.name(),
+        name: device.name().into_owned(),
         kinds,
     }
 }

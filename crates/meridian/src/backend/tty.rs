@@ -10,14 +10,19 @@ mod overlay;
 mod pacing;
 mod picture;
 mod screen;
+mod session;
 
 use std::{
-    os::fd::{AsFd, OwnedFd},
-    path::PathBuf,
+    os::fd::AsFd,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
 
+use ::input::{
+    self as libinput, DeviceCapability, Libinput,
+    event::{DeviceEvent, EventTrait, switch::Switch as LibinputSwitch},
+};
 use anyhow::{Context, anyhow};
 use libdisplay_info::info::Info;
 use meridian_kms::{
@@ -25,13 +30,7 @@ use meridian_kms::{
     drm::control::{ModeTypeFlags, PlaneType, connector, crtc, plane},
 };
 use smithay::{
-    backend::{
-        drm::{DrmDeviceFd, DrmNode, NodeType},
-        input::InputEvent,
-        libinput::{LibinputInputBackend, LibinputSessionInterface},
-        session::{Event as SessionEvent, Session, libseat::LibSeatSession},
-        udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu},
-    },
+    backend::drm::{DrmDeviceFd, DrmNode, NodeType},
     desktop::utils::OutputPresentationFeedback,
     input::keyboard::LedState,
     output::{Mode, Output, PhysicalProperties},
@@ -40,11 +39,8 @@ use smithay::{
             EventLoop, Interest, LoopHandle, Mode as Trigger, PostAction,
             channel::{self, Sender},
             generic::Generic,
+            ping::PingSource,
         },
-        input::{
-            self as libinput, DeviceCapability, Libinput, event::switch::Switch as LibinputSwitch,
-        },
-        rustix::fs::OFlags,
         wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind,
         wayland_server::DisplayHandle,
     },
@@ -61,6 +57,7 @@ use self::{
     pacing::{deadline, lead, sequence_at, shown_at},
     picture::{Picture, drew},
     screen::{Screen, ScreenHdr},
+    session::{Change, Session},
 };
 use super::{
     Backend,
@@ -96,7 +93,7 @@ const LAST_FLIP: Duration = Duration::from_millis(100);
 pub struct Tty {
     pub gpu: Gpu,
     sampled: Option<DmabufFeedback>,
-    session: LibSeatSession,
+    session: Session,
     libinput: Libinput,
     device: kms::Device,
     card: libc::dev_t,
@@ -121,21 +118,16 @@ impl Tty {
         display: &DisplayHandle,
         log: Option<FlipLog>,
     ) -> anyhow::Result<Self> {
-        let (mut session, notifier) =
-            LibSeatSession::new().map_err(|error| anyhow!("taking the seat: {error}"))?;
-        let seat = session.seat();
+        let (session, woken) = Session::open().context("taking the seat")?;
+        let seat = session.seat().to_owned();
         let path = gpu_path(&seat)?;
-        let udev = UdevBackend::new(&seat).context("watching the seat's devices")?;
         let node =
             DrmNode::from_path(&path).with_context(|| format!("{} is no GPU", path.display()))?;
         info!(gpu = %path.display(), seat, "taking over the displays");
 
-        let fd: OwnedFd = session
-            .open(
-                &path,
-                OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
-            )
-            .map_err(|error| anyhow!("opening {}: {error}", path.display()))?;
+        let fd = session
+            .open_device(&path)
+            .with_context(|| format!("opening {}", path.display()))?;
         let card = rustix::fs::fstat(&fd)
             .with_context(|| format!("reading {}", path.display()))?
             .st_rdev;
@@ -159,9 +151,7 @@ impl Tty {
             console::draw_first(&device, gpu.node().dev_id());
         }
 
-        let mut libinput = Libinput::new_with_udev::<LibinputSessionInterface<LibSeatSession>>(
-            session.clone().into(),
-        );
+        let mut libinput = Libinput::new_with_udev(session.clone());
         libinput
             .udev_assign_seat(&seat)
             .map_err(|()| anyhow!("reading the input devices of {seat}"))?;
@@ -171,16 +161,6 @@ impl Tty {
             libinput.suspend();
         }
 
-        insert(
-            handle,
-            LibinputInputBackend::new(libinput.clone()),
-            |event, (), state| {
-                state.tty_input(event);
-            },
-        )?;
-        insert(handle, notifier, |event, (), state| {
-            state.tty_session(event);
-        })?;
         let flips = device
             .card()
             .as_fd()
@@ -200,14 +180,7 @@ impl Tty {
                 state.tty_failed(&failed);
             }
         })?;
-        let dev_id = node.dev_id();
-        insert(handle, udev, move |event, _, state| {
-            if let UdevEvent::Changed { device_id } = event
-                && device_id == dev_id
-            {
-                state.tty_scan();
-            }
-        })?;
+        watch_seat(handle, &session, woken, &libinput, node.dev_id())?;
 
         Ok(Self {
             sampled: gpu.dmabuf_feedback(),
@@ -291,7 +264,7 @@ impl Tty {
     pub fn update_leds(&mut self, leds: LedState) {
         for device in &mut self.devices {
             if device.has_capability(DeviceCapability::Keyboard) {
-                device.led_update(leds.into());
+                device.led_update(lit(leds));
             }
         }
     }
@@ -1195,32 +1168,35 @@ impl State {
         }
     }
 
-    fn tty_input(&mut self, mut event: InputEvent<LibinputInputBackend>) {
+    fn tty_input(&mut self, event: libinput::Event) {
         let input = self.shell.desktop.input.clone();
         let leds = self
             .seat
             .get_keyboard()
             .map(|keyboard| keyboard.led_state());
         if let Some(tty) = self.tty() {
-            match &mut event {
-                InputEvent::DeviceAdded { device } => {
-                    input::configure(device, &input);
+            match &event {
+                libinput::Event::Device(DeviceEvent::Added(added)) => {
+                    let mut device = added.device();
+                    input::configure(&mut device, &input);
                     if let Some(leds) = leds
                         && device.has_capability(DeviceCapability::Keyboard)
                     {
-                        device.led_update(leds.into());
+                        device.led_update(lit(leds));
                     }
-                    tty.devices.push(device.clone());
+                    tty.devices.push(device);
                 }
-                InputEvent::DeviceRemoved { device } => {
-                    tty.devices.retain(|known| known != device);
+                libinput::Event::Device(DeviceEvent::Removed(removed)) => {
+                    let device = removed.device();
+                    tty.devices.retain(|known| *known != device);
                 }
                 _ => {}
             }
         }
         match &event {
-            InputEvent::DeviceAdded { device } => {
-                let id = smithay::backend::input::Device::id(device);
+            libinput::Event::Device(DeviceEvent::Added(added)) => {
+                let device = added.device();
+                let id = device.sysname().to_owned();
                 if device.keyboard_has_key(KEY_A_CODE) == Ok(true) {
                     self.letter_keyboard(&id, true);
                 }
@@ -1234,8 +1210,8 @@ impl State {
                     self.display_pens.insert(id);
                 }
             }
-            InputEvent::DeviceRemoved { device } => {
-                let id = smithay::backend::input::Device::id(device);
+            libinput::Event::Device(DeviceEvent::Removed(removed)) => {
+                let id = removed.device().sysname().to_owned();
                 self.letter_keyboard(&id, false);
                 self.tablet_switch_present(&id, false);
                 self.display_pens.remove(&id);
@@ -1245,18 +1221,18 @@ impl State {
         self.process_input(event);
     }
 
-    fn tty_session(&mut self, event: SessionEvent) {
+    fn tty_session(&mut self, change: Change) {
         let Some(tty) = self.tty() else {
             return;
         };
-        match event {
-            SessionEvent::PauseSession => {
+        match change {
+            Change::Paused => {
                 info!("the session is paused");
                 tty.libinput.suspend();
                 tty.let_go(false);
                 tty.leases.offer(&[]);
             }
-            SessionEvent::ActivateSession => {
+            Change::Activated => {
                 info!("the session is back");
                 console::draw_first(&tty.device, tty.gpu.node().dev_id());
                 if tty.libinput.resume().is_err() {
@@ -1498,14 +1474,63 @@ fn overlay_plane(
 }
 
 fn gpu_path(seat: &str) -> anyhow::Result<PathBuf> {
-    if let Some(path) = primary_gpu(seat).context("looking for the seat's GPU")? {
-        return Ok(path);
+    let cards = seat_cards(seat).context("looking for the seat's GPUs")?;
+    let boots = |card: &udev::Device| {
+        card.parent_with_subsystem("pci")
+            .ok()
+            .flatten()
+            .and_then(|pci| pci.attribute_value("boot_vga").map(|boot| boot == "1"))
+            .unwrap_or(false)
+    };
+    if let Some(path) = cards
+        .iter()
+        .filter(|card| boots(card))
+        .find_map(udev::Device::devnode)
+    {
+        return Ok(path.to_owned());
     }
-    all_gpus(seat)
-        .context("looking for the seat's GPUs")?
-        .into_iter()
-        .find(|path| DrmNode::from_path(path).is_ok_and(|node| node.ty() == NodeType::Primary))
+    let mut paths: Vec<PathBuf> = cards
+        .iter()
+        .filter_map(|card| card.devnode().map(Path::to_owned))
+        .collect();
+    paths.sort();
+    let primary = |path: &&PathBuf| {
+        DrmNode::from_path(path)
+            .ok()
+            .filter(|node| node.ty() == NodeType::Primary)
+    };
+    paths
+        .iter()
+        .filter_map(|path| Some((path, primary(&path)?)))
+        .find(|(_, node)| {
+            node.node_with_type(NodeType::Render)
+                .is_some_and(|render| render.is_ok())
+        })
+        .map(|(path, _)| path)
+        .or_else(|| paths.iter().find(|path| primary(path).is_some()))
+        .cloned()
         .ok_or_else(|| anyhow!("the seat {seat} has no GPU"))
+}
+
+fn seat_cards(seat: &str) -> std::io::Result<Vec<udev::Device>> {
+    let mut enumerator = udev::Enumerator::new()?;
+    enumerator.match_subsystem("drm")?;
+    enumerator.match_sysname("card[0-9]*")?;
+    Ok(enumerator
+        .scan_devices()?
+        .filter(|card| {
+            card.property_value("ID_SEAT")
+                .map_or(seat == "seat0", |id| id == seat)
+        })
+        .collect())
+}
+
+fn lit(leds: LedState) -> libinput::Led {
+    let mut lit = libinput::Led::empty();
+    lit.set(libinput::Led::NUMLOCK, leds.num == Some(true));
+    lit.set(libinput::Led::CAPSLOCK, leds.caps == Some(true));
+    lit.set(libinput::Led::SCROLLLOCK, leds.scroll == Some(true));
+    lit
 }
 
 /// One period at the display's lowest VRR rate from its EDID plus 2 Hz of
@@ -1528,6 +1553,80 @@ fn takes_ten_bits(info: &Info) -> bool {
     info.edid()
         .and_then(|edid| edid.video_input_digital()?.color_bit_depth)
         .is_some_and(|bits| bits >= 10)
+}
+
+fn watch_seat(
+    handle: &LoopHandle<'static, State>,
+    session: &Session,
+    woken: PingSource,
+    libinput: &Libinput,
+    dev_id: libc::dev_t,
+) -> anyhow::Result<()> {
+    let mut events = libinput.clone();
+    let inputs = libinput
+        .as_fd()
+        .try_clone_to_owned()
+        .context("watching the input devices")?;
+    insert(
+        handle,
+        Generic::new(inputs, Interest::READ, Trigger::Level),
+        move |_, _, state| {
+            if let Err(error) = events.dispatch() {
+                warn!("the input devices could not be read: {error}");
+            }
+            for event in &mut events {
+                state.tty_input(event);
+            }
+            Ok(PostAction::Continue)
+        },
+    )?;
+    let changes = session.clone();
+    insert(
+        handle,
+        Generic::new(
+            session.watched().context("watching the seat")?,
+            Interest::READ,
+            Trigger::Level,
+        ),
+        move |_, _, state| match changes.dispatch() {
+            Ok(heard) => {
+                for change in heard {
+                    state.tty_session(change);
+                }
+                Ok(PostAction::Continue)
+            }
+            Err(error) => {
+                warn!("the seat is no longer heard: {error}");
+                Ok(PostAction::Remove)
+            }
+        },
+    )?;
+    let changes = session.clone();
+    insert(handle, woken, move |(), (), state| {
+        for change in changes.dispatch().unwrap_or_default() {
+            state.tty_session(change);
+        }
+    })?;
+    let monitor = udev::MonitorBuilder::new()
+        .and_then(|monitor| monitor.match_subsystem("drm"))
+        .and_then(udev::MonitorBuilder::listen)
+        .context("watching the seat's displays")?;
+    insert(
+        handle,
+        Generic::new(monitor, Interest::READ, Trigger::Level),
+        move |_, monitor, state| {
+            let mut scan = false;
+            for event in monitor.as_ref().iter() {
+                scan |=
+                    event.event_type() == udev::EventType::Change && event.devnum() == Some(dev_id);
+            }
+            if scan {
+                state.tty_scan();
+            }
+            Ok(PostAction::Continue)
+        },
+    )?;
+    Ok(())
 }
 
 fn insert<S, F>(handle: &LoopHandle<'static, State>, source: S, callback: F) -> anyhow::Result<()>

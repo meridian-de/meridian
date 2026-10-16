@@ -4,12 +4,17 @@
 //! clicks as the pointer's left button and its buttons as the right and
 //! middle ones.
 
+use input::event::{
+    EventTrait,
+    pointer::ButtonState as LibinputButton,
+    tablet_tool::{
+        ProximityState, TabletToolEvent, TabletToolEventTrait, TabletToolType as LibinputTool,
+        TipState,
+    },
+};
 use smithay::{
     backend::input::{
-        AbsolutePositionEvent, ButtonState, Device, Event, InputBackend, InputEvent, InputTime,
-        ProximityState, TabletToolButtonEvent, TabletToolCapabilities, TabletToolDescriptor,
-        TabletToolEvent, TabletToolProximityEvent, TabletToolTipEvent, TabletToolTipState,
-        TabletToolType,
+        ButtonState, InputTime, TabletToolCapabilities, TabletToolDescriptor, TabletToolType,
     },
     input::tablet::{
         TabletDescriptor, TabletSeatTrait,
@@ -62,16 +67,45 @@ fn made_up() -> (TabletDescriptor, TabletToolDescriptor) {
     )
 }
 
-fn axes<B: InputBackend>(event: &impl TabletToolEvent<B>) -> AxisFrame {
+fn axes(event: &impl TabletToolEventTrait) -> AxisFrame {
     AxisFrame {
         pressure: event.pressure_has_changed().then(|| event.pressure()),
         distance: event.distance_has_changed().then(|| event.distance()),
-        tilt: event.tilt_has_changed().then(|| event.tilt()),
+        tilt: (event.tilt_x_has_changed() || event.tilt_y_has_changed())
+            .then(|| (event.tilt_x(), event.tilt_y())),
         rotation: event.rotation_has_changed().then(|| event.rotation()),
         slider: event.slider_has_changed().then(|| event.slider_position()),
         wheel: event
             .wheel_has_changed()
-            .then(|| (event.wheel_delta(), event.wheel_delta_discrete())),
+            .then(|| (event.wheel_delta(), event.wheel_delta_discrete() as i32)),
+    }
+}
+
+fn tool(event: &impl TabletToolEventTrait) -> TabletToolDescriptor {
+    let tool = event.tool();
+    let tool_type = match tool.tool_type() {
+        Some(LibinputTool::Pen) => TabletToolType::Pen,
+        Some(LibinputTool::Eraser) => TabletToolType::Eraser,
+        Some(LibinputTool::Brush) => TabletToolType::Brush,
+        Some(LibinputTool::Pencil) => TabletToolType::Pencil,
+        Some(LibinputTool::Airbrush) => TabletToolType::Airbrush,
+        Some(LibinputTool::Mouse) => TabletToolType::Mouse,
+        Some(LibinputTool::Lens) => TabletToolType::Lens,
+        Some(LibinputTool::Totem) => TabletToolType::Totem,
+        _ => TabletToolType::Unknown,
+    };
+    let mut capabilities = TabletToolCapabilities::empty();
+    capabilities.set(TabletToolCapabilities::TILT, tool.has_tilt());
+    capabilities.set(TabletToolCapabilities::PRESSURE, tool.has_pressure());
+    capabilities.set(TabletToolCapabilities::DISTANCE, tool.has_distance());
+    capabilities.set(TabletToolCapabilities::ROTATION, tool.has_rotation());
+    capabilities.set(TabletToolCapabilities::SLIDER, tool.has_slider());
+    capabilities.set(TabletToolCapabilities::WHEEL, tool.has_wheel());
+    TabletToolDescriptor {
+        tool_type,
+        hardware_serial: tool.serial(),
+        hardware_id_wacom: tool.tool_id(),
+        capabilities,
     }
 }
 
@@ -88,27 +122,31 @@ impl State {
         }
     }
 
-    pub(crate) fn pen_input<B: InputBackend>(&mut self, event: InputEvent<B>) {
+    pub(crate) fn pen_input(&mut self, event: TabletToolEvent) {
+        let time = InputTime::from_micros(event.time_usec());
         match event {
-            InputEvent::TabletToolProximity { event } => match event.state() {
+            TabletToolEvent::Proximity(event) => match event.proximity_state() {
                 ProximityState::In => {
-                    let tablet = TabletDescriptor::from(&event.device());
+                    let tablet = crate::input::tablet_of(&event.device());
                     let at = self.pen_at(&event);
-                    self.pen_near(&tablet, &event.tool(), at, axes(&event), event.time());
+                    self.pen_near(&tablet, &tool(&event), at, axes(&event), time);
                 }
-                ProximityState::Out => self.pen_away(&event.tool(), event.time()),
+                ProximityState::Out => self.pen_away(&tool(&event), time),
             },
-            InputEvent::TabletToolAxis { event } => {
+            TabletToolEvent::Axis(event) => {
                 let at = self.pen_at(&event);
-                self.pen_moved(&event.tool(), at, axes(&event), event.time());
+                self.pen_moved(&tool(&event), at, axes(&event), time);
             }
-            InputEvent::TabletToolTip { event } => {
-                let down = event.tip_state() == TabletToolTipState::Down;
-                self.pen_tip(&event.tool(), down, event.time());
+            TabletToolEvent::Tip(event) => {
+                let down = event.tip_state() == TipState::Down;
+                self.pen_tip(&tool(&event), down, time);
             }
-            InputEvent::TabletToolButton { event } => {
-                let (button, state) = (event.button(), event.button_state());
-                self.pen_button(&event.tool(), button, state, event.time());
+            TabletToolEvent::Button(event) => {
+                let state = match event.button_state() {
+                    LibinputButton::Pressed => ButtonState::Pressed,
+                    LibinputButton::Released => ButtonState::Released,
+                };
+                self.pen_button(&tool(&event), event.button(), state, time);
             }
             _ => {}
         }
@@ -145,17 +183,19 @@ impl State {
         Response::Done
     }
 
-    fn pen_at<B: InputBackend>(
-        &self,
-        event: &impl AbsolutePositionEvent<B>,
-    ) -> Point<f64, Logical> {
-        if self.display_pens.contains(&event.device().id())
-            && let Some(at) = self.touched_at(event)
+    fn pen_at(&self, event: &(impl TabletToolEventTrait + EventTrait)) -> Point<f64, Logical> {
+        if self.display_pens.contains(event.device().sysname())
+            && let Some(at) = self.touched_at((event.x_transformed(1), event.y_transformed(1)))
         {
             return at;
         }
         let bounds = self.layout_bounds();
-        event.position_transformed(bounds.size) + bounds.loc.to_f64()
+        let across: Point<f64, Logical> = (
+            event.x_transformed(bounds.size.w.cast_unsigned()),
+            event.y_transformed(bounds.size.h.cast_unsigned()),
+        )
+            .into();
+        across + bounds.loc.to_f64()
     }
 
     fn pen_near(

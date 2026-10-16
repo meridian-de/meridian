@@ -1,162 +1,235 @@
-//! Events from the input devices a backend reads, handed to the seat.
+//! Events from the seat's input devices, read through libinput, handed to
+//! the seat.
 
-use smithay::{
-    backend::input::{
-        AbsolutePositionEvent, Axis, AxisSource, Device, DeviceCapability, Event,
-        GestureBeginEvent, GestureEndEvent, GesturePinchUpdateEvent, GestureSwipeUpdateEvent,
-        InputBackend, InputEvent, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
-        PointerMotionEvent, Switch, SwitchState, SwitchToggleEvent, TouchEvent,
+use input::{
+    Device, DeviceCapability, Event,
+    event::{
+        DeviceEvent, EventTrait, GestureEvent, KeyboardEvent, PointerEvent, SwitchEvent,
+        TouchEvent,
+        gesture::{
+            GestureEndEvent, GestureEventCoordinates, GestureEventTrait, GestureHoldEvent,
+            GesturePinchEvent, GesturePinchEventTrait, GestureSwipeEvent,
+        },
+        keyboard::{KeyState as LibinputKey, KeyboardEventTrait},
+        pointer::{
+            Axis as LibinputAxis, ButtonState as LibinputButton, PointerEventTrait,
+            PointerScrollEvent,
+        },
+        switch::{Switch, SwitchState},
+        touch::{TouchEventPosition, TouchEventSlot, TouchEventTrait},
     },
+};
+use smithay::{
+    backend::input::{Axis, AxisRelativeDirection, AxisSource, ButtonState, InputTime, KeyState},
     input::{pointer::AxisFrame, tablet::TabletDescriptor},
     utils::{Logical, Point},
 };
 
-use crate::{
-    eis::DETENT, gestures::Gesture, keyboard::KeyOrigin, shell::output_area, state::State,
-};
+use crate::{gestures::Gesture, keyboard::KeyOrigin, shell::output_area, state::State};
 
 impl State {
-    pub(crate) fn process_input<B: InputBackend>(&mut self, event: InputEvent<B>) {
+    pub(crate) fn process_input(&mut self, event: Event) {
         match event {
-            InputEvent::DeviceAdded { device } => {
-                self.devices
-                    .push((device.id(), crate::requests::device_info(&device)));
+            Event::Device(DeviceEvent::Added(added)) => {
+                let device = added.device();
+                self.devices.push((
+                    device.sysname().to_owned(),
+                    crate::requests::device_info(&device),
+                ));
                 if device.has_capability(DeviceCapability::Touch) {
                     self.add_touchscreen();
                 }
                 if device.has_capability(DeviceCapability::TabletTool) {
-                    self.add_tablet(&TabletDescriptor::from(&device));
+                    self.add_tablet(&tablet_of(&device));
                 }
             }
-            InputEvent::DeviceRemoved { device } => {
-                self.devices.retain(|(id, _)| *id != device.id());
+            Event::Device(DeviceEvent::Removed(removed)) => {
+                let device = removed.device();
+                self.devices.retain(|(id, _)| id != device.sysname());
                 if device.has_capability(DeviceCapability::Touch) {
                     self.remove_touchscreen();
                 }
                 if device.has_capability(DeviceCapability::TabletTool) {
-                    self.remove_tablet(&TabletDescriptor::from(&device));
+                    self.remove_tablet(&tablet_of(&device));
                 }
             }
-            InputEvent::Keyboard { event } => {
+            Event::Keyboard(KeyboardEvent::Key(event)) => {
+                let state = match event.key_state() {
+                    LibinputKey::Pressed => KeyState::Pressed,
+                    LibinputKey::Released => KeyState::Released,
+                };
+                // evdev codes are XKB's less 8.
                 self.key(
-                    event.key_code(),
-                    event.state(),
-                    event.time(),
+                    (event.key() + 8).into(),
+                    state,
+                    InputTime::from_micros(event.time_usec()),
                     KeyOrigin::Local,
                 );
             }
-            InputEvent::PointerMotion { event } => {
-                self.pointer_moved_by(event.delta(), event.delta_unaccel(), event.time());
-            }
-            InputEvent::PointerMotionAbsolute { event } => {
-                let bounds = self.layout_bounds();
-                let at = event.position_transformed(bounds.size) + bounds.loc.to_f64();
-                self.pointer_moved(at, event.time());
-            }
-            InputEvent::PointerButton { event } => {
-                self.pointer_button(event.button_code(), event.state(), event.time());
-            }
-            InputEvent::PointerAxis { event } => self.pointer_scrolled(axis_frame::<B>(&event)),
-            InputEvent::TouchDown { event } => {
-                if let Some(at) = self.touched_at::<B, _>(&event) {
-                    self.touch_down(finger(event.slot()), at, event.time());
+            Event::Pointer(event) => self.pointer_input(event),
+            Event::Touch(TouchEvent::Down(event)) => {
+                if let Some(at) = self.touched_at((event.x_transformed(1), event.y_transformed(1)))
+                {
+                    let time = InputTime::from_micros(event.time_usec());
+                    self.touch_down(event.slot().unwrap_or(0), at, time);
                 }
             }
-            InputEvent::TouchMotion { event } => {
-                if let Some(at) = self.touched_at::<B, _>(&event) {
-                    self.touch_moved(finger(event.slot()), at, event.time());
+            Event::Touch(TouchEvent::Motion(event)) => {
+                if let Some(at) = self.touched_at((event.x_transformed(1), event.y_transformed(1)))
+                {
+                    let time = InputTime::from_micros(event.time_usec());
+                    self.touch_moved(event.slot().unwrap_or(0), at, time);
                 }
             }
-            InputEvent::TouchUp { event } => self.touch_up(finger(event.slot()), event.time()),
-            InputEvent::TouchCancel { event } => self.touch_cancelled(finger(event.slot())),
-            InputEvent::TouchFrame { .. } => self.touch_frame(),
-            InputEvent::GestureSwipeBegin { event } => {
-                let fingers = event.fingers();
-                self.gesture(Gesture::SwipeBegin { fingers }, event.time());
+            Event::Touch(TouchEvent::Up(event)) => {
+                let time = InputTime::from_micros(event.time_usec());
+                self.touch_up(event.slot().unwrap_or(0), time);
             }
-            InputEvent::GestureSwipeUpdate { event } => {
-                let delta = GestureSwipeUpdateEvent::delta(&event);
-                self.gesture(Gesture::SwipeUpdate { delta }, event.time());
+            Event::Touch(TouchEvent::Cancel(event)) => {
+                self.touch_cancelled(event.slot().unwrap_or(0));
             }
-            InputEvent::GestureSwipeEnd { event } => {
-                let cancelled = event.cancelled();
-                self.gesture(Gesture::SwipeEnd { cancelled }, event.time());
+            Event::Touch(TouchEvent::Frame(_)) => self.touch_frame(),
+            Event::Gesture(event) => self.gesture_input(event),
+            Event::Switch(SwitchEvent::Toggle(event))
+                if event.switch() == Some(Switch::TabletMode) =>
+            {
+                let device = event.device();
+                let on = event.switch_state() == SwitchState::On;
+                self.tablet_switch_toggled(device.sysname(), on);
             }
-            InputEvent::GesturePinchBegin { event } => {
-                let fingers = event.fingers();
-                self.gesture(Gesture::PinchBegin { fingers }, event.time());
-            }
-            InputEvent::GesturePinchUpdate { event } => {
-                let gesture = Gesture::PinchUpdate {
-                    delta: GesturePinchUpdateEvent::delta(&event),
-                    scale: event.scale(),
-                    rotation: event.rotation(),
-                };
-                self.gesture(gesture, event.time());
-            }
-            InputEvent::GesturePinchEnd { event } => {
-                let cancelled = event.cancelled();
-                self.gesture(Gesture::PinchEnd { cancelled }, event.time());
-            }
-            InputEvent::GestureHoldBegin { event } => {
-                let fingers = event.fingers();
-                self.gesture(Gesture::HoldBegin { fingers }, event.time());
-            }
-            InputEvent::GestureHoldEnd { event } => {
-                let cancelled = event.cancelled();
-                self.gesture(Gesture::HoldEnd { cancelled }, event.time());
-            }
-            InputEvent::SwitchToggle { event } if event.switch() == Some(Switch::TabletMode) => {
-                let device = event.device().id();
-                self.tablet_switch_toggled(&device, event.state() == SwitchState::On);
-            }
-            event @ (InputEvent::TabletToolProximity { .. }
-            | InputEvent::TabletToolAxis { .. }
-            | InputEvent::TabletToolTip { .. }
-            | InputEvent::TabletToolButton { .. }) => self.pen_input(event),
+            Event::Tablet(event) => self.pen_input(event),
             _ => {}
         }
     }
 
-    pub(crate) fn touched_at<B: InputBackend, E: AbsolutePositionEvent<B>>(
-        &self,
-        event: &E,
-    ) -> Option<Point<f64, Logical>> {
+    fn pointer_input(&mut self, event: PointerEvent) {
+        match event {
+            PointerEvent::Motion(event) => {
+                self.pointer_moved_by(
+                    (event.dx(), event.dy()).into(),
+                    (event.dx_unaccelerated(), event.dy_unaccelerated()).into(),
+                    InputTime::from_micros(event.time_usec()),
+                );
+            }
+            PointerEvent::MotionAbsolute(event) => {
+                let bounds = self.layout_bounds();
+                let across: Point<f64, Logical> = (
+                    event.absolute_x_transformed(bounds.size.w.cast_unsigned()),
+                    event.absolute_y_transformed(bounds.size.h.cast_unsigned()),
+                )
+                    .into();
+                let time = InputTime::from_micros(event.time_usec());
+                self.pointer_moved(across + bounds.loc.to_f64(), time);
+            }
+            PointerEvent::Button(event) => {
+                let state = match event.button_state() {
+                    LibinputButton::Pressed => ButtonState::Pressed,
+                    LibinputButton::Released => ButtonState::Released,
+                };
+                let time = InputTime::from_micros(event.time_usec());
+                self.pointer_button(event.button(), state, time);
+            }
+            PointerEvent::ScrollWheel(event) => {
+                let steps = |axis| Some(event.scroll_value_v120(axis));
+                self.pointer_scrolled(axis_frame(&event, AxisSource::Wheel, steps));
+            }
+            PointerEvent::ScrollFinger(event) => {
+                self.pointer_scrolled(axis_frame(&event, AxisSource::Finger, |_| None));
+            }
+            PointerEvent::ScrollContinuous(event) => {
+                self.pointer_scrolled(axis_frame(&event, AxisSource::Continuous, |_| None));
+            }
+            _ => {}
+        }
+    }
+
+    fn gesture_input(&mut self, event: GestureEvent) {
+        let time = InputTime::from_micros(event.time_usec());
+        let gesture = match event {
+            GestureEvent::Swipe(GestureSwipeEvent::Begin(event)) => Gesture::SwipeBegin {
+                fingers: event.finger_count().cast_unsigned(),
+            },
+            GestureEvent::Swipe(GestureSwipeEvent::Update(event)) => Gesture::SwipeUpdate {
+                delta: (event.dx(), event.dy()).into(),
+            },
+            GestureEvent::Swipe(GestureSwipeEvent::End(event)) => Gesture::SwipeEnd {
+                cancelled: event.cancelled(),
+            },
+            GestureEvent::Pinch(GesturePinchEvent::Begin(event)) => Gesture::PinchBegin {
+                fingers: event.finger_count().cast_unsigned(),
+            },
+            GestureEvent::Pinch(GesturePinchEvent::Update(event)) => Gesture::PinchUpdate {
+                delta: (event.dx(), event.dy()).into(),
+                scale: event.scale(),
+                rotation: event.angle_delta(),
+            },
+            GestureEvent::Pinch(GesturePinchEvent::End(event)) => Gesture::PinchEnd {
+                cancelled: event.cancelled(),
+            },
+            GestureEvent::Hold(GestureHoldEvent::Begin(event)) => Gesture::HoldBegin {
+                fingers: event.finger_count().cast_unsigned(),
+            },
+            GestureEvent::Hold(GestureHoldEvent::End(event)) => Gesture::HoldEnd {
+                cancelled: event.cancelled(),
+            },
+            _ => return,
+        };
+        self.gesture(gesture, time);
+    }
+
+    pub(crate) fn touched_at(&self, across: (f64, f64)) -> Option<Point<f64, Logical>> {
         let output = self
             .built_in_output()
             .or_else(|| self.primary_output())
             .or_else(|| self.shell.outputs.first().cloned())?;
         let area = output_area(&output);
-        let across = event.position_transformed((1, 1).into());
-        let at = crate::rotation::touched_on(
-            output.current_transform(),
-            (across.x, across.y),
-            area.size,
-        );
+        let at = crate::rotation::touched_on(output.current_transform(), across, area.size);
         Some(at + area.loc.to_f64())
     }
 }
 
-fn finger(slot: smithay::backend::input::TouchSlot) -> u32 {
-    u32::try_from(i32::from(slot)).unwrap_or(0)
+#[expect(
+    unsafe_code,
+    reason = "libinput hands a device's udev device over only through an unsafe call"
+)]
+pub(crate) fn tablet_of(device: &Device) -> TabletDescriptor {
+    // SAFETY: the udev device comes with a reference of its own to the udev
+    // context libinput made it in, which is the one it is read from.
+    let udev = unsafe { device.udev_device() };
+    TabletDescriptor {
+        name: device.name().into_owned(),
+        usb_id: Some((device.id_product(), device.id_vendor())),
+        syspath: udev.map(|udev| udev.syspath().to_owned()),
+    }
 }
 
-fn axis_frame<B: InputBackend>(event: &B::PointerAxisEvent) -> AxisFrame {
-    let source = event.source();
-    let mut frame = AxisFrame::new(event.time()).source(source);
-    for axis in [Axis::Horizontal, Axis::Vertical] {
-        let steps = event.amount_v120(axis);
-        let amount = event
-            .amount(axis)
-            .unwrap_or_else(|| steps.unwrap_or(0.0) / 120.0 * DETENT);
+fn axis_frame<E: PointerScrollEvent + PointerEventTrait + EventTrait>(
+    event: &E,
+    source: AxisSource,
+    steps: impl Fn(LibinputAxis) -> Option<f64>,
+) -> AxisFrame {
+    let direction = if event.device().config_scroll_natural_scroll_enabled() {
+        AxisRelativeDirection::Inverted
+    } else {
+        AxisRelativeDirection::Identical
+    };
+    let mut frame = AxisFrame::new(InputTime::from_micros(event.time_usec())).source(source);
+    for (axis, along) in [
+        (Axis::Horizontal, LibinputAxis::Horizontal),
+        (Axis::Vertical, LibinputAxis::Vertical),
+    ] {
+        if !event.has_axis(along) {
+            continue;
+        }
+        let amount = event.scroll_value(along);
         if amount != 0.0 {
             frame = frame
-                .relative_direction(axis, event.relative_direction(axis))
+                .relative_direction(axis, direction)
                 .value(axis, amount);
-            if let Some(steps) = steps {
+            if let Some(steps) = steps(along) {
                 frame = frame.v120(axis, steps as i32);
             }
-        } else if source == AxisSource::Finger && event.amount(axis) == Some(0.0) {
+        } else if source == AxisSource::Finger {
             // Fingers lifted off the touchpad: kinetic scrolling may start.
             frame = frame.stop(axis);
         }
