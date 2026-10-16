@@ -8,7 +8,6 @@ use smithay::{
     output::Output,
     reexports::calloop::timer::{TimeoutAction, Timer},
     utils::SERIAL_COUNTER,
-    wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat,
 };
 use tracing::warn;
 
@@ -278,14 +277,6 @@ impl State {
         taken
     }
 
-    fn shortcuts_inhibited(&self) -> bool {
-        self.seat
-            .get_keyboard()
-            .and_then(|keyboard| keyboard.current_focus())
-            .and_then(|surface| self.seat.keyboard_shortcuts_inhibitor_for_surface(&surface))
-            .is_some_and(|inhibitor| inhibitor.is_active())
-    }
-
     pub(crate) fn run_action(&mut self, action: Action, held: Modifiers) {
         let focused = self.focused();
         match action {
@@ -428,18 +419,6 @@ impl State {
         self.shell
             .window(id)
             .and_then(|window| self.output_at(center(window.frame())))
-    }
-
-    fn restore_shortcuts(&self) {
-        let focus = self
-            .seat
-            .get_keyboard()
-            .and_then(|keyboard| keyboard.current_focus());
-        if let Some(inhibitor) =
-            focus.and_then(|surface| self.seat.keyboard_shortcuts_inhibitor_for_surface(&surface))
-        {
-            inhibitor.inactivate();
-        }
     }
 
     pub(crate) fn inject_keysym(

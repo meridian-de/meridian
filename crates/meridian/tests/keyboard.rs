@@ -286,6 +286,32 @@ fn a_window_inhibiting_shortcuts_has_them_until_they_are_taken_back() {
     });
 }
 
+#[test]
+fn a_window_inhibiting_shortcuts_lets_them_go_with_the_keyboard() {
+    let session = Session::start();
+    let (_first_client, first) = open(&session, "first", 100);
+    let (client, second) =
+        session.open_window(Solid::new("second", 0xFF0000).inhibiting_shortcuts());
+    session.move_window(second.id, 520, 100);
+    session.settle();
+    let heard = client.heard();
+    heard.wait_for("the shortcuts", |heard| {
+        *heard == Heard::ShortcutsInhibited(true)
+    });
+
+    let mark = heard.mark();
+    session.click(first.x + 20, first.y + 60);
+    heard.wait_since(mark, "the shortcuts let go of", |heard| {
+        *heard == Heard::ShortcutsInhibited(false)
+    });
+    let second = session.window(second.id);
+    let mark = heard.mark();
+    session.click(second.x + 20, second.y + 60);
+    heard.wait_since(mark, "the shortcuts back", |heard| {
+        *heard == Heard::ShortcutsInhibited(true)
+    });
+}
+
 fn wait_for_file(path: &Path, what: &str) {
     wait_until(|| path.exists(), what);
 }

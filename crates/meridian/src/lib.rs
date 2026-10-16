@@ -53,6 +53,7 @@ mod scales;
 mod scene;
 mod scratchpad;
 mod screen_time;
+mod seat;
 mod security;
 mod session;
 pub mod settings;

@@ -34,7 +34,10 @@ use smithay::{
             timer::{TimeoutAction, Timer},
         },
         wayland_protocols::{
-            wp::presentation_time::server::wp_presentation_feedback,
+            wp::{
+                keyboard_shortcuts_inhibit::zv1::server::zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1,
+                presentation_time::server::wp_presentation_feedback,
+            },
             xdg::toplevel_drag::v1::server::xdg_toplevel_drag_v1::XdgToplevelDragV1,
         },
         wayland_server::{
@@ -52,7 +55,6 @@ use smithay::{
         content_type::ContentTypeState,
         cursor_shape::CursorShapeManagerState,
         fifo::FifoManagerState,
-        keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitState,
         output::OutputManagerState,
         pointer_constraints::PointerConstraintsState,
         pointer_gestures::PointerGesturesState,
@@ -230,7 +232,7 @@ pub struct State {
     pub shm_state: ShmState,
     pub _output_manager_state: OutputManagerState,
     pub seat_state: SeatState<State>,
-    pub keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState,
+    pub shortcut_inhibitors: Vec<ZwpKeyboardShortcutsInhibitorV1>,
     pub _security_context_state: SecurityContextState,
     pub _virtual_keyboard_state: VirtualKeyboardManagerState,
     pub data_device_state: DataDeviceState,
@@ -639,6 +641,7 @@ impl State {
         RelativePointerManagerState::new::<Self>(&dh);
         PointerWarpManager::new::<Self>(&dh);
         text_input::create_globals(&dh);
+        crate::seat::shortcuts_inhibit::create_global(&dh);
         XdgToplevelTagManager::new::<Self>(&dh);
         PointerGesturesState::new::<Self>(&dh);
         FifoManagerState::new::<Self>(&dh);
@@ -697,7 +700,7 @@ impl State {
             hdr: Hdr::default(),
             color_followers: crate::color::management::Followers::default(),
             captures: Captures::new(&dh),
-            keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState::new::<Self>(&dh),
+            shortcut_inhibitors: Vec::new(),
             _security_context_state: SecurityContextState::new::<Self, _>(&dh, unsandboxed),
             _virtual_keyboard_state: VirtualKeyboardManagerState::new::<Self, _>(&dh, unsandboxed),
             popups: PopupManager::default(),
