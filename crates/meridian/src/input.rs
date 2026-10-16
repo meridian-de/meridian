@@ -21,11 +21,13 @@ use input::{
 };
 use smithay::{
     backend::input::{Axis, AxisRelativeDirection, AxisSource, ButtonState, InputTime, KeyState},
-    input::{pointer::AxisFrame, tablet::TabletDescriptor},
+    input::pointer::AxisFrame,
     utils::{Logical, Point},
 };
 
-use crate::{gestures::Gesture, keyboard::KeyOrigin, shell::output_area, state::State};
+use crate::{
+    gestures::Gesture, keyboard::KeyOrigin, seat::tablet::Tablet, shell::output_area, state::State,
+};
 
 impl State {
     pub(crate) fn process_input(&mut self, event: Event) {
@@ -50,7 +52,7 @@ impl State {
                     self.remove_touchscreen();
                 }
                 if device.has_capability(DeviceCapability::TabletTool) {
-                    self.remove_tablet(&tablet_of(&device));
+                    self.remove_tablet(&tablet_of(&device), InputTime::now());
                 }
             }
             Event::Keyboard(KeyboardEvent::Key(event)) => {
@@ -192,11 +194,11 @@ impl State {
     unsafe_code,
     reason = "libinput hands a device's udev device over only through an unsafe call"
 )]
-pub(crate) fn tablet_of(device: &Device) -> TabletDescriptor {
+pub(crate) fn tablet_of(device: &Device) -> Tablet {
     // SAFETY: the udev device comes with a reference of its own to the udev
     // context libinput made it in, which is the one it is read from.
     let udev = unsafe { device.udev_device() };
-    TabletDescriptor {
+    Tablet {
         name: device.name().into_owned(),
         usb_id: Some((device.id_product(), device.id_vendor())),
         syspath: udev.map(|udev| udev.syspath().to_owned()),

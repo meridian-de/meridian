@@ -173,6 +173,8 @@ pub struct Solid {
     pub pointer: bool,
     /// Takes drawing tablets, and tells the test what their pens do over it.
     pub pen: bool,
+    /// Names this shape for a pen that comes over it.
+    pub pen_cursor: Option<wp_cursor_shape_device_v1::Shape>,
     /// Tells the test how the pointer moves, over relative-pointer.
     pub relative: bool,
     /// Tells the test of touchpad gestures, over pointer-gestures.
@@ -382,6 +384,7 @@ impl Solid {
             menu: false,
             pointer: false,
             pen: false,
+            pen_cursor: None,
             relative: false,
             gestures: false,
             text_field: false,
@@ -657,6 +660,11 @@ impl Solid {
         self.input = true;
         self.pen = true;
         self
+    }
+
+    pub fn pen_cursor(mut self, shape: wp_cursor_shape_device_v1::Shape) -> Self {
+        self.pen_cursor = Some(shape);
+        self.hearing_pen()
     }
 
     pub fn hearing_relative_motion(mut self) -> Self {
@@ -935,7 +943,9 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
     if !client.listen_for_outputs(&globals, &mut queue) {
         return;
     }
-    if let Some(PointerImage::Shape(_)) = client.options.cursor {
+    if matches!(client.options.cursor, Some(PointerImage::Shape(_)))
+        || client.options.pen_cursor.is_some()
+    {
         client.cursor_shapes = Some(
             globals
                 .bind(&handle, 1..=1, ())
@@ -2283,15 +2293,24 @@ impl Dispatch<zwp_tablet_seat_v2::ZwpTabletSeatV2, ()> for Client {
 impl Dispatch<zwp_tablet_tool_v2::ZwpTabletToolV2, ()> for Client {
     fn event(
         client: &mut Self,
-        _: &zwp_tablet_tool_v2::ZwpTabletToolV2,
+        tool: &zwp_tablet_tool_v2::ZwpTabletToolV2,
         event: zwp_tablet_tool_v2::Event,
         (): &(),
         _: &Connection,
-        _: &QueueHandle<Self>,
+        handle: &QueueHandle<Self>,
     ) {
         use zwp_tablet_tool_v2::Event;
         let penning = match event {
-            Event::ProximityIn { .. } => Penning::In,
+            Event::ProximityIn { serial, .. } => {
+                if let (Some(shape), Some(shapes)) =
+                    (client.options.pen_cursor, &client.cursor_shapes)
+                {
+                    let device = shapes.get_tablet_tool_v2(tool, handle, ());
+                    device.set_shape(serial, shape);
+                    device.destroy();
+                }
+                Penning::In
+            }
             Event::ProximityOut => Penning::Out,
             Event::Down { .. } => Penning::Down,
             Event::Up => Penning::Up,

@@ -13,24 +13,16 @@ use input::event::{
     },
 };
 use smithay::{
-    backend::input::{
-        ButtonState, InputTime, TabletToolCapabilities, TabletToolDescriptor, TabletToolType,
-    },
-    input::tablet::{
-        TabletDescriptor, TabletSeatTrait,
-        tool::{
-            AxisFrame, ButtonEvent, DownEvent, MotionEvent, ProximityInEvent, ProximityOutEvent,
-            TabletToolHandle, UpEvent,
-        },
-    },
-    reexports::wayland_server::Resource,
-    utils::{Logical, Point, SERIAL_COUNTER},
+    backend::input::{ButtonState, InputTime},
+    reexports::wayland_protocols::wp::tablet::zv2::server::zwp_tablet_tool_v2::Type,
+    utils::{Logical, Point},
 };
 
 use crate::{
     control::{PenAction, Response},
     pointer::{BTN_LEFT, BTN_MIDDLE, BTN_RIGHT},
     render::SurfaceHit,
+    seat::tablet::{Axes, Capabilities, Tablet, Tool},
     state::State,
     touch::Finger,
 };
@@ -51,24 +43,24 @@ pub struct Pen {
     buttons: Vec<(u32, Held)>,
 }
 
-fn made_up() -> (TabletDescriptor, TabletToolDescriptor) {
+fn made_up() -> (Tablet, Tool) {
     (
-        TabletDescriptor {
+        Tablet {
             name: "Meridian pen tablet".to_owned(),
             usb_id: None,
             syspath: None,
         },
-        TabletToolDescriptor {
-            tool_type: TabletToolType::Pen,
-            hardware_serial: 0,
-            hardware_id_wacom: 0,
-            capabilities: TabletToolCapabilities::PRESSURE | TabletToolCapabilities::TILT,
+        Tool {
+            kind: Type::Pen,
+            serial: 0,
+            wacom_id: 0,
+            capabilities: Capabilities::PRESSURE | Capabilities::TILT,
         },
     )
 }
 
-fn axes(event: &impl TabletToolEventTrait) -> AxisFrame {
-    AxisFrame {
+fn axes(event: &impl TabletToolEventTrait) -> Axes {
+    Axes {
         pressure: event.pressure_has_changed().then(|| event.pressure()),
         distance: event.distance_has_changed().then(|| event.distance()),
         tilt: (event.tilt_x_has_changed() || event.tilt_y_has_changed())
@@ -81,47 +73,33 @@ fn axes(event: &impl TabletToolEventTrait) -> AxisFrame {
     }
 }
 
-fn tool(event: &impl TabletToolEventTrait) -> TabletToolDescriptor {
+fn tool(event: &impl TabletToolEventTrait) -> Tool {
     let tool = event.tool();
-    let tool_type = match tool.tool_type() {
-        Some(LibinputTool::Pen) => TabletToolType::Pen,
-        Some(LibinputTool::Eraser) => TabletToolType::Eraser,
-        Some(LibinputTool::Brush) => TabletToolType::Brush,
-        Some(LibinputTool::Pencil) => TabletToolType::Pencil,
-        Some(LibinputTool::Airbrush) => TabletToolType::Airbrush,
-        Some(LibinputTool::Mouse) => TabletToolType::Mouse,
-        Some(LibinputTool::Lens) => TabletToolType::Lens,
-        Some(LibinputTool::Totem) => TabletToolType::Totem,
-        _ => TabletToolType::Unknown,
+    let kind = match tool.tool_type() {
+        Some(LibinputTool::Eraser) => Type::Eraser,
+        Some(LibinputTool::Brush) => Type::Brush,
+        Some(LibinputTool::Pencil) => Type::Pencil,
+        Some(LibinputTool::Airbrush) => Type::Airbrush,
+        Some(LibinputTool::Mouse) => Type::Mouse,
+        Some(LibinputTool::Lens) => Type::Lens,
+        _ => Type::Pen,
     };
-    let mut capabilities = TabletToolCapabilities::empty();
-    capabilities.set(TabletToolCapabilities::TILT, tool.has_tilt());
-    capabilities.set(TabletToolCapabilities::PRESSURE, tool.has_pressure());
-    capabilities.set(TabletToolCapabilities::DISTANCE, tool.has_distance());
-    capabilities.set(TabletToolCapabilities::ROTATION, tool.has_rotation());
-    capabilities.set(TabletToolCapabilities::SLIDER, tool.has_slider());
-    capabilities.set(TabletToolCapabilities::WHEEL, tool.has_wheel());
-    TabletToolDescriptor {
-        tool_type,
-        hardware_serial: tool.serial(),
-        hardware_id_wacom: tool.tool_id(),
+    let mut capabilities = Capabilities::empty();
+    capabilities.set(Capabilities::TILT, tool.has_tilt());
+    capabilities.set(Capabilities::PRESSURE, tool.has_pressure());
+    capabilities.set(Capabilities::DISTANCE, tool.has_distance());
+    capabilities.set(Capabilities::ROTATION, tool.has_rotation());
+    capabilities.set(Capabilities::SLIDER, tool.has_slider());
+    capabilities.set(Capabilities::WHEEL, tool.has_wheel());
+    Tool {
+        kind,
+        serial: tool.serial(),
+        wacom_id: tool.tool_id(),
         capabilities,
     }
 }
 
 impl State {
-    pub(crate) fn add_tablet(&mut self, tablet: &TabletDescriptor) {
-        self.seat.tablet_seat().add_wp_tablet(&self.display, tablet);
-    }
-
-    pub(crate) fn remove_tablet(&mut self, tablet: &TabletDescriptor) {
-        let seat = self.seat.tablet_seat();
-        seat.remove_tablet(tablet);
-        if seat.count_tablets() == 0 {
-            seat.clear_tools();
-        }
-    }
-
     pub(crate) fn pen_input(&mut self, event: TabletToolEvent) {
         let time = InputTime::from_micros(event.time_usec());
         match event {
@@ -157,17 +135,15 @@ impl State {
         let time = InputTime::now();
         match action {
             PenAction::Near { x, y } => {
-                if self.seat.tablet_seat().get_tablet(&tablet).is_none() {
-                    self.add_tablet(&tablet);
-                }
-                self.pen_near(&tablet, &tool, (x, y).into(), AxisFrame::new(), time);
+                self.add_tablet(&tablet);
+                self.pen_near(&tablet, &tool, (x, y).into(), Axes::default(), time);
             }
             PenAction::MoveTo { x, y, pressure } => {
-                let frame = AxisFrame {
+                let axes = Axes {
                     pressure: Some(pressure),
-                    ..AxisFrame::new()
+                    ..Axes::default()
                 };
-                self.pen_moved(&tool, (x, y).into(), frame, time);
+                self.pen_moved(&tool, (x, y).into(), axes, time);
             }
             PenAction::Tip(down) => self.pen_tip(&tool, down, time),
             PenAction::Button { button, pressed } => {
@@ -200,72 +176,36 @@ impl State {
 
     fn pen_near(
         &mut self,
-        tablet: &TabletDescriptor,
-        tool: &TabletToolDescriptor,
+        tablet: &Tablet,
+        tool: &Tool,
         at: Point<f64, Logical>,
-        frame: AxisFrame,
+        axes: Axes,
         time: InputTime,
     ) {
-        let seat = self.seat.tablet_seat();
-        let Some(tablet) = seat.get_tablet(tablet) else {
-            return;
-        };
-        let display = self.display.clone();
-        let tool = seat
-            .get_tool(tool)
-            .unwrap_or_else(|| seat.add_wp_tool(self, &display, tool));
+        self.tool_near(tool, tablet);
         self.pointer_moved(at, time);
-        let focus = self.drawn_on(&tool, at);
-        let event = ProximityInEvent {
-            location: at,
-            axis: Some(frame),
-            serial: SERIAL_COUNTER.next_serial(),
-            time,
-        };
-        tool.proximity_in(self, focus, tablet, &event);
-        tool.frame(self, time);
+        let focus = self.drawn_on(tool, at);
+        self.tool_moved(tool, focus, at, &axes, time);
     }
 
-    fn pen_moved(
-        &mut self,
-        tool: &TabletToolDescriptor,
-        at: Point<f64, Logical>,
-        frame: AxisFrame,
-        time: InputTime,
-    ) {
+    fn pen_moved(&mut self, tool: &Tool, at: Point<f64, Logical>, axes: Axes, time: InputTime) {
         self.pointer_moved(at, time);
-        let Some(tool) = self.seat.tablet_seat().get_tool(tool) else {
-            return;
-        };
         // A tip clicking as the pointer drags through whatever is under it.
         let focus = if matches!(self.pen.tip, Some(Held::Pointer(_))) {
             None
         } else {
-            self.drawn_on(&tool, at)
+            self.drawn_on(tool, at)
         };
-        tool.axis(self, frame);
-        let event = MotionEvent {
-            location: at,
-            serial: SERIAL_COUNTER.next_serial(),
-            time,
-        };
-        tool.motion(self, focus, &event);
-        tool.frame(self, time);
+        self.tool_moved(tool, focus, at, &axes, time);
     }
 
-    fn pen_tip(&mut self, tool: &TabletToolDescriptor, down: bool, time: InputTime) {
-        let tool = self.seat.tablet_seat().get_tool(tool);
+    fn pen_tip(&mut self, tool: &Tool, down: bool, time: InputTime) {
         if down {
             let at = self.shell.pointer;
-            let drawn = tool
-                .as_ref()
-                .and_then(|tool| self.drawn_on(tool, at))
-                .is_some()
+            let drawn = self.drawn_on(tool, at).is_some()
                 && matches!(self.finger_at(at), Finger::Surface(..));
-            if let (true, Some(tool)) = (drawn, &tool) {
-                let serial = SERIAL_COUNTER.next_serial();
-                tool.down(self, &DownEvent { serial, time });
-                tool.frame(self, time);
+            if drawn {
+                self.tool_tip(tool, true, time);
                 self.pen.tip = Some(Held::Tablet);
             } else {
                 self.pointer_button(BTN_LEFT, ButtonState::Pressed, time);
@@ -274,13 +214,7 @@ impl State {
             return;
         }
         match self.pen.tip.take() {
-            Some(Held::Tablet) => {
-                if let Some(tool) = tool {
-                    let serial = SERIAL_COUNTER.next_serial();
-                    tool.up(self, &UpEvent { serial, time });
-                    tool.frame(self, time);
-                }
-            }
+            Some(Held::Tablet) => self.tool_tip(tool, false, time),
             Some(Held::Pointer(button)) => {
                 self.pointer_button(button, ButtonState::Released, time);
             }
@@ -288,20 +222,14 @@ impl State {
         }
     }
 
-    fn pen_button(
-        &mut self,
-        tool: &TabletToolDescriptor,
-        button: u32,
-        state: ButtonState,
-        time: InputTime,
-    ) {
-        let Some(tool) = self.seat.tablet_seat().get_tool(tool) else {
+    fn pen_button(&mut self, tool: &Tool, button: u32, state: ButtonState, time: InputTime) {
+        if !self.tablets.knows(tool) {
             return;
-        };
+        }
         let held = if state == ButtonState::Pressed {
             let drawn = match self.pen.tip {
                 Some(held) => held == Held::Tablet,
-                None => self.drawn_on(&tool, self.shell.pointer).is_some(),
+                None => self.drawn_on(tool, self.shell.pointer).is_some(),
             };
             let held = if drawn {
                 Held::Tablet
@@ -326,21 +254,12 @@ impl State {
             self.pen.buttons.remove(index).1
         };
         match held {
-            Held::Tablet => {
-                let event = ButtonEvent {
-                    serial: SERIAL_COUNTER.next_serial(),
-                    button,
-                    state,
-                    time,
-                };
-                tool.button(self, &event);
-                tool.frame(self, time);
-            }
+            Held::Tablet => self.tool_button(tool, button, state, time),
             Held::Pointer(button) => self.pointer_button(button, state, time),
         }
     }
 
-    fn pen_away(&mut self, tool: &TabletToolDescriptor, time: InputTime) {
+    fn pen_away(&mut self, tool: &Tool, time: InputTime) {
         let pen = std::mem::take(&mut self.pen);
         for held in pen
             .tip
@@ -351,20 +270,11 @@ impl State {
                 self.pointer_button(button, ButtonState::Released, time);
             }
         }
-        if let Some(tool) = self.seat.tablet_seat().get_tool(tool) {
-            let serial = SERIAL_COUNTER.next_serial();
-            tool.proximity_out(self, &ProximityOutEvent { serial, time });
-            tool.frame(self, time);
-        }
+        self.tool_away(tool, time);
     }
 
-    fn drawn_on(
-        &self,
-        tool: &TabletToolHandle<Self>,
-        at: Point<f64, Logical>,
-    ) -> Option<SurfaceHit> {
-        let hit = self.surface_under(at)?;
-        let client = self.display.get_client(hit.0.id()).ok()?;
-        tool.client_tools(&client).next().is_some().then_some(hit)
+    fn drawn_on(&self, tool: &Tool, at: Point<f64, Logical>) -> Option<SurfaceHit> {
+        self.surface_under(at)
+            .filter(|(surface, _)| self.takes_tool(tool, surface))
     }
 }

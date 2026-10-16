@@ -53,7 +53,6 @@ use smithay::{
         commit_timing::CommitTimingManagerState,
         compositor::{CompositorClientState, CompositorState, SurfaceData},
         content_type::ContentTypeState,
-        cursor_shape::CursorShapeManagerState,
         fifo::FifoManagerState,
         output::OutputManagerState,
         pointer_constraints::PointerConstraintsState,
@@ -74,7 +73,6 @@ use smithay::{
         },
         shm::ShmState,
         socket::ListeningSocketSource,
-        tablet_manager::TabletManagerState,
         virtual_keyboard::VirtualKeyboardManagerState,
         xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
@@ -114,6 +112,7 @@ use crate::{
     render::snapshot::Snapshot,
     scratchpad::Scratchpad,
     screen_time::{self, ScreenTime},
+    seat::tablet::Tablets,
     security::unsandboxed,
     session::{self, DesktopSession, ShellActions},
     settings::{Desktop, Input, KeyboardLayout, Wallpaper, Watcher, WindowButton},
@@ -233,6 +232,7 @@ pub struct State {
     pub _output_manager_state: OutputManagerState,
     pub seat_state: SeatState<State>,
     pub shortcut_inhibitors: Vec<ZwpKeyboardShortcutsInhibitorV1>,
+    pub tablets: Tablets,
     pub _security_context_state: SecurityContextState,
     pub _virtual_keyboard_state: VirtualKeyboardManagerState,
     pub data_device_state: DataDeviceState,
@@ -636,7 +636,7 @@ impl State {
         glass::create_global(&dh);
         hdr::create_global(&dh);
         crate::color::management::create_global(&dh);
-        CursorShapeManagerState::new::<Self>(&dh);
+        crate::seat::cursor_shape::create_global(&dh);
         PointerConstraintsState::new::<Self>(&dh);
         RelativePointerManagerState::new::<Self>(&dh);
         PointerWarpManager::new::<Self>(&dh);
@@ -650,7 +650,7 @@ impl State {
         BackgroundEffectState::new::<Self>(&dh);
         CommitTimingManagerState::unmanaged::<Self>(&dh);
         ContentTypeState::new::<Self>(&dh);
-        TabletManagerState::new::<Self>(&dh);
+        crate::seat::tablet::create_global(&dh);
         let pacing_log = || config.pacing_log.as_deref().and_then(FlipLog::open);
         let backend = match config.backend {
             BackendKind::Headless { .. } => {
@@ -701,6 +701,7 @@ impl State {
             color_followers: crate::color::management::Followers::default(),
             captures: Captures::new(&dh),
             shortcut_inhibitors: Vec::new(),
+            tablets: Tablets::default(),
             _security_context_state: SecurityContextState::new::<Self, _>(&dh, unsandboxed),
             _virtual_keyboard_state: VirtualKeyboardManagerState::new::<Self, _>(&dh, unsandboxed),
             popups: PopupManager::default(),

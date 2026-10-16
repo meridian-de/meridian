@@ -2,7 +2,7 @@
 
 mod support;
 
-use meridian::control::{Image, PointerAction, Request};
+use meridian::control::{Image, PenAction, PointerAction, Request};
 
 use support::{
     BACKGROUND, BLUE, RED, Session, Solid, close_to,
@@ -92,6 +92,32 @@ fn a_client_names_a_shape_from_the_theme() {
     };
     session.wait_count(0);
     let (_client, at) = pointed(&session, Some(PointerImage::Shape(Shape::Crosshair)));
+    wait_until(
+        || {
+            let crosshair = drawn(&copy(&session, true), at, BLUE);
+            count(&crosshair) > 10 && crosshair != arrow
+        },
+        "the crosshair",
+    );
+}
+
+#[test]
+fn a_client_names_a_shape_for_a_pen_over_it() {
+    let session = Session::start();
+    let arrow = {
+        let (_client, at) = pointed(&session, None);
+        drawn(&copy(&session, true), at, BLUE)
+    };
+    session.wait_count(0);
+    let solid = Solid::new("drawn on", 0x0000FF)
+        .decorations(Decorations::Client)
+        .pen_cursor(Shape::Crosshair);
+    let (_client, window) = session.open_window(solid);
+    let at = (window.x + window.width / 2, window.y + window.height / 2);
+    session.request(Request::Pen(PenAction::Near {
+        x: f64::from(at.0),
+        y: f64::from(at.1),
+    }));
     wait_until(
         || {
             let crosshair = drawn(&copy(&session, true), at, BLUE);

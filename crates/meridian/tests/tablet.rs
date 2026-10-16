@@ -157,3 +157,44 @@ fn a_pen_on_the_titlebar_moves_the_window_of_a_client_that_takes_tablets() {
         (x + 120, y + 60, width, height)
     );
 }
+
+#[test]
+fn a_stroke_carried_past_the_window_stays_its_own() {
+    let session = Session::start();
+    let (client, window) = open(&session, Solid::new("canvas", 0xFFFFFF).hearing_pen());
+    let (x, y) = window.center();
+    let (x, y) = (f64::from(x), f64::from(y));
+    pen(&session, PenAction::Near { x, y });
+    pen(&session, PenAction::Tip(true));
+    let beyond = f64::from(window.x + window.width) + 100.0;
+    pen(
+        &session,
+        PenAction::MoveTo {
+            x: beyond,
+            y,
+            pressure: 0.5,
+        },
+    );
+    pen(&session, PenAction::Tip(false));
+    pen(&session, PenAction::Away);
+    let heard = client.heard();
+    heard.wait_for("the pen gone", |heard| *heard == Heard::Pen(Penning::Out));
+    let all = heard.heard();
+    assert_eq!(
+        pens(&all),
+        [
+            Penning::In,
+            Penning::Down,
+            Penning::Pressure(32767),
+            Penning::Up,
+            Penning::Out
+        ]
+    );
+    assert!(
+        all.iter().any(|heard| matches!(
+            heard,
+            Heard::Pen(Penning::Motion(along, _)) if *along > f64::from(window.width)
+        )),
+        "no motion heard past the window: {all:?}"
+    );
+}
