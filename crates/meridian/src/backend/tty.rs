@@ -674,6 +674,7 @@ impl Tty {
                 true,
                 &mut screen.panes,
             );
+            let listed = Instant::now();
             if screen.dark {
                 screen.dark = false;
                 screen.forget_queued();
@@ -695,6 +696,7 @@ impl Tty {
             let free = !screen.queued;
             let drew = logging.then(|| drew(&painted.elements));
             let direct;
+            let mut placed = None;
             if let Some((due, reason)) = held {
                 self.held = Some(self.held.map_or(due, |held| held.min(due)));
                 screen.hold = Some(reason);
@@ -736,12 +738,16 @@ impl Tty {
                         &mut elements,
                         !shell.desktop.overlay_planes_off,
                     );
+                    placed = Some(Instant::now());
                     screen.queue(&mut self.gpu, &self.device, elements, clear)
                 })
             } {
                 screen.flip = Flip {
                     frame: now,
                     started,
+                    listed,
+                    placed,
+                    submitted: screen.submitted,
                     ended: Instant::now(),
                     aimed: (!following).then_some(at),
                     held: screen.hold.take(),

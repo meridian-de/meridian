@@ -1184,6 +1184,12 @@ impl State {
         }
         let ended = Instant::now();
         let gpu = self.backend.gpu_mut().renderer.take_gpu_time();
+        if let Some(gpu) = gpu.filter(|gpu| !gpu.is_zero()) {
+            self.backend.log_event(
+                "gpu",
+                format_args!("took={:.3}", gpu.as_secs_f64() * 1000.0),
+            );
+        }
         self.shell.performance.gpu_finished(gpu);
         self.shell
             .performance

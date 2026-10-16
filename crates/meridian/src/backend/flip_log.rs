@@ -1,8 +1,10 @@
 //! One line per flip on a console's displays, one per frame held back for
-//! a game's next, one per pointer event a game hears and one per buffer a
-//! surface commits, into the file
-//! the config names, to see how frames are paced on the hardware and how
-//! input reaches them. Times are milliseconds since the log was opened.
+//! a game's next, one per pointer event a game hears, one per buffer a
+//! surface commits and one per frame for what the GPU took over the work
+//! it finished since, into the file the config names, to see how frames
+//! are paced on the hardware and how input reaches them. Times are
+//! milliseconds since the log was opened, but list, planes, draw and kms:
+//! how long each part of a flip's drawing took, and the GPU's.
 
 use std::{
     fs::File,
@@ -24,6 +26,11 @@ pub struct Flip {
     /// When drawing it for this display started and ended.
     pub started: Instant,
     pub ended: Instant,
+    /// When its elements were listed, its planes chosen and its drawing
+    /// handed to the GPU, those last two for a frame drawn.
+    pub listed: Instant,
+    pub placed: Option<Instant>,
+    pub submitted: Option<Instant>,
     /// The refresh it was drawn for; none under VRR.
     pub aimed: Option<Instant>,
     /// Why what changed in it waited for a later frame, if it did.
@@ -46,6 +53,9 @@ impl Flip {
             frame: now,
             started: now,
             ended: now,
+            listed: now,
+            placed: None,
+            submitted: None,
             aimed: None,
             held: None,
             committed: None,
@@ -78,15 +88,30 @@ impl FlipLog {
         late: bool,
     ) -> std::io::Result<()> {
         let ms = |at: Instant| at.saturating_duration_since(self.opened).as_secs_f64() * 1000.0;
+        let span =
+            |from: Instant, to: Instant| to.saturating_duration_since(from).as_secs_f64() * 1000.0;
         let sequence = sequence.map_or_else(|| "-".to_owned(), |sequence| sequence.to_string());
         let at =
             |at: Option<Instant>| at.map_or_else(|| "-".to_owned(), |at| format!("{:.3}", ms(at)));
         let line = format!(
-            "{output} shown={:.3} seq={sequence} frame={:.3} start={:.3} end={:.3} aimed={} late={} game={} held={} commit={} plane={} drew={} changed={}\n",
+            "{output} shown={:.3} seq={sequence} frame={:.3} start={:.3} end={:.3} list={:.3} planes={} draw={} kms={:.3} aimed={} late={} game={} held={} commit={} plane={} drew={} changed={}\n",
             ms(shown),
             ms(flip.frame),
             ms(flip.started),
             ms(flip.ended),
+            span(flip.started, flip.listed),
+            flip.placed.map_or_else(
+                || "-".to_owned(),
+                |placed| format!("{:.3}", span(flip.listed, placed))
+            ),
+            flip.placed.zip(flip.submitted).map_or_else(
+                || "-".to_owned(),
+                |(placed, submitted)| format!("{:.3}", span(placed, submitted))
+            ),
+            span(
+                flip.submitted.or(flip.placed).unwrap_or(flip.listed),
+                flip.ended
+            ),
             at(flip.aimed),
             u8::from(late),
             u8::from(game),

@@ -241,6 +241,8 @@ pub(super) struct Screen {
     pub queued_at: Instant,
     /// How the last frame queued came to be.
     pub flip: Flip,
+    /// When the frame queued last was handed to the GPU, if it was drawn.
+    pub submitted: Option<Instant>,
     /// Why what changed waits for a later frame, while it does.
     pub hold: Option<&'static str>,
     /// The queued frame carries a new frame of the covering window.
@@ -312,6 +314,7 @@ impl Screen {
             game: None,
             queued_at: now,
             flip: Flip::new(now),
+            submitted: None,
             hold: None,
             queued_game: false,
             picture: Picture::default(),
@@ -576,6 +579,7 @@ impl Screen {
             transform.transform_size(Size::from((width.cast_signed(), height.cast_signed())));
         let drawn = self.damage.frame(elements, size, age, clear);
         let changed = !drawn.is_empty();
+        self.submitted = None;
         if !changed && !signal_changed && !cursor_changed && !overlays_changed && !from_client {
             return false;
         }
@@ -588,7 +592,10 @@ impl Screen {
                     frame.finish()
                 });
             match rendered {
-                Ok(ended) => Some(ended),
+                Ok(ended) => {
+                    self.submitted = Some(Instant::now());
+                    Some(ended)
+                }
                 Err(error) => {
                     warn!("{} could not be drawn: {error}", self.output.name());
                     self.damage.reset();
