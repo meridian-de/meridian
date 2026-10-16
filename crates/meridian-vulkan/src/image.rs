@@ -121,7 +121,7 @@ pub struct Image {
     /// The layout the last command recorded on it left it in.
     pub layout: Layout,
     usage: vk::ImageUsageFlags,
-    pub(crate) spares: Option<Arc<Spares>>,
+    pub(crate) spares: Option<Arc<Spares<Self>>>,
 }
 
 impl Image {
@@ -201,6 +201,12 @@ impl Image {
     }
 }
 
+impl Image {
+    pub(crate) fn fits(&self, fourcc: u32, size: (u32, u32), usage: vk::ImageUsageFlags) -> bool {
+        (self.format.fourcc, self.size, self.usage) == (fourcc, size, usage)
+    }
+}
+
 impl Drop for Image {
     fn drop(&mut self) {
         if let Some(spares) = self.spares.take() {
@@ -228,37 +234,49 @@ impl Drop for Image {
 }
 
 const SPARE_FOR: Duration = Duration::from_secs(1);
-/// The most bytes of images kept so, the oldest let go of first.
+/// The most bytes kept in each set of spares, the oldest let go of first.
 const MOST_SPARE_BYTES: usize = 64 << 20;
 
-/// Images let go of, kept a while so that one made and dropped frame after
-/// frame, as a moving pane's blur is, is not made anew each time. Each
-/// comes back once the last run using it ended, and in no known layout.
-#[derive(Default)]
-pub(crate) struct Spares(Mutex<Vec<(Image, Instant)>>);
+pub(crate) trait Spare {
+    fn bytes(&self) -> usize;
+}
 
-impl Spares {
-    fn keep(&self, image: Image) {
+impl Spare for Image {
+    fn bytes(&self) -> usize {
+        self.size.0 as usize * self.size.1 as usize * self.format.bytes_per_pixel()
+    }
+}
+
+impl Spare for Mapped {
+    fn bytes(&self) -> usize {
+        self.size
+    }
+}
+
+/// Images and buffers let go of, kept a while so that one made and dropped
+/// frame after frame, as a moving pane's blur or the staging for a
+/// surface's every commit is, is not made anew each time. Each comes back
+/// once the last run using it ended; an image in no known layout.
+pub(crate) struct Spares<T>(Mutex<Vec<(T, Instant)>>);
+
+impl<T> Default for Spares<T> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
+}
+
+impl<T: Spare> Spares<T> {
+    fn keep(&self, spare: T) {
         let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        kept.push((image, Instant::now()));
-        let bytes = |image: &Image| {
-            image.size.0 as usize * image.size.1 as usize * image.format.bytes_per_pixel()
-        };
-        while kept.iter().map(|(image, _)| bytes(image)).sum::<usize>() > MOST_SPARE_BYTES {
+        kept.push((spare, Instant::now()));
+        while kept.iter().map(|(spare, _)| spare.bytes()).sum::<usize>() > MOST_SPARE_BYTES {
             kept.remove(0);
         }
     }
 
-    pub(crate) fn take(
-        &self,
-        fourcc: u32,
-        size: (u32, u32),
-        usage: vk::ImageUsageFlags,
-    ) -> Option<Image> {
+    pub(crate) fn take(&self, fits: impl Fn(&T) -> bool) -> Option<T> {
         let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let at = kept.iter().rposition(|(image, _)| {
-            (image.format.fourcc, image.size, image.usage) == (fourcc, size, usage)
-        })?;
+        let at = kept.iter().rposition(|(spare, _)| fits(spare))?;
         Some(kept.swap_remove(at).0)
     }
 
@@ -700,6 +718,9 @@ pub struct Mapped {
     memory: vk::DeviceMemory,
     mapped: *mut u8,
     pub size: usize,
+    usage: vk::BufferUsageFlags,
+    host: Host,
+    pub(crate) spares: Option<Arc<Spares<Self>>>,
 }
 
 /// Which way data goes through a mapped buffer, which decides the memory
@@ -756,6 +777,9 @@ impl Mapped {
             memory,
             mapped: std::ptr::null_mut(),
             size,
+            usage,
+            host,
+            spares: None,
         };
         // SAFETY: the memory was allocated for this buffer, and is mapped
         // whole for as long as it lives.
@@ -807,8 +831,27 @@ impl Mapped {
     }
 }
 
+impl Mapped {
+    pub(crate) fn fits(&self, size: usize, usage: vk::BufferUsageFlags, host: Host) -> bool {
+        (self.usage, self.host) == (usage, host) && (size..=size * 2).contains(&self.size)
+    }
+}
+
 impl Drop for Mapped {
     fn drop(&mut self) {
+        if let Some(spares) = self.spares.take() {
+            spares.keep(Self {
+                device: Arc::clone(&self.device),
+                buffer: std::mem::take(&mut self.buffer),
+                memory: std::mem::take(&mut self.memory),
+                mapped: std::mem::replace(&mut self.mapped, std::ptr::null_mut()),
+                size: self.size,
+                usage: self.usage,
+                host: self.host,
+                spares: None,
+            });
+            return;
+        }
         let device = &self.device.device;
         // SAFETY: the GPU is done with it; unmapped only if it was mapped.
         unsafe {

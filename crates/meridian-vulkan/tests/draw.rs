@@ -129,6 +129,38 @@ fn a_texture_made_after_one_alike_was_let_go_draws_as_a_new_one() {
 }
 
 #[test]
+fn an_upload_after_a_larger_one_ended_writes_only_its_own_pixels() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (40, 24);
+    let red: Vec<u8> = std::iter::repeat_n([255, 0, 0, 255], 40 * 24)
+        .flatten()
+        .collect();
+    let first = renderer
+        .import_memory(&red, ABGR, size, 40 * 4, false)
+        .expect("the pixels are taken in");
+    let _ = read(&mut renderer, &first);
+    renderer.cleanup();
+    let second = renderer.create_texture(ABGR, size).expect("a target");
+    clear(&mut renderer, &second, [0.0, 0.0, 1.0, 1.0]);
+    let green: Vec<u8> = std::iter::repeat_n([0, 255, 0, 255], 40 * 24)
+        .flatten()
+        .collect();
+    let top = Region {
+        x: 0,
+        y: 0,
+        width: 40,
+        height: 14,
+    };
+    renderer
+        .upload(&second, &green, 40 * 4, &[top])
+        .expect("the pixels are taken in");
+    let pixels = read(&mut renderer, &second);
+    assert_eq!(pixel(&pixels, 40, (20, 5)), [0, 255, 0, 255]);
+    assert_eq!(pixel(&pixels, 40, (20, 20)), [0, 0, 255, 255]);
+}
+
+#[test]
 fn the_gpu_says_how_long_a_frame_took_once() {
     let gpu = gpu();
     let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");

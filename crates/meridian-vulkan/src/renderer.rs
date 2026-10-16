@@ -445,7 +445,8 @@ pub struct Renderer {
     pub upscale: Filter,
     implicit_sync: bool,
     gpu_time: Duration,
-    spares: Arc<Spares>,
+    spares: Arc<Spares<Image>>,
+    staging: Arc<Spares<Mapped>>,
     timeline: Arc<Timeline>,
     open: Option<Recording>,
 }
@@ -475,6 +476,7 @@ impl Renderer {
             implicit_sync: true,
             gpu_time: Duration::ZERO,
             spares: Arc::default(),
+            staging: Arc::default(),
             timeline: Timeline::new(device)?,
             open: None,
         };
@@ -567,7 +569,7 @@ impl Renderer {
             | vk::ImageUsageFlags::COLOR_ATTACHMENT
             | vk::ImageUsageFlags::TRANSFER_SRC
             | vk::ImageUsageFlags::TRANSFER_DST;
-        let mut image = match self.spares.take(fourcc, size, usage) {
+        let mut image = match self.spares.take(|image| image.fits(fourcc, size, usage)) {
             Some(image) => image,
             None => Image::new(&self.device, fourcc, size, usage)?,
         };
@@ -691,12 +693,15 @@ impl Renderer {
                 (region.width as usize * region.height as usize * pixel).next_multiple_of(8)
             })
             .sum();
-        let mut staging = Mapped::new(
-            &self.device,
-            total,
-            vk::BufferUsageFlags::TRANSFER_SRC,
-            Host::Writes,
-        )?;
+        let usage = vk::BufferUsageFlags::TRANSFER_SRC;
+        let mut staging = match self
+            .staging
+            .take(|kept| kept.fits(total, usage, Host::Writes))
+        {
+            Some(kept) => kept,
+            None => Mapped::new(&self.device, total, usage, Host::Writes)?,
+        };
+        staging.spares = Some(Arc::clone(&self.staging));
         let mut copies = Vec::with_capacity(regions.len());
         let mut offset = 0;
         let bytes = staging.bytes_mut();
@@ -773,7 +778,9 @@ impl Renderer {
             }
             None => oldest.unwrap_or(0),
         };
-        self.spares.let_go(Instant::now());
+        let now = Instant::now();
+        self.spares.let_go(now);
+        self.staging.let_go(now);
         // A run reused before its time was taken is counted all the same.
         self.runs[run].commands.wait(None)?;
         self.gpu_time += self.runs[run].commands.gpu_time().unwrap_or_default();
