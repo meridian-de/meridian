@@ -660,6 +660,7 @@ impl Gpu {
     pub fn output_texture(
         &mut self,
         output: &Output,
+        target: &Target,
         clear: [f32; 4],
         elements: Vec<OutputElement>,
     ) -> Option<Texture> {
@@ -669,7 +670,13 @@ impl Gpu {
             .to_f64()
             .to_physical(scale)
             .to_i32_round();
-        let texture = renderer::texture(&mut self.renderer, (size.w, size.h))
+        // HDR in eight bits would band.
+        let fourcc = if *target == Target::SDR {
+            Fourcc::Abgr8888
+        } else {
+            Fourcc::Abgr16161616f
+        };
+        let texture = renderer::texture_of(&mut self.renderer, fourcc, (size.w, size.h))
             .inspect_err(|error| tracing::warn!("no texture for a picture of an output: {error}"))
             .ok()?;
         scene::draw_into(

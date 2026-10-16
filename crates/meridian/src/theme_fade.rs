@@ -12,7 +12,7 @@ use meridian_vulkan::Texture;
 
 use crate::{
     animation::{Animated, Spring},
-    render::{glass::Panes, target::Target},
+    render::glass::Panes,
     scene::Id,
     settings::Look,
     state::State,
@@ -76,18 +76,20 @@ impl State {
         let outputs = self.shell.outputs.clone();
         let mut pictures = Vec::new();
         for output in outputs {
+            // In the display's colors, as it is laid over what is drawn.
+            let target = self.backend.target(&output);
             let gpu = self.backend.gpu_mut();
             // Glass drawn afresh, as the picture is drawn once.
             let painted = gpu.output_elements(
                 &output,
-                &Target::SDR,
+                &target,
                 &mut self.shell,
                 now,
                 false,
                 &mut Panes::default(),
             );
-            let clear = Target::SDR.color(self.shell.desktop.look.wallpaper.primary);
-            if let Some(texture) = gpu.output_texture(&output, clear, painted.elements) {
+            let clear = target.color(self.shell.desktop.look.wallpaper.primary);
+            if let Some(texture) = gpu.output_texture(&output, &target, clear, painted.elements) {
                 pictures.push(Picture {
                     transform: output.current_transform(),
                     output,
