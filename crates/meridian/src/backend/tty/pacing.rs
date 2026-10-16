@@ -63,8 +63,11 @@ pub(super) fn sequence_at(last: u64, refreshed: Instant, at: Instant, period: Du
 }
 
 pub(super) fn lead(draw: Option<Duration>, period: Duration) -> Duration {
-    draw.map_or(period / 2, |draw| {
-        (draw * 3 / 2 + DRAW_MARGIN).max(LEAST_LEAD).min(period / 2)
+    // Under a period, for the frame before to be shown by the time drawing
+    // starts, with room for its flip to be heard.
+    let most = period * 3 / 4;
+    draw.map_or(most, |draw| {
+        (draw * 3 / 2 + DRAW_MARGIN).max(LEAST_LEAD).min(most)
     })
 }
 
@@ -187,14 +190,17 @@ mod tests {
         let sixty = Duration::from_micros(16_667);
         assert_eq!(lead(Some(Duration::ZERO), sixty), LEAST_LEAD);
         assert_eq!(lead(Some(2 * MS), sixty), 5 * MS);
-        assert_eq!(lead(Some(10 * MS), sixty), sixty / 2);
-        // At 144 Hz half a period is barely more than the least lead.
-        assert_eq!(lead(Some(MS), PERIOD), PERIOD / 2);
-        // Above 166 Hz half a period is less than the least lead.
+        assert_eq!(lead(Some(10 * MS), sixty), sixty * 3 / 4);
+        // At 144 Hz a frame drawn under load, the GPU's part with it, still
+        // fits.
+        assert_eq!(lead(Some(2 * MS), PERIOD), 5 * MS);
+        assert_eq!(lead(Some(4 * MS), PERIOD), PERIOD * 3 / 4);
+        // Above 250 Hz three quarters of a period is less than the least
+        // lead.
         let fast = Duration::from_micros(2_778);
-        assert_eq!(lead(Some(Duration::ZERO), fast), fast / 2);
+        assert_eq!(lead(Some(Duration::ZERO), fast), fast * 3 / 4);
         // After a rest the most.
-        assert_eq!(lead(None, sixty), sixty / 2);
+        assert_eq!(lead(None, sixty), sixty * 3 / 4);
     }
 
     #[test]
