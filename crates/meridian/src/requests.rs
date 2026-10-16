@@ -7,17 +7,14 @@ pub(crate) use self::listings::device_info;
 use std::time::{Duration, Instant};
 
 use smithay::{
-    backend::input::{Axis, AxisSource, ButtonState, InputTime},
     desktop::layer_map_for_output,
-    input::{
-        keyboard::{Keysym, Layout, xkb},
-        pointer::AxisFrame,
-    },
     reexports::wayland_server::Resource,
     utils::{Physical, Rectangle},
     wayland::shell::wlr_layer::{KeyboardInteractivity, Layer},
 };
 
+use crate::seat::events::{Axis, AxisFrame, AxisSource, ButtonState, InputTime};
+use crate::seat::keyboard::{Keysym, xkb};
 use crate::{
     backend::{Backend, Capture, CaptureInto},
     content_type::{self, content_of},
@@ -497,24 +494,17 @@ impl State {
     }
 
     fn keyboard_layouts_request(&mut self, switch: Option<LayoutSwitch>) -> Response {
-        let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
-        let switched = keyboard.with_xkb_state(self, |mut context| {
-            let count = context.xkb().lock().expect("the keymap").layouts().count();
-            match switch {
-                None => {}
-                Some(LayoutSwitch::Next) => context.cycle_next_layout(),
-                Some(LayoutSwitch::Previous) => context.cycle_prev_layout(),
-                Some(LayoutSwitch::Number(number)) if (1..=count).contains(&number) => {
-                    context.set_layout(Layout(u32::try_from(number - 1).unwrap_or(0)));
-                }
-                Some(LayoutSwitch::Number(number)) => {
-                    return Err(format!("no keyboard layout {number}"));
-                }
+        let count = self.seat.keyboard.layouts().count();
+        match switch {
+            None => {}
+            Some(LayoutSwitch::Next) => self.cycle_layout(false),
+            Some(LayoutSwitch::Previous) => self.cycle_layout(true),
+            Some(LayoutSwitch::Number(number)) if (1..=count).contains(&number) => {
+                self.set_layout(u32::try_from(number - 1).unwrap_or(0));
             }
-            Ok(())
-        });
-        if let Err(message) = switched {
-            return Response::error(message);
+            Some(LayoutSwitch::Number(number)) => {
+                return Response::error(format!("no keyboard layout {number}"));
+            }
         }
         self.tell_keyboard_layout();
         let (names, active) = self.keyboard_layouts_now();
@@ -542,23 +532,17 @@ impl State {
     }
 
     pub(crate) fn keyboard_layouts_now(&mut self) -> (Vec<String>, usize) {
-        let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
-        keyboard.with_xkb_state(self, |context| {
-            let xkb = context.xkb().lock().expect("the keymap");
-            let layouts: Vec<String> = xkb
-                .layouts()
-                .map(|layout| xkb.layout_name(layout).to_owned())
-                .collect();
-            (layouts, xkb.active_layout().0 as usize + 1)
-        })
+        let keyboard = &self.seat.keyboard;
+        let layouts: Vec<String> = keyboard
+            .layouts()
+            .map(|layout| keyboard.layout_name(layout).to_owned())
+            .collect();
+        (layouts, keyboard.active_layout() as usize + 1)
     }
 
     pub(crate) fn outputs_info(&self) -> Vec<OutputInfo> {
         let primary = self.primary_output();
-        let pointer = self
-            .seat
-            .get_pointer()
-            .map(|pointer| pointer.current_location());
+        let pointer = Some(self.seat.pointer.current_location());
         let under_pointer = pointer.and_then(|at| self.output_at(at));
         self.heads
             .iter()

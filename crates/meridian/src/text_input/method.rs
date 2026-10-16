@@ -3,12 +3,7 @@
 //! candidates, shown under the text cursor.
 
 use smithay::{
-    backend::input::{InputTime, KeyState, Keycode},
     desktop::{WindowSurfaceType, layer_map_for_output},
-    input::{
-        SeatHandler,
-        keyboard::{GrabStartData, KeyboardGrab, KeyboardInnerHandle, KeymapFile, ModifiersState},
-    },
     reexports::{
         wayland_protocols_misc::zwp_input_method_v2::server::{
             zwp_input_method_keyboard_grab_v2::{self, ZwpInputMethodKeyboardGrabV2},
@@ -17,15 +12,13 @@ use smithay::{
             zwp_input_popup_surface_v2::{self, ZwpInputPopupSurfaceV2},
         },
         wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource,
-            backend::ClientId,
-            protocol::{wl_keyboard::KeymapFormat, wl_surface::WlSurface},
+            Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
+            protocol::wl_surface::WlSurface,
         },
     },
-    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial},
+    utils::{Logical, Point, Rectangle},
     wayland::{Dispatch2, GlobalDispatch2, compositor},
 };
-use tracing::warn;
 
 use super::{Composed, Said};
 use crate::{
@@ -320,9 +313,14 @@ impl Dispatch2<ZwpInputMethodV2, State> for MethodData {
             .as_ref()
             .is_some_and(|method| method.object == *resource);
         if ours {
-            state.shell.text_input.method = None;
-            if let Some(keyboard) = state.seat.get_keyboard() {
-                keyboard.unset_grab(state);
+            if let Some(grab) = state
+                .shell
+                .text_input
+                .method
+                .take()
+                .and_then(|method| method.grab)
+            {
+                state.ungrab_keyboard_for(&grab);
             }
             state.queue_frame();
         }
@@ -384,91 +382,16 @@ impl Dispatch2<ZwpInputMethodKeyboardGrabV2, State> for GrabData {
             if let Some(method) = &mut state.shell.text_input.method {
                 method.grab = None;
             }
-            if let Some(keyboard) = state.seat.get_keyboard() {
-                keyboard.unset_grab(state);
-            }
+            state.ungrab_keyboard_for(resource);
         }
     }
 }
 
 impl State {
-    #[expect(unsafe_code, reason = "the keymap is read from xkbcommon's own memory")]
     fn grab_keyboard_for_method(&mut self, grab: ZwpInputMethodKeyboardGrabV2) {
-        let Some(keyboard) = self.seat.get_keyboard() else {
-            return;
-        };
-        let keymap = keyboard.with_xkb_state(self, |context| {
-            let xkb = context.xkb().lock().expect("the keymap");
-            // SAFETY: the keymap is only read into the file, which keeps
-            // no reference to it.
-            KeymapFile::new(unsafe { xkb.keymap() })
-        });
-        let sent = keymap.with_fd(false, |fd, size| {
-            grab.keymap(KeymapFormat::XkbV1, fd, size as u32);
-        });
-        if let Err(error) = sent {
-            warn!("the input method has no keymap: {error}");
-        }
-        let repeat = self.shell.desktop.input.repeat;
-        grab.repeat_info(repeat.rate, repeat.delay_ms);
-        let modifiers = keyboard.modifier_state().serialized;
-        grab.modifiers(
-            SERIAL_COUNTER.next_serial().into(),
-            modifiers.depressed,
-            modifiers.latched,
-            modifiers.locked,
-            modifiers.layout_effective,
-        );
         if let Some(method) = &mut self.shell.text_input.method {
             method.grab = Some(grab.clone());
         }
-        keyboard.set_grab(self, MethodGrab(grab), SERIAL_COUNTER.next_serial());
+        self.grab_keyboard_for(grab);
     }
-}
-
-struct MethodGrab(ZwpInputMethodKeyboardGrabV2);
-
-impl KeyboardGrab<State> for MethodGrab {
-    fn input(
-        &mut self,
-        _state: &mut State,
-        _handle: &mut KeyboardInnerHandle<'_, State>,
-        keycode: Keycode,
-        key_state: KeyState,
-        modifiers: Option<ModifiersState>,
-        serial: Serial,
-        time: InputTime,
-    ) {
-        self.0.key(
-            serial.into(),
-            time.millis(),
-            keycode.raw() - 8,
-            key_state.into(),
-        );
-        if let Some(modifiers) = modifiers.map(|modifiers| modifiers.serialized) {
-            self.0.modifiers(
-                serial.into(),
-                modifiers.depressed,
-                modifiers.latched,
-                modifiers.locked,
-                modifiers.layout_effective,
-            );
-        }
-    }
-
-    fn set_focus(
-        &mut self,
-        state: &mut State,
-        handle: &mut KeyboardInnerHandle<'_, State>,
-        focus: Option<<State as SeatHandler>::KeyboardFocus>,
-        serial: Serial,
-    ) {
-        handle.set_focus(state, focus, serial);
-    }
-
-    fn start_data(&self) -> &GrabStartData<State> {
-        &GrabStartData { focus: None }
-    }
-
-    fn unset(&mut self, _state: &mut State) {}
 }

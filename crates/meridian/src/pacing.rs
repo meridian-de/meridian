@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 
 use smithay::{
     desktop::{PopupManager, layer_map_for_output, utils::OutputPresentationFeedback},
-    input::pointer::CursorImageStatus,
     output::Output,
     reexports::{
         calloop::timer::{TimeoutAction, Timer},
@@ -192,7 +191,7 @@ impl State {
                 .as_ref()
                 .map(|icon| (icon.surface.clone(), None)),
         );
-        if let CursorImageStatus::Surface(surface) = &self.shell.cursor.status {
+        if let crate::cursor::CursorImage::Surface(surface) = &self.shell.cursor.status {
             roots.push((surface.clone(), None));
         }
         roots.extend(

@@ -5,7 +5,6 @@
 use std::time::{Duration, Instant};
 
 use smithay::{
-    backend::input::InputTime,
     output::Output,
     reexports::{
         wayland_protocols::ext::session_lock::v1::server::ext_session_lock_v1::ExtSessionLockV1,
@@ -14,12 +13,13 @@ use smithay::{
             protocol::{wl_output::WlOutput, wl_surface::WlSurface},
         },
     },
-    utils::{Logical, Point, SERIAL_COUNTER},
+    utils::{Logical, Point},
     wayland::session_lock::{
         LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker,
     },
 };
 
+use crate::seat::events::InputTime;
 use crate::{
     animation::{Animated, Spring},
     curtain::Curtain,
@@ -127,10 +127,10 @@ impl SessionLockHandler for State {
         self.give_input_back(None);
         self.close_overview(None);
         self.cancel_touches();
-        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         let time = InputTime::now();
-        if pointer.is_grabbed() {
-            pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), time);
+        self.release_menus(time);
+        if self.seat.pointer.is_grabbed() {
+            self.unset_pointer_grab(time);
         }
         self.repoint(time);
         self.update_keyboard_focus();
@@ -207,10 +207,7 @@ impl State {
             .iter()
             .filter_map(|output| locked.surface_on(output))
             .collect();
-        let focused = self
-            .seat
-            .get_keyboard()
-            .and_then(|keyboard| keyboard.current_focus());
+        let focused = self.seat.keyboard.current_focus().cloned();
         focused
             .filter(|surface| shown.contains(&surface))
             .or_else(|| {
@@ -231,9 +228,6 @@ impl State {
         let Some((surface, _)) = self.lock_surface_under(point) else {
             return;
         };
-        let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
-        if keyboard.current_focus().as_ref() != Some(&surface) {
-            keyboard.set_focus(self, Some(surface), SERIAL_COUNTER.next_serial());
-        }
+        self.set_keyboard_focus(Some(surface));
     }
 }

@@ -16,8 +16,6 @@ use std::{
 
 use glib::prelude::*;
 use smithay::{
-    backend::input::{AxisSource, InputTime},
-    input::{keyboard::Keysym, pointer::AxisFrame},
     output::Output,
     utils::{Logical, Point, Rectangle},
 };
@@ -29,6 +27,8 @@ use self::search::Search;
 pub(crate) use self::title::{DARK_INK, WHITE_INK, draw_title};
 pub use self::title::{TITLE_BELOW, TITLE_PAD_X, TITLE_PAD_Y, TITLE_PILL, Title};
 use crate::gestures::{Hold, rubber, snap};
+use crate::seat::events::{AxisFrame, AxisSource, InputTime};
+use crate::seat::keyboard::Keysym;
 use meridian_vulkan::Texture;
 
 use crate::{

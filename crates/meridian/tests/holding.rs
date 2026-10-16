@@ -135,6 +135,23 @@ fn a_menu_holds_the_desktop_until_it_closes() {
 }
 
 #[test]
+fn a_menu_asked_to_hold_for_no_press_is_dismissed_and_holds_nothing() {
+    let session = Session::start();
+    let (client, window) = session.open_window(
+        Solid::new("app", 0xFF0000)
+            .size(300, 200)
+            .with_forged_menu(),
+    );
+    session.settle();
+    let (x, y) = window.center();
+    session.click(x, y);
+    client.heard().wait_for("the menu dismissed", |heard| {
+        *heard == Heard::PopupDismissed
+    });
+    assert_eq!(try_everything(&session).len(), 5);
+}
+
+#[test]
 fn a_click_off_a_menu_only_closes_it() {
     let session = Session::start();
     let (beside, other) =

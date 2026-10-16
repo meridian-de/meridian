@@ -1,6 +1,6 @@
 mod support;
 
-use meridian::control::WindowInfo;
+use meridian::control::{KeyAction, WindowInfo};
 
 use support::{
     Heard, Session, Solid,
@@ -11,6 +11,7 @@ use support::{
 
 const BTN_LEFT: u32 = 0x110;
 const KEY_A: u32 = 30;
+const KEY_Y: u32 = 21;
 
 fn two_windows(session: &Session) -> [(Running, WindowInfo); 2] {
     [("left", 0xCC0000, 60), ("right", 0x3584E4, 520)].map(|(app_id, color, x)| {
@@ -66,6 +67,25 @@ fn a_virtual_keyboard_types_into_the_focused_window() {
     right
         .heard()
         .wait_for("a", |heard| *heard == Heard::Text("a".to_owned()));
+}
+
+#[test]
+fn a_virtual_keyboard_types_in_its_own_keymap_and_the_seat_in_its_own_after() {
+    let session = Session::start();
+    let [_left, (right, _)] = two_windows(&session);
+    let mut devices = Devices::with_layout(session.connect(), "de");
+    devices.tap(KEY_Y);
+    right
+        .heard()
+        .wait_for("z, where a German keyboard has it", |heard| {
+            *heard == Heard::Text("z".to_owned())
+        });
+    session.key("y", KeyAction::Tap);
+    right
+        .heard()
+        .wait_for("y, in the seat's US keymap", |heard| {
+            *heard == Heard::Text("y".to_owned())
+        });
 }
 
 #[test]

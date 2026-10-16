@@ -15,11 +15,6 @@ use reis::{
     request::{Connection, Device as EisDevice, DeviceCapability, EisRequest, Seat},
 };
 use smithay::{
-    backend::input::{Axis, AxisSource, ButtonState, InputTime, KeyState},
-    input::{
-        keyboard::{Keycode, KeymapFile, Keysym, xkb},
-        pointer::AxisFrame,
-    },
     reexports::{
         calloop::{PostAction, RegistrationToken},
         wayland_server::{Client, DataInit, DisplayHandle, New, WEnum},
@@ -28,6 +23,8 @@ use smithay::{
     wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::seat::events::{Axis, AxisFrame, AxisSource, ButtonState, InputTime, KeyState};
+use crate::seat::keyboard::{Keycode, KeymapFile, Keysym};
 use crate::{
     control::KeyAction,
     keyboard::KeyOrigin,
@@ -248,18 +245,9 @@ impl Dispatch2<MeridianEisSessionV1, State> for SessionId {
 /// The keymap keys are pressed through, so a client can tell which keys
 /// make the symbols it wants.
 pub(crate) fn keymap(state: &State) -> Option<KeymapFile> {
-    let layout = &state.shell.desktop.input.layout;
-    let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
-    let keymap = xkb::Keymap::new_from_names(
-        &context,
-        "",
-        "",
-        &layout.layouts,
-        &layout.variants,
-        (!layout.options.is_empty()).then(|| layout.options.clone()),
-        xkb::KEYMAP_COMPILE_NO_FLAGS,
-    )?;
-    Some(KeymapFile::new(&keymap))
+    KeymapFile::new(state.seat.keyboard.keymap())
+        .inspect_err(|error| tracing::warn!("no keymap for remote control: {error}"))
+        .ok()
 }
 
 impl State {
@@ -759,9 +747,7 @@ impl State {
                 );
             }
             if let (Some(keyboard), Some(keymap)) = (device.interface::<eis::Keyboard>(), &keymap) {
-                let _ = keymap.with_fd(false, |fd, size| {
-                    keyboard.keymap(KeymapType::Xkb, u32::try_from(size).unwrap_or(0), fd);
-                });
+                keyboard.keymap(KeymapType::Xkb, keymap.size(), keymap.fd());
             }
         });
         device.resumed();

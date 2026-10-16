@@ -1,7 +1,7 @@
 //! Keyboard shortcuts: what they do, and the accelerators the session names
 //! them by, `<Shift><Super>Tab` and the like.
 
-use smithay::input::keyboard::{
+use crate::seat::keyboard::{
     Keysym,
     xkb::{self, KEYSYM_CASE_INSENSITIVE},
 };

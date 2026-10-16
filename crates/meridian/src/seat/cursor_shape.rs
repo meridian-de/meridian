@@ -2,10 +2,6 @@
 //! a tablet tool over its surfaces without supplying a custom buffer.
 
 use smithay::{
-    input::{
-        SeatHandler,
-        pointer::{CursorIcon, CursorImageStatus},
-    },
     reexports::{
         wayland_protocols::wp::{
             cursor_shape::v1::server::{
@@ -20,7 +16,10 @@ use smithay::{
     wayland::{Dispatch2, GlobalDispatch2},
 };
 
-use crate::state::State;
+use crate::{
+    cursor::{CursorIcon, CursorImage},
+    state::State,
+};
 
 const VERSION: u32 = 2;
 
@@ -102,12 +101,11 @@ impl Dispatch2<WpCursorShapeDeviceV1, State> for Device {
             );
             return;
         };
-        let image = CursorImageStatus::Named(icon);
+        let image = CursorImage::Named(icon);
         match self {
             Self::Pointer => {
                 if state.pointer_cursor_allowed(resource, serial) {
-                    let seat = state.seat.clone();
-                    state.cursor_image(&seat, image);
+                    state.set_cursor_image(image);
                 }
             }
             Self::Tool(tool) => {
@@ -118,29 +116,6 @@ impl Dispatch2<WpCursorShapeDeviceV1, State> for Device {
                 }
             }
         }
-    }
-}
-
-impl State {
-    fn pointer_cursor_allowed(&self, object: &impl Resource, serial: Serial) -> bool {
-        let Some(pointer) = self.seat.get_pointer() else {
-            return false;
-        };
-        let same_client =
-            |surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface| {
-                surface.id().same_client_as(&object.id())
-            };
-        if pointer
-            .grab_start_data()
-            .and_then(|start| start.focus)
-            .is_some_and(|(surface, _)| same_client(&surface))
-        {
-            return true;
-        }
-        pointer.last_enter() == Some(serial)
-            && pointer
-                .current_focus()
-                .is_some_and(|surface| same_client(&surface))
     }
 }
 

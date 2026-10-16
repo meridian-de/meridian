@@ -14,7 +14,6 @@ use anyhow::bail;
 use smithay::{
     backend::drm::DrmDeviceFd,
     desktop::utils::OutputPresentationFeedback,
-    input::keyboard::LedState,
     output::{Mode, Output},
     utils::{Physical, Size},
     wayland::{dmabuf::DmabufFeedback, presentation::Refresh},
@@ -25,7 +24,10 @@ use headless::Headless;
 use nested::Nested;
 use tty::Tty;
 
-use crate::{outputs::gamma::Ramps, render::target::Target, settings::Input, state::Shell};
+use crate::{
+    outputs::gamma::Ramps, render::target::Target, seat::keyboard::LedState, settings::Input,
+    state::Shell,
+};
 
 pub enum Backend {
     Headless(Box<Headless>),

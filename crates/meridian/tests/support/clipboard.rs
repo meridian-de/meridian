@@ -20,6 +20,7 @@ use wayland_client::{
         wl_data_device::{self, WlDataDevice},
         wl_data_device_manager::WlDataDeviceManager,
         wl_data_offer::WlDataOffer,
+        wl_data_source::{self, WlDataSource},
         wl_registry,
         wl_seat::WlSeat,
         wl_surface::WlSurface,
@@ -272,6 +273,91 @@ struct Watching {
     connection: Connection,
 }
 
+/// What became of text a window put on the clipboard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Copied {
+    /// Another client asked for it.
+    Read,
+    /// The compositor took it off the clipboard, or never put it there.
+    Cancelled,
+}
+
+/// Has the window of `surface` put `text` on the clipboard, for the input
+/// event `serial` came with, over its own connection.
+pub fn window_copy(surface: &WlSurface, text: &str, serial: u32) -> Listener<Copied> {
+    let turns = Turns::of(surface).clone();
+    let backend = surface
+        .backend()
+        .upgrade()
+        .expect("the client is connected");
+    let connection = Connection::from_backend(backend);
+    let mut queue = {
+        let _turn = turns.hold();
+        let (globals, queue) = registry_queue_init::<Copying>(&connection).expect("the globals");
+        let handle = queue.handle();
+        let manager: WlDataDeviceManager = globals
+            .bind(&handle, 3..=3, ())
+            .expect("wl_data_device_manager");
+        let seat: WlSeat = globals.bind(&handle, 1..=1, ()).expect("wl_seat");
+        let device = manager.get_data_device(&seat, &handle, ());
+        let source = manager.create_data_source(&handle, ());
+        source.offer(TEXT.to_owned());
+        device.set_selection(Some(&source), serial);
+        connection.flush().expect("the selection set");
+        queue
+    };
+    let (heard, receiver) = mpsc::channel();
+    let mut copying = Copying {
+        heard,
+        text: text.to_owned(),
+    };
+    thread::spawn(move || while turns.dispatch(&mut queue, &mut copying).is_ok() {});
+    Listener::new(receiver)
+}
+
+struct Copying {
+    heard: Sender<Copied>,
+    text: String,
+}
+
+impl Dispatch<WlDataDevice, ()> for Copying {
+    fn event(
+        _: &mut Self,
+        _: &WlDataDevice,
+        _: wl_data_device::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+
+    event_created_child!(Copying, WlDataDevice, [
+        wl_data_device::EVT_DATA_OFFER_OPCODE => (WlDataOffer, ()),
+    ]);
+}
+
+impl Dispatch<WlDataSource, ()> for Copying {
+    fn event(
+        copying: &mut Self,
+        _: &WlDataSource,
+        event: wl_data_source::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_data_source::Event::Send { fd, .. } => {
+                let _ = File::from(fd).write_all(copying.text.as_bytes());
+                let _ = copying.heard.send(Copied::Read);
+            }
+            wl_data_source::Event::Cancelled => {
+                let _ = copying.heard.send(Copied::Cancelled);
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Dispatch<WlDataDevice, ()> for Watching {
     fn event(
         watching: &mut Self,
@@ -314,6 +400,7 @@ macro_rules! ignore_events {
 
 ignore_events!(Controlling: ExtDataControlManagerV1, ExtDataControlOfferV1, WlSeat);
 ignore_events!(Watching: WlDataDeviceManager, WlDataOffer, WlSeat);
+ignore_events!(Copying: WlDataDeviceManager, WlDataOffer, WlSeat);
 ignore_events!(Managing: ZwlrDataControlManagerV1, ZwlrDataControlOfferV1, WlSeat);
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Controlling {
@@ -329,6 +416,18 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Controlling {
 }
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Watching {
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Copying {
     fn event(
         _: &mut Self,
         _: &wl_registry::WlRegistry,

@@ -3328,9 +3328,15 @@ fn an_icon_let_go_goes_from_the_pointer_into_its_place() {
     ));
 }
 
+/// A touchscreen, then the apps: the shell draws the grid only after
+/// reading of the touchscreen, so it has asked for touch by then.
+fn touchscreen_then_grid(dock: &Dock) {
+    dock.session.compositor().fake(Fake::Touchscreen(true));
+    open_grid(dock);
+}
+
 fn long_press(dock: &Dock, at: (i32, i32), to: (i32, i32)) {
     let compositor = dock.session.compositor();
-    compositor.fake(Fake::Touchscreen(true));
     let point = |(x, y): (i32, i32)| (f64::from(x), f64::from(y));
     let (x, y) = point(at);
     compositor.touch(TouchAction::Down { finger: 0, x, y });
@@ -3351,7 +3357,7 @@ fn long_press(dock: &Dock, at: (i32, i32), to: (i32, i32)) {
 #[test]
 fn a_long_press_on_a_tile_opens_its_menu_rather_than_its_app() {
     let dock = two_pages();
-    open_grid(&dock);
+    touchscreen_then_grid(&dock);
     let compositor = dock.session.compositor();
     long_press(&dock, TOOLS, TOOLS);
     pause(300);
@@ -3373,7 +3379,6 @@ fn a_long_press_on_a_tile_opens_its_menu_rather_than_its_app() {
 
 fn flick(dock: &Dock, y: i32) {
     let compositor = dock.session.compositor();
-    compositor.fake(Fake::Touchscreen(true));
     let x = tile(5, 1).0;
     compositor.touch(TouchAction::Down {
         finger: 0,
@@ -3415,7 +3420,7 @@ fn the_dots_go_while_what_is_found_shows() {
 #[test]
 fn a_finger_flicked_from_a_tile_turns_the_page_and_carries_nothing() {
     let dock = two_pages();
-    open_grid(&dock);
+    touchscreen_then_grid(&dock);
     flick(&dock, tile(5, 1).1);
     assert_eq!(grid_order(&dock), "@as []", "a tile was carried");
     dock.session.compositor().tap_touch(TOOLS.0, TOOLS.1);
@@ -3425,7 +3430,7 @@ fn a_finger_flicked_from_a_tile_turns_the_page_and_carries_nothing() {
 #[test]
 fn a_finger_held_on_a_tile_and_moved_carries_it_elsewhere() {
     let dock = two_pages();
-    open_grid(&dock);
+    touchscreen_then_grid(&dock);
     let (x, y) = tile(2, 0);
     long_press(&dock, tile(0, 0), (x + 50, y));
     wait_until("the order kept", || {

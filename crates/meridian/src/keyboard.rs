@@ -3,8 +3,6 @@
 use std::time::Duration;
 
 use smithay::{
-    backend::input::{InputTime, KeyState},
-    input::keyboard::{FilterResult, Keycode, Keysym, KeysymHandle, ModifiersState, xkb},
     output::Output,
     reexports::calloop::timer::{TimeoutAction, Timer},
     utils::SERIAL_COUNTER,
@@ -14,6 +12,10 @@ use tracing::warn;
 use crate::{
     control::KeyAction,
     protocols::shortcuts::meridian_shortcut_v1::MeridianShortcutV1,
+    seat::{
+        events::{InputTime, KeyState},
+        keyboard::{KeySyms, Keycode, Keysym, ModifiersState, XkbConfig, xkb},
+    },
     settings::{Action, KeyboardLayout, Modifiers, ShellAction, Side, lower},
     state::State,
     tiling::Tile,
@@ -88,35 +90,30 @@ impl State {
         if let Some(repeat) = self.shell_actions.repeat.take() {
             self.loop_handle.remove(repeat);
         }
-        let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
         let serial = SERIAL_COUNTER.next_serial();
         let pressed = state == KeyState::Pressed;
         if pressed && origin == KeyOrigin::Local && typing_key(code) {
             self.hardware_key_pressed();
         }
         let keyless_menus = self
-            .popup_grab
-            .as_ref()
-            .is_some_and(|grab| !grab.has_ended())
-            && !keyboard.is_grabbed();
-        let taken = keyboard.input(
-            self,
-            code,
-            state,
-            serial,
-            time,
-            |meridian, modifiers, keysym| {
-                meridian.follow_super(pressed, &keysym);
-                if pressed && keyless_menus && keysym.modified_syms().contains(&Keysym::Escape) {
-                    meridian.taken_keys.insert(code);
-                    return FilterResult::Intercept(Taken::CloseMenus);
-                }
-                match meridian.take_key(code, pressed, modifiers, &keysym, time, origin) {
-                    Some(taken) => FilterResult::Intercept(taken),
-                    None => FilterResult::Forward,
-                }
-            },
-        );
+            .open_menus()
+            .is_some_and(|menus| !menus.takes_keyboard());
+        let Some((changed, syms)) = self.update_key(code, state) else {
+            return;
+        };
+        self.follow_super(pressed, &syms);
+        let modifiers = self.seat.keyboard.modifier_state();
+        let taken = if pressed && keyless_menus && syms.modified.contains(&Keysym::Escape) {
+            self.taken_keys.insert(code);
+            Some(Taken::CloseMenus)
+        } else {
+            self.take_key(code, pressed, &modifiers, &syms, time, origin)
+        };
+        if taken.is_some() {
+            self.tell_modifiers(changed);
+        } else {
+            self.forward_key(code, state, serial, time, changed);
+        }
         match taken {
             Some(Taken::Quit) => self.stop(),
             Some(Taken::SwitchVt(vt)) => self.backend.change_vt(vt),
@@ -140,7 +137,7 @@ impl State {
             Some(Taken::Release) => self.capture_key(code.raw() - 8, false, time),
             None => {}
         }
-        self.switcher_modifiers(&keyboard.modifier_state());
+        self.switcher_modifiers(&self.seat.keyboard.modifier_state());
         // A key can switch layouts by the keymap's own options too.
         self.tell_keyboard_layout();
         if self.super_tap == SuperTap::Tapped {
@@ -151,9 +148,9 @@ impl State {
         }
     }
 
-    fn follow_super(&mut self, pressed: bool, keysym: &KeysymHandle<'_>) {
-        let is_super = keysym
-            .raw_syms()
+    fn follow_super(&mut self, pressed: bool, syms: &KeySyms) {
+        let is_super = syms
+            .raw
             .iter()
             .any(|&sym| sym == Keysym::Super_L || sym == Keysym::Super_R);
         self.super_tap = match (pressed, is_super, self.super_tap) {
@@ -168,7 +165,7 @@ impl State {
         code: Keycode,
         pressed: bool,
         modifiers: &ModifiersState,
-        keysym: &KeysymHandle<'_>,
+        syms: &KeySyms,
         time: InputTime,
         origin: KeyOrigin,
     ) -> Option<Taken> {
@@ -185,7 +182,7 @@ impl State {
             alt: modifiers.alt,
             logo: modifiers.logo,
         };
-        let modified = keysym.modified_syms();
+        let modified = syms.modified.clone();
         let taken = if held
             == (Modifiers {
                 ctrl: true,
@@ -218,8 +215,8 @@ impl State {
             // the active one.
             let candidates: Vec<Keysym> = modified
                 .into_iter()
-                .chain(keysym.raw_syms())
-                .chain(keysym.raw_latin_sym_or_raw_current_sym())
+                .chain(syms.raw.iter().copied())
+                .chain(syms.latin)
                 .chain((code.raw() == ABOVE_TAB).then_some(Keysym::grave))
                 .map(lower)
                 .collect();
@@ -257,7 +254,7 @@ impl State {
                         .map(Taken::Global)
                 })
                 .or_else(|| {
-                    let keysym = keysym.modified_sym();
+                    let keysym = syms.modified_sym();
                     if locked || holding || is_modifier(keysym) {
                         None
                     } else if self.switcher_open() {
@@ -336,14 +333,7 @@ impl State {
                 }
             }
             Action::SwitchLayout | Action::SwitchLayoutBackward => {
-                let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
-                keyboard.with_xkb_state(self, |mut context| {
-                    if action == Action::SwitchLayout {
-                        context.cycle_next_layout();
-                    } else {
-                        context.cycle_prev_layout();
-                    }
-                });
+                self.cycle_layout(action == Action::SwitchLayoutBackward);
             }
             Action::Terminal => self.spawn_app(
                 &format!("if [ -n \"$TERMINAL\" ]; then exec $TERMINAL; else {FIND_TERMINAL}; fi"),
@@ -427,33 +417,25 @@ impl State {
         action: KeyAction,
         origin: KeyOrigin,
     ) -> bool {
-        let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
+        let keyboard = &self.seat.keyboard;
         let in_active = keyboard.keycode_for_keysym(keysym);
-        let found = keyboard.with_xkb_state(self, |context| {
-            let xkb = context.xkb().lock().expect("the keymap");
-            let active = xkb.active_layout();
-            let unshifted_in = |layout| {
-                KEYCODES.map(Keycode::new).find(|&code| {
-                    xkb.raw_syms_for_key_in_layout(code, layout)
-                        .contains(&keysym)
-                })
-            };
-            match in_active {
-                Some(code)
-                    if xkb
-                        .raw_syms_for_key_in_layout(code, active)
-                        .contains(&keysym) =>
-                {
-                    Some((code, true))
-                }
-                Some(code) => Some((code, false)),
-                None => xkb
-                    .layouts()
-                    .filter(|&layout| layout != active)
-                    .find_map(unshifted_in)
-                    .map(|code| (code, true)),
+        let active = keyboard.active_layout();
+        let unshifted_in = |layout| {
+            KEYCODES
+                .map(Keycode::new)
+                .find(|&code| keyboard.raw_syms_in_layout(code, layout).contains(&keysym))
+        };
+        let found = match in_active {
+            Some(code) if keyboard.raw_syms_in_layout(code, active).contains(&keysym) => {
+                Some((code, true))
             }
-        });
+            Some(code) => Some((code, false)),
+            None => keyboard
+                .layouts()
+                .filter(|&layout| layout != active)
+                .find_map(unshifted_in)
+                .map(|code| (code, true)),
+        };
         let Some((code, unshifted)) = found else {
             return false;
         };
@@ -489,46 +471,28 @@ impl State {
     }
 
     pub(crate) fn configure_keyboard(&mut self, layout: &KeyboardLayout, rate: i32, delay: i32) {
-        let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
-        keyboard.change_repeat_info(rate, delay);
-        let config = xkb_config(layout);
-        // A new keymap starts with nothing locked.
-        let locks = keyboard.modifier_state();
-        if let Err(error) = keyboard.set_xkb_config(self, config) {
+        self.set_repeat(rate, delay);
+        if let Err(error) = self.set_xkb_config(xkb_config(layout)) {
             warn!(
                 ?layout,
                 "no keymap for the layouts set, keeping the one there is: {error}"
             );
-        } else {
-            self.set_locks(locks.num_lock, locks.caps_lock);
         }
     }
 
     pub(crate) fn set_locks(&mut self, num_lock: bool, caps_lock: bool) {
-        let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
-        let mut state = keyboard.modifier_state();
-        if (state.num_lock, state.caps_lock) == (num_lock, caps_lock) {
-            return;
+        let state = self.seat.keyboard.modifier_state();
+        if (state.num_lock, state.caps_lock) != (num_lock, caps_lock) {
+            self.set_lock_modifiers(num_lock, caps_lock);
         }
-        state.num_lock = num_lock;
-        state.caps_lock = caps_lock;
-        let layout = keyboard.with_xkb_state(self, |context| {
-            context.xkb().lock().expect("the keymap").active_layout()
-        });
-        keyboard.set_modifier_state(state);
-        // Setting the modifiers drops the layout in use back to the first.
-        keyboard.with_xkb_state(self, |mut context| context.set_layout(layout));
-        keyboard.advertise_modifier_state(self);
-        self.backend.update_leds(keyboard.led_state());
     }
 }
 
-pub(crate) fn xkb_config(layout: &KeyboardLayout) -> smithay::input::keyboard::XkbConfig<'_> {
-    smithay::input::keyboard::XkbConfig {
+pub(crate) fn xkb_config(layout: &KeyboardLayout) -> XkbConfig<'_> {
+    XkbConfig {
         layout: &layout.layouts,
         variant: &layout.variants,
-        options: (!layout.options.is_empty()).then(|| layout.options.clone()),
-        ..smithay::input::keyboard::XkbConfig::default()
+        options: (!layout.options.is_empty()).then_some(layout.options.as_str()),
     }
 }
 

@@ -32,7 +32,6 @@ use meridian_kms::{
 use smithay::{
     backend::drm::{DrmDeviceFd, DrmNode, NodeType},
     desktop::utils::OutputPresentationFeedback,
-    input::keyboard::LedState,
     output::{Mode, Output, PhysicalProperties},
     reexports::{
         calloop::{
@@ -69,6 +68,7 @@ use crate::{
     night_light,
     outputs::gamma::Ramps,
     render::target::Target,
+    seat::keyboard::LedState,
     settings::Input,
     state::{FRAME, Shell, State, refresh_period},
 };
@@ -1170,18 +1170,13 @@ impl State {
 
     fn tty_input(&mut self, event: libinput::Event) {
         let input = self.shell.desktop.input.clone();
-        let leds = self
-            .seat
-            .get_keyboard()
-            .map(|keyboard| keyboard.led_state());
+        let leds = self.seat.keyboard.led_state();
         if let Some(tty) = self.tty() {
             match &event {
                 libinput::Event::Device(DeviceEvent::Added(added)) => {
                     let mut device = added.device();
                     input::configure(&mut device, &input);
-                    if let Some(leds) = leds
-                        && device.has_capability(DeviceCapability::Keyboard)
-                    {
+                    if device.has_capability(DeviceCapability::Keyboard) {
                         device.led_update(lit(leds));
                     }
                     tty.devices.push(device);
@@ -1527,9 +1522,9 @@ fn seat_cards(seat: &str) -> std::io::Result<Vec<udev::Device>> {
 
 fn lit(leds: LedState) -> libinput::Led {
     let mut lit = libinput::Led::empty();
-    lit.set(libinput::Led::NUMLOCK, leds.num == Some(true));
-    lit.set(libinput::Led::CAPSLOCK, leds.caps == Some(true));
-    lit.set(libinput::Led::SCROLLLOCK, leds.scroll == Some(true));
+    lit.set(libinput::Led::NUMLOCK, leds.num);
+    lit.set(libinput::Led::CAPSLOCK, leds.caps);
+    lit.set(libinput::Led::SCROLLLOCK, leds.scroll);
     lit
 }
 

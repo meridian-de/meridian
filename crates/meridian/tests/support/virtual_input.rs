@@ -3,7 +3,6 @@
 
 use std::{io::Write, os::fd::AsFd, os::unix::net::UnixStream};
 
-use smithay::input::keyboard::xkb;
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle,
     globals::{GlobalListContents, registry_queue_init},
@@ -17,6 +16,7 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
     zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1,
     zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
 };
+use xkbcommon::xkb;
 
 /// What absolute positions are given in: the layout in pixels.
 pub const EXTENT: u32 = 10_000;
@@ -32,6 +32,11 @@ pub struct Devices {
 impl Devices {
     /// A pointer and a keyboard with a US layout.
     pub fn new(stream: UnixStream) -> Self {
+        Self::with_layout(stream, "us")
+    }
+
+    /// A pointer and a keyboard with an xkb layout of its own.
+    pub fn with_layout(stream: UnixStream, layout: &str) -> Self {
         let connection = Connection::from_socket(stream).expect("a connection");
         let (globals, mut queue) =
             registry_queue_init::<Nothing>(&connection).expect("the globals");
@@ -50,12 +55,12 @@ impl Devices {
             &context,
             "",
             "",
-            "us",
+            layout,
             "",
             None,
             xkb::KEYMAP_COMPILE_NO_FLAGS,
         )
-        .expect("a US keymap")
+        .expect("a keymap of the layout")
         .get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
         let mut file = tempfile::tempfile().expect("a file for the keymap");
         file.write_all(keymap.as_bytes())

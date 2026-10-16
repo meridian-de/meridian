@@ -1,8 +1,8 @@
 //! What is asked to be listed or started: shortcuts, window rules, input
 //! devices, programs, and displays turned dark.
 
+use crate::seat::keyboard::{Keysym, xkb};
 use input::{Device, DeviceCapability};
-use smithay::input::keyboard::{Keysym, xkb};
 
 use crate::{
     control::{DeviceInfo, Request, Response, RuleInfo, ShortcutInfo},

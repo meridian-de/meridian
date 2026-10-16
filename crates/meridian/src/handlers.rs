@@ -7,16 +7,8 @@ use std::{
 };
 
 use smithay::{
-    backend::{input::InputTime, renderer::buffer_dimensions},
-    desktop::{
-        PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy,
-        find_popup_root_surface, get_popup_toplevel_coords,
-    },
-    input::{
-        Seat, SeatHandler, SeatState,
-        keyboard::LedState,
-        pointer::{CursorImageStatus, Focus},
-    },
+    backend::renderer::buffer_dimensions,
+    desktop::{PopupKind, find_popup_root_surface, get_popup_toplevel_coords},
     output::Output,
     reexports::{
         wayland_protocols::xdg::{
@@ -30,7 +22,7 @@ use smithay::{
             },
         },
     },
-    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial},
+    utils::{Logical, Point, Rectangle, Serial},
     wayland::{
         buffer::BufferHandler,
         compositor::{
@@ -40,12 +32,9 @@ use smithay::{
         },
         dmabuf::get_dmabuf,
         output::OutputHandler,
-        shell::{
-            wlr_layer::KeyboardInteractivity,
-            xdg::{
-                PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
-                decoration::XdgDecorationHandler, dialog::XdgDialogHandler,
-            },
+        shell::xdg::{
+            PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
+            decoration::XdgDecorationHandler, dialog::XdgDialogHandler,
         },
         shm::{ShmHandler, ShmState},
         single_pixel_buffer::get_single_pixel_buffer,
@@ -63,6 +52,7 @@ use crate::{
     glass::glass_of,
     layers::layer_location,
     scene,
+    seat::events::InputTime,
     shell::output_area,
     state::{ClientState, Leaving, State},
     window::WindowId,
@@ -116,6 +106,8 @@ impl CompositorHandler for State {
             icon.offset += moved.unwrap_or_default();
         }
         self.popups.commit(surface);
+        crate::seat::cursor::committed(surface, client_scale);
+        self.constraints_committed(surface);
         self.method_popup_committed(surface);
         if !is_sync_subsurface(surface) {
             let mut root = surface.clone();
@@ -155,39 +147,6 @@ impl ShmHandler for State {
     }
 }
 
-impl SeatHandler for State {
-    type KeyboardFocus = WlSurface;
-    type PointerFocus = WlSurface;
-    type TouchFocus = WlSurface;
-
-    fn seat_state(&mut self) -> &mut SeatState<Self> {
-        &mut self.seat_state
-    }
-
-    fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
-        let cursor = match &image {
-            CursorImageStatus::Hidden => "hidden",
-            CursorImageStatus::Named(_) => "named",
-            CursorImageStatus::Surface(_) => "surface",
-        };
-        self.backend
-            .log_event("input", format_args!("cursor {cursor}"));
-        self.shell.cursor.set(image);
-    }
-
-    fn led_state_changed(&mut self, _seat: &Seat<Self>, leds: LedState) {
-        self.backend.update_leds(leds);
-    }
-
-    fn focus_changed(&mut self, _seat: &Seat<Self>, focused: Option<&WlSurface>) {
-        self.text_input_focus(focused);
-        let client = focused.and_then(|surface| self.display.get_client(surface.id()).ok());
-        self.selection_focus(client.map(|client| client.id()));
-        self.focus_x11(focused);
-        self.shortcuts_follow_focus(focused);
-    }
-}
-
 impl OutputHandler for State {}
 
 impl XdgShellHandler for State {
@@ -211,6 +170,7 @@ impl XdgShellHandler for State {
 
     fn popup_destroyed(&mut self, surface: PopupSurface) {
         self.play_menu_closing(&surface);
+        self.menu_destroyed(&surface);
     }
 
     fn reposition_request(
@@ -229,42 +189,8 @@ impl XdgShellHandler for State {
         self.text_loupe_pointed(&surface, anchor);
     }
 
-    fn grab(&mut self, surface: PopupSurface, seat: WlSeat, serial: Serial) {
-        let Some(seat) = Seat::<Self>::from_resource(&seat) else {
-            return;
-        };
-        let popup = PopupKind::Xdg(surface);
-        let Ok(root) = find_popup_root_surface(&popup) else {
-            return;
-        };
-        // A bar that leaves the keyboard with the window in use leaves it
-        // there while its menus are open too.
-        let keyboard = seat.get_keyboard().filter(|_| {
-            self.layer_of(&root).is_none_or(|(_, layer)| {
-                layer.cached_state().keyboard_interactivity != KeyboardInteractivity::None
-            })
-        });
-        let Ok(mut grab) = self.popups.grab_popup(root, popup, &seat, serial) else {
-            return;
-        };
-        let previous = grab.previous_serial().unwrap_or_else(|| grab.serial());
-        if let Some(keyboard) = keyboard {
-            if keyboard.is_grabbed() && !(keyboard.has_grab(serial) || keyboard.has_grab(previous))
-            {
-                grab.ungrab(PopupUngrabStrategy::All);
-                return;
-            }
-            keyboard.set_focus(self, grab.current_grab(), serial);
-            keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
-        }
-        if let Some(pointer) = seat.get_pointer() {
-            if pointer.is_grabbed() && !(pointer.has_grab(serial) || pointer.has_grab(previous)) {
-                grab.ungrab(PopupUngrabStrategy::All);
-                return;
-            }
-            pointer.set_grab(self, PopupPointerGrab::new(&grab), serial, Focus::Keep);
-        }
-        self.popup_grab = Some(grab);
+    fn grab(&mut self, surface: PopupSurface, _seat: WlSeat, serial: Serial) {
+        self.grab_menu(surface, serial);
     }
 
     fn show_window_menu(
@@ -281,17 +207,16 @@ impl XdgShellHandler for State {
         {
             // The press that asked holds the pointer until let go, and the
             // shell's menu cannot take a held pointer.
-            let pointer = self.seat.get_pointer().expect("the seat has a pointer");
-            if pointer.has_grab(serial) {
-                pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), InputTime::now());
+            if self.seat.pointer.held_press(serial).is_some() {
+                self.unset_pointer_grab(InputTime::now());
             }
             self.show_window_menu(id, (origin + location).to_f64());
         }
     }
 
     fn move_request(&mut self, surface: ToplevelSurface, _seat: WlSeat, serial: Serial) {
-        if let Some((id, button)) = self.requested_grab(&surface, serial) {
-            self.start_move(id, button, serial);
+        if let Some(id) = self.requested_grab(&surface, serial) {
+            self.start_move(id, serial);
         }
     }
 
@@ -302,8 +227,8 @@ impl XdgShellHandler for State {
         serial: Serial,
         edges: ResizeEdge,
     ) {
-        if let Some((id, button)) = self.requested_grab(&surface, serial) {
-            self.start_resize(id, edges.into(), button, serial);
+        if let Some(id) = self.requested_grab(&surface, serial) {
+            self.start_resize(id, edges.into(), serial);
         }
     }
 
@@ -421,13 +346,9 @@ impl XdgActivationHandler for State {
     }
 
     fn token_created(&mut self, _token: XdgActivationToken, data: XdgActivationTokenData) -> bool {
-        let last_enter = self
-            .seat
-            .get_keyboard()
-            .and_then(|keyboard| keyboard.last_enter());
-        let for_input = data.serial.as_ref().is_some_and(|(serial, seat)| {
-            Seat::<Self>::from_resource(seat).as_ref() == Some(&self.seat)
-                && last_enter.is_some_and(|entered| serial.is_no_older_than(&entered))
+        let last_enter = self.seat.keyboard.last_enter();
+        let for_input = data.serial.as_ref().is_some_and(|(serial, _)| {
+            last_enter.is_some_and(|entered| serial.is_no_older_than(&entered))
         });
         if for_input {
             data.user_data.insert_if_missing(|| ForInput);
@@ -513,15 +434,11 @@ impl State {
         }
     }
 
-    fn requested_grab(&self, surface: &ToplevelSurface, serial: Serial) -> Option<(WindowId, u32)> {
-        let pointer = self.seat.get_pointer()?;
-        if !pointer.has_grab(serial) {
-            return None;
-        }
-        let start = pointer.grab_start_data()?;
-        let (focus, _) = start.focus?;
+    fn requested_grab(&self, surface: &ToplevelSurface, serial: Serial) -> Option<WindowId> {
+        let press = self.seat.pointer.held_press(serial)?;
+        let (focus, _) = press.focus.as_ref()?;
         let window = self.shell.window_by_surface(surface.wl_surface())?;
-        (focus.id().same_client_as(&window.wl_surface().id())).then_some((window.id, start.button))
+        (focus.id().same_client_as(&window.wl_surface().id())).then_some(window.id)
     }
 
     pub(crate) fn unconstrain_popup(&self, popup: &PopupSurface) {

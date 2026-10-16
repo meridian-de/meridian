@@ -3,13 +3,13 @@
 //! when they are pressed, whatever window has the keyboard.
 
 use smithay::{
-    input::keyboard::{Keycode, Keysym},
     reexports::wayland_server::{
         Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
     },
     wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::seat::keyboard::{Keycode, Keysym};
 use crate::{
     protocols::shortcuts::{
         meridian_shortcut_v1::{self, MeridianShortcutV1},

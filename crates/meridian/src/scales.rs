@@ -4,7 +4,6 @@
 
 use smithay::{
     desktop::{PopupManager, layer_map_for_output},
-    input::pointer::CursorImageStatus,
     output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Rectangle},
@@ -79,7 +78,7 @@ impl State {
             }
         }
         if let Some(output) = self.output_of(self.shell.pointer) {
-            if let CursorImageStatus::Surface(surface) = &self.shell.cursor.status {
+            if let crate::cursor::CursorImage::Surface(surface) = &self.shell.cursor.status {
                 tell_scale(surface, output);
             }
             if let Some(icon) = &self.shell.drag_icon {

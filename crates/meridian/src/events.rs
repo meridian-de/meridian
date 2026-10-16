@@ -109,10 +109,7 @@ impl State {
             self.told.windows = None;
             return;
         }
-        let dragging = self
-            .seat
-            .get_pointer()
-            .is_some_and(|pointer| pointer.is_grabbed());
+        let dragging = self.seat.pointer.is_grabbed();
         let mut now: HashMap<WindowId, WindowInfo> = self
             .windows_info(None)
             .into_iter()

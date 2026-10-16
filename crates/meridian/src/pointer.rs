@@ -4,11 +4,6 @@
 use std::time::{Duration, Instant};
 
 use smithay::{
-    backend::input::{ButtonState, InputTime},
-    desktop::{PopupGrab, PopupPointerGrab, PopupUngrabStrategy},
-    input::pointer::{
-        AxisFrame, ButtonEvent, Focus, GrabStartData, MotionEvent, RelativeMotionEvent,
-    },
     output::Output,
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
@@ -23,6 +18,11 @@ use crate::{
     held_pointer::Hold,
     keyboard::SuperTap,
     render::SurfaceHit,
+    seat::{
+        events::{AxisFrame, ButtonState, InputTime},
+        menus::Menus,
+        pointer::PointerGrab,
+    },
     settings::WindowButton,
     shell::output_area,
     state::State,
@@ -72,11 +72,7 @@ impl State {
             self.switcher_hover(location);
         } else if self.overview_active() {
             self.overview_hover(location);
-        } else if !self
-            .seat
-            .get_pointer()
-            .is_some_and(|pointer| pointer.is_grabbed())
-        {
+        } else if !self.seat.pointer.is_grabbed() {
             self.snap_layouts_hover(location);
         }
         self.repoint(time);
@@ -86,10 +82,7 @@ impl State {
         let taken = self.switcher_shown()
             || self.overview_active()
             || self.locked()
-            || self
-                .seat
-                .get_pointer()
-                .is_some_and(|pointer| pointer.is_grabbed());
+            || self.seat.pointer.is_grabbed();
         let under = (!taken)
             .then(|| self.titlebar_button_under(self.shell.pointer))
             .flatten();
@@ -128,20 +121,9 @@ impl State {
             self.capture_motion(delta, time);
             return;
         }
-        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         let under = self.surface_under(self.shell.pointer);
-        pointer.relative_motion(
-            self,
-            under.clone(),
-            &RelativeMotionEvent {
-                delta,
-                delta_unaccel: unaccelerated,
-                time,
-            },
-        );
-        let hold = under
-            .as_ref()
-            .and_then(|hit| Some((hit, self.hold(&pointer, hit)?)));
+        self.pointer_relative_motion(under.as_ref(), delta, unaccelerated, time);
+        let hold = under.as_ref().and_then(|hit| Some((hit, self.hold(hit)?)));
         let kind = match &hold {
             Some((_, Hold::Locked)) => "locked",
             Some((_, Hold::Confined(_))) => "confined",
@@ -158,7 +140,7 @@ impl State {
         let delta = match hold {
             Some((_, Hold::Locked)) => {
                 self.seat_used();
-                pointer.frame(self);
+                self.pointer_frame();
                 return;
             }
             Some((hit, Hold::Confined(region))) => self.confined(delta, hit, region.as_ref()),
@@ -238,21 +220,12 @@ impl State {
         } else {
             self.surface_under(location)
         };
-        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
-        if !pointer.is_grabbed() {
+        if !self.seat.pointer.is_grabbed() {
             let edge = self.edge_under(location, focus.is_some());
             self.shell.cursor.hold(edge.map(Edges::cursor));
         }
-        pointer.motion(
-            self,
-            focus,
-            &MotionEvent {
-                location,
-                serial: SERIAL_COUNTER.next_serial(),
-                time,
-            },
-        );
-        pointer.frame(self);
+        self.pointer_motion(focus, location, time);
+        self.pointer_frame();
         self.take_hold();
     }
 
@@ -287,23 +260,16 @@ impl State {
             self.overview_button(state == ButtonState::Pressed);
             return;
         }
-        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         let serial = SERIAL_COUNTER.next_serial();
-        let event = ButtonEvent {
-            button,
-            state,
-            serial,
-            time,
-        };
         match state {
-            ButtonState::Pressed if !pointer.is_grabbed() => {
+            ButtonState::Pressed if !self.seat.pointer.is_grabbed() => {
                 if self.press(button, serial) {
                     // Taken by the compositor: the grab, if one began, still
                     // counts the button as held.
-                    if pointer.is_grabbed() {
-                        pointer.button(self, &event);
+                    if self.seat.pointer.is_grabbed() {
+                        self.pointer_button_motion(button, state, serial, time);
                     }
-                    pointer.frame(self);
+                    self.pointer_frame();
                     return;
                 }
             }
@@ -315,31 +281,21 @@ impl State {
                     return;
                 }
             }
-            ButtonState::Pressed => {
-                // A drag out of a menu is asked for by the press it starts
-                // with, which the menus' hold on the pointer must answer to.
-                if let Some(grab) = self.popup_grab.as_ref().filter(|grab| !grab.has_ended()) {
-                    pointer.set_grab(self, PopupPointerGrab::new(grab), serial, Focus::Keep);
-                    self.menu_press = Some(serial);
-                }
-            }
+            ButtonState::Pressed => {}
         }
-        pointer.button(self, &event);
-        pointer.frame(self);
+        self.pointer_button_motion(button, state, serial, time);
+        self.pointer_frame();
     }
 
     fn close_menus_elsewhere(&mut self, time: InputTime) -> bool {
-        let Some(grab) = &self.popup_grab else {
+        let Some(menus) = &self.seat.menus else {
             return false;
         };
-        let open = !grab.has_ended();
-        let menu = grab.current_grab();
-        let inside = menu
+        let open = !menus.ended();
+        let inside = menus
+            .current()
             .zip(self.surface_under(self.shell.pointer))
-            .is_some_and(|(menu, (surface, _))| {
-                menu.client()
-                    .is_some_and(|client| surface.client() == Some(client))
-            });
+            .is_some_and(|(menu, (surface, _))| menu.id().same_client_as(&surface.id()));
         if inside {
             return false;
         }
@@ -348,22 +304,9 @@ impl State {
     }
 
     fn release_closed_menus(&mut self, time: InputTime) {
-        if self.popup_grab.as_ref().is_some_and(PopupGrab::has_ended) {
+        if self.seat.menus.as_ref().is_some_and(Menus::ended) {
             self.release_menus(time);
         }
-    }
-
-    pub(crate) fn release_menus(&mut self, time: InputTime) {
-        let Some(mut grab) = self.popup_grab.take() else {
-            return;
-        };
-        grab.ungrab(PopupUngrabStrategy::All);
-        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
-        let press = self.menu_press.take();
-        if pointer.has_grab(grab.serial()) || press.is_some_and(|press| pointer.has_grab(press)) {
-            pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), time);
-        }
-        self.update_keyboard_focus();
     }
 
     pub(crate) fn pointer_scrolled(&mut self, frame: AxisFrame) {
@@ -380,16 +323,19 @@ impl State {
             self.scroll_workspaces(&frame);
             return;
         }
-        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         // The overview's own windows take no scroll, it moves along its
         // workspaces; the panels over it do take it.
-        if self.overview_active() && !held && self.layer_above(pointer.current_location()).is_none()
+        if self.overview_active()
+            && !held
+            && self
+                .layer_above(self.seat.pointer.current_location())
+                .is_none()
         {
             self.overview_scroll(&frame);
             return;
         }
-        pointer.axis(self, frame);
-        pointer.frame(self);
+        self.pointer_axis(frame);
+        self.pointer_frame();
     }
 
     pub(crate) fn scroll_workspaces(&mut self, frame: &AxisFrame) {
@@ -423,9 +369,7 @@ impl State {
     }
 
     fn super_held(&self) -> bool {
-        self.seat
-            .get_keyboard()
-            .is_some_and(|keyboard| keyboard.modifier_state().logo)
+        self.seat.keyboard.modifier_state().logo
     }
 
     pub(crate) fn surface_under(&self, point: Point<f64, Logical>) -> Option<SurfaceHit> {
@@ -481,7 +425,7 @@ impl State {
             && let Some((id, edges)) = self.resize_target_at(point)
         {
             self.focus(Some(id));
-            self.start_resize(id, edges, button, serial);
+            self.start_resize(id, edges, serial);
             return true;
         }
         let Some((id, surface)) = self.window_under(point) else {
@@ -507,9 +451,9 @@ impl State {
         };
         if super_held && (button == BTN_LEFT || button == resize_button) {
             if button == BTN_LEFT {
-                self.start_move(id, button, serial);
+                self.start_move(id, serial);
             } else if let Some(frame) = self.shell.window(id).map(Window::frame) {
-                self.start_resize(id, Edges::nearest(frame, point), button, serial);
+                self.start_resize(id, Edges::nearest(frame, point), serial);
             }
             return true;
         }
@@ -544,7 +488,7 @@ impl State {
             }
             _ => {
                 self.last_titlebar_click = Some((id, now));
-                self.start_move(id, button, serial);
+                self.start_move(id, serial);
             }
         }
         true
@@ -598,30 +542,21 @@ impl State {
         None
     }
 
-    fn grab_start(&self, button: u32) -> GrabStartData<State> {
-        GrabStartData {
-            focus: None,
-            button,
-            location: self.shell.pointer,
-        }
-    }
-
-    pub(crate) fn start_move(&mut self, id: WindowId, button: u32, serial: Serial) {
+    pub(crate) fn start_move(&mut self, id: WindowId, serial: Serial) {
         let id = self.attached_to(id).unwrap_or(id);
         let Some(window) = self.shell.window(id).filter(|window| !window.fullscreen()) else {
             return;
         };
         let grab = MoveGrab {
-            start: self.grab_start(button),
+            start: self.shell.pointer,
             window: id,
             origin: window.location,
             unfill: window.fitted(),
         };
-        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
-        pointer.set_grab(self, grab, serial, Focus::Clear);
+        self.set_pointer_grab(PointerGrab::Move(grab), serial, true);
     }
 
-    pub(crate) fn start_resize(&mut self, id: WindowId, edges: Edges, button: u32, serial: Serial) {
+    pub(crate) fn start_resize(&mut self, id: WindowId, edges: Edges, serial: Serial) {
         let Some(window) = self.shell.window(id).filter(|window| !window.fills()) else {
             return;
         };
@@ -668,14 +603,13 @@ impl State {
         window.ask_state(XdgState::Resizing, true);
         self.shell.cursor.hold(Some(edges.cursor()));
         let grab = ResizeGrab {
-            start: self.grab_start(button),
+            start: self.shell.pointer,
             window: id,
             edges,
             grabbed,
             neighbours,
         };
-        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
-        pointer.set_grab(self, grab, serial, Focus::Clear);
+        self.set_pointer_grab(PointerGrab::Resize(grab), serial, true);
     }
 
     fn tiles_following(&self, id: WindowId, edges: Edges) -> Option<Vec<Following>> {
@@ -757,7 +691,7 @@ impl State {
     }
 
     pub(crate) fn drag_window(&mut self, grab: &mut MoveGrab, location: Point<f64, Logical>) {
-        let start = grab.start.location;
+        let start = grab.start;
         if grab.unfill {
             if self.held_maximized(grab.window) {
                 return;

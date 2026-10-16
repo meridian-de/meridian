@@ -6,9 +6,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub use cursor_icon::CursorIcon;
 use smithay::{
     backend::allocator::Fourcc,
-    input::pointer::{CursorIcon, CursorImageStatus},
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point},
 };
 use tracing::warn;
@@ -18,9 +19,17 @@ use crate::scene::Pixels;
 /// How large the cursor is when nothing says otherwise.
 const SIZE: u32 = 24;
 
+/// What a client has the pointer show over its surfaces.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CursorImage {
+    Hidden,
+    Named(CursorIcon),
+    Surface(WlSurface),
+}
+
 #[derive(Debug)]
 pub struct Cursor {
-    pub status: CursorImageStatus,
+    pub status: CursorImage,
     held: Option<CursorIcon>,
     theme: xcursor::CursorTheme,
     theme_name: String,
@@ -68,7 +77,7 @@ impl Default for Cursor {
     fn default() -> Self {
         let name = theme_name("");
         let mut cursor = Self {
-            status: CursorImageStatus::default_named(),
+            status: CursorImage::Named(CursorIcon::Default),
             held: None,
             theme: xcursor::CursorTheme::load(&name),
             theme_name: name,
@@ -85,8 +94,8 @@ impl Default for Cursor {
 
 impl Cursor {
     /// Shows what a client asked for, loading a shape it names.
-    pub fn set(&mut self, status: CursorImageStatus) {
-        if let CursorImageStatus::Named(icon) = status {
+    pub fn set(&mut self, status: CursorImage) {
+        if let CursorImage::Named(icon) = status {
             self.load(icon);
         }
         self.status = status;
@@ -102,12 +111,12 @@ impl Cursor {
     }
 
     /// What is shown now.
-    pub fn shown(&self) -> CursorImageStatus {
+    pub fn shown(&self) -> CursorImage {
         if self.away {
-            return CursorImageStatus::Hidden;
+            return CursorImage::Hidden;
         }
         self.held
-            .map_or_else(|| self.status.clone(), CursorImageStatus::Named)
+            .map_or_else(|| self.status.clone(), CursorImage::Named)
     }
 
     pub fn set_away(&mut self, away: bool) {
@@ -116,7 +125,7 @@ impl Cursor {
 
     /// Whether what is shown plays frames in turn.
     pub fn animated(&self) -> bool {
-        let CursorImageStatus::Named(icon) = self.shown() else {
+        let CursorImage::Named(icon) = self.shown() else {
             return false;
         };
         self.shapes

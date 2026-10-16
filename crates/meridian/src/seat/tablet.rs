@@ -7,8 +7,6 @@ use std::path::PathBuf;
 
 use bitflags::bitflags;
 use smithay::{
-    backend::input::{ButtonState, InputTime},
-    input::pointer::{CursorImageAttributes, CursorImageStatus, CursorImageSurfaceData},
     reexports::{
         wayland_protocols::wp::tablet::zv2::server::{
             zwp_tablet_manager_v2::{self, ZwpTabletManagerV2},
@@ -29,10 +27,11 @@ use smithay::{
     },
 };
 
-use crate::{render::SurfaceHit, state::State};
+use super::{cursor, serials};
+use crate::seat::events::{ButtonState, InputTime};
+use crate::{cursor::CursorImage, render::SurfaceHit, state::State};
 
 const VERSION: u32 = 1;
-const CURSOR_ROLE: &str = "zwp_tablet_tool_v2_cursor";
 const NORMALIZED: f64 = 65535.0;
 
 pub fn create_global(display: &DisplayHandle) {
@@ -105,6 +104,7 @@ struct ToolState {
     focus: Option<(SurfaceHit, Serial)>,
     down: Option<Serial>,
     buttons: Vec<u32>,
+    pressed: Option<(Serial, WlSurface)>,
 }
 
 impl ToolState {
@@ -467,6 +467,7 @@ impl State {
                 focus: None,
                 down: None,
                 buttons: Vec::new(),
+                pressed: None,
             });
         }
         if let Some(state) = self.tablets.tool_mut(tool) {
@@ -526,6 +527,10 @@ impl State {
         let Some(((surface, _), _)) = &state.focus else {
             return;
         };
+        if down {
+            serials::note(surface, serial);
+            state.pressed = Some((serial, surface.clone()));
+        }
         for object in state.objects_of(surface) {
             if down {
                 object.down(serial.into());
@@ -559,6 +564,10 @@ impl State {
             return;
         };
         let serial = SERIAL_COUNTER.next_serial();
+        serials::note(surface, serial);
+        if pressed {
+            state.pressed = Some((serial, surface.clone()));
+        }
         let button_state = if pressed {
             zwp_tablet_tool_v2::ButtonState::Pressed
         } else {
@@ -607,6 +616,7 @@ impl State {
                 object.proximity_in(serial.into(), tablet, &hit.0);
             }
         }
+        serials::note(&hit.0, serial);
         if let Some(state) = self.tablets.tool_mut(tool) {
             state.focus = Some((hit, serial));
         }
@@ -627,6 +637,14 @@ impl State {
             object.proximity_out();
             object.frame(time.millis());
         }
+    }
+
+    pub(crate) fn tool_pressed_with(&self, object: &impl Resource, serial: Serial) -> bool {
+        self.tablets.tools.iter().any(|state| {
+            state.pressed.as_ref().is_some_and(|(pressed, surface)| {
+                *pressed == serial && surface.id().same_client_as(&object.id())
+            })
+        })
     }
 
     pub(crate) fn tool_cursor_allowed(&self, object: &ZwpTabletToolV2, serial: Serial) -> bool {
@@ -652,11 +670,11 @@ impl State {
             return;
         }
         let Some(surface) = surface else {
-            self.shell.cursor.set(CursorImageStatus::Hidden);
+            self.shell.cursor.set(CursorImage::Hidden);
             return;
         };
-        let taken = give_role(&surface, CURSOR_ROLE).is_ok();
-        if !taken && get_role(&surface) != Some(CURSOR_ROLE) {
+        let taken = give_role(&surface, cursor::TOOL_ROLE).is_ok();
+        if !taken && get_role(&surface) != Some(cursor::TOOL_ROLE) {
             object.post_error(
                 zwp_tablet_tool_v2::Error::Role,
                 "the surface has another role",
@@ -673,11 +691,6 @@ impl State {
             if data.get::<CursorOf>().is_some_and(|of| of.0 != *tool) {
                 return true;
             }
-            data.insert_if_missing_threadsafe(CursorImageSurfaceData::default);
-            if let Some(attributes) = data.get::<CursorImageSurfaceData>() {
-                *attributes.lock().expect("the cursor's hotspot") =
-                    CursorImageAttributes { hotspot };
-            }
             false
         });
         if others {
@@ -687,7 +700,8 @@ impl State {
             );
             return;
         }
-        self.shell.cursor.set(CursorImageStatus::Surface(surface));
+        cursor::set_hotspot(&surface, hotspot);
+        self.shell.cursor.set(CursorImage::Surface(surface));
     }
 }
 

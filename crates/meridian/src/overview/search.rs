@@ -5,9 +5,9 @@
 use std::time::Instant;
 
 use glib::prelude::*;
-use smithay::input::keyboard::Keysym;
 
 use super::Overview;
+use crate::seat::keyboard::Keysym;
 use crate::{
     animation::{Animated, Spring},
     control::{Response, SearchSignal},

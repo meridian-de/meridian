@@ -15,12 +15,11 @@ use std::{ops::Range, time::Instant};
 use meridian_vulkan::{Renderer, Texture};
 use smithay::{
     desktop::{LayerMap, LayerSurface, PopupManager, layer_map_for_output},
-    input::pointer::{CursorImageStatus, CursorImageSurfaceData},
     output::Output,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     wayland::{
-        compositor::{TraversalAction, with_states, with_surface_tree_downward},
+        compositor::{TraversalAction, with_surface_tree_downward},
         shell::wlr_layer::Layer,
     },
 };
@@ -36,7 +35,7 @@ use crate::{
     animation::Pose,
     blackout::Prompt,
     color::{Conversion, management::SurfaceColor},
-    cursor::Cursor,
+    cursor::{self, Cursor},
     curtain::Curtain,
     glass::CardGlass,
     layers::{BELOW, layer_geometry, stacked},
@@ -1534,18 +1533,12 @@ impl<'a> Painter<'a> {
 
     fn cursor(&mut self, cursor: &Cursor, pointer: Point<f64, Logical>) {
         match &cursor.shown() {
-            CursorImageStatus::Hidden => {}
-            CursorImageStatus::Surface(surface) => {
+            cursor::CursorImage::Hidden => {}
+            cursor::CursorImage::Surface(surface) => {
                 if !surface.is_alive() {
                     return;
                 }
-                let hotspot = with_states(surface, |states| {
-                    states
-                        .data_map
-                        .get::<CursorImageSurfaceData>()
-                        .map(|data| data.lock().expect("the cursor's hotspot").hotspot)
-                })
-                .unwrap_or_default();
+                let hotspot = crate::seat::cursor::hotspot(surface);
                 let origin = self
                     .place
                     .physical(pointer - hotspot.to_f64())
@@ -1553,7 +1546,7 @@ impl<'a> Painter<'a> {
                     .to_f64();
                 self.surface_tree(surface, origin, 1.0);
             }
-            CursorImageStatus::Named(icon) => {
+            cursor::CursorImage::Named(icon) => {
                 let Some(frame) = cursor.frame(*icon, self.now) else {
                     return;
                 };

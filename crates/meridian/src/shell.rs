@@ -9,7 +9,7 @@ use smithay::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
         wayland_server::{Resource, protocol::wl_surface::WlSurface},
     },
-    utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Size},
+    utils::{IsAlive, Logical, Point, Rectangle, Size},
     wayland::{
         compositor::{
             BufferAssignment, SurfaceAttributes, add_destruction_hook, add_pre_commit_hook,
@@ -558,10 +558,11 @@ impl State {
         self.release_hold();
         if self.locked() {
             let target = self.lock_focus();
-            let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
-            if keyboard.current_focus() != target {
-                keyboard.set_focus(self, target, SERIAL_COUNTER.next_serial());
-            }
+            self.set_keyboard_focus(target);
+            return;
+        }
+        if let Some(menu) = self.menu_keyboard_focus() {
+            self.set_keyboard_focus(Some(menu));
             return;
         }
         let pressed = self.layer_focus.clone().filter(|layer| {
@@ -579,10 +580,7 @@ impl State {
                     .and_then(|id| self.shell.window(id))
                     .map(|window| window.wl_surface().clone())
             });
-        let keyboard = self.seat.get_keyboard().expect("the seat has a keyboard");
-        if keyboard.current_focus() != target {
-            keyboard.set_focus(self, target, SERIAL_COUNTER.next_serial());
-        }
+        self.set_keyboard_focus(target);
     }
 
     /// The first in the focus order that is shown, on whichever display.

@@ -15,8 +15,6 @@ use reis::{
     request::{Connection, Device, DeviceCapability, EisRequest, Seat},
 };
 use smithay::{
-    backend::input::InputTime,
-    input::pointer::AxisFrame,
     reexports::{
         calloop::{PostAction, RegistrationToken},
         wayland_server::{Client, DataInit, DisplayHandle, New, WEnum, backend::ClientId},
@@ -25,6 +23,7 @@ use smithay::{
     wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::seat::events::{AxisFrame, InputTime};
 use crate::{
     eis::keymap,
     protocols::input_capture::{
@@ -527,9 +526,7 @@ impl State {
                 if let (Some(keyboard), Some(keymap)) =
                     (device.interface::<eis::Keyboard>(), &keymap)
                 {
-                    let _ = keymap.with_fd(false, |fd, size| {
-                        keyboard.keymap(KeymapType::Xkb, u32::try_from(size).unwrap_or(0), fd);
-                    });
+                    keyboard.keymap(KeymapType::Xkb, keymap.size(), keymap.fd());
                 }
             });
             device.resumed();

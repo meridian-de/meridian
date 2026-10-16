@@ -104,6 +104,8 @@ pub enum Heard {
     Decorated(bool),
     /// A popup it opened is shown.
     PopupShown,
+    /// The compositor dismissed a popup it opened.
+    PopupDismissed,
     /// A pointer button went down on one of its windows.
     Pressed {
         serial: u32,

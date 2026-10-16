@@ -74,6 +74,17 @@ fn a_cursor_a_client_draws_is_shown() {
 }
 
 #[test]
+fn a_cursor_attached_at_an_offset_moves_its_image_not_the_pointer() {
+    let session = Session::start();
+    let (_client, (x, y)) = pointed(&session, Some(PointerImage::SquareMoved(0xFF0000, 10, 10)));
+    wait_until(
+        || close_to(copy(&session, true).pixel(x + 12, y + 12), RED),
+        "the cursor moved by its offset",
+    );
+    assert!(!close_to(copy(&session, true).pixel(x + 2, y + 2), RED));
+}
+
+#[test]
 fn a_client_can_hide_the_cursor() {
     let session = Session::start();
     let (_client, at) = pointed(&session, Some(PointerImage::Hidden));

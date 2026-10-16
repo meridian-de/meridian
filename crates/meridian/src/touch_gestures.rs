@@ -14,14 +14,14 @@ use std::{
 
 use glib::prelude::*;
 use smithay::{
-    backend::input::{ButtonState, InputTime},
-    input::keyboard::Keysym,
     output::Output,
     reexports::calloop::timer::{TimeoutAction, Timer},
     utils::{Logical, Point, Rectangle},
 };
 use tracing::warn;
 
+use crate::seat::events::{ButtonState, InputTime};
+use crate::seat::keyboard::Keysym;
 use crate::{
     animation::Kind,
     control::{Event, KeyAction},
@@ -842,10 +842,7 @@ impl State {
     /// What apps take as going back: Escape for a menu or a dialog, which
     /// closes it, and otherwise the mouse's back button over the window.
     pub(crate) fn go_back(&mut self) {
-        let grabbed = self
-            .seat
-            .get_keyboard()
-            .is_some_and(|keyboard| keyboard.is_grabbed());
+        let grabbed = self.open_menus().is_some();
         let focused = self.focused().and_then(|id| self.shell.window(id));
         let dialog = focused.is_some_and(|window| window.parent().is_some());
         let frame = focused.map(crate::window::Window::frame);

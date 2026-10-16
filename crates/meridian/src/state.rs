@@ -12,18 +12,12 @@ use std::{
 
 use anyhow::Context;
 use smithay::{
-    backend::input::TouchSlot,
     desktop::{
-        LayerSurface, PopupGrab, PopupManager, layer_map_for_output,
+        LayerSurface, PopupManager, layer_map_for_output,
         utils::{
             OutputPresentationFeedback, send_frames_surface_tree,
             take_presentation_feedback_surface_tree,
         },
-    },
-    input::{
-        Seat, SeatState,
-        keyboard::{Keycode, XkbConfig},
-        pointer::CursorImageStatus,
     },
     output::Output,
     reexports::{
@@ -55,11 +49,7 @@ use smithay::{
         content_type::ContentTypeState,
         fifo::FifoManagerState,
         output::OutputManagerState,
-        pointer_constraints::PointerConstraintsState,
-        pointer_gestures::PointerGesturesState,
-        pointer_warp::PointerWarpManager,
         presentation::Refresh,
-        relative_pointer::RelativePointerManagerState,
         security_context::{SecurityContext, SecurityContextState},
         session_lock::SessionLockManagerState,
         shell::{
@@ -68,7 +58,6 @@ use smithay::{
         },
         shm::ShmState,
         socket::ListeningSocketSource,
-        virtual_keyboard::VirtualKeyboardManagerState,
         xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
         xdg_system_bell::XdgSystemBellState,
@@ -105,7 +94,12 @@ use crate::{
     render::snapshot::Snapshot,
     scratchpad::Scratchpad,
     screen_time::{self, ScreenTime},
-    seat::tablet::Tablets,
+    seat::{
+        Seat,
+        keyboard::{Keycode, XkbConfig},
+        serials::Serials,
+        tablet::Tablets,
+    },
     security::unsandboxed,
     session::{self, DesktopSession, ShellActions},
     settings::{Desktop, Input, KeyboardLayout, Wallpaper, Watcher, WindowButton},
@@ -146,7 +140,7 @@ pub struct State {
     early_frame: bool,
     pub backend: Backend,
     pub shell: Shell,
-    pub seat: Seat<State>,
+    pub seat: Seat,
     /// The titlebar button the pointer went down on.
     pub pressed_button: Option<(WindowId, WindowButton)>,
     /// The titlebar last clicked, and when, for telling a double click.
@@ -220,11 +214,9 @@ pub struct State {
     pub _xdg_dialog_state: XdgDialogState,
     pub shm_state: ShmState,
     pub _output_manager_state: OutputManagerState,
-    pub seat_state: SeatState<State>,
     pub shortcut_inhibitors: Vec<ZwpKeyboardShortcutsInhibitorV1>,
     pub tablets: Tablets,
     pub _security_context_state: SecurityContextState,
-    pub _virtual_keyboard_state: VirtualKeyboardManagerState,
     pub selections: crate::selection::Selections,
     pub xdg_activation_state: XdgActivationState,
     pub xdg_foreign_state: XdgForeignState,
@@ -248,12 +240,6 @@ pub struct State {
     pub _toplevel_icons: XdgToplevelIconManager,
     pub workspace_list: WorkspaceList,
     pub popups: PopupManager,
-    /// The menus holding the pointer, and the keyboard when their window
-    /// takes it, until they close.
-    pub popup_grab: Option<PopupGrab<State>>,
-    /// The press in the menus their hold on the pointer answers to since,
-    /// for a drag out of them.
-    pub menu_press: Option<smithay::utils::Serial>,
     /// The button whose press only closed the menus, and whose release goes
     /// nowhere either.
     pub closing_press: Option<u32>,
@@ -285,7 +271,7 @@ pub struct Shell {
     /// What a client drags, drawn at the pointer, or at the finger carrying
     /// the drag while one does.
     pub drag_icon: Option<DragIcon>,
-    pub drag_finger: Option<(TouchSlot, Point<f64, Logical>)>,
+    pub drag_finger: Option<(u32, Point<f64, Logical>)>,
     /// X11 menus and tooltips shown, bottom to top, drawn over the windows
     /// where they put themselves.
     pub x11_menus: Vec<crate::xwayland::X11Window>,
@@ -563,6 +549,7 @@ pub struct ClientState {
     pub counted: Option<Counted>,
     /// The client is Xwayland, Meridian's own.
     pub xwayland: bool,
+    pub serials: Serials,
 }
 
 /// Counts a client among those connected for as long as its data lives.
@@ -605,7 +592,7 @@ impl State {
         let handle = event_loop.handle();
 
         let socket_name = serve(display, &handle, listen)?;
-        let (seat_state, seat) = new_seat(&dh, &config.desktop.input)?;
+        let seat = new_seat(&config.desktop.input)?;
         let (pictures, loaded) = channel::channel();
         handle
             .insert_source(loaded, |event, (), state: &mut State| {
@@ -623,13 +610,14 @@ impl State {
         hdr::create_global(&dh);
         crate::color::management::create_global(&dh);
         crate::seat::cursor_shape::create_global(&dh);
-        PointerConstraintsState::new::<Self>(&dh);
-        RelativePointerManagerState::new::<Self>(&dh);
-        PointerWarpManager::new::<Self>(&dh);
+        crate::seat::create_global(&dh);
+        crate::seat::constraints::create_global(&dh);
+        crate::seat::relative_pointer::create_global(&dh);
+        crate::seat::warp::create_global(&dh);
         text_input::create_globals(&dh);
         crate::seat::shortcuts_inhibit::create_global(&dh);
         XdgToplevelTagManager::new::<Self>(&dh);
-        PointerGesturesState::new::<Self>(&dh);
+        crate::seat::gestures::create_global(&dh);
         FifoManagerState::new::<Self>(&dh);
         AlphaModifierState::new::<Self>(&dh);
         XdgSystemBellState::new::<Self>(&dh);
@@ -678,12 +666,8 @@ impl State {
             shortcut_inhibitors: Vec::new(),
             tablets: Tablets::default(),
             _security_context_state: SecurityContextState::new::<Self, _>(&dh, unsandboxed),
-            _virtual_keyboard_state: VirtualKeyboardManagerState::new::<Self, _>(&dh, unsandboxed),
             popups: PopupManager::default(),
-            popup_grab: None,
-            menu_press: None,
             closing_press: None,
-            seat_state,
             seat,
             display: dh,
             stopped: Cell::new(false),
@@ -777,6 +761,7 @@ impl State {
         crate::tearing::create_global(&state.display);
         crate::toplevel_drag::create_global(&state.display);
         crate::virtual_pointer::create_global(&state.display);
+        crate::seat::virtual_keyboard::create_global(&state.display);
         match config.backend {
             BackendKind::Headless { outputs } | BackendKind::Nested { outputs } => {
                 for _ in 0..outputs {
@@ -1313,7 +1298,7 @@ impl State {
                 .filter(|_| taking);
             let icon = self.shell.drag_icon.as_ref().map(|icon| &icon.surface);
             let cursor = match &self.shell.cursor.status {
-                CursorImageStatus::Surface(surface) => Some(surface),
+                crate::cursor::CursorImage::Surface(surface) => Some(surface),
                 _ => None,
             };
             let method = self
@@ -1440,18 +1425,10 @@ fn serve(
     Ok(socket_name)
 }
 
-fn new_seat(
-    display: &DisplayHandle,
-    input: &Input,
-) -> anyhow::Result<(SeatState<State>, Seat<State>)> {
-    let mut seat_state = SeatState::new();
-    let mut seat = seat_state.new_wl_seat(display, "seat0");
+fn new_seat(input: &Input) -> anyhow::Result<Seat> {
     let (delay, rate) = (input.repeat.delay_ms, input.repeat.rate);
-    if let Err(error) = seat.add_keyboard(crate::keyboard::xkb_config(&input.layout), delay, rate) {
+    Seat::new(crate::keyboard::xkb_config(&input.layout), rate, delay).or_else(|error| {
         tracing::warn!(layout = ?input.layout, "no keymap for the layouts set: {error}");
-        seat.add_keyboard(XkbConfig::default(), delay, rate)
-            .context("loading the keymap")?;
-    }
-    seat.add_pointer();
-    Ok((seat_state, seat))
+        Seat::new(XkbConfig::default(), rate, delay).context("loading the keymap")
+    })
 }

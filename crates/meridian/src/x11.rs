@@ -18,7 +18,6 @@ use std::{
 
 use smithay::{
     desktop::utils::send_frames_surface_tree,
-    input::pointer::CursorIcon,
     output::Output,
     reexports::{
         calloop::{Interest, Mode, PostAction, RegistrationToken, channel, generic::Generic},
@@ -33,8 +32,10 @@ use x11rb::protocol::xproto::Window as XWindow;
 
 use crate::{
     control::{Image, WindowChange},
+    cursor::CursorIcon,
     render::SurfaceHit,
     scene,
+    seat::pointer::PointerGrab,
     shell::output_area,
     state::{ClientState, Shell, State},
     window::{Window, WindowId},
@@ -354,13 +355,12 @@ impl State {
             .map(|window| window.wl_surface().clone())
     }
 
-    fn x11_grab(&self, x11: &X11Window) -> Option<(WindowId, u32)> {
-        let pointer = self.seat.get_pointer()?;
-        if !pointer.is_grabbed() {
+    fn x11_grab(&self, x11: &X11Window) -> Option<WindowId> {
+        let pointer = &self.seat.pointer;
+        if !matches!(pointer.grab(), Some(PointerGrab::Click(_))) || pointer.pressed().is_empty() {
             return None;
         }
-        let button = pointer.grab_start_data()?.button;
-        Some((self.x11_window(x11)?, button))
+        self.x11_window(x11)
     }
 
     fn restart_xwayland(&mut self) {
@@ -643,11 +643,11 @@ impl State {
     }
 
     fn x11_move_resize(&mut self, window: XWindow, edge: Option<Edge>) {
-        let Some((id, button)) = self.known_x11(window).and_then(|x11| self.x11_grab(&x11)) else {
+        let Some(id) = self.known_x11(window).and_then(|x11| self.x11_grab(&x11)) else {
             return;
         };
         let Some(edge) = edge else {
-            self.start_move(id, button, SERIAL_COUNTER.next_serial());
+            self.start_move(id, SERIAL_COUNTER.next_serial());
             return;
         };
         let edge = match edge {
@@ -660,7 +660,7 @@ impl State {
             Edge::TopRight => xdg_toplevel::ResizeEdge::TopRight,
             Edge::BottomRight => xdg_toplevel::ResizeEdge::BottomRight,
         };
-        self.start_resize(id, edge.into(), button, SERIAL_COUNTER.next_serial());
+        self.start_resize(id, edge.into(), SERIAL_COUNTER.next_serial());
     }
 
     fn x11_activate(&mut self, window: XWindow, active: Option<XWindow>) {

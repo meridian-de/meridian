@@ -5,20 +5,19 @@
 //! move it to another point of itself.
 
 use smithay::{
-    backend::input::InputTime,
-    input::pointer::PointerHandle,
-    reexports::wayland_server::protocol::{wl_pointer::WlPointer, wl_surface::WlSurface},
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point, Serial},
-    wayland::{
-        compositor::{RegionAttributes, get_parent},
-        pointer_constraints::{
-            ConstraintRemove, PointerConstraint, PointerConstraintsHandler, with_pointer_constraint,
-        },
-        pointer_warp::PointerWarpHandler,
-    },
+    wayland::compositor::{RegionAttributes, get_parent},
 };
 
-use crate::{render::SurfaceHit, state::State};
+use crate::{
+    render::SurfaceHit,
+    seat::{
+        constraints::{Constraint, Object},
+        events::InputTime,
+    },
+    state::State,
+};
 
 /// How the window under the pointer holds it.
 pub enum Hold {
@@ -28,18 +27,22 @@ pub enum Hold {
 }
 
 impl State {
-    pub(crate) fn hold(&self, pointer: &PointerHandle<Self>, hit: &SurfaceHit) -> Option<Hold> {
+    pub(crate) fn hold(&self, hit: &SurfaceHit) -> Option<Hold> {
         let (surface, origin) = hit;
         let at = (self.shell.pointer - *origin).to_i32_round();
-        with_pointer_constraint(surface, pointer, |constraint| {
-            let constraint = constraint.filter(|constraint| constraint.is_active())?;
-            if !constraint.region().is_none_or(|region| region.contains(at)) {
-                return None;
-            }
-            Some(match &*constraint {
-                PointerConstraint::Locked(_) => Hold::Locked,
-                PointerConstraint::Confined(confined) => Hold::Confined(confined.region().cloned()),
-            })
+        let constraint = self
+            .constraint_of(surface)
+            .filter(|constraint| constraint.is_active())?;
+        if !constraint
+            .region
+            .as_ref()
+            .is_none_or(|region| region.contains(at))
+        {
+            return None;
+        }
+        Some(match constraint.object {
+            Object::Locked(_) => Hold::Locked,
+            Object::Confined(_) => Hold::Confined(constraint.region.clone()),
         })
     }
 
@@ -72,7 +75,6 @@ impl State {
     }
 
     pub(crate) fn take_hold(&mut self) {
-        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         let Some((surface, origin)) = self.surface_under(self.shell.pointer) else {
             return;
         };
@@ -80,37 +82,43 @@ impl State {
             return;
         }
         let at = (self.shell.pointer - origin).to_i32_round();
-        let taken = with_pointer_constraint(&surface, &pointer, |constraint| {
-            let constraint = constraint.filter(|constraint| {
+        let Some(kind) = self
+            .constraint_of(&surface)
+            .filter(|constraint| {
                 !constraint.is_active()
-                    && constraint.region().is_none_or(|region| region.contains(at))
-            })?;
-            constraint.activate();
-            Some(constraint_kind(&constraint))
-        });
-        if let Some(kind) = taken {
-            self.backend
-                .log_event("input", format_args!("constraint on={kind}"));
-        }
+                    && constraint
+                        .region
+                        .as_ref()
+                        .is_none_or(|region| region.contains(at))
+            })
+            .map(|constraint| constraint.object.kind())
+        else {
+            return;
+        };
+        self.activate_constraint(&surface);
+        self.backend
+            .log_event("input", format_args!("constraint on={kind}"));
     }
 
     pub(crate) fn release_hold(&mut self) {
-        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
-        let Some(surface) = pointer.current_focus() else {
+        let Some(surface) = self.seat.pointer.current_focus().cloned() else {
             return;
         };
         if self.in_use(&surface) {
             return;
         }
-        let released = with_pointer_constraint(&surface, &pointer, |constraint| {
-            let constraint = constraint.filter(|constraint| constraint.is_active())?;
-            let kind = constraint_kind(&constraint);
-            constraint.deactivate();
-            Some(kind)
-        });
-        if let Some(kind) = released {
-            self.backend
-                .log_event("input", format_args!("constraint off={kind}"));
+        let Some(object) = self
+            .constraint_of(&surface)
+            .filter(|constraint| constraint.is_active())
+            .map(|constraint| constraint.object.clone())
+        else {
+            return;
+        };
+        self.deactivate_constraint(&surface);
+        self.backend
+            .log_event("input", format_args!("constraint off={}", object.kind()));
+        if matches!(object, Object::Locked(_)) {
+            self.unlock_at_hint(&surface);
         }
     }
 
@@ -135,78 +143,84 @@ impl State {
     }
 }
 
-fn constraint_kind(constraint: &PointerConstraint) -> &'static str {
-    match constraint {
-        PointerConstraint::Locked(_) => "locked",
-        PointerConstraint::Confined(_) => "confined",
-    }
-}
-
-impl PointerConstraintsHandler for State {
+impl State {
     /// Xwayland asks for a game whether or not the pointer came over it
     /// since the window opened under it: told it has first, as a held
     /// pointer stays put and how it moves goes to the surface it is over.
-    fn new_constraint(&mut self, surface: &WlSurface, pointer: &PointerHandle<Self>) {
-        let kind = with_pointer_constraint(surface, pointer, |constraint| {
-            constraint.map(|constraint| constraint_kind(&constraint))
-        });
-        self.backend.log_event(
-            "input",
-            format_args!("constraint new={}", kind.unwrap_or("-")),
-        );
+    pub(crate) fn constraint_added(&mut self, surface: &WlSurface) {
+        let kind = self
+            .constraint_of(surface)
+            .map_or("-", |constraint| constraint.object.kind());
+        self.backend
+            .log_event("input", format_args!("constraint new={kind}"));
         self.repoint(InputTime::now());
     }
 
-    fn cursor_position_hint(
-        &mut self,
-        surface: &WlSurface,
-        _pointer: &PointerHandle<Self>,
-        location: Point<f64, Logical>,
-    ) {
-        self.shell.pointer_hint = self
-            .on_window(surface, location)
-            .map(|at| (surface.clone(), at));
+    pub(crate) fn cursor_position_hinted(&mut self, surface: &WlSurface, at: Point<f64, Logical>) {
+        self.shell.pointer_hint = self.on_window(surface, at).map(|at| (surface.clone(), at));
         self.backend.log_event(
             "input",
-            format_args!("constraint hint x={:.1} y={:.1}", location.x, location.y),
+            format_args!("constraint hint x={:.1} y={:.1}", at.x, at.y),
         );
     }
 
-    fn remove_constraint(
-        &mut self,
-        surface: &WlSurface,
-        _pointer: &PointerHandle<Self>,
-        removed: ConstraintRemove,
-    ) {
-        self.backend
-            .log_event("input", format_args!("constraint removed={removed:?}"));
-        let Some((hinted, at)) = self.shell.pointer_hint.take() else {
+    pub(crate) fn constraint_removed(&mut self, constraint: &Constraint) {
+        self.backend.log_event(
+            "input",
+            format_args!(
+                "constraint removed={} active={}",
+                constraint.object.kind(),
+                constraint.is_active()
+            ),
+        );
+        if constraint.is_active() && matches!(constraint.object, Object::Locked(_)) {
+            self.unlock_at_hint(&constraint.surface);
+        }
+        self.shell
+            .pointer_hint
+            .take_if(|(hinted, _)| *hinted == constraint.surface);
+    }
+
+    pub(crate) fn constraint_left(&mut self, surface: &WlSurface) {
+        let Some(kind) = self
+            .constraint_of(surface)
+            .filter(|constraint| constraint.is_active())
+            .map(|constraint| constraint.object.kind())
+        else {
             return;
         };
-        if let ConstraintRemove::Destroyed(PointerConstraint::Locked(_)) = removed
-            && hinted == *surface
+        self.deactivate_constraint(surface);
+        self.shell
+            .pointer_hint
+            .take_if(|(hinted, _)| hinted == surface);
+        self.backend
+            .log_event("input", format_args!("constraint left={kind}"));
+    }
+
+    fn unlock_at_hint(&mut self, surface: &WlSurface) {
+        if let Some((_, at)) = self
+            .shell
+            .pointer_hint
+            .take_if(|(hinted, _)| hinted == surface)
         {
             self.shell.pointer = at;
+            self.repoint(InputTime::now());
         }
     }
-}
 
-impl PointerWarpHandler for State {
-    fn warp_pointer(
+    pub(crate) fn warp_pointer(
         &mut self,
-        surface: WlSurface,
-        _pointer: WlPointer,
+        surface: &WlSurface,
         at: Point<f64, Logical>,
         serial: Serial,
     ) {
-        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
         let refused = |state: &mut Self, why: &str| {
             state.backend.log_event(
                 "input",
                 format_args!("warp x={:.1} y={:.1} refused={why}", at.x, at.y),
             );
         };
-        if pointer.last_enter() != Some(serial) {
+        if self.seat.pointer.last_enter() != Some(serial) {
             refused(self, "serial");
             return;
         }
@@ -217,8 +231,8 @@ impl PointerWarpHandler for State {
         let to = origin + at;
         let stays = self
             .surface_under(to)
-            .is_some_and(|(there, _)| there == surface);
-        if under != surface || !stays {
+            .is_some_and(|(there, _)| there == *surface);
+        if under != *surface || !stays {
             refused(self, "elsewhere");
             return;
         }

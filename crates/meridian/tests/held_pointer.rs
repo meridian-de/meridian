@@ -4,7 +4,7 @@
 
 mod support;
 
-use meridian::control::{PointerAction, Request, WindowInfo};
+use meridian::control::{PointerAction, Request, Response, WindowInfo};
 
 use support::{
     Heard, Session, Solid,
@@ -97,6 +97,28 @@ fn a_window_let_go_of_gives_the_pointer_back() {
     client.heard().wait_for("the pointer let go", |heard| {
         matches!(heard, Heard::Held(false))
     });
+}
+
+#[test]
+fn a_window_let_go_of_puts_the_pointer_where_it_drew_it() {
+    let session = Session::start();
+    let (client, window) = open(&session, Holding::LockedDrawingAt(30.0, 40.0));
+    let (x, y) = middle(&window);
+    pointer(&session, PointerAction::MoveTo { x, y });
+    held(&client);
+    let (_other_client, other) = session.open_window(Solid::new("other", 0x0000FF).size(200, 100));
+    session.move_window(other.id, 600, 400);
+    client.heard().wait_for("the pointer let go", |heard| {
+        matches!(heard, Heard::Held(false))
+    });
+    let drawn_at = (
+        f64::from(window.x + 30),
+        f64::from(window.y + window.height - HEIGHT + 40),
+    );
+    match session.request(Request::PointerPlace) {
+        Response::PointerPlace { x, y, .. } => assert_eq!((x, y), drawn_at),
+        other => panic!("pointer place: {other:?}"),
+    }
 }
 
 #[test]

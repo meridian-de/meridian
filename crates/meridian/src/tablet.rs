@@ -13,11 +13,11 @@ use input::event::{
     },
 };
 use smithay::{
-    backend::input::{ButtonState, InputTime},
     reexports::wayland_protocols::wp::tablet::zv2::server::zwp_tablet_tool_v2::Type,
     utils::{Logical, Point},
 };
 
+use crate::seat::events::{ButtonState, InputTime};
 use crate::{
     control::{PenAction, Response},
     pointer::{BTN_LEFT, BTN_MIDDLE, BTN_RIGHT},

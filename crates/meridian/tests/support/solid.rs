@@ -13,11 +13,8 @@ use std::{
 
 use meridian_kms::drm::{self, control::Device as _, control::syncobj};
 
-use smithay::{
-    input::keyboard::xkb,
-    reexports::gbm::{
-        BufferObject, BufferObjectFlags, Device as GbmDevice, Format as GbmFormat, Modifier,
-    },
+use smithay::reexports::gbm::{
+    BufferObject, BufferObjectFlags, Device as GbmDevice, Format as GbmFormat, Modifier,
 };
 
 use wayland_client::{
@@ -88,6 +85,7 @@ use wayland_protocols::xdg::{
     toplevel_tag::v1::client::xdg_toplevel_tag_manager_v1,
 };
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
+use xkbcommon::xkb;
 
 pub use super::heard::Running;
 use super::{
@@ -169,6 +167,8 @@ pub struct Solid {
     pub inhibit_idle: bool,
     /// Opens a menu, a popup holding the pointer, when pressed on.
     pub menu: bool,
+    /// Asks for the menu's hold with a serial it was never sent.
+    pub forged_menu: bool,
     /// Tells the test what the pointer does over it.
     pub pointer: bool,
     /// Takes drawing tablets, and tells the test what their pens do over it.
@@ -279,6 +279,9 @@ pub enum ColorSpace {
 pub enum PointerImage {
     /// A square surface of this color, 0xRRGGBB, its top left the hotspot.
     Square(u32),
+    /// As `Square`, then attached again moved by an offset, which moves
+    /// the image and leaves the pointer where it is.
+    SquareMoved(u32, i32, i32),
     Shape(wp_cursor_shape_device_v1::Shape),
     Hidden,
 }
@@ -353,9 +356,11 @@ impl Default for Layered {
 }
 
 /// How a window holds the pointer, over pointer-constraints.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Holding {
     Locked,
+    /// Locked, saying it draws the pointer at this point of its surface.
+    LockedDrawingAt(f64, f64),
     Confined,
 }
 
@@ -382,6 +387,7 @@ impl Solid {
             inhibit_shortcuts: false,
             inhibit_idle: false,
             menu: false,
+            forged_menu: false,
             pointer: false,
             pen: false,
             pen_cursor: None,
@@ -642,6 +648,11 @@ impl Solid {
     pub fn with_menu(mut self) -> Self {
         self.menu = true;
         self.with_input()
+    }
+
+    pub fn with_forged_menu(mut self) -> Self {
+        self.forged_menu = true;
+        self.with_menu()
     }
 
     pub fn inhibiting_shortcuts(mut self) -> Self {
@@ -1266,6 +1277,11 @@ impl Client {
         }
         let menu = self.options.menu || self.options.layered.is_some_and(|layered| layered.menu);
         if let (Some(seat), true) = (&self.seat, menu) {
+            let serial = if self.options.forged_menu {
+                serial.wrapping_add(1000)
+            } else {
+                serial
+            };
             popup.grab(seat, serial);
         }
         surface.commit();
@@ -1341,7 +1357,7 @@ impl Client {
                 device.set_shape(serial, shape);
                 device.destroy();
             }
-            Some(PointerImage::Square(color)) => {
+            Some(PointerImage::Square(color) | PointerImage::SquareMoved(color, ..)) => {
                 let surface = self
                     .cursor_surface
                     .get_or_insert_with(|| {
@@ -1370,6 +1386,16 @@ impl Client {
                 surface.damage_buffer(0, 0, SQUARE, SQUARE);
                 surface.commit();
                 pointer.set_cursor(serial, Some(&surface), 0, 0);
+                if let Some(PointerImage::SquareMoved(_, dx, dy)) = self.options.cursor {
+                    if surface.version() >= 5 {
+                        surface.offset(dx, dy);
+                        surface.attach(Some(&buffer), 0, 0);
+                    } else {
+                        surface.attach(Some(&buffer), dx, dy);
+                    }
+                    surface.damage_buffer(0, 0, SQUARE, SQUARE);
+                    surface.commit();
+                }
             }
         }
     }
@@ -1979,6 +2005,7 @@ impl Dispatch<xdg_popup::XdgPopup, usize> for Client {
                 client.windows[index].configured = Some((width, height));
             }
             xdg_popup::Event::PopupDone => {
+                client.hear(Heard::PopupDismissed);
                 let window = &mut client.windows[index];
                 popup.destroy();
                 if let Some(xdg) = window.role.xdg() {
@@ -2417,6 +2444,11 @@ impl Client {
         match holding {
             Holding::Locked => {
                 constraints.lock_pointer(surface, pointer, None, lifetime, handle, ());
+            }
+            Holding::LockedDrawingAt(x, y) => {
+                let locked = constraints.lock_pointer(surface, pointer, None, lifetime, handle, ());
+                locked.set_cursor_position_hint(x, y);
+                surface.commit();
             }
             Holding::Confined => {
                 constraints.confine_pointer(surface, pointer, None, lifetime, handle, ());

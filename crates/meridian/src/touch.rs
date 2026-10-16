@@ -2,16 +2,13 @@
 //! frame or titlebar, one finger at a time works it as the pointer would, so
 //! it moves, resizes, maximizes and closes windows the same way.
 
-use smithay::{
-    backend::input::{ButtonState, InputTime},
-    input::touch::{DownEvent, MotionEvent, UpEvent},
-    utils::{Logical, Point, SERIAL_COUNTER},
-};
+use smithay::utils::{Logical, Point};
 
 use crate::{
     control::{Response, TouchAction},
     pointer::BTN_LEFT,
     render::SurfaceHit,
+    seat::events::{ButtonState, InputTime},
     state::State,
 };
 
@@ -29,7 +26,7 @@ pub enum Finger {
 impl State {
     pub(crate) fn add_touchscreen(&mut self) {
         if self.touchscreens == 0 {
-            self.seat.add_touch();
+            self.seat.set_touch(true);
         }
         self.touchscreens += 1;
         self.reconsider_tablet_mode();
@@ -39,7 +36,7 @@ impl State {
         self.touchscreens = self.touchscreens.saturating_sub(1);
         if self.touchscreens == 0 {
             self.cancel_touches();
-            self.seat.remove_touch();
+            self.seat.set_touch(false);
         }
         self.reconsider_tablet_mode();
     }
@@ -63,15 +60,7 @@ impl State {
                 self.pointer_button(BTN_LEFT, ButtonState::Pressed, time);
             }
             Finger::Surface(hit, _) => {
-                if let Some(touch) = self.seat.get_touch() {
-                    let event = DownEvent {
-                        slot: Some(id).into(),
-                        location: at,
-                        serial: SERIAL_COUNTER.next_serial(),
-                        time,
-                    };
-                    touch.down(self, Some(hit.clone()), &event);
-                }
+                self.touch_down_on(id, hit.clone(), at, time);
                 self.text_loupe_down(id, &hit.0, at);
             }
             Finger::Nothing => {}
@@ -95,36 +84,26 @@ impl State {
             Some(Finger::Pointer) => self.pointer_moved(at, time),
             Some(Finger::Surface(hit, last)) => {
                 *last = at;
-                let hit = hit.clone();
-                self.touch_motion(id, hit.clone(), at, time);
-                self.text_loupe_moved(id, &hit.0, at);
+                let surface = hit.0.clone();
+                self.touch_motion(id, at, time);
+                self.text_loupe_moved(id, &surface, at);
             }
             Some(Finger::Nothing) | None => {}
         }
     }
 
-    fn touch_motion(&mut self, id: u32, hit: SurfaceHit, at: Point<f64, Logical>, time: InputTime) {
-        // A finger carrying a drag is over whatever is under it now.
-        let carrying = self
+    fn touch_motion(&mut self, id: u32, at: Point<f64, Logical>, time: InputTime) {
+        // The icon of a drag a finger carries follows it.
+        if let Some((_, finger)) = self
             .shell
             .drag_finger
             .as_mut()
-            .filter(|(slot, _)| *slot == Some(id).into());
-        let hit = if let Some((_, finger)) = carrying {
+            .filter(|(slot, _)| *slot == id)
+        {
             *finger = at;
             self.queue_frame();
-            self.surface_under(at)
-        } else {
-            Some(hit)
-        };
-        if let Some(touch) = self.seat.get_touch() {
-            let event = MotionEvent {
-                slot: Some(id).into(),
-                location: at,
-                time,
-            };
-            touch.motion(self, hit, &event);
         }
+        self.touch_motion_of(id, at, time);
     }
 
     pub(crate) fn touch_up(&mut self, id: u32, time: InputTime) {
@@ -140,14 +119,7 @@ impl State {
             Some(Finger::Pointer) => self.pointer_button(BTN_LEFT, ButtonState::Released, time),
             Some(Finger::Surface(..)) => {
                 self.text_loupe_up(id);
-                if let Some(touch) = self.seat.get_touch() {
-                    let event = UpEvent {
-                        slot: Some(id).into(),
-                        serial: SERIAL_COUNTER.next_serial(),
-                        time,
-                    };
-                    touch.up(self, &event);
-                }
+                self.touch_up_of(id, time);
             }
             Some(Finger::Nothing) | None => {}
         }
@@ -155,8 +127,7 @@ impl State {
 
     /// Takes a finger back from what it worked. Clients can only be told
     /// that all their touches were canceled, so every finger on a surface
-    /// goes. The seat only cancels fingers with something new since the
-    /// last frame, so each is told again where it is first.
+    /// goes.
     pub(crate) fn touch_cancelled(&mut self, id: u32) {
         if self.touch_gesture_cancelled(id) {
             self.finger_places.clear();
@@ -174,21 +145,17 @@ impl State {
             }
             Some(Finger::Surface(..)) => {
                 let mut lifted = Vec::new();
-                self.touches.retain(|&id, finger| match finger {
-                    Finger::Surface(hit, at) => {
-                        lifted.push((id, hit.clone(), *at));
-                        false
+                self.touches.retain(|&id, finger| {
+                    let on_surface = matches!(finger, Finger::Surface(..));
+                    if on_surface {
+                        lifted.push(id);
                     }
-                    _ => true,
+                    !on_surface
                 });
-                let time = InputTime::now();
-                for (id, hit, at) in lifted {
-                    self.touch_motion(id, hit, at, time);
+                for id in lifted {
                     self.text_loupe_up(id);
                 }
-                if let Some(touch) = self.seat.get_touch() {
-                    touch.cancel(self);
-                }
+                self.touch_cancel_all();
             }
             Some(Finger::Nothing) => {
                 self.touches.remove(&id);
@@ -198,9 +165,7 @@ impl State {
     }
 
     pub(crate) fn touch_frame(&mut self) {
-        if let Some(touch) = self.seat.get_touch() {
-            touch.frame(self);
-        }
+        self.touch_frame_end();
     }
 
     pub(crate) fn inject_touch(&mut self, action: TouchAction) -> Response {
@@ -279,10 +244,7 @@ impl State {
     }
 
     fn pointer_finger(&self) -> Finger {
-        let held = self
-            .seat
-            .get_pointer()
-            .is_some_and(|pointer| pointer.is_grabbed())
+        let held = self.seat.pointer.is_grabbed()
             || self.pressed_button.is_some()
             || self
                 .touches

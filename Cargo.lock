@@ -1827,6 +1827,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "clap_complete_nushell",
+ "cursor-icon",
  "drm-ffi",
  "gdk-pixbuf",
  "gio",
@@ -1866,6 +1867,7 @@ dependencies = [
  "wayland-server",
  "x11rb",
  "xcursor",
+ "xkbcommon",
 ]
 
 [[package]]

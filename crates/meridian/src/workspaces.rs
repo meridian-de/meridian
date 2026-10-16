@@ -7,7 +7,9 @@ mod list;
 
 use std::time::Instant;
 
-use smithay::{backend::input::InputTime, output::Output};
+use smithay::output::Output;
+
+use crate::seat::events::InputTime;
 
 use crate::{
     animation::{Animated, Spring},

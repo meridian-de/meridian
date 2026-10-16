@@ -18,7 +18,7 @@ use smithay::{
 };
 
 use super::{Holder, Offered, SelectionOffer, Slot};
-use crate::{state::State, xwayland::wm::Selection};
+use crate::{seat::serials, state::State, xwayland::wm::Selection};
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, WlDataDeviceManager, _>(4, ManagerGlobal);
@@ -107,8 +107,12 @@ impl Dispatch2<WlDataDevice, State> for DataDevice {
                 icon,
                 serial,
             } => state.start_drag(resource, source, &origin, icon, serial.into()),
-            wl_data_device::Request::SetSelection { source, serial: _ } => {
-                if !state.selections.focused(resource) {
+            wl_data_device::Request::SetSelection { source, serial } => {
+                // Only the client with the keyboard, for input it was sent.
+                if !state.selections.focused(resource) || !serials::sent(resource, serial.into()) {
+                    if let Some(source) = source {
+                        source.cancelled();
+                    }
                     return;
                 }
                 let source = match source {

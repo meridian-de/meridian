@@ -13,9 +13,7 @@ use smithay::{
             gbm::{GbmAllocator, GbmBuffer, GbmBufferFlags, GbmDevice},
         },
         drm::DrmDeviceFd,
-        input::{Axis, AxisRelativeDirection, AxisSource, ButtonState, InputTime, KeyState},
     },
-    input::{keyboard::Keycode, pointer::AxisFrame},
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::calloop::{Interest, LoopHandle, Mode as Trigger, PostAction, generic::Generic},
     utils::{DeviceFd, Logical, Physical, Point, Size, Transform},
@@ -60,6 +58,10 @@ use super::{
     Backend,
     gpu::{Capture, Gpu},
 };
+use crate::seat::events::{
+    Axis, AxisFrame, AxisRelativeDirection, AxisSource, ButtonState, InputTime, KeyState,
+};
+use crate::seat::keyboard::Keycode;
 use crate::{
     keyboard::KeyOrigin,
     outputs::{Change, Setting},

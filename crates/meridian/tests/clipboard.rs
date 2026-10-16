@@ -4,7 +4,7 @@ use wayland_client::protocol::wl_surface::WlSurface;
 
 use support::{
     Heard, Session, Solid,
-    clipboard::{Controller, Held, window_clipboard, wlr_clipboard},
+    clipboard::{Controller, Copied, Held, window_clipboard, window_copy, wlr_clipboard},
     solid::Running,
 };
 
@@ -62,4 +62,51 @@ fn the_clipboard_reaches_the_focused_window() {
     seen.wait_for("the text in the window", |text| {
         text.as_deref() == Some("pasted")
     });
+}
+
+#[test]
+fn a_window_copies_for_a_click_it_was_sent() {
+    let session = Session::start();
+    let (client, window) = session.open_window(Solid::new("writer", 0x3584E4).with_input());
+    session.settle();
+    let (x, y) = window.center();
+    session.click(x, y);
+    let Heard::Pressed { serial } = client
+        .heard()
+        .wait_for("the click", |heard| matches!(heard, Heard::Pressed { .. }))
+    else {
+        unreachable!()
+    };
+    let copied = window_copy(&surface(&client), "copied", serial);
+    let reader = Controller::new(session.connect());
+    reader.heard().wait_for("the text copied", |held| {
+        *held == Held::Clipboard(Some("copied".to_owned()))
+    });
+    copied.wait_for("the text read", |copied| *copied == Copied::Read);
+}
+
+#[test]
+fn a_window_copying_for_input_it_was_never_sent_is_refused() {
+    let session = Session::start();
+    let (client, window) = session.open_window(Solid::new("writer", 0x3584E4).with_input());
+    session.settle();
+    let (x, y) = window.center();
+    session.click(x, y);
+    let Heard::Pressed { serial } = client
+        .heard()
+        .wait_for("the click", |heard| matches!(heard, Heard::Pressed { .. }))
+    else {
+        unreachable!()
+    };
+    let copied = window_copy(&surface(&client), "forged", serial.wrapping_add(1000));
+    copied.wait_for("the copy refused", |copied| *copied == Copied::Cancelled);
+    let reader = Controller::new(session.connect());
+    session.settle();
+    assert!(
+        !reader
+            .heard()
+            .heard()
+            .contains(&Held::Clipboard(Some("forged".to_owned()))),
+        "the forged copy reached the clipboard"
+    );
 }

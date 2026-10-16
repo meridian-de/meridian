@@ -8,13 +8,13 @@
 use std::time::{Duration, Instant};
 
 use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
     output::Output,
     utils::{Logical, Point, Rectangle, Size},
 };
 
 use meridian_vulkan::Texture;
 
+use crate::seat::keyboard::{Keysym, ModifiersState};
 use crate::{
     animation::{Animated, AnimatedRect, Spring},
     glass::{CardGlass, Glass},

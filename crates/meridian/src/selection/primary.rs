@@ -17,7 +17,7 @@ use smithay::{
 };
 
 use super::{Holder, Offered, SelectionOffer, Slot};
-use crate::{state::State, xwayland::wm::Selection};
+use crate::{seat::serials, state::State, xwayland::wm::Selection};
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, ZwpPrimarySelectionDeviceManagerV1, _>(1, ManagerGlobal);
@@ -103,10 +103,12 @@ impl Dispatch2<ZwpPrimarySelectionDeviceV1, State> for PrimaryDevice {
         _display: &DisplayHandle,
         _data_init: &mut DataInit<'_, State>,
     ) {
-        if let zwp_primary_selection_device_v1::Request::SetSelection { source, serial: _ } =
-            request
-        {
-            if !state.selections.focused(resource) {
+        if let zwp_primary_selection_device_v1::Request::SetSelection { source, serial } = request {
+            // Only the client with the keyboard, for input it was sent.
+            if !state.selections.focused(resource) || !serials::sent(resource, serial.into()) {
+                if let Some(source) = source {
+                    source.cancelled();
+                }
                 return;
             }
             // Used before, against the protocol: clients do it, so it is let

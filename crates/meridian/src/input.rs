@@ -19,12 +19,11 @@ use input::{
         touch::{TouchEventPosition, TouchEventSlot, TouchEventTrait},
     },
 };
-use smithay::{
-    backend::input::{Axis, AxisRelativeDirection, AxisSource, ButtonState, InputTime, KeyState},
-    input::pointer::AxisFrame,
-    utils::{Logical, Point},
-};
+use smithay::utils::{Logical, Point};
 
+use crate::seat::events::{
+    Axis, AxisFrame, AxisRelativeDirection, AxisSource, ButtonState, InputTime, KeyState,
+};
 use crate::{
     gestures::Gesture, keyboard::KeyOrigin, seat::tablet::Tablet, shell::output_area, state::State,
 };

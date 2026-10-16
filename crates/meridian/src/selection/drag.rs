@@ -15,20 +15,6 @@ use std::{
 };
 
 use smithay::{
-    backend::input::InputTime,
-    input::{
-        pointer::{
-            AxisFrame, ButtonEvent, ClickGrab, Focus, GestureHoldBeginEvent, GestureHoldEndEvent,
-            GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent,
-            GestureSwipeBeginEvent, GestureSwipeEndEvent, GestureSwipeUpdateEvent,
-            GrabStartData as PointerStart, MotionEvent, PointerGrab, PointerInnerHandle,
-            RelativeMotionEvent,
-        },
-        touch::{
-            DownEvent, GrabStartData as TouchStart, MotionEvent as TouchMotionEvent,
-            OrientationEvent, ShapeEvent, TouchDownGrab, TouchGrab, TouchInnerHandle, UpEvent,
-        },
-    },
     reexports::wayland_server::{
         Client, DataInit, DisplayHandle, Resource, WEnum,
         backend::ClientId,
@@ -46,6 +32,8 @@ use smithay::{
 
 use super::{Offered, data_device::source_actions};
 use crate::{
+    render::SurfaceHit,
+    seat::{events::InputTime, pointer::PointerGrab},
     state::{ClientState, DragIcon, State},
     xwayland::{
         Shared,
@@ -217,6 +205,7 @@ struct Held {
     mime_types: Arc<[String]>,
     source_actions: DndAction,
     from: Point<f64, Logical>,
+    pressed: WlSurface,
 }
 
 struct Holding {
@@ -279,20 +268,30 @@ impl State {
         let own = |surface: &WlSurface| surface.id().same_client_as(&origin.id());
         let pointer = self
             .seat
-            .get_pointer()
-            .filter(|pointer| pointer.has_grab(serial))
-            .and_then(|pointer| pointer.grab_start_data())
-            .filter(|start| start.focus.as_ref().is_some_and(|(focus, _)| own(focus)));
+            .pointer
+            .held_press(serial)
+            .and_then(|press| {
+                press
+                    .focus
+                    .clone()
+                    .map(|(focus, _)| (press.location, focus))
+            })
+            .filter(|(_, focus)| own(focus))
+            .map(|(from, focus)| (from, Start::Pointer, focus));
         let touch = self
             .seat
-            .get_touch()
-            .filter(|touch| pointer.is_none() && touch.has_grab(serial))
-            .and_then(|touch| touch.grab_start_data())
-            .filter(|start| start.focus.as_ref().is_some_and(|(focus, _)| own(focus)));
-        let Some(from) = pointer
-            .as_ref()
-            .map(|start| start.location)
-            .or(touch.as_ref().map(|start| start.location))
+            .touch
+            .held_press(serial)
+            .filter(|press| pointer.is_none() && own(&press.focus.0))
+            .map(|press| {
+                (
+                    press.location,
+                    Start::Touch(press.slot),
+                    press.focus.0.clone(),
+                )
+            });
+        let Some((from, start, pressed)) = pointer
+            .or(touch)
             .filter(|_| self.selections.drags.holding.is_none())
         else {
             if let Some(source) = source {
@@ -333,33 +332,24 @@ impl State {
             offset: Point::default(),
             home: (!thrown_away).then_some(from),
         });
-        self.shell.drag_finger = touch.as_ref().map(|start| (start.slot, from));
-        // The drag holds the pointer now, not the menus it came out of.
-        self.menu_press = None;
+        self.shell.drag_finger = match start {
+            Start::Touch(slot) => Some((slot, from)),
+            Start::Pointer => None,
+        };
         if let DragSource::Data(source) = &source {
             self.carry_with(source);
         }
-        let start = match (pointer, touch) {
-            (Some(start), _) => Start::Pointer(start),
-            (None, Some(start)) => Start::Touch(start),
-            (None, None) => return,
-        };
         let held = Held {
             source,
             mime_types,
             source_actions,
             from,
+            pressed,
         };
         self.hold_drag(held, start, None, serial);
     }
 
-    fn hold_drag(
-        &mut self,
-        held: Held,
-        start: Start,
-        keep: Option<(WlSurface, Point<f64, Logical>)>,
-        serial: Serial,
-    ) {
+    fn hold_drag(&mut self, held: Held, start: Start, keep: Option<SurfaceHit>, serial: Serial) {
         let drags = &mut self.selections.drags;
         drags.next += 1;
         let id = drags.next;
@@ -382,39 +372,27 @@ impl State {
             location: held.from,
             over: None,
         });
-        let focus = if keep.is_some() {
-            Focus::Keep
-        } else {
-            Focus::Clear
+        let clear = keep.is_none();
+        let grab = DragGrab {
+            session: id,
+            pressed: held.pressed,
+            keep,
+            dropping: false,
+            finger: match start {
+                Start::Touch(slot) => Some(slot),
+                Start::Pointer => None,
+            },
         };
         match start {
-            Start::Pointer(_) => {
-                let pointer = self.seat.get_pointer().expect("the drag's pointer");
-                let grab = DragGrab {
-                    session: id,
-                    start,
-                    keep,
-                    dropping: false,
-                };
-                pointer.set_grab(self, grab, serial, focus);
-            }
-            Start::Touch(_) => {
-                let touch = self.seat.get_touch().expect("the drag's touch");
-                let grab = DragGrab {
-                    session: id,
-                    start,
-                    keep,
-                    dropping: false,
-                };
-                touch.set_grab(self, grab, serial);
-            }
+            Start::Pointer => self.set_pointer_grab(PointerGrab::Drag(grab), serial, clear),
+            Start::Touch(_) => self.set_touch_grab(grab),
         }
     }
 
-    fn drag_motion(
+    pub(crate) fn drag_motion(
         &mut self,
         id: u64,
-        focus: Option<(WlSurface, Point<f64, Logical>)>,
+        focus: Option<SurfaceHit>,
         location: Point<f64, Logical>,
         time: u32,
     ) {
@@ -604,7 +582,7 @@ impl State {
         }
     }
 
-    fn drag_let_go(&mut self, id: u64, dropping: bool) {
+    pub(crate) fn drag_let_go(&mut self, id: u64, dropping: bool) {
         let drags = &mut self.selections.drags;
         let Some(holding) = drags.holding.take_if(|holding| holding.session == id) else {
             return;
@@ -690,20 +668,10 @@ impl State {
     }
 
     fn cancel_drag(&mut self) {
-        if let Some(pointer) = self.seat.get_pointer()
-            && pointer
-                .with_grab(|_, grab| grab.is::<DragGrab>())
-                .unwrap_or(false)
-        {
-            pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), InputTime::now());
+        if matches!(self.seat.pointer.grab(), Some(PointerGrab::Drag(_))) {
+            self.unset_pointer_grab(InputTime::now());
         }
-        if let Some(touch) = self.seat.get_touch()
-            && touch
-                .with_grab(|_, grab| grab.is::<DragGrab>())
-                .unwrap_or(false)
-        {
-            touch.unset_grab(self);
-        }
+        self.unset_touch_grab();
     }
 }
 
@@ -721,46 +689,39 @@ impl State {
                 .and_then(|client| client.get_data::<ClientState>().map(|data| data.xwayland))
                 .unwrap_or(false)
         };
-        let pointer = self
-            .seat
-            .get_pointer()
-            .filter(|pointer| {
-                pointer
-                    .with_grab(|_, grab| grab.is::<ClickGrab<State>>())
-                    .unwrap_or(false)
-            })
-            .and_then(|pointer| pointer.grab_start_data())
-            .filter(|start| start.focus.as_ref().is_some_and(|(focus, _)| of_x11(focus)));
-        let touch = self
-            .seat
-            .get_touch()
-            .filter(|touch| {
-                pointer.is_none()
-                    && touch
-                        .with_grab(|_, grab| grab.is::<TouchDownGrab<State>>())
-                        .unwrap_or(false)
-            })
-            .and_then(|touch| touch.grab_start_data())
-            .filter(|start| start.focus.as_ref().is_some_and(|(focus, _)| of_x11(focus)));
-        let (from, keep) = match (&pointer, &touch) {
-            (Some(start), _) => (start.location, start.focus.clone()),
-            (None, Some(start)) => (start.location, start.focus.clone()),
-            (None, None) => return,
+        let seat = &self.seat;
+        let pointer = match (seat.pointer.grab(), seat.pointer.press()) {
+            (Some(PointerGrab::Click(Some(held))), Some(press)) if of_x11(&held.0) => {
+                Some((press.location, Start::Pointer, held.clone()))
+            }
+            _ => None,
         };
-        self.shell.drag_finger = touch.as_ref().map(|start| (start.slot, from));
-        self.menu_press = None;
-        let start = match (pointer, touch) {
-            (Some(start), _) => Start::Pointer(start),
-            (None, Some(start)) => Start::Touch(start),
-            (None, None) => return,
+        let touch = seat
+            .touch
+            .press()
+            .filter(|press| seat.touch.grab().is_none() && of_x11(&press.focus.0))
+            .map(|press| {
+                (
+                    press.location,
+                    Start::Touch(press.slot),
+                    press.focus.clone(),
+                )
+            });
+        let Some((from, start, keep)) = pointer.or(touch) else {
+            return;
+        };
+        self.shell.drag_finger = match start {
+            Start::Touch(slot) => Some((slot, from)),
+            Start::Pointer => None,
         };
         let held = Held {
             source: DragSource::X11(shared),
             mime_types: Arc::from([]),
             source_actions: DndAction::Copy,
             from,
+            pressed: keep.0.clone(),
         };
-        self.hold_drag(held, start, keep, SERIAL_COUNTER.next_serial());
+        self.hold_drag(held, start, Some(keep), SERIAL_COUNTER.next_serial());
     }
 
     pub(crate) fn x11_drag_offered(&mut self, mime_types: Vec<String>, actions: &[DragAction]) {
@@ -1012,220 +973,26 @@ impl Dispatch2<WlDataOffer, State> for DragOffer {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
 enum Start {
-    Pointer(PointerStart<State>),
-    Touch(TouchStart<State>),
+    Pointer,
+    Touch(u32),
 }
 
 /// The pointer or finger holding a drag, until it is let go of.
 pub struct DragGrab {
-    session: u64,
-    start: Start,
-    keep: Option<(WlSurface, Point<f64, Logical>)>,
-    dropping: bool,
+    pub session: u64,
+    pressed: WlSurface,
+    /// The surface an X11 drag began on, which goes on hearing the pointer
+    /// or finger: its client drags in X11, after where they go.
+    pub keep: Option<SurfaceHit>,
+    pub dropping: bool,
+    /// The finger holding it; none for the pointer.
+    pub finger: Option<u32>,
 }
 
-impl PointerGrab<State> for DragGrab {
-    fn motion(
-        &mut self,
-        state: &mut State,
-        handle: &mut PointerInnerHandle<'_, State>,
-        focus: Option<(WlSurface, Point<f64, Logical>)>,
-        event: &MotionEvent,
-    ) {
-        handle.motion(state, self.keep.clone(), event);
-        state.drag_motion(self.session, focus, event.location, event.time.millis());
-    }
-
-    fn relative_motion(
-        &mut self,
-        state: &mut State,
-        handle: &mut PointerInnerHandle<'_, State>,
-        _focus: Option<(WlSurface, Point<f64, Logical>)>,
-        event: &RelativeMotionEvent,
-    ) {
-        handle.relative_motion(state, self.keep.clone(), event);
-    }
-
-    fn button(
-        &mut self,
-        state: &mut State,
-        handle: &mut PointerInnerHandle<'_, State>,
-        event: &ButtonEvent,
-    ) {
-        handle.button(state, event);
-        if handle.current_pressed().is_empty() {
-            self.dropping = true;
-            handle.unset_grab(self, state, event.serial, event.time, true);
-        }
-    }
-
-    fn axis(
-        &mut self,
-        state: &mut State,
-        handle: &mut PointerInnerHandle<'_, State>,
-        details: AxisFrame,
-    ) {
-        handle.axis(state, details);
-    }
-
-    fn frame(&mut self, state: &mut State, handle: &mut PointerInnerHandle<'_, State>) {
-        handle.frame(state);
-    }
-
-    fn gesture_swipe_begin(
-        &mut self,
-        state: &mut State,
-        handle: &mut PointerInnerHandle<'_, State>,
-        event: &GestureSwipeBeginEvent,
-    ) {
-        handle.gesture_swipe_begin(state, event);
-    }
-
-    fn gesture_swipe_update(
-        &mut self,
-        state: &mut State,
-        handle: &mut PointerInnerHandle<'_, State>,
-        event: &GestureSwipeUpdateEvent,
-    ) {
-        handle.gesture_swipe_update(state, event);
-    }
-
-    fn gesture_swipe_end(
-        &mut self,
-        state: &mut State,
-        handle: &mut PointerInnerHandle<'_, State>,
-        event: &GestureSwipeEndEvent,
-    ) {
-        handle.gesture_swipe_end(state, event);
-    }
-
-    fn gesture_pinch_begin(
-        &mut self,
-        state: &mut State,
-        handle: &mut PointerInnerHandle<'_, State>,
-        event: &GesturePinchBeginEvent,
-    ) {
-        handle.gesture_pinch_begin(state, event);
-    }
-
-    fn gesture_pinch_update(
-        &mut self,
-        state: &mut State,
-        handle: &mut PointerInnerHandle<'_, State>,
-        event: &GesturePinchUpdateEvent,
-    ) {
-        handle.gesture_pinch_update(state, event);
-    }
-
-    fn gesture_pinch_end(
-        &mut self,
-        state: &mut State,
-        handle: &mut PointerInnerHandle<'_, State>,
-        event: &GesturePinchEndEvent,
-    ) {
-        handle.gesture_pinch_end(state, event);
-    }
-
-    fn gesture_hold_begin(
-        &mut self,
-        state: &mut State,
-        handle: &mut PointerInnerHandle<'_, State>,
-        event: &GestureHoldBeginEvent,
-    ) {
-        handle.gesture_hold_begin(state, event);
-    }
-
-    fn gesture_hold_end(
-        &mut self,
-        state: &mut State,
-        handle: &mut PointerInnerHandle<'_, State>,
-        event: &GestureHoldEndEvent,
-    ) {
-        handle.gesture_hold_end(state, event);
-    }
-
-    fn start_data(&self) -> &PointerStart<State> {
-        match &self.start {
-            Start::Pointer(start) => start,
-            Start::Touch(_) => unreachable!("a finger's drag is held by the pointer"),
-        }
-    }
-
-    fn unset(&mut self, state: &mut State) {
-        state.drag_let_go(self.session, self.dropping);
-    }
-}
-
-impl TouchGrab<State> for DragGrab {
-    fn down(
-        &mut self,
-        _state: &mut State,
-        _handle: &mut TouchInnerHandle<'_, State>,
-        _focus: Option<(WlSurface, Point<f64, Logical>)>,
-        _event: &DownEvent,
-    ) {
-    }
-
-    fn up(&mut self, state: &mut State, handle: &mut TouchInnerHandle<'_, State>, event: &UpEvent) {
-        if event.slot != TouchGrab::start_data(self).slot {
-            return;
-        }
-        if self.keep.is_some() {
-            handle.up(state, event);
-        }
-        self.dropping = true;
-        handle.unset_grab(self, state);
-    }
-
-    fn motion(
-        &mut self,
-        state: &mut State,
-        handle: &mut TouchInnerHandle<'_, State>,
-        focus: Option<(WlSurface, Point<f64, Logical>)>,
-        event: &TouchMotionEvent,
-    ) {
-        if event.slot != TouchGrab::start_data(self).slot {
-            return;
-        }
-        if self.keep.is_some() {
-            handle.motion(state, self.keep.clone(), event);
-        }
-        state.drag_motion(self.session, focus, event.location, event.time.millis());
-    }
-
-    fn frame(&mut self, state: &mut State, handle: &mut TouchInnerHandle<'_, State>) {
-        handle.frame(state);
-    }
-
-    fn cancel(&mut self, state: &mut State, handle: &mut TouchInnerHandle<'_, State>) {
-        handle.unset_grab(self, state);
-    }
-
-    fn shape(
-        &mut self,
-        _state: &mut State,
-        _handle: &mut TouchInnerHandle<'_, State>,
-        _event: &ShapeEvent,
-    ) {
-    }
-
-    fn orientation(
-        &mut self,
-        _state: &mut State,
-        _handle: &mut TouchInnerHandle<'_, State>,
-        _event: &OrientationEvent,
-    ) {
-    }
-
-    fn start_data(&self) -> &TouchStart<State> {
-        match &self.start {
-            Start::Touch(start) => start,
-            Start::Pointer(_) => unreachable!("a pointer's drag is held by a finger"),
-        }
-    }
-
-    fn unset(&mut self, state: &mut State) {
-        state.drag_let_go(self.session, self.dropping);
+impl DragGrab {
+    pub fn origin(&self) -> &WlSurface {
+        &self.pressed
     }
 }

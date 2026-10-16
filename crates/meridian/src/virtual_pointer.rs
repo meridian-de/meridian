@@ -4,8 +4,6 @@
 use std::sync::Mutex;
 
 use smithay::{
-    backend::input::{Axis, AxisSource, ButtonState, InputTime},
-    input::pointer::AxisFrame,
     output::Output,
     reexports::{
         wayland_protocols_wlr::virtual_pointer::v1::server::{
@@ -18,6 +16,7 @@ use smithay::{
     wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::seat::events::{Axis, AxisFrame, AxisSource, ButtonState, InputTime};
 use crate::{security::unsandboxed, shell::output_area, state::State};
 
 const VERSION: u32 = 2;

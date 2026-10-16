@@ -10,17 +10,11 @@ use std::{
 };
 
 use smithay::{
-    backend::input::InputTime,
-    input::pointer::{
-        GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent, GesturePinchEndEvent,
-        GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
-        GestureSwipeUpdateEvent,
-    },
     output::Output,
-    utils::{Logical, Point, SERIAL_COUNTER},
+    utils::{Logical, Point},
 };
 
-use crate::{animation::Spring, shell::output_area, state::State};
+use crate::{animation::Spring, seat::events::InputTime, shell::output_area, state::State};
 
 /// How far three fingers go before it is known whether they go across or
 /// up and down.
@@ -342,74 +336,7 @@ impl State {
         if self.swiped(gesture) {
             return;
         }
-        let pointer = self.seat.get_pointer().expect("the seat has a pointer");
-        let serial = SERIAL_COUNTER.next_serial();
-        match gesture {
-            Gesture::SwipeBegin { fingers } => pointer.gesture_swipe_begin(
-                self,
-                &GestureSwipeBeginEvent {
-                    serial,
-                    time,
-                    fingers,
-                },
-            ),
-            Gesture::SwipeUpdate { delta } => {
-                pointer.gesture_swipe_update(self, &GestureSwipeUpdateEvent { time, delta });
-            }
-            Gesture::SwipeEnd { cancelled } => pointer.gesture_swipe_end(
-                self,
-                &GestureSwipeEndEvent {
-                    serial,
-                    time,
-                    cancelled,
-                },
-            ),
-            Gesture::PinchBegin { fingers } => pointer.gesture_pinch_begin(
-                self,
-                &GesturePinchBeginEvent {
-                    serial,
-                    time,
-                    fingers,
-                },
-            ),
-            Gesture::PinchUpdate {
-                delta,
-                scale,
-                rotation,
-            } => pointer.gesture_pinch_update(
-                self,
-                &GesturePinchUpdateEvent {
-                    time,
-                    delta,
-                    scale,
-                    rotation,
-                },
-            ),
-            Gesture::PinchEnd { cancelled } => pointer.gesture_pinch_end(
-                self,
-                &GesturePinchEndEvent {
-                    serial,
-                    time,
-                    cancelled,
-                },
-            ),
-            Gesture::HoldBegin { fingers } => pointer.gesture_hold_begin(
-                self,
-                &GestureHoldBeginEvent {
-                    serial,
-                    time,
-                    fingers,
-                },
-            ),
-            Gesture::HoldEnd { cancelled } => pointer.gesture_hold_end(
-                self,
-                &GestureHoldEndEvent {
-                    serial,
-                    time,
-                    cancelled,
-                },
-            ),
-        }
+        self.send_gesture(gesture, time);
     }
 }
 
