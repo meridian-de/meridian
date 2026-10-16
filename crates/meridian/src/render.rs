@@ -179,6 +179,10 @@ pub fn output_elements(
         origin: output.current_location(),
         scale: Scale::from(output.current_scale().fractional_scale()),
     };
+    assets.icons.prepare(
+        &shell.desktop.look.icon_theme,
+        (ICON_SIZE * place.scale.x).ceil() as u32,
+    );
     let mut painter = Painter::new(renderer, assets, &shell.desktop.look, target, place, now);
     painter.blackout = blackout;
     painter.curtain(output, shell.curtain.as_ref());
@@ -864,12 +868,10 @@ impl<'a> Painter<'a> {
         }
         let frame = arrow.frame();
         let pixels = (ICON_SIZE * self.place.scale.x).ceil() as u32;
-        let icon = self.assets.icons.icon(
-            self.renderer,
-            &self.look.icon_theme,
-            "go-previous-symbolic",
-            pixels,
-        );
+        let icon = self
+            .assets
+            .icons
+            .icon(&self.look.icon_theme, "go-previous-symbolic", pixels);
         if let Some(texture) = icon {
             let middle = frame.loc + Point::from((frame.size.w / 2.0, frame.size.h / 2.0));
             let corner = middle - Point::from((ICON_SIZE / 2.0, ICON_SIZE / 2.0));
@@ -1130,12 +1132,10 @@ impl<'a> Painter<'a> {
         let area = overview::close_button(pose.frame);
         let origin = self.place.origin.to_f64();
         let pixels = (ICON_SIZE * self.place.scale.x).ceil() as u32;
-        let icon = self.assets.icons.icon(
-            self.renderer,
-            &self.look.icon_theme,
-            "window-close-symbolic",
-            pixels,
-        );
+        let icon = self
+            .assets
+            .icons
+            .icon(&self.look.icon_theme, "window-close-symbolic", pixels);
         if let Some(texture) = icon {
             let inset = (overview::CLOSE_SIZE - ICON_SIZE) / 2.0;
             self.icon(
@@ -1713,11 +1713,7 @@ impl<'a> Painter<'a> {
             let Some(center) = center else {
                 continue;
             };
-            let Some(texture) =
-                self.assets
-                    .icons
-                    .icon(self.renderer, &self.look.icon_theme, name, pixels)
-            else {
+            let Some(texture) = self.assets.icons.icon(&self.look.icon_theme, name, pixels) else {
                 *glyph = true;
                 continue;
             };

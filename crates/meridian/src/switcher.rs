@@ -74,7 +74,7 @@ pub struct Thumbnail {
     pub texture: Option<Texture>,
     /// New with each picture, for the output to see it changed.
     pub element: Id,
-    drawn: Option<u64>,
+    drawn: Option<(u64, u64)>,
 }
 
 impl Switcher {
@@ -381,11 +381,12 @@ impl State {
             return;
         };
         let scale = switcher.output.current_scale().fractional_scale();
+        let icons = self.backend.gpu().assets.icons.taken();
         for thumbnail in &mut switcher.thumbnails {
             let Some(commits) = self
                 .shell
                 .window(thumbnail.window)
-                .map(|window| window.commits)
+                .map(|window| (window.commits, icons))
             else {
                 continue;
             };

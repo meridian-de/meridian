@@ -1168,8 +1168,9 @@ impl State {
             .retain(|flight| flight.carried || !flight.motion.done(now));
         let flying = overview.flying();
         self.lay_out_strip(&mut overview);
+        let icons = self.backend.gpu().assets.icons.taken();
         for thumbnail in &mut overview.strip {
-            let stamp = workspace_stamp(&self.shell, thumbnail, &flying);
+            let stamp = workspace_stamp(&self.shell, thumbnail, &flying, icons);
             if thumbnail.drawn == Some(stamp) {
                 continue;
             }
@@ -1519,11 +1520,16 @@ impl Shell {
     }
 }
 
-fn workspace_stamp(shell: &Shell, thumbnail: &WorkspaceThumbnail, flying: &[WindowId]) -> u64 {
+fn workspace_stamp(
+    shell: &Shell,
+    thumbnail: &WorkspaceThumbnail,
+    flying: &[WindowId],
+    icons: u64,
+) -> u64 {
     let mut hasher = DefaultHasher::new();
     let size = thumbnail.frame.size;
     let scale = thumbnail.output.current_scale().fractional_scale();
-    (size.w.to_bits(), size.h.to_bits(), scale.to_bits()).hash(&mut hasher);
+    (size.w.to_bits(), size.h.to_bits(), scale.to_bits(), icons).hash(&mut hasher);
     for window in shell.windows.iter().filter(|window| {
         shell.workspaces.holds(window, thumbnail.workspace)
             && window.shown()

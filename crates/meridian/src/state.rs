@@ -30,6 +30,7 @@ use smithay::{
         calloop::{
             EventLoop, Interest, LoopHandle, Mode, PostAction, channel,
             generic::Generic,
+            ping,
             timer::{TimeoutAction, Timer},
         },
         wayland_protocols::{
@@ -785,6 +786,16 @@ impl State {
         }
 
         state.load_wallpaper();
+        let (decoded, icons) = ping::make_ping()?;
+        state
+            .loop_handle
+            .insert_source(icons, |(), (), state| {
+                let gpu = state.backend.gpu_mut();
+                gpu.assets.icons.take_up(&mut gpu.renderer);
+                state.queue_frame();
+            })
+            .map_err(|error| anyhow::anyhow!("watching icons decoded: {}", error.error))?;
+        state.backend.gpu_mut().assets.icons.wake_with(decoded);
         crate::tearing::create_global(&state.display);
         crate::toplevel_drag::create_global(&state.display);
         crate::virtual_pointer::create_global(&state.display);
