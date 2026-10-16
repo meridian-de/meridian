@@ -70,6 +70,17 @@ impl History {
         compositor.settle();
     }
 
+    fn set_history(&self, on: bool) {
+        let mut command = self.session.command("gsettings");
+        command.args([
+            "set",
+            "org.meridian.behaviour",
+            "clipboard-history",
+            if on { "true" } else { "false" },
+        ]);
+        assert!(command.status().expect("gsettings runs").success());
+    }
+
     #[track_caller]
     fn wait_pasted(&self, text: &str) {
         wait_until(&format!("{text:?} on the clipboard"), || {
@@ -218,4 +229,29 @@ fn an_entry_that_is_a_colour_has_a_dot_of_it_at_the_right() {
     assert!(close_to(dot(0), [0, 0, 0xFF], 8), "{:?}", dot(0));
     assert!(close_to(dot(1), [0, 0xFF, 0], 8), "{:?}", dot(1));
     assert!(close_to(dot(2), CARD, 8), "{:?}", dot(2));
+}
+
+#[test]
+fn with_the_history_off_nothing_copied_is_read_or_kept() {
+    let history = History::start();
+    history.copy("before");
+    history.set_history(false);
+    wait_until("what was kept forgotten", || {
+        entries(&history.session).is_empty()
+    });
+    history.copier.copy("while off");
+    let compositor = history.session.compositor();
+    compositor.move_pointer(POINTER.0, POINTER.1);
+    compositor.chord(&["Super_L", "v"]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    compositor.settle();
+    assert!(!history.shown(), "opened while off");
+
+    history.set_history(true);
+    history.open();
+    history.keys(&["Escape"]);
+    wait_until("the history closed", || !history.shown());
+    history.copy("after");
+    assert_eq!(entries(&history.session), ["after"]);
+    assert!(!history.copier.read().iter().any(|read| read == "while off"));
 }

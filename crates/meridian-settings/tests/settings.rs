@@ -4527,9 +4527,10 @@ mod privacy {
   </method>
   <method name="Delete"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
 </interface></node>"#;
-    const FORGET: (i32, i32) = (845, 374);
+    const FORGET: (i32, i32) = (845, 498);
     const AUTOMATIC_LOCK: i32 = 137;
     const LOCK_ON_SWITCH_AWAY: i32 = 247;
+    const CLIPBOARD_HISTORY: i32 = 364;
 
     fn settings() -> Settings {
         let settings = Settings::standard().tall(900);
@@ -4549,6 +4550,13 @@ mod privacy {
         let settings = settings();
         settings.click(ROW_X, LOCK_ON_SWITCH_AWAY);
         settings.wait_value("org.meridian.behaviour", "lock-on-switch-away", "false");
+    }
+
+    #[test]
+    fn clipboard_history() {
+        let settings = settings();
+        settings.click(ROW_X, CLIPBOARD_HISTORY);
+        settings.wait_value("org.meridian.behaviour", "clipboard-history", "false");
     }
 
     fn store(session: &Session) -> Service {
@@ -4738,10 +4746,10 @@ mod passwords {
 
     // On the login keyring's row, its saved password's, the ssh key's, and
     // the question that deleting the password asks.
-    const LOCK: (i32, i32) = (802, 473);
-    const CHANGE_PASSWORD: (i32, i32) = (845, 473);
-    const DELETE: (i32, i32) = (845, 607);
-    const LOCK_KEY: (i32, i32) = (845, 759);
+    const LOCK: (i32, i32) = (802, 597);
+    const CHANGE_PASSWORD: (i32, i32) = (845, 597);
+    const DELETE: (i32, i32) = (845, 731);
+    const LOCK_KEY: (i32, i32) = (845, 884);
     const CONFIRM: (i32, i32) = (546, 591);
     const CANCEL: (i32, i32) = (413, 591);
     // The failure's one button, and a bare part of the page that the

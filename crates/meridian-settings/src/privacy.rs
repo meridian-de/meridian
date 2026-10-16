@@ -1,4 +1,5 @@
-//! When the screen locks; screen sharing and remote control that apps may
+//! When the screen locks; whether the shell keeps a clipboard history;
+//! screen sharing and remote control that apps may
 //! start again without asking, as the portal frontend keeps them in the
 //! permission store, one row an app and kind, each to be forgotten; and the
 //! keyrings.
@@ -52,6 +53,7 @@ struct Remembered {
 pub fn page() -> gtk::Widget {
     let builder = builder("privacy");
     bind_lock(&builder);
+    bind_clipboard(&builder);
     passwords::bind(&builder);
     let (list, group): (gtk::ListBox, adw::PreferencesGroup) = (
         object(&builder, "remembered"),
@@ -121,6 +123,19 @@ fn bind_lock(builder: &gtk::Builder) {
             .bind("lock-on-switch-away", &switch_away, "active")
             .build(),
         None => switch_away.set_visible(false),
+    }
+}
+
+fn bind_clipboard(builder: &gtk::Builder) {
+    match installed_settings("org.meridian.behaviour") {
+        Some(behaviour) => behaviour
+            .bind(
+                "clipboard-history",
+                &object::<adw::SwitchRow>(builder, "clipboard_history"),
+                "active",
+            )
+            .build(),
+        None => object::<gtk::Widget>(builder, "clipboard_group").set_visible(false),
     }
 }
 

@@ -201,5 +201,10 @@
       <summary>Lock when switching away</summary>
       <description>The screen locks as the login screen or another virtual terminal is switched to, so that switching back asks for the password.</description>
     </key>
+    <key name="clipboard-history" type="b">
+      <default>true</default>
+      <summary>Clipboard history</summary>
+      <description>The shell keeps the text copied since login, in memory only, to be put back on the clipboard from its history. Turned off, it reads nothing copied and forgets what it kept; copying and pasting work as before.</description>
+    </key>
   </schema>
 </schemalist>

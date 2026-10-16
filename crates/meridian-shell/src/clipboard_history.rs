@@ -2,7 +2,8 @@
 //! first, kept in memory only and without what password managers copy. It
 //! is shown in a card at the pointer, where Enter or a click puts an entry
 //! back on the clipboard, Delete forgets it, and Escape or a click anywhere
-//! else closes it. An entry that is a color has a dot of it.
+//! else closes it. An entry that is a color has a dot of it. With the
+//! history turned off nothing copied is read, and what was kept goes.
 //!
 //! The on-screen keyboard reads it over D-Bus, `Entries` newest first and
 //! `Changed` as they change, for a page of its own; none while the session
@@ -30,6 +31,8 @@ use meridian_glass::{Corners, Tier};
 use meridian_i18n::gettext;
 
 const ACTION: &str = "clipboard-history";
+const BEHAVIOUR: &str = "org.meridian.behaviour";
+const KEY: &str = "clipboard-history";
 const STYLE: &str = include_str!("clipboard_history.css");
 const KEPT: usize = 25;
 const WIDTH: i32 = 480;
@@ -56,6 +59,7 @@ pub struct ClipboardHistory {
     closing: Rc<Cell<bool>>,
     locked: Cell<bool>,
     heard_lock: RefCell<Option<glib::JoinHandle<()>>>,
+    settings: Option<gio::Settings>,
     served: RefCell<Option<(gio::DBusConnection, gio::RegistrationId)>>,
 }
 
@@ -119,6 +123,8 @@ impl ClipboardHistory {
             closing: Rc::default(),
             locked: Cell::new(false),
             heard_lock: RefCell::default(),
+            settings: motion::settings_if_installed(BEHAVIOUR)
+                .filter(|settings| motion::has_key(settings, KEY)),
             served: RefCell::default(),
             window,
             card,
@@ -138,8 +144,34 @@ impl ClipboardHistory {
             }
         });
         application.add_action(&action);
+        history.follow_setting(&action);
         history.serve(application);
         history
+    }
+
+    fn on(&self) -> bool {
+        self.settings
+            .as_ref()
+            .is_none_or(|settings| settings.boolean(KEY))
+    }
+
+    fn follow_setting(self: &Rc<Self>, action: &gio::SimpleAction) {
+        let Some(settings) = &self.settings else {
+            return;
+        };
+        action.set_enabled(self.on());
+        let (weak, action) = (Rc::downgrade(self), action.clone());
+        settings.connect_changed(Some(KEY), move |_, _| {
+            let Some(history) = weak.upgrade() else {
+                return;
+            };
+            let on = history.on();
+            action.set_enabled(on);
+            if !on {
+                history.close();
+                history.clear();
+            }
+        });
     }
 
     fn serve(self: &Rc<Self>, application: &adw::Application) {
@@ -262,6 +294,9 @@ impl ClipboardHistory {
     }
 
     fn read_copied(self: &Rc<Self>) {
+        if !self.on() {
+            return;
+        }
         let Some(reading) = self.shell.wayland.take_copied() else {
             return;
         };
@@ -270,7 +305,9 @@ impl ClipboardHistory {
             let Some(text) = reading.await.filter(|text| !text.trim().is_empty()) else {
                 return;
             };
-            if let Some(history) = weak.upgrade() {
+            if let Some(history) = weak.upgrade()
+                && history.on()
+            {
                 history.keep(text);
             }
         });

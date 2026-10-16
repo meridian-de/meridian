@@ -34,6 +34,15 @@ Adw.PreferencesPage page {
     }
   }
 
+  Adw.PreferencesGroup clipboard_group {
+    title: _("Clipboard");
+
+    Adw.SwitchRow clipboard_history {
+      title: _("Clipboard History");
+      subtitle: _("Keep the text copied since login, in memory only");
+    }
+  }
+
   Adw.PreferencesGroup remembered_group {
     title: _("Remembered Sharing");
 

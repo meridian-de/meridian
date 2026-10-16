@@ -83,10 +83,9 @@ below, as in `meridian-settings window-rules`. Search finds the pages too.
   days. It counts only while a display is lit and the session unlocked, keeps
   four weeks, and forgets everything when turned off.
 - **Privacy & Security** (`privacy`): Screen Lock (automatic lock, its delay,
-  and Lock When Switching Away), the screen sharing and remote control apps
-  may start again without asking, each to be forgotten, the keyrings, saved
-  passwords and ssh keys. See
-  [keyring](keyring.md).
+  and Lock When Switching Away), Clipboard History, the screen sharing and
+  remote control apps may start again without asking, each to be forgotten,
+  the keyrings, saved passwords and ssh keys. See [keyring](keyring.md).
 
 ## Underneath: GSettings
 
