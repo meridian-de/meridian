@@ -162,12 +162,14 @@ impl Performance {
     }
 
     /// The longest a frame that changed the picture took to draw over the
-    /// last second; none when none did.
+    /// last second, the GPU's part with it; none when none did. A frame is
+    /// shown only once the GPU is done too, which under load takes longer
+    /// than the CPU.
     pub fn longest_draw(&self, now: Instant) -> Option<Duration> {
         self.frames
             .iter()
             .filter(|frame| now.saturating_duration_since(frame.drawn) <= SPAN)
-            .map(|frame| frame.drawing)
+            .map(|frame| frame.drawing + frame.gpu.unwrap_or_default())
             .max()
     }
 
@@ -439,5 +441,15 @@ mod tests {
         assert_eq!(performance.longest_draw(start + 20 * MS), Some(3 * MS));
         assert_eq!(performance.longest_draw(start + 1005 * MS), Some(2 * MS));
         assert_eq!(performance.longest_draw(start + 1100 * MS), None);
+    }
+
+    #[test]
+    fn the_longest_draw_counts_the_gpu_with_the_cpu() {
+        let start = Instant::now();
+        let mut performance = Performance::default();
+        performance.drawn(start, start + 2 * MS, true);
+        performance.gpu_finished(Some(3 * MS));
+        performance.drawn(start + 10 * MS, start + 11 * MS, true);
+        assert_eq!(performance.longest_draw(start + 20 * MS), Some(4 * MS));
     }
 }
