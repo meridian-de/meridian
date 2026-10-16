@@ -41,6 +41,7 @@ use smithay::{
             SurfaceAttributes, TraversalAction, add_pre_commit_hook, get_parent,
             is_sync_subsurface, with_states, with_surface_tree_downward,
         },
+        dmabuf::get_dmabuf,
         keyboard_shortcuts_inhibit::{
             KeyboardShortcutsInhibitHandler, KeyboardShortcutsInhibitState,
             KeyboardShortcutsInhibitor, KeyboardShortcutsInhibitorSeat,
@@ -68,6 +69,7 @@ use smithay::{
             },
         },
         shm::{ShmHandler, ShmState},
+        single_pixel_buffer::get_single_pixel_buffer,
         xdg_activation::{
             XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
         },
@@ -78,6 +80,7 @@ use smithay::{
 
 use crate::{
     animation::{Kind, Pose},
+    blackout::program,
     control::WindowChange,
     glass::glass_of,
     layers::layer_location,
@@ -778,18 +781,40 @@ impl State {
                     .buffer
                 {
                     let size = buffer_dimensions(buffer).unwrap_or_default();
+                    let kind = if get_dmabuf(buffer).is_ok() {
+                        "dmabuf"
+                    } else if get_single_pixel_buffer(buffer).is_ok() {
+                        "pixel"
+                    } else {
+                        "shm"
+                    };
                     let sent = states
                         .data_map
                         .get::<Sent>()
                         .and_then(|sent| sent.0.borrow_mut().pop_front());
-                    brought.push((surface.clone(), size, sent));
+                    brought.push((surface.clone(), size, kind, sent));
                 }
             },
             |_, _, ()| true,
         );
         let window = root.id().protocol_id();
-        for (surface, size, sent) in brought {
+        for (surface, size, kind, sent) in brought {
             let id = surface.id().protocol_id();
+            let program = with_states(&surface, |states| {
+                states.data_map.insert_if_missing(|| {
+                    Program(
+                        surface
+                            .client()
+                            .and_then(|client| client.get_credentials(&self.display).ok())
+                            .and_then(|credentials| program(credentials.pid))
+                            .unwrap_or_else(|| "-".to_owned()),
+                    )
+                });
+                states
+                    .data_map
+                    .get::<Program>()
+                    .map_or_else(String::new, |program| program.0.clone())
+            });
             let role = match (get_parent(&surface).is_some(), is_sync_subsurface(&surface)) {
                 (false, _) => "root",
                 (true, true) => "sync",
@@ -802,13 +827,15 @@ impl State {
             self.backend.log_event(
                 "commit",
                 format_args!(
-                    "window={window} surface={id} role={role} size={}x{} waited={waited}",
+                    "window={window} surface={id} role={role} size={}x{} buffer={kind} program={program} waited={waited}",
                     size.w, size.h
                 ),
             );
         }
     }
 }
+
+struct Program(String);
 
 #[derive(Default)]
 struct Sent(RefCell<VecDeque<Instant>>);

@@ -142,6 +142,7 @@ fn a_pacing_log_names_each_surface_a_window_commits_a_buffer_on() {
     let log = folder.path().join("pacing");
     let session = Session::configured(|config| config.pacing_log = Some(log.clone()));
     let _client = session.open_window(Solid::new("game", 0x30C060).on_subsurface());
+    let _drawn_on_the_gpu = session.open_window(Solid::new("gpu", 0x3060C0).dmabuf());
     session.settle();
     assert!(session.alive());
     let lines = std::fs::read_to_string(&log).unwrap();
@@ -161,6 +162,18 @@ fn a_pacing_log_names_each_surface_a_window_commits_a_buffer_on() {
         commits
             .iter()
             .all(|line| !line.ends_with("waited=-") && line.contains(" waited=")),
+        "{commits:?}"
+    );
+    for kind in ["buffer=shm", "buffer=dmabuf"] {
+        assert!(
+            commits.iter().any(|line| line.contains(kind)),
+            "{commits:?}"
+        );
+    }
+    assert!(
+        commits
+            .iter()
+            .all(|line| line.contains(" program=") && !line.contains(" program=- ")),
         "{commits:?}"
     );
 }

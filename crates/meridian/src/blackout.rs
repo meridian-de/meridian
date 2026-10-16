@@ -24,7 +24,7 @@ impl State {
     }
 }
 
-fn program(pid: i32) -> Option<String> {
+pub(crate) fn program(pid: i32) -> Option<String> {
     std::fs::read_link(format!("/proc/{pid}/exe"))
         .ok()
         .and_then(|exe| exe.file_name()?.to_str().map(str::to_owned))
