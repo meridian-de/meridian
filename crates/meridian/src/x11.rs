@@ -374,10 +374,12 @@ impl State {
         }
         self.shell.x11_menus.clear();
         drop(x11);
-        // What its apps copied went with them.
+        // What its apps copied and dragged went with them.
         for selection in [Selection::Clipboard, Selection::Primary] {
             self.x11_clear_selection(selection);
         }
+        self.x11_drag_gone();
+        self.x11_drag_target_gone();
         if soon {
             warn!("no X11 apps: Xwayland ended soon after it started");
             return;
@@ -475,6 +477,16 @@ impl State {
                 mime_type,
                 fd,
             } => self.send_selection_to_x11(selection, mime_type, fd.as_fd()),
+            Heard::DragStarted => self.x11_drag_started(),
+            Heard::DragGone => self.x11_drag_gone(),
+            Heard::DragOffered {
+                mime_types,
+                actions,
+            } => self.x11_drag_offered(mime_types, &actions),
+            Heard::DragActions(actions) => self.x11_drag_actions(&actions),
+            Heard::DragStatus { accepted, action } => self.x11_drag_status(accepted, action),
+            Heard::DragFinished { accepted, action } => self.x11_drag_finished(accepted, action),
+            Heard::DragWanted { mime_type, fd } => self.x11_drag_wanted(mime_type, fd),
             // Not from within its own window manager's events.
             Heard::Gone => {
                 self.loop_handle.insert_idle(State::restart_xwayland);
@@ -767,6 +779,35 @@ impl State {
                 mime_types,
             });
         }
+    }
+
+    pub(crate) fn x11_shared(&self) -> Option<Rc<Shared>> {
+        self.x11.as_ref().map(|x11| Rc::clone(&x11.shared))
+    }
+
+    pub(crate) fn x11_window_of_surface(
+        &self,
+        surface: &WlSurface,
+    ) -> Option<(XWindow, Rc<Shared>)> {
+        let x11 = self.x11.as_ref()?;
+        let window = x11
+            .windows
+            .values()
+            .find(|window| window.wl_surface().as_ref() == Some(surface))?;
+        Some((window.window_id(), Rc::clone(&x11.shared)))
+    }
+
+    pub(crate) fn x11_root_point(&self, point: Point<f64, Logical>) -> Option<(i16, i16)> {
+        let scale = self.x11.as_ref()?.shared.scale();
+        let at = |value: f64| {
+            let value = (value * scale)
+                .round()
+                .clamp(f64::from(i16::MIN), f64::from(i16::MAX));
+            #[expect(clippy::cast_possible_truncation, reason = "clamped to its range")]
+            let value = value as i16;
+            value
+        };
+        Some((at(point.x), at(point.y)))
     }
 
     pub(crate) fn read_x11_selection(

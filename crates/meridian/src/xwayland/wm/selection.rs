@@ -38,6 +38,12 @@ pub enum Selection {
     Primary,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Of {
+    Selection(Selection),
+    Drag,
+}
+
 struct Proxy {
     atom: Atom,
     window: XWindow,
@@ -73,6 +79,7 @@ struct Outgoing {
 pub struct Selections {
     clipboard: Proxy,
     primary: Proxy,
+    drag: Proxy,
     incoming: HashMap<XWindow, Incoming>,
     outgoing: HashMap<XWindow, Outgoing>,
     names: HashMap<Atom, String>,
@@ -88,6 +95,7 @@ impl Selections {
     ) -> Result<Self, x11rb::errors::ReplyOrIdError> {
         let clipboard = Proxy::new(conn, screen, atoms.CLIPBOARD)?;
         let primary = Proxy::new(conn, screen, atoms.PRIMARY)?;
+        let drag = Proxy::new(conn, screen, atoms.XdndSelection)?;
         // X11 clients hand what they copied to a clipboard manager as they
         // exit; owning it, and refusing at once, spares them waiting for
         // one there is not.
@@ -99,6 +107,7 @@ impl Selections {
         Ok(Self {
             clipboard,
             primary,
+            drag,
             incoming: HashMap::new(),
             outgoing: HashMap::new(),
             names: HashMap::new(),
@@ -111,6 +120,7 @@ impl Selections {
     pub fn owns(&self, window: XWindow) -> bool {
         window == self.clipboard.window
             || window == self.primary.window
+            || window == self.drag.window
             || self.incoming.contains_key(&window)
     }
 
@@ -119,21 +129,27 @@ impl Selections {
         std::mem::take(&mut self.released)
     }
 
-    fn proxy(&mut self, selection: Selection) -> &mut Proxy {
-        match selection {
-            Selection::Clipboard => &mut self.clipboard,
-            Selection::Primary => &mut self.primary,
+    /// The window a drag between X11 and Wayland apps is offered from.
+    pub fn drag_window(&self) -> XWindow {
+        self.drag.window
+    }
+
+    fn proxy(&mut self, of: Of) -> &mut Proxy {
+        match of {
+            Of::Selection(Selection::Clipboard) => &mut self.clipboard,
+            Of::Selection(Selection::Primary) => &mut self.primary,
+            Of::Drag => &mut self.drag,
         }
     }
 
-    fn by_atom(&self, atom: Atom) -> Option<Selection> {
-        if atom == self.clipboard.atom {
-            Some(Selection::Clipboard)
-        } else if atom == self.primary.atom {
-            Some(Selection::Primary)
-        } else {
-            None
-        }
+    fn by_atom(&self, atom: Atom) -> Option<Of> {
+        [
+            (self.clipboard.atom, Of::Selection(Selection::Clipboard)),
+            (self.primary.atom, Of::Selection(Selection::Primary)),
+            (self.drag.atom, Of::Drag),
+        ]
+        .into_iter()
+        .find_map(|(proxy, of)| (proxy == atom).then_some(of))
     }
 
     /// Offers `mime_types` to X11 clients in `selection`, or stops offering
@@ -148,13 +164,13 @@ impl Selections {
         if let Some(mime_types) = mime_types {
             // Interned now, so TARGETS is answered without waiting.
             self.intern(conn, atoms, &mime_types)?;
-            let proxy = self.proxy(selection);
+            let proxy = self.proxy(Of::Selection(selection));
             proxy.offered = mime_types;
             proxy.ours = true;
             conn.set_selection_owner(proxy.window, proxy.atom, x11rb::CURRENT_TIME)?;
             return Ok(());
         }
-        let proxy = self.proxy(selection);
+        let proxy = self.proxy(Of::Selection(selection));
         if proxy.ours {
             proxy.ours = false;
             proxy.offered.clear();
@@ -174,6 +190,79 @@ impl Selections {
         mime_type: &str,
         fd: OwnedFd,
     ) -> Handled {
+        let atom = self.proxy(Of::Selection(selection)).atom;
+        self.convert(
+            conn,
+            atoms,
+            screen,
+            atom,
+            mime_type,
+            fd,
+            x11rb::CURRENT_TIME,
+        )
+    }
+
+    /// Reads the data of an X11 client's drag as `mime_type` into `fd`, at
+    /// `time`, which the drag's source gave.
+    pub fn read_drag(
+        &mut self,
+        conn: &RustConnection,
+        atoms: &Atoms,
+        screen: &Screen,
+        mime_type: &str,
+        fd: OwnedFd,
+        time: u32,
+    ) -> Handled {
+        let atom = self.drag.atom;
+        self.convert(conn, atoms, screen, atom, mime_type, fd, time)
+    }
+
+    /// Offers the types of a Wayland drag to X11 clients, owning
+    /// `XdndSelection` for it; their atoms, as XDND names types.
+    pub fn offer_drag(
+        &mut self,
+        conn: &RustConnection,
+        atoms: &Atoms,
+        mime_types: &[String],
+    ) -> Result<Vec<Atom>, Failed> {
+        self.intern(conn, atoms, mime_types)?;
+        let types = mime_types
+            .iter()
+            .filter_map(|mime_type| self.known_atom(atoms, mime_type))
+            .collect();
+        self.drag.offered = mime_types.to_vec();
+        self.drag.ours = true;
+        conn.set_selection_owner(self.drag.window, self.drag.atom, x11rb::CURRENT_TIME)?;
+        Ok(types)
+    }
+
+    /// The mime types XDND types name, each once.
+    pub fn mime_types_of(
+        &mut self,
+        conn: &RustConnection,
+        atoms: &Atoms,
+        targets: &[Atom],
+    ) -> Result<Vec<String>, Failed> {
+        let mut mime_types: Vec<String> = Vec::with_capacity(targets.len());
+        for mime_type in self.names_of(conn, atoms, targets)? {
+            if !mime_types.contains(&mime_type) {
+                mime_types.push(mime_type);
+            }
+        }
+        Ok(mime_types)
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "a conversion's fields")]
+    fn convert(
+        &mut self,
+        conn: &RustConnection,
+        atoms: &Atoms,
+        screen: &Screen,
+        selection: Atom,
+        mime_type: &str,
+        fd: OwnedFd,
+        time: u32,
+    ) -> Handled {
         let target = self.atom_of(conn, atoms, mime_type)?;
         if let Err(error) = rustix::fs::fcntl_setfl(&fd, OFlags::WRONLY | OFlags::NONBLOCK) {
             return Err(Failed::Refused(format!("a selection's pipe: {error}")));
@@ -192,14 +281,7 @@ impl Selections {
             x11rb::COPY_FROM_PARENT,
             &CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE),
         )?;
-        let atom = self.proxy(selection).atom;
-        conn.convert_selection(
-            window,
-            atom,
-            target,
-            atoms._WL_SELECTION,
-            x11rb::CURRENT_TIME,
-        )?;
+        conn.convert_selection(window, selection, target, atoms._WL_SELECTION, time)?;
         self.incoming.insert(
             window,
             Incoming {
@@ -218,16 +300,23 @@ impl Selections {
         atoms: &Atoms,
         event: &OwnerNotify,
     ) -> Result<Option<Heard>, Failed> {
-        let Some(selection) = self.by_atom(event.selection) else {
+        let Some(of) = self.by_atom(event.selection) else {
             return Ok(None);
         };
-        let proxy = self.proxy(selection);
+        let proxy = self.proxy(of);
         if event.owner == proxy.window {
             proxy.taken = event.selection_timestamp;
             return Ok(None);
         }
         proxy.ours = false;
         proxy.offered.clear();
+        let Of::Selection(selection) = of else {
+            return Ok(Some(if event.owner == x11rb::NONE {
+                Heard::DragGone
+            } else {
+                Heard::DragStarted
+            }));
+        };
         if event.owner == x11rb::NONE {
             return Ok(Some(Heard::Cleared(selection)));
         }
@@ -250,8 +339,8 @@ impl Selections {
         atoms: &Atoms,
         event: &SelectionNotifyEvent,
     ) -> Result<Option<Heard>, Failed> {
-        if let Some(selection) = self.by_atom(event.selection)
-            && event.requestor == self.proxy(selection).window
+        if let Some(Of::Selection(selection)) = self.by_atom(event.selection)
+            && event.requestor == self.proxy(Of::Selection(selection)).window
         {
             if event.target != atoms.TARGETS {
                 return Ok(None);
@@ -304,7 +393,7 @@ impl Selections {
         if property == x11rb::NONE {
             return Ok(Some(Heard::Cleared(selection)));
         }
-        let window = self.proxy(selection).window;
+        let window = self.proxy(Of::Selection(selection)).window;
         let targets = answer(conn.get_property(
             true,
             window,
@@ -332,12 +421,7 @@ impl Selections {
                     .collect()
             })
             .unwrap_or_default();
-        let mut mime_types: Vec<String> = Vec::with_capacity(targets.len());
-        for mime_type in self.names_of(conn, atoms, &targets)? {
-            if !mime_types.contains(&mime_type) {
-                mime_types.push(mime_type);
-            }
-        }
+        let mime_types = self.mime_types_of(conn, atoms, &targets)?;
         Ok(Some(Heard::Offered(selection, mime_types)))
     }
 
@@ -353,11 +437,11 @@ impl Selections {
         if request.property == x11rb::NONE {
             request.property = request.target;
         }
-        let Some(selection) = self.by_atom(request.selection) else {
+        let Some(of) = self.by_atom(request.selection) else {
             refuse(conn, &request)?;
             return Ok(None);
         };
-        let proxy = self.proxy(selection);
+        let proxy = self.proxy(of);
         let stale = request.time != x11rb::CURRENT_TIME && request.time < proxy.taken;
         if !proxy.ours
             || request.owner != proxy.window
@@ -424,10 +508,16 @@ impl Selections {
                         ended: false,
                     },
                 );
-                return Ok(Some(Heard::Wanted {
-                    selection,
-                    mime_type,
-                    fd: write,
+                return Ok(Some(match of {
+                    Of::Selection(selection) => Heard::Wanted {
+                        selection,
+                        mime_type,
+                        fd: write,
+                    },
+                    Of::Drag => Heard::DragWanted {
+                        mime_type,
+                        fd: write,
+                    },
                 }));
             }
         }

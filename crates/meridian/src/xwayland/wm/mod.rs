@@ -5,6 +5,7 @@
 //! [`Heard`], decoded, and asks for changes as [`Asked`].
 
 mod atoms;
+mod dnd;
 mod properties;
 mod selection;
 mod settings;
@@ -38,8 +39,9 @@ use x11rb::{
     wrapper::ConnectionExt as _,
 };
 
-use self::{atoms::Atoms, selection::Selections, settings::XSettings, windows::Windows};
+use self::{atoms::Atoms, dnd::Dnd, selection::Selections, settings::XSettings, windows::Windows};
 pub use self::{
+    dnd::DragAction,
     properties::{Extents, Properties, WindowType},
     selection::Selection,
     settings::Setting,
@@ -165,6 +167,35 @@ pub enum Heard {
         mime_type: String,
         fd: OwnedFd,
     },
+    /// An X11 client began a drag, owning `XdndSelection`.
+    DragStarted,
+    /// No X11 client owns `XdndSelection` any more: its drag is over.
+    DragGone,
+    /// An X11 drag came over Wayland apps, offering these types and
+    /// actions.
+    DragOffered {
+        mime_types: Vec<String>,
+        actions: Vec<DragAction>,
+    },
+    /// The X11 drag over Wayland apps offers these actions now.
+    DragActions(Vec<DragAction>),
+    /// The X11 window a Wayland drag is offered to takes it, with this
+    /// action, or does not.
+    DragStatus {
+        accepted: bool,
+        action: Option<DragAction>,
+    },
+    /// The X11 window a Wayland drag was dropped on is done with it.
+    DragFinished {
+        accepted: bool,
+        action: Option<DragAction>,
+    },
+    /// The X11 window a Wayland drag is offered to reads it: what of it
+    /// goes into `fd`.
+    DragWanted {
+        mime_type: String,
+        fd: OwnedFd,
+    },
     /// The server is gone.
     Gone,
 }
@@ -202,6 +233,34 @@ pub enum Asked {
     /// Reads a selection an X11 client owns into `fd`.
     Read {
         selection: Selection,
+        mime_type: String,
+        fd: OwnedFd,
+    },
+    /// Offers a Wayland drag to `window` as it comes over it, at a point of
+    /// the X11 screen, proposing `action`.
+    DragEnter {
+        window: XWindow,
+        mime_types: Vec<String>,
+        position: (i16, i16),
+        action: Option<DragAction>,
+    },
+    DragMotion {
+        position: (i16, i16),
+        action: Option<DragAction>,
+    },
+    DragLeave,
+    DragDrop,
+    /// Shows the window an X11 drag finds over Wayland apps, or hides it
+    /// while the drag is over X11 windows.
+    ShowDrop(bool),
+    /// What the Wayland side takes of the X11 drag over it: an action, or
+    /// none.
+    DropStatus(Option<DragAction>),
+    /// The Wayland side is done with the X11 drag dropped on it, having
+    /// taken it with an action, or not at all.
+    DropDone(Option<DragAction>),
+    /// Reads the data of the X11 drag over Wayland apps into `fd`.
+    ReadDrag {
         mime_type: String,
         fd: OwnedFd,
     },
@@ -319,6 +378,7 @@ struct Wm {
     own: XWindow,
     windows: Windows,
     selections: Selections,
+    dnd: Dnd,
     settings: XSettings,
     heard: channel::Sender<Heard>,
     questions: mpsc::Receiver<Asked>,
@@ -385,6 +445,7 @@ impl Wm {
         conn.composite_redirect_subwindows(root, Redirect::MANUAL)?;
         advertise(&conn, &atoms, root, own)?;
         let selections = Selections::new(&conn, &screen, &atoms)?;
+        let dnd = Dnd::new(&conn, &screen, &atoms)?;
         let settings = XSettings::new(&conn, &screen, &atoms)?;
         conn.flush()?;
         Ok(Self {
@@ -394,6 +455,7 @@ impl Wm {
             own,
             windows: Windows::default(),
             selections,
+            dnd,
             settings,
             heard,
             questions,
@@ -495,6 +557,23 @@ impl Wm {
             Event::UnmapNotify(event) => self.unmapped(event.window, event.event),
             Event::DestroyNotify(event) => self.destroyed(event.window),
             Event::PropertyNotify(event) => self.property_changed(&event),
+            Event::ClientMessage(event)
+                if event.window == self.selections.drag_window() || self.dnd.owns(event.window) =>
+            {
+                let mut heard = Vec::new();
+                self.dnd.client_message(
+                    &self.conn,
+                    &self.atoms,
+                    &self.screen,
+                    &mut self.selections,
+                    &event,
+                    &mut |told| heard.push(told),
+                )?;
+                for told in heard {
+                    self.tell(told);
+                }
+                Ok(())
+            }
             Event::ClientMessage(event) => {
                 self.client_message(&event);
                 Ok(())
@@ -505,6 +584,9 @@ impl Wm {
                 let heard = self
                     .selections
                     .owner_changed(&self.conn, &self.atoms, &event)?;
+                if matches!(heard, Some(Heard::DragStarted | Heard::DragGone)) {
+                    self.dnd.started();
+                }
                 self.tell_some(heard);
                 Ok(())
             }
@@ -562,6 +644,40 @@ impl Wm {
                 &mime_type,
                 fd,
             ),
+            Asked::DragEnter {
+                window,
+                mime_types,
+                position,
+                action,
+            } => self.dnd.enter(
+                &self.conn,
+                &self.atoms,
+                &mut self.selections,
+                window,
+                &mime_types,
+                position,
+                action,
+            ),
+            Asked::DragMotion { position, action } => {
+                self.dnd
+                    .moved(&self.conn, &self.atoms, &self.selections, position, action)
+            }
+            Asked::DragLeave => self.dnd.leave(&self.conn, &self.atoms, &self.selections),
+            Asked::DragDrop => self.dnd.drop(&self.conn, &self.atoms, &self.selections),
+            Asked::ShowDrop(shown) => self.dnd.show_drop(&self.conn, shown),
+            Asked::DropStatus(status) => {
+                self.dnd.set_status(status);
+                Ok(())
+            }
+            Asked::DropDone(action) => self.dnd.done(&self.conn, &self.atoms, action),
+            Asked::ReadDrag { mime_type, fd } => self.dnd.read(
+                &self.conn,
+                &self.atoms,
+                &self.screen,
+                &mut self.selections,
+                mime_type,
+                fd,
+            ),
         }
     }
 
@@ -590,7 +706,10 @@ impl Wm {
     }
 
     fn is_own(&self, window: XWindow) -> bool {
-        window == self.own || window == self.settings.window() || self.selections.owns(window)
+        window == self.own
+            || window == self.settings.window()
+            || self.selections.owns(window)
+            || self.dnd.owns(window)
     }
 }
 

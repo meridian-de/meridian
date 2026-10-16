@@ -37,6 +37,7 @@ pub mod toplevels;
 pub mod turns;
 pub mod virtual_input;
 pub mod workspaces;
+pub mod xdnd;
 
 use std::{
     cell::RefCell,
@@ -216,6 +217,11 @@ impl Session {
             || self.windows().len() == count,
             &format!("{count} windows"),
         );
+    }
+
+    /// The X11 display it runs, as `DISPLAY` names it.
+    pub fn x11_display(&self) -> Option<&str> {
+        self.instance.x11_display()
     }
 
     /// Waits out client commits, and the frame they are drawn in.

@@ -2,18 +2,23 @@
 //! go of there. A drag let go where no window is, of data that says the
 //! desktop may take it, counts as accepted instead of canceled: apps
 //! read that as a tab or a toolbar dragged out of their window, and make
-//! it a window of its own.
+//! it a window of its own. Drags between X11 and Wayland apps go through
+//! the X11 window manager, which speaks XDND to X11 clients.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    os::fd::{AsFd, OwnedFd},
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use smithay::{
     backend::input::InputTime,
     input::{
         pointer::{
-            AxisFrame, ButtonEvent, Focus, GestureHoldBeginEvent, GestureHoldEndEvent,
+            AxisFrame, ButtonEvent, ClickGrab, Focus, GestureHoldBeginEvent, GestureHoldEndEvent,
             GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent,
             GestureSwipeBeginEvent, GestureSwipeEndEvent, GestureSwipeUpdateEvent,
             GrabStartData as PointerStart, MotionEvent, PointerGrab, PointerInnerHandle,
@@ -21,7 +26,7 @@ use smithay::{
         },
         touch::{
             DownEvent, GrabStartData as TouchStart, MotionEvent as TouchMotionEvent,
-            OrientationEvent, ShapeEvent, TouchGrab, TouchInnerHandle, UpEvent,
+            OrientationEvent, ShapeEvent, TouchDownGrab, TouchGrab, TouchInnerHandle, UpEvent,
         },
     },
     reexports::wayland_server::{
@@ -40,7 +45,13 @@ use smithay::{
 };
 
 use super::{Offered, data_device::source_actions};
-use crate::state::{DragIcon, State};
+use crate::{
+    state::{ClientState, DragIcon, State},
+    xwayland::{
+        Shared,
+        wm::{Asked, DragAction},
+    },
+};
 
 const ICON_ROLE: &str = "dnd_icon";
 
@@ -53,6 +64,32 @@ pub enum DragSource {
     /// A drag kept within the client it began in, which hands its data
     /// over itself.
     Local(ClientId),
+    /// An X11 client's drag, read through the window manager.
+    X11(Rc<Shared>),
+}
+
+struct X11Target {
+    shared: Rc<Shared>,
+    accepted: bool,
+    action: DndAction,
+}
+
+fn drag_action(action: DndAction) -> Option<DragAction> {
+    match action {
+        DndAction::Copy => Some(DragAction::Copy),
+        DndAction::Move => Some(DragAction::Move),
+        DndAction::Ask => Some(DragAction::Ask),
+        _ => None,
+    }
+}
+
+fn dnd_action(action: Option<DragAction>) -> DndAction {
+    match action {
+        Some(DragAction::Copy) => DndAction::Copy,
+        Some(DragAction::Move) => DndAction::Move,
+        Some(DragAction::Ask) => DndAction::Ask,
+        None => DndAction::empty(),
+    }
 }
 
 struct Session {
@@ -61,6 +98,8 @@ struct Session {
     mime_types: Arc<[String]>,
     source_actions: DndAction,
     offers: Vec<WlDataOffer>,
+    x11_target: Option<X11Target>,
+    told_x11: Option<DndAction>,
     accepted: Option<String>,
     offer_actions: DndAction,
     preferred: DndAction,
@@ -72,11 +111,30 @@ impl Session {
     fn source(&self) -> Option<&WlDataSource> {
         match &self.source {
             DragSource::Data(source) => Some(source),
-            DragSource::Local(_) => None,
+            DragSource::Local(_) | DragSource::X11(_) => None,
+        }
+    }
+
+    fn send(&self, mime_type: String, fd: OwnedFd) {
+        if !self.mime_types.contains(&mime_type) {
+            return;
+        }
+        match &self.source {
+            DragSource::Data(source) => source.send(mime_type, fd.as_fd()),
+            DragSource::X11(shared) => shared.ask(Asked::ReadDrag { mime_type, fd }),
+            DragSource::Local(_) => {}
         }
     }
 
     fn negotiated(&self) -> DndAction {
+        if let Some(target) = &self.x11_target {
+            let taken = target.accepted && self.source_actions.contains(target.action);
+            return if taken {
+                target.action
+            } else {
+                DndAction::empty()
+            };
+        }
         if self.offers.is_empty() {
             return DndAction::empty();
         }
@@ -97,19 +155,35 @@ impl Session {
 
     fn renegotiate(&mut self) {
         let chosen = self.negotiated();
-        if chosen == self.chosen {
-            return;
+        if chosen != self.chosen {
+            self.chosen = chosen;
+            for offer in self.offers.iter().filter(|offer| offer.version() >= 3) {
+                offer.action(chosen);
+            }
+            if let Some(source) = self.source().filter(|source| source.version() >= 3) {
+                source.action(chosen);
+            }
         }
-        self.chosen = chosen;
-        for offer in self.offers.iter().filter(|offer| offer.version() >= 3) {
-            offer.action(chosen);
-        }
-        if let Some(source) = self.source().filter(|source| source.version() >= 3) {
-            source.action(chosen);
+        if let DragSource::X11(shared) = &self.source {
+            let status = self.takes().then_some(self.chosen);
+            if status != self.told_x11 {
+                self.told_x11 = status;
+                shared.ask(Asked::DropStatus(status.and_then(drag_action)));
+            }
         }
     }
 
+    fn proposed(&self) -> Option<DragAction> {
+        [DndAction::Copy, DndAction::Move, DndAction::Ask]
+            .into_iter()
+            .find(|action| self.source_actions.contains(*action))
+            .and_then(drag_action)
+    }
+
     fn takes(&self) -> bool {
+        if let Some(target) = &self.x11_target {
+            return target.accepted && !self.chosen.is_empty();
+        }
         !self.offers.is_empty()
             && !self.chosen.is_empty()
             && (self.accepted.is_some() || self.offers.iter().all(|offer| offer.version() < 3))
@@ -122,16 +196,27 @@ impl Session {
     }
 
     fn finished(&self) {
-        if let Some(source) = self.source().filter(|source| source.version() >= 3) {
-            source.dnd_finished();
+        match &self.source {
+            DragSource::Data(source) if source.version() >= 3 => source.dnd_finished(),
+            DragSource::X11(shared) => shared.ask(Asked::DropDone(drag_action(self.chosen))),
+            _ => {}
         }
     }
 
     fn cancelled(&self) {
-        if let Some(source) = self.source() {
-            source.cancelled();
+        match &self.source {
+            DragSource::Data(source) => source.cancelled(),
+            DragSource::X11(shared) => shared.ask(Asked::DropDone(None)),
+            DragSource::Local(_) => {}
         }
     }
+}
+
+struct Held {
+    source: DragSource,
+    mime_types: Arc<[String]>,
+    source_actions: DndAction,
+    from: Point<f64, Logical>,
 }
 
 struct Holding {
@@ -150,6 +235,7 @@ pub struct Drags {
     next: u64,
     holding: Option<Holding>,
     sessions: Vec<Session>,
+    x11_target: Option<u64>,
 }
 
 impl Drags {
@@ -159,6 +245,20 @@ impl Drags {
 
     fn end(&mut self, id: u64) {
         self.sessions.retain(|session| session.id != id);
+        if self.x11_target == Some(id) {
+            self.x11_target = None;
+        }
+    }
+
+    fn of_x11_target(&mut self) -> Option<&mut Session> {
+        let id = self.x11_target?;
+        self.session(id)
+    }
+
+    fn held_from_x11(&mut self) -> Option<&mut Session> {
+        let id = self.holding.as_ref()?.session;
+        self.session(id)
+            .filter(|session| matches!(session.source, DragSource::X11(_)))
     }
 
     fn of_offer(&mut self, data: &DragOffer, offer: &WlDataOffer) -> Option<&mut Session> {
@@ -239,15 +339,38 @@ impl State {
         if let DragSource::Data(source) = &source {
             self.carry_with(source);
         }
+        let start = match (pointer, touch) {
+            (Some(start), _) => Start::Pointer(start),
+            (None, Some(start)) => Start::Touch(start),
+            (None, None) => return,
+        };
+        let held = Held {
+            source,
+            mime_types,
+            source_actions,
+            from,
+        };
+        self.hold_drag(held, start, None, serial);
+    }
+
+    fn hold_drag(
+        &mut self,
+        held: Held,
+        start: Start,
+        keep: Option<(WlSurface, Point<f64, Logical>)>,
+        serial: Serial,
+    ) {
         let drags = &mut self.selections.drags;
         drags.next += 1;
         let id = drags.next;
         drags.sessions.push(Session {
             id,
-            source,
-            mime_types,
-            source_actions,
+            source: held.source,
+            mime_types: held.mime_types,
+            source_actions: held.source_actions,
             offers: Vec::new(),
+            x11_target: None,
+            told_x11: None,
             accepted: None,
             offer_actions: DndAction::empty(),
             preferred: DndAction::empty(),
@@ -256,25 +379,35 @@ impl State {
         });
         drags.holding = Some(Holding {
             session: id,
-            location: from,
+            location: held.from,
             over: None,
         });
-        if let Some(start) = pointer {
-            let pointer = self.seat.get_pointer().expect("the drag's pointer");
-            let grab = DragGrab {
-                session: id,
-                start: Start::Pointer(start),
-                dropping: false,
-            };
-            pointer.set_grab(self, grab, serial, Focus::Clear);
-        } else if let Some(start) = touch {
-            let touch = self.seat.get_touch().expect("the drag's touch");
-            let grab = DragGrab {
-                session: id,
-                start: Start::Touch(start),
-                dropping: false,
-            };
-            touch.set_grab(self, grab, serial);
+        let focus = if keep.is_some() {
+            Focus::Keep
+        } else {
+            Focus::Clear
+        };
+        match start {
+            Start::Pointer(_) => {
+                let pointer = self.seat.get_pointer().expect("the drag's pointer");
+                let grab = DragGrab {
+                    session: id,
+                    start,
+                    keep,
+                    dropping: false,
+                };
+                pointer.set_grab(self, grab, serial, focus);
+            }
+            Start::Touch(_) => {
+                let touch = self.seat.get_touch().expect("the drag's touch");
+                let grab = DragGrab {
+                    session: id,
+                    start,
+                    keep,
+                    dropping: false,
+                };
+                touch.set_grab(self, grab, serial);
+            }
         }
     }
 
@@ -302,20 +435,54 @@ impl State {
             self.drag_leave(id);
         }
         let Some((surface, origin)) = focus else {
+            // Nothing under an X11 drag: it finds the drop window there.
+            if let Some(DragSource::X11(shared)) = self
+                .selections
+                .drags
+                .session(id)
+                .map(|session| &session.source)
+            {
+                shared.ask(Asked::ShowDrop(true));
+            }
             return;
         };
         let local = location - origin;
+        let x11_position = self.x11_root_point(location);
         let drags = &mut self.selections.drags;
-        if let Some(over) = drags
+        if drags
             .holding
             .as_ref()
-            .and_then(|holding| holding.over.as_ref())
+            .is_some_and(|holding| holding.over.is_some())
         {
-            for device in &over.devices {
+            let over = drags
+                .holding
+                .as_ref()
+                .and_then(|holding| holding.over.as_ref());
+            for device in over.into_iter().flat_map(|over| &over.devices) {
                 device.motion(time, local.x, local.y);
+            }
+            if let Some(session) = drags.session(id)
+                && let Some(target) = &session.x11_target
+                && let Some(position) = x11_position
+            {
+                target.shared.ask(Asked::DragMotion {
+                    position,
+                    action: session.proposed(),
+                });
             }
             return;
         }
+        self.drag_enter(id, surface, local, x11_position);
+    }
+
+    fn drag_enter(
+        &mut self,
+        id: u64,
+        surface: WlSurface,
+        local: Point<f64, Logical>,
+        x11_position: Option<(i16, i16)>,
+    ) {
+        let x11_window = self.x11_window_of_surface(&surface);
         let devices: Vec<WlDataDevice> = self
             .selections
             .data_devices
@@ -323,12 +490,36 @@ impl State {
             .filter(|device| device.id().same_client_as(&surface.id()))
             .cloned()
             .collect();
-        let Some(session) = self.selections.drags.session(id) else {
+        let drags = &mut self.selections.drags;
+        let Some(session) = drags.session(id) else {
             return;
         };
         let serial = SERIAL_COUNTER.next_serial();
-        let devices = match &session.source {
-            DragSource::Local(client) => {
+        let devices = match (&session.source, x11_window) {
+            // Between X11 windows, X11 clients drag among themselves.
+            (DragSource::X11(shared), Some(_)) => {
+                shared.ask(Asked::ShowDrop(false));
+                Vec::new()
+            }
+            (DragSource::Local(_), Some(_)) => Vec::new(),
+            (DragSource::Data(_), Some((window, shared))) => {
+                if let Some(position) = x11_position {
+                    shared.ask(Asked::DragEnter {
+                        window,
+                        mime_types: session.mime_types.to_vec(),
+                        position,
+                        action: session.proposed(),
+                    });
+                    session.x11_target = Some(X11Target {
+                        shared,
+                        accepted: false,
+                        action: DndAction::empty(),
+                    });
+                    drags.x11_target = Some(id);
+                }
+                Vec::new()
+            }
+            (DragSource::Local(client), None) => {
                 let devices: Vec<_> = devices
                     .into_iter()
                     .filter(|device| device.client().is_some_and(|c| c.id() == *client))
@@ -338,7 +529,14 @@ impl State {
                 }
                 devices
             }
-            DragSource::Data(_) => {
+            (DragSource::Data(_) | DragSource::X11(_), None) => {
+                if let DragSource::X11(shared) = &session.source {
+                    shared.ask(Asked::ShowDrop(true));
+                    // Entered once the X11 client says what it drags.
+                    if session.mime_types.is_empty() {
+                        return;
+                    }
+                }
                 for device in &devices {
                     let Some(offer) = device.client().and_then(|client| {
                         client
@@ -391,12 +589,19 @@ impl State {
         session.offers.clear();
         session.offer_actions = DndAction::empty();
         session.preferred = DndAction::empty();
+        let left_x11 = session.x11_target.take();
+        if let Some(target) = &left_x11 {
+            target.shared.ask(Asked::DragLeave);
+        }
         if session.accepted.take().is_some()
             && let Some(source) = session.source()
         {
             source.target(None);
         }
         session.renegotiate();
+        if left_x11.is_some() {
+            drags.x11_target = None;
+        }
     }
 
     fn drag_let_go(&mut self, id: u64, dropping: bool) {
@@ -423,16 +628,27 @@ impl State {
             for device in &devices {
                 device.drop();
             }
+            if let Some(target) = &session.x11_target {
+                target.shared.ask(Asked::DragDrop);
+            }
             session.drop_performed();
             session.dropped = true;
-        } else if taken_by_the_desktop {
-            session.drop_performed();
-            session.finished();
         } else {
-            session.cancelled();
+            if let Some(target) = &session.x11_target {
+                target.shared.ask(Asked::DragLeave);
+            }
+            if taken_by_the_desktop {
+                session.drop_performed();
+                session.finished();
+            } else {
+                session.cancelled();
+            }
         }
         for device in &devices {
             device.leave();
+        }
+        if let DragSource::X11(shared) = &session.source {
+            shared.ask(Asked::ShowDrop(false));
         }
         if !dropped || local {
             drags.end(id);
@@ -491,6 +707,173 @@ impl State {
     }
 }
 
+impl State {
+    pub(crate) fn x11_drag_started(&mut self) {
+        let Some(shared) = self.x11_shared() else {
+            return;
+        };
+        if self.selections.drags.holding.is_some() {
+            return;
+        }
+        let of_x11 = |surface: &WlSurface| {
+            surface
+                .client()
+                .and_then(|client| client.get_data::<ClientState>().map(|data| data.xwayland))
+                .unwrap_or(false)
+        };
+        let pointer = self
+            .seat
+            .get_pointer()
+            .filter(|pointer| {
+                pointer
+                    .with_grab(|_, grab| grab.is::<ClickGrab<State>>())
+                    .unwrap_or(false)
+            })
+            .and_then(|pointer| pointer.grab_start_data())
+            .filter(|start| start.focus.as_ref().is_some_and(|(focus, _)| of_x11(focus)));
+        let touch = self
+            .seat
+            .get_touch()
+            .filter(|touch| {
+                pointer.is_none()
+                    && touch
+                        .with_grab(|_, grab| grab.is::<TouchDownGrab<State>>())
+                        .unwrap_or(false)
+            })
+            .and_then(|touch| touch.grab_start_data())
+            .filter(|start| start.focus.as_ref().is_some_and(|(focus, _)| of_x11(focus)));
+        let (from, keep) = match (&pointer, &touch) {
+            (Some(start), _) => (start.location, start.focus.clone()),
+            (None, Some(start)) => (start.location, start.focus.clone()),
+            (None, None) => return,
+        };
+        self.shell.drag_finger = touch.as_ref().map(|start| (start.slot, from));
+        self.menu_press = None;
+        let start = match (pointer, touch) {
+            (Some(start), _) => Start::Pointer(start),
+            (None, Some(start)) => Start::Touch(start),
+            (None, None) => return,
+        };
+        let held = Held {
+            source: DragSource::X11(shared),
+            mime_types: Arc::from([]),
+            source_actions: DndAction::Copy,
+            from,
+        };
+        self.hold_drag(held, start, keep, SERIAL_COUNTER.next_serial());
+    }
+
+    pub(crate) fn x11_drag_offered(&mut self, mime_types: Vec<String>, actions: &[DragAction]) {
+        let Some(session) = self.selections.drags.held_from_x11() else {
+            return;
+        };
+        session.mime_types = mime_types.into();
+        session.source_actions = actions.iter().fold(DndAction::empty(), |all, action| {
+            all | dnd_action(Some(*action))
+        });
+        let Some(holding) = self.selections.drags.holding.as_ref() else {
+            return;
+        };
+        let (id, location) = (holding.session, holding.location);
+        if holding.over.is_none() {
+            let focus = self.surface_under(location);
+            self.drag_motion(id, focus, location, InputTime::now().millis());
+        }
+    }
+
+    pub(crate) fn x11_drag_actions(&mut self, actions: &[DragAction]) {
+        let Some(session) = self.selections.drags.held_from_x11() else {
+            return;
+        };
+        session.source_actions = actions.iter().fold(DndAction::empty(), |all, action| {
+            all | dnd_action(Some(*action))
+        });
+        for offer in session.offers.iter().filter(|offer| offer.version() >= 3) {
+            offer.source_actions(session.source_actions);
+        }
+        session.renegotiate();
+    }
+
+    pub(crate) fn x11_drag_status(&mut self, accepted: bool, action: Option<DragAction>) {
+        let Some(session) = self.selections.drags.of_x11_target() else {
+            return;
+        };
+        let Some(target) = &mut session.x11_target else {
+            return;
+        };
+        target.accepted = accepted;
+        target.action = dnd_action(action);
+        // XDND says no more than that it takes some type.
+        let accepted = accepted
+            .then(|| session.mime_types.first().cloned())
+            .flatten();
+        if accepted != session.accepted {
+            if let Some(source) = session.source() {
+                source.target(accepted.clone());
+            }
+            session.accepted = accepted;
+        }
+        session.renegotiate();
+    }
+
+    pub(crate) fn x11_drag_finished(&mut self, accepted: bool, action: Option<DragAction>) {
+        let drags = &mut self.selections.drags;
+        let Some(session) = drags.of_x11_target() else {
+            return;
+        };
+        if !session.dropped {
+            return;
+        }
+        let id = session.id;
+        let action = dnd_action(action);
+        if accepted && !action.is_empty() && action != session.chosen {
+            session.chosen = action;
+            if let Some(source) = session.source().filter(|source| source.version() >= 3) {
+                source.action(action);
+            }
+        }
+        if accepted {
+            session.finished();
+        } else {
+            session.cancelled();
+        }
+        drags.end(id);
+    }
+
+    pub(crate) fn x11_drag_wanted(&mut self, mime_type: String, fd: OwnedFd) {
+        if let Some(session) = self.selections.drags.of_x11_target() {
+            session.send(mime_type, fd);
+        }
+    }
+
+    pub(crate) fn x11_drag_target_gone(&mut self) {
+        let drags = &mut self.selections.drags;
+        let Some(session) = drags.of_x11_target() else {
+            return;
+        };
+        let id = session.id;
+        session.x11_target = None;
+        if session.dropped {
+            session.cancelled();
+            drags.end(id);
+            return;
+        }
+        if session.accepted.take().is_some()
+            && let Some(source) = session.source()
+        {
+            source.target(None);
+        }
+        session.renegotiate();
+        drags.x11_target = None;
+    }
+
+    pub(crate) fn x11_drag_gone(&mut self) {
+        if self.selections.drags.held_from_x11().is_some() {
+            self.cancel_drag();
+        }
+    }
+}
+
 /// A drag offer, which works while its drag is over its client, and once
 /// let go there until finished.
 #[derive(Debug)]
@@ -535,11 +918,7 @@ impl Dispatch2<WlDataOffer, State> for DragOffer {
                 let Some(session) = state.selections.drags.of_offer(self, resource) else {
                     return;
                 };
-                if session.mime_types.contains(&mime_type)
-                    && let Some(source) = session.source()
-                {
-                    source.send(mime_type, std::os::fd::AsFd::as_fd(&fd));
-                }
+                session.send(mime_type, fd);
             }
             wl_data_offer::Request::SetActions {
                 dnd_actions,
@@ -642,6 +1021,7 @@ enum Start {
 pub struct DragGrab {
     session: u64,
     start: Start,
+    keep: Option<(WlSurface, Point<f64, Logical>)>,
     dropping: bool,
 }
 
@@ -653,7 +1033,7 @@ impl PointerGrab<State> for DragGrab {
         focus: Option<(WlSurface, Point<f64, Logical>)>,
         event: &MotionEvent,
     ) {
-        handle.motion(state, None, event);
+        handle.motion(state, self.keep.clone(), event);
         state.drag_motion(self.session, focus, event.location, event.time.millis());
     }
 
@@ -664,7 +1044,7 @@ impl PointerGrab<State> for DragGrab {
         _focus: Option<(WlSurface, Point<f64, Logical>)>,
         event: &RelativeMotionEvent,
     ) {
-        handle.relative_motion(state, None, event);
+        handle.relative_motion(state, self.keep.clone(), event);
     }
 
     fn button(
@@ -791,6 +1171,9 @@ impl TouchGrab<State> for DragGrab {
         if event.slot != TouchGrab::start_data(self).slot {
             return;
         }
+        if self.keep.is_some() {
+            handle.up(state, event);
+        }
         self.dropping = true;
         handle.unset_grab(self, state);
     }
@@ -798,12 +1181,15 @@ impl TouchGrab<State> for DragGrab {
     fn motion(
         &mut self,
         state: &mut State,
-        _handle: &mut TouchInnerHandle<'_, State>,
+        handle: &mut TouchInnerHandle<'_, State>,
         focus: Option<(WlSurface, Point<f64, Logical>)>,
         event: &TouchMotionEvent,
     ) {
         if event.slot != TouchGrab::start_data(self).slot {
             return;
+        }
+        if self.keep.is_some() {
+            handle.motion(state, self.keep.clone(), event);
         }
         state.drag_motion(self.session, focus, event.location, event.time.millis());
     }

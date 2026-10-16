@@ -57,5 +57,18 @@ x11rb::atom_manager! {
         DELETE,
         MULTIPLE,
         SAVE_TARGETS,
+        XdndSelection,
+        XdndAware,
+        XdndProxy,
+        XdndTypeList,
+        XdndEnter,
+        XdndPosition,
+        XdndStatus,
+        XdndLeave,
+        XdndDrop,
+        XdndFinished,
+        XdndActionCopy,
+        XdndActionMove,
+        XdndActionAsk,
     }
 }
