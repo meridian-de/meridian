@@ -98,6 +98,8 @@ pub enum Heard {
     },
     /// One of its surfaces was drawn for the first time.
     Drawn,
+    /// The timeline its buffers' points are on, for explicit sync.
+    Timeline(super::solid::SharedTimeline),
     /// Whether the compositor frames its window, as xdg-decoration tells.
     Decorated(bool),
     /// A popup it opened is shown.

@@ -5,11 +5,13 @@ use std::{
     fs::File,
     io::Write,
     os::{
-        fd::AsFd,
+        fd::{AsFd, BorrowedFd},
         unix::{fs::FileExt, net::UnixStream},
     },
-    sync::mpsc::Sender,
+    sync::{Arc, mpsc::Sender},
 };
+
+use meridian_kms::drm::{self, control::Device as _, control::syncobj};
 
 use smithay::{
     input::keyboard::xkb,
@@ -48,6 +50,10 @@ use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::{
 };
 use wayland_protocols::wp::linux_dmabuf::zv1::client::{
     zwp_linux_buffer_params_v1, zwp_linux_dmabuf_v1,
+};
+use wayland_protocols::wp::linux_drm_syncobj::v1::client::{
+    wp_linux_drm_syncobj_manager_v1, wp_linux_drm_syncobj_surface_v1,
+    wp_linux_drm_syncobj_timeline_v1,
 };
 use wayland_protocols::wp::pointer_constraints::zv1::client::{
     zwp_confined_pointer_v1, zwp_locked_pointer_v1, zwp_pointer_constraints_v1,
@@ -212,6 +218,9 @@ pub struct Solid {
     pub glass: Option<Pane>,
     /// Drawn into buffers on the GPU, handed over as dmabufs.
     pub dmabuf: bool,
+    /// Its dmabufs handed over with points of a timeline of its own, which
+    /// it tells the test of.
+    pub explicit_sync: bool,
     /// Drawn as a single pixel, stretched to its size by a viewport.
     pub single_pixel: bool,
     /// Tells the test when what it drew is shown.
@@ -392,6 +401,7 @@ impl Solid {
             tint: None,
             glass: None,
             dmabuf: false,
+            explicit_sync: false,
             single_pixel: false,
             presentation: false,
             scales: false,
@@ -482,6 +492,13 @@ impl Solid {
 
     pub fn dmabuf(mut self) -> Self {
         self.dmabuf = true;
+        self
+    }
+
+    pub fn explicit_sync(mut self) -> Self {
+        self.dmabuf = true;
+        self.explicit_sync = true;
+        self.input = true;
         self
     }
 
@@ -803,6 +820,7 @@ struct Client {
     tags: Option<xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1>,
     glass: Option<meridian_glass_manager_v1::MeridianGlassManagerV1>,
     dmabufs: Option<(zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, GbmDevice<File>)>,
+    explicit: Option<Explicit>,
     single_pixel: Option<(
         wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1,
         wp_viewporter::WpViewporter,
@@ -863,6 +881,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         tags: globals.bind(&handle, 1..=1, ()).ok(),
         glass: globals.bind(&handle, 1..=2, ()).ok(),
         dmabufs: None,
+        explicit: None,
         single_pixel: None,
         presentation: None,
         fractional_scales: None,
@@ -928,6 +947,9 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
             .bind(&handle, 3..=5, ())
             .expect("zwp_linux_dmabuf_v1");
         client.dmabufs = Some((manager, render_node()));
+    }
+    if client.options.explicit_sync {
+        client.explicit = Some(Explicit::new(&client, &globals, &handle));
     }
     match client.options.layered {
         Some(layered) => client.open_layer(&handle, layered),
@@ -1591,6 +1613,9 @@ impl Client {
         if let (Some(glass), Some(pane)) = (&window.glass, pane) {
             pane.send(glass, (margin, margin, width, height));
         }
+        if let Some(explicit) = &mut self.explicit {
+            explicit.points(&window.surface, handle);
+        }
         window.surface.attach(Some(&buffer), 0, 0);
         window
             .surface
@@ -1622,6 +1647,10 @@ impl Client {
 }
 
 pub(super) fn render_node() -> GbmDevice<File> {
+    GbmDevice::new(render_node_file()).expect("GBM on the render node")
+}
+
+fn render_node_file() -> File {
     let mut nodes: Vec<_> = std::fs::read_dir("/dev/dri")
         .expect("/dev/dri")
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
@@ -1632,12 +1661,11 @@ pub(super) fn render_node() -> GbmDevice<File> {
         .collect();
     nodes.sort();
     let node = nodes.first().expect("a render node");
-    let file = File::options()
+    File::options()
         .read(true)
         .write(true)
         .open(node)
-        .expect("the render node opens");
-    GbmDevice::new(file).expect("GBM on the render node")
+        .expect("the render node opens")
 }
 
 fn dmabuf(
@@ -1688,6 +1716,91 @@ fn dmabuf(
     );
     params.destroy();
     (buffer, object)
+}
+
+struct Node(File);
+
+impl AsFd for Node {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.0.as_fd()
+    }
+}
+
+impl drm::Device for Node {}
+impl drm::control::Device for Node {}
+
+struct Explicit {
+    manager: wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1,
+    node: Node,
+    acquire: (
+        syncobj::Handle,
+        wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1,
+    ),
+    release: wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1,
+    surfaces: Vec<(
+        wl_surface::WlSurface,
+        wp_linux_drm_syncobj_surface_v1::WpLinuxDrmSyncobjSurfaceV1,
+    )>,
+    point: u64,
+}
+
+impl Explicit {
+    fn new(client: &Client, globals: &GlobalList, handle: &QueueHandle<Client>) -> Self {
+        let manager: wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1 = globals
+            .bind(handle, 1..=1, ())
+            .expect("wp_linux_drm_syncobj_manager_v1");
+        let node = Node(render_node_file());
+        let timeline = || {
+            let syncobj = node.create_syncobj(false).expect("a syncobj");
+            let fd = node
+                .syncobj_to_fd(syncobj, false)
+                .expect("the syncobj shared");
+            let timeline = manager.import_timeline(fd.as_fd(), handle, ());
+            (syncobj, fd, timeline)
+        };
+        let (acquire, _, acquired) = timeline();
+        let (_, released, release) = timeline();
+        client.hear(Heard::Timeline(SharedTimeline(Arc::new(released))));
+        Self {
+            manager,
+            node,
+            acquire: (acquire, acquired),
+            release,
+            surfaces: Vec::new(),
+            point: 0,
+        }
+    }
+
+    fn points(&mut self, surface: &wl_surface::WlSurface, handle: &QueueHandle<Client>) {
+        let index = self
+            .surfaces
+            .iter()
+            .position(|(known, _)| known == surface)
+            .unwrap_or_else(|| {
+                let syncobj = self.manager.get_surface(surface, handle, ());
+                self.surfaces.push((surface.clone(), syncobj));
+                self.surfaces.len() - 1
+            });
+        let syncobj = &self.surfaces[index].1;
+        self.point += 1;
+        let (acquire, acquired) = &self.acquire;
+        self.node
+            .syncobj_timeline_signal(&[*acquire], &[self.point])
+            .expect("the acquire point signalled");
+        let (high, low) = ((self.point >> 32) as u32, self.point as u32);
+        syncobj.set_acquire_point(acquired, high, low);
+        syncobj.set_release_point(&self.release, high, low);
+    }
+}
+
+/// A client's timeline, shared with the test.
+#[derive(Debug, Clone)]
+pub struct SharedTimeline(pub Arc<std::os::fd::OwnedFd>);
+
+impl PartialEq for SharedTimeline {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 fn outside_corner(x: i32, y: i32, width: i32, height: i32) -> bool {
@@ -2494,6 +2607,9 @@ ignore_events!(
     wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
     wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
     wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
+    wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1,
+    wp_linux_drm_syncobj_surface_v1::WpLinuxDrmSyncobjSurfaceV1,
+    wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1,
 );
 
 struct Warped;

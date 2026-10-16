@@ -255,7 +255,16 @@ pub(crate) struct Recording {
     waits: Vec<Semaphore>,
     shared: Vec<(Texture, Access)>,
     kept: Vec<Box<dyn Any>>,
+    fenced: Vec<Box<dyn Fenced>>,
     arena_used: usize,
+}
+
+/// What a frame uses only until the GPU's work on it is fenced: given the
+/// run's sync file once it is submitted with one, and let go of then.
+pub trait Fenced {
+    /// Whether it took the sync file; one that did not is kept until the
+    /// run ends.
+    fn fenced(&self, sync_file: BorrowedFd<'_>) -> bool;
 }
 
 impl Recording {
@@ -290,6 +299,10 @@ impl Recording {
 
     pub fn keep(&mut self, value: impl Any) {
         self.kept.push(Box::new(value));
+    }
+
+    pub fn hand_back(&mut self, values: Vec<Box<dyn Fenced>>) {
+        self.fenced.extend(values);
     }
 }
 
@@ -771,6 +784,7 @@ impl Renderer {
             waits: Vec::new(),
             shared: Vec::new(),
             kept: Vec::new(),
+            fenced: Vec::new(),
             arena_used: 0,
         };
         for sync_file in std::mem::take(&mut self.waits) {
@@ -930,6 +944,17 @@ impl Renderer {
                 }
             }
         }
+        let fenced = std::mem::take(&mut recording.fenced);
+        // Fenced only where the dmabufs were handed the sync file too, for
+        // waiters using implicit buffer fences instead of the sync file.
+        let unfenced: Vec<Box<dyn Fenced>> = match &sync_file {
+            Some(sync_file) if self.implicit_sync => fenced
+                .into_iter()
+                .filter(|value| !value.fenced(sync_file.as_fd()))
+                .collect(),
+            _ => fenced,
+        };
+        run.commands.keep(unfenced);
         let commands = &run.commands;
         commands.keep(std::mem::take(&mut recording.waits));
         commands.keep(std::mem::take(&mut recording.shared));

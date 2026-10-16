@@ -45,7 +45,8 @@ impl Backend {
     /// The device a client's timelines for explicit sync are imported on.
     pub fn syncobj_device(&self) -> Option<DrmDeviceFd> {
         match self {
-            Self::Headless(_) | Self::Nested(_) => None,
+            Self::Headless(headless) => headless.syncobj_device(),
+            Self::Nested(_) => None,
             Self::Tty(tty) => tty.syncobj_device(),
         }
     }

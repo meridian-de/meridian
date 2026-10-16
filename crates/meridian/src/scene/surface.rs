@@ -4,13 +4,18 @@
 //! A buffer is let go of, and its release point signaled, only once the
 //! GPU is done reading it: a buffer in shared memory as soon as it is
 //! copied onto the GPU, a buffer on the GPU once the surface moved on and
-//! the last run drawing it ended. Shared memory is copied only where a
+//! the last run drawing it was submitted, the run's fence going with it:
+//! put on the dmabuf and into the release point. Shared memory is copied only where a
 //! commit changed it; a buffer on the GPU is taken in once and kept while
 //! its client cycles through it.
 
 #![expect(unsafe_code, reason = "shared memory is read through a raw pointer")]
 
-use std::{any::Any, cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    os::fd::{AsFd, BorrowedFd, OwnedFd},
+    rc::Rc,
+};
 
 use meridian_vulkan::{self as vulkan, Region, Renderer, Texture, VulkanError};
 use smithay::{
@@ -50,14 +55,20 @@ const KEPT_IMPORTS: usize = 4;
 struct Attached {
     buffer: WlBuffer,
     release: Option<DrmSyncPoint>,
+    fence: RefCell<Option<OwnedFd>>,
 }
 
 impl Drop for Attached {
     fn drop(&mut self) {
         self.buffer.release();
-        if let Some(release) = &self.release
-            && let Err(error) = release.signal()
-        {
+        let Some(release) = &self.release else {
+            return;
+        };
+        let signalled = match self.fence.borrow().as_ref() {
+            Some(fence) => release.import_sync_file(fence.as_fd()),
+            None => release.signal(),
+        };
+        if let Err(error) = signalled {
             warn!("a buffer's release point was not signalled: {error}");
         }
     }
@@ -186,6 +197,7 @@ impl State {
                 self.attached = Some(Rc::new(Attached {
                     buffer,
                     release: syncobj.release_point.take(),
+                    fence: RefCell::default(),
                 }));
                 true
             }
@@ -556,14 +568,29 @@ pub fn hides(states: &SurfaceData, rect: Rectangle<i32, Logical>) -> bool {
         })
 }
 
-/// Keeps a value alive until the GPU is done with the frame drawing the
-/// element that holds it.
+/// Keeps a client's buffer from it until the frame drawing the element
+/// that holds it is fenced.
 #[derive(Clone)]
 pub struct Held {
-    pub keep: Rc<dyn Any>,
+    keep: Rc<Attached>,
     /// The client's dmabuf backing the element, eligible for direct plane
     /// scanout without GPU compositing.
     pub dmabuf: Dmabuf,
+}
+
+impl vulkan::Fenced for Held {
+    fn fenced(&self, sync_file: BorrowedFd<'_>) -> bool {
+        match sync_file.try_clone_to_owned() {
+            Ok(fence) => {
+                *self.keep.fence.borrow_mut() = Some(fence);
+                true
+            }
+            Err(error) => {
+                warn!("a buffer waits for the GPU to end without its fence: {error}");
+                false
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for Held {
@@ -691,7 +718,7 @@ fn element_of(
         && let Some(attached) = &state.attached
     {
         element.held = Some(Held {
-            keep: Rc::clone(attached) as Rc<dyn Any>,
+            keep: Rc::clone(attached),
             dmabuf: dmabuf.clone(),
         });
     }

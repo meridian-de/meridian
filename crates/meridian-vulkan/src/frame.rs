@@ -11,7 +11,7 @@ use ash::vk;
 use crate::{
     Ended, Params, Shader, VulkanError,
     pipeline::{Fragment, PARAMS, Standard, TEXTURE},
-    renderer::{Renderer, Texture, Use, after, before, push_standard},
+    renderer::{Fenced, Renderer, Texture, Use, after, before, push_standard},
 };
 
 /// From a rectangle of the target's pixels to the texture's coordinates,
@@ -41,6 +41,7 @@ pub struct Frame<'r> {
     waits: Vec<OwnedFd>,
     /// Kept alive until the run drawing the frame ends.
     kept: Vec<Box<dyn Any>>,
+    fenced: Vec<Box<dyn Fenced>>,
 }
 
 impl Renderer {
@@ -62,6 +63,7 @@ impl Renderer {
             sampled: Vec::new(),
             waits: Vec::new(),
             kept: Vec::new(),
+            fenced: Vec::new(),
         })
     }
 }
@@ -271,6 +273,13 @@ impl Frame<'_> {
         self.kept.push(Box::new(value));
     }
 
+    /// Gives `value` the sync file of the run drawing the frame once it is
+    /// submitted, and lets go of it then; keeps it until the run ends where
+    /// the run has none.
+    pub fn hand_back(&mut self, value: impl Fenced + 'static) {
+        self.fenced.push(Box::new(value));
+    }
+
     /// Records and submits what was drawn: how the run drawing it ends.
     ///
     /// # Errors
@@ -285,6 +294,7 @@ impl Frame<'_> {
             sampled,
             waits,
             kept,
+            fenced,
         } = self;
         let mut recording = renderer.begin()?;
         let device = std::sync::Arc::clone(renderer.device());
@@ -320,6 +330,7 @@ impl Frame<'_> {
         recording.keep(sampled);
         recording.keep(target);
         recording.keep(kept);
+        recording.hand_back(fenced);
         renderer.end_frame(recording)
     }
 }

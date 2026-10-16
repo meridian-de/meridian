@@ -45,7 +45,7 @@ pub fn draw(
     for (element, rects) in &drawn.draws {
         element_into(frame, projection, size, element, rects)?;
         if let Some(held) = &element.held {
-            frame.keep(held.clone());
+            frame.hand_back(held.clone());
         }
     }
     Ok(())
