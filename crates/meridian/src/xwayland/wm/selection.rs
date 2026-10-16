@@ -425,19 +425,25 @@ impl Selections {
         Ok(Some(Heard::Offered(selection, mime_types)))
     }
 
-    /// An X11 client asks for what a Wayland app copied.
+    /// An X11 client asks for what a Wayland app copied: only while an X11
+    /// window has the keyboard, so that X11 apps behind cannot read the
+    /// clipboard. What is dragged is read where it is dropped, by then.
     pub fn requested(
         &mut self,
         conn: &RustConnection,
         atoms: &Atoms,
         event: &SelectionRequestEvent,
+        x11_focused: bool,
     ) -> Result<Option<Heard>, Failed> {
         let mut request = *event;
         // Clients from before ICCCM 2 name no property (ICCCM 2.2).
         if request.property == x11rb::NONE {
             request.property = request.target;
         }
-        let Some(of) = self.by_atom(request.selection) else {
+        let Some(of) = self
+            .by_atom(request.selection)
+            .filter(|of| x11_focused || matches!(of, Of::Drag))
+        else {
             refuse(conn, &request)?;
             return Ok(None);
         };

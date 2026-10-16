@@ -51,7 +51,7 @@ pub struct Windows {
     frames: HashMap<XWindow, XWindow>,
     listed: Vec<XWindow>,
     stacking: Vec<XWindow>,
-    focused: Option<XWindow>,
+    pub(super) focused: Option<XWindow>,
     colormaps: HashMap<Visualid, u32>,
 }
 

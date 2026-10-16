@@ -61,6 +61,9 @@ The clipboard history keeps text only, in memory only, and leaves out what
 password managers copy. Clients that may manage the clipboard for everyone
 (clipboard managers) reach it only when unsandboxed.
 
+X11 apps read what Wayland apps copied only while an X11 window is in front, so
+that one in the background cannot read the clipboard unseen.
+
 ## Wayland globals
 
 The Wayland interfaces that reach beyond an app's own windows, screen capture,

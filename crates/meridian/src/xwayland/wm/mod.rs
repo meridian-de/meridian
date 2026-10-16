@@ -596,7 +596,12 @@ impl Wm {
                 Ok(())
             }
             Event::SelectionRequest(event) => {
-                let heard = self.selections.requested(&self.conn, &self.atoms, &event)?;
+                let heard = self.selections.requested(
+                    &self.conn,
+                    &self.atoms,
+                    &event,
+                    self.windows.focused.is_some(),
+                )?;
                 self.tell_some(heard);
                 Ok(())
             }

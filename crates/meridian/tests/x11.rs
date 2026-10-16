@@ -31,12 +31,18 @@ fn an_x11_app_opens_a_window_of_its_own() {
     assert!(window.width > 0 && window.height > 0);
 }
 
+/// X11 apps read what Wayland apps copied only while an X11 window is in
+/// front, so that one behind cannot read the clipboard unseen.
 #[test]
-fn what_is_copied_is_on_the_x11_clipboard_with_no_x11_window_in_front() {
+fn x11_apps_read_what_is_copied_only_with_an_x11_window_in_front() {
     let session = Session::builder().x11().start();
     let compositor = session.compositor();
-    let _gears = session.client(session.command("glxgears"));
-    compositor.wait_window("glxgears");
+    X11Window {
+        title: "x11",
+        ..X11Window::default()
+    }
+    .open(&session);
+    let x11 = compositor.wait_window("x11");
     let _window = Window::open(compositor, "wayland");
     wait_until("the Wayland window in front", || {
         compositor
@@ -46,13 +52,14 @@ fn what_is_copied_is_on_the_x11_clipboard_with_no_x11_window_in_front() {
     });
     let copier = Copier::new(compositor);
     copier.copy("copied on Wayland");
+    let paste = || x11_tool(&session, "xclip", &["-o", "-selection", "clipboard"]);
+    wait_until("the clipboard held for X11 apps", || {
+        x11_clipboard_held(&session)
+    });
+    assert_eq!(paste(), "");
+    compositor.focus(x11.id);
     wait_until("the text on the X11 clipboard", || {
-        // An owner that never answers would keep it waiting for good.
-        let mut paste = session.command("timeout");
-        paste.args(["3", "xclip", "-o", "-selection", "clipboard"]);
-        paste
-            .output()
-            .is_ok_and(|pasted| pasted.stdout == b"copied on Wayland")
+        paste() == "copied on Wayland"
     });
 }
 
@@ -595,6 +602,41 @@ fn the_dock_is_given_the_icon_an_x11_program_set() {
     });
 }
 
+fn x11_clipboard_held(session: &Session) -> bool {
+    use x11rb::protocol::xproto::ConnectionExt as _;
+    let display = session.compositor().x11_display().unwrap();
+    let (connection, _) = x11rb::connect(Some(display)).unwrap();
+    let clipboard = connection
+        .intern_atom(false, b"CLIPBOARD")
+        .unwrap()
+        .reply()
+        .unwrap()
+        .atom;
+    connection
+        .get_selection_owner(clipboard)
+        .unwrap()
+        .reply()
+        .unwrap()
+        .owner
+        != x11rb::NONE
+}
+
+fn x11_window_in_front(session: &Session) {
+    X11Window {
+        title: "in front",
+        ..X11Window::default()
+    }
+    .open(session);
+    let compositor = session.compositor();
+    compositor.wait_window("in front");
+    wait_until("the X11 window in front", || {
+        compositor
+            .windows()
+            .iter()
+            .any(|window| window.title == "in front" && window.focused)
+    });
+}
+
 fn x11_tool(session: &Session, tool: &str, args: &[&str]) -> String {
     let mut command = session.command("timeout");
     command.arg("5").arg(tool).args(args);
@@ -638,6 +680,7 @@ fn what_an_x11_app_copies_reaches_wayland_apps() {
 #[test]
 fn what_a_wayland_app_copied_leaves_the_x11_clipboard_when_it_quits() {
     let session = Session::builder().x11().start();
+    x11_window_in_front(&session);
     let copier = Copier::new(session.compositor());
     copier.copy("copied on Wayland");
     let targets = || {
@@ -724,6 +767,7 @@ fn a_large_copy_crosses_from_x11_in_chunks() {
 #[test]
 fn a_large_copy_crosses_to_x11_in_chunks() {
     let session = Session::builder().x11().start();
+    x11_window_in_front(&session);
     let compositor = session.compositor();
     let copier = Copier::new(compositor);
     let text = long_text(1 << 20);
