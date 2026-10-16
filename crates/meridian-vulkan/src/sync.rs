@@ -10,6 +10,7 @@
 use std::{
     io,
     os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
+    time::{Duration, Instant},
 };
 
 use rustix::ioctl::{self, Setter, Updater, opcode};
@@ -81,4 +82,62 @@ pub fn import_sync_file(
     // through the call.
     unsafe { ioctl::ioctl(dmabuf, Setter::<IMPORT, SyncFile>::new(import)) }?;
     Ok(())
+}
+
+#[repr(C)]
+struct FenceInfo {
+    obj_name: [u8; 32],
+    driver_name: [u8; 32],
+    status: i32,
+    flags: u32,
+    timestamp_ns: u64,
+}
+
+#[repr(C)]
+struct FileInfo {
+    name: [u8; 32],
+    status: i32,
+    flags: u32,
+    num_fences: u32,
+    pad: u32,
+    sync_fence_info: u64,
+}
+
+const FILE_INFO: ioctl::Opcode = opcode::read_write::<FileInfo>(b'>', 4);
+
+/// When `sync_file` signaled, on the monotonic clock: when the last of its
+/// fences did. None while one has not, or when the kernel does not say.
+pub fn signalled_at(sync_file: BorrowedFd<'_>) -> Option<Instant> {
+    let empty = FenceInfo {
+        obj_name: [0; 32],
+        driver_name: [0; 32],
+        status: 0,
+        flags: 0,
+        timestamp_ns: 0,
+    };
+    let mut info = FileInfo {
+        name: [0; 32],
+        status: 0,
+        flags: 0,
+        num_fences: 0,
+        pad: 0,
+        sync_fence_info: 0,
+    };
+    // SAFETY: SYNC_IOC_FILE_INFO is _IOWR('>', 4) over this structure; with
+    // no fences asked for the kernel writes only their count.
+    unsafe { ioctl::ioctl(sync_file, Updater::<FILE_INFO, FileInfo>::new(&mut info)) }.ok()?;
+    if info.status != 1 {
+        return None;
+    }
+    let mut fences: Vec<FenceInfo> = (0..info.num_fences)
+        .map(|_| FenceInfo { ..empty })
+        .collect();
+    info.sync_fence_info = fences.as_mut_ptr() as u64;
+    // SAFETY: the kernel writes `num_fences` entries into `fences`, which
+    // holds that many and outlives the call.
+    unsafe { ioctl::ioctl(sync_file, Updater::<FILE_INFO, FileInfo>::new(&mut info)) }.ok()?;
+    let last = fences.iter().map(|fence| fence.timestamp_ns).max()?;
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    let now = u64::try_from(now.tv_sec).ok()? * 1_000_000_000 + u64::try_from(now.tv_nsec).ok()?;
+    Instant::now().checked_sub(Duration::from_nanos(now.saturating_sub(last)))
 }

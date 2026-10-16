@@ -109,6 +109,15 @@ impl Pending {
         now.saturating_duration_since(self.at) > LOST_FLIP
     }
 
+    /// When the last of the fences it waits on signaled, if all did.
+    pub fn fenced(&self) -> Option<Instant> {
+        self.fences
+            .iter()
+            .map(|(_, fence)| vulkan::signalled_at(fence.as_fd()))
+            .try_fold(None, |last: Option<Instant>, at| Some(last.max(Some(at?))))
+            .flatten()
+    }
+
     /// The fences it waits on that have not signaled.
     pub fn unsignalled(&self) -> Vec<&'static str> {
         self.fences

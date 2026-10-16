@@ -748,6 +748,7 @@ impl Tty {
                     listed,
                     placed,
                     submitted: screen.submitted,
+                    fenced: None,
                     ended: Instant::now(),
                     aimed: (!following).then_some(at),
                     held: screen.hold.take(),
@@ -1280,6 +1281,9 @@ impl State {
             .iter_mut()
             .find(|screen| screen.crtc.handle == flip.crtc)
         {
+            if tty.log.is_some() {
+                screen.flip.fenced = screen.pending.as_ref().and_then(screen::Pending::fenced);
+            }
             screen.shown();
             let now = Instant::now();
             screen.refreshed = if monotonic {

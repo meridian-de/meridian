@@ -9,7 +9,7 @@ use std::os::fd::AsFd;
 use gbm::{BufferObject, BufferObjectFlags, Format as GbmFormat, Modifier};
 use meridian_vulkan::{
     Affine, Dmabuf, Filter, Params, Plane, Region, Renderer, Shader, Standard, Texture,
-    VulkanError, put, put_mat3,
+    VulkanError, put, put_mat3, signalled_at,
 };
 use support::{Gpu, gpu};
 
@@ -158,6 +158,23 @@ fn an_upload_after_a_larger_one_ended_writes_only_its_own_pixels() {
     let pixels = read(&mut renderer, &second);
     assert_eq!(pixel(&pixels, 40, (20, 5)), [0, 255, 0, 255]);
     assert_eq!(pixel(&pixels, 40, (20, 20)), [0, 0, 255, 255]);
+}
+
+#[test]
+fn a_sync_file_says_when_it_signalled() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (40, 24);
+    let target = renderer.create_texture(ABGR, size).expect("a target");
+    let before = std::time::Instant::now();
+    clear(&mut renderer, &target, [1.0, 0.0, 0.0, 1.0]);
+    let readback = renderer
+        .read(&target, region(size))
+        .expect("the texture is read back");
+    readback.rgba().expect("the copy ends");
+    let signalled = signalled_at(readback.sync_file()).expect("a time");
+    assert!(before <= signalled, "{before:?} {signalled:?}");
+    assert!(signalled <= std::time::Instant::now());
 }
 
 #[test]

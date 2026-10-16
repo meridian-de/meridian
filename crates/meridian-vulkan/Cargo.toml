@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 ash.workspace = true
-rustix = { workspace = true, features = ["event", "fs"] }
+rustix = { workspace = true, features = ["event", "fs", "time"] }
 thiserror.workspace = true
 tracing.workspace = true
 

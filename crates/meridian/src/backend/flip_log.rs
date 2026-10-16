@@ -31,6 +31,9 @@ pub struct Flip {
     pub listed: Instant,
     pub placed: Option<Instant>,
     pub submitted: Option<Instant>,
+    /// When what the card waited on to show it signaled, as far as the
+    /// kernel says.
+    pub fenced: Option<Instant>,
     /// The refresh it was drawn for; none under VRR.
     pub aimed: Option<Instant>,
     /// Why what changed in it waited for a later frame, if it did.
@@ -56,6 +59,7 @@ impl Flip {
             listed: now,
             placed: None,
             submitted: None,
+            fenced: None,
             aimed: None,
             held: None,
             committed: None,
@@ -94,7 +98,7 @@ impl FlipLog {
         let at =
             |at: Option<Instant>| at.map_or_else(|| "-".to_owned(), |at| format!("{:.3}", ms(at)));
         let line = format!(
-            "{output} shown={:.3} seq={sequence} frame={:.3} start={:.3} end={:.3} list={:.3} planes={} draw={} kms={:.3} aimed={} late={} game={} held={} commit={} plane={} drew={} changed={}\n",
+            "{output} shown={:.3} seq={sequence} frame={:.3} start={:.3} end={:.3} list={:.3} planes={} draw={} kms={:.3} fenced={} aimed={} late={} game={} held={} commit={} plane={} drew={} changed={}\n",
             ms(shown),
             ms(flip.frame),
             ms(flip.started),
@@ -112,6 +116,7 @@ impl FlipLog {
                 flip.submitted.or(flip.placed).unwrap_or(flip.listed),
                 flip.ended
             ),
+            at(flip.fenced),
             at(flip.aimed),
             u8::from(late),
             u8::from(game),
