@@ -7,7 +7,10 @@ mod backdrop;
 mod chain;
 mod pane;
 
-use std::{collections::HashMap, time::Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 use wayland_server::{Resource, protocol::wl_surface::WlSurface};
@@ -31,6 +34,7 @@ use crate::{
 /// that glass growing a little, as a dock does while its icons grow, keeps
 /// what it has.
 const SLACK: i32 = 32;
+const SPARE_FOR: Duration = Duration::from_secs(30);
 const WALLPAPER_FROST: u32 = 5;
 const CLEAREST: f64 = 1.5;
 
@@ -39,6 +43,69 @@ const CLEAREST: f64 = 1.5;
 #[derive(Debug, Default)]
 pub struct Panes {
     surfaces: HashMap<Id, Glazed>,
+    spare: Option<(Backdrop, Instant)>,
+}
+
+impl Panes {
+    fn keep(&mut self, backdrop: Backdrop, now: Instant) {
+        if self
+            .spare
+            .as_ref()
+            .is_none_or(|(spare, _)| pixels(spare.area) <= pixels(backdrop.area))
+        {
+            self.spare = Some((backdrop, now));
+        }
+    }
+
+    fn fit(
+        &mut self,
+        renderer: &mut Renderer,
+        key: Id,
+        needed: Rectangle<i32, Physical>,
+        whole: Rectangle<i32, Physical>,
+        blur: (u32, f32),
+    ) -> Result<(), VulkanError> {
+        let fits = self.surfaces.get(&key).is_some_and(|glazed| {
+            let backdrop = &glazed.backdrop;
+            (backdrop.halvings, backdrop.spread) == blur && backdrop.area.contains_rect(needed)
+        });
+        if fits {
+            return Ok(());
+        }
+        let backdrop = if let Some(backdrop) = self.spare_for(needed, blur) {
+            backdrop
+        } else {
+            let area = grown(needed, SLACK).intersection(whole).unwrap_or(needed);
+            Backdrop::new(renderer, evened(area, 1 << blur.0, whole), blur)?
+        };
+        let glazed = Glazed {
+            backdrop,
+            ids: Vec::new(),
+            insides: Vec::new(),
+        };
+        if let Some(outgrown) = self.surfaces.insert(key, glazed) {
+            self.keep(outgrown.backdrop, Instant::now());
+        }
+        Ok(())
+    }
+
+    fn spare_for(
+        &mut self,
+        needed: Rectangle<i32, Physical>,
+        blur: (u32, f32),
+    ) -> Option<Backdrop> {
+        let (mut backdrop, _) = self.spare.take_if(|(spare, _)| {
+            (spare.halvings, spare.spread) == blur
+                && spare.area.contains_rect(needed)
+                && pixels(spare.area) <= 2 * pixels(needed)
+        })?;
+        backdrop.reset();
+        Some(backdrop)
+    }
+}
+
+fn pixels(area: Rectangle<i32, Physical>) -> i64 {
+    i64::from(area.size.w) * i64::from(area.size.h)
 }
 
 #[derive(Debug)]
@@ -207,9 +274,21 @@ pub fn frost(
         )
         .collect();
     found.sort_by_key(|found| std::cmp::Reverse(found.index));
-    panes
+    let now = Instant::now();
+    let gone: Vec<Id> = panes
         .surfaces
-        .retain(|key, _| found.iter().any(|found| elements[found.index].id == *key));
+        .keys()
+        .filter(|key| !found.iter().any(|found| elements[found.index].id == **key))
+        .copied()
+        .collect();
+    for key in gone {
+        if let Some(glazed) = panes.surfaces.remove(&key) {
+            panes.keep(glazed.backdrop, now);
+        }
+    }
+    panes
+        .spare
+        .take_if(|(_, since)| now.saturating_duration_since(*since) > SPARE_FOR);
 
     for found in found {
         let below = found.index < wallpaper;
@@ -256,32 +335,9 @@ fn glaze(
     let Some(needed) = grown(bounds, reach(halvings)).intersection(whole) else {
         return 0;
     };
-    let fits = panes.surfaces.get(&key).is_some_and(|glazed| {
-        let backdrop = &glazed.backdrop;
-        (backdrop.halvings, backdrop.spread) == (halvings, spread)
-            && backdrop.area.contains_rect(needed)
-    });
-    if !fits {
-        let Some(area) = grown(needed, SLACK).intersection(whole) else {
-            return 0;
-        };
-        let area = evened(area, 1 << halvings, whole);
-        match Backdrop::new(renderer, area, (halvings, spread)) {
-            Ok(backdrop) => {
-                panes.surfaces.insert(
-                    key,
-                    Glazed {
-                        backdrop,
-                        ids: Vec::new(),
-                        insides: Vec::new(),
-                    },
-                );
-            }
-            Err(error) => {
-                tracing::warn!("cannot draw glass: {error}");
-                return 0;
-            }
-        }
+    if let Err(error) = panes.fit(renderer, key, needed, whole, (halvings, spread)) {
+        tracing::warn!("cannot draw glass: {error}");
+        return 0;
     }
     let Some(glazed) = panes.surfaces.get_mut(&key) else {
         return 0;
