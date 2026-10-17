@@ -202,6 +202,7 @@ impl Performance {
             frames: summary.frames,
             drawing: summary.drawing,
             gpu: summary.gpu,
+            input: summary.input,
             late: summary.late,
         }
     }

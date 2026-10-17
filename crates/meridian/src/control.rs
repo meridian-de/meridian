@@ -303,14 +303,17 @@ pub enum PointerAction {
 }
 
 /// The frames that changed the picture over the last second: how many, how
-/// long drawing them took on the CPU and on the GPU, on average and at most,
-/// and how many a display showed late.
+/// long drawing them took on the CPU and on the GPU, and input waited to show,
+/// on average and at most, and how many a display showed late.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FrameNumbers {
     pub frames: usize,
     pub drawing: (std::time::Duration, std::time::Duration),
     /// None where the renderer does not say.
     pub gpu: Option<(std::time::Duration, std::time::Duration)>,
+    /// From input to the frame answering it on the screen; none without
+    /// input.
+    pub input: Option<(std::time::Duration, std::time::Duration)>,
     pub late: usize,
 }
 

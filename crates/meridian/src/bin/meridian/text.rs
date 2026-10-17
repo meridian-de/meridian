@@ -411,10 +411,11 @@ fn performance_text(performance: &Value) -> String {
         _ => "-".to_owned(),
     };
     format!(
-        "frames    {}\ndrawing   {}\ngpu       {}\nlate      {}",
+        "frames    {}\ndrawing   {}\ngpu       {}\ninput     {}\nlate      {}",
         performance["frames"],
         span("drawing_ms"),
         span("gpu_ms"),
+        span("input_ms"),
         performance["late"]
     )
 }
@@ -507,7 +508,8 @@ mod tests {
     #[test]
     fn frame_numbers_read_as_a_row_each() {
         let told = serde_json::json!({ "ok": true, "performance": {
-            "frames": 60, "drawing_ms": [0.274, 0.5], "gpu_ms": null, "late": 1
+            "frames": 60, "drawing_ms": [0.274, 0.5], "gpu_ms": null,
+            "input_ms": [12.5, 20.0], "late": 1
         } });
         assert_eq!(
             answer("performance", &told).as_deref(),
@@ -515,6 +517,7 @@ mod tests {
                 "frames    60\n\
                  drawing   0.27 ms, at most 0.50 ms\n\
                  gpu       -\n\
+                 input     12.50 ms, at most 20.00 ms\n\
                  late      1"
             )
         );

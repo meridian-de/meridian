@@ -82,7 +82,7 @@ keeps nothing, and `--dry-run` only checks it.
 | `meridian pointer` | Where the pointer is |
 | `meridian on-screen-keyboard [on\|off\|toggle]` | Brings the on-screen keyboard up or sends it down, or says whether it is up |
 | `meridian priority` | Which app CPU time and VRAM are put first for |
-| `meridian performance` | The last second's frames: how many, how long the CPU and GPU took, how many were late |
+| `meridian performance` | The last second's frames: how many, how long the CPU and GPU took, how long input waited to show, how many were late |
 | `meridian version` | This command's and the compositor's versions, warning when they differ |
 | `meridian quit [-y]` | Ends the session, asking first without `-y` |
 

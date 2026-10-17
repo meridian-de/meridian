@@ -553,6 +553,7 @@ pub fn encode(response: &Response) -> Value {
                     "frames": numbers.frames,
                     "drawing_ms": ms(numbers.drawing),
                     "gpu_ms": numbers.gpu.map(ms),
+                    "input_ms": numbers.input.map(ms),
                     "late": numbers.late,
                 }
             })
@@ -665,11 +666,13 @@ mod tests {
             frames: 60,
             drawing: (ms(1), ms(3)),
             gpu: None,
+            input: Some((ms(12), ms(20))),
             late: 2,
         }));
         assert_eq!(told["performance"]["frames"], 60);
         assert_eq!(told["performance"]["drawing_ms"][1], 3.0);
         assert!(told["performance"]["gpu_ms"].is_null());
+        assert_eq!(told["performance"]["input_ms"][0], 12.0);
         assert_eq!(told["performance"]["late"], 2);
     }
 
