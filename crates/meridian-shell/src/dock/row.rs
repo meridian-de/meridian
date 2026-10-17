@@ -34,12 +34,12 @@ mod imp {
 
     impl WidgetImpl for DockRow {
         fn measure(&self, orientation: gtk::Orientation, _: i32) -> (i32, i32, i32, i32) {
-            let size = self
+            let (least, natural) = self
                 .dock
                 .borrow()
                 .upgrade()
-                .map_or(0, |dock| dock.measure(orientation));
-            (size, size, -1, -1)
+                .map_or((0, 0), |dock| dock.measure(orientation));
+            (least, natural, -1, -1)
         }
 
         fn size_allocate(&self, width: i32, height: i32, _: i32) {

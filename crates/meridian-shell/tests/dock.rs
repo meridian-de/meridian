@@ -310,6 +310,27 @@ fn the_dock_keeps_the_bottom_of_the_display_to_itself() {
 }
 
 #[test]
+fn a_dock_too_wide_for_its_display_shrinks_its_icons_to_fit_in_the_middle() {
+    let dock = Dock::start_with(
+        Dock::builder()
+            .size(240, 600)
+            .setting("org/meridian/dock", "icon-size", "128")
+            .setting(
+                "org/meridian/dock",
+                "favorite-apps",
+                &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
+            ),
+    );
+    let (left, right) = dock.plate_ends();
+    assert!(left > 0 && right < dock.width - 1, "{left}..{right}");
+    assert!(
+        (left - (dock.width - 1 - right)).abs() <= 2,
+        "{left}..{right} of {}",
+        dock.width
+    );
+}
+
+#[test]
 fn a_pinned_app_starts_from_the_dock_in_the_overview() {
     let dock = Dock::start();
     let compositor = dock.session.compositor();

@@ -156,6 +156,7 @@ pub struct Dock {
     trash_monitor: RefCell<Option<gio::FileMonitor>>,
     sizes: gtk::CssProvider,
     sizes_factor: Cell<f64>,
+    fit: Cell<f64>,
     items: RefCell<Vec<Rc<Item>>>,
     minimized: RefCell<Vec<Rc<Item>>>,
     stacks: RefCell<Vec<Rc<Item>>>,
@@ -330,6 +331,7 @@ impl Dock {
             trash_monitor: RefCell::default(),
             sizes,
             sizes_factor: Cell::new(0.0),
+            fit: Cell::new(1.0),
             items: RefCell::default(),
             minimized: RefCell::default(),
             stacks: RefCell::default(),
@@ -590,7 +592,7 @@ impl Dock {
     }
 
     fn rest_scale(&self) -> f64 {
-        f64::from(self.icon_size()) / f64::from(self.image_size())
+        f64::from(self.icon_size()) / f64::from(self.image_size()) * self.fit.get()
     }
 
     fn all_items(&self) -> Vec<Rc<Item>> {
@@ -696,7 +698,7 @@ impl Dock {
         if layout.slots.is_empty() {
             layout.rest_height = self.icon_size();
         }
-        if self.zoom.value() > 0.0 && rest < 1.0 {
+        if self.zoom.value() > 0.0 && rest < self.fit.get() {
             self.magnify(&mut layout, rest);
         }
         let left = (f64::from(width) - layout.rest_width) / 2.0;
@@ -729,7 +731,7 @@ impl Dock {
                 let reach = REACH * rest_width;
                 let distance = (pointer - (slot.x + rest_width / 2.0)).abs();
                 if distance < reach {
-                    slot.scale += (1.0 - rest)
+                    slot.scale += (self.fit.get() - rest)
                         * self.zoom.value()
                         * ((std::f64::consts::PI * distance / reach).cos() + 1.0)
                         / 2.0;
@@ -749,19 +751,53 @@ impl Dock {
         }
     }
 
-    fn measure(&self, orientation: gtk::Orientation) -> i32 {
-        let layout = self.lay_out(0);
+    fn measure(&self, orientation: gtk::Orientation) -> (i32, i32) {
         if orientation == gtk::Orientation::Horizontal {
-            // As wide as the plate gets at most, whichever end the pointer
-            // is at, so that magnifying never resizes the window.
-            let spread = (REACH + 1.0) * (1.0 - self.rest_scale()) * layout.widest;
-            (layout.rest_width + 2.0 * spread).ceil() as i32 + 2 * PLATE_PADDING
+            (0, self.wanted_width())
         } else {
-            layout.headroom + layout.rest_height + 2 * PLATE_PADDING
+            let layout = self.lay_out(0);
+            let height = layout.headroom + layout.rest_height + 2 * PLATE_PADDING;
+            (height, height)
         }
     }
 
-    fn allocate(&self, width: i32, height: i32) {
+    /// As wide as the plate gets at most, whichever end the pointer is at,
+    /// so that magnifying never resizes the window.
+    fn wanted_width(&self) -> i32 {
+        let layout = self.lay_out(0);
+        let spread = (REACH + 1.0) * (self.fit.get() - self.rest_scale()) * layout.widest;
+        (layout.rest_width + 2.0 * spread).ceil() as i32 + 2 * PLATE_PADDING
+    }
+
+    fn fit_into(&self, width: i32) -> bool {
+        let before = self.fit.replace(1.0);
+        if self.wanted_width() > width {
+            // The plate is not quite in proportion to its icons, its spacing
+            // and padding staying as they are: found by halving.
+            let (mut fits, mut over) = (0.0, 1.0);
+            for _ in 0..12 {
+                let middle = f64::midpoint(fits, over);
+                self.fit.set(middle);
+                if self.wanted_width() > width {
+                    over = middle;
+                } else {
+                    fits = middle;
+                }
+            }
+            self.fit.set(fits);
+        }
+        (self.fit.get() - before).abs() > 1e-3
+    }
+
+    fn allocate(self: &Rc<Self>, width: i32, height: i32) {
+        if self.fit_into(width) {
+            // Icons shrunk or grown take less or more of the height too.
+            glib::idle_add_local_once(glib::clone!(
+                #[weak(rename_to = dock)]
+                self,
+                move || dock.row.queue_resize()
+            ));
+        }
         let layout = self.lay_out(width);
         let bottom = height - PLATE_PADDING;
         let top = bottom - layout.rest_height;
@@ -865,7 +901,7 @@ impl Dock {
         if self.pointer_inside.get() || self.gap.borrow().is_some() {
             // As wide as the plate gets while icons grow under the pointer,
             // or move apart for one dragged.
-            let span = self.measure(gtk::Orientation::Horizontal).min(width);
+            let span = self.wanted_width().min(width);
             area = ((width - span) / 2, 0, span, height);
         } else if let Some(plate) = self.plate.compute_bounds(&self.window) {
             // A hidden dock leaves the bottom row of the display for the
