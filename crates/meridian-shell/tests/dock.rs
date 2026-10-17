@@ -1088,6 +1088,36 @@ fn a_dodging_dock_hides_only_while_a_window_covers_it() {
 }
 
 #[test]
+fn a_finger_lifted_off_a_dodging_dock_lets_it_hide_under_a_window() {
+    let dock = Dock::start();
+    let compositor = dock.session.compositor();
+    let (_alpha, window) = dock.open(ALPHA);
+    compositor.move_window(window.id, 0, 0);
+    dock.gsettings("org.meridian.dock", "visibility", "dodge");
+    wait_until("the dock to give its room back", || {
+        dock.usable_bottom() == dock.height
+    });
+    dock.move_pointer(dock.width - 1, 0);
+    let hidden = || dock.icon_of(window.id).y >= dock.height;
+
+    compositor.fake(Fake::Touchscreen(true));
+    let (x, y) = centre(dock.resting_icon(window.id));
+    compositor.touch(TouchAction::Down {
+        finger: 0,
+        x: f64::from(x),
+        y: f64::from(y),
+    });
+    compositor.touch(TouchAction::Up { finger: 0 });
+    pause(500);
+    compositor.move_window(
+        window.id,
+        (dock.width - window.width) / 2,
+        dock.height - window.height,
+    );
+    wait_until("the dock to get out of the window's way", hidden);
+}
+
+#[test]
 fn a_dodging_dock_hides_under_a_tiled_window_out_of_use_too() {
     let dock = Dock::start();
     let compositor = dock.session.compositor();

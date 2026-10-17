@@ -224,6 +224,9 @@ impl Dock {
             let Some(dock) = dock.upgrade() else {
                 return;
             };
+            if !crate::hover::pointer_over(&dock.window) {
+                return;
+            }
             dock.pointer_inside.set(true);
             if dock.visibility.get() != Visibility::Always {
                 dock.reveal(true);
@@ -261,7 +264,9 @@ impl Dock {
             let Some(dock) = dock.upgrade() else {
                 return;
             };
-            dock.pointer_inside.set(false);
+            if !dock.pointer_inside.replace(false) {
+                return;
+            }
             if !dock.menu_open.get() {
                 dock.zoom_to(false);
             }

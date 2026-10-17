@@ -14,6 +14,7 @@ mod emoji_picker;
 mod graph;
 mod gtk_loupe;
 mod gtk_theme;
+mod hover;
 mod marquee;
 mod menu;
 mod monitor;

@@ -1240,8 +1240,12 @@ impl Notifications {
     fn hold_while_pointed_at(self: &Rc<Self>, banner: &impl IsA<gtk::Widget>, id: u32) {
         let motion = gtk::EventControllerMotion::new();
         let weak = Rc::downgrade(self);
+        let pointed = banner.as_ref().downgrade();
         motion.connect_enter(move |_, _, _| {
             if let Some(notifications) = weak.upgrade()
+                && pointed
+                    .upgrade()
+                    .is_some_and(|banner| crate::hover::pointer_over(&banner))
                 && let Some(timeout) = notifications.timeouts.borrow_mut().remove(&id)
             {
                 timeout.remove();

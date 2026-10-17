@@ -444,6 +444,7 @@ impl Dock {
             // Not while an icon is dragged: the pointer comes over the one
             // taken up again as its place closes up.
             if let (Some(dock), Some(item)) = (dock.upgrade(), weak_item.upgrade())
+                && crate::hover::pointer_over(&item.button)
                 && !dock.menu_open.get()
                 && !dock.dragging()
             {
