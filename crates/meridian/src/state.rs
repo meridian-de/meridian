@@ -36,9 +36,7 @@ use smithay::{
     },
     utils::{Clock, Logical, Monotonic, Point},
     wayland::{
-        commit_timing::CommitTimingManagerState,
         compositor::{CompositorClientState, CompositorState, SurfaceData},
-        fifo::FifoManagerState,
         output::OutputManagerState,
         shell::{
             wlr_layer::WlrLayerShellState,
@@ -600,11 +598,11 @@ impl State {
         crate::seat::shortcuts_inhibit::create_global(&dh);
         crate::toplevel_tag::create_global(&dh);
         crate::seat::gestures::create_global(&dh);
-        FifoManagerState::new::<Self>(&dh);
+        crate::pacing::fifo::create_global(&dh);
         crate::alpha_modifier::create_global(&dh);
         crate::bell::create_global(&dh);
         crate::background_effect::create_global(&dh);
-        CommitTimingManagerState::unmanaged::<Self>(&dh);
+        crate::pacing::commit_timing::create_global(&dh);
         crate::content_type::create_global(&dh);
         crate::seat::tablet::create_global(&dh);
         crate::security::create_global(&dh);

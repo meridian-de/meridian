@@ -16,7 +16,7 @@ use support::{
     Heard, Session, Solid, pacing,
     solid::{Layered, Running},
 };
-use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_client::{backend::protocol::ProtocolError, protocol::wl_surface::WlSurface};
 
 fn surface(client: &Running) -> WlSurface {
     match client
@@ -62,6 +62,62 @@ fn an_update_superseded_before_it_is_shown_is_told_discarded() {
     session.settle();
     let shown = pacing::superseded_commit(&surface(&client));
     assert_eq!((shown.presented, shown.discarded), (0, 1), "{shown:?}");
+}
+
+#[track_caller]
+fn assert_ended(error: Option<ProtocolError>, interface: &str, code: u32) {
+    let error = error.expect("the client ended");
+    assert_eq!(
+        (error.object_interface.as_str(), error.code),
+        (interface, code)
+    );
+}
+
+#[test]
+fn a_surface_has_one_fifo_object_and_one_commit_timer_at_a_time() {
+    let session = Session::start();
+    let (fifo, _) = session.open_window(Solid::new("game", 0x30C060).with_input());
+    assert_ended(pacing::two_fifos(&surface(&fifo)), "wp_fifo_manager_v1", 0);
+    let (timed, _) = session.open_window(Solid::new("video", 0x3060C0).with_input());
+    assert_ended(
+        pacing::two_timers(&surface(&timed)),
+        "wp_commit_timing_manager_v1",
+        0,
+    );
+}
+
+#[test]
+fn a_timestamp_must_be_valid_and_one_for_each_update() {
+    let session = Session::start();
+    let (client, _) = session.open_window(Solid::new("video", 0x3060C0).with_input());
+    assert_ended(
+        pacing::timestamps(&surface(&client), &[(1, 1_000_000_000)]),
+        "wp_commit_timer_v1",
+        0,
+    );
+    let (client, _) = session.open_window(Solid::new("video", 0x3060C0).with_input());
+    assert_ended(
+        pacing::timestamps(&surface(&client), &[(1, 0), (2, 0)]),
+        "wp_commit_timer_v1",
+        1,
+    );
+    let (client, _) = session.open_window(Solid::new("video", 0x3060C0).with_input());
+    let error = pacing::timestamps(&surface(&client), &[(1, 999_999_999)]);
+    assert!(error.is_none(), "{error:?}");
+}
+
+#[test]
+fn a_fifo_object_may_be_destroyed_after_its_surface_but_not_used() {
+    let session = Session::start();
+    let (client, _) = session.open_window(Solid::new("game", 0x30C060).with_input());
+    let surface = surface(&client);
+    let error = pacing::fifo_outliving_surface(&surface, false);
+    assert!(error.is_none(), "{error:?}");
+    assert_ended(
+        pacing::fifo_outliving_surface(&surface, true),
+        "wp_fifo_v1",
+        0,
+    );
 }
 
 fn framed_in(client: &Running, span: Duration) -> usize {

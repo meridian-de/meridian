@@ -16,18 +16,17 @@ use smithay::{
         calloop::timer::{TimeoutAction, Timer},
         wayland_server::{Client, Resource, protocol::wl_surface::WlSurface},
     },
-    utils::{Clock, Monotonic, Time},
-    wayland::{
-        commit_timing::CommitTimerStateUserData,
-        compositor::{
-            Barrier, CompositorHandler, SurfaceAttributes, SurfaceData, TraversalAction,
-            add_blocker, add_pre_commit_hook, get_parent, with_states, with_surface_tree_downward,
-        },
-        fifo::FifoBarrierCachedState,
+    utils::{Clock, Monotonic},
+    wayland::compositor::{
+        Barrier, CompositorHandler, SurfaceAttributes, SurfaceData, TraversalAction, add_blocker,
+        add_pre_commit_hook, get_parent, with_states, with_surface_tree_downward,
     },
 };
 
 use crate::{presentation::Presented, state::State, window::WindowId};
+
+pub(crate) mod commit_timing;
+pub(crate) mod fifo;
 
 const HIDDEN_PACE: Duration = Duration::from_secs(1);
 
@@ -44,14 +43,7 @@ impl State {
                 (),
                 |_, _, ()| TraversalAction::DoChildren(()),
                 |surface, states, ()| {
-                    let signalled = states
-                        .cached_state
-                        .get::<FifoBarrierCachedState>()
-                        .current()
-                        .barrier
-                        .take()
-                        .inspect(Barrier::signal)
-                        .is_some();
+                    let signalled = fifo::lower(states);
                     if signalled {
                         signalled_on.push(surface.id().protocol_id());
                     }
@@ -80,12 +72,7 @@ impl State {
 
     pub(crate) fn time_commits(surface: &WlSurface) {
         add_pre_commit_hook::<Self, _>(surface, |state, _, surface| {
-            let Some(timestamp) = with_states(surface, |states| {
-                states
-                    .data_map
-                    .get::<CommitTimerStateUserData>()
-                    .and_then(|timer| timer.borrow_mut().timestamp.take())
-            }) else {
+            let Some(timestamp) = with_states(surface, commit_timing::take_timestamp) else {
                 return;
             };
             let lead = if state.shown_at_once(surface) {
@@ -93,11 +80,7 @@ impl State {
             } else {
                 state.refresh()
             };
-            let left = due_in(
-                Time::<Monotonic>::from(timestamp).into(),
-                Clock::<Monotonic>::new().now().into(),
-                lead,
-            );
+            let left = due_in(timestamp, Clock::<Monotonic>::new().now().into(), lead);
             let Some(left) = left else {
                 return;
             };

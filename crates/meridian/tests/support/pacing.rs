@@ -6,9 +6,12 @@ use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use wayland_client::{
-    Connection, Dispatch, Proxy, QueueHandle,
+    Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle,
+    backend::{WaylandError, protocol::ProtocolError},
     globals::GlobalListContents,
-    protocol::{wl_output::WlOutput, wl_registry, wl_surface::WlSurface},
+    protocol::{
+        wl_compositor::WlCompositor, wl_output::WlOutput, wl_registry, wl_surface::WlSurface,
+    },
 };
 use wayland_protocols::wp::{
     commit_timing::v1::client::{
@@ -91,6 +94,82 @@ pub fn superseded_commit(surface: &WlSurface) -> Shown {
     wait_shown(&mut queue, 1)
 }
 
+fn ended(queue: &mut EventQueue<Shown>) -> Option<ProtocolError> {
+    match queue.roundtrip(&mut Shown::default()) {
+        Err(DispatchError::Backend(WaylandError::Protocol(error))) => Some(error),
+        _ => None,
+    }
+}
+
+/// Gives `surface` two fifo objects: the error that ends its client for
+/// it, if any.
+pub fn two_fifos(surface: &WlSurface) -> Option<ProtocolError> {
+    let _turn = Turns::of(surface).hold();
+    let (globals, mut queue) = beside::<Shown>(surface);
+    let handle = queue.handle();
+    let manager: WpFifoManagerV1 = globals
+        .bind(&handle, 1..=1, ())
+        .expect("wp_fifo_manager_v1");
+    manager.get_fifo(surface, &handle, ());
+    manager.get_fifo(surface, &handle, ());
+    ended(&mut queue)
+}
+
+/// Gives `surface` two commit timers: the error that ends its client for
+/// it, if any.
+pub fn two_timers(surface: &WlSurface) -> Option<ProtocolError> {
+    let _turn = Turns::of(surface).hold();
+    let (globals, mut queue) = beside::<Shown>(surface);
+    let handle = queue.handle();
+    let manager: WpCommitTimingManagerV1 = globals
+        .bind(&handle, 1..=1, ())
+        .expect("wp_commit_timing_manager_v1");
+    manager.get_timer(surface, &handle, ());
+    manager.get_timer(surface, &handle, ());
+    ended(&mut queue)
+}
+
+/// Sets each of `timestamps` (seconds, nanoseconds) on `surface` before
+/// one commit: the error that ends its client for it, if any.
+pub fn timestamps(surface: &WlSurface, timestamps: &[(u64, u32)]) -> Option<ProtocolError> {
+    let _turn = Turns::of(surface).hold();
+    let (globals, mut queue) = beside::<Shown>(surface);
+    let handle = queue.handle();
+    let manager: WpCommitTimingManagerV1 = globals
+        .bind(&handle, 1..=1, ())
+        .expect("wp_commit_timing_manager_v1");
+    let timer = manager.get_timer(surface, &handle, ());
+    for &(seconds, nanoseconds) in timestamps {
+        timer.set_timestamp((seconds >> 32) as u32, seconds as u32, nanoseconds);
+    }
+    surface.commit();
+    let error = ended(&mut queue);
+    timer.destroy();
+    error
+}
+
+/// On the connection of `beside_of`, makes a surface of its own and a fifo
+/// object for it, destroys the surface, sets a barrier if `set_after`,
+/// and destroys the fifo object: the error that ends the client for it,
+/// if any.
+pub fn fifo_outliving_surface(beside_of: &WlSurface, set_after: bool) -> Option<ProtocolError> {
+    let _turn = Turns::of(beside_of).hold();
+    let (globals, mut queue) = beside::<Shown>(beside_of);
+    let handle = queue.handle();
+    let compositor: WlCompositor = globals.bind(&handle, 4..=6, ()).expect("wl_compositor");
+    let manager: WpFifoManagerV1 = globals
+        .bind(&handle, 1..=1, ())
+        .expect("wp_fifo_manager_v1");
+    let surface = compositor.create_surface(&handle, ());
+    let fifo = manager.get_fifo(&surface, &handle, ());
+    surface.destroy();
+    if set_after {
+        fifo.set_barrier();
+    }
+    fifo.destroy();
+    ended(&mut queue)
+}
+
 fn wait_shown(queue: &mut wayland_client::EventQueue<Shown>, count: usize) -> Shown {
     let mut shown = Shown::default();
     let deadline = Instant::now() + PATIENCE;
@@ -162,4 +241,6 @@ ignore_events!(
     WpCommitTimerV1,
     WpPresentation,
     WlOutput,
+    WlCompositor,
+    WlSurface,
 );
