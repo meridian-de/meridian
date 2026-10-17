@@ -63,6 +63,18 @@ const LEAST_DRAG: f64 = 8.0;
 /// over to it.
 const CARRY_WAIT: Duration = Duration::from_millis(600);
 const SHRINK_REACH: f64 = 240.0;
+const CLOSE_LINE: f64 = 0.15;
+const CLOSE_SHRINK: f64 = 0.6;
+/// A window flicked down this fast, in logical pixels a second, is closed
+/// wherever it is let go, when it moved that fast this recently.
+const FLICK_SPEED: f64 = 1200.0;
+const FLICK_RECENT: Duration = Duration::from_millis(80);
+/// How long a window let go to close waits for its app before it goes back.
+const CLOSE_WAIT: Duration = Duration::from_secs(1);
+/// The rim of a window that closes when let go: how wide, and its color,
+/// premultiplied.
+pub const CLOSE_RIM: f64 = 4.0;
+pub const CLOSE_RIM_COLOR: [f32; 4] = [0.85, 0.2, 0.2, 1.0];
 
 #[derive(Debug)]
 pub struct Overview {
@@ -79,6 +91,9 @@ pub struct Overview {
     closer: Option<WindowId>,
     pub close_button: Id,
     pub close_icon: Id,
+    rim: Animated,
+    pub close_rim: Id,
+    closing: Option<(WindowId, Instant)>,
     views: Vec<View>,
     /// Every workspace on every output, along the top of those that have
     /// more than one.
@@ -112,6 +127,19 @@ struct Press {
     from: Option<(WorkspaceId, Rectangle<f64, Logical>)>,
     dragged: Option<Point<f64, Logical>>,
     closing: Option<WindowId>,
+    velocity: Point<f64, Logical>,
+    moved: Instant,
+    line: Option<f64>,
+}
+
+impl Press {
+    fn closes(&self, pointer: Point<f64, Logical>, now: Instant) -> bool {
+        let past = self.line.is_some_and(|line| pointer.y >= line);
+        let flicked = now.saturating_duration_since(self.moved) <= FLICK_RECENT
+            && self.velocity.y >= FLICK_SPEED
+            && self.velocity.y > 2.0 * self.velocity.x.abs();
+        past || flicked
+    }
 }
 
 #[derive(Debug)]
@@ -178,13 +206,41 @@ impl Overview {
         };
         Some(match self.pressed {
             Some(Press {
+                at,
                 window: Some(dragged),
-                from: None,
+                from,
                 dragged: Some(pointer),
+                line,
                 ..
-            }) if dragged == id => self.near_strip(pose, here, pointer),
+            }) if dragged == id => {
+                let pose = if from.is_none() {
+                    self.near_strip(pose, here, pointer)
+                } else {
+                    pose
+                };
+                toward_close(pose, at, pointer, line)
+            }
             _ => pose,
         })
+    }
+
+    /// How far the red rim shows around a window at `now`: the one dragged,
+    /// or the one let go to close.
+    pub fn close_rim(&self, id: WindowId, now: Instant) -> f32 {
+        let marked =
+            self.dragged() == Some(id) || self.closing.is_some_and(|(closing, _)| closing == id);
+        if marked {
+            self.rim.value(now).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        }
+    }
+
+    fn mark_closing(&mut self, shown: bool, speed: f64, now: Instant) {
+        let to = if shown { 1.0 } else { 0.0 };
+        if (self.rim.target() - to).abs() > f64::EPSILON {
+            self.rim = self.rim.toward(to, Spring::QUICK.at_speed(speed), now);
+        }
     }
 
     fn place_pose(&self, place: &Place, now: Instant, here: Pose, carried: bool) -> Pose {
@@ -366,6 +422,8 @@ impl Overview {
             || self.views.iter().any(|view| view.moving(now))
             || self.places.iter().any(|place| !place.motion.done(now))
             || self.flights.iter().any(|flight| !flight.motion.done(now))
+            || !self.rim.done(now)
+            || self.closing.is_some()
     }
 
     /// Whether it has closed and every window is back.
@@ -533,6 +591,9 @@ impl State {
             closer: None,
             close_button: Id::new(),
             close_icon: Id::new(),
+            rim: Animated::at(0.0),
+            close_rim: Id::new(),
+            closing: None,
             views: Vec::new(),
             strip: Vec::new(),
             flights: Vec::new(),
@@ -576,6 +637,8 @@ impl State {
         overview.flights.clear();
         overview.waiting = None;
         overview.riding = None;
+        overview.closing = None;
+        overview.rim = Animated::at(0.0);
         let searching = overview.search.active;
         overview.search.withdraw(now, speed);
         overview.shown = overview
@@ -607,6 +670,13 @@ impl State {
         overview.places.retain(|place| place.id != id);
         overview.flights.retain(|flight| flight.id != id);
         overview.closer.take_if(|&mut closer| closer == id);
+        if overview
+            .closing
+            .take_if(|&mut (closing, _)| closing == id)
+            .is_some()
+        {
+            overview.rim = Animated::at(0.0);
+        }
         let selected = overview.selected.take().filter(|&selected| selected != id);
         self.lay_out_overview();
         self.select(selected);
@@ -780,6 +850,8 @@ impl State {
     }
 
     pub(crate) fn overview_hover(&mut self, point: Point<f64, Logical>) {
+        let line = self.close_line(point);
+        let speed = self.overview_speed();
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
         };
@@ -812,6 +884,16 @@ impl State {
                     });
                 }
                 press.dragged = Some(point);
+                press.line = line;
+                let now = Instant::now();
+                let elapsed = now.saturating_duration_since(press.moved).as_secs_f64();
+                if elapsed > 0.0 {
+                    let velocity = (point - last).downscale(elapsed);
+                    press.velocity = (press.velocity + velocity).downscale(2.0);
+                    press.moved = now;
+                }
+                let past = line.is_some_and(|line| point.y >= line);
+                overview.mark_closing(past, speed, now);
                 let by = point - last;
                 // Taken out of a picture, the window shown is the picture
                 // carried, even when it has a place of its own too.
@@ -821,7 +903,6 @@ impl State {
                     overview.places[index].motion.shift(by);
                 }
                 // Held over a card at the side, it waits there to slide over.
-                let now = Instant::now();
                 let over = overview.peek_at(point, now);
                 if over != overview.waiting.map(|(workspace, _)| workspace) {
                     overview.waiting = over.map(|workspace| (workspace, now));
@@ -858,9 +939,12 @@ impl State {
     /// not reach the window chosen. A window dragged onto a workspace goes
     /// there; dragged out of a workspace's picture, it comes to the one shown
     /// anywhere else, and from the one shown it goes back to its place.
+    /// Let go near the bottom of the display, or flicked down, it closes.
     pub(crate) fn overview_button(&mut self, pressed: bool) {
         let point = self.shell.pointer;
         let now = Instant::now();
+        let line = self.close_line(point);
+        let speed = self.overview_speed();
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
         };
@@ -895,6 +979,9 @@ impl State {
                 from: pictured.map(|(_, workspace, at)| (workspace, at)),
                 dragged: None,
                 closing,
+                velocity: Point::default(),
+                moved: now,
+                line,
             });
             return;
         }
@@ -920,6 +1007,13 @@ impl State {
             }
             return;
         }
+        if let (Some(id), Some(_)) = (press.window, press.dragged)
+            && press.closes(point, now)
+        {
+            self.close_dragged(id, carried);
+            return;
+        }
+        overview.mark_closing(false, speed, now);
         match (press.window, press.dragged, workspace) {
             (Some(id), Some(_), _) => {
                 let from = press.from.map(|(from, _)| from);
@@ -1012,6 +1106,52 @@ impl State {
         } else if let Some(carried) = carried.filter(|_| !in_view) {
             self.fly_into_picture(id, target, carried);
         }
+    }
+
+    fn close_dragged(&mut self, id: WindowId, carried: Option<Pose>) {
+        let now = Instant::now();
+        let speed = self.overview_speed();
+        if let Some(overview) = self.shell.overview.as_mut() {
+            overview.flights.retain(|flight| flight.id != id);
+            if let Some(carried) = carried {
+                overview.flights.push(Flight {
+                    id,
+                    motion: Motion::new(Kind::Spread, carried, Some(carried), now, f64::INFINITY),
+                    carried: true,
+                });
+            }
+            overview.closing = Some((id, now));
+            overview.mark_closing(true, speed, now);
+        }
+        self.close(id);
+    }
+
+    fn back_from_closing(&mut self, now: Instant) {
+        let speed = self.overview_speed();
+        let Some(overview) = self.shell.overview.as_mut() else {
+            return;
+        };
+        let Some((id, since)) = overview.closing else {
+            return;
+        };
+        if now.saturating_duration_since(since) < CLOSE_WAIT {
+            return;
+        }
+        overview.closing = None;
+        overview.mark_closing(false, speed, now);
+        // Laid out again, it goes to its place from where it is held.
+        for flight in &mut overview.flights {
+            if flight.id == id {
+                flight.carried = false;
+            }
+        }
+        let selected = overview.selected;
+        self.spread_again(selected);
+    }
+
+    fn close_line(&self, point: Point<f64, Logical>) -> Option<f64> {
+        let area = output_area(&self.output_at(point)?).to_f64();
+        Some(area.loc.y + area.size.h * (1.0 - CLOSE_LINE))
     }
 
     fn grow_into_place(&mut self, id: WindowId) {
@@ -1144,6 +1284,7 @@ impl State {
             self.overview_workspace(workspace);
         }
         self.ride(now);
+        self.back_from_closing(now);
         if let Some(overview) = self.shell.overview.as_mut()
             && overview.landing(now).is_none()
         {
@@ -1543,7 +1684,26 @@ fn workspace_stamp(
     }
     hasher.finish()
 }
-/// Where the close button of a window shown in `frame` is.
+fn toward_close(
+    pose: Pose,
+    at: Point<f64, Logical>,
+    pointer: Point<f64, Logical>,
+    line: Option<f64>,
+) -> Pose {
+    let Some(line) = line.filter(|&line| line > at.y) else {
+        return pose;
+    };
+    let near = ((pointer.y - at.y) / (line - at.y)).clamp(0.0, 1.0);
+    let scale = 1.0 - (1.0 - CLOSE_SHRINK) * near;
+    Pose {
+        frame: Rectangle::new(
+            pointer + (pose.frame.loc - pointer).upscale(scale),
+            pose.frame.size.upscale(scale),
+        ),
+        ..pose
+    }
+}
+
 pub fn close_button(frame: Rectangle<f64, Logical>) -> Rectangle<f64, Logical> {
     let middle = Point::from((frame.loc.x + frame.size.w, frame.loc.y));
     Rectangle::new(

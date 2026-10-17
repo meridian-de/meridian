@@ -1054,6 +1054,10 @@ impl<'a> Painter<'a> {
         if overview.closer() == Some(window.id) {
             self.overview_close_button(overview, pose);
         }
+        let rim = overview.close_rim(window.id, self.now);
+        if rim > 0.0 {
+            self.overview_close_rim(overview, pose, window.frame().size.w, rim);
+        }
         self.window(window, pose, dimmed);
         self.overview_highlight(overview, selected);
     }
@@ -1087,6 +1091,30 @@ impl<'a> Painter<'a> {
             Radii::all(overview::CLOSE_SIZE / 2.0),
             alpha,
         ));
+    }
+
+    fn overview_close_rim(&mut self, overview: &Overview, pose: Pose, width: i32, alpha: f32) {
+        let scale = if width > 0 {
+            pose.frame.size.w / f64::from(width)
+        } else {
+            1.0
+        };
+        let reach = Point::from((overview::CLOSE_RIM, overview::CLOSE_RIM));
+        let area = Rectangle::new(
+            pose.frame.loc - self.place.origin.to_f64() - reach,
+            pose.frame.size + reach.to_size().upscale(2.0),
+        );
+        let radius = f64::from(CORNER_RADIUS) * scale * pose.round + overview::CLOSE_RIM;
+        self.shape(
+            RoundedRect::new(
+                overview.close_rim,
+                area,
+                overview::CLOSE_RIM_COLOR,
+                Radii::all(radius),
+                alpha * pose.alpha,
+            )
+            .hollowed([overview::CLOSE_RIM; 4]),
+        );
     }
 
     fn overview_highlight(&mut self, overview: &Overview, selected: Option<(WindowId, Pose, f64)>) {

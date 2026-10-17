@@ -873,7 +873,8 @@ fn a_window_dropped_elsewhere_goes_back() {
     overview.open();
     let red = overview.window("red").id;
     let before = overview.place(red);
-    overview.session.drag(before.center(), (20, 620));
+    // Above the line near the bottom past which it closes.
+    overview.session.drag(before.center(), (20, 500));
     overview.session.settle();
     assert_eq!(overview.place(red), before);
     assert!(overview.active(), "still open");
@@ -2560,4 +2561,149 @@ fn a_window_dropped_on_the_picture_of_a_card_at_the_side_grows_in_its_place_in_t
         "red came from above: {seen:?}"
     );
     assert_eq!(workspaces(&overview.session), (3, 1));
+}
+
+fn point_to(session: &Session, (x, y): (i32, i32)) {
+    session.request(Request::Pointer(PointerAction::MoveTo {
+        x: f64::from(x),
+        y: f64::from(y),
+    }));
+}
+
+fn drag_green_down(overview: &Overview, y: i32) -> (i32, i32) {
+    let green = overview.window("green").id;
+    let start = overview.place(green).center();
+    point_to(&overview.session, start);
+    overview
+        .session
+        .request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+    point_to(&overview.session, (start.0, start.1 + 20));
+    point_to(&overview.session, (start.0, y));
+    // Held still, it is let go without a flick.
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    overview.session.settle();
+    start
+}
+
+fn closed(overview: &Overview, name: &str) -> bool {
+    let id = overview.window(name).id;
+    overview
+        .session
+        .windows()
+        .iter()
+        .all(|window| window.id != id)
+}
+
+#[test]
+fn a_window_dragged_down_past_the_line_closes_let_go() {
+    let overview = Overview::start(false);
+    overview.open();
+    let height = overview.session.size.1;
+    drag_green_down(&overview, height - 20);
+    overview
+        .session
+        .request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+    wait_until(|| closed(&overview, "green"), "green closed");
+    assert!(overview.active());
+}
+
+#[test]
+fn a_window_let_go_above_the_line_goes_back_to_its_place() {
+    let overview = Overview::start(false);
+    overview.open();
+    let green = overview.window("green").id;
+    let place = overview.place(green);
+    let height = overview.session.size.1;
+    drag_green_down(&overview, height * 3 / 4);
+    overview
+        .session
+        .request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+    overview.session.settle();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(!closed(&overview, "green"));
+    assert_eq!(overview.place(green), place);
+}
+
+#[test]
+fn a_window_dragged_down_shrinks_and_past_the_line_shows_a_red_rim() {
+    let overview = Overview::start(false);
+    overview.open();
+    let green = overview.window("green").id;
+    let place = overview.place(green);
+    let height = overview.session.size.1;
+    let (x, _) = drag_green_down(&overview, height - 20);
+    let shot = overview.session.screenshot();
+    let row = height - 20;
+    let wide = (0..overview.session.size.0)
+        .filter(|&x| close_to(shot.pixel(x, row), rgb(WINDOWS[1].1)))
+        .count();
+    let wide = i32::try_from(wide).unwrap();
+    assert!(
+        (place.width * 5 / 10..place.width * 7 / 10).contains(&wide),
+        "{wide} wide of {}",
+        place.width
+    );
+    // Shrunk about the pointer, its left edge is three fifths as far from
+    // it, the rim just outside.
+    let left = x - (x - place.x) * 3 / 5;
+    let rim = shot.pixel(left - 3, row);
+    assert!(close_to(rim, [217, 51, 51]), "{rim:?} beside it");
+    overview
+        .session
+        .request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+}
+
+#[test]
+fn a_window_flicked_down_closes_above_the_line() {
+    let overview = Overview::start(false);
+    overview.open();
+    let green = overview.window("green").id;
+    let (x, y) = overview.place(green).center();
+    point_to(&overview.session, (x, y));
+    overview
+        .session
+        .request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+    for step in 1..=4 {
+        point_to(&overview.session, (x, y + 15 * step));
+    }
+    overview
+        .session
+        .request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+    wait_until(|| closed(&overview, "green"), "green closed by the flick");
+}
+
+#[test]
+fn a_window_its_app_keeps_open_goes_back_to_its_place() {
+    let overview = Overview::start(false);
+    let (_client, kept) = overview
+        .session
+        .open_window(Solid::new("kept", 0xE0E0E0).size(300, 200).staying_open());
+    overview.session.settle();
+    overview.open();
+    let place = overview.place(kept.id);
+    let (x, y) = place.center();
+    point_to(&overview.session, (x, y));
+    overview
+        .session
+        .request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+    point_to(&overview.session, (x, y + 20));
+    point_to(&overview.session, (x, overview.session.size.1 - 10));
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    overview
+        .session
+        .request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+    // Settling would wait out the hold.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert_ne!(
+        overview.session.screenshot().pixel(x, y),
+        [0xE0, 0xE0, 0xE0],
+        "held where it was let go while its app is asked"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(1300));
+    overview.session.settle();
+    assert_eq!(overview.place(kept.id), place);
+    assert!(close_to(
+        overview.session.screenshot().pixel(x, y),
+        [0xE0, 0xE0, 0xE0]
+    ));
 }

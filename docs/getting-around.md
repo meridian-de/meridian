@@ -67,6 +67,11 @@ side, and a strip of the display's workspaces. Click a window to go to it, drag
 it onto another workspace to move it there, or start typing to search. Three
 fingers down, Super+S again or Escape leaves it.
 
+A window dragged down shrinks as it goes, and near the bottom of the display
+its border turns red: let go there, or flick it down from anywhere, and it is
+closed as its close button would. An app that asks first, to save something,
+keeps it, and the window goes back to its place.
+
 Settings > Behaviour decides whether the overview hides the panel or the dock,
 whether it shows the desktop's icons, and whether the hot corner opens it.
 

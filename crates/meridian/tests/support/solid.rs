@@ -149,6 +149,8 @@ pub struct Solid {
     /// maximized, fullscreen, tiled or resized by hand. Otherwise it keeps
     /// the size it has, as some toolkits do.
     pub held_sizes_only: bool,
+    /// Asked to close, stays open, as an app with something to save does.
+    pub stays_open: bool,
     /// A key pressed is its own maximize button, as Wine's frame has: told
     /// it is maximized, it takes its own size back and asks to be put back;
     /// otherwise it grows past the output by itself and asks to be
@@ -392,6 +394,7 @@ impl Solid {
             resizing: Vec::new(),
             own_size: false,
             held_sizes_only: false,
+            stays_open: false,
             own_maximize: false,
             overhang: None,
             modal: false,
@@ -654,6 +657,11 @@ impl Solid {
 
     pub fn taking_only_held_sizes(mut self) -> Self {
         self.held_sizes_only = true;
+        self
+    }
+
+    pub fn staying_open(mut self) -> Self {
+        self.stays_open = true;
         self
     }
 
@@ -2017,6 +2025,7 @@ impl Dispatch<xdg_toplevel::XdgToplevel, usize> for Client {
                     client.windows[index].configured = Some((width, height));
                 }
             }
+            xdg_toplevel::Event::Close if client.options.stays_open => {}
             xdg_toplevel::Event::Close => {
                 let window = &mut client.windows[index];
                 if let Role::Toplevel {
