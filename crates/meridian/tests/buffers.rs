@@ -10,7 +10,7 @@ use std::{
 use meridian::control::Request;
 use meridian_kms::drm::{self, control::Device as _};
 use support::{
-    Decorations, Heard, RED, Session, Solid, assert_color, close_to,
+    BLUE, Decorations, Heard, RED, Session, Solid, assert_color, close_to,
     dmabuf::{self, ARGB8888, LINEAR, Outcome},
     pixel,
     shm::{self, Asked},
@@ -468,6 +468,81 @@ fn a_buffer_in_memory_whose_rows_are_padded_shows_none_of_the_padding() {
     for (x, y) in [(14, 2), (8, 8), (1, 14), (14, 14)] {
         assert_color(&shot, (window.x + x, window.y + y), RED);
     }
+}
+
+const RED_ARGB: [u8; 4] = [0, 0, 0xFF, 0xFF];
+const BLUE_ARGB: [u8; 4] = [0xFF, 0, 0, 0xFF];
+
+fn wide_window(session: &Session) -> (Running, meridian::control::WindowInfo, WlSurface) {
+    let (client, window) = session.open_window(
+        Solid::new("wide", 0x00FF00)
+            .decorations(Decorations::Client)
+            .size(900, 600)
+            .with_input(),
+    );
+    let surface = surface(&client);
+    session.settle();
+    (client, window, surface)
+}
+
+#[test]
+fn a_large_buffer_in_memory_shown_is_read_ahead_whole_and_then_where_it_changed() {
+    let folder = tempfile::tempdir().unwrap();
+    let log = folder.path().join("pacing");
+    let session = Session::configured(|config| config.pacing_log = Some(log.clone()));
+    let lines = || std::fs::read_to_string(&log).unwrap();
+    for desync in [false, true] {
+        let (_client, window, surface) = wide_window(&session);
+        let at = |x, y| (window.x + x, window.y + y);
+        let before = lines().lines().count();
+        let mut canvas = shm::canvas(&surface, (1024, 512), RED_ARGB, desync);
+        let read = format!(" surface={}", canvas.surface_id());
+        let reads = || {
+            lines()
+                .lines()
+                .skip(before)
+                .filter(|line| line.starts_with("read ") && line.ends_with(&read))
+                .count()
+        };
+        session.settle();
+        assert_eq!(reads(), 0, "a buffer never drawn read ahead");
+        canvas.paint((0, 0, 1024, 512), BLUE_ARGB);
+        session.settle();
+        assert_color(&session.screenshot(), at(8, 400), BLUE);
+        canvas.paint((0, 0, 1024, 300), RED_ARGB);
+        session.settle();
+        let shot = session.screenshot();
+        assert_color(&shot, at(8, 8), RED);
+        assert_color(&shot, at(8, 400), BLUE);
+        assert_eq!(reads(), 2, "desync: {desync}");
+    }
+}
+
+#[test]
+fn a_large_buffer_in_memory_made_another_size_shows_whole() {
+    let session = Session::start();
+    let (_client, window, surface) = wide_window(&session);
+    let mut canvas = shm::canvas(&surface, (1024, 512), RED_ARGB, false);
+    session.settle();
+    canvas.resize((800, 560), BLUE_ARGB);
+    session.settle();
+    let shot = session.screenshot();
+    for (x, y) in [(8, 8), (700, 8), (8, 500), (700, 500)] {
+        assert_color(&shot, (window.x + x, window.y + y), BLUE);
+    }
+}
+
+#[test]
+fn a_large_buffer_whose_file_is_cut_under_it_ends_its_client() {
+    let session = Session::start();
+    let (_client, _window, surface) = green_window(&session);
+    let mut canvas = shm::canvas(&surface, (1024, 512), RED_ARGB, false);
+    canvas.cut();
+    let error = canvas.ended().expect("the client ended");
+    assert_eq!(
+        (error.object_interface.as_str(), error.code),
+        ("wl_buffer", 2)
+    );
 }
 
 fn ended(outcome: &Outcome) -> Option<u32> {

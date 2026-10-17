@@ -24,12 +24,15 @@ use wayland_server::{
     },
 };
 
+pub use self::ahead::{Ahead, Read, ReadAhead, Reader, take_read_ahead};
 use crate::{
     buffers::Refused,
     dispatch::{Binds, Requests},
     geometry::{Buffer, Size},
     state::State,
 };
+
+mod ahead;
 
 const VERSION: u32 = 2;
 
@@ -132,9 +135,13 @@ impl ShmBuffer {
         self.stride
     }
 
-    /// Its pixels, rows `stride` bytes apart, as read from the file.
-    pub fn pixels(&self) -> impl Pixels + '_ {
-        Reading(self)
+    /// Its pixels, rows `stride` bytes apart, as read from the file, on
+    /// any thread.
+    pub fn pixels(&self) -> Reading {
+        Reading {
+            pool: Arc::clone(&self.pool),
+            offset: self.offset,
+        }
     }
 
     /// Writes `rows`, each at the start of the row it is numbered.
@@ -173,15 +180,19 @@ pub fn refuse(buffer: &WlBuffer, error: &VulkanError) {
     );
 }
 
-struct Reading<'a>(&'a ShmBuffer);
+/// A buffer's pixels: its pool, and where in the pool's file it starts.
+pub struct Reading {
+    pool: Arc<Pool>,
+    offset: usize,
+}
 
-impl Pixels for Reading<'_> {
+impl Pixels for Reading {
     fn read(&mut self, rows: &mut [Row<'_>]) -> Result<(), VulkanError> {
         rows.sort_unstable_by_key(|row| row.offset);
-        let file = self.0.pool.file();
+        let file = self.pool.file();
         let mut rows = rows.iter_mut().peekable();
         while let Some(first) = rows.next() {
-            let at = self.0.offset + first.offset;
+            let at = self.offset + first.offset;
             let mut end = first.offset + first.bytes.len();
             let mut slices = vec![IoSliceMut::new(first.bytes)];
             // Rows one after the other in the file are read in one call.

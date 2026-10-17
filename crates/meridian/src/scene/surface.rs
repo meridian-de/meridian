@@ -13,7 +13,8 @@ use std::{
     cell::RefCell,
     os::fd::{AsFd, BorrowedFd, OwnedFd},
     rc::Rc,
-    time::Duration,
+    sync::Arc,
+    time::{Duration, Instant},
 };
 
 use meridian_vulkan::{self as vulkan, Region, Renderer, Texture, VulkanError};
@@ -121,6 +122,8 @@ struct State {
     opaque: Vec<Rectangle<i32, Logical>>,
     history: Rc<History>,
     memory: Option<(Texture, u64)>,
+    ahead: Option<Arc<shm::Ahead>>,
+    drawn: Option<Instant>,
     imported: Vec<(WeakDmabuf, Texture)>,
 }
 
@@ -138,6 +141,8 @@ impl State {
             opaque: Vec::new(),
             history: Rc::new(History::default()),
             memory: None,
+            ahead: None,
+            drawn: None,
             imported: Vec::new(),
         }
     }
@@ -148,6 +153,7 @@ impl State {
         self.view = None;
         self.opaque.clear();
         self.memory = None;
+        self.ahead = None;
         self.imported.clear();
     }
 
@@ -161,6 +167,7 @@ impl State {
         let new_buffer = match attributes.buffer.take() {
             Some(BufferAssignment::NewBuffer(buffer)) => {
                 let release = syncobj::take_release(states);
+                self.ahead = shm::take_read_ahead(states);
                 let Some((kind, size, alpha)) = kind_of(&buffer) else {
                     warn!("a client attached a buffer that cannot be shown");
                     self.unmap();
@@ -214,6 +221,7 @@ impl State {
     }
 
     fn texture(&mut self, renderer: &mut Renderer) -> Result<Option<Texture>, VulkanError> {
+        self.drawn = Some(Instant::now());
         match &self.kind {
             Some(Kind::Memory) => {
                 let count = self.history.count();
@@ -231,7 +239,15 @@ impl State {
                     .as_ref()
                     .and_then(|(_, uploaded)| self.history.since(*uploaded));
                 let reused = self.memory.take().map(|(texture, _)| texture);
-                let texture = copy_memory(renderer, &attached.buffer, reused, changed)?;
+                let read = self
+                    .ahead
+                    .take()
+                    .and_then(|ahead| ahead.take(&attached.buffer))
+                    .filter(|read| read.makes(reused.as_ref(), changed.as_deref()));
+                let texture = match read {
+                    Some(read) => copy_read(renderer, read, reused)?,
+                    None => copy_memory(renderer, &attached.buffer, reused, changed)?,
+                };
                 // Copied: the client may draw into it again.
                 drop(attached);
                 self.memory = texture.clone().map(|texture| (texture, count));
@@ -344,6 +360,19 @@ fn copy_memory(
             Ok(None)
         }
         Err(error) => Err(error),
+    }
+}
+
+fn copy_read(
+    renderer: &mut Renderer,
+    read: shm::Read,
+    reused: Option<Texture>,
+) -> Result<Option<Texture>, VulkanError> {
+    match reused.filter(|texture| read.staged.fits(texture)) {
+        Some(texture) => renderer
+            .upload_staged(&texture, read.staged)
+            .map(|()| Some(texture)),
+        None => renderer.import_staged(read.staged, false).map(Some),
     }
 }
 
@@ -514,6 +543,16 @@ pub fn frame_done(surface: &WlSurface, time: Duration) {
         },
         |_, _, ()| true,
     );
+}
+
+/// Whether a frame drew what a surface shows since `since`; from its
+/// states.
+pub fn drawn_since(states: &SurfaceData, since: Instant) -> bool {
+    states
+        .data_map
+        .get::<Kept>()
+        .and_then(|state| state.borrow().drawn)
+        .is_some_and(|drawn| drawn >= since)
 }
 
 /// Whether what a surface shows hides all of `rect`, in its own

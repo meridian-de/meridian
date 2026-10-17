@@ -110,6 +110,7 @@ parts! {
     icon: crate::toplevels::icon::IconState,
     layer: crate::layers::shell::Asked,
     presentation: crate::presentation::Feedbacks,
+    read_ahead: crate::shm::ReadAhead,
     release: crate::syncobj::Committed,
     tearing: crate::tearing::Hint,
     viewport: crate::viewporter::Viewport,

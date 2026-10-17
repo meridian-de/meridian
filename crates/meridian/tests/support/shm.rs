@@ -267,3 +267,121 @@ ignore_events!(
     WlSubsurface,
     WlSurface,
 );
+
+/// A subsurface showing large buffers in shared memory in ARGB8888, painted
+/// whole and in parts, its parent committed with each: kept while held.
+pub struct Canvas {
+    surface: WlSurface,
+    _subsurface: WlSubsurface,
+    parent: WlSurface,
+    shm: WlShm,
+    queue: EventQueue<Making>,
+    size: (i32, i32),
+    pixels: Vec<u8>,
+    buffers: Vec<WlBuffer>,
+}
+
+/// On the connection of `parent`, a subsurface of it at its corner, `size`
+/// large, every pixel `pixel`; synchronized to its parent unless `desync`.
+pub fn canvas(parent: &WlSurface, size: (i32, i32), pixel: [u8; 4], desync: bool) -> Canvas {
+    let mut canvas = {
+        let _turn = Turns::of(parent).hold();
+        let (globals, queue) = beside::<Making>(parent);
+        let handle = queue.handle();
+        let compositor: WlCompositor = globals.bind(&handle, 4..=6, ()).expect("wl_compositor");
+        let subcompositor: WlSubcompositor =
+            globals.bind(&handle, 1..=1, ()).expect("wl_subcompositor");
+        let surface = compositor.create_surface(&handle, ());
+        let subsurface = subcompositor.get_subsurface(&surface, parent, &handle, ());
+        if desync {
+            subsurface.set_desync();
+        }
+        Canvas {
+            surface,
+            _subsurface: subsurface,
+            parent: parent.clone(),
+            shm: shm(&globals, &handle),
+            queue,
+            size: (0, 0),
+            pixels: Vec::new(),
+            buffers: Vec::new(),
+        }
+    };
+    canvas.resize(size, pixel);
+    canvas
+}
+
+impl Canvas {
+    /// Paints `area`, x, y, width and height, `pixel`, saying that only it
+    /// changed.
+    pub fn paint(&mut self, (x, y, width, height): (i32, i32, i32, i32), pixel: [u8; 4]) {
+        let stride = self.size.0 as usize * 4;
+        for row in y..y + height {
+            let start = row as usize * stride + x as usize * 4;
+            self.pixels[start..start + width as usize * 4]
+                .copy_from_slice(&pixel.repeat(width as usize));
+        }
+        self.show((x, y, width, height), false);
+    }
+
+    /// Makes it `size` large, every pixel `pixel`.
+    pub fn resize(&mut self, size: (i32, i32), pixel: [u8; 4]) {
+        self.size = size;
+        self.pixels = pixel.repeat((size.0 * size.1) as usize);
+        self.show((0, 0, size.0, size.1), false);
+    }
+
+    /// Shows it all again in a buffer whose file is cut to nothing under it.
+    pub fn cut(&mut self) {
+        self.show((0, 0, self.size.0, self.size.1), true);
+    }
+
+    fn show(&mut self, (x, y, width, height): (i32, i32, i32, i32), cut: bool) {
+        let _turn = Turns::of(&self.parent).hold();
+        let handle = self.queue.handle();
+        let mut file = tempfile::tempfile().expect("a file for the pool");
+        file.write_all(&self.pixels).expect("room for the pool");
+        let (across, down) = self.size;
+        let pool = self
+            .shm
+            .create_pool(file.as_fd(), across * down * 4, &handle, ());
+        let buffer = pool.create_buffer(
+            0,
+            across,
+            down,
+            across * 4,
+            wl_shm::Format::Argb8888,
+            &handle,
+            (),
+        );
+        pool.destroy();
+        if cut {
+            file.set_len(0).expect("the file cut");
+        }
+        self.surface.attach(Some(&buffer), 0, 0);
+        self.surface.damage_buffer(x, y, width, height);
+        self.surface.commit();
+        self.parent.commit();
+        self.buffers.push(buffer);
+        self.queue
+            .roundtrip(&mut Making)
+            .expect("the subsurface committed");
+    }
+
+    /// The number its surface goes by on its connection.
+    pub fn surface_id(&self) -> u32 {
+        self.surface.id().protocol_id()
+    }
+
+    /// The error that ends the client within a few seconds, if any.
+    pub fn ended(&mut self) -> Option<ProtocolError> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if let Some(error) = ended(&mut self.queue) {
+                return Some(error);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        None
+    }
+}

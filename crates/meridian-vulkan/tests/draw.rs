@@ -308,6 +308,84 @@ fn an_upload_changes_only_its_region() {
 }
 
 #[test]
+fn pixels_read_on_another_thread_make_a_texture_and_change_its_region() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (16, 8);
+    let stager = renderer.stager();
+    let whole = std::thread::spawn(move || {
+        stager.stage(
+            &mut pattern_bytes(size).as_slice(),
+            ABGR,
+            size,
+            16 * 4,
+            &[region(size)],
+        )
+    })
+    .join()
+    .expect("the thread reads")
+    .expect("the pixels are read");
+    assert!(whole.whole());
+    let texture = renderer
+        .import_staged(whole, false)
+        .expect("the pixels are taken in");
+    let stager = renderer.stager();
+    let part = std::thread::spawn(move || {
+        let white = vec![0xff; 16 * 8 * 4];
+        let area = Region {
+            x: 2,
+            y: 3,
+            width: 4,
+            height: 2,
+        };
+        stager.stage(&mut white.as_slice(), ABGR, size, 16 * 4, &[area])
+    })
+    .join()
+    .expect("the thread reads")
+    .expect("the pixels are read");
+    assert!(!part.whole());
+    assert!(part.fits(&texture));
+    renderer
+        .upload_staged(&texture, part)
+        .expect("the region is uploaded");
+    let pixels = read(&mut renderer, &texture);
+    assert_eq!(pixel(&pixels, 16, (2, 3)), [0xff; 4]);
+    assert_eq!(pixel(&pixels, 16, (5, 4)), [0xff; 4]);
+    assert_eq!(pixel(&pixels, 16, (6, 4)), pattern(6, 4));
+    assert_eq!(pixel(&pixels, 16, (0, 0)), pattern(0, 0));
+}
+
+#[test]
+fn pixels_read_for_another_texture_or_in_part_are_refused() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (16, 8);
+    let stage = |area: Region| {
+        renderer
+            .stager()
+            .stage(
+                &mut pattern_bytes(size).as_slice(),
+                ABGR,
+                size,
+                16 * 4,
+                &[area],
+            )
+            .expect("the pixels are read")
+    };
+    let part = stage(Region {
+        x: 0,
+        y: 0,
+        width: 4,
+        height: 4,
+    });
+    let whole = stage(region(size));
+    assert!(renderer.import_staged(part, false).is_err());
+    let smaller = renderer.create_texture(ABGR, (8, 8)).expect("a texture");
+    assert!(!whole.fits(&smaller));
+    assert!(renderer.upload_staged(&smaller, whole).is_err());
+}
+
+#[test]
 fn a_padded_target_is_drawn_into_and_samples_opaque() {
     let gpu = gpu();
     let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");

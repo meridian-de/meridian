@@ -21,6 +21,7 @@ use crate::{
 impl State {
     pub(crate) fn new_surface(&mut self, surface: &WlSurface) {
         Self::wait_for_buffers_drawn(surface);
+        Self::read_buffers_ahead(surface);
         Self::time_commits(surface);
         if self.backend.logs_pacing() {
             note_sent(surface);

@@ -175,6 +175,9 @@ pub struct State {
     pub desktop_icons: DesktopIcons,
     /// Where pictures are handed back once loaded.
     pub pictures: channel::Sender<(String, Option<Arc<Picture>>)>,
+    /// Where large buffers in memory are read as they are committed; none
+    /// where they are read as frames are drawn.
+    pub shm_reader: Option<crate::shm::Reader>,
 
     pub shortcut_inhibitors: Vec<ZwpKeyboardShortcutsInhibitorV1>,
     pub tablets: Tablets,
@@ -680,6 +683,7 @@ impl State {
                 Priority::start(places, bus)
             }),
             pictures,
+            shm_reader: crate::shm::Reader::start(&handle),
         };
         // Before the time limit realtime priority comes with, which what the
         // spawner starts is to be without.

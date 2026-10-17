@@ -23,7 +23,8 @@ pub use image::{
 pub use pipeline::Standard;
 pub use pixels::{Pixels, Row};
 pub use renderer::{
-    DmabufFormat, Ended, Fenced, Filter, Readback, Region, Renderer, Texture, wait_for,
+    DmabufFormat, Ended, Fenced, Filter, Readback, Region, Renderer, Staged, Stager, Texture,
+    wait_for,
 };
 pub use shader::{Params, Shader, put, put_mat3};
 pub use sync::{Access, export_sync_file, import_sync_file, signalled_at};
