@@ -123,6 +123,11 @@ impl Pane {
                 Draw::effect(&glass_inside::SHADER, &params, input(inside)),
             );
             element.alpha = self.shape.opacity;
+            // What is behind is drawn on the wallpaper's color, so its
+            // blur hides all under it.
+            if self.shape.opacity >= 1.0 {
+                element.opaque = vec![inside];
+            }
             element
         });
         [rimmed].into_iter().chain(inside).collect()
