@@ -4,8 +4,10 @@
 //! (viewporter) as at scales between whole ones (fractional-scale), and when
 //! it was shown (presentation-time).
 
+use std::os::fd::OwnedFd;
+
 use smithay::{
-    backend::{allocator::dmabuf::Dmabuf, drm::DrmDeviceFd},
+    backend::allocator::dmabuf::Dmabuf,
     reexports::{
         calloop::{EventSource, Interest},
         wayland_server::{Client, DisplayHandle, Resource, protocol::wl_surface::WlSurface},
@@ -16,28 +18,23 @@ use smithay::{
             add_pre_commit_hook, with_states,
         },
         dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier, get_dmabuf},
-        drm_syncobj::{
-            DrmSyncobjCachedState, DrmSyncobjHandler, DrmSyncobjState, supports_syncobj_eventfd,
-        },
         single_pixel_buffer::SinglePixelBufferState,
     },
 };
-use tracing::warn;
 
-use crate::{backend::Gpu, state::State};
+use crate::{backend::Gpu, state::State, syncobj};
 
 #[derive(Debug)]
 pub struct Buffers {
     dmabuf: DmabufState,
     _dmabuf_global: DmabufGlobal,
-    syncobj: Option<DrmSyncobjState>,
     _single_pixel: SinglePixelBufferState,
 }
 
 impl Buffers {
     /// Explicit sync is offered with `syncobj_device` to import timelines
     /// on, when it can wait for them.
-    pub fn new(display: &DisplayHandle, gpu: &Gpu, syncobj_device: Option<DrmDeviceFd>) -> Self {
+    pub fn new(display: &DisplayHandle, gpu: &Gpu, syncobj_device: Option<OwnedFd>) -> Self {
         let mut dmabuf = DmabufState::new();
         let global = match gpu.dmabuf_feedback() {
             Some(feedback) => {
@@ -45,32 +42,28 @@ impl Buffers {
             }
             None => dmabuf.create_global::<State>(display, gpu.dmabuf_formats()),
         };
-        let syncobj = syncobj_device
-            .filter(supports_syncobj_eventfd)
-            .map(|device| DrmSyncobjState::new::<State>(display, device));
+        if let Some(device) = syncobj_device {
+            syncobj::create_global(display, device);
+        }
         crate::viewporter::create_global(display);
         crate::scales::fractional::create_global(display);
         crate::presentation::create_global(display);
         Self {
             dmabuf,
             _dmabuf_global: global,
-            syncobj,
             _single_pixel: SinglePixelBufferState::new::<State>(display),
         }
-    }
-}
-
-impl DrmSyncobjHandler for State {
-    fn drm_syncobj_state(&mut self) -> Option<&mut DrmSyncobjState> {
-        self.buffers.syncobj.as_mut()
     }
 }
 
 impl State {
     pub(crate) fn wait_for_buffers_drawn(surface: &WlSurface) {
         add_pre_commit_hook::<Self, _>(surface, |state, _, surface| {
-            let (buffer, acquire) = with_states(surface, |states| {
-                let buffer = match &states
+            let buffer = with_states(surface, |states| {
+                if syncobj::is_explicit(states) {
+                    return None;
+                }
+                match &states
                     .cached_state
                     .get::<SurfaceAttributes>()
                     .pending()
@@ -78,23 +71,10 @@ impl State {
                 {
                     Some(BufferAssignment::NewBuffer(buffer)) => Some(buffer.clone()),
                     _ => None,
-                };
-                let mut syncobj = states.cached_state.get::<DrmSyncobjCachedState>();
-                let acquire = buffer
-                    .is_some()
-                    .then(|| syncobj.pending().acquire_point.clone())
-                    .flatten();
-                (buffer, acquire)
-            });
-            let Some(client) = surface.client() else {
-                return;
-            };
-            if let Some(acquire) = acquire {
-                match acquire.generate_blocker() {
-                    Ok((blocker, source)) => state.block_until(surface, client, source, blocker),
-                    Err(error) => warn!("cannot wait for a buffer to be drawn: {error}"),
                 }
-            } else if let Some(dmabuf) = buffer.as_ref().and_then(|buffer| get_dmabuf(buffer).ok())
+            });
+            if let Some(client) = surface.client()
+                && let Some(dmabuf) = buffer.as_ref().and_then(|buffer| get_dmabuf(buffer).ok())
                 // Drawn already, it is taken at once.
                 && let Ok((blocker, source)) = dmabuf.generate_blocker(Interest::READ)
             {
@@ -103,13 +83,14 @@ impl State {
         });
     }
 
-    fn block_until<S>(
+    pub(crate) fn block_until<S>(
         &self,
         surface: &WlSurface,
         client: Client,
         source: S,
         blocker: impl Blocker + Send + 'static,
-    ) where
+    ) -> bool
+    where
         S: EventSource<Event = (), Ret = std::io::Result<()>> + 'static,
     {
         let id = surface.id().protocol_id();
@@ -126,6 +107,7 @@ impl State {
         if waiting.is_ok() {
             add_blocker(surface, blocker);
         }
+        waiting.is_ok()
     }
 }
 

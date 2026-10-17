@@ -13,7 +13,7 @@ mod screen;
 mod session;
 
 use std::{
-    os::fd::AsFd,
+    os::fd::{AsFd, OwnedFd},
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
@@ -30,7 +30,7 @@ use meridian_kms::{
     drm::control::{ModeTypeFlags, PlaneType, connector, crtc, plane},
 };
 use smithay::{
-    backend::drm::{DrmDeviceFd, DrmNode, NodeType},
+    backend::drm::{DrmNode, NodeType},
     output::{Mode, Output, PhysicalProperties},
     reexports::{
         calloop::{
@@ -42,7 +42,7 @@ use smithay::{
         wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind,
         wayland_server::DisplayHandle,
     },
-    utils::{DeviceFd, Transform},
+    utils::Transform,
     wayland::dmabuf::DmabufFeedback,
 };
 use tracing::{info, warn};
@@ -541,9 +541,8 @@ impl Tty {
     }
 
     /// The card, for clients' timelines of explicit sync to be imported on.
-    pub fn syncobj_device(&self) -> Option<DrmDeviceFd> {
-        let fd = self.device.card().as_fd().try_clone_to_owned().ok()?;
-        Some(DrmDeviceFd::new(DeviceFd::from(fd)))
+    pub fn syncobj_device(&self) -> Option<OwnedFd> {
+        self.device.card().as_fd().try_clone_to_owned().ok()
     }
 
     /// Whether a frame waits for an output's display to show it.

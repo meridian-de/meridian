@@ -35,6 +35,7 @@ pub mod sandbox;
 pub mod screencopy;
 pub mod shortcuts;
 pub mod solid;
+pub mod syncobj;
 pub mod toplevels;
 pub mod turns;
 pub mod viewport;

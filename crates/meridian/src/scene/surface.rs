@@ -36,7 +36,6 @@ use smithay::{
             with_surface_tree_downward, with_surface_tree_upward,
         },
         dmabuf::get_dmabuf,
-        drm_syncobj::{DrmSyncPoint, DrmSyncobjCachedState},
         shm::{shm_format_to_fourcc, with_buffer_contents},
         single_pixel_buffer::get_single_pixel_buffer,
     },
@@ -46,6 +45,7 @@ use tracing::warn;
 use super::{Content, Draw, Element, History, Id, Sampled};
 use crate::{
     alpha_modifier::multiplier_of,
+    syncobj::{self, Release},
     viewporter::{self, viewport_of},
 };
 
@@ -56,23 +56,12 @@ const KEPT_IMPORTS: usize = 4;
 #[derive(Debug)]
 struct Attached {
     buffer: WlBuffer,
-    release: Option<DrmSyncPoint>,
-    fence: RefCell<Option<OwnedFd>>,
+    release: RefCell<Option<Release>>,
 }
 
 impl Drop for Attached {
     fn drop(&mut self) {
         self.buffer.release();
-        let Some(release) = &self.release else {
-            return;
-        };
-        let signalled = match self.fence.borrow().as_ref() {
-            Some(fence) => release.import_sync_file(fence.as_fd()),
-            None => release.signal(),
-        };
-        if let Err(error) = signalled {
-            warn!("a buffer's release point was not signalled: {error}");
-        }
     }
 }
 
@@ -177,12 +166,11 @@ impl State {
     }
 
     fn update(&mut self, states: &SurfaceData, client_scale: f64) {
-        let mut syncobj = states.cached_state.get::<DrmSyncobjCachedState>();
-        let syncobj = syncobj.current();
         let mut attributes = states.cached_state.get::<SurfaceAttributes>();
         let attributes = attributes.current();
         let new_buffer = match attributes.buffer.take() {
             Some(BufferAssignment::NewBuffer(buffer)) => {
+                let release = syncobj::take_release(states);
                 let Some((kind, size, alpha)) = kind_of(&buffer) else {
                     warn!("a client attached a buffer that cannot be shown");
                     self.unmap();
@@ -193,11 +181,9 @@ impl State {
                 self.alpha = alpha;
                 self.scale = attributes.buffer_scale.max(1);
                 self.transform = attributes.buffer_transform.into();
-                syncobj.acquire_point = None;
                 self.attached = Some(Rc::new(Attached {
                     buffer,
-                    release: syncobj.release_point.take(),
-                    fence: RefCell::default(),
+                    release: RefCell::new(release),
                 }));
                 true
             }
@@ -585,9 +571,13 @@ pub struct Held {
 
 impl vulkan::Fenced for Held {
     fn fenced(&self, sync_file: BorrowedFd<'_>) -> bool {
+        let mut release = self.keep.release.borrow_mut();
+        let Some(release) = release.as_mut() else {
+            return true;
+        };
         match sync_file.try_clone_to_owned() {
             Ok(fence) => {
-                *self.keep.fence.borrow_mut() = Some(fence);
+                release.after(fence);
                 true
             }
             Err(error) => {

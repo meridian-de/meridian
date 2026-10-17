@@ -1701,11 +1701,12 @@ impl Client {
     }
 }
 
-pub(super) fn render_node() -> GbmDevice<File> {
+/// The first GPU's render node, which the compositor draws on too.
+pub fn render_node() -> GbmDevice<File> {
     GbmDevice::new(render_node_file()).expect("GBM on the render node")
 }
 
-fn render_node_file() -> File {
+pub fn render_node_file() -> File {
     let mut nodes: Vec<_> = std::fs::read_dir("/dev/dri")
         .expect("/dev/dri")
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
@@ -1723,13 +1724,20 @@ fn render_node_file() -> File {
         .expect("the render node opens")
 }
 
-fn dmabuf(
+/// A linear buffer on the GPU holding the pixels, argb8888 rows packed
+/// tight, handed over as a dmabuf.
+pub fn dmabuf<D>(
     manager: &zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
     device: &GbmDevice<File>,
     (width, height): (i32, i32),
     pixels: &[u8],
-    handle: &QueueHandle<Client>,
-) -> (wl_buffer::WlBuffer, BufferObject<()>) {
+    handle: &QueueHandle<D>,
+) -> (wl_buffer::WlBuffer, BufferObject<()>)
+where
+    D: Dispatch<zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1, ()>
+        + Dispatch<wl_buffer::WlBuffer, ()>
+        + 'static,
+{
     let (w, h) = (width.unsigned_abs(), height.unsigned_abs());
     let mut object = device
         .create_buffer_object_with_modifiers2::<()>(
@@ -1773,7 +1781,8 @@ fn dmabuf(
     (buffer, object)
 }
 
-struct Node(File);
+/// The first render node as the DRM device its syncobjs live on.
+pub struct Node(pub File);
 
 impl AsFd for Node {
     fn as_fd(&self) -> BorrowedFd<'_> {

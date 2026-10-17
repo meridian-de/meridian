@@ -10,7 +10,10 @@ use std::{
 use meridian::control::Request;
 use meridian_kms::drm::{self, control::Device as _};
 use support::{
-    Decorations, Heard, RED, Session, Solid, assert_color, solid::Running, viewport, wait_until,
+    Decorations, Heard, RED, Session, Solid, assert_color, close_to,
+    solid::Running,
+    syncobj::{self, Points},
+    viewport, wait_until,
 };
 use wayland_client::protocol::wl_surface::WlSurface;
 
@@ -238,4 +241,151 @@ fn a_buffer_handed_over_with_explicit_sync_is_released_at_its_point() {
     resize(600);
     wait_until(|| signalled(shown + 2), "later buffers given back in turn");
     assert!(!signalled(shown + 3), "the buffer shown now is kept");
+}
+
+fn doomed_window(session: &Session) -> (Running, WlSurface) {
+    let (client, _window) = session.open_window(Solid::new("synced", 0xFF0000).with_input());
+    let surface = surface(&client);
+    (client, surface)
+}
+
+#[test]
+fn a_commit_is_given_both_points_exactly_when_it_attaches_a_buffer_on_the_gpu() {
+    let session = Session::start();
+    for (points, with_buffer, ended) in [
+        (Points::None, false, None),
+        (Points::None, true, Some(4)),
+        (Points::Acquire, false, Some(3)),
+        (Points::Release, false, Some(3)),
+        (Points::Acquire, true, Some(5)),
+        (Points::Conflicting, true, Some(6)),
+        (Points::Both, true, Some(2)),
+        (Points::Apart, true, Some(2)),
+    ] {
+        let (_client, surface) = doomed_window(&session);
+        let error = syncobj::commit(&surface, points, with_buffer);
+        assert_eq!(
+            error.map(|error| (error.object_interface, error.code)),
+            ended.map(|code| ("wp_linux_drm_syncobj_surface_v1".to_owned(), code)),
+            "{points:?}, with a buffer: {with_buffer}"
+        );
+    }
+}
+
+#[test]
+fn a_surface_has_one_syncobj_object_at_a_time() {
+    let session = Session::start();
+    let (_client, surface) = doomed_window(&session);
+    let error = syncobj::twice(&surface).expect("the second object refused");
+    assert_eq!(
+        (error.object_interface.as_str(), error.code),
+        ("wp_linux_drm_syncobj_manager_v1", 0)
+    );
+}
+
+#[test]
+fn a_surface_synced_no_longer_takes_buffers_without_points_and_may_be_synced_again() {
+    let session = Session::start();
+    let (_client, surface) = doomed_window(&session);
+    let error = syncobj::sync_again(&surface);
+    assert!(error.is_none(), "{error:?}");
+}
+
+#[test]
+fn a_syncobj_object_may_outlive_its_surface_but_is_given_no_points_after() {
+    let session = Session::start();
+    let (_client, surface) = doomed_window(&session);
+    let error = syncobj::outlive_surface(&surface, false);
+    assert!(error.is_none(), "{error:?}");
+    let (_client, surface) = doomed_window(&session);
+    let error = syncobj::outlive_surface(&surface, true).expect("the point refused");
+    assert_eq!(
+        (error.object_interface.as_str(), error.code),
+        ("wp_linux_drm_syncobj_surface_v1", 1)
+    );
+}
+
+#[test]
+fn a_file_that_is_no_sync_object_is_no_timeline() {
+    let session = Session::start();
+    let (_client, surface) = doomed_window(&session);
+    let error = syncobj::import_no_timeline(&surface).expect("the timeline refused");
+    assert_eq!(
+        (error.object_interface.as_str(), error.code),
+        ("wp_linux_drm_syncobj_manager_v1", 1)
+    );
+}
+
+fn green_window(session: &Session) -> (Running, meridian::control::WindowInfo, WlSurface) {
+    let (client, window) = session.open_window(
+        Solid::new("synced", 0x00FF00)
+            .decorations(Decorations::Client)
+            .with_input(),
+    );
+    let surface = surface(&client);
+    session.settle();
+    (client, window, surface)
+}
+
+#[test]
+fn a_buffer_is_shown_once_its_acquire_point_is_signalled() {
+    let session = Session::start();
+    let (_client, window, surface) = green_window(&session);
+    let waiting = syncobj::waiting_subsurface(&surface, (40, 40));
+    let corner = (window.x + 20, window.y + 20);
+    session.settle();
+    let color = session.screenshot().pixel(corner.0, corner.1);
+    assert!(
+        !close_to(color, RED),
+        "drawn before its point: {color:02x?}"
+    );
+    waiting.signal(1);
+    wait_until(
+        || close_to(session.screenshot().pixel(corner.0, corner.1), RED),
+        "the buffer shown once its point is signalled",
+    );
+}
+
+#[test]
+fn a_buffer_shown_is_given_back_at_its_release_point_once_replaced() {
+    let session = Session::start();
+    let (_client, window, surface) = green_window(&session);
+    let mut waiting = syncobj::waiting_subsurface(&surface, (40, 40));
+    waiting.signal(1);
+    wait_until(
+        || {
+            close_to(
+                session.screenshot().pixel(window.x + 20, window.y + 20),
+                RED,
+            )
+        },
+        "the buffer shown",
+    );
+    session.settle();
+    assert!(!waiting.released(1), "the buffer shown is kept");
+    waiting.replace(2);
+    wait_until(
+        || waiting.released(1),
+        "the buffer given back once replaced",
+    );
+    session.settle();
+    assert!(!waiting.released(2), "the buffer shown now is kept");
+}
+
+#[test]
+fn a_window_whose_subsurface_goes_before_its_buffer_is_drawn_is_held_back_no_longer() {
+    let session = Session::start();
+    let (_client, window, surface) = green_window(&session);
+    let mut waiting = syncobj::waiting_subsurface(&surface, (40, 40));
+    waiting.destroy();
+    wait_until(|| waiting.released(1), "the buffer never shown given back");
+    session.request(Request::Resize {
+        window: window.id,
+        width: window.width + 100,
+        height: window.height,
+    });
+    wait_until(
+        || session.window(window.id).width == window.width + 100,
+        "the window resized",
+    );
 }

@@ -4,9 +4,8 @@
 use anyhow::{Context, anyhow};
 use meridian_vulkan::Texture;
 use smithay::{
-    backend::drm::DrmDeviceFd,
     output::{Mode, Output, PhysicalProperties, Subpixel},
-    utils::{DeviceFd, Physical, Rectangle, Size, Transform},
+    utils::{Physical, Rectangle, Size, Transform},
 };
 use std::{fs::File, os::fd::OwnedFd, time::Instant};
 
@@ -52,7 +51,7 @@ struct Screen {
 impl Headless {
     /// The render node, for clients' timelines of explicit sync to be
     /// imported on.
-    pub fn syncobj_device(&self) -> Option<DrmDeviceFd> {
+    pub fn syncobj_device(&self) -> Option<OwnedFd> {
         let path = self.gpu.node().dev_path()?;
         let file = File::options()
             .read(true)
@@ -60,7 +59,7 @@ impl Headless {
             .open(&path)
             .inspect_err(|error| tracing::warn!("no explicit sync on {}: {error}", path.display()))
             .ok()?;
-        Some(DrmDeviceFd::new(DeviceFd::from(OwnedFd::from(file))))
+        Some(OwnedFd::from(file))
     }
 
     pub fn new(log: Option<FlipLog>) -> anyhow::Result<Self> {

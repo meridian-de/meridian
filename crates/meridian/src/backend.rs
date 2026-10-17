@@ -8,11 +8,13 @@ mod rhythm;
 mod signal;
 pub mod tty;
 
-use std::time::{Duration, Instant};
+use std::{
+    os::fd::OwnedFd,
+    time::{Duration, Instant},
+};
 
 use anyhow::bail;
 use smithay::{
-    backend::drm::DrmDeviceFd,
     output::{Mode, Output},
     utils::{Physical, Size},
     wayland::dmabuf::DmabufFeedback,
@@ -48,7 +50,7 @@ impl Backend {
     }
 
     /// The device a client's timelines for explicit sync are imported on.
-    pub fn syncobj_device(&self) -> Option<DrmDeviceFd> {
+    pub fn syncobj_device(&self) -> Option<OwnedFd> {
         match self {
             Self::Headless(headless) => headless.syncobj_device(),
             Self::Nested(_) => None,
