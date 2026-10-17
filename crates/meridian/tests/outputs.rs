@@ -16,6 +16,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 use support::{
     BACKGROUND, Decorations, Heard, Session, Solid, close_to,
     displays::{self, Ask, Outcome},
+    fractional,
     solid::{Layered, Running},
     wait_until,
 };
@@ -714,6 +715,63 @@ fn windows_that_do_not_ask_wait_for_the_display() {
     session.fullscreen(video.id, Switch::On);
     session.settle();
     assert!(!tearing(&session));
+}
+
+fn surface_of(client: &Running) -> wayland_client::protocol::wl_surface::WlSurface {
+    let Heard::Opened { surface, .. } = client
+        .heard()
+        .wait_for("a window", |heard| matches!(heard, Heard::Opened { .. }))
+    else {
+        unreachable!()
+    };
+    surface
+}
+
+#[test]
+fn a_surface_given_its_fractional_scale_object_again_is_told_its_scale_at_once() {
+    let session = Session::start();
+    let (client, _window) = session.open_window(Solid::new("scaled", 0xFF0000).with_input());
+    let surface = surface_of(&client);
+    assert_eq!(fractional::ask(&surface).ok(), Some(Some(120)));
+    session.settle();
+    assert_eq!(fractional::ask(&surface).ok(), Some(Some(120)));
+}
+
+#[test]
+fn a_surface_shown_nowhere_is_told_the_scale_of_the_output_with_the_pointer() {
+    let (session, _, right) = two_outputs();
+    configure(
+        &session,
+        &right,
+        &Ask {
+            scale: Some(1.5),
+            ..Ask::default()
+        },
+    );
+    wait_until(|| session.output(&right).width == 533, "the scale taken");
+    let (client, _window) = session.open_window(Solid::new("scaled", 0xFF0000).with_input());
+    let surface = surface_of(&client);
+    session.request(Request::Pointer(PointerAction::MoveTo {
+        x: f64::from(WIDTH + 100),
+        y: 100.0,
+    }));
+    session.settle();
+    assert_eq!(
+        fractional::ask_for_a_new_surface(&surface).ok(),
+        Some(Some(180))
+    );
+}
+
+#[test]
+fn a_surface_has_one_fractional_scale_object_at_a_time() {
+    let session = Session::start();
+    let (client, _window) =
+        session.open_window(Solid::new("scaled", 0xFF0000).with_input().hearing_scales());
+    let error = fractional::ask(&surface_of(&client)).expect_err("the second object refused");
+    assert_eq!(
+        (error.object_interface.as_str(), error.code),
+        ("wp_fractional_scale_manager_v1", 0)
+    );
 }
 
 #[test]

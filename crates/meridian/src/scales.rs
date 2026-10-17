@@ -7,15 +7,12 @@ use smithay::{
     output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Rectangle},
-    wayland::{
-        compositor::{
-            TraversalAction, send_surface_state, with_states, with_surface_tree_downward,
-        },
-        fractional_scale::{FractionalScaleHandler, with_fractional_scale},
-    },
+    wayland::compositor::{TraversalAction, send_surface_state, with_surface_tree_downward},
 };
 
 use crate::{color::management, scene, shell::output_area, state::State, window::Window};
+
+pub(crate) mod fractional;
 
 fn tell_shown(window: &Window, output: &Output, overlap: Option<Rectangle<i32, Logical>>) {
     let root = window.wl_surface();
@@ -92,7 +89,7 @@ impl State {
         }
     }
 
-    fn output_of(
+    pub(crate) fn output_of(
         &self,
         point: smithay::utils::Point<f64, smithay::utils::Logical>,
     ) -> Option<&Output> {
@@ -114,23 +111,8 @@ fn tell_scale(surface: &WlSurface, output: &Output) {
         |surface, states, ()| {
             send_surface_state(surface, states, scale.integer_scale(), transform);
             management::shown_on(states, output);
-            with_fractional_scale(states, |fractional| {
-                fractional.set_preferred_scale(scale.fractional_scale());
-            });
+            fractional::prefer(states, scale.fractional_scale());
         },
         |_, _, ()| true,
     );
-}
-
-impl FractionalScaleHandler for State {
-    fn new_fractional_scale(&mut self, surface: WlSurface) {
-        if let Some(output) = self.output_of(self.shell.pointer) {
-            let scale = output.current_scale().fractional_scale();
-            with_states(&surface, |states| {
-                with_fractional_scale(states, |fractional| {
-                    fractional.set_preferred_scale(scale);
-                });
-            });
-        }
-    }
 }

@@ -20,7 +20,6 @@ use smithay::{
         drm_syncobj::{
             DrmSyncobjCachedState, DrmSyncobjHandler, DrmSyncobjState, supports_syncobj_eventfd,
         },
-        fractional_scale::FractionalScaleManagerState,
         presentation::PresentationState,
         single_pixel_buffer::SinglePixelBufferState,
     },
@@ -35,7 +34,6 @@ pub struct Buffers {
     _dmabuf_global: DmabufGlobal,
     syncobj: Option<DrmSyncobjState>,
     _single_pixel: SinglePixelBufferState,
-    _fractional_scale: FractionalScaleManagerState,
     _presentation: PresentationState,
 }
 
@@ -54,12 +52,12 @@ impl Buffers {
             .filter(supports_syncobj_eventfd)
             .map(|device| DrmSyncobjState::new::<State>(display, device));
         crate::viewporter::create_global(display);
+        crate::scales::fractional::create_global(display);
         Self {
             dmabuf,
             _dmabuf_global: global,
             syncobj,
             _single_pixel: SinglePixelBufferState::new::<State>(display),
-            _fractional_scale: FractionalScaleManagerState::new::<State>(display),
             _presentation: PresentationState::new::<State>(display, Monotonic::ID as u32),
         }
     }
