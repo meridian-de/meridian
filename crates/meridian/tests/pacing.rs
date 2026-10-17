@@ -217,11 +217,15 @@ fn a_session_switched_away_lets_its_windows_and_layers_draw_about_once_a_second(
     }
 }
 
+/// Let to draw at about the 60 Hz refresh shown, once a second in three
+/// seconds hidden (one more where a second falls on either end), and as
+/// often again once back. A frame is asked for at a time, so a loaded
+/// machine missing some refreshes shows fewer than 60.
 #[track_caller]
 fn assert_about_once_a_second(shown: usize, hidden: usize, back: usize) {
-    assert!(shown >= 60, "{shown} in a second shown");
+    assert!(shown >= 30, "{shown} in a second shown");
     assert!(
-        hidden > 0 && hidden * 10 <= shown,
+        (1..=4).contains(&hidden),
         "{hidden} in 3 s hidden, {shown} in a second shown"
     );
     assert!(back > shown / 2, "{back} in a second back, {shown} before");

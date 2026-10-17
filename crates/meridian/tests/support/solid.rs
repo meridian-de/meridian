@@ -856,6 +856,7 @@ struct Client {
     icons: Option<xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1>,
     tags: Option<xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1>,
     icon_memory: Option<File>,
+    awaiting_frame: Vec<usize>,
     glass: Option<meridian_glass_manager_v1::MeridianGlassManagerV1>,
     dmabufs: Option<(zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, GbmDevice<File>)>,
     explicit: Option<Explicit>,
@@ -918,6 +919,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         icons: globals.bind(&handle, 1..=1, ()).ok(),
         tags: globals.bind(&handle, 1..=1, ()).ok(),
         icon_memory: None,
+        awaiting_frame: Vec::new(),
         glass: globals.bind(&handle, 1..=2, ()).ok(),
         dmabufs: None,
         explicit: None,
@@ -1687,8 +1689,11 @@ impl Client {
         if let Some(presentation) = &self.presentation {
             presentation.feedback(&window.surface, handle, ());
         }
-        if self.options.frames {
-            window.surface.frame(handle, ());
+        // One frame asked for at a time, as players do, however many
+        // configures it draws for in between.
+        if self.options.frames && !self.awaiting_frame.contains(&index) {
+            window.surface.frame(handle, index);
+            self.awaiting_frame.push(index);
         }
         window.surface.commit();
         let first = !window.drawn;
@@ -2726,16 +2731,17 @@ impl Dispatch<wl_callback::WlCallback, Warped> for Client {
     }
 }
 
-impl Dispatch<wl_callback::WlCallback, ()> for Client {
+impl Dispatch<wl_callback::WlCallback, usize> for Client {
     fn event(
         client: &mut Self,
         _: &wl_callback::WlCallback,
         event: wl_callback::Event,
-        (): &(),
+        &index: &usize,
         _: &Connection,
         handle: &QueueHandle<Self>,
     ) {
         if let wl_callback::Event::Done { .. } = event {
+            client.awaiting_frame.retain(|&waiting| waiting != index);
             client.hear(Heard::Framed);
             let lagging = client
                 .windows
