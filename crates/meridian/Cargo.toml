@@ -58,10 +58,8 @@ meridian-glsl.workspace = true
 workspace = true
 features = [
     "backend_drm",
-    "backend_egl",
     "backend_gbm",
     "desktop",
-    "renderer_gl",
     "wayland_frontend",
 ]
 
