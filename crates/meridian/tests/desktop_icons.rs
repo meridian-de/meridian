@@ -88,6 +88,19 @@ fn with_the_setting_off_nothing_starts() {
 }
 
 #[test]
+fn the_login_screen_starts_none_whatever_the_setting() {
+    let directory = tempfile::tempdir().unwrap();
+    let (script, starts) = program(directory.path(), None);
+    let _session = Session::configured(move |config| {
+        config.desktop_icons = false;
+        config.desktop.behaviour.desktop_icons = true;
+        config.desktop_icons_program = Some(script);
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(started(&starts).is_empty());
+}
+
+#[test]
 fn a_program_that_is_not_installed_is_not_started_and_nothing_else_suffers() {
     let directory = tempfile::tempdir().unwrap();
     let session = with_icons(&directory.path().join("no-such-program"), true);

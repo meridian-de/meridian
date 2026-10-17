@@ -677,7 +677,10 @@ impl State {
             devices: Vec::new(),
             pen: Pen::default(),
             spawner: None,
-            desktop_icons: DesktopIcons::new(config.desktop_icons_program.clone()),
+            desktop_icons: DesktopIcons::new(
+                config.desktop_icons,
+                config.desktop_icons_program.clone(),
+            ),
             priority: config.cgroups.clone().map(|places| {
                 let bus = session::bus_address(&config.environment, gio::BusType::Session);
                 Priority::start(places, bus)

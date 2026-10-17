@@ -34,6 +34,7 @@ const STEADY: Duration = Duration::from_secs(10);
 
 #[derive(Debug)]
 pub struct DesktopIcons {
+    allowed: bool,
     program: OsString,
     /// The session's environment is complete, so it can be started.
     ready: bool,
@@ -50,8 +51,9 @@ struct Running {
 }
 
 impl DesktopIcons {
-    pub fn new(program: Option<PathBuf>) -> Self {
+    pub fn new(allowed: bool, program: Option<PathBuf>) -> Self {
         Self {
+            allowed,
             program: program.map_or_else(|| PROGRAM.into(), PathBuf::into_os_string),
             ready: false,
             running: None,
@@ -83,7 +85,8 @@ impl State {
         if !self.desktop_icons.ready {
             return;
         }
-        let wanted = self.shell.desktop.behaviour.desktop_icons
+        let wanted = self.desktop_icons.allowed
+            && self.shell.desktop.behaviour.desktop_icons
             && installed(Path::new(&self.desktop_icons.program)).is_some();
         match (wanted, self.desktop_icons.running.is_some()) {
             (true, false) => self.start_desktop_icons(),
