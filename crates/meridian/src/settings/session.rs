@@ -126,7 +126,7 @@ struct Store {
     behaviour: Option<gio::Settings>,
 }
 
-const BEHAVIOUR_KEYS: [&str; 18] = [
+const BEHAVIOUR_KEYS: [&str; 19] = [
     "resize-with-right-button",
     "edge-tiling",
     "cascade-windows",
@@ -145,6 +145,7 @@ const BEHAVIOUR_KEYS: [&str; 18] = [
     "window-rules",
     "num-lock-at-start",
     "rotation-locked",
+    "on-screen-keyboard-opens",
 ];
 
 impl Store {
@@ -409,6 +410,8 @@ impl Store {
                 behaviour.boolean("overview-shows-desktop-icons");
             desktop.behaviour.num_lock_at_start = behaviour.boolean("num-lock-at-start");
             desktop.behaviour.rotation_locked = behaviour.boolean("rotation-locked");
+            desktop.behaviour.on_screen_keyboard_opens =
+                behaviour.boolean("on-screen-keyboard-opens");
             desktop.window_rules =
                 super::rules::read_window_rules(&behaviour.value("window-rules"));
         }

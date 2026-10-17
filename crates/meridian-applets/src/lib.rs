@@ -229,6 +229,12 @@ pub const BUILT_INS: &[BuiltIn] = &[
         once: false,
     },
     BuiltIn {
+        id: "on-screen-keyboard",
+        icon: "input-keyboard-symbolic",
+        places: &[Place::Panel],
+        once: true,
+    },
+    BuiltIn {
         id: "control-center",
         icon: "emblem-system-symbolic",
         places: &[Place::Panel],
@@ -328,6 +334,7 @@ impl BuiltIn {
             "privacy" => gettext("Privacy Indicators"),
             "tray" => gettext("Tray"),
             "keyboard-layout" => gettext("Keyboard Layout"),
+            "on-screen-keyboard" => gettext("On-Screen Keyboard"),
             "control-center" => gettext("Control Center"),
             "system-monitor" => gettext("System Monitor"),
             "now-playing" => gettext("Now Playing"),
@@ -355,6 +362,7 @@ impl BuiltIn {
             "privacy" => gettext("Shows while apps record, film or share the screen"),
             "tray" => gettext("The icons apps keep running in the background"),
             "keyboard-layout" => gettext("The layout in use, while there is more than one"),
+            "on-screen-keyboard" => gettext("Brings the on-screen keyboard up and sends it down"),
             "control-center" => gettext("Quick settings, sound, brightness and power"),
             "system-monitor" => gettext("How busy the processor, memory and graphics are"),
             "now-playing" => gettext("The song playing, with its cover"),

@@ -113,6 +113,21 @@ fn a_text_field_clicked_leaves_it_down() {
 }
 
 #[test]
+fn not_opening_by_itself_a_text_field_touched_leaves_it_down_but_it_comes_up_when_asked_for() {
+    let session =
+        Session::configured(|config| config.desktop.behaviour.on_screen_keyboard_opens = false);
+    let _keys = keyboard(&session);
+    let (_editor, _) = editor(&session);
+    tap(&session, 300.0, 140.0);
+    session.settle();
+    assert!(!shown(&session), "up for a field touched");
+    session.request(Request::OnScreenKeyboard(Some(Switch::On)));
+    wait_until(|| shown(&session), "the keyboard up when asked for");
+    session.settle();
+    assert!(keys_show(&session));
+}
+
+#[test]
 fn going_from_one_text_field_to_another_it_stays_up() {
     let session = Session::start();
     let _keys = keyboard(&session);

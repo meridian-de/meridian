@@ -27,7 +27,7 @@ use std::{
 pub use self::{
     bus::Bus,
     client::Client,
-    clients::{Copier, Input, Locker, Locking, Window},
+    clients::{Copier, Input, Keys, Locker, Locking, Window},
     compositor::{Compositor, Path},
     player::{PLAYER_PATH, Song, player},
     service::{Answer, Call, FdAnswer, Properties, Reply, Service, ServiceBuilder},

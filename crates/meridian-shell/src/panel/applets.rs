@@ -7,7 +7,8 @@ use adw::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 
 use super::{
-    calendar::Calendar, layout::KeyboardLayout, privacy::Privacy, tray::Tray, workspaces::Dots,
+    calendar::Calendar, layout::KeyboardLayout, on_screen_keyboard::OnScreenKeyboard,
+    privacy::Privacy, tray::Tray, workspaces::Dots,
 };
 use crate::{
     Shell,
@@ -28,6 +29,7 @@ pub enum Applet {
     Clock(Clock),
     Privacy(Rc<Privacy>),
     KeyboardLayout(Rc<KeyboardLayout>),
+    OnScreenKeyboard(Rc<OnScreenKeyboard>),
     Tray(Rc<Tray>),
     ControlCenter(Rc<ControlCenter>),
     SystemMonitor(Rc<PanelMonitor>),
@@ -49,6 +51,7 @@ impl Applet {
             Self::Clock(clock) => clock.button.clone().upcast(),
             Self::Privacy(privacy) => privacy.widget.clone().upcast(),
             Self::KeyboardLayout(layout) => layout.widget.clone().upcast(),
+            Self::OnScreenKeyboard(keyboard) => keyboard.button.clone().upcast(),
             Self::Tray(tray) => tray.widget.clone().upcast(),
             Self::ControlCenter(center) => center.button.clone().upcast(),
             Self::SystemMonitor(monitor) => monitor.button.clone().upcast(),

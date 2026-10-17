@@ -12,8 +12,8 @@ use std::{
 
 use glib::variant::{Handle, ToVariant};
 use meridian_testing::{
-    Client, Image, Input, KeyAction, LayerInfo, OutputInfo, Reply, Service, Session,
-    SessionBuilder, Song, Window, WindowId, wait_until,
+    Client, Image, Input, KeyAction, Keys, LayerInfo, OutputInfo, Reply, Service, Session,
+    SessionBuilder, Song, Switch, Window, WindowId, wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -1661,6 +1661,45 @@ fn the_keyboard_layout_follows_a_switch_made_elsewhere() {
         let now = layout_name(&panel);
         !now.is_empty() && now != english
     });
+}
+
+fn keyboard_toggle(panel: &Panel) -> Option<(i32, i32)> {
+    let image = panel.screenshot();
+    (0..80)
+        .flat_map(|x| (4..28).map(move |y| (x, y)))
+        .find(|&(x, y)| image.pixel(x, y)[0] > 0x80)
+}
+
+#[test]
+fn the_on_screen_keyboard_toggle_shows_while_there_are_keys_and_brings_them_up_and_down() {
+    let panel = Panel::start_with(&[
+        (
+            "org/meridian/panel",
+            "layouts",
+            "{'': [('start', 'on-screen-keyboard')]}",
+        ),
+        ("org/meridian/panel", "style", "'solid'"),
+    ]);
+    let compositor = panel.session.compositor();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(keyboard_toggle(&panel), None, "shown with no keys");
+    let _keys = Keys::open(compositor, 200, 0x30_A040);
+    let mut toggle = None;
+    wait_until("the toggle on the bar", || {
+        toggle = keyboard_toggle(&panel);
+        toggle.is_some()
+    });
+    let (x, y) = toggle.expect("the toggle");
+    compositor.click(x, y);
+    wait_until("the keys up", || compositor.on_screen_keyboard(None));
+    compositor.click(x, y);
+    wait_until("the keys down", || !compositor.on_screen_keyboard(None));
+    // Brought up elsewhere, the toggle is on, and sends them down.
+    compositor.on_screen_keyboard(Some(Switch::On));
+    compositor.settle();
+    std::thread::sleep(Duration::from_millis(300));
+    compositor.click(x, y);
+    wait_until("the keys down", || !compositor.on_screen_keyboard(None));
 }
 
 const PRIVACY_PATH: &str = "/org/meridian/Privacy";

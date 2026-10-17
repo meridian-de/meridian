@@ -1082,7 +1082,8 @@ mod keyboard {
     const MOVE_UP_X: i32 = 806;
     const REMOVE_X: i32 = 846;
     const REPEAT_SWITCH: (i32, i32) = (815, 390);
-    const NUMBER_ROW_SWITCH: (i32, i32) = (840, 508);
+    const OPENS_SWITCH: (i32, i32) = (840, 508);
+    const NUMBER_ROW_SWITCH: (i32, i32) = (840, 563);
 
     fn settings() -> Settings {
         let settings = Settings::start(Session::builder().size(1600, 900).setting(
@@ -1128,6 +1129,17 @@ mod keyboard {
         let settings = settings();
         settings.click(NUMBER_ROW_SWITCH.0, NUMBER_ROW_SWITCH.1);
         settings.wait_value("org.meridian.keyboard", "number-row", "true");
+    }
+
+    #[test]
+    fn the_on_screen_keyboard_opening_by_itself() {
+        let settings = settings();
+        settings.click(OPENS_SWITCH.0, OPENS_SWITCH.1);
+        settings.wait_value(
+            "org.meridian.behaviour",
+            "on-screen-keyboard-opens",
+            "false",
+        );
     }
 }
 
@@ -2393,8 +2405,8 @@ mod panel_applets {
     // Once Search has left the left lane, which closes up after it.
     const ABOVE_TRAY: (i32, i32) = (343, 1000);
     // In the list of applets to add.
-    const PICK_CLOCK: (i32, i32) = (480, 581);
-    const PICK_TRAY: (i32, i32) = (480, 691);
+    const PICK_CLOCK: (i32, i32) = (480, 553);
+    const PICK_TRAY: (i32, i32) = (480, 663);
 
     fn settings() -> Settings {
         Settings::start(Session::builder().size(1600, 1500))
@@ -2474,7 +2486,7 @@ mod panel_applets {
     fn adding_a_program_once_it_may_run() {
         // In the list of applets to add, after those of the shell, then in
         // the question.
-        const PICK_WEATHER: (i32, i32) = (480, 1157);
+        const PICK_WEATHER: (i32, i32) = (480, 1185);
         const CANCEL: (i32, i32) = (395, 819);
         const ENABLE: (i32, i32) = (563, 819);
         let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
@@ -2557,7 +2569,7 @@ mod panel_applets {
 
     #[test]
     fn a_program_from_a_repository_at_the_commit_approved() {
-        const PICK_WEATHER: (i32, i32) = (480, 1157);
+        const PICK_WEATHER: (i32, i32) = (480, 1185);
         const ENABLE: (i32, i32) = (563, 828);
         let mut commit = String::new();
         let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {

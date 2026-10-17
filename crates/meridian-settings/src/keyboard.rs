@@ -93,6 +93,16 @@ pub fn page() -> gtk::Widget {
             .build(),
         None => object::<gtk::Widget>(&builder, "on_screen_group").set_visible(false),
     }
+    match installed_settings("org.meridian.behaviour") {
+        Some(settings) => settings
+            .bind(
+                "on-screen-keyboard-opens",
+                &object::<adw::SwitchRow>(&builder, "opens_row"),
+                "active",
+            )
+            .build(),
+        None => object::<gtk::Widget>(&builder, "opens_row").set_visible(false),
+    }
     page
 }
 

@@ -136,6 +136,13 @@ tablet turned round comes back to how its keyboard was that way.
 From scripts or a shortcut, `meridian on-screen-keyboard on`, `off` or
 `toggle` brings the keyboard up or sends it down.
 
+With **Open Automatically** turned off, under On-Screen Keyboard on the
+Keyboard page of Settings, a text field touched leaves the keyboard down, and
+it comes up only when asked for: from a script, or from the On-Screen Keyboard
+applet, which can be added to the bar. The applet shows while the keyboard is
+running, and is lit while the keys are up. The setting is
+`on-screen-keyboard-opens` in `org.meridian.behaviour`.
+
 ## Turning the screen
 
 The built-in display follows the device's orientation as the accelerometer

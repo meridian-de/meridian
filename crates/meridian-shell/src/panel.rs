@@ -8,6 +8,7 @@
 mod applets;
 mod calendar;
 mod layout;
+mod on_screen_keyboard;
 mod privacy;
 mod tray;
 pub mod workspaces;
@@ -25,6 +26,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use self::{
     applets::{Applet, Clock, FocusedWindow, PanelNowPlaying, Record},
     layout::KeyboardLayout,
+    on_screen_keyboard::OnScreenKeyboard,
     privacy::Privacy,
     tray::Tray,
     workspaces::Dots,
@@ -881,6 +883,7 @@ fn make_applet(panels: &Panels, placement: &Placement) -> Option<Applet> {
         "clock" => Applet::Clock(Clock::new(shell, panels.settings.as_ref())),
         "privacy" => Applet::Privacy(Privacy::new(shell)),
         "keyboard-layout" => Applet::KeyboardLayout(KeyboardLayout::new(shell)),
+        "on-screen-keyboard" => Applet::OnScreenKeyboard(OnScreenKeyboard::new()),
         "tray" => return Some(Applet::Tray(Rc::clone(&panels.tray))),
         "control-center" => {
             return Some(Applet::ControlCenter(Rc::clone(&panels.control_center)));

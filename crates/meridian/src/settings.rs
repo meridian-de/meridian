@@ -126,6 +126,9 @@ pub struct Behaviour {
     pub num_lock_at_start: bool,
     /// The built-in display keeps its orientation as the device turns.
     pub rotation_locked: bool,
+    /// Opens the on-screen keyboard automatically when a text field is
+    /// touched.
+    pub on_screen_keyboard_opens: bool,
 }
 
 impl Default for Behaviour {
@@ -148,6 +151,7 @@ impl Default for Behaviour {
             overview_shows_desktop_icons: true,
             num_lock_at_start: true,
             rotation_locked: false,
+            on_screen_keyboard_opens: true,
         }
     }
 }

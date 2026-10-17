@@ -52,6 +52,7 @@ default order, for the display shown, after asking. Applets' own settings stay.
 | Record | Starts and stops a screen recording | |
 | Clipboard | Opens the clipboard history | |
 | Keep Awake | Keeps the screen from blanking | |
+| On-Screen Keyboard | Brings the on-screen keyboard up and sends it down, shown while it is running | |
 | Do Not Disturb | Holds notifications back | |
 
 System Monitor's card has more, with graphs, and Now Playing's card has the

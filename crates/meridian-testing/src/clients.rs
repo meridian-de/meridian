@@ -1,6 +1,7 @@
 //! Wayland clients a test runs in its own process, each on a thread and a
 //! connection of its own: a window that keeps the input that reaches it and
-//! the text typed into it, a screen locker, and an app copying text.
+//! the text typed into it, a screen locker, the keys of an on-screen
+//! keyboard, and an app copying text.
 
 use std::{
     io::Write,
@@ -66,6 +67,10 @@ use wayland_protocols::{
     },
 };
 
+use wayland_protocols_wlr::layer_shell::v1::client::{
+    zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
+    zwlr_layer_surface_v1::{self, Anchor, ZwlrLayerSurfaceV1},
+};
 use xkbcommon::xkb;
 
 use crate::{Compositor, wait_until};
@@ -1008,6 +1013,79 @@ impl Dispatch<ExtSessionLockSurfaceV1, WlSurface> for LockerClient {
     }
 }
 
+/// A stand-in for the on-screen keyboard's surface: a band of one color
+/// along the bottom, there for meridian to bring up and send down.
+pub struct Keys {
+    _surface: ZwlrLayerSurfaceV1,
+    _running: Running,
+}
+
+impl Keys {
+    /// Keys `height` tall, all `color` (0xRRGGBB).
+    pub fn open(compositor: &Compositor, height: u32, color: u32) -> Self {
+        let (connection, stream, globals, queue) = connect::<KeysClient>(compositor);
+        let handle = queue.handle();
+        let shell: ZwlrLayerShellV1 = globals
+            .bind(&handle, 1..=4, ())
+            .expect("zwlr_layer_shell_v1");
+        let surface = globals
+            .bind::<WlCompositor, _, _>(&handle, 4..=6, ())
+            .expect("wl_compositor")
+            .create_surface(&handle, ());
+        let layer_surface = shell.get_layer_surface(
+            &surface,
+            None,
+            zwlr_layer_shell_v1::Layer::Overlay,
+            "keyboard".to_owned(),
+            &handle,
+            surface.clone(),
+        );
+        layer_surface.set_anchor(Anchor::Left | Anchor::Right | Anchor::Bottom);
+        layer_surface.set_size(0, height);
+        surface.commit();
+        let client = KeysClient {
+            shm: globals.bind(&handle, 1..=1, ()).expect("wl_shm"),
+            color,
+        };
+        let running = Running::spawn(connection, stream, queue, client);
+        running.flush();
+        Self {
+            _surface: layer_surface,
+            _running: running,
+        }
+    }
+}
+
+struct KeysClient {
+    shm: WlShm,
+    color: u32,
+}
+
+impl Dispatch<ZwlrLayerSurfaceV1, WlSurface> for KeysClient {
+    fn event(
+        client: &mut Self,
+        layer_surface: &ZwlrLayerSurfaceV1,
+        event: zwlr_layer_surface_v1::Event,
+        surface: &WlSurface,
+        _: &Connection,
+        handle: &QueueHandle<Self>,
+    ) {
+        if let zwlr_layer_surface_v1::Event::Configure {
+            serial,
+            width,
+            height,
+        } = event
+        {
+            layer_surface.ack_configure(serial);
+            let size = (width.cast_signed(), height.cast_signed());
+            let buffer = solid(&client.shm, size, client.color, handle);
+            surface.attach(Some(&buffer), 0, 0);
+            surface.damage_buffer(0, 0, size.0, size.1);
+            surface.commit();
+        }
+    }
+}
+
 /// An app putting text on the clipboard, and serving it for as long as it
 /// is there.
 pub struct Copier {
@@ -1145,6 +1223,7 @@ macro_rules! ignore_events {
 
 ignore_events!(WindowClient: WlCompositor, WlSurface, WlShm, WlShmPool, ZwpIdleInhibitManagerV1, ZwpIdleInhibitorV1, XdgToplevelIconManagerV1, XdgToplevelIconV1, XdgSystemBellV1);
 ignore_events!(LockerClient: WlCompositor, WlSurface, WlShm, WlShmPool, WlOutput, ExtSessionLockManagerV1);
+ignore_events!(KeysClient: WlCompositor, WlSurface, WlShm, WlShmPool, ZwlrLayerShellV1);
 ignore_events!(CopierClient: ExtDataControlManagerV1, ExtDataControlOfferV1, WlSeat);
 
 impl Dispatch<WlBuffer, ()> for WindowClient {
@@ -1190,6 +1269,33 @@ impl Dispatch<WlRegistry, GlobalListContents> for WindowClient {
 }
 
 impl Dispatch<WlRegistry, GlobalListContents> for LockerClient {
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: wayland_client::protocol::wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<WlBuffer, ()> for KeysClient {
+    fn event(
+        _: &mut Self,
+        buffer: &WlBuffer,
+        event: wl_buffer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_buffer::Event::Release = event {
+            buffer.destroy();
+        }
+    }
+}
+
+impl Dispatch<WlRegistry, GlobalListContents> for KeysClient {
     fn event(
         _: &mut Self,
         _: &WlRegistry,
