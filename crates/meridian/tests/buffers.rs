@@ -10,7 +10,7 @@ use std::{
 use meridian::control::Request;
 use meridian_kms::drm::{self, control::Device as _};
 use support::{
-    Decorations, Heard, RED, Session, Solid, assert_color, close_to,
+    Decorations, Heard, RED, Session, Solid, assert_color, close_to, pixel,
     solid::Running,
     syncobj::{self, Points},
     viewport, wait_until,
@@ -160,6 +160,19 @@ fn a_single_pixel_can_fill_a_window() {
     ] {
         assert_color(&shot, (x, y), RED);
     }
+}
+
+#[test]
+fn a_single_pixel_seen_through_blends_with_what_is_under_it() {
+    let session = Session::start();
+    let (_client, window, surface) = green_window(&session);
+    let _painted = pixel::subsurface(&surface, [0x80, 0, 0, 0x80], (40, 40));
+    session.settle();
+    assert_color(
+        &session.screenshot(),
+        (window.x + 20, window.y + 20),
+        [0x80, 0x7F, 0],
+    );
 }
 
 #[test]

@@ -37,7 +37,6 @@ use smithay::{
         },
         dmabuf::get_dmabuf,
         shm::{shm_format_to_fourcc, with_buffer_contents},
-        single_pixel_buffer::get_single_pixel_buffer,
     },
 };
 use tracing::warn;
@@ -45,6 +44,7 @@ use tracing::warn;
 use super::{Content, Draw, Element, History, Id, Sampled};
 use crate::{
     alpha_modifier::multiplier_of,
+    single_pixel::pixel_of,
     syncobj::{self, Release},
     viewporter::{self, viewport_of},
 };
@@ -266,8 +266,7 @@ impl State {
 }
 
 fn kind_of(buffer: &WlBuffer) -> Option<(Kind, Size<i32, Buffer>, bool)> {
-    if let Ok(pixel) = get_single_pixel_buffer(buffer) {
-        let rgba = pixel.rgba32f();
+    if let Some(rgba) = pixel_of(buffer) {
         return Some((Kind::Pixel(rgba), Size::from((1, 1)), rgba[3] < 1.0));
     }
     if let Ok(dmabuf) = get_dmabuf(buffer) {

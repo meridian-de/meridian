@@ -18,7 +18,6 @@ use smithay::{
             add_pre_commit_hook, with_states,
         },
         dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier, get_dmabuf},
-        single_pixel_buffer::SinglePixelBufferState,
     },
 };
 
@@ -28,7 +27,6 @@ use crate::{backend::Gpu, state::State, syncobj};
 pub struct Buffers {
     dmabuf: DmabufState,
     _dmabuf_global: DmabufGlobal,
-    _single_pixel: SinglePixelBufferState,
 }
 
 impl Buffers {
@@ -45,13 +43,13 @@ impl Buffers {
         if let Some(device) = syncobj_device {
             syncobj::create_global(display, device);
         }
+        crate::single_pixel::create_global(display);
         crate::viewporter::create_global(display);
         crate::scales::fractional::create_global(display);
         crate::presentation::create_global(display);
         Self {
             dmabuf,
             _dmabuf_global: global,
-            _single_pixel: SinglePixelBufferState::new::<State>(display),
         }
     }
 }

@@ -31,6 +31,7 @@ pub mod input_capture;
 pub mod input_method;
 pub mod locker;
 pub mod pacing;
+pub mod pixel;
 pub mod sandbox;
 pub mod screencopy;
 pub mod shortcuts;

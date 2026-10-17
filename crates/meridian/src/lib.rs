@@ -66,6 +66,7 @@ mod session;
 pub mod settings;
 mod shell;
 mod show_desktop;
+mod single_pixel;
 mod snap_layouts;
 mod sounds;
 pub mod spawner;

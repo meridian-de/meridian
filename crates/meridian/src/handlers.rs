@@ -33,7 +33,6 @@ use smithay::{
             decoration::XdgDecorationHandler, dialog::XdgDialogHandler,
         },
         shm::{ShmHandler, ShmState},
-        single_pixel_buffer::get_single_pixel_buffer,
     },
 };
 
@@ -436,7 +435,7 @@ impl State {
                     let size = buffer_dimensions(buffer).unwrap_or_default();
                     let kind = if get_dmabuf(buffer).is_ok() {
                         "dmabuf"
-                    } else if get_single_pixel_buffer(buffer).is_ok() {
+                    } else if crate::single_pixel::pixel_of(buffer).is_some() {
                         "pixel"
                     } else {
                         "shm"
