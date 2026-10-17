@@ -678,8 +678,8 @@ impl<'a> Painter<'a> {
         }
         let bent = window.motion.and_then(|motion| motion.bent(self.now));
         if let (Some(lamp), Some(along)) = (&window.lamp, bent) {
-            let element = lamp.element(self.place, along, self.now, self.target.sdr);
-            self.elements.push(element);
+            let bands = lamp.elements(self.place, along, self.now, self.target.sdr);
+            self.elements.extend(bands);
             return;
         }
         let reshaping = window.motion.and_then(|motion| motion.reshaping(self.now));
