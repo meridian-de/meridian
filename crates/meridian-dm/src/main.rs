@@ -336,7 +336,18 @@ fn start_login_screen(
     let mut session = login
         .open(
             command,
-            vec![(SOCKET_VARIABLE.to_owned(), socket.display().to_string())],
+            vec![
+                (SOCKET_VARIABLE.to_owned(), socket.display().to_string()),
+                // The login screen opens no files, drives or trash: without
+                // these, GIO starts the file daemons and volume monitors in
+                // its account, and they stay for as long as it is up.
+                ("GIO_USE_VFS".to_owned(), "local".to_owned()),
+                ("GVFS_DISABLE_FUSE".to_owned(), "1".to_owned()),
+                (
+                    "GVFS_REMOTE_VOLUME_MONITOR_IGNORE".to_owned(),
+                    "1".to_owned(),
+                ),
+            ],
         )
         .map_err(ManageError::GreeterNotOpened)?;
     session.go().map_err(ManageError::GreeterNotStarted)?;
