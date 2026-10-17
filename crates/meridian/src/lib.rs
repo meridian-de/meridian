@@ -19,6 +19,7 @@ mod curtain;
 mod desktop_icons;
 mod dialogs;
 mod disk;
+mod dmabuf;
 mod eis;
 mod events;
 mod extension;

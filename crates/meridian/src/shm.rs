@@ -28,7 +28,7 @@ use smithay::{
 };
 use tracing::warn;
 
-use crate::state::State;
+use crate::{buffers::Refused, state::State};
 
 const VERSION: u32 = 2;
 
@@ -394,22 +394,6 @@ impl Dispatch2<WlShmPool, State> for Pooled {
 }
 
 impl Dispatch2<WlBuffer, State> for ShmBuffer {
-    fn request(
-        &self,
-        _state: &mut State,
-        _client: &Client,
-        _resource: &WlBuffer,
-        _request: wl_buffer::Request,
-        _display: &DisplayHandle,
-        _data_init: &mut DataInit<'_, State>,
-    ) {
-    }
-}
-
-#[derive(Debug)]
-struct Refused;
-
-impl Dispatch2<WlBuffer, State> for Refused {
     fn request(
         &self,
         _state: &mut State,

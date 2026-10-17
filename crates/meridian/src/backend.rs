@@ -17,7 +17,6 @@ use anyhow::bail;
 use smithay::{
     output::{Mode, Output},
     utils::{Physical, Size},
-    wayland::dmabuf::DmabufFeedback,
 };
 
 pub use gpu::{BufferCopy, Capture, CaptureInto, Drawn, Gpu, Seen};
@@ -26,6 +25,7 @@ use nested::Nested;
 use tty::Tty;
 
 use crate::{
+    dmabuf::Feedback,
     outputs::gamma::Ramps,
     presentation::{Presented, Refresh},
     render::target::Target,
@@ -199,7 +199,7 @@ impl Backend {
 
     /// The buffers a window covering an output is best handed over in, and
     /// those for every other surface, where they differ.
-    pub fn dmabuf_feedback(&self, output: &Output) -> Option<(&DmabufFeedback, &DmabufFeedback)> {
+    pub fn dmabuf_feedback(&self, output: &Output) -> Option<(&Feedback, &Feedback)> {
         match self {
             Self::Headless(_) | Self::Nested(_) => None,
             Self::Tty(tty) => tty.dmabuf_feedback(output),

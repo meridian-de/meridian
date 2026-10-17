@@ -49,7 +49,6 @@ use smithay::{
 use crate::{
     animation::{Kind, Motion, Pose, Spring},
     backend::{Backend, flip_log::FlipLog, headless::Headless, nested::Nested, tty::Tty},
-    buffers::Buffers,
     capture::Captures,
     config::{BackendKind, Config, SettingsSource},
     control::{ControlSocket, Reply, Subscriber},
@@ -212,7 +211,6 @@ pub struct State {
     pub hdr: Hdr,
     pub color_followers: crate::color::management::Followers,
     pub captures: Captures,
-    pub buffers: Buffers,
     pub toplevels: Toplevels,
     pub dock: Dock,
     pub workspace_list: WorkspaceList,
@@ -616,8 +614,8 @@ impl State {
             BackendKind::Nested { .. } => Backend::Nested(Box::new(Nested::new(&handle)?)),
             BackendKind::Tty => Backend::Tty(Box::new(Tty::new(&handle, &dh, pacing_log())?)),
         };
+        crate::buffers::create_globals(&dh, backend.gpu(), backend.syncobj_device());
         let mut state = Self {
-            buffers: Buffers::new(&dh, backend.gpu(), backend.syncobj_device()),
             backend,
             compositor_state: CompositorState::new_v6::<Self>(&dh),
             xdg_shell_state: XdgShellState::new::<Self>(&dh),
@@ -1334,7 +1332,6 @@ impl State {
             };
             let front = self.shell.covering_in_front(output).map(|window| window.id);
             let area = output_area(output);
-            let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());
             for window in self
                 .shell
                 .windows
@@ -1346,7 +1343,7 @@ impl State {
                 } else {
                     sampled
                 };
-                window.send_dmabuf_feedback(output, on_output, |_, _| feedback);
+                window.prefer_buffers(feedback);
             }
         }
     }

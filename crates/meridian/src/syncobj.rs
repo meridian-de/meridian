@@ -25,7 +25,6 @@ use smithay::{
             BufferAssignment, Cacheable, SurfaceAttributes, SurfaceData, add_destruction_hook,
             add_pre_commit_hook, with_states,
         },
-        dmabuf::get_dmabuf,
     },
 };
 use tracing::warn;
@@ -33,6 +32,7 @@ use tracing::warn;
 pub use self::timeline::Release;
 use self::timeline::{Point, Syncobj, Wakeup};
 use crate::{
+    dmabuf::dmabuf_of,
     extension::{attach, attached},
     state::State,
 };
@@ -130,7 +130,7 @@ fn check_commit(state: &mut State, _display: &DisplayHandle, surface: &WlSurface
                 Error::ConflictingPoints,
                 "the release point comes no later than the acquire point",
             ),
-            (Some(buffer), _) if get_dmabuf(&buffer).is_err() => (
+            (Some(buffer), _) if dmabuf_of(&buffer).is_none() => (
                 Error::UnsupportedBuffer,
                 "sync points given with a buffer not on the GPU",
             ),

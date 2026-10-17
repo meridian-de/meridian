@@ -1,0 +1,636 @@
+//! linux-dmabuf: buffers on the GPU a client shares as dmabufs, and the
+//! formats and devices it is best to make them in, for all of its surfaces
+//! and for each one.
+
+use std::{
+    fs::File,
+    io::{self, Write},
+    os::fd::{AsFd, OwnedFd},
+    sync::{Arc, Mutex},
+};
+
+use meridian_vulkan::DmabufFormat;
+use rustix::fs::{MemfdFlags, SealFlags, SeekFrom, fcntl_add_seals, memfd_create, seek};
+use smithay::{
+    backend::allocator::{
+        Fourcc, Modifier,
+        dmabuf::{Dmabuf, DmabufFlags},
+    },
+    reexports::{
+        wayland_protocols::wp::linux_dmabuf::zv1::server::{
+            zwp_linux_buffer_params_v1::{self, Flags, ZwpLinuxBufferParamsV1},
+            zwp_linux_dmabuf_feedback_v1::{self, TrancheFlags, ZwpLinuxDmabufFeedbackV1},
+            zwp_linux_dmabuf_v1::{self, ZwpLinuxDmabufV1},
+        },
+        wayland_server::{
+            Client, DataInit, DisplayHandle, New, Resource, WEnum, Weak,
+            protocol::wl_buffer::{self, WlBuffer},
+        },
+    },
+    wayland::{
+        Dispatch2, GlobalDispatch2,
+        compositor::{SurfaceData, with_states},
+    },
+};
+
+use crate::{buffers::Refused, state::State};
+
+const VERSION: u32 = 6;
+const SAMPLING_SINCE: u32 = 6;
+/// The version before feedback, whose clients are told the formats as
+/// they bind.
+const WITHOUT_FEEDBACK: u32 = 3;
+const MOST_PLANES: u32 = 4;
+
+/// Offers buffers on the GPU in `formats`, and `feedback` on what to make
+/// them in where there is one.
+pub fn create_global(
+    display: &DisplayHandle,
+    formats: Vec<DmabufFormat>,
+    feedback: Option<Feedback>,
+) {
+    let version = if feedback.is_some() {
+        VERSION
+    } else {
+        WITHOUT_FEEDBACK
+    };
+    display.create_global::<State, ZwpLinuxDmabufV1, _>(
+        version,
+        Offered {
+            formats: formats.into(),
+            feedback,
+        },
+    );
+}
+
+/// What clients are told to make their buffers in: devices, and formats in
+/// tranches of preference, the formats listed in a table they map.
+#[derive(Debug, Clone)]
+pub struct Feedback(Arc<Preferences>);
+
+#[derive(Debug)]
+struct Preferences {
+    main: libc::dev_t,
+    tranches: Vec<Tranche>,
+    table: OwnedFd,
+    table_size: u32,
+}
+
+#[derive(Debug, PartialEq)]
+struct Tranche {
+    device: libc::dev_t,
+    flags: TrancheFlags,
+    formats: Vec<(u32, u64)>,
+    indices: Vec<u8>,
+}
+
+impl PartialEq for Feedback {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.main == other.0.main && self.0.tranches == other.0.tranches
+    }
+}
+
+fn pairs(formats: &[DmabufFormat]) -> Vec<(u32, u64)> {
+    formats
+        .iter()
+        .map(|format| (format.fourcc, format.modifier))
+        .collect()
+}
+
+impl Feedback {
+    /// Buffers in `formats`, which the GPU `main` reads.
+    ///
+    /// # Errors
+    /// When the table of formats cannot be made.
+    pub fn sampled(main: libc::dev_t, formats: &[DmabufFormat]) -> io::Result<Self> {
+        Self::new(main, formats, None)
+    }
+
+    /// As [`Feedback::sampled`], those of `shown` that the display on
+    /// `device` shows as they are, without drawing them, preferred.
+    ///
+    /// # Errors
+    /// When the table of formats cannot be made.
+    pub fn scanned_out(
+        main: libc::dev_t,
+        formats: &[DmabufFormat],
+        device: libc::dev_t,
+        shown: &[(u32, u64)],
+    ) -> io::Result<Self> {
+        let scanned: Vec<(u32, u64)> = pairs(formats)
+            .into_iter()
+            .filter(|pair| shown.contains(pair))
+            .collect();
+        Self::new(
+            main,
+            formats,
+            (!scanned.is_empty()).then_some((device, scanned)),
+        )
+    }
+
+    fn new(
+        main: libc::dev_t,
+        formats: &[DmabufFormat],
+        scanout: Option<(libc::dev_t, Vec<(u32, u64)>)>,
+    ) -> io::Result<Self> {
+        let preferred = scanout
+            .into_iter()
+            .map(|(device, formats)| (device, TrancheFlags::Scanout, formats))
+            .chain([(main, TrancheFlags::Sampling, pairs(formats))]);
+        let mut entries: Vec<(u32, u64)> = Vec::new();
+        let mut tranches = Vec::new();
+        for (device, flags, formats) in preferred {
+            let mut indices = Vec::with_capacity(formats.len() * 2);
+            for pair in &formats {
+                let at = entries
+                    .iter()
+                    .position(|entry| entry == pair)
+                    .unwrap_or_else(|| {
+                        entries.push(*pair);
+                        entries.len() - 1
+                    });
+                let at = u16::try_from(at)
+                    .map_err(|_| io::Error::other("more formats than a table indexes"))?;
+                indices.extend(at.to_ne_bytes());
+            }
+            tranches.push(Tranche {
+                device,
+                flags,
+                formats,
+                indices,
+            });
+        }
+        Ok(Self(Arc::new(Preferences {
+            main,
+            tranches,
+            table_size: u32::try_from(entries.len() * ENTRY)
+                .map_err(|_| io::Error::other("a table of formats too large"))?,
+            table: table(&entries)?,
+        })))
+    }
+
+    fn tell(&self, feedback: &ZwpLinuxDmabufFeedbackV1) {
+        let preferences = &self.0;
+        let version = feedback.version();
+        if version < SAMPLING_SINCE {
+            feedback.main_device(preferences.main.to_ne_bytes().to_vec());
+        }
+        feedback.format_table(preferences.table.as_fd(), preferences.table_size);
+        for tranche in &preferences.tranches {
+            feedback.tranche_target_device(tranche.device.to_ne_bytes().to_vec());
+            let flags = if version < SAMPLING_SINCE {
+                tranche.flags.difference(TrancheFlags::Sampling)
+            } else {
+                tranche.flags
+            };
+            feedback.tranche_flags(flags);
+            feedback.tranche_formats(tranche.indices.clone());
+            feedback.tranche_done();
+        }
+        feedback.done();
+    }
+}
+
+/// A table entry: the format, four bytes of padding, the modifier.
+const ENTRY: usize = 16;
+
+/// The table of `entries` clients map, sealed so that it never changes
+/// under them.
+fn table(entries: &[(u32, u64)]) -> io::Result<OwnedFd> {
+    let bytes: Vec<u8> = entries
+        .iter()
+        .flat_map(|&(fourcc, modifier)| {
+            let mut entry = [0; ENTRY];
+            entry[..4].copy_from_slice(&fourcc.to_ne_bytes());
+            entry[8..].copy_from_slice(&modifier.to_ne_bytes());
+            entry
+        })
+        .collect();
+    let file = memfd_create(
+        "meridian-dmabuf-formats",
+        MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
+    )?;
+    let mut file = File::from(file);
+    file.write_all(&bytes)?;
+    fcntl_add_seals(
+        &file,
+        SealFlags::SHRINK | SealFlags::GROW | SealFlags::WRITE | SealFlags::SEAL,
+    )?;
+    Ok(file.into())
+}
+
+/// Tells the clients that asked what to make a surface's buffers in, by
+/// its `states`, to make them as `feedback` says, unless they were told so
+/// last.
+pub fn prefer(states: &SurfaceData, feedback: &Feedback) {
+    let Some(asked) = states.data_map.get::<Asked>() else {
+        return;
+    };
+    let mut asked = asked.0.lock().expect("a surface's feedback");
+    if asked.told == *feedback {
+        return;
+    }
+    asked.objects.retain(|object| object.upgrade().is_ok());
+    for object in asked
+        .objects
+        .iter()
+        .filter_map(|object| object.upgrade().ok())
+    {
+        feedback.tell(&object);
+    }
+    asked.told = feedback.clone();
+}
+
+#[derive(Debug)]
+struct Asked(Mutex<Asking>);
+
+#[derive(Debug)]
+struct Asking {
+    told: Feedback,
+    objects: Vec<Weak<ZwpLinuxDmabufFeedbackV1>>,
+}
+
+#[derive(Debug)]
+struct GpuBuffer(Dmabuf);
+
+/// The dmabuf a buffer on the GPU is, if `buffer` is one.
+pub fn dmabuf_of(buffer: &WlBuffer) -> Option<&Dmabuf> {
+    buffer.data::<GpuBuffer>().map(|buffer| &buffer.0)
+}
+
+impl Dispatch2<WlBuffer, State> for GpuBuffer {
+    fn request(
+        &self,
+        _state: &mut State,
+        _client: &Client,
+        _resource: &WlBuffer,
+        _request: wl_buffer::Request,
+        _display: &DisplayHandle,
+        _data_init: &mut DataInit<'_, State>,
+    ) {
+    }
+}
+
+#[derive(Debug)]
+struct Offered {
+    formats: Arc<[DmabufFormat]>,
+    feedback: Option<Feedback>,
+}
+
+impl GlobalDispatch2<ZwpLinuxDmabufV1, State> for Offered {
+    fn bind(
+        &self,
+        _state: &mut State,
+        _display: &DisplayHandle,
+        _client: &Client,
+        resource: New<ZwpLinuxDmabufV1>,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        let factory = data_init.init(
+            resource,
+            Offered {
+                formats: Arc::clone(&self.formats),
+                feedback: self.feedback.clone(),
+            },
+        );
+        let version = factory.version();
+        if version >= zwp_linux_dmabuf_v1::REQ_GET_DEFAULT_FEEDBACK_SINCE {
+            return;
+        }
+        let mut told: Vec<u32> = Vec::new();
+        for format in self.formats.iter() {
+            if version >= zwp_linux_dmabuf_v1::EVT_MODIFIER_SINCE {
+                factory.modifier(
+                    format.fourcc,
+                    (format.modifier >> 32) as u32,
+                    format.modifier as u32,
+                );
+            // Without modifiers, a client's buffers are linear.
+            } else if format.modifier == u64::from(Modifier::Linear)
+                && !told.contains(&format.fourcc)
+            {
+                factory.format(format.fourcc);
+                told.push(format.fourcc);
+            }
+        }
+    }
+}
+
+impl Dispatch2<ZwpLinuxDmabufV1, State> for Offered {
+    fn request(
+        &self,
+        _state: &mut State,
+        _client: &Client,
+        _resource: &ZwpLinuxDmabufV1,
+        request: zwp_linux_dmabuf_v1::Request,
+        _display: &DisplayHandle,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        match request {
+            zwp_linux_dmabuf_v1::Request::CreateParams { params_id } => {
+                data_init.init(
+                    params_id,
+                    Params {
+                        formats: Arc::clone(&self.formats),
+                        collected: Mutex::default(),
+                    },
+                );
+            }
+            zwp_linux_dmabuf_v1::Request::GetDefaultFeedback { id } => {
+                let object = data_init.init(id, FeedbackObject);
+                if let Some(feedback) = &self.feedback {
+                    feedback.tell(&object);
+                }
+            }
+            zwp_linux_dmabuf_v1::Request::GetSurfaceFeedback { id, surface } => {
+                let object = data_init.init(id, FeedbackObject);
+                let Some(feedback) = &self.feedback else {
+                    return;
+                };
+                let told = with_states(&surface, |states| {
+                    states.data_map.insert_if_missing_threadsafe(|| {
+                        Asked(Mutex::new(Asking {
+                            told: feedback.clone(),
+                            objects: Vec::new(),
+                        }))
+                    });
+                    let asked = states.data_map.get::<Asked>().expect("inserted above");
+                    let mut asked = asked.0.lock().expect("a surface's feedback");
+                    asked.objects.push(object.downgrade());
+                    asked.told.clone()
+                });
+                told.tell(&object);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Debug)]
+struct FeedbackObject;
+
+impl Dispatch2<ZwpLinuxDmabufFeedbackV1, State> for FeedbackObject {
+    fn request(
+        &self,
+        _state: &mut State,
+        _client: &Client,
+        _resource: &ZwpLinuxDmabufFeedbackV1,
+        _request: zwp_linux_dmabuf_feedback_v1::Request,
+        _display: &DisplayHandle,
+        _data_init: &mut DataInit<'_, State>,
+    ) {
+    }
+}
+
+#[derive(Debug)]
+struct Params {
+    formats: Arc<[DmabufFormat]>,
+    collected: Mutex<Collected>,
+}
+
+#[derive(Debug, Default)]
+struct Collected {
+    used: bool,
+    planes: Vec<Plane>,
+}
+
+#[derive(Debug)]
+struct Plane {
+    fd: OwnedFd,
+    index: u32,
+    offset: u32,
+    stride: u32,
+    modifier: u64,
+}
+
+type Refusal = (zwp_linux_buffer_params_v1::Error, String);
+
+impl Params {
+    fn add(&self, version: u32, plane: Plane) -> Result<(), Refusal> {
+        use zwp_linux_buffer_params_v1::Error;
+        let mut collected = self.collected.lock().expect("the planes added");
+        if collected.used {
+            return Err((Error::AlreadyUsed, "a buffer was made already".to_owned()));
+        }
+        if plane.index >= MOST_PLANES {
+            return Err((Error::PlaneIdx, format!("plane {}", plane.index)));
+        }
+        if collected
+            .planes
+            .iter()
+            .any(|kept| kept.index == plane.index)
+        {
+            return Err((Error::PlaneSet, format!("plane {} again", plane.index)));
+        }
+        if version >= 5
+            && let Some(kept) = collected
+                .planes
+                .iter()
+                .find(|kept| kept.modifier != plane.modifier)
+        {
+            return Err((
+                Error::InvalidFormat,
+                format!(
+                    "plane {} has modifier {:#x}, plane {} {:#x}",
+                    plane.index, plane.modifier, kept.index, kept.modifier
+                ),
+            ));
+        }
+        collected.planes.push(plane);
+        Ok(())
+    }
+
+    fn make(
+        &self,
+        version: u32,
+        (width, height): (i32, i32),
+        format: u32,
+        flags: WEnum<Flags>,
+    ) -> Result<Option<Dmabuf>, Refusal> {
+        use zwp_linux_buffer_params_v1::Error;
+        let mut planes = {
+            let mut collected = self.collected.lock().expect("the planes added");
+            if collected.used {
+                return Err((Error::AlreadyUsed, "a buffer was made already".to_owned()));
+            }
+            collected.used = true;
+            std::mem::take(&mut collected.planes)
+        };
+        if width < 1 || height < 1 {
+            return Err((Error::InvalidDimensions, format!("{width}x{height}")));
+        }
+        planes.sort_by_key(|plane| plane.index);
+        let Some(modifier) = planes.first().map(|plane| plane.modifier) else {
+            return Err((Error::Incomplete, "no planes".to_owned()));
+        };
+        let code = Fourcc::try_from(format)
+            .ok()
+            .filter(|_| self.formats.iter().any(|offered| offered.fourcc == format));
+        let Some(code) = code else {
+            return Err((Error::InvalidFormat, format!("format {format:#010x}")));
+        };
+        let layout = self
+            .formats
+            .iter()
+            .find(|offered| offered.fourcc == format && offered.modifier == modifier);
+        if version >= 4 && layout.is_none() {
+            return Err((
+                Error::InvalidFormat,
+                format!("format {format:#010x} with modifier {modifier:#x}"),
+            ));
+        }
+        let consecutive = (0..)
+            .zip(&planes)
+            .all(|(index, plane)| plane.index == index);
+        let counted = layout.is_none_or(|layout| layout.planes as usize == planes.len());
+        if !consecutive || !counted {
+            let indices: Vec<u32> = planes.iter().map(|plane| plane.index).collect();
+            return Err((Error::Incomplete, format!("planes {indices:?}")));
+        }
+        for plane in &planes {
+            within_file(plane, height)?;
+        }
+        // Drawn as it comes, an interlaced picture would show its two
+        // fields woven, so it is refused, as the protocol recommends.
+        let flags = match flags {
+            WEnum::Value(flags) if !flags.contains(Flags::Interlaced) => flags,
+            _ => return Ok(None),
+        };
+        let mut dmabuf = Dmabuf::builder(
+            (width, height),
+            code,
+            Modifier::from(modifier),
+            if flags.contains(Flags::YInvert) {
+                DmabufFlags::Y_INVERT
+            } else {
+                DmabufFlags::empty()
+            },
+        );
+        for plane in planes {
+            dmabuf.add_plane(plane.fd, plane.offset, plane.stride);
+        }
+        Ok(dmabuf.build())
+    }
+}
+
+/// Whether a plane lies within its file, as far as its size is known: a
+/// file that cannot tell its size is left to the GPU to refuse.
+fn within_file(plane: &Plane, height: i32) -> Result<(), Refusal> {
+    let Ok(size) = seek(&plane.fd, SeekFrom::End(0)) else {
+        return Ok(());
+    };
+    let _ = seek(&plane.fd, SeekFrom::Start(0));
+    let (offset, stride) = (u64::from(plane.offset), u64::from(plane.stride));
+    // The other planes may be smaller than the first, as for subsampled
+    // color; only the first is known to span the height.
+    let rows = if plane.index == 0 {
+        u64::from(height.unsigned_abs())
+    } else {
+        1
+    };
+    if offset + stride * rows > size {
+        return Err((
+            zwp_linux_buffer_params_v1::Error::OutOfBounds,
+            format!(
+                "plane {} of {rows} rows of {stride} bytes at {offset} in {size} bytes",
+                plane.index
+            ),
+        ));
+    }
+    Ok(())
+}
+
+impl Dispatch2<ZwpLinuxBufferParamsV1, State> for Params {
+    fn request(
+        &self,
+        state: &mut State,
+        client: &Client,
+        resource: &ZwpLinuxBufferParamsV1,
+        request: zwp_linux_buffer_params_v1::Request,
+        display: &DisplayHandle,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        use zwp_linux_buffer_params_v1::{Error, Request};
+        let version = resource.version();
+        match request {
+            Request::Add {
+                fd,
+                plane_idx,
+                offset,
+                stride,
+                modifier_hi,
+                modifier_lo,
+            } => {
+                let plane = Plane {
+                    fd,
+                    index: plane_idx,
+                    offset,
+                    stride,
+                    modifier: u64::from(modifier_hi) << 32 | u64::from(modifier_lo),
+                };
+                if let Err((error, message)) = self.add(version, plane) {
+                    resource.post_error(error, message);
+                }
+            }
+            // Meridian reads buffers on one GPU, whichever device is asked
+            // for.
+            Request::SetSamplingDevice { device } => {
+                if device.len() != size_of::<libc::dev_t>() {
+                    resource.post_error(
+                        Error::InvalidDevTSize,
+                        format!("a device of {} bytes", device.len()),
+                    );
+                }
+            }
+            Request::Create {
+                width,
+                height,
+                format,
+                flags,
+            } => match self.make(version, (width, height), format, flags) {
+                Err((error, message)) => resource.post_error(error, message),
+                Ok(dmabuf) => {
+                    let buffer = dmabuf
+                        .filter(|dmabuf| state.backend.gpu_mut().import_dmabuf(dmabuf))
+                        .and_then(|dmabuf| {
+                            client
+                                .create_resource::<WlBuffer, _, State>(
+                                    display,
+                                    1,
+                                    GpuBuffer(dmabuf),
+                                )
+                                .ok()
+                        });
+                    match buffer {
+                        Some(buffer) => resource.created(&buffer),
+                        None => resource.failed(),
+                    }
+                }
+            },
+            Request::CreateImmed {
+                buffer_id,
+                width,
+                height,
+                format,
+                flags,
+            } => match self.make(version, (width, height), format, flags) {
+                Err((error, message)) => {
+                    data_init.init(buffer_id, Refused);
+                    resource.post_error(error, message);
+                }
+                Ok(dmabuf) => {
+                    let imported =
+                        dmabuf.filter(|dmabuf| state.backend.gpu_mut().import_dmabuf(dmabuf));
+                    if let Some(dmabuf) = imported {
+                        data_init.init(buffer_id, GpuBuffer(dmabuf));
+                    } else {
+                        data_init.init(buffer_id, Refused);
+                        resource
+                            .post_error(Error::InvalidWlBuffer, "the GPU does not take the buffer");
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+}

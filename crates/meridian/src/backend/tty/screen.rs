@@ -22,7 +22,6 @@ use smithay::{
     },
     output::Output,
     utils::{Buffer, Physical, Point, Rectangle, Size, Transform},
-    wayland::dmabuf::DmabufFeedback,
 };
 use tracing::warn;
 
@@ -39,6 +38,7 @@ use super::{
 };
 use crate::{
     color::Description,
+    dmabuf::Feedback,
     outputs::gamma::Ramps,
     presentation::{Presented, Refresh},
     render::{OutputElement, Painted, glass::Panes, target::Target},
@@ -236,7 +236,7 @@ pub(super) struct Screen {
     pub feedback: Option<Presented>,
     /// The buffers a window covering the display is best handed over in:
     /// those its primary plane shows as they are first.
-    pub scanout: Option<DmabufFeedback>,
+    pub scanout: Option<Feedback>,
     /// Turned off, until a frame is queued again.
     pub dark: bool,
     /// The gamma ramps an app set, shown in place of the night light's.
@@ -1436,18 +1436,12 @@ impl Screen {
         }
     }
 
-    /// The formats its primary plane scans out, as dmabuf feedback lists
-    /// them.
-    pub fn plane_formats(&self) -> FormatSet {
+    /// The formats and modifiers its primary plane scans out.
+    pub fn plane_formats(&self) -> Vec<(u32, u64)> {
         self.plane
             .formats
             .iter()
-            .filter_map(|format| {
-                Some(smithay::backend::allocator::Format {
-                    code: Fourcc::try_from(format.fourcc).ok()?,
-                    modifier: Modifier::from(format.modifier),
-                })
-            })
+            .map(|format| (format.fourcc, format.modifier))
             .collect()
     }
 

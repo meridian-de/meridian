@@ -441,6 +441,16 @@ pub fn wait_for(sync_file: BorrowedFd<'_>, timeout: Option<Duration>) -> Result<
 
 const MOST_RUNS: usize = 16;
 
+/// A format and modifier a dmabuf may have, and how many planes it has
+/// in them: one for each of the format's, and those the modifier adds, as
+/// for compression.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DmabufFormat {
+    pub fourcc: u32,
+    pub modifier: u64,
+    pub planes: u32,
+}
+
 pub struct Renderer {
     device: Arc<Device>,
     pub(crate) pipelines: Pipelines,
@@ -540,7 +550,7 @@ impl Renderer {
     }
 
     /// The formats and modifiers dmabufs are taken in with for `usage`.
-    pub fn dmabuf_formats(&self, usage: vk::ImageUsageFlags) -> Vec<(u32, u64)> {
+    pub fn dmabuf_formats(&self, usage: vk::ImageUsageFlags) -> Vec<DmabufFormat> {
         let mut formats = Vec::new();
         for fourcc in crate::format::FOURCCS {
             let Some(format) = format_of(fourcc) else {
@@ -558,7 +568,11 @@ impl Renderer {
                         (1, 1),
                     )
                 {
-                    formats.push((fourcc, modifier.drm_format_modifier));
+                    formats.push(DmabufFormat {
+                        fourcc,
+                        modifier: modifier.drm_format_modifier,
+                        planes: modifier.drm_format_modifier_plane_count,
+                    });
                 }
             }
         }

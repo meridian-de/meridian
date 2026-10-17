@@ -25,7 +25,6 @@ use smithay::{
             SurfaceAttributes, TraversalAction, add_pre_commit_hook, get_parent,
             is_sync_subsurface, with_states, with_surface_tree_downward,
         },
-        dmabuf::get_dmabuf,
         output::OutputHandler,
         shell::xdg::{
             PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
@@ -38,6 +37,7 @@ use crate::{
     animation::{Kind, Pose},
     blackout::program,
     control::WindowChange,
+    dmabuf::dmabuf_of,
     glass::glass_of,
     layers::layer_location,
     scene,
@@ -425,7 +425,7 @@ impl State {
                     .buffer
                 {
                     let size = crate::buffers::dimensions(buffer).unwrap_or_default();
-                    let kind = if get_dmabuf(buffer).is_ok() {
+                    let kind = if dmabuf_of(buffer).is_some() {
                         "dmabuf"
                     } else if crate::single_pixel::pixel_of(buffer).is_some() {
                         "pixel"

@@ -27,13 +27,10 @@ use smithay::{
         protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
     },
     utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
-    wayland::{
-        compositor::{
-            BufferAssignment, Damage, RectangleKind, SUBSURFACE_ROLE, SubsurfaceCachedState,
-            SurfaceAttributes, SurfaceData, TraversalAction, is_sync_subsurface, with_states,
-            with_surface_tree_downward, with_surface_tree_upward,
-        },
-        dmabuf::get_dmabuf,
+    wayland::compositor::{
+        BufferAssignment, Damage, RectangleKind, SUBSURFACE_ROLE, SubsurfaceCachedState,
+        SurfaceAttributes, SurfaceData, TraversalAction, is_sync_subsurface, with_states,
+        with_surface_tree_downward, with_surface_tree_upward,
     },
 };
 use tracing::warn;
@@ -41,6 +38,7 @@ use tracing::warn;
 use super::{Content, Draw, Element, History, Id, Sampled};
 use crate::{
     alpha_modifier::multiplier_of,
+    dmabuf::dmabuf_of,
     shm,
     single_pixel::pixel_of,
     syncobj::{self, Release},
@@ -267,7 +265,7 @@ fn kind_of(buffer: &WlBuffer) -> Option<(Kind, Size<i32, Buffer>, bool)> {
     if let Some(rgba) = pixel_of(buffer) {
         return Some((Kind::Pixel(rgba), Size::from((1, 1)), rgba[3] < 1.0));
     }
-    if let Ok(dmabuf) = get_dmabuf(buffer) {
+    if let Some(dmabuf) = dmabuf_of(buffer) {
         let alpha =
             vulkan::format_of(dmabuf.format().code as u32).is_none_or(|format| format.alpha);
         let size = dmabuf.size();

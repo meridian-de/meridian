@@ -6,7 +6,7 @@ use std::{
 };
 
 use anyhow::{Context, anyhow};
-use meridian_vulkan::{Ended, Renderer, Texture, VulkanError};
+use meridian_vulkan::{DmabufFormat, Ended, Renderer, Texture, VulkanError, vk};
 use smithay::{
     backend::{
         allocator::{
@@ -18,17 +18,14 @@ use smithay::{
         drm::{DrmDeviceFd, DrmNode},
     },
     output::Output,
-    reexports::{
-        wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags,
-        wayland_server::protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
-    },
+    reexports::wayland_server::protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
     utils::{DeviceFd, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
-    wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder, get_dmabuf},
 };
 
 use crate::{
     capture::write_into,
     control::Image,
+    dmabuf::{Feedback, dmabuf_of},
     picking::{Pick, pixel_under},
     render::{
         self, Assets, OutputElement, Painted,
@@ -162,31 +159,23 @@ impl Gpu {
 
     /// The formats clients can hand buffers over in, and the GPU to
     /// allocate them on.
-    pub fn dmabuf_feedback(&self) -> Option<DmabufFeedback> {
-        DmabufFeedbackBuilder::new(self.node.dev_id(), self.dmabuf_formats())
-            .build()
+    pub fn dmabuf_feedback(&self) -> Option<Feedback> {
+        Feedback::sampled(self.node.dev_id(), &self.dmabuf_formats())
             .inspect_err(|error| tracing::warn!("no dmabuf feedback: {error}"))
             .ok()
     }
 
-    /// As `dmabuf_feedback`, the formats a display's plane shows as they
+    /// As `dmabuf_feedback`, the formats of `plane` a display shows as they
     /// are put first, on the device `display` driving it.
-    pub fn scanout_feedback(
-        &self,
-        display: libc::dev_t,
-        plane: &FormatSet,
-    ) -> Option<DmabufFeedback> {
-        let formats = self.dmabuf_formats();
-        let scanout: Vec<_> = plane.intersection(&formats).copied().collect();
-        DmabufFeedbackBuilder::new(self.node.dev_id(), formats.iter().copied())
-            .add_preference_tranche(display, TrancheFlags::Scanout, scanout, 3..=6)
-            .build()
+    pub fn scanout_feedback(&self, display: libc::dev_t, plane: &[(u32, u64)]) -> Option<Feedback> {
+        Feedback::scanned_out(self.node.dev_id(), &self.dmabuf_formats(), display, plane)
             .inspect_err(|error| tracing::warn!("no scanout feedback: {error}"))
             .ok()
     }
 
-    pub fn dmabuf_formats(&self) -> FormatSet {
-        renderer::dmabuf_formats(&self.renderer, false)
+    /// The formats and modifiers of the buffers on the GPU it reads.
+    pub fn dmabuf_formats(&self) -> Vec<DmabufFormat> {
+        self.renderer.dmabuf_formats(vk::ImageUsageFlags::SAMPLED)
     }
 
     /// The formats the GPU draws into.
@@ -479,7 +468,7 @@ impl Gpu {
             return Ok(None);
         }
         // Drawn whole: the client may hand over any of its buffers.
-        let end = if let Ok(dmabuf) = get_dmabuf(buffer) {
+        let end = if let Some(dmabuf) = dmabuf_of(buffer) {
             let target = self
                 .target(&dmabuf.clone())
                 .map_err(|_| "the buffer cannot be drawn into")?;

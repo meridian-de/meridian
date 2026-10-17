@@ -42,10 +42,10 @@ pub fn dmabuf_formats(renderer: &Renderer, drawn: bool) -> FormatSet {
     renderer
         .dmabuf_formats(usage)
         .into_iter()
-        .filter_map(|(fourcc, modifier)| {
+        .filter_map(|format| {
             Some(Format {
-                code: Fourcc::try_from(fourcc).ok()?,
-                modifier: Modifier::from(modifier),
+                code: Fourcc::try_from(format.fourcc).ok()?,
+                modifier: Modifier::from(format.modifier),
             })
         })
         .collect()

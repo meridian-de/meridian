@@ -18,6 +18,7 @@ pub mod clipboard;
 pub mod color;
 pub mod content;
 pub mod displays;
+pub mod dmabuf;
 pub mod dnd;
 pub mod eis;
 pub mod fractional;

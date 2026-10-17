@@ -43,7 +43,6 @@ use smithay::{
         wayland_server::DisplayHandle,
     },
     utils::Transform,
-    wayland::dmabuf::DmabufFeedback,
 };
 use tracing::{info, warn};
 
@@ -64,6 +63,7 @@ use super::{
     signal,
 };
 use crate::{
+    dmabuf::Feedback,
     night_light,
     outputs::gamma::Ramps,
     presentation::{Presented, Refresh},
@@ -92,7 +92,7 @@ const LAST_FLIP: Duration = Duration::from_millis(100);
 
 pub struct Tty {
     pub gpu: Gpu,
-    sampled: Option<DmabufFeedback>,
+    sampled: Option<Feedback>,
     session: Session,
     libinput: Libinput,
     device: kms::Device,
@@ -535,7 +535,7 @@ impl Tty {
 
     /// The buffers a window covering an output is best handed over in, and
     /// those for every other surface.
-    pub fn dmabuf_feedback(&self, output: &Output) -> Option<(&DmabufFeedback, &DmabufFeedback)> {
+    pub fn dmabuf_feedback(&self, output: &Output) -> Option<(&Feedback, &Feedback)> {
         let screen = self.screen(output)?;
         Some((screen.scanout.as_ref()?, self.sampled.as_ref()?))
     }

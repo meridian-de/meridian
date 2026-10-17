@@ -10,13 +10,16 @@ use std::{
 use meridian::control::Request;
 use meridian_kms::drm::{self, control::Device as _};
 use support::{
-    Decorations, Heard, RED, Session, Solid, assert_color, close_to, pixel,
+    Decorations, Heard, RED, Session, Solid, assert_color, close_to,
+    dmabuf::{self, ARGB8888, LINEAR, Outcome},
+    pixel,
     shm::{self, Asked},
     solid::Running,
     syncobj::{self, Points},
     viewport, wait_until,
 };
 use wayland_client::protocol::{wl_shm, wl_surface::WlSurface};
+use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::Error as ParamsError;
 
 #[test]
 fn a_window_drawn_on_the_gpu_shows() {
@@ -465,4 +468,175 @@ fn a_buffer_in_memory_whose_rows_are_padded_shows_none_of_the_padding() {
     for (x, y) in [(14, 2), (8, 8), (1, 14), (14, 14)] {
         assert_color(&shot, (window.x + x, window.y + y), RED);
     }
+}
+
+fn ended(outcome: &Outcome) -> Option<u32> {
+    match outcome {
+        Outcome::Ended(error) => {
+            assert_eq!(error.object_interface, "zwp_linux_buffer_params_v1");
+            Some(error.code)
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn a_buffer_on_the_gpu_asked_for_wrongly_ends_its_client() {
+    let session = Session::start();
+    for (asked, error) in [
+        (dmabuf::Asked::PlaneOutOfRange, ParamsError::PlaneIdx),
+        (dmabuf::Asked::PlaneTwice, ParamsError::PlaneSet),
+        (dmabuf::Asked::MixedModifiers, ParamsError::InvalidFormat),
+        (dmabuf::Asked::NoPlanes, ParamsError::Incomplete),
+        (dmabuf::Asked::ExtraPlane, ParamsError::Incomplete),
+        (dmabuf::Asked::NoFirstPlane, ParamsError::Incomplete),
+        (dmabuf::Asked::NoWidth, ParamsError::InvalidDimensions),
+        (dmabuf::Asked::UnknownFormat, ParamsError::InvalidFormat),
+        (dmabuf::Asked::UnofferedFormat, ParamsError::InvalidFormat),
+        (dmabuf::Asked::UnofferedModifier, ParamsError::InvalidFormat),
+        (dmabuf::Asked::PastTheEnd, ParamsError::OutOfBounds),
+        (dmabuf::Asked::HugeStride, ParamsError::OutOfBounds),
+        (dmabuf::Asked::LastRowOnly, ParamsError::OutOfBounds),
+        (dmabuf::Asked::MadeTwice, ParamsError::AlreadyUsed),
+        (dmabuf::Asked::AddedAfter, ParamsError::AlreadyUsed),
+        (dmabuf::Asked::ShortDevice, ParamsError::InvalidDevTSize),
+    ] {
+        for immediately in [false, true] {
+            let outcome = dmabuf::ask(session.connect(), 6, asked, immediately);
+            assert_eq!(
+                ended(&outcome),
+                Some(error as u32),
+                "{asked:?}, immediately: {immediately}: {outcome:?}"
+            );
+        }
+    }
+    for immediately in [false, true] {
+        let outcome = dmabuf::ask(session.connect(), 6, dmabuf::Asked::Rightly, immediately);
+        assert!(matches!(outcome, Outcome::Created), "{outcome:?}");
+    }
+}
+
+#[test]
+fn a_buffer_on_the_gpu_is_checked_as_its_version_asks() {
+    let session = Session::start();
+    // Planes of mixed modifiers are refused from version 5 on; before, the
+    // second plane is one too many for the first plane's modifier.
+    let outcome = dmabuf::ask(session.connect(), 4, dmabuf::Asked::MixedModifiers, true);
+    assert_eq!(
+        ended(&outcome),
+        Some(ParamsError::Incomplete as u32),
+        "{outcome:?}"
+    );
+    // A modifier never offered is refused from version 4 on.
+    let outcome = dmabuf::ask(session.connect(), 4, dmabuf::Asked::UnofferedModifier, true);
+    assert_eq!(
+        ended(&outcome),
+        Some(ParamsError::InvalidFormat as u32),
+        "{outcome:?}"
+    );
+    // Without the layouts of version 4, a format never offered is still
+    // refused, and the planes are still to be consecutive.
+    let outcome = dmabuf::ask(session.connect(), 3, dmabuf::Asked::UnofferedFormat, true);
+    assert_eq!(
+        ended(&outcome),
+        Some(ParamsError::InvalidFormat as u32),
+        "{outcome:?}"
+    );
+    let outcome = dmabuf::ask(session.connect(), 3, dmabuf::Asked::NoFirstPlane, true);
+    assert_eq!(
+        ended(&outcome),
+        Some(ParamsError::Incomplete as u32),
+        "{outcome:?}"
+    );
+    // Before version 4, a modifier never offered is left to the GPU, which
+    // does not take it.
+    let outcome = dmabuf::ask(
+        session.connect(),
+        3,
+        dmabuf::Asked::UnofferedModifier,
+        false,
+    );
+    assert!(matches!(outcome, Outcome::Failed), "{outcome:?}");
+    let outcome = dmabuf::ask(session.connect(), 3, dmabuf::Asked::UnofferedModifier, true);
+    assert_eq!(
+        ended(&outcome),
+        Some(ParamsError::InvalidWlBuffer as u32),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn an_interlaced_buffer_on_the_gpu_is_refused() {
+    let session = Session::start();
+    let outcome = dmabuf::ask(session.connect(), 6, dmabuf::Asked::Interlaced, false);
+    assert!(matches!(outcome, Outcome::Failed), "{outcome:?}");
+    let outcome = dmabuf::ask(session.connect(), 6, dmabuf::Asked::Interlaced, true);
+    assert_eq!(
+        ended(&outcome),
+        Some(ParamsError::InvalidWlBuffer as u32),
+        "{outcome:?}"
+    );
+    assert!(session.alive());
+}
+
+#[test]
+fn clients_are_told_to_make_their_buffers_on_the_gpu_drawing_them() {
+    use std::os::unix::fs::MetadataExt;
+
+    let session = Session::start();
+    let gpu = support::solid::render_node_file()
+        .metadata()
+        .expect("the render node")
+        .rdev()
+        .to_ne_bytes()
+        .to_vec();
+    for (version, of_surface) in [(4, false), (5, false), (6, false), (5, true), (6, true)] {
+        let told = dmabuf::feedback(session.connect(), version, of_surface);
+        let at = format!("version {version}, of a surface: {of_surface}");
+        assert_eq!(told.main_device, (version < 6).then(|| gpu.clone()), "{at}");
+        assert!(told.sealed, "{at}");
+        assert!(told.table.contains(&(ARGB8888, LINEAR)), "{at}");
+        let [tranche] = told.tranches.as_slice() else {
+            panic!("{at}: {:?}", told.tranches);
+        };
+        assert_eq!(tranche.device, gpu, "{at}");
+        // Sampling, a flag since version 6.
+        assert_eq!(tranche.flags, if version < 6 { 0 } else { 2 }, "{at}");
+        let mut indices = tranche.indices.clone();
+        indices.sort_unstable();
+        assert_eq!(
+            indices,
+            (0..u16::try_from(told.table.len()).expect("a table indexed")).collect::<Vec<_>>(),
+            "{at}: every format offered once"
+        );
+    }
+}
+
+#[test]
+fn clients_from_before_feedback_are_told_the_formats_as_they_bind() {
+    let session = Session::start();
+    let mut table = dmabuf::feedback(session.connect(), 6, false).table;
+    table.sort_unstable();
+    let mut modifiers = dmabuf::offered(session.connect(), 3);
+    modifiers.sort_unstable();
+    assert_eq!(
+        modifiers,
+        table
+            .iter()
+            .map(|&(format, modifier)| (format, Some(modifier)))
+            .collect::<Vec<_>>()
+    );
+    let mut linear: Vec<_> = table
+        .iter()
+        .filter(|&&(_, modifier)| modifier == LINEAR)
+        .map(|&(format, _)| (format, None))
+        .collect();
+    linear.dedup();
+    for version in [1, 2] {
+        let mut formats = dmabuf::offered(session.connect(), version);
+        formats.sort_unstable();
+        assert_eq!(formats, linear, "version {version}");
+        assert!(formats.contains(&(ARGB8888, None)));
+    }
+    assert_eq!(dmabuf::offered(session.connect(), 4), []);
 }

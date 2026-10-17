@@ -7,55 +7,62 @@
 use std::os::fd::OwnedFd;
 
 use smithay::{
-    backend::allocator::{Buffer as _, dmabuf::Dmabuf},
+    backend::allocator::Buffer as _,
     reexports::{
         calloop::{EventSource, Interest},
         wayland_server::{
-            Client, DisplayHandle, Resource,
-            protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
+            Client, DataInit, DisplayHandle, Resource,
+            protocol::{
+                wl_buffer::{self, WlBuffer},
+                wl_surface::WlSurface,
+            },
         },
     },
     utils::{Buffer, Size},
     wayland::{
+        Dispatch2,
         compositor::{
             Blocker, BufferAssignment, CompositorHandler, SurfaceAttributes, add_blocker,
             add_pre_commit_hook, with_states,
         },
-        dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier, get_dmabuf},
     },
 };
 
-use crate::{backend::Gpu, state::State, syncobj};
+use crate::{
+    backend::Gpu,
+    dmabuf::{self, dmabuf_of},
+    state::State,
+    syncobj,
+};
 
-#[derive(Debug)]
-pub struct Buffers {
-    dmabuf: DmabufState,
-    _dmabuf_global: DmabufGlobal,
+/// Offers every way of handing buffers over. Explicit sync is offered with
+/// `syncobj_device` to import timelines on, when it can wait for them.
+pub fn create_globals(display: &DisplayHandle, gpu: &Gpu, syncobj_device: Option<OwnedFd>) {
+    dmabuf::create_global(display, gpu.dmabuf_formats(), gpu.dmabuf_feedback());
+    if let Some(device) = syncobj_device {
+        syncobj::create_global(display, device);
+    }
+    crate::shm::create_global(display, &gpu.renderer.memory_formats());
+    crate::single_pixel::create_global(display);
+    crate::viewporter::create_global(display);
+    crate::scales::fractional::create_global(display);
+    crate::presentation::create_global(display);
 }
 
-impl Buffers {
-    /// Explicit sync is offered with `syncobj_device` to import timelines
-    /// on, when it can wait for them.
-    pub fn new(display: &DisplayHandle, gpu: &Gpu, syncobj_device: Option<OwnedFd>) -> Self {
-        let mut dmabuf = DmabufState::new();
-        let global = match gpu.dmabuf_feedback() {
-            Some(feedback) => {
-                dmabuf.create_global_with_default_feedback::<State>(display, &feedback)
-            }
-            None => dmabuf.create_global::<State>(display, gpu.dmabuf_formats()),
-        };
-        if let Some(device) = syncobj_device {
-            syncobj::create_global(display, device);
-        }
-        crate::shm::create_global(display, &gpu.renderer.memory_formats());
-        crate::single_pixel::create_global(display);
-        crate::viewporter::create_global(display);
-        crate::scales::fractional::create_global(display);
-        crate::presentation::create_global(display);
-        Self {
-            dmabuf,
-            _dmabuf_global: global,
-        }
+/// A buffer refused as it was made, its client ended for it.
+#[derive(Debug)]
+pub struct Refused;
+
+impl Dispatch2<WlBuffer, State> for Refused {
+    fn request(
+        &self,
+        _state: &mut State,
+        _client: &Client,
+        _resource: &WlBuffer,
+        _request: wl_buffer::Request,
+        _display: &DisplayHandle,
+        _data_init: &mut DataInit<'_, State>,
+    ) {
     }
 }
 
@@ -64,7 +71,7 @@ pub fn dimensions(buffer: &WlBuffer) -> Option<Size<i32, Buffer>> {
     if let Some(shm) = crate::shm::buffer_of(buffer) {
         return Some(shm.size());
     }
-    if let Ok(dmabuf) = get_dmabuf(buffer) {
+    if let Some(dmabuf) = dmabuf_of(buffer) {
         return Some(dmabuf.size());
     }
     crate::single_pixel::pixel_of(buffer).map(|_| Size::from((1, 1)))
@@ -88,7 +95,7 @@ impl State {
                 }
             });
             if let Some(client) = surface.client()
-                && let Some(dmabuf) = buffer.as_ref().and_then(|buffer| get_dmabuf(buffer).ok())
+                && let Some(dmabuf) = buffer.as_ref().and_then(dmabuf_of)
                 // Drawn already, it is taken at once.
                 && let Ok((blocker, source)) = dmabuf.generate_blocker(Interest::READ)
             {
@@ -122,24 +129,5 @@ impl State {
             add_blocker(surface, blocker);
         }
         waiting.is_ok()
-    }
-}
-
-impl DmabufHandler for State {
-    fn dmabuf_state(&mut self) -> &mut DmabufState {
-        &mut self.buffers.dmabuf
-    }
-
-    fn dmabuf_imported(
-        &mut self,
-        _global: &DmabufGlobal,
-        dmabuf: Dmabuf,
-        notifier: ImportNotifier,
-    ) {
-        if self.backend.gpu_mut().import_dmabuf(&dmabuf) {
-            let _ = notifier.successful::<State>();
-        } else {
-            notifier.failed();
-        }
     }
 }

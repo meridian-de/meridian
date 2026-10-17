@@ -18,6 +18,7 @@ use self::copy::{Asked, Kind};
 use crate::{
     backend::{BufferCopy, Capture, CaptureInto, Drawn, Gpu, Seen},
     control::Image,
+    dmabuf::dmabuf_of,
     render::{self, CursorImage},
     state::State,
     window::{Window, WindowId},
@@ -42,7 +43,6 @@ use smithay::{
         Buffer as BufferCoords, Clock, Logical, Monotonic, Physical, Point, Rectangle, Size,
         Transform,
     },
-    wayland::dmabuf::get_dmabuf,
 };
 use tracing::warn;
 
@@ -275,7 +275,7 @@ fn fits(buffer: &WlBuffer, told: &Constraints) -> bool {
                 .iter()
                 .any(|&(_, fourcc)| fourcc as u32 == shm.fourcc());
     }
-    if let Ok(dmabuf) = get_dmabuf(buffer) {
+    if let Some(dmabuf) = dmabuf_of(buffer) {
         let format = dmabuf.format();
         return dmabuf.size() == told.size
             && told.dmabuf.iter().any(|(code, modifiers)| {

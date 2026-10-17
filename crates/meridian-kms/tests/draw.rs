@@ -50,7 +50,12 @@ fn every_buffer_of_a_swapchain_is_drawn_into_and_fenced() {
     let modifiers: Vec<u64> = primary
         .formats
         .iter()
-        .filter(|format| format.fourcc == XR24 && drawn.contains(&(XR24, format.modifier)))
+        .filter(|format| {
+            format.fourcc == XR24
+                && drawn
+                    .iter()
+                    .any(|taken| taken.fourcc == XR24 && taken.modifier == format.modifier)
+        })
         .map(|format| format.modifier)
         .collect();
     assert!(

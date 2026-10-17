@@ -4,10 +4,7 @@ use std::{cell::Cell, fmt, sync::Arc, time::Instant};
 
 use serde::{Deserialize, Serialize};
 use smithay::{
-    desktop::{
-        PopupManager,
-        utils::{send_dmabuf_feedback_surface_tree, send_frames_surface_tree},
-    },
+    desktop::{PopupManager, utils::send_frames_surface_tree},
     output::Output,
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
@@ -15,8 +12,7 @@ use smithay::{
     },
     utils::{Logical, Point, Rectangle, Size},
     wayland::{
-        compositor::{SurfaceData, with_states},
-        dmabuf::DmabufFeedback,
+        compositor::{SurfaceData, TraversalAction, with_states, with_surface_tree_downward},
         shell::xdg::{
             SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData, dialog::ToplevelDialogHint,
         },
@@ -26,6 +22,7 @@ use smithay::{
 use crate::{
     animation::{Animated, Motion, Pose},
     control::Image,
+    dmabuf::{self, Feedback},
     glass::glass_of,
     grabs::Edges,
     presentation::Presented,
@@ -323,15 +320,16 @@ impl Window {
         }
     }
 
-    /// Tells its surfaces which buffers suit `output`.
-    pub fn send_dmabuf_feedback<'a>(
-        &self,
-        output: &Output,
-        on_output: impl FnMut(&WlSurface, &SurfaceData) -> Option<Output> + Copy,
-        feedback: impl Fn(&WlSurface, &SurfaceData) -> &'a DmabufFeedback + Copy,
-    ) {
+    /// Tells the clients drawing its surfaces which buffers suit them best.
+    pub fn prefer_buffers(&self, feedback: &Feedback) {
         for surface in self.surface_trees() {
-            send_dmabuf_feedback_surface_tree(&surface, output, on_output, feedback);
+            with_surface_tree_downward(
+                &surface,
+                (),
+                |_, _, ()| TraversalAction::DoChildren(()),
+                |_, states, ()| dmabuf::prefer(states, feedback),
+                |_, _, ()| true,
+            );
         }
     }
 
