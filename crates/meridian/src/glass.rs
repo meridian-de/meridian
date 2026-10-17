@@ -18,6 +18,7 @@ use smithay::{
 };
 
 use crate::{
+    extension::attach,
     protocols::glass::{
         meridian_glass_manager_v1::{self, MeridianGlassManagerV1},
         meridian_glass_v1::{self, MeridianGlassV1},
@@ -219,9 +220,15 @@ fn blurred(region: &RegionAttributes) -> Vec<Shape> {
 
 impl ExtBackgroundEffectHandler for State {
     fn set_blur_region(&mut self, surface: WlSurface, _: RegionAttributes) {
+        self.glaze(&surface);
+    }
+}
+
+impl State {
+    pub(crate) fn glaze(&mut self, surface: &WlSurface) {
         self.shell.glazed.retain(Resource::is_alive);
-        if !self.shell.glazed.contains(&surface) {
-            self.shell.glazed.push(surface);
+        if !self.shell.glazed.contains(surface) {
+            self.shell.glazed.push(surface.clone());
         }
     }
 }
@@ -292,15 +299,15 @@ impl Dispatch2<MeridianGlassManagerV1, State> for Manager {
         data_init: &mut DataInit<'_, State>,
     ) {
         if let meridian_glass_manager_v1::Request::GetGlass { id, surface } = request {
-            if state.shell.glazed.contains(&surface) {
+            let object = data_init.init(id, Pane(surface.clone()));
+            if !attach(&surface, &object) {
                 resource.post_error(
                     meridian_glass_manager_v1::Error::GlassExists,
                     "the surface already has glass",
                 );
                 return;
             }
-            data_init.init(id, Pane(surface.clone()));
-            state.shell.glazed.push(surface);
+            state.glaze(&surface);
         }
     }
 }
@@ -361,8 +368,7 @@ impl Dispatch2<MeridianGlassV1, State> for Pane {
         }
     }
 
-    fn destroyed(&self, state: &mut State, _client: ClientId, _resource: &MeridianGlassV1) {
-        state.shell.glazed.retain(|surface| *surface != self.0);
+    fn destroyed(&self, _state: &mut State, _client: ClientId, _resource: &MeridianGlassV1) {
         if self.0.is_alive() {
             with_states(&self.0, |states| {
                 let mut cached = states.cached_state.get::<Glass>();

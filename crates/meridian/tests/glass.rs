@@ -7,6 +7,7 @@ mod support;
 
 use meridian::control::WindowInfo;
 use smithay::utils::Size;
+use wayland_client::protocol::wl_surface::WlSurface;
 
 use support::{
     Heard, Session, Solid, blur, close_to,
@@ -94,24 +95,31 @@ fn what_is_behind_shows_blurred() {
     assert!(close_to(shot.pixel(403, 100), rgb(BLUE)));
 }
 
+impl Behind {
+    fn terminal_at(&self, x: i32) -> (Running, WlSurface) {
+        let (client, window) = self.session.open_window(
+            Solid::new("terminal", 0)
+                .tint(0)
+                .decorations(Decorations::Client)
+                .size(300, 200)
+                .with_input(),
+        );
+        self.session.move_window(window.id, x, 150);
+        let Heard::Opened { surface, .. } = client
+            .heard()
+            .wait_for("a window", |heard| matches!(heard, Heard::Opened { .. }))
+        else {
+            unreachable!()
+        };
+        (client, surface)
+    }
+}
+
 #[test]
-fn an_app_asking_for_what_is_behind_blurred_gets_it() {
+fn an_app_asking_for_what_is_behind_blurred_gets_it_until_it_lets_go() {
     let behind = Behind::start();
-    let (client, window) = behind.session.open_window(
-        Solid::new("terminal", 0)
-            .tint(0)
-            .decorations(Decorations::Client)
-            .size(300, 200)
-            .with_input(),
-    );
-    behind.session.move_window(window.id, 300, 150);
-    let Heard::Opened { surface, .. } = client
-        .heard()
-        .wait_for("a window", |heard| matches!(heard, Heard::Opened { .. }))
-    else {
-        unreachable!()
-    };
-    blur::blur_behind(&surface, (0, 0, 300, 200));
+    let (_client, surface) = behind.terminal_at(300);
+    let blurred = blur::blur_behind(&surface, (0, 0, 300, 200));
     behind.session.settle();
     let shot = behind.session.screenshot();
     for x in [398, 403] {
@@ -121,6 +129,61 @@ fn an_app_asking_for_what_is_behind_blurred_gets_it() {
             "red and blue do not run into each other behind the window: {color:02x?}"
         );
     }
+
+    blurred.destroy();
+    behind.session.settle();
+    let shot = behind.session.screenshot();
+    for x in [398, 403] {
+        let shown = shot.pixel(x, 250);
+        assert!(!mixed(shown), "still blurred: {shown:02x?}");
+    }
+}
+
+#[test]
+fn a_surface_blurred_behind_may_have_glass_too_but_once_and_stays_blurred_without() {
+    let behind = Behind::start();
+    let (_client, surface) = behind.terminal_at(300);
+    let mut blurred = blur::blur_behind(&surface, (0, 0, 300, 200));
+    let error = blurred.add_glass();
+    assert!(error.is_none(), "{error:?}");
+    blurred.drop_glass();
+    behind.session.settle();
+    let shot = behind.session.screenshot();
+    for x in [398, 403] {
+        let color = shot.pixel(x, 250);
+        assert!(mixed(color), "unblurred with the glass: {color:02x?}");
+    }
+    assert!(blurred.add_glass().is_none(), "glass given again refused");
+    let error = blurred.add_glass().expect("a second glass refused");
+    assert_eq!(
+        (error.object_interface.as_str(), error.code),
+        ("meridian_glass_manager_v1", 0)
+    );
+}
+
+#[test]
+fn a_surface_has_one_background_effect_at_a_time() {
+    let behind = Behind::start();
+    let (_client, surface) = behind.terminal_at(300);
+    let mut blurred = blur::blur_behind(&surface, (0, 0, 300, 200));
+    let error = blurred.again().expect("the second effect refused");
+    assert_eq!(
+        (error.object_interface.as_str(), error.code),
+        ("ext_background_effect_manager_v1", 0)
+    );
+}
+
+#[test]
+fn a_background_effect_may_be_destroyed_after_its_surface_but_not_set() {
+    let behind = Behind::start();
+    let (_client, surface) = behind.terminal_at(300);
+    let error = blur::outlive_surface(&surface, false);
+    assert!(error.is_none(), "{error:?}");
+    let error = blur::outlive_surface(&surface, true).expect("the client ended");
+    assert_eq!(
+        (error.object_interface.as_str(), error.code),
+        ("ext_background_effect_surface_v1", 0)
+    );
 }
 
 #[test]
