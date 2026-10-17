@@ -21,9 +21,6 @@ pub struct Pose {
     /// How far the corners are rounded, from square at 0 to as far as the
     /// window's are at 1.
     pub round: f64,
-    /// Scaled as a picture of itself, titlebar, corners and shadow along;
-    /// otherwise only what is under the titlebar stretches.
-    pub whole: bool,
 }
 
 impl Pose {
@@ -33,7 +30,6 @@ impl Pose {
             frame: frame.to_f64(),
             alpha: 1.0,
             round: if rounded { 1.0 } else { 0.0 },
-            whole: true,
         }
     }
 
@@ -115,7 +111,6 @@ impl Pose {
             frame,
             alpha: mix(f64::from(self.alpha), f64::from(to.alpha), faded) as f32,
             round: mix(self.round, to.round, along),
-            whole: to.whole,
         }
     }
 }
@@ -127,7 +122,9 @@ pub enum Kind {
     Close,
     Minimize,
     Restore,
-    /// Maximizing, going fullscreen, tiling and back.
+    /// Maximizing, going fullscreen, tiling and back: from where the window
+    /// showed into its new shape, its old picture stretched along and fading
+    /// over it.
     Reshape,
     /// Into the overview and out of it.
     Spread,
@@ -329,7 +326,7 @@ impl Motion {
                 alpha: alpha(0.0, to.alpha),
                 ..to
             },
-            Kind::Reshape => Pose { whole: false, ..to },
+            Kind::Reshape => to,
         }
     }
 
@@ -355,9 +352,6 @@ impl Motion {
             pose.frame.size.w = (pose.frame.size.w + wider).max(1.0);
             pose.frame.size.h = (pose.frame.size.h + taller).max(1.0);
         }
-        // Reshaped, the titlebar keeps its height, and only what is under it
-        // stretches.
-        pose.whole = self.kind != Kind::Reshape;
         pose
     }
 }
@@ -519,20 +513,20 @@ mod tests {
     fn a_window_sent_back_on_its_way_is_not_stopped_first() {
         let start = Instant::now();
         let (small, large) = (pose(0, 0, 400, 300), pose(0, 0, 1000, 800));
-        let growing = Motion::new(Kind::Reshape, small, Some(large), start, 1.0);
+        let growing = Motion::new(Kind::Spread, small, Some(large), start, 1.0);
         let turned = after(start, 80);
         let shown = growing.pose(turned, large);
         let rate = growing.rate(turned, large);
         assert!(rate[2] > 100.0, "{rate:?}");
         let back =
-            Motion::new(Kind::Reshape, shown, Some(small), turned, 1.0).carrying(rate, turned);
+            Motion::new(Kind::Spread, shown, Some(small), turned, 1.0).carrying(rate, turned);
         assert_eq!(back.pose(turned, small).frame, shown.frame);
         let width = |motion: &Motion, msec| motion.pose(after(turned, msec), small).frame.size.w;
         assert!(
             width(&back, 10) > shown.frame.size.w,
             "it grows on a moment"
         );
-        let stopped = Motion::new(Kind::Reshape, shown, Some(small), turned, 1.0);
+        let stopped = Motion::new(Kind::Spread, shown, Some(small), turned, 1.0);
         assert!(width(&stopped, 10) < shown.frame.size.w);
         assert!(back.done(after(turned, 3000)));
         assert_eq!(back.pose(after(turned, 3000), small).frame, small.frame);
@@ -608,9 +602,14 @@ mod tests {
     }
 
     #[test]
-    fn reshaping_keeps_the_titlebar_as_it_is() {
+    fn a_reshaped_window_grows_into_its_new_shape_as_its_old_picture_fades() {
         let start = Instant::now();
-        let motion = Motion::new(Kind::Reshape, pose(0, 0, 100, 100), None, start, 1.0);
-        assert!(!motion.pose(start, pose(0, 0, 800, 600)).whole);
+        let (was, here) = (pose(0, 0, 100, 100), pose(0, 0, 800, 600));
+        let motion = Motion::new(Kind::Reshape, was, None, start, 1.0);
+        let halfway = after(start, 100);
+        let width = motion.pose(halfway, here).frame.size.w;
+        assert!(width > 100.0 && width < 800.0, "{width}");
+        let share = motion.reshaping(halfway).expect("reshaping");
+        assert!(share > 0.1 && share < 0.9, "{share}");
     }
 }

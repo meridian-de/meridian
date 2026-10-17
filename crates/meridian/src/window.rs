@@ -134,6 +134,9 @@ pub struct Window {
     /// How it showed as it was fitted to the room the on-screen keyboard
     /// leaves, and when: shown so until its client draws at the new size.
     pub until_drawn: Option<(Pose, std::time::Instant)>,
+    /// Where a reshape plays from once its client draws at the new size,
+    /// and since when it waits for that: shown there until then.
+    pub reshape_from: Option<(Pose, std::time::Instant)>,
     /// While its frame is being resized from some edges: those, and the frame
     /// when it began, whose opposite edges stay where they were.
     pub resize_anchor: Option<(Edges, Rectangle<i32, Logical>)>,
@@ -256,6 +259,7 @@ impl Window {
             motion: None,
             held: None,
             until_drawn: None,
+            reshape_from: None,
             resize_anchor: None,
             opened: None,
             in_use: Animated::at(0.0),
@@ -517,7 +521,7 @@ impl Window {
         if let Some(held) = self.held {
             return held;
         }
-        if let Some((shown, _)) = self.until_drawn {
+        if let Some((shown, _)) = self.until_drawn.or(self.reshape_from) {
             return shown;
         }
         match &self.motion {
@@ -535,6 +539,7 @@ impl Window {
             Some(rate) => motion.carrying(rate, now),
             None => *motion,
         });
+        self.reshape_from = None;
     }
 
     /// Whether the client has committed a buffer at the last configured

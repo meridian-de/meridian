@@ -110,7 +110,6 @@ pub(super) fn placed_pose(frame: Rectangle<f64, Logical>) -> Pose {
         frame,
         alpha: 1.0,
         round: 1.0,
-        whole: true,
     }
 }
 

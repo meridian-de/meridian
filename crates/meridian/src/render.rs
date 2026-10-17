@@ -446,12 +446,16 @@ struct Framing {
 impl Framing {
     fn new(window: &Window, pose: Pose) -> Self {
         let real = window.frame();
-        let decor = if pose.whole && real.size.w > 0 {
-            pose.frame.size.w / f64::from(real.size.w)
-        } else {
-            1.0
+        let scale = |shown: f64, real: i32| {
+            if real > 0 {
+                shown / f64::from(real)
+            } else {
+                1.0
+            }
         };
-        let titlebar = f64::from(window.titlebar_height()) * decor;
+        let decor = scale(pose.frame.size.w, real.size.w);
+        // As tall a share of the frame as at rest, as in a picture of it.
+        let titlebar = f64::from(window.titlebar_height()) * scale(pose.frame.size.h, real.size.h);
         let geometry = window.geometry();
         Self {
             pose,
@@ -680,9 +684,7 @@ impl<'a> Painter<'a> {
         }
         let reshaping = window.motion.and_then(|motion| motion.reshaping(self.now));
         if let (Some(before), Some(share)) = (&window.reshaped, reshaping) {
-            for element in before.elements(self.place, pose, share as f32) {
-                self.picture(element);
-            }
+            self.picture(before.element(self.place, pose, share as f32));
         }
         let framing = Framing::new(window, pose);
         if dimmed > 0.0 {

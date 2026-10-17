@@ -360,6 +360,7 @@ impl Shell {
                 let now = Instant::now();
                 window.motion.is_some()
                     || window.until_drawn.is_some()
+                    || window.reshape_from.is_some()
                     || !window.in_use.done(now)
                     || !window.dimmed.done(now)
                     || window.buttons.iter().any(|button| !button.done(now))
@@ -428,15 +429,23 @@ impl Shell {
                 .iter()
                 .any(|window| window.id == layouts.window)
         });
+        let mut held = Vec::new();
         for window in &mut self.windows {
             window.motion.take_if(|motion| motion.done(now));
             // A client that never draws at the size asked shows as it is.
             window
                 .until_drawn
                 .take_if(|(_, since)| now.duration_since(*since) > UNTIL_DRAWN);
-            if window
-                .motion
-                .is_none_or(|motion| motion.reshaping(now).is_none())
+            // Asked no new size, or never drawing at it, it reshapes as it is.
+            if window.reshape_from.is_some_and(|(_, since)| {
+                window.drawn_as_asked() || now.duration_since(since) > UNTIL_DRAWN
+            }) {
+                held.push(window.id);
+            }
+            if window.reshape_from.is_none()
+                && window
+                    .motion
+                    .is_none_or(|motion| motion.reshaping(now).is_none())
             {
                 window.reshaped = None;
             }
@@ -446,6 +455,23 @@ impl Shell {
             {
                 window.lamp = None;
             }
+        }
+        for id in held {
+            self.play_held_reshape(id);
+        }
+    }
+
+    /// Plays the reshape a window was held for, from where it showed.
+    pub fn play_held_reshape(&mut self, id: WindowId) {
+        let Some((from, _)) = self
+            .window_mut(id)
+            .and_then(|window| window.reshape_from.take())
+        else {
+            return;
+        };
+        let motion = self.motion(Kind::Reshape, from, None);
+        if let Some(window) = self.window_mut(id) {
+            window.motion = motion;
         }
     }
 

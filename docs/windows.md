@@ -54,7 +54,9 @@ the edges, square. A window maximized from a tile goes back to that tile when
 put back; dragged away, it floats at its own size again.
 
 Maximizing, tiling, picture-in-picture and fullscreen all reshape a window the
-same way: its old picture fades over it as it takes its new shape.
+same way: once its app has drawn at the new size, it grows or shrinks from
+where it was into its new shape, and its old picture, stretched along, fades out
+over it.
 
 ## Showing the desktop
 

@@ -12,7 +12,7 @@ use crate::{
     geometry::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     outputs::Output,
     renderer,
-    scene::{self, Draw, Element, Id, Sampled},
+    scene::{self, Draw, Element, Id},
     settings::Look,
     shell::output_area,
     state::Shell,
@@ -126,76 +126,36 @@ impl Snapshot {
     }
 }
 
-/// A window as it showed before it was reshaped, drawn as the window is while
-/// it reshapes: its titlebar keeps its height, and only what is under it
-/// stretches.
+/// A window as it showed before it was reshaped, stretched to the frame
+/// the window shows in on its way, fading out over it.
 #[derive(Debug)]
-pub struct Reshaped {
-    snapshot: Snapshot,
-    titlebar: i32,
-    under: Id,
-}
+pub struct Reshaped(Snapshot);
 
 impl Reshaped {
-    pub fn new(snapshot: Snapshot, titlebar: i32) -> Self {
-        Self {
-            snapshot,
-            titlebar,
-            under: Id::new(),
-        }
+    pub fn new(snapshot: Snapshot) -> Self {
+        Self(snapshot)
     }
 
-    pub(super) fn elements(&self, place: Place, pose: Pose, share: f32) -> [OutputElement; 2] {
-        let snapshot = &self.snapshot;
+    pub(super) fn element(&self, place: Place, pose: Pose, share: f32) -> OutputElement {
+        let Self(snapshot) = self;
         let from = snapshot.pose.frame.size;
+        let stretch = |to: f64, from: f64| if from > 0.0 { to / from } else { 1.0 };
+        let (wide, high) = (
+            stretch(pose.frame.size.w, from.w),
+            stretch(pose.frame.size.h, from.h),
+        );
         let area = snapshot.area.to_f64();
-        let titlebar = f64::from(self.titlebar);
-        let stretch = |to: f64, from: f64| {
-            if from > 0.0 {
-                (to / from).max(0.0)
-            } else {
-                1.0
-            }
-        };
-        let wide = stretch(pose.frame.size.w, from.w);
-        let high = stretch(pose.frame.size.h - titlebar, from.h - titlebar);
-        // From the top of the area down to the foot of the titlebar.
-        let top = titlebar - area.loc.y;
-        let x = pose.frame.loc.x + area.loc.x * wide;
-        let width = area.size.w * wide;
-        let texture = whole(&snapshot.texture).src;
-        let texels = texture.size.h / area.size.h;
-        let part = |id: &Id, loc: Point<f64, Logical>, size: Size<f64, Logical>, src| {
-            let mut element = Element::new(
-                *id,
-                edges(place.physical_rect(Rectangle::new(loc, size))),
-                Draw::Texture(Sampled {
-                    image: snapshot.texture.clone(),
-                    src,
-                    transform: Transform::Normal,
-                    content: None,
-                }),
-            );
-            element.alpha = pose.alpha * share;
-            element
-        };
-        [
-            part(
-                &snapshot.id,
-                (x, pose.frame.loc.y + area.loc.y).into(),
-                (width, top).into(),
-                Rectangle::from_size((texture.size.w, top * texels).into()),
-            ),
-            part(
-                &self.under,
-                (x, pose.frame.loc.y + titlebar).into(),
-                (width, (area.size.h - top) * high).into(),
-                Rectangle::new(
-                    (0.0, top * texels).into(),
-                    (texture.size.w, texture.size.h - top * texels).into(),
-                ),
-            ),
-        ]
+        let shown = Rectangle::new(
+            pose.frame.loc + Point::from((area.loc.x * wide, area.loc.y * high)),
+            Size::from((area.size.w * wide, area.size.h * high)),
+        );
+        let mut element = Element::new(
+            snapshot.id,
+            edges(place.physical_rect(shown)),
+            Draw::Texture(whole(&snapshot.texture)),
+        );
+        element.alpha = pose.alpha * share;
+        element
     }
 }
 

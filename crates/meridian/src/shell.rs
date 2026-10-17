@@ -220,6 +220,9 @@ impl State {
         {
             window.until_drawn = None;
         }
+        if self.shell.window(id).is_some_and(Window::drawn_as_asked) {
+            self.shell.play_held_reshape(id);
+        }
         self.keep_resize_anchor(id);
         self.keep_opened(id);
         let has_buffer = scene::is_mapped(root);
@@ -899,15 +902,19 @@ impl State {
         let Some(window) = self.shell.window(id).filter(|window| window.drawn()) else {
             return;
         };
-        let from = window.pose(Instant::now());
-        let titlebar = window.titlebar_height();
-        let motion = self.shell.motion(Kind::Reshape, from, None);
+        let now = Instant::now();
+        let from = window.pose(now);
+        let animated = self.shell.motion(Kind::Reshape, from, None).is_some();
         // Taken before the client is asked for the new size, as it shows.
-        let before = motion
-            .and_then(|_| self.backend.gpu_mut().snapshot(&mut self.shell, id))
-            .map(|snapshot| Reshaped::new(snapshot, titlebar));
+        let before = animated
+            .then(|| self.backend.gpu_mut().snapshot(&mut self.shell, id))
+            .flatten()
+            .map(Reshaped::new);
         if let Some(window) = self.shell.window_mut(id) {
-            window.set_out(motion.as_ref());
+            window.set_out(None);
+            // Played once the client draws at the new size, so what grows
+            // is that, never its old picture stretched.
+            window.reshape_from = animated.then_some((from, now));
             window.reshaped = before;
         }
     }
@@ -1116,6 +1123,7 @@ impl State {
         self.lay(id);
         if let Some(window) = self.shell.window_mut(id) {
             window.motion = None;
+            window.reshape_from = None;
             window.reshaped = None;
             window.until_drawn = (!window.drawn_as_asked()).then_some((shown, now));
         }

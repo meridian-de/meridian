@@ -745,6 +745,9 @@ impl State {
             if let Some(motion) = &mut window.motion {
                 motion.shift(by);
             }
+            if let Some((shown, _)) = &mut window.reshape_from {
+                shown.frame.loc += by;
+            }
             if let Some(lamp) = &mut window.lamp {
                 lamp.shift(by);
             }

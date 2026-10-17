@@ -205,28 +205,6 @@ fn a_window_whose_client_quits_on_close_is_seen_closing() {
 }
 
 #[test]
-fn a_titlebar_keeps_its_height_as_its_window_is_maximized() {
-    let session = animated(0.25);
-    let _client = session.open(Solid::new("framed", 0xFF0000).size(320, 180));
-    let window = session.wait_window("framed");
-    session.settle();
-    session.maximize(window.id, Switch::On);
-    thread::sleep(Duration::from_millis(400));
-    let image = session.screenshot();
-    let (width, height) = session.size;
-    let x = width / 2;
-    let top = (0..height)
-        .find(|&y| image.pixel(x, y).iter().all(|&channel| channel >= 245))
-        .expect("a titlebar");
-    let below = image.pixel(x, top + TITLEBAR + 12);
-    assert!(
-        i32::from(below[0]) - i32::from(below[1]) > 200,
-        "titlebar stretched down to {}",
-        top + TITLEBAR + 12
-    );
-}
-
-#[test]
 fn a_window_maximized_shows_as_it_was_while_its_client_catches_up() {
     let session = meridian_testing::Session::builder()
         .setting("org/gnome/desktop/interface", "enable-animations", "true")
@@ -249,6 +227,33 @@ fn a_window_maximized_shows_as_it_was_while_its_client_catches_up() {
     compositor.settle();
     let [red, _, blue] = compositor.screenshot().pixel(middle.0, middle.1);
     assert!(red < 10 && blue > 245, "{:?}", [red, blue]);
+}
+
+#[test]
+fn a_maximized_window_grows_only_once_its_app_has_drawn_the_new_size() {
+    let session = animated(0.25);
+    let red = [0xFF, 0x00, 0x00];
+    let (_client, window) =
+        session.open_window(Solid::new("reshaped", 0xFF0000).size(300, 200).lagging(30));
+    session.settle();
+    session.maximize(window.id, Switch::On);
+    thread::sleep(Duration::from_millis(300));
+    let shot = session.screenshot();
+    let x = window.x + window.width / 2;
+    let reds: Vec<i32> = (0..session.size.1)
+        .filter(|&y| close_to(shot.pixel(x, y), red))
+        .collect();
+    assert_eq!(
+        (reds.first(), reds.last()),
+        (
+            Some(&(window.y + TITLEBAR)),
+            Some(&(window.y + window.height - 1))
+        ),
+        "moved before its app drew the new size"
+    );
+    session.settle();
+    let below = window.y + window.height + 40;
+    assert!(close_to(session.screenshot().pixel(x, below), red));
 }
 
 fn titlebar_turning_dark(session: &Session) -> ([u8; 3], [u8; 3]) {
