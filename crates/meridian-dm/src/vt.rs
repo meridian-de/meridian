@@ -81,6 +81,25 @@ pub fn free() -> io::Result<u32> {
         .ok_or_else(|| io::Error::other("every terminal is taken"))
 }
 
+/// Waits until another terminal comes to the front, or `longest` passed.
+/// The kernel tells of each switch through the console's `active` file.
+pub fn wait_for_switch(longest: Duration) {
+    let Ok(mut active) = File::open("/sys/class/tty/tty0/active") else {
+        thread::sleep(longest);
+        return;
+    };
+    // The file has to be read once for a change after to be told.
+    let _ = io::Read::read(&mut active, &mut [0; 16]);
+    let mut watched = libc::pollfd {
+        fd: active.as_raw_fd(),
+        events: libc::POLLPRI | libc::POLLERR,
+        revents: 0,
+    };
+    let millis = libc::c_int::try_from(longest.as_millis()).unwrap_or(libc::c_int::MAX);
+    // SAFETY: one pollfd, valid for the call.
+    unsafe { libc::poll(&raw mut watched, 1, millis) };
+}
+
 /// Brings `vt` to the front and waits until it is.
 ///
 /// # Errors

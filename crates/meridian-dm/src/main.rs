@@ -2,8 +2,9 @@
 //! service: the login screen on the first virtual terminal, as the
 //! meridian-greeter user in a compositor of its own; the session of whoever
 //! logs in on the first terminal free, shown once its compositor has taken
-//! it. The login screen stays on its terminal meanwhile, for the next
-//! login, and is in front again as a session ends. The displays go from one
+//! it. The login screen ends once the session is in front, so as not to
+//! hold memory while no one sees it, and comes up again as its terminal is
+//! gone to or as a session in front ends. The displays go from one
 //! compositor to the next without the console showing in between, at the
 //! mode they were in.
 
@@ -15,7 +16,10 @@ use std::{
     },
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -128,8 +132,17 @@ fn manage() -> Result<(), ManageError> {
     let socket = runtime.join("greeter");
     let command = greeter_command(&program);
     let running = Running::default();
+    // Set as mdm starts, and as a session in front ends.
+    let wanted = Arc::new(AtomicBool::new(true));
     let mut missed = 0;
     loop {
+        // Under an existing session, the login screen stays on its own VT
+        // without stealing focus from the active session.
+        while !wanted.swap(false, Ordering::AcqRel)
+            && !vt::active().is_ok_and(|vt| vt == GREETER_VT)
+        {
+            vt::wait_for_switch(Duration::from_secs(1));
+        }
         let _ = fs::remove_file(&socket);
         let listener = UnixListener::bind(&socket).map_err(|source| ManageError::Listen {
             path: socket.clone(),
@@ -141,11 +154,6 @@ fn manage() -> Result<(), ManageError> {
                 path: socket.clone(),
                 source,
             })?;
-        // Under a session, one coming up again waits to be gone to rather
-        // than taking the session's place.
-        while !lock(&running).is_empty() && !vt::active().is_ok_and(|vt| vt == GREETER_VT) {
-            thread::sleep(Duration::from_millis(500));
-        }
         // In front before the login screen's session opens, which is then
         // the active one, and gets the displays at once.
         if let Err(error) = vt::activate(GREETER_VT) {
@@ -178,16 +186,24 @@ fn manage() -> Result<(), ManageError> {
             });
             match started {
                 Ok(Some(Opened::Started(session, user))) => {
-                    logged_in = true;
-                    if let Err(error) = show(session, user, &running) {
-                        tracing::error!("{error}");
-                        // The login screen, told the session started, asks
-                        // for a login again.
-                        let text = error.to_string();
-                        let _ = protocol::send(&mut &stream, &Reply::Failed { text });
+                    match show(session, user, &running, &wanted) {
+                        Ok(()) => {
+                            logged_in = true;
+                            break;
+                        }
+                        Err(error) => {
+                            tracing::error!("{error}");
+                            // The login screen, told the session started,
+                            // asks for a login again.
+                            let text = error.to_string();
+                            let _ = protocol::send(&mut &stream, &Reply::Failed { text });
+                        }
                     }
                 }
-                Ok(Some(Opened::Back)) => logged_in = true,
+                Ok(Some(Opened::Back)) => {
+                    logged_in = true;
+                    break;
+                }
                 Ok(None) => break,
                 Err(error) => {
                     tracing::warn!("lost the login screen: {error}");
@@ -195,6 +211,8 @@ fn manage() -> Result<(), ManageError> {
                 }
             }
         }
+        // Told the session it started is in front, the login screen ends as
+        // mdm goes.
         drop(stream);
         let _ = login_screen.wait();
         // One that ends on its own at once would otherwise come up again and
@@ -203,6 +221,9 @@ fn manage() -> Result<(), ManageError> {
             missed = 0;
         } else {
             miss(&mut missed, &running, "the login screen keeps ending")?;
+        }
+        if !logged_in {
+            wanted.store(true, Ordering::Release);
         }
     }
 }
@@ -272,7 +293,12 @@ impl Login for Returning {
     }
 }
 
-fn show(mut session: Session, user: String, running: &Running) -> Result<(), ShowError> {
+fn show(
+    mut session: Session,
+    user: String,
+    running: &Running,
+    wanted: &Arc<AtomicBool>,
+) -> Result<(), ShowError> {
     let faded = Instant::now() + FADING;
     session.go().map_err(ShowError::NotStarted)?;
     let vt = session.vt().unwrap_or(SESSION_VT);
@@ -288,13 +314,12 @@ fn show(mut session: Session, user: String, running: &Running) -> Result<(), Sho
     }
     lock(running).push((user, vt));
     let running = Arc::clone(running);
+    let wanted = Arc::clone(wanted);
     thread::spawn(move || {
         let _ = session.wait();
         lock(&running).retain(|&(_, on)| on != vt);
-        if vt::active().is_ok_and(|active| active == vt)
-            && let Err(error) = vt::activate(GREETER_VT)
-        {
-            tracing::warn!("cannot show the login screen: {error}");
+        if vt::active().is_ok_and(|active| active == vt) {
+            wanted.store(true, Ordering::Release);
         }
     });
     Ok(())

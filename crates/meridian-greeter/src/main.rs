@@ -1,8 +1,8 @@
 //! meridian-greeter, the login screen: the lock screen's face on every
 //! monitor, run by mdm in a compositor of its own. Whoever is picked logs in through mdm, which
 //! asks for what PAM wants, and once in, their session starts in the
-//! desktop picked. The login screen stays on its terminal through the
-//! session, for the next login once it is in front again.
+//! desktop picked. The login screen ends once the session is in front, and
+//! mdm starts it again for the next login.
 
 use std::{
     cell::{Cell, RefCell},
