@@ -594,6 +594,8 @@ pub struct Renderer {
     pub upscale: Filter,
     implicit_sync: bool,
     gpu_time: Duration,
+    timing_passes: bool,
+    passes: Vec<((u32, u32), Duration)>,
     spares: Arc<Spares<Image>>,
     staging: Arc<Spares<Mapped>>,
     timeline: Arc<Timeline>,
@@ -624,6 +626,8 @@ impl Renderer {
             upscale: Filter::Linear,
             implicit_sync: true,
             gpu_time: Duration::ZERO,
+            timing_passes: false,
+            passes: Vec::new(),
             spares: Arc::default(),
             staging: Arc::default(),
             timeline: Timeline::new(device)?,
@@ -924,10 +928,39 @@ impl Renderer {
     pub fn take_gpu_time(&mut self) -> Option<Duration> {
         self.device.timestamp_period?;
         let _ = self.timeline.read();
-        for run in &self.runs {
-            self.gpu_time += run.commands.gpu_time().unwrap_or_default();
+        for at in 0..self.runs.len() {
+            self.count_gpu_time(at);
         }
         Some(std::mem::take(&mut self.gpu_time))
+    }
+
+    /// Has each frame's time told apart from the rest of its run's, at the
+    /// cost of the GPU finishing each before the next starts.
+    pub fn time_passes(&mut self, on: bool) {
+        self.timing_passes = on;
+        self.passes.clear();
+    }
+
+    /// How long the frames of the runs that ended since this was last asked
+    /// took, by the size of what each drew into, while they are timed.
+    pub fn take_gpu_passes(&mut self) -> Vec<((u32, u32), Duration)> {
+        std::mem::take(&mut self.passes)
+    }
+
+    pub(crate) fn mark_pass(&self, recording: &Recording, size: (u32, u32)) {
+        if self.timing_passes {
+            self.runs[recording.run].commands.mark(size);
+        }
+    }
+
+    fn count_gpu_time(&mut self, at: usize) {
+        let Some(took) = self.runs[at].commands.gpu_time() else {
+            return;
+        };
+        self.gpu_time += took.run;
+        if self.timing_passes {
+            self.passes.extend(took.passes);
+        }
     }
 
     pub(crate) fn begin(&mut self) -> Result<Recording, VulkanError> {
@@ -968,7 +1001,7 @@ impl Renderer {
         self.staging.let_go(now);
         // A run reused before its time was taken is counted all the same.
         self.runs[run].commands.wait(None)?;
-        self.gpu_time += self.runs[run].commands.gpu_time().unwrap_or_default();
+        self.count_gpu_time(run);
         let buffer = self.runs[run].commands.begin()?;
         let mut recording = Recording {
             run,

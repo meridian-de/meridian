@@ -232,6 +232,20 @@ pub struct Commands {
     kept: RefCell<Vec<Box<dyn Any>>>,
     timer: Option<vk::QueryPool>,
     timed: Cell<bool>,
+    marks: RefCell<Vec<(u32, u32)>>,
+}
+
+/// The most passes of a run timed apart; those after are counted with the
+/// run's end.
+const MARKS: u32 = 62;
+const END: u32 = MARKS + 1;
+
+/// How long the GPU took over a run, and over each pass marked in it, by the
+/// size of what it drew into.
+#[derive(Debug, Default)]
+pub struct Took {
+    pub run: Duration,
+    pub passes: Vec<((u32, u32), Duration)>,
 }
 
 impl Commands {
@@ -269,7 +283,7 @@ impl Commands {
         let timer = device.timestamp_period.and_then(|_| {
             let info = vk::QueryPoolCreateInfo::default()
                 .query_type(vk::QueryType::TIMESTAMP)
-                .query_count(2);
+                .query_count(END + 1);
             // SAFETY: the info is valid for the call.
             unsafe { raw.create_query_pool(&info, None) }.ok()
         });
@@ -283,6 +297,7 @@ impl Commands {
             kept: RefCell::default(),
             timer,
             timed: Cell::new(false),
+            marks: RefCell::default(),
         })
     }
 
@@ -310,12 +325,38 @@ impl Commands {
             )
             .called("recording commands")?;
             if let Some(timer) = self.timer {
-                raw.cmd_reset_query_pool(self.buffer, timer, 0, 2);
+                raw.cmd_reset_query_pool(self.buffer, timer, 0, END + 1);
                 raw.cmd_write_timestamp2(self.buffer, vk::PipelineStageFlags2::NONE, timer, 0);
             }
         }
         self.timed.set(false);
+        self.marks.borrow_mut().clear();
         Ok(self.buffer)
+    }
+
+    /// Marks the end of a pass drawing into a texture `size` large, for its
+    /// time to be told apart from the rest of the run's.
+    pub fn mark(&self, size: (u32, u32)) {
+        let Some(timer) = self.timer else {
+            return;
+        };
+        let mut marks = self.marks.borrow_mut();
+        let Ok(at) = u32::try_from(marks.len() + 1) else {
+            return;
+        };
+        if at > MARKS {
+            return;
+        }
+        // SAFETY: the buffer is recording, and the query was reset as it began.
+        unsafe {
+            self.device.device.cmd_write_timestamp2(
+                self.buffer,
+                vk::PipelineStageFlags2::ALL_COMMANDS,
+                timer,
+                at,
+            );
+        }
+        marks.push(size);
     }
 
     /// Keeps `value` alive until the run being recorded ends.
@@ -354,7 +395,7 @@ impl Commands {
                     self.buffer,
                     vk::PipelineStageFlags2::ALL_COMMANDS,
                     timer,
-                    1,
+                    END,
                 );
             }
             raw.end_command_buffer(self.buffer)
@@ -373,7 +414,7 @@ impl Commands {
 
     /// How long the GPU took over the last run, once and only once it is
     /// known to have ended; none where the queue keeps no time.
-    pub fn gpu_time(&self) -> Option<Duration> {
+    pub fn gpu_time(&self) -> Option<Took> {
         let (Some(timer), Some(period)) = (self.timer, self.device.timestamp_period) else {
             return None;
         };
@@ -381,19 +422,28 @@ impl Commands {
             return None;
         }
         self.timed.set(false);
-        let mut ticks = [0u64; 2];
-        // SAFETY: the run that wrote both timestamps ended.
+        let marks = self.marks.borrow();
+        let mut ticks = vec![0u64; marks.len() + 1];
+        let mut end = [0u64];
+        // SAFETY: the run that wrote these timestamps ended.
         unsafe {
-            self.device.device.get_query_pool_results(
-                timer,
-                0,
-                &mut ticks,
-                vk::QueryResultFlags::TYPE_64,
-            )
+            let raw = &self.device.device;
+            raw.get_query_pool_results(timer, 0, &mut ticks, vk::QueryResultFlags::TYPE_64)
+                .ok()?;
+            raw.get_query_pool_results(timer, END, &mut end, vk::QueryResultFlags::TYPE_64)
+                .ok()?;
         }
-        .ok()?;
-        let nanos = ticks[1].saturating_sub(ticks[0]) as f64 * f64::from(period);
-        Some(Duration::from_nanos(nanos as u64))
+        let between = |from: u64, to: u64| {
+            Duration::from_nanos((to.saturating_sub(from) as f64 * f64::from(period)) as u64)
+        };
+        Some(Took {
+            run: between(ticks[0], end[0]),
+            passes: marks
+                .iter()
+                .zip(ticks.windows(2))
+                .map(|(&size, pair)| (size, between(pair[0], pair[1])))
+                .collect(),
+        })
     }
 
     /// Whether the last run ended, without waiting; what it used is let go

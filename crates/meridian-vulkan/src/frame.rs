@@ -346,6 +346,7 @@ impl Frame<'_> {
             .chain(after(&target, Use::Target))
             .collect();
         renderer.barriers(buffer, &releases);
+        renderer.mark_pass(&recording, target.size());
         recording.keep(sampled);
         recording.keep(target);
         recording.keep(kept);

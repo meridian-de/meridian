@@ -701,6 +701,9 @@ impl State {
             state.follow_accelerometer(follower);
         }
 
+        if state.backend.logs_pacing() {
+            state.backend.gpu_mut().renderer.time_passes(true);
+        }
         state.load_wallpaper();
         let (decoded, icons) = ping::make_ping()?;
         state
@@ -1069,6 +1072,23 @@ impl State {
             || !self.waits.idle.is_empty()
     }
 
+    fn take_gpu_time(&mut self) -> Option<Duration> {
+        let renderer = &mut self.backend.gpu_mut().renderer;
+        let gpu = renderer.take_gpu_time();
+        let passes = renderer.take_gpu_passes();
+        if let Some(gpu) = gpu.filter(|gpu| !gpu.is_zero()) {
+            self.backend.log_event(
+                "gpu",
+                format_args!(
+                    "took={:.3} passes={}",
+                    gpu.as_secs_f64() * 1000.0,
+                    passes_by_size(&passes)
+                ),
+            );
+        }
+        gpu
+    }
+
     pub(crate) fn frame(&mut self) {
         self.next_frame = None;
         self.carry_window();
@@ -1107,13 +1127,7 @@ impl State {
             tracing::warn!("the GPU did not take the frame's work: {error}");
         }
         let ended = Instant::now();
-        let gpu = self.backend.gpu_mut().renderer.take_gpu_time();
-        if let Some(gpu) = gpu.filter(|gpu| !gpu.is_zero()) {
-            self.backend.log_event(
-                "gpu",
-                format_args!("took={:.3}", gpu.as_secs_f64() * 1000.0),
-            );
-        }
+        let gpu = self.take_gpu_time();
         self.shell.performance.gpu_finished(gpu);
         self.shell
             .performance
@@ -1395,4 +1409,30 @@ fn new_seat(input: &Input) -> anyhow::Result<Seat> {
         tracing::warn!(layout = ?input.layout, "no keymap for the layouts set: {error}");
         Seat::new(XkbConfig::default(), rate, delay).context("loading the keymap")
     })
+}
+
+fn passes_by_size(passes: &[((u32, u32), Duration)]) -> String {
+    let mut sizes: Vec<((u32, u32), Duration, usize)> = Vec::new();
+    for &(size, took) in passes {
+        match sizes.iter_mut().find(|(seen, ..)| *seen == size) {
+            Some((_, total, count)) => {
+                *total += took;
+                *count += 1;
+            }
+            None => sizes.push((size, took, 1)),
+        }
+    }
+    sizes.sort_by_key(|&((width, height), ..)| {
+        std::cmp::Reverse(u64::from(width) * u64::from(height))
+    });
+    sizes
+        .iter()
+        .map(|((width, height), took, count)| {
+            format!(
+                "{width}x{height}:{:.2}/{count}",
+                took.as_secs_f64() * 1000.0
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
