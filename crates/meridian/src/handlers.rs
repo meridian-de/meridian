@@ -469,12 +469,6 @@ impl State {
     }
 }
 
-impl smithay::wayland::xdg_system_bell::XdgSystemBellHandler for State {
-    fn ring(&mut self, _: Option<WlSurface>) {
-        self.shell_actions.activate("bell");
-    }
-}
-
 smithay::delegate_dispatch2!(State);
 
 impl smithay::wayland::xdg_toplevel_icon::XdgToplevelIconHandler for State {}

@@ -60,7 +60,6 @@ use smithay::{
         socket::ListeningSocketSource,
         xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
-        xdg_system_bell::XdgSystemBellState,
         xdg_toplevel_icon::XdgToplevelIconManager,
         xdg_toplevel_tag::XdgToplevelTagManager,
     },
@@ -620,7 +619,7 @@ impl State {
         crate::seat::gestures::create_global(&dh);
         FifoManagerState::new::<Self>(&dh);
         AlphaModifierState::new::<Self>(&dh);
-        XdgSystemBellState::new::<Self>(&dh);
+        crate::bell::create_global(&dh);
         BackgroundEffectState::new::<Self>(&dh);
         CommitTimingManagerState::unmanaged::<Self>(&dh);
         ContentTypeState::new::<Self>(&dh);
