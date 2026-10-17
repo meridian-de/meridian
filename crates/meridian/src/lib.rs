@@ -4,6 +4,7 @@ mod activation;
 mod alpha_modifier;
 mod animation;
 mod backend;
+mod background_effect;
 mod bell;
 mod blackout;
 mod buffers;

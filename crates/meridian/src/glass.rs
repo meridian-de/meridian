@@ -12,17 +12,18 @@ use smithay::{
     utils::{Logical, Rectangle, Size},
     wayland::{
         Dispatch2, GlobalDispatch2,
-        background_effect::{BackgroundEffectSurfaceCachedState, ExtBackgroundEffectHandler},
         compositor::{Cacheable, RectangleKind, RegionAttributes, with_states},
     },
 };
 
 use crate::{
+    background_effect::blur_region_of,
     extension::attach,
     protocols::glass::{
         meridian_glass_manager_v1::{self, MeridianGlassManagerV1},
         meridian_glass_v1::{self, MeridianGlassV1},
     },
+    scene,
     security::unsandboxed,
     state::State,
 };
@@ -183,10 +184,8 @@ pub fn glass_of(surface: &WlSurface) -> Option<Glass> {
         if !current.shapes.is_empty() {
             return Some(current.clone());
         }
-        let mut effect = states
-            .cached_state
-            .get::<BackgroundEffectSurfaceCachedState>();
-        let shapes = blurred(effect.current().blur_region.as_ref()?);
+        let size = scene::view_of(states)?.dst;
+        let shapes = blurred(&blur_region_of(states)?, size);
         (!shapes.is_empty()).then(|| Glass {
             shapes,
             ..Glass::default()
@@ -194,7 +193,7 @@ pub fn glass_of(surface: &WlSurface) -> Option<Glass> {
     })
 }
 
-fn blurred(region: &RegionAttributes) -> Vec<Shape> {
+fn blurred(region: &RegionAttributes, size: Size<i32, Logical>) -> Vec<Shape> {
     let mut rects: Vec<Rectangle<i32, Logical>> = Vec::new();
     for &(kind, rect) in &region.rects {
         match kind {
@@ -207,8 +206,10 @@ fn blurred(region: &RegionAttributes) -> Vec<Shape> {
             }
         }
     }
+    let surface = Rectangle::from_size(size);
     rects
         .into_iter()
+        .filter_map(|rect| rect.intersection(surface))
         .filter(|rect| !rect.is_empty())
         .map(|rect| Shape {
             rect,
@@ -216,12 +217,6 @@ fn blurred(region: &RegionAttributes) -> Vec<Shape> {
             opacity: 1.0,
         })
         .collect()
-}
-
-impl ExtBackgroundEffectHandler for State {
-    fn set_blur_region(&mut self, surface: WlSurface, _: RegionAttributes) {
-        self.glaze(&surface);
-    }
 }
 
 impl State {

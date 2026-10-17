@@ -140,6 +140,19 @@ fn an_app_asking_for_what_is_behind_blurred_gets_it_until_it_lets_go() {
 }
 
 #[test]
+fn a_blur_reaches_no_further_than_its_surface() {
+    let behind = Behind::start();
+    let (_client, surface) = behind.terminal_at(450);
+    let _blurred = blur::blur_behind(&surface, (-100, 0, 400, 200));
+    behind.session.settle();
+    let shot = behind.session.screenshot();
+    for x in [398, 403] {
+        let shown = shot.pixel(x, 250);
+        assert!(!mixed(shown), "blurred beside the window: {shown:02x?}");
+    }
+}
+
+#[test]
 fn a_surface_blurred_behind_may_have_glass_too_but_once_and_stays_blurred_without() {
     let behind = Behind::start();
     let (_client, surface) = behind.terminal_at(300);

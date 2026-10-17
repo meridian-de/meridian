@@ -42,7 +42,6 @@ use smithay::{
     },
     utils::{Clock, Logical, Monotonic, Point, Time},
     wayland::{
-        background_effect::BackgroundEffectState,
         commit_timing::CommitTimingManagerState,
         compositor::{CompositorClientState, CompositorState, SurfaceData},
         fifo::FifoManagerState,
@@ -610,7 +609,7 @@ impl State {
         FifoManagerState::new::<Self>(&dh);
         crate::alpha_modifier::create_global(&dh);
         crate::bell::create_global(&dh);
-        BackgroundEffectState::new::<Self>(&dh);
+        crate::background_effect::create_global(&dh);
         CommitTimingManagerState::unmanaged::<Self>(&dh);
         crate::content_type::create_global(&dh);
         crate::seat::tablet::create_global(&dh);
