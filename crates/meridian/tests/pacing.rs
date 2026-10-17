@@ -1,17 +1,21 @@
 //! Updates that wait before they are shown: games presenting in FIFO mode
 //! have each frame shown, one a refresh, and players timing their frames
 //! have them shown no sooner than asked. Windows out of sight are let to
-//! draw about once a second.
+//! draw about once a second, as is everything while the session's terminal
+//! is switched away.
 
 mod support;
 
 use std::time::{Duration, Instant};
 
 use meridian::{
-    control::{Request, Switch, WorkspaceTarget},
+    control::{Fake, Request, Switch, WorkspaceTarget},
     settings::WorkspaceCount,
 };
-use support::{Heard, Session, Solid, pacing, solid::Running};
+use support::{
+    Heard, Session, Solid, pacing,
+    solid::{Layered, Running},
+};
 use wayland_client::protocol::wl_surface::WlSurface;
 
 fn surface(client: &Running) -> WlSurface {
@@ -124,6 +128,28 @@ fn a_window_under_a_fullscreen_one_drawn_on_a_subsurface_draws_about_once_a_seco
     std::thread::sleep(Duration::from_millis(500));
     let uncovered = framed_in(&video_client, Duration::from_secs(1));
     assert_about_once_a_second(shown, covered, uncovered);
+}
+
+#[test]
+fn a_session_switched_away_lets_its_windows_and_layers_draw_about_once_a_second() {
+    let session = Session::start();
+    let window = session.open(Solid::new("video", 0x3060C0).playing().with_input());
+    let layer = session.open(
+        Solid::new("panel", 0xC06030)
+            .playing()
+            .layered(Layered::default()),
+    );
+    session.wait_count(1);
+    let shown = [&window, &layer].map(|client| framed_in(client, Duration::from_secs(1)));
+    session.request(Request::Fake(Fake::Away(true)));
+    std::thread::sleep(Duration::from_millis(500));
+    let away = [&window, &layer].map(|client| framed_in(client, Duration::from_secs(3)));
+    session.request(Request::Fake(Fake::Away(false)));
+    std::thread::sleep(Duration::from_millis(500));
+    let back = [&window, &layer].map(|client| framed_in(client, Duration::from_secs(1)));
+    for at in 0..2 {
+        assert_about_once_a_second(shown[at], away[at], back[at]);
+    }
 }
 
 #[track_caller]

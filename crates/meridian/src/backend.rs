@@ -129,7 +129,8 @@ impl Backend {
     /// away.
     pub fn showing(&self) -> bool {
         match self {
-            Self::Headless(_) | Self::Nested(_) => true,
+            Self::Headless(headless) => headless.showing(),
+            Self::Nested(_) => true,
             Self::Tty(tty) => tty.showing(),
         }
     }

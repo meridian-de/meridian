@@ -1172,7 +1172,8 @@ impl State {
         self.lock_drawn();
         self.tell_idle();
         self.shell.finish_animations(now);
-        let live = self.draw_live_pictures();
+        let showing = self.backend.showing();
+        let live = showing && self.draw_live_pictures();
         self.tell_outputs();
         self.tell_colors();
         self.tell_x11();
@@ -1185,9 +1186,14 @@ impl State {
             .filter(|output| changed.contains(output) || !self.backend.awaits_frame_on(output))
             .cloned()
             .collect();
-        let hidden = self.tell_drawn(live, &taking);
-        self.tell_x11_menus_drawn();
-        if let Some(next) = self.tell_hidden(&hidden) {
+        let next = if showing {
+            let hidden = self.tell_drawn(live, &taking);
+            self.tell_x11_menus_drawn();
+            self.tell_hidden(&hidden)
+        } else {
+            self.tell_unseen()
+        };
+        if let Some(next) = next {
             self.frame_at(next);
         }
         self.tell_buffer_preferences();

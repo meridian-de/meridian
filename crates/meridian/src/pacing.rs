@@ -4,12 +4,19 @@
 //! updates are let through as each frame is drawn, for windows not shown
 //! too, whose apps would otherwise stall; timed ones on a timer of their
 //! own, so they never wait for a frame to come. Windows out of sight are
-//! let to draw too, only about once a second.
+//! let to draw too, only about once a second, as is every surface while
+//! the session's terminal is switched away.
 
 use std::time::{Duration, Instant};
 
 use smithay::{
-    desktop::{PopupManager, layer_map_for_output, utils::OutputPresentationFeedback},
+    desktop::{
+        PopupManager, layer_map_for_output,
+        utils::{
+            OutputPresentationFeedback, send_frames_surface_tree,
+            take_presentation_feedback_surface_tree,
+        },
+    },
     output::Output,
     reexports::{
         calloop::timer::{TimeoutAction, Timer},
@@ -161,6 +168,29 @@ impl State {
         }
         windows()
             .any(|window| awaits_frame(window.wl_surface()))
+            .then_some(self.hidden_told + HIDDEN_PACE)
+    }
+
+    pub(crate) fn tell_unseen(&mut self) -> Option<Instant> {
+        let first = self.shell.outputs.first()?.clone();
+        let roots = self.client_roots();
+        let now = Instant::now();
+        if now >= self.hidden_told + HIDDEN_PACE {
+            self.hidden_told = now;
+            let time = self.started.elapsed();
+            let flags = |_: &WlSurface, _: &SurfaceData| wp_presentation_feedback::Kind::empty();
+            for (root, home) in &roots {
+                let output = home.as_ref().unwrap_or(&first);
+                let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());
+                let mut feedback = OutputPresentationFeedback::new(output);
+                send_frames_surface_tree(root, output, time, Some(Duration::ZERO), on_output);
+                take_presentation_feedback_surface_tree(root, &mut feedback, on_output, flags);
+                feedback.discarded();
+            }
+        }
+        roots
+            .iter()
+            .any(|(root, _)| awaits_frame(root))
             .then_some(self.hidden_told + HIDDEN_PACE)
     }
 

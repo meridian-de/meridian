@@ -150,6 +150,8 @@ pub enum Fake {
     /// A keyboard with letter keys attached, or taken away.
     Keyboard(bool),
     Touchscreen(bool),
+    /// The session's terminal switched away, nothing drawn shown, or back.
+    Away(bool),
 }
 
 /// Which windows a request is about.

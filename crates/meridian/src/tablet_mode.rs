@@ -160,6 +160,12 @@ impl State {
             Fake::Keyboard(attached) => self.letter_keyboard(FAKE, attached),
             Fake::Touchscreen(true) => self.add_touchscreen(),
             Fake::Touchscreen(false) => self.remove_touchscreen(),
+            Fake::Away(away) => {
+                if let crate::backend::Backend::Headless(headless) = &mut self.backend {
+                    headless.set_away(away);
+                }
+                self.queue_frame();
+            }
         }
     }
 

@@ -37,6 +37,7 @@ pub struct Headless {
     outputs: Vec<Screen>,
     made: u32,
     log: Option<FlipLog>,
+    away: bool,
 }
 
 struct Screen {
@@ -68,6 +69,7 @@ impl Headless {
             gpu: Gpu::any()?,
             outputs: Vec::new(),
             made: 0,
+            away: false,
             log,
         })
     }
@@ -173,10 +175,21 @@ impl Headless {
 
     /// Draws what changed on every output, and hands out the pictures
     /// waiting for a frame. The outputs whose picture changed.
+    pub fn showing(&self) -> bool {
+        !self.away
+    }
+
+    pub fn set_away(&mut self, away: bool) {
+        self.away = away;
+    }
+
     pub fn render(&mut self, shell: &mut Shell, now: Instant) -> Vec<Output> {
         let mut changed = Vec::new();
         for screen in &mut self.outputs {
-            if !shell.outputs.contains(&screen.output) || shell.unlit.contains(&screen.output) {
+            if self.away
+                || !shell.outputs.contains(&screen.output)
+                || shell.unlit.contains(&screen.output)
+            {
                 for capture in screen.captures.drain(..) {
                     capture.fail("the output is turned off");
                 }
