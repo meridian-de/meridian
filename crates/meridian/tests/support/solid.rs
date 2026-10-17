@@ -169,6 +169,9 @@ pub struct Solid {
     pub menu: bool,
     /// Asks for the menu's hold with a serial it was never sent.
     pub forged_menu: bool,
+    /// Keeps its menu once it is dismissed, as a client busy elsewhere
+    /// does a while.
+    pub keeps_dismissed_menu: bool,
     /// Tells the test what the pointer does over it.
     pub pointer: bool,
     /// Takes drawing tablets, and tells the test what their pens do over it.
@@ -391,6 +394,7 @@ impl Solid {
             inhibit_idle: false,
             menu: false,
             forged_menu: false,
+            keeps_dismissed_menu: false,
             pointer: false,
             pen: false,
             pen_cursor: None,
@@ -657,6 +661,11 @@ impl Solid {
     pub fn with_menu(mut self) -> Self {
         self.menu = true;
         self.with_input()
+    }
+
+    pub fn keeping_dismissed_menu(mut self) -> Self {
+        self.keeps_dismissed_menu = true;
+        self.with_menu()
     }
 
     pub fn with_forged_menu(mut self) -> Self {
@@ -2039,6 +2048,9 @@ impl Dispatch<xdg_popup::XdgPopup, usize> for Client {
             }
             xdg_popup::Event::PopupDone => {
                 client.hear(Heard::PopupDismissed);
+                if client.options.keeps_dismissed_menu {
+                    return;
+                }
                 let window = &mut client.windows[index];
                 popup.destroy();
                 if let Some(xdg) = window.role.xdg() {

@@ -45,6 +45,7 @@ pub mod turns;
 pub mod viewport;
 pub mod virtual_input;
 pub mod workspaces;
+pub mod xdg;
 pub mod xdnd;
 
 use std::{

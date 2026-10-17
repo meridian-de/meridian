@@ -325,7 +325,11 @@ const RED: [u8; 3] = [0xFF, 0x00, 0x00];
 const MENU: [u8; 3] = [0xF0, 0xF0, 0xF0];
 
 fn window_with_its_menu_open(session: &Session) -> (Running, (i32, i32)) {
-    let (client, window) = session.open_window(Solid::new("app", 0xFF0000).with_menu());
+    window_with_menu_open(session, Solid::new("app", 0xFF0000).with_menu())
+}
+
+fn window_with_menu_open(session: &Session, solid: Solid) -> (Running, (i32, i32)) {
+    let (client, window) = session.open_window(solid);
     session.move_window(window.id, 100, 100);
     session.settle();
     session.click(300, 300);
@@ -355,6 +359,23 @@ fn a_menu_of_a_window_fades_out_rather_than_going_at_once() {
     let (_client, menu) = window_with_its_menu_open(&session);
     let inside = || session.screenshot().pixel(menu.0 + 60, menu.1 + 40);
     press_beside(&session);
+    wait_until(|| inside() != MENU, "the menu to close");
+    let going = inside();
+    assert!(!close_to(going, RED), "{going:02x?}");
+    session.settle();
+    assert_color(&session.screenshot(), (menu.0 + 60, menu.1 + 40), RED);
+}
+
+#[test]
+fn a_menu_its_client_keeps_a_while_after_it_is_dismissed_fades_out_from_then() {
+    let session = Session::start();
+    let solid = Solid::new("app", 0xFF0000).keeping_dismissed_menu();
+    let (client, menu) = window_with_menu_open(&session, solid);
+    let inside = || session.screenshot().pixel(menu.0 + 60, menu.1 + 40);
+    press_beside(&session);
+    client.heard().wait_for("the menu dismissed", |heard| {
+        *heard == Heard::PopupDismissed
+    });
     wait_until(|| inside() != MENU, "the menu to close");
     let going = inside();
     assert!(!close_to(going, RED), "{going:02x?}");

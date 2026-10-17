@@ -3,21 +3,11 @@
 use std::{cell::RefCell, collections::VecDeque, time::Instant};
 
 use smithay::{
-    desktop::{PopupKind, find_popup_root_surface, get_popup_toplevel_coords},
-    output::Output,
-    reexports::{
-        wayland_protocols::xdg::{
-            decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
-            shell::server::xdg_toplevel::ResizeEdge,
-        },
-        wayland_server::{
-            Client, Resource,
-            protocol::{
-                wl_buffer::WlBuffer, wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface,
-            },
-        },
+    reexports::wayland_server::{
+        Client, Resource,
+        protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
     },
-    utils::{Logical, Point, Rectangle, Serial},
+    utils::Rectangle,
     wayland::{
         buffer::BufferHandler,
         compositor::{
@@ -26,25 +16,16 @@ use smithay::{
             is_sync_subsurface, with_states, with_surface_tree_downward,
         },
         output::OutputHandler,
-        shell::xdg::{
-            PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
-            decoration::XdgDecorationHandler, dialog::XdgDialogHandler,
-        },
     },
 };
 
 use crate::{
     animation::{Kind, Pose},
     blackout::program,
-    control::WindowChange,
     dmabuf::dmabuf_of,
     glass::glass_of,
-    layers::layer_location,
     scene,
-    seat::events::InputTime,
-    shell::output_area,
     state::{ClientState, Leaving, State},
-    window::WindowId,
 };
 
 impl CompositorHandler for State {
@@ -95,7 +76,6 @@ impl CompositorHandler for State {
             });
             icon.offset += moved.unwrap_or_default();
         }
-        self.popups.commit(surface);
         crate::seat::cursor::committed(surface, client_scale);
         self.constraints_committed(surface);
         self.method_popup_committed(surface);
@@ -117,12 +97,7 @@ impl CompositorHandler for State {
                 self.toplevel_committed(&root);
             }
         }
-        if let Some(PopupKind::Xdg(popup)) = self.popups.find_popup(surface)
-            && !popup.is_initial_configure_sent()
-        {
-            // The first configure is always allowed.
-            let _ = popup.send_configure();
-        }
+        self.popup_committed(surface);
         self.note_commit();
     }
 }
@@ -132,194 +107,6 @@ impl BufferHandler for State {
 }
 
 impl OutputHandler for State {}
-
-impl XdgShellHandler for State {
-    fn xdg_shell_state(&mut self) -> &mut XdgShellState {
-        &mut self.xdg_shell_state
-    }
-
-    fn new_toplevel(&mut self, surface: ToplevelSurface) {
-        self.add_window(surface);
-    }
-
-    fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
-        self.exports.toplevel_destroyed(surface.wl_surface());
-        self.remove_window(surface.wl_surface());
-    }
-
-    fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
-        self.unconstrain_popup(&surface);
-        self.text_loupe_pointed(&surface, positioner.anchor_rect);
-        let _ = self.popups.track_popup(PopupKind::Xdg(surface));
-    }
-
-    fn popup_destroyed(&mut self, surface: PopupSurface) {
-        self.play_menu_closing(&surface);
-        self.menu_destroyed(&surface);
-    }
-
-    fn reposition_request(
-        &mut self,
-        surface: PopupSurface,
-        positioner: PositionerState,
-        token: u32,
-    ) {
-        let anchor = positioner.anchor_rect;
-        surface.with_pending_state(|state| {
-            state.geometry = positioner.get_geometry();
-            state.positioner = positioner;
-        });
-        self.unconstrain_popup(&surface);
-        surface.send_repositioned(token);
-        self.text_loupe_pointed(&surface, anchor);
-    }
-
-    fn grab(&mut self, surface: PopupSurface, _seat: WlSeat, serial: Serial) {
-        self.grab_menu(surface, serial);
-    }
-
-    fn show_window_menu(
-        &mut self,
-        surface: ToplevelSurface,
-        _seat: WlSeat,
-        serial: Serial,
-        location: Point<i32, Logical>,
-    ) {
-        if let Some((id, origin)) = self
-            .shell
-            .window_by_surface(surface.wl_surface())
-            .map(|window| (window.id, window.content_origin()))
-        {
-            // The press that asked holds the pointer until let go, and the
-            // shell's menu cannot take a held pointer.
-            if self.seat.pointer.held_press(serial).is_some() {
-                self.unset_pointer_grab(InputTime::now());
-            }
-            self.show_window_menu(id, (origin + location).to_f64());
-        }
-    }
-
-    fn move_request(&mut self, surface: ToplevelSurface, _seat: WlSeat, serial: Serial) {
-        if let Some(id) = self.requested_grab(&surface, serial) {
-            self.start_move(id, serial);
-        }
-    }
-
-    fn resize_request(
-        &mut self,
-        surface: ToplevelSurface,
-        _seat: WlSeat,
-        serial: Serial,
-        edges: ResizeEdge,
-    ) {
-        if let Some(id) = self.requested_grab(&surface, serial) {
-            self.start_resize(id, edges.into(), serial);
-        }
-    }
-
-    fn maximize_request(&mut self, surface: ToplevelSurface) {
-        if let Some(id) = self
-            .shell
-            .window_by_surface(surface.wl_surface())
-            .map(|window| window.id)
-        {
-            self.set_maximized(id, true);
-        }
-    }
-
-    fn unmaximize_request(&mut self, surface: ToplevelSurface) {
-        if let Some(id) = self
-            .shell
-            .window_by_surface(surface.wl_surface())
-            .map(|window| window.id)
-        {
-            self.set_maximized(id, false);
-        }
-    }
-
-    fn fullscreen_request(&mut self, surface: ToplevelSurface, output: Option<WlOutput>) {
-        if let Some(id) = self
-            .shell
-            .window_by_surface(surface.wl_surface())
-            .map(|window| window.id)
-        {
-            let output = output.as_ref().and_then(Output::from_resource);
-            self.set_fullscreen_on(id, true, output.as_ref());
-        }
-    }
-
-    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
-        if let Some(id) = self
-            .shell
-            .window_by_surface(surface.wl_surface())
-            .map(|window| window.id)
-        {
-            self.set_fullscreen(id, false);
-        }
-    }
-
-    fn minimize_request(&mut self, surface: ToplevelSurface) {
-        if let Some(id) = self
-            .shell
-            .window_by_surface(surface.wl_surface())
-            .map(|window| window.id)
-        {
-            self.set_minimized(id, true);
-        }
-    }
-
-    fn title_changed(&mut self, surface: ToplevelSurface) {
-        if let Some(window) = self
-            .shell
-            .window_by_surface(surface.wl_surface())
-            .filter(|window| window.mapped)
-        {
-            self.notify(WindowChange::Title, window.id);
-        }
-    }
-
-    fn parent_changed(&mut self, _surface: ToplevelSurface) {}
-}
-
-// Meridian draws the frame of a client that asks about it unless the
-// client asks to draw its own, as one with its tabs in the titlebar does.
-impl XdgDecorationHandler for State {
-    fn new_decoration(&mut self, toplevel: ToplevelSurface) {
-        self.decorate(&toplevel, DecorationMode::ServerSide);
-    }
-
-    fn request_mode(&mut self, toplevel: ToplevelSurface, mode: DecorationMode) {
-        self.decorate(&toplevel, mode);
-    }
-
-    fn unset_mode(&mut self, toplevel: ToplevelSurface) {
-        self.decorate(&toplevel, DecorationMode::ServerSide);
-    }
-}
-
-impl State {
-    /// Decorates a window as its client asks, unless a rule says otherwise.
-    fn decorate(&mut self, toplevel: &ToplevelSurface, asked: DecorationMode) {
-        let window = self
-            .shell
-            .windows
-            .iter_mut()
-            .find(|window| window.toplevel() == Some(toplevel));
-        if let Some(window) = window {
-            window.wants_frame = asked == DecorationMode::ServerSide;
-            let id = window.id;
-            self.apply_titlebar_rule(id);
-            return;
-        }
-        toplevel.with_pending_state(|state| state.decoration_mode = Some(asked));
-        if toplevel.is_initial_configure_sent() {
-            toplevel.send_pending_configure();
-        }
-    }
-}
-
-// Whether a dialog is modal is read from its role whenever it matters.
-impl XdgDialogHandler for State {}
 
 impl State {
     pub(crate) fn play_drag_icon_leaving(&mut self) {
@@ -365,40 +152,6 @@ impl State {
                 over: None,
             });
         }
-    }
-
-    fn requested_grab(&self, surface: &ToplevelSurface, serial: Serial) -> Option<WindowId> {
-        let press = self.seat.pointer.held_press(serial)?;
-        let (focus, _) = press.focus.as_ref()?;
-        let window = self.shell.window_by_surface(surface.wl_surface())?;
-        (focus.id().same_client_as(&window.wl_surface().id())).then_some(window.id)
-    }
-
-    pub(crate) fn unconstrain_popup(&self, popup: &PopupSurface) {
-        let kind = PopupKind::Xdg(popup.clone());
-        let Ok(root) = find_popup_root_surface(&kind) else {
-            return;
-        };
-        let placed = match self.shell.window_by_surface(&root) {
-            Some(window) => {
-                let origin = window.content_origin();
-                self.output_at(origin.to_f64())
-                    .map(|output| (output, origin))
-            }
-            None => self.layer_of(&root).and_then(|(output, layer)| {
-                let origin = layer_location(&output, &layer)?;
-                Some((output, origin))
-            }),
-        };
-        let Some((output, origin)) = placed else {
-            return;
-        };
-        let mut target = output_area(&output);
-        target.loc -= get_popup_toplevel_coords(&kind);
-        target.loc -= origin;
-        popup.with_pending_state(|state| {
-            state.geometry = state.positioner.get_unconstrained_geometry(target);
-        });
     }
 }
 

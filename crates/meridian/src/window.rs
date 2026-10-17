@@ -4,19 +4,14 @@ use std::{cell::Cell, fmt, sync::Arc, time::Instant};
 
 use serde::{Deserialize, Serialize};
 use smithay::{
-    desktop::{PopupManager, utils::send_frames_surface_tree},
+    desktop::utils::send_frames_surface_tree,
     output::Output,
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
         wayland_server::{Resource, protocol::wl_surface::WlSurface},
     },
     utils::{Logical, Point, Rectangle, Size},
-    wayland::{
-        compositor::{SurfaceData, TraversalAction, with_states, with_surface_tree_downward},
-        shell::xdg::{
-            SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData, dialog::ToplevelDialogHint,
-        },
-    },
+    wayland::compositor::{SurfaceData, TraversalAction, with_surface_tree_downward},
 };
 
 use crate::{
@@ -31,6 +26,7 @@ use crate::{
     tiling::{Fit, TILED, Tile},
     titlebar::{self, Titlebar},
     workspaces::WorkspaceId,
+    xdg::{self, Toplevel},
     xwayland::{X11Window, wm::States},
 };
 
@@ -72,7 +68,7 @@ pub enum Anchor {
 
 #[derive(Debug)]
 enum Role {
-    Xdg(ToplevelSurface),
+    Xdg(Toplevel),
     X11(X11Window),
 }
 
@@ -218,7 +214,7 @@ struct X11Asked {
 }
 
 impl Window {
-    pub fn new(id: WindowId, toplevel: ToplevelSurface, workspace: WorkspaceId) -> Self {
+    pub fn new(id: WindowId, toplevel: Toplevel, workspace: WorkspaceId) -> Self {
         let root = toplevel.wl_surface().clone();
         Self::of(id, Role::Xdg(toplevel), root, workspace)
     }
@@ -282,7 +278,7 @@ impl Window {
     }
 
     /// The xdg toplevel of a Wayland app's window.
-    pub fn toplevel(&self) -> Option<&ToplevelSurface> {
+    pub fn toplevel(&self) -> Option<&Toplevel> {
         match &self.role {
             Role::Xdg(toplevel) => Some(toplevel),
             Role::X11(_) => None,
@@ -302,7 +298,8 @@ impl Window {
     }
 
     fn surface_trees(&self) -> impl Iterator<Item = WlSurface> {
-        let popups = PopupManager::popups_for_surface(&self.root)
+        let popups = xdg::popups_of(&self.root)
+            .into_iter()
             .map(|(popup, _)| popup.wl_surface().clone());
         std::iter::once(self.root.clone()).chain(popups)
     }
@@ -343,7 +340,7 @@ impl Window {
     /// The size the client was last asked to take, if any.
     pub fn asked_size(&self) -> Option<Size<i32, Logical>> {
         match self.toplevel() {
-            Some(toplevel) => toplevel.with_pending_state(|state| state.size),
+            Some(toplevel) => toplevel.with_asked(|state| state.size),
             None => self.x11_asked.get().size,
         }
     }
@@ -352,7 +349,7 @@ impl Window {
     /// configure.
     pub fn ask_size(&self, size: Option<Size<i32, Logical>>) {
         match self.toplevel() {
-            Some(toplevel) => toplevel.with_pending_state(|state| state.size = size),
+            Some(toplevel) => toplevel.with_asked(|state| state.size = size),
             None => self.x11_asked.set(X11Asked {
                 size,
                 ..self.x11_asked.get()
@@ -362,9 +359,7 @@ impl Window {
 
     fn taken_size(&self) -> Option<Size<i32, Logical>> {
         match (self.toplevel(), self.x11()) {
-            (Some(toplevel), _) => {
-                toplevel.with_committed_state(|state| state.and_then(|state| state.size))
-            }
+            (Some(toplevel), _) => toplevel.committed().and_then(|state| state.size),
             (None, Some(x11)) => {
                 let extents = x11.frame_extents();
                 let shadows =
@@ -379,15 +374,7 @@ impl Window {
     /// whether that changed it.
     pub fn ask_state(&self, asked: XdgState, on: bool) -> bool {
         if let Some(toplevel) = self.toplevel() {
-            return toplevel.with_pending_state(|state| {
-                let changed = state.states.contains(asked) != on;
-                if on {
-                    state.states.set(asked);
-                } else {
-                    state.states.unset(asked);
-                }
-                changed
-            });
+            return toplevel.with_asked(|state| state.states.set(asked, on));
         }
         let mut x11 = self.x11_asked.get();
         let flag = match asked {
@@ -405,7 +392,7 @@ impl Window {
 
     fn has_state(&self, asked: XdgState) -> bool {
         if let Some(toplevel) = self.toplevel() {
-            return toplevel.with_pending_state(|pending| pending.states.contains(asked));
+            return toplevel.with_asked(|asked_of| asked_of.states.contains(asked));
         }
         let x11 = self.x11_asked.get();
         match asked {
@@ -419,8 +406,7 @@ impl Window {
 
     /// Whether the client was told anything yet; an X11 window always was.
     pub fn configured(&self) -> bool {
-        self.toplevel()
-            .is_none_or(ToplevelSurface::is_initial_configure_sent)
+        self.toplevel().is_none_or(Toplevel::configured)
     }
 
     /// Tells the client what changed since it was last told: its size and
@@ -485,11 +471,11 @@ impl Window {
         let Some(toplevel) = self.toplevel() else {
             return !self.has_state(XdgState::Resizing) && self.caught_up();
         };
-        let asked = toplevel
-            .with_pending_state(|state| (state.size, state.states.contains(XdgState::Resizing)));
-        let taken = toplevel.with_committed_state(|state| {
-            state.map(|state| (state.size, state.states.contains(XdgState::Resizing)))
-        });
+        let asked =
+            toplevel.with_asked(|state| (state.size, state.states.contains(XdgState::Resizing)));
+        let taken = toplevel
+            .committed()
+            .map(|state| (state.size, state.states.contains(XdgState::Resizing)));
         taken == Some(asked) && !asked.1 && asked.0 == Some(self.geometry().size)
     }
 
@@ -507,7 +493,7 @@ impl Window {
     /// Asks the client to close the window.
     pub fn close(&self) {
         match (self.toplevel(), self.x11()) {
-            (Some(toplevel), _) => toplevel.send_close(),
+            (Some(toplevel), _) => toplevel.close(),
             (None, Some(x11)) => x11.close(),
             (None, None) => {}
         }
@@ -758,15 +744,9 @@ impl Window {
         if let Some(x11) = self.x11() {
             return bbox - x11.frame_extents();
         }
-        with_states(&self.root, |states| {
-            states
-                .cached_state
-                .get::<SurfaceCachedState>()
-                .current()
-                .geometry
-                .and_then(|geometry| geometry.intersection(bbox))
-        })
-        .unwrap_or(bbox)
+        xdg::geometry_of(&self.root)
+            .and_then(|geometry| geometry.intersection(bbox))
+            .unwrap_or(bbox)
     }
 
     /// The window without what the client draws outside its geometry, and the
@@ -788,7 +768,8 @@ impl Window {
         if let Some(x11) = self.x11() {
             return x11.title();
         }
-        self.role_attribute(|data| data.title.clone())
+        self.toplevel()
+            .and_then(Toplevel::title)
             .unwrap_or_default()
     }
 
@@ -798,7 +779,8 @@ impl Window {
         if let Some(x11) = self.x11() {
             return x11.class();
         }
-        self.role_attribute(|data| data.app_id.clone())
+        self.toplevel()
+            .and_then(Toplevel::app_id)
             .unwrap_or_default()
     }
 
@@ -806,18 +788,6 @@ impl Window {
     /// its title changes.
     pub fn tag(&self) -> String {
         crate::toplevel_tag::tag_of(self.wl_surface())
-    }
-
-    fn role_attribute<T>(
-        &self,
-        read: impl FnOnce(&smithay::wayland::shell::xdg::XdgToplevelSurfaceRoleAttributes) -> Option<T>,
-    ) -> Option<T> {
-        with_states(self.wl_surface(), |states| {
-            states
-                .data_map
-                .get::<XdgToplevelSurfaceData>()
-                .and_then(|data| read(&data.lock().expect("the toplevel's state")))
-        })
     }
 
     /// The surface of the window it belongs to.
@@ -835,7 +805,7 @@ impl Window {
         if let Some(x11) = self.x11() {
             return x11.is_modal();
         }
-        self.role_attribute(|data| Some(data.dialog_hint)) == Some(ToplevelDialogHint::Modal)
+        self.toplevel().is_some_and(Toplevel::modal)
             || self
                 .parent()
                 .is_some_and(|parent| parent.client() != self.wl_surface().client())
@@ -848,11 +818,9 @@ impl Window {
                 x11.max_size().unwrap_or_default(),
             );
         }
-        with_states(self.wl_surface(), |states| {
-            let mut cached = states.cached_state.get::<SurfaceCachedState>();
-            let current = cached.current();
-            (current.min_size, current.max_size)
-        })
+        self.toplevel()
+            .map(Toplevel::size_limits)
+            .unwrap_or_default()
     }
 
     /// Of one size only, as its client allows: it cannot fill anything.

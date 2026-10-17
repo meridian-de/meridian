@@ -14,7 +14,6 @@ use std::{ops::Range, time::Instant};
 
 use meridian_vulkan::{Renderer, Texture};
 use smithay::{
-    desktop::PopupManager,
     output::Output,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
@@ -50,6 +49,7 @@ use crate::{
     touch_gestures::{self, BackArrow, BottomHandle},
     window::{CORNER_RADIUS, Window, WindowId},
     workspaces::{Row, SCRATCHPAD, WorkspaceId},
+    xdg::popups_of,
 };
 
 const DIM: f32 = 0.3;
@@ -1433,8 +1433,8 @@ impl<'a> Painter<'a> {
         let physical =
             |at: Point<i32, Logical>| at.to_physical_precise_round::<f64, i32>(scale).to_f64();
         if !BELOW.contains(&layer) {
-            for (popup, offset) in PopupManager::popups_for_surface(surface.wl_surface()) {
-                let at = physical(origin + offset - popup.geometry().loc);
+            for (popup, offset) in popups_of(surface.wl_surface()) {
+                let at = physical(origin + offset);
                 self.surface_tree(popup.wl_surface(), at, alpha);
             }
         }
@@ -1490,8 +1490,8 @@ impl<'a> Painter<'a> {
                     continue;
                 };
                 let origin = geometry.loc;
-                for (popup, offset) in PopupManager::popups_for_surface(surface.wl_surface()) {
-                    let at = (origin + offset - popup.geometry().loc)
+                for (popup, offset) in popups_of(surface.wl_surface()) {
+                    let at = (origin + offset)
                         .to_physical_precise_round::<f64, i32>(self.place.scale)
                         .to_f64();
                     self.surface_tree(popup.wl_surface(), at, alpha);
@@ -1584,8 +1584,8 @@ impl<'a> Painter<'a> {
                 .to_f64()
         };
 
-        for (popup, offset) in PopupManager::popups_for_surface(window.wl_surface()) {
-            let origin = surface_origin(offset - popup.geometry().loc);
+        for (popup, offset) in popups_of(window.wl_surface()) {
+            let origin = surface_origin(offset);
             self.posed_surface_tree(popup.wl_surface(), origin, alpha, posing);
         }
 
@@ -1793,10 +1793,10 @@ pub fn tree_under(
     popups_from: Point<i32, Logical>,
     own: bool,
 ) -> Option<(WlSurface, Point<i32, Logical>)> {
-    PopupManager::popups_for_surface(root)
+    popups_of(root)
+        .into_iter()
         .find_map(|(popup, location)| {
-            let origin = popups_from + location - popup.geometry().loc;
-            scene::under(popup.wl_surface(), point, origin)
+            scene::under(popup.wl_surface(), point, popups_from + location)
         })
         .or_else(|| {
             own.then(|| scene::under(root, point, Point::default()))

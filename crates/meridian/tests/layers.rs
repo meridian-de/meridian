@@ -676,6 +676,7 @@ fn a_layer_surface_asked_for_wrongly_ends_its_client() {
         (Misuse::TwoEdges, "zwlr_layer_surface_v1", 4),
         (Misuse::BufferBeforeAck, "zwlr_layer_surface_v1", 0),
         (Misuse::UnsentConfigure, "zwlr_layer_surface_v1", 0),
+        (Misuse::PopupAdoptedTwice, "zwlr_layer_surface_v1", 0),
     ] {
         let error = layer_shell::misuse(session.connect(), misuse)
             .unwrap_or_else(|| panic!("{misuse:?} was let through"));

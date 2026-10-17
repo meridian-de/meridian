@@ -48,10 +48,7 @@ impl State {
             .expect("the window dragged")
             .clone()?;
         let window = self.shell.windows.iter().find(|window| {
-            window.mapped
-                && window
-                    .toplevel()
-                    .is_some_and(|window| window.xdg_toplevel() == &toplevel)
+            window.mapped && window.toplevel().is_some_and(|window| window.is(&toplevel))
         })?;
         Some((window.id, offset))
     }
@@ -156,10 +153,7 @@ impl Dispatch2<XdgToplevelDragV1, State> for Dragging {
                 let held = attached.as_ref().is_some_and(|(held, _)| {
                     held.is_alive()
                         && state.shell.windows.iter().any(|window| {
-                            window.mapped
-                                && window
-                                    .toplevel()
-                                    .is_some_and(|window| window.xdg_toplevel() == held)
+                            window.mapped && window.toplevel().is_some_and(|window| window.is(held))
                         })
                 });
                 if held {

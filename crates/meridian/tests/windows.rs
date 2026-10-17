@@ -4,7 +4,14 @@ use std::time::{Duration, Instant};
 
 use meridian::control::{Request, Switch};
 
-use support::{BACKGROUND, BLUE, Decorations, RED, Session, Solid, assert_color, close_to, frame};
+use support::{
+    BACKGROUND, BLUE, Decorations, RED, Session, Solid, assert_color, close_to, frame,
+    xdg::{self, Misuse},
+};
+use wayland_protocols::xdg::{
+    decoration::zv1::client::zxdg_toplevel_decoration_v1::Mode,
+    shell::client::xdg_positioner::ConstraintAdjustment,
+};
 
 #[test]
 fn a_new_window_is_focused_and_drawn() {
@@ -667,4 +674,226 @@ fn a_window_maximized_since_before_it_opened_comes_back_smaller_and_in_the_middl
     let back = session.window(window.id);
     assert!(!back.maximized);
     assert_eq!(frame(&back), two_thirds(&session));
+}
+
+#[test]
+fn a_window_asked_for_wrongly_ends_its_client() {
+    use Misuse::*;
+    let session = Session::start();
+    for misuse in [
+        SecondXdgSurface,
+        SurfaceWithBuffer,
+        SecondToplevel,
+        PopupAfterToplevel,
+        IncompletePositioner,
+        OwnPopupParent,
+        SurfaceBeforeRoleObject,
+        WmBaseBeforeSurfaces,
+        GeometryBeforeRole,
+        ZeroGeometry,
+        UnsentConfigure,
+        SameConfigureTwice,
+        CommitWithoutRole,
+        BufferBeforeAck,
+        PopupWithoutParent,
+        NegativeMinSize,
+        MaxUnderMin,
+        ZeroSizePositioner,
+        NegativeAnchorRect,
+        UnknownAnchor,
+        UnknownGravity,
+        UnknownAdjustment,
+        UnknownResizeEdge,
+        OwnParent,
+        DescendantParent,
+        GrabWhenMapped,
+        DestroyBeforeChildPopup,
+        GrabWithChildPopup,
+        SecondDecoration,
+        ToplevelBeforeDecoration,
+        UnknownMode,
+        DecorationAfterBuffer,
+        SecondDialog,
+    ] {
+        let error = xdg::misuse(session.connect(), misuse)
+            .unwrap_or_else(|| panic!("{misuse:?} was let through"));
+        assert_eq!(
+            (error.object_interface.as_str(), error.code),
+            xdg::expected(misuse),
+            "{misuse:?}: {}",
+            error.message
+        );
+    }
+    // A rectangle of no height is a line, which a popup may point at.
+    assert!(xdg::anchor_to_a_line(session.connect()).is_none());
+    assert!(session.alive());
+}
+
+#[test]
+fn a_window_its_client_unmaps_is_gone_until_it_maps_again() {
+    let session = Session::start();
+    let mut window = xdg::Window::new(session.connect(), "unmapped", (300, 200), false);
+    let shown = session.wait_window("unmapped");
+    session.maximize(shown.id, Switch::On);
+    window.unmap();
+    session.settle();
+    assert!(session.windows().iter().all(|other| other.id != shown.id));
+    // The configure sent before it unmapped may still be acked.
+    assert!(window.ack_last().is_none());
+
+    window.remap();
+    assert_eq!(session.wait_window("unmapped").id, shown.id);
+}
+
+#[test]
+fn a_popup_sticking_out_of_its_output_is_moved_back_on_it() {
+    let session = Session::start();
+    let (width, _) = session.size;
+    let mut window = xdg::Window::fullscreen(session.connect(), "placing");
+    session.wait_window("placing");
+    // From the window's right edge, going right: slid back left until its
+    // right edge is the output's, and no further.
+    let slid = window.popup(
+        (width - 10, 10, 10, 10),
+        (100, 50),
+        ConstraintAdjustment::SlideX,
+    );
+    assert_eq!(window.placed(&slid), (width - 100, 10, 100, 50));
+    // One open from it is kept on the output from where its parent is.
+    let nested = window.nested_popup(
+        &slid,
+        (90, 0, 10, 10),
+        (100, 50),
+        ConstraintAdjustment::SlideX,
+    );
+    assert_eq!(window.placed(&nested), (0, 0, 100, 50));
+    // Flipped to the left of its anchor, where it fits.
+    let flipped = window.popup(
+        (width - 10, 10, 10, 10),
+        (100, 50),
+        ConstraintAdjustment::FlipX | ConstraintAdjustment::SlideX,
+    );
+    assert_eq!(window.placed(&flipped), (width - 110, 10, 100, 50));
+}
+
+#[test]
+fn a_popup_unmapped_and_committed_again_is_placed_again() {
+    let session = Session::start();
+    let mut window = xdg::Window::new(session.connect(), "remapping", (300, 200), false);
+    session.wait_window("remapping");
+    let popup = window.popup((10, 10, 10, 10), (50, 50), ConstraintAdjustment::empty());
+    let placed = window.placed(&popup);
+    let again = window
+        .remap_popup(&popup)
+        .unwrap_or_else(|error| panic!("ended: {}", error.message));
+    assert_eq!(again, placed);
+}
+
+#[test]
+fn the_popups_of_a_window_unmapped_are_dismissed() {
+    let session = Session::start();
+    let mut window = xdg::Window::new(session.connect(), "dismissing", (300, 200), false);
+    session.wait_window("dismissing");
+    let popup = window.popup((10, 10, 10, 10), (50, 50), ConstraintAdjustment::empty());
+    let nested = window.nested_popup(
+        &popup,
+        (10, 10, 10, 10),
+        (50, 50),
+        ConstraintAdjustment::empty(),
+    );
+    assert!(!window.dismissed(&popup));
+    window.unmap();
+    assert!(window.dismissed(&nested));
+    assert!(window.dismissed(&popup));
+}
+
+#[test]
+fn a_popup_is_kept_on_the_output_from_where_its_window_is_and_drawn_there() {
+    let session = Session::start();
+    let (width, _) = session.size;
+    let mut window = xdg::Window::new(session.connect(), "moved", (300, 200), false);
+    let id = session.wait_window("moved").id;
+    session.move_window(id, width - 400, 100);
+    session.settle();
+    let moved = session.window(id);
+    assert_eq!((moved.x, moved.width), (width - 400, 300));
+    // Going right from the window's right edge, slid back left until its
+    // right edge is the output's.
+    let popup = window.popup((290, 10, 10, 10), (200, 50), ConstraintAdjustment::SlideX);
+    assert_eq!(window.placed(&popup), (200, 10, 200, 50));
+    session.settle();
+    let shot = session.screenshot();
+    let grey = [0x80; 3];
+    assert_color(&shot, (width - 50, moved.y + 35), grey);
+    assert_color(&shot, (width - 50, moved.y + 80), BACKGROUND);
+}
+
+#[test]
+fn a_window_whose_decoration_object_goes_draws_its_own_frame() {
+    let session = Session::start();
+    let mut window = xdg::Window::new(session.connect(), "undecorated", (300, 200), true);
+    let framed = session.wait_window("undecorated");
+    // The titlebar over the client's 200 rows.
+    assert_eq!(framed.height, 240);
+    window.drop_decoration();
+    session.settle();
+    assert_eq!(session.window(framed.id).height, 200);
+}
+
+#[test]
+fn a_decoration_object_made_again_is_told_the_mode() {
+    let session = Session::start();
+    let mut window = xdg::Window::new(session.connect(), "redecorated", (300, 200), true);
+    session.wait_window("redecorated");
+    assert_eq!(window.decorate_again(), Some(Mode::ServerSide));
+}
+
+#[test]
+fn a_decoration_object_is_told_the_mode_once() {
+    let session = Session::start();
+    let mut window = xdg::Window::new(session.connect(), "told once", (300, 200), true);
+    let id = session.wait_window("told once").id;
+    for switch in [Switch::On, Switch::Off] {
+        session.maximize(id, switch);
+        window.draw();
+        session.settle();
+        assert_eq!(session.window(id).maximized, matches!(switch, Switch::On));
+    }
+    assert_eq!(window.modes_told(), [Mode::ServerSide]);
+}
+
+#[test]
+fn the_windows_belonging_to_one_unmapped_belong_to_its_parent() {
+    let session = Session::start();
+    let mut window = xdg::Window::new(session.connect(), "eldest", (300, 200), false);
+    let eldest = session.wait_window("eldest");
+    let middle = window.child("middle", None);
+    let youngest = window.child("youngest", Some(&middle));
+    let middle_id = session.wait_window("middle").id;
+    assert_eq!(session.wait_window("youngest").parent, middle_id.0);
+    window.unmap_child(&middle);
+    session.settle();
+    assert_eq!(session.wait_window("youngest").parent, eldest.id.0);
+    // An unmapped window is as good as no parent.
+    window.set_child_parent(&youngest, &middle);
+    session.settle();
+    assert_eq!(session.wait_window("youngest").parent, 0);
+    // Unmapping forgot the parent it had.
+    window.remap_child(&middle);
+    assert_eq!(session.wait_window("middle").parent, 0);
+}
+
+#[test]
+fn a_window_is_modal_while_its_dialog_object_says_so() {
+    let session = Session::start();
+    let mut window = xdg::Window::new(session.connect(), "dialog", (300, 200), false);
+    let id = session.wait_window("dialog").id;
+    let dialog = window.dialog(true);
+    assert!(session.window(id).modal);
+    // Its role taken back to how it was made, the dialog object stays.
+    window.unmap();
+    window.remap();
+    assert!(session.wait_window("dialog").modal);
+    window.destroy_dialog(&dialog);
+    assert!(!session.window(id).modal);
 }

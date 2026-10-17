@@ -1,0 +1,225 @@
+//! What windows and popups ask of the shell, and where popups go.
+
+use smithay::{
+    output::Output,
+    reexports::{
+        wayland_protocols::xdg::{
+            decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
+            shell::server::xdg_toplevel::ResizeEdge,
+        },
+        wayland_server::{
+            Resource,
+            protocol::{wl_output::WlOutput, wl_surface::WlSurface},
+        },
+    },
+    utils::{Logical, Point, Serial},
+};
+
+use super::{Popup, Toplevel, popup_of, popups_of};
+use crate::{
+    control::WindowChange, layers::layer_location, seat::events::InputTime, shell::output_area,
+    state::State, window::WindowId,
+};
+
+impl State {
+    pub(super) fn toplevel_made(&mut self, toplevel: Toplevel) {
+        self.add_window(toplevel);
+    }
+
+    pub(super) fn toplevel_destroyed(&mut self, toplevel: &Toplevel) {
+        self.exports.toplevel_destroyed(toplevel.wl_surface());
+        self.remove_window(toplevel.wl_surface());
+    }
+
+    pub(super) fn toplevel_unmapped(&mut self, toplevel: &Toplevel, parent: Option<&WlSurface>) {
+        let surface = toplevel.wl_surface();
+        for window in &self.shell.windows {
+            if let Some(child) = window.toplevel()
+                && child.parent().as_ref() == Some(surface)
+            {
+                child.set_parent(parent.cloned());
+            }
+        }
+    }
+
+    pub(super) fn title_changed(&mut self, toplevel: &Toplevel) {
+        if let Some(window) = self
+            .shell
+            .window_by_surface(toplevel.wl_surface())
+            .filter(|window| window.mapped)
+        {
+            self.notify(WindowChange::Title, window.id);
+        }
+    }
+
+    fn window_of(&self, toplevel: &Toplevel) -> Option<WindowId> {
+        self.shell
+            .window_by_surface(toplevel.wl_surface())
+            .map(|window| window.id)
+    }
+
+    pub(super) fn window_menu_asked(
+        &mut self,
+        toplevel: &Toplevel,
+        serial: Serial,
+        location: Point<i32, Logical>,
+    ) {
+        if let Some((id, origin)) = self
+            .shell
+            .window_by_surface(toplevel.wl_surface())
+            .map(|window| (window.id, window.content_origin()))
+        {
+            // The press that asked holds the pointer until let go, and the
+            // shell's menu cannot take a held pointer.
+            if self.seat.pointer.held_press(serial).is_some() {
+                self.unset_pointer_grab(InputTime::now());
+            }
+            self.show_window_menu(id, (origin + location).to_f64());
+        }
+    }
+
+    pub(super) fn move_asked(&mut self, toplevel: &Toplevel, serial: Serial) {
+        if let Some(id) = self.requested_grab(toplevel, serial) {
+            self.start_move(id, serial);
+        }
+    }
+
+    pub(super) fn resize_asked(&mut self, toplevel: &Toplevel, serial: Serial, edges: ResizeEdge) {
+        if let Some(id) = self.requested_grab(toplevel, serial) {
+            self.start_resize(id, edges.into(), serial);
+        }
+    }
+
+    fn requested_grab(&self, toplevel: &Toplevel, serial: Serial) -> Option<WindowId> {
+        let press = self.seat.pointer.held_press(serial)?;
+        let (focus, _) = press.focus.as_ref()?;
+        let window = self.shell.window_by_surface(toplevel.wl_surface())?;
+        (focus.id().same_client_as(&window.wl_surface().id())).then_some(window.id)
+    }
+
+    pub(super) fn maximize_asked(&mut self, toplevel: &Toplevel, maximized: bool) {
+        if let Some(id) = self.window_of(toplevel) {
+            self.set_maximized(id, maximized);
+        }
+    }
+
+    pub(super) fn fullscreen_asked(&mut self, toplevel: &Toplevel, output: Option<&WlOutput>) {
+        if let Some(id) = self.window_of(toplevel) {
+            let output = output.and_then(Output::from_resource);
+            self.set_fullscreen_on(id, true, output.as_ref());
+        }
+    }
+
+    pub(super) fn unfullscreen_asked(&mut self, toplevel: &Toplevel) {
+        if let Some(id) = self.window_of(toplevel) {
+            self.set_fullscreen(id, false);
+        }
+    }
+
+    pub(super) fn minimize_asked(&mut self, toplevel: &Toplevel) {
+        if let Some(id) = self.window_of(toplevel) {
+            self.set_minimized(id, true);
+        }
+    }
+
+    pub(super) fn decoration_asked(&mut self, toplevel: &Toplevel, asked: Option<DecorationMode>) {
+        self.decorate(toplevel, asked.unwrap_or(DecorationMode::ServerSide));
+    }
+
+    pub(super) fn decoration_dropped(&mut self, toplevel: &Toplevel) {
+        self.decorate(toplevel, DecorationMode::ClientSide);
+    }
+
+    /// Decorates a window as its client asks, unless a rule says otherwise.
+    fn decorate(&mut self, toplevel: &Toplevel, asked: DecorationMode) {
+        let window = self
+            .shell
+            .windows
+            .iter_mut()
+            .find(|window| window.toplevel() == Some(toplevel));
+        if let Some(window) = window {
+            window.wants_frame = asked == DecorationMode::ServerSide;
+            let id = window.id;
+            self.apply_titlebar_rule(id);
+            return;
+        }
+        toplevel.with_asked(|state| state.decoration = Some(asked));
+        if toplevel.configured() {
+            toplevel.send_pending_configure();
+        }
+    }
+
+    pub(super) fn popup_made(&mut self, popup: &Popup) {
+        self.text_loupe_pointed(popup, popup.positioner().anchor_rect);
+    }
+
+    pub(super) fn popup_destroyed(&mut self, popup: &Popup) {
+        if !popup.dismissed() {
+            self.play_menu_closing(popup);
+        }
+        self.play_menus_closing(popup.wl_surface());
+        self.menu_destroyed(popup);
+    }
+
+    pub(crate) fn dismiss_popup(&mut self, popup: &Popup) {
+        if !popup.dismissed() {
+            self.play_menu_closing(popup);
+        }
+        self.play_menus_closing(popup.wl_surface());
+        popup.dismiss();
+    }
+
+    pub(super) fn play_menus_closing(&mut self, parent: &WlSurface) {
+        for (popup, _) in popups_of(parent).into_iter().rev() {
+            self.play_menu_closing(&popup);
+        }
+    }
+
+    pub(super) fn popup_repositioned(&mut self, popup: &Popup, token: u32) {
+        self.place_popup(popup);
+        popup.send_repositioned(token);
+        self.text_loupe_pointed(popup, popup.positioner().anchor_rect);
+    }
+
+    pub(super) fn popup_grab(&mut self, popup: Popup, serial: Serial) {
+        self.grab_menu(popup, serial);
+    }
+
+    pub(crate) fn popup_committed(&mut self, surface: &WlSurface) {
+        let Some(popup) = popup_of(surface).filter(|popup| !popup.configured()) else {
+            return;
+        };
+        if popup.dismissed() {
+            return;
+        }
+        self.place_popup(&popup);
+        popup.send_configure();
+    }
+
+    fn place_popup(&self, popup: &Popup) {
+        let positioner = popup.positioner();
+        let Some(root) = popup.root() else {
+            popup.place(positioner.geometry());
+            return;
+        };
+        let placed = match self.shell.window_by_surface(&root) {
+            Some(window) => {
+                let origin = window.content_origin();
+                self.output_at(origin.to_f64())
+                    .map(|output| (output, origin))
+            }
+            None => self.layer_of(&root).and_then(|(output, layer)| {
+                let origin = layer_location(&output, &layer)?;
+                Some((output, origin))
+            }),
+        };
+        let Some((output, origin)) = placed else {
+            popup.place(positioner.geometry());
+            return;
+        };
+        let mut area = output_area(&output);
+        area.loc -= popup.parent_offset();
+        area.loc -= origin;
+        popup.place(positioner.within(area));
+    }
+}

@@ -28,11 +28,7 @@ use smithay::{
             wl_surface::WlSurface,
         },
     },
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        compositor::CompositorHandler,
-        shell::xdg::PopupSurface,
-    },
+    wayland::{Dispatch2, GlobalDispatch2, compositor::CompositorHandler},
 };
 use smithay::reexports::wayland_protocols::wp::relative_pointer::zv1::server::zwp_relative_pointer_v1::ZwpRelativePointerV1;
 
@@ -61,7 +57,7 @@ pub struct Seat {
     pub menus: Option<Menus>,
     /// Menus dismissed whose clients have not destroyed them yet: one
     /// asked to open from them is dismissed at once.
-    pub dismissed_menus: Vec<PopupSurface>,
+    pub dismissed_menus: Vec<crate::xdg::Popup>,
 }
 
 impl Seat {

@@ -10,7 +10,7 @@
 use std::time::{Duration, Instant};
 
 use smithay::{
-    desktop::{PopupManager, utils::send_frames_surface_tree},
+    desktop::utils::send_frames_surface_tree,
     output::Output,
     reexports::{
         calloop::timer::{TimeoutAction, Timer},
@@ -208,7 +208,8 @@ impl State {
         let popups: Vec<(WlSurface, Option<Output>)> = roots
             .iter()
             .flat_map(|(root, output)| {
-                PopupManager::popups_for_surface(root)
+                crate::xdg::popups_of(root)
+                    .into_iter()
                     .map(move |(popup, _)| (popup.wl_surface().clone(), output.clone()))
             })
             .collect();

@@ -12,7 +12,7 @@ use std::{
 
 use anyhow::Context;
 use smithay::{
-    desktop::{PopupManager, utils::send_frames_surface_tree},
+    desktop::utils::send_frames_surface_tree,
     output::Output,
     reexports::{
         calloop::{
@@ -38,7 +38,6 @@ use smithay::{
     wayland::{
         compositor::{CompositorClientState, CompositorState, SurfaceData},
         output::OutputManagerState,
-        shell::xdg::{XdgShellState, decoration::XdgDecorationState, dialog::XdgDialogState},
         socket::ListeningSocketSource,
     },
 };
@@ -186,9 +185,6 @@ pub struct State {
     pub pictures: channel::Sender<(String, Option<Arc<Picture>>)>,
 
     pub compositor_state: CompositorState,
-    pub xdg_shell_state: XdgShellState,
-    pub _xdg_decoration_state: XdgDecorationState,
-    pub _xdg_dialog_state: XdgDialogState,
     pub _output_manager_state: OutputManagerState,
     pub shortcut_inhibitors: Vec<ZwpKeyboardShortcutsInhibitorV1>,
     pub tablets: Tablets,
@@ -210,7 +206,6 @@ pub struct State {
     pub toplevels: Toplevels,
     pub dock: Dock,
     pub workspace_list: WorkspaceList,
-    pub popups: PopupManager,
     /// The button whose press only closed the menus, and whose release goes
     /// nowhere either.
     pub closing_press: Option<u32>,
@@ -602,6 +597,7 @@ impl State {
         crate::foreign::create_globals(&dh);
         crate::lock::create_global(&dh);
         crate::layers::create_global(&dh);
+        crate::xdg::create_globals(&dh);
         crate::xwayland::shell::create_global(&dh);
         let pacing_log = || config.pacing_log.as_deref().and_then(FlipLog::open);
         let backend = match config.backend {
@@ -615,9 +611,6 @@ impl State {
         let mut state = Self {
             backend,
             compositor_state: CompositorState::new_v6::<Self>(&dh),
-            xdg_shell_state: XdgShellState::new::<Self>(&dh),
-            _xdg_decoration_state: XdgDecorationState::new::<Self>(&dh),
-            _xdg_dialog_state: XdgDialogState::new::<Self>(&dh),
             _output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&dh),
             selections: crate::selection::Selections::default(),
             toplevels: Toplevels::new(&dh),
@@ -638,7 +631,6 @@ impl State {
             captures: Captures::new(&dh),
             shortcut_inhibitors: Vec::new(),
             tablets: Tablets::default(),
-            popups: PopupManager::default(),
             closing_press: None,
             seat,
             display: dh,
@@ -1178,7 +1170,6 @@ impl State {
         if self.release_due_updates(&taking) {
             self.queue_frame();
         }
-        self.popups.cleanup();
         // Before the toplevels, so a dock has the picture of a window
         // minimized before its handle says so.
         self.publish_dock();
@@ -1261,7 +1252,8 @@ impl State {
                 window.take_presentation_feedback(&mut feedback);
             }
             for layer in map_of(output).layers().filter(|_| taking) {
-                let popups = PopupManager::popups_for_surface(layer.wl_surface())
+                let popups = crate::xdg::popups_of(layer.wl_surface())
+                    .into_iter()
                     .map(|(popup, _)| popup.wl_surface().clone());
                 for surface in std::iter::once(layer.wl_surface().clone()).chain(popups) {
                     send_frames_surface_tree(

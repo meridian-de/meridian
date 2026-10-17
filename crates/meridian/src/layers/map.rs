@@ -4,7 +4,6 @@
 use std::sync::{Mutex, MutexGuard};
 
 use smithay::{
-    desktop::PopupManager,
     output::Output,
     reexports::{
         wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor,
@@ -182,7 +181,7 @@ fn for_tree(root: &WlSurface, mut each: impl FnMut(&WlSurface)) {
         );
     };
     walk(root);
-    for (popup, _) in PopupManager::popups_for_surface(root) {
+    for (popup, _) in crate::xdg::popups_of(root) {
         walk(popup.wl_surface());
     }
 }

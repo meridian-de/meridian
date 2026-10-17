@@ -23,12 +23,11 @@ use smithay::{
             BufferAssignment, Cacheable, SurfaceAttributes, add_pre_commit_hook, get_role,
             give_role, with_states,
         },
-        shell::xdg::XdgPopupSurfaceData,
     },
 };
 
 use super::has_buffer;
-use crate::{security::unsandboxed, state::State};
+use crate::{security::unsandboxed, state::State, xdg::Popup};
 
 const VERSION: u32 = 5;
 const ROLE: &str = "zwlr_layer_surface_v1";
@@ -508,30 +507,19 @@ impl Object {
         }
     }
 
-    fn adopt(&self, state: &mut State, resource: &ZwlrLayerSurfaceV1, popup: &XdgPopup) {
-        let Some(popup) = state.xdg_shell_state.get_popup(popup) else {
+    fn adopt(&self, resource: &ZwlrLayerSurfaceV1, popup: &XdgPopup) {
+        let Some(popup) = Popup::from_object(popup) else {
             return;
         };
         if !self.surface.is_alive() {
             return;
         }
-        let adopted = with_states(popup.wl_surface(), |states| {
-            let attributes = states.data_map.get::<XdgPopupSurfaceData>()?;
-            let mut attributes = attributes.lock().expect("a popup's state");
-            if attributes.parent.is_some() || attributes.initial_configure_sent {
-                return None;
-            }
-            attributes.parent = Some(self.surface.clone());
-            Some(())
-        });
-        if adopted.is_none() {
+        if !popup.adopt(&self.surface) {
             resource.post_error(
                 zwlr_layer_surface_v1::Error::InvalidSurfaceState,
                 "the popup has a parent or was committed",
             );
-            return;
         }
-        state.unconstrain_popup(&popup);
     }
 
     fn ack(&self, resource: &ZwlrLayerSurfaceV1, serial: Serial) {
@@ -558,7 +546,7 @@ impl Object {
 impl Dispatch2<ZwlrLayerSurfaceV1, State> for Object {
     fn request(
         &self,
-        state: &mut State,
+        _state: &mut State,
         _client: &Client,
         resource: &ZwlrLayerSurfaceV1,
         request: zwlr_layer_surface_v1::Request,
@@ -641,7 +629,7 @@ impl Dispatch2<ZwlrLayerSurfaceV1, State> for Object {
                     format!("exclusive edge {edge:?}"),
                 ),
             },
-            Request::GetPopup { popup } => self.adopt(state, resource, &popup),
+            Request::GetPopup { popup } => self.adopt(resource, &popup),
             Request::AckConfigure { serial } => self.ack(resource, Serial::from(serial)),
             _ => {}
         }

@@ -4,21 +4,20 @@
 //! dismissed.
 
 use smithay::{
-    desktop::{PopupKind, PopupManager, find_popup_root_surface},
-    reexports::{
-        wayland_protocols::xdg::shell::server::xdg_wm_base,
-        wayland_server::{Resource, protocol::wl_surface::WlSurface},
-    },
+    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::Serial,
-    wayland::shell::xdg::PopupSurface,
 };
 
 use super::{events::InputTime, pointer::PointerGrab};
-use crate::{layers::KeyboardInteractivity, state::State};
+use crate::{
+    layers::KeyboardInteractivity,
+    state::State,
+    xdg::{Popup, popup_of},
+};
 
 pub struct Menus {
     root: WlSurface,
-    open: Vec<PopupSurface>,
+    open: Vec<Popup>,
     serials: Vec<Serial>,
     keyboard: bool,
 }
@@ -29,8 +28,8 @@ impl Menus {
         self.open
             .iter()
             .rev()
-            .find(|menu| menu.alive())
-            .map(PopupSurface::wl_surface)
+            .find(|menu| menu.alive() && !menu.dismissed())
+            .map(Popup::wl_surface)
     }
 
     /// The serial the first was grabbed with.
@@ -67,10 +66,10 @@ impl State {
             .cloned()
     }
 
-    pub(crate) fn grab_menu(&mut self, popup: PopupSurface, serial: Serial) {
-        self.seat.dismissed_menus.retain(PopupSurface::alive);
-        let Some(parent) = popup.get_parent_surface() else {
-            popup.send_popup_done();
+    pub(crate) fn grab_menu(&mut self, popup: Popup, serial: Serial) {
+        self.seat.dismissed_menus.retain(Popup::alive);
+        let Some(parent) = popup.parent() else {
+            self.dismiss_popup(&popup);
             return;
         };
         let nested = self
@@ -83,19 +82,16 @@ impl State {
                 .iter()
                 .any(|menu| *menu.wl_surface() == parent)
             {
-                popup.send_popup_done();
+                self.dismiss_popup(&popup);
                 return;
             }
-            if self.popups.find_popup(&parent).is_some() {
-                popup.wl_surface().post_error(
-                    xdg_wm_base::Error::NotTheTopmostPopup,
-                    "the parent popup holds no grab",
-                );
+            if popup_of(&parent).is_some() {
+                popup.not_the_topmost("the parent popup holds no grab");
                 return;
             }
         }
-        let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(popup.clone())) else {
-            popup.send_popup_done();
+        let Some(root) = popup.root() else {
+            self.dismiss_popup(&popup);
             return;
         };
         let layer = self.layer_of(&root).map(|(_, layer)| layer);
@@ -111,7 +107,7 @@ impl State {
         // menus for input the compositor took, as a gesture or the window
         // menu's click, and so have no serial of it.
         if held || !(kept || layer.is_some() || self.menu_serial_valid(&popup, serial)) {
-            popup.send_popup_done();
+            self.dismiss_popup(&popup);
             return;
         }
         if nested {
@@ -141,7 +137,7 @@ impl State {
         self.update_keyboard_focus();
     }
 
-    fn menu_serial_valid(&self, popup: &PopupSurface, serial: Serial) -> bool {
+    fn menu_serial_valid(&self, popup: &Popup, serial: Serial) -> bool {
         let ours = |surface: &WlSurface| surface.id().same_client_as(&popup.wl_surface().id());
         let seat = &self.seat;
         seat.pointer
@@ -160,7 +156,7 @@ impl State {
             || self.tool_pressed_with(popup.wl_surface(), serial)
     }
 
-    pub(crate) fn menu_destroyed(&mut self, popup: &PopupSurface) {
+    pub(crate) fn menu_destroyed(&mut self, popup: &Popup) {
         let Some(menus) = &mut self.seat.menus else {
             return;
         };
@@ -191,7 +187,7 @@ impl State {
             return;
         };
         if let Some(first) = menus.open.iter().find(|menu| menu.alive()) {
-            let _ = PopupManager::dismiss_popup(&menus.root, &PopupKind::Xdg(first.clone()));
+            self.dismiss_popup(first);
         }
         self.seat.dismissed_menus.extend(menus.open);
     }

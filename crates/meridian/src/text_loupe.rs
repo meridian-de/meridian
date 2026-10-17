@@ -10,11 +10,9 @@
 use std::time::Instant;
 
 use smithay::{
-    desktop::{PopupKind, find_popup_root_surface, get_popup_toplevel_coords},
     output::Output,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Point, Rectangle, Size},
-    wayland::shell::xdg::PopupSurface,
 };
 
 use crate::{
@@ -177,7 +175,7 @@ impl State {
 
     pub(crate) fn text_loupe_pointed(
         &mut self,
-        popup: &PopupSurface,
+        popup: &crate::xdg::Popup,
         anchor: Rectangle<i32, Logical>,
     ) {
         let Some(finger) = &self.shell.text_loupe.finger else {
@@ -187,14 +185,13 @@ impl State {
         {
             return;
         }
-        let kind = PopupKind::Xdg(popup.clone());
-        let Some(window) = find_popup_root_surface(&kind)
-            .ok()
+        let Some(window) = popup
+            .root()
             .and_then(|root| self.shell.window_by_surface(&root))
         else {
             return;
         };
-        let parent = window.content_origin() + get_popup_toplevel_coords(&kind);
+        let parent = window.content_origin() + popup.parent_offset();
         let line = Rectangle::new(parent + anchor.loc, anchor.size).to_f64();
         if let Some(finger) = &mut self.shell.text_loupe.finger {
             finger.pointed = Some(line);

@@ -13,17 +13,13 @@ use std::{
 };
 
 use smithay::{
-    desktop::{PopupKind, find_popup_root_surface, get_popup_toplevel_coords},
     output::Output,
     reexports::{
         wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor,
         wayland_server::protocol::wl_surface::WlSurface,
     },
     utils::{Logical, Point, Rectangle, Size},
-    wayland::{
-        compositor::{TraversalAction, with_surface_tree_downward},
-        shell::xdg::PopupSurface,
-    },
+    wayland::compositor::{TraversalAction, with_surface_tree_downward},
 };
 
 pub use self::{
@@ -247,12 +243,11 @@ impl State {
         self.layers_changed(&output);
     }
 
-    pub(crate) fn play_menu_closing(&mut self, popup: &PopupSurface) {
+    pub(crate) fn play_menu_closing(&mut self, popup: &crate::xdg::Popup) {
         if !self.shell.desktop.animations.enabled || self.locked() {
             return;
         }
-        let kind = PopupKind::Xdg(popup.clone());
-        let Ok(root) = find_popup_root_surface(&kind) else {
+        let Some(root) = popup.root() else {
             return;
         };
         let window = self
@@ -270,10 +265,10 @@ impl State {
             };
             (origin, None)
         };
-        let geometry = popup
-            .with_committed_state(|state| state.map(|state| state.geometry).unwrap_or_default());
-        let offset = get_popup_toplevel_coords(&kind) + geometry.loc;
-        let origin = root_origin + offset - kind.geometry().loc;
+        let placed = popup
+            .committed()
+            .map_or_else(Point::default, |state| state.geometry.loc);
+        let origin = root_origin + popup.parent_offset() + placed - popup.window_geometry().loc;
         let Some(snapshot) =
             self.backend
                 .gpu_mut()

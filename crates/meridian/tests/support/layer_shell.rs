@@ -27,6 +27,10 @@ use wayland_client::{
         wl_surface::WlSurface,
     },
 };
+use wayland_protocols::xdg::shell::client::{
+    xdg_popup::XdgPopup, xdg_positioner::XdgPositioner, xdg_surface::XdgSurface,
+    xdg_wm_base::XdgWmBase,
+};
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
     zwlr_layer_surface_v1::{self, Anchor, KeyboardInteractivity, ZwlrLayerSurfaceV1},
@@ -63,6 +67,8 @@ pub enum Misuse {
     BufferBeforeAck,
     /// Acking a configure never sent.
     UnsentConfigure,
+    /// Taking a popup as its own that it took already.
+    PopupAdoptedTwice,
 }
 
 const NO_LAYER: u32 = 9;
@@ -138,6 +144,18 @@ pub fn misuse(stream: UnixStream, misuse: Misuse) -> Option<ProtocolError> {
             surface.commit();
         }
         Misuse::UnsentConfigure => object.ack_configure(serial + 1000),
+        Misuse::PopupAdoptedTwice => {
+            let popup_surface = client.compositor.create_surface(&client.handle, ());
+            let xdg = client
+                .wm_base
+                .get_xdg_surface(&popup_surface, &client.handle, ());
+            let positioner = client.wm_base.create_positioner(&client.handle, ());
+            positioner.set_size(10, 10);
+            positioner.set_anchor_rect(0, 0, 10, 10);
+            let popup = xdg.get_popup(None, &positioner, &client.handle, ());
+            object.get_popup(&popup);
+            object.get_popup(&popup);
+        }
         _ => {}
     }
     client.ended()
@@ -308,6 +326,7 @@ struct Client {
     compositor: WlCompositor,
     shm: WlShm,
     shell: ZwlrLayerShellV1,
+    wm_base: XdgWmBase,
     told: Told,
 }
 
@@ -327,6 +346,7 @@ impl Client {
             shell: globals
                 .bind(&handle, version..=version, ())
                 .expect("zwlr_layer_shell_v1"),
+            wm_base: globals.bind(&handle, 1..=7, ()).expect("xdg_wm_base"),
             queue,
             handle,
             told: Told::default(),
@@ -416,5 +436,9 @@ ignore_events!(
     WlShm,
     WlShmPool,
     WlBuffer,
-    ZwlrLayerShellV1
+    ZwlrLayerShellV1,
+    XdgWmBase,
+    XdgSurface,
+    XdgPositioner,
+    XdgPopup
 );

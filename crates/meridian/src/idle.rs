@@ -9,7 +9,6 @@ use std::{
 };
 
 use smithay::{
-    desktop::find_popup_root_surface,
     reexports::{
         wayland_protocols::{
             ext::idle_notify::v1::server::{
@@ -133,10 +132,10 @@ impl State {
                 root = parent;
             }
             // A popup is as shown as what it hangs off.
-            match self.popups.find_popup(&root) {
-                Some(popup) => match find_popup_root_surface(&popup) {
-                    Ok(parent) => root = parent,
-                    Err(_) => return false,
+            match crate::xdg::popup_of(&root) {
+                Some(popup) => match popup.root() {
+                    Some(parent) => root = parent,
+                    None => return false,
                 },
                 None => break,
             }

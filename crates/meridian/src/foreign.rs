@@ -20,19 +20,13 @@ use smithay::{
             protocol::wl_surface::WlSurface,
         },
     },
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        compositor::{get_role, with_states},
-        shell::{
-            is_valid_parent,
-            xdg::{XDG_TOPLEVEL_ROLE, XdgToplevelSurfaceData},
-        },
-    },
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
 use crate::{
     security::{unguessable_name, unsandboxed},
     state::State,
+    xdg::toplevel_of,
 };
 
 const VERSION: u32 = 1;
@@ -54,23 +48,12 @@ struct Export {
     children: Vec<(WlSurface, ZxdgImportedV2)>,
 }
 
-fn set_parent(child: &WlSurface, parent: &WlSurface) {
-    with_states(child, |states| {
-        if let Some(role) = states.data_map.get::<XdgToplevelSurfaceData>() {
-            role.lock().expect("the toplevel's state").parent = Some(parent.clone());
-        }
-    });
-}
-
 fn let_go_of(child: &WlSurface, parent: &WlSurface) {
-    with_states(child, |states| {
-        if let Some(role) = states.data_map.get::<XdgToplevelSurfaceData>() {
-            let mut role = role.lock().expect("the toplevel's state");
-            if role.parent.as_ref() == Some(parent) {
-                role.parent = None;
-            }
-        }
-    });
+    if let Some(toplevel) = toplevel_of(child)
+        && toplevel.parent().as_ref() == Some(parent)
+    {
+        toplevel.set_parent(None);
+    }
 }
 
 impl Exports {
@@ -130,7 +113,7 @@ impl Dispatch2<ZxdgExporterV2, State> for Exporter {
         };
         let handle = unguessable_name();
         let exported = data_init.init(id, Exported(handle.clone()));
-        if get_role(&surface) != Some(XDG_TOPLEVEL_ROLE) {
+        if toplevel_of(&surface).is_none() {
             resource.post_error(
                 zxdg_exporter_v2::Error::InvalidSurface,
                 "only an xdg_toplevel can be exported",
@@ -228,15 +211,16 @@ impl Dispatch2<ZxdgImportedV2, State> for Imported {
         let Some(export) = state.exports.find(&self.0) else {
             return;
         };
-        if get_role(&child) != Some(XDG_TOPLEVEL_ROLE) || !is_valid_parent(&child, &export.surface)
-        {
+        let Some(toplevel) =
+            toplevel_of(&child).filter(|toplevel| toplevel.can_belong_to(&export.surface))
+        else {
             resource.post_error(
                 zxdg_imported_v2::Error::InvalidSurface,
                 "the surface cannot be made a child of the exported window",
             );
             return;
-        }
-        set_parent(&child, &export.surface);
+        };
+        toplevel.set_parent(Some(export.surface.clone()));
         export.children.retain(|(held, _)| *held != child);
         export.children.push((child, resource.clone()));
     }

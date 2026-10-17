@@ -55,7 +55,7 @@ impl State {
             DecorationMode::ClientSide
         };
         if let Some(toplevel) = window.toplevel() {
-            toplevel.with_pending_state(|state| state.decoration_mode = Some(mode));
+            toplevel.with_asked(|state| state.decoration = Some(mode));
         }
         match window.fitted() {
             // What the client is asked to fill gains or loses the titlebar.

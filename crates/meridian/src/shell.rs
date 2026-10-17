@@ -10,12 +10,8 @@ use smithay::{
         wayland_server::{Resource, protocol::wl_surface::WlSurface},
     },
     utils::{Logical, Point, Rectangle, Size},
-    wayland::{
-        compositor::{
-            BufferAssignment, SurfaceAttributes, add_destruction_hook, add_pre_commit_hook,
-            with_states,
-        },
-        shell::xdg::ToplevelSurface,
+    wayland::compositor::{
+        BufferAssignment, SurfaceAttributes, add_destruction_hook, add_pre_commit_hook, with_states,
     },
 };
 
@@ -78,7 +74,7 @@ pub fn output_area(output: &Output) -> Rectangle<i32, Logical> {
 }
 
 impl State {
-    pub(crate) fn add_window(&mut self, toplevel: ToplevelSurface) {
+    pub(crate) fn add_window(&mut self, toplevel: crate::xdg::Toplevel) {
         let id = self.shell.next_window_id();
         Self::watch_window(id, toplevel.wl_surface());
         let workspace = self.current_workspace();
@@ -219,8 +215,14 @@ impl State {
             window.commits += 1;
             window.committed = Instant::now();
         }
+        // A commit taking a window's buffer away takes it back to how it was
+        // made; the commit after it opens it again.
         if !configured {
-            self.open(id);
+            if was_mapped {
+                self.unmap(id);
+            } else {
+                self.open(id);
+            }
             return;
         }
         // Glass a window takes on after it opened gives it its own shape.
@@ -292,7 +294,7 @@ impl State {
             window.ask_size(size);
         }
         if let Some(toplevel) = window.toplevel() {
-            toplevel.with_pending_state(|state| state.bounds = bounds);
+            toplevel.with_asked(|state| state.bounds = bounds);
         }
         window.tell_states();
         window.configure_anyway();

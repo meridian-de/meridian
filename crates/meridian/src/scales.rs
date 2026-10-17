@@ -3,7 +3,6 @@
 //! and wp-fractional-scale for scales between whole ones.
 
 use smithay::{
-    desktop::PopupManager,
     output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Rectangle},
@@ -12,6 +11,7 @@ use smithay::{
 
 use crate::{
     color::management, layers::map_of, scene, shell::output_area, state::State, window::Window,
+    xdg::popups_of,
 };
 
 pub(crate) mod fractional;
@@ -19,8 +19,10 @@ pub(crate) mod fractional;
 fn tell_shown(window: &Window, output: &Output, overlap: Option<Rectangle<i32, Logical>>) {
     let root = window.wl_surface();
     scene::shown_on(output, overlap, root);
-    for (popup, location) in PopupManager::popups_for_surface(root) {
-        let overlap = overlap.map(|overlap| Rectangle::new(overlap.loc - location, overlap.size));
+    let geometry = window.geometry().loc;
+    for (popup, origin) in popups_of(root) {
+        let overlap =
+            overlap.map(|overlap| Rectangle::new(overlap.loc - geometry - origin, overlap.size));
         scene::shown_on(output, overlap, popup.wl_surface());
     }
 }
@@ -55,7 +57,7 @@ impl State {
                 .or_else(|| self.output_of(frame.loc.to_f64()));
             if let Some(output) = output {
                 tell_scale(window.wl_surface(), output);
-                for (popup, _) in PopupManager::popups_for_surface(window.wl_surface()) {
+                for (popup, _) in popups_of(window.wl_surface()) {
                     tell_scale(popup.wl_surface(), output);
                 }
             }
@@ -63,7 +65,7 @@ impl State {
         for output in outputs {
             for layer in map_of(output).layers() {
                 tell_scale(layer.wl_surface(), output);
-                for (popup, _) in PopupManager::popups_for_surface(layer.wl_surface()) {
+                for (popup, _) in popups_of(layer.wl_surface()) {
                     tell_scale(popup.wl_surface(), output);
                 }
             }

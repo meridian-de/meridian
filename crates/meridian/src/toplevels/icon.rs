@@ -103,7 +103,7 @@ impl Dispatch2<XdgToplevelIconManagerV1, State> for Icons {
                 };
                 // A toplevel already destroyed has no surface left to set
                 // an icon on.
-                let Some(toplevel) = state.xdg_shell_state.get_toplevel(&toplevel) else {
+                let Some(toplevel) = crate::xdg::Toplevel::from_object(&toplevel) else {
                     return;
                 };
                 with_states(toplevel.wl_surface(), |states| {

@@ -99,6 +99,7 @@ mod window_rules;
 mod window_sizes;
 mod workspaces;
 mod x11;
+mod xdg;
 mod xwayland;
 
 use std::path::PathBuf;

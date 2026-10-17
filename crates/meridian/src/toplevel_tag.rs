@@ -55,7 +55,7 @@ impl GlobalDispatch2<XdgToplevelTagManagerV1, State> for Tags {
 impl Dispatch2<XdgToplevelTagManagerV1, State> for Tags {
     fn request(
         &self,
-        state: &mut State,
+        _state: &mut State,
         _client: &Client,
         _resource: &XdgToplevelTagManagerV1,
         request: xdg_toplevel_tag_manager_v1::Request,
@@ -66,7 +66,7 @@ impl Dispatch2<XdgToplevelTagManagerV1, State> for Tags {
             return;
         };
         // A toplevel already destroyed has no surface left to tag.
-        let Some(toplevel) = state.xdg_shell_state.get_toplevel(&toplevel) else {
+        let Some(toplevel) = crate::xdg::Toplevel::from_object(&toplevel) else {
             return;
         };
         with_states(toplevel.wl_surface(), |states| {
