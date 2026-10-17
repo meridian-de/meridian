@@ -37,6 +37,9 @@ pub fn draw(
     transform: Transform,
     clear: [f32; 4],
 ) -> Result<(), VulkanError> {
+    // Each damaged pixel is cleared or drawn opaque before anything is
+    // blended over it.
+    within_drawn(frame, &drawn.damage, size, transform);
     let projection = projection(size, transform);
     let cleared = instances(&drawn.clear, size, (0, 0));
     if !cleared.is_empty() {
@@ -125,6 +128,7 @@ pub fn pass_over<P: Params>(
     };
     let quads = instances(rects, size, (0, 0));
     let mut frame = renderer.frame(target, (width, height))?;
+    within_drawn(&mut frame, rects, size, Transform::Normal);
     frame.effect(
         shader,
         params,
@@ -134,6 +138,28 @@ pub fn pass_over<P: Params>(
         false,
     )?;
     frame.finish()
+}
+
+fn within_drawn(
+    frame: &mut vulkan::Frame<'_>,
+    rects: &[Rectangle<i32, Physical>],
+    size: Size<i32, Physical>,
+    transform: Transform,
+) {
+    let Some(bounds) = rects.iter().copied().reduce(Rectangle::merge) else {
+        return;
+    };
+    let covered = Rectangle::subtract_rects_many([bounds], rects.iter().copied()).is_empty();
+    let area = transform.invert().transform_rect_in(bounds, &size);
+    frame.within(
+        vulkan::Region {
+            x: area.loc.x.max(0).cast_unsigned(),
+            y: area.loc.y.max(0).cast_unsigned(),
+            width: area.size.w.max(0).cast_unsigned(),
+            height: area.size.h.max(0).cast_unsigned(),
+        },
+        covered,
+    );
 }
 
 fn element_into(

@@ -11,7 +11,7 @@ use ash::vk;
 use crate::{
     Ended, Params, Shader, VulkanError,
     pipeline::{Fragment, PARAMS, Standard, TEXTURE},
-    renderer::{Fenced, Renderer, Texture, Use, after, before, push_standard},
+    renderer::{Fenced, Region, Renderer, Texture, Use, after, before, push_standard},
 };
 
 /// From a rectangle of the target's pixels to the texture's coordinates,
@@ -33,6 +33,7 @@ pub struct Frame<'r> {
     renderer: &'r mut Renderer,
     target: Texture,
     size: (u32, u32),
+    area: Option<(Region, bool)>,
     draws: Vec<Draw>,
     /// What goes into the arena: rectangles, then uniform blocks, each
     /// aligned as Vulkan has them read.
@@ -58,6 +59,7 @@ impl Renderer {
             renderer: self,
             target: target.clone(),
             size,
+            area: None,
             draws: Vec::new(),
             data: Vec::new(),
             sampled: Vec::new(),
@@ -262,6 +264,15 @@ impl Frame<'_> {
         Ok(())
     }
 
+    /// Draws only within `area` of the target, every pixel of which the
+    /// draws cover when `covered`: a tiling GPU then neither reads what was
+    /// there nor writes back what lies outside it.
+    pub fn within(&mut self, area: Region, covered: bool) {
+        let area = area.within(self.size);
+        // Vulkan takes no empty area to render.
+        self.area = (area.width > 0 && area.height > 0).then_some((area, covered));
+    }
+
     /// Waits for `sync_file` before drawing.
     pub fn wait(&mut self, sync_file: OwnedFd) {
         self.waits.push(sync_file);
@@ -289,6 +300,7 @@ impl Frame<'_> {
             renderer,
             target,
             size,
+            area,
             draws,
             data,
             sampled,
@@ -319,7 +331,14 @@ impl Frame<'_> {
         }
         recording.touch(&target, Use::Target);
 
-        record(renderer, buffer, &target, size, &draws, &sampled, arena)?;
+        record(
+            renderer,
+            buffer,
+            (&target, size, area),
+            &draws,
+            &sampled,
+            arena,
+        )?;
 
         let releases: Vec<_> = sampled
             .iter()
@@ -338,22 +357,39 @@ impl Frame<'_> {
 fn record(
     renderer: &Renderer,
     buffer: vk::CommandBuffer,
-    target: &Texture,
-    size: (u32, u32),
+    (target, size, within): (&Texture, (u32, u32), Option<(Region, bool)>),
     draws: &[Draw],
     sampled: &[Texture],
     (arena, base): (vk::Buffer, usize),
 ) -> Result<(), VulkanError> {
     let raw = &renderer.device().device;
     let (width, height) = size;
+    let load = if within.is_some_and(|(_, covered)| covered) {
+        vk::AttachmentLoadOp::DONT_CARE
+    } else {
+        vk::AttachmentLoadOp::LOAD
+    };
     let attachments = [vk::RenderingAttachmentInfo::default()
         .image_view(target.drawn_view())
         .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-        .load_op(vk::AttachmentLoadOp::LOAD)
+        .load_op(load)
         .store_op(vk::AttachmentStoreOp::STORE)];
-    let whole = vk::Rect2D::default().extent(vk::Extent2D { width, height });
+    let bounds = within.map_or_else(
+        || vk::Rect2D::default().extent(vk::Extent2D { width, height }),
+        |(within, _)| {
+            vk::Rect2D::default()
+                .offset(vk::Offset2D {
+                    x: within.x.cast_signed(),
+                    y: within.y.cast_signed(),
+                })
+                .extent(vk::Extent2D {
+                    width: within.width,
+                    height: within.height,
+                })
+        },
+    );
     let rendering = vk::RenderingInfo::default()
-        .render_area(whole)
+        .render_area(bounds)
         .layer_count(1)
         .color_attachments(&attachments);
     let format = target.format().vk;
@@ -376,7 +412,7 @@ fn record(
                 max_depth: 1.0,
             }],
         );
-        raw.cmd_set_scissor(buffer, 0, &[whole]);
+        raw.cmd_set_scissor(buffer, 0, &[bounds]);
         if arena != vk::Buffer::null() {
             raw.cmd_bind_vertex_buffers(buffer, 0, &[arena], &[base as u64]);
         }

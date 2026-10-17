@@ -48,7 +48,7 @@ pub struct Region {
 }
 
 impl Region {
-    fn within(self, (width, height): (u32, u32)) -> Self {
+    pub(crate) fn within(self, (width, height): (u32, u32)) -> Self {
         let x = self.x.min(width);
         let y = self.y.min(height);
         Self {
