@@ -8,14 +8,13 @@ use std::{cell::RefCell, thread};
 
 use gio::prelude::*;
 use smithay::{
-    output::Output,
     reexports::calloop::{LoopHandle, channel},
     utils::{Logical, Point, Size, Transform},
 };
 use tracing::{debug, info, warn};
 
 use crate::{
-    outputs::{Change, Setting},
+    outputs::{Change, Output, Setting},
     session,
     state::State,
 };

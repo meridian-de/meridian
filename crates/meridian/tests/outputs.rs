@@ -19,6 +19,8 @@ use support::{
     fractional,
     solid::{Layered, Running},
     wait_until,
+    wl_outputs::Watcher,
+    xdg,
 };
 
 const WIDTH: i32 = 800;
@@ -104,6 +106,169 @@ fn a_nonsense_scale_is_refused() {
     };
     let outcome = displays::configure(session.connect(), &left, &ask, false);
     assert_eq!(outcome, Outcome::Failed);
+}
+
+#[test]
+fn a_display_is_told_by_its_mode_now_and_its_place_in_the_layout() {
+    let (session, _, right) = two_outputs();
+    configure(
+        &session,
+        &right,
+        &Ask {
+            scale: Some(1.5),
+            transform: Some(Transform::_90),
+            custom_mode: Some((1024, 768)),
+            ..Ask::default()
+        },
+    );
+    wait_until(|| session.output(&right).width == 512, "the change taken");
+    let mut watcher = Watcher::new(session.connect());
+    assert!(watcher.watch_logical(&right).is_none());
+    let heard = watcher.heard(&right);
+    // One when bound, one after what its xdg_output was told.
+    assert_eq!(heard.done, 2);
+    let shown = session.output(&right);
+    // Only the mode now, of the two it has had.
+    assert_eq!(heard.modes.len(), 1, "{:?}", heard.modes);
+    let (current, _, width, height, _) = heard.modes[0];
+    assert!(current);
+    assert_eq!((width, height), (1024, 768));
+    assert_eq!(heard.scale, Some(2));
+    assert_eq!(heard.transform, Some(Transform::_90));
+    assert_eq!(heard.position, Some((shown.x, shown.y)));
+    assert_eq!(heard.logical_position, Some((shown.x, shown.y)));
+    assert_eq!(heard.logical_size, Some((shown.width, shown.height)));
+    assert_eq!(heard.xdg_name.as_deref(), Some(right.as_str()));
+
+    let done = heard.done;
+    configure(
+        &session,
+        &right,
+        &Ask {
+            position: Some((WIDTH, HEIGHT)),
+            scale: Some(1.25),
+            ..Ask::default()
+        },
+    );
+    wait_area(&session, &right, (WIDTH, HEIGHT, 614, 819));
+    let heard = watcher.heard(&right);
+    assert_eq!(heard.position, Some((WIDTH, HEIGHT)));
+    assert_eq!(heard.logical_position, Some((WIDTH, HEIGHT)));
+    assert_eq!(heard.logical_size, Some((614, 819)));
+    // Each change told as one.
+    assert_eq!(heard.done, done + 1);
+    assert_eq!(heard.modes.len(), 1);
+
+    // A scale whose next whole one is the same is told by xdg-output
+    // alone, still ended by a done.
+    configure(
+        &session,
+        &right,
+        &Ask {
+            scale: Some(1.75),
+            ..Ask::default()
+        },
+    );
+    wait_area(&session, &right, (WIDTH, HEIGHT, 439, 585));
+    let heard = watcher.heard(&right);
+    assert_eq!(heard.logical_size, Some((439, 585)));
+    assert_eq!(heard.scale, Some(2));
+    assert_eq!(heard.done, done + 2);
+
+    configure(
+        &session,
+        &right,
+        &Ask {
+            scale: Some(1.0),
+            transform: Some(Transform::Normal),
+            custom_mode: Some((WIDTH, HEIGHT)),
+            ..Ask::default()
+        },
+    );
+    wait_area(&session, &right, (WIDTH, HEIGHT, WIDTH, HEIGHT));
+    let heard = watcher.heard(&right);
+    assert_eq!(heard.scale, Some(1));
+    assert_eq!(heard.transform, Some(Transform::Normal));
+    let (current, _, width, height, _) = *heard.modes.last().expect("a mode");
+    assert!(current);
+    assert_eq!((width, height), (WIDTH, HEIGHT));
+    assert_eq!(heard.done, done + 3);
+}
+
+#[test]
+fn a_display_out_of_the_layout_leaves_what_clients_made_of_it_inert() {
+    let session = kept_session(Vec::new(), 3);
+    let mut watcher = Watcher::new(session.connect());
+    let off = Ask {
+        off: true,
+        ..Ask::default()
+    };
+    // Bound as it left, it tells nothing either.
+    configure(&session, "HEADLESS-3", &off);
+    assert_eq!(watcher.bind_listed(), ["HEADLESS-1", "HEADLESS-2"]);
+    // Back in the layout, it is told by objects of its new global.
+    configure(&session, "HEADLESS-1", &off);
+    configure(&session, "HEADLESS-1", &Ask::default());
+    session.request(Request::Unplug("HEADLESS-2".to_owned()));
+    session.settle();
+    // A panel asking for a display gone is closed, not put elsewhere.
+    assert!(watcher.panel_closed_on("HEADLESS-1"));
+    for name in ["HEADLESS-1", "HEADLESS-2"] {
+        assert!(watcher.watch_logical(name).is_none());
+        let heard = watcher.heard(name);
+        assert_eq!(
+            (heard.logical_position, heard.logical_size),
+            (None, None),
+            "{name}"
+        );
+    }
+    assert!(session.alive());
+}
+
+#[test]
+fn a_window_on_a_display_taken_out_is_told_it_left_it() {
+    let (session, _, right) = two_outputs();
+    let (client, window) = session.open_window(
+        Solid::new("moved off", 0xFF0000)
+            .size(300, 200)
+            .hearing_scales(),
+    );
+    session.move_window(window.id, WIDTH + 50, 100);
+    let heard = client.heard();
+    heard.wait_for("the right output entered", |heard| *heard == Heard::Entered);
+    session.settle();
+    let mark = heard.mark();
+    configure(
+        &session,
+        &right,
+        &Ask {
+            off: true,
+            ..Ask::default()
+        },
+    );
+    heard.wait_since(mark, "the right output left", |heard| *heard == Heard::Left);
+
+    heard.wait_since(mark, "the left output entered", |heard| {
+        *heard == Heard::Entered
+    });
+    // Back in the layout, it is a display the client has not bound again:
+    // nothing it holds is of it.
+    configure(&session, &right, &Ask::default());
+    wait_until(|| session.output(&right).powered, "the output back");
+    let mark = heard.mark();
+    session.move_window(window.id, WIDTH + 50, 100);
+    heard.wait_since(mark, "the left output left", |heard| *heard == Heard::Left);
+    session.settle();
+    assert!(!heard.heard()[mark..].contains(&Heard::Entered));
+}
+
+#[test]
+fn a_surface_on_a_display_is_told_so_when_its_client_binds_it_late() {
+    let session = Session::start();
+    let mut window = xdg::Window::new(session.connect(), "late", (300, 200), false);
+    session.wait_window("late");
+    session.settle();
+    assert_eq!(window.bind_outputs(), 1);
 }
 
 #[test]
@@ -824,6 +989,11 @@ fn a_window_is_told_the_outputs_it_is_on_and_their_scale() {
         *heard == Heard::BufferScale(2)
     });
     heard.wait_since(mark, "the left output left", |heard| *heard == Heard::Left);
+    // Told once of each, however many frames it was drawn in.
+    session.settle();
+    let told = heard.heard();
+    let count = |which: &Heard| told.iter().filter(|heard| *heard == which).count();
+    assert_eq!((count(&Heard::Entered), count(&Heard::Left)), (2, 1));
 }
 
 #[test]

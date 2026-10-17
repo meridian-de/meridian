@@ -5,7 +5,6 @@ use std::time::Instant;
 
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 use smithay::{
-    output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
 };
@@ -13,6 +12,7 @@ use smithay::{
 use super::{Assets, OutputElement, Painter, Place, edges, shadow::Shadows, target::Target, whole};
 use crate::{
     animation::Pose,
+    outputs::Output,
     renderer,
     scene::{self, Draw, Element, Id, Sampled},
     settings::Look,

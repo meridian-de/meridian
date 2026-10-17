@@ -7,10 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use smithay::{
-    output::Output,
-    utils::{Logical, Point, Rectangle, Size},
-};
+use smithay::utils::{Logical, Point, Rectangle, Size};
 
 use meridian_vulkan::Texture;
 
@@ -19,6 +16,7 @@ use crate::{
     animation::{Animated, AnimatedRect, Spring},
     glass::{CardGlass, Glass},
     layers::usable_area,
+    outputs::Output,
     overview::{DARK_INK, Title, WHITE_INK, draw_title},
     render::CardIds,
     scene::Id,
@@ -380,7 +378,7 @@ impl State {
         else {
             return;
         };
-        let scale = switcher.output.current_scale().fractional_scale();
+        let scale = switcher.output.current_scale();
         let icons = self.backend.gpu().assets.icons.taken();
         for thumbnail in &mut switcher.thumbnails {
             let Some(commits) = self

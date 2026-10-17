@@ -15,7 +15,6 @@ use smithay::{
             SurfaceAttributes, TraversalAction, add_pre_commit_hook, get_parent,
             is_sync_subsurface, with_states, with_surface_tree_downward,
         },
-        output::OutputHandler,
     },
 };
 
@@ -105,8 +104,6 @@ impl CompositorHandler for State {
 impl BufferHandler for State {
     fn buffer_destroyed(&mut self, _buffer: &WlBuffer) {}
 }
-
-impl OutputHandler for State {}
 
 impl State {
     pub(crate) fn play_drag_icon_leaving(&mut self) {

@@ -4,14 +4,12 @@ use std::{cell::Cell, fmt, sync::Arc, time::Instant};
 
 use serde::{Deserialize, Serialize};
 use smithay::{
-    desktop::utils::send_frames_surface_tree,
-    output::Output,
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
         wayland_server::{Resource, protocol::wl_surface::WlSurface},
     },
     utils::{Logical, Point, Rectangle, Size},
-    wayland::compositor::{SurfaceData, TraversalAction, with_surface_tree_downward},
+    wayland::compositor::{TraversalAction, with_surface_tree_downward},
 };
 
 use crate::{
@@ -20,6 +18,7 @@ use crate::{
     dmabuf::{self, Feedback},
     glass::glass_of,
     grabs::Edges,
+    outputs::Output,
     presentation::Presented,
     render::{lamp::Lamp, shadow::SliceIds, snapshot::Reshaped},
     scene::{self, Id},
@@ -304,16 +303,10 @@ impl Window {
         std::iter::once(self.root.clone()).chain(popups)
     }
 
-    /// Lets its surfaces draw their next frame for `output`.
-    pub fn send_frame(
-        &self,
-        output: &Output,
-        time: std::time::Duration,
-        throttle: Option<std::time::Duration>,
-        on_output: impl FnMut(&WlSurface, &SurfaceData) -> Option<Output> + Copy,
-    ) {
+    /// Lets its surfaces draw their next frame.
+    pub fn send_frame(&self, time: std::time::Duration) {
         for surface in self.surface_trees() {
-            send_frames_surface_tree(&surface, output, time, throttle, on_output);
+            scene::frame_done(&surface, time);
         }
     }
 

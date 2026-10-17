@@ -3,10 +3,7 @@
 
 use anyhow::{Context, anyhow};
 use meridian_vulkan::Texture;
-use smithay::{
-    output::{Mode, Output, PhysicalProperties, Subpixel},
-    utils::{Physical, Rectangle, Size, Transform},
-};
+use smithay::utils::{Physical, Rectangle, Size, Transform};
 use std::{fs::File, os::fd::OwnedFd, time::Instant};
 
 use tracing::info;
@@ -16,6 +13,7 @@ use super::{
     gpu::{Capture, Gpu},
 };
 use crate::{
+    outputs::{Mode, Output, PhysicalProperties, Subpixel},
     render::{glass::Panes, target::Target},
     renderer,
     scene::{self, Tracker},

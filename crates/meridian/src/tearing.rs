@@ -5,7 +5,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use smithay::{
-    output::Output,
     reexports::{
         wayland_protocols::wp::tearing_control::v1::server::{
             wp_tearing_control_manager_v1::{self, WpTearingControlManagerV1},
@@ -23,6 +22,7 @@ use smithay::{
 };
 
 use crate::{
+    outputs::Output,
     shell::output_area,
     state::{Shell, State},
 };

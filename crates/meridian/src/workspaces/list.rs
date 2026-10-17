@@ -3,7 +3,6 @@
 //! told on every frame of what changed since the last.
 
 use smithay::{
-    output::Output,
     reexports::{
         wayland_protocols::ext::workspace::v1::server::{
             ext_workspace_group_handle_v1::{self, ExtWorkspaceGroupHandleV1, GroupCapabilities},
@@ -19,6 +18,7 @@ use smithay::{
 };
 
 use super::WorkspaceId;
+use crate::outputs::Output;
 use crate::{security::unsandboxed, state::State};
 
 const VERSION: u32 = 1;

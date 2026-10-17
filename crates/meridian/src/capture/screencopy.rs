@@ -4,7 +4,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use smithay::{
-    output::Output,
     reexports::{
         wayland_protocols_wlr::screencopy::v1::server::{
             zwlr_screencopy_frame_v1::{self, Flags, ZwlrScreencopyFrameV1},
@@ -20,6 +19,7 @@ use super::{SHM_FORMATS, write_into};
 use crate::{
     backend::{Capture, CaptureInto},
     control::Image,
+    outputs::Output,
     security::unsandboxed,
     shell::output_area,
     state::State,
@@ -124,7 +124,7 @@ fn region(
     let Some(part) = part else {
         return Some(whole);
     };
-    let scale = output.current_scale().fractional_scale();
+    let scale = output.current_scale();
     let area = output_area(output);
     let part = Rectangle::new(part.loc, part.size).intersection(Rectangle::from_size(area.size))?;
     whole.intersection(part.to_physical_precise_round(scale))

@@ -4,14 +4,12 @@
 
 use std::time::Instant;
 
-use smithay::{
-    output::Output,
-    utils::{Logical, Rectangle},
-};
+use smithay::utils::{Logical, Rectangle};
 
 use super::layout::{CARD_GAP, CARD_RADIUS};
 use crate::{
     animation::{Animated, Spring},
+    outputs::Output,
     shell::output_area,
     workspaces::WorkspaceId,
 };

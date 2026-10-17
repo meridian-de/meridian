@@ -17,15 +17,13 @@ use std::{
 };
 
 use smithay::{
-    desktop::utils::send_frames_surface_tree,
-    output::Output,
     reexports::{
         calloop::{Interest, Mode, PostAction, RegistrationToken, channel, generic::Generic},
         wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_server::{Client, Resource, protocol::wl_surface::WlSurface},
     },
     utils::{Logical, Point, SERIAL_COUNTER, Size},
-    wayland::compositor::{self, RectangleKind, RegionAttributes, SurfaceAttributes, SurfaceData},
+    wayland::compositor::{self, RectangleKind, RegionAttributes, SurfaceAttributes},
 };
 use tracing::{info, warn};
 use x11rb::protocol::xproto::Window as XWindow;
@@ -33,6 +31,7 @@ use x11rb::protocol::xproto::Window as XWindow;
 use crate::{
     control::{Image, WindowChange},
     cursor::CursorIcon,
+    outputs::Output,
     render::SurfaceHit,
     scene,
     seat::pointer::PointerGrab,
@@ -219,7 +218,7 @@ impl State {
             .shell
             .outputs
             .iter()
-            .map(|output| output.current_scale().fractional_scale())
+            .map(Output::current_scale)
             .fold(1.0, f64::max);
         let Some(x11) = &mut self.x11 else {
             return;
@@ -283,7 +282,6 @@ impl State {
         let time = x11.started.elapsed();
         for output in &self.shell.outputs {
             let area = output_area(output);
-            let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());
             let menus = self
                 .shell
                 .x11_menus
@@ -291,7 +289,7 @@ impl State {
                 .filter(|menu| area.contains(menu.last_configure().loc))
                 .filter_map(X11Window::wl_surface);
             for menu in menus {
-                send_frames_surface_tree(&menu, output, time, Some(Duration::ZERO), on_output);
+                scene::frame_done(&menu, time);
             }
         }
     }

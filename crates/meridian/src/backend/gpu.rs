@@ -17,7 +17,6 @@ use smithay::{
         },
         drm::{DrmDeviceFd, DrmNode},
     },
-    output::Output,
     reexports::wayland_server::protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
     utils::{DeviceFd, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
 };
@@ -26,6 +25,7 @@ use crate::{
     capture::write_into,
     control::Image,
     dmabuf::{Feedback, dmabuf_of},
+    outputs::Output,
     picking::{Pick, pixel_under},
     render::{
         self, Assets, OutputElement, Painted,
@@ -584,7 +584,7 @@ impl Gpu {
             &mut painted.elements,
         );
         painted.wallpaper += painted.elements.len() - before;
-        let scale = Scale::from(output.current_scale().fractional_scale());
+        let scale = Scale::from(output.current_scale());
         let size = output.current_transform().transform_size(
             output
                 .current_mode()
@@ -635,7 +635,7 @@ impl Gpu {
         clear: [f32; 4],
         elements: Vec<OutputElement>,
     ) -> Option<Texture> {
-        let scale = output.current_scale().fractional_scale();
+        let scale = output.current_scale();
         let size = output_area(output)
             .size
             .to_f64()
@@ -756,7 +756,7 @@ fn largest_scale(shell: &Shell) -> f64 {
     shell
         .outputs
         .iter()
-        .map(|output| output.current_scale().fractional_scale())
+        .map(Output::current_scale)
         .fold(1.0, f64::max)
 }
 

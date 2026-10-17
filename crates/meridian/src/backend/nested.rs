@@ -14,7 +14,6 @@ use smithay::{
         },
         drm::DrmDeviceFd,
     },
-    output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::calloop::{Interest, LoopHandle, Mode as Trigger, PostAction, generic::Generic},
     utils::{DeviceFd, Logical, Physical, Point, Size, Transform},
 };
@@ -64,7 +63,7 @@ use crate::seat::events::{
 use crate::seat::keyboard::Keycode;
 use crate::{
     keyboard::KeyOrigin,
-    outputs::{Change, Setting},
+    outputs::{Change, Mode, Output, PhysicalProperties, Setting, Subpixel},
     render::{OutputElement, glass::Panes, target::Target},
     scene::{self, Tracker},
     shell::output_area,

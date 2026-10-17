@@ -6,7 +6,6 @@
 use std::{fs::File, os::unix::fs::FileExt};
 
 use smithay::{
-    output::Output,
     reexports::{
         wayland_protocols_wlr::gamma_control::v1::server::{
             zwlr_gamma_control_manager_v1::{self, ZwlrGammaControlManagerV1},
@@ -18,6 +17,7 @@ use smithay::{
 };
 use tracing::warn;
 
+use crate::outputs::Output;
 use crate::{security::unsandboxed, state::State};
 
 /// Red, green and blue, each a ramp of 16-bit entries.

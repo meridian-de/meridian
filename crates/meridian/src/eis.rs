@@ -777,7 +777,7 @@ impl State {
                     .find(|target| target.shared == Shared::Output(output.name()));
                 (session.targets.is_empty() || shared.is_some()).then(|| Region {
                     area: output_area(output),
-                    scale: output.current_scale().fractional_scale(),
+                    scale: output.current_scale(),
                     mapping: shared
                         .map(|target| target.mapping_id.clone())
                         .unwrap_or_default(),

@@ -3,7 +3,6 @@
 //! minimized, maximized, made fullscreen or closed.
 
 use smithay::{
-    output::Output,
     reexports::{
         wayland_protocols_wlr::foreign_toplevel::v1::server::{
             zwlr_foreign_toplevel_handle_v1::{self, ZwlrForeignToplevelHandleV1},
@@ -19,6 +18,7 @@ use smithay::{
     wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::outputs::Output;
 use crate::{security::unsandboxed, state::State, window::WindowId};
 
 const VERSION: u32 = 3;

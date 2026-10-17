@@ -3,21 +3,27 @@
 
 pub mod gamma;
 pub mod management;
+mod output;
 pub mod power;
+mod wl_output;
+mod xdg_output;
 
 use std::time::{Duration, Instant};
 
 use smithay::{
-    output::{Mode, Output, Scale},
     reexports::{
         calloop::timer::{TimeoutAction, Timer},
         wayland_protocols::wp::content_type::v1::server::wp_content_type_v1::Type,
-        wayland_server::{backend::GlobalId, protocol::wl_output},
+        wayland_server::protocol::wl_output::Transform as WlTransform,
     },
     utils::{Logical, Physical, Point, Rectangle, Size, Transform},
 };
 use tracing::info;
 
+pub use self::{
+    output::{Mode, Output, PhysicalProperties, Subpixel, WeakOutput},
+    xdg_output::create_global,
+};
 use crate::{
     backend::Backend,
     content_type::content_of,
@@ -43,7 +49,6 @@ const STILL: Duration = Duration::from_secs(1);
 #[derive(Debug)]
 pub struct Head {
     pub output: Output,
-    global: Option<GlobalId>,
     /// Its refresh rate is to follow what is drawn, when the settings say
     /// so for what it shows.
     pub variable_refresh_rate: bool,
@@ -128,7 +133,6 @@ impl State {
         let nested = matches!(self.backend, Backend::Nested(_));
         self.heads.push(Head {
             output: output.clone(),
-            global: None,
             variable_refresh_rate: nested,
             refresh_following: nested,
         });
@@ -353,7 +357,7 @@ impl State {
                     output.change_current_state(
                         change.mode,
                         change.transform,
-                        change.scale.map(Scale::Fractional),
+                        change.scale,
                         change.position,
                     );
                     if let Some(wanted) = change.variable_refresh_rate
@@ -436,11 +440,8 @@ impl State {
             self.shell.outputs.push(output.clone());
             self.workspaces_attach(output);
         }
-        let display = self.display.clone();
-        if let Some(head) = self.heads.iter_mut().find(|head| head.output == *output)
-            && head.global.is_none()
-        {
-            head.global = Some(output.create_global::<Self>(&display));
+        if self.heads.iter().any(|head| head.output == *output) {
+            wl_output::advertise(&self.display, output);
         }
     }
 
@@ -454,12 +455,7 @@ impl State {
         self.power_gone(output);
         self.gamma_gone(output);
         self.unplace_layers(output);
-        let Some(global) = self
-            .heads
-            .iter_mut()
-            .find(|head| head.output == *output)
-            .and_then(|head| head.global.take())
-        else {
+        let Some(global) = wl_output::withdraw(output) else {
             return;
         };
         self.display.disable_global::<Self>(global.clone());
@@ -567,7 +563,7 @@ fn kept_setting(output: &Output, kept: &Kept) -> Setting {
             })
     });
     let transform =
-        wl_output::Transform::try_from(kept.transform).map_or(Transform::Normal, Transform::from);
+        WlTransform::try_from(kept.transform).map_or(Transform::Normal, Transform::from);
     Setting::Enabled(Change {
         mode,
         position: Some((kept.x, kept.y).into()),

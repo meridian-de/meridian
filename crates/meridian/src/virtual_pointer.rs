@@ -4,7 +4,6 @@
 use std::sync::Mutex;
 
 use smithay::{
-    output::Output,
     reexports::{
         wayland_protocols_wlr::virtual_pointer::v1::server::{
             zwlr_virtual_pointer_manager_v1::{self, ZwlrVirtualPointerManagerV1},
@@ -16,6 +15,7 @@ use smithay::{
     wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::outputs::Output;
 use crate::seat::events::{Axis, AxisFrame, AxisSource, ButtonState, InputTime};
 use crate::{security::unsandboxed, shell::output_area, state::State};
 

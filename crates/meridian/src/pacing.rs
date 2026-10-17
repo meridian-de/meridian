@@ -10,19 +10,18 @@
 use std::time::{Duration, Instant};
 
 use smithay::{
-    desktop::utils::send_frames_surface_tree,
-    output::Output,
     reexports::{
         calloop::timer::{TimeoutAction, Timer},
         wayland_server::{Client, Resource, protocol::wl_surface::WlSurface},
     },
     utils::{Clock, Monotonic},
     wayland::compositor::{
-        Barrier, CompositorHandler, SurfaceAttributes, SurfaceData, TraversalAction, add_blocker,
+        Barrier, CompositorHandler, SurfaceAttributes, TraversalAction, add_blocker,
         add_pre_commit_hook, get_parent, with_states, with_surface_tree_downward,
     },
 };
 
+use crate::outputs::Output;
 use crate::{layers::map_of, presentation::Presented, state::State, window::WindowId};
 
 pub(crate) mod commit_timing;
@@ -133,10 +132,9 @@ impl State {
         if now >= self.hidden_told + HIDDEN_PACE {
             self.hidden_told = now;
             let time = self.started.elapsed();
-            let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());
             let mut feedback = Presented::new(&output);
             for window in windows() {
-                window.send_frame(&output, time, Some(Duration::ZERO), on_output);
+                window.send_frame(time);
                 window.take_presentation_feedback(&mut feedback);
             }
             feedback.discarded();
@@ -155,9 +153,8 @@ impl State {
             let time = self.started.elapsed();
             for (root, home) in &roots {
                 let output = home.as_ref().unwrap_or(&first);
-                let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());
                 let mut feedback = Presented::new(output);
-                send_frames_surface_tree(root, output, time, Some(Duration::ZERO), on_output);
+                crate::scene::frame_done(root, time);
                 feedback.take(root);
                 feedback.discarded();
             }

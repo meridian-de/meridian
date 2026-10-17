@@ -3,15 +3,14 @@
 //! and wp-fractional-scale for scales between whole ones.
 
 use smithay::{
-    output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Rectangle},
     wayland::compositor::{TraversalAction, send_surface_state, with_surface_tree_downward},
 };
 
 use crate::{
-    color::management, layers::map_of, scene, shell::output_area, state::State, window::Window,
-    xdg::popups_of,
+    color::management, layers::map_of, outputs::Output, scene, shell::output_area, state::State,
+    window::Window, xdg::popups_of,
 };
 
 pub(crate) mod fractional;
@@ -107,15 +106,16 @@ impl State {
 
 fn tell_scale(surface: &WlSurface, output: &Output) {
     let scale = output.current_scale();
+    let integer_scale = output.integer_scale();
     let transform = output.current_transform();
     with_surface_tree_downward(
         surface,
         (),
         |_, _, ()| TraversalAction::DoChildren(()),
         |surface, states, ()| {
-            send_surface_state(surface, states, scale.integer_scale(), transform);
+            send_surface_state(surface, states, integer_scale, transform);
             management::shown_on(states, output);
-            fractional::prefer(states, scale.fractional_scale());
+            fractional::prefer(states, scale);
         },
         |_, _, ()| true,
     );

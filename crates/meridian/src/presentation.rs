@@ -4,7 +4,6 @@
 use std::time::Duration;
 
 use smithay::{
-    output::{Output, WeakOutput},
     reexports::{
         wayland_protocols::wp::presentation_time::server::{
             wp_presentation::{self, WpPresentation},
@@ -21,6 +20,7 @@ use smithay::{
     },
 };
 
+use crate::outputs::{Output, WeakOutput};
 use crate::state::State;
 
 const VERSION: u32 = 2;

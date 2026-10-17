@@ -9,7 +9,6 @@ use std::{
 };
 
 use smithay::{
-    output::Output,
     reexports::{
         wayland_protocols::ext::session_lock::v1::server::{
             ext_session_lock_manager_v1::{self, ExtSessionLockManagerV1},
@@ -36,6 +35,7 @@ use crate::{
     animation::{Animated, Spring},
     curtain::Curtain,
     layers::has_buffer,
+    outputs::Output,
     render::SurfaceHit,
     scene::{self, Id},
     security::unsandboxed,

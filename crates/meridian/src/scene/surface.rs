@@ -13,6 +13,7 @@ use std::{
     cell::RefCell,
     os::fd::{AsFd, BorrowedFd, OwnedFd},
     rc::Rc,
+    time::Duration,
 };
 
 use meridian_vulkan::{self as vulkan, Region, Renderer, Texture, VulkanError};
@@ -21,7 +22,6 @@ use smithay::{
         Buffer as _,
         dmabuf::{Dmabuf, WeakDmabuf},
     },
-    output::Output,
     reexports::wayland_server::{
         Resource,
         protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
@@ -39,6 +39,7 @@ use super::{Content, Draw, Element, History, Id, Sampled};
 use crate::{
     alpha_modifier::multiplier_of,
     dmabuf::dmabuf_of,
+    outputs::Output,
     shm,
     single_pixel::pixel_of,
     syncobj::{self, Release},
@@ -522,6 +523,24 @@ pub fn shown_on(output: &Output, overlap: Option<Rectangle<i32, Logical>>, surfa
             }
         },
         |_, _, _| true,
+    );
+}
+
+/// Lets every surface of a tree draw its next frame: the frame callbacks
+/// they committed are done, at `time` as Wayland's wrapping milliseconds.
+pub fn frame_done(surface: &WlSurface, time: Duration) {
+    let time = time.as_millis() as u32;
+    with_surface_tree_downward(
+        surface,
+        (),
+        |_, _, ()| TraversalAction::DoChildren(()),
+        |_, states, ()| {
+            let mut attributes = states.cached_state.get::<SurfaceAttributes>();
+            for callback in attributes.current().frame_callbacks.drain(..) {
+                callback.done(time);
+            }
+        },
+        |_, _, ()| true,
     );
 }
 

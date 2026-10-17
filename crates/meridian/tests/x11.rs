@@ -413,6 +413,36 @@ fn x11_apps_draw_at_the_scale_of_the_display() {
 }
 
 #[test]
+fn the_x11_screen_spans_every_display_at_the_scale_of_its_pixels() {
+    use x11rb::connection::Connection;
+    let session = Session::builder().x11().outputs(2).size(800, 600).start();
+    let compositor = session.compositor();
+    let mut outputs = compositor.outputs();
+    outputs.sort_by_key(|output| output.x);
+    let ask = Ask {
+        scale: Some(2.0),
+        ..Ask::default()
+    };
+    let outcome = displays::configure(compositor.connect(), &outputs[1].name, &ask, false);
+    assert_eq!(outcome, Outcome::Succeeded);
+    wait_until("the scale taken", || {
+        compositor.output(&outputs[1].name).width == 400
+    });
+    let display = session
+        .environment()
+        .into_iter()
+        .find(|(name, _)| *name == "DISPLAY")
+        .map(|(_, display)| display)
+        .unwrap();
+    // In the server's pixels, half the layout's: the left display 1600
+    // wide, the right one 800 wide right of it.
+    wait_until("the screen spanning both", || {
+        let (connection, screen) = x11rb::connect(Some(&display)).unwrap();
+        connection.setup().roots[screen].width_in_pixels == 2400
+    });
+}
+
+#[test]
 fn an_x11_window_shown_fullscreen_opens_fullscreen() {
     let session = Session::builder().x11().start();
     let compositor = session.compositor();

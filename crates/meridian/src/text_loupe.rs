@@ -10,13 +10,13 @@
 use std::time::Instant;
 
 use smithay::{
-    output::Output,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Point, Rectangle, Size},
 };
 
 use crate::{
     animation::{Animated, Spring},
+    outputs::Output,
     render::CardIds,
     shell::output_area,
     state::{Shell, State},

@@ -14,10 +14,7 @@ use std::{
 };
 
 use anyhow::bail;
-use smithay::{
-    output::{Mode, Output},
-    utils::{Physical, Size},
-};
+use smithay::utils::{Physical, Size};
 
 pub use gpu::{BufferCopy, Capture, CaptureInto, Drawn, Gpu, Seen};
 use headless::Headless;
@@ -26,7 +23,7 @@ use tty::Tty;
 
 use crate::{
     dmabuf::Feedback,
-    outputs::gamma::Ramps,
+    outputs::{Mode, Output, gamma::Ramps},
     presentation::{Presented, Refresh},
     render::target::Target,
     seat::keyboard::LedState,

@@ -4,7 +4,6 @@
 use std::time::Instant;
 
 use smithay::{
-    output::Output,
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
         wayland_server::{Resource, protocol::wl_surface::WlSurface},
@@ -19,6 +18,7 @@ use crate::{
     animation::{Animated, Kind, Pose, Spring},
     control::WindowChange,
     layers::{self, KeyboardInteractivity, area_above_keys, usable_area},
+    outputs::Output,
     render::SurfaceHit,
     render::lamp::Lamp,
     render::snapshot::Reshaped,
@@ -59,18 +59,7 @@ fn fitted_in(window: &Window, area: Option<Rectangle<i32, Logical>>) -> Size<i32
 /// Where an output sits in the layout, and how much of it: its mode, turned
 /// and scaled.
 pub fn output_area(output: &Output) -> Rectangle<i32, Logical> {
-    let size = output
-        .current_mode()
-        .map(|mode| {
-            output
-                .current_transform()
-                .transform_size(mode.size)
-                .to_f64()
-                .to_logical(output.current_scale().fractional_scale())
-                .to_i32_round()
-        })
-        .unwrap_or_default();
-    Rectangle::new(output.current_location(), size)
+    Rectangle::new(output.current_location(), output.logical_size())
 }
 
 impl State {

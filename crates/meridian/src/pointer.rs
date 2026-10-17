@@ -4,7 +4,6 @@
 use std::time::{Duration, Instant};
 
 use smithay::{
-    output::Output,
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
         wayland_server::Resource,
@@ -17,6 +16,7 @@ use crate::{
     grabs::{Edges, Following, MoveGrab, ResizeGrab},
     held_pointer::Hold,
     keyboard::SuperTap,
+    outputs::Output,
     render::SurfaceHit,
     seat::{
         events::{AxisFrame, ButtonState, InputTime},

@@ -4,7 +4,6 @@
 use std::sync::{Mutex, MutexGuard};
 
 use smithay::{
-    output::Output,
     reexports::{
         wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor,
         wayland_server::{Resource, protocol::wl_surface::WlSurface},
@@ -14,6 +13,7 @@ use smithay::{
 };
 
 use super::shell::{Layer, LayerSurface};
+use crate::outputs::Output;
 use crate::shell::output_area;
 
 /// The layer surfaces of an output, in the order they came, and what of it

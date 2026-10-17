@@ -2,10 +2,11 @@
 //! Meridian's own password prompts, and the windows of apps a rule keeps
 //! out of captures.
 
-use smithay::{output::Output, reexports::wayland_server::Client};
+use smithay::reexports::wayland_server::Client;
 
 use crate::{
     layers::{LayerSurface, map_of},
+    outputs::Output,
     settings::window_rule,
     state::{Shell, State},
     window::WindowId,

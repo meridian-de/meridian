@@ -12,8 +12,6 @@ use std::{
 
 use anyhow::Context;
 use smithay::{
-    desktop::utils::send_frames_surface_tree,
-    output::Output,
     reexports::{
         calloop::{
             EventLoop, Interest, LoopHandle, Mode, PostAction, channel,
@@ -36,8 +34,7 @@ use smithay::{
     },
     utils::{Clock, Logical, Monotonic, Point},
     wayland::{
-        compositor::{CompositorClientState, CompositorState, SurfaceData},
-        output::OutputManagerState,
+        compositor::{CompositorClientState, CompositorState},
         socket::ListeningSocketSource,
     },
 };
@@ -61,7 +58,9 @@ use crate::{
     layers::{LayerSurface, map_of},
     lock::Locked,
     night_light::{self, Warmth},
-    outputs::{Head, gamma::GammaControls, management::OutputManagement, power::PowerManagement},
+    outputs::{
+        Head, Output, gamma::GammaControls, management::OutputManagement, power::PowerManagement,
+    },
     overview::Overview,
     performance::{Performance, Session},
     pointer::HotCorner,
@@ -185,7 +184,6 @@ pub struct State {
     pub pictures: channel::Sender<(String, Option<Arc<Picture>>)>,
 
     pub compositor_state: CompositorState,
-    pub _output_manager_state: OutputManagerState,
     pub shortcut_inhibitors: Vec<ZwpKeyboardShortcutsInhibitorV1>,
     pub tablets: Tablets,
     pub selections: crate::selection::Selections,
@@ -598,6 +596,7 @@ impl State {
         crate::lock::create_global(&dh);
         crate::layers::create_global(&dh);
         crate::xdg::create_globals(&dh);
+        crate::outputs::create_global(&dh);
         crate::xwayland::shell::create_global(&dh);
         let pacing_log = || config.pacing_log.as_deref().and_then(FlipLog::open);
         let backend = match config.backend {
@@ -611,7 +610,6 @@ impl State {
         let mut state = Self {
             backend,
             compositor_state: CompositorState::new_v6::<Self>(&dh),
-            _output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&dh),
             selections: crate::selection::Selections::default(),
             toplevels: Toplevels::new(&dh),
             dock: Dock::new(&dh),
@@ -1092,7 +1090,7 @@ impl State {
             .shell
             .outputs
             .iter()
-            .map(|output| output.current_scale().fractional_scale())
+            .map(Output::current_scale)
             .fold(1.0, f64::max);
         self.shell.cursor.set_scale(scale);
         if let Some(again) = self.follow_refresh_rates(now) {
@@ -1207,15 +1205,14 @@ impl State {
 
     fn tell_drawn(&mut self, live: bool, taking: &[Output]) -> Vec<WindowId> {
         let time = self.started.elapsed();
-        if live && let Some(output) = self.shell.outputs.first() {
-            let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());
+        if live {
             for window in self
                 .shell
                 .windows
                 .iter()
                 .filter(|window| window.mapped && window.minimized)
             {
-                window.send_frame(output, time, Some(Duration::ZERO), on_output);
+                window.send_frame(time);
             }
         }
         let pictured = self
@@ -1242,13 +1239,12 @@ impl State {
         let mut feedbacks = Vec::new();
         for output in &self.shell.outputs {
             let mut feedback = Presented::new(output);
-            let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());
             // Commits since a frame still waiting to be shown go with the
             // next one drawn there.
             let taking = taking.contains(output);
             let homed = |(_, home): &&(&Window, Option<Output>)| home.as_ref() == Some(output);
             for (window, _) in told.iter().filter(homed).filter(|_| taking) {
-                window.send_frame(output, time, Some(Duration::ZERO), on_output);
+                window.send_frame(time);
                 window.take_presentation_feedback(&mut feedback);
             }
             for layer in map_of(output).layers().filter(|_| taking) {
@@ -1256,13 +1252,7 @@ impl State {
                     .into_iter()
                     .map(|(popup, _)| popup.wl_surface().clone());
                 for surface in std::iter::once(layer.wl_surface().clone()).chain(popups) {
-                    send_frames_surface_tree(
-                        &surface,
-                        output,
-                        time,
-                        Some(Duration::ZERO),
-                        on_output,
-                    );
+                    crate::scene::frame_done(&surface, time);
                     feedback.take(&surface);
                 }
             }
@@ -1284,7 +1274,7 @@ impl State {
                 .iter()
                 .map(|popup| &popup.surface);
             for surface in lock.into_iter().chain(icon).chain(cursor).chain(method) {
-                send_frames_surface_tree(surface, output, time, Some(Duration::ZERO), on_output);
+                crate::scene::frame_done(surface, time);
                 if taking {
                     feedback.take(surface);
                 }

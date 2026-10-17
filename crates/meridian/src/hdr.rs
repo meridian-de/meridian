@@ -3,7 +3,6 @@
 //! channel, from version 3 how bright a display in HDR is drawn at most.
 
 use smithay::{
-    output::Output,
     reexports::wayland_server::{
         Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
     },
@@ -12,6 +11,7 @@ use smithay::{
 use tracing::{info, warn};
 
 use crate::{
+    outputs::Output,
     protocols::hdr::{
         meridian_hdr_display_v1::{self, MeridianHdrDisplayV1},
         meridian_hdr_manager_v1::{self, MeridianHdrManagerV1},

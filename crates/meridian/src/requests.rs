@@ -558,7 +558,7 @@ impl State {
                     y: area.loc.y,
                     width: area.size.w,
                     height: area.size.h,
-                    scale: output.current_scale().fractional_scale(),
+                    scale: output.current_scale(),
                     powered: self.lit(output),
                     primary: primary.as_ref() == Some(output),
                     usable: Rect {
@@ -642,7 +642,7 @@ impl State {
             return reply.send(Response::error("there is no output to capture"));
         };
         let area = output_area(&output);
-        let scale = output.current_scale().fractional_scale();
+        let scale = output.current_scale();
         let whole: Rectangle<i32, Physical> = Rectangle::from_size(
             output
                 .current_mode()

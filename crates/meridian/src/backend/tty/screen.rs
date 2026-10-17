@@ -20,7 +20,6 @@ use smithay::{
         dmabuf::{Dmabuf, WeakDmabuf},
         format::FormatSet,
     },
-    output::Output,
     utils::{Buffer, Physical, Point, Rectangle, Size, Transform},
 };
 use tracing::warn;
@@ -39,7 +38,7 @@ use super::{
 use crate::{
     color::Description,
     dmabuf::Feedback,
-    outputs::gamma::Ramps,
+    outputs::{Output, gamma::Ramps},
     presentation::{Presented, Refresh},
     render::{OutputElement, Painted, glass::Panes, target::Target},
     scene::{self, Draw, Held, Id, Tracker},

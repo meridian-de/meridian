@@ -3,7 +3,6 @@
 //! in the toplevel list.
 
 use smithay::{
-    output::Output,
     reexports::{
         wayland_protocols::ext::image_capture_source::v1::server::{
             ext_foreign_toplevel_image_capture_source_manager_v1::{
@@ -20,6 +19,7 @@ use smithay::{
 };
 
 use super::Target;
+use crate::outputs::Output;
 use crate::{security::unsandboxed, state::State};
 
 const VERSION: u32 = 1;

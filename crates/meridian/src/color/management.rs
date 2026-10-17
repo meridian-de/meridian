@@ -11,7 +11,6 @@ use std::sync::{
 };
 
 use smithay::{
-    output::{Output, WeakOutput},
     reexports::{
         wayland_protocols::wp::color_management::v1::server::{
             wp_color_management_output_v1::{self, WpColorManagementOutputV1},
@@ -34,6 +33,7 @@ use smithay::{
 };
 
 use super::{Description, Luminances, NamedPrimaries, OUTPUT, Primaries, TransferFunction};
+use crate::outputs::{Output, WeakOutput};
 use crate::{render::target::Target, state::State};
 
 const VERSION: u32 = 2;

@@ -4,15 +4,12 @@
 
 use std::time::Instant;
 
-use smithay::{
-    output::Output,
-    utils::{Logical, Point},
-};
+use smithay::utils::{Logical, Point};
 
 use crate::{
     animation::Spring,
     layers::usable_area,
-    outputs::carried,
+    outputs::{Output, carried},
     scene::Id,
     shell::output_area,
     state::State,

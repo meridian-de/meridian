@@ -18,7 +18,6 @@ use std::{
 };
 
 use smithay::{
-    output::Output,
     reexports::{
         calloop::{
             RegistrationToken,
@@ -34,6 +33,7 @@ use crate::{
     animation::{Kind, Spring},
     control::{Response, Switch},
     layers::{Layer, LayerSurface, layer_geometry, map_of, stacked, usable_area},
+    outputs::Output,
     shell::output_area,
     state::State,
     window::WindowId,

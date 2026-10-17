@@ -3,23 +3,20 @@
 //! until a button goes down, and the left button picks the color of the
 //! pixel under it, or the window. Any other button, or Escape, gives up.
 
-use smithay::{
-    output::Output,
-    utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER},
-};
+use smithay::utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER};
 
 use crate::{
     backend::{Capture, CaptureInto},
     control::{Reply, Response},
     cursor::CursorIcon,
+    outputs::Output,
     seat::{events::InputTime, pointer::PointerGrab},
     shell::output_area,
     state::State,
 };
 
 pub(crate) fn pixel_under(output: &Output, at: Point<f64, Logical>) -> Point<i32, Physical> {
-    let local = (at - output_area(output).loc.to_f64())
-        .to_physical(output.current_scale().fractional_scale());
+    let local = (at - output_area(output).loc.to_f64()).to_physical(output.current_scale());
     let size = output
         .current_mode()
         .map(|mode| mode.size)

@@ -9,11 +9,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::{
-    output::Output,
-    utils::{Logical, Point},
-};
+use smithay::utils::{Logical, Point};
 
+use crate::outputs::Output;
 use crate::{animation::Spring, seat::events::InputTime, shell::output_area, state::State};
 
 /// How far three fingers go before it is known whether they go across or

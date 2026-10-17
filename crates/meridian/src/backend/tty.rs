@@ -31,7 +31,6 @@ use meridian_kms::{
 };
 use smithay::{
     backend::drm::{DrmNode, NodeType},
-    output::{Mode, Output, PhysicalProperties},
     reexports::{
         calloop::{
             EventLoop, Interest, LoopHandle, Mode as Trigger, PostAction,
@@ -65,7 +64,7 @@ use super::{
 use crate::{
     dmabuf::Feedback,
     night_light,
-    outputs::gamma::Ramps,
+    outputs::{Mode, Output, PhysicalProperties, gamma::Ramps},
     presentation::{Presented, Refresh},
     render::target::Target,
     seat::keyboard::LedState,

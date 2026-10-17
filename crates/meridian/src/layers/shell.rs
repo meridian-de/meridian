@@ -4,7 +4,6 @@
 use std::sync::{Arc, Mutex};
 
 use smithay::{
-    output::Output,
     reexports::wayland_protocols::xdg::shell::server::xdg_popup::XdgPopup,
     reexports::{
         wayland_protocols_wlr::layer_shell::v1::server::{
@@ -27,6 +26,7 @@ use smithay::{
 };
 
 use super::has_buffer;
+use crate::outputs::Output;
 use crate::{security::unsandboxed, state::State, xdg::Popup};
 
 const VERSION: u32 = 5;
@@ -475,7 +475,7 @@ impl Dispatch2<ZwlrLayerShellV1, State> for Shell {
         if first {
             add_pre_commit_hook::<State, _>(&surface, check_commit);
         }
-        let chosen = output.as_ref().and_then(Output::from_resource);
+        let chosen = output.as_ref().map(Output::from_resource);
         let prompt = surface
             .client()
             .is_some_and(|client| state.is_prompt(&client));
@@ -483,12 +483,16 @@ impl Dispatch2<ZwlrLayerShellV1, State> for Shell {
             surface,
             object,
             namespace,
-            on_primary: chosen.is_none(),
+            on_primary: output.is_none(),
             prompt,
             stacked: Mutex::new(Stacked { layer: None, at: 0 }),
             placed: Mutex::new(None),
         }));
-        state.layer_surface_made(&layer, chosen);
+        match chosen {
+            // The display it chose left the layout before it asked.
+            Some(None) => layer.close(),
+            chosen => state.layer_surface_made(&layer, chosen.flatten()),
+        }
     }
 }
 

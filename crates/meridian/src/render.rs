@@ -14,7 +14,6 @@ use std::{ops::Range, time::Instant};
 
 use meridian_vulkan::{Renderer, Texture};
 use smithay::{
-    output::Output,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     wayland::compositor::{TraversalAction, with_surface_tree_downward},
@@ -36,6 +35,7 @@ use crate::{
     layers::{BELOW, Layer, LayerSurface, layer_geometry, map_of, stacked},
     lock::Locked,
     on_screen_keyboard,
+    outputs::Output,
     overview::{self, CardShown, Overview, WorkspaceThumbnail},
     performance,
     scene::{self, Draw, Element, Id, Pixels, Sampled},
@@ -172,7 +172,7 @@ pub fn output_elements(
     let windows_ids: Vec<WindowId> = shell.windows.iter().map(|window| window.id).collect();
     let place = Place {
         origin: output.current_location(),
-        scale: Scale::from(output.current_scale().fractional_scale()),
+        scale: Scale::from(output.current_scale()),
     };
     assets.icons.prepare(
         &shell.desktop.look.icon_theme,

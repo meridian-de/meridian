@@ -11,7 +11,6 @@ use std::{collections::HashMap, time::Instant};
 
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 use smithay::{
-    output::Output,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Physical, Point, Rectangle, Size},
 };
@@ -25,6 +24,7 @@ use super::{OutputElement, target::Target};
 use crate::{
     glass::{CardGlass, Contrast, Glass, glass_of},
     layers::map_of,
+    outputs::Output,
     renderer::{self, programs::glass},
     scene::{self, Id},
 };

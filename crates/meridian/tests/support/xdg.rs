@@ -17,15 +17,16 @@ use wayland_client::{
         ObjectId, WaylandError,
         protocol::{Argument, Message, ProtocolError},
     },
-    globals::{GlobalListContents, registry_queue_init},
+    globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer::WlBuffer,
         wl_compositor::WlCompositor,
+        wl_output::WlOutput,
         wl_registry,
         wl_seat::WlSeat,
         wl_shm::{self, WlShm},
         wl_shm_pool::WlShmPool,
-        wl_surface::WlSurface,
+        wl_surface::{self, WlSurface},
     },
 };
 use wayland_protocols::xdg::{
@@ -423,6 +424,24 @@ impl Window {
         self.client.draw(&self.surface, &self.xdg, size);
     }
 
+    /// Binds every display there is, as a client hearing of them late does:
+    /// how many its surface was then told it entered.
+    pub fn bind_outputs(&mut self) -> usize {
+        let before = self.client.told.entered.get(&self.surface.id()).copied();
+        for global in self.client.globals.contents().clone_list() {
+            if global.interface == "wl_output" {
+                let _: WlOutput =
+                    self.client
+                        .globals
+                        .registry()
+                        .bind(global.name, 4, &self.client.handle, ());
+            }
+        }
+        self.client.roundtrip();
+        let after = self.client.told.entered.get(&self.surface.id()).copied();
+        after.unwrap_or_default() - before.unwrap_or_default()
+    }
+
     /// Takes its buffer away.
     pub fn unmap(&mut self) {
         self.surface.attach(None, 0, 0);
@@ -645,6 +664,7 @@ struct Client {
     wm_base: XdgWmBase,
     decorations: ZxdgDecorationManagerV1,
     dialogs: XdgWmDialogV1,
+    globals: GlobalList,
     told: Told,
 }
 
@@ -655,6 +675,7 @@ struct Told {
     popups: HashMap<ObjectId, (i32, i32, i32, i32)>,
     dismissed: Vec<ObjectId>,
     modes: HashMap<ObjectId, Vec<Mode>>,
+    entered: HashMap<ObjectId, usize>,
 }
 
 impl Told {
@@ -681,6 +702,7 @@ impl Client {
                 .bind(&handle, decoration_version..=decoration_version, ())
                 .expect("zxdg_decoration_manager_v1"),
             dialogs: globals.bind(&handle, 1..=1, ()).expect("xdg_wm_dialog_v1"),
+            globals,
             queue,
             handle,
             told: Told::default(),
@@ -887,9 +909,24 @@ macro_rules! ignore_events {
     )*};
 }
 
+impl Dispatch<WlSurface, ()> for Told {
+    fn event(
+        told: &mut Self,
+        surface: &WlSurface,
+        event: wl_surface::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_surface::Event::Enter { .. } = event {
+            *told.entered.entry(surface.id()).or_default() += 1;
+        }
+    }
+}
+
 ignore_events!(
     WlCompositor,
-    WlSurface,
+    WlOutput,
     WlShm,
     WlShmPool,
     WlBuffer,

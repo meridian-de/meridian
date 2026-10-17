@@ -3,7 +3,6 @@
 use std::time::Duration;
 
 use smithay::{
-    output::Output,
     reexports::calloop::timer::{TimeoutAction, Timer},
     utils::SERIAL_COUNTER,
 };
@@ -11,6 +10,7 @@ use tracing::warn;
 
 use crate::{
     control::KeyAction,
+    outputs::Output,
     protocols::shortcuts::meridian_shortcut_v1::MeridianShortcutV1,
     seat::{
         events::{InputTime, KeyState},

@@ -14,7 +14,6 @@ use std::{
 
 use glib::prelude::*;
 use smithay::{
-    output::Output,
     reexports::calloop::timer::{TimeoutAction, Timer},
     utils::{Logical, Point, Rectangle},
 };
@@ -27,6 +26,7 @@ use crate::{
     control::{Event, KeyAction},
     gestures::Gesture,
     keyboard::KeyOrigin,
+    outputs::Output,
     render::CardIds,
     scene::Id,
     shell::output_area,

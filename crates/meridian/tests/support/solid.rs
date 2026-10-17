@@ -263,6 +263,9 @@ pub struct Solid {
     /// do, which lags as the window resizes while the surface under it
     /// takes the size at once.
     pub on_subsurface: bool,
+    /// Asks to be told when to draw next on that subsurface, as video
+    /// players do.
+    pub frames_on_subsurface: bool,
     /// What the pointer looks like over its windows.
     pub cursor: Option<PointerImage>,
     /// The color space its window says it is drawn in.
@@ -431,6 +434,7 @@ impl Solid {
             lag: 0,
             geometry_first: false,
             on_subsurface: false,
+            frames_on_subsurface: false,
             cursor: None,
             color_space: None,
         }
@@ -493,6 +497,12 @@ impl Solid {
 
     pub fn on_subsurface(mut self) -> Self {
         self.on_subsurface = true;
+        self
+    }
+
+    pub fn paced_on_subsurface(mut self) -> Self {
+        self.on_subsurface = true;
+        self.frames_on_subsurface = true;
         self
     }
 
@@ -1563,6 +1573,9 @@ impl Client {
         };
         surface.attach(Some(&buffer), 0, 0);
         surface.damage_buffer(0, 0, width, height);
+        if self.options.frames && self.options.frames_on_subsurface {
+            ask_frame(&mut self.awaiting_frame, surface, index, handle);
+        }
         surface.commit();
     }
 
@@ -1689,11 +1702,8 @@ impl Client {
         if let Some(presentation) = &self.presentation {
             presentation.feedback(&window.surface, handle, ());
         }
-        // One frame asked for at a time, as players do, however many
-        // configures it draws for in between.
-        if self.options.frames && !self.awaiting_frame.contains(&index) {
-            window.surface.frame(handle, index);
-            self.awaiting_frame.push(index);
+        if self.options.frames && !self.options.frames_on_subsurface {
+            ask_frame(&mut self.awaiting_frame, &window.surface, index, handle);
         }
         window.surface.commit();
         let first = !window.drawn;
@@ -1878,6 +1888,18 @@ pub struct SharedTimeline(pub Arc<std::os::fd::OwnedFd>);
 impl PartialEq for SharedTimeline {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+fn ask_frame(
+    awaiting: &mut Vec<usize>,
+    surface: &wl_surface::WlSurface,
+    index: usize,
+    handle: &QueueHandle<Client>,
+) {
+    if !awaiting.contains(&index) {
+        surface.frame(handle, index);
+        awaiting.push(index);
     }
 }
 

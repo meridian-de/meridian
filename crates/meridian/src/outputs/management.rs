@@ -5,7 +5,6 @@
 use std::sync::{Arc, Mutex};
 
 use smithay::{
-    output::{Mode, Output},
     reexports::{
         wayland_protocols_wlr::output_management::v1::server::{
             zwlr_output_configuration_head_v1::{self, ZwlrOutputConfigurationHeadV1},
@@ -23,6 +22,7 @@ use smithay::{
 };
 
 use super::{Change, Setting};
+use crate::outputs::{Mode, Output};
 use crate::{security::unsandboxed, shell::output_area, state::State};
 
 const VERSION: u32 = 4;
@@ -276,7 +276,7 @@ impl State {
                         mode,
                         position: output_area(output).loc,
                         transform: output.current_transform(),
-                        scale: output.current_scale().fractional_scale(),
+                        scale: output.current_scale(),
                         variable_refresh_rate: head.variable_refresh_rate,
                     }),
                 };

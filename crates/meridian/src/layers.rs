@@ -13,7 +13,6 @@ use std::{
 };
 
 use smithay::{
-    output::Output,
     reexports::{
         wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor,
         wayland_server::protocol::wl_surface::WlSurface,
@@ -30,6 +29,7 @@ use crate::{
     animation::{Kind, Pose},
     glass::glass_of,
     on_screen_keyboard,
+    outputs::Output,
     render::{SurfaceHit, tree_under},
     scene,
     shell::output_area,

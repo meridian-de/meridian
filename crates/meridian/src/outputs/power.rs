@@ -2,7 +2,6 @@
 //! in the layout all the while. Any input lights them all.
 
 use smithay::{
-    output::Output,
     reexports::{
         wayland_protocols_wlr::output_power_management::v1::server::{
             zwlr_output_power_manager_v1::{self, ZwlrOutputPowerManagerV1},
@@ -13,6 +12,7 @@ use smithay::{
     wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::outputs::Output;
 use crate::{security::unsandboxed, state::State};
 
 #[derive(Debug, Default)]

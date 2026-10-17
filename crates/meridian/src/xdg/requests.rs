@@ -1,7 +1,6 @@
 //! What windows and popups ask of the shell, and where popups go.
 
 use smithay::{
-    output::Output,
     reexports::{
         wayland_protocols::xdg::{
             decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
@@ -17,8 +16,8 @@ use smithay::{
 
 use super::{Popup, Toplevel, popup_of, popups_of};
 use crate::{
-    control::WindowChange, layers::layer_location, seat::events::InputTime, shell::output_area,
-    state::State, window::WindowId,
+    control::WindowChange, layers::layer_location, outputs::Output, seat::events::InputTime,
+    shell::output_area, state::State, window::WindowId,
 };
 
 impl State {

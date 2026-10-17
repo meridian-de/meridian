@@ -19,6 +19,7 @@ use smithay::{
 
 use crate::{
     extension::{attach, attached},
+    outputs::Output,
     state::State,
 };
 
@@ -97,7 +98,7 @@ impl Dispatch2<WpFractionalScaleManagerV1, State> for Manager {
         // with the pointer is the likeliest.
         let likeliest = state
             .output_of(state.shell.pointer)
-            .map(|output| output.current_scale().fractional_scale());
+            .map(Output::current_scale);
         with_states(&surface, |states| {
             let preferred = states
                 .data_map

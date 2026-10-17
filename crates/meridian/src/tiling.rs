@@ -7,7 +7,6 @@
 use std::time::Instant;
 
 use smithay::{
-    output::Output,
     reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
     utils::{Logical, Point, Rectangle, Size},
 };
@@ -16,6 +15,7 @@ use crate::{
     animation::{Animated, Spring, mix},
     grabs::Edges,
     layers::usable_area,
+    outputs::Output,
     render::shadow::SliceIds,
     scene::Id,
     settings::{Side, TileGaps},

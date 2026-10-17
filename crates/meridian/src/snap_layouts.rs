@@ -4,13 +4,11 @@
 
 use std::time::{Duration, Instant};
 
-use smithay::{
-    output::Output,
-    utils::{Logical, Point, Rectangle},
-};
+use smithay::utils::{Logical, Point, Rectangle};
 
 use crate::{
     animation::{Animated, Spring},
+    outputs::Output,
     render::CardIds,
     scene::Id,
     settings::{TileGaps, WindowButton},

@@ -4,13 +4,11 @@
 use std::{cell::RefCell, sync::Arc};
 
 use meridian_vulkan::{Renderer, Texture, VulkanError};
-use smithay::{
-    output::Output,
-    utils::{Buffer, Logical, Physical, Rectangle, Scale, Size, Transform},
-};
+use smithay::utils::{Buffer, Logical, Physical, Rectangle, Scale, Size, Transform};
 
 use super::{OutputElement, whole};
 use crate::{
+    outputs::Output,
     renderer::{
         self,
         programs::{premultiply, wallpaper_colors, wallpaper_picture},

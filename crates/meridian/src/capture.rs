@@ -19,6 +19,7 @@ use crate::{
     backend::{BufferCopy, Capture, CaptureInto, Drawn, Gpu, Seen},
     control::Image,
     dmabuf::dmabuf_of,
+    outputs::{Output, WeakOutput},
     render::{self, CursorImage},
     state::State,
     window::{Window, WindowId},
@@ -26,7 +27,6 @@ use crate::{
 use meridian_vulkan::Ended;
 use smithay::{
     backend::allocator::{Buffer as _, Fourcc, Modifier},
-    output::{Output, WeakOutput},
     reexports::{
         calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic},
         wayland_protocols::ext::image_copy_capture::v1::server::{
@@ -221,7 +221,7 @@ fn output_geometry(output: &Output) -> Geometry {
         .unwrap_or_default();
     Geometry {
         size: (size.w.max(1), size.h.max(1)).into(),
-        scale: output.current_scale().fractional_scale(),
+        scale: output.current_scale(),
         transform: output.current_transform(),
     }
 }

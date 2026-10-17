@@ -130,6 +130,20 @@ fn framed_in(client: &Running, span: Duration) -> usize {
 }
 
 #[test]
+fn a_video_paced_on_its_subsurface_plays_at_about_the_refresh() {
+    let session = Session::start();
+    let client = session.open(
+        Solid::new("video", 0x3060C0)
+            .playing()
+            .paced_on_subsurface()
+            .with_input(),
+    );
+    session.wait_count(1);
+    let shown = framed_in(&client, Duration::from_secs(1));
+    assert!(shown >= 30, "{shown} in a second");
+}
+
+#[test]
 fn a_window_on_another_workspace_draws_about_once_a_second() {
     let session = Session::configured(|config| {
         config.desktop.workspaces = WorkspaceCount::Fixed(2);

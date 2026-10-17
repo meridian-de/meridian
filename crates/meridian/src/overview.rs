@@ -15,10 +15,7 @@ use std::{
 };
 
 use glib::prelude::*;
-use smithay::{
-    output::Output,
-    utils::{Logical, Point, Rectangle},
-};
+use smithay::utils::{Logical, Point, Rectangle};
 
 use self::layout::{CARD_RADIUS, card, inside, lay_out, lift, placed_pose, strip};
 pub use self::row::CardShown;
@@ -34,6 +31,7 @@ use meridian_vulkan::Texture;
 use crate::{
     animation::{Animated, Kind, Motion, Pose, Spring},
     layers::usable_area,
+    outputs::Output,
     scene::Id,
     shell::output_area,
     state::{Shell, State},
@@ -1174,7 +1172,7 @@ impl State {
             if thumbnail.drawn == Some(stamp) {
                 continue;
             }
-            let scale = thumbnail.output.current_scale().fractional_scale();
+            let scale = thumbnail.output.current_scale();
             let size = thumbnail.frame.size.to_physical(scale).to_i32_round();
             let output = thumbnail.output.clone();
             if self.backend.gpu_mut().draw_workspace_texture(
@@ -1528,7 +1526,7 @@ fn workspace_stamp(
 ) -> u64 {
     let mut hasher = DefaultHasher::new();
     let size = thumbnail.frame.size;
-    let scale = thumbnail.output.current_scale().fractional_scale();
+    let scale = thumbnail.output.current_scale();
     (size.w.to_bits(), size.h.to_bits(), scale.to_bits(), icons).hash(&mut hasher);
     for window in shell.windows.iter().filter(|window| {
         shell.workspaces.holds(window, thumbnail.workspace)

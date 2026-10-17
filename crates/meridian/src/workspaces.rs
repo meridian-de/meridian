@@ -7,13 +7,11 @@ mod list;
 
 use std::time::Instant;
 
-use smithay::output::Output;
-
 use crate::seat::events::InputTime;
 
 use crate::{
     animation::{Animated, Spring},
-    outputs::carried,
+    outputs::{Output, carried},
     settings::{WorkspaceCount, WorkspaceTarget},
     shell::output_area,
     state::State,
