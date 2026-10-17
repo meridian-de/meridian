@@ -12,22 +12,18 @@ use std::{
 };
 
 use smithay::{
-    backend::{
-        allocator::{Buffer, dmabuf::Dmabuf},
-        renderer::buffer_dimensions,
-    },
+    backend::allocator::{Buffer, dmabuf::Dmabuf},
     reexports::wayland_server::{
         Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
-        protocol::wl_buffer::WlBuffer,
     },
     utils::{Logical, Rectangle, Size},
-    wayland::{
-        Dispatch2, GlobalDispatch2, compositor::with_states,
-        xdg_toplevel_icon::ToplevelIconCachedState,
-    },
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
-use super::management::window_of;
+use super::{
+    icon::{self, ToplevelIcon},
+    management::window_of,
+};
 use crate::{
     control::Image,
     protocols::{
@@ -87,18 +83,20 @@ struct LiveBuffer {
 
 #[derive(Debug, Clone)]
 struct Icon {
-    name: Option<String>,
-    buffers: Vec<(WlBuffer, i32)>,
+    set: Option<Arc<ToplevelIcon>>,
     program: Option<Arc<Image>>,
 }
 
 impl PartialEq for Icon {
     fn eq(&self, other: &Self) -> bool {
-        let program = match (&self.program, &other.program) {
-            (Some(one), Some(other)) => Arc::ptr_eq(one, other),
-            (one, other) => one.is_none() && other.is_none(),
-        };
-        self.name == other.name && self.buffers == other.buffers && program
+        fn same<T>(one: Option<&Arc<T>>, other: Option<&Arc<T>>) -> bool {
+            match (one, other) {
+                (Some(one), Some(other)) => Arc::ptr_eq(one, other),
+                (one, other) => one.is_none() && other.is_none(),
+            }
+        }
+        same(self.set.as_ref(), other.set.as_ref())
+            && same(self.program.as_ref(), other.program.as_ref())
     }
 }
 
@@ -143,7 +141,7 @@ impl State {
             .then(|| (window.minimizations, window.preview.clone()));
             let attention = window.attention;
             if window_icon.told.as_ref() != Some(&icon) {
-                self.tell_icon(&window_icon.resource, &icon);
+                Self::tell_icon(&window_icon.resource, &icon);
                 window_icon.told = Some(icon);
             }
             if window_icon.resource.version() >= 4 && window_icon.told_attention != Some(attention)
@@ -200,23 +198,17 @@ impl State {
         }
     }
 
-    fn tell_icon(&mut self, resource: &MeridianWindowIconV1, icon: &Icon) {
-        if let Some(name) = &icon.name {
+    fn tell_icon(resource: &MeridianWindowIconV1, icon: &Icon) {
+        if let Some(name) = icon.set.as_ref().and_then(|set| set.name.as_ref()) {
             resource.name(name.clone());
         }
-        let largest = icon
-            .buffers
-            .iter()
-            .filter_map(|(buffer, _)| {
-                buffer_dimensions(buffer).map(|size| (buffer, size.w * size.h))
-            })
-            .max_by_key(|&(_, area)| area)
-            .map(|(buffer, _)| buffer);
-        let image = largest
-            .and_then(|buffer| self.backend.gpu_mut().buffer_image(buffer))
-            .or_else(|| icon.program.as_deref().cloned());
+        let image = icon
+            .set
+            .as_ref()
+            .and_then(|set| set.picture.as_ref())
+            .or(icon.program.as_ref());
         if let Some(image) = image {
-            send_image(&image, |fd, width, height, stride| {
+            send_image(image, |fd, width, height, stride| {
                 resource.image(fd, width, height, stride);
             });
         }
@@ -341,21 +333,12 @@ fn give_buffer(resource: &MeridianWindowIconV1, index: u32, dmabuf: &Dmabuf) {
 }
 
 fn icon_of(window: &Window, programs: &HashMap<u32, Arc<Image>>) -> Icon {
-    let (name, buffers) = with_states(window.wl_surface(), |states| {
-        let mut cached = states.cached_state.get::<ToplevelIconCachedState>();
-        let current = cached.current();
-        (
-            current.icon_name().map(str::to_owned),
-            current.buffers().to_vec(),
-        )
-    });
     let program = window
         .x11()
         .and_then(|x11| programs.get(&x11.window_id()))
         .cloned();
     Icon {
-        name,
-        buffers,
+        set: icon::icon_of(window.wl_surface()),
         program,
     }
 }

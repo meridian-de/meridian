@@ -213,6 +213,9 @@ pub struct Solid {
     pub tag: Option<String>,
     /// A 16 by 16 icon of this color, 0xRRGGBB.
     pub icon_color: Option<u32>,
+    /// The icon's memory drawn over in white once Meridian has the icon,
+    /// as a client using it again for something else would.
+    pub icon_memory_reused: bool,
     /// What it is drawn with in place of its color, 0xAARRGGBB,
     /// premultiplied.
     pub tint: Option<u32>,
@@ -407,6 +410,7 @@ impl Solid {
             icon_name: None,
             tag: None,
             icon_color: None,
+            icon_memory_reused: false,
             tint: None,
             glass: None,
             dmabuf: false,
@@ -547,6 +551,11 @@ impl Solid {
 
     pub fn icon_color(mut self, color: u32) -> Self {
         self.icon_color = Some(color);
+        self
+    }
+
+    pub fn icon_memory_reused(mut self) -> Self {
+        self.icon_memory_reused = true;
         self
     }
 
@@ -837,6 +846,7 @@ struct Client {
     idle_inhibitors: Option<zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1>,
     icons: Option<xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1>,
     tags: Option<xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1>,
+    icon_memory: Option<File>,
     glass: Option<meridian_glass_manager_v1::MeridianGlassManagerV1>,
     dmabufs: Option<(zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, GbmDevice<File>)>,
     explicit: Option<Explicit>,
@@ -898,6 +908,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         idle_inhibitors: globals.bind(&handle, 1..=1, ()).ok(),
         icons: globals.bind(&handle, 1..=1, ()).ok(),
         tags: globals.bind(&handle, 1..=1, ()).ok(),
+        icon_memory: None,
         glass: globals.bind(&handle, 1..=2, ()).ok(),
         dmabufs: None,
         explicit: None,
@@ -1303,7 +1314,7 @@ impl Client {
         });
     }
 
-    fn set_icon(&self, toplevel: &xdg_toplevel::XdgToplevel, handle: &QueueHandle<Self>) {
+    fn set_icon(&mut self, toplevel: &xdg_toplevel::XdgToplevel, handle: &QueueHandle<Self>) {
         let (name, color) = (&self.options.icon_name, self.options.icon_color);
         if name.is_none() && color.is_none() {
             return;
@@ -1313,7 +1324,7 @@ impl Client {
         if let Some(name) = name {
             icon.set_name(name.clone());
         }
-        if let Some(color) = color {
+        let buffer = color.map(|color| {
             const SIDE: i32 = 16;
             let pixels: Vec<u8> = (0..SIDE * SIDE)
                 .flat_map(|_| (0xFF00_0000 | color).to_le_bytes())
@@ -1334,9 +1345,17 @@ impl Client {
             );
             pool.destroy();
             icon.add_buffer(&buffer, 1);
-        }
+            (buffer, file)
+        });
         manager.set_icon(toplevel, Some(&icon));
         icon.destroy();
+        // The icon is the window's from here, its buffer free to go.
+        if let Some((buffer, file)) = buffer {
+            buffer.destroy();
+            if self.options.icon_memory_reused {
+                self.icon_memory = Some(file);
+            }
+        }
     }
 
     fn set_cursor(
@@ -1882,6 +1901,11 @@ impl Dispatch<xdg_surface::XdgSurface, usize> for Client {
         handle: &QueueHandle<Self>,
     ) {
         if let xdg_surface::Event::Configure { serial } = event {
+            // Meridian took the icon in before it configured the window.
+            if let Some(memory) = client.icon_memory.take() {
+                let white = vec![0xFF; 16 * 16 * 4];
+                memory.write_all_at(&white, 0).expect("the icon drawn over");
+            }
             xdg.ack_configure(serial);
             client.draw(index, handle);
         }

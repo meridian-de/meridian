@@ -3,6 +3,7 @@
 //! told on every frame of what changed since the last.
 
 mod dock;
+mod icon;
 mod management;
 
 use std::{collections::HashMap, time::Instant};
@@ -33,6 +34,7 @@ pub struct Toplevels {
 
 impl Toplevels {
     pub fn new(display: &DisplayHandle) -> Self {
+        icon::create_global(display);
         Self {
             list: ForeignToplevelListState::new_with_filter::<State>(display, unsandboxed),
             listed: HashMap::new(),

@@ -60,7 +60,6 @@ use smithay::{
         socket::ListeningSocketSource,
         xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
-        xdg_toplevel_icon::XdgToplevelIconManager,
     },
 };
 
@@ -235,7 +234,6 @@ pub struct State {
     pub buffers: Buffers,
     pub toplevels: Toplevels,
     pub dock: Dock,
-    pub _toplevel_icons: XdgToplevelIconManager,
     pub workspace_list: WorkspaceList,
     pub popups: PopupManager,
     /// The button whose press only closed the menus, and whose release goes
@@ -644,7 +642,6 @@ impl State {
             selections: crate::selection::Selections::default(),
             toplevels: Toplevels::new(&dh),
             dock: Dock::new(&dh),
-            _toplevel_icons: XdgToplevelIconManager::new::<Self>(&dh),
             workspace_list: WorkspaceList::new(&dh),
             xdg_activation_state: XdgActivationState::new::<Self>(&dh),
             xdg_foreign_state: XdgForeignState::new::<Self>(&dh),

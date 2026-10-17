@@ -275,6 +275,26 @@ fn the_dock_is_given_the_icons_windows_set() {
     heard.wait_for("the drawn icon", icon("drawn", None, Some(drawn)));
 }
 
+#[test]
+fn a_dock_is_given_an_icon_as_it_was_set_whatever_its_memory_holds_after() {
+    let session = Session::start();
+    let _drawn = session.open(
+        Solid::new("drawn", 0xFF0000)
+            .icon_color(0x30_C060)
+            .icon_memory_reused(),
+    );
+    session.settle();
+    let dock = Dock::new(session.connect());
+    let drawn = Picture {
+        width: 16,
+        height: 16,
+        middle: 0xFF30_C060,
+        top_left: 0xFF30_C060,
+    };
+    dock.heard()
+        .wait_for("the icon as it was set", icon("drawn", None, Some(drawn)));
+}
+
 fn preview_of(app_id: &str) -> impl Fn(&Told) -> bool {
     move |told| matches!(told, Told::Preview { app_id: of, .. } if of == app_id)
 }
