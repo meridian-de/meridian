@@ -9,8 +9,11 @@ kept, and goes back by itself after a few seconds if nobody answers, in case it
 left nothing to see the question on.
 
 The setup is kept for each set of displays: plug the same displays in again and
-they come back as they were, while a different set has its own. Scales between
-whole numbers are drawn sharp for apps that support fractional scaling.
+they come back as they were, while a different set has its own. A display with
+nothing kept for it, the login screen's included, starts at 200% when it has
+192 pixels an inch or more and at least 1200 pixels on its short side, and at
+100% otherwise. Scales between whole numbers are drawn sharp for apps that
+support fractional scaling.
 
 The same can be done from a terminal; see [the meridian command](command-line.md#displays):
 

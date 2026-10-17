@@ -18,7 +18,7 @@ use wayland_server::protocol::wl_output::Transform as WlTransform;
 use crate::{
     backend::Backend,
     content_type::content_of,
-    geometry::{Logical, Physical, Point, Rectangle, Size, Transform},
+    geometry::{Logical, Physical, Point, Raw, Rectangle, Size, Transform},
     layers::map_of,
     settings::{
         displays::{Identity, Kept, kept_in, layout_for},
@@ -124,7 +124,10 @@ impl State {
             })
             .max()
             .unwrap_or(0);
-        output.change_current_state(None, None, None, Some((x, 0).into()));
+        let scale = output
+            .current_mode()
+            .map(|mode| starting_scale(mode.size, output.physical_properties().size));
+        output.change_current_state(None, None, scale, Some((x, 0).into()));
         info!(name = output.name(), "output added");
         // A window on another compositor is shown as that one paces it.
         let nested = matches!(self.backend, Backend::Nested(_));
@@ -544,6 +547,27 @@ fn identity(output: &Output) -> Identity {
     }
 }
 
+fn starting_scale(pixels: Size<i32, Physical>, millimetres: Size<i32, Raw>) -> f64 {
+    const DENSE: f64 = 192.0;
+    const LEAST_ROOM: i32 = 1200;
+    let (width, height) = (millimetres.w, millimetres.h);
+    // Projectors and televisions give their shape here, not their size.
+    let shape_only = matches!(
+        (width.max(height), width.min(height)),
+        (16, 9 | 10) | (160, 90 | 100) | (1600, 900 | 1000)
+    );
+    if width <= 0 || height <= 0 || shape_only || pixels.w.min(pixels.h) < LEAST_ROOM {
+        return 1.0;
+    }
+    let per_inch =
+        |pixels: i32, millimetres: i32| f64::from(pixels) * 25.4 / f64::from(millimetres);
+    if per_inch(pixels.w, width) >= DENSE && per_inch(pixels.h, height) >= DENSE {
+        2.0
+    } else {
+        1.0
+    }
+}
+
 fn kept_setting(output: &Output, kept: &Kept) -> Setting {
     if !kept.enabled {
         return Setting::Disabled;
@@ -568,4 +592,30 @@ fn kept_setting(output: &Output, kept: &Kept) -> Setting {
         scale: Some(kept.scale),
         variable_refresh_rate: None,
     })
+}
+
+#[cfg(test)]
+#[expect(clippy::float_cmp, reason = "the scales are whole numbers")]
+mod tests {
+    use super::starting_scale;
+
+    #[test]
+    fn dense_displays_start_at_twice_and_others_as_they_are() {
+        // A tablet, a 4K laptop, a 4K 27-inch monitor and a 1080p laptop.
+        assert_eq!(starting_scale((1800, 2880).into(), (148, 237).into()), 2.0);
+        assert_eq!(starting_scale((3840, 2160).into(), (344, 194).into()), 2.0);
+        assert_eq!(starting_scale((3840, 2160).into(), (597, 336).into()), 1.0);
+        assert_eq!(starting_scale((1920, 1080).into(), (294, 165).into()), 1.0);
+    }
+
+    #[test]
+    fn a_display_of_unknown_or_shape_only_size_starts_as_it_is() {
+        assert_eq!(starting_scale((3840, 2160).into(), (0, 0).into()), 1.0);
+        assert_eq!(starting_scale((3840, 2160).into(), (160, 90).into()), 1.0);
+    }
+
+    #[test]
+    fn a_small_dense_display_keeps_its_room() {
+        assert_eq!(starting_scale((1080, 1920).into(), (62, 110).into()), 1.0);
+    }
 }
