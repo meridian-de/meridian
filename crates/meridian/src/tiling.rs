@@ -414,13 +414,22 @@ impl Snapping {
         self.along = Animated::at(0.0).toward(1.0, self.spring, now);
     }
 
-    /// Where the preview shows at `now`.
-    pub fn preview(&self, now: Instant) -> Rectangle<f64, Logical> {
+    fn grown(&self) -> Rectangle<f64, Logical> {
         let area = self.snap.area(&self.output, self.gaps).to_f64();
-        let to = Rectangle::new(
+        Rectangle::new(
             area.loc + Point::from((PREVIEW_INSET, PREVIEW_INSET)),
             area.size - Size::from((2.0 * PREVIEW_INSET, 2.0 * PREVIEW_INSET)),
-        );
+        )
+    }
+
+    /// All the preview covers on its way to where it goes.
+    pub fn room(&self) -> Rectangle<f64, Logical> {
+        self.from.merge(self.grown())
+    }
+
+    /// Where the preview shows at `now`.
+    pub fn preview(&self, now: Instant) -> Rectangle<f64, Logical> {
+        let to = self.grown();
         let along = self.along.value(now);
         Rectangle::new(
             (

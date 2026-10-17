@@ -17,9 +17,9 @@ use self::{
     chain::Chain,
     pane::{Pane, Placed, pane_params},
 };
-use super::{OutputElement, target::Target};
+use super::{OutputElement, Place, target::Target};
 use crate::{
-    geometry::{Logical, Physical, Point, Rectangle, Size},
+    geometry::{Logical, Physical, Point, Rectangle, Scale, Size},
     glass::{CardGlass, Contrast, Glass, glass_of},
     layers::map_of,
     outputs::Output,
@@ -54,6 +54,9 @@ pub struct Panel<'a> {
     pub id: &'a Id,
     pub glass: Glass,
     pub size: Size<f64, Logical>,
+    /// All it covers while it grows, in the output's pixels, so that what
+    /// is behind is kept and blurred for all of it once.
+    pub room: Option<Rectangle<i32, Physical>>,
 }
 
 /// The panels Meridian draws on glass on `output`, while glass is on.
@@ -70,6 +73,7 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
             id: &switcher.card.fill,
             glass: switcher.glass(shell.desktop.look.dark),
             size: switcher.panel.size,
+            room: None,
         });
     let layouts = [&shell.snap_layouts, &shell.snap_layouts_leaving]
         .into_iter()
@@ -82,6 +86,7 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
                 crate::snap_layouts::PANEL_RADIUS as i32,
             ),
             size: layouts.panel.size,
+            room: None,
         });
     let scratchpad = shell
         .workspaces
@@ -92,6 +97,7 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
                 id: &shell.scratchpad.pane,
                 glass: card.across(size),
                 size: size.to_f64(),
+                room: None,
             }
         });
     let now = Instant::now();
@@ -101,10 +107,15 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
         .filter(|snapping| &snapping.output == output)
         .map(|snapping| {
             let size = snapping.preview(now).size;
+            let place = Place {
+                origin: crate::shell::output_area(output).loc,
+                scale: Scale::from(output.current_scale()),
+            };
             Panel {
                 id: &snapping.id,
                 glass: card.under(size.to_i32_round(), crate::window::CORNER_RADIUS),
                 size,
+                room: Some(place.physical_rect(snapping.room()).to_i32_up()),
             }
         });
     let performance = shell.performance.panel.as_ref().map(|panel| {
@@ -113,6 +124,7 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
             id: &panel.ids.tint,
             glass: card.under(size.to_i32_round(), crate::performance::RADIUS as i32),
             size,
+            room: None,
         }
     });
     switchers
@@ -133,12 +145,14 @@ pub struct Pictured<'a> {
     /// as it was taken.
     pub surface: Point<i32, Logical>,
     pub size: Size<f64, Logical>,
+    pub room: Option<Rectangle<i32, Physical>>,
 }
 
 struct Found {
     index: usize,
     glass: Glass,
     placed: Vec<Placed>,
+    room: Option<Rectangle<i32, Physical>>,
     walled: bool,
 }
 
@@ -225,12 +239,14 @@ fn glaze(
         glass,
         placed,
         walled,
+        room,
     }: Found,
 ) -> usize {
     let key = elements[index].id;
     let Some(bounds) = placed
         .iter()
         .map(|shape| shape.extent().to_i32_up())
+        .chain(room)
         .reduce(Rectangle::merge)
     else {
         return 0;
@@ -342,6 +358,10 @@ fn find_pictured(pictured: &Pictured<'_>, elements: &[OutputElement]) -> Option<
         pictured.surface,
         pictured.size,
     )
+    .map(|found| Found {
+        room: pictured.room,
+        ..found
+    })
 }
 
 fn place(
@@ -386,6 +406,7 @@ fn place(
         index,
         glass,
         placed,
+        room: None,
         walled: false,
     })
 }

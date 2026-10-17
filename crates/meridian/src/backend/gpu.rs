@@ -560,6 +560,7 @@ impl Gpu {
                     glass,
                     surface: *surface,
                     size: leaving.snapshot.pose().frame.size,
+                    room: None,
                 })
             })
             .chain(drawn_panels.iter().map(|panel| Pictured {
@@ -567,6 +568,7 @@ impl Gpu {
                 glass: &panel.glass,
                 surface: Point::default(),
                 size: panel.size,
+                room: panel.room,
             }))
             .collect();
         let before = painted.elements.len();

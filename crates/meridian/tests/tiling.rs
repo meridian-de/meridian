@@ -918,3 +918,42 @@ fn untiled_and_tiled_again_a_window_takes_all_the_room_the_tiles_beside_it_leave
     session.settle();
     assert_eq!(frame(&session.window(main.id)), wide);
 }
+
+#[test]
+fn a_tile_preview_growing_on_glass_blurs_what_is_behind_it_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let log = folder.path().join("pacing");
+    let session = Session::configured(|config| {
+        config.pacing_log = Some(log.clone());
+        config.desktop.glass = true;
+        config.desktop.animations = Animations {
+            enabled: true,
+            speed: 0.25,
+            ..Animations::default()
+        };
+    });
+    let (_client, _window, grip) = open(&session);
+    point_at(&session, grip);
+    session.request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+    point_at(&session, (200, 300));
+    session.settle();
+    let seen = std::fs::read_to_string(&log).unwrap().len();
+    point_at(&session, (WIDTH / 2, 0));
+    session.settle();
+    let lines = std::fs::read_to_string(&log).unwrap();
+    let output = format!("{WIDTH}x{HEIGHT}:");
+    let frames: Vec<&str> = lines[seen..]
+        .lines()
+        .filter_map(|line| line.strip_prefix("gpu ")?.split(" passes=").nth(1))
+        .collect();
+    let blurring = frames
+        .iter()
+        .filter(|passes| passes.split(',').any(|pass| !pass.starts_with(&output)))
+        .count();
+    assert!(frames.len() > 5, "{frames:?}");
+    assert!(
+        blurring <= 2,
+        "blurred again in {blurring} frames: {frames:?}"
+    );
+    session.request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+}
