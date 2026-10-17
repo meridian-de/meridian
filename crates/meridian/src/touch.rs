@@ -60,7 +60,11 @@ impl State {
     }
 
     pub(crate) fn deliver_down(&mut self, id: u32, at: Point<f64, Logical>, time: InputTime) {
-        let finger = self.finger_at(at);
+        let finger = if self.close_menus_elsewhere(at, time) {
+            Finger::Nothing
+        } else {
+            self.finger_at(at)
+        };
         match &finger {
             Finger::Pointer => {
                 self.pointer_moved(at, time);

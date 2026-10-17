@@ -234,7 +234,7 @@ impl State {
         if state == ButtonState::Pressed {
             self.super_tap = SuperTap::Up;
             self.pressed_by_finger(false);
-            if self.close_menus_elsewhere(time) {
+            if self.close_menus_elsewhere(self.shell.pointer, time) {
                 self.closing_press = Some(button);
                 return;
             }
@@ -284,14 +284,18 @@ impl State {
         self.pointer_frame();
     }
 
-    fn close_menus_elsewhere(&mut self, time: InputTime) -> bool {
+    pub(crate) fn close_menus_elsewhere(
+        &mut self,
+        location: Point<f64, Logical>,
+        time: InputTime,
+    ) -> bool {
         let Some(menus) = &self.seat.menus else {
             return false;
         };
         let open = !menus.ended();
         let inside = menus
             .current()
-            .zip(self.surface_under(self.shell.pointer))
+            .zip(self.surface_under(location))
             .is_some_and(|(menu, (surface, _))| menu.id().same_client_as(&surface.id()));
         if inside {
             return false;

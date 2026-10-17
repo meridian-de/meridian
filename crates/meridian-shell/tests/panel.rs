@@ -12,7 +12,7 @@ use std::{
 
 use glib::variant::{Handle, ToVariant};
 use meridian_testing::{
-    Client, Image, Input, KeyAction, Keys, LayerInfo, OutputInfo, Reply, Service, Session,
+    Client, Fake, Image, Input, KeyAction, Keys, LayerInfo, OutputInfo, Reply, Service, Session,
     SessionBuilder, Song, Switch, Window, WindowId, wait_until,
 };
 
@@ -1219,6 +1219,36 @@ fn a_click_on_the_bar_off_its_menus_only_closes_the_one_open() {
     std::thread::sleep(std::time::Duration::from_millis(300));
     compositor.settle();
     assert!(!compositor.overview_shown(), "the dots opened the overview");
+}
+
+#[test]
+fn a_finger_off_the_bar_s_menus_closes_them() {
+    let panel = Panel::start();
+    let compositor = panel.session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    let width = compositor.outputs()[0].width;
+    let clock = (width / 2, 16);
+    let window = Window::open(compositor, "other");
+    let other = compositor.wait_window("other");
+    compositor.move_window(other.id, 100, panel.usable_top() + 300);
+    compositor.settle();
+    for (x, y) in [(width - 100, 700), (200, panel.usable_top() + 400)] {
+        compositor.tap_touch(clock.0, clock.1);
+        wait_until("the calendar to open", || panel.menu_top(clock.0).is_some());
+        compositor.settle();
+        compositor.tap_touch(x, y);
+        wait_until(
+            &format!("the calendar to close for a finger at {x}, {y}"),
+            || panel.menu_top(clock.0).is_none(),
+        );
+    }
+    assert!(
+        !window
+            .input()
+            .iter()
+            .any(|input| matches!(input, Input::TouchDown { .. })),
+        "the window touched"
+    );
 }
 
 #[test]
