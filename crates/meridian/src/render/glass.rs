@@ -45,6 +45,7 @@ pub struct Panes {
 struct Glazed {
     backdrop: Backdrop,
     ids: Vec<Id>,
+    insides: Vec<Id>,
 }
 
 /// A panel Meridian draws on glass itself, as Alt+Tab's, the snap layouts',
@@ -272,6 +273,7 @@ fn glaze(
                     Glazed {
                         backdrop,
                         ids: Vec::new(),
+                        insides: Vec::new(),
                     },
                 );
             }
@@ -296,6 +298,9 @@ fn glaze(
     glazed
         .ids
         .resize_with(placed.len().max(glazed.ids.len()), Id::new);
+    glazed
+        .insides
+        .resize_with(placed.len().max(glazed.insides.len()), Id::new);
     // Cut as its surface is, as while its workspace slides.
     let clip = elements[index].clip;
     let bound = |element: OutputElement| match clip {
@@ -306,22 +311,23 @@ fn glaze(
     let backdrop = &glazed.backdrop;
     let panes: Vec<OutputElement> = placed
         .iter()
-        .zip(&glazed.ids)
+        .zip(glazed.ids.iter().zip(&glazed.insides))
         .rev()
-        .map(|(shape, id)| {
-            bound(
-                Pane {
-                    id: *id,
-                    blur: backdrop.blurred().clone(),
-                    history: backdrop.history.clone(),
-                    area: backdrop.area,
-                    shape: *shape,
-                    contrast: glass.contrast,
-                    clarity: clarity as f32,
-                    white: target.white(),
-                }
-                .element(),
-            )
+        .flat_map(|(shape, (id, inside_id))| {
+            Pane {
+                id: *id,
+                inside_id: *inside_id,
+                blur: backdrop.blurred().clone(),
+                history: backdrop.history.clone(),
+                area: backdrop.area,
+                shape: *shape,
+                contrast: glass.contrast,
+                clarity: clarity as f32,
+                white: target.white(),
+            }
+            .elements()
+            .into_iter()
+            .map(bound)
         })
         .collect();
     let added = panes.len();

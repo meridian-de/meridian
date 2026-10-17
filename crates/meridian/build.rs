@@ -58,7 +58,7 @@ const fn defined(program: Program, defines: &'static [&'static str]) -> Program 
     Program { defines, ..program }
 }
 
-const PROGRAMS: [Program; 18] = [
+const PROGRAMS: [Program; 19] = [
     texture("rounded_texture", "rounded_texture.frag"),
     defined(
         texture("rounded_texture_converted", "rounded_texture.frag"),
@@ -74,6 +74,7 @@ const PROGRAMS: [Program; 18] = [
     texture("blur_down", "blur_down.frag"),
     texture("blur_up", "blur_up.frag"),
     texture("glass", "glass.frag"),
+    defined(texture("glass_inside", "glass.frag"), &["INSIDE"]),
     texture("lamp", "lamp.frag"),
     defined(texture("lamp_converted", "lamp.frag"), &["CONVERT"]),
     texture("loupe", "loupe.frag"),

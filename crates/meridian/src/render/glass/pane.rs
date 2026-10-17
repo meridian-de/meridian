@@ -9,7 +9,7 @@ use crate::{
     geometry::{Physical, Rectangle, Transform},
     glass::Contrast,
     render::OutputElement,
-    renderer::programs::glass,
+    renderer::programs::{glass, glass_inside},
     scene::{Content, Draw, Element, History, Id, Input, Sampled},
 };
 
@@ -35,12 +35,30 @@ impl Placed {
             (self.rect.size.w + left + right, self.rect.size.h).into(),
         )
     }
+
+    fn inside(&self) -> Option<Rectangle<i32, Physical>> {
+        let [top_left, top_right, bottom_right, bottom_left] =
+            self.radii.map(|radius| radius.max(0.0) + 1.0);
+        let rect = self.rect;
+        let left = (rect.loc.x + top_left.max(bottom_left)).ceil();
+        let top = (rect.loc.y + top_left.max(top_right)).ceil();
+        let right = (rect.loc.x + rect.size.w - top_right.max(bottom_right)).floor();
+        let bottom = (rect.loc.y + rect.size.h - bottom_left.max(bottom_right)).floor();
+        (right > left && bottom > top).then(|| {
+            Rectangle::new(
+                (left as i32, top as i32).into(),
+                ((right - left) as i32, (bottom - top) as i32).into(),
+            )
+        })
+    }
 }
 
 /// The blur behind one shape of glass.
 #[derive(Debug, Clone)]
 pub struct Pane {
     pub id: Id,
+    /// Its inside's, drawn on its own clear of the corners.
+    pub inside_id: Id,
     /// In light, as large as `area`.
     pub blur: Texture,
     /// The blur's changes.
@@ -56,7 +74,9 @@ pub struct Pane {
 }
 
 impl Pane {
-    pub fn element(self) -> OutputElement {
+    /// Its edges and corners, and apart from them its inside, cheaper to
+    /// draw.
+    pub fn elements(self) -> Vec<OutputElement> {
         let geometry = self.shape.extent().to_i32_up();
         let origin = self.shape.rect.loc - self.area.loc.to_f64();
         let size = self.shape.rect.size;
@@ -69,27 +89,43 @@ impl Pane {
             self.clarity,
             self.white,
         );
-        let src = Rectangle::new(
-            (
-                f64::from(geometry.loc.x - self.area.loc.x),
-                f64::from(geometry.loc.y - self.area.loc.y),
-            )
-                .into(),
-            (f64::from(geometry.size.w), f64::from(geometry.size.h)).into(),
-        );
-        let input = Input::Texture(Sampled {
-            image: self.blur,
-            src,
-            transform: Transform::Normal,
-            content: Some(Content::of(&self.history)),
-        });
-        let mut element = Element::new(
+        let input = |drawn: Rectangle<i32, Physical>| {
+            let src = Rectangle::new(
+                (
+                    f64::from(drawn.loc.x - self.area.loc.x),
+                    f64::from(drawn.loc.y - self.area.loc.y),
+                )
+                    .into(),
+                (f64::from(drawn.size.w), f64::from(drawn.size.h)).into(),
+            );
+            Input::Texture(Sampled {
+                image: self.blur.clone(),
+                src,
+                transform: Transform::Normal,
+                content: Some(Content::of(&self.history)),
+            })
+        };
+        let inside = self
+            .shape
+            .inside()
+            .filter(|inside| geometry.contains_rect(*inside));
+        let mut rimmed = Element::new(
             self.id,
             geometry,
-            Draw::effect(&glass::SHADER, &params, input),
+            Draw::effect(&glass::SHADER, &params, input(geometry)),
         );
-        element.alpha = self.shape.opacity;
-        element
+        rimmed.alpha = self.shape.opacity;
+        rimmed.hole = inside;
+        let inside = inside.map(|inside| {
+            let mut element = Element::new(
+                self.inside_id,
+                inside,
+                Draw::effect(&glass_inside::SHADER, &params, input(inside)),
+            );
+            element.alpha = self.shape.opacity;
+            element
+        });
+        [rimmed].into_iter().chain(inside).collect()
     }
 }
 
@@ -148,5 +184,34 @@ mod tests {
             placed(400.0, 16.0, 1.0).extent(),
             placed(400.0, 16.0, 1.0).rect
         );
+    }
+
+    #[test]
+    fn the_inside_keeps_clear_of_the_corners_at_the_ends_of_each_side() {
+        let shape = Placed {
+            rect: Rectangle::new((10.5, 20.0).into(), (400.0, 300.0).into()),
+            radii: [24.0, 24.0, 0.0, 0.0],
+            opacity: 1.0,
+        };
+        let inside = shape.inside().expect("an inside");
+        // Rounded at the top, square below: in by the top corners at the
+        // top and both sides, and by the blended pixel alone at the bottom.
+        assert_eq!(
+            inside,
+            Rectangle::new((36, 45).into(), (349, 274).into()),
+            "{inside:?}"
+        );
+        let bar = Placed {
+            rect: Rectangle::new((100.0, 0.0).into(), (400.0, 32.0).into()),
+            radii: [-12.0, -12.0, 12.0, 12.0],
+            opacity: 1.0,
+        };
+        // Flared at the top, its top corners are square.
+        assert_eq!(
+            bar.inside(),
+            Some(Rectangle::new((113, 1).into(), (374, 18).into()))
+        );
+        let small = placed(20.0, 16.0, 1.0);
+        assert_eq!(small.inside(), None);
     }
 }

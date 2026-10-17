@@ -105,11 +105,15 @@ float shape_coverage(vec2 p) {
 
 void main() {
     vec2 pixel = v_coords * blur_size;
-    vec2 p = pixel - shape_origin;
     vec4 color = at(pixel);
     if (contrast > 0.5 && color.a > 0.0)
         color = vec4(through_glass(color.rgb / (color.a * white), contrast > 1.5) * white * color.a, color.a);
-    color = to_encoded(color) * alpha * shape_coverage(p);
+#if defined(INSIDE)
+    // Clear of the corners: all is glass.
+    color = to_encoded(color) * alpha;
+#else
+    color = to_encoded(color) * alpha * shape_coverage(pixel - shape_origin);
+#endif
 
     gl_FragColor = dithered(debug_tinted(color));
 }
