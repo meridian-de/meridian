@@ -3,8 +3,8 @@
 
 use std::time::Duration;
 
+use crate::clock;
 use crate::dispatch::{Binds, Requests};
-use smithay::utils::{ClockSource, Monotonic};
 use wayland_protocols::wp::presentation_time::server::{
     wp_presentation::{self, WpPresentation},
     wp_presentation_feedback::{self, Kind, WpPresentationFeedback},
@@ -157,7 +157,7 @@ impl Binds<WpPresentation> for Presentation {
     ) {
         data_init
             .init(resource, Presentation)
-            .clock_id(Monotonic::ID as u32);
+            .clock_id(clock::ID as u32);
     }
 }
 

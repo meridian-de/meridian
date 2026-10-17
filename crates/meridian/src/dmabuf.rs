@@ -342,7 +342,7 @@ impl Requests<ZwpLinuxDmabufV1> for Offered {
                     return;
                 };
                 let told = with_states(&surface, |states| {
-                    states.data_map.insert_if_missing_threadsafe(|| {
+                    states.data_map.insert_if_missing(|| {
                         Asked(Mutex::new(Asking {
                             told: feedback.clone(),
                             objects: Vec::new(),

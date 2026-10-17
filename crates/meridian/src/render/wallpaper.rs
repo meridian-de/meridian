@@ -15,6 +15,7 @@ use crate::{
     },
     scene::{self, Draw, Element, Id, Input, Sampled},
     settings::{Placement, Shading, Wallpaper},
+    user_data::ThreadBound,
     wallpaper::Picture,
 };
 
@@ -133,11 +134,7 @@ fn painted(
 fn drawn_of(output: &Output) -> &RefCell<Drawn> {
     output
         .user_data()
-        .insert_if_missing(RefCell::<Drawn>::default);
-    output
-        .user_data()
-        .get::<RefCell<Drawn>>()
-        .expect("inserted above")
+        .get_or_insert(|| ThreadBound::new(RefCell::<Drawn>::default()))
 }
 
 /// An output's wallpaper as painted for its size and place in a layout

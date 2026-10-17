@@ -67,7 +67,7 @@ impl Requests<XdgToplevelTagManagerV1> for Tags {
             return;
         };
         with_states(toplevel.wl_surface(), |states| {
-            states.data_map.insert_if_missing_threadsafe(Tag::default);
+            states.data_map.insert_if_missing(Tag::default);
             if let Some(held) = states.data_map.get::<Tag>() {
                 *held.0.lock().expect("the tag") = tag;
             }

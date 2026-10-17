@@ -4,7 +4,8 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::dispatch::Requests;
-use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial};
+use crate::serial::Serial;
+use smithay::utils::{Logical, Point, Rectangle};
 use wayland_protocols::xdg::shell::server::{
     xdg_popup::{self, XdgPopup},
     xdg_wm_base,
@@ -256,7 +257,7 @@ impl Popup {
     }
 
     fn send(&self, token: Option<u32>) -> Serial {
-        let serial = SERIAL_COUNTER.next_serial();
+        let serial = Serial::next();
         let asked = {
             let mut inner = self.inner();
             let asked = inner.asked;
@@ -290,9 +291,7 @@ impl Popup {
         }
         if parent.is_alive() {
             with_states(parent, |states| {
-                states
-                    .data_map
-                    .insert_if_missing_threadsafe(Children::default);
+                states.data_map.insert_if_missing(Children::default);
                 let children = states.data_map.get::<Children>().expect("the popups");
                 children
                     .0

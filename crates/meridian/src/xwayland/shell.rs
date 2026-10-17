@@ -75,7 +75,7 @@ impl Requests<XwaylandShellV1> for Shell {
         let first = with_states(&surface, |states| {
             states
                 .data_map
-                .insert_if_missing_threadsafe(|| Mutex::new(Association::default()))
+                .insert_if_missing(|| Mutex::new(Association::default()))
         });
         if first {
             compositor::add_pre_commit_hook(&surface, committed);

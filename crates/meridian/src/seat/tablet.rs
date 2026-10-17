@@ -6,8 +6,9 @@
 use std::path::PathBuf;
 
 use crate::dispatch::{Binds, Requests};
+use crate::serial::Serial;
 use bitflags::bitflags;
-use smithay::utils::{Logical, Point, SERIAL_COUNTER, Serial};
+use smithay::utils::{Logical, Point};
 use wayland_protocols::wp::tablet::zv2::server::{
     zwp_tablet_manager_v2::{self, ZwpTabletManagerV2},
     zwp_tablet_seat_v2::{self, ZwpTabletSeatV2},
@@ -516,7 +517,7 @@ impl State {
         if down == state.down.is_some() {
             return;
         }
-        let serial = SERIAL_COUNTER.next_serial();
+        let serial = Serial::next();
         state.down = down.then_some(serial);
         let Some(((surface, _), _)) = &state.focus else {
             return;
@@ -557,7 +558,7 @@ impl State {
         let Some(((surface, _), _)) = &state.focus else {
             return;
         };
-        let serial = SERIAL_COUNTER.next_serial();
+        let serial = Serial::next();
         serials::note(surface, serial);
         if pressed {
             state.pressed = Some((serial, surface.clone()));
@@ -579,7 +580,7 @@ impl State {
         };
         let released = std::mem::take(&mut state.buttons);
         if let Some(((surface, _), _)) = &state.focus {
-            let serial = SERIAL_COUNTER.next_serial();
+            let serial = Serial::next();
             for object in state.objects_of(surface) {
                 for &button in &released {
                     object.button(
@@ -597,7 +598,7 @@ impl State {
     }
 
     fn tool_enter(&mut self, tool: &Tool, hit: SurfaceHit) {
-        let serial = SERIAL_COUNTER.next_serial();
+        let serial = Serial::next();
         let tablets = &self.tablets;
         let Some(state) = tablets.tool(tool) else {
             return;
@@ -681,7 +682,7 @@ impl State {
             .to_i32_round();
         let others = with_states(&surface, |states| {
             let data = &states.data_map;
-            data.insert_if_missing_threadsafe(|| CursorOf(*tool));
+            data.insert_if_missing(|| CursorOf(*tool));
             if data.get::<CursorOf>().is_some_and(|of| of.0 != *tool) {
                 return true;
             }

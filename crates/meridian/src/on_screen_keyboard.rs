@@ -13,7 +13,7 @@
 //! no room and moves no window.
 
 use std::{
-    cell::Cell,
+    sync::atomic::{AtomicI32, Ordering},
     time::{Duration, Instant},
 };
 
@@ -45,14 +45,14 @@ const NEXT_FIELD: Duration = Duration::from_millis(150);
 const ROOM_SETTLES: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Default)]
-struct KeyboardRoom(Cell<i32>);
+struct KeyboardRoom(AtomicI32);
 
 /// How much of the bottom of `output` the keys take.
 pub fn keyboard_room(output: &Output) -> i32 {
     output
         .user_data()
         .get::<KeyboardRoom>()
-        .map_or(0, |room| room.0.get())
+        .map_or(0, |room| room.0.load(Ordering::Relaxed))
 }
 
 #[derive(Debug)]
@@ -113,7 +113,7 @@ fn docked(surface: &LayerSurface) -> bool {
 fn set_room(output: &Output, height: i32) {
     output.user_data().insert_if_missing(KeyboardRoom::default);
     if let Some(room) = output.user_data().get::<KeyboardRoom>() {
-        room.0.set(height);
+        room.0.store(height, Ordering::Relaxed);
     }
 }
 

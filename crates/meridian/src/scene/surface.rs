@@ -42,6 +42,7 @@ use crate::{
     shm,
     single_pixel::pixel_of,
     syncobj::{self, Release},
+    user_data::ThreadBound,
     viewporter::{self, viewport_of},
 };
 
@@ -109,6 +110,8 @@ impl View {
         Rectangle::new(rect.loc + self.src.loc.to_size().to_point(), rect.size)
     }
 }
+
+type Kept = ThreadBound<RefCell<State>>;
 
 #[derive(Debug)]
 struct State {
@@ -373,7 +376,9 @@ fn import(renderer: &mut Renderer, dmabuf: &Dmabuf) -> Result<Texture, VulkanErr
 }
 
 fn state_of(states: &SurfaceData) -> &RefCell<State> {
-    states.data_map.get_or_insert(|| RefCell::new(State::new()))
+    states
+        .data_map
+        .get_or_insert(|| Kept::new(RefCell::new(State::new())))
 }
 
 /// Takes in a surface's commit and those of the synced subsurfaces under
@@ -412,7 +417,7 @@ pub fn is_mapped(surface: &WlSurface) -> bool {
     with_states(surface, |states| {
         states
             .data_map
-            .get::<RefCell<State>>()
+            .get::<Kept>()
             .is_some_and(|state| state.borrow().kind.is_some())
     })
 }
@@ -426,7 +431,7 @@ pub fn view(surface: &WlSurface) -> Option<View> {
 pub fn view_of(states: &SurfaceData) -> Option<View> {
     states
         .data_map
-        .get::<RefCell<State>>()
+        .get::<Kept>()
         .and_then(|state| state.borrow().view)
 }
 
@@ -542,16 +547,13 @@ pub fn frame_done(surface: &WlSurface, time: Duration) {
 /// Whether what a surface shows hides all of `rect`, in its own
 /// coordinates; from its states, as a walk of its tree has them.
 pub fn hides(states: &SurfaceData, rect: Rectangle<i32, Logical>) -> bool {
-    states
-        .data_map
-        .get::<RefCell<State>>()
-        .is_some_and(|state| {
-            state
-                .borrow()
-                .opaque
-                .iter()
-                .any(|opaque| opaque.contains_rect(rect))
-        })
+    states.data_map.get::<Kept>().is_some_and(|state| {
+        state
+            .borrow()
+            .opaque
+            .iter()
+            .any(|opaque| opaque.contains_rect(rect))
+    })
 }
 
 /// Keeps a client's buffer from it until the frame drawing the element
@@ -602,7 +604,7 @@ pub fn elements(
 ) -> Vec<Element<Texture>> {
     if !surface.is_alive() {
         return with_states(surface, |states| {
-            let state = states.data_map.get::<RefCell<State>>()?;
+            let state = states.data_map.get::<Kept>()?;
             element_of(&mut state.borrow_mut(), renderer, location, scale, alpha)
                 .inspect_err(|error| warn!("a surface cannot be drawn: {error}"))
                 .ok()
@@ -617,7 +619,7 @@ pub fn elements(
         &location,
         |_, states, location| match states
             .data_map
-            .get::<RefCell<State>>()
+            .get::<Kept>()
             .and_then(|state| state.borrow().view)
         {
             Some(view) => {
@@ -626,7 +628,7 @@ pub fn elements(
             None => TraversalAction::SkipChildren,
         },
         |_, states, location| {
-            let Some(state) = states.data_map.get::<RefCell<State>>() else {
+            let Some(state) = states.data_map.get::<Kept>() else {
                 return;
             };
             let multiplier = multiplier_of(states);

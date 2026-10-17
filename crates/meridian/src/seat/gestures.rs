@@ -2,7 +2,7 @@
 //! the pointer is over, as it zooms and goes back and forth.
 
 use crate::dispatch::{Binds, Requests};
-use smithay::utils::SERIAL_COUNTER;
+use crate::serial::Serial;
 use wayland_protocols::wp::pointer_gestures::zv1::server::{
     zwp_pointer_gesture_hold_v1::{self, ZwpPointerGestureHoldV1},
     zwp_pointer_gesture_pinch_v1::{self, ZwpPointerGesturePinchV1},
@@ -54,7 +54,7 @@ impl State {
         };
         let scale = crate::compositor::client_scale_of(&surface);
         let gestures = &self.seat.gestures;
-        let serial = || -> u32 { SERIAL_COUNTER.next_serial().into() };
+        let serial = || -> u32 { Serial::next().into() };
         let millis = time.millis();
         match gesture {
             Gesture::SwipeBegin { fingers } => {

@@ -9,8 +9,8 @@ use std::{
 };
 
 use crate::dispatch::Requests;
+use crate::serial::Serial;
 use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
-use smithay::utils::{SERIAL_COUNTER, Serial};
 use wayland_protocols_misc::{
     zwp_input_method_v2::server::zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2,
     zwp_virtual_keyboard_v1::server::zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
@@ -621,7 +621,7 @@ impl State {
     pub(crate) fn tell_modifiers(&self, changed: Changed) {
         let keyboard = &self.seat.keyboard;
         if changed.modifiers && (keyboard.grab.is_some() || keyboard.typed_by.is_none()) {
-            keyboard.send_modifiers(SERIAL_COUNTER.next_serial());
+            keyboard.send_modifiers(Serial::next());
         }
     }
 
@@ -630,7 +630,7 @@ impl State {
         if keyboard.focus == focus {
             return;
         }
-        let serial = SERIAL_COUNTER.next_serial();
+        let serial = Serial::next();
         if let Some(left) = keyboard.focus.take() {
             keyboard.leave(&left, serial);
         }
@@ -662,7 +662,7 @@ impl State {
         grab.repeat_info(rate, delay);
         let modifiers = keyboard.modifiers.serialized;
         grab.modifiers(
-            SERIAL_COUNTER.next_serial().into(),
+            Serial::next().into(),
             modifiers.depressed,
             modifiers.latched,
             modifiers.locked,
@@ -802,7 +802,7 @@ impl State {
             held,
         });
         if keyboard.typed_by.as_ref() == Some(object) && keyboard.grab.is_none() {
-            keyboard.send_focus_modifiers(SERIAL_COUNTER.next_serial());
+            keyboard.send_focus_modifiers(Serial::next());
         }
         Ok(())
     }
@@ -819,7 +819,7 @@ impl State {
         pressed: bool,
     ) {
         self.seat_used();
-        let serial = SERIAL_COUNTER.next_serial();
+        let serial = Serial::next();
         let keyboard = &mut self.seat.keyboard;
         let Some(typed) = keyboard.typed_mut(object) else {
             return;
@@ -882,7 +882,7 @@ impl State {
         );
         typed.modifiers = SerializedModifiers::of(&typed.state);
         keyboard.typed_by = Some(object.clone());
-        keyboard.send_focus_modifiers(SERIAL_COUNTER.next_serial());
+        keyboard.send_focus_modifiers(Serial::next());
     }
 
     pub(super) fn virtual_keyboard_gone(&mut self, object: &ZwpVirtualKeyboardV1) {
@@ -903,7 +903,7 @@ impl State {
         if typing && let Some(focus) = &keyboard.focus {
             let time = InputTime::now().millis();
             for code in held {
-                let serial = SERIAL_COUNTER.next_serial();
+                let serial = Serial::next();
                 for wl_keyboard in keyboard.ready_keyboards_of(focus) {
                     wl_keyboard.key(serial.into(), time, code, wl_keyboard::KeyState::Released);
                 }
@@ -913,7 +913,7 @@ impl State {
         keyboard.virtuals.swap_remove(at);
         if typing {
             keyboard.typed_by = None;
-            keyboard.send_focus_modifiers(SERIAL_COUNTER.next_serial());
+            keyboard.send_focus_modifiers(Serial::next());
         }
     }
 
@@ -927,9 +927,7 @@ impl State {
         if let Some(focus) = keyboard.focus.clone()
             && wl_keyboard.id().same_client_as(&focus.id())
         {
-            let serial = keyboard
-                .last_enter
-                .unwrap_or_else(|| SERIAL_COUNTER.next_serial());
+            let serial = keyboard.last_enter.unwrap_or_else(Serial::next);
             wl_keyboard.enter(serial.into(), &focus, keyboard.entered_keys());
             keyboard.source_modifiers().send(&wl_keyboard, serial);
         }

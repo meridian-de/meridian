@@ -2,7 +2,8 @@
 //! until it is lifted, and the drag a finger holds.
 
 use crate::dispatch::Requests;
-use smithay::utils::{Logical, Point, SERIAL_COUNTER, Serial};
+use crate::serial::Serial;
+use smithay::utils::{Logical, Point};
 use wayland_server::{
     Client, DataInit, DisplayHandle, Resource,
     backend::ClientId,
@@ -82,7 +83,7 @@ impl State {
         if self.seat.touch.grab.is_some() {
             return;
         }
-        let serial = SERIAL_COUNTER.next_serial();
+        let serial = Serial::next();
         let (surface, origin) = &hit;
         let at = (location - *origin).upscale(crate::compositor::client_scale_of(surface));
         let touch = &mut self.seat.touch;
@@ -188,7 +189,7 @@ impl State {
     }
 
     fn send_touch_up(&mut self, slot: u32, surface: &WlSurface, time: InputTime) {
-        let serial = SERIAL_COUNTER.next_serial();
+        let serial = Serial::next();
         let touch = &mut self.seat.touch;
         for wl_touch in touch.touches_of(surface) {
             wl_touch.up(serial.into(), time.millis(), slot.cast_signed());

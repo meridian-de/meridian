@@ -1,6 +1,6 @@
 //! Surfaces' commits, handed on to the shell.
 
-use std::{cell::RefCell, collections::VecDeque, time::Instant};
+use std::{collections::VecDeque, sync::Mutex, time::Instant};
 
 use smithay::utils::Rectangle;
 use wayland_server::{Resource, protocol::wl_surface::WlSurface};
@@ -152,10 +152,9 @@ impl State {
                     } else {
                         "shm"
                     };
-                    let sent = states
-                        .data_map
-                        .get::<Sent>()
-                        .and_then(|sent| sent.0.borrow_mut().pop_front());
+                    let sent = states.data_map.get::<Sent>().and_then(|sent| {
+                        sent.0.lock().expect("a surface's sent commits").pop_front()
+                    });
                     brought.push((surface.clone(), size, kind, sent));
                 }
             },
@@ -202,7 +201,7 @@ impl State {
 struct Program(String);
 
 #[derive(Default)]
-struct Sent(RefCell<VecDeque<Instant>>);
+struct Sent(Mutex<VecDeque<Instant>>);
 
 /// Commits held back that are noted at most: those of a subsurface whose
 /// state waits for its parent's commit pile up past them.
@@ -222,7 +221,7 @@ fn note_sent(surface: &WlSurface) {
             if brings {
                 states.data_map.insert_if_missing(Sent::default);
                 if let Some(sent) = states.data_map.get::<Sent>() {
-                    let mut sent = sent.0.borrow_mut();
+                    let mut sent = sent.0.lock().expect("a surface's sent commits");
                     if sent.len() == SENT_KEPT {
                         sent.pop_front();
                     }

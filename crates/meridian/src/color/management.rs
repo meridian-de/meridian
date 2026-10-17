@@ -59,7 +59,7 @@ struct ShownOn(Mutex<Option<WeakOutput>>);
 
 /// Keeps `output` as the one the surface shows on most.
 pub fn shown_on(states: &SurfaceData, output: &Output) {
-    let shown = states.data_map.get_or_insert_threadsafe(ShownOn::default);
+    let shown = states.data_map.get_or_insert(ShownOn::default);
     let mut kept = shown
         .0
         .lock()
@@ -277,7 +277,7 @@ impl Requests<WpColorManagerV1> for Manager {
                 let taken = with_states(&surface, |states| {
                     states
                         .data_map
-                        .get_or_insert_threadsafe(Managed::default)
+                        .get_or_insert(Managed::default)
                         .0
                         .swap(true, Ordering::SeqCst)
                 });

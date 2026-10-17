@@ -33,9 +33,7 @@ fn in_120ths(scale: f64) -> u32 {
 /// Tells a surface the scale it is best drawn at, when that changed.
 pub fn prefer(states: &SurfaceData, scale: f64) {
     let scale = in_120ths(scale);
-    states
-        .data_map
-        .insert_if_missing_threadsafe(Preferred::default);
+    states.data_map.insert_if_missing(Preferred::default);
     let preferred = states
         .data_map
         .get::<Preferred>()

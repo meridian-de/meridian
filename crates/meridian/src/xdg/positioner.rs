@@ -4,7 +4,8 @@
 use std::sync::Mutex;
 
 use crate::dispatch::Requests;
-use smithay::utils::{Logical, Point, Rectangle, Serial, Size};
+use crate::serial::Serial;
+use smithay::utils::{Logical, Point, Rectangle, Size};
 use wayland_protocols::xdg::shell::server::xdg_positioner::{
     self, Anchor, ConstraintAdjustment, Gravity, XdgPositioner,
 };

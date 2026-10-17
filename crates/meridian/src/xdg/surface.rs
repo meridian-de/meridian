@@ -7,7 +7,8 @@ use std::sync::{
 };
 
 use crate::dispatch::Requests;
-use smithay::utils::{Logical, Rectangle, Serial};
+use crate::serial::Serial;
+use smithay::utils::{Logical, Rectangle};
 use wayland_protocols::xdg::shell::server::{
     xdg_popup::XdgPopup,
     xdg_positioner::XdgPositioner,
@@ -376,7 +377,7 @@ impl WmBase {
             return;
         }
         let first = with_states(surface, |states| {
-            let first = states.data_map.insert_if_missing_threadsafe(Marks::default);
+            let first = states.data_map.insert_if_missing(Marks::default);
             let marks = states.data_map.get::<Marks>().expect("the xdg marks");
             *marks.0.lock().expect("a surface's xdg marks") = Arc::downgrade(&shared);
             first

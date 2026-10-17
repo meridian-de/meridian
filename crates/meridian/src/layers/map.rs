@@ -22,7 +22,7 @@ pub struct LayerMap {
 
 /// The layer map of `output`.
 pub fn map_of(output: &Output) -> MutexGuard<'_, LayerMap> {
-    output.user_data().insert_if_missing_threadsafe(|| {
+    output.user_data().insert_if_missing(|| {
         Mutex::new(LayerMap {
             layers: Vec::new(),
             usable: Rectangle::from_size(output_area(output).size),

@@ -15,7 +15,8 @@ use std::{
 };
 
 use crate::dispatch::Requests;
-use smithay::utils::{Logical, Point, SERIAL_COUNTER, Serial};
+use crate::serial::Serial;
+use smithay::utils::{Logical, Point};
 use wayland_server::{
     Client, DataInit, DisplayHandle, Resource, WEnum,
     backend::ClientId,
@@ -469,7 +470,7 @@ impl State {
         let Some(session) = drags.session(id) else {
             return;
         };
-        let serial = SERIAL_COUNTER.next_serial();
+        let serial = Serial::next();
         let devices = match (&session.source, x11_window) {
             // Between X11 windows, X11 clients drag among themselves.
             (DragSource::X11(shared), Some(_)) => {
@@ -718,7 +719,7 @@ impl State {
             from,
             pressed: keep.0.clone(),
         };
-        self.hold_drag(held, start, Some(keep), SERIAL_COUNTER.next_serial());
+        self.hold_drag(held, start, Some(keep), Serial::next());
     }
 
     pub(crate) fn x11_drag_offered(&mut self, mime_types: Vec<String>, actions: &[DragAction]) {

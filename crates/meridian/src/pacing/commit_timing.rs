@@ -113,9 +113,7 @@ impl Requests<WpCommitTimerV1> for Timer {
         }
         let seconds = (u64::from(tv_sec_hi) << 32) | u64::from(tv_sec_lo);
         let set = with_states(&self.0, |states| {
-            states
-                .data_map
-                .insert_if_missing_threadsafe(Timestamp::default);
+            states.data_map.insert_if_missing(Timestamp::default);
             let timestamp = states
                 .data_map
                 .get::<Timestamp>()

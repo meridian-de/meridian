@@ -4,7 +4,8 @@
 use std::sync::{Arc, Mutex};
 
 use crate::dispatch::Requests;
-use smithay::utils::{Logical, SERIAL_COUNTER, Serial, Size};
+use crate::serial::Serial;
+use smithay::utils::{Logical, Size};
 use wayland_protocols::xdg::{
     decoration::zv1::server::zxdg_toplevel_decoration_v1::{self, Mode, ZxdgToplevelDecorationV1},
     dialog::v1::server::xdg_dialog_v1::XdgDialogV1,
@@ -249,7 +250,7 @@ impl Toplevel {
 
     /// Tells it its size and states, changed or not.
     pub fn send_configure(&self) -> Serial {
-        let serial = SERIAL_COUNTER.next_serial();
+        let serial = Serial::next();
         let (asked, first, bounds_changed, decoration) = {
             let mut inner = self.inner();
             let asked = inner.asked;

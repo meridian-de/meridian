@@ -100,7 +100,7 @@ impl Requests<WpTearingControlManagerV1> for Manager {
         let taken = with_states(&surface, |states| {
             states
                 .data_map
-                .get_or_insert_threadsafe(Controlled::default)
+                .get_or_insert(Controlled::default)
                 .0
                 .swap(true, Ordering::Relaxed)
         });

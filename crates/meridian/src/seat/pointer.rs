@@ -4,7 +4,8 @@
 use std::sync::Mutex;
 
 use crate::dispatch::Requests;
-use smithay::utils::{Logical, Point, SERIAL_COUNTER, Serial};
+use crate::serial::Serial;
+use smithay::utils::{Logical, Point};
 use wayland_server::{
     Client, DataInit, DisplayHandle, Resource,
     backend::ClientId,
@@ -361,10 +362,10 @@ impl State {
             }
             (Some((surface, origin)), old) => {
                 if let Some((old, _)) = old {
-                    leave(pointer, &old, SERIAL_COUNTER.next_serial());
+                    leave(pointer, &old, Serial::next());
                     left = Some(old);
                 }
-                let serial = SERIAL_COUNTER.next_serial();
+                let serial = Serial::next();
                 let at = (location - origin).upscale(scale);
                 for wl_pointer in pointer.pointers_of(&surface) {
                     wl_pointer.enter(serial.into(), &surface, at.x, at.y);
@@ -374,7 +375,7 @@ impl State {
                 pointer.focus = Some((surface, origin));
             }
             (None, Some((old, _))) => {
-                leave(pointer, &old, SERIAL_COUNTER.next_serial());
+                leave(pointer, &old, Serial::next());
                 pointer.last_enter = None;
                 left = Some(old);
                 self.set_cursor_image(CursorImage::Named(CursorIcon::Default));

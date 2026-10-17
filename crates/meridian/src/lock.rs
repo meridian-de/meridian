@@ -9,7 +9,8 @@ use std::{
 };
 
 use crate::dispatch::{Binds, Requests};
-use smithay::utils::{Logical, Point, SERIAL_COUNTER, Serial, Size};
+use crate::serial::Serial;
+use smithay::utils::{Logical, Point, Size};
 use wayland_protocols::ext::session_lock::v1::server::{
     ext_session_lock_manager_v1::{self, ExtSessionLockManagerV1},
     ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1},
@@ -266,7 +267,7 @@ fn configure(object: &ExtSessionLockSurfaceV1, size: Size<i32, Logical>) {
     if asked == Some(size) {
         return;
     }
-    let serial = SERIAL_COUNTER.next_serial();
+    let serial = Serial::next();
     configures.sent.push((serial, size));
     object.configure(serial.into(), size.w.unsigned_abs(), size.h.unsigned_abs());
 }
@@ -453,7 +454,7 @@ impl Requests<ExtSessionLockV1> for Lock {
                 let first = with_states(&surface, |states| {
                     let first = states
                         .data_map
-                        .insert_if_missing_threadsafe(|| LockRole(Mutex::new(object.downgrade())));
+                        .insert_if_missing(|| LockRole(Mutex::new(object.downgrade())));
                     if !first {
                         let role = states.data_map.get::<LockRole>().expect("the lock role");
                         *role.0.lock().expect("the lock role") = object.downgrade();

@@ -15,6 +15,7 @@ use std::{
 };
 
 use self::copy::{Asked, Kind};
+use crate::clock;
 use crate::{
     backend::{BufferCopy, Capture, CaptureInto, Drawn, Gpu, Seen},
     control::Image,
@@ -28,10 +29,7 @@ use calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic};
 use meridian_vulkan::Ended;
 use smithay::{
     backend::allocator::{Buffer as _, Fourcc, Modifier},
-    utils::{
-        Buffer as BufferCoords, Clock, Logical, Monotonic, Physical, Point, Rectangle, Size,
-        Transform,
-    },
+    utils::{Buffer as BufferCoords, Logical, Physical, Point, Rectangle, Size, Transform},
 };
 use tracing::warn;
 use wayland_protocols::ext::image_copy_capture::v1::server::{
@@ -329,10 +327,7 @@ fn deliver(asked: Asked, drawn: Drawn, geometry: Geometry, handle: &LoopHandle<'
 }
 
 fn monotonic(at: Instant) -> Duration {
-    let (now, clock) = (
-        Instant::now(),
-        Duration::from(Clock::<Monotonic>::new().now()),
-    );
+    let (now, clock) = (Instant::now(), clock::now());
     match at.checked_duration_since(now) {
         Some(ahead) => clock + ahead,
         None => clock.saturating_sub(now - at),

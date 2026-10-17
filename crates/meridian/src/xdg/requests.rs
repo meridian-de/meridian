@@ -1,6 +1,7 @@
 //! What windows and popups ask of the shell, and where popups go.
 
-use smithay::utils::{Logical, Point, Serial};
+use crate::serial::Serial;
+use smithay::utils::{Logical, Point};
 use wayland_protocols::xdg::{
     decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
     shell::server::xdg_toplevel::ResizeEdge,

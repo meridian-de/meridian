@@ -6,7 +6,8 @@ use std::{
 };
 
 use crate::dispatch::Requests;
-use smithay::utils::{Buffer, Logical, Point, Rectangle, Size, Transform, user_data::UserDataMap};
+use crate::user_data::UserDataMap;
+use smithay::utils::{Buffer, Logical, Point, Rectangle, Size, Transform};
 use wayland_server::{
     Client, DataInit, DisplayHandle, Resource, WEnum, Weak,
     backend::{ClientId, ObjectId},

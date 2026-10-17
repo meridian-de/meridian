@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::clock;
 use anyhow::Context;
 use calloop::{
     EventLoop, Interest, LoopHandle, Mode, PostAction, channel,
@@ -17,7 +18,7 @@ use calloop::{
     ping,
     timer::{TimeoutAction, Timer},
 };
-use smithay::utils::{Clock, Logical, Monotonic, Point};
+use smithay::utils::{Logical, Point};
 use wayland_protocols::{
     wp::{
         keyboard_shortcuts_inhibit::zv1::server::zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1,
@@ -1284,7 +1285,7 @@ impl State {
 
     fn present_unchanged(&self, output: &Output, feedback: Presented) {
         let now = Instant::now();
-        let clock = Duration::from(Clock::<Monotonic>::new().now());
+        let clock = clock::now();
         let (time, refresh, sequence) = match self.backend.next_refresh(output, now) {
             Some((at, refresh, sequence)) => {
                 (clock + at.saturating_duration_since(now), refresh, sequence)

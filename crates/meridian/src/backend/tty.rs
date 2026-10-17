@@ -60,6 +60,7 @@ use super::{
     signal,
 };
 use crate::{
+    clock,
     dmabuf::Feedback,
     night_light,
     outputs::{Mode, Output, PhysicalProperties, gamma::Ramps},
@@ -1303,7 +1304,7 @@ impl State {
             screen.shown();
             let now = Instant::now();
             screen.refreshed = if monotonic {
-                now.checked_sub(monotonic_now().saturating_sub(flip.time))
+                now.checked_sub(clock::now().saturating_sub(flip.time))
                     .unwrap_or(now)
             } else {
                 now
@@ -1336,7 +1337,7 @@ impl State {
                 let (time, flags) = if monotonic {
                     (flip.time, Kind::Vsync | Kind::HwClock | Kind::HwCompletion)
                 } else {
-                    (monotonic_now(), Kind::Vsync | Kind::HwCompletion)
+                    (clock::now(), Kind::Vsync | Kind::HwCompletion)
                 };
                 // Shown from its own buffer, the covering window is all
                 // there is to see.
@@ -1398,11 +1399,6 @@ impl Tty {
             }
         }
     }
-}
-
-fn monotonic_now() -> Duration {
-    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
-    Duration::new(now.tv_sec.cast_unsigned(), now.tv_nsec as u32)
 }
 
 fn fourccs_for(ten_bit: bool) -> &'static [u32] {

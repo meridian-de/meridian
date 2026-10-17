@@ -9,8 +9,8 @@
 
 use std::time::{Duration, Instant};
 
+use crate::clock;
 use calloop::timer::{TimeoutAction, Timer};
-use smithay::utils::{Clock, Monotonic};
 use wayland_server::{Client, Resource, protocol::wl_surface::WlSurface};
 
 use crate::compositor::{
@@ -73,7 +73,7 @@ impl State {
             } else {
                 state.refresh()
             };
-            let left = due_in(timestamp, Clock::<Monotonic>::new().now().into(), lead);
+            let left = due_in(timestamp, clock::now(), lead);
             let Some(left) = left else {
                 return;
             };

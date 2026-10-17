@@ -14,7 +14,7 @@ pub fn attach<I: Resource + Send + Sync + 'static>(surface: &WlSurface, object: 
     with_states(surface, |states| {
         states
             .data_map
-            .insert_if_missing_threadsafe(|| Given::<I>(Mutex::new(None)));
+            .insert_if_missing(|| Given::<I>(Mutex::new(None)));
         let given = states
             .data_map
             .get::<Given<I>>()

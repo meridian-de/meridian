@@ -16,8 +16,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::serial::Serial;
 use calloop::{Interest, Mode, PostAction, RegistrationToken, channel, generic::Generic};
-use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
+use smithay::utils::{Logical, Point, Size};
 use tracing::{info, warn};
 use wayland_protocols::xdg::shell::server::xdg_toplevel;
 use wayland_server::{Client, Resource, protocol::wl_surface::WlSurface};
@@ -641,7 +642,7 @@ impl State {
             return;
         };
         let Some(edge) = edge else {
-            self.start_move(id, SERIAL_COUNTER.next_serial());
+            self.start_move(id, Serial::next());
             return;
         };
         let edge = match edge {
@@ -654,7 +655,7 @@ impl State {
             Edge::TopRight => xdg_toplevel::ResizeEdge::TopRight,
             Edge::BottomRight => xdg_toplevel::ResizeEdge::BottomRight,
         };
-        self.start_resize(id, edge.into(), SERIAL_COUNTER.next_serial());
+        self.start_resize(id, edge.into(), Serial::next());
     }
 
     fn x11_activate(&mut self, window: XWindow, active: Option<XWindow>) {

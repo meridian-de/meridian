@@ -3,7 +3,8 @@
 //! until a button goes down, and the left button picks the color of the
 //! pixel under it, or the window. Any other button, or Escape, gives up.
 
-use smithay::utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER};
+use crate::serial::Serial;
+use smithay::utils::{Logical, Physical, Point, Rectangle};
 
 use crate::{
     backend::{Capture, CaptureInto},
@@ -42,11 +43,7 @@ impl State {
         }
         self.shell.pick = Some((pick, reply));
         self.shell.cursor.hold(Some(CursorIcon::Crosshair));
-        self.set_pointer_grab(
-            PointerGrab::Pick(Picking),
-            SERIAL_COUNTER.next_serial(),
-            true,
-        );
+        self.set_pointer_grab(PointerGrab::Pick(Picking), Serial::next(), true);
     }
 
     pub(crate) fn picking(&self) -> bool {

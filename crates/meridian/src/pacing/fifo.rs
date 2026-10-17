@@ -129,7 +129,7 @@ impl Requests<WpFifoManagerV1> for Manager {
             return;
         }
         let first = with_states(&surface, |states| {
-            states.data_map.insert_if_missing_threadsafe(|| Holding)
+            states.data_map.insert_if_missing(|| Holding)
         });
         if first {
             add_pre_commit_hook(&surface, hold);

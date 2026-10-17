@@ -432,7 +432,7 @@ impl Screen {
             }
         };
         slot.userdata()
-            .insert_if_missing_threadsafe(|| HostBuffer(host.buffer(&dmabuf)));
+            .insert_if_missing(|| HostBuffer(host.buffer(&dmabuf)));
         let Some(HostBuffer(buffer)) = slot.userdata().get::<HostBuffer>() else {
             return false;
         };

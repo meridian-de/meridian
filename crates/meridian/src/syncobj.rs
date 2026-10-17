@@ -210,9 +210,7 @@ impl Requests<WpLinuxDrmSyncobjManagerV1> for Manager {
                     return;
                 }
                 let first = with_states(&surface, |states| {
-                    states
-                        .data_map
-                        .insert_if_missing_threadsafe(Mutex::<Syncing>::default)
+                    states.data_map.insert_if_missing(Mutex::<Syncing>::default)
                 });
                 if first {
                     add_pre_commit_hook(&surface, check_commit);

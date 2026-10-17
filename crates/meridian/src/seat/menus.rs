@@ -3,7 +3,7 @@
 //! client's surfaces and the keyboard goes to the last of, until they are
 //! dismissed.
 
-use smithay::utils::Serial;
+use crate::serial::Serial;
 use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
 use super::{events::InputTime, pointer::PointerGrab};

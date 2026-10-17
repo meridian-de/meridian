@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
+use crate::serial::Serial;
 use calloop::timer::{TimeoutAction, Timer};
-use smithay::utils::SERIAL_COUNTER;
 use tracing::warn;
 
 use crate::{
@@ -88,7 +88,7 @@ impl State {
         if let Some(repeat) = self.shell_actions.repeat.take() {
             self.loop_handle.remove(repeat);
         }
-        let serial = SERIAL_COUNTER.next_serial();
+        let serial = Serial::next();
         let pressed = state == KeyState::Pressed;
         if pressed && origin == KeyOrigin::Local && typing_key(code) {
             self.hardware_key_pressed();

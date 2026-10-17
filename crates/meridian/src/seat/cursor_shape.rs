@@ -2,7 +2,7 @@
 //! a tablet tool over its surfaces without supplying a custom buffer.
 
 use crate::dispatch::{Binds, Requests};
-use smithay::utils::Serial;
+use crate::serial::Serial;
 use wayland_protocols::wp::{
     cursor_shape::v1::server::{
         wp_cursor_shape_device_v1::{self, Shape, WpCursorShapeDeviceV1},

@@ -3,7 +3,8 @@
 
 use std::time::{Duration, Instant};
 
-use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial};
+use crate::serial::Serial;
+use smithay::utils::{Logical, Point, Rectangle};
 use wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState;
 use wayland_server::Resource;
 
@@ -256,7 +257,7 @@ impl State {
             self.overview_button(state == ButtonState::Pressed);
             return;
         }
-        let serial = SERIAL_COUNTER.next_serial();
+        let serial = Serial::next();
         match state {
             ButtonState::Pressed if !self.seat.pointer.is_grabbed() => {
                 if self.press(button, serial) {

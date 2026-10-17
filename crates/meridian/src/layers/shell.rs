@@ -4,7 +4,8 @@
 use std::sync::{Arc, Mutex};
 
 use crate::dispatch::{Binds, Requests};
-use smithay::utils::{Logical, Rectangle, SERIAL_COUNTER, Serial, Size};
+use crate::serial::Serial;
+use smithay::utils::{Logical, Rectangle, Size};
 use wayland_protocols::xdg::shell::server::xdg_popup::XdgPopup;
 use wayland_protocols_wlr::layer_shell::v1::server::{
     zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
@@ -252,7 +253,7 @@ impl LayerSurface {
             if !due {
                 return None;
             }
-            let serial = SERIAL_COUNTER.next_serial();
+            let serial = Serial::next();
             role.configured = true;
             role.told = Some(size);
             role.sent.push(serial);
@@ -453,7 +454,7 @@ impl Requests<ZwlrLayerShellV1> for Shell {
         let first = with_states(&surface, |states| {
             let first = states
                 .data_map
-                .insert_if_missing_threadsafe(|| Role(Mutex::new(Configures::new(&object, layer))));
+                .insert_if_missing(|| Role(Mutex::new(Configures::new(&object, layer))));
             if !first {
                 let role = states.data_map.get::<Role>().expect("the layer role");
                 *role.0.lock().expect("a layer surface's role") = Configures::new(&object, layer);

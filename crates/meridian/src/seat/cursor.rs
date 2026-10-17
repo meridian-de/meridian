@@ -14,7 +14,7 @@ struct Hotspot(Mutex<Point<i32, Logical>>);
 pub fn set_hotspot(surface: &WlSurface, hotspot: Point<i32, Logical>) {
     with_states(surface, |states| {
         let data = &states.data_map;
-        data.insert_if_missing_threadsafe(Hotspot::default);
+        data.insert_if_missing(Hotspot::default);
         if let Some(held) = data.get::<Hotspot>() {
             *held.0.lock().expect("the cursor's hotspot") = hotspot;
         }

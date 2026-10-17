@@ -13,7 +13,7 @@ use std::{
 };
 
 use crate::dispatch::{Binds, Requests};
-use smithay::utils::Serial;
+use crate::serial::Serial;
 use wayland_protocols::xdg::activation::v1::server::{
     xdg_activation_token_v1::{self, XdgActivationTokenV1},
     xdg_activation_v1::{self, XdgActivationV1},
@@ -52,7 +52,7 @@ impl State {
         focused
             && keyboard
                 .last_enter()
-                .is_some_and(|entered| serial.is_no_older_than(&entered))
+                .is_some_and(|entered| serial.is_no_older_than(entered))
             && serials::sent(token, serial)
     }
 
