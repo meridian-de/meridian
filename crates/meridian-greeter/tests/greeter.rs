@@ -188,6 +188,13 @@ fn the_right_password_starts_the_desktop_picked_and_a_wrong_one_asks_again() {
     thread::sleep(Duration::from_millis(500));
     assert!(login.running(), "the login screen stays until let go");
     assert_ne!(middle(&session), desktop);
+    // Behind the curtain only the clock changes, nothing spins.
+    thread::sleep(Duration::from_secs(1));
+    let frames = compositor.frames_drawn();
+    assert!(
+        frames <= 3,
+        "{frames} frames drawn a second behind the curtain"
+    );
     dm.let_go();
     assert_eq!(login.wait().code(), Some(0), "it said {:?}", login.heard());
     wait_until("the login screen gone", || middle(&session) == desktop);

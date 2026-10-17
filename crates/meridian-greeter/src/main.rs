@@ -82,6 +82,7 @@ struct Greeter {
     monitors: RefCell<Vec<Monitor>>,
     clock: RefCell<Option<glib::SourceId>>,
     started: Cell<bool>,
+    curtained: Cell<bool>,
     /// Its terminal is in front. A login goes on only while it is, so that
     /// none waits in the background on a password or a finger meant for
     /// the session in front.
@@ -139,6 +140,7 @@ impl Greeter {
             monitors: RefCell::default(),
             clock: RefCell::default(),
             started: Cell::new(false),
+            curtained: Cell::new(false),
             shown: Cell::new(true),
             talking: Cell::new(false),
             front: RefCell::default(),
@@ -261,6 +263,7 @@ impl Greeter {
         }
         if shown {
             self.draw_curtain(false);
+            self.set_waiting(true);
             self.forget_status();
             // Who can log in, and into what, may have changed meanwhile.
             self.send(&Request::Users);
@@ -276,6 +279,7 @@ impl Greeter {
     }
 
     fn draw_curtain(&self, drawn: bool) {
+        self.curtained.set(drawn);
         for monitor in self.monitors.borrow().iter() {
             if drawn {
                 monitor.curtain.add_css_class("drawn");
@@ -383,8 +387,8 @@ impl Greeter {
             Reply::Started => {
                 self.started.set(true);
                 self.talking.set(false);
-                self.set_waiting(true);
                 self.draw_curtain(true);
+                self.set_waiting(true);
             }
         }
     }
@@ -677,6 +681,7 @@ impl Greeter {
     }
 
     fn set_waiting(&self, waiting: bool) {
+        let spinning = waiting && self.shown.get() && !self.curtained.get();
         for monitor in self.monitors.borrow().iter() {
             let Face {
                 window,
@@ -692,6 +697,8 @@ impl Greeter {
             entry.set_sensitive(!waiting);
             if waiting {
                 look::refuse(entry, false);
+            }
+            if spinning {
                 feedback.stack.set_visible_child(&feedback.spinner);
             } else if feedback.stack.visible_child().as_ref() == Some(feedback.spinner.upcast_ref())
             {

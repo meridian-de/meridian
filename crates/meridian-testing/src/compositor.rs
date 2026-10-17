@@ -226,6 +226,14 @@ impl Compositor {
         }
     }
 
+    /// How many frames drew something changed over the last second.
+    pub fn frames_drawn(&self) -> usize {
+        match self.request(Request::Performance) {
+            Response::Performance(numbers) => numbers.frames,
+            other => panic!("frame numbers: {other:?}"),
+        }
+    }
+
     /// Waits out client commits, and the frame they are drawn in.
     pub fn settle(&self) {
         self.request(Request::WaitIdle {
