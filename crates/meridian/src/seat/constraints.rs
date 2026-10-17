@@ -4,8 +4,6 @@
 
 use std::sync::Mutex;
 
-use crate::dispatch::{Binds, Requests};
-use smithay::utils::{Logical, Point};
 use wayland_protocols::wp::pointer_constraints::zv1::server::{
     zwp_confined_pointer_v1::{self, ZwpConfinedPointerV1},
     zwp_locked_pointer_v1::{self, ZwpLockedPointerV1},
@@ -17,8 +15,12 @@ use wayland_server::{
     protocol::{wl_region::WlRegion, wl_surface::WlSurface},
 };
 
-use crate::compositor::{RegionAttributes, region_of};
-use crate::state::State;
+use crate::{
+    compositor::{RegionAttributes, region_of},
+    dispatch::{Binds, Requests},
+    geometry::{Logical, Point},
+    state::State,
+};
 
 const VERSION: u32 = 1;
 

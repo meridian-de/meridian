@@ -1,13 +1,15 @@
 //! pointer-warp: a surface moving the pointer to another point of itself,
 //! as an app putting it back where it was does.
 
-use crate::dispatch::{Binds, Requests};
-use crate::serial::Serial;
-use smithay::utils::{Logical, Point};
 use wayland_protocols::wp::pointer_warp::v1::server::wp_pointer_warp_v1::{self, WpPointerWarpV1};
 use wayland_server::{Client, DataInit, DisplayHandle, New};
 
-use crate::state::State;
+use crate::{
+    dispatch::{Binds, Requests},
+    geometry::{Logical, Point},
+    serial::Serial,
+    state::State,
+};
 
 const VERSION: u32 = 1;
 

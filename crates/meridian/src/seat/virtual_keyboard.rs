@@ -5,7 +5,6 @@
 
 use std::{io, os::fd::OwnedFd};
 
-use crate::dispatch::{Binds, Requests};
 use rustix::fs::{FileType, fstat};
 use tracing::warn;
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::server::{
@@ -18,7 +17,11 @@ use wayland_server::{
 };
 
 use super::keyboard::{SerializedModifiers, xkb};
-use crate::{security::unsandboxed, state::State};
+use crate::{
+    dispatch::{Binds, Requests},
+    security::unsandboxed,
+    state::State,
+};
 
 const VERSION: u32 = 1;
 const LARGEST_KEYMAP: usize = 4 << 20;

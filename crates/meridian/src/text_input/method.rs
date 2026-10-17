@@ -2,8 +2,6 @@
 //! keys it takes while it holds the keyboard, and its popups of
 //! candidates, shown under the text cursor.
 
-use crate::dispatch::{Binds, Requests};
-use smithay::utils::{Logical, Point, Rectangle};
 use wayland_protocols_misc::zwp_input_method_v2::server::{
     zwp_input_method_keyboard_grab_v2::{self, ZwpInputMethodKeyboardGrabV2},
     zwp_input_method_manager_v2::{self, ZwpInputMethodManagerV2},
@@ -16,8 +14,10 @@ use wayland_server::{
 };
 
 use super::{Composed, Said};
-use crate::compositor::{self, Role};
 use crate::{
+    compositor::{self, Role},
+    dispatch::{Binds, Requests},
+    geometry::{Logical, Point, Rectangle},
     layers::{layer_geometry, map_of},
     render::SurfaceHit,
     scene,

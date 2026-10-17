@@ -11,11 +11,7 @@ use std::{
     sync::Arc,
 };
 
-use crate::dispatch::{Binds, Requests};
-use smithay::{
-    backend::allocator::{Buffer, dmabuf::Dmabuf},
-    utils::{Logical, Rectangle, Size},
-};
+use smithay::backend::allocator::{Buffer, dmabuf::Dmabuf};
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
 use super::{
@@ -24,6 +20,8 @@ use super::{
 };
 use crate::{
     control::Image,
+    dispatch::{Binds, Requests},
+    geometry::{Logical, Rectangle, Size},
     protocols::{
         window_boxes::{
             meridian_window_box_v1::{self, MeridianWindowBoxV1},

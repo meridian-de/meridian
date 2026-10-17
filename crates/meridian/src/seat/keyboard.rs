@@ -8,8 +8,6 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::dispatch::Requests;
-use crate::serial::Serial;
 use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
 use wayland_protocols_misc::{
     zwp_input_method_v2::server::zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2,
@@ -23,13 +21,15 @@ use wayland_server::{
         wl_surface::WlSurface,
     },
 };
+
+use crate::{dispatch::Requests, serial::Serial, state::State};
+
 pub use xkbcommon::xkb::{self, Keycode, Keysym};
 
 use super::{
     events::{InputTime, KeyState},
     serials,
 };
-use crate::state::State;
 
 static KEYMAPS: AtomicU64 = AtomicU64::new(1);
 

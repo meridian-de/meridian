@@ -1,7 +1,6 @@
 //! content-type: what a surface says it shows, still pictures, a video or
 //! a game.
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::content_type::v1::server::{
     wp_content_type_manager_v1::{self, WpContentTypeManagerV1},
     wp_content_type_v1::{self, Type, WpContentTypeV1},
@@ -10,8 +9,12 @@ use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource, WEnum, protocol::wl_surface::WlSurface,
 };
 
-use crate::compositor::{Cacheable, with_states};
-use crate::{extension::attach, state::State};
+use crate::{
+    compositor::{Cacheable, with_states},
+    dispatch::{Binds, Requests},
+    extension::attach,
+    state::State,
+};
 
 const VERSION: u32 = 1;
 

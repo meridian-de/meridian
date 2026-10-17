@@ -12,15 +12,17 @@ use input::event::{
         TipState,
     },
 };
-use smithay::utils::{Logical, Point};
 use wayland_protocols::wp::tablet::zv2::server::zwp_tablet_tool_v2::Type;
 
-use crate::seat::events::{ButtonState, InputTime};
 use crate::{
     control::{PenAction, Response},
+    geometry::{Logical, Point},
     pointer::{BTN_LEFT, BTN_MIDDLE, BTN_RIGHT},
     render::SurfaceHit,
-    seat::tablet::{Axes, Capabilities, Tablet, Tool},
+    seat::{
+        events::{ButtonState, InputTime},
+        tablet::{Axes, Capabilities, Tablet, Tool},
+    },
     state::State,
     touch::Finger,
 };

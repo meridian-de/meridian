@@ -2,17 +2,17 @@
 
 use std::{collections::VecDeque, sync::Mutex, time::Instant};
 
-use smithay::utils::Rectangle;
 use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
-use crate::compositor::{
-    BufferAssignment, SurfaceAttributes, TraversalAction, add_pre_commit_hook, get_parent,
-    is_sync_subsurface, with_states, with_surface_tree_downward,
-};
 use crate::{
     animation::{Kind, Pose},
     blackout::program,
+    compositor::{
+        BufferAssignment, SurfaceAttributes, TraversalAction, add_pre_commit_hook, get_parent,
+        is_sync_subsurface, with_states, with_surface_tree_downward,
+    },
     dmabuf::dmabuf_of,
+    geometry::Rectangle,
     glass::glass_of,
     scene,
     state::{Leaving, State},

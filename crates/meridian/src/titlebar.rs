@@ -1,12 +1,10 @@
 //! The header bar Meridian draws over windows it decorates, after libadwaita's:
 //! how it is laid out and painted, and where its buttons are.
 
-use smithay::{
-    backend::allocator::Fourcc,
-    utils::{Logical, Point, Rectangle, Size},
-};
+use smithay::backend::allocator::Fourcc;
 
 use crate::{
+    geometry::{Logical, Point, Rectangle, Size},
     scene::Pixels,
     settings::{Look, WindowButton},
 };

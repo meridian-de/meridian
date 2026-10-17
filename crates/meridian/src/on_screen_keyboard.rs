@@ -17,23 +17,23 @@ use std::{
     time::{Duration, Instant},
 };
 
-use calloop::{
-    RegistrationToken,
-    timer::{TimeoutAction, Timer},
-};
-use smithay::utils::Point;
-use wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor;
-use wayland_server::Resource;
-
 use crate::{
     animation::{Kind, Spring},
     control::{Response, Switch},
+    geometry::Point,
     layers::{Layer, LayerSurface, layer_geometry, map_of, stacked, usable_area},
     outputs::Output,
     shell::output_area,
     state::State,
     window::WindowId,
 };
+use calloop::{
+    RegistrationToken,
+    timer::{TimeoutAction, Timer},
+};
+use wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor;
+use wayland_server::Resource;
+
 use meridian_motion::Animated;
 
 /// The namespace of its layer surface.

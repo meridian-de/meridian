@@ -3,10 +3,9 @@
 
 use std::{collections::VecDeque, sync::Mutex};
 
-use crate::serial::Serial;
 use wayland_server::Resource;
 
-use crate::state::ClientState;
+use crate::{serial::Serial, state::ClientState};
 
 const KEPT: usize = 128;
 

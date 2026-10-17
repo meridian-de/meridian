@@ -1,11 +1,11 @@
 //! The selected window's title, drawn in a pill.
 
-use smithay::{
-    backend::allocator::Fourcc,
-    utils::{Logical, Size},
-};
+use smithay::backend::allocator::Fourcc;
 
-use crate::scene::{Id, Pixels};
+use crate::{
+    geometry::{Logical, Size},
+    scene::{Id, Pixels},
+};
 
 /// The title's pill: text inset, how far below the window, how wide at most.
 pub const TITLE_PAD_X: f64 = 12.0;

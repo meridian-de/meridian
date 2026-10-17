@@ -7,10 +7,12 @@
 use std::rc::Rc;
 
 use meridian_kms::{Format, Framebuffer, KmsError, Plane, Request, drm::control::crtc};
-use smithay::utils::{Physical, Rectangle};
 
 use super::screen::raw;
-use crate::scene::{Held, Id};
+use crate::{
+    geometry::{Physical, Rectangle},
+    scene::{Held, Id},
+};
 
 /// The frames a window stays fit for before it goes on a plane, at first.
 const STABLE_FRAMES: u32 = 10;

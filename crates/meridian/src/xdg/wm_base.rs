@@ -1,11 +1,13 @@
 //! `xdg_wm_base`: the global apps make their windows and popups from.
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::xdg::shell::server::xdg_wm_base::{self, XdgWmBase};
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource};
 
 use super::{positioner::Rules, surface::WmBase};
-use crate::state::State;
+use crate::{
+    dispatch::{Binds, Requests},
+    state::State,
+};
 
 const VERSION: u32 = 7;
 

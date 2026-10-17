@@ -13,14 +13,12 @@ use std::{
 use calloop::ping::Ping;
 use gdk_pixbuf::Pixbuf;
 use meridian_vulkan::{Renderer, Texture};
-use smithay::{
-    backend::allocator::Fourcc,
-    utils::{Logical, Physical, Rectangle, Scale, Size, Transform},
-};
+use smithay::backend::allocator::Fourcc;
 use tracing::warn;
 
 use super::{OutputElement, rounded::unit_space};
 use crate::{
+    geometry::{Logical, Physical, Rectangle, Scale, Size, Transform},
     icons::IconTheme,
     renderer::programs::{symbolic, titlebar},
     scene::{Draw, Element, Id, Input, Sampled},

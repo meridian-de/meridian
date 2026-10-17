@@ -1,9 +1,13 @@
 //! The pointer held by the compositor while it moves or resizes a window.
 
-use smithay::utils::{Logical, Point, Rectangle, Size};
 use wayland_protocols::xdg::shell::server::xdg_toplevel::ResizeEdge;
 
-use crate::{cursor::CursorIcon, state::State, window::WindowId};
+use crate::{
+    cursor::CursorIcon,
+    geometry::{Logical, Point, Rectangle, Size},
+    state::State,
+    window::WindowId,
+};
 
 /// The edges of a frame being dragged.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

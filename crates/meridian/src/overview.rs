@@ -14,8 +14,23 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::{
+    animation::{Animated, Kind, Motion, Pose, Spring},
+    geometry::{Logical, Point, Rectangle},
+    gestures::{Hold, rubber, snap},
+    layers::usable_area,
+    outputs::Output,
+    scene::Id,
+    seat::{
+        events::{AxisFrame, AxisSource, InputTime},
+        keyboard::Keysym,
+    },
+    shell::output_area,
+    state::{Shell, State},
+    window::{Window, WindowId, center},
+    workspaces::{WorkspaceId, Workspaces},
+};
 use glib::prelude::*;
-use smithay::utils::{Logical, Point, Rectangle};
 
 use self::layout::{CARD_RADIUS, card, inside, lay_out, lift, placed_pose, strip};
 pub use self::row::CardShown;
@@ -23,21 +38,7 @@ use self::row::View;
 use self::search::Search;
 pub(crate) use self::title::{DARK_INK, WHITE_INK, draw_title};
 pub use self::title::{TITLE_BELOW, TITLE_PAD_X, TITLE_PAD_Y, TITLE_PILL, Title};
-use crate::gestures::{Hold, rubber, snap};
-use crate::seat::events::{AxisFrame, AxisSource, InputTime};
-use crate::seat::keyboard::Keysym;
 use meridian_vulkan::Texture;
-
-use crate::{
-    animation::{Animated, Kind, Motion, Pose, Spring},
-    layers::usable_area,
-    outputs::Output,
-    scene::Id,
-    shell::output_area,
-    state::{Shell, State},
-    window::{Window, WindowId, center},
-    workspaces::{WorkspaceId, Workspaces},
-};
 
 /// How far the highlight reaches out around the selected window.
 pub const HIGHLIGHT: f64 = 5.0;

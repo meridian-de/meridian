@@ -3,8 +3,6 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::dispatch::{Binds, Requests};
-use smithay::utils::{Logical, Physical, Rectangle, Size};
 use wayland_protocols_wlr::screencopy::v1::server::{
     zwlr_screencopy_frame_v1::{self, Flags, ZwlrScreencopyFrameV1},
     zwlr_screencopy_manager_v1::{self, ZwlrScreencopyManagerV1},
@@ -15,6 +13,8 @@ use super::{SHM_FORMATS, write_into};
 use crate::{
     backend::{Capture, CaptureInto},
     control::Image,
+    dispatch::{Binds, Requests},
+    geometry::{Logical, Physical, Rectangle, Size},
     outputs::Output,
     security::unsandboxed,
     shell::output_area,

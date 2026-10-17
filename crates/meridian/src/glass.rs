@@ -4,17 +4,17 @@
 //! the renderer draws it. Apps asking for what is behind them blurred, over
 //! ext-background-effect, get plain panes of it.
 
-use crate::dispatch::{Binds, Requests};
-use smithay::utils::{Logical, Rectangle, Size};
 use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource, WEnum, backend::ClientId,
     protocol::wl_surface::WlSurface,
 };
 
-use crate::compositor::{Cacheable, RectangleKind, RegionAttributes, with_states};
 use crate::{
     background_effect::blur_region_of,
+    compositor::{Cacheable, RectangleKind, RegionAttributes, with_states},
+    dispatch::{Binds, Requests},
     extension::attach,
+    geometry::{Logical, Rectangle, Size},
     protocols::glass::{
         meridian_glass_manager_v1::{self, MeridianGlassManagerV1},
         meridian_glass_v1::{self, MeridianGlassV1},

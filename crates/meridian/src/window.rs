@@ -3,15 +3,15 @@
 use std::{cell::Cell, fmt, sync::Arc, time::Instant};
 
 use serde::{Deserialize, Serialize};
-use smithay::utils::{Logical, Point, Rectangle, Size};
 use wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState;
 use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
-use crate::compositor::{TraversalAction, with_surface_tree_downward};
 use crate::{
     animation::{Animated, Motion, Pose},
+    compositor::{TraversalAction, with_surface_tree_downward},
     control::Image,
     dmabuf::{self, Feedback},
+    geometry::{Logical, Point, Rectangle, Size},
     glass::glass_of,
     grabs::Edges,
     outputs::Output,

@@ -1,11 +1,10 @@
 //! Outputs that are only memory, drawn by the GPU through its render node:
 //! for tests, and for running where there is no display.
 
-use anyhow::{Context, anyhow};
-use meridian_vulkan::Texture;
-use smithay::utils::{Physical, Rectangle, Size, Transform};
 use std::{fs::File, os::fd::OwnedFd, time::Instant};
 
+use anyhow::{Context, anyhow};
+use meridian_vulkan::Texture;
 use tracing::info;
 
 use super::{
@@ -13,6 +12,7 @@ use super::{
     gpu::{Capture, Gpu},
 };
 use crate::{
+    geometry::{Physical, Rectangle, Size, Transform},
     outputs::{Mode, Output, PhysicalProperties, Subpixel},
     render::{glass::Panes, target::Target},
     renderer,

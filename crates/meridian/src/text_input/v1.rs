@@ -2,8 +2,6 @@
 //! speak, a field activated on a surface by the app and saying its state
 //! in commits of a serial of its own.
 
-use crate::dispatch::{Binds, Requests};
-use smithay::utils::Rectangle;
 use wayland_protocols::wp::text_input::{
     zv1::server::{
         zwp_text_input_manager_v1::{self, ZwpTextInputManagerV1},
@@ -14,7 +12,11 @@ use wayland_protocols::wp::text_input::{
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, WEnum, backend::ClientId};
 
 use super::{Field, Object, Said};
-use crate::state::State;
+use crate::{
+    dispatch::{Binds, Requests},
+    geometry::Rectangle,
+    state::State,
+};
 
 pub(super) fn create_global(display: &DisplayHandle) {
     display.create_global::<State, ZwpTextInputManagerV1, _>(1, ManagerGlobal);

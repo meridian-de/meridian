@@ -9,11 +9,11 @@
 
 use std::time::Instant;
 
-use smithay::utils::{Logical, Point, Rectangle, Size};
 use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
 use crate::{
     animation::{Animated, Spring},
+    geometry::{Logical, Point, Rectangle, Size},
     outputs::Output,
     render::CardIds,
     shell::output_area,

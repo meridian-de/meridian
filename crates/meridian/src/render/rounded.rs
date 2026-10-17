@@ -3,11 +3,11 @@
 
 use glam::{Mat3, Vec2};
 use meridian_vulkan::Texture;
-use smithay::utils::{Logical, Physical, Rectangle, Scale, Size};
 
 use super::OutputElement;
 use crate::{
     color::Conversion,
+    geometry::{Logical, Physical, Rectangle, Scale, Size},
     renderer::programs::{rounded_rect, rounded_texture, rounded_texture_converted},
     scene::{Draw, Element, Id, Image, Input, Sampled, sampling_matrix},
 };
@@ -274,7 +274,7 @@ pub fn unit_space() -> Input<Texture> {
 
 #[cfg(test)]
 mod tests {
-    use smithay::utils::{Buffer, Transform};
+    use crate::geometry::{Buffer, Transform};
 
     use super::*;
     use crate::scene::tests::Picture;

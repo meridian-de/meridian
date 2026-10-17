@@ -10,7 +10,6 @@ use std::{
     sync::Mutex,
 };
 
-use crate::dispatch::{Binds, Requests};
 use meridian_kms::{
     Card,
     drm::{
@@ -27,7 +26,11 @@ use wayland_protocols::wp::drm_lease::v1::server::{
 };
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, Weak, backend::ClientId};
 
-use crate::{security::unsandboxed, state::State};
+use crate::{
+    dispatch::{Binds, Requests},
+    security::unsandboxed,
+    state::State,
+};
 
 pub(super) struct Leases {
     display: DisplayHandle,

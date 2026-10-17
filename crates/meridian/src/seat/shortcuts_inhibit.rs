@@ -4,7 +4,6 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::server::{
     zwp_keyboard_shortcuts_inhibit_manager_v1::{self, ZwpKeyboardShortcutsInhibitManagerV1},
     zwp_keyboard_shortcuts_inhibitor_v1::{self, ZwpKeyboardShortcutsInhibitorV1},
@@ -14,7 +13,10 @@ use wayland_server::{
     protocol::wl_surface::WlSurface,
 };
 
-use crate::state::State;
+use crate::{
+    dispatch::{Binds, Requests},
+    state::State,
+};
 
 const VERSION: u32 = 1;
 

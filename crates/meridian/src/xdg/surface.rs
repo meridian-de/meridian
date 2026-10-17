@@ -6,9 +6,6 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use crate::dispatch::Requests;
-use crate::serial::Serial;
-use smithay::utils::{Logical, Rectangle};
 use wayland_protocols::xdg::shell::server::{
     xdg_popup::XdgPopup,
     xdg_positioner::XdgPositioner,
@@ -26,11 +23,16 @@ use super::{
     positioner::Rules,
     toplevel::{Toplevel, ToplevelData, ToplevelState},
 };
-use crate::compositor::{
-    BufferAssignment, Cacheable, Role, SurfaceAttributes, add_pre_commit_hook, get_role, give_role,
-    set_role_object, with_states,
+use crate::{
+    compositor::{
+        BufferAssignment, Cacheable, Role, SurfaceAttributes, add_pre_commit_hook, get_role,
+        give_role, set_role_object, with_states,
+    },
+    dispatch::Requests,
+    geometry::{Logical, Rectangle},
+    serial::Serial,
+    state::State,
 };
-use crate::state::State;
 
 #[derive(Debug, Default)]
 struct Marks(Mutex<std::sync::Weak<Shared>>);

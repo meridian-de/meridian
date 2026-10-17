@@ -12,17 +12,13 @@ use std::{
     time::Instant,
 };
 
-use smithay::utils::{Logical, Point, Rectangle, Size};
 use wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor;
 use wayland_server::protocol::wl_surface::WlSurface;
 
-pub use self::{
-    map::{LayerMap, map_of},
-    shell::{KeyboardInteractivity, Layer, LayerSurface, create_global},
-};
-use crate::compositor::{TraversalAction, with_surface_tree_downward};
 use crate::{
     animation::{Kind, Pose},
+    compositor::{TraversalAction, with_surface_tree_downward},
+    geometry::{Logical, Point, Rectangle, Size},
     glass::glass_of,
     on_screen_keyboard,
     outputs::Output,
@@ -31,6 +27,11 @@ use crate::{
     shell::output_area,
     state::{Leaving, Shell, State},
     window::Window,
+};
+
+pub use self::{
+    map::{LayerMap, map_of},
+    shell::{KeyboardInteractivity, Layer, LayerSurface, create_global},
 };
 
 /// The layers drawn over the windows, topmost first.

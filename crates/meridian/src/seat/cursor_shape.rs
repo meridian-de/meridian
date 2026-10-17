@@ -1,8 +1,6 @@
 //! cursor-shape: a client naming a cursor from the theme for the pointer or
 //! a tablet tool over its surfaces without supplying a custom buffer.
 
-use crate::dispatch::{Binds, Requests};
-use crate::serial::Serial;
 use wayland_protocols::wp::{
     cursor_shape::v1::server::{
         wp_cursor_shape_device_v1::{self, Shape, WpCursorShapeDeviceV1},
@@ -14,6 +12,8 @@ use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, WEnum, Weak
 
 use crate::{
     cursor::{CursorIcon, CursorImage},
+    dispatch::{Binds, Requests},
+    serial::Serial,
     state::State,
 };
 

@@ -11,7 +11,7 @@ use std::{
     hash::{BuildHasherDefault, Hasher},
 };
 
-use smithay::utils::{Physical, Rectangle, Size};
+use crate::geometry::{Physical, Rectangle, Size};
 
 use super::{Element, Id, Image};
 
@@ -336,7 +336,7 @@ fn shaped(mut rects: Vec<Rect>, output: Rect) -> Vec<Rect> {
 mod tests {
     use std::rc::Rc;
 
-    use smithay::utils::{Buffer, Point};
+    use crate::geometry::{Buffer, Point};
 
     use super::*;
     use crate::scene::{

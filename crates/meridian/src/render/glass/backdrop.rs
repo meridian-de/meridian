@@ -4,10 +4,10 @@
 use std::rc::Rc;
 
 use meridian_vulkan::{Renderer, Texture, VulkanError};
-use smithay::utils::{Physical, Point, Rectangle, Transform};
 
 use super::chain::Chain;
 use crate::{
+    geometry::{Physical, Point, Rectangle, Transform},
     render::OutputElement,
     renderer,
     scene::{self, History, Tracker},

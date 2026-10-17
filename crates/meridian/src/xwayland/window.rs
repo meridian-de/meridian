@@ -9,7 +9,6 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use smithay::utils::{Logical, Point, Rectangle, Size};
 use wayland_server::protocol::wl_surface::WlSurface;
 use x11rb::protocol::xproto::Window as XWindow;
 
@@ -17,7 +16,10 @@ use super::{
     Shared,
     wm::{Asked, Extents, Geometry, Properties, States, WindowType},
 };
-use crate::compositor::HookId;
+use crate::{
+    compositor::HookId,
+    geometry::{Logical, Point, Rectangle, Size},
+};
 
 #[derive(Clone)]
 pub struct X11Window(Rc<Inner>);
@@ -118,7 +120,7 @@ impl X11Window {
     }
 
     /// What the shadows its client draws around it take of it.
-    pub fn frame_extents(&self) -> smithay::utils::FrameExtents<i32, Logical> {
+    pub fn frame_extents(&self) -> crate::geometry::FrameExtents<i32, Logical> {
         let Extents {
             left,
             right,
@@ -126,7 +128,7 @@ impl X11Window {
             bottom,
         } = self.0.mirror.borrow().properties.frame_extents;
         let logical = |value: u32| self.logical(value.cast_signed()).max(0);
-        smithay::utils::FrameExtents::new(
+        crate::geometry::FrameExtents::new(
             logical(left),
             logical(right),
             logical(top),

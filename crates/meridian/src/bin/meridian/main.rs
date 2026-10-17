@@ -15,9 +15,9 @@ use meridian::{
     Config,
     config::{BackendKind, SettingsSource},
     control::{EVENT_KINDS, WindowChange},
+    geometry::{Physical, Size},
     settings::{BACKDROP, KeyboardLayout, Wallpaper},
 };
-use smithay::utils::{Physical, Size};
 use tracing_subscriber::{EnvFilter, filter::LevelFilter};
 
 /// A Wayland compositor.

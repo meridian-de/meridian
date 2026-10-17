@@ -13,7 +13,6 @@ pub mod wallpaper;
 use std::{ops::Range, time::Instant};
 
 use meridian_vulkan::{Renderer, Texture};
-use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
 use self::{
@@ -23,12 +22,13 @@ use self::{
     titlebar::{ButtonIcons, ICON_SIZE},
     wallpaper::Uploaded,
 };
-use crate::compositor::{TraversalAction, with_surface_tree_downward};
 use crate::{
     animation::Pose,
     color::{Conversion, management::SurfaceColor},
+    compositor::{TraversalAction, with_surface_tree_downward},
     cursor::{self, Cursor},
     curtain::Curtain,
+    geometry::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     glass::CardGlass,
     layers::{BELOW, Layer, LayerSurface, layer_geometry, map_of, stacked},
     lock::Locked,
@@ -85,7 +85,7 @@ impl Place {
 /// rectangles that meet still do once both are.
 pub fn edges(rect: Rectangle<f64, Physical>) -> Rectangle<i32, Physical> {
     let loc = rect.loc.to_i32_round();
-    let end = (rect.loc + rect.size.to_point()).to_i32_round::<i32>();
+    let end = (rect.loc + rect.size.to_point()).to_i32_round();
     Rectangle::new(loc, (end - loc).to_size())
 }
 
@@ -1428,8 +1428,7 @@ impl<'a> Painter<'a> {
         }
         let origin = geometry.loc;
         let scale = self.place.scale;
-        let physical =
-            |at: Point<i32, Logical>| at.to_physical_precise_round::<f64, i32>(scale).to_f64();
+        let physical = |at: Point<i32, Logical>| at.to_physical_precise_round(scale).to_f64();
         if !BELOW.contains(&layer) {
             for (popup, offset) in popups_of(surface.wl_surface()) {
                 let at = physical(origin + offset);
@@ -1449,11 +1448,7 @@ impl<'a> Painter<'a> {
         let posing = Posing {
             origin: Point::default(),
             stretch,
-            moved: self
-                .place
-                .physical(card.frame.loc)
-                .to_i32_round::<i32>()
-                .to_f64(),
+            moved: self.place.physical(card.frame.loc).to_i32_round().to_f64(),
         };
         let shape = self.place.physical_rect(card.frame);
         let radii = Radii::all(card.radius).scaled(self.place.scale.x);
@@ -1466,7 +1461,7 @@ impl<'a> Painter<'a> {
                 };
                 let origin = geometry
                     .loc
-                    .to_physical_precise_round::<f64, i32>(self.place.scale)
+                    .to_physical_precise_round(self.place.scale)
                     .to_f64();
                 let elements = self.tree(surface.wl_surface(), origin, alpha, posing);
                 let sdr = self.target.sdr;
@@ -1490,7 +1485,7 @@ impl<'a> Painter<'a> {
                 let origin = geometry.loc;
                 for (popup, offset) in popups_of(surface.wl_surface()) {
                     let at = (origin + offset)
-                        .to_physical_precise_round::<f64, i32>(self.place.scale)
+                        .to_physical_precise_round(self.place.scale)
                         .to_f64();
                     self.surface_tree(popup.wl_surface(), at, alpha);
                 }
@@ -1529,7 +1524,7 @@ impl<'a> Painter<'a> {
                 let origin = self
                     .place
                     .physical(pointer - hotspot.to_f64())
-                    .to_i32_round::<i32>()
+                    .to_i32_round()
                     .to_f64();
                 self.surface_tree(surface, origin, 1.0);
             }
@@ -1545,7 +1540,7 @@ impl<'a> Painter<'a> {
     fn drag_icon(&mut self, icon: &DragIcon, pointer: Point<f64, Logical>) {
         let place = self.place;
         let origin = (pointer - place.origin.to_f64() + icon.offset.to_f64())
-            .to_physical_precise_round::<f64, i32>(place.scale)
+            .to_physical_precise_round(place.scale)
             .to_f64();
         self.surface_tree(&icon.surface, origin, 1.0);
     }
@@ -1553,7 +1548,7 @@ impl<'a> Painter<'a> {
     fn method_popup(&mut self, surface: &WlSurface, at: Point<i32, Logical>) {
         let place = self.place;
         let origin = (at - place.origin)
-            .to_physical_precise_round::<f64, i32>(place.scale)
+            .to_physical_precise_round(place.scale)
             .to_f64();
         self.surface_tree(surface, origin, 1.0);
     }
@@ -1565,7 +1560,7 @@ impl<'a> Painter<'a> {
         // stretched to where it shows.
         let real_origin = place
             .physical(framing.real_content.loc.to_f64())
-            .to_i32_round::<i32>();
+            .to_i32_round();
         let size = framing.real_content.size;
         let posing = Posing {
             origin: real_origin.to_f64(),
@@ -1573,12 +1568,11 @@ impl<'a> Painter<'a> {
                 framing.content.size.w / f64::from(size.w.max(1)),
                 framing.content.size.h / f64::from(size.h.max(1)),
             )),
-            moved: (place.physical(framing.content.loc).to_i32_round::<i32>() - real_origin)
-                .to_f64(),
+            moved: (place.physical(framing.content.loc).to_i32_round() - real_origin).to_f64(),
         };
         let surface_origin = |offset: Point<i32, Logical>| {
             (framing.real_content.loc - place.origin + offset)
-                .to_physical_precise_round::<f64, i32>(place.scale)
+                .to_physical_precise_round(place.scale)
                 .to_f64()
         };
 

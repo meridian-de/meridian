@@ -4,7 +4,6 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::tearing_control::v1::server::{
     wp_tearing_control_manager_v1::{self, WpTearingControlManagerV1},
     wp_tearing_control_v1::{self, PresentationHint, WpTearingControlV1},
@@ -14,8 +13,9 @@ use wayland_server::{
     protocol::wl_surface::WlSurface,
 };
 
-use crate::compositor::{Cacheable, with_states};
 use crate::{
+    compositor::{Cacheable, with_states},
+    dispatch::{Binds, Requests},
     outputs::Output,
     shell::output_area,
     state::{Shell, State},

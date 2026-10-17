@@ -2,13 +2,19 @@
 //! at: `wl_surface.enter` and leave, the preferred buffer scale and transform,
 //! and wp-fractional-scale for scales between whole ones.
 
-use smithay::utils::{Logical, Rectangle};
 use wayland_server::protocol::wl_surface::WlSurface;
 
-use crate::compositor::{TraversalAction, send_surface_state, with_surface_tree_downward};
 use crate::{
-    color::management, layers::map_of, outputs::Output, scene, shell::output_area, state::State,
-    window::Window, xdg::popups_of,
+    color::management,
+    compositor::{TraversalAction, send_surface_state, with_surface_tree_downward},
+    geometry::{Logical, Rectangle},
+    layers::map_of,
+    outputs::Output,
+    scene,
+    shell::output_area,
+    state::State,
+    window::Window,
+    xdg::popups_of,
 };
 
 pub(crate) mod fractional;
@@ -98,7 +104,7 @@ impl State {
 
     pub(crate) fn output_of(
         &self,
-        point: smithay::utils::Point<f64, smithay::utils::Logical>,
+        point: crate::geometry::Point<f64, crate::geometry::Logical>,
     ) -> Option<&Output> {
         let outputs = &self.shell.outputs;
         outputs

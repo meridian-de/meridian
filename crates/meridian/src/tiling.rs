@@ -6,11 +6,11 @@
 
 use std::time::Instant;
 
-use smithay::utils::{Logical, Point, Rectangle, Size};
 use wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState;
 
 use crate::{
     animation::{Animated, Spring, mix},
+    geometry::{Logical, Point, Rectangle, Size},
     grabs::Edges,
     layers::usable_area,
     outputs::Output,

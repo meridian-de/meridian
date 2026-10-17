@@ -2,7 +2,6 @@
 //! on each display, which is shown, and ask for one to be shown. They are
 //! told on every frame of what changed since the last.
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::ext::workspace::v1::server::{
     ext_workspace_group_handle_v1::{self, ExtWorkspaceGroupHandleV1, GroupCapabilities},
     ext_workspace_handle_v1::{self, ExtWorkspaceHandleV1, WorkspaceCapabilities},
@@ -14,8 +13,12 @@ use wayland_server::{
 };
 
 use super::WorkspaceId;
-use crate::outputs::Output;
-use crate::{security::unsandboxed, state::State};
+use crate::{
+    dispatch::{Binds, Requests},
+    outputs::Output,
+    security::unsandboxed,
+    state::State,
+};
 
 const VERSION: u32 = 1;
 

@@ -11,18 +11,14 @@ mod xdg_output;
 use std::time::{Duration, Instant};
 
 use calloop::timer::{TimeoutAction, Timer};
-use smithay::utils::{Logical, Physical, Point, Rectangle, Size, Transform};
 use tracing::info;
 use wayland_protocols::wp::content_type::v1::server::wp_content_type_v1::Type;
 use wayland_server::protocol::wl_output::Transform as WlTransform;
 
-pub use self::{
-    output::{Mode, Output, PhysicalProperties, Subpixel, WeakOutput},
-    xdg_output::create_global,
-};
 use crate::{
     backend::Backend,
     content_type::content_of,
+    geometry::{Logical, Physical, Point, Rectangle, Size, Transform},
     layers::map_of,
     settings::{
         displays::{Identity, Kept, kept_in, layout_for},
@@ -31,6 +27,11 @@ use crate::{
     shell::output_area,
     state::State,
     window::{Window, WindowId, center},
+};
+
+pub use self::{
+    output::{Mode, Output, PhysicalProperties, Subpixel, WeakOutput},
+    xdg_output::create_global,
 };
 
 const DEFAULT_REFRESH: i32 = 60_000;

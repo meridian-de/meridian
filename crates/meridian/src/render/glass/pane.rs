@@ -4,9 +4,9 @@
 use std::rc::Rc;
 
 use meridian_vulkan::Texture;
-use smithay::utils::{Physical, Rectangle, Transform};
 
 use crate::{
+    geometry::{Physical, Rectangle, Transform},
     glass::Contrast,
     render::OutputElement,
     renderer::programs::glass,
@@ -97,7 +97,7 @@ impl Pane {
 /// shape is on it and how its corners round; how clear it is, and where SDR
 /// white is in its light.
 pub fn pane_params(
-    blur: smithay::utils::Size<f64, Physical>,
+    blur: crate::geometry::Size<f64, Physical>,
     origin: (f64, f64),
     size: (f64, f64),
     radii: [f64; 4],

@@ -4,14 +4,16 @@
 
 use std::sync::Mutex;
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::xdg::toplevel_tag::v1::server::xdg_toplevel_tag_manager_v1::{
     self, XdgToplevelTagManagerV1,
 };
 use wayland_server::{Client, DataInit, DisplayHandle, New, protocol::wl_surface::WlSurface};
 
-use crate::compositor::with_states;
-use crate::state::State;
+use crate::{
+    compositor::with_states,
+    dispatch::{Binds, Requests},
+    state::State,
+};
 
 const VERSION: u32 = 1;
 

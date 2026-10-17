@@ -3,9 +3,6 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::dispatch::{Binds, Requests};
-use crate::serial::Serial;
-use smithay::utils::{Logical, Rectangle, Size};
 use wayland_protocols::xdg::shell::server::xdg_popup::XdgPopup;
 use wayland_protocols_wlr::layer_shell::v1::server::{
     zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
@@ -17,12 +14,19 @@ use wayland_server::{
 };
 
 use super::has_buffer;
-use crate::compositor::{
-    BufferAssignment, Cacheable, SurfaceAttributes, add_pre_commit_hook, get_role, give_role,
-    set_role_object, with_states,
+use crate::{
+    compositor::{
+        BufferAssignment, Cacheable, SurfaceAttributes, add_pre_commit_hook, get_role, give_role,
+        set_role_object, with_states,
+    },
+    dispatch::{Binds, Requests},
+    geometry::{Logical, Rectangle, Size},
+    outputs::Output,
+    security::unsandboxed,
+    serial::Serial,
+    state::State,
+    xdg::Popup,
 };
-use crate::outputs::Output;
-use crate::{security::unsandboxed, state::State, xdg::Popup};
 
 const VERSION: u32 = 5;
 const ON_DEMAND_SINCE: u32 = 4;

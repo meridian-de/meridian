@@ -4,10 +4,9 @@
 
 use std::time::Instant;
 
-use smithay::utils::{Logical, Point, Rectangle, Size};
-
 use crate::{
     animation::Kind,
+    geometry::{Logical, Point, Rectangle, Size},
     layers::usable_area,
     state::State,
     window::{WindowId, center},

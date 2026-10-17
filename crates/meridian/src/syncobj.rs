@@ -8,7 +8,6 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use crate::dispatch::{Binds, Requests};
 use tracing::warn;
 use wayland_protocols::wp::linux_drm_syncobj::v1::server::{
     wp_linux_drm_syncobj_manager_v1::{self, WpLinuxDrmSyncobjManagerV1},
@@ -19,17 +18,19 @@ use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource, Weak, protocol::wl_surface::WlSurface,
 };
 
-pub use self::timeline::Release;
-use self::timeline::{Point, Syncobj, Wakeup};
-use crate::compositor::{
-    BufferAssignment, Cacheable, SurfaceAttributes, SurfaceData, add_destruction_hook,
-    add_pre_commit_hook, with_states,
-};
 use crate::{
+    compositor::{
+        BufferAssignment, Cacheable, SurfaceAttributes, SurfaceData, add_destruction_hook,
+        add_pre_commit_hook, with_states,
+    },
+    dispatch::{Binds, Requests},
     dmabuf::dmabuf_of,
     extension::{attach, attached},
     state::State,
 };
+
+pub use self::timeline::Release;
+use self::timeline::{Point, Syncobj, Wakeup};
 
 const VERSION: u32 = 1;
 

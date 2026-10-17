@@ -6,7 +6,7 @@
 mod support;
 
 use meridian::control::WindowInfo;
-use smithay::utils::Size;
+use meridian::geometry::Size;
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use support::{

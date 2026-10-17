@@ -2,10 +2,9 @@
 //! frame or titlebar, one finger at a time works it as the pointer would, so
 //! it moves, resizes, maximizes and closes windows the same way.
 
-use smithay::utils::{Logical, Point};
-
 use crate::{
     control::{Response, TouchAction},
+    geometry::{Logical, Point},
     pointer::BTN_LEFT,
     render::SurfaceHit,
     seat::events::{ButtonState, InputTime},

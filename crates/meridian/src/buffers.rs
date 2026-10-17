@@ -6,16 +6,9 @@
 
 use std::os::fd::OwnedFd;
 
-use crate::dispatch::Requests;
 use calloop::{EventSource, Interest};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use smithay::{
-    backend::allocator::{
-        Buffer as _,
-        dmabuf::{Dmabuf, DmabufSource},
-    },
-    utils::{Buffer, Size},
-};
+use smithay::backend::allocator::dmabuf::{Dmabuf, DmabufSource};
 use wayland_server::{
     Client, DataInit, DisplayHandle, Resource,
     protocol::{
@@ -24,13 +17,15 @@ use wayland_server::{
     },
 };
 
-use crate::compositor::{
-    Blocker, BlockerState, BufferAssignment, SurfaceAttributes, add_blocker, add_pre_commit_hook,
-    with_states,
-};
 use crate::{
     backend::Gpu,
+    compositor::{
+        Blocker, BlockerState, BufferAssignment, SurfaceAttributes, add_blocker,
+        add_pre_commit_hook, with_states,
+    },
+    dispatch::Requests,
     dmabuf::{self, dmabuf_of},
+    geometry::{Buffer, Size},
     state::State,
     syncobj,
 };
@@ -72,7 +67,7 @@ pub fn dimensions(buffer: &WlBuffer) -> Option<Size<i32, Buffer>> {
         return Some(shm.size());
     }
     if let Some(dmabuf) = dmabuf_of(buffer) {
-        return Some(dmabuf.size());
+        return Some(crate::dmabuf::dmabuf_size(dmabuf));
     }
     crate::single_pixel::pixel_of(buffer).map(|_| Size::from((1, 1)))
 }

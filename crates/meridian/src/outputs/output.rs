@@ -8,9 +8,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, Weak},
 };
 
-use crate::user_data::UserDataMap;
 use meridian_kms::drm::control::{Mode as DrmMode, ModeFlags, connector::SubPixel};
-use smithay::utils::{Logical, Physical, Point, Raw, Rectangle, Size, Transform};
 use wayland_protocols::xdg::xdg_output::zv1::server::zxdg_output_v1::ZxdgOutputV1;
 use wayland_server::{
     Client, Resource, Weak as WlWeak,
@@ -19,7 +17,11 @@ use wayland_server::{
 };
 
 use super::{wl_output, xdg_output};
-use crate::state::ClientState;
+use crate::{
+    geometry::{Logical, Physical, Point, Raw, Rectangle, Size, Transform},
+    state::ClientState,
+    user_data::UserDataMap,
+};
 
 /// A size in pixels and a refresh rate in millihertz.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

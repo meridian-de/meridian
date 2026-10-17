@@ -11,16 +11,18 @@ mod method;
 mod v1;
 mod v3;
 
-use smithay::utils::{Logical, Rectangle};
+use method::Method;
 use wayland_protocols::wp::text_input::zv3::server::zwp_text_input_v3::{
     ChangeCause, ContentHint, ContentPurpose,
 };
 use wayland_server::{DisplayHandle, Resource, backend::ObjectId, protocol::wl_surface::WlSurface};
 
-use method::Method;
-pub use method::Popup;
+use crate::{
+    geometry::{Logical, Rectangle},
+    state::State,
+};
 
-use crate::state::State;
+pub use method::Popup;
 
 /// The text fields of every app, and the input method.
 #[derive(Debug, Default)]

@@ -3,9 +3,6 @@
 
 use std::sync::Mutex;
 
-use crate::dispatch::Requests;
-use crate::serial::Serial;
-use smithay::utils::{Logical, Point};
 use wayland_server::{
     Client, DataInit, DisplayHandle, Resource,
     backend::ClientId,
@@ -21,14 +18,17 @@ use super::{
     menus::Menus,
     serials,
 };
-use crate::compositor::{Role, get_role, give_role};
 use crate::{
+    compositor::{Role, get_role, give_role},
     cursor::{CursorIcon, CursorImage},
+    dispatch::Requests,
+    geometry::{Logical, Point},
     grabs::{MoveGrab, ResizeGrab},
     picking::Picking,
     pointer::BTN_LEFT,
     render::SurfaceHit,
     selection::drag::DragGrab,
+    serial::Serial,
     state::State,
 };
 

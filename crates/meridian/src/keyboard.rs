@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use crate::serial::Serial;
 use calloop::timer::{TimeoutAction, Timer};
 use tracing::warn;
 
@@ -14,6 +13,7 @@ use crate::{
         events::{InputTime, KeyState},
         keyboard::{KeySyms, Keycode, Keysym, ModifiersState, XkbConfig, xkb},
     },
+    serial::Serial,
     settings::{Action, KeyboardLayout, Modifiers, ShellAction, Side, lower},
     state::State,
     tiling::Tile,

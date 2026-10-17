@@ -7,7 +7,6 @@
 //! theirs would block another app's. Exporting stays open to them, for a
 //! portal to attach its dialogs to their windows.
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::xdg::foreign::zv2::server::{
     zxdg_exported_v2::{self, ZxdgExportedV2},
     zxdg_exporter_v2::{self, ZxdgExporterV2},
@@ -20,6 +19,7 @@ use wayland_server::{
 };
 
 use crate::{
+    dispatch::{Binds, Requests},
     security::{unguessable_name, unsandboxed},
     state::State,
     xdg::toplevel_of,

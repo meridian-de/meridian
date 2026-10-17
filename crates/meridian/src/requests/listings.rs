@@ -1,14 +1,13 @@
 //! What is asked to be listed or started: shortcuts, window rules, input
 //! devices, programs, and displays turned dark.
 
-use crate::seat::keyboard::{Keysym, xkb};
-use input::{Device, DeviceCapability};
-
 use crate::{
     control::{DeviceInfo, Request, Response, RuleInfo, ShortcutInfo},
+    seat::keyboard::{Keysym, xkb},
     settings::{ACTION_NAMES, Modifiers, WindowRule},
     state::State,
 };
+use input::{Device, DeviceCapability};
 
 fn keys(modifiers: Modifiers, keysym: Keysym) -> String {
     [

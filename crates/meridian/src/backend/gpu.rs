@@ -17,7 +17,7 @@ use smithay::{
         },
         drm::{DrmDeviceFd, DrmNode},
     },
-    utils::{DeviceFd, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
+    utils::DeviceFd,
 };
 use wayland_server::protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface};
 
@@ -25,6 +25,7 @@ use crate::{
     capture::write_into,
     control::Image,
     dmabuf::{Feedback, dmabuf_of},
+    geometry::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     outputs::Output,
     picking::{Pick, pixel_under},
     render::{

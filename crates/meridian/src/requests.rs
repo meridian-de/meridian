@@ -6,11 +6,8 @@ pub(crate) use self::listings::device_info;
 
 use std::time::{Duration, Instant};
 
-use smithay::utils::{Physical, Rectangle};
 use wayland_server::Resource;
 
-use crate::seat::events::{Axis, AxisFrame, AxisSource, ButtonState, InputTime};
-use crate::seat::keyboard::{Keysym, xkb};
 use crate::{
     backend::{Backend, Capture, CaptureInto},
     content_type::{self, content_of},
@@ -19,11 +16,16 @@ use crate::{
         Request, Response, Shot, Switch, WindowChange, WindowInfo, WindowMatch, WorkspaceInfo,
         WorkspaceTarget,
     },
+    geometry::{Physical, Rectangle},
     gestures::Gesture,
     keyboard::KeyOrigin,
     layers::{KeyboardInteractivity, Layer, layer_geometry, map_of, usable_area},
     overview::Overview,
     picking::Pick,
+    seat::{
+        events::{Axis, AxisFrame, AxisSource, ButtonState, InputTime},
+        keyboard::{Keysym, xkb},
+    },
     security::sandbox_of,
     shell::output_area,
     state::State,

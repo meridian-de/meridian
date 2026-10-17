@@ -1,7 +1,6 @@
 //! ext-foreign-toplevel-list: every window as a handle with its title, its
 //! app id and an identifier that is its own for as long as it is mapped.
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::ext::foreign_toplevel_list::v1::server::{
     ext_foreign_toplevel_handle_v1::{self, ExtForeignToplevelHandleV1},
     ext_foreign_toplevel_list_v1::{self, ExtForeignToplevelListV1},
@@ -10,6 +9,7 @@ use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::Cl
 
 use super::management::Toplevel;
 use crate::{
+    dispatch::{Binds, Requests},
     security::{unguessable_name, unsandboxed},
     state::State,
     window::WindowId,

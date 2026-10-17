@@ -8,10 +8,10 @@ use std::{cell::RefCell, thread};
 
 use calloop::{LoopHandle, channel};
 use gio::prelude::*;
-use smithay::utils::{Logical, Point, Size, Transform};
 use tracing::{debug, info, warn};
 
 use crate::{
+    geometry::{Logical, Point, Size, Transform},
     outputs::{Change, Output, Setting},
     session,
     state::State,

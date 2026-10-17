@@ -2,10 +2,10 @@
 //! take and whether maximized, then, as it maps, its workspace, place, and
 //! how it is kept; and to the windows open when the rules change.
 
-use smithay::utils::{Logical, Point, Size};
 use wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode;
 
 use crate::{
+    geometry::{Logical, Point, Size},
     layers::usable_area,
     settings::{WindowRule, WorkspaceCount},
     state::State,

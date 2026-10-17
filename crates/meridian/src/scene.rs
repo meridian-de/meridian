@@ -21,7 +21,8 @@ use std::{
 };
 
 use meridian_vulkan::{Params, Shader};
-use smithay::utils::{Buffer, Physical, Point, Rectangle, Size, Transform};
+
+use crate::geometry::{Buffer, Physical, Point, Rectangle, Size, Transform};
 
 pub use damage::{Drawn, Tracker};
 pub(crate) use draw::{affine, instances, projection, sampling_matrix, texture_matrix};

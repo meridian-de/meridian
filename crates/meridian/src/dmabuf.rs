@@ -9,7 +9,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use crate::dispatch::{Binds, Requests};
 use meridian_vulkan::DmabufFormat;
 use rustix::fs::{MemfdFlags, SealFlags, SeekFrom, fcntl_add_seals, memfd_create, seek};
 use smithay::backend::allocator::{
@@ -26,8 +25,13 @@ use wayland_server::{
     protocol::wl_buffer::{self, WlBuffer},
 };
 
-use crate::compositor::{SurfaceData, with_states};
-use crate::{buffers::Refused, state::State};
+use crate::{
+    buffers::Refused,
+    compositor::{SurfaceData, with_states},
+    dispatch::{Binds, Requests},
+    geometry::{Buffer, Size},
+    state::State,
+};
 
 const VERSION: u32 = 6;
 const SAMPLING_SINCE: u32 = 6;
@@ -250,6 +254,12 @@ struct GpuBuffer(Dmabuf);
 /// The dmabuf a buffer on the GPU is, if `buffer` is one.
 pub fn dmabuf_of(buffer: &WlBuffer) -> Option<&Dmabuf> {
     buffer.data::<GpuBuffer>().map(|buffer| &buffer.0)
+}
+
+/// The size of `dmabuf`'s first plane.
+pub fn dmabuf_size(dmabuf: &Dmabuf) -> Size<i32, Buffer> {
+    let size = smithay::backend::allocator::Buffer::size(dmabuf);
+    Size::new(size.w, size.h)
 }
 
 impl Requests<WlBuffer> for GpuBuffer {

@@ -13,9 +13,7 @@ use std::{
     },
 };
 
-use crate::dispatch::{Binds, Requests};
 use meridian_vulkan::{Pixels, Row, VulkanError};
-use smithay::utils::{Buffer, Size};
 use tracing::warn;
 use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource, WEnum,
@@ -26,7 +24,12 @@ use wayland_server::{
     },
 };
 
-use crate::{buffers::Refused, state::State};
+use crate::{
+    buffers::Refused,
+    dispatch::{Binds, Requests},
+    geometry::{Buffer, Size},
+    state::State,
+};
 
 const VERSION: u32 = 2;
 

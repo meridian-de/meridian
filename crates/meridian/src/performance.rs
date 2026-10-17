@@ -11,13 +11,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::{
-    backend::allocator::Fourcc,
-    utils::{Logical, Size},
-};
+use smithay::backend::allocator::Fourcc;
 
 use crate::{
     control::FrameNumbers,
+    geometry::{Logical, Size},
     overview::{DARK_INK, WHITE_INK},
     render::shadow::SliceIds,
     scene::{Id, Pixels},

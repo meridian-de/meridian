@@ -1,13 +1,13 @@
 //! Where windows and workspaces go in the overview: rows of windows spread
 //! over an area, and the strip of workspaces.
 
-use smithay::utils::{Logical, Point, Rectangle, Size};
-
-use super::HIGHLIGHT;
 use crate::{
     animation::Pose,
+    geometry::{Logical, Point, Rectangle, Size},
     window::{WindowId, center},
 };
+
+use super::HIGHLIGHT;
 
 pub(super) const MARGIN: i32 = 48;
 pub(super) const GAP: f64 = 32.0;
@@ -62,7 +62,7 @@ pub(super) fn card(
 }
 
 pub(super) fn inside(card: Rectangle<f64, Logical>) -> Rectangle<i32, Logical> {
-    let card = card.to_i32_round::<i32>();
+    let card = card.to_i32_round();
     Rectangle::new(
         card.loc + Point::from((CARD_PADDING, CARD_PADDING)),
         (
@@ -468,7 +468,7 @@ mod tests {
     fn windows_spread_inside_the_card_short_of_its_edge() {
         let card = Rectangle::new((100.0, 60.0).into(), (700.0, 450.0).into());
         let area = inside(card);
-        assert!(card.to_i32_round::<i32>().contains_rect(area));
+        assert!(card.to_i32_round().contains_rect(area));
         assert_eq!(area.loc, (100 + CARD_PADDING, 60 + CARD_PADDING).into());
     }
 }

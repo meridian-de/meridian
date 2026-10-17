@@ -1,6 +1,5 @@
 //! xdg-decoration: whether Meridian or the app draws a window's frame.
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::xdg::decoration::zv1::server::{
     zxdg_decoration_manager_v1::{self, ZxdgDecorationManagerV1},
     zxdg_toplevel_decoration_v1::{self, Mode, ZxdgToplevelDecorationV1},
@@ -8,7 +7,10 @@ use wayland_protocols::xdg::decoration::zv1::server::{
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, WEnum, backend::ClientId};
 
 use super::Toplevel;
-use crate::state::State;
+use crate::{
+    dispatch::{Binds, Requests},
+    state::State,
+};
 
 const VERSION: u32 = 2;
 

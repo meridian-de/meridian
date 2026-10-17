@@ -8,7 +8,6 @@ use std::{
     os::{fd::AsFd, unix::net::UnixStream},
 };
 
-use crate::dispatch::{Binds, Requests};
 use calloop::{PostAction, RegistrationToken};
 use reis::{
     calloop::{EisRequestSource, EisRequestSourceEvent},
@@ -16,16 +15,17 @@ use reis::{
     enumflags2::BitFlags,
     request::{Connection, Device, DeviceCapability, EisRequest, Seat},
 };
-use smithay::utils::{Logical, Point, Rectangle};
 use wayland_server::{Client, DataInit, DisplayHandle, New, WEnum, backend::ClientId};
 
-use crate::seat::events::{AxisFrame, InputTime};
 use crate::{
+    dispatch::{Binds, Requests},
     eis::keymap,
+    geometry::{Logical, Point, Rectangle},
     protocols::input_capture::{
         meridian_input_capture_session_v1::{self, MeridianInputCaptureSessionV1},
         meridian_input_capture_v1::{self, Capability, MeridianInputCaptureV1},
     },
+    seat::events::{AxisFrame, InputTime},
     security::unsandboxed,
     shell::output_area,
     state::State,

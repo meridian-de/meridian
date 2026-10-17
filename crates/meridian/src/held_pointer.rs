@@ -4,17 +4,17 @@
 //! asked, until it is used no more. A surface the pointer is over can also
 //! move it to another point of itself.
 
-use crate::serial::Serial;
-use smithay::utils::{Logical, Point};
 use wayland_server::protocol::wl_surface::WlSurface;
 
-use crate::compositor::{RegionAttributes, get_parent};
 use crate::{
+    compositor::{RegionAttributes, get_parent},
+    geometry::{Logical, Point},
     render::SurfaceHit,
     seat::{
         constraints::{Constraint, Object},
         events::InputTime,
     },
+    serial::Serial,
     state::State,
 };
 

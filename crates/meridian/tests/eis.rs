@@ -6,7 +6,7 @@
 mod support;
 
 use meridian::config::BackendKind;
-use smithay::utils::Size;
+use meridian::geometry::Size;
 
 use support::{
     Heard, Session, Solid,

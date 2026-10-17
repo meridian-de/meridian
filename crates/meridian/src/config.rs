@@ -1,8 +1,9 @@
 use std::{ffi::OsString, path::PathBuf};
 
-use smithay::utils::{Physical, Size};
-
-use crate::settings::{Desktop, KeyboardLayout, Wallpaper};
+use crate::{
+    geometry::{Physical, Size},
+    settings::{Desktop, KeyboardLayout, Wallpaper},
+};
 
 /// How Meridian is started: where it draws, and what it runs.
 #[derive(Debug, Clone)]

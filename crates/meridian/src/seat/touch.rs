@@ -1,9 +1,6 @@
 //! Touch: each finger on the surface it came down on, wherever it goes,
 //! until it is lifted, and the drag a finger holds.
 
-use crate::dispatch::Requests;
-use crate::serial::Serial;
-use smithay::utils::{Logical, Point};
 use wayland_server::{
     Client, DataInit, DisplayHandle, Resource,
     backend::ClientId,
@@ -14,7 +11,14 @@ use wayland_server::{
 };
 
 use super::{events::InputTime, serials};
-use crate::{render::SurfaceHit, selection::drag::DragGrab, state::State};
+use crate::{
+    dispatch::Requests,
+    geometry::{Logical, Point},
+    render::SurfaceHit,
+    selection::drag::DragGrab,
+    serial::Serial,
+    state::State,
+};
 
 /// The first finger down while no other was, for as long as a finger is
 /// down: a client may begin a drag with its serial.

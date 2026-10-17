@@ -6,12 +6,11 @@
 
 use std::time::{Duration, Instant};
 
-use smithay::utils::Transform;
-
 use meridian_vulkan::Texture;
 
 use crate::{
     animation::{Animated, Spring},
+    geometry::Transform,
     outputs::Output,
     render::glass::Panes,
     scene::Id,

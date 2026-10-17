@@ -3,7 +3,6 @@
 
 use std::{sync::Mutex, time::Duration};
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::commit_timing::v1::server::{
     wp_commit_timer_v1::{self, WpCommitTimerV1},
     wp_commit_timing_manager_v1::{self, WpCommitTimingManagerV1},
@@ -12,8 +11,12 @@ use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
 };
 
-use crate::compositor::{SurfaceData, with_states};
-use crate::{extension::attach, state::State};
+use crate::{
+    compositor::{SurfaceData, with_states},
+    dispatch::{Binds, Requests},
+    extension::attach,
+    state::State,
+};
 
 const VERSION: u32 = 1;
 

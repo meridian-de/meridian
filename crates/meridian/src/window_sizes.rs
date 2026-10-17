@@ -7,10 +7,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use smithay::utils::{Logical, Size};
-
 use crate::{
     disk::Disk,
+    geometry::{Logical, Size},
     layers::usable_area,
     state::State,
     window::{Window, WindowId},

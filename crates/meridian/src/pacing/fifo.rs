@@ -1,7 +1,6 @@
 //! fifo: a content update held back until the one before it was on screen
 //! for a refresh, as games presenting in FIFO mode ask.
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::fifo::v1::server::{
     wp_fifo_manager_v1::{self, WpFifoManagerV1},
     wp_fifo_v1::{self, WpFifoV1},
@@ -10,11 +9,15 @@ use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
 };
 
-use crate::compositor::{
-    Barrier, Cacheable, SurfaceData, add_blocker, add_pre_commit_hook, is_sync_subsurface,
-    with_states,
+use crate::{
+    compositor::{
+        Barrier, Cacheable, SurfaceData, add_blocker, add_pre_commit_hook, is_sync_subsurface,
+        with_states,
+    },
+    dispatch::{Binds, Requests},
+    extension::attach,
+    state::State,
 };
-use crate::{extension::attach, state::State};
 
 const VERSION: u32 = 1;
 

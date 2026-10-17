@@ -1,15 +1,18 @@
 //! wlr-output-power-management: displays turned dark and lit again, staying
 //! in the layout all the while. Any input lights them all.
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols_wlr::output_power_management::v1::server::{
     zwlr_output_power_manager_v1::{self, ZwlrOutputPowerManagerV1},
     zwlr_output_power_v1::{self, Mode, ZwlrOutputPowerV1},
 };
 use wayland_server::{Client, DataInit, DisplayHandle, New, WEnum, backend::ClientId};
 
-use crate::outputs::Output;
-use crate::{security::unsandboxed, state::State};
+use crate::{
+    dispatch::{Binds, Requests},
+    outputs::Output,
+    security::unsandboxed,
+    state::State,
+};
 
 #[derive(Debug, Default)]
 pub struct PowerManagement {

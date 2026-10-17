@@ -4,8 +4,6 @@
 
 use std::sync::Mutex;
 
-use crate::dispatch::{Binds, Requests};
-use smithay::utils::{Logical, Point};
 use wayland_protocols::xdg::{
     shell::server::xdg_toplevel::XdgToplevel,
     toplevel_drag::v1::server::{
@@ -18,7 +16,12 @@ use wayland_server::{
     protocol::wl_data_source::WlDataSource,
 };
 
-use crate::{state::State, window::WindowId};
+use crate::{
+    dispatch::{Binds, Requests},
+    geometry::{Logical, Point},
+    state::State,
+    window::WindowId,
+};
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, XdgToplevelDragManagerV1, _>(1, ManagerGlobal);

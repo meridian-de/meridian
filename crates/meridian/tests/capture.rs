@@ -4,13 +4,13 @@ use std::{thread, time::Duration};
 
 use wayland_client::protocol::wl_shm;
 
+use meridian::geometry::Size;
 use meridian::{
     WindowId,
     config::BackendKind,
     control::{Image, Request, Switch},
     settings::WindowRule,
 };
-use smithay::utils::Size;
 
 use support::{
     BACKGROUND, Session, Solid,

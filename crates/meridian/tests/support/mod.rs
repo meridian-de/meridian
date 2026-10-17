@@ -59,6 +59,7 @@ use std::{
     time::Duration,
 };
 
+use meridian::geometry::Size;
 use meridian::{
     Config, Instance, WindowId,
     control::{
@@ -66,7 +67,6 @@ use meridian::{
     },
     settings::Desktop,
 };
-use smithay::utils::Size;
 
 pub use self::{
     heard::Heard,

@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::primary_selection::zv1::server::{
     zwp_primary_selection_device_manager_v1::{self, ZwpPrimarySelectionDeviceManagerV1},
     zwp_primary_selection_device_v1::{self, ZwpPrimarySelectionDeviceV1},
@@ -13,7 +12,12 @@ use wayland_protocols::wp::primary_selection::zv1::server::{
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
 use super::{Holder, Offered, SelectionOffer, Slot};
-use crate::{seat::serials, state::State, xwayland::wm::Selection};
+use crate::{
+    dispatch::{Binds, Requests},
+    seat::serials,
+    state::State,
+    xwayland::wm::Selection,
+};
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, ZwpPrimarySelectionDeviceManagerV1, _>(1, ManagerGlobal);

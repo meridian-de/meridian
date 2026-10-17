@@ -3,8 +3,6 @@
 
 use std::sync::Mutex;
 
-use crate::dispatch::{Binds, Requests};
-use smithay::utils::{Logical, Point, Transform};
 use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource,
     backend::{ClientId, GlobalId, ObjectId},
@@ -12,7 +10,11 @@ use wayland_server::{
 };
 
 use super::output::{Inner, Mode, Output, Subpixel, WeakOutput, client_scale};
-use crate::state::State;
+use crate::{
+    dispatch::{Binds, Requests},
+    geometry::{Logical, Point, Transform},
+    state::State,
+};
 
 const VERSION: u32 = 4;
 

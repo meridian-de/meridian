@@ -3,21 +3,19 @@
 
 use std::time::Instant;
 
-use smithay::utils::{Logical, Point, Rectangle, Size};
 use wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState;
 use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
-use crate::compositor::{
-    BufferAssignment, SurfaceAttributes, add_destruction_hook, add_pre_commit_hook, with_states,
-};
 use crate::{
     animation::{Animated, Kind, Pose, Spring},
+    compositor::{
+        BufferAssignment, SurfaceAttributes, add_destruction_hook, add_pre_commit_hook, with_states,
+    },
     control::WindowChange,
+    geometry::{Logical, Point, Rectangle, Size},
     layers::{self, KeyboardInteractivity, area_above_keys, usable_area},
     outputs::Output,
-    render::SurfaceHit,
-    render::lamp::Lamp,
-    render::snapshot::Reshaped,
+    render::{SurfaceHit, lamp::Lamp, snapshot::Reshaped},
     scene,
     settings::{MinimizeEffect, TileGaps, WindowButton},
     state::{Closing, State},

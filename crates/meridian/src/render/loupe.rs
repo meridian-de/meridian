@@ -4,7 +4,6 @@
 //! there larger in a pill with a card's rim and shadow.
 
 use meridian_vulkan::{Renderer, Texture, VulkanError};
-use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 
 use super::{
     Assets, CardIds, OutputElement,
@@ -14,6 +13,7 @@ use super::{
     whole,
 };
 use crate::{
+    geometry::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     glass::CardGlass,
     renderer::{self, programs::loupe},
     scene::{self, Draw, Element, Id, Input},

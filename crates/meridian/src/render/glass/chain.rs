@@ -3,12 +3,10 @@
 //! about doubles how far the blur reaches.
 
 use meridian_vulkan::{Renderer, Texture, VulkanError};
-use smithay::{
-    backend::allocator::Fourcc,
-    utils::{Physical, Rectangle, Size},
-};
+use smithay::backend::allocator::Fourcc;
 
 use crate::{
+    geometry::{Physical, Rectangle, Size},
     renderer::{
         self,
         programs::{blur_down, blur_first, blur_up},

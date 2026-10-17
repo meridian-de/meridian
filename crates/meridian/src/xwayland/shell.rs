@@ -4,7 +4,6 @@
 
 use std::sync::Mutex;
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::xwayland::shell::v1::server::{
     xwayland_shell_v1::{self, XwaylandShellV1},
     xwayland_surface_v1::{self, XwaylandSurfaceV1},
@@ -13,8 +12,11 @@ use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
 };
 
-use crate::compositor::{self, Role, with_states};
-use crate::state::{ClientState, State};
+use crate::{
+    compositor::{self, Role, with_states},
+    dispatch::{Binds, Requests},
+    state::{ClientState, State},
+};
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, XwaylandShellV1, _>(1, ShellGlobal);

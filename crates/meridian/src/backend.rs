@@ -14,15 +14,10 @@ use std::{
 };
 
 use anyhow::bail;
-use smithay::utils::{Physical, Size};
-
-pub use gpu::{BufferCopy, Capture, CaptureInto, Drawn, Gpu, Seen};
-use headless::Headless;
-use nested::Nested;
-use tty::Tty;
 
 use crate::{
     dmabuf::Feedback,
+    geometry::{Physical, Size},
     outputs::{Mode, Output, gamma::Ramps},
     presentation::{Presented, Refresh},
     render::target::Target,
@@ -30,6 +25,11 @@ use crate::{
     settings::Input,
     state::Shell,
 };
+
+pub use gpu::{BufferCopy, Capture, CaptureInto, Drawn, Gpu, Seen};
+use headless::Headless;
+use nested::Nested;
+use tty::Tty;
 
 pub enum Backend {
     Headless(Box<Headless>),

@@ -5,9 +5,6 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use crate::dispatch::Requests;
-use crate::user_data::UserDataMap;
-use smithay::utils::{Buffer, Logical, Point, Rectangle, Size, Transform};
 use wayland_server::{
     Client, DataInit, DisplayHandle, Resource, WEnum, Weak,
     backend::{ClientId, ObjectId},
@@ -26,7 +23,12 @@ use super::{
     subsurface::{self, Stack},
     transaction::{Blocker, Transaction},
 };
-use crate::state::State;
+use crate::{
+    dispatch::Requests,
+    geometry::{Buffer, Logical, Point, Rectangle, Size, Transform},
+    state::State,
+    user_data::UserDataMap,
+};
 
 type PreCommit = dyn Fn(&mut State, &WlSurface) + Send + Sync;
 type Destruction = dyn Fn(&mut State, &WlSurface) + Send + Sync;

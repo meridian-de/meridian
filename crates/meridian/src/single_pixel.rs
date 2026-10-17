@@ -1,7 +1,6 @@
 //! single-pixel-buffer: buffers of one color, shown at a size of their
 //! client's choosing.
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::single_pixel_buffer::v1::server::wp_single_pixel_buffer_manager_v1::{
     self, WpSinglePixelBufferManagerV1,
 };
@@ -10,7 +9,10 @@ use wayland_server::{
     protocol::wl_buffer::{self, WlBuffer},
 };
 
-use crate::state::State;
+use crate::{
+    dispatch::{Binds, Requests},
+    state::State,
+};
 
 const VERSION: u32 = 1;
 

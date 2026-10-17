@@ -1,8 +1,6 @@
 //! viewporter: the part of its buffer a surface shows, and the size it
 //! shows it at.
 
-use crate::dispatch::{Binds, Requests};
-use smithay::utils::{Logical, Rectangle, Size};
 use wayland_protocols::wp::viewporter::server::{
     wp_viewport::{self, WpViewport},
     wp_viewporter::{self, WpViewporter},
@@ -11,9 +9,11 @@ use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
 };
 
-use crate::compositor::{Cacheable, SurfaceData, with_states};
 use crate::{
+    compositor::{Cacheable, SurfaceData, with_states},
+    dispatch::{Binds, Requests},
     extension::{attach, attached},
+    geometry::{Logical, Rectangle, Size},
     state::State,
 };
 

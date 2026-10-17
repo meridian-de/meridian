@@ -6,15 +6,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub use cursor_icon::CursorIcon;
-use smithay::{
-    backend::allocator::Fourcc,
-    utils::{Logical, Point},
+use crate::{
+    geometry::{Logical, Point},
+    scene::Pixels,
 };
+
+pub use cursor_icon::CursorIcon;
+use smithay::backend::allocator::Fourcc;
 use tracing::warn;
 use wayland_server::protocol::wl_surface::WlSurface;
-
-use crate::scene::Pixels;
 
 /// How large the cursor is when nothing says otherwise.
 const SIZE: u32 = 24;

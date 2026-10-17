@@ -1,8 +1,6 @@
 //! text-input-v3: what toolkits speak, a text field told when its surface
 //! has the keyboard and saying its state in commits.
 
-use crate::dispatch::{Binds, Requests};
-use smithay::utils::Rectangle;
 use wayland_protocols::wp::text_input::zv3::server::{
     zwp_text_input_manager_v3::{self, ZwpTextInputManagerV3},
     zwp_text_input_v3::{self, ChangeCause, ContentHint, ContentPurpose, ZwpTextInputV3},
@@ -10,7 +8,11 @@ use wayland_protocols::wp::text_input::zv3::server::{
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
 use super::{Field, Object, Said};
-use crate::state::State;
+use crate::{
+    dispatch::{Binds, Requests},
+    geometry::Rectangle,
+    state::State,
+};
 
 pub(super) fn create_global(display: &DisplayHandle) {
     display.create_global::<State, ZwpTextInputManagerV3, _>(1, ManagerGlobal);

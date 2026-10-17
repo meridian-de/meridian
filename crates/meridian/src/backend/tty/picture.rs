@@ -99,7 +99,7 @@ pub(super) fn drew(elements: &[OutputElement]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use smithay::utils::Rectangle;
+    use crate::geometry::Rectangle;
 
     use super::*;
     use crate::scene::{Draw, Element, Id};

@@ -4,9 +4,9 @@
 use std::{cell::RefCell, rc::Rc};
 
 use meridian_vulkan::{Renderer, Texture, VulkanError};
-use smithay::utils::{Buffer, Logical, Size, Transform};
 
 use super::Id;
+use crate::geometry::{Buffer, Logical, Size, Transform};
 
 /// A picture of straight rows of pixels, `scale` of them to each logical
 /// pixel. A changed picture is a new one.

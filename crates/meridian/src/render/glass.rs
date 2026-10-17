@@ -10,7 +10,6 @@ mod pane;
 use std::{collections::HashMap, time::Instant};
 
 use meridian_vulkan::{Renderer, Texture, VulkanError};
-use smithay::utils::{Logical, Physical, Point, Rectangle, Size};
 use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
 use self::{
@@ -20,6 +19,7 @@ use self::{
 };
 use super::{OutputElement, target::Target};
 use crate::{
+    geometry::{Logical, Physical, Point, Rectangle, Size},
     glass::{CardGlass, Contrast, Glass, glass_of},
     layers::map_of,
     outputs::Output,
@@ -246,7 +246,7 @@ fn glaze(
     let key = elements[index].id;
     let Some(bounds) = placed
         .iter()
-        .map(|shape| shape.extent().to_i32_up::<i32>())
+        .map(|shape| shape.extent().to_i32_up())
         .reduce(Rectangle::merge)
     else {
         return 0;

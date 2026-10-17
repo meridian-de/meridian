@@ -3,9 +3,6 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::dispatch::Requests;
-use crate::serial::Serial;
-use smithay::utils::{Logical, Size};
 use wayland_protocols::xdg::{
     decoration::zv1::server::zxdg_toplevel_decoration_v1::{self, Mode, ZxdgToplevelDecorationV1},
     dialog::v1::server::xdg_dialog_v1::XdgDialogV1,
@@ -17,7 +14,12 @@ use wayland_server::{
 };
 
 use super::surface::{Acked, Configures, Shared, committed, is_role_object, xdg_of};
-use crate::state::State;
+use crate::{
+    dispatch::Requests,
+    geometry::{Logical, Size},
+    serial::Serial,
+    state::State,
+};
 
 /// The states a toplevel is told it is in, by their numbers on the wire.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

@@ -10,7 +10,6 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::color_management::v1::server::{
     wp_color_management_output_v1::{self, WpColorManagementOutputV1},
     wp_color_management_surface_feedback_v1::{self, WpColorManagementSurfaceFeedbackV1},
@@ -26,9 +25,13 @@ use wayland_server::{
 };
 
 use super::{Description, Luminances, NamedPrimaries, OUTPUT, Primaries, TransferFunction};
-use crate::compositor::{Cacheable, SurfaceData, with_states};
-use crate::outputs::{Output, WeakOutput};
-use crate::{render::target::Target, state::State};
+use crate::{
+    compositor::{Cacheable, SurfaceData, with_states},
+    dispatch::{Binds, Requests},
+    outputs::{Output, WeakOutput},
+    render::target::Target,
+    state::State,
+};
 
 const VERSION: u32 = 2;
 

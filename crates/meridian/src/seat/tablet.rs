@@ -5,10 +5,7 @@
 
 use std::path::PathBuf;
 
-use crate::dispatch::{Binds, Requests};
-use crate::serial::Serial;
 use bitflags::bitflags;
-use smithay::utils::{Logical, Point};
 use wayland_protocols::wp::tablet::zv2::server::{
     zwp_tablet_manager_v2::{self, ZwpTabletManagerV2},
     zwp_tablet_seat_v2::{self, ZwpTabletSeatV2},
@@ -22,9 +19,16 @@ use wayland_server::{
 };
 
 use super::{cursor, serials};
-use crate::compositor::{Role, get_role, give_role, with_states};
-use crate::seat::events::{ButtonState, InputTime};
-use crate::{cursor::CursorImage, render::SurfaceHit, state::State};
+use crate::{
+    compositor::{Role, get_role, give_role, with_states},
+    cursor::CursorImage,
+    dispatch::{Binds, Requests},
+    geometry::{Logical, Point},
+    render::SurfaceHit,
+    seat::events::{ButtonState, InputTime},
+    serial::Serial,
+    state::State,
+};
 
 const VERSION: u32 = 1;
 const NORMALIZED: f64 = 65535.0;

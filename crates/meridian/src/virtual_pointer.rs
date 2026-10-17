@@ -3,17 +3,21 @@
 
 use std::sync::Mutex;
 
-use crate::dispatch::{Binds, Requests};
-use smithay::utils::{Logical, Point, Rectangle};
 use wayland_protocols_wlr::virtual_pointer::v1::server::{
     zwlr_virtual_pointer_manager_v1::{self, ZwlrVirtualPointerManagerV1},
     zwlr_virtual_pointer_v1::{self, ZwlrVirtualPointerV1},
 };
 use wayland_server::{Client, DataInit, DisplayHandle, New, WEnum, protocol::wl_pointer};
 
-use crate::outputs::Output;
-use crate::seat::events::{Axis, AxisFrame, AxisSource, ButtonState, InputTime};
-use crate::{security::unsandboxed, shell::output_area, state::State};
+use crate::{
+    dispatch::{Binds, Requests},
+    geometry::{Logical, Point, Rectangle},
+    outputs::Output,
+    seat::events::{Axis, AxisFrame, AxisSource, ButtonState, InputTime},
+    security::unsandboxed,
+    shell::output_area,
+    state::State,
+};
 
 const VERSION: u32 = 2;
 

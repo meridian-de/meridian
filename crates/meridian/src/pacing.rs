@@ -9,16 +9,21 @@
 
 use std::time::{Duration, Instant};
 
-use crate::clock;
 use calloop::timer::{TimeoutAction, Timer};
 use wayland_server::{Client, Resource, protocol::wl_surface::WlSurface};
 
-use crate::compositor::{
-    Barrier, SurfaceAttributes, TraversalAction, add_blocker, add_pre_commit_hook, get_parent,
-    with_states, with_surface_tree_downward,
+use crate::{
+    clock,
+    compositor::{
+        Barrier, SurfaceAttributes, TraversalAction, add_blocker, add_pre_commit_hook, get_parent,
+        with_states, with_surface_tree_downward,
+    },
+    layers::map_of,
+    outputs::Output,
+    presentation::Presented,
+    state::State,
+    window::WindowId,
 };
-use crate::outputs::Output;
-use crate::{layers::map_of, presentation::Presented, state::State, window::WindowId};
 
 pub(crate) mod commit_timing;
 pub(crate) mod fifo;

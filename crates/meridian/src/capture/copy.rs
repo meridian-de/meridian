@@ -10,8 +10,6 @@ use std::{
     time::Duration,
 };
 
-use crate::dispatch::{Binds, Requests};
-use smithay::utils::{Buffer as BufferCoords, Rectangle, Transform};
 use wayland_protocols::ext::image_copy_capture::v1::server::{
     ext_image_copy_capture_cursor_session_v1::{self, ExtImageCopyCaptureCursorSessionV1},
     ext_image_copy_capture_frame_v1::{self, ExtImageCopyCaptureFrameV1, FailureReason},
@@ -24,7 +22,12 @@ use wayland_server::{
 };
 
 use super::sources::target_of;
-use crate::{security::unsandboxed, state::State};
+use crate::{
+    dispatch::{Binds, Requests},
+    geometry::{Buffer as BufferCoords, Rectangle, Transform},
+    security::unsandboxed,
+    state::State,
+};
 
 const VERSION: u32 = 1;
 

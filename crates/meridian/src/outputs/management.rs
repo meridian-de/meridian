@@ -4,8 +4,6 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::dispatch::{Binds, Requests};
-use smithay::utils::{Logical, Point, Transform};
 use wayland_protocols_wlr::output_management::v1::server::{
     zwlr_output_configuration_head_v1::{self, ZwlrOutputConfigurationHeadV1},
     zwlr_output_configuration_v1::{self, ZwlrOutputConfigurationV1},
@@ -16,8 +14,14 @@ use wayland_protocols_wlr::output_management::v1::server::{
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, WEnum, backend::ClientId};
 
 use super::{Change, Setting};
-use crate::outputs::{Mode, Output};
-use crate::{security::unsandboxed, shell::output_area, state::State};
+use crate::{
+    dispatch::{Binds, Requests},
+    geometry::{Logical, Point, Transform},
+    outputs::{Mode, Output},
+    security::unsandboxed,
+    shell::output_area,
+    state::State,
+};
 
 const VERSION: u32 = 4;
 

@@ -8,7 +8,6 @@ use std::{
     os::{fd::AsFd, unix::net::UnixStream},
 };
 
-use crate::dispatch::{Binds, Requests};
 use calloop::{PostAction, RegistrationToken};
 use reis::{
     calloop::{EisRequestSource, EisRequestSourceEvent},
@@ -16,17 +15,20 @@ use reis::{
     enumflags2::BitFlags,
     request::{Connection, Device as EisDevice, DeviceCapability, EisRequest, Seat},
 };
-use smithay::utils::{Logical, Point, Rectangle};
 use wayland_server::{Client, DataInit, DisplayHandle, New, WEnum};
 
-use crate::seat::events::{Axis, AxisFrame, AxisSource, ButtonState, InputTime, KeyState};
-use crate::seat::keyboard::{Keycode, KeymapFile, Keysym};
 use crate::{
     control::KeyAction,
+    dispatch::{Binds, Requests},
+    geometry::{Logical, Point, Rectangle},
     keyboard::KeyOrigin,
     protocols::eis::{
         meridian_eis_session_v1::{self, MeridianEisSessionV1},
         meridian_eis_v1::{self, Capability, MeridianEisV1},
+    },
+    seat::{
+        events::{Axis, AxisFrame, AxisSource, ButtonState, InputTime, KeyState},
+        keyboard::{Keycode, KeymapFile, Keysym},
     },
     security::unsandboxed,
     shell::output_area,

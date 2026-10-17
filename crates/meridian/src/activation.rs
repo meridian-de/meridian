@@ -12,15 +12,19 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::dispatch::{Binds, Requests};
-use crate::serial::Serial;
 use wayland_protocols::xdg::activation::v1::server::{
     xdg_activation_token_v1::{self, XdgActivationTokenV1},
     xdg_activation_v1::{self, XdgActivationV1},
 };
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource};
 
-use crate::{seat::serials, security::unguessable_name, state::State};
+use crate::{
+    dispatch::{Binds, Requests},
+    seat::serials,
+    security::unguessable_name,
+    serial::Serial,
+    state::State,
+};
 
 const VERSION: u32 = 1;
 const TOKEN_LIFETIME: Duration = Duration::from_secs(10);

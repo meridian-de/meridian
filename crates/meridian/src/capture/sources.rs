@@ -2,7 +2,6 @@
 //! named by an object a client makes from its `wl_output` or from its handle
 //! in the toplevel list.
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::ext::image_capture_source::v1::server::{
     ext_foreign_toplevel_image_capture_source_manager_v1::{
         self, ExtForeignToplevelImageCaptureSourceManagerV1,
@@ -13,8 +12,12 @@ use wayland_protocols::ext::image_capture_source::v1::server::{
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource};
 
 use super::Target;
-use crate::outputs::Output;
-use crate::{security::unsandboxed, state::State};
+use crate::{
+    dispatch::{Binds, Requests},
+    outputs::Output,
+    security::unsandboxed,
+    state::State,
+};
 
 const VERSION: u32 = 1;
 

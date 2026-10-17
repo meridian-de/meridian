@@ -4,10 +4,9 @@
 
 use std::time::{Duration, Instant};
 
-use smithay::utils::{Logical, Point, Rectangle};
-
 use crate::{
     animation::{Animated, Spring},
+    geometry::{Logical, Point, Rectangle},
     outputs::Output,
     render::CardIds,
     scene::Id,

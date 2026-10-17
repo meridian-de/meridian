@@ -5,9 +5,13 @@
 //! parent. A dialog another app made the parent of through xdg-foreign, as
 //! a portal's is, counts as modal.
 
-use smithay::utils::{Logical, Point, Rectangle, Size};
-
-use crate::{WindowId, layers::usable_area, state::State, window::Window};
+use crate::{
+    WindowId,
+    geometry::{Logical, Point, Rectangle, Size},
+    layers::usable_area,
+    state::State,
+    window::Window,
+};
 
 /// Where a dialog of `size` goes over a parent framed by `parent`: centered
 /// on what shows of the parent in `area`, and inside `area` along each way

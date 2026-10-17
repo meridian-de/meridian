@@ -3,8 +3,6 @@
 
 use std::time::Duration;
 
-use crate::clock;
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::presentation_time::server::{
     wp_presentation::{self, WpPresentation},
     wp_presentation_feedback::{self, Kind, WpPresentationFeedback},
@@ -13,9 +11,13 @@ use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource, Weak, protocol::wl_surface::WlSurface,
 };
 
-use crate::compositor::{Cacheable, TraversalAction, with_states, with_surface_tree_downward};
-use crate::outputs::{Output, WeakOutput};
-use crate::state::State;
+use crate::{
+    clock,
+    compositor::{Cacheable, TraversalAction, with_states, with_surface_tree_downward},
+    dispatch::{Binds, Requests},
+    outputs::{Output, WeakOutput},
+    state::State,
+};
 
 const VERSION: u32 = 2;
 const VARIABLE_SINCE: u32 = 2;

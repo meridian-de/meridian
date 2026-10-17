@@ -6,9 +6,9 @@ use glam::{Affine2, Mat3, Vec2};
 use meridian_vulkan::{
     self as vulkan, Ended, Params, Renderer, Shader, Standard, Texture, VulkanError,
 };
-use smithay::utils::{Buffer, Physical, Rectangle, Size, Transform};
 
 use super::{Draw, Drawn, Element, Image, Input, Sampled, Tracker};
+use crate::geometry::{Buffer, Physical, Point, Rectangle, Size, Transform};
 
 impl Image for Texture {
     fn same(&self, other: &Self) -> bool {
@@ -227,12 +227,38 @@ pub(crate) fn sampling_matrix<T: Image>(sampled: &Sampled<T>, dst: Size<i32, Phy
 }
 
 pub(crate) fn projection(size: Size<i32, Physical>, transform: Transform) -> Mat3 {
-    let (w, h) = (size.w as f32, size.h as f32);
-    let ortho = Affine2::from_cols_array(&[2.0 / w, 0.0, 0.0, -2.0 / h, -1.0, 1.0]);
-    let flip180 = Affine2::from_cols_array(&[1.0, 0.0, 0.0, -1.0, 0.0, 0.0]);
     // The output's transform turns its buffer into what it shows; drawing
     // goes the other way.
-    Mat3::from(flip180 * transform.invert().matrix() * ortho)
+    let undo = transform.invert();
+    let shown = size.to_f64();
+    let to_buffer = |x: f64, y: f64| {
+        let point = undo.transform_point_in(Point::new(x, y), &shown);
+        Vec2::new(point.x as f32, point.y as f32)
+    };
+    let origin = to_buffer(0.0, 0.0);
+    let into_buffer = Affine2::from_cols(
+        to_buffer(1.0, 0.0) - origin,
+        to_buffer(0.0, 1.0) - origin,
+        origin,
+    );
+    let buffer = undo.transform_size(shown);
+    let (w, h) = (buffer.w as f32, buffer.h as f32);
+    let into_clip = Affine2::from_cols_array(&[2.0 / w, 0.0, 0.0, 2.0 / h, -1.0, -1.0]);
+    Mat3::from(into_clip * into_buffer)
+}
+
+fn turn(transform: Transform) -> Affine2 {
+    let columns = match transform {
+        Transform::Normal => [1.0, 0.0, 0.0, 1.0],
+        Transform::_90 => [0.0, -1.0, 1.0, 0.0],
+        Transform::_180 => [-1.0, 0.0, 0.0, -1.0],
+        Transform::_270 => [0.0, 1.0, -1.0, 0.0],
+        Transform::Flipped => [-1.0, 0.0, 0.0, 1.0],
+        Transform::Flipped90 => [0.0, 1.0, 1.0, 0.0],
+        Transform::Flipped180 => [1.0, 0.0, 0.0, -1.0],
+        Transform::Flipped270 => [0.0, -1.0, -1.0, 0.0],
+    };
+    Affine2::from_cols_array(&[columns[0], columns[1], columns[2], columns[3], 0.0, 0.0])
 }
 
 pub(crate) fn texture_matrix(
@@ -257,7 +283,7 @@ pub(crate) fn texture_matrix(
         (1.0 / f64::from(texture.h)) as f32,
     )) * Affine2::from_translation(Vec2::new(src.loc.x as f32, src.loc.y as f32))
         * Affine2::from_translation(translation)
-        * transform.matrix()
+        * turn(transform)
         * Affine2::from_scale(Vec2::new(scale.x as f32, scale.y as f32));
     Mat3::from(matrix)
 }
@@ -301,6 +327,29 @@ mod tests {
         scene::{Id, Tracker, tests::rect},
     };
     use meridian_vulkan::{Device, Params as _, Region, Renderer};
+
+    #[test]
+    fn the_projection_undoes_the_output_transform_as_geometry_does() {
+        let shown = Size::<i32, Physical>::new(4, 3);
+        for transform in Transform::ALL {
+            let buffer = transform.transform_size(shown);
+            let projection = projection(shown, transform);
+            for (x, y) in [(0, 0), (4, 0), (0, 3), (4, 3), (1, 2)] {
+                let clip = projection * glam::Vec3::new(x as f32, y as f32, 1.0);
+                let there = transform
+                    .invert()
+                    .transform_point_in(Point::new(x, y), &shown);
+                let expected = glam::Vec2::new(
+                    2.0 * there.x as f32 / buffer.w as f32 - 1.0,
+                    2.0 * there.y as f32 / buffer.h as f32 - 1.0,
+                );
+                assert!(
+                    clip.truncate().abs_diff_eq(expected, 1e-6),
+                    "{transform:?} at {x}, {y}: {clip} for {expected}"
+                );
+            }
+        }
+    }
 
     const ABGR: u32 = u32::from_le_bytes(*b"AB24");
     const SIZE: (i32, i32) = (64, 48);

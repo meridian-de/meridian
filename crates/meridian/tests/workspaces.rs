@@ -5,6 +5,7 @@
 
 mod support;
 
+use meridian::geometry::Size;
 use meridian::{
     config::BackendKind,
     control::{
@@ -13,7 +14,6 @@ use meridian::{
     },
     settings::WorkspaceCount,
 };
-use smithay::utils::Size;
 
 use support::{
     BACKGROUND, Session, Solid, close_to,

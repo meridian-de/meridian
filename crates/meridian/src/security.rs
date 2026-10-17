@@ -12,7 +12,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use crate::dispatch::{Binds, Requests};
 use calloop::{Interest, Mode, PostAction, generic::Generic};
 use rustix::{
     net::{
@@ -30,6 +29,7 @@ use wayland_server::{Client, DataInit, DisplayHandle, New, Resource};
 
 use crate::{
     control::Sandbox,
+    dispatch::{Binds, Requests},
     state::{ClientState, Counted, State},
 };
 

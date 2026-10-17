@@ -1,7 +1,6 @@
 //! alpha-modifier: a surface drawn more see-through than its pixels say, as
 //! players fade their controls.
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::alpha_modifier::v1::server::{
     wp_alpha_modifier_surface_v1::{self, WpAlphaModifierSurfaceV1},
     wp_alpha_modifier_v1::{self, WpAlphaModifierV1},
@@ -10,8 +9,12 @@ use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
 };
 
-use crate::compositor::{Cacheable, SurfaceData, with_states};
-use crate::{extension::attach, state::State};
+use crate::{
+    compositor::{Cacheable, SurfaceData, with_states},
+    dispatch::{Binds, Requests},
+    extension::attach,
+    state::State,
+};
 
 const VERSION: u32 = 1;
 

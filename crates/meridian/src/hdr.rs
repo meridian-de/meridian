@@ -2,11 +2,11 @@
 //! it, for display settings. From version 2 the same of 10 bits a color
 //! channel, from version 3 how bright a display in HDR is drawn at most.
 
-use crate::dispatch::{Binds, Requests};
 use tracing::{info, warn};
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
 use crate::{
+    dispatch::{Binds, Requests},
     outputs::Output,
     protocols::hdr::{
         meridian_hdr_display_v1::{self, MeridianHdrDisplayV1},

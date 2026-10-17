@@ -1,8 +1,6 @@
 //! relative-pointer: how far the pointer moved, accelerated and not, for
 //! the app it is over, as games read it whether or not it can move.
 
-use crate::dispatch::{Binds, Requests};
-use smithay::utils::{Logical, Point};
 use wayland_protocols::wp::relative_pointer::zv1::server::{
     zwp_relative_pointer_manager_v1::{self, ZwpRelativePointerManagerV1},
     zwp_relative_pointer_v1::{self, ZwpRelativePointerV1},
@@ -10,7 +8,12 @@ use wayland_protocols::wp::relative_pointer::zv1::server::{
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
 use super::{events::InputTime, pointer::PointerGrab};
-use crate::{render::SurfaceHit, state::State};
+use crate::{
+    dispatch::{Binds, Requests},
+    geometry::{Logical, Point},
+    render::SurfaceHit,
+    state::State,
+};
 
 const VERSION: u32 = 1;
 

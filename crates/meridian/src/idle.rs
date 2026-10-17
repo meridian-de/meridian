@@ -8,7 +8,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::{
     ext::idle_notify::v1::server::{
         ext_idle_notification_v1::{self, ExtIdleNotificationV1},
@@ -24,8 +23,9 @@ use wayland_server::{
     protocol::wl_surface::WlSurface,
 };
 
-use crate::compositor::get_parent;
 use crate::{
+    compositor::get_parent,
+    dispatch::{Binds, Requests},
     layers::{has_buffer, map_of},
     security::unsandboxed,
     state::State,

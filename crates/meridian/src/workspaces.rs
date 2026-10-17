@@ -7,11 +7,10 @@ mod list;
 
 use std::time::Instant;
 
-use crate::seat::events::InputTime;
-
 use crate::{
     animation::{Animated, Spring},
     outputs::{Output, carried},
+    seat::events::InputTime,
     settings::{WorkspaceCount, WorkspaceTarget},
     shell::output_area,
     state::State,

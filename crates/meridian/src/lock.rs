@@ -8,9 +8,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::dispatch::{Binds, Requests};
-use crate::serial::Serial;
-use smithay::utils::{Logical, Point, Size};
 use wayland_protocols::ext::session_lock::v1::server::{
     ext_session_lock_manager_v1::{self, ExtSessionLockManagerV1},
     ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1},
@@ -21,19 +18,22 @@ use wayland_server::{
     protocol::wl_surface::WlSurface,
 };
 
-use crate::compositor::{
-    BufferAssignment, SurfaceAttributes, add_pre_commit_hook, get_role, give_role, set_role_object,
-    with_states,
-};
-use crate::seat::events::InputTime;
 use crate::{
     animation::{Animated, Spring},
+    compositor::{
+        BufferAssignment, SurfaceAttributes, add_pre_commit_hook, get_role, give_role,
+        set_role_object, with_states,
+    },
     curtain::Curtain,
+    dispatch::{Binds, Requests},
+    geometry::{Logical, Point, Size},
     layers::has_buffer,
     outputs::Output,
     render::SurfaceHit,
     scene::{self, Id},
+    seat::events::InputTime,
     security::unsandboxed,
+    serial::Serial,
     shell::output_area,
     state::State,
 };

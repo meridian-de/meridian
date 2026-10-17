@@ -7,10 +7,10 @@ use std::time::Instant;
 use glib::prelude::*;
 
 use super::Overview;
-use crate::seat::keyboard::Keysym;
 use crate::{
     animation::{Animated, Spring},
     control::{Response, SearchSignal},
+    seat::keyboard::Keysym,
     state::State,
 };
 

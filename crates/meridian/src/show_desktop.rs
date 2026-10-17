@@ -4,10 +4,9 @@
 
 use std::time::Instant;
 
-use smithay::utils::{Logical, Rectangle};
-
 use crate::{
     animation::{Kind, Pose},
+    geometry::{Logical, Rectangle},
     layers::{BELOW, KeyboardInteractivity, map_of, stacked},
     shell::output_area,
     state::State,

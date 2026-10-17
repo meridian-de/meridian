@@ -3,14 +3,16 @@
 
 use std::sync::{Mutex, MutexGuard};
 
-use smithay::utils::{Logical, Point, Rectangle, Size};
 use wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor;
 use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
 use super::shell::{Layer, LayerSurface};
-use crate::compositor::{TraversalAction, with_surface_tree_downward};
-use crate::outputs::Output;
-use crate::shell::output_area;
+use crate::{
+    compositor::{TraversalAction, with_surface_tree_downward},
+    geometry::{Logical, Point, Rectangle, Size},
+    outputs::Output,
+    shell::output_area,
+};
 
 /// The layer surfaces of an output, in the order they came, and what of it
 /// their zones leave.

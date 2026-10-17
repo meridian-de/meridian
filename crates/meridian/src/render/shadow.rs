@@ -7,13 +7,11 @@
 use std::{cell::RefCell, collections::HashMap};
 
 use meridian_vulkan::{Renderer, Texture, VulkanError};
-use smithay::{
-    backend::allocator::Fourcc,
-    utils::{Buffer, Logical, Point, Rectangle, Scale, Transform},
-};
+use smithay::backend::allocator::Fourcc;
 
 use super::OutputElement;
 use crate::{
+    geometry::{Buffer, Logical, Point, Rectangle, Scale, Transform},
     renderer::{
         self,
         programs::{shadow, shadow_blur, shadow_shape},

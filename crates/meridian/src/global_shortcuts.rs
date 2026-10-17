@@ -2,15 +2,15 @@
 //! the global shortcuts portal, which tells the app it bound them for
 //! when they are pressed, whatever window has the keyboard.
 
-use crate::dispatch::{Binds, Requests};
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
-use crate::seat::keyboard::{Keycode, Keysym};
 use crate::{
+    dispatch::{Binds, Requests},
     protocols::shortcuts::{
         meridian_shortcut_v1::{self, MeridianShortcutV1},
         meridian_shortcuts_v1::{self, MeridianShortcutsV1},
     },
+    seat::keyboard::{Keycode, Keysym},
     security::unsandboxed,
     settings::{Modifiers, parse_accelerator},
     state::State,

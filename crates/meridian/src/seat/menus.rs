@@ -3,12 +3,12 @@
 //! client's surfaces and the keyboard goes to the last of, until they are
 //! dismissed.
 
-use crate::serial::Serial;
 use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
 use super::{events::InputTime, pointer::PointerGrab};
 use crate::{
     layers::KeyboardInteractivity,
+    serial::Serial,
     state::State,
     xdg::{Popup, popup_of},
 };

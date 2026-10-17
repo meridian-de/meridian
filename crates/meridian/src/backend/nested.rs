@@ -15,7 +15,7 @@ use smithay::{
         },
         drm::DrmDeviceFd,
     },
-    utils::{DeviceFd, Logical, Physical, Point, Size, Transform},
+    utils::DeviceFd,
 };
 use tracing::{info, warn};
 use wayland_client::{
@@ -57,15 +57,18 @@ use super::{
     Backend,
     gpu::{Capture, Gpu},
 };
-use crate::seat::events::{
-    Axis, AxisFrame, AxisRelativeDirection, AxisSource, ButtonState, InputTime, KeyState,
-};
-use crate::seat::keyboard::Keycode;
 use crate::{
+    geometry::{Logical, Physical, Point, Size, Transform},
     keyboard::KeyOrigin,
     outputs::{Change, Mode, Output, PhysicalProperties, Setting, Subpixel},
     render::{OutputElement, glass::Panes, target::Target},
     scene::{self, Tracker},
+    seat::{
+        events::{
+            Axis, AxisFrame, AxisRelativeDirection, AxisSource, ButtonState, InputTime, KeyState,
+        },
+        keyboard::Keycode,
+    },
     shell::output_area,
     state::{Shell, State},
 };

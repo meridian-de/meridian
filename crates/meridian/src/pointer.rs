@@ -3,13 +3,12 @@
 
 use std::time::{Duration, Instant};
 
-use crate::serial::Serial;
-use smithay::utils::{Logical, Point, Rectangle};
 use wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState;
 use wayland_server::Resource;
 
 use crate::{
     animation::Spring,
+    geometry::{Logical, Point, Rectangle},
     grabs::{Edges, Following, MoveGrab, ResizeGrab},
     held_pointer::Hold,
     keyboard::SuperTap,
@@ -20,6 +19,7 @@ use crate::{
         menus::Menus,
         pointer::PointerGrab,
     },
+    serial::Serial,
     settings::WindowButton,
     shell::output_area,
     state::State,

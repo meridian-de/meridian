@@ -16,22 +16,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::serial::Serial;
 use calloop::{Interest, Mode, PostAction, RegistrationToken, channel, generic::Generic};
-use smithay::utils::{Logical, Point, Size};
 use tracing::{info, warn};
 use wayland_protocols::xdg::shell::server::xdg_toplevel;
 use wayland_server::{Client, Resource, protocol::wl_surface::WlSurface};
 use x11rb::protocol::xproto::Window as XWindow;
 
-use crate::compositor::{self, RectangleKind, RegionAttributes, SurfaceAttributes};
 use crate::{
+    compositor::{self, RectangleKind, RegionAttributes, SurfaceAttributes},
     control::{Image, WindowChange},
     cursor::CursorIcon,
+    geometry::{Logical, Point, Size},
     outputs::Output,
     render::SurfaceHit,
     scene,
     seat::pointer::PointerGrab,
+    serial::Serial,
     shell::output_area,
     state::{ClientState, Shell, State},
     window::{Window, WindowId},

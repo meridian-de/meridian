@@ -4,10 +4,10 @@
 use std::{cell::RefCell, sync::Arc};
 
 use meridian_vulkan::{Renderer, Texture, VulkanError};
-use smithay::utils::{Buffer, Logical, Physical, Rectangle, Scale, Size, Transform};
 
 use super::{OutputElement, whole};
 use crate::{
+    geometry::{Buffer, Logical, Physical, Rectangle, Scale, Size, Transform},
     outputs::Output,
     renderer::{
         self,

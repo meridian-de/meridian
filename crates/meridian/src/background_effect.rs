@@ -1,7 +1,6 @@
 //! ext-background-effect: what is behind a surface blurred within a region
 //! of it, as an app asks; the glass renderer draws it as plain panes.
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::ext::background_effect::v1::server::{
     ext_background_effect_manager_v1::{self, Capability, ExtBackgroundEffectManagerV1},
     ext_background_effect_surface_v1::{self, ExtBackgroundEffectSurfaceV1},
@@ -10,8 +9,12 @@ use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
 };
 
-use crate::compositor::{Cacheable, RegionAttributes, SurfaceData, region_of, with_states};
-use crate::{extension::attach, state::State};
+use crate::{
+    compositor::{Cacheable, RegionAttributes, SurfaceData, region_of, with_states},
+    dispatch::{Binds, Requests},
+    extension::attach,
+    state::State,
+};
 
 const VERSION: u32 = 1;
 

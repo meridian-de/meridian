@@ -35,10 +35,7 @@ use meridian_kms::{
     self as kms, Connector, Crtc, Flip as KmsFlip, Objects, Plane,
     drm::control::{ModeTypeFlags, PlaneType, connector, crtc, plane},
 };
-use smithay::{
-    backend::drm::{DrmNode, NodeType},
-    utils::Transform,
-};
+use smithay::backend::drm::{DrmNode, NodeType};
 use tracing::{info, warn};
 use wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind;
 use wayland_server::DisplayHandle;
@@ -62,6 +59,7 @@ use super::{
 use crate::{
     clock,
     dmabuf::Feedback,
+    geometry::Transform,
     night_light,
     outputs::{Mode, Output, PhysicalProperties, gamma::Ramps},
     presentation::{Presented, Refresh},

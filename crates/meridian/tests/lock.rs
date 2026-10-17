@@ -1,10 +1,10 @@
 mod support;
 
+use meridian::geometry::Size;
 use meridian::{
     config::BackendKind,
     control::{Image, KeyAction, Shot, WindowInfo},
 };
-use smithay::utils::Size;
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::Layer,
     zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity},

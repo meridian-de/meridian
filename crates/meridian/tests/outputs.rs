@@ -1,12 +1,12 @@
 mod support;
 
+use meridian::geometry::Size;
 use meridian::{
     WindowId,
     config::BackendKind,
     control::{OutputInfo, PointerAction, Request, Response, Switch, WindowInfo},
     settings::displays::{Identity, Kept, Layout},
 };
-use smithay::utils::Size;
 use wayland_client::protocol::wl_output::Transform;
 use wayland_protocols::wp::content_type::v1::client::wp_content_type_v1::Type;
 use wayland_protocols_wlr::layer_shell::v1::client::{

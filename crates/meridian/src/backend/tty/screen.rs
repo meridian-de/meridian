@@ -14,13 +14,10 @@ use meridian_kms::{
     drm::control::{Mode, framebuffer},
 };
 use meridian_vulkan::{self as vulkan, Texture};
-use smithay::{
-    backend::allocator::{
-        Buffer as _, Fourcc, Modifier,
-        dmabuf::{Dmabuf, WeakDmabuf},
-        format::FormatSet,
-    },
-    utils::{Buffer, Physical, Point, Rectangle, Size, Transform},
+use smithay::backend::allocator::{
+    Buffer as _, Fourcc, Modifier,
+    dmabuf::{Dmabuf, WeakDmabuf},
+    format::FormatSet,
 };
 use tracing::warn;
 
@@ -38,6 +35,7 @@ use super::{
 use crate::{
     color::Description,
     dmabuf::Feedback,
+    geometry::{Buffer, Physical, Point, Rectangle, Size, Transform},
     outputs::{Output, gamma::Ramps},
     presentation::{Presented, Refresh},
     render::{OutputElement, Painted, glass::Panes, target::Target},
@@ -706,7 +704,7 @@ impl Screen {
             && element.clip.is_none_or(|clip| clip.contains_rect(whole))
             && sampled.transform == Transform::Normal
             && !dmabuf.y_inverted()
-            && dmabuf.size() == size
+            && crate::dmabuf::dmabuf_size(dmabuf) == size
             && sampled.src == Rectangle::from_size(size.to_f64())
             && opaque
             && self.plane.takes(Format {

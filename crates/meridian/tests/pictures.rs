@@ -10,7 +10,7 @@ mod support;
 use std::path::PathBuf;
 
 use meridian::control::{Image, KeyAction, Request, Switch};
-use smithay::utils::Size;
+use meridian::geometry::Size;
 use wayland_client::protocol::wl_output::Transform;
 
 use support::{

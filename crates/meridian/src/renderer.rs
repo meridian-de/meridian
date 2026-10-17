@@ -2,14 +2,14 @@
 //! shaders on it.
 
 use meridian_vulkan::{self as vulkan, Region, Renderer, Texture, VulkanError, vk};
-use smithay::{
-    backend::allocator::{
-        Buffer as _, Format, Fourcc, Modifier, dmabuf::Dmabuf, format::FormatSet,
-    },
-    utils::{Physical, Rectangle},
+use smithay::backend::allocator::{
+    Buffer as _, Format, Fourcc, Modifier, dmabuf::Dmabuf, format::FormatSet,
 };
 
-use crate::control::Image;
+use crate::{
+    control::Image,
+    geometry::{Physical, Rectangle},
+};
 
 /// The compositor's shaders, put together and compiled by build.rs.
 pub mod programs {

@@ -6,9 +6,13 @@
 use std::collections::HashMap;
 
 use glib::prelude::*;
-use smithay::utils::{Logical, Point};
 
-use crate::{state::State, window::WindowId, workspaces::Row};
+use crate::{
+    geometry::{Logical, Point},
+    state::State,
+    window::WindowId,
+    workspaces::Row,
+};
 
 impl State {
     /// Keeps a window, and its dialogs, over the windows that are not, or

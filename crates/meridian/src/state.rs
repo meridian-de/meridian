@@ -10,7 +10,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::clock;
 use anyhow::Context;
 use calloop::{
     EventLoop, Interest, LoopHandle, Mode, PostAction, channel,
@@ -18,7 +17,6 @@ use calloop::{
     ping,
     timer::{TimeoutAction, Timer},
 };
-use smithay::utils::{Logical, Point};
 use wayland_protocols::{
     wp::{
         keyboard_shortcuts_inhibit::zv1::server::zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1,
@@ -36,12 +34,14 @@ use crate::{
     animation::{Kind, Motion, Pose, Spring},
     backend::{Backend, flip_log::FlipLog, headless::Headless, nested::Nested, tty::Tty},
     capture::Captures,
+    clock,
     config::{BackendKind, Config, SettingsSource},
     control::{ControlSocket, Reply, Subscriber},
     cursor::Cursor,
     curtain::Curtain,
     desktop_icons::DesktopIcons,
     eis::Eis,
+    geometry::{Logical, Point},
     glass::{self, Glass},
     global_shortcuts::GlobalShortcuts,
     hdr::{self, Hdr},

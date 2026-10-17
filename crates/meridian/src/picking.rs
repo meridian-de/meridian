@@ -3,15 +3,14 @@
 //! until a button goes down, and the left button picks the color of the
 //! pixel under it, or the window. Any other button, or Escape, gives up.
 
-use crate::serial::Serial;
-use smithay::utils::{Logical, Physical, Point, Rectangle};
-
 use crate::{
     backend::{Capture, CaptureInto},
     control::{Reply, Response},
     cursor::CursorIcon,
+    geometry::{Logical, Physical, Point, Rectangle},
     outputs::Output,
     seat::{events::InputTime, pointer::PointerGrab},
+    serial::Serial,
     shell::output_area,
     state::State,
 };

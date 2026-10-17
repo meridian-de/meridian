@@ -7,19 +7,18 @@
 
 use std::time::{Duration, Instant};
 
-use smithay::utils::{Logical, Point, Rectangle, Size};
-
 use meridian_vulkan::Texture;
 
-use crate::seat::keyboard::{Keysym, ModifiersState};
 use crate::{
     animation::{Animated, AnimatedRect, Spring},
+    geometry::{Logical, Point, Rectangle, Size},
     glass::{CardGlass, Glass},
     layers::usable_area,
     outputs::Output,
     overview::{DARK_INK, Title, WHITE_INK, draw_title},
     render::CardIds,
     scene::Id,
+    seat::keyboard::{Keysym, ModifiersState},
     settings::Modifiers,
     state::State,
     window::{Window, WindowId},

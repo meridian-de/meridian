@@ -3,15 +3,15 @@
 
 use std::sync::Mutex;
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::fractional_scale::v1::server::{
     wp_fractional_scale_manager_v1::{self, WpFractionalScaleManagerV1},
     wp_fractional_scale_v1::{self, WpFractionalScaleV1},
 };
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource};
 
-use crate::compositor::{SurfaceData, with_states};
 use crate::{
+    compositor::{SurfaceData, with_states},
+    dispatch::{Binds, Requests},
     extension::{attach, attached},
     outputs::Output,
     state::State,

@@ -4,10 +4,9 @@
 
 use std::time::Instant;
 
-use smithay::utils::{Logical, Point};
-
 use crate::{
     animation::Spring,
+    geometry::{Logical, Point},
     layers::usable_area,
     outputs::{Output, carried},
     scene::Id,

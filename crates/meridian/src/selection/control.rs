@@ -5,7 +5,6 @@
 
 use std::sync::Arc;
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::ext::data_control::v1::server::{
     ext_data_control_device_v1::{self, ExtDataControlDeviceV1},
     ext_data_control_manager_v1::{self, ExtDataControlManagerV1},
@@ -21,7 +20,12 @@ use wayland_protocols_wlr::data_control::v1::server::{
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
 use super::{Holder, Offered, SelectionOffer, Slot};
-use crate::{security::unsandboxed, state::State, xwayland::wm::Selection};
+use crate::{
+    dispatch::{Binds, Requests},
+    security::unsandboxed,
+    state::State,
+    xwayland::wm::Selection,
+};
 
 pub fn create_globals(display: &DisplayHandle) {
     display.create_global::<State, ExtDataControlManagerV1, _>(1, ManagerGlobal);

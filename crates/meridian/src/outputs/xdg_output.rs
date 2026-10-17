@@ -3,8 +3,6 @@
 
 use std::sync::Mutex;
 
-use crate::dispatch::{Binds, Requests};
-use smithay::utils::{Logical, Rectangle};
 use wayland_protocols::xdg::xdg_output::zv1::server::{
     zxdg_output_manager_v1::{self, ZxdgOutputManagerV1},
     zxdg_output_v1::{self, ZxdgOutputV1},
@@ -19,7 +17,11 @@ use super::{
     output::{Inner, Output, WeakOutput, client_scale},
     wl_output::output_of,
 };
-use crate::state::State;
+use crate::{
+    dispatch::{Binds, Requests},
+    geometry::{Logical, Rectangle},
+    state::State,
+};
 
 const VERSION: u32 = 3;
 

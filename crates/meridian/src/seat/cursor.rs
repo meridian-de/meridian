@@ -4,8 +4,10 @@
 
 use std::sync::Mutex;
 
-use crate::compositor::{Role, SurfaceAttributes, get_role, with_states};
-use smithay::utils::{Logical, Point};
+use crate::{
+    compositor::{Role, SurfaceAttributes, get_role, with_states},
+    geometry::{Logical, Point},
+};
 use wayland_server::protocol::wl_surface::WlSurface;
 
 #[derive(Debug, Default)]

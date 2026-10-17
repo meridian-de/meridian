@@ -18,8 +18,6 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use crate::dispatch::{Binds, Requests};
-use smithay::utils::{Logical, Rectangle};
 use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource,
     protocol::{
@@ -27,6 +25,12 @@ use wayland_server::{
         wl_subcompositor::WlSubcompositor,
         wl_surface::WlSurface,
     },
+};
+
+use crate::{
+    dispatch::{Binds, Requests},
+    geometry::{Logical, Rectangle},
+    state::{ClientState, State},
 };
 
 pub use self::{
@@ -49,7 +53,6 @@ use self::{
     surface::Surface,
     transaction::{Queue, Transaction},
 };
-use crate::state::{ClientState, State};
 
 const VERSION: u32 = 6;
 

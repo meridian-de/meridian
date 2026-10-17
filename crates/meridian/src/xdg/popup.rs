@@ -3,9 +3,6 @@
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::dispatch::Requests;
-use crate::serial::Serial;
-use smithay::utils::{Logical, Point, Rectangle};
 use wayland_protocols::xdg::shell::server::{
     xdg_popup::{self, XdgPopup},
     xdg_wm_base,
@@ -19,8 +16,13 @@ use super::{
     Positioner,
     surface::{Acked, Configures, Shared, committed, geometry_of, is_role_object, xdg_of},
 };
-use crate::compositor::with_states;
-use crate::state::State;
+use crate::{
+    compositor::with_states,
+    dispatch::Requests,
+    geometry::{Logical, Point, Rectangle},
+    serial::Serial,
+    state::State,
+};
 
 /// What a popup is told by a configure.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

@@ -1,7 +1,5 @@
 //! What windows and popups ask of the shell, and where popups go.
 
-use crate::serial::Serial;
-use smithay::utils::{Logical, Point};
 use wayland_protocols::xdg::{
     decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
     shell::server::xdg_toplevel::ResizeEdge,
@@ -13,8 +11,15 @@ use wayland_server::{
 
 use super::{Popup, Toplevel, popup_of, popups_of};
 use crate::{
-    control::WindowChange, layers::layer_location, outputs::Output, seat::events::InputTime,
-    shell::output_area, state::State, window::WindowId,
+    control::WindowChange,
+    geometry::{Logical, Point},
+    layers::layer_location,
+    outputs::Output,
+    seat::events::InputTime,
+    serial::Serial,
+    shell::output_area,
+    state::State,
+    window::WindowId,
 };
 
 impl State {

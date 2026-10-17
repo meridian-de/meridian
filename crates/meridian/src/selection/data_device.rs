@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use crate::dispatch::{Binds, Requests};
 use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource, WEnum,
     backend::ClientId,
@@ -16,7 +15,12 @@ use wayland_server::{
 };
 
 use super::{Holder, Offered, SelectionOffer, Slot};
-use crate::{seat::serials, state::State, xwayland::wm::Selection};
+use crate::{
+    dispatch::{Binds, Requests},
+    seat::serials,
+    state::State,
+    xwayland::wm::Selection,
+};
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, WlDataDeviceManager, _>(4, ManagerGlobal);

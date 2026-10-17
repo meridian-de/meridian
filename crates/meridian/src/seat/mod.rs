@@ -19,7 +19,6 @@ pub mod warp;
 
 use std::io;
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::relative_pointer::zv1::server::zwp_relative_pointer_v1::ZwpRelativePointerV1;
 use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource,
@@ -38,7 +37,10 @@ use self::{
     pointer::{Pointer, PointerData},
     touch::{Touch, TouchData},
 };
-use crate::state::State;
+use crate::{
+    dispatch::{Binds, Requests},
+    state::State,
+};
 
 const VERSION: u32 = 9;
 const NAME: &str = "seat0";

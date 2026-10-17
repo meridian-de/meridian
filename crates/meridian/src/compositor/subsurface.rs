@@ -2,8 +2,6 @@
 //! their place and stacking double-buffered state of the parent, their
 //! commits applied with the parent's while synchronized.
 
-use crate::dispatch::Requests;
-use smithay::utils::{Logical, Point};
 use wayland_server::{
     Client, DataInit, DisplayHandle, Resource,
     protocol::{
@@ -20,7 +18,11 @@ use super::{
     surface::{Link, give_role, lock},
     tree::{get_parent, is_sync_subsurface},
 };
-use crate::state::State;
+use crate::{
+    dispatch::Requests,
+    geometry::{Logical, Point},
+    state::State,
+};
 
 /// A surface's subsurfaces below it and above it, each bottom first, with
 /// where each is on it.

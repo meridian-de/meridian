@@ -27,6 +27,7 @@ mod eis;
 mod events;
 mod extension;
 mod foreign;
+pub mod geometry;
 mod gestures;
 mod glass;
 mod global_shortcuts;

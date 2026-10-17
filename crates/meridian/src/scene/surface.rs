@@ -17,12 +17,9 @@ use std::{
 };
 
 use meridian_vulkan::{self as vulkan, Region, Renderer, Texture, VulkanError};
-use smithay::{
-    backend::allocator::{
-        Buffer as _,
-        dmabuf::{Dmabuf, WeakDmabuf},
-    },
-    utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
+use smithay::backend::allocator::{
+    Buffer as _,
+    dmabuf::{Dmabuf, WeakDmabuf},
 };
 use tracing::warn;
 use wayland_server::{
@@ -31,13 +28,15 @@ use wayland_server::{
 };
 
 use super::{Content, Draw, Element, History, Id, Sampled};
-use crate::compositor::{
-    BufferAssignment, Damage, RectangleKind, Role, SurfaceAttributes, SurfaceData, TraversalAction,
-    is_sync_subsurface, with_states, with_surface_tree_downward, with_surface_tree_upward,
-};
 use crate::{
     alpha_modifier::multiplier_of,
+    compositor::{
+        BufferAssignment, Damage, RectangleKind, Role, SurfaceAttributes, SurfaceData,
+        TraversalAction, is_sync_subsurface, with_states, with_surface_tree_downward,
+        with_surface_tree_upward,
+    },
     dmabuf::dmabuf_of,
+    geometry::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     outputs::Output,
     shm,
     single_pixel::pixel_of,
@@ -267,7 +266,7 @@ fn kind_of(buffer: &WlBuffer) -> Option<(Kind, Size<i32, Buffer>, bool)> {
     if let Some(dmabuf) = dmabuf_of(buffer) {
         let alpha =
             vulkan::format_of(dmabuf.format().code as u32).is_none_or(|format| format.alpha);
-        let size = dmabuf.size();
+        let size = crate::dmabuf::dmabuf_size(dmabuf);
         return Some((Kind::Gpu(dmabuf.clone()), size, alpha));
     }
     let shm = shm::buffer_of(buffer)?;

@@ -5,12 +5,12 @@
 use std::time::Instant;
 
 use meridian_vulkan::Texture;
-use smithay::utils::{Logical, Point, Rectangle, Size, Transform};
 
 use super::{OutputElement, Place, snapshot::Snapshot};
 use crate::{
     animation::{AnimatedRect, Spring, smoothstep},
     color::Conversion,
+    geometry::{Logical, Point, Rectangle, Size, Transform},
     renderer::programs::{lamp, lamp_converted},
     scene::{Draw, Element, Id, Input, Sampled},
 };

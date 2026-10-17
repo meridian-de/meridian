@@ -1,8 +1,6 @@
 //! pointer-gestures: swipes, pinches and holds on a touchpad, for the app
 //! the pointer is over, as it zooms and goes back and forth.
 
-use crate::dispatch::{Binds, Requests};
-use crate::serial::Serial;
 use wayland_protocols::wp::pointer_gestures::zv1::server::{
     zwp_pointer_gesture_hold_v1::{self, ZwpPointerGestureHoldV1},
     zwp_pointer_gesture_pinch_v1::{self, ZwpPointerGesturePinchV1},
@@ -15,7 +13,12 @@ use wayland_server::{
 };
 
 use super::{events::InputTime, pointer::PointerGrab};
-use crate::{gestures::Gesture, state::State};
+use crate::{
+    dispatch::{Binds, Requests},
+    gestures::Gesture,
+    serial::Serial,
+    state::State,
+};
 
 const VERSION: u32 = 3;
 

@@ -1,6 +1,5 @@
 //! xdg-dialog: whether a window is a modal dialog of its parent.
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::xdg::dialog::v1::server::{
     xdg_dialog_v1::{self, XdgDialogV1},
     xdg_wm_dialog_v1::{self, XdgWmDialogV1},
@@ -8,7 +7,10 @@ use wayland_protocols::xdg::dialog::v1::server::{
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
 use super::Toplevel;
-use crate::state::State;
+use crate::{
+    dispatch::{Binds, Requests},
+    state::State,
+};
 
 const VERSION: u32 = 1;
 

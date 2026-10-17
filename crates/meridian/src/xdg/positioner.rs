@@ -3,15 +3,17 @@
 
 use std::sync::Mutex;
 
-use crate::dispatch::Requests;
-use crate::serial::Serial;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 use wayland_protocols::xdg::shell::server::xdg_positioner::{
     self, Anchor, ConstraintAdjustment, Gravity, XdgPositioner,
 };
 use wayland_server::{Client, DataInit, DisplayHandle, Resource, WEnum};
 
-use crate::state::State;
+use crate::{
+    dispatch::Requests,
+    geometry::{Logical, Point, Rectangle, Size},
+    serial::Serial,
+    state::State,
+};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Side {

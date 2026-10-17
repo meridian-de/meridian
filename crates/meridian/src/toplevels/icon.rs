@@ -5,7 +5,6 @@
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::dispatch::{Binds, Requests};
 use wayland_protocols::xdg::toplevel_icon::v1::server::{
     xdg_toplevel_icon_manager_v1::{self, XdgToplevelIconManagerV1},
     xdg_toplevel_icon_v1::{self, XdgToplevelIconV1},
@@ -15,8 +14,12 @@ use wayland_server::{
     protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
 };
 
-use crate::compositor::{Cacheable, with_states};
-use crate::{control::Image, state::State};
+use crate::{
+    compositor::{Cacheable, with_states},
+    control::Image,
+    dispatch::{Binds, Requests},
+    state::State,
+};
 
 const VERSION: u32 = 1;
 

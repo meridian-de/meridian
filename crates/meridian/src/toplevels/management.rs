@@ -2,8 +2,6 @@
 //! window, its state and the outputs it is on, and ask for it to be raised,
 //! minimized, maximized, made fullscreen or closed.
 
-use crate::dispatch::{Binds, Requests};
-use smithay::utils::{Logical, Rectangle};
 use wayland_protocols_wlr::foreign_toplevel::v1::server::{
     zwlr_foreign_toplevel_handle_v1::{self, ZwlrForeignToplevelHandleV1},
     zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},
@@ -14,8 +12,14 @@ use wayland_server::{
     protocol::{wl_output::WlOutput, wl_surface::WlSurface},
 };
 
-use crate::outputs::Output;
-use crate::{security::unsandboxed, state::State, window::WindowId};
+use crate::{
+    dispatch::{Binds, Requests},
+    geometry::{Logical, Rectangle},
+    outputs::Output,
+    security::unsandboxed,
+    state::State,
+    window::WindowId,
+};
 
 const VERSION: u32 = 3;
 

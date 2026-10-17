@@ -5,7 +5,6 @@
 
 use std::{fs::File, os::unix::fs::FileExt};
 
-use crate::dispatch::{Binds, Requests};
 use tracing::warn;
 use wayland_protocols_wlr::gamma_control::v1::server::{
     zwlr_gamma_control_manager_v1::{self, ZwlrGammaControlManagerV1},
@@ -13,8 +12,12 @@ use wayland_protocols_wlr::gamma_control::v1::server::{
 };
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
-use crate::outputs::Output;
-use crate::{security::unsandboxed, state::State};
+use crate::{
+    dispatch::{Binds, Requests},
+    outputs::Output,
+    security::unsandboxed,
+    state::State,
+};
 
 /// Red, green and blue, each a ramp of 16-bit entries.
 pub type Ramps = [Vec<u16>; 3];

@@ -14,9 +14,6 @@ use std::{
     },
 };
 
-use crate::dispatch::Requests;
-use crate::serial::Serial;
-use smithay::utils::{Logical, Point};
 use wayland_server::{
     Client, DataInit, DisplayHandle, Resource, WEnum,
     backend::ClientId,
@@ -30,10 +27,13 @@ use wayland_server::{
 };
 
 use super::{Offered, data_device::source_actions};
-use crate::compositor::{self, Role};
 use crate::{
+    compositor::{self, Role},
+    dispatch::Requests,
+    geometry::{Logical, Point},
     render::SurfaceHit,
     seat::{events::InputTime, pointer::PointerGrab},
+    serial::Serial,
     state::{ClientState, DragIcon, State},
     xwayland::{
         Shared,

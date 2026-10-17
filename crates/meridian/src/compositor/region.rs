@@ -3,15 +3,17 @@
 
 use std::sync::Mutex;
 
-use crate::dispatch::Requests;
-use smithay::utils::{Logical, Point, Rectangle};
 use wayland_server::{
     Client, DataInit, DisplayHandle, Resource,
     protocol::wl_region::{self, WlRegion},
 };
 
 use super::{client_scale, from_client};
-use crate::state::State;
+use crate::{
+    dispatch::Requests,
+    geometry::{Logical, Point, Rectangle},
+    state::State,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RectangleKind {

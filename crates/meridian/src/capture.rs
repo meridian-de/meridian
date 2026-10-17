@@ -15,11 +15,12 @@ use std::{
 };
 
 use self::copy::{Asked, Kind};
-use crate::clock;
 use crate::{
     backend::{BufferCopy, Capture, CaptureInto, Drawn, Gpu, Seen},
+    clock,
     control::Image,
     dmabuf::dmabuf_of,
+    geometry::{Buffer as BufferCoords, Logical, Physical, Point, Rectangle, Size, Transform},
     outputs::{Output, WeakOutput},
     render::{self, CursorImage},
     state::State,
@@ -27,10 +28,7 @@ use crate::{
 };
 use calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic};
 use meridian_vulkan::Ended;
-use smithay::{
-    backend::allocator::{Buffer as _, Fourcc, Modifier},
-    utils::{Buffer as BufferCoords, Logical, Physical, Point, Rectangle, Size, Transform},
-};
+use smithay::backend::allocator::{Buffer as _, Fourcc, Modifier};
 use tracing::warn;
 use wayland_protocols::ext::image_copy_capture::v1::server::{
     ext_image_copy_capture_cursor_session_v1::ExtImageCopyCaptureCursorSessionV1,
@@ -273,7 +271,7 @@ fn fits(buffer: &WlBuffer, told: &Constraints) -> bool {
     }
     if let Some(dmabuf) = dmabuf_of(buffer) {
         let format = dmabuf.format();
-        return dmabuf.size() == told.size
+        return crate::dmabuf::dmabuf_size(dmabuf) == told.size
             && told.dmabuf.iter().any(|(code, modifiers)| {
                 *code == format.code && modifiers.contains(&format.modifier)
             });

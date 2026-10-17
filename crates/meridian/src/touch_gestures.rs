@@ -14,19 +14,21 @@ use std::{
 
 use calloop::timer::{TimeoutAction, Timer};
 use glib::prelude::*;
-use smithay::utils::{Logical, Point, Rectangle};
 use tracing::warn;
 
-use crate::seat::events::{ButtonState, InputTime};
-use crate::seat::keyboard::Keysym;
 use crate::{
     animation::Kind,
     control::{Event, KeyAction},
+    geometry::{Logical, Point, Rectangle},
     gestures::Gesture,
     keyboard::KeyOrigin,
     outputs::Output,
     render::CardIds,
     scene::Id,
+    seat::{
+        events::{ButtonState, InputTime},
+        keyboard::Keysym,
+    },
     shell::output_area,
     state::State,
     window::WindowId,
