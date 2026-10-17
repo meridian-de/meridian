@@ -17,7 +17,7 @@ use crate::{
     Access, Called, Commands, Device, Dmabuf, FOURCCS, Format, Host, Image, Imported, Mapped,
     Pixels, Row, Semaphore, Shader, Timeline, Views, VulkanError, color_range, export_sync_file,
     format_of,
-    image::{Spares, features_for, makes},
+    image::{Released, Spares, features_for, makes},
     import_sync_file, importable, modifiers,
     pipeline::{Pipelines, Standard},
 };
@@ -80,7 +80,6 @@ enum Storage {
     Own(Image),
     Shared {
         image: Imported,
-        files: Vec<OwnedFd>,
     },
 }
 
@@ -175,7 +174,7 @@ impl Texture {
     fn files(&self) -> &[OwnedFd] {
         match &self.0.storage {
             Storage::Own(_) => &[],
-            Storage::Shared { files, .. } => files,
+            Storage::Shared { image } => &image.files,
         }
     }
 }
@@ -598,6 +597,7 @@ pub struct Renderer {
     passes: Vec<((u32, u32), Duration)>,
     spares: Arc<Spares<Image>>,
     staging: Arc<Spares<Mapped>>,
+    released: Arc<Released>,
     timeline: Arc<Timeline>,
     open: Option<Recording>,
 }
@@ -630,6 +630,7 @@ impl Renderer {
             passes: Vec::new(),
             spares: Arc::default(),
             staging: Arc::default(),
+            released: Arc::default(),
             timeline: Timeline::new(device)?,
             open: None,
         };
@@ -753,12 +754,13 @@ impl Renderer {
             vk::ImageUsageFlags::SAMPLED
         };
         // Read back if the modifier allows, else only what it is for.
-        let image = Imported::new(
+        let mut image = Imported::new(
             &self.device,
             dmabuf,
             main | vk::ImageUsageFlags::TRANSFER_SRC,
         )
         .or_else(|_| Imported::new(&self.device, dmabuf, main))?;
+        image.released = Some(Arc::clone(&self.released));
         let mut files: Vec<OwnedFd> = Vec::new();
         let mut seen = Vec::new();
         for plane in dmabuf.planes {
@@ -773,8 +775,9 @@ impl Renderer {
                 VulkanError::Call("keeping a dmabuf", vk::Result::ERROR_TOO_MANY_OBJECTS)
             })?);
         }
+        image.files = files;
         Ok(Texture(Arc::new(TextureInner {
-            storage: Storage::Shared { image, files },
+            storage: Storage::Shared { image },
             y_inverted,
         })))
     }
@@ -1111,15 +1114,18 @@ impl Renderer {
         })
     }
 
-    /// Submits the frames recorded and not yet submitted.
+    /// Submits the frames recorded and not yet submitted, then frees the
+    /// dmabufs let go of, in time for the next frame.
     ///
     /// # Errors
     /// When the GPU fails to run them.
     pub fn flush(&mut self) -> Result<(), VulkanError> {
-        match self.open.take() {
+        let submitted = match self.open.take() {
             Some(recording) => self.submit(recording, false).map(drop),
             None => Ok(()),
-        }
+        };
+        self.released.free(&self.timeline);
+        submitted
     }
 
     pub(crate) fn submit(

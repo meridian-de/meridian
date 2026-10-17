@@ -6,15 +6,16 @@
 use std::{
     os::fd::{AsRawFd, BorrowedFd, IntoRawFd, OwnedFd},
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, OnceLock, PoisonError,
         atomic::{AtomicI32, Ordering},
+        mpsc,
     },
     time::{Duration, Instant},
 };
 
 use ash::vk;
 
-use crate::{Called, Device, Format, VulkanError, format_of};
+use crate::{Called, Device, Format, VulkanError, commands::Timeline, format_of};
 
 /// One plane of a dmabuf, as its exporter describes it.
 #[derive(Debug, Clone, Copy)]
@@ -301,6 +302,8 @@ pub struct Imported {
     pub modifier: u64,
     /// What it was taken in for.
     pub usage: vk::ImageUsageFlags,
+    pub(crate) files: Vec<OwnedFd>,
+    pub(crate) released: Option<Arc<Released>>,
 }
 
 /// The modifiers of `format` the GPU tiles images in, with how many memory
@@ -530,6 +533,8 @@ impl Imported {
             size: (dmabuf.width, dmabuf.height),
             modifier: dmabuf.modifier,
             usage,
+            files: Vec::new(),
+            released: None,
         };
         // From here a failure drops `imported`, which lets go of what was
         // made so far.
@@ -711,8 +716,102 @@ impl Imported {
     }
 }
 
+const MOST_RELEASED: usize = 8;
+
+/// Dmabufs let go of, freed once a frame's runs are all submitted, the
+/// oldest one a frame. Whoever lets go of a buffer last frees its pages,
+/// which on msm takes up to tens of milliseconds: done by the GPU job
+/// unmapping the memory, every run after would wait for it. So a freed
+/// dmabuf's files stay open until the first run submitted after it ends,
+/// the GPU past the unmap then, and are closed on a thread of their own.
+#[derive(Default)]
+pub(crate) struct Released {
+    waiting: Mutex<Vec<Imported>>,
+    open: Mutex<Vec<(u64, Vec<OwnedFd>)>>,
+    closing: OnceLock<Option<mpsc::Sender<Vec<OwnedFd>>>>,
+}
+
+impl Released {
+    fn keep(&self, imported: Imported) {
+        self.waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(imported);
+    }
+
+    pub(crate) fn free(&self, timeline: &Timeline) {
+        let passed: Vec<Vec<OwnedFd>> = self
+            .open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extract_if(.., |(after, _)| timeline.known_reached(*after))
+            .map(|(_, files)| files)
+            .collect();
+        for files in passed {
+            self.close(files);
+        }
+        let freed: Vec<Imported> = {
+            let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+            let count = freed_now(waiting.len());
+            waiting.drain(..count).collect()
+        };
+        let after = timeline.upcoming();
+        for mut imported in freed {
+            let files = std::mem::take(&mut imported.files);
+            drop(imported);
+            if !files.is_empty() {
+                self.open
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((after, files));
+            }
+        }
+    }
+
+    fn close(&self, files: Vec<OwnedFd>) {
+        let closing = self.closing.get_or_init(|| {
+            let (sender, receiver) = mpsc::channel::<Vec<OwnedFd>>();
+            let spawned = std::thread::Builder::new()
+                .name("dmabuf-closer".into())
+                .spawn(move || receiver.into_iter().for_each(drop));
+            match spawned {
+                Ok(_) => Some(sender),
+                Err(error) => {
+                    tracing::warn!("dmabufs are closed on the thread drawing: {error}");
+                    None
+                }
+            }
+        });
+        match closing {
+            Some(closing) => {
+                let _ = closing.send(files);
+            }
+            None => drop(files),
+        }
+    }
+}
+
+fn freed_now(waiting: usize) -> usize {
+    waiting.saturating_sub(MOST_RELEASED).max(1).min(waiting)
+}
+
 impl Drop for Imported {
     fn drop(&mut self) {
+        if let Some(released) = self.released.take() {
+            released.keep(Self {
+                device: Arc::clone(&self.device),
+                image: std::mem::take(&mut self.image),
+                memory: std::mem::take(&mut self.memory),
+                views: std::mem::take(&mut self.views),
+                format: self.format,
+                size: self.size,
+                modifier: self.modifier,
+                usage: self.usage,
+                files: std::mem::take(&mut self.files),
+                released: None,
+            });
+            return;
+        }
         let device = &self.device.device;
         // SAFETY: whoever drops it waited for the GPU to be done with it; a
         // null image is ignored.
@@ -877,5 +976,18 @@ impl Drop for Mapped {
             device.destroy_buffer(self.buffer, None);
             device.free_memory(self.memory, None);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_frees_one_dmabuf_let_go_of_and_the_rest_past_the_most_waiting() {
+        assert_eq!(freed_now(0), 0);
+        assert_eq!(freed_now(1), 1);
+        assert_eq!(freed_now(MOST_RELEASED), 1);
+        assert_eq!(freed_now(MOST_RELEASED + 3), 3);
     }
 }

@@ -643,3 +643,59 @@ fn a_dmabuf_draws_as_its_owner_filled_it() {
     frame.finish().expect("the frame is drawn");
     assert_eq!(read(&mut renderer, &target), pattern_bytes(size));
 }
+
+fn open_on(bo: &BufferObject<()>) -> usize {
+    use std::os::unix::fs::MetadataExt;
+    let of = |metadata: std::fs::Metadata| (metadata.dev(), metadata.ino());
+    let fd = bo.fd_for_plane(0).expect("the plane exports");
+    let buffer = of(std::fs::File::from(fd)
+        .metadata()
+        .expect("the dmabuf stats"));
+    std::fs::read_dir("/proc/self/fd")
+        .expect("the open files list")
+        .filter_map(|entry| std::fs::metadata(entry.ok()?.path()).ok())
+        .filter(|metadata| of(metadata.clone()) == buffer)
+        .count()
+}
+
+#[test]
+fn a_dmabuf_let_go_of_is_closed_once_a_run_after_its_memory_was_freed_ends() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (16, 8);
+    let bo = linear_bo(&gpu, size);
+    let texture = import(&mut renderer, &bo, false);
+    let target = renderer.create_texture(ABGR, size).expect("a target");
+    let standard = Standard {
+        matrix: projection(size),
+        tex_matrix: coordinates(size),
+        alpha: 1.0,
+        ..Standard::default()
+    };
+    let mut frame = renderer.frame(&target, size).expect("a frame");
+    frame
+        .texture(&texture, standard, &[whole(size)], false)
+        .expect("the texture is drawn");
+    let ended = frame.finish().expect("the frame is drawn");
+    renderer.flush().expect("the frame is submitted");
+    ended.wait(None).expect("the frame ends");
+    renderer.cleanup();
+    assert_eq!(open_on(&bo), 1);
+
+    drop(texture);
+    renderer.flush().expect("the memory is freed");
+    assert_eq!(open_on(&bo), 1, "closed before a run after the free ended");
+
+    clear(&mut renderer, &target, [1.0; 4]);
+    let _ = read(&mut renderer, &target);
+    renderer.cleanup();
+    renderer.flush().expect("nothing to submit");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while open_on(&bo) > 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the dmabuf stays open"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
