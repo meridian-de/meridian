@@ -68,6 +68,9 @@ impl State {
         self.wake_outputs();
         self.idle.used = Instant::now();
         self.shell.performance.input_seen(self.idle.used);
+        if self.backend.logs_pacing() {
+            self.backend.log_event("input", format_args!(""));
+        }
         self.tell_idle();
         self.frame_early(true);
     }
