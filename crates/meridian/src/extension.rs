@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use smithay::{
     reexports::wayland_server::{Resource, Weak, protocol::wl_surface::WlSurface},
-    wayland::compositor::with_states,
+    wayland::compositor::{SurfaceData, with_states},
 };
 
 struct Given<I>(Mutex<Option<Weak<I>>>);
@@ -30,4 +30,14 @@ pub fn attach<I: Resource + Send + Sync + 'static>(surface: &WlSurface, object: 
         }
         !taken
     })
+}
+
+/// The living object of kind `I` a surface has, from its states.
+pub fn attached<I: Resource + Send + Sync + 'static>(states: &SurfaceData) -> Option<I> {
+    let given = states.data_map.get::<Given<I>>()?;
+    let given = given.0.lock().expect("the surface's objects");
+    given
+        .as_ref()
+        .and_then(|held| held.upgrade().ok())
+        .filter(Resource::is_alive)
 }

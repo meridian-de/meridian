@@ -83,6 +83,7 @@ mod toplevel_tag;
 mod toplevels;
 mod touch;
 mod touch_gestures;
+mod viewporter;
 mod virtual_pointer;
 mod vram;
 mod wallpaper;

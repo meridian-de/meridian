@@ -39,13 +39,15 @@ use smithay::{
         drm_syncobj::{DrmSyncPoint, DrmSyncobjCachedState},
         shm::{shm_format_to_fourcc, with_buffer_contents},
         single_pixel_buffer::get_single_pixel_buffer,
-        viewporter::{self, ViewportCachedState},
     },
 };
 use tracing::warn;
 
 use super::{Content, Draw, Element, History, Id, Sampled};
-use crate::alpha_modifier::multiplier_of;
+use crate::{
+    alpha_modifier::multiplier_of,
+    viewporter::{self, viewport_of},
+};
 
 /// Buffers on the GPU a surface keeps taken in, for a client cycling
 /// through a few.
@@ -92,9 +94,7 @@ pub struct View {
 
 impl View {
     fn of(states: &SurfaceData, surface: Size<i32, Logical>, client_scale: f64) -> Self {
-        viewporter::ensure_viewport_valid(states, surface);
-        let mut viewport = states.cached_state.get::<ViewportCachedState>();
-        let viewport = viewport.current();
+        let viewport = viewport_of(states);
         let src = viewport
             .src
             .unwrap_or_else(|| Rectangle::from_size(surface.to_f64()));
@@ -424,7 +424,12 @@ pub fn committed(surface: &WlSurface, client_scale: f64) {
         surface,
         (),
         |_, _, ()| TraversalAction::DoChildren(()),
-        |_, states, ()| state_of(states).borrow_mut().update(states, client_scale),
+        |_, states, ()| {
+            let mut state = state_of(states).borrow_mut();
+            state.update(states, client_scale);
+            let buffer = state.kind.is_some().then(|| state.surface_size());
+            viewporter::check(states, buffer);
+        },
         |_, _, ()| true,
     );
 }

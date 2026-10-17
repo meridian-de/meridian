@@ -23,7 +23,6 @@ use smithay::{
         fractional_scale::FractionalScaleManagerState,
         presentation::PresentationState,
         single_pixel_buffer::SinglePixelBufferState,
-        viewporter::ViewporterState,
     },
 };
 use tracing::warn;
@@ -36,7 +35,6 @@ pub struct Buffers {
     _dmabuf_global: DmabufGlobal,
     syncobj: Option<DrmSyncobjState>,
     _single_pixel: SinglePixelBufferState,
-    _viewporter: ViewporterState,
     _fractional_scale: FractionalScaleManagerState,
     _presentation: PresentationState,
 }
@@ -55,12 +53,12 @@ impl Buffers {
         let syncobj = syncobj_device
             .filter(supports_syncobj_eventfd)
             .map(|device| DrmSyncobjState::new::<State>(display, device));
+        crate::viewporter::create_global(display);
         Self {
             dmabuf,
             _dmabuf_global: global,
             syncobj,
             _single_pixel: SinglePixelBufferState::new::<State>(display),
-            _viewporter: ViewporterState::new::<State>(display),
             _fractional_scale: FractionalScaleManagerState::new::<State>(display),
             _presentation: PresentationState::new::<State>(display, Monotonic::ID as u32),
         }

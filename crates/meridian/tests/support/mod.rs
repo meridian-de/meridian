@@ -36,6 +36,7 @@ pub mod shortcuts;
 pub mod solid;
 pub mod toplevels;
 pub mod turns;
+pub mod viewport;
 pub mod virtual_input;
 pub mod workspaces;
 pub mod xdnd;
