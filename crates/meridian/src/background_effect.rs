@@ -11,14 +11,10 @@ use smithay::{
             Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
         },
     },
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        compositor::{
-            Cacheable, RegionAttributes, SurfaceData, get_region_attributes, with_states,
-        },
-    },
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::compositor::{Cacheable, RegionAttributes, SurfaceData, region_of, with_states};
 use crate::{extension::attach, state::State};
 
 const VERSION: u32 = 1;
@@ -28,15 +24,11 @@ pub fn create_global(display: &DisplayHandle) {
 }
 
 #[derive(Debug, Clone, Default)]
-struct Blur(Option<RegionAttributes>);
+pub(crate) struct Blur(Option<RegionAttributes>);
 
 impl Cacheable for Blur {
-    fn commit(&mut self, _display: &DisplayHandle) -> Self {
+    fn commit(&mut self) -> Self {
         self.clone()
-    }
-
-    fn merge_into(self, into: &mut Self, _display: &DisplayHandle) {
-        *into = self;
     }
 }
 
@@ -113,7 +105,7 @@ impl Dispatch2<ExtBackgroundEffectSurfaceV1, State> for Effect {
                 return;
             }
             ext_background_effect_surface_v1::Request::SetBlurRegion { region } => {
-                region.as_ref().map(get_region_attributes)
+                region.as_ref().map(region_of)
             }
             // Unblurred from the next commit; destroying the effect after
             // its surface is no error.

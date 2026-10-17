@@ -14,12 +14,10 @@ use smithay::{
         },
     },
     utils::{ClockSource, Monotonic},
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        compositor::{Cacheable, TraversalAction, with_states, with_surface_tree_downward},
-    },
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::compositor::{Cacheable, TraversalAction, with_states, with_surface_tree_downward};
 use crate::outputs::{Output, WeakOutput};
 use crate::state::State;
 
@@ -38,16 +36,16 @@ pub enum Refresh {
 }
 
 #[derive(Debug, Default)]
-struct Feedbacks(Vec<WpPresentationFeedback>);
+pub(crate) struct Feedbacks(Vec<WpPresentationFeedback>);
 
 impl Cacheable for Feedbacks {
-    fn commit(&mut self, _display: &DisplayHandle) -> Self {
+    fn commit(&mut self) -> Self {
         Self(std::mem::take(&mut self.0))
     }
 
     /// An update not yet shown when a newer one comes is never shown, so
     /// what was asked of it is discarded, whether the newer asks or not.
-    fn merge_into(mut self, into: &mut Self, _display: &DisplayHandle) {
+    fn merge_into(mut self, into: &mut Self) {
         for feedback in std::mem::replace(&mut into.0, std::mem::take(&mut self.0)) {
             feedback.discarded();
         }
@@ -83,7 +81,7 @@ impl Presented {
     pub fn take(&mut self, root: &WlSurface) {
         with_surface_tree_downward(
             root,
-            (),
+            &(),
             |_, _, ()| TraversalAction::DoChildren(()),
             |surface, states, ()| {
                 let mut feedbacks = states.cached_state.get::<Feedbacks>();

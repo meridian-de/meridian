@@ -21,13 +21,7 @@ use smithay::{
         },
     },
     utils::{Logical, Rectangle, Serial},
-    wayland::{
-        Dispatch2,
-        compositor::{
-            BufferAssignment, Cacheable, SurfaceAttributes, add_pre_commit_hook, get_role,
-            give_role, with_states,
-        },
-    },
+    wayland::Dispatch2,
 };
 
 use super::{
@@ -35,10 +29,11 @@ use super::{
     positioner::Rules,
     toplevel::{Toplevel, ToplevelData, ToplevelState},
 };
+use crate::compositor::{
+    BufferAssignment, Cacheable, Role, SurfaceAttributes, add_pre_commit_hook, get_role, give_role,
+    set_role_object, with_states,
+};
 use crate::state::State;
-
-pub(super) const TOPLEVEL_ROLE: &str = "xdg_toplevel";
-pub(super) const POPUP_ROLE: &str = "xdg_popup";
 
 #[derive(Debug, Default)]
 struct Marks(Mutex<std::sync::Weak<Shared>>);
@@ -131,7 +126,7 @@ impl Shared {
         }
     }
 
-    fn take_role(&self, role: &'static str) -> bool {
+    fn take_role(&self, role: Role, object: &impl Resource) -> bool {
         if self.has_role_object() {
             self.refuse_surface(
                 xdg_surface::Error::AlreadyConstructed,
@@ -143,20 +138,17 @@ impl Shared {
             self.refuse(xdg_wm_base::Error::Role, "the surface has another role");
             return false;
         }
+        set_role_object(&self.surface, object);
         true
     }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-pub(super) struct Cached {
-    /// The window geometry set, which stays until set again.
-    pub geometry: Option<Rectangle<i32, Logical>>,
-    /// A toplevel's size limits as its client sets them, 0 where none is
-    /// set; negative ones end the client.
-    pub min_size: (i32, i32),
-    pub max_size: (i32, i32),
-    /// The configure acked as of the commit, while it has a buffer.
-    pub acked: Option<Acked>,
+pub(crate) struct Cached {
+    pub(super) geometry: Option<Rectangle<i32, Logical>>,
+    pub(super) min_size: (i32, i32),
+    pub(super) max_size: (i32, i32),
+    pub(super) acked: Option<Acked>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -166,12 +158,8 @@ pub(super) enum Acked {
 }
 
 impl Cacheable for Cached {
-    fn commit(&mut self, _display: &DisplayHandle) -> Self {
+    fn commit(&mut self) -> Self {
         *self
-    }
-
-    fn merge_into(self, into: &mut Self, _display: &DisplayHandle) {
-        *into = self;
     }
 }
 
@@ -240,7 +228,7 @@ enum Next {
     DecorationDropped(Toplevel),
 }
 
-fn check_commit(state: &mut State, _display: &DisplayHandle, surface: &WlSurface) {
+fn check_commit(state: &mut State, surface: &WlSurface) {
     let Some(xdg) = xdg_of(surface) else {
         return;
     };
@@ -368,7 +356,7 @@ impl WmBase {
         });
         let object = data_init.init(id, Object(shared.clone()));
         let _ = shared.object.set(object.downgrade());
-        if get_role(surface).is_some_and(|role| role != TOPLEVEL_ROLE && role != POPUP_ROLE)
+        if get_role(surface).is_some_and(|role| role != Role::XdgToplevel && role != Role::XdgPopup)
             || xdg_of(surface).is_some()
         {
             wm_base.post_error(xdg_wm_base::Error::Role, "the surface has a role");
@@ -398,7 +386,7 @@ impl WmBase {
             first
         });
         if first {
-            add_pre_commit_hook::<State, _>(surface, check_commit);
+            add_pre_commit_hook(surface, check_commit);
         }
     }
 }
@@ -423,7 +411,7 @@ impl Dispatch2<XdgSurface, State> for Object {
                 let toplevel = Toplevel::new(xdg.clone());
                 let object: XdgToplevel = data_init.init(id, toplevel.clone());
                 toplevel.made(&object);
-                if !xdg.take_role(TOPLEVEL_ROLE) {
+                if !xdg.take_role(Role::XdgToplevel, &object) {
                     return;
                 }
                 *xdg.role.lock().expect("an xdg_surface's role") =
@@ -457,7 +445,7 @@ impl Dispatch2<XdgSurface, State> for Object {
                     }
                     None => None,
                 };
-                if !xdg.take_role(POPUP_ROLE) {
+                if !xdg.take_role(Role::XdgPopup, &object) {
                     return;
                 }
                 *xdg.role.lock().expect("an xdg_surface's role") =

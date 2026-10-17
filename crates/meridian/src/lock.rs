@@ -21,15 +21,13 @@ use smithay::{
         },
     },
     utils::{Logical, Point, SERIAL_COUNTER, Serial, Size},
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        compositor::{
-            BufferAssignment, SurfaceAttributes, add_pre_commit_hook, get_role, give_role,
-            with_states,
-        },
-    },
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::compositor::{
+    BufferAssignment, SurfaceAttributes, add_pre_commit_hook, get_role, give_role, set_role_object,
+    with_states,
+};
 use crate::seat::events::InputTime;
 use crate::{
     animation::{Animated, Spring},
@@ -44,8 +42,6 @@ use crate::{
 };
 
 const VERSION: u32 = 1;
-const ROLE: &str = "ext_session_lock_surface_v1";
-
 const COVER: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 const ABANDONED: [f32; 4] = [115.0 / 255.0, 18.0 / 255.0, 23.0 / 255.0, 1.0];
 /// How long the lock waits for its locker to draw before it fades in
@@ -294,7 +290,7 @@ struct LockRole(Mutex<Weak<ExtSessionLockSurfaceV1>>);
 
 /// Refuses a commit made before the first configure was acknowledged, or
 /// one that takes the buffer away.
-fn check_commit(_state: &mut State, _display: &DisplayHandle, surface: &WlSurface) {
+fn check_commit(_state: &mut State, surface: &WlSurface) {
     let Some(object) = lock_surface_of(surface) else {
         return;
     };
@@ -379,7 +375,9 @@ impl Lock {
         output: Option<&Output>,
     ) -> Option<(ext_session_lock_v1::Error, &'static str)> {
         let role = get_role(surface);
-        if role.is_some_and(|role| role != ROLE) || lock_surface_of(surface).is_some() {
+        if role.is_some_and(|role| role != crate::compositor::Role::Lock)
+            || lock_surface_of(surface).is_some()
+        {
             return Some((ext_session_lock_v1::Error::Role, "the surface has a role"));
         }
         let taken = output.is_some_and(|output| {
@@ -453,7 +451,9 @@ impl Dispatch2<ExtSessionLockV1, State> for Lock {
                     resource.post_error(error, message);
                     return;
                 }
-                give_role(&surface, ROLE).expect("a surface with no other role");
+                give_role(&surface, crate::compositor::Role::Lock)
+                    .expect("a surface with no other role");
+                set_role_object(&surface, &object);
                 let first = with_states(&surface, |states| {
                     let first = states
                         .data_map
@@ -465,7 +465,7 @@ impl Dispatch2<ExtSessionLockV1, State> for Lock {
                     first
                 });
                 if first {
-                    add_pre_commit_hook::<State, _>(&surface, check_commit);
+                    add_pre_commit_hook(&surface, check_commit);
                 }
                 let mut surfaces = self.surfaces.lock().expect("the lock surfaces");
                 surfaces.retain(Resource::is_alive);

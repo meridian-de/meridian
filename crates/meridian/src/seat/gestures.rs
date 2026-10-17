@@ -56,7 +56,7 @@ impl State {
         let Some(surface) = self.seat.gestures.over.clone().filter(WlSurface::is_alive) else {
             return;
         };
-        let scale = self.client_scale_of(&surface);
+        let scale = crate::compositor::client_scale_of(&surface);
         let gestures = &self.seat.gestures;
         let serial = || -> u32 { SERIAL_COUNTER.next_serial().into() };
         let millis = time.millis();

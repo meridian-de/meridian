@@ -16,7 +16,6 @@ use meridian_vulkan::{Renderer, Texture};
 use smithay::{
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
-    wayland::compositor::{TraversalAction, with_surface_tree_downward},
 };
 
 use self::{
@@ -26,6 +25,7 @@ use self::{
     titlebar::{ButtonIcons, ICON_SIZE},
     wallpaper::Uploaded,
 };
+use crate::compositor::{TraversalAction, with_surface_tree_downward};
 use crate::{
     animation::Pose,
     color::{Conversion, management::SurfaceColor},
@@ -1732,7 +1732,7 @@ fn conversions(root: &WlSurface, target: &Target) -> Vec<(Id, Conversion)> {
     let mut found = Vec::new();
     with_surface_tree_downward(
         root,
-        (),
+        &(),
         |_, _, ()| TraversalAction::DoChildren(()),
         |_, states, ()| {
             let description = states

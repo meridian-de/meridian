@@ -3,10 +3,8 @@
 
 use std::sync::Mutex;
 
-use smithay::{
-    reexports::wayland_server::{Resource, Weak, protocol::wl_surface::WlSurface},
-    wayland::compositor::{SurfaceData, with_states},
-};
+use crate::compositor::{SurfaceData, with_states};
+use smithay::reexports::wayland_server::{Resource, Weak, protocol::wl_surface::WlSurface};
 
 struct Given<I>(Mutex<Option<Weak<I>>>);
 

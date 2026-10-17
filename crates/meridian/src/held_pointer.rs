@@ -7,9 +7,9 @@
 use smithay::{
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point, Serial},
-    wayland::compositor::{RegionAttributes, get_parent},
 };
 
+use crate::compositor::{RegionAttributes, get_parent};
 use crate::{
     render::SurfaceHit,
     seat::{

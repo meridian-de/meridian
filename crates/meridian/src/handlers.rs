@@ -1,45 +1,27 @@
-//! Smithay's protocol callbacks, handed on to the shell.
+//! Surfaces' commits, handed on to the shell.
 
 use std::{cell::RefCell, collections::VecDeque, time::Instant};
 
 use smithay::{
-    reexports::wayland_server::{
-        Client, Resource,
-        protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
-    },
+    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::Rectangle,
-    wayland::{
-        buffer::BufferHandler,
-        compositor::{
-            BufferAssignment, CompositorClientState, CompositorHandler, CompositorState,
-            SurfaceAttributes, TraversalAction, add_pre_commit_hook, get_parent,
-            is_sync_subsurface, with_states, with_surface_tree_downward,
-        },
-    },
 };
 
+use crate::compositor::{
+    BufferAssignment, SurfaceAttributes, TraversalAction, add_pre_commit_hook, get_parent,
+    is_sync_subsurface, with_states, with_surface_tree_downward,
+};
 use crate::{
     animation::{Kind, Pose},
     blackout::program,
     dmabuf::dmabuf_of,
     glass::glass_of,
     scene,
-    state::{ClientState, Leaving, State},
+    state::{Leaving, State},
 };
 
-impl CompositorHandler for State {
-    fn compositor_state(&mut self) -> &mut CompositorState {
-        &mut self.compositor_state
-    }
-
-    fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
-        &client
-            .get_data::<ClientState>()
-            .expect("every client has its state")
-            .compositor_state
-    }
-
-    fn new_surface(&mut self, surface: &WlSurface) {
+impl State {
+    pub(crate) fn new_surface(&mut self, surface: &WlSurface) {
         Self::wait_for_buffers_drawn(surface);
         Self::time_commits(surface);
         if self.backend.logs_pacing() {
@@ -47,16 +29,14 @@ impl CompositorHandler for State {
         }
     }
 
-    fn commit(&mut self, surface: &WlSurface) {
+    pub(crate) fn surface_committed(&mut self, surface: &WlSurface) {
         let drew = brings_buffer(surface);
         // A synced subsurface's state is taken with its parent's commit,
         // where the walk from the window finds it.
         if drew && self.backend.logs_pacing() && !is_sync_subsurface(surface) {
             self.log_buffers(surface);
         }
-        let client_scale = surface.client().map_or(1.0, |client| {
-            self.client_compositor_state(&client).client_scale()
-        });
+        let client_scale = crate::compositor::client_scale_of(surface);
         scene::committed(surface, client_scale);
         Self::lock_surface_committed(surface);
         if let Some(icon) = self
@@ -99,13 +79,7 @@ impl CompositorHandler for State {
         self.popup_committed(surface);
         self.note_commit();
     }
-}
 
-impl BufferHandler for State {
-    fn buffer_destroyed(&mut self, _buffer: &WlBuffer) {}
-}
-
-impl State {
     pub(crate) fn play_drag_icon_leaving(&mut self) {
         let Some(icon) = self.shell.drag_icon.take() else {
             return;
@@ -165,7 +139,7 @@ impl State {
         let mut brought = Vec::new();
         with_surface_tree_downward(
             surface,
-            (),
+            &(),
             |_, _, ()| TraversalAction::DoChildren(()),
             |surface, states, ()| {
                 if let Some(BufferAssignment::NewBuffer(buffer)) = &states
@@ -239,7 +213,7 @@ struct Sent(RefCell<VecDeque<Instant>>);
 const SENT_KEPT: usize = 8;
 
 fn note_sent(surface: &WlSurface) {
-    add_pre_commit_hook::<State, _>(surface, |_, _, surface| {
+    add_pre_commit_hook(surface, |_, surface| {
         with_states(surface, |states| {
             let brings = matches!(
                 states
@@ -267,7 +241,7 @@ fn brings_buffer(surface: &WlSurface) -> bool {
     let mut brings = false;
     with_surface_tree_downward(
         surface,
-        (),
+        &(),
         |_, _, ()| TraversalAction::DoChildren(()),
         |_, states, ()| {
             brings |= matches!(

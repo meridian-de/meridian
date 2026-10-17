@@ -5,9 +5,9 @@
 use smithay::{
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Rectangle},
-    wayland::compositor::{TraversalAction, send_surface_state, with_surface_tree_downward},
 };
 
+use crate::compositor::{TraversalAction, send_surface_state, with_surface_tree_downward};
 use crate::{
     color::management, layers::map_of, outputs::Output, scene, shell::output_area, state::State,
     window::Window, xdg::popups_of,
@@ -27,6 +27,12 @@ fn tell_shown(window: &Window, output: &Output, overlap: Option<Rectangle<i32, L
 }
 
 impl State {
+    pub(crate) fn untie(&self, surface: &WlSurface) {
+        for output in &self.shell.outputs {
+            scene::shown_on(output, None, surface);
+        }
+    }
+
     pub(crate) fn tell_outputs(&self) {
         let outputs = &self.shell.outputs;
         for window in &self.shell.windows {
@@ -110,7 +116,7 @@ fn tell_scale(surface: &WlSurface, output: &Output) {
     let transform = output.current_transform();
     with_surface_tree_downward(
         surface,
-        (),
+        &(),
         |_, _, ()| TraversalAction::DoChildren(()),
         |surface, states, ()| {
             send_surface_state(surface, states, integer_scale, transform);

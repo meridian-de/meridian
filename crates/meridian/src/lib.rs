@@ -10,6 +10,7 @@ mod blackout;
 mod buffers;
 mod capture;
 mod color;
+mod compositor;
 pub mod config;
 mod content_type;
 pub mod control;

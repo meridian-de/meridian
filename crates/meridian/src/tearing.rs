@@ -15,12 +15,10 @@ use smithay::{
             protocol::wl_surface::WlSurface,
         },
     },
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        compositor::{Cacheable, with_states},
-    },
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::compositor::{Cacheable, with_states};
 use crate::{
     outputs::Output,
     shell::output_area,
@@ -28,17 +26,13 @@ use crate::{
 };
 
 #[derive(Debug, Clone, Copy, Default)]
-struct Hint {
+pub(crate) struct Hint {
     tearing: bool,
 }
 
 impl Cacheable for Hint {
-    fn commit(&mut self, _display: &DisplayHandle) -> Self {
+    fn commit(&mut self) -> Self {
         *self
-    }
-
-    fn merge_into(self, into: &mut Self, _display: &DisplayHandle) {
-        *into = self;
     }
 }
 

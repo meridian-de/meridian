@@ -331,7 +331,7 @@ pub(super) fn client_scale(resource: &impl Resource) -> f64 {
         .and_then(|client| {
             client
                 .get_data::<ClientState>()
-                .map(|data| data.compositor_state.client_scale())
+                .map(|data| data.compositor.client_scale())
         })
         .unwrap_or(1.0)
 }

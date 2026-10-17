@@ -18,12 +18,10 @@ use smithay::{
         },
     },
     utils::{Logical, Point},
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        compositor::{RegionAttributes, get_region_attributes},
-    },
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::compositor::{RegionAttributes, region_of};
 use crate::state::State;
 
 const VERSION: u32 = 1;
@@ -173,7 +171,7 @@ impl State {
             .retain(|constraint| constraint.surface != *surface);
         self.seat.constraints.push(Constraint {
             object,
-            region: region.map(get_region_attributes),
+            region: region.map(region_of),
             surface: surface.clone(),
             active: false,
             oneshot: lifetime != WEnum::Value(Lifetime::Persistent),
@@ -286,7 +284,7 @@ impl Dispatch2<ZwpLockedPointerV1, State> for ConstraintData {
                 surface_y,
             } => pending.hint = Some((surface_x, surface_y).into()),
             zwp_locked_pointer_v1::Request::SetRegion { region } => {
-                pending.region = RegionChange::To(region.as_ref().map(get_region_attributes));
+                pending.region = RegionChange::To(region.as_ref().map(region_of));
             }
             _ => {}
         }
@@ -309,7 +307,7 @@ impl Dispatch2<ZwpConfinedPointerV1, State> for ConstraintData {
     ) {
         if let zwp_confined_pointer_v1::Request::SetRegion { region } = request {
             self.0.lock().expect("a constraint's state").region =
-                RegionChange::To(region.as_ref().map(get_region_attributes));
+                RegionChange::To(region.as_ref().map(region_of));
         }
     }
 

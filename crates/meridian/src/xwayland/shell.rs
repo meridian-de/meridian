@@ -14,15 +14,11 @@ use smithay::{
             Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
         },
     },
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        compositor::{self, with_states},
-    },
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::compositor::{self, Role, with_states};
 use crate::state::{ClientState, State};
-
-const ROLE: &str = "xwayland_shell";
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, XwaylandShellV1, _>(1, ShellGlobal);
@@ -66,22 +62,28 @@ impl Dispatch2<XwaylandShellV1, State> for Shell {
         let xwayland_shell_v1::Request::GetXwaylandSurface { id, surface } = request else {
             return;
         };
-        if compositor::give_role(&surface, ROLE).is_err() {
+        let object = data_init.init(
+            id,
+            XwaylandSurface {
+                surface: surface.clone(),
+            },
+        );
+        if compositor::give_role(&surface, Role::Xwayland).is_err() {
             resource.post_error(
                 xwayland_shell_v1::Error::Role,
                 "the surface has another role",
             );
             return;
         }
+        compositor::set_role_object(&surface, &object);
         let first = with_states(&surface, |states| {
             states
                 .data_map
                 .insert_if_missing_threadsafe(|| Mutex::new(Association::default()))
         });
         if first {
-            compositor::add_pre_commit_hook::<State, _>(&surface, committed);
+            compositor::add_pre_commit_hook(&surface, committed);
         }
-        data_init.init(id, XwaylandSurface { surface });
     }
 }
 
@@ -123,7 +125,7 @@ impl Dispatch2<XwaylandSurfaceV1, State> for XwaylandSurface {
     }
 }
 
-fn committed(state: &mut State, _display: &DisplayHandle, surface: &WlSurface) {
+fn committed(state: &mut State, surface: &WlSurface) {
     let set = with_states(surface, |states| {
         let association = states.data_map.get::<Mutex<Association>>()?;
         let mut association = association.lock().expect("a surface's association");

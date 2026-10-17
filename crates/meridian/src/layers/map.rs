@@ -9,10 +9,10 @@ use smithay::{
         wayland_server::{Resource, protocol::wl_surface::WlSurface},
     },
     utils::{Logical, Point, Rectangle, Size},
-    wayland::compositor::{TraversalAction, with_surface_tree_downward},
 };
 
 use super::shell::{Layer, LayerSurface};
+use crate::compositor::{TraversalAction, with_surface_tree_downward};
 use crate::outputs::Output;
 use crate::shell::output_area;
 
@@ -174,7 +174,7 @@ fn for_tree(root: &WlSurface, mut each: impl FnMut(&WlSurface)) {
     let mut walk = |root: &WlSurface| {
         with_surface_tree_downward(
             root,
-            (),
+            &(),
             |_, _, ()| TraversalAction::DoChildren(()),
             |surface, _, ()| each(surface),
             |_, _, ()| true,

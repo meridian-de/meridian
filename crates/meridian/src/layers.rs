@@ -3,7 +3,7 @@
 //! edge can keep windows off it with an exclusive zone.
 
 mod map;
-mod shell;
+pub(crate) mod shell;
 
 use std::{
     cell::Cell,
@@ -18,13 +18,13 @@ use smithay::{
         wayland_server::protocol::wl_surface::WlSurface,
     },
     utils::{Logical, Point, Rectangle, Size},
-    wayland::compositor::{TraversalAction, with_surface_tree_downward},
 };
 
 pub use self::{
     map::{LayerMap, map_of},
     shell::{KeyboardInteractivity, Layer, LayerSurface, create_global},
 };
+use crate::compositor::{TraversalAction, with_surface_tree_downward};
 use crate::{
     animation::{Kind, Pose},
     glass::glass_of,
@@ -559,8 +559,7 @@ fn drawn_opaque(window: &Window) -> bool {
     };
     // The states are read from the walk's own: asking for a surface's there
     // would take a lock the walk holds.
-    let placed = |states: &smithay::wayland::compositor::SurfaceData,
-                  parent: Point<i32, Logical>| {
+    let placed = |states: &crate::compositor::SurfaceData, parent: Point<i32, Logical>| {
         let at = parent + scene::view_of(states)?.offset;
         let opaque = scene::hides(states, Rectangle::new(whole.loc - at, whole.size));
         Some((at, opaque))
@@ -568,7 +567,7 @@ fn drawn_opaque(window: &Window) -> bool {
     let opaque = Cell::new(false);
     with_surface_tree_downward(
         root,
-        Point::default(),
+        &Point::default(),
         |_, states, &parent| match placed(states, parent) {
             Some((at, _)) => TraversalAction::DoChildren(at),
             None => TraversalAction::SkipChildren,

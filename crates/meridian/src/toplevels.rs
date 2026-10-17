@@ -3,7 +3,7 @@
 //! told on every frame of what changed since the last.
 
 mod dock;
-mod icon;
+pub(crate) mod icon;
 mod list;
 mod management;
 

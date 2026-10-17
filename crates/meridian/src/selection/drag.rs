@@ -27,10 +27,11 @@ use smithay::{
         },
     },
     utils::{Logical, Point, SERIAL_COUNTER, Serial},
-    wayland::{Dispatch2, compositor},
+    wayland::Dispatch2,
 };
 
 use super::{Offered, data_device::source_actions};
+use crate::compositor::{self, Role};
 use crate::{
     render::SurfaceHit,
     seat::{events::InputTime, pointer::PointerGrab},
@@ -40,8 +41,6 @@ use crate::{
         wm::{Asked, DragAction},
     },
 };
-
-const ICON_ROLE: &str = "dnd_icon";
 
 const ROOT_WINDOW_DROP: &str = "application/x-rootwindow-drop";
 
@@ -300,7 +299,7 @@ impl State {
             return;
         };
         if let Some(icon) = &icon
-            && compositor::give_role(icon, ICON_ROLE).is_err()
+            && compositor::give_role(icon, Role::DragIcon).is_err()
         {
             device.post_error(wl_data_device::Error::Role, "the icon has another role");
             return;

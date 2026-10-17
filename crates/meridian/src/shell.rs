@@ -9,11 +9,11 @@ use smithay::{
         wayland_server::{Resource, protocol::wl_surface::WlSurface},
     },
     utils::{Logical, Point, Rectangle, Size},
-    wayland::compositor::{
-        BufferAssignment, SurfaceAttributes, add_destruction_hook, add_pre_commit_hook, with_states,
-    },
 };
 
+use crate::compositor::{
+    BufferAssignment, SurfaceAttributes, add_destruction_hook, add_pre_commit_hook, with_states,
+};
 use crate::{
     animation::{Animated, Kind, Pose, Spring},
     control::WindowChange,
@@ -79,7 +79,7 @@ impl State {
     pub(crate) fn watch_window(id: WindowId, surface: &WlSurface) {
         // Once a commit takes the buffer away, what the window showed is
         // gone: it is drawn for the way out before.
-        add_pre_commit_hook::<Self, _>(surface, move |state, _, surface| {
+        add_pre_commit_hook(surface, move |state, surface| {
             let unmapping = with_states(surface, |states| {
                 matches!(
                     states
@@ -94,9 +94,9 @@ impl State {
                 state.play_closing(id);
             }
         });
-        // A client that quits takes its surfaces with it, and Smithay forgets
-        // what they showed in a hook of its own, run after this one.
-        add_destruction_hook::<Self, _>(surface, |state, surface| {
+        // A client that quits takes its surfaces with it; what they showed
+        // stays with them, to draw the way out with.
+        add_destruction_hook(surface, |state, surface| {
             state.remove_window(surface);
         });
     }

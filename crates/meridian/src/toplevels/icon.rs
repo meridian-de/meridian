@@ -16,12 +16,10 @@ use smithay::{
             protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
         },
     },
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        compositor::{Cacheable, with_states},
-    },
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::compositor::{Cacheable, with_states};
 use crate::{control::Image, state::State};
 
 const VERSION: u32 = 1;
@@ -38,15 +36,11 @@ pub struct ToplevelIcon {
 }
 
 #[derive(Debug, Clone, Default)]
-struct IconState(Option<Arc<ToplevelIcon>>);
+pub(crate) struct IconState(Option<Arc<ToplevelIcon>>);
 
 impl Cacheable for IconState {
-    fn commit(&mut self, _display: &DisplayHandle) -> Self {
+    fn commit(&mut self) -> Self {
         self.clone()
-    }
-
-    fn merge_into(self, into: &mut Self, _display: &DisplayHandle) {
-        *into = self;
     }
 }
 

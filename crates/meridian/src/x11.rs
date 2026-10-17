@@ -23,11 +23,11 @@ use smithay::{
         wayland_server::{Client, Resource, protocol::wl_surface::WlSurface},
     },
     utils::{Logical, Point, SERIAL_COUNTER, Size},
-    wayland::compositor::{self, RectangleKind, RegionAttributes, SurfaceAttributes},
 };
 use tracing::{info, warn};
 use x11rb::protocol::xproto::Window as XWindow;
 
+use crate::compositor::{self, RectangleKind, RegionAttributes, SurfaceAttributes};
 use crate::{
     control::{Image, WindowChange},
     cursor::CursorIcon,
@@ -239,7 +239,7 @@ impl State {
             window.keep_place(place);
         }
         if let Some(data) = x11.client.get_data::<ClientState>() {
-            data.compositor_state.set_client_scale(scale);
+            data.compositor.set_client_scale(scale);
         }
         // Outputs are told anew at the scale their X11 server sees them.
         for output in &self.shell.outputs {
@@ -505,7 +505,7 @@ impl State {
             self.remove_window(&surface);
         }
         if let Some((surface, hook)) = x11.set_surface(None, None) {
-            compositor::remove_pre_commit_hook(&surface, &hook);
+            compositor::remove_pre_commit_hook(&surface, hook);
         }
         if let Some(xwayland) = &mut self.x11 {
             xwayland
@@ -717,12 +717,11 @@ impl State {
         let Some(x11) = self.known_x11(window) else {
             return;
         };
-        let hook =
-            compositor::add_pre_commit_hook::<State, _>(surface, move |state, _, surface| {
-                state.lay_x11_opaque_region(window, surface);
-            });
+        let hook = compositor::add_pre_commit_hook(surface, move |state, surface| {
+            state.lay_x11_opaque_region(window, surface);
+        });
         if let Some((before, hook)) = x11.set_surface(Some(surface.clone()), Some(hook)) {
-            compositor::remove_pre_commit_hook(&before, &hook);
+            compositor::remove_pre_commit_hook(&before, hook);
         }
         if !x11.is_override_redirect() || self.x11_filled_output(&x11).is_some() {
             self.add_x11_window(x11, surface);

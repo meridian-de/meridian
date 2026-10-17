@@ -4,16 +4,11 @@
 
 use std::sync::Mutex;
 
+use crate::compositor::{Role, SurfaceAttributes, get_role, with_states};
 use smithay::{
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point},
-    wayland::compositor::{SurfaceAttributes, get_role, with_states},
 };
-
-/// The role of a surface set as the pointer's image.
-pub const POINTER_ROLE: &str = "cursor_image";
-/// The role of a surface set as a tablet tool's image.
-pub const TOOL_ROLE: &str = "zwp_tablet_tool_v2_cursor";
 
 #[derive(Debug, Default)]
 struct Hotspot(Mutex<Point<i32, Logical>>);
@@ -43,7 +38,7 @@ pub fn hotspot(surface: &WlSurface) -> Point<i32, Logical> {
 /// The offset is in the client's coordinates, `client_scale` times
 /// logical.
 pub fn committed(surface: &WlSurface, client_scale: f64) {
-    if !matches!(get_role(surface), Some(POINTER_ROLE | TOOL_ROLE)) {
+    if !matches!(get_role(surface), Some(Role::Cursor | Role::ToolCursor)) {
         return;
     }
     with_states(surface, |states| {

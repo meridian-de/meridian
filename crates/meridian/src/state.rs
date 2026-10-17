@@ -33,10 +33,7 @@ use smithay::{
         },
     },
     utils::{Clock, Logical, Monotonic, Point},
-    wayland::{
-        compositor::{CompositorClientState, CompositorState},
-        socket::ListeningSocketSource,
-    },
+    wayland::socket::ListeningSocketSource,
 };
 
 use crate::{
@@ -183,7 +180,6 @@ pub struct State {
     /// Where pictures are handed back once loaded.
     pub pictures: channel::Sender<(String, Option<Arc<Picture>>)>,
 
-    pub compositor_state: CompositorState,
     pub shortcut_inhibitors: Vec<ZwpKeyboardShortcutsInhibitorV1>,
     pub tablets: Tablets,
     pub selections: crate::selection::Selections,
@@ -507,7 +503,7 @@ pub struct Waits {
 
 #[derive(Default)]
 pub struct ClientState {
-    pub compositor_state: CompositorClientState,
+    pub compositor: crate::compositor::ClientCompositor,
     /// The sandbox it connected from, through a security context.
     pub sandbox: Option<crate::control::Sandbox>,
     #[expect(dead_code, reason = "held for its drop, which counts the client out")]
@@ -595,6 +591,7 @@ impl State {
         crate::foreign::create_globals(&dh);
         crate::lock::create_global(&dh);
         crate::layers::create_global(&dh);
+        crate::compositor::create_globals(&dh);
         crate::xdg::create_globals(&dh);
         crate::outputs::create_global(&dh);
         crate::xwayland::shell::create_global(&dh);
@@ -609,7 +606,6 @@ impl State {
         crate::buffers::create_globals(&dh, backend.gpu(), backend.syncobj_device());
         let mut state = Self {
             backend,
-            compositor_state: CompositorState::new_v6::<Self>(&dh),
             selections: crate::selection::Selections::default(),
             toplevels: Toplevels::new(&dh),
             dock: Dock::new(&dh),

@@ -10,13 +10,10 @@ use std::{
     },
 };
 
+use crate::compositor::{Blocker, BlockerState};
 use rustix::event::{EventfdFlags, eventfd};
-use smithay::{
-    reexports::calloop::{
-        EventSource, Interest, Mode, Poll, PostAction, Readiness, Token, TokenFactory,
-        generic::Generic,
-    },
-    wayland::compositor::{Blocker, BlockerState},
+use smithay::reexports::calloop::{
+    EventSource, Interest, Mode, Poll, PostAction, Readiness, Token, TokenFactory, generic::Generic,
 };
 use tracing::warn;
 

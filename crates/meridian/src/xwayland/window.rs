@@ -12,7 +12,6 @@ use std::{
 use smithay::{
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point, Rectangle, Size},
-    wayland::compositor::HookId,
 };
 use x11rb::protocol::xproto::Window as XWindow;
 
@@ -20,6 +19,7 @@ use super::{
     Shared,
     wm::{Asked, Extents, Geometry, Properties, States, WindowType},
 };
+use crate::compositor::HookId;
 
 #[derive(Clone)]
 pub struct X11Window(Rc<Inner>);

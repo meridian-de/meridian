@@ -19,17 +19,7 @@ pub mod warp;
 
 use std::io;
 
-use smithay::{
-    reexports::wayland_server::{
-        Client, DataInit, DisplayHandle, New, Resource,
-        backend::ClientId,
-        protocol::{
-            wl_seat::{self, Capability, WlSeat},
-            wl_surface::WlSurface,
-        },
-    },
-    wayland::{Dispatch2, GlobalDispatch2, compositor::CompositorHandler},
-};
+use smithay::{reexports::{wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId, protocol::{wl_seat::{self, Capability, WlSeat}, wl_surface::WlSurface}}}, wayland::{Dispatch2, GlobalDispatch2}};
 use smithay::reexports::wayland_protocols::wp::relative_pointer::zv1::server::zwp_relative_pointer_v1::ZwpRelativePointerV1;
 
 use self::{
@@ -104,12 +94,6 @@ pub fn create_global(display: &DisplayHandle) {
 impl State {
     pub(crate) fn keyboard_focus(&self) -> Option<WlSurface> {
         self.seat.keyboard.current_focus().cloned()
-    }
-
-    pub(crate) fn client_scale_of(&self, surface: &WlSurface) -> f64 {
-        surface.client().map_or(1.0, |client| {
-            self.client_compositor_state(&client).client_scale()
-        })
     }
 }
 

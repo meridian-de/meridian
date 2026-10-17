@@ -25,9 +25,10 @@ use smithay::{
             protocol::wl_surface::WlSurface,
         },
     },
-    wayland::{Dispatch2, GlobalDispatch2, compositor::get_parent},
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::compositor::get_parent;
 use crate::{
     layers::{has_buffer, map_of},
     security::unsandboxed,

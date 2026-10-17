@@ -11,12 +11,10 @@ use smithay::{
         },
         wayland_server::{Client, DataInit, DisplayHandle, New, Resource},
     },
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        compositor::{SurfaceData, with_states},
-    },
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::compositor::{SurfaceData, with_states};
 use crate::{
     extension::{attach, attached},
     outputs::Output,

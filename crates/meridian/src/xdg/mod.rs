@@ -6,7 +6,7 @@ mod dialog;
 mod popup;
 mod positioner;
 mod requests;
-mod surface;
+pub(crate) mod surface;
 mod toplevel;
 mod wm_base;
 

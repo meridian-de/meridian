@@ -12,12 +12,10 @@ use smithay::{
         },
     },
     utils::{Logical, Rectangle, Size},
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        compositor::{Cacheable, CompositorHandler, SurfaceData, with_states},
-    },
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::compositor::{Cacheable, SurfaceData, with_states};
 use crate::{
     extension::{attach, attached},
     state::State,
@@ -48,12 +46,8 @@ impl Viewport {
 }
 
 impl Cacheable for Viewport {
-    fn commit(&mut self, _display: &DisplayHandle) -> Self {
+    fn commit(&mut self) -> Self {
         *self
-    }
-
-    fn merge_into(self, into: &mut Self, _display: &DisplayHandle) {
-        *into = self;
     }
 }
 
@@ -147,7 +141,7 @@ impl Viewing {
 impl Dispatch2<WpViewport, State> for Viewing {
     fn request(
         &self,
-        state: &mut State,
+        _state: &mut State,
         client: &Client,
         resource: &WpViewport,
         request: wp_viewport::Request,
@@ -196,7 +190,7 @@ impl Dispatch2<WpViewport, State> for Viewing {
                 }
                 // An X11 client scaled by Xwayland gives sizes in its own
                 // pixels; however small, a surface stays 1x1 at least.
-                let scale = state.client_compositor_state(client).client_scale();
+                let scale = crate::compositor::client_scale(client);
                 let dst = (!unset).then(|| {
                     let logical = |length: i32| ((f64::from(length) / scale).round() as i32).max(1);
                     Size::from((logical(width), logical(height)))

@@ -26,13 +26,11 @@ use smithay::{
             protocol::wl_surface::WlSurface,
         },
     },
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        compositor::{Cacheable, SurfaceData, with_states},
-    },
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
 use super::{Description, Luminances, NamedPrimaries, OUTPUT, Primaries, TransferFunction};
+use crate::compositor::{Cacheable, SurfaceData, with_states};
 use crate::outputs::{Output, WeakOutput};
 use crate::{render::target::Target, state::State};
 
@@ -52,12 +50,8 @@ pub struct SurfaceColor {
 }
 
 impl Cacheable for SurfaceColor {
-    fn commit(&mut self, _display: &DisplayHandle) -> Self {
+    fn commit(&mut self) -> Self {
         *self
-    }
-
-    fn merge_into(self, into: &mut Self, _display: &DisplayHandle) {
-        *into = self;
     }
 }
 

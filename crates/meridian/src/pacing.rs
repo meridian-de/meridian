@@ -15,12 +15,12 @@ use smithay::{
         wayland_server::{Client, Resource, protocol::wl_surface::WlSurface},
     },
     utils::{Clock, Monotonic},
-    wayland::compositor::{
-        Barrier, CompositorHandler, SurfaceAttributes, TraversalAction, add_blocker,
-        add_pre_commit_hook, get_parent, with_states, with_surface_tree_downward,
-    },
 };
 
+use crate::compositor::{
+    Barrier, SurfaceAttributes, TraversalAction, add_blocker, add_pre_commit_hook, get_parent,
+    with_states, with_surface_tree_downward,
+};
 use crate::outputs::Output;
 use crate::{layers::map_of, presentation::Presented, state::State, window::WindowId};
 
@@ -39,7 +39,7 @@ impl State {
             }
             with_surface_tree_downward(
                 &root,
-                (),
+                &(),
                 |_, _, ()| TraversalAction::DoChildren(()),
                 |surface, states, ()| {
                     let signalled = fifo::lower(states);
@@ -60,17 +60,15 @@ impl State {
             self.backend
                 .log_event("released", format_args!("surface={id}"));
         }
-        let display = self.display.clone();
         let any = !released.is_empty();
         for client in released {
-            self.client_compositor_state(&client)
-                .blocker_cleared(self, &display);
+            crate::compositor::blocker_cleared(self, &client);
         }
         any
     }
 
     pub(crate) fn time_commits(surface: &WlSurface) {
-        add_pre_commit_hook::<Self, _>(surface, |state, _, surface| {
+        add_pre_commit_hook(surface, |state, surface| {
             let Some(timestamp) = with_states(surface, commit_timing::take_timestamp) else {
                 return;
             };
@@ -95,10 +93,7 @@ impl State {
                     .insert_source(Timer::from_duration(left), move |_, (), state| {
                         state.backend.log_event("due", format_args!("surface={id}"));
                         signalled.signal();
-                        let display = state.display.clone();
-                        state
-                            .client_compositor_state(&client)
-                            .blocker_cleared(state, &display);
+                        crate::compositor::blocker_cleared(state, &client);
                         TimeoutAction::Drop
                     });
             if waiting.is_ok() {
@@ -219,7 +214,7 @@ fn awaits_frame(surface: &WlSurface) -> bool {
     let mut waits = false;
     with_surface_tree_downward(
         surface,
-        (),
+        &(),
         |_, _, ()| TraversalAction::DoChildren(()),
         |_, states, ()| {
             waits |= !states

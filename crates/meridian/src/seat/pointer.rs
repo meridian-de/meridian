@@ -13,10 +13,7 @@ use smithay::{
         },
     },
     utils::{Logical, Point, SERIAL_COUNTER, Serial},
-    wayland::{
-        Dispatch2,
-        compositor::{get_role, give_role},
-    },
+    wayland::Dispatch2,
 };
 
 use super::{
@@ -25,6 +22,7 @@ use super::{
     menus::Menus,
     serials,
 };
+use crate::compositor::{Role, get_role, give_role};
 use crate::{
     cursor::{CursorIcon, CursorImage},
     grabs::{MoveGrab, ResizeGrab},
@@ -349,9 +347,9 @@ impl State {
         location: Point<f64, Logical>,
         time: InputTime,
     ) {
-        let scale = focus
-            .as_ref()
-            .map_or(1.0, |(surface, _)| self.client_scale_of(surface));
+        let scale = focus.as_ref().map_or(1.0, |(surface, _)| {
+            crate::compositor::client_scale_of(surface)
+        });
         let pointer = &mut self.seat.pointer;
         pointer.location = location;
         let mut left = None;
@@ -408,7 +406,7 @@ impl State {
         let Some((surface, _)) = &pointer.focus else {
             return;
         };
-        let scale = self.client_scale_of(surface);
+        let scale = crate::compositor::client_scale_of(surface);
         for wl_pointer in pointer.pointers_of(surface) {
             send_axis(wl_pointer, &frame, scale);
         }
@@ -453,7 +451,7 @@ impl State {
         if let (Some((surface, origin)), Some(serial)) = (&pointer.focus, pointer.last_enter)
             && wl_pointer.id().same_client_as(&surface.id())
         {
-            let scale = self.client_scale_of(surface);
+            let scale = crate::compositor::client_scale_of(surface);
             let at = (pointer.location - *origin).upscale(scale);
             wl_pointer.enter(serial.into(), surface, at.x, at.y);
             if wl_pointer.version() >= 5 {
@@ -574,13 +572,11 @@ impl Dispatch2<WlPointer, State> for PointerData {
             state.set_cursor_image(CursorImage::Hidden);
             return;
         };
-        if give_role(&surface, cursor::POINTER_ROLE).is_err()
-            && get_role(&surface) != Some(cursor::POINTER_ROLE)
-        {
+        if give_role(&surface, Role::Cursor).is_err() && get_role(&surface) != Some(Role::Cursor) {
             resource.post_error(wl_pointer::Error::Role, "the surface has another role");
             return;
         }
-        let scale = state.client_scale_of(&surface);
+        let scale = crate::compositor::client_scale_of(&surface);
         let hotspot = Point::<f64, Logical>::from((f64::from(hotspot_x), f64::from(hotspot_y)))
             .downscale(scale)
             .to_i32_round();

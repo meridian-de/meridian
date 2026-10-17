@@ -27,15 +27,14 @@ use smithay::{
         protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
     },
     utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
-    wayland::compositor::{
-        BufferAssignment, Damage, RectangleKind, SUBSURFACE_ROLE, SubsurfaceCachedState,
-        SurfaceAttributes, SurfaceData, TraversalAction, is_sync_subsurface, with_states,
-        with_surface_tree_downward, with_surface_tree_upward,
-    },
 };
 use tracing::warn;
 
 use super::{Content, Draw, Element, History, Id, Sampled};
+use crate::compositor::{
+    BufferAssignment, Damage, RectangleKind, Role, SurfaceAttributes, SurfaceData, TraversalAction,
+    is_sync_subsurface, with_states, with_surface_tree_downward, with_surface_tree_upward,
+};
 use crate::{
     alpha_modifier::multiplier_of,
     dmabuf::dmabuf_of,
@@ -93,12 +92,8 @@ impl View {
             ))
             .to_i32_round()
         });
-        let offset = if states.role == Some(SUBSURFACE_ROLE) {
-            states
-                .cached_state
-                .get::<SubsurfaceCachedState>()
-                .current()
-                .location
+        let offset = if states.role == Some(Role::Subsurface) {
+            states.location
         } else {
             Point::default()
         };
@@ -177,7 +172,7 @@ impl State {
                 self.size = size;
                 self.alpha = alpha;
                 self.scale = attributes.buffer_scale.max(1);
-                self.transform = attributes.buffer_transform.into();
+                self.transform = attributes.buffer_transform;
                 self.attached = Some(Rc::new(Attached {
                     buffer,
                     release: RefCell::new(release),
@@ -390,7 +385,7 @@ pub fn committed(surface: &WlSurface, client_scale: f64) {
     }
     with_surface_tree_upward(
         surface,
-        (),
+        &(),
         |_, _, ()| TraversalAction::DoChildren(()),
         |_, states, ()| {
             let mut state = state_of(states).borrow_mut();
@@ -441,7 +436,7 @@ pub fn bbox(surface: &WlSurface, location: Point<i32, Logical>) -> Rectangle<i32
     let mut covered = Rectangle::new(location, Size::default());
     with_surface_tree_downward(
         surface,
-        location,
+        &location,
         |_, states, location| match view_of(states) {
             Some(view) => {
                 let at = *location + view.offset;
@@ -467,7 +462,7 @@ pub fn under(
     // Topmost first: the walk ends at the first surface holding the point.
     with_surface_tree_downward(
         surface,
-        location,
+        &location,
         |_, states, location| match view_of(states) {
             Some(view) => TraversalAction::DoChildren(*location + view.offset),
             None => TraversalAction::SkipChildren,
@@ -502,7 +497,7 @@ pub fn under(
 pub fn shown_on(output: &Output, overlap: Option<Rectangle<i32, Logical>>, surface: &WlSurface) {
     with_surface_tree_downward(
         surface,
-        Some(Point::default()),
+        &Some(Point::default()),
         // Surfaces under one that shows nothing show nothing either, but
         // are still walked to be told they left.
         |_, states, location| {
@@ -532,7 +527,7 @@ pub fn frame_done(surface: &WlSurface, time: Duration) {
     let time = time.as_millis() as u32;
     with_surface_tree_downward(
         surface,
-        (),
+        &(),
         |_, _, ()| TraversalAction::DoChildren(()),
         |_, states, ()| {
             let mut attributes = states.cached_state.get::<SurfaceAttributes>();
@@ -619,7 +614,7 @@ pub fn elements(
     let mut elements = Vec::new();
     with_surface_tree_downward(
         surface,
-        location,
+        &location,
         |_, states, location| match states
             .data_map
             .get::<RefCell<State>>()
@@ -717,7 +712,7 @@ fn element_of(
 
 #[cfg(test)]
 mod tests {
-    use smithay::wayland::compositor::RegionAttributes;
+    use crate::compositor::RegionAttributes;
 
     use super::*;
 
@@ -737,14 +732,16 @@ mod tests {
 
     #[test]
     fn an_opaque_region_adds_and_subtracts_in_order_cut_to_the_surface() {
-        let mut attributes = SurfaceAttributes::default();
-        attributes.opaque_region = Some(RegionAttributes {
-            rects: vec![
-                (RectangleKind::Add, logical(-10, 0, 60, 30)),
-                (RectangleKind::Subtract, logical(10, 10, 10, 10)),
-                (RectangleKind::Add, logical(12, 12, 2, 2)),
-            ],
-        });
+        let attributes = SurfaceAttributes {
+            opaque_region: Some(RegionAttributes {
+                rects: vec![
+                    (RectangleKind::Add, logical(-10, 0, 60, 30)),
+                    (RectangleKind::Subtract, logical(10, 10, 10, 10)),
+                    (RectangleKind::Add, logical(12, 12, 2, 2)),
+                ],
+            }),
+            ..SurfaceAttributes::default()
+        };
         let opaque = opaque_of(true, &attributes, (40, 30).into());
         let area: i32 = opaque.iter().map(|rect| rect.size.w * rect.size.h).sum();
         assert_eq!(area, 40 * 30 - 100 + 4);

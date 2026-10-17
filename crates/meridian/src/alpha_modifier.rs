@@ -11,12 +11,10 @@ use smithay::{
             Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
         },
     },
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        compositor::{Cacheable, SurfaceData, with_states},
-    },
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::compositor::{Cacheable, SurfaceData, with_states};
 use crate::{extension::attach, state::State};
 
 const VERSION: u32 = 1;
@@ -26,7 +24,7 @@ pub fn create_global(display: &DisplayHandle) {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Multiplier(u32);
+pub(crate) struct Multiplier(u32);
 
 impl Default for Multiplier {
     fn default() -> Self {
@@ -35,12 +33,8 @@ impl Default for Multiplier {
 }
 
 impl Cacheable for Multiplier {
-    fn commit(&mut self, _display: &DisplayHandle) -> Self {
+    fn commit(&mut self) -> Self {
         *self
-    }
-
-    fn merge_into(self, into: &mut Self, _display: &DisplayHandle) {
-        *into = self;
     }
 }
 

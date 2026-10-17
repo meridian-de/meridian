@@ -11,9 +11,10 @@ use smithay::{
         },
         wayland_server::{Client, DataInit, DisplayHandle, New, protocol::wl_surface::WlSurface},
     },
-    wayland::{Dispatch2, GlobalDispatch2, compositor::with_states},
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::compositor::with_states;
 use crate::state::State;
 
 const VERSION: u32 = 1;

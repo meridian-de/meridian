@@ -4,8 +4,8 @@
 use std::sync::{Arc, Mutex};
 
 use smithay::{
-    reexports::wayland_protocols::xdg::shell::server::xdg_popup::XdgPopup,
     reexports::{
+        wayland_protocols::xdg::shell::server::xdg_popup::XdgPopup,
         wayland_protocols_wlr::layer_shell::v1::server::{
             zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
             zwlr_layer_surface_v1::{self, Anchor, ZwlrLayerSurfaceV1},
@@ -16,21 +16,18 @@ use smithay::{
         },
     },
     utils::{Logical, Rectangle, SERIAL_COUNTER, Serial, Size},
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        compositor::{
-            BufferAssignment, Cacheable, SurfaceAttributes, add_pre_commit_hook, get_role,
-            give_role, with_states,
-        },
-    },
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
 use super::has_buffer;
+use crate::compositor::{
+    BufferAssignment, Cacheable, SurfaceAttributes, add_pre_commit_hook, get_role, give_role,
+    set_role_object, with_states,
+};
 use crate::outputs::Output;
 use crate::{security::unsandboxed, state::State, xdg::Popup};
 
 const VERSION: u32 = 5;
-const ROLE: &str = "zwlr_layer_surface_v1";
 const ON_DEMAND_SINCE: u32 = 4;
 
 pub fn create_global(display: &DisplayHandle) {
@@ -105,12 +102,8 @@ impl Default for Asked {
 }
 
 impl Cacheable for Asked {
-    fn commit(&mut self, _display: &DisplayHandle) -> Self {
+    fn commit(&mut self) -> Self {
         *self
-    }
-
-    fn merge_into(self, into: &mut Self, _display: &DisplayHandle) {
-        *into = self;
     }
 }
 
@@ -313,7 +306,7 @@ fn object_of(surface: &WlSurface) -> Option<ZwlrLayerSurfaceV1> {
     })
 }
 
-fn check_commit(_state: &mut State, _display: &DisplayHandle, surface: &WlSurface) {
+fn check_commit(_state: &mut State, surface: &WlSurface) {
     use zwlr_layer_surface_v1::Error;
     with_states(surface, |states| {
         let Some(role) = states.data_map.get::<Role>() else {
@@ -439,7 +432,9 @@ impl Dispatch2<ZwlrLayerShellV1, State> for Shell {
             resource.post_error(Error::InvalidLayer, format!("layer {layer:?}"));
             return;
         };
-        if get_role(&surface).is_some_and(|role| role != ROLE) || object_of(&surface).is_some() {
+        if get_role(&surface).is_some_and(|role| role != crate::compositor::Role::Layer)
+            || object_of(&surface).is_some()
+        {
             resource.post_error(Error::Role, "the surface has a role");
             return;
         }
@@ -457,7 +452,8 @@ impl Dispatch2<ZwlrLayerShellV1, State> for Shell {
             resource.post_error(Error::AlreadyConstructed, "the surface has a buffer");
             return;
         }
-        give_role(&surface, ROLE).expect("a surface with no other role");
+        give_role(&surface, crate::compositor::Role::Layer).expect("a surface with no other role");
+        set_role_object(&surface, &object);
         let first = with_states(&surface, |states| {
             let first = states
                 .data_map
@@ -473,7 +469,7 @@ impl Dispatch2<ZwlrLayerShellV1, State> for Shell {
             first
         });
         if first {
-            add_pre_commit_hook::<State, _>(&surface, check_commit);
+            add_pre_commit_hook(&surface, check_commit);
         }
         let chosen = output.as_ref().map(Output::from_resource);
         let prompt = surface

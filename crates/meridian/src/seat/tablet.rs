@@ -21,13 +21,11 @@ use smithay::{
         },
     },
     utils::{Logical, Point, SERIAL_COUNTER, Serial},
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        compositor::{get_role, give_role, with_states},
-    },
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
 use super::{cursor, serials};
+use crate::compositor::{Role, get_role, give_role, with_states};
 use crate::seat::events::{ButtonState, InputTime};
 use crate::{cursor::CursorImage, render::SurfaceHit, state::State};
 
@@ -506,7 +504,7 @@ impl State {
         let Some(((surface, origin), _)) = &state.focus else {
             return;
         };
-        let scale = self.client_scale_of(surface);
+        let scale = crate::compositor::client_scale_of(surface);
         let local = (at - *origin).upscale(scale);
         for object in state.objects_of(surface) {
             object.motion(local.x, local.y);
@@ -673,15 +671,15 @@ impl State {
             self.shell.cursor.set(CursorImage::Hidden);
             return;
         };
-        let taken = give_role(&surface, cursor::TOOL_ROLE).is_ok();
-        if !taken && get_role(&surface) != Some(cursor::TOOL_ROLE) {
+        let taken = give_role(&surface, Role::ToolCursor).is_ok();
+        if !taken && get_role(&surface) != Some(Role::ToolCursor) {
             object.post_error(
                 zwp_tablet_tool_v2::Error::Role,
                 "the surface has another role",
             );
             return;
         }
-        let scale = self.client_scale_of(&surface);
+        let scale = crate::compositor::client_scale_of(&surface);
         let hotspot = Point::<f64, Logical>::from((f64::from(hotspot.0), f64::from(hotspot.1)))
             .downscale(scale)
             .to_i32_round();

@@ -38,7 +38,7 @@ impl State {
         let Some((surface, _)) = to else {
             return;
         };
-        let scale = self.client_scale_of(surface);
+        let scale = crate::compositor::client_scale_of(surface);
         let micros = time.micros();
         let (high, low) = ((micros >> 32) as u32, micros as u32);
         for relative in self

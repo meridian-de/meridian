@@ -86,7 +86,7 @@ impl State {
         }
         let serial = SERIAL_COUNTER.next_serial();
         let (surface, origin) = &hit;
-        let at = (location - *origin).upscale(self.client_scale_of(surface));
+        let at = (location - *origin).upscale(crate::compositor::client_scale_of(surface));
         let touch = &mut self.seat.touch;
         for wl_touch in touch.touches_of(surface) {
             wl_touch.down(
@@ -154,7 +154,7 @@ impl State {
         location: Point<f64, Logical>,
         time: InputTime,
     ) {
-        let at = (location - *origin).upscale(self.client_scale_of(surface));
+        let at = (location - *origin).upscale(crate::compositor::client_scale_of(surface));
         let touch = &mut self.seat.touch;
         for wl_touch in touch.touches_of(surface) {
             wl_touch.motion(time.millis(), slot.cast_signed(), at.x, at.y);

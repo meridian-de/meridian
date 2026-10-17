@@ -16,10 +16,11 @@ use smithay::{
         },
     },
     utils::{Logical, Point, Rectangle},
-    wayland::{Dispatch2, GlobalDispatch2, compositor},
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
 use super::{Composed, Said};
+use crate::compositor::{self, Role};
 use crate::{
     layers::{layer_geometry, map_of},
     render::SurfaceHit,
@@ -28,8 +29,6 @@ use crate::{
     shell::output_area,
     state::{Shell, State},
 };
-
-const POPUP_ROLE: &str = "zwp_input_popup_surface_v2";
 
 #[derive(Debug)]
 pub(super) struct Method {
@@ -283,12 +282,13 @@ impl Dispatch2<ZwpInputMethodV2, State> for MethodData {
             }
             zwp_input_method_v2::Request::GetInputPopupSurface { id, surface } => {
                 let role = data_init.init(id, PopupData);
-                if compositor::give_role(&surface, POPUP_ROLE).is_err()
-                    && compositor::get_role(&surface) != Some(POPUP_ROLE)
+                if compositor::give_role(&surface, Role::InputPopup).is_err()
+                    && compositor::get_role(&surface) != Some(Role::InputPopup)
                 {
                     resource.post_error(0u32, "the surface has another role");
                     return;
                 }
+                compositor::set_role_object(&surface, &role);
                 method.popups.push(Popup {
                     role,
                     surface,

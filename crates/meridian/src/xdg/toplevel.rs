@@ -420,14 +420,14 @@ impl Toplevel {
         let surface = self.wl_surface();
         surface.is_alive()
             && (crate::scene::is_mapped(surface)
-                || smithay::wayland::compositor::with_states(surface, |states| {
+                || crate::compositor::with_states(surface, |states| {
                     matches!(
                         states
                             .cached_state
-                            .get::<smithay::wayland::compositor::SurfaceAttributes>()
+                            .get::<crate::compositor::SurfaceAttributes>()
                             .pending()
                             .buffer,
-                        Some(smithay::wayland::compositor::BufferAssignment::NewBuffer(_))
+                        Some(crate::compositor::BufferAssignment::NewBuffer(_))
                     )
                 }))
     }
@@ -528,7 +528,7 @@ impl Toplevel {
     fn limit(&self, change: impl FnOnce(&mut super::surface::Cached)) {
         let surface = self.wl_surface();
         if surface.is_alive() {
-            smithay::wayland::compositor::with_states(surface, |states| {
+            crate::compositor::with_states(surface, |states| {
                 change(
                     states
                         .cached_state

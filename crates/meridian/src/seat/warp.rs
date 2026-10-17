@@ -57,7 +57,7 @@ impl Dispatch2<WpPointerWarpV1, State> for Warp {
             ..
         } = request
         {
-            let scale = state.client_scale_of(&surface);
+            let scale = crate::compositor::client_scale_of(&surface);
             let at = Point::<f64, Logical>::from((x, y)).downscale(scale);
             state.warp_pointer(&surface, at, Serial::from(serial));
         }

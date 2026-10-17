@@ -10,12 +10,10 @@ use smithay::{
         protocol::wl_surface::WlSurface,
     },
     utils::{Logical, Rectangle, Size},
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        compositor::{Cacheable, RectangleKind, RegionAttributes, with_states},
-    },
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::compositor::{Cacheable, RectangleKind, RegionAttributes, with_states};
 use crate::{
     background_effect::blur_region_of,
     extension::attach,
@@ -167,12 +165,8 @@ impl Default for Glass {
 }
 
 impl Cacheable for Glass {
-    fn commit(&mut self, _display: &DisplayHandle) -> Self {
+    fn commit(&mut self) -> Self {
         self.clone()
-    }
-
-    fn merge_into(self, into: &mut Self, _display: &DisplayHandle) {
-        *into = self;
     }
 }
 

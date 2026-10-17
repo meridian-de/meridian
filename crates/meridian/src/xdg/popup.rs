@@ -15,13 +15,14 @@ use smithay::{
         },
     },
     utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial},
-    wayland::{Dispatch2, compositor::with_states},
+    wayland::Dispatch2,
 };
 
 use super::{
     Positioner,
     surface::{Acked, Configures, Shared, committed, geometry_of, is_role_object, xdg_of},
 };
+use crate::compositor::with_states;
 use crate::state::State;
 
 /// What a popup is told by a configure.

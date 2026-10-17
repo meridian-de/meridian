@@ -13,12 +13,10 @@ use smithay::{
             Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
         },
     },
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        compositor::{SurfaceData, with_states},
-    },
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::compositor::{SurfaceData, with_states};
 use crate::{extension::attach, state::State};
 
 const VERSION: u32 = 1;

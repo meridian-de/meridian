@@ -27,12 +27,10 @@ use smithay::{
             protocol::wl_buffer::{self, WlBuffer},
         },
     },
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        compositor::{SurfaceData, with_states},
-    },
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::compositor::{SurfaceData, with_states};
 use crate::{buffers::Refused, state::State};
 
 const VERSION: u32 = 6;

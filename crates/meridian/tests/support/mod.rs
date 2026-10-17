@@ -39,6 +39,7 @@ pub mod screencopy;
 pub mod shm;
 pub mod shortcuts;
 pub mod solid;
+pub mod subsurfaces;
 pub mod syncobj;
 pub mod toplevels;
 pub mod turns;

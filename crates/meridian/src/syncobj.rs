@@ -19,18 +19,16 @@ use smithay::{
             Client, DataInit, DisplayHandle, New, Resource, Weak, protocol::wl_surface::WlSurface,
         },
     },
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        compositor::{
-            BufferAssignment, Cacheable, SurfaceAttributes, SurfaceData, add_destruction_hook,
-            add_pre_commit_hook, with_states,
-        },
-    },
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 use tracing::warn;
 
 pub use self::timeline::Release;
 use self::timeline::{Point, Syncobj, Wakeup};
+use crate::compositor::{
+    BufferAssignment, Cacheable, SurfaceAttributes, SurfaceData, add_destruction_hook,
+    add_pre_commit_hook, with_states,
+};
 use crate::{
     dmabuf::dmabuf_of,
     extension::{attach, attached},
@@ -83,24 +81,24 @@ fn syncing(states: &SurfaceData) -> MutexGuard<'_, Syncing> {
 }
 
 #[derive(Debug, Default)]
-struct Committed {
+pub(crate) struct Committed {
     attaches: bool,
     release: Option<Release>,
 }
 
 impl Cacheable for Committed {
-    fn commit(&mut self, _display: &DisplayHandle) -> Self {
+    fn commit(&mut self) -> Self {
         std::mem::take(self)
     }
 
-    fn merge_into(self, into: &mut Self, _display: &DisplayHandle) {
+    fn merge_into(self, into: &mut Self) {
         if self.attaches {
             *into = self;
         }
     }
 }
 
-fn check_commit(state: &mut State, _display: &DisplayHandle, surface: &WlSurface) {
+fn check_commit(state: &mut State, surface: &WlSurface) {
     use wp_linux_drm_syncobj_surface_v1::Error;
     let acquire = with_states(surface, |states| {
         let given = {
@@ -221,8 +219,8 @@ impl Dispatch2<WpLinuxDrmSyncobjManagerV1, State> for Manager {
                         .insert_if_missing_threadsafe(Mutex::<Syncing>::default)
                 });
                 if first {
-                    add_pre_commit_hook::<State, _>(&surface, check_commit);
-                    add_destruction_hook::<State, _>(&surface, end_waits);
+                    add_pre_commit_hook(&surface, check_commit);
+                    add_destruction_hook(&surface, end_waits);
                 }
             }
             wp_linux_drm_syncobj_manager_v1::Request::ImportTimeline { id, fd } => {

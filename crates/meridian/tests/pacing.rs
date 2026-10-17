@@ -56,6 +56,18 @@ fn an_update_timed_for_later_is_shown_no_sooner() {
 }
 
 #[test]
+fn an_update_waits_for_the_one_before_it_held_back() {
+    let session = Session::start();
+    let (client, _) = session.open_window(Solid::new("player", 0x3060C0).with_input());
+    session.settle();
+    let started = Instant::now();
+    let shown = pacing::timed_then_untimed(&surface(&client), Duration::from_millis(300));
+    assert_eq!(shown.presented + shown.discarded, 2, "{shown:?}");
+    let took = shown.last.expect("shown") - started;
+    assert!(took >= Duration::from_millis(280), "shown after {took:?}");
+}
+
+#[test]
 fn an_update_superseded_before_it_is_shown_is_told_discarded() {
     let session = Session::start();
     let (client, _) = session.open_window(Solid::new("player", 0x3060C0).with_input());

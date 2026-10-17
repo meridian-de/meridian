@@ -11,15 +11,13 @@ use smithay::{
             Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
         },
     },
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        compositor::{
-            Barrier, Cacheable, SurfaceData, add_blocker, add_pre_commit_hook, is_sync_subsurface,
-            with_states,
-        },
-    },
+    wayland::{Dispatch2, GlobalDispatch2},
 };
 
+use crate::compositor::{
+    Barrier, Cacheable, SurfaceData, add_blocker, add_pre_commit_hook, is_sync_subsurface,
+    with_states,
+};
 use crate::{extension::attach, state::State};
 
 const VERSION: u32 = 1;
@@ -29,30 +27,26 @@ pub fn create_global(display: &DisplayHandle) {
 }
 
 #[derive(Debug, Default, Clone, Copy)]
-struct Asked {
+pub(crate) struct Asked {
     set: bool,
     wait: bool,
 }
 
 impl Cacheable for Asked {
-    fn commit(&mut self, _display: &DisplayHandle) -> Self {
+    fn commit(&mut self) -> Self {
         std::mem::take(self)
-    }
-
-    fn merge_into(self, into: &mut Self, _display: &DisplayHandle) {
-        *into = self;
     }
 }
 
 #[derive(Debug, Default)]
-struct Raised(Option<Barrier>);
+pub(crate) struct Raised(Option<Barrier>);
 
 impl Cacheable for Raised {
-    fn commit(&mut self, _display: &DisplayHandle) -> Self {
+    fn commit(&mut self) -> Self {
         Self(self.0.clone())
     }
 
-    fn merge_into(mut self, into: &mut Self, _display: &DisplayHandle) {
+    fn merge_into(mut self, into: &mut Self) {
         let Some(barrier) = self.0.take() else {
             return;
         };
@@ -78,7 +72,7 @@ pub fn lower(states: &SurfaceData) -> bool {
         .is_some()
 }
 
-fn hold(_state: &mut State, _display: &DisplayHandle, surface: &WlSurface) {
+fn hold(_state: &mut State, surface: &WlSurface) {
     let waiting = with_states(surface, |states| {
         let asked = *states.cached_state.get::<Asked>().pending();
         let mut raised = states.cached_state.get::<Raised>();
@@ -142,7 +136,7 @@ impl Dispatch2<WpFifoManagerV1, State> for Manager {
             states.data_map.insert_if_missing_threadsafe(|| Holding)
         });
         if first {
-            add_pre_commit_hook::<State, _>(&surface, hold);
+            add_pre_commit_hook(&surface, hold);
         }
     }
 }

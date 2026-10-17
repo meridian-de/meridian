@@ -81,6 +81,30 @@ pub fn timed_commit(surface: &WlSurface, after: Duration) -> Shown {
     shown
 }
 
+/// Commits an update to `surface` not to be shown before `after` from
+/// now, and at once one with no time, which is not to overtake it.
+pub fn timed_then_untimed(surface: &WlSurface, after: Duration) -> Shown {
+    let _turn = Turns::of(surface).hold();
+    let (globals, mut queue) = beside::<Shown>(surface);
+    let handle = queue.handle();
+    let manager: WpCommitTimingManagerV1 = globals
+        .bind(&handle, 1..=1, ())
+        .expect("wp_commit_timing_manager_v1");
+    let presentation: WpPresentation = globals.bind(&handle, 1..=1, ()).expect("wp_presentation");
+    let timer = manager.get_timer(surface, &handle, ());
+    let due = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    let due = Duration::new(due.tv_sec as u64, due.tv_nsec as u32) + after;
+    let seconds = due.as_secs();
+    timer.set_timestamp((seconds >> 32) as u32, seconds as u32, due.subsec_nanos());
+    presentation.feedback(surface, &handle, ());
+    surface.commit();
+    presentation.feedback(surface, &handle, ());
+    surface.commit();
+    let shown = wait_shown(&mut queue, 2);
+    timer.destroy();
+    shown
+}
+
 /// Commits an update to `surface` asking to hear of it, and at once
 /// another that does not ask, so the first is never shown.
 pub fn superseded_commit(surface: &WlSurface) -> Shown {
