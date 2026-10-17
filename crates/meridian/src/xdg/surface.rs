@@ -6,10 +6,8 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use smithay::{
-    utils::{Logical, Rectangle, Serial},
-    wayland::Dispatch2,
-};
+use crate::dispatch::Requests;
+use smithay::utils::{Logical, Rectangle, Serial};
 use wayland_protocols::xdg::shell::server::{
     xdg_popup::XdgPopup,
     xdg_positioner::XdgPositioner,
@@ -392,7 +390,7 @@ impl WmBase {
 #[derive(Debug)]
 pub(super) struct Object(pub(super) Arc<Shared>);
 
-impl Dispatch2<XdgSurface, State> for Object {
+impl Requests<XdgSurface> for Object {
     fn request(
         &self,
         state: &mut State,

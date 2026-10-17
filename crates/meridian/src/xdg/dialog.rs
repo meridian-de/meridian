@@ -1,6 +1,6 @@
 //! xdg-dialog: whether a window is a modal dialog of its parent.
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::xdg::dialog::v1::server::{
     xdg_dialog_v1::{self, XdgDialogV1},
     xdg_wm_dialog_v1::{self, XdgWmDialogV1},
@@ -19,7 +19,7 @@ pub(super) fn create_global(display: &DisplayHandle) {
 #[derive(Debug)]
 struct Global;
 
-impl GlobalDispatch2<XdgWmDialogV1, State> for Global {
+impl Binds<XdgWmDialogV1> for Global {
     fn bind(
         &self,
         _state: &mut State,
@@ -35,7 +35,7 @@ impl GlobalDispatch2<XdgWmDialogV1, State> for Global {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<XdgWmDialogV1, State> for Manager {
+impl Requests<XdgWmDialogV1> for Manager {
     fn request(
         &self,
         _state: &mut State,
@@ -68,7 +68,7 @@ impl Dispatch2<XdgWmDialogV1, State> for Manager {
 #[derive(Debug)]
 struct Dialog(Option<Toplevel>);
 
-impl Dispatch2<XdgDialogV1, State> for Dialog {
+impl Requests<XdgDialogV1> for Dialog {
     fn request(
         &self,
         _state: &mut State,

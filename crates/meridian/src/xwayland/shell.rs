@@ -4,7 +4,7 @@
 
 use std::sync::Mutex;
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::xwayland::shell::v1::server::{
     xwayland_shell_v1::{self, XwaylandShellV1},
     xwayland_surface_v1::{self, XwaylandSurfaceV1},
@@ -23,7 +23,7 @@ pub fn create_global(display: &DisplayHandle) {
 #[derive(Debug)]
 struct ShellGlobal;
 
-impl GlobalDispatch2<XwaylandShellV1, State> for ShellGlobal {
+impl Binds<XwaylandShellV1> for ShellGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -45,7 +45,7 @@ impl GlobalDispatch2<XwaylandShellV1, State> for ShellGlobal {
 #[derive(Debug)]
 struct Shell;
 
-impl Dispatch2<XwaylandShellV1, State> for Shell {
+impl Requests<XwaylandShellV1> for Shell {
     fn request(
         &self,
         _state: &mut State,
@@ -94,7 +94,7 @@ struct XwaylandSurface {
     surface: WlSurface,
 }
 
-impl Dispatch2<XwaylandSurfaceV1, State> for XwaylandSurface {
+impl Requests<XwaylandSurfaceV1> for XwaylandSurface {
     fn request(
         &self,
         _state: &mut State,

@@ -1,7 +1,7 @@
 //! ext-background-effect: what is behind a surface blurred within a region
 //! of it, as an app asks; the glass renderer draws it as plain panes.
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::ext::background_effect::v1::server::{
     ext_background_effect_manager_v1::{self, Capability, ExtBackgroundEffectManagerV1},
     ext_background_effect_surface_v1::{self, ExtBackgroundEffectSurfaceV1},
@@ -36,7 +36,7 @@ pub fn blur_region_of(states: &SurfaceData) -> Option<RegionAttributes> {
 #[derive(Debug)]
 struct Manager;
 
-impl GlobalDispatch2<ExtBackgroundEffectManagerV1, State> for Manager {
+impl Binds<ExtBackgroundEffectManagerV1> for Manager {
     fn bind(
         &self,
         _state: &mut State,
@@ -51,7 +51,7 @@ impl GlobalDispatch2<ExtBackgroundEffectManagerV1, State> for Manager {
     }
 }
 
-impl Dispatch2<ExtBackgroundEffectManagerV1, State> for Manager {
+impl Requests<ExtBackgroundEffectManagerV1> for Manager {
     fn request(
         &self,
         _state: &mut State,
@@ -79,7 +79,7 @@ impl Dispatch2<ExtBackgroundEffectManagerV1, State> for Manager {
 #[derive(Debug)]
 struct Effect(WlSurface);
 
-impl Dispatch2<ExtBackgroundEffectSurfaceV1, State> for Effect {
+impl Requests<ExtBackgroundEffectSurfaceV1> for Effect {
     fn request(
         &self,
         state: &mut State,

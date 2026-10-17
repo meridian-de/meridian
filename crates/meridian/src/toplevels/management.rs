@@ -2,10 +2,8 @@
 //! window, its state and the outputs it is on, and ask for it to be raised,
 //! minimized, maximized, made fullscreen or closed.
 
-use smithay::{
-    utils::{Logical, Rectangle},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::{Logical, Rectangle};
 use wayland_protocols_wlr::foreign_toplevel::v1::server::{
     zwlr_foreign_toplevel_handle_v1::{self, ZwlrForeignToplevelHandleV1},
     zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},
@@ -248,7 +246,7 @@ impl Handle {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<ZwlrForeignToplevelManagerV1, State> for ManagerGlobal {
+impl Binds<ZwlrForeignToplevelManagerV1> for ManagerGlobal {
     fn bind(
         &self,
         state: &mut State,
@@ -287,7 +285,7 @@ impl GlobalDispatch2<ZwlrForeignToplevelManagerV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct ManagerData;
 
-impl Dispatch2<ZwlrForeignToplevelManagerV1, State> for ManagerData {
+impl Requests<ZwlrForeignToplevelManagerV1> for ManagerData {
     fn request(
         &self,
         state: &mut State,
@@ -330,7 +328,7 @@ pub fn window_of(state: &State, resource: &ZwlrForeignToplevelHandleV1) -> Optio
     state.toplevels.management.live(resource).then_some(window)
 }
 
-impl Dispatch2<ZwlrForeignToplevelHandleV1, State> for HandleData {
+impl Requests<ZwlrForeignToplevelHandleV1> for HandleData {
     fn request(
         &self,
         state: &mut State,

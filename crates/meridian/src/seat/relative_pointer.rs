@@ -1,10 +1,8 @@
 //! relative-pointer: how far the pointer moved, accelerated and not, for
 //! the app it is over, as games read it whether or not it can move.
 
-use smithay::{
-    utils::{Logical, Point},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::{Logical, Point};
 use wayland_protocols::wp::relative_pointer::zv1::server::{
     zwp_relative_pointer_manager_v1::{self, ZwpRelativePointerManagerV1},
     zwp_relative_pointer_v1::{self, ZwpRelativePointerV1},
@@ -60,7 +58,7 @@ impl State {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<ZwpRelativePointerManagerV1, State> for ManagerGlobal {
+impl Binds<ZwpRelativePointerManagerV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -76,7 +74,7 @@ impl GlobalDispatch2<ZwpRelativePointerManagerV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<ZwpRelativePointerManagerV1, State> for Manager {
+impl Requests<ZwpRelativePointerManagerV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -96,7 +94,7 @@ impl Dispatch2<ZwpRelativePointerManagerV1, State> for Manager {
 #[derive(Debug)]
 struct RelativePointer;
 
-impl Dispatch2<ZwpRelativePointerV1, State> for RelativePointer {
+impl Requests<ZwpRelativePointerV1> for RelativePointer {
     fn request(
         &self,
         _state: &mut State,

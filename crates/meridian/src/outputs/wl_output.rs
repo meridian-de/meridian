@@ -3,10 +3,8 @@
 
 use std::sync::Mutex;
 
-use smithay::{
-    utils::{Logical, Point, Transform},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::{Logical, Point, Transform};
 use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource,
     backend::{ClientId, GlobalId, ObjectId},
@@ -71,7 +69,7 @@ impl Of {
 #[derive(Debug)]
 struct Global(Of);
 
-impl GlobalDispatch2<WlOutput, State> for Global {
+impl Binds<WlOutput> for Global {
     fn bind(
         &self,
         _state: &mut State,
@@ -122,7 +120,7 @@ struct Object {
     told_scale: Mutex<i32>,
 }
 
-impl Dispatch2<WlOutput, State> for Object {
+impl Requests<WlOutput> for Object {
     fn request(
         &self,
         _state: &mut State,

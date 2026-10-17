@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use tracing::warn;
 use wayland_protocols::wp::linux_drm_syncobj::v1::server::{
     wp_linux_drm_syncobj_manager_v1::{self, WpLinuxDrmSyncobjManagerV1},
@@ -176,7 +176,7 @@ impl State {
 #[derive(Debug, Clone)]
 struct Manager(Arc<OwnedFd>);
 
-impl GlobalDispatch2<WpLinuxDrmSyncobjManagerV1, State> for Manager {
+impl Binds<WpLinuxDrmSyncobjManagerV1> for Manager {
     fn bind(
         &self,
         _state: &mut State,
@@ -189,7 +189,7 @@ impl GlobalDispatch2<WpLinuxDrmSyncobjManagerV1, State> for Manager {
     }
 }
 
-impl Dispatch2<WpLinuxDrmSyncobjManagerV1, State> for Manager {
+impl Requests<WpLinuxDrmSyncobjManagerV1> for Manager {
     fn request(
         &self,
         _state: &mut State,
@@ -241,7 +241,7 @@ impl Dispatch2<WpLinuxDrmSyncobjManagerV1, State> for Manager {
 #[derive(Debug)]
 struct Imported(Option<Arc<Syncobj>>);
 
-impl Dispatch2<WpLinuxDrmSyncobjTimelineV1, State> for Imported {
+impl Requests<WpLinuxDrmSyncobjTimelineV1> for Imported {
     fn request(
         &self,
         _state: &mut State,
@@ -257,7 +257,7 @@ impl Dispatch2<WpLinuxDrmSyncobjTimelineV1, State> for Imported {
 #[derive(Debug)]
 struct Synced(Weak<WlSurface>);
 
-impl Dispatch2<WpLinuxDrmSyncobjSurfaceV1, State> for Synced {
+impl Requests<WpLinuxDrmSyncobjSurfaceV1> for Synced {
     fn request(
         &self,
         _state: &mut State,

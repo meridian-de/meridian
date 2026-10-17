@@ -3,7 +3,7 @@
 
 use std::sync::Mutex;
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::fractional_scale::v1::server::{
     wp_fractional_scale_manager_v1::{self, WpFractionalScaleManagerV1},
     wp_fractional_scale_v1::{self, WpFractionalScaleV1},
@@ -53,7 +53,7 @@ pub fn prefer(states: &SurfaceData, scale: f64) {
 #[derive(Debug)]
 struct Manager;
 
-impl GlobalDispatch2<WpFractionalScaleManagerV1, State> for Manager {
+impl Binds<WpFractionalScaleManagerV1> for Manager {
     fn bind(
         &self,
         _state: &mut State,
@@ -66,7 +66,7 @@ impl GlobalDispatch2<WpFractionalScaleManagerV1, State> for Manager {
     }
 }
 
-impl Dispatch2<WpFractionalScaleManagerV1, State> for Manager {
+impl Requests<WpFractionalScaleManagerV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -110,7 +110,7 @@ impl Dispatch2<WpFractionalScaleManagerV1, State> for Manager {
 #[derive(Debug)]
 struct Scaling;
 
-impl Dispatch2<WpFractionalScaleV1, State> for Scaling {
+impl Requests<WpFractionalScaleV1> for Scaling {
     fn request(
         &self,
         _state: &mut State,

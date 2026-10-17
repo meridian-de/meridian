@@ -8,6 +8,7 @@ use std::{
     os::{fd::AsFd, unix::net::UnixStream},
 };
 
+use crate::dispatch::{Binds, Requests};
 use calloop::{PostAction, RegistrationToken};
 use reis::{
     calloop::{EisRequestSource, EisRequestSourceEvent},
@@ -15,10 +16,7 @@ use reis::{
     enumflags2::BitFlags,
     request::{Connection, Device as EisDevice, DeviceCapability, EisRequest, Seat},
 };
-use smithay::{
-    utils::{Logical, Point, Rectangle},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use smithay::utils::{Logical, Point, Rectangle};
 use wayland_server::{Client, DataInit, DisplayHandle, New, WEnum};
 
 use crate::seat::events::{Axis, AxisFrame, AxisSource, ButtonState, InputTime, KeyState};
@@ -134,7 +132,7 @@ impl Device {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<MeridianEisV1, State> for ManagerGlobal {
+impl Binds<MeridianEisV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -154,7 +152,7 @@ impl GlobalDispatch2<MeridianEisV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<MeridianEisV1, State> for Manager {
+impl Requests<MeridianEisV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -191,7 +189,7 @@ impl Dispatch2<MeridianEisV1, State> for Manager {
     }
 }
 
-impl Dispatch2<MeridianEisSessionV1, State> for SessionId {
+impl Requests<MeridianEisSessionV1> for SessionId {
     fn request(
         &self,
         state: &mut State,

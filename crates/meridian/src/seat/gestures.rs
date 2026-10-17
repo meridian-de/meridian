@@ -1,10 +1,8 @@
 //! pointer-gestures: swipes, pinches and holds on a touchpad, for the app
 //! the pointer is over, as it zooms and goes back and forth.
 
-use smithay::{
-    utils::SERIAL_COUNTER,
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::SERIAL_COUNTER;
 use wayland_protocols::wp::pointer_gestures::zv1::server::{
     zwp_pointer_gesture_hold_v1::{self, ZwpPointerGestureHoldV1},
     zwp_pointer_gesture_pinch_v1::{self, ZwpPointerGesturePinchV1},
@@ -122,7 +120,7 @@ impl State {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<ZwpPointerGesturesV1, State> for ManagerGlobal {
+impl Binds<ZwpPointerGesturesV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -138,7 +136,7 @@ impl GlobalDispatch2<ZwpPointerGesturesV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<ZwpPointerGesturesV1, State> for Manager {
+impl Requests<ZwpPointerGesturesV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -167,7 +165,7 @@ impl Dispatch2<ZwpPointerGesturesV1, State> for Manager {
 #[derive(Debug)]
 struct GestureData;
 
-impl Dispatch2<ZwpPointerGestureSwipeV1, State> for GestureData {
+impl Requests<ZwpPointerGestureSwipeV1> for GestureData {
     fn request(
         &self,
         _state: &mut State,
@@ -184,7 +182,7 @@ impl Dispatch2<ZwpPointerGestureSwipeV1, State> for GestureData {
     }
 }
 
-impl Dispatch2<ZwpPointerGesturePinchV1, State> for GestureData {
+impl Requests<ZwpPointerGesturePinchV1> for GestureData {
     fn request(
         &self,
         _state: &mut State,
@@ -205,7 +203,7 @@ impl Dispatch2<ZwpPointerGesturePinchV1, State> for GestureData {
     }
 }
 
-impl Dispatch2<ZwpPointerGestureHoldV1, State> for GestureData {
+impl Requests<ZwpPointerGestureHoldV1> for GestureData {
     fn request(
         &self,
         _state: &mut State,

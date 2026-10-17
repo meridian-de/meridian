@@ -1,10 +1,8 @@
 //! viewporter: the part of its buffer a surface shows, and the size it
 //! shows it at.
 
-use smithay::{
-    utils::{Logical, Rectangle, Size},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::{Logical, Rectangle, Size};
 use wayland_protocols::wp::viewporter::server::{
     wp_viewport::{self, WpViewport},
     wp_viewporter::{self, WpViewporter},
@@ -89,7 +87,7 @@ pub fn check(states: &SurfaceData, buffer: Option<Size<i32, Logical>>) {
 #[derive(Debug)]
 struct Viewporter;
 
-impl GlobalDispatch2<WpViewporter, State> for Viewporter {
+impl Binds<WpViewporter> for Viewporter {
     fn bind(
         &self,
         _state: &mut State,
@@ -102,7 +100,7 @@ impl GlobalDispatch2<WpViewporter, State> for Viewporter {
     }
 }
 
-impl Dispatch2<WpViewporter, State> for Viewporter {
+impl Requests<WpViewporter> for Viewporter {
     fn request(
         &self,
         _state: &mut State,
@@ -136,7 +134,7 @@ impl Viewing {
     }
 }
 
-impl Dispatch2<WpViewport, State> for Viewing {
+impl Requests<WpViewport> for Viewing {
     fn request(
         &self,
         _state: &mut State,

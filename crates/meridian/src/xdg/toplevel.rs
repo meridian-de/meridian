@@ -3,10 +3,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use smithay::{
-    utils::{Logical, SERIAL_COUNTER, Serial, Size},
-    wayland::Dispatch2,
-};
+use crate::dispatch::Requests;
+use smithay::utils::{Logical, SERIAL_COUNTER, Serial, Size};
 use wayland_protocols::xdg::{
     decoration::zv1::server::zxdg_toplevel_decoration_v1::{self, Mode, ZxdgToplevelDecorationV1},
     dialog::v1::server::xdg_dialog_v1::XdgDialogV1,
@@ -429,7 +427,7 @@ impl Toplevel {
     }
 }
 
-impl Dispatch2<XdgToplevel, State> for Toplevel {
+impl Requests<XdgToplevel> for Toplevel {
     fn request(
         &self,
         state: &mut State,

@@ -1,6 +1,6 @@
 //! xdg-decoration: whether Meridian or the app draws a window's frame.
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::xdg::decoration::zv1::server::{
     zxdg_decoration_manager_v1::{self, ZxdgDecorationManagerV1},
     zxdg_toplevel_decoration_v1::{self, Mode, ZxdgToplevelDecorationV1},
@@ -19,7 +19,7 @@ pub(super) fn create_global(display: &DisplayHandle) {
 #[derive(Debug)]
 struct Global;
 
-impl GlobalDispatch2<ZxdgDecorationManagerV1, State> for Global {
+impl Binds<ZxdgDecorationManagerV1> for Global {
     fn bind(
         &self,
         _state: &mut State,
@@ -35,7 +35,7 @@ impl GlobalDispatch2<ZxdgDecorationManagerV1, State> for Global {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<ZxdgDecorationManagerV1, State> for Manager {
+impl Requests<ZxdgDecorationManagerV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -87,7 +87,7 @@ impl Decoration {
     }
 }
 
-impl Dispatch2<ZxdgToplevelDecorationV1, State> for Decoration {
+impl Requests<ZxdgToplevelDecorationV1> for Decoration {
     fn request(
         &self,
         state: &mut State,

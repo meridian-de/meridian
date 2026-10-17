@@ -2,7 +2,7 @@
 //! the global shortcuts portal, which tells the app it bound them for
 //! when they are pressed, whatever window has the keyboard.
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
 use crate::seat::keyboard::{Keycode, Keysym};
@@ -110,7 +110,7 @@ fn kept_by_the_session(modifiers: Modifiers, keysym: Keysym) -> bool {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<MeridianShortcutsV1, State> for ManagerGlobal {
+impl Binds<MeridianShortcutsV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -130,7 +130,7 @@ impl GlobalDispatch2<MeridianShortcutsV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<MeridianShortcutsV1, State> for Manager {
+impl Requests<MeridianShortcutsV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -150,7 +150,7 @@ impl Dispatch2<MeridianShortcutsV1, State> for Manager {
 #[derive(Debug)]
 struct Shortcut;
 
-impl Dispatch2<MeridianShortcutV1, State> for Shortcut {
+impl Requests<MeridianShortcutV1> for Shortcut {
     fn request(
         &self,
         _state: &mut State,

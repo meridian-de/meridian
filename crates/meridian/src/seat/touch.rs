@@ -1,10 +1,8 @@
 //! Touch: each finger on the surface it came down on, wherever it goes,
 //! until it is lifted, and the drag a finger holds.
 
-use smithay::{
-    utils::{Logical, Point, SERIAL_COUNTER, Serial},
-    wayland::Dispatch2,
-};
+use crate::dispatch::Requests;
+use smithay::utils::{Logical, Point, SERIAL_COUNTER, Serial};
 use wayland_server::{
     Client, DataInit, DisplayHandle, Resource,
     backend::ClientId,
@@ -264,7 +262,7 @@ impl State {
 #[derive(Debug)]
 pub(super) struct TouchData;
 
-impl Dispatch2<WlTouch, State> for TouchData {
+impl Requests<WlTouch> for TouchData {
     fn request(
         &self,
         _state: &mut State,

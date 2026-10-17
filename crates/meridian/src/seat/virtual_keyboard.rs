@@ -5,8 +5,8 @@
 
 use std::{io, os::fd::OwnedFd};
 
+use crate::dispatch::{Binds, Requests};
 use rustix::fs::{FileType, fstat};
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
 use tracing::warn;
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::server::{
     zwp_virtual_keyboard_manager_v1::{self, ZwpVirtualKeyboardManagerV1},
@@ -63,7 +63,7 @@ fn read_keymap(fd: &OwnedFd, size: u32) -> io::Result<xkb::Keymap> {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<ZwpVirtualKeyboardManagerV1, State> for ManagerGlobal {
+impl Binds<ZwpVirtualKeyboardManagerV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -83,7 +83,7 @@ impl GlobalDispatch2<ZwpVirtualKeyboardManagerV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<ZwpVirtualKeyboardManagerV1, State> for Manager {
+impl Requests<ZwpVirtualKeyboardManagerV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -104,7 +104,7 @@ impl Dispatch2<ZwpVirtualKeyboardManagerV1, State> for Manager {
 #[derive(Debug)]
 struct VirtualKeyboard;
 
-impl Dispatch2<ZwpVirtualKeyboardV1, State> for VirtualKeyboard {
+impl Requests<ZwpVirtualKeyboardV1> for VirtualKeyboard {
     fn request(
         &self,
         state: &mut State,

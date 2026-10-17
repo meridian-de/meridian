@@ -12,6 +12,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use crate::dispatch::{Binds, Requests};
 use calloop::{Interest, Mode, PostAction, generic::Generic};
 use rustix::{
     net::{
@@ -20,7 +21,6 @@ use rustix::{
     },
     rand::{GetRandomFlags, getrandom},
 };
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
 use tracing::warn;
 use wayland_protocols::wp::security_context::v1::server::{
     wp_security_context_manager_v1::{self, WpSecurityContextManagerV1},
@@ -141,7 +141,7 @@ impl State {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<WpSecurityContextManagerV1, State> for ManagerGlobal {
+impl Binds<WpSecurityContextManagerV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -161,7 +161,7 @@ impl GlobalDispatch2<WpSecurityContextManagerV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<WpSecurityContextManagerV1, State> for Manager {
+impl Requests<WpSecurityContextManagerV1> for Manager {
     fn request(
         &self,
         _state: &mut State,
@@ -220,7 +220,7 @@ struct Building {
     sandbox: Sandbox,
 }
 
-impl Dispatch2<WpSecurityContextV1, State> for Context {
+impl Requests<WpSecurityContextV1> for Context {
     fn request(
         &self,
         state: &mut State,

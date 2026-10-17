@@ -4,7 +4,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::tearing_control::v1::server::{
     wp_tearing_control_manager_v1::{self, WpTearingControlManagerV1},
     wp_tearing_control_v1::{self, PresentationHint, WpTearingControlV1},
@@ -67,7 +67,7 @@ impl Shell {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<WpTearingControlManagerV1, State> for ManagerGlobal {
+impl Binds<WpTearingControlManagerV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -83,7 +83,7 @@ impl GlobalDispatch2<WpTearingControlManagerV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<WpTearingControlManagerV1, State> for Manager {
+impl Requests<WpTearingControlManagerV1> for Manager {
     fn request(
         &self,
         _state: &mut State,
@@ -128,7 +128,7 @@ impl Control {
     }
 }
 
-impl Dispatch2<WpTearingControlV1, State> for Control {
+impl Requests<WpTearingControlV1> for Control {
     fn request(
         &self,
         _state: &mut State,

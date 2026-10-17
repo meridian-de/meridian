@@ -10,10 +10,8 @@ use std::{
     time::Duration,
 };
 
-use smithay::{
-    utils::{Buffer as BufferCoords, Rectangle, Transform},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::{Buffer as BufferCoords, Rectangle, Transform};
 use wayland_protocols::ext::image_copy_capture::v1::server::{
     ext_image_copy_capture_cursor_session_v1::{self, ExtImageCopyCaptureCursorSessionV1},
     ext_image_copy_capture_frame_v1::{self, ExtImageCopyCaptureFrameV1, FailureReason},
@@ -95,7 +93,7 @@ impl Drop for Asked {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<ExtImageCopyCaptureManagerV1, State> for ManagerGlobal {
+impl Binds<ExtImageCopyCaptureManagerV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -115,7 +113,7 @@ impl GlobalDispatch2<ExtImageCopyCaptureManagerV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<ExtImageCopyCaptureManagerV1, State> for Manager {
+impl Requests<ExtImageCopyCaptureManagerV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -160,7 +158,7 @@ struct SessionData {
     frame: Mutex<Option<Weak<ExtImageCopyCaptureFrameV1>>>,
 }
 
-impl Dispatch2<ExtImageCopyCaptureSessionV1, State> for SessionData {
+impl Requests<ExtImageCopyCaptureSessionV1> for SessionData {
     fn request(
         &self,
         _state: &mut State,
@@ -208,7 +206,7 @@ struct CursorData {
     got_session: AtomicBool,
 }
 
-impl Dispatch2<ExtImageCopyCaptureCursorSessionV1, State> for CursorData {
+impl Requests<ExtImageCopyCaptureCursorSessionV1> for CursorData {
     fn request(
         &self,
         state: &mut State,
@@ -256,7 +254,7 @@ struct Frame {
     captured: bool,
 }
 
-impl Dispatch2<ExtImageCopyCaptureFrameV1, State> for FrameData {
+impl Requests<ExtImageCopyCaptureFrameV1> for FrameData {
     fn request(
         &self,
         state: &mut State,

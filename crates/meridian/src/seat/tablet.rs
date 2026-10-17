@@ -5,11 +5,9 @@
 
 use std::path::PathBuf;
 
+use crate::dispatch::{Binds, Requests};
 use bitflags::bitflags;
-use smithay::{
-    utils::{Logical, Point, SERIAL_COUNTER, Serial},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use smithay::utils::{Logical, Point, SERIAL_COUNTER, Serial};
 use wayland_protocols::wp::tablet::zv2::server::{
     zwp_tablet_manager_v2::{self, ZwpTabletManagerV2},
     zwp_tablet_seat_v2::{self, ZwpTabletSeatV2},
@@ -235,7 +233,7 @@ fn announce_tool(
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<ZwpTabletManagerV2, State> for ManagerGlobal {
+impl Binds<ZwpTabletManagerV2> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -251,7 +249,7 @@ impl GlobalDispatch2<ZwpTabletManagerV2, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<ZwpTabletManagerV2, State> for Manager {
+impl Requests<ZwpTabletManagerV2> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -272,7 +270,7 @@ impl Dispatch2<ZwpTabletManagerV2, State> for Manager {
 #[derive(Debug)]
 struct TabletSeat;
 
-impl Dispatch2<ZwpTabletSeatV2, State> for TabletSeat {
+impl Requests<ZwpTabletSeatV2> for TabletSeat {
     fn request(
         &self,
         _state: &mut State,
@@ -289,7 +287,7 @@ impl Dispatch2<ZwpTabletSeatV2, State> for TabletSeat {
     }
 }
 
-impl Dispatch2<ZwpTabletV2, State> for Object<Tablet> {
+impl Requests<ZwpTabletV2> for Object<Tablet> {
     fn request(
         &self,
         _state: &mut State,
@@ -308,7 +306,7 @@ impl Dispatch2<ZwpTabletV2, State> for Object<Tablet> {
     }
 }
 
-impl Dispatch2<ZwpTabletToolV2, State> for Object<Tool> {
+impl Requests<ZwpTabletToolV2> for Object<Tool> {
     fn request(
         &self,
         state: &mut State,

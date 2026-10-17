@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::xdg::toplevel_icon::v1::server::{
     xdg_toplevel_icon_manager_v1::{self, XdgToplevelIconManagerV1},
     xdg_toplevel_icon_v1::{self, XdgToplevelIconV1},
@@ -50,7 +50,7 @@ pub fn icon_of(surface: &WlSurface) -> Option<Arc<ToplevelIcon>> {
 #[derive(Debug)]
 struct Icons;
 
-impl GlobalDispatch2<XdgToplevelIconManagerV1, State> for Icons {
+impl Binds<XdgToplevelIconManagerV1> for Icons {
     fn bind(
         &self,
         _state: &mut State,
@@ -64,7 +64,7 @@ impl GlobalDispatch2<XdgToplevelIconManagerV1, State> for Icons {
     }
 }
 
-impl Dispatch2<XdgToplevelIconManagerV1, State> for Icons {
+impl Requests<XdgToplevelIconManagerV1> for Icons {
     fn request(
         &self,
         state: &mut State,
@@ -160,7 +160,7 @@ impl Icon {
     }
 }
 
-impl Dispatch2<XdgToplevelIconV1, State> for Icon {
+impl Requests<XdgToplevelIconV1> for Icon {
     fn request(
         &self,
         _state: &mut State,

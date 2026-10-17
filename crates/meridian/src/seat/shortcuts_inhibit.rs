@@ -4,7 +4,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::server::{
     zwp_keyboard_shortcuts_inhibit_manager_v1::{self, ZwpKeyboardShortcutsInhibitManagerV1},
     zwp_keyboard_shortcuts_inhibitor_v1::{self, ZwpKeyboardShortcutsInhibitorV1},
@@ -25,7 +25,7 @@ pub fn create_global(display: &DisplayHandle) {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<ZwpKeyboardShortcutsInhibitManagerV1, State> for ManagerGlobal {
+impl Binds<ZwpKeyboardShortcutsInhibitManagerV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -41,7 +41,7 @@ impl GlobalDispatch2<ZwpKeyboardShortcutsInhibitManagerV1, State> for ManagerGlo
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<ZwpKeyboardShortcutsInhibitManagerV1, State> for Manager {
+impl Requests<ZwpKeyboardShortcutsInhibitManagerV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -87,7 +87,7 @@ struct Inhibitor {
     active: AtomicBool,
 }
 
-impl Dispatch2<ZwpKeyboardShortcutsInhibitorV1, State> for Inhibitor {
+impl Requests<ZwpKeyboardShortcutsInhibitorV1> for Inhibitor {
     fn request(
         &self,
         _state: &mut State,

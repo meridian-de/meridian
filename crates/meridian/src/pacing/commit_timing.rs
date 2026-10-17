@@ -3,7 +3,7 @@
 
 use std::{sync::Mutex, time::Duration};
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::commit_timing::v1::server::{
     wp_commit_timer_v1::{self, WpCommitTimerV1},
     wp_commit_timing_manager_v1::{self, WpCommitTimingManagerV1},
@@ -39,7 +39,7 @@ pub fn take_timestamp(states: &SurfaceData) -> Option<Duration> {
 #[derive(Debug)]
 struct Manager;
 
-impl GlobalDispatch2<WpCommitTimingManagerV1, State> for Manager {
+impl Binds<WpCommitTimingManagerV1> for Manager {
     fn bind(
         &self,
         _state: &mut State,
@@ -52,7 +52,7 @@ impl GlobalDispatch2<WpCommitTimingManagerV1, State> for Manager {
     }
 }
 
-impl Dispatch2<WpCommitTimingManagerV1, State> for Manager {
+impl Requests<WpCommitTimingManagerV1> for Manager {
     fn request(
         &self,
         _state: &mut State,
@@ -78,7 +78,7 @@ impl Dispatch2<WpCommitTimingManagerV1, State> for Manager {
 #[derive(Debug)]
 struct Timer(WlSurface);
 
-impl Dispatch2<WpCommitTimerV1, State> for Timer {
+impl Requests<WpCommitTimerV1> for Timer {
     fn request(
         &self,
         _state: &mut State,

@@ -3,10 +3,8 @@
 
 use std::sync::Mutex;
 
-use smithay::{
-    utils::{Logical, Rectangle},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::{Logical, Rectangle};
 use wayland_protocols::xdg::xdg_output::zv1::server::{
     zxdg_output_manager_v1::{self, ZxdgOutputManagerV1},
     zxdg_output_v1::{self, ZxdgOutputV1},
@@ -32,7 +30,7 @@ pub fn create_global(display: &DisplayHandle) {
 #[derive(Debug)]
 struct Global;
 
-impl GlobalDispatch2<ZxdgOutputManagerV1, State> for Global {
+impl Binds<ZxdgOutputManagerV1> for Global {
     fn bind(
         &self,
         _state: &mut State,
@@ -48,7 +46,7 @@ impl GlobalDispatch2<ZxdgOutputManagerV1, State> for Global {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<ZxdgOutputManagerV1, State> for Manager {
+impl Requests<ZxdgOutputManagerV1> for Manager {
     fn request(
         &self,
         _state: &mut State,
@@ -102,7 +100,7 @@ struct Object {
     told: Mutex<Option<Rectangle<i32, Logical>>>,
 }
 
-impl Dispatch2<ZxdgOutputV1, State> for Object {
+impl Requests<ZxdgOutputV1> for Object {
     fn request(
         &self,
         _state: &mut State,

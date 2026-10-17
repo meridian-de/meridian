@@ -3,10 +3,8 @@
 
 use std::time::Duration;
 
-use smithay::{
-    utils::{ClockSource, Monotonic},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::{ClockSource, Monotonic};
 use wayland_protocols::wp::presentation_time::server::{
     wp_presentation::{self, WpPresentation},
     wp_presentation_feedback::{self, Kind, WpPresentationFeedback},
@@ -148,7 +146,7 @@ impl Drop for Presented {
 #[derive(Debug)]
 struct Presentation;
 
-impl GlobalDispatch2<WpPresentation, State> for Presentation {
+impl Binds<WpPresentation> for Presentation {
     fn bind(
         &self,
         _state: &mut State,
@@ -163,7 +161,7 @@ impl GlobalDispatch2<WpPresentation, State> for Presentation {
     }
 }
 
-impl Dispatch2<WpPresentation, State> for Presentation {
+impl Requests<WpPresentation> for Presentation {
     fn request(
         &self,
         _state: &mut State,
@@ -191,7 +189,7 @@ impl Dispatch2<WpPresentation, State> for Presentation {
 #[derive(Debug)]
 struct Asked;
 
-impl Dispatch2<WpPresentationFeedback, State> for Asked {
+impl Requests<WpPresentationFeedback> for Asked {
     fn request(
         &self,
         _state: &mut State,

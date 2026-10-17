@@ -1,7 +1,7 @@
 //! single-pixel-buffer: buffers of one color, shown at a size of their
 //! client's choosing.
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::single_pixel_buffer::v1::server::wp_single_pixel_buffer_manager_v1::{
     self, WpSinglePixelBufferManagerV1,
 };
@@ -30,7 +30,7 @@ pub fn pixel_of(buffer: &WlBuffer) -> Option<[f32; 4]> {
 #[derive(Debug)]
 struct Manager;
 
-impl GlobalDispatch2<WpSinglePixelBufferManagerV1, State> for Manager {
+impl Binds<WpSinglePixelBufferManagerV1> for Manager {
     fn bind(
         &self,
         _state: &mut State,
@@ -43,7 +43,7 @@ impl GlobalDispatch2<WpSinglePixelBufferManagerV1, State> for Manager {
     }
 }
 
-impl Dispatch2<WpSinglePixelBufferManagerV1, State> for Manager {
+impl Requests<WpSinglePixelBufferManagerV1> for Manager {
     fn request(
         &self,
         _state: &mut State,
@@ -61,7 +61,7 @@ impl Dispatch2<WpSinglePixelBufferManagerV1, State> for Manager {
     }
 }
 
-impl Dispatch2<WlBuffer, State> for Pixel {
+impl Requests<WlBuffer> for Pixel {
     fn request(
         &self,
         _state: &mut State,

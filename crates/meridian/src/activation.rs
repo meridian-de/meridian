@@ -12,10 +12,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::{
-    utils::Serial,
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::Serial;
 use wayland_protocols::xdg::activation::v1::server::{
     xdg_activation_token_v1::{self, XdgActivationTokenV1},
     xdg_activation_v1::{self, XdgActivationV1},
@@ -79,7 +77,7 @@ impl State {
 #[derive(Debug)]
 struct Activation;
 
-impl GlobalDispatch2<XdgActivationV1, State> for Activation {
+impl Binds<XdgActivationV1> for Activation {
     fn bind(
         &self,
         _state: &mut State,
@@ -92,7 +90,7 @@ impl GlobalDispatch2<XdgActivationV1, State> for Activation {
     }
 }
 
-impl Dispatch2<XdgActivationV1, State> for Activation {
+impl Requests<XdgActivationV1> for Activation {
     fn request(
         &self,
         state: &mut State,
@@ -125,7 +123,7 @@ struct Asking {
     given: AtomicBool,
 }
 
-impl Dispatch2<XdgActivationTokenV1, State> for Asking {
+impl Requests<XdgActivationTokenV1> for Asking {
     fn request(
         &self,
         state: &mut State,

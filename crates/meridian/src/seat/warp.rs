@@ -1,10 +1,8 @@
 //! pointer-warp: a surface moving the pointer to another point of itself,
 //! as an app putting it back where it was does.
 
-use smithay::{
-    utils::{Logical, Point, Serial},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::{Logical, Point, Serial};
 use wayland_protocols::wp::pointer_warp::v1::server::wp_pointer_warp_v1::{self, WpPointerWarpV1};
 use wayland_server::{Client, DataInit, DisplayHandle, New};
 
@@ -19,7 +17,7 @@ pub fn create_global(display: &DisplayHandle) {
 #[derive(Debug)]
 struct WarpGlobal;
 
-impl GlobalDispatch2<WpPointerWarpV1, State> for WarpGlobal {
+impl Binds<WpPointerWarpV1> for WarpGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -35,7 +33,7 @@ impl GlobalDispatch2<WpPointerWarpV1, State> for WarpGlobal {
 #[derive(Debug)]
 struct Warp;
 
-impl Dispatch2<WpPointerWarpV1, State> for Warp {
+impl Requests<WpPointerWarpV1> for Warp {
     fn request(
         &self,
         state: &mut State,

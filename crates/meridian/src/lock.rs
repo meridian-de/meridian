@@ -8,10 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::{
-    utils::{Logical, Point, SERIAL_COUNTER, Serial, Size},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::{Logical, Point, SERIAL_COUNTER, Serial, Size};
 use wayland_protocols::ext::session_lock::v1::server::{
     ext_session_lock_manager_v1::{self, ExtSessionLockManagerV1},
     ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1},
@@ -327,7 +325,7 @@ fn check_commit(_state: &mut State, surface: &WlSurface) {
 #[derive(Debug)]
 struct Manager;
 
-impl GlobalDispatch2<ExtSessionLockManagerV1, State> for Manager {
+impl Binds<ExtSessionLockManagerV1> for Manager {
     fn bind(
         &self,
         _state: &mut State,
@@ -344,7 +342,7 @@ impl GlobalDispatch2<ExtSessionLockManagerV1, State> for Manager {
     }
 }
 
-impl Dispatch2<ExtSessionLockManagerV1, State> for Manager {
+impl Requests<ExtSessionLockManagerV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -416,7 +414,7 @@ impl Lock {
     }
 }
 
-impl Dispatch2<ExtSessionLockV1, State> for Lock {
+impl Requests<ExtSessionLockV1> for Lock {
     fn request(
         &self,
         state: &mut State,
@@ -539,7 +537,7 @@ struct Configures {
     acked: Option<Size<i32, Logical>>,
 }
 
-impl Dispatch2<ExtSessionLockSurfaceV1, State> for Role {
+impl Requests<ExtSessionLockSurfaceV1> for Role {
     fn request(
         &self,
         _state: &mut State,

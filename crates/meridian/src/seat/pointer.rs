@@ -3,10 +3,8 @@
 
 use std::sync::Mutex;
 
-use smithay::{
-    utils::{Logical, Point, SERIAL_COUNTER, Serial},
-    wayland::Dispatch2,
-};
+use crate::dispatch::Requests;
+use smithay::utils::{Logical, Point, SERIAL_COUNTER, Serial};
 use wayland_server::{
     Client, DataInit, DisplayHandle, Resource,
     backend::ClientId,
@@ -546,7 +544,7 @@ fn send_axis(wl_pointer: &WlPointer, frame: &AxisFrame, scale: f64) {
     }
 }
 
-impl Dispatch2<WlPointer, State> for PointerData {
+impl Requests<WlPointer> for PointerData {
     fn request(
         &self,
         state: &mut State,

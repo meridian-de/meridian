@@ -17,10 +17,7 @@ use calloop::{
     ping,
     timer::{TimeoutAction, Timer},
 };
-use smithay::{
-    utils::{Clock, Logical, Monotonic, Point},
-    wayland::socket::ListeningSocketSource,
-};
+use smithay::utils::{Clock, Logical, Monotonic, Point};
 use wayland_protocols::{
     wp::{
         keyboard_shortcuts_inhibit::zv1::server::zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1,
@@ -29,7 +26,7 @@ use wayland_protocols::{
     xdg::toplevel_drag::v1::server::xdg_toplevel_drag_v1::XdgToplevelDragV1,
 };
 use wayland_server::{
-    Display, DisplayHandle,
+    Display, DisplayHandle, ListeningSocket,
     backend::{ClientData, ClientId, DisconnectReason},
     protocol::wl_surface::WlSurface,
 };
@@ -1346,10 +1343,30 @@ fn serve(
     listen: bool,
 ) -> anyhow::Result<Option<OsString>> {
     let socket_name = if listen {
-        let source = ListeningSocketSource::new_auto().context("opening a Wayland socket")?;
-        let name = source.socket_name().to_os_string();
+        let socket =
+            ListeningSocket::bind_auto("wayland", 1..33).context("opening a Wayland socket")?;
+        let name = socket
+            .socket_name()
+            .context("the Wayland socket's name")?
+            .to_os_string();
         handle
-            .insert_source(source, |stream, (), state| state.add_client(stream))
+            .insert_source(
+                Generic::new(socket, Interest::READ, Mode::Level),
+                |_, socket, state| {
+                    loop {
+                        match socket.accept() {
+                            Ok(Some(stream)) => state.add_client(stream),
+                            Ok(None) => break,
+                            // Left waiting, to be taken once it can.
+                            Err(error) => {
+                                tracing::warn!("a client cannot connect: {error}");
+                                break;
+                            }
+                        }
+                    }
+                    Ok(PostAction::Continue)
+                },
+            )
             .map_err(|error| anyhow::anyhow!("watching the Wayland socket: {error}"))?;
         Some(name)
     } else {

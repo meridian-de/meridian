@@ -2,10 +2,8 @@
 //! keys it takes while it holds the keyboard, and its popups of
 //! candidates, shown under the text cursor.
 
-use smithay::{
-    utils::{Logical, Point, Rectangle},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::{Logical, Point, Rectangle};
 use wayland_protocols_misc::zwp_input_method_v2::server::{
     zwp_input_method_keyboard_grab_v2::{self, ZwpInputMethodKeyboardGrabV2},
     zwp_input_method_manager_v2::{self, ZwpInputMethodManagerV2},
@@ -171,7 +169,7 @@ impl State {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<ZwpInputMethodManagerV2, State> for ManagerGlobal {
+impl Binds<ZwpInputMethodManagerV2> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -191,7 +189,7 @@ impl GlobalDispatch2<ZwpInputMethodManagerV2, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<ZwpInputMethodManagerV2, State> for Manager {
+impl Requests<ZwpInputMethodManagerV2> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -230,7 +228,7 @@ impl Dispatch2<ZwpInputMethodManagerV2, State> for Manager {
 #[derive(Debug)]
 struct MethodData;
 
-impl Dispatch2<ZwpInputMethodV2, State> for MethodData {
+impl Requests<ZwpInputMethodV2> for MethodData {
     fn request(
         &self,
         state: &mut State,
@@ -327,7 +325,7 @@ impl Dispatch2<ZwpInputMethodV2, State> for MethodData {
 #[derive(Debug)]
 struct PopupData;
 
-impl Dispatch2<ZwpInputPopupSurfaceV2, State> for PopupData {
+impl Requests<ZwpInputPopupSurfaceV2> for PopupData {
     fn request(
         &self,
         _state: &mut State,
@@ -350,7 +348,7 @@ impl Dispatch2<ZwpInputPopupSurfaceV2, State> for PopupData {
 #[derive(Debug)]
 struct GrabData;
 
-impl Dispatch2<ZwpInputMethodKeyboardGrabV2, State> for GrabData {
+impl Requests<ZwpInputMethodKeyboardGrabV2> for GrabData {
     fn request(
         &self,
         _state: &mut State,

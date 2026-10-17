@@ -9,14 +9,12 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use crate::dispatch::{Binds, Requests};
 use meridian_vulkan::DmabufFormat;
 use rustix::fs::{MemfdFlags, SealFlags, SeekFrom, fcntl_add_seals, memfd_create, seek};
-use smithay::{
-    backend::allocator::{
-        Fourcc, Modifier,
-        dmabuf::{Dmabuf, DmabufFlags},
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
+use smithay::backend::allocator::{
+    Fourcc, Modifier,
+    dmabuf::{Dmabuf, DmabufFlags},
 };
 use wayland_protocols::wp::linux_dmabuf::zv1::server::{
     zwp_linux_buffer_params_v1::{self, Flags, ZwpLinuxBufferParamsV1},
@@ -254,7 +252,7 @@ pub fn dmabuf_of(buffer: &WlBuffer) -> Option<&Dmabuf> {
     buffer.data::<GpuBuffer>().map(|buffer| &buffer.0)
 }
 
-impl Dispatch2<WlBuffer, State> for GpuBuffer {
+impl Requests<WlBuffer> for GpuBuffer {
     fn request(
         &self,
         _state: &mut State,
@@ -273,7 +271,7 @@ struct Offered {
     feedback: Option<Feedback>,
 }
 
-impl GlobalDispatch2<ZwpLinuxDmabufV1, State> for Offered {
+impl Binds<ZwpLinuxDmabufV1> for Offered {
     fn bind(
         &self,
         _state: &mut State,
@@ -312,7 +310,7 @@ impl GlobalDispatch2<ZwpLinuxDmabufV1, State> for Offered {
     }
 }
 
-impl Dispatch2<ZwpLinuxDmabufV1, State> for Offered {
+impl Requests<ZwpLinuxDmabufV1> for Offered {
     fn request(
         &self,
         _state: &mut State,
@@ -365,7 +363,7 @@ impl Dispatch2<ZwpLinuxDmabufV1, State> for Offered {
 #[derive(Debug)]
 struct FeedbackObject;
 
-impl Dispatch2<ZwpLinuxDmabufFeedbackV1, State> for FeedbackObject {
+impl Requests<ZwpLinuxDmabufFeedbackV1> for FeedbackObject {
     fn request(
         &self,
         _state: &mut State,
@@ -536,7 +534,7 @@ fn within_file(plane: &Plane, height: i32) -> Result<(), Refusal> {
     Ok(())
 }
 
-impl Dispatch2<ZwpLinuxBufferParamsV1, State> for Params {
+impl Requests<ZwpLinuxBufferParamsV1> for Params {
     fn request(
         &self,
         state: &mut State,

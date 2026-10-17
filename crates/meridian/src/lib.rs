@@ -20,6 +20,7 @@ mod curtain;
 mod desktop_icons;
 mod dialogs;
 mod disk;
+mod dispatch;
 mod dmabuf;
 mod eis;
 mod events;

@@ -1,7 +1,7 @@
 //! fifo: a content update held back until the one before it was on screen
 //! for a refresh, as games presenting in FIFO mode ask.
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::fifo::v1::server::{
     wp_fifo_manager_v1::{self, WpFifoManagerV1},
     wp_fifo_v1::{self, WpFifoV1},
@@ -94,7 +94,7 @@ struct Holding;
 #[derive(Debug)]
 struct Manager;
 
-impl GlobalDispatch2<WpFifoManagerV1, State> for Manager {
+impl Binds<WpFifoManagerV1> for Manager {
     fn bind(
         &self,
         _state: &mut State,
@@ -107,7 +107,7 @@ impl GlobalDispatch2<WpFifoManagerV1, State> for Manager {
     }
 }
 
-impl Dispatch2<WpFifoManagerV1, State> for Manager {
+impl Requests<WpFifoManagerV1> for Manager {
     fn request(
         &self,
         _state: &mut State,
@@ -140,7 +140,7 @@ impl Dispatch2<WpFifoManagerV1, State> for Manager {
 #[derive(Debug)]
 struct Fifo(WlSurface);
 
-impl Dispatch2<WpFifoV1, State> for Fifo {
+impl Requests<WpFifoV1> for Fifo {
     fn request(
         &self,
         _state: &mut State,

@@ -10,7 +10,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::color_management::v1::server::{
     wp_color_management_output_v1::{self, WpColorManagementOutputV1},
     wp_color_management_surface_feedback_v1::{self, WpColorManagementSurfaceFeedbackV1},
@@ -216,7 +216,7 @@ fn named_primaries(named: NamedPrimaries) -> wp_color_manager_v1::Primaries {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<WpColorManagerV1, State> for ManagerGlobal {
+impl Binds<WpColorManagerV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -250,7 +250,7 @@ impl GlobalDispatch2<WpColorManagerV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<WpColorManagerV1, State> for Manager {
+impl Requests<WpColorManagerV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -361,7 +361,7 @@ fn ready(description: &WpImageDescriptionV1, identity: u64) {
     }
 }
 
-impl Dispatch2<WpImageDescriptionV1, State> for Record {
+impl Requests<WpImageDescriptionV1> for Record {
     fn request(
         &self,
         state: &mut State,
@@ -393,7 +393,7 @@ impl Dispatch2<WpImageDescriptionV1, State> for Record {
 #[derive(Debug)]
 struct Info;
 
-impl Dispatch2<WpImageDescriptionInfoV1, State> for Info {
+impl Requests<WpImageDescriptionInfoV1> for Info {
     fn request(
         &self,
         _state: &mut State,
@@ -446,7 +446,7 @@ fn tell(info: &WpImageDescriptionInfoV1, description: &Description) {
 #[derive(Debug)]
 struct OutputColor;
 
-impl Dispatch2<WpColorManagementOutputV1, State> for OutputColor {
+impl Requests<WpColorManagementOutputV1> for OutputColor {
     fn request(
         &self,
         state: &mut State,
@@ -474,7 +474,7 @@ impl Dispatch2<WpColorManagementOutputV1, State> for OutputColor {
 #[derive(Debug)]
 struct SurfaceObject(Weak<WlSurface>);
 
-impl Dispatch2<WpColorManagementSurfaceV1, State> for SurfaceObject {
+impl Requests<WpColorManagementSurfaceV1> for SurfaceObject {
     fn request(
         &self,
         _state: &mut State,
@@ -539,7 +539,7 @@ impl Dispatch2<WpColorManagementSurfaceV1, State> for SurfaceObject {
 #[derive(Debug)]
 struct Feedback(Weak<WlSurface>);
 
-impl Dispatch2<WpColorManagementSurfaceFeedbackV1, State> for Feedback {
+impl Requests<WpColorManagementSurfaceFeedbackV1> for Feedback {
     fn request(
         &self,
         state: &mut State,
@@ -582,7 +582,7 @@ struct Params {
 #[derive(Debug)]
 struct Creator(Mutex<Params>);
 
-impl Dispatch2<WpImageDescriptionCreatorParamsV1, State> for Creator {
+impl Requests<WpImageDescriptionCreatorParamsV1> for Creator {
     #[expect(
         clippy::too_many_lines,
         reason = "one arm per request of the protocol's parameters object"

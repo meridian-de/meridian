@@ -14,10 +14,8 @@ use std::{
     },
 };
 
-use smithay::{
-    utils::{Logical, Point, SERIAL_COUNTER, Serial},
-    wayland::Dispatch2,
-};
+use crate::dispatch::Requests;
+use smithay::utils::{Logical, Point, SERIAL_COUNTER, Serial};
 use wayland_server::{
     Client, DataInit, DisplayHandle, Resource, WEnum,
     backend::ClientId,
@@ -842,7 +840,7 @@ pub struct DragOffer {
     finished: AtomicBool,
 }
 
-impl Dispatch2<WlDataOffer, State> for DragOffer {
+impl Requests<WlDataOffer> for DragOffer {
     fn request(
         &self,
         state: &mut State,

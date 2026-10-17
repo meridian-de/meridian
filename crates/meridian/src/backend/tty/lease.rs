@@ -10,6 +10,7 @@ use std::{
     sync::Mutex,
 };
 
+use crate::dispatch::{Binds, Requests};
 use meridian_kms::{
     Card,
     drm::{
@@ -17,7 +18,6 @@ use meridian_kms::{
         control::{Device as _, LeaseId, RawResourceHandle, connector, crtc, plane},
     },
 };
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
 use tracing::{info, warn};
 use wayland_protocols::wp::drm_lease::v1::server::{
     wp_drm_lease_connector_v1::{self, WpDrmLeaseConnectorV1},
@@ -287,7 +287,7 @@ impl super::Tty {
 #[derive(Debug)]
 struct DeviceGlobal;
 
-impl GlobalDispatch2<WpDrmLeaseDeviceV1, State> for DeviceGlobal {
+impl Binds<WpDrmLeaseDeviceV1> for DeviceGlobal {
     fn bind(
         &self,
         state: &mut State,
@@ -320,7 +320,7 @@ impl GlobalDispatch2<WpDrmLeaseDeviceV1, State> for DeviceGlobal {
 #[derive(Debug)]
 struct DeviceData;
 
-impl Dispatch2<WpDrmLeaseDeviceV1, State> for DeviceData {
+impl Requests<WpDrmLeaseDeviceV1> for DeviceData {
     fn request(
         &self,
         state: &mut State,
@@ -354,7 +354,7 @@ impl Dispatch2<WpDrmLeaseDeviceV1, State> for DeviceData {
 #[derive(Debug)]
 struct ConnectorData(connector::Handle);
 
-impl Dispatch2<WpDrmLeaseConnectorV1, State> for ConnectorData {
+impl Requests<WpDrmLeaseConnectorV1> for ConnectorData {
     fn request(
         &self,
         _state: &mut State,
@@ -378,7 +378,7 @@ impl Dispatch2<WpDrmLeaseConnectorV1, State> for ConnectorData {
 #[derive(Debug, Default)]
 struct RequestData(Mutex<Vec<connector::Handle>>);
 
-impl Dispatch2<WpDrmLeaseRequestV1, State> for RequestData {
+impl Requests<WpDrmLeaseRequestV1> for RequestData {
     fn request(
         &self,
         state: &mut State,
@@ -428,7 +428,7 @@ impl Dispatch2<WpDrmLeaseRequestV1, State> for RequestData {
 #[derive(Debug)]
 struct LeaseData;
 
-impl Dispatch2<WpDrmLeaseV1, State> for LeaseData {
+impl Requests<WpDrmLeaseV1> for LeaseData {
     fn request(
         &self,
         _state: &mut State,

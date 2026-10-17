@@ -2,7 +2,7 @@
 //! on each display, which is shown, and ask for one to be shown. They are
 //! told on every frame of what changed since the last.
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::ext::workspace::v1::server::{
     ext_workspace_group_handle_v1::{self, ExtWorkspaceGroupHandleV1, GroupCapabilities},
     ext_workspace_handle_v1::{self, ExtWorkspaceHandleV1, WorkspaceCapabilities},
@@ -288,7 +288,7 @@ impl State {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<ExtWorkspaceManagerV1, State> for ManagerGlobal {
+impl Binds<ExtWorkspaceManagerV1> for ManagerGlobal {
     fn bind(
         &self,
         state: &mut State,
@@ -315,7 +315,7 @@ impl GlobalDispatch2<ExtWorkspaceManagerV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct ManagerData;
 
-impl Dispatch2<ExtWorkspaceManagerV1, State> for ManagerData {
+impl Requests<ExtWorkspaceManagerV1> for ManagerData {
     fn request(
         &self,
         state: &mut State,
@@ -364,7 +364,7 @@ impl Dispatch2<ExtWorkspaceManagerV1, State> for ManagerData {
 #[derive(Debug)]
 struct GroupData;
 
-impl Dispatch2<ExtWorkspaceGroupHandleV1, State> for GroupData {
+impl Requests<ExtWorkspaceGroupHandleV1> for GroupData {
     fn request(
         &self,
         _state: &mut State,
@@ -380,7 +380,7 @@ impl Dispatch2<ExtWorkspaceGroupHandleV1, State> for GroupData {
 #[derive(Debug)]
 struct HandleData(WorkspaceId);
 
-impl Dispatch2<ExtWorkspaceHandleV1, State> for HandleData {
+impl Requests<ExtWorkspaceHandleV1> for HandleData {
     fn request(
         &self,
         state: &mut State,

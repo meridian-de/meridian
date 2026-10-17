@@ -1,10 +1,8 @@
 //! cursor-shape: a client naming a cursor from the theme for the pointer or
 //! a tablet tool over its surfaces without supplying a custom buffer.
 
-use smithay::{
-    utils::Serial,
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::Serial;
 use wayland_protocols::wp::{
     cursor_shape::v1::server::{
         wp_cursor_shape_device_v1::{self, Shape, WpCursorShapeDeviceV1},
@@ -28,7 +26,7 @@ pub fn create_global(display: &DisplayHandle) {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<WpCursorShapeManagerV1, State> for ManagerGlobal {
+impl Binds<WpCursorShapeManagerV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -44,7 +42,7 @@ impl GlobalDispatch2<WpCursorShapeManagerV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<WpCursorShapeManagerV1, State> for Manager {
+impl Requests<WpCursorShapeManagerV1> for Manager {
     fn request(
         &self,
         _state: &mut State,
@@ -78,7 +76,7 @@ enum Device {
     Tool(Weak<ZwpTabletToolV2>),
 }
 
-impl Dispatch2<WpCursorShapeDeviceV1, State> for Device {
+impl Requests<WpCursorShapeDeviceV1> for Device {
     fn request(
         &self,
         state: &mut State,

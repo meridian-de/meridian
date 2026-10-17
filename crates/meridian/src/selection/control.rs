@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::ext::data_control::v1::server::{
     ext_data_control_device_v1::{self, ExtDataControlDeviceV1},
     ext_data_control_manager_v1::{self, ExtDataControlManagerV1},
@@ -111,7 +111,7 @@ fn used_up(source: &impl Resource) -> Option<Arc<[String]>> {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<ExtDataControlManagerV1, State> for ManagerGlobal {
+impl Binds<ExtDataControlManagerV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -128,7 +128,7 @@ impl GlobalDispatch2<ExtDataControlManagerV1, State> for ManagerGlobal {
     }
 }
 
-impl GlobalDispatch2<ZwlrDataControlManagerV1, State> for ManagerGlobal {
+impl Binds<ZwlrDataControlManagerV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -148,7 +148,7 @@ impl GlobalDispatch2<ZwlrDataControlManagerV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<ExtDataControlManagerV1, State> for Manager {
+impl Requests<ExtDataControlManagerV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -171,7 +171,7 @@ impl Dispatch2<ExtDataControlManagerV1, State> for Manager {
     }
 }
 
-impl Dispatch2<ZwlrDataControlManagerV1, State> for Manager {
+impl Requests<ZwlrDataControlManagerV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -197,7 +197,7 @@ impl Dispatch2<ZwlrDataControlManagerV1, State> for Manager {
 #[derive(Debug)]
 struct ControlDevice;
 
-impl Dispatch2<ExtDataControlDeviceV1, State> for ControlDevice {
+impl Requests<ExtDataControlDeviceV1> for ControlDevice {
     fn request(
         &self,
         state: &mut State,
@@ -238,7 +238,7 @@ impl Dispatch2<ExtDataControlDeviceV1, State> for ControlDevice {
     }
 }
 
-impl Dispatch2<ZwlrDataControlDeviceV1, State> for ControlDevice {
+impl Requests<ZwlrDataControlDeviceV1> for ControlDevice {
     fn request(
         &self,
         state: &mut State,
@@ -279,7 +279,7 @@ impl Dispatch2<ZwlrDataControlDeviceV1, State> for ControlDevice {
     }
 }
 
-impl Dispatch2<ExtDataControlSourceV1, State> for Offered {
+impl Requests<ExtDataControlSourceV1> for Offered {
     fn request(
         &self,
         _state: &mut State,
@@ -304,7 +304,7 @@ impl Dispatch2<ExtDataControlSourceV1, State> for Offered {
     }
 }
 
-impl Dispatch2<ZwlrDataControlSourceV1, State> for Offered {
+impl Requests<ZwlrDataControlSourceV1> for Offered {
     fn request(
         &self,
         _state: &mut State,
@@ -329,7 +329,7 @@ impl Dispatch2<ZwlrDataControlSourceV1, State> for Offered {
     }
 }
 
-impl Dispatch2<ExtDataControlOfferV1, State> for SelectionOffer {
+impl Requests<ExtDataControlOfferV1> for SelectionOffer {
     fn request(
         &self,
         state: &mut State,
@@ -345,7 +345,7 @@ impl Dispatch2<ExtDataControlOfferV1, State> for SelectionOffer {
     }
 }
 
-impl Dispatch2<ZwlrDataControlOfferV1, State> for SelectionOffer {
+impl Requests<ZwlrDataControlOfferV1> for SelectionOffer {
     fn request(
         &self,
         state: &mut State,

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource, WEnum,
     backend::ClientId,
@@ -42,7 +42,7 @@ pub fn offer_selection(display: &DisplayHandle, device: &WlDataDevice, slot: &Sl
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<WlDataDeviceManager, State> for ManagerGlobal {
+impl Binds<WlDataDeviceManager> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -58,7 +58,7 @@ impl GlobalDispatch2<WlDataDeviceManager, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<WlDataDeviceManager, State> for Manager {
+impl Requests<WlDataDeviceManager> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -88,7 +88,7 @@ impl Dispatch2<WlDataDeviceManager, State> for Manager {
 #[derive(Debug)]
 struct DataDevice;
 
-impl Dispatch2<WlDataDevice, State> for DataDevice {
+impl Requests<WlDataDevice> for DataDevice {
     fn request(
         &self,
         state: &mut State,
@@ -144,7 +144,7 @@ impl Dispatch2<WlDataDevice, State> for DataDevice {
     }
 }
 
-impl Dispatch2<WlDataSource, State> for Offered {
+impl Requests<WlDataSource> for Offered {
     fn request(
         &self,
         _state: &mut State,
@@ -186,7 +186,7 @@ impl Dispatch2<WlDataSource, State> for Offered {
     }
 }
 
-impl Dispatch2<WlDataOffer, State> for SelectionOffer {
+impl Requests<WlDataOffer> for SelectionOffer {
     fn request(
         &self,
         state: &mut State,

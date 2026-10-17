@@ -1,10 +1,8 @@
 //! text-input-v3: what toolkits speak, a text field told when its surface
 //! has the keyboard and saying its state in commits.
 
-use smithay::{
-    utils::Rectangle,
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::Rectangle;
 use wayland_protocols::wp::text_input::zv3::server::{
     zwp_text_input_manager_v3::{self, ZwpTextInputManagerV3},
     zwp_text_input_v3::{self, ChangeCause, ContentHint, ContentPurpose, ZwpTextInputV3},
@@ -21,7 +19,7 @@ pub(super) fn create_global(display: &DisplayHandle) {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<ZwpTextInputManagerV3, State> for ManagerGlobal {
+impl Binds<ZwpTextInputManagerV3> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -37,7 +35,7 @@ impl GlobalDispatch2<ZwpTextInputManagerV3, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<ZwpTextInputManagerV3, State> for Manager {
+impl Requests<ZwpTextInputManagerV3> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -62,7 +60,7 @@ impl Dispatch2<ZwpTextInputManagerV3, State> for Manager {
 #[derive(Debug)]
 struct FieldData;
 
-impl Dispatch2<ZwpTextInputV3, State> for FieldData {
+impl Requests<ZwpTextInputV3> for FieldData {
     fn request(
         &self,
         state: &mut State,

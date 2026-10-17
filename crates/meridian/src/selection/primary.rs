@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::primary_selection::zv1::server::{
     zwp_primary_selection_device_manager_v1::{self, ZwpPrimarySelectionDeviceManagerV1},
     zwp_primary_selection_device_v1::{self, ZwpPrimarySelectionDeviceV1},
@@ -43,7 +43,7 @@ pub fn offer_selection(display: &DisplayHandle, device: &ZwpPrimarySelectionDevi
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<ZwpPrimarySelectionDeviceManagerV1, State> for ManagerGlobal {
+impl Binds<ZwpPrimarySelectionDeviceManagerV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -59,7 +59,7 @@ impl GlobalDispatch2<ZwpPrimarySelectionDeviceManagerV1, State> for ManagerGloba
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<ZwpPrimarySelectionDeviceManagerV1, State> for Manager {
+impl Requests<ZwpPrimarySelectionDeviceManagerV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -89,7 +89,7 @@ impl Dispatch2<ZwpPrimarySelectionDeviceManagerV1, State> for Manager {
 #[derive(Debug)]
 struct PrimaryDevice;
 
-impl Dispatch2<ZwpPrimarySelectionDeviceV1, State> for PrimaryDevice {
+impl Requests<ZwpPrimarySelectionDeviceV1> for PrimaryDevice {
     fn request(
         &self,
         state: &mut State,
@@ -133,7 +133,7 @@ impl Dispatch2<ZwpPrimarySelectionDeviceV1, State> for PrimaryDevice {
     }
 }
 
-impl Dispatch2<ZwpPrimarySelectionSourceV1, State> for Offered {
+impl Requests<ZwpPrimarySelectionSourceV1> for Offered {
     fn request(
         &self,
         _state: &mut State,
@@ -158,7 +158,7 @@ impl Dispatch2<ZwpPrimarySelectionSourceV1, State> for Offered {
     }
 }
 
-impl Dispatch2<ZwpPrimarySelectionOfferV1, State> for SelectionOffer {
+impl Requests<ZwpPrimarySelectionOfferV1> for SelectionOffer {
     fn request(
         &self,
         state: &mut State,

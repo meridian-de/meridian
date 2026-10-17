@@ -6,6 +6,7 @@
 
 use std::os::fd::OwnedFd;
 
+use crate::dispatch::Requests;
 use calloop::{EventSource, Interest};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use smithay::{
@@ -14,7 +15,6 @@ use smithay::{
         dmabuf::{Dmabuf, DmabufSource},
     },
     utils::{Buffer, Size},
-    wayland::Dispatch2,
 };
 use wayland_server::{
     Client, DataInit, DisplayHandle, Resource,
@@ -53,7 +53,7 @@ pub fn create_globals(display: &DisplayHandle, gpu: &Gpu, syncobj_device: Option
 #[derive(Debug)]
 pub struct Refused;
 
-impl Dispatch2<WlBuffer, State> for Refused {
+impl Requests<WlBuffer> for Refused {
     fn request(
         &self,
         _state: &mut State,

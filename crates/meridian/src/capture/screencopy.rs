@@ -3,10 +3,8 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use smithay::{
-    utils::{Logical, Physical, Rectangle, Size},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::{Logical, Physical, Rectangle, Size};
 use wayland_protocols_wlr::screencopy::v1::server::{
     zwlr_screencopy_frame_v1::{self, Flags, ZwlrScreencopyFrameV1},
     zwlr_screencopy_manager_v1::{self, ZwlrScreencopyManagerV1},
@@ -32,7 +30,7 @@ pub fn create_global(display: &DisplayHandle) {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<ZwlrScreencopyManagerV1, State> for ManagerGlobal {
+impl Binds<ZwlrScreencopyManagerV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -52,7 +50,7 @@ impl GlobalDispatch2<ZwlrScreencopyManagerV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<ZwlrScreencopyManagerV1, State> for Manager {
+impl Requests<ZwlrScreencopyManagerV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -136,7 +134,7 @@ struct FrameData {
     used: AtomicBool,
 }
 
-impl Dispatch2<ZwlrScreencopyFrameV1, State> for FrameData {
+impl Requests<ZwlrScreencopyFrameV1> for FrameData {
     fn request(
         &self,
         state: &mut State,

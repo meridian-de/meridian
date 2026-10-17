@@ -3,10 +3,8 @@
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use smithay::{
-    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial},
-    wayland::Dispatch2,
-};
+use crate::dispatch::Requests;
+use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial};
 use wayland_protocols::xdg::shell::server::{
     xdg_popup::{self, XdgPopup},
     xdg_wm_base,
@@ -357,7 +355,7 @@ impl Popup {
     }
 }
 
-impl Dispatch2<XdgPopup, State> for Popup {
+impl Requests<XdgPopup> for Popup {
     fn request(
         &self,
         state: &mut State,

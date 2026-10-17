@@ -11,10 +11,10 @@ use std::{
     sync::Arc,
 };
 
+use crate::dispatch::{Binds, Requests};
 use smithay::{
     backend::allocator::{Buffer, dmabuf::Dmabuf},
     utils::{Logical, Rectangle, Size},
-    wayland::{Dispatch2, GlobalDispatch2},
 };
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
@@ -364,7 +364,7 @@ fn image_file(image: &Image) -> io::Result<OwnedFd> {
 #[derive(Debug)]
 struct BoxesGlobal;
 
-impl GlobalDispatch2<MeridianWindowBoxesV1, State> for BoxesGlobal {
+impl Binds<MeridianWindowBoxesV1> for BoxesGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -384,7 +384,7 @@ impl GlobalDispatch2<MeridianWindowBoxesV1, State> for BoxesGlobal {
 #[derive(Debug)]
 struct Boxes;
 
-impl Dispatch2<MeridianWindowBoxesV1, State> for Boxes {
+impl Requests<MeridianWindowBoxesV1> for Boxes {
     fn request(
         &self,
         state: &mut State,
@@ -419,7 +419,7 @@ impl Dispatch2<MeridianWindowBoxesV1, State> for Boxes {
 #[derive(Debug)]
 struct BoxData;
 
-impl Dispatch2<MeridianWindowBoxV1, State> for BoxData {
+impl Requests<MeridianWindowBoxV1> for BoxData {
     fn request(
         &self,
         _state: &mut State,
@@ -442,7 +442,7 @@ impl Dispatch2<MeridianWindowBoxV1, State> for BoxData {
 #[derive(Debug)]
 struct IconsGlobal;
 
-impl GlobalDispatch2<MeridianWindowIconsV1, State> for IconsGlobal {
+impl Binds<MeridianWindowIconsV1> for IconsGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -462,7 +462,7 @@ impl GlobalDispatch2<MeridianWindowIconsV1, State> for IconsGlobal {
 #[derive(Debug)]
 struct Icons;
 
-impl Dispatch2<MeridianWindowIconsV1, State> for Icons {
+impl Requests<MeridianWindowIconsV1> for Icons {
     fn request(
         &self,
         state: &mut State,
@@ -492,7 +492,7 @@ impl Dispatch2<MeridianWindowIconsV1, State> for Icons {
 #[derive(Debug)]
 struct IconData;
 
-impl Dispatch2<MeridianWindowIconV1, State> for IconData {
+impl Requests<MeridianWindowIconV1> for IconData {
     fn request(
         &self,
         state: &mut State,

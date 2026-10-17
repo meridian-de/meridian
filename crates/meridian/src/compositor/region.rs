@@ -3,10 +3,8 @@
 
 use std::sync::Mutex;
 
-use smithay::{
-    utils::{Logical, Point, Rectangle},
-    wayland::Dispatch2,
-};
+use crate::dispatch::Requests;
+use smithay::utils::{Logical, Point, Rectangle};
 use wayland_server::{
     Client, DataInit, DisplayHandle, Resource,
     protocol::wl_region::{self, WlRegion},
@@ -48,7 +46,7 @@ pub fn region_of(region: &WlRegion) -> RegionAttributes {
 #[derive(Debug, Default)]
 pub(super) struct Region(Mutex<RegionAttributes>);
 
-impl Dispatch2<WlRegion, State> for Region {
+impl Requests<WlRegion> for Region {
     fn request(
         &self,
         _state: &mut State,

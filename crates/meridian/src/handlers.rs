@@ -124,8 +124,6 @@ impl State {
     }
 }
 
-smithay::delegate_dispatch2!(State);
-
 impl State {
     fn log_buffers(&mut self, surface: &WlSurface) {
         let mut root = surface.clone();

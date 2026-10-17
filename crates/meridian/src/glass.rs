@@ -4,10 +4,8 @@
 //! the renderer draws it. Apps asking for what is behind them blurred, over
 //! ext-background-effect, get plain panes of it.
 
-use smithay::{
-    utils::{Logical, Rectangle, Size},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::{Logical, Rectangle, Size};
 use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource, WEnum, backend::ClientId,
     protocol::wl_surface::WlSurface,
@@ -257,7 +255,7 @@ fn add(
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<MeridianGlassManagerV1, State> for ManagerGlobal {
+impl Binds<MeridianGlassManagerV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -277,7 +275,7 @@ impl GlobalDispatch2<MeridianGlassManagerV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<MeridianGlassManagerV1, State> for Manager {
+impl Requests<MeridianGlassManagerV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -304,7 +302,7 @@ impl Dispatch2<MeridianGlassManagerV1, State> for Manager {
 #[derive(Debug)]
 struct Pane(WlSurface);
 
-impl Dispatch2<MeridianGlassV1, State> for Pane {
+impl Requests<MeridianGlassV1> for Pane {
     fn request(
         &self,
         _state: &mut State,

@@ -4,10 +4,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use smithay::{
-    utils::{Logical, Point, Transform},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::{Logical, Point, Transform};
 use wayland_protocols_wlr::output_management::v1::server::{
     zwlr_output_configuration_head_v1::{self, ZwlrOutputConfigurationHeadV1},
     zwlr_output_configuration_v1::{self, ZwlrOutputConfigurationV1},
@@ -287,7 +285,7 @@ impl State {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<ZwlrOutputManagerV1, State> for ManagerGlobal {
+impl Binds<ZwlrOutputManagerV1> for ManagerGlobal {
     fn bind(
         &self,
         state: &mut State,
@@ -318,7 +316,7 @@ impl GlobalDispatch2<ZwlrOutputManagerV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct ManagerData;
 
-impl Dispatch2<ZwlrOutputManagerV1, State> for ManagerData {
+impl Requests<ZwlrOutputManagerV1> for ManagerData {
     fn request(
         &self,
         state: &mut State,
@@ -360,7 +358,7 @@ impl Dispatch2<ZwlrOutputManagerV1, State> for ManagerData {
 #[derive(Debug)]
 struct HeadData(Output);
 
-impl Dispatch2<ZwlrOutputHeadV1, State> for HeadData {
+impl Requests<ZwlrOutputHeadV1> for HeadData {
     fn request(
         &self,
         _state: &mut State,
@@ -382,7 +380,7 @@ impl Dispatch2<ZwlrOutputHeadV1, State> for HeadData {
 #[derive(Debug)]
 struct ModeData(Mode);
 
-impl Dispatch2<ZwlrOutputModeV1, State> for ModeData {
+impl Requests<ZwlrOutputModeV1> for ModeData {
     fn request(
         &self,
         _state: &mut State,
@@ -413,7 +411,7 @@ enum Asked {
     Disabled,
 }
 
-impl Dispatch2<ZwlrOutputConfigurationV1, State> for ConfigurationData {
+impl Requests<ZwlrOutputConfigurationV1> for ConfigurationData {
     fn request(
         &self,
         state: &mut State,
@@ -495,7 +493,7 @@ impl Dispatch2<ZwlrOutputConfigurationV1, State> for ConfigurationData {
 #[derive(Debug)]
 struct ConfigurationHeadData(Arc<Mutex<Change>>);
 
-impl Dispatch2<ZwlrOutputConfigurationHeadV1, State> for ConfigurationHeadData {
+impl Requests<ZwlrOutputConfigurationHeadV1> for ConfigurationHeadData {
     fn request(
         &self,
         _state: &mut State,

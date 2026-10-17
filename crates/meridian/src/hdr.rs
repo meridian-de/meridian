@@ -2,7 +2,7 @@
 //! it, for display settings. From version 2 the same of 10 bits a color
 //! channel, from version 3 how bright a display in HDR is drawn at most.
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use tracing::{info, warn};
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
@@ -144,7 +144,7 @@ fn tell(display: &mut Display, now: Told, always: bool) {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<MeridianHdrManagerV1, State> for ManagerGlobal {
+impl Binds<MeridianHdrManagerV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -164,7 +164,7 @@ impl GlobalDispatch2<MeridianHdrManagerV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<MeridianHdrManagerV1, State> for Manager {
+impl Requests<MeridianHdrManagerV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -194,7 +194,7 @@ impl Dispatch2<MeridianHdrManagerV1, State> for Manager {
 #[derive(Debug)]
 struct Followed;
 
-impl Dispatch2<MeridianHdrDisplayV1, State> for Followed {
+impl Requests<MeridianHdrDisplayV1> for Followed {
     fn request(
         &self,
         state: &mut State,

@@ -2,7 +2,7 @@
 //! named by an object a client makes from its `wl_output` or from its handle
 //! in the toplevel list.
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::ext::image_capture_source::v1::server::{
     ext_foreign_toplevel_image_capture_source_manager_v1::{
         self, ExtForeignToplevelImageCaptureSourceManagerV1,
@@ -35,7 +35,7 @@ pub fn target_of(source: &ExtImageCaptureSourceV1) -> Option<Target> {
 #[derive(Debug)]
 struct Managers;
 
-impl GlobalDispatch2<ExtOutputImageCaptureSourceManagerV1, State> for Managers {
+impl Binds<ExtOutputImageCaptureSourceManagerV1> for Managers {
     fn bind(
         &self,
         _state: &mut State,
@@ -52,7 +52,7 @@ impl GlobalDispatch2<ExtOutputImageCaptureSourceManagerV1, State> for Managers {
     }
 }
 
-impl GlobalDispatch2<ExtForeignToplevelImageCaptureSourceManagerV1, State> for Managers {
+impl Binds<ExtForeignToplevelImageCaptureSourceManagerV1> for Managers {
     fn bind(
         &self,
         _state: &mut State,
@@ -69,7 +69,7 @@ impl GlobalDispatch2<ExtForeignToplevelImageCaptureSourceManagerV1, State> for M
     }
 }
 
-impl Dispatch2<ExtOutputImageCaptureSourceManagerV1, State> for Managers {
+impl Requests<ExtOutputImageCaptureSourceManagerV1> for Managers {
     fn request(
         &self,
         _state: &mut State,
@@ -91,7 +91,7 @@ impl Dispatch2<ExtOutputImageCaptureSourceManagerV1, State> for Managers {
     }
 }
 
-impl Dispatch2<ExtForeignToplevelImageCaptureSourceManagerV1, State> for Managers {
+impl Requests<ExtForeignToplevelImageCaptureSourceManagerV1> for Managers {
     fn request(
         &self,
         state: &mut State,
@@ -115,7 +115,7 @@ impl Dispatch2<ExtForeignToplevelImageCaptureSourceManagerV1, State> for Manager
     }
 }
 
-impl Dispatch2<ExtImageCaptureSourceV1, State> for Source {
+impl Requests<ExtImageCaptureSourceV1> for Source {
     fn request(
         &self,
         _state: &mut State,

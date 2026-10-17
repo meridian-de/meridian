@@ -7,7 +7,7 @@
 //! theirs would block another app's. Exporting stays open to them, for a
 //! portal to attach its dialogs to their windows.
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::xdg::foreign::zv2::server::{
     zxdg_exported_v2::{self, ZxdgExportedV2},
     zxdg_exporter_v2::{self, ZxdgExporterV2},
@@ -81,7 +81,7 @@ impl Exports {
 #[derive(Debug)]
 struct Exporter;
 
-impl GlobalDispatch2<ZxdgExporterV2, State> for Exporter {
+impl Binds<ZxdgExporterV2> for Exporter {
     fn bind(
         &self,
         _state: &mut State,
@@ -94,7 +94,7 @@ impl GlobalDispatch2<ZxdgExporterV2, State> for Exporter {
     }
 }
 
-impl Dispatch2<ZxdgExporterV2, State> for Exporter {
+impl Requests<ZxdgExporterV2> for Exporter {
     fn request(
         &self,
         state: &mut State,
@@ -129,7 +129,7 @@ impl Dispatch2<ZxdgExporterV2, State> for Exporter {
 #[derive(Debug)]
 struct Exported(String);
 
-impl Dispatch2<ZxdgExportedV2, State> for Exported {
+impl Requests<ZxdgExportedV2> for Exported {
     fn request(
         &self,
         _state: &mut State,
@@ -149,7 +149,7 @@ impl Dispatch2<ZxdgExportedV2, State> for Exported {
 #[derive(Debug)]
 struct Importer;
 
-impl GlobalDispatch2<ZxdgImporterV2, State> for Importer {
+impl Binds<ZxdgImporterV2> for Importer {
     fn bind(
         &self,
         _state: &mut State,
@@ -166,7 +166,7 @@ impl GlobalDispatch2<ZxdgImporterV2, State> for Importer {
     }
 }
 
-impl Dispatch2<ZxdgImporterV2, State> for Importer {
+impl Requests<ZxdgImporterV2> for Importer {
     fn request(
         &self,
         state: &mut State,
@@ -190,7 +190,7 @@ impl Dispatch2<ZxdgImporterV2, State> for Importer {
 #[derive(Debug)]
 struct Imported(String);
 
-impl Dispatch2<ZxdgImportedV2, State> for Imported {
+impl Requests<ZxdgImportedV2> for Imported {
     fn request(
         &self,
         state: &mut State,

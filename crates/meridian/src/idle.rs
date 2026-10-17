@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::{
     ext::idle_notify::v1::server::{
         ext_idle_notification_v1::{self, ExtIdleNotificationV1},
@@ -158,7 +158,7 @@ impl State {
 #[derive(Debug)]
 struct Inhibitors;
 
-impl GlobalDispatch2<ZwpIdleInhibitManagerV1, State> for Inhibitors {
+impl Binds<ZwpIdleInhibitManagerV1> for Inhibitors {
     fn bind(
         &self,
         _state: &mut State,
@@ -171,7 +171,7 @@ impl GlobalDispatch2<ZwpIdleInhibitManagerV1, State> for Inhibitors {
     }
 }
 
-impl Dispatch2<ZwpIdleInhibitManagerV1, State> for Inhibitors {
+impl Requests<ZwpIdleInhibitManagerV1> for Inhibitors {
     fn request(
         &self,
         state: &mut State,
@@ -192,7 +192,7 @@ impl Dispatch2<ZwpIdleInhibitManagerV1, State> for Inhibitors {
 #[derive(Debug)]
 struct Inhibitor(WlSurface);
 
-impl Dispatch2<ZwpIdleInhibitorV1, State> for Inhibitor {
+impl Requests<ZwpIdleInhibitorV1> for Inhibitor {
     fn request(
         &self,
         _state: &mut State,
@@ -215,7 +215,7 @@ impl Dispatch2<ZwpIdleInhibitorV1, State> for Inhibitor {
 #[derive(Debug)]
 struct NotifierGlobal;
 
-impl GlobalDispatch2<ExtIdleNotifierV1, State> for NotifierGlobal {
+impl Binds<ExtIdleNotifierV1> for NotifierGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -235,7 +235,7 @@ impl GlobalDispatch2<ExtIdleNotifierV1, State> for NotifierGlobal {
 #[derive(Debug)]
 struct Notifier;
 
-impl Dispatch2<ExtIdleNotifierV1, State> for Notifier {
+impl Requests<ExtIdleNotifierV1> for Notifier {
     fn request(
         &self,
         state: &mut State,
@@ -268,7 +268,7 @@ impl Dispatch2<ExtIdleNotifierV1, State> for Notifier {
     }
 }
 
-impl Dispatch2<ExtIdleNotificationV1, State> for Watch {
+impl Requests<ExtIdleNotificationV1> for Watch {
     fn request(
         &self,
         _state: &mut State,

@@ -1,7 +1,7 @@
 //! alpha-modifier: a surface drawn more see-through than its pixels say, as
 //! players fade their controls.
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::alpha_modifier::v1::server::{
     wp_alpha_modifier_surface_v1::{self, WpAlphaModifierSurfaceV1},
     wp_alpha_modifier_v1::{self, WpAlphaModifierV1},
@@ -43,7 +43,7 @@ pub fn multiplier_of(states: &SurfaceData) -> f32 {
 #[derive(Debug)]
 struct Modifier;
 
-impl GlobalDispatch2<WpAlphaModifierV1, State> for Modifier {
+impl Binds<WpAlphaModifierV1> for Modifier {
     fn bind(
         &self,
         _state: &mut State,
@@ -56,7 +56,7 @@ impl GlobalDispatch2<WpAlphaModifierV1, State> for Modifier {
     }
 }
 
-impl Dispatch2<WpAlphaModifierV1, State> for Modifier {
+impl Requests<WpAlphaModifierV1> for Modifier {
     fn request(
         &self,
         _state: &mut State,
@@ -90,7 +90,7 @@ impl Modifying {
     }
 }
 
-impl Dispatch2<WpAlphaModifierSurfaceV1, State> for Modifying {
+impl Requests<WpAlphaModifierSurfaceV1> for Modifying {
     fn request(
         &self,
         _state: &mut State,

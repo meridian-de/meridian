@@ -13,11 +13,9 @@ use std::{
     },
 };
 
+use crate::dispatch::{Binds, Requests};
 use meridian_vulkan::{Pixels, Row, VulkanError};
-use smithay::{
-    utils::{Buffer, Size},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use smithay::utils::{Buffer, Size};
 use tracing::warn;
 use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource, WEnum,
@@ -227,7 +225,7 @@ fn write_all(file: BorrowedFd<'_>, mut slices: &mut [IoSlice<'_>], mut at: u64) 
 #[derive(Debug, Clone)]
 struct Shm(Arc<Vec<Offered>>);
 
-impl GlobalDispatch2<WlShm, State> for Shm {
+impl Binds<WlShm> for Shm {
     fn bind(
         &self,
         _state: &mut State,
@@ -243,7 +241,7 @@ impl GlobalDispatch2<WlShm, State> for Shm {
     }
 }
 
-impl Dispatch2<WlShm, State> for Shm {
+impl Requests<WlShm> for Shm {
     fn request(
         &self,
         _state: &mut State,
@@ -345,7 +343,7 @@ impl Pooled {
     }
 }
 
-impl Dispatch2<WlShmPool, State> for Pooled {
+impl Requests<WlShmPool> for Pooled {
     fn request(
         &self,
         _state: &mut State,
@@ -393,7 +391,7 @@ impl Dispatch2<WlShmPool, State> for Pooled {
     }
 }
 
-impl Dispatch2<WlBuffer, State> for ShmBuffer {
+impl Requests<WlBuffer> for ShmBuffer {
     fn request(
         &self,
         _state: &mut State,

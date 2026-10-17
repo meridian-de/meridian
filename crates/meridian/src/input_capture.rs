@@ -8,6 +8,7 @@ use std::{
     os::{fd::AsFd, unix::net::UnixStream},
 };
 
+use crate::dispatch::{Binds, Requests};
 use calloop::{PostAction, RegistrationToken};
 use reis::{
     calloop::{EisRequestSource, EisRequestSourceEvent},
@@ -15,10 +16,7 @@ use reis::{
     enumflags2::BitFlags,
     request::{Connection, Device, DeviceCapability, EisRequest, Seat},
 };
-use smithay::{
-    utils::{Logical, Point, Rectangle},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use smithay::utils::{Logical, Point, Rectangle};
 use wayland_server::{Client, DataInit, DisplayHandle, New, WEnum, backend::ClientId};
 
 use crate::seat::events::{AxisFrame, InputTime};
@@ -568,7 +566,7 @@ fn flush(receiver: &Receiver) {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<MeridianInputCaptureV1, State> for ManagerGlobal {
+impl Binds<MeridianInputCaptureV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -588,7 +586,7 @@ impl GlobalDispatch2<MeridianInputCaptureV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<MeridianInputCaptureV1, State> for Manager {
+impl Requests<MeridianInputCaptureV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -621,7 +619,7 @@ impl Dispatch2<MeridianInputCaptureV1, State> for Manager {
     }
 }
 
-impl Dispatch2<MeridianInputCaptureSessionV1, State> for SessionId {
+impl Requests<MeridianInputCaptureSessionV1> for SessionId {
     fn request(
         &self,
         state: &mut State,

@@ -1,7 +1,7 @@
 //! xdg-system-bell: a client ringing the bell, which the shell plays as the
 //! sound settings have it.
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::xdg::system_bell::v1::server::xdg_system_bell_v1::{self, XdgSystemBellV1};
 use wayland_server::{Client, DataInit, DisplayHandle, New};
 
@@ -16,7 +16,7 @@ pub fn create_global(display: &DisplayHandle) {
 #[derive(Debug)]
 struct Bell;
 
-impl GlobalDispatch2<XdgSystemBellV1, State> for Bell {
+impl Binds<XdgSystemBellV1> for Bell {
     fn bind(
         &self,
         _state: &mut State,
@@ -29,7 +29,7 @@ impl GlobalDispatch2<XdgSystemBellV1, State> for Bell {
     }
 }
 
-impl Dispatch2<XdgSystemBellV1, State> for Bell {
+impl Requests<XdgSystemBellV1> for Bell {
     fn request(
         &self,
         state: &mut State,

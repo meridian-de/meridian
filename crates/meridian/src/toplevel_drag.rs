@@ -4,10 +4,8 @@
 
 use std::sync::Mutex;
 
-use smithay::{
-    utils::{Logical, Point},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::{Logical, Point};
 use wayland_protocols::xdg::{
     shell::server::xdg_toplevel::XdgToplevel,
     toplevel_drag::v1::server::{
@@ -79,7 +77,7 @@ struct Dragging {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<XdgToplevelDragManagerV1, State> for ManagerGlobal {
+impl Binds<XdgToplevelDragManagerV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -95,7 +93,7 @@ impl GlobalDispatch2<XdgToplevelDragManagerV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<XdgToplevelDragManagerV1, State> for Manager {
+impl Requests<XdgToplevelDragManagerV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -131,7 +129,7 @@ impl Dispatch2<XdgToplevelDragManagerV1, State> for Manager {
     }
 }
 
-impl Dispatch2<XdgToplevelDragV1, State> for Dragging {
+impl Requests<XdgToplevelDragV1> for Dragging {
     fn request(
         &self,
         state: &mut State,

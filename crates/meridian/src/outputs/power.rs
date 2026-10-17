@@ -1,7 +1,7 @@
 //! wlr-output-power-management: displays turned dark and lit again, staying
 //! in the layout all the while. Any input lights them all.
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols_wlr::output_power_management::v1::server::{
     zwlr_output_power_manager_v1::{self, ZwlrOutputPowerManagerV1},
     zwlr_output_power_v1::{self, Mode, ZwlrOutputPowerV1},
@@ -82,7 +82,7 @@ impl State {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<ZwlrOutputPowerManagerV1, State> for ManagerGlobal {
+impl Binds<ZwlrOutputPowerManagerV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -102,7 +102,7 @@ impl GlobalDispatch2<ZwlrOutputPowerManagerV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<ZwlrOutputPowerManagerV1, State> for Manager {
+impl Requests<ZwlrOutputPowerManagerV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -133,7 +133,7 @@ impl Dispatch2<ZwlrOutputPowerManagerV1, State> for Manager {
 #[derive(Debug)]
 struct Control;
 
-impl Dispatch2<ZwlrOutputPowerV1, State> for Control {
+impl Requests<ZwlrOutputPowerV1> for Control {
     fn request(
         &self,
         state: &mut State,

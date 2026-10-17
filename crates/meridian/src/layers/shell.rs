@@ -3,10 +3,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use smithay::{
-    utils::{Logical, Rectangle, SERIAL_COUNTER, Serial, Size},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::{Logical, Rectangle, SERIAL_COUNTER, Serial, Size};
 use wayland_protocols::xdg::shell::server::xdg_popup::XdgPopup;
 use wayland_protocols_wlr::layer_shell::v1::server::{
     zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
@@ -374,7 +372,7 @@ fn check_commit(_state: &mut State, surface: &WlSurface) {
 #[derive(Debug)]
 struct ShellGlobal;
 
-impl GlobalDispatch2<ZwlrLayerShellV1, State> for ShellGlobal {
+impl Binds<ZwlrLayerShellV1> for ShellGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -394,7 +392,7 @@ impl GlobalDispatch2<ZwlrLayerShellV1, State> for ShellGlobal {
 #[derive(Debug)]
 struct Shell;
 
-impl Dispatch2<ZwlrLayerShellV1, State> for Shell {
+impl Requests<ZwlrLayerShellV1> for Shell {
     fn request(
         &self,
         state: &mut State,
@@ -541,7 +539,7 @@ impl Object {
     }
 }
 
-impl Dispatch2<ZwlrLayerSurfaceV1, State> for Object {
+impl Requests<ZwlrLayerSurfaceV1> for Object {
     fn request(
         &self,
         _state: &mut State,

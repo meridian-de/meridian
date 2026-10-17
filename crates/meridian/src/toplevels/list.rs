@@ -1,7 +1,7 @@
 //! ext-foreign-toplevel-list: every window as a handle with its title, its
 //! app id and an identifier that is its own for as long as it is mapped.
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::ext::foreign_toplevel_list::v1::server::{
     ext_foreign_toplevel_handle_v1::{self, ExtForeignToplevelHandleV1},
     ext_foreign_toplevel_list_v1::{self, ExtForeignToplevelListV1},
@@ -146,7 +146,7 @@ impl Listed {
 #[derive(Debug)]
 struct ListGlobal;
 
-impl GlobalDispatch2<ExtForeignToplevelListV1, State> for ListGlobal {
+impl Binds<ExtForeignToplevelListV1> for ListGlobal {
     fn bind(
         &self,
         state: &mut State,
@@ -171,7 +171,7 @@ impl GlobalDispatch2<ExtForeignToplevelListV1, State> for ListGlobal {
 #[derive(Debug)]
 struct ListData;
 
-impl Dispatch2<ExtForeignToplevelListV1, State> for ListData {
+impl Requests<ExtForeignToplevelListV1> for ListData {
     fn request(
         &self,
         state: &mut State,
@@ -198,7 +198,7 @@ impl Dispatch2<ExtForeignToplevelListV1, State> for ListData {
 #[derive(Debug)]
 struct Handle(WindowId);
 
-impl Dispatch2<ExtForeignToplevelHandleV1, State> for Handle {
+impl Requests<ExtForeignToplevelHandleV1> for Handle {
     fn request(
         &self,
         _state: &mut State,

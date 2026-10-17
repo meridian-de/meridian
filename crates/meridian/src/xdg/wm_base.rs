@@ -1,6 +1,6 @@
 //! `xdg_wm_base`: the global apps make their windows and popups from.
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::xdg::shell::server::xdg_wm_base::{self, XdgWmBase};
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource};
 
@@ -16,7 +16,7 @@ pub(super) fn create_global(display: &DisplayHandle) {
 #[derive(Debug)]
 struct Global;
 
-impl GlobalDispatch2<XdgWmBase, State> for Global {
+impl Binds<XdgWmBase> for Global {
     fn bind(
         &self,
         _state: &mut State,
@@ -29,7 +29,7 @@ impl GlobalDispatch2<XdgWmBase, State> for Global {
     }
 }
 
-impl Dispatch2<XdgWmBase, State> for WmBase {
+impl Requests<XdgWmBase> for WmBase {
     fn request(
         &self,
         _state: &mut State,

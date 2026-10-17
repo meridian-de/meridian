@@ -5,10 +5,8 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use smithay::{
-    utils::{Buffer, Logical, Point, Rectangle, Size, Transform, user_data::UserDataMap},
-    wayland::Dispatch2,
-};
+use crate::dispatch::Requests;
+use smithay::utils::{Buffer, Logical, Point, Rectangle, Size, Transform, user_data::UserDataMap};
 use wayland_server::{
     Client, DataInit, DisplayHandle, Resource, WEnum, Weak,
     backend::{ClientId, ObjectId},
@@ -264,7 +262,7 @@ pub fn send_surface_state(
     states.preferred.set((scale, transform));
 }
 
-impl Dispatch2<WlSurface, State> for Surface {
+impl Requests<WlSurface> for Surface {
     fn request(
         &self,
         state: &mut State,
@@ -523,7 +521,7 @@ impl Stack {
 #[derive(Debug)]
 pub(super) struct Callback;
 
-impl Dispatch2<WlCallback, State> for Callback {
+impl Requests<WlCallback> for Callback {
     fn request(
         &self,
         _state: &mut State,

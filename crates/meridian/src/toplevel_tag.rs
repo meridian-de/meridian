@@ -4,7 +4,7 @@
 
 use std::sync::Mutex;
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::xdg::toplevel_tag::v1::server::xdg_toplevel_tag_manager_v1::{
     self, XdgToplevelTagManagerV1,
 };
@@ -36,7 +36,7 @@ pub fn tag_of(surface: &WlSurface) -> String {
 #[derive(Debug)]
 struct Tags;
 
-impl GlobalDispatch2<XdgToplevelTagManagerV1, State> for Tags {
+impl Binds<XdgToplevelTagManagerV1> for Tags {
     fn bind(
         &self,
         _state: &mut State,
@@ -49,7 +49,7 @@ impl GlobalDispatch2<XdgToplevelTagManagerV1, State> for Tags {
     }
 }
 
-impl Dispatch2<XdgToplevelTagManagerV1, State> for Tags {
+impl Requests<XdgToplevelTagManagerV1> for Tags {
     fn request(
         &self,
         _state: &mut State,

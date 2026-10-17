@@ -3,10 +3,8 @@
 
 use std::sync::Mutex;
 
-use smithay::{
-    utils::{Logical, Point, Rectangle},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::{Logical, Point, Rectangle};
 use wayland_protocols_wlr::virtual_pointer::v1::server::{
     zwlr_virtual_pointer_manager_v1::{self, ZwlrVirtualPointerManagerV1},
     zwlr_virtual_pointer_v1::{self, ZwlrVirtualPointerV1},
@@ -26,7 +24,7 @@ pub fn create_global(display: &DisplayHandle) {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<ZwlrVirtualPointerManagerV1, State> for ManagerGlobal {
+impl Binds<ZwlrVirtualPointerManagerV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -46,7 +44,7 @@ impl GlobalDispatch2<ZwlrVirtualPointerManagerV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<ZwlrVirtualPointerManagerV1, State> for Manager {
+impl Requests<ZwlrVirtualPointerManagerV1> for Manager {
     fn request(
         &self,
         _state: &mut State,
@@ -99,7 +97,7 @@ impl VirtualPointer {
     }
 }
 
-impl Dispatch2<ZwlrVirtualPointerV1, State> for VirtualPointer {
+impl Requests<ZwlrVirtualPointerV1> for VirtualPointer {
     fn request(
         &self,
         state: &mut State,

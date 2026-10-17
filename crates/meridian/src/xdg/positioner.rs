@@ -3,10 +3,8 @@
 
 use std::sync::Mutex;
 
-use smithay::{
-    utils::{Logical, Point, Rectangle, Serial, Size},
-    wayland::Dispatch2,
-};
+use crate::dispatch::Requests;
+use smithay::utils::{Logical, Point, Rectangle, Serial, Size};
 use wayland_protocols::xdg::shell::server::xdg_positioner::{
     self, Anchor, ConstraintAdjustment, Gravity, XdgPositioner,
 };
@@ -258,7 +256,7 @@ impl Rules {
     }
 }
 
-impl Dispatch2<XdgPositioner, State> for Rules {
+impl Requests<XdgPositioner> for Rules {
     fn request(
         &self,
         _state: &mut State,

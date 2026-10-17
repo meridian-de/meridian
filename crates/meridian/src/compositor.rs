@@ -18,10 +18,8 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use smithay::{
-    utils::{Logical, Rectangle},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::{Logical, Rectangle};
 use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource,
     protocol::{
@@ -174,7 +172,7 @@ fn queue(state: &mut State, client: Option<&Client>, transaction: Transaction) {
 #[derive(Debug)]
 struct Global;
 
-impl GlobalDispatch2<WlCompositor, State> for Global {
+impl Binds<WlCompositor> for Global {
     fn bind(
         &self,
         _state: &mut State,
@@ -187,7 +185,7 @@ impl GlobalDispatch2<WlCompositor, State> for Global {
     }
 }
 
-impl GlobalDispatch2<WlSubcompositor, State> for Global {
+impl Binds<WlSubcompositor> for Global {
     fn bind(
         &self,
         _state: &mut State,
@@ -203,7 +201,7 @@ impl GlobalDispatch2<WlSubcompositor, State> for Global {
 #[derive(Debug)]
 struct Compositor;
 
-impl Dispatch2<WlCompositor, State> for Compositor {
+impl Requests<WlCompositor> for Compositor {
     fn request(
         &self,
         state: &mut State,

@@ -2,10 +2,8 @@
 //! their place and stacking double-buffered state of the parent, their
 //! commits applied with the parent's while synchronized.
 
-use smithay::{
-    utils::{Logical, Point},
-    wayland::Dispatch2,
-};
+use crate::dispatch::Requests;
+use smithay::utils::{Logical, Point};
 use wayland_server::{
     Client, DataInit, DisplayHandle, Resource,
     protocol::{
@@ -166,7 +164,7 @@ pub(super) fn desynced(state: &mut State, surface: &WlSurface) {
 #[derive(Debug)]
 pub(super) struct Subcompositor;
 
-impl Dispatch2<WlSubcompositor, State> for Subcompositor {
+impl Requests<WlSubcompositor> for Subcompositor {
     fn request(
         &self,
         _state: &mut State,
@@ -250,7 +248,7 @@ impl Subsurface {
     }
 }
 
-impl Dispatch2<WlSubsurface, State> for Subsurface {
+impl Requests<WlSubsurface> for Subsurface {
     fn request(
         &self,
         state: &mut State,

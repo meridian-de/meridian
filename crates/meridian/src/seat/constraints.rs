@@ -4,10 +4,8 @@
 
 use std::sync::Mutex;
 
-use smithay::{
-    utils::{Logical, Point},
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use crate::dispatch::{Binds, Requests};
+use smithay::utils::{Logical, Point};
 use wayland_protocols::wp::pointer_constraints::zv1::server::{
     zwp_confined_pointer_v1::{self, ZwpConfinedPointerV1},
     zwp_locked_pointer_v1::{self, ZwpLockedPointerV1},
@@ -201,7 +199,7 @@ fn pending_of(object: &impl Resource) -> &ConstraintData {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<ZwpPointerConstraintsV1, State> for ManagerGlobal {
+impl Binds<ZwpPointerConstraintsV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -217,7 +215,7 @@ impl GlobalDispatch2<ZwpPointerConstraintsV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<ZwpPointerConstraintsV1, State> for Manager {
+impl Requests<ZwpPointerConstraintsV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -265,7 +263,7 @@ impl Dispatch2<ZwpPointerConstraintsV1, State> for Manager {
     }
 }
 
-impl Dispatch2<ZwpLockedPointerV1, State> for ConstraintData {
+impl Requests<ZwpLockedPointerV1> for ConstraintData {
     fn request(
         &self,
         _state: &mut State,
@@ -293,7 +291,7 @@ impl Dispatch2<ZwpLockedPointerV1, State> for ConstraintData {
     }
 }
 
-impl Dispatch2<ZwpConfinedPointerV1, State> for ConstraintData {
+impl Requests<ZwpConfinedPointerV1> for ConstraintData {
     fn request(
         &self,
         _state: &mut State,

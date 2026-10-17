@@ -5,7 +5,7 @@
 
 use std::{fs::File, os::unix::fs::FileExt};
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use tracing::warn;
 use wayland_protocols_wlr::gamma_control::v1::server::{
     zwlr_gamma_control_manager_v1::{self, ZwlrGammaControlManagerV1},
@@ -74,7 +74,7 @@ fn read_ramps(file: &File, size: usize) -> Option<Ramps> {
 #[derive(Debug)]
 struct ManagerGlobal;
 
-impl GlobalDispatch2<ZwlrGammaControlManagerV1, State> for ManagerGlobal {
+impl Binds<ZwlrGammaControlManagerV1> for ManagerGlobal {
     fn bind(
         &self,
         _state: &mut State,
@@ -94,7 +94,7 @@ impl GlobalDispatch2<ZwlrGammaControlManagerV1, State> for ManagerGlobal {
 #[derive(Debug)]
 struct Manager;
 
-impl Dispatch2<ZwlrGammaControlManagerV1, State> for Manager {
+impl Requests<ZwlrGammaControlManagerV1> for Manager {
     fn request(
         &self,
         state: &mut State,
@@ -126,7 +126,7 @@ impl Dispatch2<ZwlrGammaControlManagerV1, State> for Manager {
 #[derive(Debug)]
 struct Control;
 
-impl Dispatch2<ZwlrGammaControlV1, State> for Control {
+impl Requests<ZwlrGammaControlV1> for Control {
     fn request(
         &self,
         state: &mut State,

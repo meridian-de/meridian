@@ -19,7 +19,7 @@ pub mod warp;
 
 use std::io;
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::relative_pointer::zv1::server::zwp_relative_pointer_v1::ZwpRelativePointerV1;
 use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource,
@@ -108,7 +108,7 @@ impl State {
 #[derive(Debug)]
 struct SeatGlobal;
 
-impl GlobalDispatch2<WlSeat, State> for SeatGlobal {
+impl Binds<WlSeat> for SeatGlobal {
     fn bind(
         &self,
         state: &mut State,
@@ -129,7 +129,7 @@ impl GlobalDispatch2<WlSeat, State> for SeatGlobal {
 #[derive(Debug)]
 struct SeatData;
 
-impl Dispatch2<WlSeat, State> for SeatData {
+impl Requests<WlSeat> for SeatData {
     fn request(
         &self,
         state: &mut State,

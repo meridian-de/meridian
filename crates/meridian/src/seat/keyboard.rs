@@ -8,11 +8,9 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+use crate::dispatch::Requests;
 use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
-use smithay::{
-    utils::{SERIAL_COUNTER, Serial},
-    wayland::Dispatch2,
-};
+use smithay::utils::{SERIAL_COUNTER, Serial};
 use wayland_protocols_misc::{
     zwp_input_method_v2::server::zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2,
     zwp_virtual_keyboard_v1::server::zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
@@ -944,7 +942,7 @@ pub(super) struct KeyboardData {
     keymap: AtomicU64,
 }
 
-impl Dispatch2<WlKeyboard, State> for KeyboardData {
+impl Requests<WlKeyboard> for KeyboardData {
     fn request(
         &self,
         _state: &mut State,

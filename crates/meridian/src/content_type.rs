@@ -1,7 +1,7 @@
 //! content-type: what a surface says it shows, still pictures, a video or
 //! a game.
 
-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use crate::dispatch::{Binds, Requests};
 use wayland_protocols::wp::content_type::v1::server::{
     wp_content_type_manager_v1::{self, WpContentTypeManagerV1},
     wp_content_type_v1::{self, Type, WpContentTypeV1},
@@ -54,7 +54,7 @@ pub fn name(content: Type) -> &'static str {
 #[derive(Debug)]
 struct Manager;
 
-impl GlobalDispatch2<WpContentTypeManagerV1, State> for Manager {
+impl Binds<WpContentTypeManagerV1> for Manager {
     fn bind(
         &self,
         _state: &mut State,
@@ -67,7 +67,7 @@ impl GlobalDispatch2<WpContentTypeManagerV1, State> for Manager {
     }
 }
 
-impl Dispatch2<WpContentTypeManagerV1, State> for Manager {
+impl Requests<WpContentTypeManagerV1> for Manager {
     fn request(
         &self,
         _state: &mut State,
@@ -104,7 +104,7 @@ impl Marking {
     }
 }
 
-impl Dispatch2<WpContentTypeV1, State> for Marking {
+impl Requests<WpContentTypeV1> for Marking {
     fn request(
         &self,
         _state: &mut State,
