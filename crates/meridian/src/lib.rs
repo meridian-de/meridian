@@ -1,6 +1,7 @@
 //! Meridian, a Wayland compositor.
 
 mod activation;
+mod alpha_modifier;
 mod animation;
 mod backend;
 mod bell;

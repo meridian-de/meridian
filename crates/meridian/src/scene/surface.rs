@@ -30,7 +30,6 @@ use smithay::{
     },
     utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     wayland::{
-        alpha_modifier::AlphaModifierSurfaceCachedState,
         compositor::{
             BufferAssignment, Damage, RectangleKind, SUBSURFACE_ROLE, SubsurfaceCachedState,
             SurfaceAttributes, SurfaceData, TraversalAction, is_sync_subsurface, with_states,
@@ -46,6 +45,7 @@ use smithay::{
 use tracing::warn;
 
 use super::{Content, Draw, Element, History, Id, Sampled};
+use crate::alpha_modifier::multiplier_of;
 
 /// Buffers on the GPU a surface keeps taken in, for a client cycling
 /// through a few.
@@ -639,12 +639,7 @@ pub fn elements(
             let Some(state) = states.data_map.get::<RefCell<State>>() else {
                 return;
             };
-            let multiplier = states
-                .cached_state
-                .get::<AlphaModifierSurfaceCachedState>()
-                .current()
-                .multiplier_f32()
-                .unwrap_or(1.0);
+            let multiplier = multiplier_of(states);
             match element_of(
                 &mut state.borrow_mut(),
                 renderer,
