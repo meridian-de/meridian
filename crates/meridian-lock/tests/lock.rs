@@ -18,8 +18,8 @@ use std::{
 
 use glib::{prelude::*, variant::Handle};
 use meridian_testing::{
-    Client, Image, KeyAction, Locker, Locking, Reply, Service, Session, SessionBuilder, Window,
-    wait_until,
+    Chassis, Client, Fake, Image, KeyAction, Locker, Locking, Reply, Service, Session,
+    SessionBuilder, Window, wait_until,
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
@@ -1366,6 +1366,61 @@ fn a_menu_is_there_at_once_and_fades_out() {
             .any(|&colour| colour != open && colour != BACKDROP),
         "the menu went at once: {seen:?}"
     );
+    locking.enter(PASSWORD);
+    exits_with(&mut lock, 0);
+}
+
+const SENSORS_PATH: &str = "/net/hadess/SensorProxy";
+const SENSORS_XML: &str = r#"<node><interface name="net.hadess.SensorProxy">
+  <method name="ClaimAccelerometer"/>
+  <method name="ReleaseAccelerometer"/>
+  <property name="HasAccelerometer" type="b" access="read"/>
+  <property name="AccelerometerOrientation" type="s" access="read"/>
+</interface></node>"#;
+
+#[test]
+fn the_lock_turns_with_the_display_and_still_unlocks() {
+    let Some(locking) = Setup::start(Session::builder().system_bus()) else {
+        return;
+    };
+    let sensors = Service::builder("net.hadess.SensorProxy")
+        .object_with_properties(
+            SENSORS_PATH,
+            SENSORS_XML,
+            &[
+                ("HasAccelerometer", true.to_variant()),
+                ("AccelerometerOrientation", "normal".to_variant()),
+            ],
+            |_, _| Ok(None),
+        )
+        .start(locking.session.system_bus().address());
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+
+    let compositor = locking.session.compositor();
+    compositor.fake(Fake::Chassis(Chassis::Tablet));
+    compositor.fake(Fake::Touchscreen(true));
+    compositor.fake(Fake::Keyboard(false));
+    sensors
+        .properties(SENSORS_PATH)
+        .set("AccelerometerOrientation", "left-up".to_variant());
+    wait_until("the display standing", || {
+        let (width, height) = size(&locking.session);
+        width < height
+    });
+    // Drawn at the new size, it covers the display to every corner.
+    wait_until("the lock fitted", || {
+        compositor.try_screenshot().is_some_and(|shot| {
+            let (right, bottom) = (shot.width.cast_signed() - 1, shot.height.cast_signed() - 1);
+            [(0, 0), (right, 0), (0, bottom), (right, bottom)]
+                .into_iter()
+                .all(|(x, y)| shot.pixel(x, y) != [0, 0, 0])
+        })
+    });
+    thread::sleep(Duration::from_millis(500));
+    assert!(lock.running(), "it said {:?}", lock.heard());
+
+    compositor.fake(Fake::Keyboard(true));
     locking.enter(PASSWORD);
     exits_with(&mut lock, 0);
 }

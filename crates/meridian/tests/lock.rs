@@ -12,7 +12,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 
 use support::{
     BACKGROUND, Heard, Session, Solid, close_to,
-    locker::{Locker, Locking},
+    locker::{Locker, Locking, Manner},
     solid::{Layered, Running},
     wait_until,
 };
@@ -20,6 +20,7 @@ use support::{
 const AMBER: u32 = 0xC01C28;
 const BLUE: u32 = 0x3584E4;
 const ABANDONED: [u8; 3] = [115, 18, 23];
+const COVER: [u8; 3] = [0, 0, 0];
 
 fn rgb(color: u32) -> [u8; 3] {
     let [_, red, green, blue] = color.to_be_bytes();
@@ -160,7 +161,113 @@ fn dropping_the_lock_without_unlocking_keeps_it() {
     let locker = Locker::lock(session.connect(), AMBER);
     locker.wait_locked();
     locker.destroy();
+    locker.wait_error("ext_session_lock_v1", 0);
     wait_shown(&session, ABANDONED);
+}
+
+#[test]
+fn a_lock_given_up_before_it_held_the_session_gives_it_back() {
+    let session = Session::start();
+    let (client, _window) = victim(&session);
+    let _locker = Locker::lock_in(session.connect(), AMBER, Manner::GivesUp);
+    session.settle();
+    session.type_text("g");
+    client
+        .heard()
+        .wait_for("g", |heard| *heard == Heard::Text("g".to_owned()));
+    wait_until(
+        || close_to(session.screenshot().pixel(0, 0), BACKGROUND),
+        "the desktop back",
+    );
+}
+
+#[test]
+fn a_lock_given_up_over_a_dead_locker_keeps_the_session_locked() {
+    let session = Session::start();
+    let (client, _window) = victim(&session);
+    let first = Locker::lock(session.connect(), AMBER);
+    first.wait_locked();
+    first.kill();
+    wait_shown(&session, ABANDONED);
+
+    let _second = Locker::lock_in(session.connect(), BLUE, Manner::GivesUp);
+    session.settle();
+    session.type_text("q");
+    session.settle();
+    wait_shown(&session, ABANDONED);
+    assert_eq!(client.heard().typed(), "a");
+}
+
+#[test]
+fn an_output_whose_lock_surface_is_destroyed_shows_the_cover_until_another_is_made() {
+    let session = Session::start();
+    let mut locker = Locker::lock(session.connect(), AMBER);
+    locker.wait_locked();
+    wait_shown(&session, rgb(AMBER));
+
+    locker.destroy_surface(0);
+    wait_shown(&session, COVER);
+    locker.cover_again(0);
+    wait_shown(&session, rgb(AMBER));
+}
+
+#[test]
+fn a_surface_drawn_on_before_cannot_become_a_lock_surface() {
+    let session = Session::start();
+    let locker = Locker::lock_in(session.connect(), AMBER, Manner::Predrawn);
+    locker.wait_error("ext_session_lock_v1", 4);
+}
+
+#[test]
+fn a_lock_surface_drawn_at_another_size_than_asked_ends_its_locker() {
+    let session = Session::start();
+    let locker = Locker::lock_in(session.connect(), AMBER, Manner::Oversized);
+    locker.wait_error("ext_session_lock_surface_v1", 2);
+}
+
+#[test]
+fn a_lock_surface_committed_before_its_first_configure_is_acknowledged_ends_its_locker() {
+    let session = Session::start();
+    let locker = Locker::lock_in(session.connect(), AMBER, Manner::CommitsFirst);
+    locker.wait_error("ext_session_lock_surface_v1", 0);
+}
+
+#[test]
+fn a_lock_surface_that_lets_go_of_its_buffer_ends_its_locker() {
+    let session = Session::start();
+    let locker = Locker::lock_in(session.connect(), AMBER, Manner::Unmaps);
+    locker.wait_error("ext_session_lock_surface_v1", 1);
+}
+
+#[test]
+fn one_surface_cannot_be_the_lock_surface_of_two_outputs() {
+    let session = Session::configured(|config| {
+        config.backend = BackendKind::Headless { outputs: 2 };
+        config.output_size = Some(Size::from((640, 480)));
+    });
+    let locker = Locker::lock_in(session.connect(), AMBER, Manner::OneSurface);
+    locker.wait_error("ext_session_lock_v1", 2);
+}
+
+#[test]
+fn a_second_lock_surface_for_an_output_ends_its_locker() {
+    let session = Session::start();
+    let locker = Locker::lock_in(session.connect(), AMBER, Manner::Doubled);
+    locker.wait_error("ext_session_lock_v1", 3);
+}
+
+#[test]
+fn unlocking_before_the_lock_held_the_session_ends_its_locker() {
+    let session = Session::start();
+    let locker = Locker::lock_in(session.connect(), AMBER, Manner::UnlocksAtOnce);
+    locker.wait_error("ext_session_lock_v1", 1);
+}
+
+#[test]
+fn a_configure_acknowledged_twice_ends_its_locker() {
+    let session = Session::start();
+    let locker = Locker::lock_in(session.connect(), AMBER, Manner::AcksTwice);
+    locker.wait_error("ext_session_lock_surface_v1", 3);
 }
 
 #[test]

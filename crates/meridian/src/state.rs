@@ -50,7 +50,6 @@ use smithay::{
         fifo::FifoManagerState,
         output::OutputManagerState,
         presentation::Refresh,
-        session_lock::SessionLockManagerState,
         shell::{
             wlr_layer::WlrLayerShellState,
             xdg::{XdgShellState, decoration::XdgDecorationState, dialog::XdgDialogState},
@@ -214,7 +213,6 @@ pub struct State {
     pub activation: crate::activation::Tokens,
     pub exports: crate::foreign::Exports,
     pub layer_shell_state: WlrLayerShellState,
-    pub session_lock_state: SessionLockManagerState,
     /// Every display the backend drives, in the layout or not.
     pub heads: Vec<Head>,
     pub output_management: OutputManagement,
@@ -621,6 +619,7 @@ impl State {
         crate::security::create_global(&dh);
         crate::activation::create_global(&dh);
         crate::foreign::create_globals(&dh);
+        crate::lock::create_global(&dh);
         crate::xwayland::shell::create_global(&dh);
         let pacing_log = || config.pacing_log.as_deref().and_then(FlipLog::open);
         let backend = match config.backend {
@@ -646,7 +645,6 @@ impl State {
             activation: crate::activation::Tokens::default(),
             exports: crate::foreign::Exports::default(),
             layer_shell_state: WlrLayerShellState::new_with_filter::<Self, _>(&dh, unsandboxed),
-            session_lock_state: SessionLockManagerState::new::<Self, _>(&dh, unsandboxed),
             heads: Vec::new(),
             output_management: OutputManagement::new(&dh),
             power: PowerManagement::new(&dh),

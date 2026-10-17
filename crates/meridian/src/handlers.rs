@@ -81,6 +81,7 @@ impl CompositorHandler for State {
             self.client_compositor_state(&client).client_scale()
         });
         scene::committed(surface, client_scale);
+        Self::lock_surface_committed(surface);
         if let Some(icon) = self
             .shell
             .drag_icon
