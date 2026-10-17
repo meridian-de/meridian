@@ -1,6 +1,6 @@
 # Meridian documentation
 
-Meridian is a Wayland desktop session: a compositor written on Smithay, and the
+Meridian is a Wayland desktop session: a compositor of its own, and the
 programs that run around it, from the login screen to the panel, the dock, the
 lock screen, the keyring and the settings app. These pages explain how to build
 and install it, how to use it, how its parts fit together, and how to extend it.

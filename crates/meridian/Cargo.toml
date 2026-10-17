@@ -59,15 +59,6 @@ xkbcommon.workspace = true
 [build-dependencies]
 meridian-glsl.workspace = true
 
-[dependencies.smithay]
-workspace = true
-features = [
-    "backend_drm",
-    "backend_gbm",
-    "desktop",
-    "wayland_frontend",
-]
-
 [dev-dependencies]
 meridian-testing.workspace = true
 rustix = { workspace = true, features = ["event", "time"] }

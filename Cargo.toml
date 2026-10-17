@@ -55,8 +55,6 @@ rrule = "0.14"
 rustix = "1.1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-# Master carries protocols and fixes the last release (0.7.0, 2025-06) does not.
-smithay = { git = "https://github.com/Smithay/smithay.git", rev = "79bbed5e1199090d787115614847a79c76607181", default-features = false }
 tempfile = "3.27"
 thiserror = "2.0"
 tracing = "0.1"
@@ -93,7 +91,7 @@ cast_sign_loss = "allow"
 unreadable_literal = "allow"
 # Flags mirror what settings, D-Bus properties and protocol events report, one by one.
 struct_excessive_bools = "allow"
-# Fields are named for what they hold, as Smithay names its protocol states.
+# Fields are named for what they hold, as the protocols name their states.
 struct_field_names = "allow"
 
 [profile.release]

@@ -1,11 +1,11 @@
 # Meridian
 
-A complete Wayland desktop for Linux, written in Rust: a compositor built on
-[Smithay](https://github.com/Smithay/smithay), and every program a session
-needs around it, from the login screen to the panel, the dock, the lock screen,
-the keyring and the settings app, with its own portal backend for screenshots,
-screen sharing and remote desktop. The shell is GTK 4 and libadwaita; X11 apps
-run through Xwayland, which the compositor starts and manages itself.
+A complete Wayland desktop for Linux, written in Rust: a compositor of its own,
+drawing with Vulkan, and every program a session needs around it, from the
+login screen to the panel, the dock, the lock screen, the keyring and the
+settings app, with its own portal backend for screenshots, screen sharing and
+remote desktop. The shell is GTK 4 and libadwaita; X11 apps run through
+Xwayland, which the compositor starts and manages itself.
 
 ## Why another desktop
 
@@ -165,10 +165,11 @@ from installing to writing applets. For working on Meridian itself, see
 
 ## Credits
 
-Meridian stands on [Smithay](https://github.com/Smithay/smithay), the Rust
-library for writing Wayland compositors: its backends, protocol handling and
-renderer are what the compositor is built from, and its maintainers' work makes
-a project like this possible for one person.
+Meridian began on [Smithay](https://github.com/Smithay/smithay), the Rust
+library for writing Wayland compositors: the compositor was first built from its
+backends, protocol handling and renderer, which stayed the reference while
+Meridian's own took their place, and its maintainers' work made a project like
+this possible for one person.
 
 [niri](https://github.com/YaLTeR/niri), a scrollable-tiling compositor also
 built on Smithay, showed how many of the same problems are solved with it, and
