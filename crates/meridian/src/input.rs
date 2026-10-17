@@ -37,29 +37,8 @@ use crate::{
 impl State {
     pub(crate) fn process_input(&mut self, event: Event) {
         match event {
-            Event::Device(DeviceEvent::Added(added)) => {
-                let device = added.device();
-                self.devices.push((
-                    device.sysname().to_owned(),
-                    crate::requests::device_info(&device),
-                ));
-                if device.has_capability(DeviceCapability::Touch) {
-                    self.add_touchscreen();
-                }
-                if device.has_capability(DeviceCapability::TabletTool) {
-                    self.add_tablet(&tablet_of(&device));
-                }
-            }
-            Event::Device(DeviceEvent::Removed(removed)) => {
-                let device = removed.device();
-                self.devices.retain(|(id, _)| id != device.sysname());
-                if device.has_capability(DeviceCapability::Touch) {
-                    self.remove_touchscreen();
-                }
-                if device.has_capability(DeviceCapability::TabletTool) {
-                    self.remove_tablet(&tablet_of(&device), InputTime::now());
-                }
-            }
+            Event::Device(DeviceEvent::Added(added)) => self.device_added(&added.device()),
+            Event::Device(DeviceEvent::Removed(removed)) => self.device_removed(&removed.device()),
             Event::Keyboard(KeyboardEvent::Key(event)) => {
                 let state = match event.key_state() {
                     LibinputKey::Pressed => KeyState::Pressed,
@@ -192,6 +171,31 @@ impl State {
         let area = output_area(&output);
         let at = crate::rotation::touched_on(output.current_transform(), across, area.size);
         Some(at + area.loc.to_f64())
+    }
+}
+
+impl State {
+    pub(crate) fn device_added(&mut self, device: &Device) {
+        self.devices.push((
+            device.sysname().to_owned(),
+            crate::requests::device_info(device),
+        ));
+        if device.has_capability(DeviceCapability::Touch) {
+            self.add_touchscreen();
+        }
+        if device.has_capability(DeviceCapability::TabletTool) {
+            self.add_tablet(&tablet_of(device));
+        }
+    }
+
+    pub(crate) fn device_removed(&mut self, device: &Device) {
+        self.devices.retain(|(id, _)| id != device.sysname());
+        if device.has_capability(DeviceCapability::Touch) {
+            self.remove_touchscreen();
+        }
+        if device.has_capability(DeviceCapability::TabletTool) {
+            self.remove_tablet(&tablet_of(device), InputTime::now());
+        }
     }
 }
 

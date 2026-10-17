@@ -96,6 +96,7 @@ pub struct Tty {
     handle: LoopHandle<'static, State>,
     screens: Vec<Screen>,
     devices: Vec<libinput::Device>,
+    away_devices: Vec<libinput::Device>,
     console: Console,
     warmth: f64,
     sdr_white: f64,
@@ -188,6 +189,7 @@ impl Tty {
             handle: handle.clone(),
             screens: Vec::new(),
             devices: Vec::new(),
+            away_devices: Vec::new(),
             console,
             warmth: f64::from(night_light::NEUTRAL),
             sdr_white: SDR_WHITE,
@@ -196,6 +198,21 @@ impl Tty {
             leases: Leases::new(display, &path),
             failed,
         })
+    }
+
+    fn came_back(&mut self, device: &libinput::Device) -> bool {
+        let held = &mut self.away_devices;
+        let same = |gone: &libinput::Device| {
+            gone.sysname() == device.sysname()
+                && gone.name() == device.name()
+                && gone.id_vendor() == device.id_vendor()
+                && gone.id_product() == device.id_product()
+        };
+        let Some(at) = held.iter().position(same) else {
+            return false;
+        };
+        held.swap_remove(at);
+        true
     }
 
     fn wake(&self) {
@@ -1170,11 +1187,18 @@ impl State {
                     if device.has_capability(DeviceCapability::Keyboard) {
                         device.led_update(lit(leds));
                     }
-                    tty.devices.push(device);
+                    tty.devices.push(device.clone());
+                    if tty.came_back(&device) {
+                        return;
+                    }
                 }
                 libinput::Event::Device(DeviceEvent::Removed(removed)) => {
                     let device = removed.device();
                     tty.devices.retain(|known| *known != device);
+                    if still_there(&device) {
+                        tty.away_devices.push(device);
+                        return;
+                    }
                 }
                 _ => {}
             }
@@ -1195,16 +1219,34 @@ impl State {
                 {
                     self.display_pens.insert(id);
                 }
+                self.device_added(&device);
             }
             libinput::Event::Device(DeviceEvent::Removed(removed)) => {
-                let id = removed.device().sysname().to_owned();
-                self.letter_keyboard(&id, false);
-                self.tablet_switch_present(&id, false);
-                self.display_pens.remove(&id);
+                self.input_device_gone(&removed.device());
             }
-            _ => {}
+            _ => self.process_input(event),
         }
-        self.process_input(event);
+    }
+
+    fn input_device_gone(&mut self, device: &libinput::Device) {
+        let id = device.sysname().to_owned();
+        self.letter_keyboard(&id, false);
+        self.tablet_switch_present(&id, false);
+        self.display_pens.remove(&id);
+        self.device_removed(device);
+    }
+
+    fn read_input_now(&mut self) {
+        let Some(tty) = self.tty() else {
+            return;
+        };
+        if let Err(error) = tty.libinput.dispatch() {
+            warn!("the input devices could not be read: {error}");
+        }
+        let events: Vec<_> = tty.libinput.clone().collect();
+        for event in events {
+            self.tty_input(event);
+        }
     }
 
     fn tty_session(&mut self, change: Change) {
@@ -1217,6 +1259,7 @@ impl State {
                 tty.libinput.suspend();
                 tty.let_go(false);
                 tty.leases.offer(&[]);
+                self.read_input_now();
             }
             Change::Activated => {
                 info!("the session is back");
@@ -1224,6 +1267,17 @@ impl State {
                 if tty.libinput.resume().is_err() {
                     warn!("the input devices did not come back");
                 }
+                self.read_input_now();
+                let gone = self
+                    .tty()
+                    .map(|tty| std::mem::take(&mut tty.away_devices))
+                    .unwrap_or_default();
+                for device in &gone {
+                    self.input_device_gone(device);
+                }
+                let Some(tty) = self.tty() else {
+                    return;
+                };
                 let objects = tty.device.objects().ok();
                 for screen in &mut tty.screens {
                     screen.taken_back();
@@ -1498,6 +1552,12 @@ fn seat_cards(seat: &str) -> std::io::Result<Vec<udev::Device>> {
                 .map_or(seat == "seat0", |id| id == seat)
         })
         .collect())
+}
+
+fn still_there(device: &libinput::Device) -> bool {
+    Path::new("/sys/class/input")
+        .join(device.sysname())
+        .exists()
 }
 
 fn lit(leds: LedState) -> libinput::Led {
