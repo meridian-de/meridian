@@ -248,6 +248,9 @@ pub struct Element<T> {
     /// The only part of the output it shows on, its draw left as it is: a
     /// window cut to its frame, or kept to its workspace while it slides.
     pub clip: Option<Rectangle<i32, Physical>>,
+    /// Where within it it draws nothing, so is not drawn over: the inside
+    /// of a rim.
+    pub hole: Option<Rectangle<i32, Physical>>,
     /// What must outlive the GPU's drawing of it, as the client buffer its
     /// texture reads.
     pub held: Option<Held>,
@@ -274,6 +277,9 @@ impl<T> Element<T> {
         for rect in &mut self.opaque {
             rect.loc += offset;
         }
+        if let Some(hole) = &mut self.hole {
+            hole.loc += offset;
+        }
         self
     }
 
@@ -295,6 +301,7 @@ impl<T: Image> Element<T> {
             alpha: 1.0,
             opaque: Vec::new(),
             clip: None,
+            hole: None,
             held: None,
         }
     }
@@ -309,6 +316,7 @@ impl<T: Image> Element<T> {
             alpha: self.alpha,
             opaque: Vec::new(),
             clip: self.clip,
+            hole: self.hole,
             held: None,
         }
     }

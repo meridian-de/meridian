@@ -211,10 +211,10 @@ impl<T: Image> Tracker<T> {
             let Some(on) = area.intersection(output) else {
                 continue;
             };
-            let visible = if opaque.is_empty() {
+            let visible = if opaque.is_empty() && element.hole.is_none() {
                 vec![on]
             } else {
-                Rect::subtract_rects_many(vec![on], opaque.iter().copied())
+                Rect::subtract_rects_many(vec![on], opaque.iter().copied().chain(element.hole))
             };
             if visible.is_empty() {
                 continue;
@@ -575,6 +575,22 @@ mod tests {
         assert_eq!(drawn.draws[0].0.id, under);
         assert_eq!(drawn.draws[0].1, vec![rect(50, 0, 50, 100)]);
         assert_eq!(drawn.draws[1].0.id, top);
+    }
+
+    #[test]
+    fn an_element_with_a_hole_is_drawn_only_around_it() {
+        let mut tracker = Tracker::default();
+        let mut rim = solid(Id::new(), rect(0, 0, 100, 100), 1.0);
+        rim.hole = Some(rect(10, 10, 80, 80));
+        let drawn = tracker.frame(vec![rim], Size::from(SIZE), 0, CLEAR);
+        let (_, rects) = &drawn.draws[0];
+        let covered: i32 = rects.iter().map(|rect| rect.size.w * rect.size.h).sum();
+        assert_eq!(covered, 100 * 100 - 80 * 80, "{rects:?}");
+        assert!(
+            rects
+                .iter()
+                .all(|drawn| drawn.intersection(rect(10, 10, 80, 80)).is_none())
+        );
     }
 
     #[test]

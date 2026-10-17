@@ -259,6 +259,26 @@ impl RoundedRect {
             Draw::effect(&rounded_rect::SHADER, &params, unit_space()),
         );
         element.alpha = self.alpha;
+        if self.hollow.is_some() {
+            // Clear of the inner corners, and of the pixel either side of
+            // the inner edge that is blended.
+            let round = [
+                inner.top_left,
+                inner.top_right,
+                inner.bottom_right,
+                inner.bottom_left,
+            ]
+            .into_iter()
+            .fold(0.0, f64::max);
+            let [left, top, right, bottom] = inset.map(|by| (by + round + 1.0).ceil() as i32);
+            let (width, height) = (dst.size.w - left - right, dst.size.h - top - bottom);
+            element.hole = (width > 0 && height > 0).then(|| {
+                Rectangle::new(
+                    (dst.loc.x + left, dst.loc.y + top).into(),
+                    (width, height).into(),
+                )
+            });
+        }
         element
     }
 }
