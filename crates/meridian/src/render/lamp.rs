@@ -95,6 +95,8 @@ impl Lamp {
             picture_origin: vec2(picture.loc.x, picture.loc.y),
             picture_size: vec2(picture.size.w, picture.size.h),
             along: along as f32,
+            band_rows: [0.0; 2],
+            band_downs: [0.0; 2],
         };
         let texture: &Texture = self.snapshot.texture();
         let (width, height) = texture.size();
@@ -105,16 +107,20 @@ impl Lamp {
             content: None,
         });
         let alpha = 1.0 - smoothstep(0.85, 1.0, along) as f32;
-        let strips = strips(&Bend::of(&params), bounds);
+        let bend = Bend::of(&params);
+        let strips = strips(&bend, bounds);
         let mut elements = Vec::new();
         for (id, strip) in self.bands.iter().zip(strips) {
             let Some(strip) = strip else {
                 continue;
             };
             let edges = strip.to_f64();
+            let rows = (edges.loc.y + 0.5, edges.loc.y + edges.size.h - 0.5);
             let params = lamp::Params {
                 bounds_origin: vec2(edges.loc.x, edges.loc.y),
                 bounds_size: vec2(edges.size.w, edges.size.h),
+                band_rows: vec2(rows.0, rows.1),
+                band_downs: vec2(bend.down_at(rows.0), bend.down_at(rows.1)),
                 ..params
             };
             let draw = match conversion {
@@ -130,6 +136,8 @@ impl Lamp {
                         picture_origin: params.picture_origin,
                         picture_size: params.picture_size,
                         along: params.along,
+                        band_rows: params.band_rows,
+                        band_downs: params.band_downs,
                         tf: conversion.transfer.0,
                         tf_power: conversion.transfer.1,
                         source_lum: conversion.source,
@@ -207,6 +215,19 @@ impl Bend {
         )
     }
 
+    fn down_at(&self, y: f64) -> f64 {
+        let (mut above, mut below) = (0.0, 1.0);
+        for _ in 0..52 {
+            let middle = (above + below) * 0.5;
+            if self.row_at(middle) < y {
+                above = middle;
+            } else {
+                below = middle;
+            }
+        }
+        (above + below) * 0.5
+    }
+
     fn sides_at(&self, row: f64) -> [f64; 2] {
         let reach = (self.icon_origin[1] + self.icon_size[1] * 0.5 - self.frame_origin[1]).max(1.0);
         let narrowed = smoothstep(0.0, 1.0, (row - self.frame_origin[1]) / reach) * self.funnel;
@@ -265,16 +286,7 @@ mod tests {
     use super::*;
 
     fn shown(bend: &Bend, at: (f64, f64)) -> bool {
-        let (mut above, mut below) = (0.0, 1.0);
-        for _ in 0..20 {
-            let middle = (above + below) * 0.5;
-            if bend.row_at(middle) < at.1 {
-                above = middle;
-            } else {
-                below = middle;
-            }
-        }
-        let down = (above + below) * 0.5;
+        let down = bend.down_at(at.1);
         let (top, bottom) = (bend.row_at(0.0), bend.row_at(1.0));
         let row = at.1.clamp(top, bottom);
         let sides = bend.sides_at(row);

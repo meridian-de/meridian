@@ -19,6 +19,10 @@ uniform vec2 picture_origin;
 uniform vec2 picture_size;
 // How far it is on its way into the icon, from 0 to 1.
 uniform float along;
+// The output rows at the middle of the band's first and last pixels, and
+// what part of the window's height shows at each.
+uniform vec2 band_rows;
+uniform vec2 band_downs;
 
 //_COVERAGE_
 
@@ -27,6 +31,16 @@ uniform float along;
 float row_at(float down, float pour) {
     float moved = smoothstep(0.0, 1.0, pour * 1.6 - (1.0 - down) * 0.6);
     return mix(frame_origin.y + down * frame_size.y, icon_origin.y + down * icon_size.y, moved);
+}
+
+// How fast row_at goes down the output as down does.
+float row_slope(float down, float pour) {
+    float reached = pour * 1.6 - (1.0 - down) * 0.6;
+    float t = clamp(reached, 0.0, 1.0);
+    float moved = t * t * (3.0 - 2.0 * t);
+    float moving = reached > 0.0 && reached < 1.0 ? 6.0 * t * (1.0 - t) * 0.6 : 0.0;
+    float apart = icon_origin.y + down * icon_size.y - (frame_origin.y + down * frame_size.y);
+    return mix(frame_size.y, icon_size.y, moved) + apart * moving;
 }
 
 // Where the window's left and right are at a row of the output: as wide as
@@ -44,19 +58,15 @@ void main() {
     float funnel = smoothstep(0.0, 0.4, along);
     float pour = smoothstep(0.2, 1.0, along);
 
-    // What part of the window's height shows at the row, found by halving:
-    // rows only ever go down the window's height.
-    float above = 0.0;
-    float below = 1.0;
-    for (int i = 0; i < 20; i++) {
-        float middle = (above + below) * 0.5;
-        if (row_at(middle, pour) < at.y) {
-            above = middle;
-        } else {
-            below = middle;
-        }
+    // What part of the window's height shows at the row: guessed between
+    // the band's ends, then made good by Newton's method, as rows only ever
+    // go down the window's height.
+    float span = max(band_rows.y - band_rows.x, 1.0);
+    float down = mix(band_downs.x, band_downs.y, clamp((at.y - band_rows.x) / span, 0.0, 1.0));
+    for (int i = 0; i < 3; i++) {
+        float slope = max(row_slope(down, pour), 1e-3);
+        down = clamp(down - (row_at(down, pour) - at.y) / slope, 0.0, 1.0);
     }
-    float down = (above + below) * 0.5;
     float top = row_at(0.0, pour);
     float bottom = row_at(1.0, pour);
 
