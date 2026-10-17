@@ -20,8 +20,8 @@ use crate::{
     content_type::{self, content_of},
     control::{
         Event, KeyAction, LayerInfo, LayoutSwitch, OutputInfo, Place, PointerAction, Rect, Reply,
-        Request, Response, Sandbox, Shot, Switch, WindowChange, WindowInfo, WindowMatch,
-        WorkspaceInfo, WorkspaceTarget,
+        Request, Response, Shot, Switch, WindowChange, WindowInfo, WindowMatch, WorkspaceInfo,
+        WorkspaceTarget,
     },
     gestures::Gesture,
     keyboard::KeyOrigin,
@@ -297,7 +297,7 @@ impl State {
         let frame = window.frame();
         let client = self.display.get_client(window.wl_surface().id()).ok();
         let pid = self.pid_of(window);
-        let sandbox = client.as_ref().and_then(sandbox_of).map(Sandbox::from);
+        let sandbox = client.as_ref().and_then(sandbox_of).cloned();
         let parent = window
             .parent()
             .and_then(|surface| self.shell.window_by_surface(&surface))

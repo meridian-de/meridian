@@ -50,7 +50,6 @@ use smithay::{
         fifo::FifoManagerState,
         output::OutputManagerState,
         presentation::Refresh,
-        security_context::{SecurityContext, SecurityContextState},
         session_lock::SessionLockManagerState,
         shell::{
             wlr_layer::WlrLayerShellState,
@@ -213,7 +212,6 @@ pub struct State {
     pub _output_manager_state: OutputManagerState,
     pub shortcut_inhibitors: Vec<ZwpKeyboardShortcutsInhibitorV1>,
     pub tablets: Tablets,
-    pub _security_context_state: SecurityContextState,
     pub selections: crate::selection::Selections,
     pub xdg_activation_state: XdgActivationState,
     pub xdg_foreign_state: XdgForeignState,
@@ -540,7 +538,8 @@ pub struct Waits {
 #[derive(Default)]
 pub struct ClientState {
     pub compositor_state: CompositorClientState,
-    pub security_context: Option<SecurityContext>,
+    /// The sandbox it connected from, through a security context.
+    pub sandbox: Option<crate::control::Sandbox>,
     #[expect(dead_code, reason = "held for its drop, which counts the client out")]
     pub counted: Option<Counted>,
     /// The client is Xwayland, Meridian's own.
@@ -621,6 +620,7 @@ impl State {
         CommitTimingManagerState::unmanaged::<Self>(&dh);
         ContentTypeState::new::<Self>(&dh);
         crate::seat::tablet::create_global(&dh);
+        crate::security::create_global(&dh);
         crate::xwayland::shell::create_global(&dh);
         let pacing_log = || config.pacing_log.as_deref().and_then(FlipLog::open);
         let backend = match config.backend {
@@ -660,7 +660,6 @@ impl State {
             captures: Captures::new(&dh),
             shortcut_inhibitors: Vec::new(),
             tablets: Tablets::default(),
-            _security_context_state: SecurityContextState::new::<Self, _>(&dh, unsandboxed),
             popups: PopupManager::default(),
             closing_press: None,
             seat,

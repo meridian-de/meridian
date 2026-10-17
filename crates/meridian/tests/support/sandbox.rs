@@ -5,14 +5,15 @@ use std::{
     collections::BTreeSet,
     io::{PipeWriter, pipe},
     os::{
-        fd::AsFd,
+        fd::{AsFd, BorrowedFd},
         unix::net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
 };
 
 use wayland_client::{
-    Connection, Dispatch, QueueHandle,
+    Connection, Dispatch, DispatchError, QueueHandle,
+    backend::{WaylandError, protocol::ProtocolError},
     globals::{GlobalListContents, registry_queue_init},
     protocol::wl_registry,
 };
@@ -37,12 +38,30 @@ pub fn globals(stream: UnixStream) -> BTreeSet<String> {
         .collect()
 }
 
-/// A security context, open until dropped.
+/// The protocol error a context listening on `listen` ends the connection
+/// that asked for it with, if it does.
+pub fn refused(stream: UnixStream, listen: BorrowedFd<'_>) -> Option<ProtocolError> {
+    let connection = Connection::from_socket(stream).expect("a connection");
+    let (globals, mut queue) = registry_queue_init::<Lister>(&connection).expect("the globals");
+    let handle = queue.handle();
+    let manager: WpSecurityContextManagerV1 = globals
+        .bind(&handle, 1..=1, ())
+        .expect("wp_security_context_manager_v1");
+    let (close, _open) = pipe().expect("a pipe");
+    let context = manager.create_listener(listen, close.as_fd(), &handle, ());
+    context.commit();
+    match queue.roundtrip(&mut Lister) {
+        Err(DispatchError::Backend(WaylandError::Protocol(error))) => Some(error),
+        _ => None,
+    }
+}
+
+/// A security context, open until dropped or closed.
 pub struct Sandbox {
     socket: PathBuf,
     // Closing it closes the context.
-    _open: PipeWriter,
-    _connection: Connection,
+    open: Option<PipeWriter>,
+    connection: Option<Connection>,
 }
 
 impl Sandbox {
@@ -65,13 +84,28 @@ impl Sandbox {
         queue.roundtrip(&mut Lister).expect("the context made");
         Self {
             socket: socket.to_owned(),
-            _open: open,
-            _connection: connection,
+            open: Some(open),
+            connection: Some(connection),
         }
     }
 
     pub fn connect(&self) -> UnixStream {
         UnixStream::connect(&self.socket).expect("a connection through the sandbox")
+    }
+
+    /// Whether a client can connect through it.
+    pub fn takes_clients(&self) -> bool {
+        UnixStream::connect(&self.socket).is_ok()
+    }
+
+    /// Disconnects the client that asked for it, which leaves it open.
+    pub fn leave(&mut self) {
+        self.connection = None;
+    }
+
+    /// Closes it, as a sandbox engine does once the sandbox is gone.
+    pub fn close(&mut self) {
+        self.open = None;
     }
 }
 

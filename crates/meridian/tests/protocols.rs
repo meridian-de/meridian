@@ -1,6 +1,10 @@
 mod support;
 
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    io::Write,
+    os::{fd::AsFd, unix::net::UnixStream},
+};
 
 use meridian::{
     control::{Fake, PointerAction, Request, Sandbox as Identity, TouchAction},
@@ -17,7 +21,7 @@ use support::{
     dnd::{self, Dragged, ICON},
     handoff,
     heard::{Pointing, Shell},
-    sandbox::{APP_ID, ENGINE, INSTANCE_ID, Sandbox, globals},
+    sandbox::{self, APP_ID, ENGINE, INSTANCE_ID, Sandbox, globals},
     solid::{Layered, Running},
     toplevels::{Dock, Told},
     wait_until,
@@ -87,6 +91,42 @@ fn windows_opened_through_a_context_carry_its_identity() {
         })
     );
     assert_eq!(plain.sandbox, None);
+}
+
+#[test]
+fn a_sandbox_outlives_the_client_that_asked_for_it() {
+    let session = Session::start();
+    let directory = tempfile::tempdir().unwrap();
+    let mut sandbox = Sandbox::new(session.connect(), &directory.path().join("boxed.sock"));
+    sandbox.leave();
+    session.settle();
+    let _boxed_client = Solid::new("boxed", 0x0000FF).run(sandbox.connect());
+    assert!(session.wait_window("boxed").sandbox.is_some());
+}
+
+#[test]
+fn a_sandbox_closed_takes_in_no_more_clients() {
+    let session = Session::start();
+    let directory = tempfile::tempdir().unwrap();
+    let mut sandbox = Sandbox::new(session.connect(), &directory.path().join("boxed.sock"));
+    assert!(sandbox.takes_clients());
+    sandbox.close();
+    wait_until(|| !sandbox.takes_clients(), "the sandbox's socket closed");
+}
+
+#[test]
+fn a_sandbox_on_no_listening_socket_is_refused_and_the_session_goes_on() {
+    let session = Session::start();
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    let error = sandbox::refused(session.connect(), ours.as_fd()).expect("the context refused");
+    assert_eq!(
+        (error.object_interface.as_str(), error.code),
+        ("wp_security_context_manager_v1", 1)
+    );
+    // Were it listened on, it would be read from now.
+    (&theirs).write_all(b"a client").unwrap();
+    let (_client, window) = session.open_window(Solid::new("after", 0xFF0000));
+    assert_eq!(session.window(window.id).app_id, "after");
 }
 
 fn surface(client: &Running) -> WlSurface {
