@@ -57,7 +57,6 @@ use smithay::{
         },
         shm::ShmState,
         socket::ListeningSocketSource,
-        xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
     },
 };
@@ -213,7 +212,7 @@ pub struct State {
     pub shortcut_inhibitors: Vec<ZwpKeyboardShortcutsInhibitorV1>,
     pub tablets: Tablets,
     pub selections: crate::selection::Selections,
-    pub xdg_activation_state: XdgActivationState,
+    pub activation: crate::activation::Tokens,
     pub xdg_foreign_state: XdgForeignState,
     pub layer_shell_state: WlrLayerShellState,
     pub session_lock_state: SessionLockManagerState,
@@ -621,6 +620,7 @@ impl State {
         ContentTypeState::new::<Self>(&dh);
         crate::seat::tablet::create_global(&dh);
         crate::security::create_global(&dh);
+        crate::activation::create_global(&dh);
         crate::xwayland::shell::create_global(&dh);
         let pacing_log = || config.pacing_log.as_deref().and_then(FlipLog::open);
         let backend = match config.backend {
@@ -643,7 +643,7 @@ impl State {
             toplevels: Toplevels::new(&dh),
             dock: Dock::new(&dh),
             workspace_list: WorkspaceList::new(&dh),
-            xdg_activation_state: XdgActivationState::new::<Self>(&dh),
+            activation: crate::activation::Tokens::default(),
             xdg_foreign_state: XdgForeignState::new::<Self>(&dh),
             layer_shell_state: WlrLayerShellState::new_with_filter::<Self, _>(&dh, unsandboxed),
             session_lock_state: SessionLockManagerState::new::<Self, _>(&dh, unsandboxed),

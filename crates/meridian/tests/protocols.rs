@@ -200,6 +200,57 @@ fn a_window_cannot_take_the_focus_back_by_itself() {
 }
 
 #[test]
+fn a_window_quoting_input_sent_to_another_gets_no_focus() {
+    let session = Session::start();
+    let [(alpha, alpha_id), (beta, beta_id)] = side_by_side(&session);
+    let serial = click(&session, &beta, beta_id);
+    let token = handoff::token(&surface(&alpha), Some(serial));
+    handoff::activate(&surface(&alpha), &token);
+    session.settle();
+    assert!(session.window(beta_id).focused);
+    assert!(session.window(alpha_id).attention);
+}
+
+#[test]
+fn a_token_for_input_never_sent_moves_no_focus() {
+    let session = Session::start();
+    let [(alpha, alpha_id), (beta, beta_id)] = side_by_side(&session);
+    let serial = click(&session, &beta, beta_id);
+    let token = handoff::token(&surface(&beta), Some(serial + 1000));
+    handoff::activate(&surface(&alpha), &token);
+    session.settle();
+    assert!(session.window(beta_id).focused);
+    assert!(session.window(alpha_id).attention);
+}
+
+#[test]
+fn a_window_only_pointed_at_gets_no_focus() {
+    let session = Session::start();
+    let [(alpha, alpha_id), (_beta, beta_id)] = side_by_side(&session);
+    session.settle();
+    let window = session.window(alpha_id);
+    let mark = alpha.heard().mark();
+    session.request(Request::Pointer(PointerAction::MoveTo {
+        x: f64::from(window.x + 60),
+        y: f64::from(window.y + 80),
+    }));
+    let Heard::Hovered { serial } =
+        alpha
+            .heard()
+            .wait_since(mark, "the pointer over alpha", |heard| {
+                matches!(heard, Heard::Hovered { .. })
+            })
+    else {
+        unreachable!()
+    };
+    let token = handoff::token(&surface(&alpha), Some(serial));
+    handoff::activate(&surface(&alpha), &token);
+    session.settle();
+    assert!(session.window(beta_id).focused);
+    assert!(session.window(alpha_id).attention);
+}
+
+#[test]
 fn a_window_asking_for_the_focus_by_itself_wants_attention_until_it_has_it() {
     let session = Session::start();
     let mut pager = Pager::new(session.connect());

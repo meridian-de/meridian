@@ -106,6 +106,10 @@ pub enum Heard {
     PopupShown,
     /// The compositor dismissed a popup it opened.
     PopupDismissed,
+    /// The pointer came onto one of its windows.
+    Hovered {
+        serial: u32,
+    },
     /// A pointer button went down on one of its windows.
     Pressed {
         serial: u32,

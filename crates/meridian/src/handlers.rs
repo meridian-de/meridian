@@ -1,10 +1,6 @@
 //! Smithay's protocol callbacks, handed on to the shell.
 
-use std::{
-    cell::RefCell,
-    collections::VecDeque,
-    time::{Duration, Instant},
-};
+use std::{cell::RefCell, collections::VecDeque, time::Instant};
 
 use smithay::{
     backend::renderer::buffer_dimensions,
@@ -38,9 +34,6 @@ use smithay::{
         },
         shm::{ShmHandler, ShmState},
         single_pixel_buffer::get_single_pixel_buffer,
-        xdg_activation::{
-            XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
-        },
         xdg_foreign::{XdgForeignHandler, XdgForeignState},
     },
 };
@@ -335,52 +328,6 @@ impl State {
 
 // Whether a dialog is modal is read from its role whenever it matters.
 impl XdgDialogHandler for State {}
-
-const TOKEN_LIFETIME: Duration = Duration::from_secs(10);
-
-struct ForInput;
-
-impl XdgActivationHandler for State {
-    fn activation_state(&mut self) -> &mut XdgActivationState {
-        &mut self.xdg_activation_state
-    }
-
-    fn token_created(&mut self, _token: XdgActivationToken, data: XdgActivationTokenData) -> bool {
-        let last_enter = self.seat.keyboard.last_enter();
-        let for_input = data.serial.as_ref().is_some_and(|(serial, _)| {
-            last_enter.is_some_and(|entered| serial.is_no_older_than(&entered))
-        });
-        if for_input {
-            data.user_data.insert_if_missing(|| ForInput);
-        }
-        true
-    }
-
-    fn request_activation(
-        &mut self,
-        token: XdgActivationToken,
-        token_data: XdgActivationTokenData,
-        surface: WlSurface,
-    ) {
-        self.xdg_activation_state.remove_token(&token);
-        // A window not mapped yet takes the focus when it maps anyway.
-        let window = self
-            .shell
-            .window_by_surface(&surface)
-            .filter(|window| window.mapped)
-            .map(|window| window.id);
-        let Some(id) = window else {
-            return;
-        };
-        if token_data.user_data.get::<ForInput>().is_some()
-            && token_data.timestamp.elapsed() < TOKEN_LIFETIME
-        {
-            self.focus(Some(id));
-        } else {
-            self.want_attention(id);
-        }
-    }
-}
 
 impl XdgForeignHandler for State {
     fn xdg_foreign_state(&mut self) -> &mut XdgForeignState {

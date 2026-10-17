@@ -37,7 +37,7 @@ pangocairo = "0.22"
 png.workspace = true
 regex = "1.13"
 reis = { workspace = true, features = ["calloop"] }
-rustix = { workspace = true, features = ["event", "fs", "net", "process", "stdio", "thread", "time"] }
+rustix = { workspace = true, features = ["event", "fs", "net", "process", "rand", "stdio", "thread", "time"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

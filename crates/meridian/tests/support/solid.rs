@@ -2259,6 +2259,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Client {
             ..
         } = event
         {
+            client.hear(Heard::Hovered { serial });
             client.set_cursor(pointer, serial, handle);
             client.hold(pointer, surface, handle);
             if let Some((x, y)) = client.options.warp.take() {
