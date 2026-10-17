@@ -10,7 +10,6 @@ use smithay::{
         calloop::{EventSource, Interest},
         wayland_server::{Client, DisplayHandle, Resource, protocol::wl_surface::WlSurface},
     },
-    utils::{ClockSource, Monotonic},
     wayland::{
         compositor::{
             Blocker, BufferAssignment, CompositorHandler, SurfaceAttributes, add_blocker,
@@ -20,7 +19,6 @@ use smithay::{
         drm_syncobj::{
             DrmSyncobjCachedState, DrmSyncobjHandler, DrmSyncobjState, supports_syncobj_eventfd,
         },
-        presentation::PresentationState,
         single_pixel_buffer::SinglePixelBufferState,
     },
 };
@@ -34,7 +32,6 @@ pub struct Buffers {
     _dmabuf_global: DmabufGlobal,
     syncobj: Option<DrmSyncobjState>,
     _single_pixel: SinglePixelBufferState,
-    _presentation: PresentationState,
 }
 
 impl Buffers {
@@ -53,12 +50,12 @@ impl Buffers {
             .map(|device| DrmSyncobjState::new::<State>(display, device));
         crate::viewporter::create_global(display);
         crate::scales::fractional::create_global(display);
+        crate::presentation::create_global(display);
         Self {
             dmabuf,
             _dmabuf_global: global,
             syncobj,
             _single_pixel: SinglePixelBufferState::new::<State>(display),
-            _presentation: PresentationState::new::<State>(display, Monotonic::ID as u32),
         }
     }
 }

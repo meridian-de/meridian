@@ -10,17 +10,10 @@
 use std::time::{Duration, Instant};
 
 use smithay::{
-    desktop::{
-        PopupManager, layer_map_for_output,
-        utils::{
-            OutputPresentationFeedback, send_frames_surface_tree,
-            take_presentation_feedback_surface_tree,
-        },
-    },
+    desktop::{PopupManager, layer_map_for_output, utils::send_frames_surface_tree},
     output::Output,
     reexports::{
         calloop::timer::{TimeoutAction, Timer},
-        wayland_protocols::wp::presentation_time::server::wp_presentation_feedback,
         wayland_server::{Client, Resource, protocol::wl_surface::WlSurface},
     },
     utils::{Clock, Monotonic, Time},
@@ -34,7 +27,7 @@ use smithay::{
     },
 };
 
-use crate::{state::State, window::WindowId};
+use crate::{presentation::Presented, state::State, window::WindowId};
 
 const HIDDEN_PACE: Duration = Duration::from_secs(1);
 
@@ -158,11 +151,10 @@ impl State {
             self.hidden_told = now;
             let time = self.started.elapsed();
             let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());
-            let flags = |_: &WlSurface, _: &SurfaceData| wp_presentation_feedback::Kind::empty();
-            let mut feedback = OutputPresentationFeedback::new(&output);
+            let mut feedback = Presented::new(&output);
             for window in windows() {
                 window.send_frame(&output, time, Some(Duration::ZERO), on_output);
-                window.take_presentation_feedback(&mut feedback, on_output, flags);
+                window.take_presentation_feedback(&mut feedback);
             }
             feedback.discarded();
         }
@@ -178,13 +170,12 @@ impl State {
         if now >= self.hidden_told + HIDDEN_PACE {
             self.hidden_told = now;
             let time = self.started.elapsed();
-            let flags = |_: &WlSurface, _: &SurfaceData| wp_presentation_feedback::Kind::empty();
             for (root, home) in &roots {
                 let output = home.as_ref().unwrap_or(&first);
                 let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());
-                let mut feedback = OutputPresentationFeedback::new(output);
+                let mut feedback = Presented::new(output);
                 send_frames_surface_tree(root, output, time, Some(Duration::ZERO), on_output);
-                take_presentation_feedback_surface_tree(root, &mut feedback, on_output, flags);
+                feedback.take(root);
                 feedback.discarded();
             }
         }

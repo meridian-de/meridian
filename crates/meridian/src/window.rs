@@ -6,17 +6,11 @@ use serde::{Deserialize, Serialize};
 use smithay::{
     desktop::{
         PopupManager,
-        utils::{
-            OutputPresentationFeedback, send_dmabuf_feedback_surface_tree,
-            send_frames_surface_tree, take_presentation_feedback_surface_tree,
-        },
+        utils::{send_dmabuf_feedback_surface_tree, send_frames_surface_tree},
     },
     output::Output,
     reexports::{
-        wayland_protocols::{
-            wp::presentation_time::server::wp_presentation_feedback,
-            xdg::shell::server::xdg_toplevel::State as XdgState,
-        },
+        wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
         wayland_server::{Resource, protocol::wl_surface::WlSurface},
     },
     utils::{Logical, Point, Rectangle, Size},
@@ -34,6 +28,7 @@ use crate::{
     control::Image,
     glass::glass_of,
     grabs::Edges,
+    presentation::Presented,
     render::{lamp::Lamp, shadow::SliceIds, snapshot::Reshaped},
     scene::{self, Id},
     tiling::{Fit, TILED, Tile},
@@ -341,14 +336,9 @@ impl Window {
     }
 
     /// Takes what its surfaces asked to hear of the frame on `output`.
-    pub fn take_presentation_feedback(
-        &self,
-        taken: &mut OutputPresentationFeedback,
-        on_output: impl FnMut(&WlSurface, &SurfaceData) -> Option<Output> + Copy,
-        flags: impl FnMut(&WlSurface, &SurfaceData) -> wp_presentation_feedback::Kind + Copy,
-    ) {
+    pub fn take_presentation_feedback(&self, taken: &mut Presented) {
         for surface in self.surface_trees() {
-            take_presentation_feedback_surface_tree(&surface, taken, on_output, flags);
+            taken.take(&surface);
         }
     }
 

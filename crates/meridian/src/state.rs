@@ -12,13 +12,7 @@ use std::{
 
 use anyhow::Context;
 use smithay::{
-    desktop::{
-        LayerSurface, PopupManager, layer_map_for_output,
-        utils::{
-            OutputPresentationFeedback, send_frames_surface_tree,
-            take_presentation_feedback_surface_tree,
-        },
-    },
+    desktop::{LayerSurface, PopupManager, layer_map_for_output, utils::send_frames_surface_tree},
     output::Output,
     reexports::{
         calloop::{
@@ -30,7 +24,7 @@ use smithay::{
         wayland_protocols::{
             wp::{
                 keyboard_shortcuts_inhibit::zv1::server::zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1,
-                presentation_time::server::wp_presentation_feedback,
+                presentation_time::server::wp_presentation_feedback::Kind as Shown,
             },
             xdg::toplevel_drag::v1::server::xdg_toplevel_drag_v1::XdgToplevelDragV1,
         },
@@ -40,13 +34,12 @@ use smithay::{
             protocol::wl_surface::WlSurface,
         },
     },
-    utils::{Clock, Logical, Monotonic, Point, Time},
+    utils::{Clock, Logical, Monotonic, Point},
     wayland::{
         commit_timing::CommitTimingManagerState,
         compositor::{CompositorClientState, CompositorState, SurfaceData},
         fifo::FifoManagerState,
         output::OutputManagerState,
-        presentation::Refresh,
         shell::{
             wlr_layer::WlrLayerShellState,
             xdg::{XdgShellState, decoration::XdgDecorationState, dialog::XdgDialogState},
@@ -79,6 +72,7 @@ use crate::{
     overview::Overview,
     performance::{Performance, Session},
     pointer::HotCorner,
+    presentation::{Presented, Refresh},
     priority::Priority,
     realtime,
     render::snapshot::Snapshot,
@@ -1267,22 +1261,22 @@ impl State {
             .collect();
         let mut feedbacks = Vec::new();
         for output in &self.shell.outputs {
-            let mut feedback = OutputPresentationFeedback::new(output);
+            let mut feedback = Presented::new(output);
             let on_output = |_: &WlSurface, _: &SurfaceData| Some(output.clone());
-            // Every frame is drawn, none shown from a client's buffer as
-            // it is.
-            let flags = |_: &WlSurface, _: &SurfaceData| wp_presentation_feedback::Kind::empty();
             // Commits since a frame still waiting to be shown go with the
             // next one drawn there.
             let taking = taking.contains(output);
             let homed = |(_, home): &&(&Window, Option<Output>)| home.as_ref() == Some(output);
             for (window, _) in told.iter().filter(homed).filter(|_| taking) {
                 window.send_frame(output, time, Some(Duration::ZERO), on_output);
-                window.take_presentation_feedback(&mut feedback, on_output, flags);
+                window.take_presentation_feedback(&mut feedback);
             }
             for layer in layer_map_for_output(output).layers().filter(|_| taking) {
                 layer.send_frame(output, time, Some(Duration::ZERO), on_output);
-                layer.take_presentation_feedback(&mut feedback, on_output, flags);
+                feedback.take(layer.wl_surface());
+                for (popup, _) in PopupManager::popups_for_surface(layer.wl_surface()) {
+                    feedback.take(popup.wl_surface());
+                }
             }
             let lock = self
                 .shell
@@ -1304,12 +1298,7 @@ impl State {
             for surface in lock.into_iter().chain(icon).chain(cursor).chain(method) {
                 send_frames_surface_tree(surface, output, time, Some(Duration::ZERO), on_output);
                 if taking {
-                    take_presentation_feedback_surface_tree(
-                        surface,
-                        &mut feedback,
-                        on_output,
-                        flags,
-                    );
+                    feedback.take(surface);
                 }
             }
             if taking {
@@ -1324,7 +1313,7 @@ impl State {
         hidden
     }
 
-    fn present_unchanged(&self, output: &Output, mut feedback: OutputPresentationFeedback) {
+    fn present_unchanged(&self, output: &Output, feedback: Presented) {
         let now = Instant::now();
         let clock = Duration::from(Clock::<Monotonic>::new().now());
         let (time, refresh, sequence) = match self.backend.next_refresh(output, now) {
@@ -1333,16 +1322,11 @@ impl State {
             }
             None => (
                 clock,
-                Refresh::fixed(refresh_period(output).unwrap_or(FRAME)),
+                Refresh::Fixed(refresh_period(output).unwrap_or(FRAME)),
                 0,
             ),
         };
-        feedback.presented(
-            Time::<Monotonic>::from(time),
-            refresh,
-            sequence,
-            wp_presentation_feedback::Kind::empty(),
-        );
+        feedback.presented(time, refresh, sequence, Shown::empty());
     }
 
     /// Tells the window covering a display in front to hand over buffers

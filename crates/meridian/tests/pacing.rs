@@ -55,6 +55,15 @@ fn an_update_timed_for_later_is_shown_no_sooner() {
     assert!(took >= Duration::from_millis(280), "shown after {took:?}");
 }
 
+#[test]
+fn an_update_superseded_before_it_is_shown_is_told_discarded() {
+    let session = Session::start();
+    let (client, _) = session.open_window(Solid::new("player", 0x3060C0).with_input());
+    session.settle();
+    let shown = pacing::superseded_commit(&surface(&client));
+    assert_eq!((shown.presented, shown.discarded), (0, 1), "{shown:?}");
+}
+
 fn framed_in(client: &Running, span: Duration) -> usize {
     let mark = client.heard().mark();
     std::thread::sleep(span);

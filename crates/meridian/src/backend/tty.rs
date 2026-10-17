@@ -31,7 +31,6 @@ use meridian_kms::{
 };
 use smithay::{
     backend::drm::{DrmDeviceFd, DrmNode, NodeType},
-    desktop::utils::OutputPresentationFeedback,
     output::{Mode, Output, PhysicalProperties},
     reexports::{
         calloop::{
@@ -43,8 +42,8 @@ use smithay::{
         wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind,
         wayland_server::DisplayHandle,
     },
-    utils::{DeviceFd, Monotonic, Time, Transform},
-    wayland::{dmabuf::DmabufFeedback, presentation::Refresh},
+    utils::{DeviceFd, Transform},
+    wayland::dmabuf::DmabufFeedback,
 };
 use tracing::{info, warn};
 
@@ -67,6 +66,7 @@ use super::{
 use crate::{
     night_light,
     outputs::gamma::Ramps,
+    presentation::{Presented, Refresh},
     render::target::Target,
     seat::keyboard::LedState,
     settings::Input,
@@ -553,11 +553,7 @@ impl Tty {
 
     /// Keeps what clients asked to hear of the frame queued on an output,
     /// to tell them once the display shows it; gives it back when none is.
-    pub fn hold_feedback(
-        &mut self,
-        output: &Output,
-        feedback: OutputPresentationFeedback,
-    ) -> Option<OutputPresentationFeedback> {
+    pub fn hold_feedback(&mut self, output: &Output, feedback: Presented) -> Option<Presented> {
         match self
             .screens
             .iter_mut()
@@ -1339,18 +1335,12 @@ impl State {
                 warn!("the pacing log stops: {error}");
                 tty.log = None;
             }
-            if let Some(mut feedback) = screen.feedback.take() {
+            if let Some(feedback) = screen.feedback.take() {
                 let refresh = screen.refresh();
                 let (time, flags) = if monotonic {
-                    (
-                        Time::<Monotonic>::from(flip.time),
-                        Kind::Vsync | Kind::HwClock | Kind::HwCompletion,
-                    )
+                    (flip.time, Kind::Vsync | Kind::HwClock | Kind::HwCompletion)
                 } else {
-                    (
-                        Time::<Monotonic>::from(monotonic_now()),
-                        Kind::Vsync | Kind::HwCompletion,
-                    )
+                    (monotonic_now(), Kind::Vsync | Kind::HwCompletion)
                 };
                 // Shown from its own buffer, the covering window is all
                 // there is to see.

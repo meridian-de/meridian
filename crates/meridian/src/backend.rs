@@ -13,10 +13,9 @@ use std::time::{Duration, Instant};
 use anyhow::bail;
 use smithay::{
     backend::drm::DrmDeviceFd,
-    desktop::utils::OutputPresentationFeedback,
     output::{Mode, Output},
     utils::{Physical, Size},
-    wayland::{dmabuf::DmabufFeedback, presentation::Refresh},
+    wayland::dmabuf::DmabufFeedback,
 };
 
 pub use gpu::{BufferCopy, Capture, CaptureInto, Drawn, Gpu, Seen};
@@ -25,7 +24,11 @@ use nested::Nested;
 use tty::Tty;
 
 use crate::{
-    outputs::gamma::Ramps, render::target::Target, seat::keyboard::LedState, settings::Input,
+    outputs::gamma::Ramps,
+    presentation::{Presented, Refresh},
+    render::target::Target,
+    seat::keyboard::LedState,
+    settings::Input,
     state::Shell,
 };
 
@@ -213,11 +216,7 @@ impl Backend {
     /// Keeps what clients asked to hear of the frame queued on an output
     /// until its display shows it; gives it back, to be told at once, where
     /// no frame waits to be shown.
-    pub fn hold_feedback(
-        &mut self,
-        output: &Output,
-        feedback: OutputPresentationFeedback,
-    ) -> Option<OutputPresentationFeedback> {
+    pub fn hold_feedback(&mut self, output: &Output, feedback: Presented) -> Option<Presented> {
         match self {
             Self::Headless(_) | Self::Nested(_) => Some(feedback),
             Self::Tty(tty) => tty.hold_feedback(output, feedback),

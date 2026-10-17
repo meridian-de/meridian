@@ -20,10 +20,9 @@ use smithay::{
         dmabuf::{Dmabuf, WeakDmabuf},
         format::FormatSet,
     },
-    desktop::utils::OutputPresentationFeedback,
     output::Output,
     utils::{Buffer, Physical, Point, Rectangle, Size, Transform},
-    wayland::{dmabuf::DmabufFeedback, presentation::Refresh},
+    wayland::dmabuf::DmabufFeedback,
 };
 use tracing::warn;
 
@@ -41,6 +40,7 @@ use super::{
 use crate::{
     color::Description,
     outputs::gamma::Ramps,
+    presentation::{Presented, Refresh},
     render::{OutputElement, Painted, glass::Panes, target::Target},
     scene::{self, Draw, Held, Id, Tracker},
     state::{FRAME, refresh_period},
@@ -233,7 +233,7 @@ pub(super) struct Screen {
     /// What that frame carries, to tell what held it up if it never shows.
     pub pending: Option<Pending>,
     /// What clients asked to hear of that frame, told once it is shown.
-    pub feedback: Option<OutputPresentationFeedback>,
+    pub feedback: Option<Presented>,
     /// The buffers a window covering the display is best handed over in:
     /// those its primary plane shows as they are first.
     pub scanout: Option<DmabufFeedback>,
@@ -356,7 +356,7 @@ impl Screen {
         if self.following() {
             Refresh::Variable(period)
         } else {
-            Refresh::fixed(period)
+            Refresh::Fixed(period)
         }
     }
 
