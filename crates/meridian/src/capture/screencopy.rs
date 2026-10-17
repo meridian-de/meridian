@@ -4,20 +4,19 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use smithay::{
-    backend::renderer::buffer_dimensions,
     output::Output,
     reexports::{
         wayland_protocols_wlr::screencopy::v1::server::{
             zwlr_screencopy_frame_v1::{self, Flags, ZwlrScreencopyFrameV1},
             zwlr_screencopy_manager_v1::{self, ZwlrScreencopyManagerV1},
         },
-        wayland_server::{Client, DataInit, DisplayHandle, New, Resource, protocol::wl_shm},
+        wayland_server::{Client, DataInit, DisplayHandle, New, Resource},
     },
-    utils::{Logical, Physical, Rectangle},
+    utils::{Logical, Physical, Rectangle, Size},
     wayland::{Dispatch2, GlobalDispatch2},
 };
 
-use super::write_into;
+use super::{SHM_FORMATS, write_into};
 use crate::{
     backend::{Capture, CaptureInto},
     control::Image,
@@ -107,7 +106,7 @@ impl Dispatch2<ZwlrScreencopyManagerV1, State> for Manager {
             return;
         };
         let (width, height) = (region.size.w.unsigned_abs(), region.size.h.unsigned_abs());
-        for format in [wl_shm::Format::Argb8888, wl_shm::Format::Xrgb8888] {
+        for (format, _) in SHM_FORMATS {
             frame.buffer(format, width, height, width * 4);
         }
         if frame.version() >= 3 {
@@ -162,10 +161,16 @@ impl Dispatch2<ZwlrScreencopyFrameV1, State> for FrameData {
             return;
         }
         let size = self.region.size;
-        if buffer_dimensions(&buffer).map(|size| (size.w, size.h)) != Some((size.w, size.h)) {
+        let offered = crate::shm::buffer_of(&buffer).is_some_and(|shm| {
+            shm.size() == Size::from((size.w, size.h))
+                && SHM_FORMATS
+                    .iter()
+                    .any(|&(_, fourcc)| fourcc as u32 == shm.fourcc())
+        });
+        if !offered {
             resource.post_error(
                 zwlr_screencopy_frame_v1::Error::InvalidBuffer,
-                "the buffer is not the size given",
+                "the buffer is not in memory in a size and format given",
             );
             return;
         }

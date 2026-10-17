@@ -9,8 +9,6 @@
 //! commit changed it; a buffer on the GPU is taken in once and kept while
 //! its client cycles through it.
 
-#![expect(unsafe_code, reason = "shared memory is read through a raw pointer")]
-
 use std::{
     cell::RefCell,
     os::fd::{AsFd, BorrowedFd, OwnedFd},
@@ -36,7 +34,6 @@ use smithay::{
             with_surface_tree_downward, with_surface_tree_upward,
         },
         dmabuf::get_dmabuf,
-        shm::{shm_format_to_fourcc, with_buffer_contents},
     },
 };
 use tracing::warn;
@@ -44,6 +41,7 @@ use tracing::warn;
 use super::{Content, Draw, Element, History, Id, Sampled};
 use crate::{
     alpha_modifier::multiplier_of,
+    shm,
     single_pixel::pixel_of,
     syncobj::{self, Release},
     viewporter::{self, viewport_of},
@@ -275,13 +273,9 @@ fn kind_of(buffer: &WlBuffer) -> Option<(Kind, Size<i32, Buffer>, bool)> {
         let size = dmabuf.size();
         return Some((Kind::Gpu(dmabuf.clone()), size, alpha));
     }
-    with_buffer_contents(buffer, |_, _, data| {
-        let fourcc = shm_format_to_fourcc(data.format)?;
-        let alpha = vulkan::format_of(fourcc as u32).is_none_or(|format| format.alpha);
-        Some((Kind::Memory, Size::from((data.width, data.height)), alpha))
-    })
-    .ok()
-    .flatten()
+    let shm = shm::buffer_of(buffer)?;
+    let alpha = vulkan::format_of(shm.fourcc()).is_none_or(|format| format.alpha);
+    Some((Kind::Memory, shm.size(), alpha))
 }
 
 fn opaque_of(
@@ -321,54 +315,44 @@ fn copy_memory(
     reused: Option<Texture>,
     changed: Option<Vec<Rectangle<i32, Buffer>>>,
 ) -> Result<Option<Texture>, VulkanError> {
-    let copied = with_buffer_contents(buffer, |pointer, length, data| {
-        let Some(fourcc) = shm_format_to_fourcc(data.format) else {
-            return Ok(None);
-        };
-        let Some(format) = vulkan::format_of(fourcc as u32) else {
-            return Ok(None);
-        };
-        let (width, height) = (data.width.max(0) as u32, data.height.max(0) as u32);
-        let stride = data.stride.max(0) as usize;
-        let offset = data.offset.max(0) as usize;
-        let needed = offset
-            + (height as usize).saturating_sub(1) * stride
-            + width as usize * format.bytes_per_pixel();
-        if needed > length || width == 0 || height == 0 {
-            return Ok(None);
-        }
-        // SAFETY: the pool is mapped for `length` bytes through the call,
-        // and the buffer was checked to lie within it.
-        let pixels = unsafe { std::slice::from_raw_parts(pointer, length) };
-        let pixels = &pixels[offset..];
-        let fits = reused.filter(|texture| {
-            texture.size() == (width, height) && texture.format().fourcc == format.fourcc
-        });
-        match (fits, changed) {
-            (Some(texture), Some(changed)) => {
-                let regions: Vec<Region> = changed
-                    .iter()
-                    .map(|rect| Region {
-                        x: rect.loc.x.max(0) as u32,
-                        y: rect.loc.y.max(0) as u32,
-                        width: rect.size.w.max(0) as u32,
-                        height: rect.size.h.max(0) as u32,
-                    })
-                    .collect();
-                renderer.upload(&texture, pixels, stride, &regions)?;
-                Ok(Some(texture))
-            }
-            _ => renderer
-                .import_memory(pixels, fourcc as u32, (width, height), stride, false)
-                .map(Some),
-        }
+    let Some(shm) = shm::buffer_of(buffer) else {
+        return Ok(None);
+    };
+    let size = shm.size();
+    let (width, height) = (size.w.unsigned_abs(), size.h.unsigned_abs());
+    let fits = reused.filter(|texture| {
+        texture.size() == (width, height) && texture.format().fourcc == shm.fourcc()
     });
+    let copied = match (fits, changed) {
+        (Some(texture), Some(changed)) => {
+            let regions: Vec<Region> = changed
+                .iter()
+                .map(|rect| Region {
+                    x: rect.loc.x.max(0) as u32,
+                    y: rect.loc.y.max(0) as u32,
+                    width: rect.size.w.max(0) as u32,
+                    height: rect.size.h.max(0) as u32,
+                })
+                .collect();
+            renderer
+                .upload_pixels(&texture, &mut shm.pixels(), shm.stride(), &regions)
+                .map(|()| texture)
+        }
+        _ => renderer.import_pixels(
+            &mut shm.pixels(),
+            shm.fourcc(),
+            (width, height),
+            shm.stride(),
+            false,
+        ),
+    };
     match copied {
-        Ok(copied) => copied,
-        Err(error) => {
-            warn!("a shared memory buffer cannot be read: {error}");
+        Ok(texture) => Ok(Some(texture)),
+        Err(error @ VulkanError::Unreadable(_)) => {
+            shm::refuse(buffer, &error);
             Ok(None)
         }
+        Err(error) => Err(error),
     }
 }
 

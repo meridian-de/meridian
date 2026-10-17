@@ -7,11 +7,15 @@
 use std::os::fd::OwnedFd;
 
 use smithay::{
-    backend::allocator::dmabuf::Dmabuf,
+    backend::allocator::{Buffer as _, dmabuf::Dmabuf},
     reexports::{
         calloop::{EventSource, Interest},
-        wayland_server::{Client, DisplayHandle, Resource, protocol::wl_surface::WlSurface},
+        wayland_server::{
+            Client, DisplayHandle, Resource,
+            protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
+        },
     },
+    utils::{Buffer, Size},
     wayland::{
         compositor::{
             Blocker, BufferAssignment, CompositorHandler, SurfaceAttributes, add_blocker,
@@ -43,6 +47,7 @@ impl Buffers {
         if let Some(device) = syncobj_device {
             syncobj::create_global(display, device);
         }
+        crate::shm::create_global(display, &gpu.renderer.memory_formats());
         crate::single_pixel::create_global(display);
         crate::viewporter::create_global(display);
         crate::scales::fractional::create_global(display);
@@ -52,6 +57,17 @@ impl Buffers {
             _dmabuf_global: global,
         }
     }
+}
+
+/// The size of a buffer in memory, on the GPU or of a single pixel.
+pub fn dimensions(buffer: &WlBuffer) -> Option<Size<i32, Buffer>> {
+    if let Some(shm) = crate::shm::buffer_of(buffer) {
+        return Some(shm.size());
+    }
+    if let Ok(dmabuf) = get_dmabuf(buffer) {
+        return Some(dmabuf.size());
+    }
+    crate::single_pixel::pixel_of(buffer).map(|_| Size::from((1, 1)))
 }
 
 impl State {

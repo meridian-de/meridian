@@ -11,7 +11,8 @@ use std::{
 
 use meridian::control::Image;
 use wayland_client::{
-    Connection, Dispatch, Proxy, QueueHandle, WEnum,
+    Connection, Dispatch, DispatchError, Proxy, QueueHandle, WEnum,
+    backend::{WaylandError, protocol::ProtocolError},
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer::WlBuffer,
@@ -42,6 +43,28 @@ pub fn screencopy(
     part: Option<(i32, i32, i32, i32)>,
     cursor: bool,
 ) -> Option<Image> {
+    copy(stream, name, part, cursor, (wl_shm::Format::Argb8888, None))
+        .expect("a copy asked for rightly")
+}
+
+/// The error that ends a client copying an output into a buffer of
+/// `format` and `size`, or of the size offered; none when the copy is taken.
+pub fn screencopy_in(
+    stream: UnixStream,
+    name: &str,
+    format: wl_shm::Format,
+    size: Option<(i32, i32)>,
+) -> Option<ProtocolError> {
+    copy(stream, name, None, false, (format, size)).err()
+}
+
+fn copy(
+    stream: UnixStream,
+    name: &str,
+    part: Option<(i32, i32, i32, i32)>,
+    cursor: bool,
+    (format, size): (wl_shm::Format, Option<(i32, i32)>),
+) -> Result<Option<Image>, ProtocolError> {
     let connection = Connection::from_socket(stream).expect("a connection");
     let (globals, mut queue) = registry_queue_init::<Copying>(&connection).expect("the globals");
     let handle = queue.handle();
@@ -74,40 +97,37 @@ pub fn screencopy(
             .expect("the buffer described");
     }
     if copying.outcome == Some(false) {
-        return None;
+        return Ok(None);
     }
-    let (width, height) = copying.size.expect("an ARGB8888 buffer offered");
+    let (width, height) = size.unwrap_or(copying.size.expect("an ARGB8888 buffer offered"));
     let mut file = tempfile::tempfile().expect("a file for the copy");
     file.write_all(&vec![0; (width * height * 4).unsigned_abs() as usize])
         .expect("room for the copy");
     let pool = shm.create_pool(file.as_fd(), width * height * 4, &handle, ());
-    let buffer = pool.create_buffer(
-        0,
-        width,
-        height,
-        width * 4,
-        wl_shm::Format::Argb8888,
-        &handle,
-        (),
-    );
+    let buffer = pool.create_buffer(0, width, height, width * 4, format, &handle, ());
     pool.destroy();
     frame.copy(&buffer);
     while copying.outcome.is_none() {
-        queue.blocking_dispatch(&mut copying).expect("the copy");
+        match queue.blocking_dispatch(&mut copying) {
+            Err(DispatchError::Backend(WaylandError::Protocol(error))) => return Err(error),
+            dispatched => {
+                dispatched.expect("the copy");
+            }
+        }
     }
     if copying.outcome != Some(true) {
-        return None;
+        return Ok(None);
     }
     let mut bytes = vec![0; (width * height * 4).unsigned_abs() as usize];
     file.read_exact_at(&mut bytes, 0).expect("the copy read");
-    Some(Image {
+    Ok(Some(Image {
         width: width.unsigned_abs(),
         height: height.unsigned_abs(),
         pixels: bytes
             .chunks_exact(4)
             .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], pixel[3]])
             .collect(),
-    })
+    }))
 }
 
 impl Dispatch<ZwlrScreencopyFrameV1, ()> for Copying {

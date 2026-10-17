@@ -19,7 +19,6 @@ use smithay::{
     wayland::{
         Dispatch2, GlobalDispatch2,
         compositor::{Cacheable, with_states},
-        shm::with_buffer_contents,
     },
 };
 
@@ -191,8 +190,8 @@ impl Dispatch2<XdgToplevelIconV1, State> for Icon {
                 if self.immutable(resource) {
                     return;
                 }
-                let Ok((width, height)) =
-                    with_buffer_contents(&buffer, |_, _, data| (data.width, data.height))
+                let Some((width, height)) =
+                    crate::shm::buffer_of(&buffer).map(|shm| (shm.size().w, shm.size().h))
                 else {
                     resource.post_error(
                         xdg_toplevel_icon_v1::Error::InvalidBuffer,

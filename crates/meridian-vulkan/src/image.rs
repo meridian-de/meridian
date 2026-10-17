@@ -336,6 +336,22 @@ pub fn modifiers(device: &Device, format: vk::Format) -> Vec<vk::DrmFormatModifi
     modifiers
 }
 
+pub(crate) fn makes(device: &Device, format: vk::Format, usage: vk::ImageUsageFlags) -> bool {
+    let mut features = vk::FormatProperties3::default();
+    let mut properties = vk::FormatProperties2::default().push_next(&mut features);
+    // SAFETY: the chain is valid for the call.
+    unsafe {
+        device.instance.get_physical_device_format_properties2(
+            device.physical,
+            format,
+            &mut properties,
+        );
+    }
+    features
+        .optimal_tiling_features
+        .contains(features_for(usage))
+}
+
 pub(crate) fn features_for(usage: vk::ImageUsageFlags) -> vk::FormatFeatureFlags2 {
     let mut features = vk::FormatFeatureFlags2::empty();
     if usage.contains(vk::ImageUsageFlags::SAMPLED) {

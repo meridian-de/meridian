@@ -6,7 +6,7 @@ use std::{
 };
 
 use anyhow::{Context, anyhow};
-use meridian_vulkan::{self as vulkan, Ended, Renderer, Texture, VulkanError};
+use meridian_vulkan::{Ended, Renderer, Texture, VulkanError};
 use smithay::{
     backend::{
         allocator::{
@@ -23,10 +23,7 @@ use smithay::{
         wayland_server::protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
     },
     utils::{DeviceFd, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
-    wayland::{
-        dmabuf::{DmabufFeedback, DmabufFeedbackBuilder, get_dmabuf},
-        shm::{shm_format_to_fourcc, with_buffer_contents},
-    },
+    wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder, get_dmabuf},
 };
 
 use crate::{
@@ -428,34 +425,19 @@ impl Gpu {
 
     /// The pixels of a client's shared memory buffer.
     pub fn buffer_image(&mut self, buffer: &WlBuffer) -> Option<Image> {
-        let texture = with_buffer_contents(buffer, |pointer, length, data| {
-            let fourcc = shm_format_to_fourcc(data.format)?;
-            let format = vulkan::format_of(fourcc as u32)?;
-            let (width, height) = (data.width.max(0) as u32, data.height.max(0) as u32);
-            let (stride, offset) = (data.stride.max(0) as usize, data.offset.max(0) as usize);
-            let needed = offset
-                + (height as usize).saturating_sub(1) * stride
-                + width as usize * format.bytes_per_pixel();
-            if needed > length || width == 0 || height == 0 {
-                return None;
-            }
-            // SAFETY: the pool is mapped for `length` bytes through the call,
-            // and the buffer was checked to lie within it.
-            #[expect(unsafe_code, reason = "shared memory is read through a raw pointer")]
-            let pixels = unsafe { std::slice::from_raw_parts(pointer, length) };
-            self.renderer
-                .import_memory(
-                    &pixels[offset..],
-                    fourcc as u32,
-                    (width, height),
-                    stride,
-                    false,
-                )
-                .inspect_err(|error| tracing::debug!("an unreadable buffer: {error}"))
-                .ok()
-        })
-        .ok()
-        .flatten()?;
+        let shm = crate::shm::buffer_of(buffer)?;
+        let size = shm.size();
+        let texture = self
+            .renderer
+            .import_pixels(
+                &mut shm.pixels(),
+                shm.fourcc(),
+                (size.w.unsigned_abs(), size.h.unsigned_abs()),
+                shm.stride(),
+                false,
+            )
+            .inspect_err(|error| tracing::debug!("an unreadable buffer: {error}"))
+            .ok()?;
         let (width, height) = texture.size();
         renderer::read(
             &mut self.renderer,

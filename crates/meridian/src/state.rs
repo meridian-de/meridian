@@ -42,7 +42,6 @@ use smithay::{
             wlr_layer::WlrLayerShellState,
             xdg::{XdgShellState, decoration::XdgDecorationState, dialog::XdgDialogState},
         },
-        shm::ShmState,
         socket::ListeningSocketSource,
     },
 };
@@ -194,7 +193,6 @@ pub struct State {
     pub xdg_shell_state: XdgShellState,
     pub _xdg_decoration_state: XdgDecorationState,
     pub _xdg_dialog_state: XdgDialogState,
-    pub shm_state: ShmState,
     pub _output_manager_state: OutputManagerState,
     pub shortcut_inhibitors: Vec<ZwpKeyboardShortcutsInhibitorV1>,
     pub tablets: Tablets,
@@ -625,7 +623,6 @@ impl State {
             xdg_shell_state: XdgShellState::new::<Self>(&dh),
             _xdg_decoration_state: XdgDecorationState::new::<Self>(&dh),
             _xdg_dialog_state: XdgDialogState::new::<Self>(&dh),
-            shm_state: ShmState::new::<Self>(&dh, Vec::new()),
             _output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&dh),
             selections: crate::selection::Selections::default(),
             toplevels: Toplevels::new(&dh),

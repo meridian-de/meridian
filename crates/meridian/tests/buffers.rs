@@ -11,11 +11,12 @@ use meridian::control::Request;
 use meridian_kms::drm::{self, control::Device as _};
 use support::{
     Decorations, Heard, RED, Session, Solid, assert_color, close_to, pixel,
+    shm::{self, Asked},
     solid::Running,
     syncobj::{self, Points},
     viewport, wait_until,
 };
-use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_client::protocol::{wl_shm, wl_surface::WlSurface};
 
 #[test]
 fn a_window_drawn_on_the_gpu_shows() {
@@ -401,4 +402,67 @@ fn a_window_whose_subsurface_goes_before_its_buffer_is_drawn_is_held_back_no_lon
         || session.window(window.id).width == window.width + 100,
         "the window resized",
     );
+}
+
+#[test]
+fn shared_memory_asked_for_wrongly_ends_its_client() {
+    let session = Session::start();
+    for (asked, ended) in [
+        (Asked::EmptyPool, Some(("wl_shm", 1))),
+        (Asked::PipePool, Some(("wl_shm", 2))),
+        (Asked::UnknownFormat, Some(("wl_shm_pool", 0))),
+        (Asked::ShortStride, Some(("wl_shm_pool", 1))),
+        (Asked::PastPool, Some(("wl_shm_pool", 1))),
+        (Asked::NegativeOffset, Some(("wl_shm_pool", 1))),
+        (Asked::Shrunk, Some(("wl_shm_pool", 2))),
+        (Asked::Emptied, Some(("wl_shm_pool", 2))),
+        (Asked::Grown, None),
+    ] {
+        let (_client, surface) = doomed_window(&session);
+        let error = shm::ask(&surface, asked);
+        assert_eq!(
+            error.map(|error| (error.object_interface, error.code)),
+            ended.map(|(interface, code)| (interface.to_owned(), code)),
+            "{asked:?}"
+        );
+    }
+}
+
+#[test]
+fn a_buffer_whose_file_is_cut_under_it_ends_its_client() {
+    let session = Session::start();
+    let (_client, _window, surface) = green_window(&session);
+    let mut shown = shm::subsurface(&surface, wl_shm::Format::Argb8888, [0, 0, 0xFF, 0xFF], true);
+    let error = shown.ended().expect("the client ended");
+    assert_eq!(
+        (error.object_interface.as_str(), error.code),
+        ("wl_buffer", 2)
+    );
+}
+
+#[test]
+fn a_buffer_in_memory_shows_in_the_byte_order_of_its_format() {
+    let session = Session::start();
+    let (_client, window, surface) = green_window(&session);
+    assert!(shm::offers(&surface, wl_shm::Format::Abgr8888));
+    let _shown = shm::subsurface(
+        &surface,
+        wl_shm::Format::Abgr8888,
+        [0xFF, 0, 0, 0xFF],
+        false,
+    );
+    session.settle();
+    assert_color(&session.screenshot(), (window.x + 8, window.y + 8), RED);
+}
+
+#[test]
+fn a_buffer_in_memory_whose_rows_are_padded_shows_none_of_the_padding() {
+    let session = Session::start();
+    let (_client, window, surface) = green_window(&session);
+    let _shown = shm::padded_subsurface(&surface, [0, 0, 0xFF, 0xFF], [0xFF, 0, 0, 0xFF]);
+    session.settle();
+    let shot = session.screenshot();
+    for (x, y) in [(14, 2), (8, 8), (1, 14), (14, 14)] {
+        assert_color(&shot, (window.x + x, window.y + y), RED);
+    }
 }

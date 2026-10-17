@@ -14,12 +14,21 @@ use std::{
 use ash::{khr, vk};
 
 use crate::{
-    Access, Called, Commands, Device, Dmabuf, Format, Host, Image, Imported, Mapped, Semaphore,
-    Shader, Timeline, Views, VulkanError, color_range, export_sync_file, format_of,
-    image::{Spares, features_for},
+    Access, Called, Commands, Device, Dmabuf, FOURCCS, Format, Host, Image, Imported, Mapped,
+    Pixels, Row, Semaphore, Shader, Timeline, Views, VulkanError, color_range, export_sync_file,
+    format_of,
+    image::{Spares, features_for, makes},
     import_sync_file, importable, modifiers,
     pipeline::{Pipelines, Standard},
 };
+
+/// What a texture made from an image in memory is for.
+const MEMORY_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
+    vk::ImageUsageFlags::SAMPLED.as_raw()
+        | vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw()
+        | vk::ImageUsageFlags::TRANSFER_SRC.as_raw()
+        | vk::ImageUsageFlags::TRANSFER_DST.as_raw(),
+);
 
 /// How a texture is sampled where it is drawn smaller or larger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -629,17 +638,29 @@ impl Renderer {
     /// cannot make the texture.
     pub fn import_memory(
         &mut self,
-        data: &[u8],
+        mut data: &[u8],
         fourcc: u32,
         size: (u32, u32),
         stride: usize,
         y_inverted: bool,
     ) -> Result<Texture, VulkanError> {
-        let usage = vk::ImageUsageFlags::SAMPLED
-            | vk::ImageUsageFlags::COLOR_ATTACHMENT
-            | vk::ImageUsageFlags::TRANSFER_SRC
-            | vk::ImageUsageFlags::TRANSFER_DST;
-        let image = Image::new(&self.device, fourcc, size, usage)?;
+        self.import_pixels(&mut data, fourcc, size, stride, y_inverted)
+    }
+
+    /// A texture holding the image `pixels`, rows `stride` bytes apart.
+    ///
+    /// # Errors
+    /// When Meridian does not draw `fourcc`, the pixels cannot be read, or
+    /// the GPU cannot make the texture.
+    pub fn import_pixels(
+        &mut self,
+        pixels: &mut impl Pixels,
+        fourcc: u32,
+        size: (u32, u32),
+        stride: usize,
+        y_inverted: bool,
+    ) -> Result<Texture, VulkanError> {
+        let image = Image::new(&self.device, fourcc, size, MEMORY_USAGE)?;
         let texture = Texture(Arc::new(TextureInner {
             storage: Storage::Own(image),
             y_inverted,
@@ -650,8 +671,18 @@ impl Renderer {
             width: size.0,
             height: size.1,
         };
-        self.upload(&texture, data, stride, &[whole])?;
+        self.upload_pixels(&texture, pixels, stride, &[whole])?;
         Ok(texture)
+    }
+
+    /// The formats textures are made from images in memory in.
+    pub fn memory_formats(&self) -> Vec<u32> {
+        FOURCCS
+            .into_iter()
+            .filter(|&fourcc| {
+                format_of(fourcc).is_some_and(|format| makes(&self.device, format.vk, MEMORY_USAGE))
+            })
+            .collect()
     }
 
     /// Copies `regions` of `data`, an image as large as `texture` with rows
@@ -663,7 +694,23 @@ impl Renderer {
     pub fn upload(
         &mut self,
         texture: &Texture,
-        data: &[u8],
+        mut data: &[u8],
+        stride: usize,
+        regions: &[Region],
+    ) -> Result<(), VulkanError> {
+        self.upload_pixels(texture, &mut data, stride, regions)
+    }
+
+    /// Copies `regions` of the image `pixels`, as large as `texture` with
+    /// rows `stride` bytes apart, into it, before the next run draws.
+    ///
+    /// # Errors
+    /// When the texture is a dmabuf, the pixels cannot be read, or there is
+    /// no memory to stage them in.
+    pub fn upload_pixels(
+        &mut self,
+        texture: &Texture,
+        pixels: &mut impl Pixels,
         stride: usize,
         regions: &[Region],
     ) -> Result<(), VulkanError> {
@@ -679,13 +726,6 @@ impl Renderer {
             .collect();
         if regions.is_empty() {
             return Ok(());
-        }
-        let needed = |region: &Region| {
-            (region.y as usize + region.height as usize - 1) * stride
-                + (region.x as usize + region.width as usize) * pixel
-        };
-        if regions.iter().any(|region| needed(region) > data.len()) {
-            return Err(VulkanError::Misuse("the pixels are fewer than the texture"));
         }
         let total: usize = regions
             .iter()
@@ -703,15 +743,24 @@ impl Renderer {
         };
         staging.spares = Some(Arc::clone(&self.staging));
         let mut copies = Vec::with_capacity(regions.len());
+        let mut rows = Vec::new();
         let mut offset = 0;
-        let bytes = staging.bytes_mut();
+        let mut rest = staging.bytes_mut();
         for region in &regions {
             let row = region.width as usize * pixel;
-            for line in 0..region.height as usize {
-                let from = (region.y as usize + line) * stride + region.x as usize * pixel;
-                let to = offset + line * row;
-                bytes[to..to + row].copy_from_slice(&data[from..from + row]);
-            }
+            let length = row * region.height as usize;
+            let (staged, after) =
+                std::mem::take(&mut rest).split_at_mut(length.next_multiple_of(8));
+            rest = after;
+            rows.extend(
+                staged[..length]
+                    .chunks_exact_mut(row)
+                    .enumerate()
+                    .map(|(line, bytes)| Row {
+                        offset: (region.y as usize + line) * stride + region.x as usize * pixel,
+                        bytes,
+                    }),
+            );
             copies.push(
                 vk::BufferImageCopy::default()
                     .buffer_offset(offset as u64)
@@ -723,8 +772,9 @@ impl Renderer {
                     .image_offset(region.offset())
                     .image_extent(region.extent()),
             );
-            offset += (row * region.height as usize).next_multiple_of(8);
+            offset += length.next_multiple_of(8);
         }
+        pixels.read(&mut rows)?;
         staging.flush();
         self.uploads.push(Upload {
             staging,

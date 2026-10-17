@@ -3,7 +3,6 @@
 use std::{cell::RefCell, collections::VecDeque, time::Instant};
 
 use smithay::{
-    backend::renderer::buffer_dimensions,
     desktop::{PopupKind, find_popup_root_surface, get_popup_toplevel_coords},
     output::Output,
     reexports::{
@@ -32,7 +31,6 @@ use smithay::{
             PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
             decoration::XdgDecorationHandler, dialog::XdgDialogHandler,
         },
-        shm::{ShmHandler, ShmState},
     },
 };
 
@@ -131,12 +129,6 @@ impl CompositorHandler for State {
 
 impl BufferHandler for State {
     fn buffer_destroyed(&mut self, _buffer: &WlBuffer) {}
-}
-
-impl ShmHandler for State {
-    fn shm_state(&self) -> &ShmState {
-        &self.shm_state
-    }
 }
 
 impl OutputHandler for State {}
@@ -432,7 +424,7 @@ impl State {
                     .current()
                     .buffer
                 {
-                    let size = buffer_dimensions(buffer).unwrap_or_default();
+                    let size = crate::buffers::dimensions(buffer).unwrap_or_default();
                     let kind = if get_dmabuf(buffer).is_ok() {
                         "dmabuf"
                     } else if crate::single_pixel::pixel_of(buffer).is_some() {

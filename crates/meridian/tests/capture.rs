@@ -18,7 +18,7 @@ use support::{
     close_to,
     displays::set_power,
     locker::Locker,
-    screencopy::screencopy,
+    screencopy::{screencopy, screencopy_in},
     solid::Running,
 };
 
@@ -228,6 +228,7 @@ fn a_frame_into_a_buffer_unlike_those_offered_fails() {
     let (session, right, _client) = screens();
     let capture = Capture::new(session.connect(), &Source::Output(&right));
     for (format, size) in [
+        (wl_shm::Format::Abgr8888, (WIDTH, HEIGHT)),
         (wl_shm::Format::Argb8888, (WIDTH - 1, HEIGHT)),
         (wl_shm::Format::Xrgb8888, (WIDTH, HEIGHT + 1)),
     ] {
@@ -300,6 +301,25 @@ fn an_output_is_copied_over_screencopy() {
     let image = screencopy(session.connect(), &right, None, false).expect("a copy");
     assert_eq!((image.width, image.height), (WIDTH as u32, HEIGHT as u32));
     assert!(close_to(image.pixel(250, 200), RED));
+}
+
+#[test]
+fn a_copy_into_a_buffer_unlike_those_offered_ends_its_client() {
+    let (session, right, _client) = screens();
+    for (format, size) in [
+        (wl_shm::Format::Abgr8888, None),
+        (wl_shm::Format::Argb8888, Some((WIDTH - 1, HEIGHT))),
+    ] {
+        let error = screencopy_in(session.connect(), &right, format, size)
+            .unwrap_or_else(|| panic!("{format:?} {size:?} let through"));
+        assert_eq!(
+            (error.object_interface.as_str(), error.code),
+            ("zwlr_screencopy_frame_v1", 1),
+            "{}",
+            error.message
+        );
+    }
+    assert!(screencopy_in(session.connect(), &right, wl_shm::Format::Xrgb8888, None).is_none());
 }
 
 #[test]

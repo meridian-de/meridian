@@ -8,6 +8,7 @@ mod format;
 mod frame;
 mod image;
 mod pipeline;
+mod pixels;
 mod renderer;
 mod shader;
 mod sync;
@@ -20,6 +21,7 @@ pub use image::{
     Dmabuf, Host, Image, Imported, Mapped, Plane, Views, color_range, importable, modifiers,
 };
 pub use pipeline::Standard;
+pub use pixels::{Pixels, Row};
 pub use renderer::{Ended, Fenced, Filter, Readback, Region, Renderer, Texture, wait_for};
 pub use shader::{Params, Shader, put, put_mat3};
 pub use sync::{Access, export_sync_file, import_sync_file, signalled_at};
@@ -48,6 +50,8 @@ pub enum VulkanError {
     UnknownShader(&'static str),
     #[error("{0}")]
     Misuse(&'static str),
+    #[error("the pixels cannot be read: {0}")]
+    Unreadable(std::io::Error),
     #[error("the GPU cannot make a {0}x{1} image")]
     Size(u32, u32),
 }

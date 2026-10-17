@@ -65,6 +65,7 @@ mod selection;
 mod session;
 pub mod settings;
 mod shell;
+mod shm;
 mod show_desktop;
 mod single_pixel;
 mod snap_layouts;

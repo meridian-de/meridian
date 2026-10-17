@@ -34,6 +34,7 @@ pub mod pacing;
 pub mod pixel;
 pub mod sandbox;
 pub mod screencopy;
+pub mod shm;
 pub mod shortcuts;
 pub mod solid;
 pub mod syncobj;

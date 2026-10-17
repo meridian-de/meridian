@@ -42,10 +42,7 @@ use smithay::{
         Buffer as BufferCoords, Clock, Logical, Monotonic, Physical, Point, Rectangle, Size,
         Transform,
     },
-    wayland::{
-        dmabuf::get_dmabuf,
-        shm::{with_buffer_contents, with_buffer_contents_mut},
-    },
+    wayland::dmabuf::get_dmabuf,
 };
 use tracing::warn;
 
@@ -70,8 +67,12 @@ struct Constraints {
     dmabuf: Vec<(Fourcc, Vec<Modifier>)>,
 }
 
-/// The formats a buffer in memory may have, with and without alpha.
-const SHM_FORMATS: [wl_shm::Format; 2] = [wl_shm::Format::Argb8888, wl_shm::Format::Xrgb8888];
+/// The formats a buffer in memory may have, with and without alpha, as
+/// `wl_shm` and DRM name them.
+const SHM_FORMATS: [(wl_shm::Format, Fourcc); 2] = [
+    (wl_shm::Format::Argb8888, Fourcc::Argb8888),
+    (wl_shm::Format::Xrgb8888, Fourcc::Xrgb8888),
+];
 
 #[derive(Debug)]
 struct Session {
@@ -251,7 +252,7 @@ fn constraints(size: Size<i32, Physical>, gpu: &Gpu) -> Constraints {
 
 fn tell(session: &ExtImageCopyCaptureSessionV1, told: &Constraints) {
     session.buffer_size(told.size.w.cast_unsigned(), told.size.h.cast_unsigned());
-    for format in SHM_FORMATS {
+    for (format, _) in SHM_FORMATS {
         session.shm_format(format);
     }
     if !told.dmabuf.is_empty() {
@@ -268,6 +269,12 @@ fn tell(session: &ExtImageCopyCaptureSessionV1, told: &Constraints) {
 }
 
 fn fits(buffer: &WlBuffer, told: &Constraints) -> bool {
+    if let Some(shm) = crate::shm::buffer_of(buffer) {
+        return shm.size() == told.size
+            && SHM_FORMATS
+                .iter()
+                .any(|&(_, fourcc)| fourcc as u32 == shm.fourcc());
+    }
     if let Ok(dmabuf) = get_dmabuf(buffer) {
         let format = dmabuf.format();
         return dmabuf.size() == told.size
@@ -275,49 +282,28 @@ fn fits(buffer: &WlBuffer, told: &Constraints) -> bool {
                 *code == format.code && modifiers.contains(&format.modifier)
             });
     }
-    with_buffer_contents(buffer, |_, _, data| {
-        Size::from((data.width, data.height)) == told.size && SHM_FORMATS.contains(&data.format)
-    })
-    .unwrap_or(false)
+    false
 }
 
 /// Copies a picture into a client's shared memory buffer; false when the
-/// buffer is not one or too small for it.
-#[expect(
-    unsafe_code,
-    reason = "a client's shared memory is a raw pointer and a length"
-)]
+/// buffer is not one or cannot be written.
 pub fn write_into(buffer: &WlBuffer, image: &Image) -> bool {
-    let written = with_buffer_contents_mut(buffer, |pointer, length, data| {
-        let (width, height) = (image.width as usize, image.height as usize);
-        let stride = usize::try_from(data.stride).unwrap_or(0);
-        let offset = usize::try_from(data.offset).unwrap_or(0);
-        let rows = usize::try_from(data.height).unwrap_or(0).min(height);
-        let columns = usize::try_from(data.width).unwrap_or(0).min(width);
-        if stride < columns * 4 || offset + stride * rows > length {
-            return false;
-        }
-        for (y, source) in image.pixels.chunks_exact(width * 4).take(rows).enumerate() {
-            // RGBA as read back to the little-endian ARGB words of the buffer.
-            let row: Vec<u8> = source[..columns * 4]
-                .chunks_exact(4)
-                .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], pixel[3]])
-                .collect();
-            // SAFETY: the pool is mapped for `length` bytes while this runs,
-            // and the row ends within it, as checked above. The memory is
-            // shared with the client, so it is written through the pointer
-            // rather than a slice that would claim it alone.
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    row.as_ptr(),
-                    pointer.add(offset + y * stride),
-                    row.len(),
-                );
-            }
-        }
-        true
+    let Some(shm) = crate::shm::buffer_of(buffer) else {
+        return false;
+    };
+    let width = image.width as usize;
+    let columns = (shm.size().w.unsigned_abs() as usize).min(width);
+    // RGBA as read back to the little-endian ARGB words of the buffer.
+    let rows = image.pixels.chunks_exact(width * 4).map(|source| {
+        source[..columns * 4]
+            .chunks_exact(4)
+            .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], pixel[3]])
+            .collect::<Vec<u8>>()
     });
-    written.unwrap_or(false)
+    let rows: Vec<Vec<u8>> = rows.take(shm.size().h.unsigned_abs() as usize).collect();
+    shm.write(rows.iter().map(Vec::as_slice).enumerate())
+        .inspect_err(|error| tracing::debug!("a copy not written: {error}"))
+        .is_ok()
 }
 
 fn deliver(asked: Asked, drawn: Drawn, geometry: Geometry, handle: &LoopHandle<'static, State>) {
