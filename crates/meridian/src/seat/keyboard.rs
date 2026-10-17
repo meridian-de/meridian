@@ -818,6 +818,10 @@ impl State {
         pressed: bool,
     ) {
         self.seat_used();
+        self.backend.log_event(
+            "input",
+            format_args!("virtual key={code} pressed={pressed}"),
+        );
         let serial = Serial::next();
         let keyboard = &mut self.seat.keyboard;
         let Some(typed) = keyboard.typed_mut(object) else {

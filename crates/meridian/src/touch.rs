@@ -42,6 +42,10 @@ impl State {
 
     pub(crate) fn touch_down(&mut self, id: u32, at: Point<f64, Logical>, time: InputTime) {
         self.seat_used();
+        self.backend.log_event(
+            "input",
+            format_args!("touch down id={id} x={:.1} y={:.1}", at.x, at.y),
+        );
         if self.touches.contains_key(&id) || self.finger_places.contains_key(&id) {
             return;
         }
@@ -107,6 +111,8 @@ impl State {
 
     pub(crate) fn touch_up(&mut self, id: u32, time: InputTime) {
         self.seat_used();
+        self.backend
+            .log_event("input", format_args!("touch up id={id}"));
         self.finger_places.remove(&id);
         if !self.touch_gesture_up(id, time) {
             self.deliver_up(id, time);

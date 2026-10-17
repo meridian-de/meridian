@@ -274,6 +274,9 @@ impl Requests<ZwpInputMethodV2> for MethodData {
             zwp_input_method_v2::Request::Commit { serial } => {
                 let composed = std::mem::take(&mut method.composing);
                 let current = serial == method.done;
+                state
+                    .backend
+                    .log_event("input", format_args!("typed current={current}"));
                 state.deliver(composed, current);
             }
             zwp_input_method_v2::Request::GetInputPopupSurface { id, surface } => {
