@@ -16,6 +16,7 @@ pub mod bus;
 pub mod capture;
 pub mod clipboard;
 pub mod color;
+pub mod content;
 pub mod displays;
 pub mod dnd;
 pub mod eis;

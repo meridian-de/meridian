@@ -11,13 +11,16 @@ use meridian::{
     settings::Animations,
 };
 use wayland_client::protocol::wl_surface::WlSurface;
-use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
+use wayland_protocols::{
+    wp::content_type::v1::client::wp_content_type_v1::Type,
+    xdg::shell::client::xdg_toplevel::XdgToplevel,
+};
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
 };
 
 use support::{
-    BACKGROUND, BLUE, Heard, RED, Session, Solid, assert_color, close_to,
+    BACKGROUND, BLUE, Heard, RED, Session, Solid, assert_color, close_to, content,
     dnd::{self, Dragged, ICON},
     handoff,
     heard::{Pointing, Shell},
@@ -284,6 +287,28 @@ fn a_window_asking_for_the_focus_by_itself_wants_attention_until_it_has_it() {
     assert!(pager.workspaces().iter().all(|workspace| !workspace.urgent));
     dock.heard()
         .wait_since(mark, "alpha unmarked", wanting(false));
+}
+
+#[test]
+fn a_window_shows_nothing_in_particular_once_its_content_type_is_destroyed() {
+    let session = Session::start();
+    let (client, window) = session.open_window(Solid::new("player", 0x00FF00).with_input());
+    let marked = content::mark(&surface(&client), Type::Video);
+    assert_eq!(session.window(window.id).content, "video");
+    marked.destroy();
+    assert_eq!(session.window(window.id).content, "none");
+}
+
+#[test]
+fn a_surface_has_one_content_type_object_at_a_time() {
+    let session = Session::start();
+    let (client, _window) = session.open_window(Solid::new("player", 0x00FF00).with_input());
+    let mut marked = content::mark(&surface(&client), Type::Game);
+    let error = marked.again().expect("the second object refused");
+    assert_eq!(
+        (error.object_interface.as_str(), error.code),
+        ("wp_content_type_manager_v1", 0)
+    );
 }
 
 #[test]

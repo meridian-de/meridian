@@ -19,6 +19,7 @@ mod dialogs;
 mod disk;
 mod eis;
 mod events;
+mod extension;
 mod foreign;
 mod gestures;
 mod glass;

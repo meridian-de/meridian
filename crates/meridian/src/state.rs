@@ -46,7 +46,6 @@ use smithay::{
         background_effect::BackgroundEffectState,
         commit_timing::CommitTimingManagerState,
         compositor::{CompositorClientState, CompositorState, SurfaceData},
-        content_type::ContentTypeState,
         fifo::FifoManagerState,
         output::OutputManagerState,
         presentation::Refresh,
@@ -614,7 +613,7 @@ impl State {
         crate::bell::create_global(&dh);
         BackgroundEffectState::new::<Self>(&dh);
         CommitTimingManagerState::unmanaged::<Self>(&dh);
-        ContentTypeState::new::<Self>(&dh);
+        crate::content_type::create_global(&dh);
         crate::seat::tablet::create_global(&dh);
         crate::security::create_global(&dh);
         crate::activation::create_global(&dh);
