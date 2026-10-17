@@ -31,11 +31,11 @@ use calloop::{
     ping::PingSource,
 };
 use libdisplay_info::info::Info;
+use meridian_kms::drm::node::{DrmNode, NodeType};
 use meridian_kms::{
     self as kms, Connector, Crtc, Flip as KmsFlip, Objects, Plane,
     drm::control::{ModeTypeFlags, PlaneType, connector, crtc, plane},
 };
-use smithay::backend::drm::{DrmNode, NodeType};
 use tracing::{info, warn};
 use wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind;
 use wayland_server::DisplayHandle;

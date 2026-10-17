@@ -1,6 +1,6 @@
 //! The selected window's title, drawn in a pill.
 
-use smithay::backend::allocator::Fourcc;
+use meridian_kms::drm::buffer::DrmFourcc;
 
 use crate::{
     geometry::{Logical, Size},
@@ -60,7 +60,7 @@ pub(crate) fn draw_title(title: &str, font: &str, [red, green, blue]: [f64; 3]) 
     Title {
         text: Pixels::new(
             data.to_vec(),
-            Fourcc::Argb8888 as u32,
+            DrmFourcc::Argb8888 as u32,
             (text_width, text_height),
             1,
         ),

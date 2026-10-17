@@ -17,10 +17,6 @@ use std::{
 };
 
 use meridian_vulkan::{self as vulkan, Region, Renderer, Texture, VulkanError};
-use smithay::backend::allocator::{
-    Buffer as _,
-    dmabuf::{Dmabuf, WeakDmabuf},
-};
 use tracing::warn;
 use wayland_server::{
     Resource,
@@ -35,7 +31,7 @@ use crate::{
         TraversalAction, is_sync_subsurface, with_states, with_surface_tree_downward,
         with_surface_tree_upward,
     },
-    dmabuf::dmabuf_of,
+    dmabuf::{Dmabuf, WeakDmabuf, dmabuf_of},
     geometry::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     outputs::Output,
     shm,
@@ -246,7 +242,7 @@ impl State {
                 if let Some((_, texture)) = self.imported.iter().find(|(kept, _)| *kept == weak) {
                     return Ok(Some(texture.clone()));
                 }
-                let texture = import(renderer, dmabuf)?;
+                let texture = crate::renderer::import_dmabuf(renderer, dmabuf, false)?;
                 self.imported.retain(|(kept, _)| !kept.is_gone());
                 if self.imported.len() >= KEPT_IMPORTS {
                     self.imported.remove(0);
@@ -264,9 +260,8 @@ fn kind_of(buffer: &WlBuffer) -> Option<(Kind, Size<i32, Buffer>, bool)> {
         return Some((Kind::Pixel(rgba), Size::from((1, 1)), rgba[3] < 1.0));
     }
     if let Some(dmabuf) = dmabuf_of(buffer) {
-        let alpha =
-            vulkan::format_of(dmabuf.format().code as u32).is_none_or(|format| format.alpha);
-        let size = crate::dmabuf::dmabuf_size(dmabuf);
+        let alpha = vulkan::format_of(dmabuf.format().fourcc).is_none_or(|format| format.alpha);
+        let size = dmabuf.size();
         return Some((Kind::Gpu(dmabuf.clone()), size, alpha));
     }
     let shm = shm::buffer_of(buffer)?;
@@ -350,28 +345,6 @@ fn copy_memory(
         }
         Err(error) => Err(error),
     }
-}
-
-fn import(renderer: &mut Renderer, dmabuf: &Dmabuf) -> Result<Texture, VulkanError> {
-    let planes: Vec<vulkan::Plane<'_>> = dmabuf
-        .handles()
-        .zip(dmabuf.offsets())
-        .zip(dmabuf.strides())
-        .map(|((fd, offset), stride)| vulkan::Plane { fd, offset, stride })
-        .collect();
-    let format = dmabuf.format();
-    let size = dmabuf.size();
-    renderer.import_dmabuf(
-        &vulkan::Dmabuf {
-            width: size.w.max(0) as u32,
-            height: size.h.max(0) as u32,
-            fourcc: format.code as u32,
-            modifier: format.modifier.into(),
-            planes: &planes,
-        },
-        dmabuf.y_inverted(),
-        false,
-    )
 }
 
 fn state_of(states: &SurfaceData) -> &RefCell<State> {

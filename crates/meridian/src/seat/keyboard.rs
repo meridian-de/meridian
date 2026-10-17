@@ -22,14 +22,13 @@ use wayland_server::{
     },
 };
 
-use crate::{dispatch::Requests, serial::Serial, state::State};
-
 pub use xkbcommon::xkb::{self, Keycode, Keysym};
 
 use super::{
     events::{InputTime, KeyState},
     serials,
 };
+use crate::{dispatch::Requests, serial::Serial, state::State};
 
 static KEYMAPS: AtomicU64 = AtomicU64::new(1);
 

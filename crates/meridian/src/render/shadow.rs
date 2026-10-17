@@ -6,8 +6,8 @@
 
 use std::{cell::RefCell, collections::HashMap};
 
+use meridian_kms::drm::buffer::DrmFourcc;
 use meridian_vulkan::{Renderer, Texture, VulkanError};
-use smithay::backend::allocator::Fourcc;
 
 use super::OutputElement;
 use crate::{
@@ -192,8 +192,8 @@ impl Baked {
         };
         // Half floats hold each layer's shape and blur, for what is left of
         // them to be no coarser than the byte the shadow ends as.
-        let shape = renderer::texture_of(renderer, Fourcc::Abgr16161616f, (side, side))?;
-        let across = renderer::texture_of(renderer, Fourcc::Abgr16161616f, (side, side))?;
+        let shape = renderer::texture_of(renderer, DrmFourcc::Abgr16161616f, (side, side))?;
+        let across = renderer::texture_of(renderer, DrmFourcc::Abgr16161616f, (side, side))?;
         let baked = renderer::texture(renderer, (side, side))?;
         scene::pass(renderer, &shadow_shape::SHADER, &placed, None, &shape)?;
         scene::pass(

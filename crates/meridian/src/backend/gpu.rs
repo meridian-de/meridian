@@ -2,29 +2,24 @@
 //! pictures of windows and the pixels of client buffers.
 
 use std::{
-    cell::RefCell, collections::HashMap, fs::OpenOptions, os::fd::OwnedFd, rc::Rc, time::Instant,
+    cell::RefCell,
+    collections::HashMap,
+    fs::{File, OpenOptions},
+    rc::Rc,
+    time::Instant,
 };
 
 use anyhow::{Context, anyhow};
+use gbm::BufferObjectFlags;
+use meridian_kms::drm::node::DrmNode;
+use meridian_kms::{Format, MOD_LINEAR, drm::buffer::DrmFourcc};
 use meridian_vulkan::{DmabufFormat, Ended, Renderer, Texture, VulkanError, vk};
-use smithay::{
-    backend::{
-        allocator::{
-            Allocator, Fourcc, Modifier,
-            dmabuf::{AsDmabuf, Dmabuf, WeakDmabuf},
-            format::FormatSet,
-            gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
-        },
-        drm::{DrmDeviceFd, DrmNode},
-    },
-    utils::DeviceFd,
-};
 use wayland_server::protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface};
 
 use crate::{
     capture::write_into,
     control::Image,
-    dmabuf::{Feedback, dmabuf_of},
+    dmabuf::{Dmabuf, Feedback, WeakDmabuf, dmabuf_of},
     geometry::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     outputs::Output,
     picking::{Pick, pixel_under},
@@ -46,7 +41,7 @@ use crate::{
 pub struct Gpu {
     pub renderer: Renderer,
     node: DrmNode,
-    allocator: Option<GbmAllocator<DrmDeviceFd>>,
+    allocator: Option<gbm::Device<File>>,
     pub assets: Assets,
     targets: HashMap<WeakDmabuf, Texture>,
 }
@@ -180,7 +175,7 @@ impl Gpu {
     }
 
     /// The formats the GPU draws into.
-    pub fn render_formats(&self) -> FormatSet {
+    pub fn render_formats(&self) -> Vec<Format> {
         renderer::dmabuf_formats(&self.renderer, true)
     }
 
@@ -264,13 +259,15 @@ impl Gpu {
     pub fn picture_buffer(&mut self, size: Size<i32, Logical>) -> Option<Dmabuf> {
         let width = u32::try_from(size.w).ok()?;
         let height = u32::try_from(size.h).ok()?;
-        self.allocator
-            .as_mut()?
-            .create_buffer(width, height, Fourcc::Argb8888, &[Modifier::Linear])
-            .map_err(anyhow::Error::from)
-            .and_then(|buffer| Ok(buffer.export()?))
-            .inspect_err(|error| tracing::warn!("no buffer for a picture of a window: {error}"))
-            .ok()
+        Dmabuf::allocate(
+            self.allocator.as_ref()?,
+            (width, height),
+            DrmFourcc::Argb8888 as u32,
+            &[MOD_LINEAR],
+            BufferObjectFlags::RENDERING,
+        )
+        .inspect_err(|error| tracing::warn!("no buffer for a picture of a window: {error}"))
+        .ok()
     }
 
     /// Draws a window as it is, titlebar and all, `size` large into
@@ -644,9 +641,9 @@ impl Gpu {
             .to_i32_round();
         // HDR in eight bits would band.
         let fourcc = if *target == Target::SDR {
-            Fourcc::Abgr8888
+            DrmFourcc::Abgr8888
         } else {
-            Fourcc::Abgr16161616f
+            DrmFourcc::Abgr16161616f
         };
         let texture = renderer::texture_of(&mut self.renderer, fourcc, (size.w, size.h))
             .inspect_err(|error| tracing::warn!("no texture for a picture of an output: {error}"))
@@ -761,7 +758,7 @@ fn largest_scale(shell: &Shell) -> f64 {
         .fold(1.0, f64::max)
 }
 
-fn allocator_on(node: DrmNode) -> anyhow::Result<GbmAllocator<DrmDeviceFd>> {
+fn allocator_on(node: DrmNode) -> anyhow::Result<gbm::Device<File>> {
     let path = node
         .dev_path()
         .ok_or_else(|| anyhow!("the render node has no path"))?;
@@ -770,9 +767,7 @@ fn allocator_on(node: DrmNode) -> anyhow::Result<GbmAllocator<DrmDeviceFd>> {
         .write(true)
         .open(&path)
         .with_context(|| format!("opening {}", path.display()))?;
-    let device = GbmDevice::new(DrmDeviceFd::new(DeviceFd::from(OwnedFd::from(file))))
-        .with_context(|| format!("allocating on {}", path.display()))?;
-    Ok(GbmAllocator::new(device, GbmBufferFlags::RENDERING))
+    gbm::Device::new(file).with_context(|| format!("allocating on {}", path.display()))
 }
 
 fn first_render_node() -> anyhow::Result<DrmNode> {

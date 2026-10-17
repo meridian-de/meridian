@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::backend::allocator::Fourcc;
+use meridian_kms::drm::buffer::DrmFourcc;
 
 use crate::{
     control::FrameNumbers,
@@ -311,7 +311,12 @@ fn draw_panel(text: &str, [red, green, blue]: [f64; 3], ids: PanelIds) -> Panel 
     surface.flush();
     let data = surface.data().expect("the only reference to the image");
     Panel {
-        text: Pixels::new(data.to_vec(), Fourcc::Argb8888 as u32, (width, height), 1),
+        text: Pixels::new(
+            data.to_vec(),
+            DrmFourcc::Argb8888 as u32,
+            (width, height),
+            1,
+        ),
         size: (width, height).into(),
         ids,
     }

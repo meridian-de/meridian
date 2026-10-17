@@ -6,15 +6,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub use cursor_icon::CursorIcon;
+use meridian_kms::drm::buffer::DrmFourcc;
+use tracing::warn;
+use wayland_server::protocol::wl_surface::WlSurface;
+
 use crate::{
     geometry::{Logical, Point},
     scene::Pixels,
 };
-
-pub use cursor_icon::CursorIcon;
-use smithay::backend::allocator::Fourcc;
-use tracing::warn;
-use wayland_server::protocol::wl_surface::WlSurface;
 
 /// How large the cursor is when nothing says otherwise.
 const SIZE: u32 = 24;
@@ -229,7 +229,7 @@ fn frames(images: &[xcursor::parser::Image], pixels: u32, scale: i32) -> Vec<Fra
             // of alpha, red, green and blue, the low byte first.
             buffer: Pixels::new(
                 image.pixels_rgba.clone(),
-                Fourcc::Argb8888 as u32,
+                DrmFourcc::Argb8888 as u32,
                 (image.width.cast_signed(), image.height.cast_signed()),
                 scale,
             ),
@@ -274,7 +274,7 @@ fn arrow(pixels: u32, scale: i32) -> Frame {
         .collect();
     Frame {
         // Cairo's premultiplied ARGB in native order, as on little-endian.
-        buffer: Pixels::new(rows, Fourcc::Argb8888 as u32, (side, side), scale),
+        buffer: Pixels::new(rows, DrmFourcc::Argb8888 as u32, (side, side), scale),
         hotspot: Point::from((1, 1)),
         delay: Duration::ZERO,
     }

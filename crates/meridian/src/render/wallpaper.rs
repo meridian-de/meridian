@@ -3,6 +3,7 @@
 
 use std::{cell::RefCell, sync::Arc};
 
+use meridian_kms::drm::buffer::DrmFourcc;
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 
 use super::{OutputElement, whole};
@@ -39,7 +40,7 @@ impl Uploaded {
         let (width, height) = (picture.width, picture.height);
         let straight = renderer.import_memory(
             &picture.pixels,
-            smithay::backend::allocator::Fourcc::Abgr8888 as u32,
+            DrmFourcc::Abgr8888 as u32,
             (width.max(0).cast_unsigned(), height.max(0).cast_unsigned()),
             width.max(0) as usize * 4,
             false,

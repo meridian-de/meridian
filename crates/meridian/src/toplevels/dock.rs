@@ -11,7 +11,6 @@ use std::{
     sync::Arc,
 };
 
-use smithay::backend::allocator::{Buffer, dmabuf::Dmabuf};
 use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
 use super::{
@@ -21,6 +20,7 @@ use super::{
 use crate::{
     control::Image,
     dispatch::{Binds, Requests},
+    dmabuf::Dmabuf,
     geometry::{Logical, Rectangle, Size},
     protocols::{
         window_boxes::{
@@ -244,8 +244,7 @@ impl State {
     }
 
     fn draw_live_picture(&mut self, window_icon: &mut WindowIcon, size: Size<i32, Logical>) {
-        let fits =
-            |dmabuf: &Dmabuf| (dmabuf.width(), dmabuf.height()) == (size.w as u32, size.h as u32);
+        let fits = |dmabuf: &Dmabuf| dmabuf.size() == Size::new(size.w, size.h);
         window_icon.live.retain(|buffer| fits(&buffer.dmabuf));
         let free = match window_icon.live.iter().position(|buffer| !buffer.held) {
             Some(free) => free,
@@ -306,25 +305,20 @@ fn picture_size(window: &Window) -> Size<i32, Logical> {
 }
 
 fn give_buffer(resource: &MeridianWindowIconV1, index: u32, dmabuf: &Dmabuf) {
-    let (Some(fd), Some(stride), Some(offset)) = (
-        dmabuf.handles().next(),
-        dmabuf.strides().next(),
-        dmabuf.offsets().next(),
-    ) else {
+    let Some(plane) = dmabuf.planes().first() else {
         return;
     };
-    let format = dmabuf.format();
-    let modifier = u64::from(format.modifier);
+    let (format, size) = (dmabuf.format(), dmabuf.size());
     resource.picture_buffer(
         index,
-        fd,
-        dmabuf.width(),
-        dmabuf.height(),
-        format.code as u32,
-        (modifier >> 32) as u32,
-        modifier as u32,
-        stride,
-        offset,
+        plane.fd.as_fd(),
+        size.w.cast_unsigned(),
+        size.h.cast_unsigned(),
+        format.fourcc,
+        (format.modifier >> 32) as u32,
+        format.modifier as u32,
+        plane.stride,
+        plane.offset,
     );
 }
 

@@ -1,13 +1,14 @@
 //! The renderer outputs are drawn with, Vulkan, and the compositor's
 //! shaders on it.
 
+use std::os::fd::AsFd;
+
+use meridian_kms::{Format, drm::buffer::DrmFourcc};
 use meridian_vulkan::{self as vulkan, Region, Renderer, Texture, VulkanError, vk};
-use smithay::backend::allocator::{
-    Buffer as _, Format, Fourcc, Modifier, dmabuf::Dmabuf, format::FormatSet,
-};
 
 use crate::{
     control::Image,
+    dmabuf::Dmabuf,
     geometry::{Physical, Rectangle},
 };
 
@@ -33,7 +34,7 @@ pub fn open(node: u64, validate: bool) -> Result<Renderer, VulkanError> {
 
 /// The formats and modifiers of dmabufs the GPU draws from, or with
 /// `drawn` into.
-pub fn dmabuf_formats(renderer: &Renderer, drawn: bool) -> FormatSet {
+pub fn dmabuf_formats(renderer: &Renderer, drawn: bool) -> Vec<Format> {
     let usage = if drawn {
         vk::ImageUsageFlags::COLOR_ATTACHMENT
     } else {
@@ -42,11 +43,9 @@ pub fn dmabuf_formats(renderer: &Renderer, drawn: bool) -> FormatSet {
     renderer
         .dmabuf_formats(usage)
         .into_iter()
-        .filter_map(|format| {
-            Some(Format {
-                code: Fourcc::try_from(format.fourcc).ok()?,
-                modifier: Modifier::from(format.modifier),
-            })
+        .map(|format| Format {
+            fourcc: format.fourcc,
+            modifier: format.modifier,
         })
         .collect()
 }
@@ -61,10 +60,13 @@ pub fn import_dmabuf(
     target: bool,
 ) -> Result<Texture, VulkanError> {
     let planes: Vec<vulkan::Plane<'_>> = dmabuf
-        .handles()
-        .zip(dmabuf.offsets())
-        .zip(dmabuf.strides())
-        .map(|((fd, offset), stride)| vulkan::Plane { fd, offset, stride })
+        .planes()
+        .iter()
+        .map(|plane| vulkan::Plane {
+            fd: plane.fd.as_fd(),
+            offset: plane.offset,
+            stride: plane.stride,
+        })
         .collect();
     let format = dmabuf.format();
     let size = dmabuf.size();
@@ -72,8 +74,8 @@ pub fn import_dmabuf(
         &vulkan::Dmabuf {
             width: size.w.max(0).cast_unsigned(),
             height: size.h.max(0).cast_unsigned(),
-            fourcc: format.code as u32,
-            modifier: format.modifier.into(),
+            fourcc: format.fourcc,
+            modifier: format.modifier,
             planes: &planes,
         },
         dmabuf.y_inverted(),
@@ -89,7 +91,7 @@ pub fn texture(
     renderer: &mut Renderer,
     (width, height): (i32, i32),
 ) -> Result<Texture, VulkanError> {
-    texture_of(renderer, Fourcc::Abgr8888, (width, height))
+    texture_of(renderer, DrmFourcc::Abgr8888, (width, height))
 }
 
 /// A texture of the GPU's own, `size` large, in `fourcc`.
@@ -98,7 +100,7 @@ pub fn texture(
 /// When the GPU has no memory for it.
 pub fn texture_of(
     renderer: &mut Renderer,
-    fourcc: Fourcc,
+    fourcc: DrmFourcc,
     (width, height): (i32, i32),
 ) -> Result<Texture, VulkanError> {
     renderer.create_texture(

@@ -5,8 +5,9 @@
 
 use std::time::Instant;
 
-use crate::geometry::{Logical, Point, Rectangle};
 pub use meridian_motion::{Animated, Spring};
+
+use crate::geometry::{Logical, Point, Rectangle};
 
 const DOCKED: f64 = 0.2;
 const DIALOG_ZOOM: f64 = 0.95;

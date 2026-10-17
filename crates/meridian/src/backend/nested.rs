@@ -1,22 +1,12 @@
 //! Outputs that are windows of another compositor, the host: drawn on the
 //! GPU into buffers the host is handed, with the input it sends them.
 
-use std::{collections::HashMap, fs::OpenOptions, io, os::fd::OwnedFd, time::Instant};
+use std::{collections::HashMap, fs::OpenOptions, io, os::fd::AsFd, time::Instant};
 
 use anyhow::{Context, anyhow};
 use calloop::{Interest, LoopHandle, Mode as Trigger, PostAction, generic::Generic};
+use meridian_kms::{Format, drm::buffer::DrmFourcc};
 use meridian_vulkan::Texture;
-use smithay::{
-    backend::{
-        allocator::{
-            Buffer, Format, Fourcc, Modifier, Slot, Swapchain,
-            dmabuf::{AsDmabuf, Dmabuf},
-            gbm::{GbmAllocator, GbmBuffer, GbmBufferFlags, GbmDevice},
-        },
-        drm::DrmDeviceFd,
-    },
-    utils::DeviceFd,
-};
 use tracing::{info, warn};
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
@@ -53,11 +43,13 @@ use wayland_protocols::{
     },
 };
 
+use self::buffers::{Allocation, Buffers};
 use super::{
     Backend,
     gpu::{Capture, Gpu},
 };
 use crate::{
+    dmabuf::Dmabuf,
     geometry::{Logical, Physical, Point, Size, Transform},
     keyboard::KeyOrigin,
     outputs::{Change, Mode, Output, PhysicalProperties, Setting, Subpixel},
@@ -73,19 +65,19 @@ use crate::{
     state::{Shell, State},
 };
 
+mod buffers;
+
 const DEFAULT_SIZE: (i32, i32) = (1280, 720);
 const REFRESH_MILLIHERTZ: i32 = 60_000;
 
-const COLOR_FORMATS: [Fourcc; 2] = [Fourcc::Argb8888, Fourcc::Xrgb8888];
+const COLOR_FORMATS: [DrmFourcc; 2] = [DrmFourcc::Argb8888, DrmFourcc::Xrgb8888];
 
 pub struct Nested {
     pub gpu: Gpu,
     connection: Connection,
     queue: EventQueue<Host>,
     host: Host,
-    allocator: GbmAllocator<DrmDeviceFd>,
-    format: Fourcc,
-    modifiers: Vec<Modifier>,
+    allocation: Allocation,
     screens: Vec<Screen>,
     made: u32,
 }
@@ -97,9 +89,8 @@ struct Screen {
     xdg_surface: XdgSurface,
     toplevel: XdgToplevel,
     decoration: Option<ZxdgToplevelDecorationV1>,
-    swapchain: Swapchain<GbmAllocator<DrmDeviceFd>>,
+    buffers: Buffers,
     damage: Tracker<Texture>,
-    held: Vec<Slot<GbmBuffer>>,
     /// The host has said how the window is to be, so it may be drawn.
     configured: bool,
     queued: bool,
@@ -192,18 +183,18 @@ impl Nested {
             .write(true)
             .open(&path)
             .with_context(|| format!("opening {}", path.display()))?;
-        let gbm = GbmDevice::new(DrmDeviceFd::new(DeviceFd::from(OwnedFd::from(file))))
-            .context("allocating on the GPU")?;
+        let device = gbm::Device::new(file).context("allocating on the GPU")?;
         let rendered = gpu.render_formats();
         let (format, modifiers) = COLOR_FORMATS
             .into_iter()
             .find_map(|code| {
-                let modifiers: Vec<Modifier> = host
+                let fourcc = code as u32;
+                let modifiers: Vec<u64> = host
                     .formats
                     .iter()
-                    .filter(|&&(format, _)| format == code as u32)
-                    .map(|&(_, modifier)| Modifier::from(modifier))
-                    .filter(|&modifier| rendered.contains(&Format { code, modifier }))
+                    .filter(|&&(format, _)| format == fourcc)
+                    .map(|&(_, modifier)| modifier)
+                    .filter(|&modifier| rendered.contains(&Format { fourcc, modifier }))
                     .collect();
                 (!modifiers.is_empty()).then_some((code, modifiers))
             })
@@ -230,9 +221,11 @@ impl Nested {
             connection,
             queue,
             host,
-            allocator: GbmAllocator::new(gbm, GbmBufferFlags::RENDERING),
-            format,
-            modifiers,
+            allocation: Allocation {
+                device,
+                fourcc: format as u32,
+                modifiers,
+            },
             screens: Vec::new(),
             made: 0,
         })
@@ -285,14 +278,7 @@ impl Nested {
             xdg_surface,
             toplevel,
             decoration,
-            swapchain: Swapchain::new(
-                self.allocator.clone(),
-                size.w.unsigned_abs(),
-                size.h.unsigned_abs(),
-                self.format,
-                self.modifiers.clone(),
-            ),
-            held: Vec::new(),
+            buffers: Buffers::new((size.w.unsigned_abs(), size.h.unsigned_abs())),
             configured: false,
             queued: false,
             captures: Vec::new(),
@@ -317,8 +303,8 @@ impl Nested {
             .ok_or_else(|| anyhow!("{} is gone", output.name()))?;
         output.add_mode(mode);
         screen
-            .swapchain
-            .resize(mode.size.w.unsigned_abs(), mode.size.h.unsigned_abs());
+            .buffers
+            .resize((mode.size.w.unsigned_abs(), mode.size.h.unsigned_abs()));
         Ok(())
     }
 
@@ -363,7 +349,13 @@ impl Nested {
             let clear = shell.desktop.look.wallpaper.primary;
             if screen.configured
                 && !screen.queued
-                && screen.draw(&mut self.gpu, &self.host, painted.elements.clone(), clear)
+                && screen.draw(
+                    &mut self.gpu,
+                    &self.host,
+                    &self.allocation,
+                    painted.elements.clone(),
+                    clear,
+                )
             {
                 changed.push(screen.output.clone());
             }
@@ -413,33 +405,23 @@ impl Screen {
         &mut self,
         gpu: &mut Gpu,
         host: &Host,
+        allocation: &Allocation,
         elements: Vec<OutputElement>,
         clear: [f32; 4],
     ) -> bool {
-        let slot = match self.swapchain.acquire() {
-            Ok(Some(slot)) => slot,
+        let (index, age) = match self
+            .buffers
+            .acquire(allocation, |dmabuf| host.buffer(dmabuf))
+        {
+            Ok(Some(acquired)) => acquired,
             Ok(None) => return false,
             Err(error) => {
                 warn!("no buffer to draw {} into: {error}", self.output.name());
                 return false;
             }
         };
-        let dmabuf = match slot.export() {
-            Ok(dmabuf) => dmabuf,
-            Err(error) => {
-                warn!(
-                    "the buffer of {} cannot be shared: {error}",
-                    self.output.name()
-                );
-                return false;
-            }
-        };
-        slot.userdata()
-            .insert_if_missing(|| HostBuffer(host.buffer(&dmabuf)));
-        let Some(HostBuffer(buffer)) = slot.userdata().get::<HostBuffer>() else {
-            return false;
-        };
-        let target = match gpu.target(&dmabuf) {
+        let slot = self.buffers.slot(index);
+        let target = match gpu.target(&slot.dmabuf) {
             Ok(target) => target,
             Err(error) => {
                 warn!("{} cannot be drawn into: {error}", self.output.name());
@@ -450,9 +432,7 @@ impl Screen {
         let (width, height) = target.size();
         let size =
             transform.transform_size(Size::from((width.cast_signed(), height.cast_signed())));
-        let drawn = self
-            .damage
-            .frame(elements, size, usize::from(slot.age()), clear);
+        let drawn = self.damage.frame(elements, size, age, clear);
         if drawn.is_empty() {
             return false;
         }
@@ -470,25 +450,16 @@ impl Screen {
             self.damage.reset();
             return false;
         }
-        self.surface.attach(Some(buffer), 0, 0);
+        self.surface.attach(Some(&slot.buffer), 0, 0);
         for rect in damage {
             self.surface
                 .damage_buffer(rect.loc.x, rect.loc.y, rect.size.w, rect.size.h);
         }
         self.surface.frame(&host.queue, self.id);
         self.surface.commit();
-        self.swapchain.submitted(&slot);
-        self.held.push(slot);
+        self.buffers.committed(index);
         self.queued = true;
         true
-    }
-}
-
-struct HostBuffer(WlBuffer);
-
-impl Drop for HostBuffer {
-    fn drop(&mut self) {
-        self.0.destroy();
     }
 }
 
@@ -536,18 +507,23 @@ impl Host {
 
     fn buffer(&self, dmabuf: &Dmabuf) -> WlBuffer {
         let params = self.dmabuf.create_params(&self.queue, ());
-        let modifier = u64::from(dmabuf.format().modifier);
-        let (high, low) = ((modifier >> 32) as u32, modifier as u32);
-        for (plane, ((fd, offset), stride)) in
-            (0..).zip(dmabuf.handles().zip(dmabuf.offsets()).zip(dmabuf.strides()))
-        {
-            params.add(fd, plane, offset, stride, high, low);
+        let format = dmabuf.format();
+        let (high, low) = ((format.modifier >> 32) as u32, format.modifier as u32);
+        for (index, plane) in (0..).zip(dmabuf.planes()) {
+            params.add(
+                plane.fd.as_fd(),
+                index,
+                plane.offset,
+                plane.stride,
+                high,
+                low,
+            );
         }
         let size = dmabuf.size();
         let buffer = params.create_immed(
             size.w,
             size.h,
-            dmabuf.format().code as u32,
+            format.fourcc,
             zwp_linux_buffer_params_v1::Flags::empty(),
             &self.queue,
             (),
@@ -613,11 +589,7 @@ impl State {
             Said::Released(buffer) => {
                 if let Some(nested) = self.nested() {
                     for screen in &mut nested.screens {
-                        screen.held.retain(|slot| {
-                            slot.userdata()
-                                .get::<HostBuffer>()
-                                .is_none_or(|HostBuffer(held)| *held != buffer)
-                        });
+                        screen.buffers.released(&buffer);
                     }
                 }
             }

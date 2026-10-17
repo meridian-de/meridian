@@ -11,10 +11,6 @@ use std::{
 
 use meridian_vulkan::DmabufFormat;
 use rustix::fs::{MemfdFlags, SealFlags, SeekFrom, fcntl_add_seals, memfd_create, seek};
-use smithay::backend::allocator::{
-    Fourcc, Modifier,
-    dmabuf::{Dmabuf, DmabufFlags},
-};
 use wayland_protocols::wp::linux_dmabuf::zv1::server::{
     zwp_linux_buffer_params_v1::{self, Flags, ZwpLinuxBufferParamsV1},
     zwp_linux_dmabuf_feedback_v1::{self, TrancheFlags, ZwpLinuxDmabufFeedbackV1},
@@ -25,13 +21,16 @@ use wayland_server::{
     protocol::wl_buffer::{self, WlBuffer},
 };
 
+pub use self::buffer::{Dmabuf, Plane as DmabufPlane, WeakDmabuf, Written};
 use crate::{
     buffers::Refused,
     compositor::{SurfaceData, with_states},
     dispatch::{Binds, Requests},
-    geometry::{Buffer, Size},
+    geometry::Size,
     state::State,
 };
+
+mod buffer;
 
 const VERSION: u32 = 6;
 const SAMPLING_SINCE: u32 = 6;
@@ -256,12 +255,6 @@ pub fn dmabuf_of(buffer: &WlBuffer) -> Option<&Dmabuf> {
     buffer.data::<GpuBuffer>().map(|buffer| &buffer.0)
 }
 
-/// The size of `dmabuf`'s first plane.
-pub fn dmabuf_size(dmabuf: &Dmabuf) -> Size<i32, Buffer> {
-    let size = smithay::backend::allocator::Buffer::size(dmabuf);
-    Size::new(size.w, size.h)
-}
-
 impl Requests<WlBuffer> for GpuBuffer {
     fn request(
         &self,
@@ -310,8 +303,7 @@ impl Binds<ZwpLinuxDmabufV1> for Offered {
                     format.modifier as u32,
                 );
             // Without modifiers, a client's buffers are linear.
-            } else if format.modifier == u64::from(Modifier::Linear)
-                && !told.contains(&format.fourcc)
+            } else if format.modifier == meridian_kms::MOD_LINEAR && !told.contains(&format.fourcc)
             {
                 factory.format(format.fourcc);
                 told.push(format.fourcc);
@@ -467,12 +459,9 @@ impl Params {
         let Some(modifier) = planes.first().map(|plane| plane.modifier) else {
             return Err((Error::Incomplete, "no planes".to_owned()));
         };
-        let code = Fourcc::try_from(format)
-            .ok()
-            .filter(|_| self.formats.iter().any(|offered| offered.fourcc == format));
-        let Some(code) = code else {
+        if !self.formats.iter().any(|offered| offered.fourcc == format) {
             return Err((Error::InvalidFormat, format!("format {format:#010x}")));
-        };
+        }
         let layout = self
             .formats
             .iter()
@@ -500,20 +489,23 @@ impl Params {
             WEnum::Value(flags) if !flags.contains(Flags::Interlaced) => flags,
             _ => return Ok(None),
         };
-        let mut dmabuf = Dmabuf::builder(
-            (width, height),
-            code,
-            Modifier::from(modifier),
-            if flags.contains(Flags::YInvert) {
-                DmabufFlags::Y_INVERT
-            } else {
-                DmabufFlags::empty()
+        let planes = planes
+            .into_iter()
+            .map(|plane| DmabufPlane {
+                fd: plane.fd,
+                offset: plane.offset,
+                stride: plane.stride,
+            })
+            .collect();
+        Ok(Dmabuf::new(
+            Size::new(width, height),
+            meridian_kms::Format {
+                fourcc: format,
+                modifier,
             },
-        );
-        for plane in planes {
-            dmabuf.add_plane(plane.fd, plane.offset, plane.stride);
-        }
-        Ok(dmabuf.build())
+            flags.contains(Flags::YInvert),
+            planes,
+        ))
     }
 }
 

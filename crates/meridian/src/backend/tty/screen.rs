@@ -14,11 +14,6 @@ use meridian_kms::{
     drm::control::{Mode, framebuffer},
 };
 use meridian_vulkan::{self as vulkan, Texture};
-use smithay::backend::allocator::{
-    Buffer as _, Fourcc, Modifier,
-    dmabuf::{Dmabuf, WeakDmabuf},
-    format::FormatSet,
-};
 use tracing::warn;
 
 use super::{
@@ -34,7 +29,7 @@ use super::{
 };
 use crate::{
     color::Description,
-    dmabuf::Feedback,
+    dmabuf::{Dmabuf, Feedback, WeakDmabuf},
     geometry::{Buffer, Physical, Point, Rectangle, Size, Transform},
     outputs::{Output, gamma::Ramps},
     presentation::{Presented, Refresh},
@@ -154,16 +149,14 @@ impl Scanned {
         let (this, that) = (&self.held.dmabuf, &other.held.dmabuf);
         self.size == other.size
             && this.format() == that.format()
-            && this.strides().eq(that.strides())
-            && this.offsets().eq(that.offsets())
-    }
-}
-
-fn format_of(dmabuf: &Dmabuf) -> Format {
-    let format = dmabuf.format();
-    Format {
-        fourcc: format.code as u32,
-        modifier: format.modifier.into(),
+            && this
+                .planes()
+                .iter()
+                .map(|plane| (plane.offset, plane.stride))
+                .eq(that
+                    .planes()
+                    .iter()
+                    .map(|plane| (plane.offset, plane.stride)))
     }
 }
 
@@ -694,7 +687,7 @@ impl Screen {
         };
         let dmabuf = &element.held.as_ref()?.dmabuf;
         let format = dmabuf.format();
-        let opaque = OPAQUE_FOURCCS.contains(&(format.code as u32))
+        let opaque = OPAQUE_FOURCCS.contains(&format.fourcc)
             || element
                 .opaque
                 .iter()
@@ -704,13 +697,10 @@ impl Screen {
             && element.clip.is_none_or(|clip| clip.contains_rect(whole))
             && sampled.transform == Transform::Normal
             && !dmabuf.y_inverted()
-            && crate::dmabuf::dmabuf_size(dmabuf) == size
+            && dmabuf.size() == size
             && sampled.src == Rectangle::from_size(size.to_f64())
             && opaque
-            && self.plane.takes(Format {
-                fourcc: format.code as u32,
-                modifier: format.modifier.into(),
-            })
+            && self.plane.takes(format)
             && !self.unscannable.iter().any(|weak| *weak == dmabuf.weak());
         shown.then_some(element)
     }
@@ -760,7 +750,7 @@ impl Screen {
             && !signal_changed
             && !cursor_changed
             && !overlays_changed
-            && self.plane.flips_at_once(format_of(&dmabuf))
+            && self.plane.flips_at_once(dmabuf.format())
             && match (&primary, &self.direct_shown) {
                 (Primary::Client(next), Some(shown)) => next.laid_out_as(shown),
                 _ => false,
@@ -899,7 +889,7 @@ impl Screen {
             return false;
         };
         let format = held.dmabuf.format();
-        let opaque = OPAQUE_FOURCCS.contains(&(format.code as u32))
+        let opaque = OPAQUE_FOURCCS.contains(&format.fourcc)
             || element
                 .opaque
                 .iter()
@@ -932,10 +922,7 @@ impl Screen {
         Some(OnPlane {
             id: element.id,
             framebuffer,
-            format: Format {
-                fourcc: format.code as u32,
-                modifier: format.modifier.into(),
-            },
+            format,
             src: [
                 fixed(src.loc.x),
                 fixed(src.loc.y),
@@ -955,17 +942,20 @@ impl Screen {
             return Some(Rc::clone(framebuffer));
         }
         let planes: Vec<DmabufPlane<'_>> = dmabuf
-            .handles()
-            .zip(dmabuf.offsets())
-            .zip(dmabuf.strides())
-            .map(|((fd, offset), stride)| DmabufPlane { fd, offset, stride })
+            .planes()
+            .iter()
+            .map(|plane| DmabufPlane {
+                fd: plane.fd.as_fd(),
+                offset: plane.offset,
+                stride: plane.stride,
+            })
             .collect();
         let size = dmabuf.size();
         let format = dmabuf.format();
         let made = device.framebuffer(
             (size.w.cast_unsigned(), size.h.cast_unsigned()),
-            format.code as u32,
-            format.modifier.into(),
+            format.fourcc,
+            format.modifier,
             &planes,
         );
         match made {
@@ -1456,13 +1446,8 @@ impl Screen {
     }
 }
 
-fn renders(drawn: &FormatSet, format: Format) -> bool {
-    Fourcc::try_from(format.fourcc).is_ok_and(|code| {
-        drawn.contains(&smithay::backend::allocator::Format {
-            code,
-            modifier: Modifier::from(format.modifier),
-        })
-    })
+fn renders(drawn: &[Format], format: Format) -> bool {
+    drawn.contains(&format)
 }
 
 fn import_all(gpu: &mut Gpu, swapchain: &Swapchain) -> anyhow::Result<Vec<Option<Texture>>> {

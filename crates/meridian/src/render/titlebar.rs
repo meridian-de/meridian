@@ -12,8 +12,8 @@ use std::{
 
 use calloop::ping::Ping;
 use gdk_pixbuf::Pixbuf;
+use meridian_kms::drm::buffer::DrmFourcc;
 use meridian_vulkan::{Renderer, Texture};
-use smithay::backend::allocator::Fourcc;
 use tracing::warn;
 
 use super::{OutputElement, rounded::unit_space};
@@ -119,7 +119,7 @@ impl ButtonIcons {
                 renderer
                     .import_memory(
                         &coverage.bytes,
-                        Fourcc::Abgr8888 as u32,
+                        DrmFourcc::Abgr8888 as u32,
                         (coverage.width, coverage.height),
                         coverage.width as usize * 4,
                         false,

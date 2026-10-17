@@ -27,8 +27,8 @@ use crate::{
     window::{Window, WindowId},
 };
 use calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic};
+use meridian_kms::drm::buffer::DrmFourcc;
 use meridian_vulkan::Ended;
-use smithay::backend::allocator::{Buffer as _, Fourcc, Modifier};
 use tracing::warn;
 use wayland_protocols::ext::image_copy_capture::v1::server::{
     ext_image_copy_capture_cursor_session_v1::ExtImageCopyCaptureCursorSessionV1,
@@ -58,14 +58,14 @@ struct Geometry {
 struct Constraints {
     size: Size<i32, BufferCoords>,
     device: libc::dev_t,
-    dmabuf: Vec<(Fourcc, Vec<Modifier>)>,
+    dmabuf: Vec<(DrmFourcc, Vec<u64>)>,
 }
 
 /// The formats a buffer in memory may have, with and without alpha, as
 /// `wl_shm` and DRM name them.
-const SHM_FORMATS: [(wl_shm::Format, Fourcc); 2] = [
-    (wl_shm::Format::Argb8888, Fourcc::Argb8888),
-    (wl_shm::Format::Xrgb8888, Fourcc::Xrgb8888),
+const SHM_FORMATS: [(wl_shm::Format, DrmFourcc); 2] = [
+    (wl_shm::Format::Argb8888, DrmFourcc::Argb8888),
+    (wl_shm::Format::Xrgb8888, DrmFourcc::Xrgb8888),
 ];
 
 #[derive(Debug)]
@@ -226,12 +226,12 @@ fn buffer_size(size: Size<i32, Physical>) -> Size<i32, BufferCoords> {
 
 fn constraints(size: Size<i32, Physical>, gpu: &Gpu) -> Constraints {
     let formats = gpu.render_formats();
-    let dmabuf = [Fourcc::Argb8888, Fourcc::Xrgb8888]
+    let dmabuf = [DrmFourcc::Argb8888, DrmFourcc::Xrgb8888]
         .into_iter()
         .filter_map(|code| {
-            let modifiers: Vec<Modifier> = formats
+            let modifiers: Vec<u64> = formats
                 .iter()
-                .filter(|format| format.code == code)
+                .filter(|format| format.fourcc == code as u32)
                 .map(|format| format.modifier)
                 .collect();
             (!modifiers.is_empty()).then_some((code, modifiers))
@@ -254,7 +254,7 @@ fn tell(session: &ExtImageCopyCaptureSessionV1, told: &Constraints) {
         for (code, modifiers) in &told.dmabuf {
             let modifiers = modifiers
                 .iter()
-                .flat_map(|&modifier| u64::from(modifier).to_ne_bytes())
+                .flat_map(|modifier| modifier.to_ne_bytes())
                 .collect();
             session.dmabuf_format(*code as u32, modifiers);
         }
@@ -271,9 +271,9 @@ fn fits(buffer: &WlBuffer, told: &Constraints) -> bool {
     }
     if let Some(dmabuf) = dmabuf_of(buffer) {
         let format = dmabuf.format();
-        return crate::dmabuf::dmabuf_size(dmabuf) == told.size
+        return dmabuf.size() == told.size
             && told.dmabuf.iter().any(|(code, modifiers)| {
-                *code == format.code && modifiers.contains(&format.modifier)
+                *code as u32 == format.fourcc && modifiers.contains(&format.modifier)
             });
     }
     false

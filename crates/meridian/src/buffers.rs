@@ -6,9 +6,7 @@
 
 use std::os::fd::OwnedFd;
 
-use calloop::{EventSource, Interest};
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use smithay::backend::allocator::dmabuf::{Dmabuf, DmabufSource};
+use calloop::EventSource;
 use wayland_server::{
     Client, DataInit, DisplayHandle, Resource,
     protocol::{
@@ -24,7 +22,7 @@ use crate::{
         add_pre_commit_hook, with_states,
     },
     dispatch::Requests,
-    dmabuf::{self, dmabuf_of},
+    dmabuf::{self, Dmabuf, Written, dmabuf_of},
     geometry::{Buffer, Size},
     state::State,
     syncobj,
@@ -67,7 +65,7 @@ pub fn dimensions(buffer: &WlBuffer) -> Option<Size<i32, Buffer>> {
         return Some(shm.size());
     }
     if let Some(dmabuf) = dmabuf_of(buffer) {
-        return Some(crate::dmabuf::dmabuf_size(dmabuf));
+        return Some(dmabuf.size());
     }
     crate::single_pixel::pixel_of(buffer).map(|_| Size::from((1, 1)))
 }
@@ -76,11 +74,7 @@ struct Unwritten(Dmabuf);
 
 impl Blocker for Unwritten {
     fn state(&self) -> BlockerState {
-        let written = self.0.handles().all(|plane| {
-            let mut fds = [PollFd::new(&plane, PollFlags::IN)];
-            matches!(poll(&mut fds, Some(&Timespec::default())), Ok(1))
-        });
-        if written {
+        if self.0.written() {
             BlockerState::Released
         } else {
             BlockerState::Pending
@@ -108,7 +102,7 @@ impl State {
             if let Some(client) = surface.client()
                 && let Some(dmabuf) = buffer.as_ref().and_then(dmabuf_of)
                 // Drawn already, it is taken at once.
-                && let Ok(source) = DmabufSource::new(dmabuf.clone(), Interest::READ)
+                && let Some(source) = Written::new(dmabuf)
             {
                 state.block_until(surface, client, source, Unwritten(dmabuf.clone()));
             }

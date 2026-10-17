@@ -2,8 +2,8 @@
 //! each pass spreading every texel over its neighbors, so that each halving
 //! about doubles how far the blur reaches.
 
+use meridian_kms::drm::buffer::DrmFourcc;
 use meridian_vulkan::{Renderer, Texture, VulkanError};
-use smithay::backend::allocator::Fourcc;
 
 use crate::{
     geometry::{Physical, Rectangle, Size},
@@ -53,7 +53,7 @@ impl Chain {
     ) -> Result<Self, VulkanError> {
         let mut texture = |level| {
             let size = halved(size, level);
-            renderer::texture_of(renderer, Fourcc::Abgr16161616f, (size.w, size.h))
+            renderer::texture_of(renderer, DrmFourcc::Abgr16161616f, (size.w, size.h))
         };
         let down = (1..=halvings).map(&mut texture).collect::<Result<_, _>>()?;
         let up = (u32::from(!whole)..halvings)

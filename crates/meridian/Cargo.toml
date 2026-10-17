@@ -17,6 +17,7 @@ clap = { version = "4.6", features = ["derive"] }
 clap_complete = { version = "4.6.9", features = ["unstable-dynamic"] }
 clap_complete_nushell = "4.6"
 cursor-icon = "1.2"
+gbm.workspace = true
 gdk-pixbuf = "0.22"
 gio.workspace = true
 drm-ffi.workspace = true
@@ -68,7 +69,6 @@ features = [
 ]
 
 [dev-dependencies]
-gbm.workspace = true
 meridian-testing.workspace = true
 rustix = { workspace = true, features = ["event", "time"] }
 tempfile.workspace = true

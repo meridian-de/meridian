@@ -1,7 +1,7 @@
 //! The header bar Meridian draws over windows it decorates, after libadwaita's:
 //! how it is laid out and painted, and where its buttons are.
 
-use smithay::backend::allocator::Fourcc;
+use meridian_kms::drm::buffer::DrmFourcc;
 
 use crate::{
     geometry::{Logical, Point, Rectangle, Size},
@@ -307,7 +307,7 @@ fn write(written: &Written, (left, middle): (f64, f64)) -> Option<Title> {
     // little-endian machines.
     let buffer = Pixels::new(
         data.to_vec(),
-        Fourcc::Argb8888 as u32,
+        DrmFourcc::Argb8888 as u32,
         (width * scale, height * scale),
         scale,
     );
