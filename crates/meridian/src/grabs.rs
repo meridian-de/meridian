@@ -1,9 +1,7 @@
 //! The pointer held by the compositor while it moves or resizes a window.
 
-use smithay::{
-    reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::ResizeEdge,
-    utils::{Logical, Point, Rectangle, Size},
-};
+use smithay::utils::{Logical, Point, Rectangle, Size};
+use wayland_protocols::xdg::shell::server::xdg_toplevel::ResizeEdge;
 
 use crate::{cursor::CursorIcon, state::State, window::WindowId};
 

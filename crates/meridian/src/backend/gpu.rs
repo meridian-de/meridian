@@ -17,9 +17,9 @@ use smithay::{
         },
         drm::{DrmDeviceFd, DrmNode},
     },
-    reexports::wayland_server::protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
     utils::{DeviceFd, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
 };
+use wayland_server::protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface};
 
 use crate::{
     capture::write_into,

@@ -17,17 +17,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::{
-    reexports::{
-        calloop::{
-            RegistrationToken,
-            timer::{TimeoutAction, Timer},
-        },
-        wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor,
-        wayland_server::Resource,
-    },
-    utils::Point,
+use calloop::{
+    RegistrationToken,
+    timer::{TimeoutAction, Timer},
 };
+use smithay::utils::Point;
+use wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor;
+use wayland_server::Resource;
 
 use crate::{
     animation::{Kind, Spring},

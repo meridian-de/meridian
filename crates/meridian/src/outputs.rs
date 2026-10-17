@@ -10,15 +10,11 @@ mod xdg_output;
 
 use std::time::{Duration, Instant};
 
-use smithay::{
-    reexports::{
-        calloop::timer::{TimeoutAction, Timer},
-        wayland_protocols::wp::content_type::v1::server::wp_content_type_v1::Type,
-        wayland_server::protocol::wl_output::Transform as WlTransform,
-    },
-    utils::{Logical, Physical, Point, Rectangle, Size, Transform},
-};
+use calloop::timer::{TimeoutAction, Timer};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Size, Transform};
 use tracing::info;
+use wayland_protocols::wp::content_type::v1::server::wp_content_type_v1::Type;
+use wayland_server::protocol::wl_output::Transform as WlTransform;
 
 pub use self::{
     output::{Mode, Output, PhysicalProperties, Subpixel, WeakOutput},

@@ -2,7 +2,7 @@
 //! up, and scrolling.
 
 use rustix::time::{ClockId, clock_gettime};
-use smithay::reexports::wayland_server::protocol::wl_pointer;
+use wayland_server::protocol::wl_pointer;
 
 /// When input happened, on the monotonic clock libinput and libei stamp
 /// their events with.

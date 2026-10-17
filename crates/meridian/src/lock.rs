@@ -9,19 +9,17 @@ use std::{
 };
 
 use smithay::{
-    reexports::{
-        wayland_protocols::ext::session_lock::v1::server::{
-            ext_session_lock_manager_v1::{self, ExtSessionLockManagerV1},
-            ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1},
-            ext_session_lock_v1::{self, ExtSessionLockV1},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, Weak, backend::ClientId,
-            protocol::wl_surface::WlSurface,
-        },
-    },
     utils::{Logical, Point, SERIAL_COUNTER, Serial, Size},
     wayland::{Dispatch2, GlobalDispatch2},
+};
+use wayland_protocols::ext::session_lock::v1::server::{
+    ext_session_lock_manager_v1::{self, ExtSessionLockManagerV1},
+    ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1},
+    ext_session_lock_v1::{self, ExtSessionLockV1},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, Weak, backend::ClientId,
+    protocol::wl_surface::WlSurface,
 };
 
 use crate::compositor::{

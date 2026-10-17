@@ -12,22 +12,20 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use smithay::reexports::{
-    wayland_protocols::{
-        ext::data_control::v1::server::ext_data_control_source_v1::ExtDataControlSourceV1,
-        wp::primary_selection::zv1::server::{
-            zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1,
-            zwp_primary_selection_source_v1::ZwpPrimarySelectionSourceV1,
-        },
+use wayland_protocols::{
+    ext::data_control::v1::server::ext_data_control_source_v1::ExtDataControlSourceV1,
+    wp::primary_selection::zv1::server::{
+        zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1,
+        zwp_primary_selection_source_v1::ZwpPrimarySelectionSourceV1,
     },
-    wayland_protocols_wlr::data_control::v1::server::zwlr_data_control_source_v1::ZwlrDataControlSourceV1,
-    wayland_server::{
-        DisplayHandle, Resource,
-        backend::ClientId,
-        protocol::{
-            wl_data_device::WlDataDevice, wl_data_device_manager::DndAction,
-            wl_data_source::WlDataSource,
-        },
+};
+use wayland_protocols_wlr::data_control::v1::server::zwlr_data_control_source_v1::ZwlrDataControlSourceV1;
+use wayland_server::{
+    DisplayHandle, Resource,
+    backend::ClientId,
+    protocol::{
+        wl_data_device::WlDataDevice, wl_data_device_manager::DndAction,
+        wl_data_source::WlDataSource,
     },
 };
 

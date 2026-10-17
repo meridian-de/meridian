@@ -4,10 +4,8 @@
 //! asked, until it is used no more. A surface the pointer is over can also
 //! move it to another point of itself.
 
-use smithay::{
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Point, Serial},
-};
+use smithay::utils::{Logical, Point, Serial};
+use wayland_server::protocol::wl_surface::WlSurface;
 
 use crate::compositor::{RegionAttributes, get_parent};
 use crate::{

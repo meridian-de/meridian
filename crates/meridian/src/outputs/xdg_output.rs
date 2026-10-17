@@ -4,19 +4,17 @@
 use std::sync::Mutex;
 
 use smithay::{
-    reexports::{
-        wayland_protocols::xdg::xdg_output::zv1::server::{
-            zxdg_output_manager_v1::{self, ZxdgOutputManagerV1},
-            zxdg_output_v1::{self, ZxdgOutputV1},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, Weak,
-            backend::{ClientId, ObjectId},
-            protocol::wl_output::WlOutput,
-        },
-    },
     utils::{Logical, Rectangle},
     wayland::{Dispatch2, GlobalDispatch2},
+};
+use wayland_protocols::xdg::xdg_output::zv1::server::{
+    zxdg_output_manager_v1::{self, ZxdgOutputManagerV1},
+    zxdg_output_v1::{self, ZxdgOutputV1},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, Weak,
+    backend::{ClientId, ObjectId},
+    protocol::wl_output::WlOutput,
 };
 
 use super::{

@@ -11,29 +11,27 @@ use std::{
 };
 
 use anyhow::Context;
+use calloop::{
+    EventLoop, Interest, LoopHandle, Mode, PostAction, channel,
+    generic::Generic,
+    ping,
+    timer::{TimeoutAction, Timer},
+};
 use smithay::{
-    reexports::{
-        calloop::{
-            EventLoop, Interest, LoopHandle, Mode, PostAction, channel,
-            generic::Generic,
-            ping,
-            timer::{TimeoutAction, Timer},
-        },
-        wayland_protocols::{
-            wp::{
-                keyboard_shortcuts_inhibit::zv1::server::zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1,
-                presentation_time::server::wp_presentation_feedback::Kind as Shown,
-            },
-            xdg::toplevel_drag::v1::server::xdg_toplevel_drag_v1::XdgToplevelDragV1,
-        },
-        wayland_server::{
-            Display, DisplayHandle,
-            backend::{ClientData, ClientId, DisconnectReason},
-            protocol::wl_surface::WlSurface,
-        },
-    },
     utils::{Clock, Logical, Monotonic, Point},
     wayland::socket::ListeningSocketSource,
+};
+use wayland_protocols::{
+    wp::{
+        keyboard_shortcuts_inhibit::zv1::server::zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1,
+        presentation_time::server::wp_presentation_feedback::Kind as Shown,
+    },
+    xdg::toplevel_drag::v1::server::xdg_toplevel_drag_v1::XdgToplevelDragV1,
+};
+use wayland_server::{
+    Display, DisplayHandle,
+    backend::{ClientData, ClientId, DisconnectReason},
+    protocol::wl_surface::WlSurface,
 };
 
 use crate::{
@@ -932,7 +930,7 @@ impl State {
             self.stop();
             return;
         };
-        let (ended, heard) = smithay::reexports::calloop::channel::channel::<()>();
+        let (ended, heard) = calloop::channel::channel::<()>();
         let inserted = self.loop_handle.insert_source(heard, |_, (), state| {
             state.stop();
         });

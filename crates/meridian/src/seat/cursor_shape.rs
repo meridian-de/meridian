@@ -2,19 +2,17 @@
 //! a tablet tool over its surfaces without supplying a custom buffer.
 
 use smithay::{
-    reexports::{
-        wayland_protocols::wp::{
-            cursor_shape::v1::server::{
-                wp_cursor_shape_device_v1::{self, Shape, WpCursorShapeDeviceV1},
-                wp_cursor_shape_manager_v1::{self, WpCursorShapeManagerV1},
-            },
-            tablet::zv2::server::zwp_tablet_tool_v2::ZwpTabletToolV2,
-        },
-        wayland_server::{Client, DataInit, DisplayHandle, New, Resource, WEnum, Weak},
-    },
     utils::Serial,
     wayland::{Dispatch2, GlobalDispatch2},
 };
+use wayland_protocols::wp::{
+    cursor_shape::v1::server::{
+        wp_cursor_shape_device_v1::{self, Shape, WpCursorShapeDeviceV1},
+        wp_cursor_shape_manager_v1::{self, WpCursorShapeManagerV1},
+    },
+    tablet::zv2::server::zwp_tablet_tool_v2::ZwpTabletToolV2,
+};
+use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, WEnum, Weak};
 
 use crate::{
     cursor::{CursorIcon, CursorImage},

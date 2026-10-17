@@ -12,10 +12,8 @@ use input::event::{
         TipState,
     },
 };
-use smithay::{
-    reexports::wayland_protocols::wp::tablet::zv2::server::zwp_tablet_tool_v2::Type,
-    utils::{Logical, Point},
-};
+use smithay::utils::{Logical, Point};
+use wayland_protocols::wp::tablet::zv2::server::zwp_tablet_tool_v2::Type;
 
 use crate::seat::events::{ButtonState, InputTime};
 use crate::{

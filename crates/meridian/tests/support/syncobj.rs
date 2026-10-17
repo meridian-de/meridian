@@ -4,8 +4,8 @@
 
 use std::{io::Write, os::fd::AsFd};
 
+use gbm::BufferObject;
 use meridian_kms::drm::control::{Device as _, syncobj};
-use smithay::reexports::gbm::BufferObject;
 use wayland_client::{
     Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle,
     backend::{WaylandError, protocol::ProtocolError},

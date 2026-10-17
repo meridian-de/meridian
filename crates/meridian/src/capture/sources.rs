@@ -2,21 +2,15 @@
 //! named by an object a client makes from its `wl_output` or from its handle
 //! in the toplevel list.
 
-use smithay::{
-    reexports::{
-        wayland_protocols::ext::image_capture_source::v1::server::{
-            ext_foreign_toplevel_image_capture_source_manager_v1::{
-                self, ExtForeignToplevelImageCaptureSourceManagerV1,
-            },
-            ext_image_capture_source_v1::{self, ExtImageCaptureSourceV1},
-            ext_output_image_capture_source_manager_v1::{
-                self, ExtOutputImageCaptureSourceManagerV1,
-            },
-        },
-        wayland_server::{Client, DataInit, DisplayHandle, New, Resource},
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_protocols::ext::image_capture_source::v1::server::{
+    ext_foreign_toplevel_image_capture_source_manager_v1::{
+        self, ExtForeignToplevelImageCaptureSourceManagerV1,
     },
-    wayland::{Dispatch2, GlobalDispatch2},
+    ext_image_capture_source_v1::{self, ExtImageCaptureSourceV1},
+    ext_output_image_capture_source_manager_v1::{self, ExtOutputImageCaptureSourceManagerV1},
 };
+use wayland_server::{Client, DataInit, DisplayHandle, New, Resource};
 
 use super::Target;
 use crate::outputs::Output;

@@ -9,13 +9,9 @@
 
 use std::time::{Duration, Instant};
 
-use smithay::{
-    reexports::{
-        calloop::timer::{TimeoutAction, Timer},
-        wayland_server::{Client, Resource, protocol::wl_surface::WlSurface},
-    },
-    utils::{Clock, Monotonic},
-};
+use calloop::timer::{TimeoutAction, Timer};
+use smithay::utils::{Clock, Monotonic};
+use wayland_server::{Client, Resource, protocol::wl_surface::WlSurface};
 
 use crate::compositor::{
     Barrier, SurfaceAttributes, TraversalAction, add_blocker, add_pre_commit_hook, get_parent,

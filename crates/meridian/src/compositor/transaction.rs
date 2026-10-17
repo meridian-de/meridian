@@ -7,9 +7,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use smithay::reexports::wayland_server::{
-    Resource, Weak, backend::ObjectId, protocol::wl_surface::WlSurface,
-};
+use wayland_server::{Resource, Weak, backend::ObjectId, protocol::wl_surface::WlSurface};
 
 /// Something a content update waits for before it is applied.
 pub trait Blocker {

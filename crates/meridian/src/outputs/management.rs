@@ -5,21 +5,17 @@
 use std::sync::{Arc, Mutex};
 
 use smithay::{
-    reexports::{
-        wayland_protocols_wlr::output_management::v1::server::{
-            zwlr_output_configuration_head_v1::{self, ZwlrOutputConfigurationHeadV1},
-            zwlr_output_configuration_v1::{self, ZwlrOutputConfigurationV1},
-            zwlr_output_head_v1::{self, AdaptiveSyncState, ZwlrOutputHeadV1},
-            zwlr_output_manager_v1::{self, ZwlrOutputManagerV1},
-            zwlr_output_mode_v1::ZwlrOutputModeV1,
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, WEnum, backend::ClientId,
-        },
-    },
     utils::{Logical, Point, Transform},
     wayland::{Dispatch2, GlobalDispatch2},
 };
+use wayland_protocols_wlr::output_management::v1::server::{
+    zwlr_output_configuration_head_v1::{self, ZwlrOutputConfigurationHeadV1},
+    zwlr_output_configuration_v1::{self, ZwlrOutputConfigurationV1},
+    zwlr_output_head_v1::{self, AdaptiveSyncState, ZwlrOutputHeadV1},
+    zwlr_output_manager_v1::{self, ZwlrOutputManagerV1},
+    zwlr_output_mode_v1::ZwlrOutputModeV1,
+};
+use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, WEnum, backend::ClientId};
 
 use super::{Change, Setting};
 use crate::outputs::{Mode, Output};

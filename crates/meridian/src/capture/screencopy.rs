@@ -4,16 +4,14 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use smithay::{
-    reexports::{
-        wayland_protocols_wlr::screencopy::v1::server::{
-            zwlr_screencopy_frame_v1::{self, Flags, ZwlrScreencopyFrameV1},
-            zwlr_screencopy_manager_v1::{self, ZwlrScreencopyManagerV1},
-        },
-        wayland_server::{Client, DataInit, DisplayHandle, New, Resource},
-    },
     utils::{Logical, Physical, Rectangle, Size},
     wayland::{Dispatch2, GlobalDispatch2},
 };
+use wayland_protocols_wlr::screencopy::v1::server::{
+    zwlr_screencopy_frame_v1::{self, Flags, ZwlrScreencopyFrameV1},
+    zwlr_screencopy_manager_v1::{self, ZwlrScreencopyManagerV1},
+};
+use wayland_server::{Client, DataInit, DisplayHandle, New, Resource};
 
 use super::{SHM_FORMATS, write_into};
 use crate::{

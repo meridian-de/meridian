@@ -13,10 +13,8 @@ pub mod wallpaper;
 use std::{ops::Range, time::Instant};
 
 use meridian_vulkan::{Renderer, Texture};
-use smithay::{
-    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
-    utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
-};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
+use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
 use self::{
     rounded::{Radii, RoundedRect, rounded_surface, shaped},

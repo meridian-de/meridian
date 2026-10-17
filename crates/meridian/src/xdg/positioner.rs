@@ -4,15 +4,13 @@
 use std::sync::Mutex;
 
 use smithay::{
-    reexports::{
-        wayland_protocols::xdg::shell::server::xdg_positioner::{
-            self, Anchor, ConstraintAdjustment, Gravity, XdgPositioner,
-        },
-        wayland_server::{Client, DataInit, DisplayHandle, Resource, WEnum},
-    },
     utils::{Logical, Point, Rectangle, Serial, Size},
     wayland::Dispatch2,
 };
+use wayland_protocols::xdg::shell::server::xdg_positioner::{
+    self, Anchor, ConstraintAdjustment, Gravity, XdgPositioner,
+};
+use wayland_server::{Client, DataInit, DisplayHandle, Resource, WEnum};
 
 use crate::state::State;
 

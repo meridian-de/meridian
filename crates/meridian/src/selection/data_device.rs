@@ -3,18 +3,16 @@
 
 use std::sync::Arc;
 
-use smithay::{
-    reexports::wayland_server::{
-        Client, DataInit, DisplayHandle, New, Resource, WEnum,
-        backend::ClientId,
-        protocol::{
-            wl_data_device::{self, WlDataDevice},
-            wl_data_device_manager::{self, DndAction, WlDataDeviceManager},
-            wl_data_offer::{self, WlDataOffer},
-            wl_data_source::{self, WlDataSource},
-        },
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, WEnum,
+    backend::ClientId,
+    protocol::{
+        wl_data_device::{self, WlDataDevice},
+        wl_data_device_manager::{self, DndAction, WlDataDeviceManager},
+        wl_data_offer::{self, WlDataOffer},
+        wl_data_source::{self, WlDataSource},
     },
-    wayland::{Dispatch2, GlobalDispatch2},
 };
 
 use super::{Holder, Offered, SelectionOffer, Slot};

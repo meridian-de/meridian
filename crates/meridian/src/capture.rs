@@ -24,27 +24,25 @@ use crate::{
     state::State,
     window::{Window, WindowId},
 };
+use calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic};
 use meridian_vulkan::Ended;
 use smithay::{
     backend::allocator::{Buffer as _, Fourcc, Modifier},
-    reexports::{
-        calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic},
-        wayland_protocols::ext::image_copy_capture::v1::server::{
-            ext_image_copy_capture_cursor_session_v1::ExtImageCopyCaptureCursorSessionV1,
-            ext_image_copy_capture_frame_v1::{ExtImageCopyCaptureFrameV1, FailureReason},
-            ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1,
-        },
-        wayland_server::{
-            DisplayHandle,
-            protocol::{wl_buffer::WlBuffer, wl_shm},
-        },
-    },
     utils::{
         Buffer as BufferCoords, Clock, Logical, Monotonic, Physical, Point, Rectangle, Size,
         Transform,
     },
 };
 use tracing::warn;
+use wayland_protocols::ext::image_copy_capture::v1::server::{
+    ext_image_copy_capture_cursor_session_v1::ExtImageCopyCaptureCursorSessionV1,
+    ext_image_copy_capture_frame_v1::{ExtImageCopyCaptureFrameV1, FailureReason},
+    ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1,
+};
+use wayland_server::{
+    DisplayHandle,
+    protocol::{wl_buffer::WlBuffer, wl_shm},
+};
 
 /// What a capture source shows.
 #[derive(Debug, Clone)]

@@ -5,18 +5,14 @@
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use smithay::{
-    reexports::{
-        wayland_protocols::xdg::toplevel_icon::v1::server::{
-            xdg_toplevel_icon_manager_v1::{self, XdgToplevelIconManagerV1},
-            xdg_toplevel_icon_v1::{self, XdgToplevelIconV1},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource,
-            protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
-        },
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_protocols::xdg::toplevel_icon::v1::server::{
+    xdg_toplevel_icon_manager_v1::{self, XdgToplevelIconManagerV1},
+    xdg_toplevel_icon_v1::{self, XdgToplevelIconV1},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource,
+    protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
 };
 
 use crate::compositor::{Cacheable, with_states};

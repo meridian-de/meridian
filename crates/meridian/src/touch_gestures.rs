@@ -12,11 +12,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use calloop::timer::{TimeoutAction, Timer};
 use glib::prelude::*;
-use smithay::{
-    reexports::calloop::timer::{TimeoutAction, Timer},
-    utils::{Logical, Point, Rectangle},
-};
+use smithay::utils::{Logical, Point, Rectangle};
 use tracing::warn;
 
 use crate::seat::events::{ButtonState, InputTime};

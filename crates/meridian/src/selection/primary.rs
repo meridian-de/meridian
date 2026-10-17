@@ -3,18 +3,14 @@
 
 use std::sync::Arc;
 
-use smithay::{
-    reexports::{
-        wayland_protocols::wp::primary_selection::zv1::server::{
-            zwp_primary_selection_device_manager_v1::{self, ZwpPrimarySelectionDeviceManagerV1},
-            zwp_primary_selection_device_v1::{self, ZwpPrimarySelectionDeviceV1},
-            zwp_primary_selection_offer_v1::{self, ZwpPrimarySelectionOfferV1},
-            zwp_primary_selection_source_v1::{self, ZwpPrimarySelectionSourceV1},
-        },
-        wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId},
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_protocols::wp::primary_selection::zv1::server::{
+    zwp_primary_selection_device_manager_v1::{self, ZwpPrimarySelectionDeviceManagerV1},
+    zwp_primary_selection_device_v1::{self, ZwpPrimarySelectionDeviceV1},
+    zwp_primary_selection_offer_v1::{self, ZwpPrimarySelectionOfferV1},
+    zwp_primary_selection_source_v1::{self, ZwpPrimarySelectionSourceV1},
 };
+use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
 use super::{Holder, Offered, SelectionOffer, Slot};
 use crate::{seat::serials, state::State, xwayland::wm::Selection};

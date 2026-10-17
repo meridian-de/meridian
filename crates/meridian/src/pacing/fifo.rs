@@ -1,17 +1,13 @@
 //! fifo: a content update held back until the one before it was on screen
 //! for a refresh, as games presenting in FIFO mode ask.
 
-use smithay::{
-    reexports::{
-        wayland_protocols::wp::fifo::v1::server::{
-            wp_fifo_manager_v1::{self, WpFifoManagerV1},
-            wp_fifo_v1::{self, WpFifoV1},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
-        },
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_protocols::wp::fifo::v1::server::{
+    wp_fifo_manager_v1::{self, WpFifoManagerV1},
+    wp_fifo_v1::{self, WpFifoV1},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
 };
 
 use crate::compositor::{

@@ -2,16 +2,16 @@
 //! until it is lifted, and the drag a finger holds.
 
 use smithay::{
-    reexports::wayland_server::{
-        Client, DataInit, DisplayHandle, Resource,
-        backend::ClientId,
-        protocol::{
-            wl_surface::WlSurface,
-            wl_touch::{self, WlTouch},
-        },
-    },
     utils::{Logical, Point, SERIAL_COUNTER, Serial},
     wayland::Dispatch2,
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, Resource,
+    backend::ClientId,
+    protocol::{
+        wl_surface::WlSurface,
+        wl_touch::{self, WlTouch},
+    },
 };
 
 use super::{events::InputTime, serials};

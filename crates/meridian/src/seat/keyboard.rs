@@ -10,22 +10,20 @@ use std::{
 
 use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
 use smithay::{
-    reexports::{
-        wayland_protocols_misc::{
-            zwp_input_method_v2::server::zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2,
-            zwp_virtual_keyboard_v1::server::zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, Resource,
-            backend::ClientId,
-            protocol::{
-                wl_keyboard::{self, KeymapFormat, WlKeyboard},
-                wl_surface::WlSurface,
-            },
-        },
-    },
     utils::{SERIAL_COUNTER, Serial},
     wayland::Dispatch2,
+};
+use wayland_protocols_misc::{
+    zwp_input_method_v2::server::zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2,
+    zwp_virtual_keyboard_v1::server::zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, Resource,
+    backend::ClientId,
+    protocol::{
+        wl_keyboard::{self, KeymapFormat, WlKeyboard},
+        wl_surface::WlSurface,
+    },
 };
 pub use xkbcommon::xkb::{self, Keycode, Keysym};
 

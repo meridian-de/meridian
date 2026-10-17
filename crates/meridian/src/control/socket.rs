@@ -5,7 +5,7 @@ use std::{
     thread,
 };
 
-use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic};
+use calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic};
 use tracing::{debug, warn};
 
 use super::{EVENT_KINDS, Reply, Response, Subscriber, text};

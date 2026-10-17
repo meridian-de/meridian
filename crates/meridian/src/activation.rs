@@ -13,16 +13,14 @@ use std::{
 };
 
 use smithay::{
-    reexports::{
-        wayland_protocols::xdg::activation::v1::server::{
-            xdg_activation_token_v1::{self, XdgActivationTokenV1},
-            xdg_activation_v1::{self, XdgActivationV1},
-        },
-        wayland_server::{Client, DataInit, DisplayHandle, New, Resource},
-    },
     utils::Serial,
     wayland::{Dispatch2, GlobalDispatch2},
 };
+use wayland_protocols::xdg::activation::v1::server::{
+    xdg_activation_token_v1::{self, XdgActivationTokenV1},
+    xdg_activation_v1::{self, XdgActivationV1},
+};
+use wayland_server::{Client, DataInit, DisplayHandle, New, Resource};
 
 use crate::{seat::serials, security::unguessable_name, state::State};
 

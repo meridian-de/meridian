@@ -2,10 +2,8 @@
 
 use std::time::Duration;
 
-use smithay::{
-    reexports::calloop::timer::{TimeoutAction, Timer},
-    utils::SERIAL_COUNTER,
-};
+use calloop::timer::{TimeoutAction, Timer};
+use smithay::utils::SERIAL_COUNTER;
 use tracing::warn;
 
 use crate::{

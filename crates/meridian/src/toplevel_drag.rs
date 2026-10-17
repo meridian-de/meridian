@@ -5,21 +5,19 @@
 use std::sync::Mutex;
 
 use smithay::{
-    reexports::{
-        wayland_protocols::xdg::{
-            shell::server::xdg_toplevel::XdgToplevel,
-            toplevel_drag::v1::server::{
-                xdg_toplevel_drag_manager_v1::{self, XdgToplevelDragManagerV1},
-                xdg_toplevel_drag_v1::{self, XdgToplevelDragV1},
-            },
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
-            protocol::wl_data_source::WlDataSource,
-        },
-    },
     utils::{Logical, Point},
     wayland::{Dispatch2, GlobalDispatch2},
+};
+use wayland_protocols::xdg::{
+    shell::server::xdg_toplevel::XdgToplevel,
+    toplevel_drag::v1::server::{
+        xdg_toplevel_drag_manager_v1::{self, XdgToplevelDragManagerV1},
+        xdg_toplevel_drag_v1::{self, XdgToplevelDragV1},
+    },
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
+    protocol::wl_data_source::WlDataSource,
 };
 
 use crate::{state::State, window::WindowId};

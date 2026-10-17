@@ -13,9 +13,7 @@ use std::{
 
 use meridian_kms::drm::{self, control::Device as _, control::syncobj};
 
-use smithay::reexports::gbm::{
-    BufferObject, BufferObjectFlags, Device as GbmDevice, Format as GbmFormat, Modifier,
-};
+use gbm::{BufferObject, BufferObjectFlags, Device as GbmDevice, Format as GbmFormat, Modifier};
 
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,

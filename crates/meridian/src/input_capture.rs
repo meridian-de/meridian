@@ -8,6 +8,7 @@ use std::{
     os::{fd::AsFd, unix::net::UnixStream},
 };
 
+use calloop::{PostAction, RegistrationToken};
 use reis::{
     calloop::{EisRequestSource, EisRequestSourceEvent},
     eis::{self, device::DeviceType, keyboard::KeymapType},
@@ -15,13 +16,10 @@ use reis::{
     request::{Connection, Device, DeviceCapability, EisRequest, Seat},
 };
 use smithay::{
-    reexports::{
-        calloop::{PostAction, RegistrationToken},
-        wayland_server::{Client, DataInit, DisplayHandle, New, WEnum, backend::ClientId},
-    },
     utils::{Logical, Point, Rectangle},
     wayland::{Dispatch2, GlobalDispatch2},
 };
+use wayland_server::{Client, DataInit, DisplayHandle, New, WEnum, backend::ClientId};
 
 use crate::seat::events::{AxisFrame, InputTime};
 use crate::{

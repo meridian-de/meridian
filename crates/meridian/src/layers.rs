@@ -12,13 +12,9 @@ use std::{
     time::Instant,
 };
 
-use smithay::{
-    reexports::{
-        wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor,
-        wayland_server::protocol::wl_surface::WlSurface,
-    },
-    utils::{Logical, Point, Rectangle, Size},
-};
+use smithay::utils::{Logical, Point, Rectangle, Size};
+use wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor;
+use wayland_server::protocol::wl_surface::WlSurface;
 
 pub use self::{
     map::{LayerMap, map_of},

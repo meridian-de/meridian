@@ -19,16 +19,16 @@ use std::sync::{
 };
 
 use smithay::{
-    reexports::wayland_server::{
-        Client, DataInit, DisplayHandle, New, Resource,
-        protocol::{
-            wl_compositor::{self, WlCompositor},
-            wl_subcompositor::WlSubcompositor,
-            wl_surface::WlSurface,
-        },
-    },
     utils::{Logical, Rectangle},
     wayland::{Dispatch2, GlobalDispatch2},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource,
+    protocol::{
+        wl_compositor::{self, WlCompositor},
+        wl_subcompositor::WlSubcompositor,
+        wl_surface::WlSurface,
+    },
 };
 
 pub use self::{

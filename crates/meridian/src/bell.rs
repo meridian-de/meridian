@@ -1,15 +1,9 @@
 //! xdg-system-bell: a client ringing the bell, which the shell plays as the
 //! sound settings have it.
 
-use smithay::{
-    reexports::{
-        wayland_protocols::xdg::system_bell::v1::server::xdg_system_bell_v1::{
-            self, XdgSystemBellV1,
-        },
-        wayland_server::{Client, DataInit, DisplayHandle, New},
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_protocols::xdg::system_bell::v1::server::xdg_system_bell_v1::{self, XdgSystemBellV1};
+use wayland_server::{Client, DataInit, DisplayHandle, New};
 
 use crate::state::State;
 

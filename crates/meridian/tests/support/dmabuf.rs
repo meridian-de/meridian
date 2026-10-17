@@ -13,9 +13,7 @@ use std::{
     },
 };
 
-use smithay::reexports::gbm::{
-    BufferObject, BufferObjectFlags, Device as GbmDevice, Format as GbmFormat, Modifier,
-};
+use gbm::{BufferObject, BufferObjectFlags, Device as GbmDevice, Format as GbmFormat, Modifier};
 use wayland_client::{
     Connection, Dispatch, DispatchError, Proxy, QueueHandle, WEnum,
     backend::{WaylandError, protocol::ProtocolError},

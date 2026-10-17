@@ -11,17 +11,11 @@ mod method;
 mod v1;
 mod v3;
 
-use smithay::{
-    reexports::{
-        wayland_protocols::wp::text_input::zv3::server::zwp_text_input_v3::{
-            ChangeCause, ContentHint, ContentPurpose,
-        },
-        wayland_server::{
-            DisplayHandle, Resource, backend::ObjectId, protocol::wl_surface::WlSurface,
-        },
-    },
-    utils::{Logical, Rectangle},
+use smithay::utils::{Logical, Rectangle};
+use wayland_protocols::wp::text_input::zv3::server::zwp_text_input_v3::{
+    ChangeCause, ContentHint, ContentPurpose,
 };
+use wayland_server::{DisplayHandle, Resource, backend::ObjectId, protocol::wl_surface::WlSurface};
 
 use method::Method;
 pub use method::Popup;
@@ -88,8 +82,8 @@ struct Field {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Object {
-    V3(smithay::reexports::wayland_protocols::wp::text_input::zv3::server::zwp_text_input_v3::ZwpTextInputV3),
-    V1(smithay::reexports::wayland_protocols::wp::text_input::zv1::server::zwp_text_input_v1::ZwpTextInputV1),
+    V3(wayland_protocols::wp::text_input::zv3::server::zwp_text_input_v3::ZwpTextInputV3),
+    V1(wayland_protocols::wp::text_input::zv1::server::zwp_text_input_v1::ZwpTextInputV1),
 }
 
 impl Object {

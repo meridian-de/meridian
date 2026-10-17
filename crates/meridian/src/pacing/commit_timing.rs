@@ -3,17 +3,13 @@
 
 use std::{sync::Mutex, time::Duration};
 
-use smithay::{
-    reexports::{
-        wayland_protocols::wp::commit_timing::v1::server::{
-            wp_commit_timer_v1::{self, WpCommitTimerV1},
-            wp_commit_timing_manager_v1::{self, WpCommitTimingManagerV1},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
-        },
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_protocols::wp::commit_timing::v1::server::{
+    wp_commit_timer_v1::{self, WpCommitTimerV1},
+    wp_commit_timing_manager_v1::{self, WpCommitTimingManagerV1},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
 };
 
 use crate::compositor::{SurfaceData, with_states};

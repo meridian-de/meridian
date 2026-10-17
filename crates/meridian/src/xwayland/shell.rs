@@ -4,17 +4,13 @@
 
 use std::sync::Mutex;
 
-use smithay::{
-    reexports::{
-        wayland_protocols::xwayland::shell::v1::server::{
-            xwayland_shell_v1::{self, XwaylandShellV1},
-            xwayland_surface_v1::{self, XwaylandSurfaceV1},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
-        },
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_protocols::xwayland::shell::v1::server::{
+    xwayland_shell_v1::{self, XwaylandShellV1},
+    xwayland_surface_v1::{self, XwaylandSurfaceV1},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
 };
 
 use crate::compositor::{self, Role, with_states};

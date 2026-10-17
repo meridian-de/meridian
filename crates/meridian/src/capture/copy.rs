@@ -11,20 +11,18 @@ use std::{
 };
 
 use smithay::{
-    reexports::{
-        wayland_protocols::ext::image_copy_capture::v1::server::{
-            ext_image_copy_capture_cursor_session_v1::{self, ExtImageCopyCaptureCursorSessionV1},
-            ext_image_copy_capture_frame_v1::{self, ExtImageCopyCaptureFrameV1, FailureReason},
-            ext_image_copy_capture_manager_v1::{self, ExtImageCopyCaptureManagerV1, Options},
-            ext_image_copy_capture_session_v1::{self, ExtImageCopyCaptureSessionV1},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, WEnum, Weak, backend::ClientId,
-            protocol::wl_buffer::WlBuffer,
-        },
-    },
     utils::{Buffer as BufferCoords, Rectangle, Transform},
     wayland::{Dispatch2, GlobalDispatch2},
+};
+use wayland_protocols::ext::image_copy_capture::v1::server::{
+    ext_image_copy_capture_cursor_session_v1::{self, ExtImageCopyCaptureCursorSessionV1},
+    ext_image_copy_capture_frame_v1::{self, ExtImageCopyCaptureFrameV1, FailureReason},
+    ext_image_copy_capture_manager_v1::{self, ExtImageCopyCaptureManagerV1, Options},
+    ext_image_copy_capture_session_v1::{self, ExtImageCopyCaptureSessionV1},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, WEnum, Weak, backend::ClientId,
+    protocol::wl_buffer::WlBuffer,
 };
 
 use super::sources::target_of;

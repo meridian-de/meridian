@@ -4,16 +4,14 @@
 use std::sync::Mutex;
 
 use smithay::{
-    reexports::{
-        wayland_protocols_wlr::virtual_pointer::v1::server::{
-            zwlr_virtual_pointer_manager_v1::{self, ZwlrVirtualPointerManagerV1},
-            zwlr_virtual_pointer_v1::{self, ZwlrVirtualPointerV1},
-        },
-        wayland_server::{Client, DataInit, DisplayHandle, New, WEnum, protocol::wl_pointer},
-    },
     utils::{Logical, Point, Rectangle},
     wayland::{Dispatch2, GlobalDispatch2},
 };
+use wayland_protocols_wlr::virtual_pointer::v1::server::{
+    zwlr_virtual_pointer_manager_v1::{self, ZwlrVirtualPointerManagerV1},
+    zwlr_virtual_pointer_v1::{self, ZwlrVirtualPointerV1},
+};
+use wayland_server::{Client, DataInit, DisplayHandle, New, WEnum, protocol::wl_pointer};
 
 use crate::outputs::Output;
 use crate::seat::events::{Axis, AxisFrame, AxisSource, ButtonState, InputTime};

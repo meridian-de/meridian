@@ -10,7 +10,7 @@ pub(crate) mod surface;
 mod toplevel;
 mod wm_base;
 
-use smithay::reexports::wayland_server::DisplayHandle;
+use wayland_server::DisplayHandle;
 
 pub use self::{
     popup::{Popup, popup_of, popups_of},

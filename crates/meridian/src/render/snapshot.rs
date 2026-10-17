@@ -4,10 +4,8 @@
 use std::time::Instant;
 
 use meridian_vulkan::{Renderer, Texture, VulkanError};
-use smithay::{
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
-};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
+use wayland_server::protocol::wl_surface::WlSurface;
 
 use super::{Assets, OutputElement, Painter, Place, edges, shadow::Shadows, target::Target, whole};
 use crate::{

@@ -1,17 +1,13 @@
 //! What windows and popups ask of the shell, and where popups go.
 
-use smithay::{
-    reexports::{
-        wayland_protocols::xdg::{
-            decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
-            shell::server::xdg_toplevel::ResizeEdge,
-        },
-        wayland_server::{
-            Resource,
-            protocol::{wl_output::WlOutput, wl_surface::WlSurface},
-        },
-    },
-    utils::{Logical, Point, Serial},
+use smithay::utils::{Logical, Point, Serial};
+use wayland_protocols::xdg::{
+    decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
+    shell::server::xdg_toplevel::ResizeEdge,
+};
+use wayland_server::{
+    Resource,
+    protocol::{wl_output::WlOutput, wl_surface::WlSurface},
 };
 
 use super::{Popup, Toplevel, popup_of, popups_of};

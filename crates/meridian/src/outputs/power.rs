@@ -1,16 +1,12 @@
 //! wlr-output-power-management: displays turned dark and lit again, staying
 //! in the layout all the while. Any input lights them all.
 
-use smithay::{
-    reexports::{
-        wayland_protocols_wlr::output_power_management::v1::server::{
-            zwlr_output_power_manager_v1::{self, ZwlrOutputPowerManagerV1},
-            zwlr_output_power_v1::{self, Mode, ZwlrOutputPowerV1},
-        },
-        wayland_server::{Client, DataInit, DisplayHandle, New, WEnum, backend::ClientId},
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_protocols_wlr::output_power_management::v1::server::{
+    zwlr_output_power_manager_v1::{self, ZwlrOutputPowerManagerV1},
+    zwlr_output_power_v1::{self, Mode, ZwlrOutputPowerV1},
 };
+use wayland_server::{Client, DataInit, DisplayHandle, New, WEnum, backend::ClientId};
 
 use crate::outputs::Output;
 use crate::{security::unsandboxed, state::State};

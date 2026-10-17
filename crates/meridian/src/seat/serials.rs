@@ -3,7 +3,8 @@
 
 use std::{collections::VecDeque, sync::Mutex};
 
-use smithay::{reexports::wayland_server::Resource, utils::Serial};
+use smithay::utils::Serial;
+use wayland_server::Resource;
 
 use crate::state::ClientState;
 

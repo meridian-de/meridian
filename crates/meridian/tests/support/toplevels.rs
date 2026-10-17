@@ -37,10 +37,8 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1},
 };
 
+use gbm::{BufferObject, BufferObjectFlags, Device as GbmDevice, Format as GbmFormat};
 use meridian::control::{Switch, WindowInfo};
-use smithay::reexports::gbm::{
-    BufferObject, BufferObjectFlags, Device as GbmDevice, Format as GbmFormat,
-};
 
 use super::{
     Session, Solid, close_to,

@@ -19,8 +19,16 @@ pub mod warp;
 
 use std::io;
 
-use smithay::{reexports::{wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId, protocol::{wl_seat::{self, Capability, WlSeat}, wl_surface::WlSurface}}}, wayland::{Dispatch2, GlobalDispatch2}};
-use smithay::reexports::wayland_protocols::wp::relative_pointer::zv1::server::zwp_relative_pointer_v1::ZwpRelativePointerV1;
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_protocols::wp::relative_pointer::zv1::server::zwp_relative_pointer_v1::ZwpRelativePointerV1;
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource,
+    backend::ClientId,
+    protocol::{
+        wl_seat::{self, Capability, WlSeat},
+        wl_surface::WlSurface,
+    },
+};
 
 use self::{
     constraints::Constraint,

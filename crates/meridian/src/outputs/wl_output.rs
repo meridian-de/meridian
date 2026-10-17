@@ -4,13 +4,13 @@
 use std::sync::Mutex;
 
 use smithay::{
-    reexports::wayland_server::{
-        Client, DataInit, DisplayHandle, New, Resource,
-        backend::{ClientId, GlobalId, ObjectId},
-        protocol::wl_output::{self, WlOutput},
-    },
     utils::{Logical, Point, Transform},
     wayland::{Dispatch2, GlobalDispatch2},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource,
+    backend::{ClientId, GlobalId, ObjectId},
+    protocol::wl_output::{self, WlOutput},
 };
 
 use super::output::{Inner, Mode, Output, Subpixel, WeakOutput, client_scale};

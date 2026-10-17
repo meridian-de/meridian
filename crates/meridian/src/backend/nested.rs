@@ -4,6 +4,7 @@
 use std::{collections::HashMap, fs::OpenOptions, io, os::fd::OwnedFd, time::Instant};
 
 use anyhow::{Context, anyhow};
+use calloop::{Interest, LoopHandle, Mode as Trigger, PostAction, generic::Generic};
 use meridian_vulkan::Texture;
 use smithay::{
     backend::{
@@ -14,7 +15,6 @@ use smithay::{
         },
         drm::DrmDeviceFd,
     },
-    reexports::calloop::{Interest, LoopHandle, Mode as Trigger, PostAction, generic::Generic},
     utils::{DeviceFd, Logical, Physical, Point, Size, Transform},
 };
 use tracing::{info, warn};

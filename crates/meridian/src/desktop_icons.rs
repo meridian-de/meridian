@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::reexports::calloop::{
+use calloop::{
     Interest, Mode, PostAction, RegistrationToken,
     generic::Generic,
     timer::{TimeoutAction, Timer},

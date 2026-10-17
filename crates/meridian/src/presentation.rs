@@ -4,17 +4,15 @@
 use std::time::Duration;
 
 use smithay::{
-    reexports::{
-        wayland_protocols::wp::presentation_time::server::{
-            wp_presentation::{self, WpPresentation},
-            wp_presentation_feedback::{self, Kind, WpPresentationFeedback},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, Weak, protocol::wl_surface::WlSurface,
-        },
-    },
     utils::{ClockSource, Monotonic},
     wayland::{Dispatch2, GlobalDispatch2},
+};
+use wayland_protocols::wp::presentation_time::server::{
+    wp_presentation::{self, WpPresentation},
+    wp_presentation_feedback::{self, Kind, WpPresentationFeedback},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, Weak, protocol::wl_surface::WlSurface,
 };
 
 use crate::compositor::{Cacheable, TraversalAction, with_states, with_surface_tree_downward};

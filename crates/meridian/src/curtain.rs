@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use smithay::reexports::calloop::EventLoop;
+use calloop::EventLoop;
 use tracing::warn;
 
 use crate::{

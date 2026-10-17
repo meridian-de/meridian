@@ -2,16 +2,14 @@
 //! has the keyboard and saying its state in commits.
 
 use smithay::{
-    reexports::{
-        wayland_protocols::wp::text_input::zv3::server::{
-            zwp_text_input_manager_v3::{self, ZwpTextInputManagerV3},
-            zwp_text_input_v3::{self, ChangeCause, ContentHint, ContentPurpose, ZwpTextInputV3},
-        },
-        wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId},
-    },
     utils::Rectangle,
     wayland::{Dispatch2, GlobalDispatch2},
 };
+use wayland_protocols::wp::text_input::zv3::server::{
+    zwp_text_input_manager_v3::{self, ZwpTextInputManagerV3},
+    zwp_text_input_v3::{self, ChangeCause, ContentHint, ContentPurpose, ZwpTextInputV3},
+};
+use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
 use super::{Field, Object, Said};
 use crate::state::State;

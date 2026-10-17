@@ -106,7 +106,7 @@ mod xwayland;
 use std::path::PathBuf;
 
 use anyhow::Context;
-use smithay::reexports::calloop::EventLoop;
+use calloop::EventLoop;
 use tracing::info;
 
 pub use crate::{config::Config, instance::Instance, window::WindowId};

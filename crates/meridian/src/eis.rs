@@ -8,6 +8,7 @@ use std::{
     os::{fd::AsFd, unix::net::UnixStream},
 };
 
+use calloop::{PostAction, RegistrationToken};
 use reis::{
     calloop::{EisRequestSource, EisRequestSourceEvent},
     eis::{self, device::DeviceType, keyboard::KeymapType},
@@ -15,13 +16,10 @@ use reis::{
     request::{Connection, Device as EisDevice, DeviceCapability, EisRequest, Seat},
 };
 use smithay::{
-    reexports::{
-        calloop::{PostAction, RegistrationToken},
-        wayland_server::{Client, DataInit, DisplayHandle, New, WEnum},
-    },
     utils::{Logical, Point, Rectangle},
     wayland::{Dispatch2, GlobalDispatch2},
 };
+use wayland_server::{Client, DataInit, DisplayHandle, New, WEnum};
 
 use crate::seat::events::{Axis, AxisFrame, AxisSource, ButtonState, InputTime, KeyState};
 use crate::seat::keyboard::{Keycode, KeymapFile, Keysym};
@@ -228,7 +226,7 @@ impl Dispatch2<MeridianEisSessionV1, State> for SessionId {
     fn destroyed(
         &self,
         state: &mut State,
-        _client: smithay::reexports::wayland_server::backend::ClientId,
+        _client: wayland_server::backend::ClientId,
         _resource: &MeridianEisSessionV1,
     ) {
         if let Some(session) = state.eis.sessions.remove(self) {

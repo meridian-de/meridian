@@ -20,8 +20,8 @@ use std::{
     thread,
 };
 
+use calloop::channel;
 use rustix::event::{EventfdFlags, PollFd, PollFlags};
-use smithay::reexports::calloop::channel;
 use tracing::{debug, warn};
 use x11rb::{
     connection::Connection,

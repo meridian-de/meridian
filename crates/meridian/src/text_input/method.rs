@@ -3,20 +3,18 @@
 //! candidates, shown under the text cursor.
 
 use smithay::{
-    reexports::{
-        wayland_protocols_misc::zwp_input_method_v2::server::{
-            zwp_input_method_keyboard_grab_v2::{self, ZwpInputMethodKeyboardGrabV2},
-            zwp_input_method_manager_v2::{self, ZwpInputMethodManagerV2},
-            zwp_input_method_v2::{self, ZwpInputMethodV2},
-            zwp_input_popup_surface_v2::{self, ZwpInputPopupSurfaceV2},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
-            protocol::wl_surface::WlSurface,
-        },
-    },
     utils::{Logical, Point, Rectangle},
     wayland::{Dispatch2, GlobalDispatch2},
+};
+use wayland_protocols_misc::zwp_input_method_v2::server::{
+    zwp_input_method_keyboard_grab_v2::{self, ZwpInputMethodKeyboardGrabV2},
+    zwp_input_method_manager_v2::{self, ZwpInputMethodManagerV2},
+    zwp_input_method_v2::{self, ZwpInputMethodV2},
+    zwp_input_popup_surface_v2::{self, ZwpInputPopupSurfaceV2},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
+    protocol::wl_surface::WlSurface,
 };
 
 use super::{Composed, Said};

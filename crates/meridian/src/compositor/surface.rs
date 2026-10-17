@@ -6,17 +6,17 @@ use std::{
 };
 
 use smithay::{
-    reexports::wayland_server::{
-        Client, DataInit, DisplayHandle, Resource, WEnum, Weak,
-        backend::{ClientId, ObjectId},
-        protocol::{
-            wl_buffer::WlBuffer,
-            wl_callback::{self, WlCallback},
-            wl_surface::{self, WlSurface},
-        },
-    },
     utils::{Buffer, Logical, Point, Rectangle, Size, Transform, user_data::UserDataMap},
     wayland::Dispatch2,
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, Resource, WEnum, Weak,
+    backend::{ClientId, ObjectId},
+    protocol::{
+        wl_buffer::WlBuffer,
+        wl_callback::{self, WlCallback},
+        wl_surface::{self, WlSurface},
+    },
 };
 
 use super::{

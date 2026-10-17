@@ -6,18 +6,16 @@
 use std::{io, os::fd::OwnedFd};
 
 use rustix::fs::{FileType, fstat};
-use smithay::reexports::{
-    wayland_protocols_misc::zwp_virtual_keyboard_v1::server::{
-        zwp_virtual_keyboard_manager_v1::{self, ZwpVirtualKeyboardManagerV1},
-        zwp_virtual_keyboard_v1::{self, ZwpVirtualKeyboardV1},
-    },
-    wayland_server::{
-        Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
-        protocol::wl_keyboard::KeymapFormat,
-    },
-};
 use smithay::wayland::{Dispatch2, GlobalDispatch2};
 use tracing::warn;
+use wayland_protocols_misc::zwp_virtual_keyboard_v1::server::{
+    zwp_virtual_keyboard_manager_v1::{self, ZwpVirtualKeyboardManagerV1},
+    zwp_virtual_keyboard_v1::{self, ZwpVirtualKeyboardV1},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
+    protocol::wl_keyboard::KeymapFormat,
+};
 
 use super::keyboard::{SerializedModifiers, xkb};
 use crate::{security::unsandboxed, state::State};

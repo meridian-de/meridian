@@ -8,24 +8,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::{
-    reexports::{
-        wayland_protocols::{
-            ext::idle_notify::v1::server::{
-                ext_idle_notification_v1::{self, ExtIdleNotificationV1},
-                ext_idle_notifier_v1::{self, ExtIdleNotifierV1},
-            },
-            wp::idle_inhibit::zv1::server::{
-                zwp_idle_inhibit_manager_v1::{self, ZwpIdleInhibitManagerV1},
-                zwp_idle_inhibitor_v1::{self, ZwpIdleInhibitorV1},
-            },
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
-            protocol::wl_surface::WlSurface,
-        },
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_protocols::{
+    ext::idle_notify::v1::server::{
+        ext_idle_notification_v1::{self, ExtIdleNotificationV1},
+        ext_idle_notifier_v1::{self, ExtIdleNotifierV1},
     },
-    wayland::{Dispatch2, GlobalDispatch2},
+    wp::idle_inhibit::zv1::server::{
+        zwp_idle_inhibit_manager_v1::{self, ZwpIdleInhibitManagerV1},
+        zwp_idle_inhibitor_v1::{self, ZwpIdleInhibitorV1},
+    },
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
+    protocol::wl_surface::WlSurface,
 };
 
 use crate::compositor::get_parent;

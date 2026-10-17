@@ -4,15 +4,11 @@
 
 use std::sync::Mutex;
 
-use smithay::{
-    reexports::{
-        wayland_protocols::xdg::toplevel_tag::v1::server::xdg_toplevel_tag_manager_v1::{
-            self, XdgToplevelTagManagerV1,
-        },
-        wayland_server::{Client, DataInit, DisplayHandle, New, protocol::wl_surface::WlSurface},
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_protocols::xdg::toplevel_tag::v1::server::xdg_toplevel_tag_manager_v1::{
+    self, XdgToplevelTagManagerV1,
 };
+use wayland_server::{Client, DataInit, DisplayHandle, New, protocol::wl_surface::WlSurface};
 
 use crate::compositor::with_states;
 use crate::state::State;

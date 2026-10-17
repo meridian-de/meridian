@@ -6,10 +6,8 @@ pub(crate) use self::listings::device_info;
 
 use std::time::{Duration, Instant};
 
-use smithay::{
-    reexports::wayland_server::Resource,
-    utils::{Physical, Rectangle},
-};
+use smithay::utils::{Physical, Rectangle};
+use wayland_server::Resource;
 
 use crate::seat::events::{Axis, AxisFrame, AxisSource, ButtonState, InputTime};
 use crate::seat::keyboard::{Keysym, xkb};

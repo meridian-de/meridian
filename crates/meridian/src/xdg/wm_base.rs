@@ -1,12 +1,8 @@
 //! `xdg_wm_base`: the global apps make their windows and popups from.
 
-use smithay::{
-    reexports::{
-        wayland_protocols::xdg::shell::server::xdg_wm_base::{self, XdgWmBase},
-        wayland_server::{Client, DataInit, DisplayHandle, New, Resource},
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_protocols::xdg::shell::server::xdg_wm_base::{self, XdgWmBase};
+use wayland_server::{Client, DataInit, DisplayHandle, New, Resource};
 
 use super::{positioner::Rules, surface::WmBase};
 use crate::state::State;

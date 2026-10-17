@@ -10,10 +10,8 @@ mod pane;
 use std::{collections::HashMap, time::Instant};
 
 use meridian_vulkan::{Renderer, Texture, VulkanError};
-use smithay::{
-    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
-    utils::{Logical, Physical, Point, Rectangle, Size},
-};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Size};
+use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
 use self::{
     backdrop::Backdrop,

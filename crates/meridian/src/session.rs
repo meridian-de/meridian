@@ -3,8 +3,8 @@
 
 use std::{collections::HashMap, ffi::OsString, path::PathBuf, sync::mpsc};
 
+use calloop::RegistrationToken;
 use gio::prelude::*;
-use smithay::reexports::calloop::RegistrationToken;
 use tracing::{debug, warn};
 
 use crate::spawner::Spawner;

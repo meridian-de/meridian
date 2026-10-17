@@ -6,11 +6,9 @@
 
 use std::{cell::RefCell, thread};
 
+use calloop::{LoopHandle, channel};
 use gio::prelude::*;
-use smithay::{
-    reexports::calloop::{LoopHandle, channel},
-    utils::{Logical, Point, Size, Transform},
-};
+use smithay::utils::{Logical, Point, Size, Transform};
 use tracing::{debug, info, warn};
 
 use crate::{

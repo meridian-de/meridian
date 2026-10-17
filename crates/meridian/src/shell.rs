@@ -3,13 +3,9 @@
 
 use std::time::Instant;
 
-use smithay::{
-    reexports::{
-        wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
-        wayland_server::{Resource, protocol::wl_surface::WlSurface},
-    },
-    utils::{Logical, Point, Rectangle, Size},
-};
+use smithay::utils::{Logical, Point, Rectangle, Size};
+use wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState;
+use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
 use crate::compositor::{
     BufferAssignment, SurfaceAttributes, add_destruction_hook, add_pre_commit_hook, with_states,

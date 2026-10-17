@@ -4,18 +4,16 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
 use smithay::{
-    reexports::{
-        wayland_protocols::xdg::shell::server::{
-            xdg_popup::{self, XdgPopup},
-            xdg_wm_base,
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, Resource, Weak, backend::ClientId,
-            protocol::wl_surface::WlSurface,
-        },
-    },
     utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial},
     wayland::Dispatch2,
+};
+use wayland_protocols::xdg::shell::server::{
+    xdg_popup::{self, XdgPopup},
+    xdg_wm_base,
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, Resource, Weak, backend::ClientId,
+    protocol::wl_surface::WlSurface,
 };
 
 use super::{

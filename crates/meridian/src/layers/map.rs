@@ -3,13 +3,9 @@
 
 use std::sync::{Mutex, MutexGuard};
 
-use smithay::{
-    reexports::{
-        wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor,
-        wayland_server::{Resource, protocol::wl_surface::WlSurface},
-    },
-    utils::{Logical, Point, Rectangle, Size},
-};
+use smithay::utils::{Logical, Point, Rectangle, Size};
+use wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor;
+use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
 use super::shell::{Layer, LayerSurface};
 use crate::compositor::{TraversalAction, with_surface_tree_downward};

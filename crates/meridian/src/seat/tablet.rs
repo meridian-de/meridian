@@ -7,21 +7,19 @@ use std::path::PathBuf;
 
 use bitflags::bitflags;
 use smithay::{
-    reexports::{
-        wayland_protocols::wp::tablet::zv2::server::{
-            zwp_tablet_manager_v2::{self, ZwpTabletManagerV2},
-            zwp_tablet_seat_v2::{self, ZwpTabletSeatV2},
-            zwp_tablet_tool_v2::{self, ZwpTabletToolV2},
-            zwp_tablet_v2::{self, ZwpTabletV2},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource,
-            backend::{ClientId, ObjectId},
-            protocol::wl_surface::WlSurface,
-        },
-    },
     utils::{Logical, Point, SERIAL_COUNTER, Serial},
     wayland::{Dispatch2, GlobalDispatch2},
+};
+use wayland_protocols::wp::tablet::zv2::server::{
+    zwp_tablet_manager_v2::{self, ZwpTabletManagerV2},
+    zwp_tablet_seat_v2::{self, ZwpTabletSeatV2},
+    zwp_tablet_tool_v2::{self, ZwpTabletToolV2},
+    zwp_tablet_v2::{self, ZwpTabletV2},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource,
+    backend::{ClientId, ObjectId},
+    protocol::wl_surface::WlSurface,
 };
 
 use super::{cursor, serials};

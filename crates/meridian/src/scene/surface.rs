@@ -22,13 +22,13 @@ use smithay::{
         Buffer as _,
         dmabuf::{Dmabuf, WeakDmabuf},
     },
-    reexports::wayland_server::{
-        Resource,
-        protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
-    },
     utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
 };
 use tracing::warn;
+use wayland_server::{
+    Resource,
+    protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
+};
 
 use super::{Content, Draw, Element, History, Id, Sampled};
 use crate::compositor::{

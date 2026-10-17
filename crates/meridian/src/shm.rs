@@ -15,18 +15,18 @@ use std::{
 
 use meridian_vulkan::{Pixels, Row, VulkanError};
 use smithay::{
-    reexports::wayland_server::{
-        Client, DataInit, DisplayHandle, New, Resource, WEnum,
-        protocol::{
-            wl_buffer::{self, WlBuffer},
-            wl_shm::{self, WlShm},
-            wl_shm_pool::{self, WlShmPool},
-        },
-    },
     utils::{Buffer, Size},
     wayland::{Dispatch2, GlobalDispatch2},
 };
 use tracing::warn;
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, WEnum,
+    protocol::{
+        wl_buffer::{self, WlBuffer},
+        wl_shm::{self, WlShm},
+        wl_shm_pool::{self, WlShmPool},
+    },
+};
 
 use crate::{buffers::Refused, state::State};
 

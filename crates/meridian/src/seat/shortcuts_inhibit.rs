@@ -4,17 +4,15 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use smithay::reexports::{
-    wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::server::{
-        zwp_keyboard_shortcuts_inhibit_manager_v1::{self, ZwpKeyboardShortcutsInhibitManagerV1},
-        zwp_keyboard_shortcuts_inhibitor_v1::{self, ZwpKeyboardShortcutsInhibitorV1},
-    },
-    wayland_server::{
-        Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
-        protocol::wl_surface::WlSurface,
-    },
-};
 use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::server::{
+    zwp_keyboard_shortcuts_inhibit_manager_v1::{self, ZwpKeyboardShortcutsInhibitManagerV1},
+    zwp_keyboard_shortcuts_inhibitor_v1::{self, ZwpKeyboardShortcutsInhibitorV1},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
+    protocol::wl_surface::WlSurface,
+};
 
 use crate::state::State;
 

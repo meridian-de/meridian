@@ -11,10 +11,10 @@ use std::{
 };
 
 use crate::compositor::{Blocker, BlockerState};
-use rustix::event::{EventfdFlags, eventfd};
-use smithay::reexports::calloop::{
+use calloop::{
     EventSource, Interest, Mode, Poll, PostAction, Readiness, Token, TokenFactory, generic::Generic,
 };
+use rustix::event::{EventfdFlags, eventfd};
 use tracing::warn;
 
 const FD_TO_HANDLE: libc::c_ulong = 0xC018_64C2;
@@ -227,7 +227,7 @@ impl EventSource for Signalled {
         &mut self,
         poll: &mut Poll,
         token_factory: &mut TokenFactory,
-    ) -> smithay::reexports::calloop::Result<()> {
+    ) -> calloop::Result<()> {
         self.source.register(poll, token_factory)
     }
 
@@ -235,11 +235,11 @@ impl EventSource for Signalled {
         &mut self,
         poll: &mut Poll,
         token_factory: &mut TokenFactory,
-    ) -> smithay::reexports::calloop::Result<()> {
+    ) -> calloop::Result<()> {
         self.source.reregister(poll, token_factory)
     }
 
-    fn unregister(&mut self, poll: &mut Poll) -> smithay::reexports::calloop::Result<()> {
+    fn unregister(&mut self, poll: &mut Poll) -> calloop::Result<()> {
         self.source.unregister(poll)
     }
 }

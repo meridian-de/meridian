@@ -2,20 +2,18 @@
 //! the pointer is over, as it zooms and goes back and forth.
 
 use smithay::{
-    reexports::{
-        wayland_protocols::wp::pointer_gestures::zv1::server::{
-            zwp_pointer_gesture_hold_v1::{self, ZwpPointerGestureHoldV1},
-            zwp_pointer_gesture_pinch_v1::{self, ZwpPointerGesturePinchV1},
-            zwp_pointer_gesture_swipe_v1::{self, ZwpPointerGestureSwipeV1},
-            zwp_pointer_gestures_v1::{self, ZwpPointerGesturesV1},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
-            protocol::wl_surface::WlSurface,
-        },
-    },
     utils::SERIAL_COUNTER,
     wayland::{Dispatch2, GlobalDispatch2},
+};
+use wayland_protocols::wp::pointer_gestures::zv1::server::{
+    zwp_pointer_gesture_hold_v1::{self, ZwpPointerGestureHoldV1},
+    zwp_pointer_gesture_pinch_v1::{self, ZwpPointerGesturePinchV1},
+    zwp_pointer_gesture_swipe_v1::{self, ZwpPointerGestureSwipeV1},
+    zwp_pointer_gestures_v1::{self, ZwpPointerGesturesV1},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
+    protocol::wl_surface::WlSurface,
 };
 
 use super::{events::InputTime, pointer::PointerGrab};

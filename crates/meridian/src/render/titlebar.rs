@@ -10,11 +10,11 @@ use std::{
     thread,
 };
 
+use calloop::ping::Ping;
 use gdk_pixbuf::Pixbuf;
 use meridian_vulkan::{Renderer, Texture};
 use smithay::{
     backend::allocator::Fourcc,
-    reexports::calloop::ping::Ping,
     utils::{Logical, Physical, Rectangle, Scale, Size, Transform},
 };
 use tracing::warn;

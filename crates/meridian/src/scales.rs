@@ -2,10 +2,8 @@
 //! at: `wl_surface.enter` and leave, the preferred buffer scale and transform,
 //! and wp-fractional-scale for scales between whole ones.
 
-use smithay::{
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Rectangle},
-};
+use smithay::utils::{Logical, Rectangle};
+use wayland_server::protocol::wl_surface::WlSurface;
 
 use crate::compositor::{TraversalAction, send_surface_state, with_surface_tree_downward};
 use crate::{

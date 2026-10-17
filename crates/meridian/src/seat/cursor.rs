@@ -5,10 +5,8 @@
 use std::sync::Mutex;
 
 use crate::compositor::{Role, SurfaceAttributes, get_role, with_states};
-use smithay::{
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Point},
-};
+use smithay::utils::{Logical, Point};
+use wayland_server::protocol::wl_surface::WlSurface;
 
 #[derive(Debug, Default)]
 struct Hotspot(Mutex<Point<i32, Logical>>);

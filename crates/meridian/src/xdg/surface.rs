@@ -7,21 +7,19 @@ use std::sync::{
 };
 
 use smithay::{
-    reexports::{
-        wayland_protocols::xdg::shell::server::{
-            xdg_popup::XdgPopup,
-            xdg_positioner::XdgPositioner,
-            xdg_surface::{self, XdgSurface},
-            xdg_toplevel::XdgToplevel,
-            xdg_wm_base::{self, XdgWmBase},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, Resource, Weak, backend::ClientId,
-            protocol::wl_surface::WlSurface,
-        },
-    },
     utils::{Logical, Rectangle, Serial},
     wayland::Dispatch2,
+};
+use wayland_protocols::xdg::shell::server::{
+    xdg_popup::XdgPopup,
+    xdg_positioner::XdgPositioner,
+    xdg_surface::{self, XdgSurface},
+    xdg_toplevel::XdgToplevel,
+    xdg_wm_base::{self, XdgWmBase},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, Resource, Weak, backend::ClientId,
+    protocol::wl_surface::WlSurface,
 };
 
 use super::{
@@ -342,7 +340,7 @@ impl WmBase {
     pub(super) fn get_xdg_surface(
         &self,
         wm_base: &XdgWmBase,
-        id: smithay::reexports::wayland_server::New<XdgSurface>,
+        id: wayland_server::New<XdgSurface>,
         surface: &WlSurface,
         data_init: &mut DataInit<'_, State>,
     ) {

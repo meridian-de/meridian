@@ -7,20 +7,16 @@
 //! theirs would block another app's. Exporting stays open to them, for a
 //! portal to attach its dialogs to their windows.
 
-use smithay::{
-    reexports::{
-        wayland_protocols::xdg::foreign::zv2::server::{
-            zxdg_exported_v2::{self, ZxdgExportedV2},
-            zxdg_exporter_v2::{self, ZxdgExporterV2},
-            zxdg_imported_v2::{self, ZxdgImportedV2},
-            zxdg_importer_v2::{self, ZxdgImporterV2},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
-            protocol::wl_surface::WlSurface,
-        },
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_protocols::xdg::foreign::zv2::server::{
+    zxdg_exported_v2::{self, ZxdgExportedV2},
+    zxdg_exporter_v2::{self, ZxdgExporterV2},
+    zxdg_imported_v2::{self, ZxdgImportedV2},
+    zxdg_importer_v2::{self, ZxdgImporterV2},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
+    protocol::wl_surface::WlSurface,
 };
 
 use crate::{

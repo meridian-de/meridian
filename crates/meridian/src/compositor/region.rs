@@ -4,12 +4,12 @@
 use std::sync::Mutex;
 
 use smithay::{
-    reexports::wayland_server::{
-        Client, DataInit, DisplayHandle, Resource,
-        protocol::wl_region::{self, WlRegion},
-    },
     utils::{Logical, Point, Rectangle},
     wayland::Dispatch2,
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, Resource,
+    protocol::wl_region::{self, WlRegion},
 };
 
 use super::{client_scale, from_client};

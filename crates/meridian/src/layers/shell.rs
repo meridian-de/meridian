@@ -4,19 +4,17 @@
 use std::sync::{Arc, Mutex};
 
 use smithay::{
-    reexports::{
-        wayland_protocols::xdg::shell::server::xdg_popup::XdgPopup,
-        wayland_protocols_wlr::layer_shell::v1::server::{
-            zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
-            zwlr_layer_surface_v1::{self, Anchor, ZwlrLayerSurfaceV1},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, WEnum, Weak, backend::ClientId,
-            protocol::wl_surface::WlSurface,
-        },
-    },
     utils::{Logical, Rectangle, SERIAL_COUNTER, Serial, Size},
     wayland::{Dispatch2, GlobalDispatch2},
+};
+use wayland_protocols::xdg::shell::server::xdg_popup::XdgPopup;
+use wayland_protocols_wlr::layer_shell::v1::server::{
+    zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
+    zwlr_layer_surface_v1::{self, Anchor, ZwlrLayerSurfaceV1},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, WEnum, Weak, backend::ClientId,
+    protocol::wl_surface::WlSurface,
 };
 
 use super::has_buffer;

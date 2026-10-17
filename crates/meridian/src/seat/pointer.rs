@@ -4,16 +4,16 @@
 use std::sync::Mutex;
 
 use smithay::{
-    reexports::wayland_server::{
-        Client, DataInit, DisplayHandle, Resource,
-        backend::ClientId,
-        protocol::{
-            wl_pointer::{self, WlPointer},
-            wl_surface::WlSurface,
-        },
-    },
     utils::{Logical, Point, SERIAL_COUNTER, Serial},
     wayland::Dispatch2,
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, Resource,
+    backend::ClientId,
+    protocol::{
+        wl_pointer::{self, WlPointer},
+        wl_surface::WlSurface,
+    },
 };
 
 use super::{

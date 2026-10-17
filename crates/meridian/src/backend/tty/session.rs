@@ -15,9 +15,9 @@ use std::{
     rc::Rc,
 };
 
+use calloop::ping::{self, PingSource};
 use input::LibinputInterface;
 use libseat::{Seat, SeatEvent};
-use smithay::reexports::calloop::ping::{self, PingSource};
 use tracing::warn;
 
 /// What happened to the session.

@@ -5,12 +5,12 @@
 //! ext-background-effect, get plain panes of it.
 
 use smithay::{
-    reexports::wayland_server::{
-        Client, DataInit, DisplayHandle, New, Resource, WEnum, backend::ClientId,
-        protocol::wl_surface::WlSurface,
-    },
     utils::{Logical, Rectangle, Size},
     wayland::{Dispatch2, GlobalDispatch2},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, WEnum, backend::ClientId,
+    protocol::wl_surface::WlSurface,
 };
 
 use crate::compositor::{Cacheable, RectangleKind, RegionAttributes, with_states};

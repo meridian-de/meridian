@@ -3,13 +3,9 @@
 use std::{cell::Cell, fmt, sync::Arc, time::Instant};
 
 use serde::{Deserialize, Serialize};
-use smithay::{
-    reexports::{
-        wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
-        wayland_server::{Resource, protocol::wl_surface::WlSurface},
-    },
-    utils::{Logical, Point, Rectangle, Size},
-};
+use smithay::utils::{Logical, Point, Rectangle, Size};
+use wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState;
+use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
 use crate::compositor::{TraversalAction, with_surface_tree_downward};
 use crate::{

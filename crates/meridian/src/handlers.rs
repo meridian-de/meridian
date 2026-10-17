@@ -2,10 +2,8 @@
 
 use std::{cell::RefCell, collections::VecDeque, time::Instant};
 
-use smithay::{
-    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
-    utils::Rectangle,
-};
+use smithay::utils::Rectangle;
+use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
 use crate::compositor::{
     BufferAssignment, SurfaceAttributes, TraversalAction, add_pre_commit_hook, get_parent,

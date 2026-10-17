@@ -4,8 +4,8 @@
 use std::{sync::Arc, thread, time::Instant};
 
 use anyhow::Context as _;
+use calloop::channel::Sender;
 use gdk_pixbuf::{Pixbuf, prelude::*};
-use smithay::reexports::calloop::channel::Sender;
 use tracing::warn;
 
 use crate::{

@@ -6,24 +6,22 @@
 
 use std::os::fd::OwnedFd;
 
+use calloop::{EventSource, Interest};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use smithay::{
     backend::allocator::{
         Buffer as _,
         dmabuf::{Dmabuf, DmabufSource},
     },
-    reexports::{
-        calloop::{EventSource, Interest},
-        wayland_server::{
-            Client, DataInit, DisplayHandle, Resource,
-            protocol::{
-                wl_buffer::{self, WlBuffer},
-                wl_surface::WlSurface,
-            },
-        },
-    },
     utils::{Buffer, Size},
     wayland::Dispatch2,
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, Resource,
+    protocol::{
+        wl_buffer::{self, WlBuffer},
+        wl_surface::WlSurface,
+    },
 };
 
 use crate::compositor::{

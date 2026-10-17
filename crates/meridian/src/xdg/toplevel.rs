@@ -4,21 +4,17 @@
 use std::sync::{Arc, Mutex};
 
 use smithay::{
-    reexports::{
-        wayland_protocols::xdg::{
-            decoration::zv1::server::zxdg_toplevel_decoration_v1::{
-                self, Mode, ZxdgToplevelDecorationV1,
-            },
-            dialog::v1::server::xdg_dialog_v1::XdgDialogV1,
-            shell::server::xdg_toplevel::{self, ResizeEdge, XdgToplevel},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, Resource, WEnum, Weak, backend::ClientId,
-            protocol::wl_surface::WlSurface,
-        },
-    },
     utils::{Logical, SERIAL_COUNTER, Serial, Size},
     wayland::Dispatch2,
+};
+use wayland_protocols::xdg::{
+    decoration::zv1::server::zxdg_toplevel_decoration_v1::{self, Mode, ZxdgToplevelDecorationV1},
+    dialog::v1::server::xdg_dialog_v1::XdgDialogV1,
+    shell::server::xdg_toplevel::{self, ResizeEdge, XdgToplevel},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, Resource, WEnum, Weak, backend::ClientId,
+    protocol::wl_surface::WlSurface,
 };
 
 use super::surface::{Acked, Configures, Shared, committed, is_role_object, xdg_of};

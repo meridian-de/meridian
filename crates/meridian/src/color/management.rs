@@ -10,23 +10,19 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
-use smithay::{
-    reexports::{
-        wayland_protocols::wp::color_management::v1::server::{
-            wp_color_management_output_v1::{self, WpColorManagementOutputV1},
-            wp_color_management_surface_feedback_v1::{self, WpColorManagementSurfaceFeedbackV1},
-            wp_color_management_surface_v1::{self, WpColorManagementSurfaceV1},
-            wp_color_manager_v1::{self, WpColorManagerV1},
-            wp_image_description_creator_params_v1::{self, WpImageDescriptionCreatorParamsV1},
-            wp_image_description_info_v1::WpImageDescriptionInfoV1,
-            wp_image_description_v1::{self, WpImageDescriptionV1},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, WEnum, Weak, backend::ClientId,
-            protocol::wl_surface::WlSurface,
-        },
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_protocols::wp::color_management::v1::server::{
+    wp_color_management_output_v1::{self, WpColorManagementOutputV1},
+    wp_color_management_surface_feedback_v1::{self, WpColorManagementSurfaceFeedbackV1},
+    wp_color_management_surface_v1::{self, WpColorManagementSurfaceV1},
+    wp_color_manager_v1::{self, WpColorManagerV1},
+    wp_image_description_creator_params_v1::{self, WpImageDescriptionCreatorParamsV1},
+    wp_image_description_info_v1::WpImageDescriptionInfoV1,
+    wp_image_description_v1::{self, WpImageDescriptionV1},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, WEnum, Weak, backend::ClientId,
+    protocol::wl_surface::WlSurface,
 };
 
 use super::{Description, Luminances, NamedPrimaries, OUTPUT, Primaries, TransferFunction};

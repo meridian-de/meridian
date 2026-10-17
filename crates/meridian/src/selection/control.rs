@@ -5,24 +5,20 @@
 
 use std::sync::Arc;
 
-use smithay::{
-    reexports::{
-        wayland_protocols::ext::data_control::v1::server::{
-            ext_data_control_device_v1::{self, ExtDataControlDeviceV1},
-            ext_data_control_manager_v1::{self, ExtDataControlManagerV1},
-            ext_data_control_offer_v1::{self, ExtDataControlOfferV1},
-            ext_data_control_source_v1::{self, ExtDataControlSourceV1},
-        },
-        wayland_protocols_wlr::data_control::v1::server::{
-            zwlr_data_control_device_v1::{self, ZwlrDataControlDeviceV1},
-            zwlr_data_control_manager_v1::{self, ZwlrDataControlManagerV1},
-            zwlr_data_control_offer_v1::{self, ZwlrDataControlOfferV1},
-            zwlr_data_control_source_v1::{self, ZwlrDataControlSourceV1},
-        },
-        wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId},
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_protocols::ext::data_control::v1::server::{
+    ext_data_control_device_v1::{self, ExtDataControlDeviceV1},
+    ext_data_control_manager_v1::{self, ExtDataControlManagerV1},
+    ext_data_control_offer_v1::{self, ExtDataControlOfferV1},
+    ext_data_control_source_v1::{self, ExtDataControlSourceV1},
 };
+use wayland_protocols_wlr::data_control::v1::server::{
+    zwlr_data_control_device_v1::{self, ZwlrDataControlDeviceV1},
+    zwlr_data_control_manager_v1::{self, ZwlrDataControlManagerV1},
+    zwlr_data_control_offer_v1::{self, ZwlrDataControlOfferV1},
+    zwlr_data_control_source_v1::{self, ZwlrDataControlSourceV1},
+};
+use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
 use super::{Holder, Offered, SelectionOffer, Slot};
 use crate::{security::unsandboxed, state::State, xwayland::wm::Selection};

@@ -3,16 +3,16 @@
 //! commits applied with the parent's while synchronized.
 
 use smithay::{
-    reexports::wayland_server::{
-        Client, DataInit, DisplayHandle, Resource,
-        protocol::{
-            wl_subcompositor::{self, WlSubcompositor},
-            wl_subsurface::{self, WlSubsurface},
-            wl_surface::WlSurface,
-        },
-    },
     utils::{Logical, Point},
     wayland::Dispatch2,
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, Resource,
+    protocol::{
+        wl_subcompositor::{self, WlSubcompositor},
+        wl_subsurface::{self, WlSubsurface},
+        wl_surface::WlSurface,
+    },
 };
 
 use super::{
@@ -298,7 +298,7 @@ impl Dispatch2<WlSubsurface, State> for Subsurface {
     fn destroyed(
         &self,
         state: &mut State,
-        _client: smithay::reexports::wayland_server::backend::ClientId,
+        _client: wayland_server::backend::ClientId,
         resource: &WlSubsurface,
     ) {
         // Taken off its parent at once, the surface shows nowhere until it

@@ -1,17 +1,13 @@
 //! alpha-modifier: a surface drawn more see-through than its pixels say, as
 //! players fade their controls.
 
-use smithay::{
-    reexports::{
-        wayland_protocols::wp::alpha_modifier::v1::server::{
-            wp_alpha_modifier_surface_v1::{self, WpAlphaModifierSurfaceV1},
-            wp_alpha_modifier_v1::{self, WpAlphaModifierV1},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
-        },
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_protocols::wp::alpha_modifier::v1::server::{
+    wp_alpha_modifier_surface_v1::{self, WpAlphaModifierSurfaceV1},
+    wp_alpha_modifier_v1::{self, WpAlphaModifierV1},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
 };
 
 use crate::compositor::{Cacheable, SurfaceData, with_states};

@@ -5,20 +5,18 @@
 use std::sync::Mutex;
 
 use smithay::{
-    reexports::{
-        wayland_protocols::wp::pointer_constraints::zv1::server::{
-            zwp_confined_pointer_v1::{self, ZwpConfinedPointerV1},
-            zwp_locked_pointer_v1::{self, ZwpLockedPointerV1},
-            zwp_pointer_constraints_v1::{self, Lifetime, ZwpPointerConstraintsV1},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, WEnum,
-            backend::ClientId,
-            protocol::{wl_region::WlRegion, wl_surface::WlSurface},
-        },
-    },
     utils::{Logical, Point},
     wayland::{Dispatch2, GlobalDispatch2},
+};
+use wayland_protocols::wp::pointer_constraints::zv1::server::{
+    zwp_confined_pointer_v1::{self, ZwpConfinedPointerV1},
+    zwp_locked_pointer_v1::{self, ZwpLockedPointerV1},
+    zwp_pointer_constraints_v1::{self, Lifetime, ZwpPointerConstraintsV1},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, WEnum,
+    backend::ClientId,
+    protocol::{wl_region::WlRegion, wl_surface::WlSurface},
 };
 
 use crate::compositor::{RegionAttributes, region_of};

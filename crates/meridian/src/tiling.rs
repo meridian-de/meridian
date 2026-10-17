@@ -6,10 +6,8 @@
 
 use std::time::Instant;
 
-use smithay::{
-    reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
-    utils::{Logical, Point, Rectangle, Size},
-};
+use smithay::utils::{Logical, Point, Rectangle, Size};
+use wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState;
 
 use crate::{
     animation::{Animated, Spring, mix},

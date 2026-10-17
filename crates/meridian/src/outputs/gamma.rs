@@ -5,17 +5,13 @@
 
 use std::{fs::File, os::unix::fs::FileExt};
 
-use smithay::{
-    reexports::{
-        wayland_protocols_wlr::gamma_control::v1::server::{
-            zwlr_gamma_control_manager_v1::{self, ZwlrGammaControlManagerV1},
-            zwlr_gamma_control_v1::{self, ZwlrGammaControlV1},
-        },
-        wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId},
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
 use tracing::warn;
+use wayland_protocols_wlr::gamma_control::v1::server::{
+    zwlr_gamma_control_manager_v1::{self, ZwlrGammaControlManagerV1},
+    zwlr_gamma_control_v1::{self, ZwlrGammaControlV1},
+};
+use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
 use crate::outputs::Output;
 use crate::{security::unsandboxed, state::State};

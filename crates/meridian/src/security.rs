@@ -12,6 +12,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use calloop::{Interest, Mode, PostAction, generic::Generic};
 use rustix::{
     net::{
         AddressFamily, SocketType,
@@ -19,16 +20,13 @@ use rustix::{
     },
     rand::{GetRandomFlags, getrandom},
 };
-use smithay::reexports::{
-    calloop::{Interest, Mode, PostAction, generic::Generic},
-    wayland_protocols::wp::security_context::v1::server::{
-        wp_security_context_manager_v1::{self, WpSecurityContextManagerV1},
-        wp_security_context_v1::{self, WpSecurityContextV1},
-    },
-    wayland_server::{Client, DataInit, DisplayHandle, New, Resource},
-};
 use smithay::wayland::{Dispatch2, GlobalDispatch2};
 use tracing::warn;
+use wayland_protocols::wp::security_context::v1::server::{
+    wp_security_context_manager_v1::{self, WpSecurityContextManagerV1},
+    wp_security_context_v1::{self, WpSecurityContextV1},
+};
+use wayland_server::{Client, DataInit, DisplayHandle, New, Resource};
 
 use crate::{
     control::Sandbox,

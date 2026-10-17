@@ -10,8 +10,8 @@ use std::{
     thread::{self, JoinHandle},
 };
 
+use calloop::channel::Sender;
 use gio::prelude::*;
-use smithay::reexports::calloop::channel::Sender;
 use tracing::warn;
 
 use super::{

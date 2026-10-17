@@ -9,10 +9,8 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use smithay::{
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Point, Rectangle, Size},
-};
+use smithay::utils::{Logical, Point, Rectangle, Size};
+use wayland_server::protocol::wl_surface::WlSurface;
 use x11rb::protocol::xproto::Window as XWindow;
 
 use super::{

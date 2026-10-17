@@ -1,17 +1,13 @@
 //! content-type: what a surface says it shows, still pictures, a video or
 //! a game.
 
-use smithay::{
-    reexports::{
-        wayland_protocols::wp::content_type::v1::server::{
-            wp_content_type_manager_v1::{self, WpContentTypeManagerV1},
-            wp_content_type_v1::{self, Type, WpContentTypeV1},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, WEnum, protocol::wl_surface::WlSurface,
-        },
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_protocols::wp::content_type::v1::server::{
+    wp_content_type_manager_v1::{self, WpContentTypeManagerV1},
+    wp_content_type_v1::{self, Type, WpContentTypeV1},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, WEnum, protocol::wl_surface::WlSurface,
 };
 
 use crate::compositor::{Cacheable, with_states};

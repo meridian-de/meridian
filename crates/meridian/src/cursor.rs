@@ -9,10 +9,10 @@ use std::{
 pub use cursor_icon::CursorIcon;
 use smithay::{
     backend::allocator::Fourcc,
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point},
 };
 use tracing::warn;
+use wayland_server::protocol::wl_surface::WlSurface;
 
 use crate::scene::Pixels;
 

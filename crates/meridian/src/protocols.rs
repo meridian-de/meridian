@@ -6,10 +6,10 @@
 )]
 
 pub mod eis {
-    use smithay::reexports::wayland_server;
+    use wayland_server;
 
     pub mod __interfaces {
-        use smithay::reexports::wayland_server::backend as wayland_backend;
+        use wayland_server::backend as wayland_backend;
         wayland_scanner::generate_interfaces!("../../protocols/meridian-eis-v1.xml");
     }
     use self::__interfaces::*;
@@ -18,15 +18,12 @@ pub mod eis {
 }
 
 pub mod window_boxes {
-    use smithay::reexports::{
-        wayland_protocols_wlr::foreign_toplevel::v1::server::*, wayland_server,
-    };
+    use wayland_protocols_wlr::foreign_toplevel::v1::server::*;
+    use wayland_server;
 
     pub mod __interfaces {
-        use smithay::reexports::{
-            wayland_protocols_wlr::foreign_toplevel::v1::server::__interfaces::*,
-            wayland_server::backend as wayland_backend,
-        };
+        use wayland_protocols_wlr::foreign_toplevel::v1::server::__interfaces::*;
+        use wayland_server::backend as wayland_backend;
         wayland_scanner::generate_interfaces!("../../protocols/meridian-window-boxes-v1.xml");
     }
     use self::__interfaces::*;
@@ -35,15 +32,12 @@ pub mod window_boxes {
 }
 
 pub mod window_icons {
-    use smithay::reexports::{
-        wayland_protocols_wlr::foreign_toplevel::v1::server::*, wayland_server,
-    };
+    use wayland_protocols_wlr::foreign_toplevel::v1::server::*;
+    use wayland_server;
 
     pub mod __interfaces {
-        use smithay::reexports::{
-            wayland_protocols_wlr::foreign_toplevel::v1::server::__interfaces::*,
-            wayland_server::backend as wayland_backend,
-        };
+        use wayland_protocols_wlr::foreign_toplevel::v1::server::__interfaces::*;
+        use wayland_server::backend as wayland_backend;
         wayland_scanner::generate_interfaces!("../../protocols/meridian-window-icons-v1.xml");
     }
     use self::__interfaces::*;
@@ -52,12 +46,10 @@ pub mod window_icons {
 }
 
 pub mod glass {
-    use smithay::reexports::wayland_server::{self, protocol::*};
+    use wayland_server::{self, protocol::*};
 
     pub mod __interfaces {
-        use smithay::reexports::wayland_server::{
-            backend as wayland_backend, protocol::__interfaces::*,
-        };
+        use wayland_server::{backend as wayland_backend, protocol::__interfaces::*};
         wayland_scanner::generate_interfaces!("../../protocols/meridian-glass-v1.xml");
     }
     use self::__interfaces::*;
@@ -66,10 +58,10 @@ pub mod glass {
 }
 
 pub mod hdr {
-    use smithay::reexports::wayland_server;
+    use wayland_server;
 
     pub mod __interfaces {
-        use smithay::reexports::wayland_server::backend as wayland_backend;
+        use wayland_server::backend as wayland_backend;
         wayland_scanner::generate_interfaces!("../../protocols/meridian-hdr-v1.xml");
     }
     use self::__interfaces::*;
@@ -78,10 +70,10 @@ pub mod hdr {
 }
 
 pub mod shortcuts {
-    use smithay::reexports::wayland_server;
+    use wayland_server;
 
     pub mod __interfaces {
-        use smithay::reexports::wayland_server::backend as wayland_backend;
+        use wayland_server::backend as wayland_backend;
         wayland_scanner::generate_interfaces!("../../protocols/meridian-shortcuts-v1.xml");
     }
     use self::__interfaces::*;
@@ -90,10 +82,10 @@ pub mod shortcuts {
 }
 
 pub mod input_capture {
-    use smithay::reexports::wayland_server;
+    use wayland_server;
 
     pub mod __interfaces {
-        use smithay::reexports::wayland_server::backend as wayland_backend;
+        use wayland_server::backend as wayland_backend;
         wayland_scanner::generate_interfaces!("../../protocols/meridian-input-capture-v1.xml");
     }
     use self::__interfaces::*;

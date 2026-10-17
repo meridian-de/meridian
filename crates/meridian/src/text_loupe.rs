@@ -9,10 +9,8 @@
 
 use std::time::Instant;
 
-use smithay::{
-    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
-    utils::{Logical, Point, Rectangle, Size},
-};
+use smithay::utils::{Logical, Point, Rectangle, Size};
+use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
 use crate::{
     animation::{Animated, Spring},

@@ -16,15 +16,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::{
-    reexports::{
-        calloop::{Interest, Mode, PostAction, RegistrationToken, channel, generic::Generic},
-        wayland_protocols::xdg::shell::server::xdg_toplevel,
-        wayland_server::{Client, Resource, protocol::wl_surface::WlSurface},
-    },
-    utils::{Logical, Point, SERIAL_COUNTER, Size},
-};
+use calloop::{Interest, Mode, PostAction, RegistrationToken, channel, generic::Generic};
+use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
 use tracing::{info, warn};
+use wayland_protocols::xdg::shell::server::xdg_toplevel;
+use wayland_server::{Client, Resource, protocol::wl_surface::WlSurface};
 use x11rb::protocol::xproto::Window as XWindow;
 
 use crate::compositor::{self, RectangleKind, RegionAttributes, SurfaceAttributes};

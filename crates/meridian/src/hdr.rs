@@ -2,13 +2,9 @@
 //! it, for display settings. From version 2 the same of 10 bits a color
 //! channel, from version 3 how bright a display in HDR is drawn at most.
 
-use smithay::{
-    reexports::wayland_server::{
-        Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
 use tracing::{info, warn};
+use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
 use crate::{
     outputs::Output,

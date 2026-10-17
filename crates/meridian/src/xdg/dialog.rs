@@ -1,15 +1,11 @@
 //! xdg-dialog: whether a window is a modal dialog of its parent.
 
-use smithay::{
-    reexports::{
-        wayland_protocols::xdg::dialog::v1::server::{
-            xdg_dialog_v1::{self, XdgDialogV1},
-            xdg_wm_dialog_v1::{self, XdgWmDialogV1},
-        },
-        wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId},
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_protocols::xdg::dialog::v1::server::{
+    xdg_dialog_v1::{self, XdgDialogV1},
+    xdg_wm_dialog_v1::{self, XdgWmDialogV1},
 };
+use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
 use super::Toplevel;
 use crate::state::State;

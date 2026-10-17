@@ -15,19 +15,19 @@ use std::{
 };
 
 use smithay::{
-    reexports::wayland_server::{
-        Client, DataInit, DisplayHandle, Resource, WEnum,
-        backend::ClientId,
-        protocol::{
-            wl_data_device::{self, WlDataDevice},
-            wl_data_device_manager::DndAction,
-            wl_data_offer::{self, WlDataOffer},
-            wl_data_source::WlDataSource,
-            wl_surface::WlSurface,
-        },
-    },
     utils::{Logical, Point, SERIAL_COUNTER, Serial},
     wayland::Dispatch2,
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, Resource, WEnum,
+    backend::ClientId,
+    protocol::{
+        wl_data_device::{self, WlDataDevice},
+        wl_data_device_manager::DndAction,
+        wl_data_offer::{self, WlDataOffer},
+        wl_data_source::WlDataSource,
+        wl_surface::WlSurface,
+    },
 };
 
 use super::{Offered, data_device::source_actions};

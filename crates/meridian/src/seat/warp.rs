@@ -2,15 +2,11 @@
 //! as an app putting it back where it was does.
 
 use smithay::{
-    reexports::{
-        wayland_protocols::wp::pointer_warp::v1::server::wp_pointer_warp_v1::{
-            self, WpPointerWarpV1,
-        },
-        wayland_server::{Client, DataInit, DisplayHandle, New},
-    },
     utils::{Logical, Point, Serial},
     wayland::{Dispatch2, GlobalDispatch2},
 };
+use wayland_protocols::wp::pointer_warp::v1::server::wp_pointer_warp_v1::{self, WpPointerWarpV1};
+use wayland_server::{Client, DataInit, DisplayHandle, New};
 
 use crate::state::State;
 

@@ -3,19 +3,17 @@
 //! minimized, maximized, made fullscreen or closed.
 
 use smithay::{
-    reexports::{
-        wayland_protocols_wlr::foreign_toplevel::v1::server::{
-            zwlr_foreign_toplevel_handle_v1::{self, ZwlrForeignToplevelHandleV1},
-            zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource,
-            backend::ClientId,
-            protocol::{wl_output::WlOutput, wl_surface::WlSurface},
-        },
-    },
     utils::{Logical, Rectangle},
     wayland::{Dispatch2, GlobalDispatch2},
+};
+use wayland_protocols_wlr::foreign_toplevel::v1::server::{
+    zwlr_foreign_toplevel_handle_v1::{self, ZwlrForeignToplevelHandleV1},
+    zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource,
+    backend::ClientId,
+    protocol::{wl_output::WlOutput, wl_surface::WlSurface},
 };
 
 use crate::outputs::Output;

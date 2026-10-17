@@ -9,16 +9,14 @@ use std::{
 };
 
 use meridian_kms::drm::control::{Mode as DrmMode, ModeFlags, connector::SubPixel};
-use smithay::{
-    reexports::{
-        wayland_protocols::xdg::xdg_output::zv1::server::zxdg_output_v1::ZxdgOutputV1,
-        wayland_server::{
-            Client, Resource, Weak as WlWeak,
-            backend::{GlobalId, ObjectId},
-            protocol::{wl_output::WlOutput, wl_surface::WlSurface},
-        },
-    },
-    utils::{Logical, Physical, Point, Raw, Rectangle, Size, Transform, user_data::UserDataMap},
+use smithay::utils::{
+    Logical, Physical, Point, Raw, Rectangle, Size, Transform, user_data::UserDataMap,
+};
+use wayland_protocols::xdg::xdg_output::zv1::server::zxdg_output_v1::ZxdgOutputV1;
+use wayland_server::{
+    Client, Resource, Weak as WlWeak,
+    backend::{GlobalId, ObjectId},
+    protocol::{wl_output::WlOutput, wl_surface::WlSurface},
 };
 
 use super::{wl_output, xdg_output};

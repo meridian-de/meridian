@@ -16,18 +16,16 @@ use smithay::{
         Fourcc, Modifier,
         dmabuf::{Dmabuf, DmabufFlags},
     },
-    reexports::{
-        wayland_protocols::wp::linux_dmabuf::zv1::server::{
-            zwp_linux_buffer_params_v1::{self, Flags, ZwpLinuxBufferParamsV1},
-            zwp_linux_dmabuf_feedback_v1::{self, TrancheFlags, ZwpLinuxDmabufFeedbackV1},
-            zwp_linux_dmabuf_v1::{self, ZwpLinuxDmabufV1},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, WEnum, Weak,
-            protocol::wl_buffer::{self, WlBuffer},
-        },
-    },
     wayland::{Dispatch2, GlobalDispatch2},
+};
+use wayland_protocols::wp::linux_dmabuf::zv1::server::{
+    zwp_linux_buffer_params_v1::{self, Flags, ZwpLinuxBufferParamsV1},
+    zwp_linux_dmabuf_feedback_v1::{self, TrancheFlags, ZwpLinuxDmabufFeedbackV1},
+    zwp_linux_dmabuf_v1::{self, ZwpLinuxDmabufV1},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, WEnum, Weak,
+    protocol::wl_buffer::{self, WlBuffer},
 };
 
 use crate::compositor::{SurfaceData, with_states};

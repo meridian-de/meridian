@@ -24,6 +24,12 @@ use ::input::{
     event::{DeviceEvent, EventTrait, switch::Switch as LibinputSwitch},
 };
 use anyhow::{Context, anyhow};
+use calloop::{
+    EventLoop, Interest, LoopHandle, Mode as Trigger, PostAction,
+    channel::{self, Sender},
+    generic::Generic,
+    ping::PingSource,
+};
 use libdisplay_info::info::Info;
 use meridian_kms::{
     self as kms, Connector, Crtc, Flip as KmsFlip, Objects, Plane,
@@ -31,19 +37,11 @@ use meridian_kms::{
 };
 use smithay::{
     backend::drm::{DrmNode, NodeType},
-    reexports::{
-        calloop::{
-            EventLoop, Interest, LoopHandle, Mode as Trigger, PostAction,
-            channel::{self, Sender},
-            generic::Generic,
-            ping::PingSource,
-        },
-        wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind,
-        wayland_server::DisplayHandle,
-    },
     utils::Transform,
 };
 use tracing::{info, warn};
+use wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind;
+use wayland_server::DisplayHandle;
 
 use self::{
     committer::{Committer, Failed},
@@ -1614,7 +1612,7 @@ fn watch_seat(
 
 fn insert<S, F>(handle: &LoopHandle<'static, State>, source: S, callback: F) -> anyhow::Result<()>
 where
-    S: smithay::reexports::calloop::EventSource + 'static,
+    S: calloop::EventSource + 'static,
     F: FnMut(S::Event, &mut S::Metadata, &mut State) -> S::Ret + 'static,
 {
     handle

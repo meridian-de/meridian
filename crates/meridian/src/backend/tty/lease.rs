@@ -17,19 +17,15 @@ use meridian_kms::{
         control::{Device as _, LeaseId, RawResourceHandle, connector, crtc, plane},
     },
 };
-use smithay::{
-    reexports::{
-        wayland_protocols::wp::drm_lease::v1::server::{
-            wp_drm_lease_connector_v1::{self, WpDrmLeaseConnectorV1},
-            wp_drm_lease_device_v1::{self, WpDrmLeaseDeviceV1},
-            wp_drm_lease_request_v1::{self, WpDrmLeaseRequestV1},
-            wp_drm_lease_v1::{self, WpDrmLeaseV1},
-        },
-        wayland_server::{Client, DataInit, DisplayHandle, New, Resource, Weak, backend::ClientId},
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
 use tracing::{info, warn};
+use wayland_protocols::wp::drm_lease::v1::server::{
+    wp_drm_lease_connector_v1::{self, WpDrmLeaseConnectorV1},
+    wp_drm_lease_device_v1::{self, WpDrmLeaseDeviceV1},
+    wp_drm_lease_request_v1::{self, WpDrmLeaseRequestV1},
+    wp_drm_lease_v1::{self, WpDrmLeaseV1},
+};
+use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, Weak, backend::ClientId};
 
 use crate::{security::unsandboxed, state::State};
 

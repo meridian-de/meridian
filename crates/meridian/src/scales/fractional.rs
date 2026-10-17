@@ -3,16 +3,12 @@
 
 use std::sync::Mutex;
 
-use smithay::{
-    reexports::{
-        wayland_protocols::wp::fractional_scale::v1::server::{
-            wp_fractional_scale_manager_v1::{self, WpFractionalScaleManagerV1},
-            wp_fractional_scale_v1::{self, WpFractionalScaleV1},
-        },
-        wayland_server::{Client, DataInit, DisplayHandle, New, Resource},
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_protocols::wp::fractional_scale::v1::server::{
+    wp_fractional_scale_manager_v1::{self, WpFractionalScaleManagerV1},
+    wp_fractional_scale_v1::{self, WpFractionalScaleV1},
 };
+use wayland_server::{Client, DataInit, DisplayHandle, New, Resource};
 
 use crate::compositor::{SurfaceData, with_states};
 use crate::{

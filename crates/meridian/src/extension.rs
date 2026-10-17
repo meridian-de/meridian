@@ -4,7 +4,7 @@
 use std::sync::Mutex;
 
 use crate::compositor::{SurfaceData, with_states};
-use smithay::reexports::wayland_server::{Resource, Weak, protocol::wl_surface::WlSurface};
+use wayland_server::{Resource, Weak, protocol::wl_surface::WlSurface};
 
 struct Given<I>(Mutex<Option<Weak<I>>>);
 

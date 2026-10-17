@@ -15,8 +15,8 @@ use std::{
     time::Duration,
 };
 
+use calloop::channel::Sender;
 use meridian_kms::{Card, Commit, KmsError, Request, drm::control::crtc};
-use smithay::reexports::calloop::channel::Sender;
 use tracing::warn;
 
 use crate::realtime;

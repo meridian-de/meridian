@@ -1,7 +1,7 @@
 //! A surface and its subsurfaces as a tree, as their states were last
 //! applied, and walks over it.
 
-use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use wayland_server::protocol::wl_surface::WlSurface;
 
 use super::surface::{SurfaceData, lock};
 

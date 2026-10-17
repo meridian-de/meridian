@@ -8,8 +8,8 @@
 
 use std::time::Duration;
 
+use calloop::timer::{TimeoutAction, Timer};
 use meridian_dmem::Places;
-use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 
 use crate::{
     control::{Prioritized, Response},

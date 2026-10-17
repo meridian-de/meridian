@@ -3,13 +3,9 @@
 
 use std::time::{Duration, Instant};
 
-use smithay::{
-    reexports::{
-        wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
-        wayland_server::Resource,
-    },
-    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial},
-};
+use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial};
+use wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState;
+use wayland_server::Resource;
 
 use crate::{
     animation::Spring,

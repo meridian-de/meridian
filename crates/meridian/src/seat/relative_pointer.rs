@@ -2,16 +2,14 @@
 //! the app it is over, as games read it whether or not it can move.
 
 use smithay::{
-    reexports::{
-        wayland_protocols::wp::relative_pointer::zv1::server::{
-            zwp_relative_pointer_manager_v1::{self, ZwpRelativePointerManagerV1},
-            zwp_relative_pointer_v1::{self, ZwpRelativePointerV1},
-        },
-        wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId},
-    },
     utils::{Logical, Point},
     wayland::{Dispatch2, GlobalDispatch2},
 };
+use wayland_protocols::wp::relative_pointer::zv1::server::{
+    zwp_relative_pointer_manager_v1::{self, ZwpRelativePointerManagerV1},
+    zwp_relative_pointer_v1::{self, ZwpRelativePointerV1},
+};
+use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
 use super::{events::InputTime, pointer::PointerGrab};
 use crate::{render::SurfaceHit, state::State};

@@ -2,17 +2,15 @@
 //! shows it at.
 
 use smithay::{
-    reexports::{
-        wayland_protocols::wp::viewporter::server::{
-            wp_viewport::{self, WpViewport},
-            wp_viewporter::{self, WpViewporter},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
-        },
-    },
     utils::{Logical, Rectangle, Size},
     wayland::{Dispatch2, GlobalDispatch2},
+};
+use wayland_protocols::wp::viewporter::server::{
+    wp_viewport::{self, WpViewport},
+    wp_viewporter::{self, WpViewporter},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
 };
 
 use crate::compositor::{Cacheable, SurfaceData, with_states};

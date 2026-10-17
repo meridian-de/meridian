@@ -1,16 +1,12 @@
 //! ext-foreign-toplevel-list: every window as a handle with its title, its
 //! app id and an identifier that is its own for as long as it is mapped.
 
-use smithay::{
-    reexports::{
-        wayland_protocols::ext::foreign_toplevel_list::v1::server::{
-            ext_foreign_toplevel_handle_v1::{self, ExtForeignToplevelHandleV1},
-            ext_foreign_toplevel_list_v1::{self, ExtForeignToplevelListV1},
-        },
-        wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId},
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_protocols::ext::foreign_toplevel_list::v1::server::{
+    ext_foreign_toplevel_handle_v1::{self, ExtForeignToplevelHandleV1},
+    ext_foreign_toplevel_list_v1::{self, ExtForeignToplevelListV1},
 };
+use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
 use super::management::Toplevel;
 use crate::{

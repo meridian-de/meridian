@@ -2,12 +2,8 @@
 //! the global shortcuts portal, which tells the app it bound them for
 //! when they are pressed, whatever window has the keyboard.
 
-use smithay::{
-    reexports::wayland_server::{
-        Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
+use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
 use crate::seat::keyboard::{Keycode, Keysym};
 use crate::{

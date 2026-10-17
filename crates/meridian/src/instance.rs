@@ -6,7 +6,7 @@ use std::{
 };
 
 use anyhow::Context;
-use smithay::reexports::calloop::{
+use calloop::{
     EventLoop,
     channel::{self, Event},
 };

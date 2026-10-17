@@ -8,20 +8,16 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use smithay::{
-    reexports::{
-        wayland_protocols::wp::linux_drm_syncobj::v1::server::{
-            wp_linux_drm_syncobj_manager_v1::{self, WpLinuxDrmSyncobjManagerV1},
-            wp_linux_drm_syncobj_surface_v1::{self, WpLinuxDrmSyncobjSurfaceV1},
-            wp_linux_drm_syncobj_timeline_v1::{self, WpLinuxDrmSyncobjTimelineV1},
-        },
-        wayland_server::{
-            Client, DataInit, DisplayHandle, New, Resource, Weak, protocol::wl_surface::WlSurface,
-        },
-    },
-    wayland::{Dispatch2, GlobalDispatch2},
-};
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
 use tracing::warn;
+use wayland_protocols::wp::linux_drm_syncobj::v1::server::{
+    wp_linux_drm_syncobj_manager_v1::{self, WpLinuxDrmSyncobjManagerV1},
+    wp_linux_drm_syncobj_surface_v1::{self, WpLinuxDrmSyncobjSurfaceV1},
+    wp_linux_drm_syncobj_timeline_v1::{self, WpLinuxDrmSyncobjTimelineV1},
+};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, Weak, protocol::wl_surface::WlSurface,
+};
 
 pub use self::timeline::Release;
 use self::timeline::{Point, Syncobj, Wakeup};

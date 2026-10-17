@@ -13,12 +13,10 @@ use std::{
 
 use smithay::{
     backend::allocator::{Buffer, dmabuf::Dmabuf},
-    reexports::wayland_server::{
-        Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
-    },
     utils::{Logical, Rectangle, Size},
     wayland::{Dispatch2, GlobalDispatch2},
 };
+use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
 use super::{
     icon::{self, ToplevelIcon},
