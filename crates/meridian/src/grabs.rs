@@ -134,6 +134,13 @@ pub struct MoveGrab {
     pub unfill: bool,
 }
 
+/// A window a finger holds, as its client asked, moving or resizing it as
+/// the finger goes.
+pub enum FingerGrab {
+    Move(MoveGrab),
+    Resize(ResizeGrab),
+}
+
 /// A window whose edges follow those of another being dragged, with its
 /// frame when the drag began.
 pub type Following = (WindowId, Edges, Rectangle<i32, Logical>);

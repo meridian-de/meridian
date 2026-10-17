@@ -238,7 +238,11 @@ fn it_is_there_at_once_and_fades_out_taking_no_fingers_as_it_goes() {
         !close_to(middle, KEYS_COLOR) && middle != [0, 0, 0] && middle[1] > 0x20,
         "the keys not part way faded: {middle:?}"
     );
-    tap(&session, f64::from(SIZE.0 / 2), f64::from(SIZE.1 - KEYS_HEIGHT / 2));
+    tap(
+        &session,
+        f64::from(SIZE.0 / 2),
+        f64::from(SIZE.1 - KEYS_HEIGHT / 2),
+    );
     std::thread::sleep(Duration::from_millis(200));
     assert!(
         !keys

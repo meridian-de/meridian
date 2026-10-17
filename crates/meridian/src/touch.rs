@@ -22,6 +22,12 @@ pub enum Finger {
     Nothing,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pressing {
+    Finger,
+    Pen,
+}
+
 impl State {
     pub(crate) fn add_touchscreen(&mut self) {
         if self.touchscreens == 0 {
@@ -205,6 +211,10 @@ impl State {
     }
 
     pub(crate) fn finger_at(&mut self, at: Point<f64, Logical>) -> Finger {
+        self.pressed_at(at, Pressing::Finger)
+    }
+
+    pub(crate) fn pressed_at(&mut self, at: Point<f64, Logical>, by: Pressing) -> Finger {
         if self.locked() {
             if let Some((_, hit)) = self.keyboard_over_lock_under(at) {
                 return Finger::Surface(hit, at);
@@ -220,7 +230,7 @@ impl State {
         }
         if let Some((layer, hit)) = self.layer_above(at) {
             self.press_layer(&layer);
-            return Finger::Surface(hit, at);
+            return self.surface_finger(hit, at, by);
         }
         if self.overview_active() {
             return self.pointer_finger();
@@ -235,16 +245,24 @@ impl State {
                 if self.shell.modal_child(id).is_some() {
                     Finger::Nothing
                 } else {
-                    Finger::Surface(hit, at)
+                    self.surface_finger(hit, at, by)
                 }
             }
             None => match self.layer_below(at) {
                 Some((layer, hit)) => {
                     self.press_layer(&layer);
-                    Finger::Surface(hit, at)
+                    self.surface_finger(hit, at, by)
                 }
                 None => Finger::Nothing,
             },
+        }
+    }
+
+    fn surface_finger(&self, hit: SurfaceHit, at: Point<f64, Logical>, by: Pressing) -> Finger {
+        if by == Pressing::Pen || self.seat.touch.heard_by(&hit.0) {
+            Finger::Surface(hit, at)
+        } else {
+            self.pointer_finger()
         }
     }
 

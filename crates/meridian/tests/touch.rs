@@ -160,6 +160,78 @@ fn a_finger_on_a_window_reaches_it_as_touch() {
 }
 
 #[test]
+fn a_window_asking_to_move_by_a_finger_s_press_follows_the_finger() {
+    let probe = Probe::with(
+        Session::start(),
+        Solid::new("probe", COLOR).moving_on_touch(),
+    );
+    let window = |session: &Session| session.windows().remove(0);
+    let before = window(&probe.session);
+    let mark = probe.client.heard().mark();
+    probe.down(1, probe.at(20, 30));
+    probe.session.settle();
+    for step in 1..=6 {
+        probe.to(1, probe.at(20 + 20 * step, 30 + 10 * step));
+    }
+    probe.up(1);
+    let after = window(&probe.session);
+    assert_eq!(
+        (after.x - before.x, after.y - before.y),
+        (120, 60),
+        "the window not where the finger took it"
+    );
+    let touches = probe.touches_since(mark);
+    assert!(
+        matches!(
+            touches.as_slice(),
+            [Touching::Down { .. }, Touching::Cancel]
+        ),
+        "the window heard the finger it gave away: {touches:?}"
+    );
+}
+
+#[test]
+fn a_finger_on_meridian_s_titlebar_moves_the_window() {
+    let probe = Probe::start();
+    let window = |session: &Session| session.windows().remove(0);
+    let before = window(&probe.session);
+    let on_titlebar = (
+        f64::from(probe.surface.0 + WIDTH / 2),
+        f64::from(probe.surface.1 - 10),
+    );
+    probe.down(1, on_titlebar);
+    for step in 1..=6 {
+        probe.to(
+            1,
+            (
+                on_titlebar.0 + f64::from(20 * step),
+                on_titlebar.1 + f64::from(10 * step),
+            ),
+        );
+    }
+    probe.up(1);
+    probe.session.settle();
+    let after = window(&probe.session);
+    assert_eq!((after.x - before.x, after.y - before.y), (120, 60));
+}
+
+#[test]
+fn an_app_taking_no_touch_hears_a_finger_as_the_pointer() {
+    let probe = Probe::with(Session::start(), Solid::new("probe", COLOR).touchless());
+    let mark = probe.client.heard().mark();
+    probe.down(1, probe.at(20, 30));
+    probe.up(1);
+    let heard = probe.heard_since(mark);
+    assert!(
+        heard.iter().any(|heard| matches!(
+            heard,
+            Heard::Pointer(Pointing::Button { pressed: true, .. })
+        )),
+        "no press: {heard:?}"
+    );
+}
+
+#[test]
 fn touch_without_a_touchscreen_is_refused() {
     let session = Session::start();
     let answer = session

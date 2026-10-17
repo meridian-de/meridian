@@ -540,23 +540,39 @@ impl State {
     }
 
     pub(crate) fn start_move(&mut self, id: WindowId, serial: Serial) {
+        if let Some(grab) = self.move_grab(id, self.shell.pointer) {
+            self.set_pointer_grab(PointerGrab::Move(grab), serial, true);
+        }
+    }
+
+    pub(crate) fn move_grab(&self, id: WindowId, start: Point<f64, Logical>) -> Option<MoveGrab> {
         let id = self.attached_to(id).unwrap_or(id);
-        let Some(window) = self.shell.window(id).filter(|window| !window.fullscreen()) else {
-            return;
-        };
-        let grab = MoveGrab {
-            start: self.shell.pointer,
+        let window = self
+            .shell
+            .window(id)
+            .filter(|window| !window.fullscreen())?;
+        Some(MoveGrab {
+            start,
             window: id,
             origin: window.location,
             unfill: window.fitted(),
-        };
-        self.set_pointer_grab(PointerGrab::Move(grab), serial, true);
+        })
     }
 
     pub(crate) fn start_resize(&mut self, id: WindowId, edges: Edges, serial: Serial) {
-        let Some(window) = self.shell.window(id).filter(|window| !window.fills()) else {
-            return;
-        };
+        if let Some(grab) = self.resize_grab(id, edges, self.shell.pointer) {
+            self.shell.cursor.hold(Some(grab.edges.cursor()));
+            self.set_pointer_grab(PointerGrab::Resize(grab), serial, true);
+        }
+    }
+
+    pub(crate) fn resize_grab(
+        &mut self,
+        id: WindowId,
+        edges: Edges,
+        start: Point<f64, Logical>,
+    ) -> Option<ResizeGrab> {
+        let window = self.shell.window(id).filter(|window| !window.fills())?;
         let mut edges = edges;
         let mut neighbours = Vec::new();
         if let Some(following) = self.tiles_following(id, edges) {
@@ -575,7 +591,7 @@ impl State {
                 // output's there.
                 edges = window.tile().map_or(edges, |tile| tile.inner(edges));
                 if edges == Edges::default() {
-                    return;
+                    return None;
                 }
             }
         }
@@ -585,9 +601,7 @@ impl State {
                 window.ask_state(XdgState::Resizing, true);
             }
         }
-        let Some(window) = self.shell.window_mut(id) else {
-            return;
-        };
+        let window = self.shell.window_mut(id)?;
         edges.centred = neighbours.is_empty() && window.tile().is_none() && window.modal();
         // Resized by hand, it floats at the size it is given from then on.
         if !window.fitted() {
@@ -598,15 +612,13 @@ impl State {
         let grabbed = window.frame();
         window.resize_anchor = Some((edges, grabbed));
         window.ask_state(XdgState::Resizing, true);
-        self.shell.cursor.hold(Some(edges.cursor()));
-        let grab = ResizeGrab {
-            start: self.shell.pointer,
+        Some(ResizeGrab {
+            start,
             window: id,
             edges,
             grabbed,
             neighbours,
-        };
-        self.set_pointer_grab(PointerGrab::Resize(grab), serial, true);
+        })
     }
 
     fn tiles_following(&self, id: WindowId, edges: Edges) -> Option<Vec<Following>> {

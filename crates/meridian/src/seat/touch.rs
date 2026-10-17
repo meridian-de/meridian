@@ -14,6 +14,7 @@ use super::{events::InputTime, serials};
 use crate::{
     dispatch::Requests,
     geometry::{Logical, Point},
+    grabs::FingerGrab,
     render::SurfaceHit,
     selection::drag::DragGrab,
     serial::Serial,
@@ -37,6 +38,7 @@ pub struct Touch {
     press: Option<TouchPress>,
     last_down: Option<(Serial, WlSurface)>,
     grab: Option<DragGrab>,
+    window: Option<(u32, FingerGrab)>,
     /// The surfaces told of fingers since the last frame.
     unframed: Vec<WlSurface>,
 }
@@ -57,6 +59,11 @@ impl Touch {
 
     pub fn grab(&self) -> Option<&DragGrab> {
         self.grab.as_ref()
+    }
+
+    /// Whether the client of `surface` hears touch at all.
+    pub fn heard_by(&self, surface: &WlSurface) -> bool {
+        self.touches_of(surface).next().is_some()
     }
 
     fn touches_of<'a>(&'a self, surface: &'a WlSurface) -> impl Iterator<Item = &'a WlTouch> {
@@ -122,6 +129,23 @@ impl State {
         location: Point<f64, Logical>,
         time: InputTime,
     ) {
+        if let Some((held, mut grab)) = self.seat.touch.window.take() {
+            if held == slot {
+                match &mut grab {
+                    FingerGrab::Move(grab) => self.drag_window(grab, location),
+                    FingerGrab::Resize(grab) => self.resize_held(grab, location),
+                }
+            }
+            // Ended meanwhile if another took its place.
+            if self.seat.touch.window.is_none() {
+                self.seat.touch.window = Some((held, grab));
+            } else {
+                self.let_go_of_window(grab);
+            }
+            if held == slot {
+                return;
+            }
+        }
         if let Some(grab) = self
             .seat
             .touch
@@ -166,6 +190,21 @@ impl State {
     }
 
     pub(crate) fn touch_up_of(&mut self, slot: u32, time: InputTime) {
+        if self
+            .seat
+            .touch
+            .window
+            .as_ref()
+            .is_some_and(|&(held, _)| held == slot)
+        {
+            if let Some((_, grab)) = self.seat.touch.window.take() {
+                self.let_go_of_window(grab);
+            }
+            if self.seat.touch.fingers.is_empty() && self.seat.touch.grab.is_none() {
+                self.seat.touch.press = None;
+            }
+            return;
+        }
         if self
             .seat
             .touch
@@ -240,8 +279,45 @@ impl State {
         }
         touch.unframed.clear();
         touch.press = None;
+        let window = touch.window.take();
         if let Some(grab) = touch.grab.take() {
             self.drag_let_go(grab.session, false);
+        }
+        if let Some((_, grab)) = window {
+            self.let_go_of_window(grab);
+        }
+    }
+
+    pub(crate) fn hold_window_by_finger(&mut self, slot: u32, grab: FingerGrab) {
+        let touch = &mut self.seat.touch;
+        let client = touch
+            .fingers
+            .iter()
+            .find(|&&(held, _)| held == slot)
+            .map(|(_, (surface, _))| surface.clone());
+        if let Some(surface) = client {
+            for wl_touch in touch.touches_of(&surface) {
+                wl_touch.cancel();
+            }
+            touch
+                .fingers
+                .retain(|(_, (other, _))| !other.id().same_client_as(&surface.id()));
+        }
+        if let Some((_, held)) = self.seat.touch.window.replace((slot, grab)) {
+            self.let_go_of_window(held);
+        }
+    }
+
+    fn let_go_of_window(&mut self, grab: FingerGrab) {
+        match grab {
+            FingerGrab::Move(grab) => {
+                self.drop_window(grab.window, grab.origin);
+                self.follow_display(grab.window);
+            }
+            FingerGrab::Resize(grab) => {
+                let neighbours: Vec<_> = grab.neighbours.iter().map(|&(id, ..)| id).collect();
+                self.end_resize(grab.window, &neighbours);
+            }
         }
     }
 

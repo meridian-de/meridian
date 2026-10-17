@@ -13,6 +13,7 @@ use super::{Popup, Toplevel, popup_of, popups_of};
 use crate::{
     control::WindowChange,
     geometry::{Logical, Point},
+    grabs::FingerGrab,
     layers::layer_location,
     outputs::Output,
     seat::events::InputTime,
@@ -21,6 +22,11 @@ use crate::{
     state::State,
     window::WindowId,
 };
+
+enum Holder {
+    Pointer,
+    Finger { slot: u32, at: Point<f64, Logical> },
+}
 
 impl State {
     pub(super) fn toplevel_made(&mut self, toplevel: Toplevel) {
@@ -80,22 +86,49 @@ impl State {
     }
 
     pub(super) fn move_asked(&mut self, toplevel: &Toplevel, serial: Serial) {
-        if let Some(id) = self.requested_grab(toplevel, serial) {
-            self.start_move(id, serial);
+        match self.requested_grab(toplevel, serial) {
+            Some((id, Holder::Pointer)) => self.start_move(id, serial),
+            Some((id, Holder::Finger { slot, at })) => {
+                if let Some(grab) = self.move_grab(id, at) {
+                    self.hold_window_by_finger(slot, FingerGrab::Move(grab));
+                }
+            }
+            None => {}
         }
     }
 
     pub(super) fn resize_asked(&mut self, toplevel: &Toplevel, serial: Serial, edges: ResizeEdge) {
-        if let Some(id) = self.requested_grab(toplevel, serial) {
-            self.start_resize(id, edges.into(), serial);
+        match self.requested_grab(toplevel, serial) {
+            Some((id, Holder::Pointer)) => self.start_resize(id, edges.into(), serial),
+            Some((id, Holder::Finger { slot, at })) => {
+                if let Some(grab) = self.resize_grab(id, edges.into(), at) {
+                    self.hold_window_by_finger(slot, FingerGrab::Resize(grab));
+                }
+            }
+            None => {}
         }
     }
 
-    fn requested_grab(&self, toplevel: &Toplevel, serial: Serial) -> Option<WindowId> {
-        let press = self.seat.pointer.held_press(serial)?;
-        let (focus, _) = press.focus.as_ref()?;
+    fn requested_grab(&self, toplevel: &Toplevel, serial: Serial) -> Option<(WindowId, Holder)> {
         let window = self.shell.window_by_surface(toplevel.wl_surface())?;
-        (focus.id().same_client_as(&window.wl_surface().id())).then_some(window.id)
+        let ours = |surface: &WlSurface| surface.id().same_client_as(&window.wl_surface().id());
+        if let Some(press) = self.seat.pointer.held_press(serial) {
+            let (focus, _) = press.focus.as_ref()?;
+            return ours(focus).then_some((window.id, Holder::Pointer));
+        }
+        let press = self.seat.touch.held_press(serial)?;
+        let at = self
+            .finger_places
+            .get(&press.slot)
+            .copied()
+            .unwrap_or(press.location);
+        ours(&press.focus.0).then_some((
+            window.id,
+            Holder::Finger {
+                slot: press.slot,
+                at,
+            },
+        ))
     }
 
     pub(super) fn maximize_asked(&mut self, toplevel: &Toplevel, maximized: bool) {

@@ -194,6 +194,11 @@ pub struct Solid {
     /// Points a popup at its text field's line under a finger moving on
     /// it, like GTK's text magnifier, without moving the cursor.
     pub pointing_popup: bool,
+    /// Asks to be moved by the press of each finger down on it, as a
+    /// titlebar does.
+    pub moving_on_touch: bool,
+    /// Takes no touch, as apps that never ask for it.
+    pub touchless: bool,
     /// Asks to hold the pointer once it comes over its window.
     pub holding: Option<Holding>,
     /// Asks as soon as its window is drawn instead, whether or not the
@@ -406,6 +411,8 @@ impl Solid {
             text_cursor: TEXT_CURSOR,
             text_cursor_following: false,
             pointing_popup: false,
+            moving_on_touch: false,
+            touchless: false,
             holding: None,
             holding_at_once: false,
             warp: None,
@@ -729,6 +736,16 @@ impl Solid {
     /// Has a popup point at its text field's line under a moving finger.
     pub fn pointing_popup(mut self) -> Self {
         self.pointing_popup = true;
+        self
+    }
+
+    pub fn moving_on_touch(mut self) -> Self {
+        self.moving_on_touch = true;
+        self
+    }
+
+    pub fn touchless(mut self) -> Self {
+        self.touchless = true;
         self
     }
 
@@ -2193,7 +2210,7 @@ impl Dispatch<wl_seat::WlSeat, ()> for Client {
             }
             client.pointer = Some(pointer);
         }
-        if capabilities.contains(wl_seat::Capability::Touch) {
+        if capabilities.contains(wl_seat::Capability::Touch) && !client.options.touchless {
             if client.touch.is_none() {
                 client.touch = Some(seat.get_touch(handle, ()));
             }
@@ -2346,6 +2363,14 @@ impl Dispatch<wl_touch::WlTouch, ()> for Client {
     ) {
         if let wl_touch::Event::Down { serial, .. } = event {
             client.hear(Heard::Touched { serial });
+            if client.options.moving_on_touch
+                && let (Some(seat), Some(Role::Toplevel { toplevel, .. })) = (
+                    client.seat.as_ref(),
+                    client.windows.first().map(|window| &window.role),
+                )
+            {
+                toplevel._move(seat, serial);
+            }
         }
         if let wl_touch::Event::Motion { x, .. } = event
             && client.options.pointing_popup

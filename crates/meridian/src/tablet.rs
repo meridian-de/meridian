@@ -24,7 +24,7 @@ use crate::{
         tablet::{Axes, Capabilities, Tablet, Tool},
     },
     state::State,
-    touch::Finger,
+    touch::{Finger, Pressing},
 };
 
 const BTN_STYLUS: u32 = 0x14b;
@@ -203,7 +203,7 @@ impl State {
         if down {
             let at = self.shell.pointer;
             let drawn = self.drawn_on(tool, at).is_some()
-                && matches!(self.finger_at(at), Finger::Surface(..));
+                && matches!(self.pressed_at(at, Pressing::Pen), Finger::Surface(..));
             if drawn {
                 self.tool_tip(tool, true, time);
                 self.pen.tip = Some(Held::Tablet);
