@@ -11,44 +11,46 @@ use std::{
 use smithay::{
     desktop::{WindowSurfaceType, find_popup_root_surface, layer_map_for_output},
     reexports::{
-        wayland_protocols::ext::idle_notify::v1::server::{
-            ext_idle_notification_v1::{self, ExtIdleNotificationV1},
-            ext_idle_notifier_v1::{self, ExtIdleNotifierV1},
+        wayland_protocols::{
+            ext::idle_notify::v1::server::{
+                ext_idle_notification_v1::{self, ExtIdleNotificationV1},
+                ext_idle_notifier_v1::{self, ExtIdleNotifierV1},
+            },
+            wp::idle_inhibit::zv1::server::{
+                zwp_idle_inhibit_manager_v1::{self, ZwpIdleInhibitManagerV1},
+                zwp_idle_inhibitor_v1::{self, ZwpIdleInhibitorV1},
+            },
         },
         wayland_server::{
             Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
             protocol::wl_surface::WlSurface,
         },
     },
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        compositor::get_parent,
-        idle_inhibit::{IdleInhibitHandler, IdleInhibitManagerState},
-    },
+    wayland::{Dispatch2, GlobalDispatch2, compositor::get_parent},
 };
 
 use crate::{layers::has_buffer, security::unsandboxed, state::State};
 
 const VERSION: u32 = 2;
+const INHIBIT_VERSION: u32 = 1;
 
 #[derive(Debug)]
 pub struct Idle {
     notifications: Vec<ExtIdleNotificationV1>,
-    inhibitors: Vec<WlSurface>,
+    inhibitors: Vec<ZwpIdleInhibitorV1>,
     used: Instant,
     held: Option<Instant>,
-    _inhibit_state: IdleInhibitManagerState,
 }
 
 impl Idle {
     pub fn new(display: &DisplayHandle) -> Self {
         display.create_global::<State, ExtIdleNotifierV1, _>(VERSION, NotifierGlobal);
+        display.create_global::<State, ZwpIdleInhibitManagerV1, _>(INHIBIT_VERSION, Inhibitors);
         Self {
             notifications: Vec::new(),
             inhibitors: Vec::new(),
             used: Instant::now(),
             held: None,
-            _inhibit_state: IdleInhibitManagerState::new::<State>(display),
         }
     }
 }
@@ -72,12 +74,12 @@ impl State {
 
     pub(crate) fn tell_idle(&mut self) {
         let now = Instant::now();
-        self.idle.inhibitors.retain(Resource::is_alive);
         if self
             .idle
             .inhibitors
             .iter()
-            .any(|surface| self.on_screen(surface))
+            .filter_map(|inhibitor| inhibitor.data::<Inhibitor>())
+            .any(|inhibitor| inhibitor.0.is_alive() && self.on_screen(&inhibitor.0))
         {
             self.idle.held = Some(now);
         }
@@ -153,21 +155,60 @@ impl State {
     }
 }
 
-impl IdleInhibitHandler for State {
-    fn inhibit(&mut self, surface: WlSurface) {
-        self.idle.inhibitors.push(surface);
-        self.tell_idle();
+#[derive(Debug)]
+struct Inhibitors;
+
+impl GlobalDispatch2<ZwpIdleInhibitManagerV1, State> for Inhibitors {
+    fn bind(
+        &self,
+        _state: &mut State,
+        _display: &DisplayHandle,
+        _client: &Client,
+        resource: New<ZwpIdleInhibitManagerV1>,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        data_init.init(resource, Inhibitors);
+    }
+}
+
+impl Dispatch2<ZwpIdleInhibitManagerV1, State> for Inhibitors {
+    fn request(
+        &self,
+        state: &mut State,
+        _client: &Client,
+        _resource: &ZwpIdleInhibitManagerV1,
+        request: zwp_idle_inhibit_manager_v1::Request,
+        _display: &DisplayHandle,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        if let zwp_idle_inhibit_manager_v1::Request::CreateInhibitor { id, surface } = request {
+            let inhibitor = data_init.init(id, Inhibitor(surface));
+            state.idle.inhibitors.push(inhibitor);
+            state.tell_idle();
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Inhibitor(WlSurface);
+
+impl Dispatch2<ZwpIdleInhibitorV1, State> for Inhibitor {
+    fn request(
+        &self,
+        _state: &mut State,
+        _client: &Client,
+        _resource: &ZwpIdleInhibitorV1,
+        _request: zwp_idle_inhibitor_v1::Request,
+        _display: &DisplayHandle,
+        _data_init: &mut DataInit<'_, State>,
+    ) {
     }
 
-    fn uninhibit(&mut self, surface: WlSurface) {
-        if let Some(index) = self
+    fn destroyed(&self, state: &mut State, _client: ClientId, resource: &ZwpIdleInhibitorV1) {
+        state
             .idle
             .inhibitors
-            .iter()
-            .position(|held| *held == surface)
-        {
-            self.idle.inhibitors.remove(index);
-        }
+            .retain(|inhibitor| inhibitor != resource);
     }
 }
 
