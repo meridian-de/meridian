@@ -5,11 +5,11 @@ use std::{collections::HashMap, time::Duration};
 use meridian::{
     Config,
     control::{Fake, Request, Response, Switch, TouchAction},
-    settings::{TabletSetting, WorkspaceCount},
+    settings::WorkspaceCount,
 };
 
 use support::{
-    BACKGROUND, Heard, SIZE, Session, Solid, close_to,
+    BACKGROUND, Heard, Session, Solid, close_to,
     heard::{Pointing, Touching},
     solid::Running,
     wait_until,
@@ -18,8 +18,6 @@ use support::{
 const WIDTH: i32 = 400;
 const HEIGHT: i32 = 300;
 const COLOR: u32 = 0x3584E4;
-const BTN_SIDE: u32 = 0x113;
-const KEY_ESC: u32 = 1;
 
 struct Probe {
     session: Session,
@@ -49,11 +47,6 @@ impl Probe {
             client,
             surface,
         }
-    }
-
-    fn tablet(&self) {
-        self.session
-            .change_settings(|desktop| desktop.behaviour.tablet_mode = TabletSetting::On);
     }
 
     fn touch(&self, action: TouchAction) {
@@ -128,7 +121,6 @@ fn workspaces(session: &Session) -> (usize, usize) {
 }
 
 const BOTTOM: f64 = 635.0;
-const RIGHT: f64 = 955.0;
 
 #[test]
 fn a_finger_on_a_window_reaches_it_as_touch() {
@@ -379,7 +371,7 @@ fn a_tap_on_the_top_edge_still_reaches_the_window_there() {
 }
 
 #[test]
-fn outside_tablet_mode_the_sides_are_the_window_s() {
+fn the_sides_are_the_window_s() {
     let probe = Probe::start();
     let id = probe.session.windows()[0].id;
     probe.session.fullscreen(id, Switch::On);
@@ -401,7 +393,7 @@ fn rise(probe: &Probe, rise: f64) {
 }
 
 #[test]
-fn a_finger_up_from_the_bottom_let_go_on_its_way_goes_home_in_tablet_mode_or_not() {
+fn a_finger_up_from_the_bottom_let_go_on_its_way_goes_home() {
     let probe = Probe::start();
     rise(&probe, 250.0);
     probe.up(1);
@@ -470,8 +462,6 @@ fn a_finger_up_from_the_bottom_held_still_opens_the_overview() {
 #[test]
 fn the_window_s_picture_shrinks_and_follows_a_finger_up_from_the_bottom() {
     let probe = Probe::start();
-    probe.tablet();
-    probe.session.settle();
     rise(&probe, 250.0);
     let shot = probe.session.screenshot();
     let [_, red, green, blue] = COLOR.to_be_bytes();
@@ -484,90 +474,6 @@ fn the_window_s_picture_shrinks_and_follows_a_finger_up_from_the_bottom() {
         "the window not over the finger"
     );
     probe.up(1);
-}
-
-#[test]
-fn in_tablet_mode_a_finger_up_from_the_bottom_puts_the_windows_aside() {
-    let probe = Probe::start();
-    probe.tablet();
-    probe.session.settle();
-    assert!(probe.shows_window());
-    probe.down(1, (480.0, BOTTOM));
-    probe.slide(&HashMap::from([(1, (480.0, BOTTOM))]), (0.0, -200.0));
-    probe.up(1);
-    wait_until(|| probe.shows(BACKGROUND), "the window aside");
-}
-
-#[test]
-fn in_tablet_mode_a_finger_in_from_a_side_goes_back_in_the_window() {
-    let probe = Probe::start();
-    probe.tablet();
-    let mark = probe.client.heard().mark();
-    probe.down(1, (RIGHT, 300.0));
-    probe.slide(&HashMap::from([(1, (RIGHT, 300.0))]), (-120.0, 0.0));
-    let shot = probe.session.screenshot();
-    probe.up(1);
-    let heard = probe.heard_since(mark);
-    assert!(
-        heard.contains(&Heard::Pointer(Pointing::Button {
-            button: BTN_SIDE,
-            pressed: true
-        })),
-        "{heard:?}"
-    );
-    assert!(
-        !heard.iter().any(|heard| matches!(heard, Heard::Touch(_))),
-        "{heard:?}"
-    );
-    // The arrow, whole, in from the edge beside the finger.
-    let arrow = shot.pixel(SIZE.0 - 36, 300);
-    assert!(!close_to(arrow, BACKGROUND), "{arrow:02x?}");
-}
-
-#[test]
-fn in_tablet_mode_going_back_from_a_dialog_is_escape() {
-    let probe = Probe::with(
-        Session::start(),
-        Solid::new("probe", COLOR).with_child().with_input(),
-    );
-    probe.session.wait_count(2);
-    let dialog = probe
-        .session
-        .windows()
-        .into_iter()
-        .max_by_key(|window| window.id);
-    probe.session.focus(dialog.expect("the dialog").id);
-    probe.tablet();
-    probe.session.settle();
-    let mark = probe.client.heard().mark();
-    probe.down(1, (5.0, 300.0));
-    probe.slide(&HashMap::from([(1, (5.0, 300.0))]), (120.0, 0.0));
-    probe.up(1);
-    let heard = probe.heard_since(mark);
-    assert!(
-        heard.contains(&Heard::Key {
-            code: KEY_ESC,
-            pressed: true
-        }),
-        "{heard:?}"
-    );
-}
-
-#[test]
-fn a_finger_short_of_going_back_goes_nowhere() {
-    let probe = Probe::start();
-    probe.tablet();
-    let mark = probe.client.heard().mark();
-    probe.down(1, (RIGHT, 300.0));
-    probe.slide(&HashMap::from([(1, (RIGHT, 300.0))]), (-40.0, 0.0));
-    probe.up(1);
-    let heard = probe.heard_since(mark);
-    assert!(
-        !heard
-            .iter()
-            .any(|heard| matches!(heard, Heard::Pointer(Pointing::Button { .. }))),
-        "{heard:?}"
-    );
 }
 
 const SHELL_XML: &str = r#"<node><interface name="org.gtk.Actions">

@@ -812,12 +812,6 @@ impl Window {
             .unwrap_or_default()
     }
 
-    /// Of one size only, as its client allows: it cannot fill anything.
-    pub fn fixed_size(&self) -> bool {
-        let (min, max) = self.size_limits();
-        max.w > 0 && max.h > 0 && min == max
-    }
-
     /// A size for the client's surface within what it allows, so that one
     /// of a fixed size keeps it.
     pub fn within_limits(&self, size: Size<i32, Logical>) -> Size<i32, Logical> {

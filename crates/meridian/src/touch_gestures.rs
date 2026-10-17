@@ -355,7 +355,7 @@ impl State {
     }
 
     fn swipes_alone(&self, edge: Edge) -> bool {
-        matches!(edge, Edge::Top | Edge::Bottom) || self.tablet_mode() && !self.overview_active()
+        matches!(edge, Edge::Top | Edge::Bottom)
     }
 
     fn release_resting(&mut self) {

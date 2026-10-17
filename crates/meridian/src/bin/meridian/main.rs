@@ -122,8 +122,6 @@ enum Command {
     Input(InputCommand),
     /// Where the pointer is.
     Pointer(Plain),
-    /// Whether the desktop is in tablet mode.
-    Tablet(Plain),
     /// Brings the on-screen keyboard up or sends it down, or says whether
     /// it is up.
     OnScreenKeyboard(OverviewCommand),
@@ -440,21 +438,6 @@ enum TestVerb {
         #[arg(add = ArgValueCandidates::new(completions::outputs))]
         name: String,
     },
-    /// Turns a tablet mode switch, as a convertible's hinge does.
-    TabletSwitch {
-        #[arg(value_parser = ["on", "off"])]
-        state: String,
-    },
-    /// Takes the computer as one of this kind.
-    Chassis {
-        #[arg(value_parser = ["tablet", "convertible", "detachable", "other"])]
-        kind: String,
-    },
-    /// Attaches a keyboard with letter keys, or takes it away.
-    Keyboard {
-        #[arg(value_parser = ["plug", "unplug"])]
-        change: String,
-    },
     /// Adds a touchscreen, or takes it away.
     Touchscreen {
         #[arg(value_parser = ["plug", "unplug"])]
@@ -616,7 +599,6 @@ fn main() -> ExitCode {
         | Command::Rule(Plain { client })
         | Command::Lock(Plain { client })
         | Command::Pointer(Plain { client })
-        | Command::Tablet(Plain { client })
         | Command::OnScreenKeyboard(OverviewCommand { client, .. })
         | Command::Test(TestCommand { client, .. }) => msg::ask(&client, &words),
     }
@@ -704,6 +686,7 @@ fn compositor(cli: Compositor) -> ExitCode {
         shortcuts: !cli.greeter,
         sets_depth: !cli.greeter,
         desktop_session: cli.session,
+        accelerometer: cli.session || cli.greeter,
         cgroups: cli.session.then(meridian_dmem::Places::system),
         realtime: backend == BackendKind::Tty,
         // Itself, as it is running, should the file be replaced meanwhile.

@@ -17,8 +17,8 @@ use glib::{
     variant::{ObjectPath, ToVariant},
 };
 use meridian_testing::{
-    Call, Chassis, Client, Fake, Image, KeyAction, PLAYER_PATH, Properties, Service,
-    ServiceBuilder, Session, Song, Tailscaled, Window, wait_until,
+    Call, Client, Fake, Image, KeyAction, PLAYER_PATH, Properties, Service, ServiceBuilder,
+    Session, Song, Tailscaled, Window, wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -2186,28 +2186,6 @@ fn the_rotation_lock_holds_the_screen_as_it_is() {
     center.click(NETWORK_TOGGLE);
     wait_until("the rotation let go", || {
         center.setting("org.meridian.behaviour", "rotation-locked") == "false"
-    });
-}
-
-#[test]
-fn the_tablet_mode_control_holds_it_and_lets_it_follow_the_device_again() {
-    let center = Center::start();
-    center
-        .session
-        .compositor()
-        .fake(Fake::Chassis(Chassis::Other));
-    set_control_center(&center, "layout", "[('tablet-mode', 'medium')]");
-    center.open_menu();
-    center.click(NETWORK_TOGGLE);
-    wait_until("tablet mode held on", || {
-        center.setting("org.meridian.behaviour", "tablet-mode") == "'on'"
-    });
-    wait_until("tablet mode on", || {
-        center.session.compositor().tablet_mode()
-    });
-    center.click(NETWORK_TOGGLE);
-    wait_until("tablet mode following the device", || {
-        center.setting("org.meridian.behaviour", "tablet-mode") == "'auto'"
     });
 }
 

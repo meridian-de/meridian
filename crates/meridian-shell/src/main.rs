@@ -43,7 +43,6 @@ mod sounds;
 mod swatch;
 mod symbol;
 mod system_monitor;
-mod tablet;
 mod uncovering;
 mod wayland;
 mod window_menu;
@@ -81,7 +80,6 @@ pub struct Shell {
     pub monitor: Rc<monitor::Monitor>,
     /// What MPRIS players play, for all that shows it.
     pub media: Rc<meridian_media::Players>,
-    pub tablet: Rc<tablet::Tablet>,
     _style: Option<gio::Settings>,
 }
 
@@ -196,7 +194,6 @@ fn main() -> glib::ExitCode {
             overlays: Overlays::default(),
             monitor: monitor::Monitor::new(),
             media: meridian_media::Players::watch(|| ()),
-            tablet: tablet::Tablet::new(),
             _style: style,
         });
         started.replace(Some(Started {

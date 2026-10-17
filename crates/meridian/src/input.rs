@@ -4,8 +4,7 @@
 use input::{
     Device, DeviceCapability, Event,
     event::{
-        DeviceEvent, EventTrait, GestureEvent, KeyboardEvent, PointerEvent, SwitchEvent,
-        TouchEvent,
+        DeviceEvent, EventTrait, GestureEvent, KeyboardEvent, PointerEvent, TouchEvent,
         gesture::{
             GestureEndEvent, GestureEventCoordinates, GestureEventTrait, GestureHoldEvent,
             GesturePinchEvent, GesturePinchEventTrait, GestureSwipeEvent,
@@ -15,7 +14,6 @@ use input::{
             Axis as LibinputAxis, ButtonState as LibinputButton, PointerEventTrait,
             PointerScrollEvent,
         },
-        switch::{Switch, SwitchState},
         touch::{TouchEventPosition, TouchEventSlot, TouchEventTrait},
     },
 };
@@ -76,13 +74,6 @@ impl State {
             }
             Event::Touch(TouchEvent::Frame(_)) => self.touch_frame(),
             Event::Gesture(event) => self.gesture_input(event),
-            Event::Switch(SwitchEvent::Toggle(event))
-                if event.switch() == Some(Switch::TabletMode) =>
-            {
-                let device = event.device();
-                let on = event.switch_state() == SwitchState::On;
-                self.tablet_switch_toggled(device.sysname(), on);
-            }
             Event::Tablet(event) => self.pen_input(event),
             _ => {}
         }

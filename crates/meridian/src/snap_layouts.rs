@@ -180,10 +180,6 @@ impl State {
         let Some((id, WindowButton::Maximize)) = self.titlebar_button_under(point) else {
             return;
         };
-        // Tablet mode holds it maximized, so it goes into no layout.
-        if self.held_maximized(id) {
-            return;
-        }
         let Some(window) = self.shell.window(id).filter(|window| !window.fullscreen()) else {
             return;
         };

@@ -1,6 +1,6 @@
-//! The built-in display turning with the device: in tablet mode, unless the
-//! rotation lock holds it, it follows the orientation the accelerometer
-//! tells through iio-sensor-proxy on the system bus. The picture from
+//! The built-in display turning with the device: unless the rotation lock
+//! holds it, it follows the orientation the accelerometer tells through
+//! iio-sensor-proxy on the system bus. The picture from
 //! before it turns is held over it and fades into the turned one, and
 //! fingers on the touchscreen turn with it.
 
@@ -57,7 +57,6 @@ impl Orientation {
 #[derive(Debug, Default)]
 pub struct Rotation {
     orientation: Option<Orientation>,
-    turned: Option<(Output, Transform)>,
     follower: Option<glib::MainContext>,
     claimed: bool,
 }
@@ -334,29 +333,18 @@ impl State {
     }
 
     pub(crate) fn reconsider_rotation(&mut self) {
-        let tablet = self.tablet_mode();
         let held = self.shell.desktop.behaviour.rotation_locked;
-        self.claim_accelerometer(tablet && !held);
-        let turned = self.rotation.turned.clone();
-        let wanted = match (tablet, held, self.rotation.orientation, &turned) {
-            // Held as it is, or the device telling nothing.
-            (true, true, ..) | (true, false, None, _) => return,
-            (true, false, Some(orientation), _) => self
-                .turning_output()
-                .map(|output| (output, orientation.transform())),
-            (false, _, _, Some((output, before))) => Some((output.clone(), *before)),
-            (false, _, _, None) => None,
-        };
-        let Some((output, transform)) = wanted else {
+        self.claim_accelerometer(!held);
+        let (false, Some(orientation)) = (held, self.rotation.orientation) else {
             return;
         };
+        let Some(output) = self.turning_output() else {
+            return;
+        };
+        let transform = orientation.transform();
         if output.current_transform() == transform {
-            if !tablet {
-                self.rotation.turned = None;
-            }
             return;
         }
-        let before = output.current_transform();
         self.hold_pictures();
         let change = Change {
             transform: Some(transform),
@@ -369,7 +357,6 @@ impl State {
             return;
         }
         info!("{} turned to {transform:?}", output.name());
-        self.rotation.turned = tablet.then(|| turned.unwrap_or((output, before)));
     }
 }
 

@@ -34,7 +34,6 @@ impl State {
             self.seat.set_touch(true);
         }
         self.touchscreens += 1;
-        self.reconsider_tablet_mode();
     }
 
     pub(crate) fn remove_touchscreen(&mut self) {
@@ -43,7 +42,6 @@ impl State {
             self.cancel_touches();
             self.seat.set_touch(false);
         }
-        self.reconsider_tablet_mode();
     }
 
     pub(crate) fn touch_down(&mut self, id: u32, at: Point<f64, Logical>, time: InputTime) {

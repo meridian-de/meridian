@@ -607,7 +607,6 @@ impl ControlCenter {
                 Some(settings_page),
             );
         }
-        self.build_tablet_mode();
         let microphone = &self.microphone;
         // Shown once the sound service tells of an input.
         microphone.set_visible(false);
@@ -675,31 +674,6 @@ impl ControlCenter {
             }
         });
         self.show_brightness();
-    }
-
-    fn build_tablet_mode(self: &Rc<Self>) {
-        let title = gettext("Tablet Mode");
-        let toggle = gtk::ToggleButton::new();
-        let tablet = &self.shell.tablet;
-        toggle.set_active(tablet.on());
-        let weak = toggle.downgrade();
-        tablet.follow(move |on| {
-            if let Some(toggle) = weak.upgrade() {
-                toggle.set_active(on);
-            }
-        });
-        let weak = Rc::downgrade(tablet);
-        toggle.connect_clicked(move |toggle| {
-            if let Some(tablet) = weak.upgrade() {
-                tablet.set(toggle.is_active());
-            }
-        });
-        let icon = "tablet-symbolic";
-        let (sized, _) = plain_tile(&toggle, &symbol::new(Some(icon)), &title);
-        self.add_item(
-            Item::new("tablet-mode", (&title, icon), BUTTON_SIZES, &toggle, sized),
-            Some("behaviour"),
-        );
     }
 
     fn build_toggles(self: &Rc<Self>) {

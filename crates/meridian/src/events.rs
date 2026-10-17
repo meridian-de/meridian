@@ -21,7 +21,6 @@ pub(crate) struct Told {
     layers: Option<Vec<LayerInfo>>,
     overview: Option<bool>,
     locked: Option<bool>,
-    tablet: Option<(bool, bool)>,
     on_screen_keyboard: Option<Event>,
 }
 
@@ -80,15 +79,6 @@ impl State {
             events.push(Event::Lock { locked });
         }
         self.told.locked = locked;
-        let tablet = self
-            .hears("tablet")
-            .then(|| (self.tablet_mode(), self.tablet_device()));
-        if let (Some(before), Some((on, device))) = (self.told.tablet, tablet)
-            && before != (on, device)
-        {
-            events.push(Event::Tablet { on, device });
-        }
-        self.told.tablet = tablet;
         let keyboard = self
             .hears("on-screen-keyboard")
             .then(|| self.on_screen_keyboard_event());
@@ -259,10 +249,6 @@ impl State {
             },
             Event::Lock {
                 locked: self.locked(),
-            },
-            Event::Tablet {
-                on: self.tablet_mode(),
-                device: self.tablet_device(),
             },
             self.on_screen_keyboard_event(),
         ]);

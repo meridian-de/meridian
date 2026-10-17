@@ -153,7 +153,6 @@ impl State {
     }
 
     pub(crate) fn maximize_as_opening(&mut self, id: WindowId) {
-        self.maximize_for_tablet(id);
         let Some(window) = self
             .shell
             .window(id)

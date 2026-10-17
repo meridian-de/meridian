@@ -16,7 +16,7 @@ use tracing::warn;
 
 use super::{
     AccelProfile, ButtonLayout, ClickMethod, Desktop, Input, KeyRepeat, KeyboardLayout,
-    MinimizeEffect, Placement, SendEvents, Shading, TabletSetting, WorkspaceCount,
+    MinimizeEffect, Placement, SendEvents, Shading, WorkspaceCount,
     displays::{self, Layout},
     parse_color,
     shortcuts::{Binding, command_shortcuts, meridian_bindings, shortcuts_of, window_bindings},
@@ -126,7 +126,7 @@ struct Store {
     behaviour: Option<gio::Settings>,
 }
 
-const BEHAVIOUR_KEYS: [&str; 19] = [
+const BEHAVIOUR_KEYS: [&str; 18] = [
     "resize-with-right-button",
     "edge-tiling",
     "cascade-windows",
@@ -144,7 +144,6 @@ const BEHAVIOUR_KEYS: [&str; 19] = [
     "vram-for-focused-app",
     "window-rules",
     "num-lock-at-start",
-    "tablet-mode",
     "rotation-locked",
 ];
 
@@ -409,7 +408,6 @@ impl Store {
             desktop.behaviour.overview_shows_desktop_icons =
                 behaviour.boolean("overview-shows-desktop-icons");
             desktop.behaviour.num_lock_at_start = behaviour.boolean("num-lock-at-start");
-            desktop.behaviour.tablet_mode = TabletSetting::parse(&behaviour.string("tablet-mode"));
             desktop.behaviour.rotation_locked = behaviour.boolean("rotation-locked");
             desktop.window_rules =
                 super::rules::read_window_rules(&behaviour.value("window-rules"));

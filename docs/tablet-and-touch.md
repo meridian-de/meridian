@@ -1,32 +1,9 @@
 # Tablet and touch
 
 Meridian works on a touchscreen as well as with a mouse. A finger on an app
-reaches it as a touch, and the edges of the screen answer swipes. On a
-tablet, or a convertible folded back, tablet mode turns the desktop into one
-made for fingers: every window fills the screen, the screen turns with the
-device, and the on-screen keyboard comes up for any text field.
-
-## Tablet mode
-
-Left to follow the device, tablet mode turns on when a convertible's hinge
-says it is folded back, or when a tablet or a detachable has a touchscreen and
-no keyboard with letter keys attached. A laptop or a desktop never turns to it
-on its own, since a security key or a remote announces itself as a keyboard
-too. The Tablet Mode tile in the Control Center holds it on or off; clicked
-again where the device would have it anyway, it goes back to following the
-device. The setting underneath is `tablet-mode` in `org.meridian.behaviour`:
-`auto`, `on` or `off`.
-
-In tablet mode:
-
-- Every app window is maximized, and put back as it was when tablet mode ends.
-  Dialogs, pictures in picture and windows of a single size keep their size.
-- Going home moves the windows aside to show the desktop, and they come back
-  when tablet mode ends.
-- The built-in display turns with the device, unless the rotation lock holds
-  it (see below).
-- The on-screen keyboard comes up for every text field that comes into use,
-  however it was focused.
+reaches it as a touch, and the edges of the screen answer swipes. The desktop
+is the same one either way; on a tablet the screen turns with the device, and
+the on-screen keyboard comes up for a text field a finger touched.
 
 ## Gestures on the touchscreen
 
@@ -48,7 +25,6 @@ up from there while the handle shows, within three seconds, does the above.
 | One finger up from the bottom, a little | Brings out the dock |
 | One finger up from the bottom, further, and let go | Goes home |
 | One finger up from the bottom, further, and held still a moment | Opens the overview |
-| One finger in from the left or right, in tablet mode | Goes back: Escape for a menu or a dialog, otherwise the back button over the window |
 | Two fingers up from the bottom | Brings out a hidden dock for a while |
 | Three or more fingers up or down | Opens or closes the overview, as on a touchpad |
 | Three or more fingers sideways | Moves between workspaces |
@@ -77,9 +53,8 @@ back until the shell next starts.
 
 `meridian-keyboard` shows the keys on a plate along the bottom of the built-in
 screen (or the first one, with none built in), which is there at once when a
-text field comes into use after a finger touched the screen, and for any text
-field in tablet mode. A key pressed on a hardware keyboard sends it down,
-fading out, as does the text field going out of use, the button with the arrow
+text field comes into use after a finger touched the screen. A key pressed on
+a hardware keyboard sends it down, fading out, as does the text field going out of use, the button with the arrow
 down, or a swipe down across the keys. It also shows over the lock screen, to
 type the password with.
 
@@ -173,8 +148,8 @@ From scripts or a shortcut, `meridian on-screen-keyboard on`, `off` or
 
 ## Turning the screen
 
-In tablet mode the built-in display follows the device's orientation as the
-accelerometer tells it, through iio-sensor-proxy on the system bus. With no
+The built-in display follows the device's orientation as the accelerometer
+tells it, through iio-sensor-proxy on the system bus. With no
 built-in display, the only display turns instead. The picture from before
 stays where it was while the apps lay themselves out for the new orientation,
 then fades into it. Fingers on the touchscreen, and a pen drawing on the
@@ -183,5 +158,5 @@ it. The accelerometer is only read while it can
 turn the display.
 
 The Rotation Lock tile in the Control Center holds the screen as it is, turned
-or not; its setting is `rotation-locked` in `org.meridian.behaviour`. Leaving
-tablet mode turns the display back to how it was before.
+or not; its setting is `rotation-locked` in `org.meridian.behaviour`. The login
+screen turns the same way.

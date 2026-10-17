@@ -2,7 +2,7 @@
 //! devices, programs, and displays turned dark.
 
 use crate::{
-    control::{DeviceInfo, Request, Response, RuleInfo, ShortcutInfo},
+    control::{DeviceInfo, Fake, Request, Response, RuleInfo, ShortcutInfo},
     seat::keyboard::{Keysym, xkb},
     settings::{ACTION_NAMES, Modifiers, WindowRule},
     state::State,
@@ -112,13 +112,20 @@ impl State {
             },
             Request::Spawn(words) => self.spawn_words(&words),
             Request::OutputPower { output, on } => self.output_power(output.as_deref(), on),
-            Request::TabletMode => Response::TabletMode {
-                on: self.tablet_mode(),
-                device: self.tablet_device(),
-            },
             Request::OnScreenKeyboard(switch) => self.on_screen_keyboard_request(switch),
-            Request::Fake(fake) => {
-                self.fake(fake);
+            Request::Fake(Fake::Touchscreen(true)) => {
+                self.add_touchscreen();
+                Response::Done
+            }
+            Request::Fake(Fake::Touchscreen(false)) => {
+                self.remove_touchscreen();
+                Response::Done
+            }
+            Request::Fake(Fake::Away(away)) => {
+                if let crate::backend::Backend::Headless(headless) = &mut self.backend {
+                    headless.set_away(away);
+                }
+                self.queue_frame();
                 Response::Done
             }
             other => Response::error(format!("{other:?} is not answered here")),

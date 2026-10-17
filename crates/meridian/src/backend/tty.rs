@@ -21,7 +21,7 @@ use std::{
 
 use ::input::{
     self as libinput, DeviceCapability, Libinput,
-    event::{DeviceEvent, EventTrait, switch::Switch as LibinputSwitch},
+    event::{DeviceEvent, EventTrait},
 };
 use anyhow::{Context, anyhow};
 use calloop::{
@@ -69,7 +69,6 @@ use crate::{
     state::{FRAME, Shell, State, refresh_period},
 };
 
-const KEY_A_CODE: u32 = 30;
 const SDR_WHITE: f64 = 203.0;
 
 const XR30: u32 = u32::from_le_bytes(*b"XR30");
@@ -1207,12 +1206,6 @@ impl State {
             libinput::Event::Device(DeviceEvent::Added(added)) => {
                 let device = added.device();
                 let id = device.sysname().to_owned();
-                if device.keyboard_has_key(KEY_A_CODE) == Ok(true) {
-                    self.letter_keyboard(&id, true);
-                }
-                if device.switch_has_switch(LibinputSwitch::TabletMode) == Ok(true) {
-                    self.tablet_switch_present(&id, true);
-                }
                 // Only touchscreens and tablets on a display are calibrated.
                 if device.has_capability(DeviceCapability::TabletTool)
                     && device.config_calibration_has_matrix()
@@ -1229,10 +1222,7 @@ impl State {
     }
 
     fn input_device_gone(&mut self, device: &libinput::Device) {
-        let id = device.sysname().to_owned();
-        self.letter_keyboard(&id, false);
-        self.tablet_switch_present(&id, false);
-        self.display_pens.remove(&id);
+        self.display_pens.remove(device.sysname());
         self.device_removed(device);
     }
 

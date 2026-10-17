@@ -37,8 +37,7 @@ pub use self::{
 pub use meridian::{
     WindowId,
     control::{
-        Chassis, Fake, Image, KeyAction, LayerInfo, OutputInfo, Rect, Switch, TouchAction,
-        WindowInfo,
+        Fake, Image, KeyAction, LayerInfo, OutputInfo, Rect, Switch, TouchAction, WindowInfo,
     },
 };
 

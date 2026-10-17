@@ -40,6 +40,9 @@ pub struct Config {
     /// Be the desktop session: name it to D-Bus and systemd, and start the
     /// autostart programs.
     pub desktop_session: bool,
+    /// Turn the built-in display with the device, following the system's
+    /// accelerometer.
+    pub accelerometer: bool,
     /// Run Xwayland for X11 apps.
     pub x11: bool,
     /// The file each app's last window size is kept in for the next start;
@@ -93,6 +96,7 @@ impl Default for Config {
             sets_depth: true,
             environment: Vec::new(),
             desktop_session: false,
+            accelerometer: false,
             cgroups: None,
             realtime: false,
             spawner: None,

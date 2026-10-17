@@ -702,9 +702,6 @@ impl State {
     pub(crate) fn drag_window(&mut self, grab: &mut MoveGrab, location: Point<f64, Logical>) {
         let start = grab.start;
         if grab.unfill {
-            if self.held_maximized(grab.window) {
-                return;
-            }
             let delta = location - start;
             if delta.x.hypot(delta.y) < UNFILL_DISTANCE {
                 return;

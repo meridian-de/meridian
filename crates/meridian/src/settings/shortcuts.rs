@@ -52,8 +52,8 @@ pub enum Action {
     Overview,
     /// Moves the windows aside to show the desktop, or brings them back.
     ShowDesktop,
-    /// Moves the windows aside to show the desktop, as a finger up from the
-    /// bottom of a touchscreen does in tablet mode.
+    /// Moves the windows aside to show the desktop, telling subscribers
+    /// home was gone to.
     Home,
     /// Calls the scratchpad up, or sends it away.
     Scratchpad,

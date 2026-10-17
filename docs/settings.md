@@ -95,7 +95,7 @@ Its own schemas are:
 | Schema | What it holds |
 | --- | --- |
 | `org.meridian.appearance` | Glass, animations, the dark style schedule, the accent, cursors per style |
-| `org.meridian.behaviour` | Windows, tiling, the overview, screenshots, recording, idle suspend, window rules, tablet mode and the rotation lock |
+| `org.meridian.behaviour` | Windows, tiling, the overview, screenshots, recording, idle suspend, window rules and the rotation lock |
 | `org.meridian.control-center` | The Control Center's layout and custom tiles |
 | `org.meridian.displays` | Kept display setups, VRR, night light, brightness |
 | `org.meridian.dock` | Pinned apps, visibility, the dock's applets, the app grid's order, Search |

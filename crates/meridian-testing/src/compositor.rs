@@ -219,13 +219,6 @@ impl Compositor {
         }
     }
 
-    pub fn tablet_mode(&self) -> bool {
-        match self.request(Request::TabletMode) {
-            Response::TabletMode { on, .. } => on,
-            other => panic!("tablet mode: {other:?}"),
-        }
-    }
-
     /// How many frames drew something changed over the last second.
     pub fn frames_drawn(&self) -> usize {
         match self.request(Request::Performance) {

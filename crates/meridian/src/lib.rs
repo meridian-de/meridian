@@ -82,7 +82,6 @@ mod swallowing;
 mod switcher;
 mod syncobj;
 mod tablet;
-mod tablet_mode;
 mod tearing;
 mod text_input;
 mod text_loupe;

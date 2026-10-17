@@ -1,8 +1,8 @@
-//! The display turning with the device in tablet mode, as a stand-in for
-//! iio-sensor-proxy on the session's own system bus tells it.
+//! The display turning with the device, as a stand-in for iio-sensor-proxy
+//! on the session's own system bus tells it.
 
 use glib::prelude::*;
-use meridian_testing::{Chassis, Fake, Service, Session, wait_until};
+use meridian_testing::{Service, Session, wait_until};
 
 const SENSORS: &str = "net.hadess.SensorProxy";
 const SENSORS_PATH: &str = "/net/hadess/SensorProxy";
@@ -38,13 +38,6 @@ fn size(session: &Session) -> (i32, i32) {
     (output.width, output.height)
 }
 
-fn tablet(session: &Session, on: bool) {
-    let compositor = session.compositor();
-    compositor.fake(Fake::Chassis(Chassis::Tablet));
-    compositor.fake(Fake::Touchscreen(true));
-    compositor.fake(Fake::Keyboard(!on));
-}
-
 fn hold(session: &Session, held: bool) {
     let set = session
         .command("gsettings")
@@ -60,16 +53,10 @@ fn hold(session: &Session, held: bool) {
 }
 
 #[test]
-fn in_tablet_mode_the_display_turns_with_the_device_and_back_after() {
+fn the_display_turns_with_the_device() {
     let session = Session::builder().system_bus().start();
     let sensors = sensors(&session);
     turn(&sensors, "left-up");
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    assert!(
-        sensors.calls_to("ClaimAccelerometer").is_empty(),
-        "claimed out of tablet mode"
-    );
-    tablet(&session, true);
     wait_until("the display standing", || size(&session) == (640, 960));
     turn(&sensors, "bottom-up");
     wait_until("the display lying", || size(&session) == (960, 640));
@@ -77,14 +64,6 @@ fn in_tablet_mode_the_display_turns_with_the_device_and_back_after() {
     wait_until("the display standing again", || {
         size(&session) == (640, 960)
     });
-    tablet(&session, false);
-    wait_until("the display as it was", || size(&session) == (960, 640));
-    wait_until("the accelerometer let go of", || {
-        !sensors.calls_to("ReleaseAccelerometer").is_empty()
-    });
-    turn(&sensors, "left-up");
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    assert_eq!(size(&session), (960, 640), "turned out of tablet mode");
 }
 
 #[test]
@@ -94,7 +73,6 @@ fn the_rotation_lock_holds_the_display_as_it_is() {
         .setting("org/meridian/behaviour", "rotation-locked", "true")
         .start();
     let sensors = sensors(&session);
-    tablet(&session, true);
     turn(&sensors, "left-up");
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert_eq!(size(&session), (960, 640), "turned while held");
@@ -105,11 +83,10 @@ fn the_rotation_lock_holds_the_display_as_it_is() {
 }
 
 #[test]
-fn held_once_turned_the_display_stays_turned_until_tablet_mode_ends() {
+fn held_once_turned_the_display_stays_turned_and_follows_again_once_let_go() {
     let session = Session::builder().system_bus().start();
     let sensors = sensors(&session);
     turn(&sensors, "left-up");
-    tablet(&session, true);
     wait_until("the display standing", || size(&session) == (640, 960));
     hold(&session, true);
     wait_until("the accelerometer let go of", || {
@@ -119,6 +96,8 @@ fn held_once_turned_the_display_stays_turned_until_tablet_mode_ends() {
     turn(&sensors, "bottom-up");
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert_eq!(size(&session), (640, 960), "turned while held");
-    tablet(&session, false);
-    wait_until("the display as it was", || size(&session) == (960, 640));
+    hold(&session, false);
+    wait_until("the display lying as the device is", || {
+        size(&session) == (960, 640)
+    });
 }

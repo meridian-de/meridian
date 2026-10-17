@@ -124,29 +124,8 @@ pub struct Behaviour {
     pub overview_shows_desktop_icons: bool,
     /// Num Lock is locked as the session starts.
     pub num_lock_at_start: bool,
-    pub tablet_mode: TabletSetting,
-    /// In tablet mode, the screen keeps its orientation as the device
-    /// turns.
+    /// The built-in display keeps its orientation as the device turns.
     pub rotation_locked: bool,
-}
-
-/// Whether tablet mode follows the device or is held on or off.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum TabletSetting {
-    #[default]
-    Auto,
-    On,
-    Off,
-}
-
-impl TabletSetting {
-    pub fn parse(value: &str) -> Self {
-        match value {
-            "on" => Self::On,
-            "off" => Self::Off,
-            _ => Self::Auto,
-        }
-    }
 }
 
 impl Default for Behaviour {
@@ -168,7 +147,6 @@ impl Default for Behaviour {
             desktop_icons: false,
             overview_shows_desktop_icons: true,
             num_lock_at_start: true,
-            tablet_mode: TabletSetting::Auto,
             rotation_locked: false,
         }
     }

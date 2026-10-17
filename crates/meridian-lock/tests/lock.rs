@@ -18,8 +18,8 @@ use std::{
 
 use glib::{prelude::*, variant::Handle};
 use meridian_testing::{
-    Chassis, Client, Fake, Image, KeyAction, Locker, Locking, Reply, Service, Session,
-    SessionBuilder, Window, wait_until,
+    Client, Image, KeyAction, Locker, Locking, Reply, Service, Session, SessionBuilder, Window,
+    wait_until,
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
@@ -1398,9 +1398,6 @@ fn the_lock_turns_with_the_display_and_still_unlocks() {
     locking.wait_screen(Screen::Locked);
 
     let compositor = locking.session.compositor();
-    compositor.fake(Fake::Chassis(Chassis::Tablet));
-    compositor.fake(Fake::Touchscreen(true));
-    compositor.fake(Fake::Keyboard(false));
     sensors
         .properties(SENSORS_PATH)
         .set("AccelerometerOrientation", "left-up".to_variant());
@@ -1420,7 +1417,6 @@ fn the_lock_turns_with_the_display_and_still_unlocks() {
     thread::sleep(Duration::from_millis(500));
     assert!(lock.running(), "it said {:?}", lock.heard());
 
-    compositor.fake(Fake::Keyboard(true));
     locking.enter(PASSWORD);
     exits_with(&mut lock, 0);
 }

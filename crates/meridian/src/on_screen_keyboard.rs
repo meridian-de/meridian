@@ -1,9 +1,8 @@
 //! The on-screen keyboard: the layer surface meridian-keyboard shows its keys
 //! on, which is there at once as it comes up and fades out going down, as
 //! menus do. It comes up by itself as a text field comes into use after a
-//! finger touched the screen, or after anything in tablet mode; a key
-//! pressed on a hardware keyboard sends it down, as does the field going out
-//! of use.
+//! finger touched the screen; a key pressed on a hardware keyboard sends it
+//! down, as does the field going out of use.
 //!
 //! Up, the room it takes comes off what windows may fill, and windows
 //! filling the display are fitted above it; a floating window in use moves
@@ -337,7 +336,7 @@ impl State {
     }
 
     pub(crate) fn text_field_enabled(&mut self) {
-        if self.shell.on_screen_keyboard.touched || self.tablet_mode() {
+        if self.shell.on_screen_keyboard.touched {
             self.show_on_screen_keyboard(true);
         }
     }

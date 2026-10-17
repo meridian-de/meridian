@@ -160,7 +160,6 @@ pub struct State {
     pub touches: HashMap<u32, Finger>,
     /// Touchscreens there are, which the seat has touch for.
     pub touchscreens: usize,
-    pub(crate) tablet_mode: crate::tablet_mode::TabletMode,
     pub(crate) rotation: crate::rotation::Rotation,
     pub(crate) display_pens: HashSet<String>,
     pub(crate) finger_places: HashMap<u32, Point<f64, Logical>>,
@@ -263,8 +262,6 @@ pub struct Shell {
     /// let go of, fading out.
     pub switcher: Option<Switcher>,
     pub switcher_leaving: Option<Switcher>,
-    /// In tablet mode: windows fill their displays.
-    pub tablet: bool,
     pub on_screen_keyboard: crate::on_screen_keyboard::OnScreenKeyboard,
     pub text_loupe: crate::text_loupe::TextLoupe,
     /// The arrow a finger going back from a side draws.
@@ -669,7 +666,6 @@ impl State {
             layer_focus: None,
             touches: HashMap::new(),
             touchscreens: 0,
-            tablet_mode: crate::tablet_mode::TabletMode::new(),
             rotation: crate::rotation::Rotation::default(),
             display_pens: HashSet::new(),
             finger_places: HashMap::new(),
@@ -700,9 +696,8 @@ impl State {
         if config.realtime {
             realtime::start(system_bus.clone());
         }
-        // Only on a system bus of its own outside the desktop session, as
-        // in tests.
-        if (config.desktop_session || system_bus.is_some())
+        // Otherwise only on a system bus of its own, as in tests.
+        if (config.accelerometer || system_bus.is_some())
             && let Some(follower) = crate::rotation::watch(&state.loop_handle, system_bus)
         {
             state.follow_accelerometer(follower);
@@ -829,9 +824,6 @@ impl State {
         }
         if previous.night_light != self.shell.desktop.night_light {
             self.follow_night_light();
-        }
-        if previous.behaviour.tablet_mode != self.shell.desktop.behaviour.tablet_mode {
-            self.reconsider_tablet_mode();
         }
         if previous.behaviour.rotation_locked != self.shell.desktop.behaviour.rotation_locked {
             self.reconsider_rotation();

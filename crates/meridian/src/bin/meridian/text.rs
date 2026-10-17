@@ -64,9 +64,6 @@ pub fn answer(request: &str, answer: &Value) -> Option<String> {
     if let (Some(count), Some(active)) = (field("count"), field("active")) {
         return Some(format!("Workspace {active} of {count}"));
     }
-    if let Some(Value::Bool(on)) = field("tablet") {
-        return Some(format!("Tablet mode is {}", if on { "on" } else { "off" }));
-    }
     if request == "on-screen-keyboard" {
         let shown = answer["shown"] == true;
         return Some(format!(
@@ -206,14 +203,6 @@ pub fn event(event: &Value) -> String {
                 "overview opened"
             } else {
                 "overview closed"
-            }
-            .to_owned(),
-        ),
-        "tablet" => Some(
-            if event["on"] == true {
-                "tablet mode on"
-            } else {
-                "tablet mode off"
             }
             .to_owned(),
         ),

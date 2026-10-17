@@ -897,7 +897,6 @@ fn two_fingers_held_up_from_the_bottom_bring_a_hidden_dock_out_a_while() {
     let compositor = dock.session.compositor();
     let (_alpha, window) = dock.open(ALPHA);
     dock.gsettings("org.meridian.dock", "visibility", "autohide");
-    dock.gsettings("org.meridian.behaviour", "tablet-mode", "on");
     compositor.fake(Fake::Touchscreen(true));
     dock.move_pointer(dock.width / 2, dock.height / 2);
     let hidden = || dock.icon_of(window.id).y >= dock.height;

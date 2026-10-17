@@ -5,7 +5,6 @@ use std::time::Duration;
 use meridian::{
     WindowId,
     control::{Event, Fake, KeyAction, Request, Response, Switch, TouchAction},
-    settings::TabletSetting,
 };
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
@@ -111,19 +110,6 @@ fn a_text_field_clicked_leaves_it_down() {
     session.click(300, 140);
     session.settle();
     assert!(!shown(&session));
-}
-
-#[test]
-fn in_tablet_mode_any_text_field_brings_it_up_and_it_goes_with_the_field() {
-    let session = Session::start();
-    let _keys = keyboard(&session);
-    session.change_settings(|desktop| desktop.behaviour.tablet_mode = TabletSetting::On);
-    let (_other, other) = session.open_window(Solid::new("other", 0x3584E4).size(300, 200));
-    let (_editor, editor) = editor(&session);
-    session.focus(editor);
-    wait_until(|| shown(&session), "the keyboard up");
-    session.focus(other.id);
-    wait_until(|| !shown(&session), "the keyboard down");
 }
 
 #[test]

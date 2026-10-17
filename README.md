@@ -49,9 +49,9 @@ rather than left to chance.
   picker with a loupe, clipboard history and an emoji picker.
 - A [settings app](docs/settings.md) covering displays, Wi-Fi, Bluetooth,
   Tailscale, sound per app, power, input, appearance and the rest.
-- A [tablet mode](docs/tablet-and-touch.md) that follows the device: windows
-  fill the screen, the screen turns with the device, and an on-screen keyboard
-  in your own layouts can float or split.
+- [Touch](docs/tablet-and-touch.md) on the same desktop: the screen turns
+  with the device, and an on-screen keyboard in your own layouts can float or
+  split.
 
 ### Windows
 
