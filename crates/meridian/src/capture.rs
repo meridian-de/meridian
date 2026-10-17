@@ -4,35 +4,38 @@
 //! what changed. The cursor can be had apart from the picture, as its own
 //! image and where it is.
 
+mod copy;
 pub mod screencopy;
+mod sources;
 
 use std::{
     cell::RefCell,
     rc::Rc,
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
+use self::copy::{Asked, Kind};
 use crate::{
     backend::{BufferCopy, Capture, CaptureInto, Drawn, Gpu, Seen},
     control::Image,
     render::{self, CursorImage},
-    security::unsandboxed,
     state::State,
     window::{Window, WindowId},
 };
 use meridian_vulkan::Ended;
 use smithay::{
-    backend::{
-        allocator::{Fourcc, Modifier},
-        renderer::buffer_dimensions,
-    },
+    backend::allocator::{Buffer as _, Fourcc, Modifier},
     output::{Output, WeakOutput},
     reexports::{
         calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic},
+        wayland_protocols::ext::image_copy_capture::v1::server::{
+            ext_image_copy_capture_cursor_session_v1::ExtImageCopyCaptureCursorSessionV1,
+            ext_image_copy_capture_frame_v1::{ExtImageCopyCaptureFrameV1, FailureReason},
+            ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1,
+        },
         wayland_server::{
             DisplayHandle,
-            protocol::{wl_buffer::WlBuffer, wl_pointer::WlPointer, wl_shm},
+            protocol::{wl_buffer::WlBuffer, wl_shm},
         },
     },
     utils::{
@@ -40,24 +43,15 @@ use smithay::{
         Transform,
     },
     wayland::{
-        foreign_toplevel_list::ForeignToplevelHandle,
-        image_capture_source::{
-            ImageCaptureSource, ImageCaptureSourceHandler, ImageCaptureSourceState,
-            OutputCaptureSourceHandler, OutputCaptureSourceState, ToplevelCaptureSourceHandler,
-            ToplevelCaptureSourceState,
-        },
-        image_copy_capture::{
-            BufferConstraints, CaptureFailureReason, CursorSession, CursorSessionRef,
-            DmabufConstraints, Frame, FrameRef, ImageCopyCaptureHandler, ImageCopyCaptureState,
-            Session, SessionRef,
-        },
-        shm::with_buffer_contents_mut,
+        dmabuf::get_dmabuf,
+        shm::{with_buffer_contents, with_buffer_contents_mut},
     },
 };
 use tracing::warn;
 
+/// What a capture source shows.
 #[derive(Debug, Clone)]
-enum Target {
+pub enum Target {
     Output(WeakOutput),
     Window(WindowId),
 }
@@ -69,27 +63,83 @@ struct Geometry {
     transform: Transform,
 }
 
-#[derive(Debug, Default)]
-struct Shown {
-    changed: AtomicBool,
-    commits: AtomicU64,
-    seen: RefCell<Option<(Geometry, Rc<Seen>)>>,
+#[derive(Debug, Clone, PartialEq)]
+struct Constraints {
+    size: Size<i32, BufferCoords>,
+    device: libc::dev_t,
+    dmabuf: Vec<(Fourcc, Vec<Modifier>)>,
 }
 
-impl Shown {
-    fn seen(&self, geometry: Geometry) -> Rc<Seen> {
-        let mut seen = self.seen.borrow_mut();
-        match &*seen {
-            Some((kept, kept_seen)) if *kept == geometry => kept_seen.clone(),
+/// The formats a buffer in memory may have, with and without alpha.
+const SHM_FORMATS: [wl_shm::Format; 2] = [wl_shm::Format::Argb8888, wl_shm::Format::Xrgb8888];
+
+#[derive(Debug)]
+struct Session {
+    resource: ExtImageCopyCaptureSessionV1,
+    target: Target,
+    kind: Kind,
+    told: Constraints,
+    changed: bool,
+    commits: u64,
+    seen: Option<(Geometry, Rc<Seen>)>,
+}
+
+impl Session {
+    fn seen(&mut self, geometry: Geometry) -> Rc<Seen> {
+        match &self.seen {
+            Some((kept, seen)) if *kept == geometry => seen.clone(),
             _ => {
                 let fresh = Rc::new(Seen::new(
                     geometry.transform.transform_size(geometry.size),
                     geometry.transform,
                 ));
-                *seen = Some((geometry, fresh.clone()));
+                self.seen = Some((geometry, fresh.clone()));
                 fresh
             }
         }
+    }
+
+    fn resize(&mut self, size: Size<i32, BufferCoords>) {
+        if self.told.size != size {
+            self.told.size = size;
+            tell(&self.resource, &self.told);
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Cursor {
+    resource: ExtImageCopyCaptureCursorSessionV1,
+    target: Target,
+    at: Option<Point<i32, Physical>>,
+    hotspot: Point<i32, Physical>,
+}
+
+impl Cursor {
+    fn set_hotspot(&mut self, hotspot: Point<i32, Physical>) {
+        if self.hotspot != hotspot {
+            self.hotspot = hotspot;
+            if self.at.is_some() {
+                self.resource.hotspot(hotspot.x, hotspot.y);
+            }
+        }
+    }
+
+    fn place(&mut self, at: Option<Point<i32, Physical>>) {
+        if self.at == at {
+            return;
+        }
+        match at {
+            Some(at) => {
+                if self.at.is_none() {
+                    self.resource.enter();
+                    self.resource.hotspot(self.hotspot.x, self.hotspot.y);
+                }
+                self.resource.position(at.x, at.y);
+            }
+            None => self.resource.leave(),
+        }
+        self.at = at;
     }
 }
 
@@ -100,17 +150,12 @@ struct SourcePlace {
     area: Size<i32, Physical>,
 }
 
-type Waiting = Rc<RefCell<Vec<(SessionRef, Frame)>>>;
+type Waiting = Rc<RefCell<Vec<(ExtImageCopyCaptureSessionV1, Asked)>>>;
 
 pub struct Captures {
-    _sources: ImageCaptureSourceState,
-    output_sources: OutputCaptureSourceState,
-    window_sources: ToplevelCaptureSourceState,
-    copy: ImageCopyCaptureState,
     sessions: Vec<Session>,
-    cursor_sessions: Vec<CursorSession>,
+    cursors: Vec<Cursor>,
     waiting: Waiting,
-    cursor_waiting: Vec<(CursorSessionRef, Frame)>,
 }
 
 impl std::fmt::Debug for Captures {
@@ -118,7 +163,7 @@ impl std::fmt::Debug for Captures {
         formatter
             .debug_struct("Captures")
             .field("sessions", &self.sessions.len())
-            .field("cursor_sessions", &self.cursor_sessions.len())
+            .field("cursors", &self.cursors.len())
             .finish_non_exhaustive()
     }
 }
@@ -126,35 +171,37 @@ impl std::fmt::Debug for Captures {
 impl Captures {
     pub fn new(display: &DisplayHandle) -> Self {
         screencopy::create_global(display);
+        sources::create_globals(display);
+        copy::create_global(display);
         Self {
-            _sources: ImageCaptureSourceState::new(),
-            output_sources: OutputCaptureSourceState::new_with_filter::<State, _>(
-                display,
-                unsandboxed,
-            ),
-            window_sources: ToplevelCaptureSourceState::new_with_filter::<State, _>(
-                display,
-                unsandboxed,
-            ),
-            copy: ImageCopyCaptureState::new_with_filter::<State, _>(display, unsandboxed),
             sessions: Vec::new(),
-            cursor_sessions: Vec::new(),
+            cursors: Vec::new(),
             waiting: Waiting::default(),
-            cursor_waiting: Vec::new(),
         }
     }
-}
 
-fn target(source: &ImageCaptureSource) -> Option<Target> {
-    source.user_data().get::<Target>().cloned()
-}
-
-fn shown(data: &smithay::utils::user_data::UserDataMap) -> &Shown {
-    data.insert_if_missing(|| Shown {
-        changed: AtomicBool::new(true),
-        ..Shown::default()
-    });
-    data.get::<Shown>().expect("inserted above")
+    fn stop(&mut self, ends: impl Fn(&Session) -> bool) {
+        let mut stopped = Vec::new();
+        self.sessions.retain(|session| {
+            let kept = !ends(session);
+            if !kept {
+                session.resource.stopped();
+                stopped.push(session.resource.clone());
+            }
+            kept
+        });
+        if stopped.is_empty() {
+            return;
+        }
+        let waiting = std::mem::take(&mut *self.waiting.borrow_mut());
+        let (ended, kept): (Vec<_>, Vec<_>) = waiting
+            .into_iter()
+            .partition(|(session, _)| stopped.contains(session));
+        *self.waiting.borrow_mut() = kept;
+        for (_, asked) in ended {
+            asked.fail(FailureReason::Stopped);
+        }
+    }
 }
 
 fn window_geometry(window: &Window) -> Geometry {
@@ -182,9 +229,9 @@ fn buffer_size(size: Size<i32, Physical>) -> Size<i32, BufferCoords> {
     (size.w, size.h).into()
 }
 
-fn gpu_constraints(gpu: &Gpu) -> DmabufConstraints {
+fn constraints(size: Size<i32, Physical>, gpu: &Gpu) -> Constraints {
     let formats = gpu.render_formats();
-    let formats = [Fourcc::Argb8888, Fourcc::Xrgb8888]
+    let dmabuf = [Fourcc::Argb8888, Fourcc::Xrgb8888]
         .into_iter()
         .filter_map(|code| {
             let modifiers: Vec<Modifier> = formats
@@ -195,18 +242,43 @@ fn gpu_constraints(gpu: &Gpu) -> DmabufConstraints {
             (!modifiers.is_empty()).then_some((code, modifiers))
         })
         .collect();
-    DmabufConstraints {
-        node: gpu.node(),
-        formats,
+    Constraints {
+        size: buffer_size(size),
+        device: gpu.node().dev_id(),
+        dmabuf,
     }
 }
 
-fn constraints(size: Size<i32, Physical>, gpu: &Gpu) -> BufferConstraints {
-    BufferConstraints {
-        size: buffer_size(size),
-        shm: vec![wl_shm::Format::Argb8888, wl_shm::Format::Xrgb8888],
-        dma: Some(gpu_constraints(gpu)),
+fn tell(session: &ExtImageCopyCaptureSessionV1, told: &Constraints) {
+    session.buffer_size(told.size.w.cast_unsigned(), told.size.h.cast_unsigned());
+    for format in SHM_FORMATS {
+        session.shm_format(format);
     }
+    if !told.dmabuf.is_empty() {
+        session.dmabuf_device(told.device.to_ne_bytes().to_vec());
+        for (code, modifiers) in &told.dmabuf {
+            let modifiers = modifiers
+                .iter()
+                .flat_map(|&modifier| u64::from(modifier).to_ne_bytes())
+                .collect();
+            session.dmabuf_format(*code as u32, modifiers);
+        }
+    }
+    session.done();
+}
+
+fn fits(buffer: &WlBuffer, told: &Constraints) -> bool {
+    if let Ok(dmabuf) = get_dmabuf(buffer) {
+        let format = dmabuf.format();
+        return dmabuf.size() == told.size
+            && told.dmabuf.iter().any(|(code, modifiers)| {
+                *code == format.code && modifiers.contains(&format.modifier)
+            });
+    }
+    with_buffer_contents(buffer, |_, _, data| {
+        Size::from((data.width, data.height)) == told.size && SHM_FORMATS.contains(&data.format)
+    })
+    .unwrap_or(false)
 }
 
 /// Copies a picture into a client's shared memory buffer; false when the
@@ -248,7 +320,7 @@ pub fn write_into(buffer: &WlBuffer, image: &Image) -> bool {
     written.unwrap_or(false)
 }
 
-fn deliver(frame: Frame, drawn: Drawn, geometry: Geometry, handle: &LoopHandle<'static, State>) {
+fn deliver(asked: Asked, drawn: Drawn, geometry: Geometry, handle: &LoopHandle<'static, State>) {
     let shown = monotonic(drawn.shown);
     let area = geometry
         .transform
@@ -268,7 +340,7 @@ fn deliver(frame: Frame, drawn: Drawn, geometry: Geometry, handle: &LoopHandle<'
         })
         .collect();
     when_reached(drawn.end, handle, move || {
-        frame.success(geometry.transform, damage, shown);
+        asked.ready(geometry.transform, &damage, shown);
     });
 }
 
@@ -318,51 +390,185 @@ fn when_reached(
 }
 
 impl State {
+    pub(crate) fn start_capture(
+        &mut self,
+        resource: ExtImageCopyCaptureSessionV1,
+        target: Option<Target>,
+        kind: Kind,
+    ) {
+        let size = match (&target, &kind) {
+            (Some(target), _) if !self.exists(target) => None,
+            (Some(target), Kind::Picture { .. }) => {
+                self.picture_geometry(target).map(|geometry| geometry.size)
+            }
+            (Some(target), Kind::Cursor(_)) => self.cursor_size(target),
+            (None, _) => None,
+        };
+        let (Some(target), Some(size)) = (target, size) else {
+            resource.stopped();
+            return;
+        };
+        let told = constraints(size, self.backend.gpu());
+        tell(&resource, &told);
+        self.captures.sessions.push(Session {
+            resource,
+            target,
+            kind,
+            told,
+            changed: true,
+            commits: 0,
+            seen: None,
+        });
+    }
+
+    pub(crate) fn capture_ended(&mut self, resource: &ExtImageCopyCaptureSessionV1) {
+        self.captures.stop(|session| session.resource == *resource);
+    }
+
+    pub(crate) fn follow_cursor_for(
+        &mut self,
+        resource: ExtImageCopyCaptureCursorSessionV1,
+        target: Option<Target>,
+    ) {
+        if let Some(target) = target.filter(|target| self.exists(target)) {
+            self.captures.cursors.push(Cursor {
+                resource,
+                target,
+                at: None,
+                hotspot: Point::default(),
+            });
+            self.follow_cursor();
+        }
+    }
+
+    pub(crate) fn followed_cursor_target(
+        &self,
+        resource: &ExtImageCopyCaptureCursorSessionV1,
+    ) -> Option<Target> {
+        self.captures
+            .cursors
+            .iter()
+            .find(|cursor| cursor.resource == *resource)
+            .map(|cursor| cursor.target.clone())
+    }
+
+    pub(crate) fn cursor_unfollowed(&mut self, resource: &ExtImageCopyCaptureCursorSessionV1) {
+        self.captures
+            .cursors
+            .retain(|cursor| cursor.resource != *resource);
+        self.captures
+            .stop(|session| matches!(&session.kind, Kind::Cursor(of) if of == resource));
+    }
+
+    pub(crate) fn capture(&mut self, session: &ExtImageCopyCaptureSessionV1, asked: Asked) {
+        if let Some(waiting) = self.fill_frame(session.clone(), asked) {
+            self.captures.waiting.borrow_mut().push(waiting);
+        }
+    }
+
+    pub(crate) fn frame_dropped(&mut self, frame: &ExtImageCopyCaptureFrameV1) {
+        self.captures
+            .waiting
+            .borrow_mut()
+            .retain(|(_, asked)| asked.frame() != frame);
+    }
+
+    fn exists(&self, target: &Target) -> bool {
+        match target {
+            Target::Output(output) => output
+                .upgrade()
+                .is_some_and(|output| self.heads.iter().any(|head| head.output == output)),
+            Target::Window(id) => self.shell.window(*id).is_some_and(|window| window.mapped),
+        }
+    }
+
+    fn picture_geometry(&self, target: &Target) -> Option<Geometry> {
+        match target {
+            Target::Output(output) => Some(output_geometry(&output.upgrade()?)),
+            Target::Window(id) => Some(window_geometry(self.shell.window(*id)?)),
+        }
+    }
+
+    fn cursor_size(&mut self, target: &Target) -> Option<Size<i32, Physical>> {
+        let SourcePlace { scale, .. } = self.source_place(target)?;
+        let gpu = self.backend.gpu_mut();
+        let image = render::cursor_image(
+            &mut gpu.renderer,
+            &gpu.assets,
+            &self.shell,
+            scale,
+            Instant::now(),
+        );
+        Some(image.map_or((1, 1).into(), |image| image.area.size))
+    }
+
     pub(crate) fn outputs_drawn(&mut self, changed: &[Output]) {
-        for session in &self.captures.sessions {
-            if let Some(Target::Output(output)) = target(&session.source())
+        for session in &mut self.captures.sessions {
+            if let Target::Output(output) = &session.target
                 && output
                     .upgrade()
                     .is_some_and(|output| changed.contains(&output))
             {
-                shown(session.user_data())
-                    .changed
-                    .store(true, Ordering::Relaxed);
-            }
-        }
-        let waiting = std::mem::take(&mut *self.captures.waiting.borrow_mut());
-        for (session, frame) in waiting {
-            if let Some(waiting) = self.fill_frame(session, frame) {
-                self.captures.waiting.borrow_mut().push(waiting);
+                session.changed = true;
             }
         }
         self.follow_cursor();
+        let waiting = std::mem::take(&mut *self.captures.waiting.borrow_mut());
+        for (session, asked) in waiting {
+            if let Some(waiting) = self.fill_frame(session, asked) {
+                self.captures.waiting.borrow_mut().push(waiting);
+            }
+        }
     }
 
-    fn fill_frame(&mut self, session: SessionRef, frame: Frame) -> Option<(SessionRef, Frame)> {
-        let buffer = frame.buffer();
-        match target(&session.source()) {
-            Some(Target::Output(output)) => {
-                let Some(output) = output.upgrade().filter(|output| self.lit(output)) else {
-                    frame.fail(CaptureFailureReason::Stopped);
+    fn fill_frame(
+        &mut self,
+        session: ExtImageCopyCaptureSessionV1,
+        asked: Asked,
+    ) -> Option<(ExtImageCopyCaptureSessionV1, Asked)> {
+        let Some(index) = self
+            .captures
+            .sessions
+            .iter()
+            .position(|kept| kept.resource == session)
+        else {
+            asked.fail(FailureReason::Stopped);
+            return None;
+        };
+        let (target, kind) = {
+            let kept = &self.captures.sessions[index];
+            (kept.target.clone(), kept.kind.clone())
+        };
+        match (kind, target) {
+            (Kind::Cursor(_), target) => self.fill_cursor_frame(index, session, &target, asked),
+            (Kind::Picture { cursor }, Target::Output(output)) => {
+                let Some(output) = output.upgrade() else {
+                    self.captures.stop(|kept| kept.resource == session);
+                    asked.fail(FailureReason::Stopped);
                     return None;
                 };
+                // A dark output has nothing new to show until it lights
+                // again.
+                if !self.lit(&output) || !self.backend.showing() {
+                    return Some((session, asked));
+                }
                 let geometry = output_geometry(&output);
-                if buffer_dimensions(&buffer) != Some(buffer_size(geometry.size)) {
-                    frame.fail(CaptureFailureReason::BufferConstraints);
+                let kept = &mut self.captures.sessions[index];
+                kept.resize(buffer_size(geometry.size));
+                if !fits(&asked.buffer, &kept.told) {
+                    asked.fail(FailureReason::BufferConstraints);
                     return None;
                 }
-                let shown = shown(session.user_data());
-                if !shown.changed.swap(false, Ordering::Relaxed) {
-                    return Some((session, frame));
+                if !std::mem::take(&mut kept.changed) {
+                    return Some((session, asked));
                 }
-                let seen = shown.seen(geometry);
-                let cursor = session.draw_cursor();
+                let seen = kept.seen(geometry);
+                let buffer = asked.buffer.clone();
                 let (waiting, handle) = (self.captures.waiting.clone(), self.loop_handle.clone());
                 let done = Box::new(move |drawn: Result<Option<Drawn>, &str>| match drawn {
-                    Ok(Some(drawn)) => deliver(frame, drawn, geometry, &handle),
-                    Ok(None) => waiting.borrow_mut().push((session, frame)),
-                    Err(_) => frame.fail(CaptureFailureReason::Unknown),
+                    Ok(Some(drawn)) => deliver(asked, drawn, geometry, &handle),
+                    Ok(None) => waiting.borrow_mut().push((session, asked)),
+                    Err(_) => asked.fail(FailureReason::Unknown),
                 });
                 self.capture_output(
                     &output,
@@ -375,27 +581,28 @@ impl State {
                 None
             }
             // Nothing of a window leaves the session while it is locked.
-            Some(Target::Window(_)) if self.locked() => Some((session, frame)),
-            Some(Target::Window(id)) => {
+            (Kind::Picture { .. }, Target::Window(_)) if self.locked() => Some((session, asked)),
+            (Kind::Picture { .. }, Target::Window(id)) => {
                 let Some(window) = self.shell.window(id).filter(|window| window.mapped) else {
                     // Ended at once, not only at the next frame, so the
                     // client hears the window is gone.
-                    self.captures.sessions.retain(|kept| *kept != session);
-                    frame.fail(CaptureFailureReason::Stopped);
+                    self.captures.stop(|kept| kept.resource == session);
+                    asked.fail(FailureReason::Stopped);
                     return None;
                 };
                 let geometry = window_geometry(window);
-                if buffer_dimensions(&buffer) != Some(buffer_size(geometry.size)) {
-                    frame.fail(CaptureFailureReason::BufferConstraints);
+                let kept = &mut self.captures.sessions[index];
+                kept.resize(buffer_size(geometry.size));
+                if !fits(&asked.buffer, &kept.told) {
+                    asked.fail(FailureReason::BufferConstraints);
                     return None;
                 }
-                let shown = shown(session.user_data());
-                let first = shown.changed.swap(false, Ordering::Relaxed);
-                if !first && shown.commits.load(Ordering::Relaxed) == window.commits {
-                    return Some((session, frame));
+                let first = std::mem::take(&mut kept.changed);
+                if !first && kept.commits == window.commits {
+                    return Some((session, asked));
                 }
-                shown.commits.store(window.commits, Ordering::Relaxed);
-                let seen = shown.seen(geometry);
+                kept.commits = window.commits;
+                let seen = kept.seen(geometry);
                 // Kept out of captures, it comes black.
                 let kept_out = self.shell.kept_out().contains(&id);
                 let gpu = self.backend.gpu_mut();
@@ -404,28 +611,76 @@ impl State {
                 } else {
                     (gpu.window_elements(window), [0.0; 4])
                 };
-                match gpu.copy(&buffer, &seen, elements, clear) {
+                match gpu.copy(&asked.buffer, &seen, elements, clear) {
                     Ok(Some(drawn)) => {
-                        deliver(frame, drawn, geometry, &self.loop_handle);
+                        deliver(asked, drawn, geometry, &self.loop_handle);
                         None
                     }
-                    Ok(None) => Some((session, frame)),
+                    Ok(None) => Some((session, asked)),
                     Err(_) => {
-                        frame.fail(CaptureFailureReason::Unknown);
+                        asked.fail(FailureReason::Unknown);
                         None
                     }
                 }
             }
-            None => {
-                self.captures.sessions.retain(|kept| *kept != session);
-                frame.fail(CaptureFailureReason::Stopped);
+        }
+    }
+
+    /// Draws the cursor's image into a frame when it changed since the
+    /// session's last one; hands the frame back when it did not.
+    fn fill_cursor_frame(
+        &mut self,
+        index: usize,
+        session: ExtImageCopyCaptureSessionV1,
+        target: &Target,
+        asked: Asked,
+    ) -> Option<(ExtImageCopyCaptureSessionV1, Asked)> {
+        let Some(SourcePlace { scale, .. }) = self.source_place(target) else {
+            self.captures.stop(|kept| kept.resource == session);
+            asked.fail(FailureReason::Stopped);
+            return None;
+        };
+        let gpu = self.backend.gpu_mut();
+        let Some(CursorImage {
+            elements,
+            area: image,
+        }) = render::cursor_image(
+            &mut gpu.renderer,
+            &gpu.assets,
+            &self.shell,
+            scale,
+            Instant::now(),
+        )
+        else {
+            return Some((session, asked));
+        };
+        let kept = &mut self.captures.sessions[index];
+        kept.resize(buffer_size(image.size));
+        if !fits(&asked.buffer, &kept.told) {
+            asked.fail(FailureReason::BufferConstraints);
+            return None;
+        }
+        let geometry = Geometry {
+            size: image.size,
+            scale,
+            transform: Transform::Normal,
+        };
+        let seen = kept.seen(geometry);
+        match gpu.copy(&asked.buffer, &seen, elements, [0.0; 4]) {
+            Ok(Some(drawn)) => {
+                deliver(asked, drawn, geometry, &self.loop_handle);
+                None
+            }
+            Ok(None) => Some((session, asked)),
+            Err(_) => {
+                asked.fail(FailureReason::Unknown);
                 None
             }
         }
     }
 
-    fn source_place(&self, source: &ImageCaptureSource) -> Option<SourcePlace> {
-        match target(source)? {
+    fn source_place(&self, target: &Target) -> Option<SourcePlace> {
+        match target {
             Target::Output(output) => {
                 let output = output.upgrade()?;
                 let geometry = output_geometry(&output);
@@ -436,7 +691,7 @@ impl State {
                 })
             }
             Target::Window(id) => {
-                let window = self.shell.window(id)?;
+                let window = self.shell.window(*id)?;
                 Some(SourcePlace {
                     origin: window.content_origin().to_f64(),
                     scale: 1.0,
@@ -447,17 +702,17 @@ impl State {
     }
 
     fn follow_cursor(&mut self) {
-        if self.captures.cursor_sessions.is_empty() {
+        if self.captures.cursors.is_empty() {
             return;
         }
         let now = Instant::now();
         let hidden = self.locked();
-        for session in &self.captures.cursor_sessions {
+        for index in 0..self.captures.cursors.len() {
             let Some(SourcePlace {
                 origin,
                 scale,
                 area,
-            }) = self.source_place(&session.source())
+            }) = self.source_place(&self.captures.cursors[index].target)
             else {
                 continue;
             };
@@ -465,235 +720,71 @@ impl State {
             let image =
                 render::cursor_image(&mut gpu.renderer, &gpu.assets, &self.shell, scale, now)
                     .filter(|_| !hidden);
+            let Captures {
+                sessions, cursors, ..
+            } = &mut self.captures;
+            let cursor = &mut cursors[index];
             let Some(CursorImage { area: image, .. }) = image else {
-                session.set_cursor_pos(None);
+                cursor.place(None);
                 continue;
             };
-            let size = image.size;
-            if session
-                .current_constraints()
-                .is_none_or(|current| current.size != buffer_size(size))
-            {
-                session.update_constraints(constraints(size, gpu));
+            for session in sessions.iter_mut().filter(
+                |session| matches!(&session.kind, Kind::Cursor(of) if *of == cursor.resource),
+            ) {
+                session.resize(buffer_size(image.size));
             }
             let hotspot = Point::<i32, Physical>::default() - image.loc;
-            session.set_cursor_hotspot((hotspot.x, hotspot.y));
+            cursor.set_hotspot(hotspot);
             let at = (self.shell.pointer - origin)
                 .to_physical(scale)
                 .to_i32_round();
-            let covered = Rectangle::new(at - hotspot, size);
-            session.set_cursor_pos(
-                covered
-                    .overlaps(Rectangle::from_size(area))
-                    .then(|| (at.x, at.y).into()),
-            );
-        }
-        let waiting = std::mem::take(&mut self.captures.cursor_waiting);
-        for (session, frame) in waiting {
-            if let Some(waiting) = self.fill_cursor_frame(session, frame, now) {
-                self.captures.cursor_waiting.push(waiting);
-            }
-        }
-    }
-
-    /// Draws the cursor's image into a frame when it changed since the
-    /// session's last one; hands the frame back when it did not.
-    fn fill_cursor_frame(
-        &mut self,
-        session: CursorSessionRef,
-        frame: Frame,
-        now: Instant,
-    ) -> Option<(CursorSessionRef, Frame)> {
-        let Some(SourcePlace { scale, .. }) = self.source_place(&session.source()) else {
-            frame.fail(CaptureFailureReason::Stopped);
-            return None;
-        };
-        let gpu = self.backend.gpu_mut();
-        let Some(CursorImage {
-            elements,
-            area: image,
-        }) = render::cursor_image(&mut gpu.renderer, &gpu.assets, &self.shell, scale, now)
-        else {
-            return Some((session, frame));
-        };
-        let buffer = frame.buffer();
-        if buffer_dimensions(&buffer) != Some(buffer_size(image.size)) {
-            frame.fail(CaptureFailureReason::BufferConstraints);
-            return None;
-        }
-        let geometry = Geometry {
-            size: image.size,
-            scale,
-            transform: Transform::Normal,
-        };
-        let seen = shown(session.user_data()).seen(geometry);
-        match gpu.copy(&buffer, &seen, elements, [0.0; 4]) {
-            Ok(Some(drawn)) => {
-                deliver(frame, drawn, geometry, &self.loop_handle);
-                None
-            }
-            Ok(None) => Some((session, frame)),
-            Err(_) => {
-                frame.fail(CaptureFailureReason::Unknown);
-                None
-            }
+            let covered = Rectangle::new(at - hotspot, image.size);
+            cursor.place(covered.overlaps(Rectangle::from_size(area)).then_some(at));
         }
     }
 
     pub(crate) fn captures_changed(&mut self) {
-        let shell = &self.shell;
-        let heads = &self.heads;
-        let gpu = self.backend.gpu();
-        let exists = |source: &ImageCaptureSource| match target(source) {
-            Some(Target::Output(output)) => output
-                .upgrade()
-                .is_some_and(|output| heads.iter().any(|head| head.output == output)),
-            Some(Target::Window(id)) => shell.window(id).is_some_and(|window| window.mapped),
-            None => false,
-        };
-        self.captures.sessions.retain(|session| {
-            if !exists(&session.source()) {
-                return false;
-            }
-            if let Some(Target::Window(id)) = target(&session.source())
-                && let Some(window) = shell.window(id)
-            {
-                let size = window_geometry(window).size;
-                if session
-                    .current_constraints()
-                    .is_none_or(|current| current.size != buffer_size(size))
-                {
-                    session.update_constraints(constraints(size, gpu));
-                }
-            }
-            true
-        });
+        let gone: Vec<ExtImageCopyCaptureSessionV1> = self
+            .captures
+            .sessions
+            .iter()
+            .filter(|session| !self.exists(&session.target))
+            .map(|session| session.resource.clone())
+            .collect();
         self.captures
-            .cursor_sessions
-            .retain(|session| exists(&session.source()));
+            .stop(|session| gone.contains(&session.resource));
+        let followed: Vec<bool> = self
+            .captures
+            .cursors
+            .iter()
+            .map(|cursor| self.exists(&cursor.target))
+            .collect();
+        let mut followed = followed.into_iter();
+        self.captures
+            .cursors
+            .retain(|_| followed.next().unwrap_or(false));
+        let sizes: Vec<Option<Size<i32, BufferCoords>>> = self
+            .captures
+            .sessions
+            .iter()
+            .map(|session| match session.kind {
+                Kind::Picture { .. } => self
+                    .picture_geometry(&session.target)
+                    .map(|geometry| buffer_size(geometry.size)),
+                Kind::Cursor(_) => None,
+            })
+            .collect();
+        for (session, size) in self.captures.sessions.iter_mut().zip(sizes) {
+            if let Some(size) = size {
+                session.resize(size);
+            }
+        }
     }
 
     pub(crate) fn captured(&self, id: WindowId) -> bool {
         self.captures.sessions.iter().any(|session| {
-            matches!(target(&session.source()), Some(Target::Window(captured)) if captured == id)
+            matches!(session.kind, Kind::Picture { .. })
+                && matches!(session.target, Target::Window(captured) if captured == id)
         })
-    }
-
-    fn window_of(&self, handle: &ForeignToplevelHandle) -> Option<WindowId> {
-        self.toplevels.window_of(handle)
-    }
-}
-
-impl ImageCaptureSourceHandler for State {}
-
-impl OutputCaptureSourceHandler for State {
-    fn output_capture_source_state(&mut self) -> &mut OutputCaptureSourceState {
-        &mut self.captures.output_sources
-    }
-
-    fn output_source_created(&mut self, source: ImageCaptureSource, output: &Output) {
-        let output = output.downgrade();
-        source
-            .user_data()
-            .insert_if_missing_threadsafe(|| Target::Output(output));
-    }
-}
-
-impl ToplevelCaptureSourceHandler for State {
-    fn toplevel_capture_source_state(&mut self) -> &mut ToplevelCaptureSourceState {
-        &mut self.captures.window_sources
-    }
-
-    fn toplevel_source_created(
-        &mut self,
-        source: ImageCaptureSource,
-        toplevel: ForeignToplevelHandle,
-    ) {
-        if let Some(id) = self.window_of(&toplevel) {
-            source
-                .user_data()
-                .insert_if_missing_threadsafe(|| Target::Window(id));
-        }
-    }
-}
-
-impl ImageCopyCaptureHandler for State {
-    fn image_copy_capture_state(&mut self) -> &mut ImageCopyCaptureState {
-        &mut self.captures.copy
-    }
-
-    fn capture_constraints(&mut self, source: &ImageCaptureSource) -> Option<BufferConstraints> {
-        let size = match target(source)? {
-            Target::Output(output) => output_geometry(&output.upgrade()?).size,
-            Target::Window(id) => window_geometry(self.shell.window(id)?).size,
-        };
-        Some(constraints(size, self.backend.gpu()))
-    }
-
-    fn cursor_capture_constraints(
-        &mut self,
-        source: &ImageCaptureSource,
-        _pointer: &WlPointer,
-    ) -> Option<BufferConstraints> {
-        let SourcePlace { scale, .. } = self.source_place(source)?;
-        let gpu = self.backend.gpu_mut();
-        let size = render::cursor_image(
-            &mut gpu.renderer,
-            &gpu.assets,
-            &self.shell,
-            scale,
-            Instant::now(),
-        )
-        .map_or((1, 1).into(), |image| image.area.size);
-        Some(constraints(size, gpu))
-    }
-
-    fn new_session(&mut self, session: Session) {
-        shown(session.user_data());
-        self.captures.sessions.push(session);
-    }
-
-    fn new_cursor_session(&mut self, session: CursorSession) {
-        self.captures.cursor_sessions.push(session);
-        self.follow_cursor();
-    }
-
-    fn frame(&mut self, session: &SessionRef, frame: Frame) {
-        if let Some(waiting) = self.fill_frame(session.clone(), frame) {
-            self.captures.waiting.borrow_mut().push(waiting);
-        }
-    }
-
-    fn cursor_frame(&mut self, session: &CursorSessionRef, frame: Frame) {
-        if let Some(waiting) = self.fill_cursor_frame(session.clone(), frame, Instant::now()) {
-            self.captures.cursor_waiting.push(waiting);
-        }
-    }
-
-    fn frame_aborted(&mut self, frame: FrameRef) {
-        self.captures
-            .waiting
-            .borrow_mut()
-            .retain(|(_, waiting)| *waiting != frame);
-        self.captures
-            .cursor_waiting
-            .retain(|(_, waiting)| *waiting != frame);
-    }
-
-    fn session_destroyed(&mut self, session: SessionRef) {
-        self.captures
-            .waiting
-            .borrow_mut()
-            .retain(|(waiting, _)| *waiting != session);
-        self.captures.sessions.retain(|kept| *kept != session);
-    }
-
-    fn cursor_session_destroyed(&mut self, session: CursorSessionRef) {
-        self.captures
-            .cursor_waiting
-            .retain(|(waiting, _)| *waiting != session);
-        self.captures
-            .cursor_sessions
-            .retain(|kept| *kept != session);
     }
 }

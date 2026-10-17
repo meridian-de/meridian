@@ -13,14 +13,16 @@ use std::{
 
 use meridian::control::Image;
 use wayland_client::{
-    Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
-    backend::ObjectId,
+    Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle, WEnum,
+    backend::{ObjectId, WaylandError, protocol::ProtocolError},
     event_created_child,
-    globals::{GlobalListContents, registry_queue_init},
+    globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer::WlBuffer,
         wl_output::{self, WlOutput},
+        wl_pointer::WlPointer,
         wl_registry,
+        wl_seat::WlSeat,
         wl_shm::{self, WlShm},
         wl_shm_pool::WlShmPool,
     },
@@ -36,6 +38,7 @@ use wayland_protocols::ext::{
         ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1,
     },
     image_copy_capture::v1::client::{
+        ext_image_copy_capture_cursor_session_v1::ExtImageCopyCaptureCursorSessionV1,
         ext_image_copy_capture_frame_v1::{self, ExtImageCopyCaptureFrameV1},
         ext_image_copy_capture_manager_v1::{ExtImageCopyCaptureManagerV1, Options},
         ext_image_copy_capture_session_v1::{self, ExtImageCopyCaptureSessionV1},
@@ -102,6 +105,12 @@ impl Shot {
     }
 }
 
+impl Drop for Shot {
+    fn drop(&mut self) {
+        self.frame.destroy();
+    }
+}
+
 impl Capture {
     pub fn new(stream: UnixStream, source: &Source) -> Self {
         let connection =
@@ -114,47 +123,7 @@ impl Capture {
             .bind(&handle, 1..=1, ())
             .expect("ext_image_copy_capture_manager_v1");
         let mut capturing = Capturing::default();
-        let captured_source: ExtImageCaptureSourceV1 = match source {
-            Source::Output(name) => {
-                for global in globals.contents().clone_list() {
-                    if global.interface == "wl_output" {
-                        let _: WlOutput = globals.registry().bind(global.name, 4, &handle, ());
-                    }
-                }
-                queue.roundtrip(&mut capturing).expect("the outputs named");
-                let (output, _) = capturing
-                    .outputs
-                    .iter()
-                    .find(|(_, named)| named == name)
-                    .unwrap_or_else(|| panic!("no output named {name}"));
-                let output = output.clone();
-                let sources: ExtOutputImageCaptureSourceManagerV1 = globals
-                    .bind(&handle, 1..=1, ())
-                    .expect("ext_output_image_capture_source_manager_v1");
-                sources.create_source(&output, &handle, ())
-            }
-            Source::Window(app_id) => {
-                let _: ExtForeignToplevelListV1 = globals
-                    .bind(&handle, 1..=1, ())
-                    .expect("ext_foreign_toplevel_list_v1");
-                let window = loop {
-                    if let Some(window) = capturing
-                        .toplevels
-                        .iter()
-                        .find(|(_, listed)| listed == app_id)
-                    {
-                        break window.0.clone();
-                    }
-                    queue
-                        .blocking_dispatch(&mut capturing)
-                        .expect("the windows listed");
-                };
-                let sources: ExtForeignToplevelImageCaptureSourceManagerV1 = globals
-                    .bind(&handle, 1..=1, ())
-                    .expect("ext_foreign_toplevel_image_capture_source_manager_v1");
-                sources.create_source(&window, &handle, ())
-            }
-        };
+        let captured_source = capture_source(&globals, &mut queue, &mut capturing, source);
         let session = manager.create_session(&captured_source, Options::empty(), &handle, ());
         let size = Arc::new(Mutex::new(None));
         capturing.size = Some(Arc::clone(&size));
@@ -191,25 +160,33 @@ impl Capture {
 
     /// Asks for a frame, into a buffer of the size buffers take now.
     pub fn shoot(&self) -> Shot {
-        let (width, height) = self.size();
-        let length = width * height * 4;
-        let mut file = tempfile::tempfile().expect("a file for the frame");
-        file.write_all(&vec![0; length.unsigned_abs() as usize])
-            .expect("room for the frame");
-        let pool = self.shm.create_pool(file.as_fd(), length, &self.handle, ());
-        let buffer = pool.create_buffer(
-            0,
-            width,
-            height,
-            width * 4,
-            wl_shm::Format::Argb8888,
-            &self.handle,
-            (),
-        );
-        pool.destroy();
+        self.shoot_in(wl_shm::Format::Argb8888, self.size())
+    }
+
+    /// Asks for a frame, into a buffer in memory of `format` and `size`.
+    pub fn shoot_in(&self, format: wl_shm::Format, size: (i32, i32)) -> Shot {
+        self.shoot_with(format, size, false)
+    }
+
+    /// Asks for a frame, letting go of the session between making the frame
+    /// and asking for its capture.
+    pub fn shoot_ending(&self) -> Shot {
+        self.shoot_with(wl_shm::Format::Argb8888, self.size(), true)
+    }
+
+    fn shoot_with(
+        &self,
+        format: wl_shm::Format,
+        (width, height): (i32, i32),
+        ending: bool,
+    ) -> Shot {
+        let (file, buffer) = shared_buffer(&self.shm, &self.handle, format, (width, height));
         let frame = self.session.create_frame(&self.handle, ());
         frame.attach_buffer(&buffer);
         frame.damage_buffer(0, 0, width, height);
+        if ending {
+            self.session.destroy();
+        }
         frame.capture();
         self.connection.flush().expect("the frame asked for");
         Shot {
@@ -218,6 +195,12 @@ impl Capture {
             width,
             height,
         }
+    }
+
+    /// Lets go of the session, as a client done capturing does.
+    pub fn end(&self) {
+        self.session.destroy();
+        self.connection.flush().expect("the session let go of");
     }
 
     /// Asks for a frame and waits for it.
@@ -236,6 +219,149 @@ impl Capture {
             self.heard().heard()
         );
         shot
+    }
+}
+
+fn shared_buffer(
+    shm: &WlShm,
+    handle: &QueueHandle<Capturing>,
+    format: wl_shm::Format,
+    (width, height): (i32, i32),
+) -> (File, WlBuffer) {
+    let length = width * height * 4;
+    let mut file = tempfile::tempfile().expect("a file for the frame");
+    file.write_all(&vec![0; length.unsigned_abs() as usize])
+        .expect("room for the frame");
+    let pool = shm.create_pool(file.as_fd(), length, handle, ());
+    let buffer = pool.create_buffer(0, width, height, width * 4, format, handle, ());
+    pool.destroy();
+    (file, buffer)
+}
+
+fn capture_source(
+    globals: &GlobalList,
+    queue: &mut EventQueue<Capturing>,
+    capturing: &mut Capturing,
+    source: &Source,
+) -> ExtImageCaptureSourceV1 {
+    let handle = queue.handle();
+    match source {
+        Source::Output(name) => {
+            for global in globals.contents().clone_list() {
+                if global.interface == "wl_output" {
+                    let _: WlOutput = globals.registry().bind(global.name, 4, &handle, ());
+                }
+            }
+            queue.roundtrip(capturing).expect("the outputs named");
+            let (output, _) = capturing
+                .outputs
+                .iter()
+                .find(|(_, named)| named == name)
+                .unwrap_or_else(|| panic!("no output named {name}"));
+            let sources: ExtOutputImageCaptureSourceManagerV1 = globals
+                .bind(&handle, 1..=1, ())
+                .expect("ext_output_image_capture_source_manager_v1");
+            sources.create_source(output, &handle, ())
+        }
+        Source::Window(app_id) => {
+            let _: ExtForeignToplevelListV1 = globals
+                .bind(&handle, 1..=1, ())
+                .expect("ext_foreign_toplevel_list_v1");
+            let window = loop {
+                if let Some((window, _)) = capturing
+                    .toplevels
+                    .iter()
+                    .find(|(_, listed)| listed == app_id)
+                {
+                    break window.clone();
+                }
+                queue
+                    .blocking_dispatch(capturing)
+                    .expect("the windows listed");
+            };
+            let sources: ExtForeignToplevelImageCaptureSourceManagerV1 = globals
+                .bind(&handle, 1..=1, ())
+                .expect("ext_foreign_toplevel_image_capture_source_manager_v1");
+            sources.create_source(&window, &handle, ())
+        }
+    }
+}
+
+/// What a client asks of a capture, against the protocol.
+#[derive(Debug, Clone, Copy)]
+pub enum Misuse {
+    /// A session with an option no version has.
+    UnknownOption,
+    /// A second frame while the first is still there.
+    SecondFrame,
+    /// A frame captured with no buffer.
+    NoBuffer,
+    /// A frame captured twice.
+    CapturedTwice,
+    /// A buffer attached to a frame after its capture.
+    AttachedAfter,
+    /// Damage given after the capture.
+    DamagedAfter,
+    /// Damage of no width.
+    EmptyDamage,
+    /// Damage starting left of the buffer.
+    DamageLeftOfBuffer,
+    /// The capture session of a cursor session asked for twice.
+    SecondCursorSession,
+}
+
+/// On a connection of its own, asks `misuse` of a capture of `source`:
+/// the error that ends the client for it, if any.
+pub fn misuse(stream: UnixStream, source: &Source, misuse: Misuse) -> Option<ProtocolError> {
+    let connection = Connection::from_socket(stream).expect("a connection");
+    let (globals, mut queue) = registry_queue_init::<Capturing>(&connection).expect("the globals");
+    let handle = queue.handle();
+    let mut capturing = Capturing::default();
+    let source = capture_source(&globals, &mut queue, &mut capturing, source);
+    let manager: ExtImageCopyCaptureManagerV1 = globals
+        .bind(&handle, 1..=1, ())
+        .expect("ext_image_copy_capture_manager_v1");
+    if let Misuse::SecondCursorSession = misuse {
+        let seat: WlSeat = globals.bind(&handle, 1..=9, ()).expect("wl_seat");
+        let pointer = seat.get_pointer(&handle, ());
+        let cursor = manager.create_pointer_cursor_session(&source, &pointer, &handle, ());
+        cursor.get_capture_session(&handle, ());
+        cursor.get_capture_session(&handle, ());
+        return ended(&mut queue, &mut capturing);
+    }
+    let options = match misuse {
+        Misuse::UnknownOption => Options::from_bits_retain(2),
+        _ => Options::empty(),
+    };
+    let session = manager.create_session(&source, options, &handle, ());
+    let shm: WlShm = globals.bind(&handle, 1..=1, ()).expect("wl_shm");
+    let (_file, buffer) = shared_buffer(&shm, &handle, wl_shm::Format::Argb8888, (1, 1));
+    let frame = session.create_frame(&handle, ());
+    match misuse {
+        Misuse::SecondFrame => {
+            session.create_frame(&handle, ());
+        }
+        Misuse::NoBuffer => frame.capture(),
+        Misuse::CapturedTwice | Misuse::AttachedAfter | Misuse::DamagedAfter => {
+            frame.attach_buffer(&buffer);
+            frame.capture();
+            match misuse {
+                Misuse::CapturedTwice => frame.capture(),
+                Misuse::AttachedAfter => frame.attach_buffer(&buffer),
+                _ => frame.damage_buffer(0, 0, 1, 1),
+            }
+        }
+        Misuse::EmptyDamage => frame.damage_buffer(0, 0, 0, 1),
+        Misuse::DamageLeftOfBuffer => frame.damage_buffer(-1, 0, 1, 1),
+        Misuse::UnknownOption | Misuse::SecondCursorSession => {}
+    }
+    ended(&mut queue, &mut capturing)
+}
+
+fn ended(queue: &mut EventQueue<Capturing>, capturing: &mut Capturing) -> Option<ProtocolError> {
+    match queue.roundtrip(capturing) {
+        Err(DispatchError::Backend(WaylandError::Protocol(error))) => Some(error),
+        _ => None,
     }
 }
 
@@ -372,6 +498,9 @@ macro_rules! ignore_events {
 }
 
 ignore_events!(
+    WlSeat,
+    WlPointer,
+    ExtImageCopyCaptureCursorSessionV1,
     WlShm,
     WlShmPool,
     WlBuffer,

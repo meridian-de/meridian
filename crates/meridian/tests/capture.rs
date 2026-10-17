@@ -2,6 +2,8 @@ mod support;
 
 use std::{thread, time::Duration};
 
+use wayland_client::protocol::wl_shm;
+
 use meridian::{
     WindowId,
     config::BackendKind,
@@ -12,8 +14,9 @@ use smithay::utils::Size;
 
 use support::{
     BACKGROUND, Session, Solid,
-    capture::{Capture, Captured, Source},
+    capture::{Capture, Captured, Misuse, Source, misuse},
     close_to,
+    displays::set_power,
     locker::Locker,
     screencopy::screencopy,
     solid::Running,
@@ -171,6 +174,10 @@ fn a_window_that_closes_ends_the_session() {
     capture
         .heard()
         .wait_for("the session stopped", |heard| *heard == Captured::Stopped);
+    let shot = capture.shoot();
+    capture.heard().wait_for("the frame failed", |heard| {
+        *heard == Captured::Failed(shot.id(), "Stopped".to_owned())
+    });
 }
 
 #[test]
@@ -180,10 +187,111 @@ fn a_frame_asked_for_after_the_window_closed_ends_the_session() {
     capture.take();
     session.request(Request::Close(red));
     session.wait_count(1);
-    let _frame = capture.shoot();
+    let shot = capture.shoot();
     capture
         .heard()
         .wait_for("the session stopped", |heard| *heard == Captured::Stopped);
+    capture.heard().wait_for("the frame failed", |heard| {
+        *heard == Captured::Failed(shot.id(), "Stopped".to_owned())
+    });
+}
+
+#[test]
+fn a_capture_asked_for_wrongly_ends_its_client() {
+    let (session, right, _client) = screens();
+    let source = Source::Output(&right);
+    for (asked, object, code) in [
+        (Misuse::UnknownOption, "manager", 1),
+        (Misuse::SecondFrame, "session", 1),
+        (Misuse::NoBuffer, "frame", 1),
+        (Misuse::EmptyDamage, "frame", 2),
+        (Misuse::DamageLeftOfBuffer, "frame", 2),
+        (Misuse::CapturedTwice, "frame", 3),
+        (Misuse::AttachedAfter, "frame", 3),
+        (Misuse::DamagedAfter, "frame", 3),
+        (Misuse::SecondCursorSession, "cursor_session", 1),
+    ] {
+        let error = misuse(session.connect(), &source, asked)
+            .unwrap_or_else(|| panic!("{asked:?} was let through"));
+        assert_eq!(
+            (error.object_interface, error.code),
+            (format!("ext_image_copy_capture_{object}_v1"), code),
+            "{asked:?}: {}",
+            error.message
+        );
+    }
+    Capture::new(session.connect(), &source).take();
+}
+
+#[test]
+fn a_frame_into_a_buffer_unlike_those_offered_fails() {
+    let (session, right, _client) = screens();
+    let capture = Capture::new(session.connect(), &Source::Output(&right));
+    for (format, size) in [
+        (wl_shm::Format::Argb8888, (WIDTH - 1, HEIGHT)),
+        (wl_shm::Format::Xrgb8888, (WIDTH, HEIGHT + 1)),
+    ] {
+        let shot = capture.shoot_in(format, size);
+        let id = shot.id();
+        let heard = capture.heard().wait_for("the frame", |heard| {
+            matches!(heard, Captured::Ready(told) | Captured::Failed(told, _) if *told == id)
+        });
+        assert_eq!(
+            heard,
+            Captured::Failed(id, "BufferConstraints".to_owned()),
+            "{format:?} {size:?}"
+        );
+    }
+    capture.take();
+}
+
+#[test]
+fn a_frame_of_a_session_let_go_of_fails_as_stopped() {
+    let (session, right, _client) = screens();
+    let capture = Capture::new(session.connect(), &Source::Output(&right));
+    capture.take();
+    let shot = capture.shoot();
+    capture.end();
+    capture.heard().wait_for("the frame failed", |heard| {
+        *heard == Captured::Failed(shot.id(), "Stopped".to_owned())
+    });
+}
+
+#[test]
+fn a_frame_asked_for_once_its_session_is_let_go_of_fails_as_stopped() {
+    let (session, right, _client) = screens();
+    let capture = Capture::new(session.connect(), &Source::Output(&right));
+    let shot = capture.shoot_ending();
+    capture.heard().wait_for("the frame failed", |heard| {
+        *heard == Captured::Failed(shot.id(), "Stopped".to_owned())
+    });
+}
+
+#[test]
+fn a_frame_of_a_dark_output_waits_for_it_to_light() {
+    let (session, right, _client) = screens();
+    let red = session.windows()[0].id;
+    let capture = Capture::new(session.connect(), &Source::Output(&right));
+    capture.take();
+    // Drawn anew while no frame is asked for, then turned dark.
+    session.move_window(red, WIDTH + 300, 300);
+    session.settle();
+    assert!(set_power(session.connect(), &right, false));
+    let shot = capture.shoot();
+    thread::sleep(Duration::from_millis(300));
+    let id = shot.id();
+    let heard = capture.heard().heard();
+    assert!(
+        !heard.iter().any(
+            |heard| matches!(heard, Captured::Ready(told) | Captured::Failed(told, _) if *told == id)
+        ),
+        "{heard:?}"
+    );
+    assert!(set_power(session.connect(), &right, true));
+    capture.heard().wait_for("the frame once lit", |heard| {
+        *heard == Captured::Ready(id.clone())
+    });
+    assert!(close_to(shot.image().pixel(450, 400), RED));
 }
 
 #[test]
@@ -208,11 +316,7 @@ fn a_part_of_an_output_is_copied() {
 #[test]
 fn a_dark_output_is_not_copied() {
     let (session, right, _client) = screens();
-    assert!(support::displays::set_power(
-        session.connect(),
-        &right,
-        false
-    ));
+    assert!(set_power(session.connect(), &right, false));
     assert!(screencopy(session.connect(), &right, None, false).is_none());
 }
 

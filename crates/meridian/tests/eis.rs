@@ -77,7 +77,7 @@ impl Probe {
             |listed| matches!(listed, Listed::Toplevel { app_id, .. } if app_id == "probe"),
         ) {
             Listed::Toplevel { identifier, .. } => identifier,
-            Listed::Closed { .. } => unreachable!(),
+            Listed::Closed { .. } | Listed::Finished => unreachable!(),
         }
     }
 }

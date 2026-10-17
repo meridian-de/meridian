@@ -116,15 +116,29 @@ pub enum Listed {
     Closed {
         identifier: String,
     },
+    /// The list will tell of no more windows.
+    Finished,
 }
 
 /// A client of ext-foreign-toplevel-list, hearing each window as its
 /// details are complete.
 pub fn list(stream: UnixStream) -> Running<Listed> {
+    listing(stream, false)
+}
+
+/// As [`list`], asking the list to stop right after binding it.
+pub fn stopped_list(stream: UnixStream) -> Running<Listed> {
+    listing(stream, true)
+}
+
+fn listing(stream: UnixStream, stopped: bool) -> Running<Listed> {
     let (_connection, mut queue) = start::<Lister>(&stream, |globals, handle| {
-        let _: ExtForeignToplevelListV1 = globals
+        let list: ExtForeignToplevelListV1 = globals
             .bind(handle, 1..=1, ())
             .expect("ext_foreign_toplevel_list_v1");
+        if stopped {
+            list.stop();
+        }
     });
     Running::spawn(stream, move |_, heard| {
         let mut lister = Lister {
@@ -154,13 +168,16 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Lister {
 
 impl Dispatch<ExtForeignToplevelListV1, ()> for Lister {
     fn event(
-        _: &mut Self,
+        lister: &mut Self,
         _: &ExtForeignToplevelListV1,
-        _: ext_foreign_toplevel_list_v1::Event,
+        event: ext_foreign_toplevel_list_v1::Event,
         (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if let ext_foreign_toplevel_list_v1::Event::Finished = event {
+            let _ = lister.heard.send(Listed::Finished);
+        }
     }
 
     event_created_child!(Lister, ExtForeignToplevelListV1, [

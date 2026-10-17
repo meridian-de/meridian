@@ -4,22 +4,23 @@
 
 mod dock;
 mod icon;
+mod list;
 mod management;
 
-use std::{collections::HashMap, time::Instant};
+use std::time::Instant;
 
-use smithay::{
-    reexports::wayland_server::DisplayHandle,
-    wayland::foreign_toplevel_list::{
-        ForeignToplevelHandle, ForeignToplevelListHandler, ForeignToplevelListState,
-    },
+use smithay::reexports::{
+    wayland_protocols::ext::foreign_toplevel_list::v1::server::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1,
+    wayland_server::DisplayHandle,
 };
 
-use self::management::{Toplevel, ToplevelManagement};
 pub use self::{dock::Dock, management::Request};
+use self::{
+    list::ToplevelList,
+    management::{Toplevel, ToplevelManagement},
+};
 use crate::{
     animation::{Kind, Spring},
-    security::unsandboxed,
     shell::output_area,
     state::State,
     window::{Window, WindowId},
@@ -27,8 +28,7 @@ use crate::{
 
 #[derive(Debug)]
 pub struct Toplevels {
-    list: ForeignToplevelListState,
-    listed: HashMap<WindowId, ForeignToplevelHandle>,
+    list: ToplevelList,
     management: ToplevelManagement,
 }
 
@@ -36,63 +36,30 @@ impl Toplevels {
     pub fn new(display: &DisplayHandle) -> Self {
         icon::create_global(display);
         Self {
-            list: ForeignToplevelListState::new_with_filter::<State>(display, unsandboxed),
-            listed: HashMap::new(),
+            list: ToplevelList::new(display),
             management: ToplevelManagement::new(display),
         }
     }
 
-    /// The window a client's handle from the list stands for.
-    pub fn window_of(&self, handle: &ForeignToplevelHandle) -> Option<WindowId> {
-        self.listed
-            .iter()
-            .find(|(_, listed)| listed.matches(handle))
-            .map(|(&id, _)| id)
+    /// The window a client's handle from the list stands for, until it is
+    /// closed.
+    pub fn window_of(&self, handle: &ExtForeignToplevelHandleV1) -> Option<WindowId> {
+        self.list.window_of(handle)
     }
 
     /// The identifier a window is listed under in ext-foreign-toplevel-list.
     pub fn identifier_of(&self, id: WindowId) -> Option<String> {
-        self.listed.get(&id).map(ForeignToplevelHandle::identifier)
+        self.list.identifier_of(id)
     }
 
     /// The window listed under an ext-foreign-toplevel-list identifier.
     pub fn window_by_identifier(&self, identifier: &str) -> Option<WindowId> {
-        self.listed
-            .iter()
-            .find(|(_, listed)| listed.identifier() == identifier)
-            .map(|(&id, _)| id)
+        self.list.window_by_identifier(identifier)
     }
 
     fn publish(&mut self, toplevels: &[(WindowId, Toplevel)]) {
-        let list = &mut self.list;
-        self.listed.retain(|window, handle| {
-            let kept = toplevels.iter().any(|(id, _)| id == window);
-            if !kept {
-                list.remove_toplevel(handle);
-            }
-            kept
-        });
-        for (window, toplevel) in toplevels {
-            if let Some(handle) = self.listed.get(window) {
-                if handle.title() != toplevel.title || handle.app_id() != toplevel.app_id {
-                    handle.send_title(&toplevel.title);
-                    handle.send_app_id(&toplevel.app_id);
-                    handle.send_done();
-                }
-            } else {
-                let handle = self
-                    .list
-                    .new_toplevel::<State>(toplevel.title.clone(), toplevel.app_id.clone());
-                self.listed.insert(*window, handle);
-            }
-        }
+        self.list.publish(toplevels);
         self.management.publish(toplevels);
-    }
-}
-
-impl ForeignToplevelListHandler for State {
-    fn foreign_toplevel_list_state(&mut self) -> &mut ForeignToplevelListState {
-        &mut self.toplevels.list
     }
 }
 

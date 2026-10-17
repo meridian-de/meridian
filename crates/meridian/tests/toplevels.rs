@@ -9,12 +9,13 @@ use meridian::{
     control::{Rect, Request, Switch, WindowInfo},
     settings::{Animations, MinimizeEffect},
 };
+use wayland_client::Proxy;
 
 use support::{
     Session, Solid, close_to,
-    heard::Heard,
+    heard::{Heard, Shell},
     solid::Running,
-    toplevels::{Ask, BAR, Dock, Iconic, Listed, Picture, States, Told, list},
+    toplevels::{Ask, BAR, Dock, Iconic, Listed, Picture, States, Told, list, stopped_list},
     wait_until,
 };
 
@@ -87,6 +88,89 @@ fn windows_come_and_go_with_stable_identifiers() {
                 identifier: identifier.clone(),
             }
     });
+}
+
+#[test]
+fn a_listed_window_tells_its_new_title_under_the_same_identifier() {
+    let session = Session::start();
+    let (client, _window) = session.open_window(Solid {
+        title: "Before".to_owned(),
+        ..Solid::new("titled", 0xFF0000).with_input()
+    });
+    let listing = list(session.connect());
+    let Listed::Toplevel { identifier, .. } = listing.heard().wait_for(
+        "the window listed",
+        |heard| matches!(heard, Listed::Toplevel { title, .. } if title == "Before"),
+    ) else {
+        unreachable!()
+    };
+    let Heard::Opened {
+        shell: Shell::Toplevel(toplevel),
+        ..
+    } = client
+        .heard()
+        .wait_for("the window", |heard| matches!(heard, Heard::Opened { .. }))
+    else {
+        unreachable!()
+    };
+    toplevel.set_title("After".to_owned());
+    toplevel
+        .backend()
+        .upgrade()
+        .expect("the window's connection")
+        .flush()
+        .expect("the title sent");
+    let retitled = listing.heard().wait_for(
+        "the new title",
+        |heard| matches!(heard, Listed::Toplevel { title, .. } if title == "After"),
+    );
+    assert_eq!(
+        retitled,
+        Listed::Toplevel {
+            identifier,
+            app_id: "titled".to_owned(),
+            title: "After".to_owned(),
+        }
+    );
+}
+
+#[test]
+fn a_stopped_list_hears_of_no_new_window_but_of_its_own_closing() {
+    let session = Session::start();
+    let (_early_client, early) = session.open_window(Solid::new("early", 0xFF0000));
+    let listing = stopped_list(session.connect());
+    listing
+        .heard()
+        .wait_for("the list finished", |heard| *heard == Listed::Finished);
+    let heard = listing.heard().heard();
+    let Some(Listed::Toplevel { identifier, .. }) = heard
+        .iter()
+        .find(|heard| matches!(heard, Listed::Toplevel { app_id, .. } if app_id == "early"))
+    else {
+        panic!("early was not listed before the list stopped: {heard:?}");
+    };
+    assert!(
+        (1..=32).contains(&identifier.len())
+            && identifier.bytes().all(|byte| byte.is_ascii_graphic()),
+        "{identifier:?}"
+    );
+
+    let _late_client = session.open(Solid::new("late", 0x0000FF));
+    session.settle();
+    session.request(Request::Close(early.id));
+    listing.heard().wait_for("early closing", |heard| {
+        *heard
+            == Listed::Closed {
+                identifier: identifier.clone(),
+            }
+    });
+    let heard = listing.heard().heard();
+    assert!(
+        !heard
+            .iter()
+            .any(|heard| matches!(heard, Listed::Toplevel { app_id, .. } if app_id == "late")),
+        "{heard:?}"
+    );
 }
 
 struct Docked {
