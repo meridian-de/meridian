@@ -8,8 +8,8 @@ mod support;
 use meridian::{
     WindowId,
     control::{
-        KeyAction, Place, PointerAction, Request, Response, SearchSignal, Switch, WindowInfo,
-        WorkspaceTarget,
+        Fake, KeyAction, Place, PointerAction, Request, Response, SearchSignal, Switch,
+        TouchAction, WindowInfo, WorkspaceTarget,
     },
     settings::{Animations, KeyRepeat, WindowRule, WorkspaceCount},
 };
@@ -1804,6 +1804,55 @@ fn three_fingers_swipe_the_row_along_in_the_overview() {
         "the second workspace shown",
     );
     assert!(overview.active());
+}
+
+#[test]
+fn three_fingers_on_the_screen_swipe_the_row_along_in_the_overview() {
+    for on_window in [true, false] {
+        let overview = along_the_row();
+        overview
+            .session
+            .request(Request::Fake(Fake::Touchscreen(true)));
+        let start = if on_window {
+            let place = overview.shown(None).places[0];
+            (
+                f64::from(place.x + place.width / 2),
+                f64::from(place.y + place.height / 2),
+            )
+        } else {
+            (500.0, 690.0)
+        };
+        let touch = |action| overview.session.request(Request::Touch(action));
+        for finger in 0..3 {
+            touch(TouchAction::Down {
+                finger,
+                x: start.0 + f64::from(finger) * 30.0,
+                y: start.1,
+            });
+        }
+        // A few points at a time, as a touchscreen tells of fingers moving.
+        for step in 1..=100 {
+            for finger in 0..3 {
+                touch(TouchAction::Move {
+                    finger,
+                    x: start.0 + f64::from(finger) * 30.0 - f64::from(step) * 5.0,
+                    y: start.1,
+                });
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        for finger in 0..3 {
+            touch(TouchAction::Up { finger });
+        }
+        wait_until(
+            || workspaces(&overview.session) == (3, 2),
+            &format!("the second workspace shown, fingers on a window: {on_window}"),
+        );
+        assert!(
+            overview.active(),
+            "closed, fingers on a window: {on_window}"
+        );
+    }
 }
 
 #[test]

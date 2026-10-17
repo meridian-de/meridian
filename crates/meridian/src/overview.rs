@@ -940,6 +940,19 @@ impl State {
     /// there; dragged out of a workspace's picture, it comes to the one shown
     /// anywhere else, and from the one shown it goes back to its place.
     /// Let go near the bottom of the display, or flicked down, it closes.
+    /// A press taken back before it was let go of, as fingers becoming a
+    /// gesture are: no click comes of it. A window being dragged is still
+    /// dropped where it is.
+    pub(crate) fn overview_press_withdrawn(&mut self) {
+        if let Some(overview) = self.shell.overview.as_mut()
+            && overview
+                .pressed
+                .is_some_and(|press| press.dragged.is_none())
+        {
+            overview.pressed = None;
+        }
+    }
+
     pub(crate) fn overview_button(&mut self, pressed: bool) {
         let point = self.shell.pointer;
         let now = Instant::now();

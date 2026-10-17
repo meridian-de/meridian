@@ -154,6 +154,7 @@ impl State {
         match self.touches.get(&id) {
             Some(Finger::Pointer) => {
                 self.touches.remove(&id);
+                self.overview_press_withdrawn();
                 self.pointer_button(BTN_LEFT, ButtonState::Released, InputTime::now());
             }
             Some(Finger::Surface(..)) => {
