@@ -61,7 +61,6 @@ use smithay::{
         xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
         xdg_toplevel_icon::XdgToplevelIconManager,
-        xdg_toplevel_tag::XdgToplevelTagManager,
     },
 };
 
@@ -615,7 +614,7 @@ impl State {
         crate::seat::warp::create_global(&dh);
         text_input::create_globals(&dh);
         crate::seat::shortcuts_inhibit::create_global(&dh);
-        XdgToplevelTagManager::new::<Self>(&dh);
+        crate::toplevel_tag::create_global(&dh);
         crate::seat::gestures::create_global(&dh);
         FifoManagerState::new::<Self>(&dh);
         AlphaModifierState::new::<Self>(&dh);

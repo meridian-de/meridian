@@ -26,7 +26,6 @@ use smithay::{
         shell::xdg::{
             SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData, dialog::ToplevelDialogHint,
         },
-        xdg_toplevel_tag::XdgToplevelTagSurfaceData,
     },
 };
 
@@ -818,14 +817,7 @@ impl Window {
     /// What the app calls the window over xdg-toplevel-tag, which stays as
     /// its title changes.
     pub fn tag(&self) -> String {
-        with_states(self.wl_surface(), |states| {
-            states
-                .data_map
-                .get::<XdgToplevelTagSurfaceData>()
-                .and_then(XdgToplevelTagSurfaceData::tag)
-        })
-        .map(|tag| tag.to_string())
-        .unwrap_or_default()
+        crate::toplevel_tag::tag_of(self.wl_surface())
     }
 
     fn role_attribute<T>(

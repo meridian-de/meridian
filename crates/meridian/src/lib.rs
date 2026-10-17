@@ -75,6 +75,7 @@ mod theme_fade;
 mod tiling;
 mod titlebar;
 mod toplevel_drag;
+mod toplevel_tag;
 mod toplevels;
 mod touch;
 mod touch_gestures;
