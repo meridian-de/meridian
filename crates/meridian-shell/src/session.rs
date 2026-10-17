@@ -1,5 +1,5 @@
 //! What the session is asked of: logind to lock, suspend, hibernate, restart
-//! or power off, or to leave the power button alone, and meridian, over its
+//! or power off, or to leave the power button alone, and when it sleeps, and meridian, over its
 //! control socket, to open the overview, end the session, or say which
 //! displays there are and take pictures of them; and what meridian tells of
 //! itself. All of it away from the shell's main loop.
@@ -42,6 +42,27 @@ pub fn call_logind(method: &'static str) {
             tracing::warn!("{method} failed: {error}");
         }
     });
+}
+
+/// Has `told` hear when the machine is about to sleep, with true, and once
+/// it woke, with false, for as long as the subscription is kept.
+pub async fn follow_sleep(
+    told: impl Fn(bool) + 'static,
+) -> Result<gio::SignalSubscription, glib::Error> {
+    let bus = gio::bus_get_future(gio::BusType::System).await?;
+    Ok(bus.subscribe_to_signal(
+        Some(LOGIND),
+        Some(LOGIND_MANAGER),
+        Some("PrepareForSleep"),
+        Some(LOGIND_PATH),
+        None,
+        gio::DBusSignalFlags::NONE,
+        move |signal| {
+            if let Some((sleeping,)) = signal.parameters.get::<(bool,)>() {
+                told(sleeping);
+            }
+        },
+    ))
 }
 
 /// Keeps logind from doing `what` itself, `why`, until the file it hands
