@@ -1,5 +1,6 @@
 //! The keyboard as the lock and login screens show it: the layouts meridian
-//! has, to switch between beside the password, and whether Caps Lock is on.
+//! has, to switch between beside the password, whether Caps Lock is on, and
+//! the on-screen keys.
 
 use std::{
     cell::{Cell, RefCell},
@@ -11,7 +12,7 @@ use std::{
 
 use adw::prelude::*;
 
-const FOLLOW: &[u8] = b"event\x1f--state\x1fkeyboard-layout\n";
+const FOLLOW: &[u8] = b"event\x1f--state\x1fkeyboard-layout\x1fon-screen-keyboard\n";
 
 #[derive(Debug, Default)]
 pub struct Layouts {
@@ -21,8 +22,19 @@ pub struct Layouts {
     pub active: usize,
 }
 
+/// The on-screen keys: whether they are up, whether there are any to bring
+/// up, and the display and height they take from the bottom of.
+#[derive(Debug, Default)]
+pub struct Keys {
+    pub shown: bool,
+    pub available: bool,
+    pub output: Option<String>,
+    pub height: i32,
+}
+
 pub struct Keyboard {
     layouts: RefCell<Layouts>,
+    keys: RefCell<Keys>,
     caps_lock: Cell<bool>,
     subscription: RefCell<Option<UnixStream>>,
     heard: RefCell<Option<glib::JoinHandle<()>>>,
@@ -38,6 +50,7 @@ impl Keyboard {
             .and_then(|seat| seat.keyboard());
         let keyboard = Rc::new(Self {
             layouts: RefCell::default(),
+            keys: RefCell::default(),
             caps_lock: Cell::new(device.as_ref().is_some_and(DeviceExt::is_caps_locked)),
             subscription: RefCell::default(),
             heard: RefCell::default(),
@@ -104,10 +117,14 @@ impl Keyboard {
                         return;
                     }
                     reader = back;
-                    if let Ok(told) = serde_json::from_str::<serde_json::Value>(&line)
-                        && told["event"] == "keyboard-layout"
-                    {
+                    let Ok(told) = serde_json::from_str::<serde_json::Value>(&line) else {
+                        continue;
+                    };
+                    if told["event"] == "keyboard-layout" {
                         keyboard.layouts.replace(layouts(&told));
+                        changed();
+                    } else if told["event"] == "on-screen-keyboard" {
+                        keyboard.keys.replace(keys(&told));
                         changed();
                     }
                 }
@@ -121,6 +138,10 @@ impl Keyboard {
 
     pub fn caps_lock(&self) -> bool {
         self.caps_lock.get()
+    }
+
+    pub fn keys(&self) -> std::cell::Ref<'_, Keys> {
+        self.keys.borrow()
     }
 }
 
@@ -182,5 +203,17 @@ fn layouts(told: &serde_json::Value) -> Layouts {
             .as_u64()
             .and_then(|active| usize::try_from(active).ok())
             .unwrap_or(1),
+    }
+}
+
+fn keys(told: &serde_json::Value) -> Keys {
+    Keys {
+        shown: told["shown"].as_bool().unwrap_or(false),
+        available: told["available"].as_bool().unwrap_or(false),
+        output: told["output"].as_str().map(str::to_owned),
+        height: told["height"]
+            .as_i64()
+            .and_then(|height| i32::try_from(height).ok())
+            .unwrap_or(0),
     }
 }

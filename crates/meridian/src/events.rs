@@ -22,7 +22,7 @@ pub(crate) struct Told {
     overview: Option<bool>,
     locked: Option<bool>,
     tablet: Option<(bool, bool)>,
-    on_screen_keyboard: Option<bool>,
+    on_screen_keyboard: Option<Event>,
 }
 
 fn state_of(window: &WindowInfo) -> [bool; 6] {
@@ -91,11 +91,11 @@ impl State {
         self.told.tablet = tablet;
         let keyboard = self
             .hears("on-screen-keyboard")
-            .then(|| self.shell.on_screen_keyboard.up());
-        if let (Some(before), Some(shown)) = (self.told.on_screen_keyboard, keyboard)
-            && before != shown
+            .then(|| self.on_screen_keyboard_event());
+        if let (Some(before), Some(now)) = (&self.told.on_screen_keyboard, &keyboard)
+            && before != now
         {
-            events.push(Event::OnScreenKeyboard { shown });
+            events.push(now.clone());
         }
         self.told.on_screen_keyboard = keyboard;
         for event in &events {
@@ -264,9 +264,7 @@ impl State {
                 on: self.tablet_mode(),
                 device: self.tablet_device(),
             },
-            Event::OnScreenKeyboard {
-                shown: self.shell.on_screen_keyboard.up(),
-            },
+            self.on_screen_keyboard_event(),
         ]);
         events
     }

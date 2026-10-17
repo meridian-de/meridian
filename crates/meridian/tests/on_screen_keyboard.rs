@@ -149,7 +149,7 @@ fn going_from_one_text_field_to_another_it_stays_up() {
 }
 
 #[test]
-fn it_is_brought_up_and_sent_down_as_asked_and_subscribers_hear() {
+fn it_is_brought_up_and_sent_down_as_asked_and_subscribers_hear_the_room_it_takes() {
     let session = Session::start();
     let _keys = keyboard(&session);
     let events = session.subscribe(&["on-screen-keyboard"]);
@@ -164,11 +164,24 @@ fn it_is_brought_up_and_sent_down_as_asked_and_subscribers_hear() {
     while let Ok(event) = events.recv_timeout(Duration::from_millis(300)) {
         heard.push(event);
     }
-    assert!(
-        heard.contains(&Event::OnScreenKeyboard { shown: true })
-            && heard.contains(&Event::OnScreenKeyboard { shown: false }),
-        "{heard:?}"
-    );
+    let up = heard.iter().any(|event| {
+        matches!(
+            event,
+            Event::OnScreenKeyboard {
+                shown: true,
+                available: true,
+                output: Some(_),
+                height: KEYS_HEIGHT,
+            }
+        )
+    });
+    let down = heard.contains(&Event::OnScreenKeyboard {
+        shown: false,
+        available: true,
+        output: None,
+        height: 0,
+    });
+    assert!(up && down, "{heard:?}");
 }
 
 #[test]

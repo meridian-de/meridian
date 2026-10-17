@@ -362,7 +362,7 @@ impl LockScreen {
         if !self.active.get() {
             return;
         }
-        let face = Face::new(&self.password, Power::Suspend);
+        let face = Face::new(&self.password, Power::Suspend, monitor);
         let wallpaper = gtk::Picture::builder()
             .content_fit(gtk::ContentFit::Cover)
             .can_target(false)

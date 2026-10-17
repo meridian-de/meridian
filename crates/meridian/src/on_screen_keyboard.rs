@@ -19,7 +19,7 @@ use std::{
 
 use crate::{
     animation::{Kind, Spring},
-    control::{Response, Switch},
+    control::{Event, Response, Switch},
     geometry::Point,
     layers::{Layer, LayerSurface, layer_geometry, map_of, stacked, usable_area},
     outputs::Output,
@@ -345,6 +345,21 @@ impl State {
     pub(crate) fn hardware_key_pressed(&mut self) {
         self.pressed_by_finger(false);
         self.show_on_screen_keyboard(false);
+    }
+
+    pub(crate) fn on_screen_keyboard_event(&self) -> Event {
+        let keyboard = &self.shell.on_screen_keyboard;
+        let roomed = keyboard
+            .roomed
+            .as_ref()
+            .filter(|_| keyboard.up())
+            .map(|output| (output.name(), keyboard_room(output)));
+        Event::OnScreenKeyboard {
+            shown: keyboard.up(),
+            available: self.keyboard_layer().is_some(),
+            height: roomed.as_ref().map_or(0, |(_, height)| *height),
+            output: roomed.map(|(output, _)| output),
+        }
     }
 
     pub(crate) fn on_screen_keyboard_request(&mut self, switch: Option<Switch>) -> Response {

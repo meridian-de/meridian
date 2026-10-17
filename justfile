@@ -48,7 +48,7 @@ default:
 
 # Release build of every program, looking for its translations under the install prefix.
 build:
-    LOCALEDIR={{prefix}}/share/locale cargo build --release --locked
+    LOCALEDIR={{prefix}}/share/locale LIBEXECDIR={{libexec}} cargo build --release --locked
 
 # Debug build.
 build-debug:

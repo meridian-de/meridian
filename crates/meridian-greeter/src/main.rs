@@ -4,6 +4,8 @@
 //! desktop picked. The login screen ends once the session is in front, and
 //! mdm starts it again for the next login.
 
+mod keys;
+
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -91,6 +93,7 @@ struct Greeter {
     front: RefCell<Option<gio::SignalSubscription>>,
     failed: Cell<bool>,
     keyboard: RefCell<Option<Rc<Keyboard>>>,
+    _keys: Option<Rc<keys::Keys>>,
     battery: RefCell<Option<Rc<Battery>>>,
 }
 
@@ -146,6 +149,7 @@ impl Greeter {
             front: RefCell::default(),
             failed: Cell::new(false),
             keyboard: RefCell::default(),
+            _keys: keys::Keys::follow_touch(),
             battery: RefCell::default(),
         });
         let weak = Rc::downgrade(&greeter);
@@ -461,7 +465,7 @@ impl Greeter {
     }
 
     fn add_monitor(self: &Rc<Self>, gdk_monitor: &gtk::gdk::Monitor) {
-        let face = Face::new(&self.answer, Power::All);
+        let face = Face::new(&self.answer, Power::All, gdk_monitor);
         face.feedback.hint(&self.hint.borrow());
         let people = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)

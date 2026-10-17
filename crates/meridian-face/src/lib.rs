@@ -1,9 +1,10 @@
 //! What the lock screen and the login screen show alike on each monitor:
 //! the time and the date at the top; at the bottom the person, the password
 //! with the keyboard layout beside it and the line under it; and in the
-//! corner the battery, the desktop to start where there is a choice, and
-//! the power. Lock surfaces have nothing a popover could be put on, so the
-//! menus open on the screen itself.
+//! corner the battery, the desktop to start where there is a choice, the
+//! on-screen keys and the power. All of it rises above the on-screen keys
+//! while they are docked on its monitor. Lock surfaces have nothing a
+//! popover could be put on, so the menus open on the screen itself.
 
 mod battery;
 mod keyboard;
@@ -16,13 +17,15 @@ use meridian_motion::{Fade, Spring};
 use crate::look::{Feedback, column, label};
 pub use crate::{
     battery::Battery,
-    keyboard::{Keyboard, switch_layout, tell_meridian},
+    keyboard::{Keyboard, Keys, switch_layout, tell_meridian},
 };
 
 const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
 const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
 const MENU_GAP: f32 = 8.0;
+/// How far the corner keeps from the monitor's edges.
+const CORNER_MARGIN: i32 = 24;
 
 /// What the power button offers. The login screen offers it all, logind
 /// asking for a password where it must. The lock offers only Suspend, and
@@ -50,11 +53,17 @@ pub struct Face {
     pub feedback: Feedback,
     layout: LayoutSwitch,
     pub corner: Corner,
+    connector: Option<String>,
 }
 
 impl Face {
-    /// A window with the face, the password editing `password`.
-    pub fn new(password: &gtk::PasswordEntryBuffer, power: Power) -> Self {
+    /// A window with the face for `monitor`, the password editing
+    /// `password`.
+    pub fn new(
+        password: &gtk::PasswordEntryBuffer,
+        power: Power,
+        monitor: &gtk::gdk::Monitor,
+    ) -> Self {
         let window = gtk::Window::new();
         window.add_css_class("lock-screen");
         let top = column("lock-top");
@@ -114,6 +123,7 @@ impl Face {
             feedback,
             layout,
             corner,
+            connector: monitor.connector().map(Into::into),
         };
         face.open_one_menu_at_a_time();
         face.set_bottom(&face.prompt);
@@ -192,6 +202,7 @@ impl Face {
     /// whether Caps Lock is on under it.
     pub fn show_keyboard(&self, keyboard: &Keyboard) {
         self.feedback.set_caps_lock(keyboard.caps_lock());
+        self.show_keys(&keyboard.keys());
         let layouts = keyboard.layouts();
         let LayoutSwitch {
             button, name, list, ..
@@ -220,6 +231,17 @@ impl Face {
             });
             list.append(&check);
         }
+    }
+
+    fn show_keys(&self, keys: &Keys) {
+        self.corner.keys.set_visible(keys.available);
+        let height = if keys.output.is_some() && keys.output == self.connector {
+            keys.height.max(0)
+        } else {
+            0
+        };
+        self.content.set_margin_bottom(height);
+        self.corner.widget.set_margin_bottom(CORNER_MARGIN + height);
     }
 
     pub fn show_battery(&self, battery: &Battery) {
@@ -298,6 +320,7 @@ pub struct Corner {
     pub desktops: gtk::Box,
     pub desktop: gtk::ToggleButton,
     pub desktop_name: gtk::Label,
+    keys: gtk::Button,
     power: gtk::ToggleButton,
 }
 
@@ -325,6 +348,14 @@ impl Corner {
             .visible(false)
             .css_classes(["flat", "lock-desktop"])
             .build();
+        let keys = gtk::Button::builder()
+            .icon_name("input-keyboard-symbolic")
+            .tooltip_text(gettext("On-Screen Keyboard"))
+            .visible(false)
+            .focus_on_click(false)
+            .css_classes(["circular", "flat"])
+            .build();
+        keys.connect_clicked(|_| tell_meridian("on-screen-keyboard toggle"));
         let power_button = gtk::ToggleButton::builder()
             .icon_name("system-shutdown-symbolic")
             .tooltip_text(match power {
@@ -348,14 +379,15 @@ impl Corner {
             .build();
         buttons.append(&battery);
         buttons.append(&desktop);
+        buttons.append(&keys);
         buttons.append(&power_button);
         let widget = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(8)
             .halign(gtk::Align::End)
             .valign(gtk::Align::End)
-            .margin_end(24)
-            .margin_bottom(24)
+            .margin_end(CORNER_MARGIN)
+            .margin_bottom(CORNER_MARGIN)
             .build();
         widget.append(&pages);
         widget.append(&buttons);
@@ -369,6 +401,7 @@ impl Corner {
             desktops,
             desktop,
             desktop_name,
+            keys,
             power: power_button,
         }
     }
