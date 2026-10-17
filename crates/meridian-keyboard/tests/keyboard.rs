@@ -777,6 +777,28 @@ fn gone_over_to_a_built_in_display_the_floating_keys_still_follow_their_handle()
 }
 
 #[test]
+fn the_extra_keys_go_as_they_came_and_the_keys_are_as_tall_again() {
+    let keyboard = Keyboard::start();
+    keyboard.bring_up();
+    let before = keyboard.surface().expect("the keyboard's surface");
+    keyboard.show_extra_keys();
+    wait_until("the keys taller by a row", || {
+        keyboard
+            .surface()
+            .is_some_and(|surface| surface.height > before.height)
+    });
+    keyboard.tap_at(keyboard.tool(EXTRA_KEYS));
+    wait_until("the row of extra keys gone", || {
+        keyboard.setting("extra-keys") == "false"
+    });
+    wait_until("the keys as tall as before", || {
+        keyboard
+            .surface()
+            .is_some_and(|surface| surface.height == before.height)
+    });
+}
+
+#[test]
 fn control_held_down_holds_for_every_key_tapped_meanwhile() {
     let keyboard = Keyboard::start();
     let window = Window::open(keyboard.session.compositor(), "terminal");

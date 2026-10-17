@@ -111,7 +111,7 @@ impl Keys {
     }
 
     fn apply_mode(self: &Rc<Self>, mode: Mode) {
-        let changed = self.mode.replace(mode) != mode;
+        self.mode.set(mode);
         self.put_accents_away();
         let floating = mode == Mode::Floating;
         self.window.set_anchor(Edge::Right, !floating);
@@ -122,10 +122,6 @@ impl Keys {
         }
         self.handle.set_visible(floating);
         self.place_side();
-        if changed {
-            // Left as wide as it was docked, it would stay so.
-            self.window.set_default_size(0, 0);
-        }
         self.fit();
         self.dress();
         self.show_page();
@@ -189,6 +185,12 @@ impl Keys {
         if self.mode.get() == Mode::Floating {
             self.move_floating(0, 0);
         }
+        // A window keeps the size it has however much smaller its keys
+        // become, a row taken away or a narrower mode leaving it as it was,
+        // until its default size changes: set to what it was already, GTK
+        // does not look again.
+        self.window.set_default_size(0, 0);
+        self.window.set_default_size(1, 1);
     }
 
     fn dress(&self) {
