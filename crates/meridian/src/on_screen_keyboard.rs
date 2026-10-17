@@ -18,23 +18,22 @@ use std::{
 };
 
 use smithay::{
-    desktop::{LayerSurface, layer_map_for_output},
     output::Output,
     reexports::{
         calloop::{
             RegistrationToken,
             timer::{TimeoutAction, Timer},
         },
+        wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor,
         wayland_server::Resource,
     },
     utils::Point,
-    wayland::shell::wlr_layer::Anchor,
 };
 
 use crate::{
     animation::{Kind, Spring},
     control::{Response, Switch},
-    layers::{layer_geometry, stacked, usable_area},
+    layers::{Layer, LayerSurface, layer_geometry, map_of, stacked, usable_area},
     shell::output_area,
     state::State,
     window::WindowId,
@@ -110,9 +109,9 @@ impl OnScreenKeyboard {
 
 fn docked(surface: &LayerSurface) -> bool {
     surface
-        .cached_state()
+        .asked()
         .anchor
-        .contains(Anchor::LEFT | Anchor::RIGHT)
+        .contains(Anchor::Left | Anchor::Right)
 }
 
 fn set_room(output: &Output, height: i32) {
@@ -135,12 +134,9 @@ pub fn over_lock(surface: &LayerSurface) -> bool {
 impl State {
     pub(crate) fn keyboard_layer(&self) -> Option<LayerSurface> {
         self.shell.outputs.iter().find_map(|output| {
-            stacked(
-                &layer_map_for_output(output),
-                smithay::wayland::shell::wlr_layer::Layer::Overlay,
-            )
-            .into_iter()
-            .find(|layer| layer.namespace() == NAMESPACE)
+            stacked(&map_of(output), Layer::Overlay)
+                .into_iter()
+                .find(|layer| layer.namespace() == NAMESPACE)
         })
     }
 
@@ -166,11 +162,11 @@ impl State {
 
     fn keys_place(&self) -> Option<(Output, i32)> {
         self.shell.outputs.iter().find_map(|output| {
-            let map = layer_map_for_output(output);
+            let map = map_of(output);
             let layer = map
                 .layers()
                 .find(|layer| layer.namespace() == NAMESPACE && docked(layer))?;
-            Some((output.clone(), layer_geometry(&map, layer)?.size.h))
+            Some((output.clone(), layer_geometry(layer)?.size.h))
         })
     }
 

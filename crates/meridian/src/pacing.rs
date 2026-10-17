@@ -10,7 +10,7 @@
 use std::time::{Duration, Instant};
 
 use smithay::{
-    desktop::{PopupManager, layer_map_for_output, utils::send_frames_surface_tree},
+    desktop::{PopupManager, utils::send_frames_surface_tree},
     output::Output,
     reexports::{
         calloop::timer::{TimeoutAction, Timer},
@@ -23,7 +23,7 @@ use smithay::{
     },
 };
 
-use crate::{presentation::Presented, state::State, window::WindowId};
+use crate::{layers::map_of, presentation::Presented, state::State, window::WindowId};
 
 pub(crate) mod commit_timing;
 pub(crate) mod fifo;
@@ -177,7 +177,7 @@ impl State {
             .collect();
         for output in &self.shell.outputs {
             roots.extend(
-                layer_map_for_output(output)
+                map_of(output)
                     .layers()
                     .map(|layer| (layer.wl_surface().clone(), Some(output.clone()))),
             );

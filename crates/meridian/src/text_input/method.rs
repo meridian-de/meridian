@@ -3,7 +3,6 @@
 //! candidates, shown under the text cursor.
 
 use smithay::{
-    desktop::{WindowSurfaceType, layer_map_for_output},
     reexports::{
         wayland_protocols_misc::zwp_input_method_v2::server::{
             zwp_input_method_keyboard_grab_v2::{self, ZwpInputMethodKeyboardGrabV2},
@@ -22,7 +21,7 @@ use smithay::{
 
 use super::{Composed, Said};
 use crate::{
-    layers::layer_geometry,
+    layers::{layer_geometry, map_of},
     render::SurfaceHit,
     scene,
     security::unsandboxed,
@@ -125,10 +124,10 @@ impl Shell {
             return Some(window.content_origin() - window.geometry().loc);
         }
         self.outputs.iter().find_map(|output| {
-            let map = layer_map_for_output(output);
-            let layer = map.layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)?;
-            let geometry = layer_geometry(&map, layer)?;
-            Some(output.current_location() + geometry.loc - layer.geometry().loc)
+            let map = map_of(output);
+            let layer = map.layer_of(surface)?;
+            let geometry = layer_geometry(layer)?;
+            Some(output.current_location() + geometry.loc)
         })
     }
 }

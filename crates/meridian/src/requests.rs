@@ -7,10 +7,8 @@ pub(crate) use self::listings::device_info;
 use std::time::{Duration, Instant};
 
 use smithay::{
-    desktop::layer_map_for_output,
     reexports::wayland_server::Resource,
     utils::{Physical, Rectangle},
-    wayland::shell::wlr_layer::{KeyboardInteractivity, Layer},
 };
 
 use crate::seat::events::{Axis, AxisFrame, AxisSource, ButtonState, InputTime};
@@ -25,7 +23,7 @@ use crate::{
     },
     gestures::Gesture,
     keyboard::KeyOrigin,
-    layers::{layer_geometry, usable_area},
+    layers::{KeyboardInteractivity, Layer, layer_geometry, map_of, usable_area},
     overview::Overview,
     picking::Pick,
     security::sandbox_of,
@@ -460,13 +458,13 @@ impl State {
     pub(crate) fn layers_info(&self) -> Vec<LayerInfo> {
         let mut layers = Vec::new();
         for output in &self.shell.outputs {
-            let map = layer_map_for_output(output);
+            let map = map_of(output);
             for layer in map.layers() {
-                let Some(geometry) = layer_geometry(&map, layer) else {
+                let Some(geometry) = layer_geometry(layer) else {
                     continue;
                 };
                 let at = geometry.loc + output.current_location();
-                let state = layer.cached_state();
+                let state = layer.asked();
                 layers.push(LayerInfo {
                     namespace: layer.namespace().to_owned(),
                     layer: match layer.layer() {

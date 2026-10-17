@@ -4,15 +4,11 @@
 
 use std::time::Instant;
 
-use smithay::{
-    desktop::layer_map_for_output,
-    utils::{Logical, Rectangle},
-    wayland::shell::wlr_layer::KeyboardInteractivity,
-};
+use smithay::utils::{Logical, Rectangle};
 
 use crate::{
     animation::{Kind, Pose},
-    layers::{BELOW, stacked},
+    layers::{BELOW, KeyboardInteractivity, map_of, stacked},
     shell::output_area,
     state::State,
     window::{WindowId, center},
@@ -132,10 +128,10 @@ impl State {
             return;
         };
         let desktop = {
-            let map = layer_map_for_output(&output);
+            let map = map_of(&output);
             BELOW.iter().find_map(|&layer| {
                 stacked(&map, layer).into_iter().find(|surface| {
-                    surface.cached_state().keyboard_interactivity != KeyboardInteractivity::None
+                    surface.asked().keyboard_interactivity != KeyboardInteractivity::None
                         && !self.shell.layer_hidden(surface.namespace())
                 })
             })

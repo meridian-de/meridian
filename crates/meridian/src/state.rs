@@ -12,7 +12,7 @@ use std::{
 
 use anyhow::Context;
 use smithay::{
-    desktop::{LayerSurface, PopupManager, layer_map_for_output, utils::send_frames_surface_tree},
+    desktop::{PopupManager, utils::send_frames_surface_tree},
     output::Output,
     reexports::{
         calloop::{
@@ -38,10 +38,7 @@ use smithay::{
     wayland::{
         compositor::{CompositorClientState, CompositorState, SurfaceData},
         output::OutputManagerState,
-        shell::{
-            wlr_layer::WlrLayerShellState,
-            xdg::{XdgShellState, decoration::XdgDecorationState, dialog::XdgDialogState},
-        },
+        shell::xdg::{XdgShellState, decoration::XdgDecorationState, dialog::XdgDialogState},
         socket::ListeningSocketSource,
     },
 };
@@ -62,6 +59,7 @@ use crate::{
     idle::Idle,
     input_capture::InputCapture,
     keyboard::SuperTap,
+    layers::{LayerSurface, map_of},
     lock::Locked,
     night_light::{self, Warmth},
     outputs::{Head, gamma::GammaControls, management::OutputManagement, power::PowerManagement},
@@ -80,7 +78,6 @@ use crate::{
         serials::Serials,
         tablet::Tablets,
     },
-    security::unsandboxed,
     session::{self, DesktopSession, ShellActions},
     settings::{Desktop, Input, KeyboardLayout, Wallpaper, Watcher, WindowButton},
     shell::output_area,
@@ -198,7 +195,6 @@ pub struct State {
     pub selections: crate::selection::Selections,
     pub activation: crate::activation::Tokens,
     pub exports: crate::foreign::Exports,
-    pub layer_shell_state: WlrLayerShellState,
     /// Every display the backend drives, in the layout or not.
     pub heads: Vec<Head>,
     pub output_management: OutputManagement,
@@ -605,6 +601,7 @@ impl State {
         crate::activation::create_global(&dh);
         crate::foreign::create_globals(&dh);
         crate::lock::create_global(&dh);
+        crate::layers::create_global(&dh);
         crate::xwayland::shell::create_global(&dh);
         let pacing_log = || config.pacing_log.as_deref().and_then(FlipLog::open);
         let backend = match config.backend {
@@ -628,7 +625,6 @@ impl State {
             workspace_list: WorkspaceList::new(&dh),
             activation: crate::activation::Tokens::default(),
             exports: crate::foreign::Exports::default(),
-            layer_shell_state: WlrLayerShellState::new_with_filter::<Self, _>(&dh, unsandboxed),
             heads: Vec::new(),
             output_management: OutputManagement::new(&dh),
             power: PowerManagement::new(&dh),
@@ -1264,11 +1260,18 @@ impl State {
                 window.send_frame(output, time, Some(Duration::ZERO), on_output);
                 window.take_presentation_feedback(&mut feedback);
             }
-            for layer in layer_map_for_output(output).layers().filter(|_| taking) {
-                layer.send_frame(output, time, Some(Duration::ZERO), on_output);
-                feedback.take(layer.wl_surface());
-                for (popup, _) in PopupManager::popups_for_surface(layer.wl_surface()) {
-                    feedback.take(popup.wl_surface());
+            for layer in map_of(output).layers().filter(|_| taking) {
+                let popups = PopupManager::popups_for_surface(layer.wl_surface())
+                    .map(|(popup, _)| popup.wl_surface().clone());
+                for surface in std::iter::once(layer.wl_surface().clone()).chain(popups) {
+                    send_frames_surface_tree(
+                        &surface,
+                        output,
+                        time,
+                        Some(Duration::ZERO),
+                        on_output,
+                    );
+                    feedback.take(&surface);
                 }
             }
             let lock = self

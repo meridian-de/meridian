@@ -3,14 +3,16 @@
 //! and wp-fractional-scale for scales between whole ones.
 
 use smithay::{
-    desktop::{PopupManager, layer_map_for_output},
+    desktop::PopupManager,
     output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Rectangle},
     wayland::compositor::{TraversalAction, send_surface_state, with_surface_tree_downward},
 };
 
-use crate::{color::management, scene, shell::output_area, state::State, window::Window};
+use crate::{
+    color::management, layers::map_of, scene, shell::output_area, state::State, window::Window,
+};
 
 pub(crate) mod fractional;
 
@@ -59,7 +61,7 @@ impl State {
             }
         }
         for output in outputs {
-            for layer in layer_map_for_output(output).layers() {
+            for layer in map_of(output).layers() {
                 tell_scale(layer.wl_surface(), output);
                 for (popup, _) in PopupManager::popups_for_surface(layer.wl_surface()) {
                     tell_scale(popup.wl_surface(), output);

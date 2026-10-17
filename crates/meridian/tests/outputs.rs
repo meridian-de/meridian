@@ -825,3 +825,33 @@ fn a_window_is_told_the_outputs_it_is_on_and_their_scale() {
     });
     heard.wait_since(mark, "the left output left", |heard| *heard == Heard::Left);
 }
+
+#[test]
+fn a_layer_surface_is_told_the_output_it_is_on_and_its_new_scale() {
+    let session = Session::start();
+    let name = session.outputs()[0].name.clone();
+    let client = session.open(
+        Solid::new("panel", 0x3B4C66)
+            .size(300, 30)
+            .hearing_scales()
+            .layered(Layered {
+                anchor: Anchor::Top,
+                ..Layered::default()
+            }),
+    );
+    let heard = client.heard();
+    heard.wait_for("the output entered", |heard| *heard == Heard::Entered);
+    heard.wait_for("its scale", |heard| *heard == Heard::PreferredScale(120));
+    let mark = heard.mark();
+    configure(
+        &session,
+        &name,
+        &Ask {
+            scale: Some(1.5),
+            ..Ask::default()
+        },
+    );
+    heard.wait_since(mark, "the new scale", |heard| {
+        *heard == Heard::PreferredScale(180)
+    });
+}

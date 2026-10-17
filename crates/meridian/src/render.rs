@@ -14,14 +14,11 @@ use std::{ops::Range, time::Instant};
 
 use meridian_vulkan::{Renderer, Texture};
 use smithay::{
-    desktop::{LayerMap, LayerSurface, PopupManager, layer_map_for_output},
+    desktop::PopupManager,
     output::Output,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
-    wayland::{
-        compositor::{TraversalAction, with_surface_tree_downward},
-        shell::wlr_layer::Layer,
-    },
+    wayland::compositor::{TraversalAction, with_surface_tree_downward},
 };
 
 use self::{
@@ -33,12 +30,11 @@ use self::{
 };
 use crate::{
     animation::Pose,
-    blackout::Prompt,
     color::{Conversion, management::SurfaceColor},
     cursor::{self, Cursor},
     curtain::Curtain,
     glass::CardGlass,
-    layers::{BELOW, layer_geometry, stacked},
+    layers::{BELOW, Layer, LayerSurface, layer_geometry, map_of, stacked},
     lock::Locked,
     on_screen_keyboard,
     overview::{self, CardShown, Overview, WorkspaceThumbnail},
@@ -1063,7 +1059,7 @@ impl<'a> Painter<'a> {
             return;
         };
         let size = panel.card_size();
-        let zone = layer_map_for_output(output).non_exclusive_zone().to_f64();
+        let zone = map_of(output).usable().to_f64();
         let at = Point::from((
             (zone.loc.x + zone.size.w - size.w - performance::MARGIN).round(),
             zone.loc.y + performance::MARGIN,
@@ -1389,7 +1385,7 @@ impl<'a> Painter<'a> {
     }
 
     fn layers(&mut self, output: &Output, layers: &[Layer], shell: &Shell) {
-        let map = layer_map_for_output(output);
+        let map = map_of(output);
         let covered = shell.fullscreen_in_front(output);
         for &layer in layers {
             for surface in &stacked(&map, layer) {
@@ -1398,7 +1394,7 @@ impl<'a> Painter<'a> {
                 } else {
                     shell.layer_shown(surface.namespace(), self.now)
                 };
-                self.layer_surface(&map, surface, layer, alpha, shell);
+                self.layer_surface(surface, layer, alpha, shell);
             }
         }
     }
@@ -1407,29 +1403,22 @@ impl<'a> Painter<'a> {
         if self.blackout.is_some() {
             return;
         }
-        let map = layer_map_for_output(output);
+        let map = map_of(output);
         for surface in stacked(&map, Layer::Overlay)
             .iter()
             .filter(|surface| on_screen_keyboard::over_lock(surface))
         {
             let alpha = shell.layer_shown(surface.namespace(), self.now);
-            self.layer_surface(&map, surface, Layer::Overlay, alpha, shell);
+            self.layer_surface(surface, Layer::Overlay, alpha, shell);
         }
     }
 
-    fn layer_surface(
-        &mut self,
-        map: &LayerMap,
-        surface: &LayerSurface,
-        layer: Layer,
-        alpha: f32,
-        shell: &Shell,
-    ) {
-        let Some(mut geometry) = layer_geometry(map, surface).filter(|_| alpha > 0.0) else {
+    fn layer_surface(&mut self, surface: &LayerSurface, layer: Layer, alpha: f32, shell: &Shell) {
+        let Some(mut geometry) = layer_geometry(surface).filter(|_| alpha > 0.0) else {
             return;
         };
         geometry.loc.y += shell.layer_lowered(surface, geometry.size.h, self.now);
-        if self.blackout.is_some() && surface.user_data().get::<Prompt>().is_some() {
+        if self.blackout.is_some() && surface.prompt() {
             self.shape(RoundedRect::new(
                 scene::surface_id(surface.wl_surface()),
                 geometry.to_f64(),
@@ -1453,7 +1442,7 @@ impl<'a> Painter<'a> {
     }
 
     fn card_layers(&mut self, output: &Output, shell: &Shell, card: &CardShown, cover: f32) {
-        let map = layer_map_for_output(output);
+        let map = map_of(output);
         let area = output_area(output);
         let stretch = Scale::from((
             card.frame.size.w / f64::from(area.size.w.max(1)),
@@ -1474,7 +1463,7 @@ impl<'a> Painter<'a> {
         for &layer in &BELOW {
             for surface in &stacked(&map, layer) {
                 let alpha = shell.layer_shown(surface.namespace(), self.now) * card.alpha * cover;
-                let Some(geometry) = layer_geometry(&map, surface).filter(|_| alpha > 0.0) else {
+                let Some(geometry) = layer_geometry(surface).filter(|_| alpha > 0.0) else {
                     continue;
                 };
                 let origin = geometry
@@ -1493,11 +1482,11 @@ impl<'a> Painter<'a> {
     }
 
     fn desktop_menus(&mut self, output: &Output, shell: &Shell) {
-        let map = layer_map_for_output(output);
+        let map = map_of(output);
         for &layer in &BELOW {
             for surface in &stacked(&map, layer) {
                 let alpha = shell.layer_shown(surface.namespace(), self.now);
-                let Some(geometry) = layer_geometry(&map, surface).filter(|_| alpha > 0.0) else {
+                let Some(geometry) = layer_geometry(surface).filter(|_| alpha > 0.0) else {
                     continue;
                 };
                 let origin = geometry.loc;

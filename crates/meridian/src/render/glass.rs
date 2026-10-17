@@ -11,7 +11,6 @@ use std::{collections::HashMap, time::Instant};
 
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 use smithay::{
-    desktop::{WindowSurfaceType, layer_map_for_output},
     output::Output,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Physical, Point, Rectangle, Size},
@@ -25,6 +24,7 @@ use self::{
 use super::{OutputElement, target::Target};
 use crate::{
     glass::{CardGlass, Contrast, Glass, glass_of},
+    layers::map_of,
     renderer::{self, programs::glass},
     scene::{self, Id},
 };
@@ -336,8 +336,8 @@ fn find(surface: &WlSurface, output: &Output, elements: &[OutputElement]) -> Opt
     let id = scene::surface_id(surface);
     let index = elements.iter().position(|element| element.id == id)?;
     let view = scene::view(surface)?;
-    let walled = layer_map_for_output(output)
-        .layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)
+    let walled = map_of(output)
+        .layer_of(surface)
         .is_some_and(|layer| layer.namespace() == WALLED);
     place(
         index,

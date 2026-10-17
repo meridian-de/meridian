@@ -5,11 +5,12 @@
 
 use std::time::{Duration, Instant};
 
-use smithay::{desktop::layer_map_for_output, reexports::calloop::EventLoop};
+use smithay::reexports::calloop::EventLoop;
 use tracing::warn;
 
 use crate::{
     animation::{Animated, Spring},
+    layers::map_of,
     scene::{self, Id},
     state::State,
 };
@@ -84,7 +85,7 @@ impl State {
         // The desktop's icons are no sign of the shell: shown before its panels, they
         // would be seen moving out of their way.
         let desktop = self.shell.outputs.iter().any(|output| {
-            layer_map_for_output(output).layers().any(|layer| {
+            map_of(output).layers().any(|layer| {
                 layer.namespace() != crate::desktop_icons::NAMESPACE
                     && scene::is_mapped(layer.wl_surface())
             })

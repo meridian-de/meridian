@@ -2,18 +2,16 @@
 //! Meridian's own password prompts, and the windows of apps a rule keeps
 //! out of captures.
 
-use smithay::{desktop::layer_map_for_output, output::Output, reexports::wayland_server::Client};
+use smithay::{output::Output, reexports::wayland_server::Client};
 
 use crate::{
+    layers::{LayerSurface, map_of},
     settings::window_rule,
     state::{Shell, State},
     window::WindowId,
 };
 
 const PROMPTS: &[&str] = &["meridian-polkit-agent"];
-
-/// Marks a layer surface of one of Meridian's prompts.
-pub struct Prompt;
 
 impl State {
     pub(crate) fn is_prompt(&self, client: &Client) -> bool {
@@ -64,9 +62,7 @@ impl Shell {
     pub fn blacks_out(&self, output: &Output) -> bool {
         self.locked.is_some()
             || !self.kept_out().is_empty()
-            || layer_map_for_output(output)
-                .layers()
-                .any(|layer| layer.user_data().get::<Prompt>().is_some())
+            || map_of(output).layers().any(LayerSurface::prompt)
     }
 }
 

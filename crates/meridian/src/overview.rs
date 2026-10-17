@@ -1279,7 +1279,7 @@ impl State {
     /// higher, so that it stays outside the cards.
     fn card_bottom_room(&self, output: &Output) -> f64 {
         let margin = f64::from(layout::MARGIN);
-        let there = smithay::desktop::layer_map_for_output(output)
+        let there = crate::layers::map_of(output)
             .layers()
             .any(|layer| layer.namespace() == "dock");
         if self.shell.dock_reach <= 0 || !there || self.shell.overview_hides("dock") {

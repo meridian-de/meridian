@@ -9,20 +9,20 @@ use smithay::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
         wayland_server::{Resource, protocol::wl_surface::WlSurface},
     },
-    utils::{IsAlive, Logical, Point, Rectangle, Size},
+    utils::{Logical, Point, Rectangle, Size},
     wayland::{
         compositor::{
             BufferAssignment, SurfaceAttributes, add_destruction_hook, add_pre_commit_hook,
             with_states,
         },
-        shell::{wlr_layer::KeyboardInteractivity, xdg::ToplevelSurface},
+        shell::xdg::ToplevelSurface,
     },
 };
 
 use crate::{
     animation::{Animated, Kind, Pose, Spring},
     control::WindowChange,
-    layers::{self, area_above_keys, usable_area},
+    layers::{self, KeyboardInteractivity, area_above_keys, usable_area},
     render::SurfaceHit,
     render::lamp::Lamp,
     render::snapshot::Reshaped,
@@ -568,7 +568,7 @@ impl State {
         let pressed = self.layer_focus.clone().filter(|layer| {
             layer.alive()
                 && layers::has_buffer(layer.wl_surface())
-                && layer.cached_state().keyboard_interactivity != KeyboardInteractivity::None
+                && layer.asked().keyboard_interactivity != KeyboardInteractivity::None
         });
         self.layer_focus.clone_from(&pressed);
         let target = self

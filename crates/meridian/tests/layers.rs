@@ -11,6 +11,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 
 use support::{
     BACKGROUND, Decorations, Heard, Session, Solid, assert_color, close_to,
+    layer_shell::{self, Asked, Misuse, Placed},
     solid::{Layered, Running, relayer},
     wait_until,
 };
@@ -656,4 +657,242 @@ fn a_surface_over_the_windows_holding_the_keyboard_keeps_it_as_the_last_window_c
     session.settle();
     typed(&session, "e", &bar);
     assert!(!heard_text(&desktop));
+}
+
+#[test]
+fn a_layer_surface_asked_for_wrongly_ends_its_client() {
+    let session = Session::start();
+    for (misuse, interface, code) in [
+        (Misuse::UnknownLayer, "zwlr_layer_shell_v1", 1),
+        (Misuse::SecondObject, "zwlr_layer_shell_v1", 0),
+        (Misuse::Constructed, "zwlr_layer_shell_v1", 2),
+        (Misuse::UnknownLayerSet, "zwlr_layer_shell_v1", 1),
+        (Misuse::ZeroWidth, "zwlr_layer_surface_v1", 1),
+        (Misuse::ZeroHeight, "zwlr_layer_surface_v1", 1),
+        (Misuse::UnknownAnchor, "zwlr_layer_surface_v1", 2),
+        (Misuse::OnDemandTooEarly, "zwlr_layer_surface_v1", 3),
+        (Misuse::UnknownInteractivity, "zwlr_layer_surface_v1", 3),
+        (Misuse::EdgeNotAnchored, "zwlr_layer_surface_v1", 4),
+        (Misuse::TwoEdges, "zwlr_layer_surface_v1", 4),
+        (Misuse::BufferBeforeAck, "zwlr_layer_surface_v1", 0),
+        (Misuse::UnsentConfigure, "zwlr_layer_surface_v1", 0),
+    ] {
+        let error = layer_shell::misuse(session.connect(), misuse)
+            .unwrap_or_else(|| panic!("{misuse:?} was let through"));
+        assert_eq!(
+            (error.object_interface.as_str(), error.code),
+            (interface, code),
+            "{misuse:?}: {}",
+            error.message
+        );
+    }
+    assert!(session.alive());
+}
+
+fn shown(session: &Session, namespace: &str) -> LayerInfo {
+    let mut found = None;
+    wait_until(
+        || {
+            let Response::Layers(layers) = session.request(Request::Layers) else {
+                panic!("not the layers");
+            };
+            found = layers
+                .into_iter()
+                .find(|layer| layer.namespace == namespace && layer.width > 0);
+            found.is_some()
+        },
+        &format!("{namespace} shown"),
+    );
+    found.expect("found above")
+}
+
+#[test]
+fn an_unmapped_layer_surface_goes_back_to_the_layer_it_was_made_on() {
+    let session = Session::start();
+    let asked = Asked {
+        size: (100, 20),
+        anchor: Anchor::Top,
+        ..Asked::default()
+    };
+    let mut placed = Placed::new(session.connect(), "moving", Layer::Top, asked);
+    placed.draw((100, 20));
+    placed.set_layer(Layer::Bottom);
+    wait_until(
+        || shown(&session, "moving").layer == "bottom",
+        "the surface on the bottom layer",
+    );
+    placed.remap(asked, None);
+    placed.draw((100, 20));
+    wait_until(
+        || shown(&session, "moving").layer == "top",
+        "the surface back on the top layer",
+    );
+}
+
+#[test]
+fn a_layer_surface_of_a_set_width_between_side_anchors_is_centred_between_them() {
+    let session = Session::start();
+    let (width, _) = session.size;
+    let mut placed = Placed::new(
+        session.connect(),
+        "set",
+        Layer::Top,
+        Asked {
+            size: (200, 30),
+            anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+            margin: [0, 0, 0, 100],
+            ..Asked::default()
+        },
+    );
+    assert_eq!(placed.configured(), (200, 30));
+    placed.draw((200, 30));
+    let shown = shown(&session, "set");
+    assert_eq!(
+        (shown.x, shown.y, shown.width),
+        (100 + (width - 100 - 200) / 2, 0, 200)
+    );
+}
+
+#[test]
+fn a_layer_surface_drawing_narrower_than_told_is_centred_between_its_anchors() {
+    let session = Session::start();
+    let (width, _) = session.size;
+    let mut placed = Placed::new(
+        session.connect(),
+        "narrow",
+        Layer::Top,
+        Asked {
+            size: (0, 30),
+            anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+            ..Asked::default()
+        },
+    );
+    assert_eq!(placed.configured(), (width.unsigned_abs(), 30));
+    placed.draw((400, 30));
+    let shown = shown(&session, "narrow");
+    assert_eq!((shown.x, shown.width), ((width - 400) / 2, 400));
+}
+
+#[test]
+fn a_surface_in_a_corner_keeps_a_zone_only_along_the_edge_it_names() {
+    let session = Session::start();
+    let (width, height) = session.size;
+    let corner = |edge| Asked {
+        size: (100, 40),
+        anchor: Anchor::Top | Anchor::Left,
+        zone: 40,
+        edge,
+        ..Asked::default()
+    };
+    let mut unnamed = Placed::new(session.connect(), "unnamed", Layer::Top, corner(None));
+    unnamed.draw((100, 40));
+    shown(&session, "unnamed");
+    assert_eq!(
+        usable(&session),
+        Rect {
+            x: 0,
+            y: 0,
+            width,
+            height
+        }
+    );
+    let mut named = Placed::new(
+        session.connect(),
+        "named",
+        Layer::Top,
+        corner(Some(Anchor::Top)),
+    );
+    named.draw((100, 40));
+    wait_usable(&session, (0, 40, width, height - 40));
+}
+
+#[test]
+fn a_surface_asking_to_reach_past_the_zones_goes_under_the_panel() {
+    let session = Session::start();
+    let _panel = panel(&session, 32);
+    let bar = |namespace, zone| {
+        let mut placed = Placed::new(
+            session.connect(),
+            namespace,
+            Layer::Bottom,
+            Asked {
+                size: (0, 50),
+                anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+                zone,
+                ..Asked::default()
+            },
+        );
+        let (width, height) = placed.configured();
+        placed.draw((width.cast_signed(), height.cast_signed()));
+        placed
+    };
+    let _past = bar("past", -1);
+    let _kept = bar("kept", 0);
+    assert_eq!(shown(&session, "past").y, 0);
+    assert_eq!(shown(&session, "kept").y, 32);
+}
+
+#[test]
+fn a_surface_anchored_to_the_right_stays_its_margin_off_that_edge() {
+    let session = Session::start();
+    let (width, _) = session.size;
+    let mut placed = Placed::new(
+        session.connect(),
+        "right",
+        Layer::Top,
+        Asked {
+            size: (100, 30),
+            anchor: Anchor::Top | Anchor::Right,
+            margin: [0, 10, 0, 0],
+            ..Asked::default()
+        },
+    );
+    placed.draw((100, 30));
+    let shown = shown(&session, "right");
+    assert_eq!((shown.x, shown.y), (width - 110, 0));
+}
+
+#[test]
+fn a_panel_mapped_later_still_moves_a_surface_avoiding_zones() {
+    let session = Session::start();
+    let mut notice = Placed::new(
+        session.connect(),
+        "notice",
+        Layer::Top,
+        Asked {
+            size: (200, 40),
+            anchor: Anchor::Top,
+            ..Asked::default()
+        },
+    );
+    notice.draw((200, 40));
+    assert_eq!(shown(&session, "notice").y, 0);
+    let _panel = panel(&session, 32);
+    wait_until(
+        || shown(&session, "notice").y == 32,
+        "the notice under the panel",
+    );
+}
+
+#[test]
+fn a_layer_surface_drawing_nothing_stays_where_it_was_placed() {
+    let session = Session::start();
+    let _holder = Placed::new(
+        session.connect(),
+        "holder",
+        Layer::Overlay,
+        Asked {
+            anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+            zone: -1,
+            ..Asked::default()
+        },
+    );
+    let Response::Layers(layers) = session.request(Request::Layers) else {
+        panic!("not the layers");
+    };
+    let holder = layers
+        .iter()
+        .find(|layer| layer.namespace == "holder")
+        .expect("the holder listed");
+    assert_eq!((holder.x, holder.y), (0, 0));
 }

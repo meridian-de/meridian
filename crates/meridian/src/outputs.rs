@@ -8,7 +8,6 @@ pub mod power;
 use std::time::{Duration, Instant};
 
 use smithay::{
-    desktop::layer_map_for_output,
     output::{Mode, Output, Scale},
     reexports::{
         calloop::timer::{TimeoutAction, Timer},
@@ -22,6 +21,7 @@ use tracing::info;
 use crate::{
     backend::Backend,
     content_type::content_of,
+    layers::map_of,
     settings::{
         displays::{Identity, Kept, kept_in, layout_for},
         eight_bit, hdr_peak,
@@ -477,7 +477,7 @@ impl State {
 
     fn outputs_changed(&mut self, homes: &[(WindowId, Option<Home>)]) {
         for output in self.shell.outputs.clone() {
-            layer_map_for_output(&output).arrange();
+            map_of(&output).arrange(&output);
         }
         self.fit_lock();
         self.eis_outputs_changed();

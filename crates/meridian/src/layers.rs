@@ -2,6 +2,9 @@
 //! windows: wallpapers, panels, docks, notifications. Those anchored to an
 //! edge can keep windows off it with an exclusive zone.
 
+mod map;
+mod shell;
+
 use std::{
     cell::Cell,
     cmp::Reverse,
@@ -10,32 +13,25 @@ use std::{
 };
 
 use smithay::{
-    desktop::{
-        LayerMap, LayerSurface, PopupKind, WindowSurfaceType, find_popup_root_surface,
-        get_popup_toplevel_coords, layer_map_for_output,
-    },
+    desktop::{PopupKind, find_popup_root_surface, get_popup_toplevel_coords},
     output::Output,
-    reexports::wayland_server::{
-        Resource,
-        protocol::{wl_output::WlOutput, wl_surface::WlSurface},
+    reexports::{
+        wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor,
+        wayland_server::protocol::wl_surface::WlSurface,
     },
     utils::{Logical, Point, Rectangle, Size},
     wayland::{
-        compositor::{TraversalAction, with_states, with_surface_tree_downward},
-        shell::{
-            wlr_layer::{
-                KeyboardInteractivity, Layer, LayerSurface as WlrLayerSurface, LayerSurfaceData,
-                WlrLayerShellHandler, WlrLayerShellState,
-            },
-            xdg::PopupSurface,
-        },
+        compositor::{TraversalAction, with_surface_tree_downward},
+        shell::xdg::PopupSurface,
     },
 };
-use tracing::warn;
 
+pub use self::{
+    map::{LayerMap, map_of},
+    shell::{KeyboardInteractivity, Layer, LayerSurface, create_global},
+};
 use crate::{
     animation::{Kind, Pose},
-    blackout::Prompt,
     glass::glass_of,
     on_screen_keyboard,
     render::{SurfaceHit, tree_under},
@@ -50,28 +46,7 @@ pub const ABOVE: [Layer; 2] = [Layer::Overlay, Layer::Top];
 /// The layers drawn under the windows, topmost first.
 pub const BELOW: [Layer; 2] = [Layer::Bottom, Layer::Background];
 
-struct OnPrimary;
-
-struct Stacked {
-    layer: Cell<Layer>,
-    at: Cell<u64>,
-}
-
 static NEXT_STACKED: AtomicU64 = AtomicU64::new(1);
-
-fn restack(surface: &LayerSurface) {
-    let layer = surface.layer();
-    let next = || NEXT_STACKED.fetch_add(1, Ordering::Relaxed);
-    surface.user_data().insert_if_missing(|| Stacked {
-        layer: Cell::new(layer),
-        at: Cell::new(next()),
-    });
-    if let Some(stacked) = surface.user_data().get::<Stacked>()
-        && stacked.layer.replace(layer) != layer
-    {
-        stacked.at.set(next());
-    }
-}
 
 /// The surfaces on a layer of an output, topmost first: the on-screen
 /// keyboard over the others, as it is for typing into them.
@@ -80,23 +55,16 @@ pub fn stacked(map: &LayerMap, layer: Layer) -> Vec<LayerSurface> {
     surfaces.sort_by_key(|surface| {
         Reverse((
             surface.namespace() == on_screen_keyboard::NAMESPACE,
-            surface
-                .user_data()
-                .get::<Stacked>()
-                .map_or(0, |stacked| stacked.at.get()),
+            surface.stacked_at(),
         ))
     });
     surfaces
 }
 
-fn on_primary(layer: &LayerSurface) -> bool {
-    layer.user_data().get::<OnPrimary>().is_some()
-}
-
 /// What of an output windows may cover: all of it but the zones layer
 /// surfaces keep for themselves.
 pub fn usable_area(output: &Output) -> Rectangle<i32, Logical> {
-    let mut zone = layer_map_for_output(output).non_exclusive_zone();
+    let mut zone = map_of(output).usable();
     zone.loc += output.current_location();
     let keys = area_above_keys(output);
     let bottom = (zone.loc.y + zone.size.h).min(keys.loc.y + keys.size.h);
@@ -112,12 +80,26 @@ pub fn area_above_keys(output: &Output) -> Rectangle<i32, Logical> {
     area
 }
 
-/// Where a layer surface is on the output `map` lays it out on, and how
-/// large it shows.
-pub fn layer_geometry(map: &LayerMap, layer: &LayerSurface) -> Option<Rectangle<i32, Logical>> {
-    let location = map.layer_geometry(layer)?.loc;
-    let size = scene::view(layer.wl_surface()).map_or_else(Size::default, |view| view.dst);
-    Some(Rectangle::new(location, size))
+/// Where a layer surface shows on its output, and how large: where its
+/// map placed it, centered between opposite anchors where it draws smaller
+/// than it was told. One drawing nothing, as one only holding popups, stays
+/// where it was placed, for its popups to be placed from there.
+pub fn layer_geometry(layer: &LayerSurface) -> Option<Rectangle<i32, Logical>> {
+    let placed = layer.placed()?;
+    let drawn = scene::view(layer.wl_surface()).map_or_else(Size::default, |view| view.dst);
+    let anchor = layer.asked().anchor;
+    let centred = |between: Anchor, room: i32, drawn: i32| {
+        if anchor.contains(between) && drawn > 0 && drawn < room {
+            (room - drawn) / 2
+        } else {
+            0
+        }
+    };
+    let offset = Point::from((
+        centred(Anchor::Left | Anchor::Right, placed.size.w, drawn.w),
+        centred(Anchor::Top | Anchor::Bottom, placed.size.h, drawn.h),
+    ));
+    Some(Rectangle::new(placed.loc + offset, drawn))
 }
 
 /// Whether a surface has something to show.
@@ -127,7 +109,7 @@ pub fn has_buffer(surface: &WlSurface) -> bool {
 
 /// Where a layer surface is, in the layout.
 pub fn layer_location(output: &Output, layer: &LayerSurface) -> Option<Point<i32, Logical>> {
-    let geometry = layer_geometry(&layer_map_for_output(output), layer)?;
+    let geometry = layer_geometry(layer)?;
     Some(geometry.loc + output.current_location())
 }
 
@@ -233,7 +215,7 @@ impl Shell {
     /// touched at `now`: the on-screen keyboard as it slides.
     pub fn layer_lowered(&self, surface: &LayerSurface, height: i32, now: Instant) -> i32 {
         if surface.namespace() == on_screen_keyboard::NAMESPACE {
-            let above = surface.cached_state().margin.bottom;
+            let above = surface.asked().margin.bottom;
             self.on_screen_keyboard.lowered(height, above, now)
         } else {
             0
@@ -241,60 +223,30 @@ impl Shell {
     }
 }
 
-impl WlrLayerShellHandler for State {
-    fn shell_state(&mut self) -> &mut WlrLayerShellState {
-        &mut self.layer_shell_state
+impl State {
+    fn layer_surface_made(&mut self, layer: &LayerSurface, chosen: Option<Output>) {
+        match chosen.or_else(|| self.panel_output()) {
+            Some(output) => map_of(&output).map(layer, &output),
+            None => layer.close(),
+        }
     }
 
-    fn new_layer_surface(
-        &mut self,
-        surface: WlrLayerSurface,
-        output: Option<WlOutput>,
-        _layer: Layer,
-        namespace: String,
-    ) {
-        let chosen = output.as_ref().and_then(Output::from_resource);
-        let Some(output) = chosen.clone().or_else(|| self.panel_output()) else {
-            surface.send_close();
+    fn layer_surface_destroyed(&mut self, is: impl Fn(&LayerSurface) -> bool) {
+        self.shell.unplaced_layers.retain(|layer| !is(layer));
+        let placed = self.shell.outputs.iter().find_map(|output| {
+            let layer = map_of(output).layers().find(|layer| is(layer)).cloned()?;
+            Some((output.clone(), layer))
+        });
+        let Some((output, layer)) = placed else {
             return;
         };
-        let prompt = surface
-            .wl_surface()
-            .client()
-            .is_some_and(|client| self.is_prompt(&client));
-        let layer = LayerSurface::new(surface, namespace);
-        if chosen.is_none() {
-            layer.user_data().insert_if_missing(|| OnPrimary);
+        map_of(&output).unmap(&layer, &output);
+        if layer.namespace() == on_screen_keyboard::NAMESPACE {
+            self.keyboard_gone();
         }
-        if prompt {
-            layer.user_data().insert_if_missing(|| Prompt);
-        }
-        if let Err(error) = layer_map_for_output(&output).map_layer(&layer) {
-            warn!("layer surface {} not placed: {error}", layer.namespace());
-        }
+        self.layers_changed(&output);
     }
 
-    // Already tracked as it was made, parentless, and taken into the tree
-    // once it maps.
-    fn new_popup(&mut self, _parent: WlrLayerSurface, popup: PopupSurface) {
-        self.unconstrain_popup(&popup);
-    }
-
-    fn layer_destroyed(&mut self, surface: WlrLayerSurface) {
-        self.shell
-            .unplaced_layers
-            .retain(|layer| layer.layer_surface() != &surface);
-        if let Some((output, layer)) = self.layer_of(surface.wl_surface()) {
-            layer_map_for_output(&output).unmap_layer(&layer);
-            if layer.namespace() == on_screen_keyboard::NAMESPACE {
-                self.keyboard_gone();
-            }
-            self.layers_changed(&output);
-        }
-    }
-}
-
-impl State {
     pub(crate) fn play_menu_closing(&mut self, popup: &PopupSurface) {
         if !self.shell.desktop.animations.enabled || self.locked() {
             return;
@@ -310,9 +262,10 @@ impl State {
         let (root_origin, over) = if let Some(window) = window {
             (window.content_origin(), Some(window.id))
         } else {
-            let Some(origin) = self.layer_of(&root).and_then(|(output, layer)| {
-                Some(layer_location(&output, &layer)? - layer.geometry().loc)
-            }) else {
+            let Some(origin) = self
+                .layer_of(&root)
+                .and_then(|(output, layer)| layer_location(&output, &layer))
+            else {
                 return;
             };
             (origin, None)
@@ -347,10 +300,7 @@ impl State {
     pub(crate) fn icon_box(&self, window: &Window) -> Option<Rectangle<i32, Logical>> {
         let (surface, local) = window.icon.as_ref()?;
         let origin = match self.layer_of(surface) {
-            Some((output, layer)) => {
-                layer_geometry(&layer_map_for_output(&output), &layer)?.loc
-                    + output.current_location()
-            }
+            Some((output, layer)) => layer_geometry(&layer)?.loc + output.current_location(),
             None => self
                 .shell
                 .window_by_surface(surface)
@@ -362,9 +312,7 @@ impl State {
 
     pub(crate) fn layer_of(&self, surface: &WlSurface) -> Option<(Output, LayerSurface)> {
         self.shell.outputs.iter().find_map(|output| {
-            let layer = layer_map_for_output(output)
-                .layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)
-                .cloned()?;
+            let layer = map_of(output).layer_of(surface).cloned()?;
             Some((output.clone(), layer))
         })
     }
@@ -373,21 +321,9 @@ impl State {
         let Some((output, layer)) = self.layer_of(surface) else {
             return false;
         };
-        restack(&layer);
-        let initial_configure_sent = with_states(surface, |states| {
-            states
-                .data_map
-                .get::<LayerSurfaceData>()
-                .is_some_and(|data| {
-                    data.lock()
-                        .expect("the layer surface's state")
-                        .initial_configure_sent
-                })
-        });
-        layer_map_for_output(&output).arrange();
-        if !initial_configure_sent {
-            layer.layer_surface().send_configure();
-        }
+        layer.restack(|| NEXT_STACKED.fetch_add(1, Ordering::Relaxed));
+        map_of(&output).arrange(&output);
+        layer.configure(true);
         // Show Apps opened over the overview takes its place: the overview
         // closes under it.
         if layer.namespace().starts_with("app-grid")
@@ -413,13 +349,13 @@ impl State {
     }
 
     pub(crate) fn unplace_layers(&mut self, output: &Output) {
-        let mut map = layer_map_for_output(output);
+        let mut map = map_of(output);
         for layer in map.layers().cloned().collect::<Vec<_>>() {
-            map.unmap_layer(&layer);
-            if on_primary(&layer) {
+            map.unmap(&layer, output);
+            if layer.on_primary() {
                 self.shell.unplaced_layers.push(layer);
             } else {
-                layer.layer_surface().send_close();
+                layer.close();
             }
         }
     }
@@ -434,14 +370,14 @@ impl State {
                 continue;
             }
             let leaving: Vec<LayerSurface> = {
-                let mut map = layer_map_for_output(&output);
+                let mut map = map_of(&output);
                 let leaving: Vec<_> = map
                     .layers()
-                    .filter(|layer| on_primary(layer))
+                    .filter(|layer| layer.on_primary())
                     .cloned()
                     .collect();
                 for layer in &leaving {
-                    map.unmap_layer(layer);
+                    map.unmap(layer, &output);
                 }
                 leaving
             };
@@ -454,11 +390,9 @@ impl State {
             return;
         }
         {
-            let mut map = layer_map_for_output(&home);
-            for layer in &moving {
-                if let Err(error) = map.map_layer(layer) {
-                    warn!("layer surface {} not placed: {error}", layer.namespace());
-                }
+            let mut map = map_of(&home);
+            for layer in moving.iter().filter(|layer| layer.alive()) {
+                map.map(layer, &home);
             }
         }
         self.layers_changed(&home);
@@ -528,13 +462,10 @@ impl State {
     pub(crate) fn exclusive_layer(&self) -> Option<LayerSurface> {
         ABOVE.iter().find_map(|&layer| {
             self.shell.outputs.iter().find_map(|output| {
-                stacked(&layer_map_for_output(output), layer)
-                    .into_iter()
-                    .find(|surface| {
-                        surface.cached_state().keyboard_interactivity
-                            == KeyboardInteractivity::Exclusive
-                            && has_buffer(surface.wl_surface())
-                    })
+                stacked(&map_of(output), layer).into_iter().find(|surface| {
+                    surface.asked().keyboard_interactivity == KeyboardInteractivity::Exclusive
+                        && has_buffer(surface.wl_surface())
+                })
             })
         })
     }
@@ -558,7 +489,7 @@ impl State {
         if self.exclusive_layer().is_some() {
             return;
         }
-        let interactivity = layer.cached_state().keyboard_interactivity;
+        let interactivity = layer.asked().keyboard_interactivity;
         let takes = match interactivity {
             KeyboardInteractivity::OnDemand => true,
             KeyboardInteractivity::Exclusive => BELOW.contains(&layer.layer()),
@@ -576,14 +507,14 @@ fn desktop_menu_under(
     output: &Output,
     point: Point<f64, Logical>,
 ) -> Option<(LayerSurface, SurfaceHit)> {
-    let map = layer_map_for_output(output);
+    let map = map_of(output);
     let within = point - output.current_location().to_f64();
     BELOW.iter().find_map(|&layer| {
         stacked(&map, layer).into_iter().find_map(|surface| {
             if shell.layer_hidden(surface.namespace()) {
                 return None;
             }
-            let location = layer_geometry(&map, &surface)?.loc;
+            let location = layer_geometry(&surface)?.loc;
             let (hit, at) = tree_under(
                 surface.wl_surface(),
                 within - location.to_f64(),
@@ -603,7 +534,7 @@ fn layer_under(
     point: Point<f64, Logical>,
     keep: impl Fn(&LayerSurface) -> bool,
 ) -> Option<(LayerSurface, SurfaceHit)> {
-    let map = layer_map_for_output(output);
+    let map = map_of(output);
     let within = point - output.current_location().to_f64();
     let now = Instant::now();
     layers.iter().find_map(|&layer| {
@@ -611,7 +542,7 @@ fn layer_under(
             if shell.layer_hidden(surface.namespace()) || !keep(&surface) {
                 return None;
             }
-            let geometry = layer_geometry(&map, &surface)?;
+            let geometry = layer_geometry(&surface)?;
             let lowered = shell.layer_lowered(&surface, geometry.size.h, now);
             let location = geometry.loc + Point::from((0, lowered));
             let (hit, at) = tree_under(

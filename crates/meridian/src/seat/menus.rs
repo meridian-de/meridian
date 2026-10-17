@@ -10,11 +10,11 @@ use smithay::{
         wayland_server::{Resource, protocol::wl_surface::WlSurface},
     },
     utils::Serial,
-    wayland::shell::{wlr_layer::KeyboardInteractivity, xdg::PopupSurface},
+    wayland::shell::xdg::PopupSurface,
 };
 
 use super::{events::InputTime, pointer::PointerGrab};
-use crate::state::State;
+use crate::{layers::KeyboardInteractivity, state::State};
 
 pub struct Menus {
     root: WlSurface,
@@ -123,7 +123,7 @@ impl State {
             // A bar that leaves the keyboard with the window in use leaves
             // it there while its menus are open too.
             let keyboard = layer.is_none_or(|layer| {
-                layer.cached_state().keyboard_interactivity != KeyboardInteractivity::None
+                layer.asked().keyboard_interactivity != KeyboardInteractivity::None
             });
             self.seat.menus = Some(Menus {
                 root,

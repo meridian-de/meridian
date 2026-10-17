@@ -9,7 +9,7 @@ use std::{
 };
 
 use smithay::{
-    desktop::{WindowSurfaceType, find_popup_root_surface, layer_map_for_output},
+    desktop::find_popup_root_surface,
     reexports::{
         wayland_protocols::{
             ext::idle_notify::v1::server::{
@@ -29,7 +29,11 @@ use smithay::{
     wayland::{Dispatch2, GlobalDispatch2, compositor::get_parent},
 };
 
-use crate::{layers::has_buffer, security::unsandboxed, state::State};
+use crate::{
+    layers::{has_buffer, map_of},
+    security::unsandboxed,
+    state::State,
+};
 
 const VERSION: u32 = 2;
 const INHIBIT_VERSION: u32 = 1;
@@ -148,8 +152,8 @@ impl State {
             .window_by_surface(&root)
             .is_some_and(|window| self.shell.shows(window))
             || self.shell.outputs.iter().any(|output| {
-                layer_map_for_output(output)
-                    .layer_for_surface(&root, WindowSurfaceType::TOPLEVEL)
+                map_of(output)
+                    .layer_of(&root)
                     .is_some_and(|layer| has_buffer(layer.wl_surface()))
             })
     }

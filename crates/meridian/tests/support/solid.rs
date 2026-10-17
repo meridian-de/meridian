@@ -1185,7 +1185,7 @@ impl Client {
     fn open_layer(&mut self, handle: &QueueHandle<Self>, layered: Layered) {
         use zwlr_layer_surface_v1::Anchor;
         let index = self.windows.len();
-        let surface = self.compositor.create_surface(handle, self.turns.clone());
+        let surface = self.window_surface(handle);
         let layer = self
             .layers
             .as_ref()
