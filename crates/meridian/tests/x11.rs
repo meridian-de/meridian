@@ -20,7 +20,7 @@ use meridian_testing::{Copier, Session, Window, wait_until};
 use support::{
     clipboard::{Controller, Held},
     displays::{self, Ask, Outcome},
-    toplevels::{Dock, Told},
+    toplevels::{Dock, Listed, Told, list},
 };
 
 #[test]
@@ -29,6 +29,28 @@ fn an_x11_app_opens_a_window_of_its_own() {
     let _gears = session.client(session.command("glxgears"));
     let window = session.compositor().wait_window("glxgears");
     assert!(window.width > 0 && window.height > 0);
+}
+
+#[test]
+fn an_x11_title_ends_at_a_nul_byte() {
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    let listing = list(compositor.connect());
+    X11Window {
+        title: "cut\0off",
+        ..X11Window::default()
+    }
+    .open(&session);
+    listing.heard().wait_for(
+        "the window listed",
+        |heard| matches!(heard, Listed::Toplevel { title, .. } if title == "cut"),
+    );
+    assert!(
+        compositor
+            .windows()
+            .iter()
+            .any(|window| window.title == "cut")
+    );
 }
 
 /// X11 apps read what Wayland apps copied only while an X11 window is in

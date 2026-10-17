@@ -324,7 +324,9 @@ fn is_set(reply: &GetPropertyReply) -> bool {
 }
 
 fn text(reply: &GetPropertyReply, atoms: &Atoms) -> Option<String> {
-    let bytes = reply.value8()?.collect::<Vec<u8>>();
+    // A NUL ends the text, as it ends the C strings that Wayland events and
+    // the titlebar take it in.
+    let bytes: Vec<u8> = reply.value8()?.take_while(|&byte| byte != 0).collect();
     match reply.type_ {
         kind if kind == atoms.UTF8_STRING => String::from_utf8(bytes).ok(),
         kind if kind == u32::from(AtomEnum::STRING) => Some(latin1(&bytes)),
