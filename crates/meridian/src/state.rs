@@ -265,8 +265,6 @@ pub struct Shell {
     pub on_screen_keyboard: crate::on_screen_keyboard::OnScreenKeyboard,
     pub text_loupe: crate::text_loupe::TextLoupe,
     /// The arrow a finger going back from a side draws.
-    pub back_arrow: Option<crate::touch_gestures::BackArrow>,
-    pub bottom_handle: Option<crate::touch_gestures::BottomHandle>,
     /// The outputs as they were before the look changed, fading away.
     pub theme_fade: Option<ThemeFade>,
     /// Black over everything, as the session starts, comes back or ends.

@@ -7,30 +7,20 @@ the on-screen keyboard comes up for a text field a finger touched.
 
 ## Gestures on the touchscreen
 
-A finger landing on an edge of the screen waits until it is clear whether it
-swipes in. If it rests there instead, it reaches what is under it, so buttons
-along the edges still work.
-
-A finger up from the bottom takes the window in front with it, smaller the
-higher it goes, so what letting go will do shows on the way: just above the
-edge a hidden dock rises with the finger and comes out as it lets go, further
-up the window goes home, and held still up there the overview opens around
-it. Over a window that covers the display, as a game or a video does, the
-first finger up is the window's and only shows a handle at the bottom; one
-up from there while the handle shows, within three seconds, does the above.
+A finger landing on the bottom edge of the screen waits until it is clear
+whether it swipes up. If it rests there instead, it reaches what is under it,
+so buttons along the edge still work. Up, a hidden dock rises with it and
+stays out a few moments; over a window covering the display, as a game or a
+video, the bottom edge is the window's.
 
 | Gesture | What it does |
 | --- | --- |
-| One finger down from the top | Opens the Control Center |
-| One finger up from the bottom, a little | Brings out the dock |
-| One finger up from the bottom, further, and let go | Goes home |
-| One finger up from the bottom, further, and held still a moment | Opens the overview |
-| Two fingers up from the bottom | Brings out a hidden dock for a while |
+| One finger up from the bottom | Brings out a hidden dock for a few moments |
 | Three or more fingers up or down | Opens or closes the overview, as on a touchpad |
 | Three or more fingers sideways | Moves between workspaces |
 | Three fingers spread apart, or pinched together | Makes the window in use fullscreen, or puts it back |
 
-Two fingers anywhere else reach the app, so pinching to zoom a picture or a
+One or two fingers anywhere else reach the app, so pinching to zoom a picture or a
 map works as the app has it.
 
 In the app grid, a long press on an icon opens its menu; held and then moved,

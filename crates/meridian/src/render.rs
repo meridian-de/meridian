@@ -44,7 +44,6 @@ use crate::{
     switcher::{self, Switcher},
     theme_fade::{self, ThemeFade},
     tiling::Snapping,
-    touch_gestures::{self, BackArrow, BottomHandle},
     window::{CORNER_RADIUS, Window, WindowId},
     workspaces::{Row, SCRATCHPAD, WorkspaceId},
     xdg::popups_of,
@@ -189,8 +188,6 @@ pub fn output_elements(
         shell.performance.panel.as_ref(),
         shell.desktop.glass,
     );
-    painter.back_arrow(output, shell.back_arrow.as_ref(), shell.desktop.glass);
-    painter.bottom_handle(output, shell.bottom_handle.as_ref());
     painter.theme_fade(output, shell.theme_fade.as_ref());
     if shell.locked.is_some() {
         painter.keyboard_over_lock(output, shell);
@@ -849,67 +846,6 @@ impl<'a> Painter<'a> {
             alpha,
             glass,
         );
-    }
-
-    fn back_arrow(&mut self, output: &Output, arrow: Option<&BackArrow>, glass: bool) {
-        let Some(arrow) = arrow.filter(|arrow| &arrow.output == output) else {
-            return;
-        };
-        let shown = arrow.shown() as f32;
-        if shown <= 0.0 {
-            return;
-        }
-        let frame = arrow.frame();
-        let pixels = (ICON_SIZE * self.place.scale.x).ceil() as u32;
-        let icon = self
-            .assets
-            .icons
-            .icon(&self.look.icon_theme, "go-previous-symbolic", pixels);
-        if let Some(texture) = icon {
-            let middle = frame.loc + Point::from((frame.size.w / 2.0, frame.size.h / 2.0));
-            let corner = middle - Point::from((ICON_SIZE / 2.0, ICON_SIZE / 2.0));
-            let color = if self.look.dark {
-                [1.0, 1.0, 1.0, 1.0]
-            } else {
-                [0.0, 0.0, 0.0, 0.8]
-            };
-            self.icon(
-                arrow.icon,
-                texture,
-                Rectangle::new(
-                    corner - self.place.origin.to_f64(),
-                    (ICON_SIZE, ICON_SIZE).into(),
-                ),
-                color,
-                shown,
-            );
-        }
-        self.card(
-            &arrow.card,
-            frame,
-            touch_gestures::ARROW_SIZE / 2.0,
-            shown,
-            glass,
-        );
-    }
-
-    fn bottom_handle(&mut self, output: &Output, handle: Option<&BottomHandle>) {
-        let Some(handle) = handle.filter(|handle| &handle.output == output) else {
-            return;
-        };
-        let frame = handle.frame();
-        let color = if self.look.dark {
-            [1.0, 1.0, 1.0, 1.0]
-        } else {
-            [0.0, 0.0, 0.0, 0.8]
-        };
-        self.shape(RoundedRect::new(
-            handle.id,
-            Rectangle::new(frame.loc - self.place.origin.to_f64(), frame.size),
-            color,
-            Radii::all(frame.size.h / 2.0),
-            1.0,
-        ));
     }
 
     fn card(

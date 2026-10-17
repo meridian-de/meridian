@@ -17,8 +17,8 @@ use glib::{
     variant::{ObjectPath, ToVariant},
 };
 use meridian_testing::{
-    Call, Client, Fake, Image, KeyAction, PLAYER_PATH, Properties, Service, ServiceBuilder,
-    Session, Song, Tailscaled, Window, wait_until,
+    Call, Client, Image, KeyAction, PLAYER_PATH, Properties, Service, ServiceBuilder, Session,
+    Song, Tailscaled, Window, wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -2187,15 +2187,6 @@ fn the_rotation_lock_holds_the_screen_as_it_is() {
     wait_until("the rotation let go", || {
         center.setting("org.meridian.behaviour", "rotation-locked") == "false"
     });
-}
-
-#[test]
-fn a_finger_down_from_the_top_of_the_touchscreen_opens_the_card() {
-    let center = Center::start();
-    let compositor = center.session.compositor();
-    compositor.fake(Fake::Touchscreen(true));
-    compositor.touch_drag(&[((600, 3), (600, 150))], false);
-    wait_until("the menu to open", || center.menu_shown());
 }
 
 fn dark_style_at(center: &Center, y: i32) -> Option<i32> {

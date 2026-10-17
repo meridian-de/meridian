@@ -107,21 +107,6 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
                 size,
             }
         });
-    let back = shell
-        .back_arrow
-        .as_ref()
-        .filter(|arrow| &arrow.output == output)
-        .map(|arrow| {
-            let size = arrow.frame().size;
-            Panel {
-                id: &arrow.card.fill,
-                glass: card.under(
-                    size.to_i32_round(),
-                    (crate::touch_gestures::ARROW_SIZE / 2.0) as i32,
-                ),
-                size,
-            }
-        });
     let performance = shell.performance.panel.as_ref().map(|panel| {
         let size = panel.card_size();
         Panel {
@@ -135,7 +120,6 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
         .chain(scratchpad)
         .chain(snapping)
         .chain(performance)
-        .chain(back)
         .collect()
 }
 

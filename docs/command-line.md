@@ -110,7 +110,7 @@ kinds to keep only those, or a kind and one of its changes:
 | `lock` | Locked or unlocked |
 | `layer` | `mapped`, `unmapped` |
 | `on-screen-keyboard` | The on-screen keyboard came up or went down, could be brought up or not, or took other room |
-| `home` | Home was gone to, by a gesture or a shortcut |
+| `home` | Home was gone to, by the Home shortcut action |
 
 `--state` prints everything there is as events first, so one connection is
 enough to keep a status bar up to date.

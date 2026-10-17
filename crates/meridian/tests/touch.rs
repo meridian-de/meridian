@@ -9,7 +9,7 @@ use meridian::{
 };
 
 use support::{
-    BACKGROUND, Heard, Session, Solid, close_to,
+    Heard, Session, Solid, close_to,
     heard::{Pointing, Touching},
     solid::Running,
     wait_until,
@@ -393,15 +393,7 @@ fn rise(probe: &Probe, rise: f64) {
 }
 
 #[test]
-fn a_finger_up_from_the_bottom_let_go_on_its_way_goes_home() {
-    let probe = Probe::start();
-    rise(&probe, 250.0);
-    probe.up(1);
-    wait_until(|| probe.shows(BACKGROUND), "the window aside");
-}
-
-#[test]
-fn over_a_fullscreen_window_a_finger_up_from_the_bottom_shows_a_handle_first() {
+fn over_a_fullscreen_window_the_bottom_edge_is_the_window_s() {
     let probe = Probe::start();
     let id = probe.session.windows()[0].id;
     probe.session.fullscreen(id, Switch::On);
@@ -417,63 +409,6 @@ fn over_a_fullscreen_window_a_finger_up_from_the_bottom_shows_a_handle_first() {
         ),
         "the window not touched"
     );
-    let [_, red, green, blue] = COLOR.to_be_bytes();
-    let handle = probe.session.screenshot().pixel(480, BOTTOM as i32 - 5);
-    assert!(!close_to(handle, [red, green, blue]), "no handle");
-    assert!(probe.shows_window(), "the window put aside");
-
-    rise(&probe, 250.0);
-    probe.up(1);
-    wait_until(|| probe.shows(BACKGROUND), "the window aside");
-}
-
-#[test]
-fn a_short_finger_up_from_the_bottom_shows_the_dock_and_leaves_the_window() {
-    let with = WithShell::start();
-    let probe = &with.probe;
-    rise(probe, 60.0);
-    wait_until(
-        || with.risen().is_some_and(|rise| (rise - 60.0).abs() < 1.0),
-        "the dock risen with the finger",
-    );
-    assert!(
-        !with.told().iter().any(|told| told == "reveal-dock"),
-        "the dock sent out before the finger let go"
-    );
-    probe.up(1);
-    with.wait_told("reveal-dock");
-    std::thread::sleep(Duration::from_millis(300));
-    probe.session.settle();
-    assert!(probe.shows_window(), "the window put aside");
-    assert!(!overview_active(&probe.session), "the overview open");
-}
-
-#[test]
-fn a_finger_up_from_the_bottom_held_still_opens_the_overview() {
-    let probe = Probe::start();
-    rise(&probe, 250.0);
-    wait_until(|| overview_active(&probe.session), "the overview open");
-    probe.up(1);
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(overview_active(&probe.session), "the overview closed");
-    assert!(probe.shows_window(), "the window put aside");
-}
-
-#[test]
-fn the_window_s_picture_shrinks_and_follows_a_finger_up_from_the_bottom() {
-    let probe = Probe::start();
-    rise(&probe, 250.0);
-    let shot = probe.session.screenshot();
-    let [_, red, green, blue] = COLOR.to_be_bytes();
-    assert!(
-        close_to(shot.pixel(40, 60), BACKGROUND),
-        "the corner still covered"
-    );
-    assert!(
-        close_to(shot.pixel(480, BOTTOM as i32 - 270), [red, green, blue]),
-        "the window not over the finger"
-    );
-    probe.up(1);
 }
 
 const SHELL_XML: &str = r#"<node><interface name="org.gtk.Actions">
@@ -548,27 +483,33 @@ impl WithShell {
 }
 
 #[test]
-fn a_finger_down_from_the_top_opens_the_control_center() {
+fn a_short_finger_up_from_the_bottom_raises_the_dock_and_lets_it_out_once_lifted() {
     let with = WithShell::start();
     let probe = &with.probe;
-    probe.down(1, (700.0, 5.0));
-    probe.slide(&HashMap::from([(1, (700.0, 5.0))]), (0.0, 100.0));
-    with.wait_told("control-center");
+    rise(probe, 60.0);
+    wait_until(
+        || with.risen().is_some_and(|rise| (rise - 60.0).abs() < 1.0),
+        "the dock risen with the finger",
+    );
+    assert!(
+        !with.told().iter().any(|told| told == "reveal-dock"),
+        "the dock sent out before the finger let go"
+    );
     probe.up(1);
+    with.wait_told("reveal-dock");
 }
 
 #[test]
-fn two_fingers_held_up_from_the_bottom_show_the_dock() {
+fn a_finger_up_from_the_bottom_only_brings_the_dock_out() {
     let with = WithShell::start();
     let probe = &with.probe;
-    let fingers = HashMap::from([(1, (440.0, BOTTOM)), (2, (520.0, BOTTOM))]);
-    for (&finger, &at) in &fingers {
-        probe.down(finger, at);
-    }
-    probe.slide(&fingers, (0.0, -60.0));
+    let mark = probe.client.heard().mark();
+    rise(probe, 250.0);
     with.wait_told("reveal-dock");
-    for &finger in fingers.keys() {
-        probe.up(finger);
-    }
+    probe.up(1);
+    std::thread::sleep(Duration::from_millis(300));
+    probe.session.settle();
     assert!(probe.shows_window(), "the window put aside");
+    assert!(!overview_active(&probe.session), "the overview open");
+    assert!(probe.touches_since(mark).is_empty(), "the window touched");
 }

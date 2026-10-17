@@ -59,9 +59,6 @@ pub enum KeyOrigin {
     Local,
     /// Remote control over EIS. It never switches virtual terminals.
     Remote,
-    /// Meridian's own for a gesture, as Escape for going back, which leaves
-    /// the on-screen keyboard up.
-    Gesture,
 }
 
 /// Super pressed and let go with nothing else in between opens and closes

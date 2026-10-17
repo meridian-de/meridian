@@ -892,35 +892,6 @@ fn a_hidden_dock_comes_out_for_the_overview() {
 }
 
 #[test]
-fn two_fingers_held_up_from_the_bottom_bring_a_hidden_dock_out_a_while() {
-    let dock = Dock::start();
-    let compositor = dock.session.compositor();
-    let (_alpha, window) = dock.open(ALPHA);
-    dock.gsettings("org.meridian.dock", "visibility", "autohide");
-    compositor.fake(Fake::Touchscreen(true));
-    dock.move_pointer(dock.width / 2, dock.height / 2);
-    let hidden = || dock.icon_of(window.id).y >= dock.height;
-    wait_until("the dock to hide", hidden);
-
-    let middle = dock.width / 2;
-    let bottom = dock.height - 5;
-    compositor.touch_drag(
-        &[
-            ((middle - 40, bottom), (middle - 40, bottom - 80)),
-            ((middle + 40, bottom), (middle + 40, bottom - 80)),
-        ],
-        true,
-    );
-    wait_until("the dock to come out", || {
-        let icon = dock.icon_of(window.id);
-        icon.y + icon.height <= dock.height
-    });
-    compositor.touch(TouchAction::Up { finger: 0 });
-    compositor.touch(TouchAction::Up { finger: 1 });
-    wait_until("the dock to hide again", hidden);
-}
-
-#[test]
 fn a_hidden_dock_rises_with_a_finger_up_from_the_bottom() {
     let dock = Dock::start();
     let compositor = dock.session.compositor();
