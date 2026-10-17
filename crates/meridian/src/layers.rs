@@ -198,20 +198,19 @@ impl Shell {
         self.overview.is_none() && self.layers_above(output).len() == ABOVE.len()
     }
 
-    /// Whether the layer surfaces of `namespace` are out of sight and reach:
-    /// the on-screen keyboard while it is down.
+    /// Whether the layer surfaces of `namespace` are out of reach: the
+    /// on-screen keyboard once it is going down.
     pub fn layer_hidden(&self, namespace: &str) -> bool {
-        namespace == on_screen_keyboard::NAMESPACE && self.on_screen_keyboard.down(Instant::now())
+        namespace == on_screen_keyboard::NAMESPACE && !self.on_screen_keyboard.up()
     }
 
-    /// How far below its place a layer surface `height` tall is drawn and
-    /// touched at `now`: the on-screen keyboard as it slides.
-    pub fn layer_lowered(&self, surface: &LayerSurface, height: i32, now: Instant) -> i32 {
-        if surface.namespace() == on_screen_keyboard::NAMESPACE {
-            let above = surface.asked().margin.bottom;
-            self.on_screen_keyboard.lowered(height, above, now)
+    /// How far the layer surfaces of `namespace` show of themselves at
+    /// `now`: the on-screen keyboard fades out going down.
+    pub fn layer_alpha(&self, namespace: &str, now: Instant) -> f32 {
+        if namespace == on_screen_keyboard::NAMESPACE {
+            self.on_screen_keyboard.alpha(now)
         } else {
-            0
+            1.0
         }
     }
 }
@@ -528,15 +527,12 @@ fn layer_under(
 ) -> Option<(LayerSurface, SurfaceHit)> {
     let map = map_of(output);
     let within = point - output.current_location().to_f64();
-    let now = Instant::now();
     layers.iter().find_map(|&layer| {
         stacked(&map, layer).into_iter().find_map(|surface| {
             if shell.layer_hidden(surface.namespace()) || !keep(&surface) {
                 return None;
             }
-            let geometry = layer_geometry(&surface)?;
-            let lowered = shell.layer_lowered(&surface, geometry.size.h, now);
-            let location = geometry.loc + Point::from((0, lowered));
+            let location = layer_geometry(&surface)?.loc;
             let (hit, at) = tree_under(
                 surface.wl_surface(),
                 within - location.to_f64(),

@@ -76,17 +76,17 @@ back until the shell next starts.
 ## The on-screen keyboard
 
 `meridian-keyboard` shows the keys on a plate along the bottom of the built-in
-screen (or the first one, with none built in), which slides up when a text field comes into use after a finger touched the
-screen, and for any text field in tablet mode. A key pressed on a hardware
-keyboard sends it down, as does the text field going out of use, the button
-with the arrow down, or a swipe down across the keys. It also shows over the lock
-screen, to type the password with.
+screen (or the first one, with none built in), which is there at once when a
+text field comes into use after a finger touched the screen, and for any text
+field in tablet mode. A key pressed on a hardware keyboard sends it down,
+fading out, as does the text field going out of use, the button with the arrow
+down, or a swipe down across the keys. It also shows over the lock screen, to
+type the password with.
 
-As it comes up, the window in use glides up with it, without being resized,
-until the text cursor is above the keys. Once the keys are up, a window that
-fills the screen is fitted into the room above them, staying where it glided
-to until the app has drawn it at the new size, and then changing in one frame. Going down, the room is
-given back and a floating window glides back where it was.
+As it comes up, a window that fills the screen is fitted into the room above
+the keys, and a floating window in use moves up just far enough to keep its
+text cursor above them. Going down, the room is given back and the window goes
+back where it was.
 
 ### Typing
 

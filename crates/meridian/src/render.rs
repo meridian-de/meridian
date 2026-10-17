@@ -1392,7 +1392,7 @@ impl<'a> Painter<'a> {
                 } else {
                     shell.layer_shown(surface.namespace(), self.now)
                 };
-                self.layer_surface(surface, layer, alpha, shell);
+                self.layer_surface(surface, layer, alpha);
             }
         }
     }
@@ -1407,15 +1407,14 @@ impl<'a> Painter<'a> {
             .filter(|surface| on_screen_keyboard::over_lock(surface))
         {
             let alpha = shell.layer_shown(surface.namespace(), self.now);
-            self.layer_surface(surface, Layer::Overlay, alpha, shell);
+            self.layer_surface(surface, Layer::Overlay, alpha);
         }
     }
 
-    fn layer_surface(&mut self, surface: &LayerSurface, layer: Layer, alpha: f32, shell: &Shell) {
-        let Some(mut geometry) = layer_geometry(surface).filter(|_| alpha > 0.0) else {
+    fn layer_surface(&mut self, surface: &LayerSurface, layer: Layer, alpha: f32) {
+        let Some(geometry) = layer_geometry(surface).filter(|_| alpha > 0.0) else {
             return;
         };
-        geometry.loc.y += shell.layer_lowered(surface, geometry.size.h, self.now);
         if self.blackout.is_some() && surface.prompt() {
             self.shape(RoundedRect::new(
                 scene::surface_id(surface.wl_surface()),

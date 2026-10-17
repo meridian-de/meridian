@@ -1500,10 +1500,12 @@ impl Shell {
     /// How far a layer surface of `namespace` shows at `now`, faded out as
     /// far as the overview is shown when it hides it.
     pub fn layer_shown(&self, namespace: &str, now: Instant) -> f32 {
+        let alpha = self.layer_alpha(namespace, now);
         match &self.overview {
-            _ if self.layer_hidden(namespace) => 0.0,
-            Some(overview) if self.overview_hides(namespace) => 1.0 - overview.progress(now) as f32,
-            _ => 1.0,
+            Some(overview) if self.overview_hides(namespace) => {
+                (1.0 - overview.progress(now) as f32) * alpha
+            }
+            _ => alpha,
         }
     }
 
@@ -1512,8 +1514,9 @@ impl Shell {
     /// unless it hides it.
     pub fn layer_uncovered(&self, namespace: &str, now: Instant) -> f32 {
         match &self.overview {
-            _ if self.layer_hidden(namespace) => 0.0,
-            Some(overview) if !self.overview_hides(namespace) => overview.progress(now) as f32,
+            Some(overview) if !self.overview_hides(namespace) => {
+                overview.progress(now) as f32 * self.layer_alpha(namespace, now)
+            }
             _ => 0.0,
         }
     }

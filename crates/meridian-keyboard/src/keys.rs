@@ -1,5 +1,5 @@
-//! The keys, on a plate along the bottom of the display that Meridian slides
-//! up and down: pages of them, which the keys along the bottom turn to, each
+//! The keys, on a plate along the bottom of the display that Meridian shows
+//! and fades out: pages of them, which the keys along the bottom turn to, each
 //! typing what it says through the seat, and a toolbar above them. A long
 //! press on a letter offers its accented ones; Backspace held goes on
 //! deleting. Shift, Control, Alt and Super tapped hold for the next key,

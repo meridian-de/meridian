@@ -1,16 +1,16 @@
 //! The on-screen keyboard: the layer surface meridian-keyboard shows its keys
-//! on, which Meridian slides up from the bottom of its display and back
-//! down. It comes up by itself as a text field comes into use after a finger
-//! touched the screen, or after anything in tablet mode; a key pressed on a
-//! hardware keyboard sends it down, as does the field going out of use.
+//! on, which is there at once as it comes up and fades out going down, as
+//! menus do. It comes up by itself as a text field comes into use after a
+//! finger touched the screen, or after anything in tablet mode; a key
+//! pressed on a hardware keyboard sends it down, as does the field going out
+//! of use.
 //!
-//! As it comes up the window in use glides up with it, unresized, until the
-//! text cursor is above the keys; once it is up, the room it takes comes off
-//! what windows may fill, and windows filling the display are fitted above
-//! it, each shown where it glided to until its client has drawn it fitted.
-//! Going down it gives the room back, and a floating window glides back.
-//! Made a small floating keyboard, no longer along the whole bottom, it takes
-//! no room and moves no window.
+//! Up, the room it takes comes off what windows may fill, and windows
+//! filling the display are fitted above it; a floating window in use moves
+//! up as far as keeps its text cursor above the keys. Going down it gives
+//! the room back, and a floating window moved goes back. Made a small
+//! floating keyboard, no longer along the whole bottom, it takes no room and
+//! moves no window.
 
 use std::{
     sync::atomic::{AtomicI32, Ordering},
@@ -61,7 +61,7 @@ pub struct OnScreenKeyboard {
     touched: bool,
     field: bool,
     next_field: Option<RegistrationToken>,
-    glided: Option<(WindowId, i32)>,
+    moved: Option<(WindowId, i32)>,
     roomed: Option<Output>,
     settling: Option<(RegistrationToken, i32)>,
 }
@@ -73,7 +73,7 @@ impl Default for OnScreenKeyboard {
             touched: false,
             field: false,
             next_field: None,
-            glided: None,
+            moved: None,
             roomed: None,
             settling: None,
         }
@@ -81,25 +81,17 @@ impl Default for OnScreenKeyboard {
 }
 
 impl OnScreenKeyboard {
-    /// Up, or on its way up.
     pub fn up(&self) -> bool {
         self.shown.target() > 0.0
-    }
-
-    /// Down and out of sight.
-    pub fn down(&self, now: Instant) -> bool {
-        !self.up() && self.shown.done(now)
     }
 
     pub fn animating(&self, now: Instant) -> bool {
         !self.shown.done(now)
     }
 
-    /// How far below its place its surface, `height` tall and `above` the
-    /// bottom of its display, is at `now`.
-    pub fn lowered(&self, height: i32, above: i32, now: Instant) -> i32 {
-        let hidden = 1.0 - self.shown.value(now).clamp(0.0, 1.0);
-        (hidden * f64::from(height + above)).round() as i32
+    /// How far it shows at `now`, fading out as it goes down.
+    pub fn alpha(&self, now: Instant) -> f32 {
+        self.shown.value(now).clamp(0.0, 1.0) as f32
     }
 }
 
@@ -141,17 +133,17 @@ impl State {
         if keyboard.up() == up || up && self.keyboard_layer().is_none() {
             return;
         }
-        let spring = self.shell.desktop.animations.travel(Spring::SMOOTH);
-        let keyboard = &mut self.shell.on_screen_keyboard;
-        keyboard.shown = keyboard
-            .shown
-            .toward(f64::from(u8::from(up)), spring, Instant::now());
         if up {
-            self.glide_out_of_the_way();
-            self.make_room_once_up();
+            self.shell.on_screen_keyboard.shown = Animated::at(1.0);
+            self.move_out_of_the_way();
+            let place = self.keys_place();
+            self.make_room(place);
         } else {
+            let spring = self.shell.desktop.animations.spring(Spring::SWIFT);
+            let keyboard = &mut self.shell.on_screen_keyboard;
+            keyboard.shown = keyboard.shown.toward(0.0, spring, Instant::now());
             self.make_room(None);
-            self.glide_back();
+            self.move_back();
         }
         self.queue_frame();
     }
@@ -180,7 +172,7 @@ impl State {
             return;
         }
         let Some(height) = place.as_ref().map(|(_, height)| *height) else {
-            self.glide_back();
+            self.move_back();
             self.make_room(None);
             return;
         };
@@ -213,14 +205,15 @@ impl State {
         }
     }
 
-    fn glide_out_of_the_way(&mut self) {
+    fn move_out_of_the_way(&mut self) {
         let Some(id) = self.focused() else {
             return;
         };
         let Some((output, height)) = self.keys_place() else {
             return;
         };
-        let Some(window) = self.shell.window(id) else {
+        // A window filling its display is fitted above the keys instead.
+        let Some(window) = self.shell.window(id).filter(|window| !window.fitted()) else {
             return;
         };
         let area = output_area(&output);
@@ -242,11 +235,11 @@ impl State {
             return;
         }
         self.move_window_by(id, -offset);
-        self.shell.on_screen_keyboard.glided = Some((id, offset));
+        self.shell.on_screen_keyboard.moved = Some((id, offset));
     }
 
-    fn glide_back(&mut self) {
-        let Some((id, offset)) = self.shell.on_screen_keyboard.glided.take() else {
+    fn move_back(&mut self) {
+        let Some((id, offset)) = self.shell.on_screen_keyboard.moved.take() else {
             return;
         };
         if self.shell.window(id).is_some_and(|window| !window.fitted()) {
@@ -273,27 +266,6 @@ impl State {
         let motion = self.shell.motion(Kind::Reshape, from, Some(to));
         if let Some(window) = self.shell.window_mut(id) {
             window.set_out(motion.as_ref());
-        }
-    }
-
-    fn make_room_once_up(&mut self) {
-        let wait = self
-            .shell
-            .on_screen_keyboard
-            .shown
-            .ends()
-            .saturating_duration_since(Instant::now());
-        let timer = self
-            .loop_handle
-            .insert_source(Timer::from_duration(wait), |_, (), state| {
-                if state.shell.on_screen_keyboard.up() {
-                    let place = state.keys_place();
-                    state.make_room(place);
-                }
-                TimeoutAction::Drop
-            });
-        if let Err(error) = timer {
-            tracing::warn!("the keys take no room: {error}");
         }
     }
 
@@ -329,7 +301,7 @@ impl State {
     pub(crate) fn keyboard_gone(&mut self) {
         self.shell.on_screen_keyboard.shown = Animated::at(0.0);
         self.make_room(None);
-        self.glide_back();
+        self.move_back();
     }
 
     pub(crate) fn pressed_by_finger(&mut self, finger: bool) {

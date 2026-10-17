@@ -1,5 +1,5 @@
-//! meridian-keyboard: the on-screen keyboard. Meridian slides it up when a
-//! text field wants it and down again; it types into the field through the
+//! meridian-keyboard: the on-screen keyboard. Meridian shows it when a text
+//! field wants it and fades it out again; it types into the field through the
 //! input method, and as keys where there is none.
 
 mod clipboard;
