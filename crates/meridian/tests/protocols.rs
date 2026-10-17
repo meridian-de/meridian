@@ -304,6 +304,44 @@ fn a_window_belongs_to_another_apps_window_while_it_is_exported() {
 }
 
 #[test]
+fn every_window_attached_to_an_export_is_let_go_of_with_it() {
+    let session = Session::start();
+    let [(owner, owner_id), (dialog, dialog_id)] = side_by_side(&session);
+    let (other, other_window) = session.open_window(Solid::new("other", 0x00FF00).with_input());
+    let exported = handoff::export(&surface(&owner));
+    let mut imports =
+        [&dialog, &other].map(|client| handoff::import(&exported.handle, &surface(client)));
+    let parent = |id: meridian::WindowId| session.window(id).parent;
+    wait_until(
+        || parent(dialog_id) == owner_id.0 && parent(other_window.id) == owner_id.0,
+        "both windows getting their parent",
+    );
+    drop(exported);
+    wait_until(
+        || parent(dialog_id) == 0 && parent(other_window.id) == 0,
+        "both let go of with the export",
+    );
+    for import in &mut imports {
+        assert!(import.told_gone(), "an importer not told");
+    }
+}
+
+#[test]
+fn a_window_closed_lets_go_of_the_windows_attached_to_it() {
+    let session = Session::start();
+    let [(owner, owner_id), (dialog, dialog_id)] = side_by_side(&session);
+    let exported = handoff::export(&surface(&owner));
+    let mut imported = handoff::import(&exported.handle, &surface(&dialog));
+    wait_until(
+        || session.window(dialog_id).parent == owner_id.0,
+        "the importing window getting its parent",
+    );
+    session.request(Request::Close(owner_id));
+    wait_until(|| imported.told_gone(), "the importer told");
+    assert!(!session.window(dialog_id).modal);
+}
+
+#[test]
 fn a_window_another_app_attached_blocks_the_window_it_belongs_to() {
     let session = Session::start();
     let [(owner, owner_id), (dialog, dialog_id)] = side_by_side(&session);

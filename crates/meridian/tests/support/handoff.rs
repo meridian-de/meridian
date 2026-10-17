@@ -16,7 +16,7 @@ use wayland_protocols::xdg::{
     foreign::zv2::client::{
         zxdg_exported_v2::{self, ZxdgExportedV2},
         zxdg_exporter_v2::ZxdgExporterV2,
-        zxdg_imported_v2::ZxdgImportedV2,
+        zxdg_imported_v2::{self, ZxdgImportedV2},
         zxdg_importer_v2::ZxdgImporterV2,
     },
 };
@@ -105,6 +105,17 @@ pub fn export(surface: &WlSurface) -> Exported {
 pub struct Imported {
     imported: ZxdgImportedV2,
     queue: EventQueue<Asking>,
+    asking: Asking,
+}
+
+impl Imported {
+    /// Whether the compositor said the import is gone.
+    pub fn told_gone(&mut self) -> bool {
+        self.queue
+            .roundtrip(&mut self.asking)
+            .expect("the compositor asked");
+        self.asking.gone
+    }
 }
 
 impl Drop for Imported {
@@ -123,15 +134,19 @@ pub fn import(handle: &str, child: &WlSurface) -> Imported {
         .expect("zxdg_importer_v2");
     let imported = manager.import_toplevel(handle.to_owned(), &queue_handle, ());
     imported.set_parent_of(child);
-    queue
-        .roundtrip(&mut Asking::default())
-        .expect("the parent set");
-    Imported { imported, queue }
+    let mut asking = Asking::default();
+    queue.roundtrip(&mut asking).expect("the parent set");
+    Imported {
+        imported,
+        queue,
+        asking,
+    }
 }
 
 #[derive(Default)]
 struct Asking {
     given: Option<String>,
+    gone: bool,
 }
 
 impl Dispatch<XdgActivationTokenV1, ()> for Asking {
@@ -172,13 +187,22 @@ macro_rules! ignore_events {
     )*};
 }
 
-ignore_events!(
-    XdgActivationV1,
-    WlSeat,
-    ZxdgExporterV2,
-    ZxdgImporterV2,
-    ZxdgImportedV2,
-);
+ignore_events!(XdgActivationV1, WlSeat, ZxdgExporterV2, ZxdgImporterV2,);
+
+impl Dispatch<ZxdgImportedV2, ()> for Asking {
+    fn event(
+        asking: &mut Self,
+        _: &ZxdgImportedV2,
+        event: zxdg_imported_v2::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if matches!(event, zxdg_imported_v2::Event::Destroyed) {
+            asking.gone = true;
+        }
+    }
+}
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Asking {
     fn event(

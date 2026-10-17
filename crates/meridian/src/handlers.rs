@@ -34,7 +34,6 @@ use smithay::{
         },
         shm::{ShmHandler, ShmState},
         single_pixel_buffer::get_single_pixel_buffer,
-        xdg_foreign::{XdgForeignHandler, XdgForeignState},
     },
 };
 
@@ -152,6 +151,7 @@ impl XdgShellHandler for State {
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
+        self.exports.toplevel_destroyed(surface.wl_surface());
         self.remove_window(surface.wl_surface());
     }
 
@@ -328,12 +328,6 @@ impl State {
 
 // Whether a dialog is modal is read from its role whenever it matters.
 impl XdgDialogHandler for State {}
-
-impl XdgForeignHandler for State {
-    fn xdg_foreign_state(&mut self) -> &mut XdgForeignState {
-        &mut self.xdg_foreign_state
-    }
-}
 
 impl State {
     pub(crate) fn play_drag_icon_leaving(&mut self) {

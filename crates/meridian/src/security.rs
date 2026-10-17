@@ -6,14 +6,18 @@
 //! connecting there carries the sandbox's identity.
 
 use std::{
+    fmt::Write,
     io,
     os::{fd::OwnedFd, unix::net::UnixListener},
     sync::{Arc, Mutex},
 };
 
-use rustix::net::{
-    AddressFamily, SocketType,
-    sockopt::{socket_acceptconn, socket_domain, socket_type},
+use rustix::{
+    net::{
+        AddressFamily, SocketType,
+        sockopt::{socket_acceptconn, socket_domain, socket_type},
+    },
+    rand::{GetRandomFlags, getrandom},
 };
 use smithay::reexports::{
     calloop::{Interest, Mode, PostAction, generic::Generic},
@@ -49,6 +53,23 @@ pub fn sandbox_of(client: &Client) -> Option<&Sandbox> {
     client
         .get_data::<ClientState>()
         .and_then(|data| data.sandbox.as_ref())
+}
+
+/// A name no one can guess, 128 random bits, for what a client hands
+/// another to stand for something of its.
+pub fn unguessable_name() -> String {
+    let mut bytes = [0u8; 16];
+    let mut filled = 0;
+    while filled < bytes.len() {
+        filled += getrandom(&mut bytes[filled..], GetRandomFlags::empty())
+            .expect("the kernel's random bytes");
+    }
+    bytes
+        .iter()
+        .fold(String::with_capacity(32), |mut name, byte| {
+            let _ = write!(name, "{byte:02x}");
+            name
+        })
 }
 
 fn listening(fd: &OwnedFd) -> bool {

@@ -5,16 +5,9 @@
 //! parent. A dialog another app made the parent of through xdg-foreign, as
 //! a portal's is, counts as modal.
 
-use smithay::{
-    reexports::{
-        wayland_protocols::xdg::foreign::zv2::server::zxdg_importer_v2::ZxdgImporterV2,
-        wayland_server::{Client, DataInit, DisplayHandle, New},
-    },
-    utils::{Logical, Point, Rectangle, Size},
-    wayland::{GlobalData, GlobalDispatch2, xdg_foreign::XdgForeignState},
-};
+use smithay::utils::{Logical, Point, Rectangle, Size};
 
-use crate::{WindowId, layers::usable_area, security::unsandboxed, state::State, window::Window};
+use crate::{WindowId, layers::usable_area, state::State, window::Window};
 
 /// Where a dialog of `size` goes over a parent framed by `parent`: centered
 /// on what shows of the parent in `area`, and inside `area` along each way
@@ -97,35 +90,6 @@ impl State {
                 dialog.workspace = workspace;
             }
         }
-    }
-}
-
-/// Puts the importer of xdg-foreign, which makes one client's window the
-/// parent of another's, out of sandboxed clients' reach: attached, such a
-/// window would block the other app's. Exporting stays open to them, for a
-/// portal to attach its dialogs to their windows.
-pub fn restrict_importer(display: &DisplayHandle, foreign: &XdgForeignState) {
-    display.remove_global::<State>(foreign.importer_global());
-    display.create_global::<State, ZxdgImporterV2, _>(1, ImporterGlobal);
-}
-
-#[derive(Debug)]
-struct ImporterGlobal;
-
-impl GlobalDispatch2<ZxdgImporterV2, State> for ImporterGlobal {
-    fn bind(
-        &self,
-        _state: &mut State,
-        _display: &DisplayHandle,
-        _client: &Client,
-        resource: New<ZxdgImporterV2>,
-        data_init: &mut DataInit<'_, State>,
-    ) {
-        data_init.init(resource, GlobalData);
-    }
-
-    fn can_view(&self, client: &Client) -> bool {
-        unsandboxed(client)
     }
 }
 

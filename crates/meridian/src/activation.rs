@@ -5,7 +5,6 @@
 
 use std::{
     collections::VecDeque,
-    fmt::Write,
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -13,7 +12,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustix::rand::{GetRandomFlags, getrandom};
 use smithay::{
     reexports::{
         wayland_protocols::xdg::activation::v1::server::{
@@ -26,7 +24,7 @@ use smithay::{
     wayland::{Dispatch2, GlobalDispatch2},
 };
 
-use crate::{seat::serials, state::State};
+use crate::{seat::serials, security::unguessable_name, state::State};
 
 const VERSION: u32 = 1;
 const TOKEN_LIFETIME: Duration = Duration::from_secs(10);
@@ -45,21 +43,6 @@ struct Token {
     name: String,
     made: Instant,
     for_input: bool,
-}
-
-fn token_name() -> String {
-    let mut bytes = [0u8; 16];
-    let mut filled = 0;
-    while filled < bytes.len() {
-        filled += getrandom(&mut bytes[filled..], GetRandomFlags::empty())
-            .expect("the kernel's random bytes");
-    }
-    bytes
-        .iter()
-        .fold(String::with_capacity(32), |mut name, byte| {
-            let _ = write!(name, "{byte:02x}");
-            name
-        })
 }
 
 impl State {
@@ -172,7 +155,7 @@ impl Dispatch2<XdgActivationTokenV1, State> for Asking {
                 self.given.store(true, Ordering::Relaxed);
                 let serial = *self.serial.lock().expect("the token's serial");
                 let for_input = serial.is_some_and(|serial| state.for_input(resource, serial));
-                let name = token_name();
+                let name = unguessable_name();
                 let tokens = &mut state.activation.0;
                 if tokens.len() == KEPT {
                     tokens.pop_front();
