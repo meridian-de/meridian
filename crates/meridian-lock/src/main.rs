@@ -10,16 +10,19 @@ mod notifications;
 mod pam;
 mod screen;
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
-use adw::prelude::*;
+use gio::prelude::*;
 
 use crate::locker::Locker;
 
 fn main() -> glib::ExitCode {
     log();
     meridian_i18n::init();
-    let application = adw::Application::builder()
+    let application = gio::Application::builder()
         .application_id("org.meridian.Lock")
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
@@ -32,13 +35,25 @@ fn main() -> glib::ExitCode {
         None,
     );
     let locker: Rc<RefCell<Option<Rc<Locker>>>> = Rc::default();
-    let started = Rc::clone(&locker);
+    let lost = Rc::new(Cell::new(false));
+    let (started, gone) = (Rc::clone(&locker), Rc::clone(&lost));
     application.connect_startup(move |application| {
-        if !gtk4_session_lock::is_supported() {
-            tracing::warn!("the compositor does not support ext-session-lock-v1");
-        }
-        adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
-        started.replace(Some(Locker::new(application)));
+        let display = match meridian_toolkit::Display::connect() {
+            Ok(display) => display,
+            Err(error) => {
+                tracing::error!("cannot show the lock: {error}");
+                gone.set(true);
+                return;
+            }
+        };
+        let (quit, gone) = (application.downgrade(), Rc::clone(&gone));
+        display.on_lost(move || {
+            gone.set(true);
+            if let Some(application) = quit.upgrade() {
+                application.quit();
+            }
+        });
+        started.replace(Some(Locker::new(application, &display)));
         meridian_watchdog::ready();
     });
     let asked = Rc::clone(&locker);
@@ -50,7 +65,7 @@ fn main() -> glib::ExitCode {
     });
     let status = application.run();
     let failed = locker.take().map_or(0, |locker| locker.exit_status());
-    if failed == 0 {
+    if failed == 0 && !lost.get() {
         status
     } else {
         glib::ExitCode::FAILURE

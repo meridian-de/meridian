@@ -14,11 +14,13 @@ use std::{
 };
 
 use gio::{ApplicationCommandLine, ApplicationHoldGuard, prelude::*};
+use meridian_face::settings_if_installed;
+use meridian_toolkit::{App, Display};
 
 use crate::{
     idle::{Idle, Notice, Watch},
     logind::{self, Logind},
-    screen::{self, LockScreen},
+    screen::{self, Message, Screen},
 };
 
 const REFUSED: &str = "the compositor refused to lock the session";
@@ -27,7 +29,7 @@ const SUSPEND_PLUGGED_IN: &str = "idle-suspend-plugged-in";
 
 pub struct Locker {
     application: gio::Application,
-    screen: RefCell<Option<Rc<LockScreen>>>,
+    screen: RefCell<Option<App<Screen>>>,
     daemon: RefCell<Option<Daemon>>,
     waiting: RefCell<Vec<(ApplicationCommandLine, ApplicationHoldGuard)>>,
     locked: Cell<bool>,
@@ -46,7 +48,7 @@ struct Daemon {
 }
 
 impl Locker {
-    pub fn new(application: &impl IsA<gio::Application>) -> Rc<Self> {
+    pub fn new(application: &impl IsA<gio::Application>, display: &Display) -> Rc<Self> {
         let locker = Rc::new(Self {
             application: application.clone().upcast(),
             screen: RefCell::default(),
@@ -61,15 +63,20 @@ impl Locker {
             Rc::downgrade(&locker),
             Rc::downgrade(&locker),
         );
-        let screen = LockScreen::new(
-            settings_if_installed("org.gnome.desktop.interface"),
-            settings_if_installed("org.gnome.desktop.background"),
-            screen::Handlers {
-                locked: Box::new(move || with(&on_locked, Self::on_locked)),
-                ended: Box::new(move |failed| with(&on_ended, |locker| locker.on_ended(failed))),
-                blank: Box::new(move || with(&on_blank, Self::blank)),
-            },
-        );
+        let handlers = screen::Handlers {
+            locked: Box::new(move || with(&on_locked, Self::on_locked)),
+            ended: Box::new(move |failed| with(&on_ended, |locker| locker.on_ended(failed))),
+            blank: Box::new(move || with(&on_blank, Self::blank)),
+        };
+        let screen = App::new(display, |sender| {
+            Screen::new(
+                display,
+                sender,
+                settings_if_installed("org.gnome.desktop.interface"),
+                settings_if_installed("org.gnome.desktop.background"),
+                handlers,
+            )
+        });
         locker.screen.replace(Some(screen));
         locker
     }
@@ -96,13 +103,13 @@ impl Locker {
 
     fn lock(&self) {
         if let Some(screen) = self.screen.borrow().as_ref() {
-            screen.lock();
+            screen.sender().send(Message::Lock);
         }
     }
 
     fn unlock(&self) {
         if let Some(screen) = self.screen.borrow().as_ref() {
-            screen.unlock();
+            screen.sender().send(Message::Unlock);
         }
     }
 
@@ -348,9 +355,4 @@ fn with(locker: &Weak<Locker>, act: impl FnOnce(&Locker)) {
     if let Some(locker) = locker.upgrade() {
         act(&locker);
     }
-}
-
-fn settings_if_installed(schema: &str) -> Option<gio::Settings> {
-    gio::SettingsSchemaSource::default()?.lookup(schema, true)?;
-    Some(gio::Settings::new(schema))
 }

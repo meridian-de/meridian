@@ -1,127 +1,91 @@
-//! How the lock screen and the login screen look: the frosted wallpaper or
-//! the backdrop, the clock, and the password with a line for what is going
-//! on under it.
+//! How the lock screen and the login screen look: white on the backdrop,
+//! and the cards and menus on it, frosted lighter.
 
-use std::cell::{Cell, RefCell};
+use meridian_toolkit::{
+    Align, BoxShadow, Sides, Spring, View,
+    canvas::{Color, Point},
+    column, empty, overlay,
+};
 
-use adw::prelude::*;
-use meridian_i18n::gettext;
+pub use meridian_toolkit::style::LOGIN_BACKDROP as BACKDROP;
 
-const STYLE: &str = include_str!("look.css");
+pub const WHITE: Color = [1.0; 4];
+/// How much of its color text that matters less is drawn in.
+pub const DIM: f32 = 0.55;
+const CARD_RADIUS: f32 = 18.0;
+const CARD_WIDTH: f32 = 320.0;
+const ROW_RADIUS: f32 = 12.0;
 
-/// Styles every window of the display as the lock screen is.
-pub fn add_style() {
-    meridian_motion::add_timed_style(STYLE);
+pub const fn white(alpha: f32) -> Color {
+    [1.0, 1.0, 1.0, alpha]
 }
 
-/// The time and the date now, the clock as `interface` says, where it is
-/// installed.
-pub fn time_and_date(interface: Option<&gio::Settings>) -> Option<(String, String)> {
-    let now = glib::DateTime::now_local().ok()?;
-    let twelve_hour = interface.is_some_and(|interface| interface.string("clock-format") == "12h");
-    let time = now
-        .format(if twelve_hour { "%-l:%M %p" } else { "%H:%M" })
-        .unwrap_or_default();
-    let date = now.format("%A, %B %-d").unwrap_or_default();
-    Some((time.into(), date.into()))
-}
-
-/// The password field, editing `buffer`: every monitor edits the same
-/// text, whichever of them has the keyboard.
-pub fn password_entry(buffer: &gtk::PasswordEntryBuffer) -> gtk::PasswordEntry {
-    let entry = gtk::PasswordEntry::new();
-    entry.set_show_peek_icon(true);
-    entry.set_property("placeholder-text", gettext("Password"));
-    entry.add_css_class("lock-entry");
-    entry.add_css_class("shakes");
-    entry.set_halign(gtk::Align::Center);
-    if let Some(text) = entry.delegate().and_downcast::<gtk::Text>() {
-        text.set_buffer(buffer);
-    }
-    entry
-}
-
-/// Shakes the password field, or lets it be shaken again: what it was given
-/// was refused.
-pub fn refuse(entry: &gtk::PasswordEntry, refused: bool) {
-    if refused {
-        entry.add_css_class("refused");
-    } else {
-        entry.remove_css_class("refused");
+/// A shadow `y` below what casts it, `blur` wide, black at `alpha`.
+pub fn shadow(y: f32, blur: f32, alpha: f32) -> BoxShadow {
+    BoxShadow {
+        offset: Point { x: 0.0, y },
+        blur,
+        spread: 0.0,
+        color: [0.0, 0.0, 0.0, alpha],
+        inset: false,
     }
 }
 
-/// The line under the password: a hint, the spinner while it is checked,
-/// or what went wrong. It is always there, so the prompt does not jump when
-/// any of them shows up. Caps Lock on takes the hint's place.
-pub struct Feedback {
-    pub stack: gtk::Stack,
-    pub hint: gtk::Label,
-    pub spinner: adw::Spinner,
-    pub status: gtk::Label,
-    said: RefCell<String>,
-    caps_lock: Cell<bool>,
+/// The light along the top edge inside a pill or a card `radius` round,
+/// white at `alpha`: put first in an overlay over its fill.
+pub fn highlight<M>(radius: f32, alpha: f32) -> View<M> {
+    empty().radius(radius).box_shadow(BoxShadow {
+        offset: Point { x: 0.0, y: 1.0 },
+        blur: 0.0,
+        spread: 0.0,
+        color: white(alpha),
+        inset: true,
+    })
 }
 
-impl Feedback {
-    pub(crate) fn new() -> Self {
-        let stack = gtk::Stack::new();
-        stack.set_size_request(-1, 32);
-        stack.set_margin_top(6);
-        let hint = label("", "dim-label");
-        let spinner = adw::Spinner::new();
-        let status = label("", "error");
-        stack.add_child(&hint);
-        stack.add_child(&spinner);
-        stack.add_child(&status);
-        Self {
-            stack,
-            hint,
-            spinner,
-            status,
-            said: RefCell::default(),
-            caps_lock: Cell::new(false),
-        }
-    }
-
-    pub fn hint(&self, text: &str) {
-        self.said.replace(text.to_owned());
-        self.show_hint();
-    }
-
-    pub fn set_caps_lock(&self, on: bool) {
-        if self.caps_lock.replace(on) != on {
-            self.show_hint();
-        }
-    }
-
-    fn show_hint(&self) {
-        if self.caps_lock.get() {
-            self.hint.set_text(&gettext("Caps Lock is on"));
-        } else {
-            self.hint.set_text(&self.said.borrow());
-        }
-    }
+/// `content` on a frosted card, as what is playing and the notifications
+/// waiting show under the date.
+pub fn card<M>(content: View<M>) -> View<M> {
+    overlay([
+        highlight(CARD_RADIUS, 0.18),
+        content.margin(Sides {
+            top: 10.0,
+            right: 12.0,
+            bottom: 10.0,
+            left: 12.0,
+        }),
+    ])
+    .least(CARD_WIDTH + 24.0, 0.0)
+    .radius(CARD_RADIUS)
+    .fill(white(0.12))
+    .box_shadow(shadow(8.0, 24.0, 0.16))
+    .align(Align::Center, Align::Start)
+    .margin(Sides {
+        top: 24.0,
+        ..Sides::default()
+    })
 }
 
-/// A person's picture, where there is one.
-pub fn picture(path: &str) -> Option<gtk::gdk::Texture> {
-    gtk::gdk::Texture::from_filename(path).ok()
+/// `rows` in a menu on the screen, there at once and fading out as it
+/// closes, as the desktop's are.
+pub fn menu<M>(rows: Vec<View<M>>) -> View<M> {
+    overlay([
+        highlight(CARD_RADIUS, 0.18),
+        column(rows).margin(Sides::all(6.0)),
+    ])
+    .radius(CARD_RADIUS)
+    .fill(white(0.12))
+    .box_shadow(shadow(8.0, 24.0, 0.16))
+    .animate(Spring::SWIFT)
 }
 
-pub fn column(style: &str) -> gtk::Box {
-    gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(6)
-        .halign(gtk::Align::Center)
-        .css_classes([style])
-        .build()
-}
-
-pub fn label(text: &str, style: &str) -> gtk::Label {
-    let label = gtk::Label::new(Some(text));
-    label.set_justify(gtk::Justification::Center);
-    label.set_wrap(true);
-    label.add_css_class(style);
-    label
+/// `content` as a row of a menu, to fill as a flat control.
+pub fn menu_row<M>(content: View<M>) -> View<M> {
+    overlay([content.margin(Sides {
+        top: 6.0,
+        right: 12.0,
+        bottom: 6.0,
+        left: 12.0,
+    })])
+    .radius(ROW_RADIUS)
 }

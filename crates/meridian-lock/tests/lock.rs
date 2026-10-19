@@ -1016,7 +1016,7 @@ fn player(locking: &Setup) -> Service {
         .start(locking.session.session_bus().address())
 }
 
-const PLAY_PAUSE: (i32, i32) = (576, 300);
+const PLAY_PAUSE: (i32, i32) = (576, 281);
 
 #[test]
 fn what_is_playing_can_be_paused_while_locked() {
@@ -1368,7 +1368,11 @@ fn the_lock_offers_only_suspend_and_never_lets_logind_ask() {
 
 #[test]
 fn a_menu_is_there_at_once_and_fades_out() {
-    let Some(locking) = Setup::start(Session::builder()) else {
+    let Some(locking) = Setup::start(Session::builder().setting(
+        "org/gnome/desktop/interface",
+        "enable-animations",
+        "true",
+    )) else {
         return;
     };
     let mut lock = locking.lock(&[]);

@@ -9,18 +9,17 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-adw = { workspace = true, features = ["v1_6"] }
 gio = { workspace = true, features = ["v2_80"] }
 glib.workspace = true
 glib-unix.workspace = true
-gtk = { workspace = true, features = ["v4_22"] }
-gtk4-session-lock = { version = "0.4", features = ["v1_2"] }
 libc.workspace = true
 libpam-sys.workspace = true
 meridian-face.workspace = true
 meridian-i18n.workspace = true
 meridian-media.workspace = true
+meridian-toolkit.workspace = true
 meridian-watchdog.workspace = true
+tempfile.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 wayland-client.workspace = true

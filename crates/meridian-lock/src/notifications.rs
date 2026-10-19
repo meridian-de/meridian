@@ -2,40 +2,41 @@
 //! never what they say, as the shell's notification server tells for the
 //! apps that let the lock screen show theirs.
 
-use std::{
-    cell::RefCell,
-    rc::{Rc, Weak},
-};
+use std::{cell::RefCell, rc::Rc};
 
-use adw::prelude::*;
-use gio::{DBusCallFlags, DBusSignalFlags, SignalSubscription};
+use gio::{DBusCallFlags, DBusSignalFlags, SignalSubscription, prelude::*};
+use meridian_face::look::{DIM, card};
 use meridian_i18n::ngettext_f;
+use meridian_toolkit::{Align, Sender, View, column, icon, label, picture, row};
 
 const SERVER: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
 const INTERFACE: &str = "org.meridian.Notifications";
-const ICON_SIZE: i32 = 24;
+const ICON_SIZE: f32 = 24.0;
 const NO_ICON: &str = "preferences-system-notifications-symbolic";
+const NAME_WIDTH: f32 = 170.0;
+const HEADING_FONT: &str = "Adwaita Sans Bold 11";
 
-type App = (String, String, u32);
+/// An app's name, its icon (a name, a path or a URI), and how many wait.
+pub type App = (String, String, u32);
 
+/// Follows the notifications waiting while kept.
 pub struct Waiting {
-    apps: RefCell<Vec<App>>,
-    cards: RefCell<Vec<gtk::Box>>,
-    changed: RefCell<Option<SignalSubscription>>,
-    asking: RefCell<Option<glib::JoinHandle<()>>>,
+    changed: Rc<RefCell<Option<SignalSubscription>>>,
+    asking: Rc<RefCell<Option<glib::JoinHandle<()>>>>,
+    finding: glib::JoinHandle<()>,
 }
 
 impl Waiting {
-    pub fn follow() -> Rc<Self> {
-        let waiting = Rc::new(Self {
-            apps: RefCell::default(),
-            cards: RefCell::default(),
-            changed: RefCell::default(),
-            asking: RefCell::default(),
-        });
-        let weak = Rc::downgrade(&waiting);
-        glib::spawn_future_local(async move {
+    /// Tells the lock through `sender` the apps with notifications waiting
+    /// as `wrap` makes a message of them, each time they change.
+    pub fn follow<M: 'static>(sender: &Sender<M>, wrap: fn(Vec<App>) -> M) -> Self {
+        let sender = sender.clone();
+        let tell: Rc<dyn Fn(Vec<App>)> = Rc::new(move |apps| sender.send(wrap(apps)));
+        let changed = Rc::new(RefCell::new(None));
+        let asking = Rc::new(RefCell::new(None));
+        let (subscribed, asked) = (Rc::downgrade(&changed), Rc::downgrade(&asking));
+        let finding = glib::spawn_future_local(async move {
             let bus = match gio::bus_get_future(gio::BusType::Session).await {
                 Ok(bus) => bus,
                 Err(error) => {
@@ -43,12 +44,11 @@ impl Waiting {
                     return;
                 }
             };
-            let Some(waiting) = weak.upgrade() else {
+            let (Some(changed), Some(asking)) = (subscribed.upgrade(), asked.upgrade()) else {
                 return;
             };
-            let heard = Rc::downgrade(&waiting);
-            let asked = bus.clone();
-            waiting.changed.replace(Some(bus.subscribe_to_signal(
+            let (heard, again, told) = (bus.clone(), Rc::downgrade(&asking), Rc::clone(&tell));
+            changed.replace(Some(bus.subscribe_to_signal(
                 Some(SERVER),
                 Some(INTERFACE),
                 Some("Changed"),
@@ -56,122 +56,97 @@ impl Waiting {
                 None,
                 DBusSignalFlags::NONE,
                 move |_| {
-                    if let Some(waiting) = heard.upgrade() {
-                        waiting.ask(&asked);
+                    if let Some(asking) = again.upgrade() {
+                        ask(&heard, &asking, Rc::clone(&told));
                     }
                 },
             )));
-            waiting.ask(&bus);
+            ask(&bus, &asking, tell);
         });
-        waiting
-    }
-
-    /// A card for another monitor.
-    pub fn card(&self) -> gtk::Widget {
-        let card = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(8)
-            .css_classes(["lock-notifications"])
-            .halign(gtk::Align::Center)
-            .build();
-        fill(&card, &self.apps.borrow());
-        self.cards.borrow_mut().push(card.clone());
-        card.upcast()
-    }
-
-    fn ask(self: &Rc<Self>, bus: &gio::DBusConnection) {
-        let (weak, bus): (Weak<Self>, _) = (Rc::downgrade(self), bus.clone());
-        let asking = glib::spawn_future_local(async move {
-            let told = bus
-                .call_future(
-                    Some(SERVER),
-                    PATH,
-                    INTERFACE,
-                    "LockScreen",
-                    None,
-                    Some(glib::VariantTy::new("(a(ssu))").expect("a valid type")),
-                    DBusCallFlags::NONE,
-                    -1,
-                )
-                .await;
-            let apps = match told {
-                Ok(told) => told.get::<(Vec<App>,)>().map(|(apps,)| apps),
-                Err(error) => {
-                    tracing::debug!("no notifications counted: {error}");
-                    None
-                }
-            };
-            if let Some(waiting) = weak.upgrade() {
-                waiting.show(apps.unwrap_or_default());
-            }
-        });
-        if let Some(earlier) = self.asking.replace(Some(asking)) {
-            earlier.abort();
-        }
-    }
-
-    fn show(&self, apps: Vec<App>) {
-        self.apps.replace(apps);
-        let mut cards = self.cards.borrow_mut();
-        // Those of monitors gone.
-        cards.retain(|card| card.root().is_some());
-        for card in cards.iter() {
-            fill(card, &self.apps.borrow());
+        Self {
+            changed,
+            asking,
+            finding,
         }
     }
 }
 
 impl Drop for Waiting {
     fn drop(&mut self) {
+        self.finding.abort();
         if let Some(asking) = self.asking.take() {
             asking.abort();
         }
+        self.changed.take();
     }
 }
 
-fn fill(card: &gtk::Box, apps: &[App]) {
-    while let Some(row) = card.first_child() {
-        card.remove(&row);
-    }
-    card.set_visible(!apps.is_empty());
-    for (app, icon, count) in apps {
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        row.append(&icon_of(icon));
-        row.append(
-            &gtk::Label::builder()
-                .label(app)
-                .xalign(0.0)
-                .hexpand(true)
-                .ellipsize(gtk::pango::EllipsizeMode::End)
-                .max_width_chars(20)
-                .css_classes(["heading"])
-                .build(),
-        );
-        row.append(
-            &gtk::Label::builder()
-                .label(ngettext_f(
-                    "{count} notification",
-                    "{count} notifications",
-                    *count,
-                    &[("count", &count.to_string())],
-                ))
-                .css_classes(["dim-label"])
-                .build(),
-        );
-        card.append(&row);
+fn ask(
+    bus: &gio::DBusConnection,
+    asking: &RefCell<Option<glib::JoinHandle<()>>>,
+    tell: Rc<dyn Fn(Vec<App>)>,
+) {
+    let bus = bus.clone();
+    let asked = glib::spawn_future_local(async move {
+        let told = bus
+            .call_future(
+                Some(SERVER),
+                PATH,
+                INTERFACE,
+                "LockScreen",
+                None,
+                Some(glib::VariantTy::new("(a(ssu))").expect("a valid type")),
+                DBusCallFlags::NONE,
+                -1,
+            )
+            .await;
+        let apps = match told {
+            Ok(told) => told.get::<(Vec<App>,)>().map(|(apps,)| apps),
+            Err(error) => {
+                tracing::debug!("no notifications counted: {error}");
+                None
+            }
+        };
+        tell(apps.unwrap_or_default());
+    });
+    if let Some(earlier) = asking.replace(Some(asked)) {
+        earlier.abort();
     }
 }
 
-fn icon_of(icon: &str) -> gtk::Image {
-    let image = if icon.starts_with('/') || icon.contains("://") {
-        gtk::Image::from_file(
-            gio::File::for_commandline_arg(icon)
-                .path()
-                .unwrap_or_default(),
-        )
-    } else {
-        gtk::Image::from_icon_name(if icon.is_empty() { NO_ICON } else { icon })
-    };
-    image.set_pixel_size(ICON_SIZE);
-    image
+/// The card counting `apps`' notifications, while any wait.
+pub fn card_of<M: 'static>(apps: &[App]) -> Option<View<M>> {
+    if apps.is_empty() {
+        return None;
+    }
+    let rows = apps.iter().map(|(app, named, count)| {
+        row([
+            icon_of(named).align(Align::Start, Align::Center),
+            label(app)
+                .font(HEADING_FONT)
+                .ellipsize()
+                .at_most(NAME_WIDTH)
+                .expand(true, false)
+                .align(Align::Start, Align::Center),
+            label(ngettext_f(
+                "{count} notification",
+                "{count} notifications",
+                *count,
+                &[("count", &count.to_string())],
+            ))
+            .opacity(DIM)
+            .align(Align::End, Align::Center),
+        ])
+        .spacing(12.0)
+    });
+    Some(card(column(rows).spacing(8.0)))
+}
+
+fn icon_of<M>(named: &str) -> View<M> {
+    if (named.starts_with('/') || named.contains("://"))
+        && let Some(path) = gio::File::for_commandline_arg(named).path()
+    {
+        return picture(path).least(ICON_SIZE, ICON_SIZE);
+    }
+    icon(if named.is_empty() { NO_ICON } else { named }, ICON_SIZE)
 }

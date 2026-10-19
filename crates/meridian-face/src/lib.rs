@@ -4,464 +4,758 @@
 //! corner the battery, the desktop to start where there is a choice, the
 //! on-screen keys and the power. All of it rises above the on-screen keys
 //! while they are docked on its monitor. Lock surfaces have nothing a
-//! popover could be put on, so the menus open on the screen itself.
+//! popover could be put on, so the menus open on the screen itself, each
+//! on the monitor it was opened on.
 
 mod battery;
-mod keyboard;
 pub mod look;
 
-use adw::prelude::*;
-use meridian_i18n::gettext;
-use meridian_motion::{Fade, Spring};
+use std::{path::PathBuf, rc::Rc, time::Duration};
 
-use crate::look::{Feedback, column, label};
-pub use crate::{battery::Battery, keyboard::Keyboard};
+use gio::prelude::*;
+use meridian_control::{Follower, Keys, Layouts};
+use meridian_i18n::gettext;
+use meridian_toolkit::{
+    Align, Display, Keysym, Output, Paint, Secret, Sender, Sides, Spring, Timer, View, avatar,
+    canvas::{DropShadow, Point},
+    column, empty, icon, label, overlay, radio, row, secret_entry, spinner, stack,
+    style::Style,
+};
+
+pub use crate::battery::Level;
+use crate::{
+    battery::Battery,
+    look::{BACKDROP, DIM, WHITE, menu, menu_row, white},
+};
 
 const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
 const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
+const TOP_MARGIN: f32 = 72.0;
+const BOTTOM_MARGIN: f32 = 56.0;
+const SPACING: f32 = 6.0;
+const AVATAR: f32 = 108.0;
+const ENTRY: [f32; 2] = [308.0, 40.0];
+const ENTRY_SIDE: f32 = 14.0;
+const LAYOUT: f32 = 40.0;
+const LAYOUT_GAP: f32 = 8.0;
+/// The line under the password, always as tall, so that the prompt does
+/// not jump when something shows on it.
+const LINE: f32 = 32.0;
 const MENU_GAP: f32 = 8.0;
 /// How far the corner keeps from the monitor's edges.
-const CORNER_MARGIN: i32 = 24;
+const CORNER_MARGIN: f32 = 24.0;
+const ROUND: f32 = 34.0;
+const ICON: f32 = 16.0;
+const CLOCK_FONT: &str = "Adwaita Sans Light 96px #tnum=1";
+const DATE_FONT: &str = "Adwaita Sans Medium 20px";
+const NAME_FONT: &str = "Adwaita Sans Bold 15";
+const LAYOUT_FONT: &str = "Adwaita Sans Semibold 11";
+const BATTERY_FONT: &str = "Adwaita Sans 11 #tnum=1";
+const PEEK: f32 = 0.7;
+const CAPS_LOCK: f32 = 0.3;
 
 /// What the power button offers. The login screen offers it all, logind
 /// asking for a password where it must. The lock offers only Suspend, and
 /// never lets logind ask, since nothing could show above the lock.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Power {
     All,
     Suspend,
 }
 
+/// One of the power button's actions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leave {
+    Suspend,
+    Restart,
+    PowerOff,
+}
+
+impl Leave {
+    fn method(self) -> &'static str {
+        match self {
+            Self::Suspend => "Suspend",
+            Self::Restart => "Reboot",
+            Self::PowerOff => "PowerOff",
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            Self::Suspend => gettext("Suspend"),
+            Self::Restart => gettext("Restart"),
+            Self::PowerOff => gettext("Power Off"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Menu {
+    Layouts,
+    Desktops,
+    Power,
+}
+
+#[derive(Hash)]
+enum Part {
+    Backdrop,
+    Picture,
+    Content,
+    Layouts,
+    Corner,
+    Curtain,
+    Menu,
+}
+
+/// What the line under the password says: the hint, a spinner while what
+/// was typed is checked, or what went wrong.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Line {
+    Hint,
+    Busy,
+    Status(String),
+}
+
+/// What the face and what it follows tell it. Those the face does not take
+/// itself, it hands back to the program.
+#[derive(Clone)]
+pub enum Said {
+    Tick,
+    Typed(Secret),
+    /// Enter in the password.
+    Submitted,
+    Reveal,
+    /// A menu's button pressed on the output of that name.
+    Toggle {
+        output: String,
+        menu: Menu,
+    },
+    Layout(usize),
+    Desktop(usize),
+    Leave(Leave),
+    /// logind would not, for this.
+    Refused(String),
+    /// The on-screen keys' button.
+    Keys,
+    /// The name pressed.
+    Person,
+    Escape {
+        output: String,
+        pressed: bool,
+    },
+    CapsLock(bool),
+    Layouts(Layouts),
+    OnScreenKeys(Keys),
+    Battery(Option<Level>),
+}
+
+/// What a program puts on the face besides what is always on it.
+pub struct Parts<M> {
+    /// Over the backdrop, under everything else.
+    pub backdrop: Option<View<M>>,
+    /// Under the date.
+    pub cards: Vec<View<M>>,
+    /// Who else can log in, shown in place of the prompt while
+    /// `showing_people`.
+    pub people: Option<View<M>>,
+    pub showing_people: bool,
+    /// Black over it all, drawn while true and fading as it changes.
+    pub curtain: Option<bool>,
+}
+
+impl<M> Default for Parts<M> {
+    fn default() -> Self {
+        Self {
+            backdrop: None,
+            cards: Vec::new(),
+            people: None,
+            showing_people: false,
+            curtain: None,
+        }
+    }
+}
+
+/// The face's state, one for every monitor: they share the password, so
+/// whichever has the keyboard takes the typing. It follows the clock, the
+/// keyboard's layouts, the on-screen keys and the battery while it is kept.
 pub struct Face {
-    pub window: gtk::Window,
-    /// The face over what shows behind it, its child.
-    pub layers: gtk::Overlay,
-    pub content: gtk::CenterBox,
-    pub top: gtk::Box,
-    pub clock: gtk::Label,
-    pub date: gtk::Label,
-    pub prompt: gtk::Box,
-    pub avatar: adw::Avatar,
-    pub name: gtk::Label,
-    /// The name, which picks someone else on the login screen.
-    pub person: gtk::Button,
-    pub entry: gtk::PasswordEntry,
-    pub feedback: Feedback,
-    layout: LayoutSwitch,
-    pub corner: Corner,
-    connector: Option<String>,
+    power: Power,
+    tell: Rc<dyn Fn(Said)>,
+    interface: Option<gio::Settings>,
+    time: (String, String),
+    pub name: String,
+    pub picture: Option<PathBuf>,
+    /// The name picks someone else.
+    pub pickable: bool,
+    pub password: Secret,
+    pub placeholder: String,
+    /// What is typed shows as dots, which a peek reveals.
+    pub secret: bool,
+    revealed: bool,
+    refusals: u32,
+    pub line: Line,
+    pub hint: String,
+    caps_lock: bool,
+    /// The password takes nothing for now.
+    pub waiting: bool,
+    menu: Option<(String, Menu)>,
+    layouts: Layouts,
+    keys: Keys,
+    battery: Option<Level>,
+    /// The desktops to start, and the one picked.
+    pub desktops: Vec<String>,
+    pub desktop: usize,
+    _clock: Timer,
+    _keyboard: Option<Follower>,
+    _battery: Battery,
 }
 
 impl Face {
-    /// A window with the face for `monitor`, the password editing
-    /// `password`.
-    pub fn new(
-        password: &gtk::PasswordEntryBuffer,
+    /// A face with `power` in its corner, telling the component what it
+    /// follows through `sender` as `wrap` makes messages of it. The
+    /// component tells it Caps Lock as `display` does, and hands it all it
+    /// is told this way.
+    pub fn new<M: Clone + 'static>(
         power: Power,
-        monitor: &gtk::gdk::Monitor,
+        display: &Display,
+        sender: &Sender<M>,
+        wrap: fn(Said) -> M,
     ) -> Self {
-        let window = gtk::Window::new();
-        window.add_css_class("lock-screen");
-        let top = column("lock-top");
-        let clock = label("", "lock-clock");
-        let date = label("", "lock-date");
-        top.append(&clock);
-        top.append(&date);
-
-        let prompt = column("lock-prompt");
-        let avatar = adw::Avatar::new(108, None, true);
-        prompt.append(&avatar);
-        let name = label("", "title-3");
-        let person = gtk::Button::builder()
-            .child(&name)
-            .css_classes(["flat"])
-            .halign(gtk::Align::Center)
-            .can_target(false)
-            .focusable(false)
-            .build();
-        person.set_margin_bottom(4);
-        prompt.append(&person);
-        let entry = look::password_entry(password);
-        let layers = gtk::Overlay::new();
-        let layout = LayoutSwitch::new(&layers);
-        // The password stays in the middle, the layout beside it.
-        let typing = gtk::CenterBox::builder()
-            .center_widget(&entry)
-            .end_widget(&layout.button)
-            .build();
-        prompt.append(&typing);
-        let feedback = Feedback::new();
-        prompt.append(&feedback.stack);
-
-        let content = gtk::CenterBox::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .start_widget(&top)
-            .build();
-        layers.set_child(Some(&gtk::Box::new(gtk::Orientation::Vertical, 0)));
-        layers.add_overlay(&content);
-        layers.add_overlay(&layout.list);
-        let corner = Corner::new(power, &feedback);
-        layers.add_overlay(&corner.widget);
-        window.set_child(Some(&layers));
-
-        let face = Self {
-            window,
-            layers,
-            content,
-            top,
-            clock,
-            date,
-            prompt,
-            avatar,
-            name,
-            person,
-            entry,
-            feedback,
-            layout,
-            corner,
-            connector: monitor.connector().map(Into::into),
-        };
-        face.open_one_menu_at_a_time();
-        face.set_bottom(&face.prompt);
-        face
+        let told = sender.clone();
+        let tell: Rc<dyn Fn(Said)> = Rc::new(move |said| told.send(wrap(said)));
+        let interface = settings_if_installed("org.gnome.desktop.interface");
+        let keyboard = Rc::clone(&tell);
+        let battery = Rc::clone(&tell);
+        Self {
+            power,
+            time: time_and_date(interface.as_ref()).unwrap_or_default(),
+            interface,
+            name: String::new(),
+            picture: None,
+            pickable: false,
+            password: Secret::default(),
+            placeholder: gettext("Password"),
+            secret: true,
+            revealed: false,
+            refusals: 0,
+            line: Line::Hint,
+            hint: String::new(),
+            caps_lock: display.caps_lock(),
+            waiting: false,
+            menu: None,
+            layouts: Layouts::default(),
+            keys: Keys::default(),
+            battery: None,
+            desktops: Vec::new(),
+            desktop: 0,
+            _clock: sender.every(Duration::from_secs(1), wrap(Said::Tick)),
+            _keyboard: meridian_control::follow(
+                &["keyboard-layout", "on-screen-keyboard"],
+                move |told| {
+                    if told["event"] == "keyboard-layout" {
+                        keyboard(Said::Layouts(Layouts::told(told)));
+                    } else if told["event"] == "on-screen-keyboard" {
+                        keyboard(Said::OnScreenKeys(Keys::told(told)));
+                    }
+                },
+            ),
+            _battery: Battery::follow(move |level| battery(Said::Battery(level))),
+            tell,
+        }
     }
 
-    fn open_one_menu_at_a_time(&self) {
-        let toggles = [
-            self.layout.button.clone(),
-            self.corner.desktop.clone(),
-            self.corner.power.clone(),
-        ];
-        for (index, button) in toggles.iter().enumerate() {
-            let (toggles, entry) = (toggles.clone(), self.entry.clone());
-            let layout_menu = self.layout.menu.clone();
-            let (corner_menu, pages) = (self.corner.menu.clone(), self.corner.pages.clone());
-            button.connect_toggled(move |button| {
-                if button.is_active() {
-                    for (other, toggle) in toggles.iter().enumerate() {
-                        if other != index {
-                            toggle.set_active(false);
-                        }
-                    }
-                    match index {
-                        0 => layout_menu.show(true),
-                        1 => pages.set_visible_child_name("desktops"),
-                        _ => pages.set_visible_child_name("power"),
-                    }
-                    if index > 0 {
-                        corner_menu.show(true);
-                    }
+    /// Takes what the face said or was told; hands back what is for the
+    /// program: the password submitted, the name pressed, Escape with no
+    /// menu to close.
+    pub fn update(&mut self, said: Said) -> Option<Said> {
+        match said {
+            Said::Tick => {
+                if let Some(now) = time_and_date(self.interface.as_ref()) {
+                    self.time = now;
+                }
+            }
+            Said::Typed(text) => self.password = text,
+            Said::Reveal => self.revealed = !self.revealed,
+            Said::Toggle { output, menu } => {
+                let open = self.menu.as_ref() == Some(&(output.clone(), menu));
+                self.menu = (!open).then_some((output, menu));
+            }
+            Said::Layout(index) => {
+                self.menu = None;
+                meridian_control::switch_layout(index + 1);
+            }
+            Said::Desktop(index) => {
+                self.menu = None;
+                self.desktop = index;
+            }
+            Said::Leave(leave) => {
+                self.menu = None;
+                ask_logind(leave, self.power, Rc::clone(&self.tell));
+            }
+            Said::Refused(text) => self.line = Line::Status(text),
+            Said::Keys => meridian_control::tell("on-screen-keyboard toggle"),
+            Said::Escape { output, pressed } => {
+                if pressed && self.menu.as_ref().is_some_and(|(on, _)| *on == output) {
+                    self.menu = None;
                 } else {
-                    if index == 0 {
-                        layout_menu.show(false);
-                    } else if !toggles[1].is_active() && !toggles[2].is_active() {
-                        corner_menu.show(false);
-                    }
-                    if toggles.iter().all(|toggle| !toggle.is_active()) {
-                        entry.grab_focus();
-                    }
+                    return Some(Said::Escape { output, pressed });
                 }
-            });
+            }
+            Said::CapsLock(on) => self.caps_lock = on,
+            Said::Layouts(layouts) => self.layouts = layouts,
+            Said::OnScreenKeys(keys) => self.keys = keys,
+            Said::Battery(level) => self.battery = level,
+            Said::Submitted | Said::Person => return Some(said),
         }
+        None
     }
 
-    /// Puts `bottom` at the foot of the face, in place of the prompt.
-    pub fn set_bottom(&self, bottom: &impl IsA<gtk::Widget>) {
-        if let Some(earlier) = self.content.end_widget() {
-            earlier.remove_css_class("lock-bottom");
-        }
-        bottom.add_css_class("lock-bottom");
-        bottom.set_valign(gtk::Align::End);
-        self.content.set_end_widget(Some(bottom));
+    /// Shakes the password: what it held was refused.
+    pub fn refuse(&mut self) {
+        self.refusals = self.refusals.wrapping_add(1);
     }
 
-    /// Closes the menu open, if one is.
-    pub fn close_menu(&self) -> bool {
-        let toggles = [
-            &self.layout.button,
-            &self.corner.desktop,
-            &self.corner.power,
-        ];
-        let open = toggles.iter().any(|toggle| toggle.is_active());
-        for toggle in toggles {
-            toggle.set_active(false);
-        }
-        open
+    pub fn close_menu(&mut self) {
+        self.menu = None;
     }
 
-    pub fn show_time(&self, (time, date): &(String, String)) {
-        self.clock.set_text(time);
-        self.date.set_text(date);
-    }
-
-    /// The layout in use beside the password, the others in its menu, and
-    /// whether Caps Lock is on under it.
-    pub fn show_keyboard(&self, keyboard: &Keyboard) {
-        self.feedback.set_caps_lock(keyboard.caps_lock());
-        self.show_keys(&keyboard.keys());
-        let layouts = keyboard.layouts();
-        let LayoutSwitch {
-            button, name, list, ..
-        } = &self.layout;
-        button.set_visible(layouts.names.len() > 1);
-        let shown = layouts.active.saturating_sub(1);
-        name.set_text(layouts.short.get(shown).map_or("", String::as_str));
-        button.set_tooltip_text(layouts.names.get(shown).map(String::as_str));
-        while let Some(row) = list.first_child() {
-            list.remove(&row);
-        }
-        let mut group: Option<gtk::CheckButton> = None;
-        for (index, name) in layouts.names.iter().enumerate() {
-            let check = gtk::CheckButton::builder()
-                .label(name)
-                .active(index == shown)
-                .build();
-            check.set_group(group.as_ref());
-            group.get_or_insert_with(|| check.clone());
-            let opened = button.clone();
-            check.connect_toggled(move |check| {
-                if check.is_active() {
-                    meridian_control::switch_layout(index + 1);
-                    opened.set_active(false);
-                }
-            });
-            list.append(&check);
-        }
-    }
-
-    fn show_keys(&self, keys: &meridian_control::Keys) {
-        self.corner.keys.set_visible(keys.available);
-        let height = if keys.output.is_some() && keys.output == self.connector {
-            keys.height.max(0)
+    /// The face on `output`, in `style`, with `parts` on it; what it says
+    /// going to the component as `wrap` makes messages of it.
+    pub fn view<M: Clone + 'static>(
+        &self,
+        style: &Style,
+        output: &Output,
+        wrap: fn(Said) -> M,
+        parts: Parts<M>,
+    ) -> View<M> {
+        let lift = if self.keys.output.as_deref() == Some(output.name.as_str()) {
+            self.keys.height.max(0) as f32
         } else {
-            0
+            0.0
         };
-        self.content.set_margin_bottom(height);
-        self.corner.widget.set_margin_bottom(CORNER_MARGIN + height);
-    }
-
-    pub fn show_battery(&self, battery: &Battery) {
-        let Corner {
-            battery: shown,
-            battery_icon,
-            battery_level,
-            ..
-        } = &self.corner;
-        let level = battery.level();
-        shown.set_visible(level.is_some());
-        if let Some(level) = level {
-            battery_icon.set_icon_name(Some(&level.icon));
-            battery_level.set_text(&format!("{} %", level.percentage.round()));
-        }
-    }
-}
-
-struct LayoutSwitch {
-    button: gtk::ToggleButton,
-    name: gtk::Label,
-    list: gtk::Box,
-    menu: Menu,
-}
-
-impl LayoutSwitch {
-    fn new(layers: &gtk::Overlay) -> Self {
-        let name = gtk::Label::builder().width_chars(2).xalign(0.5).build();
-        let button = gtk::ToggleButton::builder()
-            .child(&name)
-            .valign(gtk::Align::Center)
-            .visible(false)
-            .css_classes(["lock-layout"])
-            .build();
-        button.set_margin_start(8);
-        let list = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .css_classes(["lock-menu"])
-            .build();
-        let menu = Menu::new(&list);
-        let (above, under) = (list.clone(), button.clone());
-        layers.connect_get_child_position(move |layers, child| {
-            if child != above.upcast_ref::<gtk::Widget>() {
-                return None;
-            }
-            let bounds = under.compute_bounds(layers)?;
-            let (_, natural) = child.preferred_size();
-            let (width, height) = (natural.width(), natural.height());
-            let x = bounds.x() + (bounds.width() - width as f32) / 2.0;
-            let y = bounds.y() - height as f32 - MENU_GAP;
-            Some(gtk::gdk::Rectangle::new(
-                x.max(0.0) as i32,
-                y.max(0.0) as i32,
-                width,
-                height,
-            ))
-        });
-        Self {
-            button,
-            name,
-            list,
-            menu,
-        }
-    }
-}
-
-/// The corner: the battery, the desktop to start and the power, and the
-/// menu the last two open above them.
-pub struct Corner {
-    widget: gtk::Box,
-    menu: Menu,
-    pages: gtk::Stack,
-    battery: gtk::Box,
-    battery_icon: gtk::Image,
-    battery_level: gtk::Label,
-    pub desktops: gtk::Box,
-    pub desktop: gtk::ToggleButton,
-    pub desktop_name: gtk::Label,
-    keys: gtk::Button,
-    power: gtk::ToggleButton,
-}
-
-impl Corner {
-    fn new(power: Power, feedback: &Feedback) -> Self {
-        let battery_icon = gtk::Image::new();
-        let battery_level = gtk::Label::new(None);
-        let battery = gtk::Box::builder()
-            .spacing(4)
-            .valign(gtk::Align::Center)
-            .visible(false)
-            .css_classes(["lock-battery"])
-            .build();
-        battery.append(&battery_icon);
-        battery.append(&battery_level);
-        battery.set_margin_end(4);
-        let desktops = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let desktop_name = gtk::Label::new(None);
-        let desktop_shown = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        desktop_shown.append(&desktop_name);
-        desktop_shown.append(&gtk::Image::from_icon_name("pan-up-symbolic"));
-        let desktop = gtk::ToggleButton::builder()
-            .child(&desktop_shown)
-            .tooltip_text(gettext("Desktop"))
-            .visible(false)
-            .css_classes(["flat", "lock-desktop"])
-            .build();
-        let keys = gtk::Button::builder()
-            .icon_name("input-keyboard-symbolic")
-            .tooltip_text(gettext("On-Screen Keyboard"))
-            .visible(false)
-            .focus_on_click(false)
-            .css_classes(["circular", "flat"])
-            .build();
-        keys.connect_clicked(|_| meridian_control::tell("on-screen-keyboard toggle"));
-        let power_button = gtk::ToggleButton::builder()
-            .icon_name("system-shutdown-symbolic")
-            .tooltip_text(match power {
-                Power::All => gettext("Power Off, Restart or Suspend"),
-                Power::Suspend => gettext("Suspend"),
+        let open = self
+            .menu
+            .as_ref()
+            .filter(|(on, _)| *on == output.name)
+            .map(|(_, menu)| *menu);
+        let prompt = self.prompt(style, output, open, wrap);
+        let bottom = match parts.people {
+            Some(people) => stack(parts.showing_people, [prompt.key(false), people.key(true)])
+                .crossfade(Spring::QUICK),
+            None => prompt,
+        };
+        let mut layers = vec![empty().fill(BACKDROP).key(Part::Backdrop)];
+        layers.extend(parts.backdrop.map(|backdrop| backdrop.key(Part::Picture)));
+        // The prompt keeps to the foot, and goes below the top where there
+        // is not room for both.
+        layers.push(
+            column([
+                self.top(parts.cards).align(Align::Center, Align::Start),
+                empty().expand(false, true),
+                bottom.align(Align::Center, Align::End),
+            ])
+            .margin(Sides {
+                top: TOP_MARGIN,
+                bottom: BOTTOM_MARGIN + lift,
+                ..Sides::default()
             })
-            .css_classes(["circular", "flat"])
-            .build();
-        let pages = gtk::Stack::builder()
-            .vhomogeneous(false)
-            .hhomogeneous(false)
-            .halign(gtk::Align::End)
-            .css_classes(["lock-menu"])
-            .build();
-        pages.add_named(&desktops, Some("desktops"));
-        pages.add_named(&power_menu(power, feedback, &power_button), Some("power"));
-        let menu = Menu::new(&pages);
-        let buttons = gtk::Box::builder()
-            .spacing(8)
-            .halign(gtk::Align::End)
-            .build();
-        buttons.append(&battery);
-        buttons.append(&desktop);
-        buttons.append(&keys);
-        buttons.append(&power_button);
-        let widget = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(8)
-            .halign(gtk::Align::End)
-            .valign(gtk::Align::End)
-            .margin_end(CORNER_MARGIN)
-            .margin_bottom(CORNER_MARGIN)
-            .build();
-        widget.append(&pages);
-        widget.append(&buttons);
-        Self {
-            widget,
-            menu,
-            pages,
-            battery,
-            battery_icon,
-            battery_level,
-            desktops,
-            desktop,
-            desktop_name,
-            keys,
-            power: power_button,
+            .key(Part::Content),
+        );
+        if open == Some(Menu::Layouts) {
+            layers.push(self.layouts_menu(style, wrap, lift).key(Part::Layouts));
         }
-    }
-}
-
-#[derive(Clone)]
-struct Menu {
-    widget: gtk::Widget,
-    fade: Fade,
-}
-
-impl Menu {
-    fn new(widget: &impl IsA<gtk::Widget>) -> Self {
-        widget.set_visible(false);
-        Self {
-            widget: widget.clone().upcast(),
-            fade: Fade::new(widget),
+        if let Some(menu) = self.corner_menu(style, open, wrap, lift) {
+            layers.push(menu.key(Part::Menu));
         }
+        layers.push(
+            self.corner(style, output, open, wrap, lift)
+                .key(Part::Corner),
+        );
+        if let Some(drawn) = parts.curtain {
+            layers.push(
+                empty()
+                    .fill([0.0, 0.0, 0.0, 1.0])
+                    .opacity(if drawn { 1.0 } else { 0.0 })
+                    .animate(Spring::SMOOTH)
+                    .key(Part::Curtain),
+            );
+        }
+        let output = output.name.clone();
+        overlay(layers).foreground(WHITE).on_key(move |struck| {
+            (struck.keysym == Keysym::Escape && !struck.repeat).then(|| {
+                wrap(Said::Escape {
+                    output: output.clone(),
+                    pressed: struck.pressed,
+                })
+            })
+        })
     }
 
-    fn show(&self, shown: bool) {
-        if shown {
-            self.widget.set_visible(true);
-            self.fade.set(true);
-            return;
-        }
-        let widget = self.widget.downgrade();
-        self.fade.to(false, Spring::SWIFT, move || {
-            if let Some(widget) = widget.upgrade() {
-                widget.set_visible(false);
-            }
+    fn top<M>(&self, cards: Vec<View<M>>) -> View<M> {
+        let shadowed = |text: &str, font: &str, y: f32, blur: f32, alpha: f32| {
+            label(text)
+                .font(font)
+                .align(Align::Center, Align::Start)
+                .drop_shadow(DropShadow {
+                    offset: Point { x: 0.0, y },
+                    blur,
+                    color: [0.0, 0.0, 0.0, alpha],
+                })
+        };
+        let (time, date) = &self.time;
+        let mut top = vec![
+            shadowed(time, CLOCK_FONT, 2.0, 12.0, 0.25),
+            shadowed(date, DATE_FONT, 1.0, 6.0, 0.3),
+        ];
+        top.extend(cards);
+        column(top).spacing(SPACING)
+    }
+
+    fn prompt<M: Clone + 'static>(
+        &self,
+        style: &Style,
+        output: &Output,
+        open: Option<Menu>,
+        wrap: fn(Said) -> M,
+    ) -> View<M> {
+        let name = overlay([label(&self.name)
+            .font(NAME_FONT)
+            .align(Align::Center, Align::Center)
+            .margin(Sides {
+                top: 5.0,
+                right: 10.0,
+                bottom: 5.0,
+                left: 10.0,
+            })])
+        .least(0.0, ROUND)
+        .radius(6.0)
+        .align(Align::Center, Align::Start)
+        .margin(Sides {
+            bottom: 4.0,
+            ..Sides::default()
         });
-    }
-}
-
-fn power_menu(power: Power, feedback: &Feedback, opened: &gtk::ToggleButton) -> gtk::Box {
-    let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    let mut actions = vec![(gettext("Suspend"), "Suspend")];
-    if matches!(power, Power::All) {
-        actions.push((gettext("Restart"), "Reboot"));
-        actions.push((gettext("Power Off"), "PowerOff"));
-    }
-    for (label, method) in actions {
-        let button = gtk::Button::builder()
-            .label(label)
-            .css_classes(["flat"])
-            .build();
-        let (stack, status) = (feedback.stack.clone(), feedback.status.clone());
-        let opened = opened.clone();
-        button.connect_clicked(move |_| {
-            opened.set_active(false);
-            let (stack, status) = (stack.clone(), status.clone());
-            ask_logind(method, power, move |refused| {
-                status.set_text(&refused);
-                stack.set_visible_child(&status);
+        let name = if self.pickable {
+            name.flat_control(style)
+                .on_press(wrap(Said::Person))
+                .focusable(false)
+        } else {
+            name
+        };
+        let password = self.password_field(wrap);
+        let typing = if self.layouts.names.len() > 1 {
+            let shown = self.layouts.active.saturating_sub(1);
+            let short = self.layouts.short.get(shown).map_or("", String::as_str);
+            let checked = white(0.18);
+            let button = overlay([label(short)
+                .font(LAYOUT_FONT)
+                .align(Align::Center, Align::Center)])
+            .least(LAYOUT, LAYOUT)
+            .radius(LAYOUT / 2.0)
+            .fill(if open == Some(Menu::Layouts) {
+                checked
+            } else {
+                white(0.1)
+            })
+            .hovered_fill(checked)
+            .pressed_fill(checked)
+            .on_press(wrap(Said::Toggle {
+                output: output.name.clone(),
+                menu: Menu::Layouts,
+            }))
+            .focusable(false)
+            .align(Align::Start, Align::Center)
+            .margin(Sides {
+                left: LAYOUT_GAP,
+                ..Sides::default()
             });
+            // As wide on the other side, so that the password stays in the
+            // middle.
+            row([empty().least(LAYOUT + LAYOUT_GAP, 0.0), password, button])
+        } else {
+            password
+        };
+        let hint = if self.caps_lock {
+            gettext("Caps Lock is on")
+        } else {
+            self.hint.clone()
+        };
+        let (shown, status) = match &self.line {
+            Line::Hint => (0, ""),
+            Line::Busy => (1, ""),
+            Line::Status(status) => (2, status.as_str()),
+        };
+        let line = stack(
+            shown,
+            [
+                label(hint)
+                    .wrap()
+                    .opacity(DIM)
+                    .align(Align::Center, Align::Center)
+                    .key(0),
+                spinner().key(1),
+                label(status)
+                    .wrap()
+                    .color(style.error.color)
+                    .align(Align::Center, Align::Center)
+                    .key(2),
+            ],
+        )
+        .least(0.0, LINE)
+        .margin(Sides {
+            top: SPACING,
+            ..Sides::default()
         });
-        list.append(&button);
+        column([
+            avatar(AVATAR, &self.name, self.picture.as_deref()),
+            name,
+            typing.align(Align::Center, Align::Start),
+            line,
+        ])
+        .spacing(SPACING)
     }
-    list
+
+    fn password_field<M: Clone + 'static>(&self, wrap: fn(Said) -> M) -> View<M> {
+        let revealed = self.revealed || !self.secret;
+        let mut inside = vec![
+            secret_entry(&self.password)
+                .placeholder(&self.placeholder)
+                .revealed(revealed)
+                .on_secret_input(move |text| wrap(Said::Typed(text)))
+                .on_submit(wrap(Said::Submitted))
+                .autofocus()
+                .expand(true, false)
+                .align(Align::Fill, Align::Center),
+        ];
+        if self.secret && self.caps_lock && !self.waiting {
+            inside.push(
+                icon("caps-lock-symbolic", ICON)
+                    .opacity(CAPS_LOCK)
+                    .align(Align::Center, Align::Center),
+            );
+        }
+        if self.secret {
+            let peek = if revealed {
+                "view-conceal-symbolic"
+            } else {
+                "view-reveal-symbolic"
+            };
+            inside.push(
+                icon(peek, ICON)
+                    .opacity(PEEK)
+                    .accessible_name(gettext("Show Text"))
+                    .toggled(revealed)
+                    .on_press(wrap(Said::Reveal))
+                    .focusable(false)
+                    .align(Align::Center, Align::Center),
+            );
+        }
+        let radius = ENTRY[1] / 2.0;
+        overlay([
+            look::highlight(radius, 0.2),
+            row(inside).spacing(SPACING).margin(Sides {
+                right: ENTRY_SIDE,
+                left: ENTRY_SIDE,
+                ..Sides::default()
+            }),
+        ])
+        .least(ENTRY[0], ENTRY[1])
+        .radius(radius)
+        .fill(white(0.14))
+        .focused_fill(white(0.2))
+        .focus_within()
+        .box_shadow(look::shadow(4.0, 16.0, 0.18))
+        .refused(self.refusals)
+        .sensitive(!self.waiting)
+    }
+
+    fn layouts_menu<M: Clone + 'static>(
+        &self,
+        style: &Style,
+        wrap: fn(Said) -> M,
+        lift: f32,
+    ) -> View<M> {
+        let shown = self.layouts.active.saturating_sub(1);
+        let rows = self.layouts.names.iter().enumerate().map(|(index, name)| {
+            menu_row(
+                row([
+                    radio(style, index == shown),
+                    label(name).align(Align::Start, Align::Center),
+                ])
+                .spacing(4.0),
+            )
+            .flat_control(style)
+            .on_press(wrap(Said::Layout(index)))
+        });
+        // Centered on the layout's button, which is beside the password,
+        // which is in the middle.
+        let middle = ENTRY[0] / 2.0 + LAYOUT_GAP + LAYOUT / 2.0;
+        menu(rows.collect())
+            .align(Align::Center, Align::End)
+            .margin(Sides {
+                left: 2.0 * middle,
+                bottom: BOTTOM_MARGIN + lift + LINE + 2.0 * SPACING + ENTRY[1] + MENU_GAP,
+                ..Sides::default()
+            })
+    }
+
+    fn corner<M: Clone + 'static>(
+        &self,
+        style: &Style,
+        output: &Output,
+        open: Option<Menu>,
+        wrap: fn(Said) -> M,
+        lift: f32,
+    ) -> View<M> {
+        let toggle = |menu: Menu| {
+            wrap(Said::Toggle {
+                output: output.name.clone(),
+                menu,
+            })
+        };
+        let checked = |view: View<M>, menu: Menu| {
+            if open == Some(menu) {
+                view.fill(Paint::Current(style.controls(false).fill))
+            } else {
+                view
+            }
+        };
+        let mut buttons = Vec::new();
+        if let Some(level) = &self.battery {
+            buttons.push(
+                row([
+                    icon(&level.icon, ICON).align(Align::Center, Align::Center),
+                    label(format!("{} %", level.percentage.round()))
+                        .font(BATTERY_FONT)
+                        .align(Align::Start, Align::Center),
+                ])
+                .spacing(4.0)
+                .align(Align::Start, Align::Center)
+                .margin(Sides {
+                    right: 4.0,
+                    ..Sides::default()
+                }),
+            );
+        }
+        if self.desktops.len() > 1 {
+            let name = self.desktops.get(self.desktop).map_or("", String::as_str);
+            let desktop = overlay([row([
+                label(name).align(Align::Start, Align::Center),
+                icon("pan-up-symbolic", ICON).align(Align::Center, Align::Center),
+            ])
+            .spacing(SPACING)
+            .margin(Sides {
+                right: 12.0,
+                left: 12.0,
+                ..Sides::default()
+            })])
+            .least(0.0, 32.0)
+            .radius(16.0)
+            .flat_control(style)
+            .on_press(toggle(Menu::Desktops))
+            .focusable(false)
+            .align(Align::Start, Align::Center);
+            buttons.push(checked(desktop, Menu::Desktops));
+        }
+        if self.keys.available {
+            buttons.push(round(style, "input-keyboard-symbolic").on_press(wrap(Said::Keys)));
+        }
+        buttons.push(checked(
+            round(style, "system-shutdown-symbolic").on_press(toggle(Menu::Power)),
+            Menu::Power,
+        ));
+        row(buttons)
+            .spacing(8.0)
+            .align(Align::End, Align::End)
+            .margin(Sides {
+                right: CORNER_MARGIN,
+                bottom: CORNER_MARGIN + lift,
+                ..Sides::default()
+            })
+    }
+
+    fn corner_menu<M: Clone + 'static>(
+        &self,
+        style: &Style,
+        open: Option<Menu>,
+        wrap: fn(Said) -> M,
+        lift: f32,
+    ) -> Option<View<M>> {
+        let menu = match open {
+            Some(Menu::Desktops) => Some(menu(
+                self.desktops
+                    .iter()
+                    .enumerate()
+                    .map(|(index, name)| {
+                        menu_row(
+                            row([
+                                radio(style, index == self.desktop),
+                                label(name).align(Align::Start, Align::Center),
+                            ])
+                            .spacing(4.0),
+                        )
+                        .flat_control(style)
+                        .on_press(wrap(Said::Desktop(index)))
+                    })
+                    .collect(),
+            )),
+            Some(Menu::Power) => {
+                let mut leaving = vec![Leave::Suspend];
+                if self.power == Power::All {
+                    leaving.extend([Leave::Restart, Leave::PowerOff]);
+                }
+                Some(menu(
+                    leaving
+                        .into_iter()
+                        .map(|leave| {
+                            menu_row(label(leave.label()).align(Align::Center, Align::Center))
+                                .least(0.0, 36.0)
+                                .flat_control(style)
+                                .on_press(wrap(Said::Leave(leave)))
+                        })
+                        .collect(),
+                ))
+            }
+            Some(Menu::Layouts) | None => None,
+        };
+        menu.map(|menu| {
+            menu.align(Align::End, Align::End).margin(Sides {
+                right: CORNER_MARGIN,
+                bottom: CORNER_MARGIN + lift + ROUND + MENU_GAP,
+                ..Sides::default()
+            })
+        })
+    }
 }
 
-fn ask_logind(method: &'static str, power: Power, refused: impl FnOnce(String) + 'static) {
+fn round<M>(style: &Style, name: &str) -> View<M> {
+    overlay([icon(name, ICON).align(Align::Center, Align::Center)])
+        .least(ROUND, ROUND)
+        .radius(ROUND / 2.0)
+        .flat_control(style)
+        .focusable(false)
+        .align(Align::Start, Align::Center)
+}
+
+/// The time and the date now, the clock as `interface` says, where it is
+/// installed.
+pub fn time_and_date(interface: Option<&gio::Settings>) -> Option<(String, String)> {
+    let now = glib::DateTime::now_local().ok()?;
+    let twelve_hour = interface.is_some_and(|interface| interface.string("clock-format") == "12h");
+    let time = now
+        .format(if twelve_hour { "%-l:%M %p" } else { "%H:%M" })
+        .unwrap_or_default();
+    let date = now.format("%A, %B %-d").unwrap_or_default();
+    Some((time.into(), date.into()))
+}
+
+pub fn settings_if_installed(schema: &str) -> Option<gio::Settings> {
+    gio::SettingsSchemaSource::default()?.lookup(schema, true)?;
+    Some(gio::Settings::new(schema))
+}
+
+fn ask_logind(leave: Leave, power: Power, tell: Rc<dyn Fn(Said)>) {
+    let method = leave.method();
     glib::spawn_future_local(async move {
         let bus = match gio::bus_get_future(gio::BusType::System).await {
             Ok(bus) => bus,
@@ -470,7 +764,7 @@ fn ask_logind(method: &'static str, power: Power, refused: impl FnOnce(String) +
                 return;
             }
         };
-        let interactive = matches!(power, Power::All);
+        let interactive = power == Power::All;
         if let Err(error) = bus
             .call_future(
                 Some(LOGIND),
@@ -486,7 +780,7 @@ fn ask_logind(method: &'static str, power: Power, refused: impl FnOnce(String) +
         {
             tracing::warn!("logind refused to {method}: {error}");
             if !interactive {
-                refused(gettext("Not allowed while locked"));
+                tell(Said::Refused(gettext("Not allowed while locked")));
             }
         }
     });

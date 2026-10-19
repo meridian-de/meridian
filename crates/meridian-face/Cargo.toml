@@ -9,13 +9,11 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-adw = { workspace = true, features = ["v1_6"] }
 gio = { workspace = true, features = ["v2_80"] }
 glib.workspace = true
 meridian-control.workspace = true
-gtk = { workspace = true, features = ["v4_22"] }
 meridian-i18n.workspace = true
-meridian-motion = { workspace = true, features = ["gtk"] }
+meridian-toolkit.workspace = true
 tracing.workspace = true
 
 [lints]

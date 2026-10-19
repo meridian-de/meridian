@@ -3,32 +3,40 @@
 //! waiting under the time. Every monitor shares the password, so whichever
 //! the compositor gives the keyboard to takes the typing.
 
-use std::{
-    cell::{Cell, RefCell},
-    path::PathBuf,
-    rc::{Rc, Weak},
-    time::Duration,
-};
+use std::{path::PathBuf, rc::Rc, time::Duration};
 
-use adw::prelude::*;
-use gtk4_session_lock::Instance;
+use gio::prelude::*;
+use meridian_face::{Face, Line, Parts, Power, Said};
 use meridian_i18n::gettext;
+use meridian_toolkit::{
+    Component, Display, KeptPicture, Locking, Output, Secret, Sender, SessionLock, Spring, Surface,
+    Timer, View,
+    canvas::Filter,
+    lock_surface, picture,
+    style::{Choices, Scheme, Style},
+};
 use zeroize::Zeroizing;
-
-use meridian_face::{Battery, Face, Keyboard, Power, look};
 
 use crate::{
     fingerprint::{self, Reader, Scan},
-    media::Media,
-    notifications::Waiting,
+    media::{self, Media},
+    notifications::{self, App, Waiting},
     pam,
 };
 
 const SERVICE: &str = "meridian-lock";
 const ICONS: &str = "/var/lib/AccountsService/icons";
-/// How long a lock waits for the wallpaper to load before it goes up
-/// without it, fading it in once loaded.
+/// How long a lock waits for the wallpaper to be read before it goes up
+/// without it, fading it in once read.
 const WALLPAPER_WAIT: Duration = Duration::from_millis(500);
+/// The wallpaper, frosted. It is drawn larger than the screen so that its
+/// blurred edges, faded to nothing, fall outside.
+const FROST: Filter = Filter {
+    blur: 48.0,
+    brightness: 0.72,
+    saturation: 1.3,
+};
+const WALLPAPER_SCALE: f32 = 1.1;
 
 pub struct Handlers {
     /// The compositor has covered every output.
@@ -39,41 +47,73 @@ pub struct Handlers {
     pub blank: Box<dyn Fn()>,
 }
 
-pub struct LockScreen {
+#[derive(Clone)]
+pub enum Message {
+    Lock,
+    /// Ends the lock without a password, for the session manager.
+    Unlock,
+    Told(Locking),
+    /// The wallpaper in this file was read, or could not be.
+    Read(PathBuf, bool),
+    /// The wallpaper was waited for long enough.
+    Raise,
+    WallpaperChanged,
+    Outputs(Vec<Output>),
+    Face(Said),
+    /// What PAM made of the password typed for the lock of this count.
+    Checked(u32, Rc<pam::Verdict>),
+    Fingers(Fingers),
+    Media(media::Told),
+    Waiting(Vec<App>),
+}
+
+/// What the fingerprint reader told.
+#[derive(Clone)]
+pub enum Fingers {
+    Ready(Scan),
+    Told(String),
+    Matched,
+    Done,
+}
+
+struct Wallpaper {
+    path: PathBuf,
+    _kept: KeptPicture,
+}
+
+pub struct Screen {
+    display: Display,
+    sender: Sender<Message>,
     handlers: Handlers,
-    instance: Instance,
-    password: gtk::PasswordEntryBuffer,
     interface: Option<gio::Settings>,
     background: Option<gio::Settings>,
-    wallpaper: RefCell<Option<(PathBuf, gtk::gdk::Texture)>>,
-    wallpaper_load: RefCell<Option<glib::JoinHandle<()>>>,
     user: String,
     name: String,
-    monitors: RefCell<Vec<Monitor>>,
-    active: Cell<bool>,
-    checking: Cell<bool>,
-    generation: Cell<u32>,
-    clock: RefCell<Option<glib::SourceId>>,
-    reader: RefCell<Option<Rc<Reader>>>,
-    media: RefCell<Option<Rc<Media>>>,
-    waiting: RefCell<Option<Rc<Waiting>>>,
-    hint: RefCell<String>,
-    keyboard: RefCell<Option<Rc<Keyboard>>>,
-    battery: RefCell<Option<Rc<Battery>>>,
-    picture: RefCell<Option<gtk::gdk::Texture>>,
+    outputs: Vec<Output>,
+    active: bool,
+    lock: Option<SessionLock>,
+    locked: bool,
+    face: Option<Face>,
+    checking: bool,
+    generation: u32,
+    reader: Option<Rc<Reader>>,
+    media: Option<Media>,
+    waiting: Option<Waiting>,
+    apps: Vec<App>,
+    wallpaper: Option<Wallpaper>,
+    reading: Option<Wallpaper>,
+    wallpaper_wait: Option<Timer>,
+    blank_on_release: bool,
 }
 
-struct Monitor {
-    face: Face,
-    wallpaper: gtk::Picture,
-}
-
-impl LockScreen {
+impl Screen {
     pub fn new(
+        display: &Display,
+        sender: Sender<Message>,
         interface: Option<gio::Settings>,
         background: Option<gio::Settings>,
         handlers: Handlers,
-    ) -> Rc<Self> {
+    ) -> Self {
         let user = glib::user_name().to_string_lossy().into_owned();
         let real_name = glib::real_name().to_string_lossy().into_owned();
         let name = if real_name.is_empty() || real_name == "Unknown" {
@@ -81,59 +121,39 @@ impl LockScreen {
         } else {
             real_name
         };
-        look::add_style();
-        let screen = Rc::new(Self {
+        let outputs = sender.clone();
+        display.on_outputs(move |listed| outputs.send(Message::Outputs(listed.to_vec())));
+        let caps_lock = sender.clone();
+        display.on_caps_lock(move |on| caps_lock.send(Message::Face(Said::CapsLock(on))));
+        let screen = Self {
+            display: display.clone(),
+            outputs: display.outputs(),
+            sender,
             handlers,
-            instance: Instance::new(),
-            password: gtk::PasswordEntryBuffer::new(),
             interface,
             background,
-            wallpaper: RefCell::default(),
-            wallpaper_load: RefCell::default(),
             user,
             name,
-            monitors: RefCell::default(),
-            active: Cell::new(false),
-            checking: Cell::new(false),
-            generation: Cell::new(0),
-            clock: RefCell::default(),
-            reader: RefCell::default(),
-            media: RefCell::default(),
-            waiting: RefCell::default(),
-            hint: RefCell::default(),
-            keyboard: RefCell::default(),
-            battery: RefCell::default(),
-            picture: RefCell::default(),
-        });
+            active: false,
+            lock: None,
+            locked: false,
+            face: None,
+            checking: false,
+            generation: 0,
+            reader: None,
+            media: None,
+            waiting: None,
+            apps: Vec::new(),
+            wallpaper: None,
+            reading: None,
+            wallpaper_wait: None,
+            blank_on_release: false,
+        };
         screen.follow_wallpaper_settings();
-        let weak = Rc::downgrade(&screen);
-        screen.instance.connect_monitor(move |_, monitor| {
-            if let Some(screen) = weak.upgrade() {
-                screen.add_monitor(monitor);
-            }
-        });
-        let weak = Rc::downgrade(&screen);
-        screen.instance.connect_locked(move |_| {
-            if let Some(screen) = weak.upgrade() {
-                (screen.handlers.locked)();
-            }
-        });
-        let weak = Rc::downgrade(&screen);
-        screen.instance.connect_failed(move |_| {
-            if let Some(screen) = weak.upgrade() {
-                screen.end(true);
-            }
-        });
-        let weak = Rc::downgrade(&screen);
-        screen.instance.connect_unlocked(move |_| {
-            if let Some(screen) = weak.upgrade() {
-                screen.end(false);
-            }
-        });
         screen
     }
 
-    fn follow_wallpaper_settings(self: &Rc<Self>) {
+    fn follow_wallpaper_settings(&self) {
         let watched = [
             (&self.interface, &["color-scheme"][..]),
             (
@@ -146,127 +166,89 @@ impl LockScreen {
                 continue;
             };
             for key in keys {
-                let weak = Rc::downgrade(self);
+                let sender = self.sender.clone();
                 settings.connect_changed(Some(key), move |_, _| {
-                    if let Some(screen) = weak.upgrade()
-                        && screen.active.get()
-                    {
-                        screen.load_wallpaper(|| {});
-                    }
+                    sender.send(Message::WallpaperChanged);
                 });
             }
         }
     }
 
-    /// Does nothing while a lock is already up or being asked for.
-    pub fn lock(self: &Rc<Self>) {
-        if self.active.replace(true) {
+    fn lock(&mut self) {
+        if self.active {
             return;
         }
-        self.generation.set(self.generation.get().wrapping_add(1));
-        self.checking.set(false);
-        self.password.delete_text(0, None);
-        let weak = Rc::downgrade(self);
-        let clock = glib::timeout_add_seconds_local(1, move || {
-            weak.upgrade().map_or(glib::ControlFlow::Break, |screen| {
-                screen.tick();
-                glib::ControlFlow::Continue
-            })
-        });
-        self.clock.replace(Some(clock));
-        self.media.replace(Some(Media::follow()));
-        self.waiting.replace(Some(Waiting::follow()));
-        self.picture
-            .replace(look::picture(&format!("{ICONS}/{}", self.user)));
-        let weak = Rc::downgrade(self);
-        self.keyboard.replace(Some(Keyboard::follow(move || {
-            if let Some(screen) = weak.upgrade() {
-                screen.show_keyboard();
-            }
-        })));
-        let weak = Rc::downgrade(self);
-        self.battery.replace(Some(Battery::follow(move || {
-            if let Some(screen) = weak.upgrade() {
-                screen.show_battery();
-            }
-        })));
+        self.active = true;
+        self.generation = self.generation.wrapping_add(1);
+        self.checking = false;
+        let mut face = Face::new(Power::Suspend, &self.display, &self.sender, Message::Face);
+        face.name.clone_from(&self.name);
+        face.picture = Some(PathBuf::from(ICONS).join(&self.user)).filter(|path| path.is_file());
+        self.face = Some(face);
+        self.media = Some(Media::follow(&self.display, &self.sender, Message::Media));
+        self.waiting = Some(Waiting::follow(&self.sender, Message::Waiting));
         // Waits briefly so the wallpaper appears on the first frame instead of the backdrop,
-        // unless it takes long to load.
-        let weak = Rc::downgrade(self);
-        self.load_wallpaper(move || {
-            if let Some(screen) = weak.upgrade() {
-                screen.raise();
-            }
-        });
-    }
-
-    fn raise(self: &Rc<Self>) {
-        // The monitor signal fires for every monitor before this returns.
-        self.instance.lock();
-        self.tick();
-        if self.active.get() {
-            self.reader.replace(Some(self.read_fingers()));
+        // unless it takes long to read.
+        if self.read_wallpaper() {
+            self.raise();
+        } else {
+            self.wallpaper_wait = Some(self.sender.after(WALLPAPER_WAIT, Message::Raise));
         }
     }
 
-    fn load_wallpaper(self: &Rc<Self>, ready: impl FnOnce() + 'static) {
+    fn raise(&mut self) {
+        self.wallpaper_wait = None;
+        if !self.active || self.lock.is_some() {
+            return;
+        }
+        self.lock = Some(SessionLock::new(&self.display, &self.sender, Message::Told));
+        let sender = self.sender.clone();
+        let told = move |fingers| sender.send(Message::Fingers(fingers));
+        let (ready, said, matched, done) = (told.clone(), told.clone(), told.clone(), told);
+        self.reader = Some(Reader::start(
+            &self.user,
+            fingerprint::Handlers {
+                ready: Box::new(move |scan| ready(Fingers::Ready(scan))),
+                told: Box::new(move |text| said(Fingers::Told(text.to_owned()))),
+                matched: Box::new(move || matched(Fingers::Matched)),
+                done: Box::new(move || done(Fingers::Done)),
+            },
+        ));
+    }
+
+    fn read_wallpaper(&mut self) -> bool {
         let Some(path) = self
             .wallpaper_uri()
             .and_then(|uri| gio::File::for_uri(&uri).path())
         else {
-            self.wallpaper.take();
-            if let Some(earlier) = self.wallpaper_load.take() {
-                earlier.abort();
-            }
-            for monitor in self.monitors.borrow().iter() {
-                monitor
-                    .wallpaper
-                    .set_paintable(None::<&gtk::gdk::Paintable>);
-                monitor.wallpaper.remove_css_class("loaded");
-            }
-            ready();
-            return;
+            self.wallpaper = None;
+            self.reading = None;
+            return true;
         };
         if self
             .wallpaper
-            .borrow()
             .as_ref()
-            .is_some_and(|(loaded, _)| *loaded == path)
+            .is_some_and(|wallpaper| wallpaper.path == path)
         {
-            ready();
-            return;
+            self.reading = None;
+            return true;
         }
-        let ready = Rc::new(Cell::new(Some(ready)));
-        let go = move || {
-            if let Some(ready) = ready.take() {
-                ready();
-            }
-        };
-        glib::timeout_add_local_once(WALLPAPER_WAIT, go.clone());
-        let weak = Rc::downgrade(self);
-        let loading = glib::spawn_future_local(async move {
-            let file = path.clone();
-            let loaded = gio::spawn_blocking(move || gtk::gdk::Texture::from_filename(file)).await;
-            let Some(screen) = weak.upgrade() else {
-                return;
-            };
-            match loaded {
-                Ok(Ok(texture)) => {
-                    for monitor in screen.monitors.borrow().iter() {
-                        show_wallpaper(&monitor.wallpaper, &texture);
-                    }
-                    screen.wallpaper.replace(Some((path, texture)));
-                }
-                Ok(Err(error)) => {
-                    tracing::warn!("no wallpaper on the lock: {error}");
-                }
-                Err(_) => {}
-            }
-            go();
+        if self
+            .reading
+            .as_ref()
+            .is_some_and(|reading| reading.path == path)
+        {
+            return false;
+        }
+        let sender = self.sender.clone();
+        let read = path.clone();
+        self.reading = Some(Wallpaper {
+            _kept: self.display.read_picture(&path, move |done| {
+                sender.send(Message::Read(read, done));
+            }),
+            path,
         });
-        if let Some(earlier) = self.wallpaper_load.replace(Some(loading)) {
-            earlier.abort();
-        }
+        false
     }
 
     fn wallpaper_uri(&self) -> Option<String> {
@@ -287,190 +269,101 @@ impl LockScreen {
         (!uri.is_empty()).then(|| uri.into())
     }
 
-    fn read_fingers(self: &Rc<Self>) -> Rc<Reader> {
-        let (ready, told, matched, done) = (
-            Rc::downgrade(self),
-            Rc::downgrade(self),
-            Rc::downgrade(self),
-            Rc::downgrade(self),
-        );
-        Reader::start(
-            &self.user,
-            fingerprint::Handlers {
-                ready: Box::new(move |scan| {
-                    if let Some(screen) = ready.upgrade() {
-                        screen.show_hint(&match scan {
-                            Scan::Press => gettext("Or touch the fingerprint reader"),
-                            Scan::Swipe => gettext("Or swipe a finger on the reader"),
-                        });
-                    }
-                }),
-                told: Box::new(move |text| {
-                    if let Some(screen) = told.upgrade()
-                        && !screen.checking.get()
-                    {
-                        screen.show_status(text);
-                    }
-                }),
-                matched: Box::new(move || {
-                    if let Some(screen) = matched.upgrade() {
-                        screen.unlock();
-                    }
-                }),
-                done: Box::new(move || {
-                    if let Some(screen) = done.upgrade() {
-                        screen.show_hint("");
-                    }
-                }),
-            },
-        )
-    }
-
-    /// Ends the lock without a password, for the session manager.
-    pub fn unlock(&self) {
-        self.instance.unlock();
-    }
-
-    fn end(&self, failed: bool) {
-        if !self.active.replace(false) {
+    fn read(&mut self, path: &PathBuf, done: bool) {
+        if self
+            .reading
+            .as_ref()
+            .is_none_or(|reading| reading.path != *path)
+        {
             return;
         }
-        self.checking.set(false);
-        self.password.delete_text(0, None);
+        let reading = self.reading.take();
+        if done {
+            self.wallpaper = reading;
+        } else {
+            tracing::warn!(
+                "no wallpaper on the lock: {} cannot be read",
+                path.display()
+            );
+        }
+        if self.active && self.lock.is_none() {
+            self.raise();
+        }
+    }
+
+    fn unlock(&mut self) {
+        if let Some(lock) = &self.lock {
+            lock.unlock();
+        }
+        self.end(false);
+    }
+
+    fn end(&mut self, failed: bool) {
+        if !self.active {
+            return;
+        }
+        self.active = false;
+        self.locked = false;
+        self.checking = false;
+        self.lock = None;
+        self.face = None;
         if let Some(reader) = self.reader.take() {
             reader.stop();
         }
-        self.media.take();
-        self.waiting.take();
-        self.keyboard.take();
-        self.battery.take();
-        self.hint.take();
-        if let Some(loading) = self.wallpaper_load.take() {
-            loading.abort();
-        }
-        if let Some(clock) = self.clock.take() {
-            clock.remove();
-        }
-        // The library destroys the windows it was given.
-        self.monitors.take();
+        self.media = None;
+        self.waiting = None;
+        self.apps.clear();
+        self.reading = None;
+        self.wallpaper_wait = None;
+        self.blank_on_release = false;
         (self.handlers.ended)(failed);
     }
 
-    fn add_monitor(self: &Rc<Self>, monitor: &gtk::gdk::Monitor) {
-        // A refused lock reports failure before the monitors, and a window
-        // given to it then has nothing to be shown on.
-        if !self.active.get() {
-            return;
+    fn told(&mut self, locking: Locking) {
+        match locking {
+            Locking::Locked => {
+                self.locked = true;
+                (self.handlers.locked)();
+            }
+            // Before it held, the compositor refused it; after, the session
+            // was unlocked some other way.
+            Locking::Finished => self.end(!self.locked),
         }
-        let face = Face::new(&self.password, Power::Suspend, monitor);
-        let wallpaper = gtk::Picture::builder()
-            .content_fit(gtk::ContentFit::Cover)
-            .can_target(false)
-            .css_classes(["lock-wallpaper"])
-            .build();
-        if let Some((_, texture)) = self.wallpaper.borrow().as_ref() {
-            show_wallpaper(&wallpaper, texture);
-        }
-        face.layers.set_child(Some(&wallpaper));
-        if let Some(media) = self.media.borrow().as_ref() {
-            face.top.append(&media.card());
-        }
-        if let Some(waiting) = self.waiting.borrow().as_ref() {
-            face.top.append(&waiting.card());
-        }
-        face.name.set_text(&self.name);
-        face.avatar.set_text(Some(&self.name));
-        face.avatar.set_custom_image(self.picture.borrow().as_ref());
-        face.feedback.hint(&self.hint.borrow());
+    }
 
-        let weak = Rc::downgrade(self);
-        face.entry.connect_activate(move |_| {
-            if let Some(screen) = weak.upgrade() {
-                screen.submit();
+    fn said(&mut self, said: Said) {
+        let Some(face) = &mut self.face else {
+            return;
+        };
+        match face.update(said) {
+            Some(Said::Submitted) => self.submit(),
+            Some(Said::Escape { pressed: true, .. }) if !self.checking => {
+                self.blank_on_release = face.password.is_empty();
+                face.password = Secret::default();
             }
-        });
-        let keys = gtk::EventControllerKey::new();
-        // The displays go off as Escape is let go: input, its release
-        // among it, lights them again.
-        let blank_on_release = Rc::new(Cell::new(false));
-        let weak = Rc::downgrade(self);
-        let blanking = Rc::clone(&blank_on_release);
-        keys.connect_key_pressed(move |controller, key, _, _| {
-            let Some(screen) = weak.upgrade() else {
-                return glib::Propagation::Proceed;
-            };
-            if key != gtk::gdk::Key::Escape || screen.checking.get() {
-                return glib::Propagation::Proceed;
-            }
-            let closed = controller.widget().is_some_and(|window| {
-                screen
-                    .monitors
-                    .borrow()
-                    .iter()
-                    .find(|monitor| monitor.face.window.upcast_ref::<gtk::Widget>() == &window)
-                    .is_some_and(|monitor| monitor.face.close_menu())
-            });
-            if !closed {
-                blanking.set(screen.password.text().is_empty());
-                screen.password.delete_text(0, None);
-            }
-            glib::Propagation::Stop
-        });
-        let weak = Rc::downgrade(self);
-        keys.connect_key_released(move |_, key, _, _| {
-            if key == gtk::gdk::Key::Escape
-                && blank_on_release.replace(false)
-                && let Some(screen) = weak.upgrade()
+            Some(Said::Escape { pressed: false, .. })
+                if std::mem::take(&mut self.blank_on_release) =>
             {
-                (screen.handlers.blank)();
+                (self.handlers.blank)();
             }
-        });
-        face.window.add_controller(keys);
-        let weak: Weak<Self> = Rc::downgrade(self);
-        face.window.connect_destroy(move |window| {
-            if let Some(screen) = weak.upgrade() {
-                screen
-                    .monitors
-                    .borrow_mut()
-                    .retain(|monitor| monitor.face.window != *window);
-            }
-        });
-
-        let window = face.window.clone();
-        self.monitors.borrow_mut().push(Monitor { face, wallpaper });
-        self.show_keyboard();
-        self.show_battery();
-        self.set_checking(self.checking.get());
-        self.tick();
-        self.instance.assign_window_to_monitor(&window, monitor);
-    }
-
-    fn show_keyboard(&self) {
-        if let Some(keyboard) = self.keyboard.borrow().as_ref() {
-            for monitor in self.monitors.borrow().iter() {
-                monitor.face.show_keyboard(keyboard);
-            }
+            _ => {}
         }
     }
 
-    fn show_battery(&self) {
-        if let Some(battery) = self.battery.borrow().as_ref() {
-            for monitor in self.monitors.borrow().iter() {
-                monitor.face.show_battery(battery);
-            }
-        }
-    }
-
-    fn submit(self: &Rc<Self>) {
-        if self.checking.get() || self.password.length() == 0 {
+    fn submit(&mut self) {
+        let Some(face) = &mut self.face else {
+            return;
+        };
+        if self.checking || face.password.is_empty() {
             return;
         }
-        let password = Zeroizing::new(self.password.text().to_string());
-        self.password.delete_text(0, None);
-        self.set_checking(true);
-        let generation = self.generation.get();
+        let password = Zeroizing::new(std::mem::take(&mut face.password).as_str().to_owned());
+        self.checking = true;
+        face.waiting = true;
+        face.line = Line::Busy;
+        let generation = self.generation;
         let user = self.user.clone();
-        let weak = Rc::downgrade(self);
+        let sender = self.sender.clone();
         glib::spawn_future_local(async move {
             let verdict = gio::spawn_blocking(move || pam::authenticate(SERVICE, &user, &password))
                 .await
@@ -478,79 +371,124 @@ impl LockScreen {
                     accepted: false,
                     message: Some(gettext("the password could not be checked")),
                 });
-            let Some(screen) = weak.upgrade() else {
-                return;
-            };
-            if generation != screen.generation.get() || !screen.active.get() {
-                return;
-            }
-            if verdict.accepted {
-                screen.unlock();
-                return;
-            }
-            screen.set_checking(false);
-            let wrong = verdict.message.unwrap_or_else(|| gettext("Wrong password"));
-            screen.show_status(&wrong);
-            for monitor in screen.monitors.borrow().iter() {
-                look::refuse(&monitor.face.entry, true);
-            }
+            sender.send(Message::Checked(generation, Rc::new(verdict)));
         });
     }
 
-    fn set_checking(&self, checking: bool) {
-        self.checking.set(checking);
-        for monitor in self.monitors.borrow().iter() {
-            let Face {
-                window,
-                entry,
-                feedback,
-                ..
-            } = &monitor.face;
-            // Losing sensitivity with the focus inside leaves GtkText
-            // without the focus-out it expects, so the focus leaves first.
-            if checking {
-                GtkWindowExt::set_focus(window, None::<&gtk::Widget>);
-            }
-            entry.set_sensitive(!checking);
-            if checking {
-                look::refuse(entry, false);
-                feedback.stack.set_visible_child(&feedback.spinner);
-            } else if feedback.stack.visible_child().as_ref() == Some(feedback.spinner.upcast_ref())
-            {
-                feedback.stack.set_visible_child(&feedback.hint);
-            }
-            if !checking {
-                entry.grab_focus();
-            }
+    fn checked(&mut self, generation: u32, verdict: &pam::Verdict) {
+        if generation != self.generation || !self.active {
+            return;
+        }
+        if verdict.accepted {
+            self.unlock();
+            return;
+        }
+        self.checking = false;
+        if let Some(face) = &mut self.face {
+            face.waiting = false;
+            face.line = Line::Status(
+                verdict
+                    .message
+                    .clone()
+                    .unwrap_or_else(|| gettext("Wrong password")),
+            );
+            face.refuse();
         }
     }
 
-    fn show_hint(&self, text: &str) {
-        self.hint.replace(text.to_owned());
-        for monitor in self.monitors.borrow().iter() {
-            monitor.face.feedback.hint(text);
+    fn fingers(&mut self, fingers: Fingers) {
+        if matches!(fingers, Fingers::Matched) {
+            self.unlock();
+            return;
         }
-    }
-
-    fn show_status(&self, text: &str) {
-        for monitor in self.monitors.borrow().iter() {
-            let feedback = &monitor.face.feedback;
-            feedback.status.set_text(text);
-            feedback.stack.set_visible_child(&feedback.status);
-        }
-    }
-
-    fn tick(&self) {
-        let Some(now) = look::time_and_date(self.interface.as_ref()) else {
+        let Some(face) = &mut self.face else {
             return;
         };
-        for monitor in self.monitors.borrow().iter() {
-            monitor.face.show_time(&now);
+        match fingers {
+            Fingers::Ready(Scan::Press) => face.hint = gettext("Or touch the fingerprint reader"),
+            Fingers::Ready(Scan::Swipe) => face.hint = gettext("Or swipe a finger on the reader"),
+            Fingers::Told(text) if !self.checking => face.line = Line::Status(text),
+            Fingers::Done => face.hint.clear(),
+            Fingers::Told(_) | Fingers::Matched => {}
         }
+    }
+
+    fn backdrop<M>(&self) -> Option<View<M>> {
+        let (shown, opacity) = match (&self.wallpaper, &self.reading) {
+            (Some(wallpaper), _) => (wallpaper, 1.0),
+            (None, Some(reading)) => (reading, 0.0),
+            (None, None) => return None,
+        };
+        Some(
+            picture(&shown.path)
+                .filter(FROST)
+                .scale(WALLPAPER_SCALE)
+                .opacity(opacity)
+                .animate(Spring::SLOW),
+        )
     }
 }
 
-fn show_wallpaper(picture: &gtk::Picture, texture: &gtk::gdk::Texture) {
-    picture.set_paintable(Some(texture));
-    picture.add_css_class("loaded");
+impl Component for Screen {
+    type Message = Message;
+
+    fn update(&mut self, message: Message) {
+        match message {
+            Message::Lock => self.lock(),
+            Message::Unlock => self.unlock(),
+            Message::Told(locking) => self.told(locking),
+            Message::Read(path, done) => self.read(&path, done),
+            Message::Raise => self.raise(),
+            Message::WallpaperChanged => {
+                if self.active {
+                    self.read_wallpaper();
+                }
+            }
+            Message::Outputs(outputs) => self.outputs = outputs,
+            Message::Face(said) => self.said(said),
+            Message::Checked(generation, verdict) => self.checked(generation, &verdict),
+            Message::Fingers(fingers) => self.fingers(fingers),
+            Message::Media(told) => {
+                if let Some(media) = &mut self.media {
+                    media.update(told);
+                }
+            }
+            Message::Waiting(apps) => self.apps = apps,
+        }
+    }
+
+    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+        let (Some(lock), Some(face)) = (&self.lock, &self.face) else {
+            return Vec::new();
+        };
+        self.outputs
+            .iter()
+            .map(|output| {
+                let cards = self
+                    .media
+                    .as_ref()
+                    .and_then(|media| media.card(style, Message::Media))
+                    .into_iter()
+                    .chain(notifications::card_of(&self.apps))
+                    .collect();
+                let parts = Parts {
+                    backdrop: self.backdrop(),
+                    cards,
+                    ..Parts::default()
+                };
+                lock_surface(
+                    lock,
+                    &output.name,
+                    face.view(style, output, Message::Face, parts),
+                )
+            })
+            .collect()
+    }
+
+    fn choices(&self, session: Choices) -> Choices {
+        Choices {
+            scheme: Scheme::Dark,
+            ..session
+        }
+    }
 }

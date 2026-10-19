@@ -2,211 +2,225 @@
 //! go back, play or pause and go on, while there is a player.
 
 use std::{
-    cell::RefCell,
-    rc::{Rc, Weak},
+    path::{Path, PathBuf},
+    rc::Rc,
 };
 
-use adw::prelude::*;
-use meridian_i18n::gettext;
+use gio::prelude::*;
+use meridian_face::look::{DIM, card};
 use meridian_media::{Players, Playing};
+use meridian_toolkit::{
+    Align, Display, KeptPicture, Sender, View, column, icon, label, overlay, picture, row,
+    style::Style,
+};
 
-const COVER_SIZE: i32 = 48;
+const COVER_SIZE: f32 = 48.0;
+const COVER_RADIUS: f32 = 8.0;
 const NO_COVER: &str = "audio-x-generic-symbolic";
+const ABOUT_WIDTH: f32 = 200.0;
+const BUTTON: f32 = 34.0;
+const HEADING_FONT: &str = "Adwaita Sans Bold 11";
 
-pub struct Media {
-    players: Rc<Players>,
-    cards: RefCell<Vec<Card>>,
-    cover: RefCell<(String, Option<gtk::gdk::Texture>)>,
-    cover_load: RefCell<Option<glib::JoinHandle<()>>>,
+/// What the players and the card tell the lock.
+#[derive(Debug, Clone)]
+pub enum Told {
+    Changed,
+    /// A button pressed, for this method of the player's.
+    Call(&'static str),
+    /// The cover at this address is in the file, fetched from afar.
+    Fetched(String, PathBuf),
+    /// The cover at this address could be read, or could not.
+    Read(String, bool),
 }
 
-struct Card {
-    card: gtk::Box,
-    cover: gtk::Image,
-    title: gtk::Label,
-    artist: gtk::Label,
-    previous: gtk::Button,
-    play_pause: gtk::Button,
-    next: gtk::Button,
+pub struct Media {
+    display: Display,
+    tell: Rc<dyn Fn(Told)>,
+    players: Rc<Players>,
+    playing: Option<Playing>,
+    cover: Cover,
+}
+
+#[derive(Default)]
+struct Cover {
+    url: String,
+    file: Option<(PathBuf, KeptPicture)>,
+    read: bool,
+    fetching: Option<glib::JoinHandle<()>>,
+    fetched: Option<PathBuf>,
 }
 
 impl Media {
-    pub fn follow() -> Rc<Self> {
-        Rc::new_cyclic(|weak: &Weak<Self>| {
-            let changed = weak.clone();
-            Self {
-                players: Players::watch(move || {
-                    if let Some(media) = changed.upgrade() {
-                        media.show();
-                    }
-                }),
-                cards: RefCell::default(),
-                cover: RefCell::default(),
-                cover_load: RefCell::default(),
-            }
-        })
+    /// Follows the players, telling the lock through `sender` as `wrap`
+    /// makes messages of it.
+    pub fn follow<M: 'static>(display: &Display, sender: &Sender<M>, wrap: fn(Told) -> M) -> Self {
+        let sender = sender.clone();
+        let tell: Rc<dyn Fn(Told)> = Rc::new(move |told| sender.send(wrap(told)));
+        let changed = Rc::clone(&tell);
+        Self {
+            display: display.clone(),
+            players: Players::watch(move || changed(Told::Changed)),
+            tell,
+            playing: None,
+            cover: Cover::default(),
+        }
     }
 
-    /// A card for another monitor.
-    pub fn card(&self) -> gtk::Widget {
-        let card = gtk::Box::builder()
-            .spacing(12)
-            .css_classes(["lock-media"])
-            .halign(gtk::Align::Center)
-            .visible(false)
-            .build();
-        let cover = gtk::Image::builder()
-            .icon_name(NO_COVER)
-            .pixel_size(COVER_SIZE)
-            .overflow(gtk::Overflow::Hidden)
-            .css_classes(["cover"])
-            .build();
-        card.append(&cover);
-        let about = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .valign(gtk::Align::Center)
-            .hexpand(true)
-            .build();
-        let title = gtk::Label::builder()
-            .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .max_width_chars(24)
-            .css_classes(["heading"])
-            .build();
-        let artist = gtk::Label::builder()
-            .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .max_width_chars(24)
-            .css_classes(["dim-label"])
-            .build();
-        about.append(&title);
-        about.append(&artist);
-        card.append(&about);
-        let button = |icon: &str, tooltip: &str, method: &'static str| {
-            let button = gtk::Button::builder()
-                .icon_name(icon)
-                .tooltip_text(tooltip)
-                .valign(gtk::Align::Center)
-                .css_classes(["flat", "circular"])
-                // The typing stays with the password.
-                .focus_on_click(false)
-                .build();
-            let players = Rc::downgrade(&self.players);
-            button.connect_clicked(move |_| {
-                if let Some(players) = players.upgrade() {
-                    players.call(method);
+    pub fn update(&mut self, told: Told) {
+        match told {
+            Told::Changed => {
+                self.playing = self.players.shown();
+                let url = self
+                    .playing
+                    .as_ref()
+                    .map(|playing| playing.art_url.clone())
+                    .unwrap_or_default();
+                if url != self.cover.url {
+                    self.show_cover(url);
                 }
-            });
-            card.append(&button);
-            button
-        };
-        let previous = button(
-            "media-skip-backward-symbolic",
-            &gettext("Previous"),
-            "Previous",
-        );
-        let play_pause = button(
-            "media-playback-start-symbolic",
-            &gettext("Play"),
-            "PlayPause",
-        );
-        let next = button("media-skip-forward-symbolic", &gettext("Next"), "Next");
-        let widget = card.clone().upcast();
-        let card = Card {
-            card,
-            cover,
-            title,
-            artist,
-            previous,
-            play_pause,
-            next,
-        };
-        card.show(
-            self.players.shown().as_ref(),
-            self.cover.borrow().1.as_ref(),
-        );
-        self.cards.borrow_mut().push(card);
-        widget
-    }
-
-    fn show(self: &Rc<Self>) {
-        let playing = self.players.shown();
-        let url = playing
-            .as_ref()
-            .map(|playing| playing.art_url.clone())
-            .unwrap_or_default();
-        if self.cover.borrow().0 != url {
-            self.load_cover(url);
-        }
-        let cover = self.cover.borrow().1.clone();
-        let mut cards = self.cards.borrow_mut();
-        // Those of monitors gone.
-        cards.retain(|card| card.card.root().is_some());
-        for card in cards.iter() {
-            card.show(playing.as_ref(), cover.as_ref());
+            }
+            Told::Call(method) => self.players.call(method),
+            Told::Fetched(url, path) => {
+                if url == self.cover.url {
+                    self.cover.fetched = Some(path.clone());
+                    self.read_cover(url, path);
+                } else {
+                    remove(&path);
+                }
+            }
+            Told::Read(url, read) => {
+                if url == self.cover.url {
+                    self.cover.read = read;
+                }
+            }
         }
     }
 
-    fn load_cover(self: &Rc<Self>, url: String) {
-        if let Some(loading) = self.cover_load.take() {
-            loading.abort();
-        }
-        self.cover.replace((url.clone(), None));
+    fn show_cover(&mut self, url: String) {
+        self.cover = Cover::default();
+        self.cover.url.clone_from(&url);
         if url.is_empty() {
             return;
         }
-        let weak = Rc::downgrade(self);
         let file = gio::File::for_uri(&url);
-        self.cover_load
-            .replace(Some(glib::spawn_future_local(async move {
-                let Ok((bytes, _)) = file.load_bytes_future().await else {
-                    return;
-                };
-                let (Some(media), Ok(texture)) =
-                    (weak.upgrade(), gtk::gdk::Texture::from_bytes(&bytes))
-                else {
-                    return;
-                };
-                media.cover.replace((url, Some(texture)));
-                media.show();
-            })));
-    }
-}
-
-impl Drop for Media {
-    fn drop(&mut self) {
-        if let Some(loading) = self.cover_load.take() {
-            loading.abort();
-        }
-    }
-}
-
-impl Card {
-    fn show(&self, playing: Option<&Playing>, cover: Option<&gtk::gdk::Texture>) {
-        let Some(playing) = playing else {
-            self.card.set_visible(false);
+        if let Some(path) = file.path() {
+            self.read_cover(url, path);
             return;
-        };
-        self.card.set_visible(true);
-        match cover {
-            Some(cover) => self.cover.set_paintable(Some(cover)),
-            None => self.cover.set_icon_name(Some(NO_COVER)),
         }
-        self.title.set_text(&playing.title);
-        self.artist.set_text(&playing.artist);
-        self.artist.set_visible(!playing.artist.is_empty());
-        self.play_pause.set_icon_name(if playing.playing {
+        let tell = Rc::clone(&self.tell);
+        self.cover.fetching = Some(glib::spawn_future_local(async move {
+            let bytes = match file.load_bytes_future().await {
+                Ok((bytes, _)) => bytes,
+                Err(error) => {
+                    tracing::debug!("no cover from {url}: {error}");
+                    return;
+                }
+            };
+            match keep(&bytes) {
+                Ok(path) => tell(Told::Fetched(url, path)),
+                Err(error) => tracing::warn!("cannot keep the cover from {url}: {error}"),
+            }
+        }));
+    }
+
+    fn read_cover(&mut self, url: String, path: PathBuf) {
+        let tell = Rc::clone(&self.tell);
+        let kept = self
+            .display
+            .read_picture(&path, move |read| tell(Told::Read(url, read)));
+        self.cover.file = Some((path, kept));
+    }
+
+    /// The card, while something plays; its buttons tell the lock as
+    /// `wrap` makes messages of what they say.
+    pub fn card<M: Clone + 'static>(&self, style: &Style, wrap: fn(Told) -> M) -> Option<View<M>> {
+        let playing = self.playing.as_ref()?;
+        let cover = match &self.cover.file {
+            Some((path, _)) if self.cover.read => picture(path)
+                .least(COVER_SIZE, COVER_SIZE)
+                .radius(COVER_RADIUS)
+                .clip(),
+            _ => icon(NO_COVER, COVER_SIZE),
+        };
+        let mut about = vec![
+            label(&playing.title)
+                .font(HEADING_FONT)
+                .ellipsize()
+                .at_most(ABOUT_WIDTH)
+                .align(Align::Start, Align::Center),
+        ];
+        if !playing.artist.is_empty() {
+            about.push(
+                label(&playing.artist)
+                    .ellipsize()
+                    .at_most(ABOUT_WIDTH)
+                    .opacity(DIM)
+                    .align(Align::Start, Align::Center),
+            );
+        }
+        let button = |name: &str, method: &'static str, can: bool| {
+            overlay([icon(name, 16.0).align(Align::Center, Align::Center)])
+                .least(BUTTON, BUTTON)
+                .radius(BUTTON / 2.0)
+                .flat_control(style)
+                .on_press(wrap(Told::Call(method)))
+                // The typing stays with the password.
+                .focusable(false)
+                .sensitive(can)
+                .align(Align::Start, Align::Center)
+        };
+        let play_pause = if playing.playing {
             "media-playback-pause-symbolic"
         } else {
             "media-playback-start-symbolic"
-        });
-        self.play_pause.set_tooltip_text(Some(&if playing.playing {
-            gettext("Pause")
-        } else {
-            gettext("Play")
-        }));
-        self.previous.set_sensitive(playing.can_go_previous);
-        self.play_pause.set_sensitive(playing.can_play_pause);
-        self.next.set_sensitive(playing.can_go_next);
+        };
+        Some(card(
+            row([
+                cover.align(Align::Start, Align::Center),
+                column(about)
+                    .expand(true, false)
+                    .align(Align::Fill, Align::Center),
+                button(
+                    "media-skip-backward-symbolic",
+                    "Previous",
+                    playing.can_go_previous,
+                ),
+                button(play_pause, "PlayPause", playing.can_play_pause),
+                button("media-skip-forward-symbolic", "Next", playing.can_go_next),
+            ])
+            .spacing(12.0),
+        ))
+    }
+}
+
+impl Drop for Cover {
+    fn drop(&mut self) {
+        if let Some(fetching) = self.fetching.take() {
+            fetching.abort();
+        }
+        if let Some(path) = self.fetched.take() {
+            remove(&path);
+        }
+    }
+}
+
+fn keep(bytes: &[u8]) -> std::io::Result<PathBuf> {
+    use std::{io::Write, os::unix::fs::DirBuilderExt};
+    let directory = glib::user_runtime_dir().join("meridian-lock");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&directory)?;
+    let mut file = tempfile::Builder::new()
+        .prefix("cover-")
+        .tempfile_in(&directory)?;
+    file.write_all(bytes)?;
+    let (_, path) = file.keep().map_err(|error| error.error)?;
+    Ok(path)
+}
+
+fn remove(path: &Path) {
+    if let Err(error) = std::fs::remove_file(path) {
+        tracing::debug!("cannot remove {}: {error}", path.display());
     }
 }
