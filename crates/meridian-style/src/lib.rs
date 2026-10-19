@@ -68,6 +68,9 @@ const WHITE: Color = [1.0; 4];
 /// overview's cards without glass.
 pub const LOGIN_BACKDROP: Color = rgb(0x1e1e24, 1.0);
 
+/// How much of its color text that matters less is drawn in.
+pub const DIM: f32 = 0.55;
+
 const fn black(alpha: f32) -> Color {
     [0.0, 0.0, 0.0, alpha]
 }
@@ -138,6 +141,15 @@ pub struct Card {
     pub foreground: Color,
     /// Drawn inside it all round, 1 pixel wide.
     pub rim: Color,
+}
+
+/// Rows boxed together as one card without glass, a line between each.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct List {
+    pub background: Color,
+    pub foreground: Color,
+    pub separator: Color,
+    pub shadow: Shadow,
 }
 
 /// What covers all of the screen without glass: the app grid, the overview.
@@ -271,6 +283,9 @@ pub struct Style {
     /// Whether parts are glass, where the compositor draws it.
     pub glass: bool,
     pub card: Card,
+    /// A dialog's card, in the colors of a window.
+    pub dialog: Card,
+    pub list: List,
     pub backdrop: Backdrop,
     pub shadows: Shadows,
     pub accent: Signal,
@@ -307,6 +322,28 @@ impl Style {
                     foreground: rgb(0x1c1c20, 1.0),
                     rim: black(0.1),
                 }
+            },
+            dialog: if dark {
+                Card {
+                    background: rgb(0x222226, 1.0),
+                    foreground: WHITE,
+                    rim: rgb(0x424247, 1.0),
+                }
+            } else {
+                Card {
+                    background: rgb(0xfafafb, 1.0),
+                    foreground: rgb(0x000006, 0.8),
+                    rim: black(0.1),
+                }
+            },
+            list: List {
+                background: if dark { white(0.08) } else { WHITE },
+                foreground: if dark { WHITE } else { rgb(0x000006, 0.8) },
+                separator: rgb(0x000006, if dark { 0.36 } else { 0.07 }),
+                shadow: Shadow {
+                    spread: 1.0,
+                    ..shadow(1.0, 3.0, rgb(0x000006, 0.07))
+                },
             },
             backdrop: if dark {
                 Backdrop {
@@ -364,6 +401,23 @@ impl Style {
     /// with.
     pub fn row_hover(&self) -> f32 {
         0.06
+    }
+
+    /// The shades of a row in a boxed list that does something pressed.
+    pub fn list_row(&self) -> Shades {
+        Shades {
+            fill: 0.0,
+            hover: 0.04,
+            pressed: 0.08,
+        }
+    }
+
+    /// A switch's knob, a little darker than white in the dark style.
+    pub fn knob(&self) -> Color {
+        match self.scheme {
+            Scheme::Light => WHITE,
+            Scheme::Dark => [0.823, 0.823, 0.825, 1.0],
+        }
     }
 
     /// What selected text is drawn over.
