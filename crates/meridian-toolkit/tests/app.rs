@@ -1,8 +1,10 @@
+use std::time::{Duration, Instant};
+
 use meridian_testing::{Fake, Session, wait_until};
 use meridian_toolkit::{
     Anchor, App, BoxShadow, Component, Display, Drag, DragPhase, Layer, LayerOptions, Output,
-    Placed, Sender, Side, Spring, Surface, canvas::Point, empty, grid, label, layer, lazy_grid,
-    row, scroll, stack, style::Style,
+    Placed, Sender, Side, Spring, Surface, Timer, canvas::Point, empty, grid, label, layer,
+    lazy_grid, row, scroll, stack, style::Style,
 };
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -333,7 +335,7 @@ impl Component for Gestures {
         if let Gesture::Pressed = gesture {
             let sender = self.sender.clone();
             glib::MainContext::ref_thread_default().spawn_local(async move {
-                glib::timeout_future(std::time::Duration::from_millis(50)).await;
+                glib::timeout_future(Duration::from_millis(50)).await;
                 sender.send(Gesture::Later);
             });
         }
@@ -734,6 +736,66 @@ fn a_popover_s_card_goes_beside_its_view_and_its_shadow_around_it() {
                 [r, g, b],
                 [br, bg, bb]
             );
+        })
+        .unwrap();
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Timed {
+    Start,
+    Stop,
+    Rang,
+}
+
+struct Alarm {
+    sender: Sender<Timed>,
+    timer: Option<Timer>,
+    rang: u32,
+}
+
+impl Component for Alarm {
+    type Message = Timed;
+
+    fn update(&mut self, timed: Timed) {
+        match timed {
+            Timed::Start => {
+                self.timer = Some(self.sender.after(Duration::from_millis(50), Timed::Rang));
+            }
+            Timed::Stop => self.timer = None,
+            Timed::Rang => self.rang += 1,
+        }
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<Timed>> {
+        Vec::new()
+    }
+}
+
+#[test]
+fn a_timer_tells_its_message_later_unless_dropped_first() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |sender| Alarm {
+                sender,
+                timer: None,
+                rang: 0,
+            });
+            app.sender().send(Timed::Start);
+            run_until("rung", || app.with(|alarm| alarm.rang == 1));
+            app.sender().send(Timed::Start);
+            app.sender().send(Timed::Stop);
+            let until = Instant::now() + Duration::from_millis(200);
+            run_until("a while", || Instant::now() > until);
+            assert_eq!(app.with(|alarm| alarm.rang), 1, "rung once dropped");
+            // Dropping after it rang releases it without ringing again.
+            app.sender().send(Timed::Start);
+            run_until("rung again", || app.with(|alarm| alarm.rang == 2));
+            app.sender().send(Timed::Stop);
+            run_until("stopped", || app.with(|alarm| alarm.timer.is_none()));
         })
         .unwrap();
 }

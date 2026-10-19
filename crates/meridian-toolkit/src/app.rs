@@ -5,7 +5,7 @@ use std::{
     cell::{Cell, RefCell},
     hash::Hash,
     rc::{Rc, Weak},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use meridian_canvas::{Edit, NodeId};
@@ -77,6 +77,64 @@ impl<M> Sender<M> {
         if let Some(wake) = self.wake.upgrade() {
             wake.wake();
         }
+    }
+}
+
+impl<M: 'static> Sender<M> {
+    /// Tells the component `message` after `delay`, unless the timer is
+    /// dropped first.
+    pub fn after(&self, delay: Duration, message: M) -> Timer {
+        // Run only on this thread, by the context it is attached to.
+        let told =
+            glib::thread_guard::ThreadGuard::new(RefCell::new(Some((self.clone(), message))));
+        Timer::attached(glib::timeout_source_new(
+            delay,
+            Some("timer"),
+            glib::Priority::DEFAULT,
+            move || {
+                if let Some((sender, message)) = told.get_ref().take() {
+                    sender.send(message);
+                }
+                glib::ControlFlow::Break
+            },
+        ))
+    }
+
+    /// Tells the component `message` every `period`, until the timer is
+    /// dropped.
+    pub fn every(&self, period: Duration, message: M) -> Timer
+    where
+        M: Clone,
+    {
+        let told = glib::thread_guard::ThreadGuard::new((self.clone(), message));
+        Timer::attached(glib::timeout_source_new(
+            period,
+            Some("timer"),
+            glib::Priority::DEFAULT,
+            move || {
+                let (sender, message) = told.get_ref();
+                sender.send(message.clone());
+                glib::ControlFlow::Continue
+            },
+        ))
+    }
+}
+
+/// A message to tell later, or again and again, for as long as this is
+/// kept.
+#[must_use = "dropped, the timer is stopped"]
+pub struct Timer(glib::Source);
+
+impl Timer {
+    fn attached(source: glib::Source) -> Self {
+        source.attach(Some(&glib::MainContext::ref_thread_default()));
+        Self(source)
+    }
+}
+
+impl Drop for Timer {
+    fn drop(&mut self) {
+        self.0.destroy();
     }
 }
 

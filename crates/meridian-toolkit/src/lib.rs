@@ -14,7 +14,7 @@ mod surface;
 mod tree;
 mod view;
 
-pub use app::{App, Component, Sender, Surface, layer};
+pub use app::{App, Component, Sender, Surface, Timer, layer};
 pub use display::{Display, Error};
 pub use meridian_canvas as canvas;
 pub use meridian_motion::Spring;
