@@ -3181,6 +3181,7 @@ dependencies = [
  "meridian-style",
  "meridian-testing",
  "meridian-text",
+ "rustix 1.1.5",
  "thiserror",
  "tracing",
  "wayland-client",

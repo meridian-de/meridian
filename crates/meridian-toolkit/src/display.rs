@@ -29,6 +29,7 @@ use wayland_protocols::{
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
 
 use crate::{
+    clipboard::Clipboard,
     draw,
     outputs::{Output, Outputs},
     protocol::{
@@ -52,12 +53,12 @@ pub enum Error {
 /// A connection to Meridian. Its events are read on the thread-default
 /// glib main context, which has to run for anything to show.
 #[derive(Clone)]
-pub struct Display(Rc<Shared>);
+pub struct Display(pub(crate) Rc<Shared>);
 
 pub(crate) struct Shared {
     pub(crate) connection: Connection,
     queue: RefCell<EventQueue<Heard>>,
-    heard: RefCell<Heard>,
+    pub(crate) heard: RefCell<Heard>,
     pub(crate) handle: QueueHandle<Heard>,
     pub(crate) globals: Globals,
     pub(crate) fonts: RefCell<Fonts>,
@@ -117,6 +118,7 @@ pub(crate) struct Heard {
     pub(crate) pressed: Option<(WlSeat, u32)>,
     pub(crate) keys: seat::Keys,
     text_inputs: Option<ZwpTextInputManagerV3>,
+    pub(crate) clipboard: Clipboard,
 }
 
 impl Display {
@@ -156,6 +158,7 @@ impl Display {
         let mut heard = Heard::default();
         heard.outputs.manager = globals.bind(&handle, 3..=3, ()).ok();
         heard.text_inputs = globals.bind(&handle, 1..=1, ()).ok();
+        heard.clipboard.manager = globals.bind(&handle, 3..=3, ()).ok();
         globals.contents().with_list(|listed| {
             for global in listed {
                 if global.interface == WlSeat::interface().name {
@@ -349,7 +352,7 @@ impl Display {
         self.tell();
     }
 
-    fn tell(&self) {
+    pub(crate) fn tell(&self) {
         let (changed, outputs) = {
             let mut heard = self.0.heard.borrow_mut();
             let outputs = std::mem::take(&mut heard.outputs_changed);
@@ -373,7 +376,7 @@ impl Display {
 
 impl Heard {
     fn bind_seat(
-        &self,
+        &mut self,
         registry: &WlRegistry,
         name: u32,
         version: u32,
@@ -391,6 +394,7 @@ impl Heard {
         if let Some(manager) = &self.text_inputs {
             seat::add_text_input(&seat, manager, handle);
         }
+        self.clipboard.add_seat(&seat, handle);
     }
 }
 

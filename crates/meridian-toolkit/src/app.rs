@@ -15,7 +15,7 @@ use meridian_text::Typesetter;
 use crate::{
     display::Display,
     draw::{Drawing, Ids},
-    focus::Focus,
+    focus::{Clip, Focus},
     input::Fingers,
     seat::Input,
     surface::{
@@ -191,6 +191,7 @@ struct Drawn {
     fingers: Fingers,
     focus: Focus,
     text_input: TextInput,
+    pasting: Option<NodeId>,
     popups: Vec<Popup>,
 }
 
@@ -289,12 +290,14 @@ impl<C: Component + 'static> Running<C> {
         let now = Instant::now();
         let mut messages = Vec::new();
         let mut wakes = Vec::new();
+        let mut clips = Vec::new();
         for shown in &mut state.shown {
             let mut heard = Heard {
                 now,
                 typesetter: &mut state.typesetter,
                 told: &mut messages,
                 wakes: &mut wakes,
+                clips: &mut clips,
             };
             shown
                 .drawn
@@ -302,6 +305,12 @@ impl<C: Component + 'static> Running<C> {
         }
         for then in wakes {
             self.wake_at(then);
+        }
+        for clip in clips {
+            match clip {
+                Clip::Paste(_) => self.display.paste(),
+                Clip::Copy(text) => self.display.copy(text),
+            }
         }
         // Taken after what the fingers did, which comes first.
         messages.append(&mut self.inbox.borrow_mut());
@@ -456,6 +465,7 @@ struct Heard<'a, M> {
     typesetter: &'a mut Typesetter,
     told: &'a mut Vec<M>,
     wakes: &'a mut Vec<Instant>,
+    clips: &'a mut Vec<Clip>,
 }
 
 #[derive(Clone, Copy)]
@@ -481,7 +491,18 @@ impl Drawn {
             let typesetter = &mut *heard.typesetter;
             match &input {
                 Input::Focused(on) => self.focus.keyboard(*on),
-                Input::Key(keystroke) => self.focus.key(root, keystroke, typesetter, heard.told),
+                Input::Key(keystroke) => {
+                    let clip = self.focus.key(root, keystroke, typesetter, heard.told);
+                    if let Some(Clip::Paste(id)) = clip {
+                        self.pasting = Some(id);
+                    }
+                    heard.clips.extend(clip);
+                }
+                Input::Pasted(pasted) => {
+                    if let Some(id) = self.pasting.take() {
+                        self.focus.paste(root, id, pasted, heard.told);
+                    }
+                }
                 Input::Typing(object) => {
                     self.text_input.entered(root, object.clone(), typesetter);
                 }

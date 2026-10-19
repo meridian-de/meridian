@@ -2,6 +2,7 @@
 //! surfaces, which Meridian renders, animates and composites.
 
 mod app;
+mod clipboard;
 mod controls;
 mod display;
 mod draw;

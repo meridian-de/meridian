@@ -138,8 +138,13 @@ impl Fingers {
                     wheel(root, pointer, (dx, dy), notches, now);
                 }
             }
-            // The focus takes the keyboard and what input methods compose.
-            Input::Focused(_) | Input::Key(_) | Input::Typing(_) | Input::Composed { .. } => {}
+            // The focus takes the keyboard, what input methods compose and
+            // what is pasted.
+            Input::Focused(_)
+            | Input::Key(_)
+            | Input::Typing(_)
+            | Input::Composed { .. }
+            | Input::Pasted(_) => {}
         }
         None
     }

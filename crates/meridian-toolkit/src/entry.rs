@@ -61,11 +61,13 @@ const DOT: char = '\u{25CF}';
 /// in bytes.
 const SURROUNDING: usize = 4000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Struck {
     Passed,
     Moved,
     Changed,
+    Paste,
+    Copy { text: String, cut: bool },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -307,6 +309,7 @@ impl Field {
         let words = held.control;
         match keystroke.keysym {
             Keysym::BackSpace => self.delete(false, words, typesetter),
+            Keysym::Delete | Keysym::KP_Delete if held.shift => self.copy(true),
             Keysym::Delete | Keysym::KP_Delete => self.delete(true, words, typesetter),
             Keysym::Left | Keysym::KP_Left => self.step(false, words, held.shift, typesetter),
             Keysym::Right | Keysym::KP_Right => self.step(true, words, held.shift, typesetter),
@@ -317,8 +320,37 @@ impl Field {
                 self.caret = self.text.0.len();
                 Struck::Moved
             }
+            Keysym::v | Keysym::V if held.control => Struck::Paste,
+            Keysym::Insert | Keysym::KP_Insert if held.shift => Struck::Paste,
+            Keysym::c | Keysym::C | Keysym::Insert | Keysym::KP_Insert if held.control => {
+                self.copy(false)
+            }
+            Keysym::x | Keysym::X if held.control => self.copy(true),
             _ => Struck::Passed,
         }
+    }
+
+    fn copy(&mut self, cut: bool) -> Struck {
+        let selection = self.selection();
+        if self.secret || selection.is_empty() {
+            return Struck::Passed;
+        }
+        let text = self.text.0[selection].to_owned();
+        if cut {
+            self.insert("");
+        }
+        Struck::Copy { text, cut }
+    }
+
+    pub(crate) fn paste(&mut self, pasted: &Secret) -> bool {
+        let kept = Secret(Zeroizing::new(
+            pasted.0.chars().filter(|c| !c.is_control()).collect(),
+        ));
+        if kept.is_empty() && self.selection().is_empty() {
+            return false;
+        }
+        self.insert(kept.as_str());
+        true
     }
 
     pub(crate) fn compose(&mut self, composed: Composed) -> bool {
@@ -655,5 +687,51 @@ mod tests {
         assert!(text.len() < super::SURROUNDING);
         assert_eq!((caret, anchor), (text.len(), text.len()));
         assert!(long.ends_with(&text));
+    }
+
+    #[test]
+    fn the_clipboard_keys_copy_cut_and_paste_but_never_copy_a_secret() {
+        let mut typesetter = Typesetter::default();
+        let mut field = field("one two", false);
+        key(&mut field, Keysym::Left, CONTROL, &mut typesetter);
+        key(&mut field, Keysym::End, SHIFT, &mut typesetter);
+        let copied = Struck::Copy {
+            text: "two".to_owned(),
+            cut: false,
+        };
+        assert_eq!(key(&mut field, Keysym::c, CONTROL, &mut typesetter), copied);
+        assert_eq!(field.text.as_str(), "one two");
+        assert_eq!(
+            key(&mut field, Keysym::x, CONTROL, &mut typesetter),
+            Struck::Copy {
+                text: "two".to_owned(),
+                cut: true
+            }
+        );
+        assert_eq!(field.text.as_str(), "one ");
+        assert_eq!(
+            key(&mut field, Keysym::v, CONTROL, &mut typesetter),
+            Struck::Paste
+        );
+        assert!(field.paste(&Secret::from("t\two\n")));
+        assert_eq!(field.text.as_str(), "one two", "no control characters");
+
+        let mut secret = super::Field::new(
+            Secret::from("pw"),
+            true,
+            String::new(),
+            Font::from_description("Adwaita Sans 11"),
+        );
+        key(&mut secret, Keysym::a, CONTROL, &mut typesetter);
+        assert_eq!(
+            key(&mut secret, Keysym::c, CONTROL, &mut typesetter),
+            Struck::Passed
+        );
+        assert_eq!(
+            key(&mut secret, Keysym::x, CONTROL, &mut typesetter),
+            Struck::Passed
+        );
+        assert!(secret.paste(&Secret::from("sesame\n")));
+        assert_eq!(secret.text.as_str(), "sesame", "pasted over all of it");
     }
 }

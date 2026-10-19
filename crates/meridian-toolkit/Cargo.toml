@@ -15,6 +15,7 @@ meridian-canvas.workspace = true
 meridian-motion.workspace = true
 meridian-style = { workspace = true, features = ["gio"] }
 meridian-text.workspace = true
+rustix = { workspace = true, features = ["fs", "pipe"] }
 thiserror.workspace = true
 tracing.workspace = true
 wayland-client.workspace = true

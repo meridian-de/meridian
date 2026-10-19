@@ -6,11 +6,17 @@ use meridian_canvas::NodeId;
 use meridian_text::Typesetter;
 
 use crate::{
-    entry::{Composed, Field, Struck},
+    entry::{Composed, Field, Secret, Struck},
     input::{deepest, drawn_at, id_of, unlaid},
     tree::{Node, Place, Shown},
-    view::{Keystroke, Keysym},
+    view::{Handlers, Keystroke, Keysym},
 };
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Clip {
+    Paste(NodeId),
+    Copy(String),
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct Focus {
@@ -71,7 +77,7 @@ impl Focus {
         keystroke: &Keystroke,
         typesetter: &mut Typesetter,
         told: &mut Vec<M>,
-    ) {
+    ) -> Option<Clip> {
         self.settle(root);
         let mut path = Vec::new();
         if let Some(id) = self.node {
@@ -85,25 +91,22 @@ impl Focus {
         };
         if let Some(message) = path.last().copied().and_then(read) {
             told.push(message);
-            return;
+            return None;
         }
         let focused = self.node.filter(|_| !path.is_empty());
-        if let Some((node, _)) = focused.and_then(|id| find_mut(root, id, (0.0, 0.0)))
+        if let Some(id) = focused
+            && let Some((node, _)) = find_mut(root, id, (0.0, 0.0))
             && let Shown::Entry(field) = &mut node.shown
         {
-            match field.key(keystroke, typesetter) {
+            let struck = field.key(keystroke, typesetter);
+            if matches!(struck, Struck::Changed | Struck::Copy { cut: true, .. }) {
+                edited(&node.handlers, &field.text, told);
+            }
+            match struck {
                 Struck::Passed => {}
-                Struck::Moved => return,
-                Struck::Changed => {
-                    let text = field.text.clone();
-                    told.extend(
-                        node.handlers
-                            .input
-                            .as_ref()
-                            .map(|edited| edited(text.as_str())),
-                    );
-                    return;
-                }
+                Struck::Moved | Struck::Changed => return None,
+                Struck::Paste => return Some(Clip::Paste(id)),
+                Struck::Copy { text, .. } => return Some(Clip::Copy(text)),
             }
         }
         let mut path = Vec::new();
@@ -116,7 +119,7 @@ impl Focus {
         }
         if let Some(message) = path.iter().rev().find_map(|node| read(node)) {
             told.push(message);
-            return;
+            return None;
         }
         let node = focused.and_then(|id| find_mut(root, id, (0.0, 0.0)).map(|(node, _)| &*node));
         let pressing = node.and_then(|node| {
@@ -149,6 +152,26 @@ impl Focus {
             }
             _ => {}
         }
+        None
+    }
+
+    pub(crate) fn paste<M>(
+        &mut self,
+        root: &mut Node<M>,
+        id: NodeId,
+        pasted: &Secret,
+        told: &mut Vec<M>,
+    ) {
+        self.settle(root);
+        if self.node != Some(id) {
+            return;
+        }
+        if let Some((node, _)) = find_mut(root, id, (0.0, 0.0))
+            && let Shown::Entry(field) = &mut node.shown
+            && field.paste(pasted)
+        {
+            edited(&node.handlers, &field.text, told);
+        }
     }
 
     pub(crate) fn compose<M>(&mut self, root: &mut Node<M>, composed: Composed, told: &mut Vec<M>) {
@@ -159,12 +182,7 @@ impl Focus {
         if let Shown::Entry(field) = &mut node.shown
             && field.compose(composed)
         {
-            told.extend(
-                node.handlers
-                    .input
-                    .as_ref()
-                    .map(|edited| edited(field.text.as_str())),
-            );
+            edited(&node.handlers, &field.text, told);
         }
     }
 
@@ -216,6 +234,10 @@ impl Focus {
         let focused = self.node.filter(|_| self.keyboard);
         mark(root, focused, self.visible);
     }
+}
+
+fn edited<M>(handlers: &Handlers<M>, text: &Secret, told: &mut Vec<M>) {
+    told.extend(handlers.input.as_ref().map(|edited| edited(text.as_str())));
 }
 
 fn holding<'a, M>(node: &'a Node<M>, id: NodeId, path: &mut Vec<&'a Node<M>>) -> bool {

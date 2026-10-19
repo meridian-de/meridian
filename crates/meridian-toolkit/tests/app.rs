@@ -1,6 +1,8 @@
 use std::time::{Duration, Instant};
 
-use meridian_testing::{ContentPurpose, Fake, InputMethod, KeyAction, Keys, Session, wait_until};
+use meridian_testing::{
+    ContentPurpose, Copier, Fake, InputMethod, KeyAction, Keys, Paster, Session, wait_until,
+};
 use meridian_toolkit::{
     Anchor, App, BoxShadow, Component, Display, Drag, DragPhase, KeyboardInteractivity, Layer,
     LayerOptions, Output, Placed, Secret, Sender, Side, Spring, Surface, Timer, canvas::Point,
@@ -1198,6 +1200,53 @@ fn a_finger_on_the_field_with_the_focus_brings_the_keys_up() {
             );
             compositor.tap_touch(100, 25);
             run_until("the keys up", || compositor.on_screen_keyboard(None));
+        })
+        .unwrap();
+}
+
+#[test]
+fn the_clipboard_is_pasted_into_fields_and_copied_out_of_all_but_secrets() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let copier = Copier::new(compositor);
+    let paster = Paster::new(compositor);
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Typed::default());
+            run_until("the fields", || {
+                compositor.screenshot().pixel(100, 25) == [0xFF, 0xFF, 0xFF]
+            });
+            copier.copy("pasted\n");
+            run_until("the copy offered", || paster.pasted() == ["pasted\n"]);
+            compositor.chord(&["Control_L", "v"]);
+            run_until("pasted, but for the line break", || {
+                app.with(|typed| typed.name == "pasted")
+            });
+            compositor.chord(&["Control_L", "a"]);
+            compositor.chord(&["Control_L", "c"]);
+            run_until("copied", || paster.pasted() == ["pasted\n", "pasted"]);
+
+            compositor.tap("Tab");
+            compositor.type_text("pw");
+            run_until("the secret typed", || {
+                app.with(|typed| typed.password.as_str() == "pw")
+            });
+            compositor.chord(&["Control_L", "a"]);
+            compositor.chord(&["Control_L", "c"]);
+            compositor.chord(&["Control_L", "x"]);
+            compositor.chord(&["Shift_L", "Tab"]);
+            compositor.chord(&["Control_L", "a"]);
+            compositor.chord(&["Control_L", "x"]);
+            run_until("cut", || app.with(|typed| typed.name.is_empty()));
+            run_until("the cut copied", || paster.pasted().len() == 3);
+            assert_eq!(
+                paster.pasted(),
+                ["pasted\n", "pasted", "pasted"],
+                "no secret"
+            );
+            assert_eq!(app.with(|typed| typed.password.clone()).as_str(), "pw");
         })
         .unwrap();
 }

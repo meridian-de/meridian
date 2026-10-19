@@ -1,10 +1,10 @@
 //! Wayland clients a test runs in its own process, each on a thread and a
 //! connection of its own: a window that keeps the input that reaches it and
 //! the text typed into it, a screen locker, the keys of an on-screen
-//! keyboard, an app copying text, and an input method.
+//! keyboard, apps copying and pasting text, and an input method.
 
 use std::{
-    io::Write,
+    io::{Read, Write},
     net::Shutdown,
     os::{
         fd::AsFd,
@@ -1206,6 +1206,77 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for CopierClient {
     ]);
 }
 
+/// An app reading what is on the clipboard as text each time it changes.
+pub struct Paster {
+    pasted: Arc<Mutex<Vec<String>>>,
+    _running: Running,
+}
+
+impl Paster {
+    pub fn new(compositor: &Compositor) -> Self {
+        let (connection, stream, globals, queue) = connect::<PasterClient>(compositor);
+        let handle = queue.handle();
+        let manager: ExtDataControlManagerV1 = globals
+            .bind(&handle, 1..=1, ())
+            .expect("ext_data_control_manager_v1");
+        let seat: WlSeat = globals.bind(&handle, 1..=1, ()).expect("wl_seat");
+        manager.get_data_device(&seat, &handle, ());
+        let pasted = Arc::default();
+        let client = PasterClient {
+            pasted: Arc::clone(&pasted),
+        };
+        let running = Running::spawn(connection, stream, queue, client);
+        running.flush();
+        Self {
+            pasted,
+            _running: running,
+        }
+    }
+
+    /// What the clipboard held, each time it changed, in order.
+    pub fn pasted(&self) -> Vec<String> {
+        self.pasted.lock().expect("what was pasted").clone()
+    }
+
+    #[track_caller]
+    pub fn wait_pasted(&self, pasted: &[&str]) {
+        wait_until(&format!("{pasted:?} on the clipboard"), || {
+            self.pasted() == pasted
+        });
+    }
+}
+
+struct PasterClient {
+    pasted: Arc<Mutex<Vec<String>>>,
+}
+
+impl Dispatch<ExtDataControlDeviceV1, ()> for PasterClient {
+    fn event(
+        client: &mut Self,
+        _: &ExtDataControlDeviceV1,
+        event: ext_data_control_device_v1::Event,
+        (): &(),
+        connection: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let ext_data_control_device_v1::Event::Selection { id: Some(offer) } = event else {
+            return;
+        };
+        let (mut reader, writer) = std::io::pipe().expect("a pipe");
+        offer.receive("text/plain;charset=utf-8".to_owned(), writer.as_fd());
+        connection.flush().expect("the receive sent");
+        drop(writer);
+        let mut text = String::new();
+        reader.read_to_string(&mut text).expect("what was pasted");
+        client.pasted.lock().expect("what was pasted").push(text);
+        offer.destroy();
+    }
+
+    wayland_client::event_created_child!(PasterClient, ExtDataControlDeviceV1, [
+        ext_data_control_device_v1::EVT_DATA_OFFER_OPCODE => (ExtDataControlOfferV1, ()),
+    ]);
+}
+
 /// An input method, as one typing a script a keyboard has no keys for: told
 /// of the text field in use, and composing text in it.
 pub struct InputMethod {
@@ -1356,6 +1427,7 @@ ignore_events!(LockerClient: WlCompositor, WlSurface, WlShm, WlShmPool, WlOutput
 ignore_events!(KeysClient: WlCompositor, WlSurface, WlShm, WlShmPool, ZwlrLayerShellV1);
 ignore_events!(CopierClient: ExtDataControlManagerV1, ExtDataControlOfferV1, WlSeat);
 ignore_events!(InputMethodClient: WlSeat, ZwpInputMethodManagerV2);
+ignore_events!(PasterClient: ExtDataControlManagerV1, ExtDataControlOfferV1, WlSeat);
 
 impl Dispatch<WlBuffer, ()> for WindowClient {
     fn event(
@@ -1451,6 +1523,18 @@ impl Dispatch<WlRegistry, GlobalListContents> for CopierClient {
 }
 
 impl Dispatch<WlRegistry, GlobalListContents> for InputMethodClient {
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: wayland_client::protocol::wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<WlRegistry, GlobalListContents> for PasterClient {
     fn event(
         _: &mut Self,
         _: &WlRegistry,

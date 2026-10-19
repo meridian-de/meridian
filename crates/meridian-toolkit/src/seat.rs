@@ -65,9 +65,10 @@ pub(crate) enum Input {
         composed: Composed,
         current: bool,
     },
+    Pasted(Secret),
 }
 
-fn queue(heard: &mut Heard, surface: &WlSurface, input: Input) {
+pub(crate) fn queue(heard: &mut Heard, surface: &WlSurface, input: Input) {
     if let Some(told) = surface.data::<Shared>() {
         told.lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -348,7 +349,8 @@ impl Dispatch<WlTouch, Mutex<Touching>> for Heard {
 #[derive(Default)]
 pub(crate) struct Keys {
     state: Option<xkb::State>,
-    focus: Option<WlSurface>,
+    pub(crate) focus: Option<WlSurface>,
+    pub(crate) serial: Option<u32>,
     rate: u32,
     delay: Duration,
     pub(crate) repeating: Option<Repeating>,
@@ -447,6 +449,7 @@ impl Dispatch<WlKeyboard, ()> for Heard {
                 heard.keys.delay = Duration::from_millis(u64::try_from(delay).unwrap_or(0));
             }
             wl_keyboard::Event::Key {
+                serial,
                 key,
                 state: WEnum::Value(state),
                 ..
@@ -454,6 +457,9 @@ impl Dispatch<WlKeyboard, ()> for Heard {
                 // Evdev numbers keys 8 below xkb.
                 let code = xkb::Keycode::new(key + 8);
                 let pressed = state == KeyState::Pressed;
+                if pressed {
+                    heard.keys.serial = Some(serial);
+                }
                 let (Some(surface), Some(keystroke)) = (
                     heard.keys.focus.clone(),
                     heard.keys.keystroke(code, pressed),
