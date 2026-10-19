@@ -81,7 +81,7 @@ impl Sides {
 pub(crate) struct Layout {
     pub(crate) margin: Sides,
     pub(crate) align: [Align; 2],
-    pub(crate) expand: [bool; 2],
+    pub(crate) expand: [Option<bool>; 2],
     pub(crate) least: [f32; 2],
     pub(crate) cell: Cell,
 }
@@ -571,10 +571,11 @@ impl<M> View<M> {
         self
     }
 
-    /// Takes room left over by its siblings, each way it says.
+    /// Takes room left over by its siblings each way it says, or none,
+    /// whatever its children take.
     #[must_use]
     pub fn expand(mut self, across: bool, down: bool) -> Self {
-        self.layout.expand = [across, down];
+        self.layout.expand = [Some(across), Some(down)];
         self
     }
 

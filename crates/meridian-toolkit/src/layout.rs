@@ -152,7 +152,8 @@ impl<M> Node<M> {
     }
 
     fn expands(&self, axis: Axis) -> bool {
-        self.layout.expand[index(axis)] || self.children.iter().any(|child| child.expands(axis))
+        self.layout.expand[index(axis)]
+            .unwrap_or_else(|| self.children.iter().any(|child| child.expands(axis)))
     }
 
     fn distribute(
@@ -738,6 +739,21 @@ mod tests {
             10.0,
         );
         assert_eq!(places(&node)[1], (10.0, 0.0, 90.0, 10.0));
+    }
+
+    #[test]
+    fn a_box_said_not_to_expand_keeps_its_room_whatever_its_children_take() {
+        let node = laid_out(
+            row([
+                empty().least(10.0, 10.0).expand(true, false),
+                column([empty().expand(true, false)])
+                    .least(30.0, 10.0)
+                    .expand(false, false),
+            ]),
+            100.0,
+            10.0,
+        );
+        assert_eq!(places(&node)[1], (70.0, 0.0, 30.0, 10.0));
     }
 
     #[test]
