@@ -327,6 +327,11 @@ impl Style {
         0.06
     }
 
+    /// What selected text is drawn over.
+    pub fn selection(&self) -> Color {
+        alpha(self.accent.color, 0.3)
+    }
+
     /// The ring inside the edge of the view with the keyboard's focus, as
     /// libadwaita's focus ring: its color and width.
     pub fn focus_ring(&self) -> (Color, f32) {

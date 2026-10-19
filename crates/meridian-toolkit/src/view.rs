@@ -11,6 +11,8 @@ use meridian_canvas::{Color, Contrast, DropShadow, Point};
 use meridian_motion::Spring;
 pub use xkbcommon::xkb::Keysym;
 
+pub use crate::entry::Secret;
+
 /// Names a view among its siblings, so that it keeps what it is shown
 /// with while they come and go around it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -237,7 +239,16 @@ pub(crate) enum Kind<M> {
     LazyGrid(LazyGrid<M>),
     Label(Label),
     Icon(Icon),
+    Entry(Entry),
     Empty,
+}
+
+pub(crate) struct Entry {
+    pub(crate) text: Secret,
+    pub(crate) secret: bool,
+    pub(crate) placeholder: String,
+    pub(crate) font: String,
+    pub(crate) color: Option<Color>,
 }
 
 /// What points at a view.
@@ -356,12 +367,16 @@ impl<M> Default for PopoverOptions<M> {
 
 pub(crate) type KeyReader<M> = Rc<dyn Fn(&Keystroke) -> Option<M>>;
 
+pub(crate) type Edited<M> = Rc<dyn Fn(&str) -> M>;
+
 pub(crate) struct Handlers<M> {
     pub(crate) press: Option<M>,
     pub(crate) long_press: Option<M>,
     pub(crate) drag: Option<Rc<dyn Fn(Drag) -> M>>,
     pub(crate) touch: Option<Rc<dyn Fn(Touch) -> Option<M>>>,
     pub(crate) key: Option<KeyReader<M>>,
+    pub(crate) input: Option<Edited<M>>,
+    pub(crate) submit: Option<M>,
     pub(crate) focusable: Option<bool>,
     pub(crate) autofocus: bool,
 }
@@ -374,6 +389,8 @@ impl<M> Default for Handlers<M> {
             drag: None,
             touch: None,
             key: None,
+            input: None,
+            submit: None,
             focusable: None,
             autofocus: false,
         }
@@ -383,10 +400,6 @@ impl<M> Default for Handlers<M> {
 impl<M> Handlers<M> {
     pub(crate) fn gestures(&self) -> bool {
         self.press.is_some() || self.long_press.is_some() || self.drag.is_some()
-    }
-
-    pub(crate) fn focusable(&self) -> bool {
-        self.focusable.unwrap_or(self.press.is_some())
     }
 }
 
@@ -450,6 +463,29 @@ pub fn label<M>(text: impl Into<String>) -> View<M> {
         ellipsize: false,
         wrap: false,
         lines: None,
+    }))
+}
+
+/// A text field holding `text`, edited by keys and the pointer.
+pub fn entry<M>(text: &str) -> View<M> {
+    view(Kind::Entry(Entry {
+        text: Secret::from(text),
+        secret: false,
+        placeholder: String::new(),
+        font: DEFAULT_FONT.to_owned(),
+        color: None,
+    }))
+}
+
+/// A text field holding the secret `text`, a password: it shows a dot for
+/// each character, and what it holds is wiped as it goes.
+pub fn secret_entry<M>(text: &Secret) -> View<M> {
+    view(Kind::Entry(Entry {
+        text: text.clone(),
+        secret: true,
+        placeholder: String::new(),
+        font: DEFAULT_FONT.to_owned(),
+        color: None,
     }))
 }
 
@@ -736,8 +772,41 @@ impl<M> View<M> {
         self
     }
 
+    /// Has the component told what `edited` makes of a text field's text
+    /// each time it is edited.
+    #[must_use]
+    pub fn on_input(mut self, edited: impl Fn(String) -> M + 'static) -> Self {
+        self.handlers.input = Some(Rc::new(move |text: &str| edited(text.to_owned())));
+        self
+    }
+
+    /// Has the component told what `edited` makes of a secret field's text
+    /// each time it is edited, kept secret.
+    #[must_use]
+    pub fn on_secret_input(mut self, edited: impl Fn(Secret) -> M + 'static) -> Self {
+        self.handlers.input = Some(Rc::new(move |text: &str| edited(Secret::from(text))));
+        self
+    }
+
+    /// Has the component told `message` when Enter is pressed in a text
+    /// field.
+    #[must_use]
+    pub fn on_submit(mut self, message: M) -> Self {
+        self.handlers.submit = Some(message);
+        self
+    }
+
+    /// What a text field shows, dimmed, while it is empty.
+    #[must_use]
+    pub fn placeholder(mut self, text: impl Into<String>) -> Self {
+        if let Kind::Entry(entry) = &mut self.kind {
+            entry.placeholder = text.into();
+        }
+        self
+    }
+
     /// Whether it takes the keyboard's focus, Tab moving it there; views
-    /// pressed do unless said otherwise.
+    /// pressed and text fields do unless said otherwise.
     #[must_use]
     pub fn focusable(mut self, focusable: bool) -> Self {
         self.handlers.focusable = Some(focusable);
@@ -837,8 +906,10 @@ impl<M> View<M> {
     /// A label's font, as the session's settings describe fonts.
     #[must_use]
     pub fn font(mut self, font: impl Into<String>) -> Self {
-        if let Kind::Label(label) = &mut self.kind {
-            label.font = font.into();
+        match &mut self.kind {
+            Kind::Label(label) => label.font = font.into(),
+            Kind::Entry(entry) => entry.font = font.into(),
+            _ => {}
         }
         self
     }
@@ -850,6 +921,7 @@ impl<M> View<M> {
         match &mut self.kind {
             Kind::Label(label) => label.color = Some(color),
             Kind::Icon(icon) => icon.color = Some(color),
+            Kind::Entry(entry) => entry.color = Some(color),
             _ => {}
         }
         self

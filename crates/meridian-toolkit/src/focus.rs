@@ -1,12 +1,14 @@
 //! The keyboard's focus on a surface's views: the view keys go to first,
 //! then the views it is in, moved by Tab and by presses; Enter and Space
-//! press it.
+//! press it, and a text field with it is typed in.
 
 use meridian_canvas::NodeId;
+use meridian_text::Typesetter;
 
 use crate::{
-    input::{deepest, id_of},
-    tree::Node,
+    entry::Struck,
+    input::{deepest, drawn_at, id_of, unlaid},
+    tree::{Node, Shown},
     view::{Keystroke, Keysym},
 };
 
@@ -16,6 +18,7 @@ pub(crate) struct Focus {
     visible: bool,
     keyboard: bool,
     spaced: Option<NodeId>,
+    selecting: Option<NodeId>,
 }
 
 impl Focus {
@@ -24,17 +27,51 @@ impl Focus {
         self.spaced = None;
     }
 
-    pub(crate) fn pressed<M>(&mut self, root: &Node<M>, x: f32, y: f32) {
-        if let Some(id) = deepest(root, x, y, &|node| node.handlers.focusable()) {
-            self.node = Some(id);
-            self.visible = false;
+    pub(crate) fn pressed<M>(
+        &mut self,
+        root: &mut Node<M>,
+        (x, y): (f32, f32),
+        selects: bool,
+        typesetter: &mut Typesetter,
+    ) {
+        let Some(id) = deepest(root, x, y, &|node| node.focusable()) else {
+            return;
+        };
+        self.node = Some(id);
+        self.visible = false;
+        if let Some((node, corner)) = find_mut(root, id, (0.0, 0.0))
+            && let Shown::Entry(field) = &mut node.shown
+        {
+            field.point(x - corner.0 + field.scroll, false, typesetter);
+            self.selecting = selects.then_some(id);
         }
+    }
+
+    pub(crate) fn pointed<M>(
+        &mut self,
+        root: &mut Node<M>,
+        (x, _): (f32, f32),
+        typesetter: &mut Typesetter,
+    ) {
+        let Some(id) = self.selecting else {
+            return;
+        };
+        if let Some((node, corner)) = find_mut(root, id, (0.0, 0.0))
+            && let Shown::Entry(field) = &mut node.shown
+        {
+            field.point(x - corner.0 + field.scroll, true, typesetter);
+        }
+    }
+
+    pub(crate) fn let_go(&mut self) {
+        self.selecting = None;
     }
 
     pub(crate) fn key<M: Clone>(
         &mut self,
-        root: &Node<M>,
+        root: &mut Node<M>,
         keystroke: &Keystroke,
+        typesetter: &mut Typesetter,
         told: &mut Vec<M>,
     ) {
         self.settle(root);
@@ -42,21 +79,55 @@ impl Focus {
         if let Some(id) = self.node {
             holding(root, id, &mut path);
         }
-        if path.is_empty() {
-            path.push(root);
-        }
-        let read = path.iter().rev().find_map(|node| {
+        let read = |node: &Node<M>| {
             node.handlers
                 .key
                 .as_ref()
                 .and_then(|struck| struck(keystroke))
-        });
-        if let Some(message) = read {
+        };
+        if let Some(message) = path.last().copied().and_then(read) {
             told.push(message);
             return;
         }
-        let focused = self.node.and_then(|_| path.last().copied());
-        let pressing = focused.and_then(|node| node.handlers.press.clone());
+        let focused = self.node.filter(|_| !path.is_empty());
+        if let Some((node, _)) = focused.and_then(|id| find_mut(root, id, (0.0, 0.0)))
+            && let Shown::Entry(field) = &mut node.shown
+        {
+            match field.key(keystroke, typesetter) {
+                Struck::Passed => {}
+                Struck::Moved => return,
+                Struck::Changed => {
+                    let text = field.text.clone();
+                    told.extend(
+                        node.handlers
+                            .input
+                            .as_ref()
+                            .map(|edited| edited(text.as_str())),
+                    );
+                    return;
+                }
+            }
+        }
+        let mut path = Vec::new();
+        if let Some(id) = focused {
+            holding(root, id, &mut path);
+            path.pop();
+        }
+        if path.is_empty() && focused.is_none() {
+            path.push(&*root);
+        }
+        if let Some(message) = path.iter().rev().find_map(|node| read(node)) {
+            told.push(message);
+            return;
+        }
+        let node = focused.and_then(|id| find_mut(root, id, (0.0, 0.0)).map(|(node, _)| &*node));
+        let pressing = node.and_then(|node| {
+            if matches!(node.shown, Shown::Entry(_)) {
+                node.handlers.submit.clone()
+            } else {
+                node.handlers.press.clone()
+            }
+        });
         let keysym = keystroke.keysym;
         let held = keystroke.modifiers;
         match (keysym, keystroke.pressed) {
@@ -119,8 +190,8 @@ impl Focus {
 
     pub(crate) fn mark<M>(&mut self, root: &mut Node<M>) {
         self.settle(root);
-        let shown = self.node.filter(|_| self.visible && self.keyboard);
-        mark(root, shown);
+        let focused = self.node.filter(|_| self.keyboard);
+        mark(root, focused, self.visible);
     }
 }
 
@@ -139,7 +210,7 @@ fn holding<'a, M>(node: &'a Node<M>, id: NodeId, path: &mut Vec<&'a Node<M>>) ->
 }
 
 fn focusable<M>(node: &Node<M>, order: &mut Vec<NodeId>) {
-    if node.handlers.focusable()
+    if node.focusable()
         && let Some(id) = id_of(node)
     {
         order.push(id);
@@ -159,15 +230,37 @@ fn autofocused<M>(node: &Node<M>) -> Option<NodeId> {
         .find_map(autofocused)
 }
 
-fn mark<M>(node: &mut Node<M>, shown: Option<NodeId>) {
-    node.touched.focused = shown.is_some() && id_of(node) == shown;
+fn mark<M>(node: &mut Node<M>, focused: Option<NodeId>, visible: bool) {
+    let has = focused.is_some() && id_of(node) == focused;
+    let typed_in = matches!(node.shown, Shown::Entry(_));
+    node.touched.focused = has && (visible || typed_in);
+    node.touched.typing = has && typed_in;
     for child in &mut node.children {
-        mark(child, shown);
+        mark(child, focused, visible);
     }
+}
+
+fn find_mut<M>(
+    node: &mut Node<M>,
+    id: NodeId,
+    origin: (f32, f32),
+) -> Option<(&mut Node<M>, (f32, f32))> {
+    let place = drawn_at(node);
+    let corner = (origin.0 + place.x, origin.1 + place.y);
+    if id_of(node) == Some(id) {
+        return Some((node, corner));
+    }
+    let (dx, dy) = unlaid(node);
+    let inner = (corner.0 - dx, corner.1 - dy);
+    node.children
+        .iter_mut()
+        .find_map(|child| find_mut(child, id, inner))
 }
 
 #[cfg(test)]
 mod tests {
+    use meridian_text::Typesetter;
+
     use super::Focus;
     use crate::{
         draw::drawn,
@@ -195,10 +288,21 @@ mod tests {
         }
     }
 
-    fn tap(focus: &mut Focus, root: &Node<Told>, keysym: Keysym, shift: bool) -> Vec<Told> {
+    fn tap(focus: &mut Focus, root: &mut Node<Told>, keysym: Keysym, shift: bool) -> Vec<Told> {
+        let mut typesetter = Typesetter::default();
         let mut told = Vec::new();
-        focus.key(root, &struck(keysym, true, shift), &mut told);
-        focus.key(root, &struck(keysym, false, shift), &mut told);
+        focus.key(
+            root,
+            &struck(keysym, true, shift),
+            &mut typesetter,
+            &mut told,
+        );
+        focus.key(
+            root,
+            &struck(keysym, false, shift),
+            &mut typesetter,
+            &mut told,
+        );
         told
     }
 
@@ -219,28 +323,28 @@ mod tests {
 
     #[test]
     fn tab_goes_round_the_views_that_take_the_focus_and_enter_presses_it() {
-        let root = drawn(buttons(), 10.0, 30.0);
+        let mut root = drawn(buttons(), 10.0, 30.0);
         let mut focus = Focus::default();
         focus.keyboard(true);
-        assert!(tap(&mut focus, &root, Keysym::Return, false).is_empty());
-        tap(&mut focus, &root, Keysym::Tab, false);
+        assert!(tap(&mut focus, &mut root, Keysym::Return, false).is_empty());
+        tap(&mut focus, &mut root, Keysym::Tab, false);
         assert_eq!(
-            tap(&mut focus, &root, Keysym::Return, false),
+            tap(&mut focus, &mut root, Keysym::Return, false),
             [Told::Pressed(0)]
         );
-        tap(&mut focus, &root, Keysym::Tab, false);
+        tap(&mut focus, &mut root, Keysym::Tab, false);
         assert_eq!(
-            tap(&mut focus, &root, Keysym::space, false),
+            tap(&mut focus, &mut root, Keysym::space, false),
             [Told::Pressed(1)]
         );
-        tap(&mut focus, &root, Keysym::Tab, false);
+        tap(&mut focus, &mut root, Keysym::Tab, false);
         assert_eq!(
-            tap(&mut focus, &root, Keysym::Return, false),
+            tap(&mut focus, &mut root, Keysym::Return, false),
             [Told::Pressed(0)]
         );
-        tap(&mut focus, &root, Keysym::Tab, true);
+        tap(&mut focus, &mut root, Keysym::Tab, true);
         assert_eq!(
-            tap(&mut focus, &root, Keysym::Return, false),
+            tap(&mut focus, &mut root, Keysym::Return, false),
             [Told::Pressed(1)]
         );
     }
@@ -250,14 +354,14 @@ mod tests {
         let mut root = drawn(buttons(), 10.0, 30.0);
         let mut focus = Focus::default();
         focus.keyboard(true);
-        focus.pressed(&root, 5.0, 25.0);
+        focus.pressed(&mut root, (5.0, 25.0), true, &mut Typesetter::default());
         focus.mark(&mut root);
         assert_eq!(focused(&root), [false, false, false]);
         assert_eq!(
-            tap(&mut focus, &root, Keysym::Return, false),
+            tap(&mut focus, &mut root, Keysym::Return, false),
             [Told::Pressed(1)]
         );
-        tap(&mut focus, &root, Keysym::Tab, false);
+        tap(&mut focus, &mut root, Keysym::Tab, false);
         focus.mark(&mut root);
         assert_eq!(focused(&root), [true, false, false]);
         focus.keyboard(false);
@@ -278,19 +382,19 @@ mod tests {
             (keystroke.pressed && keystroke.keysym == Keysym::Escape)
                 .then(|| Told::Typed("escape".to_owned()))
         });
-        let root = drawn(view, 10.0, 20.0);
+        let mut root = drawn(view, 10.0, 20.0);
         let mut focus = Focus::default();
         focus.keyboard(true);
         assert_eq!(
-            tap(&mut focus, &root, Keysym::a, false),
+            tap(&mut focus, &mut root, Keysym::a, false),
             [Told::Typed("a".to_owned())]
         );
         assert_eq!(
-            tap(&mut focus, &root, Keysym::Escape, false),
+            tap(&mut focus, &mut root, Keysym::Escape, false),
             [Told::Typed("escape".to_owned())]
         );
-        tap(&mut focus, &root, Keysym::Tab, false);
-        assert!(tap(&mut focus, &root, Keysym::a, false).is_empty());
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        assert!(tap(&mut focus, &mut root, Keysym::a, false).is_empty());
         assert_eq!(
             focus.node,
             id_of(&root.children[1]),

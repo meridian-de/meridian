@@ -3187,6 +3187,7 @@ dependencies = [
  "wayland-protocols-wlr",
  "wayland-scanner",
  "xkbcommon",
+ "zeroize",
 ]
 
 [[package]]

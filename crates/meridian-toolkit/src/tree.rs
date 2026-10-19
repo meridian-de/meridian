@@ -8,8 +8,9 @@ use meridian_canvas::{Curve, Motion, NodeData, NodeId};
 use meridian_motion::Spring;
 use meridian_text::{Font, Set};
 
-use crate::view::{
-    Axis, Handlers, Icon, Key, Kind, Label, Layout, Look, PopoverOptions, Side, View,
+use crate::{
+    entry::Field,
+    view::{Axis, Handlers, Icon, Key, Kind, Label, Layout, Look, PopoverOptions, Side, View},
 };
 
 pub(crate) type Build<M> = Rc<dyn Fn(usize) -> View<M>>;
@@ -47,6 +48,7 @@ pub(crate) enum Shown<M> {
     LazyGrid(Box<Lazy<M>>),
     Label(Box<Text>),
     Icon(Icon),
+    Entry(Box<Field>),
     Empty,
 }
 
@@ -97,6 +99,7 @@ impl<M> Shown<M> {
             (Self::LazyGrid(lazy), Self::LazyGrid(other)) => lazy.lays_out_as(other),
             (Self::Overlay, Self::Overlay)
             | (Self::Stack { .. }, Self::Stack { .. })
+            | (Self::Entry(_), Self::Entry(_))
             | (Self::Empty, Self::Empty) => true,
             _ => false,
         }
@@ -218,6 +221,7 @@ pub(crate) struct Touched {
     pub(crate) hovered: bool,
     pub(crate) pressed: bool,
     pub(crate) focused: bool,
+    pub(crate) typing: bool,
 }
 
 pub(crate) struct Popover<M> {
@@ -280,6 +284,7 @@ fn sort<M>(kind: &Kind<M>) -> u8 {
         Kind::Icon(_) => 6,
         Kind::Scroll(..) => 7,
         Kind::LazyGrid(_) => 8,
+        Kind::Entry(_) => 9,
     }
 }
 
@@ -295,7 +300,14 @@ impl<M> Node<M> {
             Shown::Icon(_) => 6,
             Shown::Scroll(_) => 7,
             Shown::LazyGrid(_) => 8,
+            Shown::Entry(_) => 9,
         }
+    }
+
+    pub(crate) fn focusable(&self) -> bool {
+        self.handlers
+            .focusable
+            .unwrap_or(self.handlers.press.is_some() || matches!(self.shown, Shown::Entry(_)))
     }
 
     pub(crate) fn new(view: View<M>) -> Self {
@@ -351,6 +363,11 @@ impl<M> Node<M> {
                     text.label.color = new.label.color;
                 }
                 changed |= reset;
+            }
+            (Shown::Entry(field), Shown::Entry(new)) => {
+                field.describe(new.text.clone(), new.secret, new.font.clone());
+                field.placeholder.clone_from(&new.placeholder);
+                field.color = new.color;
             }
             (Shown::Scroll(scrolled), Shown::Scroll(new)) => {
                 changed |= scrolled.axis != new.axis;
@@ -538,6 +555,16 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
             })),
             Vec::new(),
         ),
+        Kind::Entry(entry) => {
+            let mut field = Field::new(
+                entry.text,
+                entry.secret,
+                entry.placeholder,
+                Font::from_description(&entry.font),
+            );
+            field.color = entry.color;
+            (Shown::Entry(Box::new(field)), Vec::new())
+        }
         Kind::Empty => (Shown::Empty, Vec::new()),
     }
 }

@@ -5,6 +5,7 @@ mod app;
 mod controls;
 mod display;
 mod draw;
+mod entry;
 mod focus;
 mod input;
 mod layout;
@@ -24,6 +25,6 @@ pub use outputs::Output;
 pub use surface::{Anchor, KeyboardInteractivity, Layer, LayerOptions, LayerSurface};
 pub use view::{
     Align, Axis, BoxShadow, DEFAULT_FONT, Drag, DragPhase, Finger, Glass, Key, Keystroke, Keysym,
-    Modifiers, Paint, Phase, Placed, Side, Sides, Touch, View, column, empty, grid, icon, label,
-    lazy_grid, overlay, row, scroll, stack,
+    Modifiers, Paint, Phase, Placed, Secret, Side, Sides, Touch, View, column, empty, entry, grid,
+    icon, label, lazy_grid, overlay, row, scroll, secret_entry, stack,
 };

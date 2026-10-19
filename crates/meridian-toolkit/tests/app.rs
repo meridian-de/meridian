@@ -3,8 +3,9 @@ use std::time::{Duration, Instant};
 use meridian_testing::{Fake, KeyAction, Session, wait_until};
 use meridian_toolkit::{
     Anchor, App, BoxShadow, Component, Display, Drag, DragPhase, KeyboardInteractivity, Layer,
-    LayerOptions, Output, Placed, Sender, Side, Spring, Surface, Timer, canvas::Point, empty, grid,
-    label, layer, lazy_grid, row, scroll, stack, style::Style,
+    LayerOptions, Output, Placed, Secret, Sender, Side, Spring, Surface, Timer, canvas::Point,
+    column, empty, entry, grid, label, layer, lazy_grid, row, scroll, secret_entry, stack,
+    style::Style,
 };
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -1038,6 +1039,118 @@ fn a_key_held_is_pressed_again_until_it_is_let_go_of() {
             });
             assert_eq!(app.with(|keyed| keyed.told.clone()), told, "it went on");
             assert!(told.iter().all(|told| told == "typed b"), "{told:?}");
+        })
+        .unwrap();
+}
+
+#[derive(Default)]
+struct Typed {
+    name: String,
+    password: Secret,
+    submitted: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+enum Typing {
+    Name(String),
+    Password(Secret),
+    Submitted,
+}
+
+impl Component for Typed {
+    type Message = Typing;
+
+    fn update(&mut self, typing: Typing) {
+        match typing {
+            Typing::Name(name) => self.name = name,
+            Typing::Password(password) => self.password = password,
+            Typing::Submitted => self.submitted.push(self.name.clone()),
+        }
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<Typing>> {
+        let field = |view: meridian_toolkit::View<Typing>| {
+            view.least(200.0, 30.0)
+                .fill(WHITE)
+                .margin(meridian_toolkit::Sides::all(10.0))
+        };
+        vec![layer(
+            "typed",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                keyboard: KeyboardInteractivity::Exclusive,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            column([
+                field(
+                    entry(&self.name)
+                        .autofocus()
+                        .on_input(Typing::Name)
+                        .on_submit(Typing::Submitted),
+                ),
+                field(secret_entry(&self.password).on_secret_input(Typing::Password)),
+            ])
+            .fill(BLUE),
+        )]
+    }
+}
+
+#[test]
+fn keys_type_into_the_field_with_the_focus_and_enter_submits_it() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Typed::default());
+            run_until("the fields", || {
+                compositor.screenshot().pixel(100, 25) == [0xFF, 0xFF, 0xFF]
+            });
+            let empty = compositor.screenshot();
+            compositor.type_text("hello");
+            compositor.tap("BackSpace");
+            compositor.tap("Return");
+            run_until("hell submitted", || {
+                app.with(|typed| typed.submitted == ["hell"])
+            });
+            let shot = compositor.screenshot();
+            assert!(
+                (10..110).any(|x| shot.pixel(x, 25) != empty.pixel(x, 25)),
+                "the text drawn"
+            );
+            compositor.tap("Tab");
+            compositor.type_text("sesame");
+            run_until("the secret typed", || {
+                app.with(|typed| typed.password.as_str() == "sesame")
+            });
+            assert_eq!(app.with(|typed| typed.name.clone()), "hell");
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_press_puts_the_caret_where_it_lands_and_the_pointer_selects() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Typed::default());
+            run_until("the fields", || {
+                compositor.screenshot().pixel(100, 25) == [0xFF, 0xFF, 0xFF]
+            });
+            compositor.type_text("one two");
+            run_until("typed", || app.with(|typed| typed.name == "one two"));
+            // Before the field's text, then dragged past its end.
+            compositor.drag((10, 25), (150, 25));
+            compositor.type_text("x");
+            run_until("all of it typed over", || {
+                app.with(|typed| typed.name == "x")
+            });
         })
         .unwrap();
 }

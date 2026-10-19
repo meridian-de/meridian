@@ -9,9 +9,11 @@ use meridian_canvas::{
     NodeData, NodeId, Point, Rect, Rectangle, Shadow, Text,
 };
 use meridian_motion::Spring;
-use meridian_text::Typesetter;
+use meridian_style::alpha;
+use meridian_text::{Set, Typesetter};
 
 use crate::{
+    entry::Field,
     tree::{self, Node, Place, Shown, Touched},
     view::Look,
 };
@@ -24,10 +26,15 @@ pub(crate) trait Fonts {
 pub(crate) struct Ids {
     last: u32,
     free: Vec<NodeId>,
+    freed: Vec<NodeId>,
     cookie: u32,
 }
 
 impl Ids {
+    pub(crate) fn sent(&mut self) {
+        self.free.append(&mut self.freed);
+    }
+
     fn take(&mut self) -> NodeId {
         self.free.pop().unwrap_or_else(|| {
             self.last += 1;
@@ -67,6 +74,10 @@ pub(crate) enum Fade {
 
 type Slot = Option<(NodeId, NodeData)>;
 
+const CARET: f32 = 1.0;
+
+const DIMMED: f32 = 0.55;
+
 pub(crate) struct Drawing<'a> {
     pub(crate) typesetter: &'a mut Typesetter,
     pub(crate) fonts: &'a mut dyn Fonts,
@@ -75,6 +86,7 @@ pub(crate) struct Drawing<'a> {
     pub(crate) signals: [Color; 3],
     pub(crate) foreground: Color,
     pub(crate) focus_ring: (Color, f32),
+    pub(crate) selection: Color,
 }
 
 impl Drawing<'_> {
@@ -167,7 +179,7 @@ impl Drawing<'_> {
 
     fn destroy(&mut self, id: NodeId) {
         self.edits.push(Edit::Destroy(id));
-        self.ids.free.push(id);
+        self.ids.freed.push(id);
     }
 
     fn send_some(
@@ -208,10 +220,11 @@ impl Drawing<'_> {
                 y: place.y + look.offset.y,
             },
             opacity: look.opacity,
-            clip: (look.clip || matches!(node.shown, Shown::Scroll(_))).then_some(Clip {
-                rect: whole,
-                radii: look.radii,
-            }),
+            clip: (look.clip || matches!(node.shown, Shown::Scroll(_) | Shown::Entry(_)))
+                .then_some(Clip {
+                    rect: whole,
+                    radii: look.radii,
+                }),
             shadows: look.drop_shadows.clone(),
             ..Group::default()
         });
@@ -308,7 +321,9 @@ impl Drawing<'_> {
         if inset {
             self.send_some(&mut node.sent.shadow, shadow, spring, ids);
         }
-        let content = match &node.shown {
+        let typing = node.touched.typing;
+        let content = match &mut node.shown {
+            Shown::Entry(field) => self.field(field, typing, place),
             Shown::Label(text) => self.text(text, place),
             Shown::Icon(icon) => vec![NodeData::Icon(Icon {
                 rect: Rect {
@@ -460,6 +475,50 @@ impl Drawing<'_> {
             x: ((place.width - set.width) / 2.0).floor(),
             y: ((place.height - set.height) / 2.0).floor(),
         };
+        let color = text.label.color.unwrap_or(self.foreground);
+        self.glyphs(set, origin, color)
+    }
+
+    fn field(&mut self, field: &mut Field, typing: bool, place: Place) -> Vec<NodeData> {
+        let (caret, spans) = field.drawn(self.typesetter);
+        let color = field.color.unwrap_or(self.foreground);
+        let line = &field.line(self.typesetter).set;
+        let (height, left) = (line.height, -field.scroll);
+        let top = ((place.height - height) / 2.0).floor();
+        let strip = |x: f32, width: f32, color: Color| {
+            NodeData::Rectangle(Rectangle {
+                rect: Rect {
+                    x: left + x,
+                    y: top,
+                    width,
+                    height,
+                },
+                radii: [0.0; 4],
+                color,
+                border: None,
+            })
+        };
+        let mut nodes = Vec::new();
+        if typing {
+            for (start, end) in &spans {
+                nodes.push(strip(*start, end - start, self.selection));
+            }
+        }
+        let origin = Point { x: left, y: top };
+        if field.text.is_empty() && !field.placeholder.is_empty() {
+            let placeholder = self.typesetter.set(&field.placeholder, &field.font, None);
+            nodes.extend(self.glyphs(&placeholder, origin, alpha(color, DIMMED)));
+        } else {
+            let line = field.line(self.typesetter).set.clone();
+            nodes.extend(self.glyphs(&line, origin, color));
+        }
+        if typing && spans.is_empty() {
+            nodes.push(strip(caret.round(), CARET, color));
+        }
+        nodes
+    }
+
+    fn glyphs(&mut self, set: &Set, origin: Point, color: Color) -> Vec<NodeData> {
         let mut nodes = Vec::new();
         for run in &set.runs {
             let Some((path, index)) = self.typesetter.source(&run.font) else {
@@ -472,7 +531,7 @@ impl Drawing<'_> {
                 origin,
                 font,
                 size: run.size,
-                color: text.label.color.unwrap_or(self.foreground),
+                color,
                 glyphs: run
                     .glyphs
                     .iter()
@@ -553,6 +612,7 @@ fn sent<M>(view: crate::View<M>, width: f32, height: f32) -> (Node<M>, Vec<Edit>
         signals: [[0.0; 4]; 3],
         foreground: [0.0, 0.0, 0.0, 1.0],
         focus_ring: ([0.0, 0.0, 1.0, 0.5], 2.0),
+        selection: [0.0, 0.0, 1.0, 0.3],
     }
     .node(&mut node, None);
     (node, edits)
@@ -564,15 +624,15 @@ mod tests {
     use std::path::Path;
 
     use meridian_canvas::{
-        Animation, Channel, Color, Contrast, Edit, FontId, NodeData, NodeId, Point,
+        Animation, Channel, Color, Contrast, Edit, FontId, NodeData, NodeId, Point, Tree,
     };
     use meridian_motion::Spring;
     use meridian_text::Typesetter;
 
     use super::{Drawing, Fonts, Ids};
     use crate::{
-        tree::{Node, Place},
-        view::{BoxShadow, Glass, Paint, View, column, empty, icon, label, row, stack},
+        tree::{Node, Place, Shown},
+        view::{BoxShadow, Glass, Paint, View, column, empty, entry, icon, label, row, stack},
     };
 
     const SIGNALS: [Color; 3] = [
@@ -634,11 +694,13 @@ mod tests {
                 signals: SIGNALS,
                 foreground: [0.0, 0.0, 0.0, 1.0],
                 focus_ring: ([0.0, 0.0, 1.0, 0.5], 2.0),
+                selection: [0.0, 0.0, 1.0, 0.3],
             };
             for node in gone {
                 drawing.forget(node);
             }
             drawing.node(&mut self.root, None);
+            self.ids.sent();
             edits
         }
     }
@@ -1029,5 +1091,30 @@ mod tests {
             "{edits:?}"
         );
         assert_eq!(edits.len(), 5, "{edits:?}");
+    }
+
+    #[test]
+    fn nodes_made_again_in_place_of_others_stay_in_their_group() {
+        // A field's caret giving way to a selection lets go of its text and
+        // caret and draws a strip and the text in their places.
+        let mut canvas = Canvas::new(entry("ab"));
+        canvas.root.touched.typing = true;
+        let mut tree = Tree::<()>::default();
+        let mut apply = |edits: Vec<Edit>| {
+            for edit in edits {
+                tree.apply(edit, &mut Vec::new()).unwrap();
+            }
+        };
+        apply(canvas.draw(None));
+        let Shown::Entry(field) = &mut canvas.root.shown else {
+            unreachable!("an entry shows a field");
+        };
+        field.point(0.0, true, &mut canvas.typesetter);
+        apply(canvas.draw(None));
+        let group = canvas.root.sent.group.as_ref().unwrap().0;
+        assert_eq!(
+            tree.get(group).unwrap().children(),
+            canvas.root.sent.children
+        );
     }
 }

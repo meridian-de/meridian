@@ -4,6 +4,7 @@
 use meridian_text::{Set, Typesetter};
 
 use crate::{
+    entry::{self, Field},
     tree::{Lazy, Node, Place, Scrolled, Shown, Text},
     view::{Align, Axis, Cell, Label},
 };
@@ -56,6 +57,7 @@ impl<M> Node<M> {
         match &mut self.shown {
             Shown::Empty => (0.0, 0.0),
             Shown::Label(text) => text.measure(axis, for_size, typesetter),
+            Shown::Entry(field) => field.measure(axis, typesetter),
             Shown::Icon(icon) => (icon.size, icon.size),
             Shown::Scroll(scrolled) => {
                 // As GTK's scrolled window: along its axis it takes only
@@ -318,6 +320,7 @@ impl<M> Node<M> {
                 }
             }
             Shown::Label(text) => text.fit(width, typesetter),
+            Shown::Entry(field) => field.follow_caret(width, typesetter),
             Shown::Overlay | Shown::Stack { .. } => {
                 for child in &mut self.children {
                     child.allocate(whole, typesetter);
@@ -589,6 +592,18 @@ fn offset(align: Align, spare: f32) -> f32 {
         Align::Fill | Align::Start => 0.0,
         Align::Center => (spare / 2.0).floor(),
         Align::End => spare,
+    }
+}
+
+impl Field {
+    fn measure(&mut self, axis: Axis, typesetter: &mut Typesetter) -> (f32, f32) {
+        match axis {
+            Axis::Across => entry::WIDTH,
+            Axis::Down => {
+                let height = self.line(typesetter).set.height;
+                (height, height)
+            }
+        }
     }
 }
 

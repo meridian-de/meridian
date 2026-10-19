@@ -22,7 +22,7 @@ use crate::{
         Anchor, Bounds, LayerOptions, LayerSurface, Parent, Placement, PopupSurface, Room, Showing,
     },
     tree::{Node, Place, Popover},
-    view::{Axis, Key, Placed, View},
+    view::{Axis, Finger, Key, Placed, View},
 };
 
 /// What a part of the desktop shows, described anew from its state each
@@ -290,6 +290,7 @@ impl<C: Component + 'static> Running<C> {
         for shown in &mut state.shown {
             let mut heard = Heard {
                 now,
+                typesetter: &mut state.typesetter,
                 told: &mut messages,
                 wakes: &mut wakes,
             };
@@ -450,6 +451,7 @@ impl<M> Shown<M> {
 
 struct Heard<'a, M> {
     now: Instant,
+    typesetter: &'a mut Typesetter,
     told: &'a mut Vec<M>,
     wakes: &'a mut Vec<Instant>,
 }
@@ -474,10 +476,23 @@ impl Drawn {
             root.settle(cookie, gone);
         }
         for input in surface.take_input() {
+            let typesetter = &mut *heard.typesetter;
             match &input {
                 Input::Focused(on) => self.focus.keyboard(*on),
-                Input::Key(keystroke) => self.focus.key(root, keystroke, heard.told),
-                &Input::Down { x, y, .. } => self.focus.pressed(root, x, y),
+                Input::Key(keystroke) => self.focus.key(root, keystroke, typesetter, heard.told),
+                &Input::Down { by, x, y } => {
+                    self.focus
+                        .pressed(root, (x, y), by == Finger::Pointer, typesetter);
+                }
+                &Input::Moved {
+                    by: Finger::Pointer,
+                    x,
+                    y,
+                } => self.focus.pointed(root, (x, y), typesetter),
+                Input::Up {
+                    by: Finger::Pointer,
+                }
+                | Input::Left => self.focus.let_go(),
                 _ => {}
             }
             if let Some(long) = self.fingers.take(root, &input, heard.now, heard.told) {
@@ -541,6 +556,7 @@ impl Drawn {
                 signals: [style.success.color, style.warning.color, style.error.color],
                 foreground: style.card.foreground,
                 focus_ring: style.focus_ring(),
+                selection: style.selection(),
             };
             for node in gone.drain(..) {
                 drawing.forget(node);
@@ -554,6 +570,7 @@ impl Drawn {
         if !edits.is_empty() || on.surface.pending() {
             on.surface.edit(&edits);
         }
+        self.ids.sent();
         let origin = (-on.content.x, -on.content.y);
         self.popovers(on.parent, origin, root, display, typesetter, style);
     }
