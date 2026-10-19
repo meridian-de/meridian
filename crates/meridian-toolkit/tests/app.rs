@@ -48,7 +48,9 @@ impl Component for Counter {
                 label(format!("{} presses", self.presses))
                     .least(100.0, 40.0)
                     .fill(if self.presses > 0 { GREEN } else { WHITE }),
-            ]),
+            ])
+            // Not the session's, which the test is not to depend on.
+            .foreground([0.0, 0.0, 0.0, 1.0]),
         )]
     }
 }

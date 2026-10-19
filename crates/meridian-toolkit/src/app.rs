@@ -446,6 +446,7 @@ impl Drawn {
                 ids: &mut self.ids,
                 edits: &mut edits,
                 signals: [style.success.color, style.warning.color, style.error.color],
+                foreground: style.card.foreground,
             };
             for node in gone.drain(..) {
                 drawing.forget(node);

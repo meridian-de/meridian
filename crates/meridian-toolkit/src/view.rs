@@ -101,6 +101,30 @@ impl Default for Cell {
     }
 }
 
+/// What a view's fill or border is painted in: a color, or the
+/// foreground it is drawn in at an opacity of its own, as CSS's
+/// `alpha(currentColor, …)`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Paint {
+    Color(Color),
+    Current(f32),
+}
+
+impl From<Color> for Paint {
+    fn from(color: Color) -> Self {
+        Self::Color(color)
+    }
+}
+
+impl Paint {
+    pub(crate) fn over(self, foreground: Color) -> Color {
+        match self {
+            Self::Color(color) => color,
+            Self::Current(alpha) => meridian_style::alpha(foreground, alpha),
+        }
+    }
+}
+
 /// What is behind a surface, seen blurred through a view.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Glass {
@@ -122,11 +146,12 @@ pub struct BoxShadow {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Look {
-    pub(crate) fill: Option<Color>,
-    pub(crate) hovered: Option<Color>,
-    pub(crate) pressed: Option<Color>,
+    pub(crate) foreground: Option<Color>,
+    pub(crate) fill: Option<Paint>,
+    pub(crate) hovered: Option<Paint>,
+    pub(crate) pressed: Option<Paint>,
     pub(crate) radii: [f32; 4],
-    pub(crate) border: Option<(f32, Color)>,
+    pub(crate) border: Option<(f32, Paint)>,
     pub(crate) opacity: f32,
     pub(crate) glass: Option<Glass>,
     pub(crate) box_shadow: Option<BoxShadow>,
@@ -139,6 +164,7 @@ pub(crate) struct Look {
 impl Default for Look {
     fn default() -> Self {
         Self {
+            foreground: None,
             fill: None,
             hovered: None,
             pressed: None,
@@ -159,7 +185,7 @@ impl Default for Look {
 pub(crate) struct Label {
     pub(crate) text: String,
     pub(crate) font: String,
-    pub(crate) color: Color,
+    pub(crate) color: Option<Color>,
     pub(crate) ellipsize: bool,
 }
 
@@ -174,7 +200,7 @@ pub(crate) struct Boxed<M> {
 pub(crate) struct Icon {
     pub(crate) name: String,
     pub(crate) size: f32,
-    pub(crate) color: Color,
+    pub(crate) color: Option<Color>,
 }
 
 pub(crate) struct Grid<M> {
@@ -342,12 +368,12 @@ pub fn overlay<M>(children: impl IntoIterator<Item = View<M>>) -> View<M> {
     view(Kind::Overlay(children.into_iter().collect()))
 }
 
-/// A line of `text`, black in the default font.
+/// A line of `text` in the default font.
 pub fn label<M>(text: impl Into<String>) -> View<M> {
     view(Kind::Label(Label {
         text: text.into(),
         font: DEFAULT_FONT.to_owned(),
-        color: [0.0, 0.0, 0.0, 1.0],
+        color: None,
         ellipsize: false,
     }))
 }
@@ -393,13 +419,12 @@ pub fn lazy_grid<M>(
     }))
 }
 
-/// The icon theme's icon `name`, `size` logical pixels square, a symbolic
-/// one black.
+/// The icon theme's icon `name`, `size` logical pixels square.
 pub fn icon<M>(name: impl Into<String>, size: f32) -> View<M> {
     view(Kind::Icon(Icon {
         name: name.into(),
         size,
-        color: [0.0, 0.0, 0.0, 1.0],
+        color: None,
     }))
 }
 
@@ -498,23 +523,31 @@ impl<M> View<M> {
         self
     }
 
+    /// What its labels and symbolic icons are drawn in, and what is in it
+    /// that says none of its own.
     #[must_use]
-    pub fn fill(mut self, color: Color) -> Self {
-        self.look.fill = Some(color);
+    pub fn foreground(mut self, color: Color) -> Self {
+        self.look.foreground = Some(color);
+        self
+    }
+
+    #[must_use]
+    pub fn fill(mut self, paint: impl Into<Paint>) -> Self {
+        self.look.fill = Some(paint.into());
         self
     }
 
     /// Its fill while the pointer is over it.
     #[must_use]
-    pub fn hovered_fill(mut self, color: Color) -> Self {
-        self.look.hovered = Some(color);
+    pub fn hovered_fill(mut self, paint: impl Into<Paint>) -> Self {
+        self.look.hovered = Some(paint.into());
         self
     }
 
     /// Its fill while it is pressed.
     #[must_use]
-    pub fn pressed_fill(mut self, color: Color) -> Self {
-        self.look.pressed = Some(color);
+    pub fn pressed_fill(mut self, paint: impl Into<Paint>) -> Self {
+        self.look.pressed = Some(paint.into());
         self
     }
 
@@ -572,8 +605,8 @@ impl<M> View<M> {
 
     /// Drawn inside its edge, over its fill.
     #[must_use]
-    pub fn border(mut self, width: f32, color: Color) -> Self {
-        self.look.border = Some((width, color));
+    pub fn border(mut self, width: f32, paint: impl Into<Paint>) -> Self {
+        self.look.border = Some((width, paint.into()));
         self
     }
 
@@ -647,12 +680,13 @@ impl<M> View<M> {
         self
     }
 
-    /// A label's color, or a symbolic icon's.
+    /// A label's color, or a symbolic icon's, in place of the foreground
+    /// it is in.
     #[must_use]
     pub fn color(mut self, color: Color) -> Self {
         match &mut self.kind {
-            Kind::Label(label) => label.color = color,
-            Kind::Icon(icon) => icon.color = color,
+            Kind::Label(label) => label.color = Some(color),
+            Kind::Icon(icon) => icon.color = Some(color),
             _ => {}
         }
         self

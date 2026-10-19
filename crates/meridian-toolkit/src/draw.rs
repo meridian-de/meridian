@@ -73,6 +73,7 @@ pub(crate) struct Drawing<'a> {
     pub(crate) ids: &'a mut Ids,
     pub(crate) edits: &'a mut Vec<Edit>,
     pub(crate) signals: [Color; 3],
+    pub(crate) foreground: Color,
 }
 
 impl Drawing<'_> {
@@ -189,6 +190,8 @@ impl Drawing<'_> {
         for dropped in std::mem::take(&mut node.dropped) {
             self.forget(dropped);
         }
+        let inherited = self.foreground;
+        self.foreground = node.look.foreground.unwrap_or(inherited);
         let drawn = node.sent.group.is_some();
         let (look, place) = (&node.look, node.place);
         let spring = look.spring;
@@ -250,6 +253,7 @@ impl Drawing<'_> {
             });
             node.sent.children = children;
         }
+        self.foreground = inherited;
         (group, faded)
     }
 
@@ -281,7 +285,8 @@ impl Drawing<'_> {
                 frost: glass.frost,
             })
         });
-        let background = background(look, node.touched, place).map(NodeData::Rectangle);
+        let background =
+            background(look, node.touched, place, self.foreground).map(NodeData::Rectangle);
         // An inset shadow goes over the fill, as CSS draws it.
         let inset = look.box_shadow.is_some_and(|shadow| shadow.inset);
         if !inset {
@@ -303,7 +308,7 @@ impl Drawing<'_> {
                 },
                 name: icon.name.clone(),
                 palette: [
-                    icon.color,
+                    icon.color.unwrap_or(self.foreground),
                     self.signals[0],
                     self.signals[1],
                     self.signals[2],
@@ -454,7 +459,7 @@ impl Drawing<'_> {
                 origin,
                 font,
                 size: run.size,
-                color: text.label.color,
+                color: text.label.color.unwrap_or(self.foreground),
                 glyphs: run
                     .glyphs
                     .iter()
@@ -472,7 +477,7 @@ impl Drawing<'_> {
     }
 }
 
-fn background(look: &Look, touched: Touched, place: Place) -> Option<Rectangle> {
+fn background(look: &Look, touched: Touched, place: Place, foreground: Color) -> Option<Rectangle> {
     let fill = [
         (touched.pressed, look.pressed),
         (touched.hovered, look.hovered),
@@ -491,8 +496,11 @@ fn background(look: &Look, touched: Touched, place: Place) -> Option<Rectangle> 
             height: place.height,
         },
         radii: look.radii,
-        color: fill.unwrap_or([0.0; 4]),
-        border: look.border.map(|(width, color)| Border { width, color }),
+        color: fill.map_or([0.0; 4], |fill| fill.over(foreground)),
+        border: look.border.map(|(width, paint)| Border {
+            width,
+            color: paint.over(foreground),
+        }),
     })
 }
 
@@ -519,6 +527,7 @@ pub(crate) fn drawn<M>(view: crate::View<M>, width: f32, height: f32) -> Node<M>
         ids: &mut Ids::default(),
         edits: &mut Vec::new(),
         signals: [[0.0; 4]; 3],
+        foreground: [0.0, 0.0, 0.0, 1.0],
     }
     .node(&mut node, None);
     node
@@ -538,7 +547,7 @@ mod tests {
     use super::{Drawing, Fonts, Ids};
     use crate::{
         tree::{Node, Place},
-        view::{BoxShadow, Glass, View, column, empty, icon, label, stack},
+        view::{BoxShadow, Glass, Paint, View, column, empty, icon, label, row, stack},
     };
 
     const SIGNALS: [Color; 3] = [
@@ -598,6 +607,7 @@ mod tests {
                 ids: &mut self.ids,
                 edits: &mut edits,
                 signals: SIGNALS,
+                foreground: [0.0, 0.0, 0.0, 1.0],
             };
             for node in gone {
                 drawing.forget(node);
@@ -720,6 +730,55 @@ mod tests {
         );
         let [foreground, signals @ ..] = icon.palette;
         assert_eq!((foreground, signals), ([0.0, 0.0, 1.0, 1.0], SIGNALS));
+    }
+
+    #[test]
+    fn what_says_no_colour_of_its_own_is_drawn_in_the_foreground_it_is_in() {
+        let red = [1.0, 0.0, 0.0, 1.0];
+        let blue = [0.0, 0.0, 1.0, 1.0];
+        let view = row([
+            icon("go-next-symbolic", 16.0),
+            empty()
+                .fill(Paint::Current(0.1))
+                .pressed_fill(Paint::Current(0.2))
+                .border(1.0, Paint::Current(0.5)),
+            column([icon("go-up-symbolic", 16.0)]).foreground(blue),
+            icon("go-down-symbolic", 16.0).color(blue),
+        ])
+        .foreground(red);
+        let mut canvas = Canvas::new(view);
+        let edits = canvas.draw(None);
+        let icons: Vec<_> = edits
+            .iter()
+            .filter_map(|edit| match edit {
+                Edit::Node {
+                    node: NodeData::Icon(icon),
+                    ..
+                } => Some((icon.name.as_str(), icon.palette[0])),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            icons,
+            [
+                ("go-next-symbolic", red),
+                ("go-up-symbolic", blue),
+                ("go-down-symbolic", blue)
+            ]
+        );
+        let filled = edits.iter().find_map(|edit| match edit {
+            Edit::Node {
+                node: NodeData::Rectangle(rectangle),
+                ..
+            } => Some(rectangle),
+            _ => None,
+        });
+        let filled = filled.expect("a rectangle");
+        assert_eq!(filled.color, [1.0, 0.0, 0.0, 0.1]);
+        assert_eq!(
+            filled.border.map(|border| border.color),
+            Some([1.0, 0.0, 0.0, 0.5])
+        );
     }
 
     #[test]
