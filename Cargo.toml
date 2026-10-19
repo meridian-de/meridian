@@ -59,6 +59,7 @@ serde_json = "1.0"
 skrifa = "0.48"
 tempfile = "3.27"
 thiserror = "2.0"
+tiny-skia-path = "0.12"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 wayland-client = "0.31"

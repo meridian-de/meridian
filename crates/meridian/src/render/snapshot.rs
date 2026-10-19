@@ -70,7 +70,7 @@ impl Snapshot {
     /// When the renderer cannot make or draw into the texture.
     pub fn of_surface(
         renderer: &mut Renderer,
-        glyphs: &super::text::Glyphs,
+        assets: &super::Assets,
         surface: &WlSurface,
         origin: Point<i32, Logical>,
         scale: f64,
@@ -87,7 +87,7 @@ impl Snapshot {
                 now: std::time::Instant::now(),
                 target: &super::target::Target::SDR,
                 area: None,
-                glyphs,
+                assets,
             },
         );
         Ok(Self {

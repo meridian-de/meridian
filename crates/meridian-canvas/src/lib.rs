@@ -337,7 +337,8 @@ pub struct Stroke {
     pub cap: Cap,
     pub join: Join,
     pub miter_limit: f32,
-    /// Lengths on and off, in turn; none for a solid line.
+    /// Lengths on and off, in turn, an odd number of them taken twice over
+    /// as SVG does; none for a solid line.
     pub dashes: Vec<f32>,
     pub dash_offset: f32,
     pub color: Color,

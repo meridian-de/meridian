@@ -161,6 +161,8 @@ pub struct Canvas {
     motions: HashMap<(NodeId, Channel), Motion>,
     /// The pictures of groups drawn on their own.
     pub layers: crate::render::canvas::Layers,
+    /// The coverage of its paths, and of glyphs too large for a page.
+    pub shapes: crate::render::canvas::Shapes,
     /// Its panes of glass as last drawn, and the element under all it
     /// draws, which what is behind it starts under and its panes go over.
     pub glass: Vec<crate::render::canvas::GlassPane>,
@@ -302,6 +304,7 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
                     tree: Tree::default(),
                     motions: HashMap::new(),
                     layers: crate::render::canvas::Layers::default(),
+                    shapes: crate::render::canvas::Shapes::default(),
                     glass: Vec::new(),
                     floor: Id::new(),
                 });

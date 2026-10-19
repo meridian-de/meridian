@@ -9,8 +9,9 @@ use std::num::NonZeroU32;
 
 use meridian::geometry::Size;
 use meridian_canvas::{
-    Animation, Border, Channel, Clip, Contrast, Curve, DropShadow, Edit, Filter, FontId, Glass,
-    Glyph, Group, Image, ImageId, NodeData, NodeId, Point, Rect, Rectangle, Shadow, Text,
+    Animation, Border, Cap, Channel, Clip, Contrast, Curve, DropShadow, Edit, FillRule, Filter,
+    FontId, Glass, Glyph, Group, Image, ImageId, Join, NodeData, NodeId, Paint, Path, PathElement,
+    Point, Rect, Rectangle, Shadow, Stroke, Text,
 };
 use skrifa::{
     FontRef, MetadataProvider,
@@ -943,4 +944,236 @@ fn a_font_handle_in_use_or_broken_variations_end_the_client() {
     let _font = painted.font(1, SANS, vec![0; 5]);
     let error = painted.error().unwrap();
     assert!(error.contains("5 bytes of variations"), "{error}");
+}
+
+fn at(x: f32, y: f32) -> Point {
+    Point { x, y }
+}
+
+fn square(elements: &mut Vec<PathElement>, x: f32, y: f32, side: f32) {
+    elements.extend([
+        PathElement::Move(at(x, y)),
+        PathElement::Line(at(x + side, y)),
+        PathElement::Line(at(x + side, y + side)),
+        PathElement::Line(at(x, y + side)),
+        PathElement::Close,
+    ]);
+}
+
+#[test]
+fn a_path_is_filled_as_its_rule_says() {
+    let session = Session::start();
+    let mut nested = Vec::new();
+    square(&mut nested, 10.0, 10.0, 80.0);
+    square(&mut nested, 30.0, 30.0, 40.0);
+    let filled = |rule, offset: f32| {
+        let mut elements = nested.clone();
+        for element in &mut elements {
+            if let PathElement::Move(point) | PathElement::Line(point) = element {
+                point.x += offset;
+            }
+        }
+        NodeData::Path(Path {
+            elements,
+            paint: Paint::Fill { rule, color: RED },
+        })
+    };
+    let _painted = canvas_of(
+        &session,
+        vec![
+            (2, filled(FillRule::NonZero, 0.0)),
+            (3, filled(FillRule::EvenOdd, 100.0)),
+        ],
+        &[2, 3],
+    );
+    let shot = session.screenshot();
+    assert_eq!(shot.pixel(20, 50), [0xFF, 0, 0]);
+    assert_eq!(
+        shot.pixel(50, 50),
+        [0xFF, 0, 0],
+        "a hole only even-odd leaves"
+    );
+    assert_eq!(shot.pixel(120, 50), [0xFF, 0, 0]);
+    assert_eq!(shot.pixel(150, 50), BACKGROUND);
+    assert_eq!(shot.pixel(5, 50), BACKGROUND);
+    assert_eq!(shot.pixel(95, 50), BACKGROUND);
+}
+
+fn stroke(cap: Cap, dashes: Vec<f32>) -> Stroke {
+    Stroke {
+        width: 10.0,
+        cap,
+        join: Join::Miter,
+        miter_limit: 4.0,
+        dashes,
+        dash_offset: 0.0,
+        color: BLUE,
+    }
+}
+
+fn line(y: f32, stroke: Stroke) -> NodeData {
+    NodeData::Path(Path {
+        elements: vec![
+            PathElement::Move(at(40.0, y)),
+            PathElement::Line(at(160.0, y)),
+        ],
+        paint: Paint::Stroke(stroke),
+    })
+}
+
+#[test]
+fn a_stroke_is_drawn_round_its_line_and_capped_as_it_says() {
+    let session = Session::start();
+    let _painted = canvas_of(
+        &session,
+        vec![
+            (2, line(20.0, stroke(Cap::Butt, Vec::new()))),
+            (3, line(50.0, stroke(Cap::Square, Vec::new()))),
+            (4, line(80.0, stroke(Cap::Round, Vec::new()))),
+        ],
+        &[2, 3, 4],
+    );
+    let shot = session.screenshot();
+    for y in [20, 50, 80] {
+        assert_eq!(shot.pixel(100, y), [0, 0, 0xFF], "the line at {y}");
+        assert_eq!(
+            shot.pixel(100, y + 3),
+            [0, 0, 0xFF],
+            "inside its width at {y}"
+        );
+        assert_eq!(shot.pixel(100, y + 7), BACKGROUND, "past its width at {y}");
+    }
+    assert_eq!(shot.pixel(37, 20), BACKGROUND, "a butt cap ends at the end");
+    assert_eq!(
+        shot.pixel(37, 50),
+        [0, 0, 0xFF],
+        "a square cap reaches past it"
+    );
+    assert_eq!(shot.pixel(37, 54), [0, 0, 0xFF], "to its corner");
+    assert_eq!(shot.pixel(37, 80), [0, 0, 0xFF], "as a round one does");
+    assert_eq!(shot.pixel(36, 84), BACKGROUND, "but not to its corner");
+}
+
+#[test]
+fn a_dashed_stroke_is_drawn_on_and_off_and_an_odd_list_twice_over() {
+    let session = Session::start();
+    let _painted = canvas_of(
+        &session,
+        vec![
+            (2, line(20.0, stroke(Cap::Butt, vec![20.0, 10.0]))),
+            (3, line(60.0, stroke(Cap::Butt, vec![20.0, 10.0, 5.0]))),
+        ],
+        &[2, 3],
+    );
+    let shot = session.screenshot();
+    // From 40: on to 60, off to 70, on to 90.
+    assert_eq!(shot.pixel(50, 20), [0, 0, 0xFF]);
+    assert_eq!(shot.pixel(65, 20), BACKGROUND);
+    assert_eq!(shot.pixel(80, 20), [0, 0, 0xFF]);
+    // Taken as 20 on, 10 off, 5 on, 20 off, 10 on, 5 off: from 60, off to
+    // 70, on to 75, off to 95, on to 105, off to 110, on again.
+    for (x, on) in [
+        (65, false),
+        (72, true),
+        (85, false),
+        (100, true),
+        (107, false),
+        (120, true),
+    ] {
+        let expected = if on { [0, 0, 0xFF] } else { BACKGROUND };
+        assert_eq!(shot.pixel(x, 60), expected, "at {x}");
+    }
+}
+
+#[test]
+fn a_path_moved_by_whole_pixels_is_drawn_where_it_went() {
+    let session = Session::start();
+    let mut elements = Vec::new();
+    square(&mut elements, 10.0, 10.0, 30.0);
+    let mut painted = canvas_of(
+        &session,
+        vec![
+            (
+                2,
+                NodeData::Path(Path {
+                    elements,
+                    paint: Paint::Fill {
+                        rule: FillRule::NonZero,
+                        color: RED,
+                    },
+                }),
+            ),
+            (3, group(Group::default())),
+        ],
+        &[3],
+    );
+    painted.edit(&[Edit::Children {
+        group: id(3),
+        children: vec![id(2)],
+    }]);
+    session.settle();
+    assert_eq!(session.screenshot().pixel(25, 25), [0xFF, 0, 0]);
+    painted.edit(&[Edit::Node {
+        id: id(3),
+        node: group(Group {
+            translation: at(100.0, 20.0),
+            ..Group::default()
+        }),
+    }]);
+    session.settle();
+    let shot = session.screenshot();
+    assert_eq!(shot.pixel(25, 25), BACKGROUND);
+    assert_eq!(shot.pixel(125, 45), [0xFF, 0, 0]);
+    assert_eq!(shot.pixel(141, 45), BACKGROUND);
+}
+
+#[test]
+fn a_glyph_larger_than_a_page_of_them_is_drawn_all_the_same() {
+    let session = Session::start();
+    let size = 1500.0;
+    let (glyph, bounds) = glyph_of('I', size);
+    assert!(bounds[3] - bounds[1] > 1024.0, "{bounds:?} fits a page");
+    // The stem's middle across, at the top of the screen.
+    let origin = (
+        300.0 - f32::midpoint(bounds[0], bounds[2]),
+        100.0 - bounds[1],
+    );
+    let mut painted = Painted::at_top_left(session.connect(), (960, 640));
+    painted.edit(&[
+        Edit::Size {
+            width: 960,
+            height: 640,
+        },
+        Edit::Node {
+            id: id(1),
+            node: group(Group::default()),
+        },
+        Edit::Node {
+            id: id(2),
+            node: filled(rect(0.0, 0.0, 960.0, 640.0), WHITE),
+        },
+        Edit::Node {
+            id: id(3),
+            node: text(glyph, size, origin, &[0.0]),
+        },
+        Edit::Children {
+            group: id(1),
+            children: vec![id(2), id(3)],
+        },
+        Edit::Root(Some(id(1))),
+    ]);
+    let _font = painted.font(1, SANS, Vec::new());
+    wait_until(
+        || dark(session.screenshot().pixel(300, 400)),
+        "the glyph drawn",
+    );
+    let shot = session.screenshot();
+    assert!(dark(shot.pixel(300, 120)));
+    assert_eq!(shot.pixel(300, 90), [0xFF; 3], "above it");
+    let half = (bounds[2] - bounds[0]) / 2.0;
+    assert_eq!(
+        shot.pixel((300.0 + half + 5.0) as i32, 400),
+        [0xFF; 3],
+        "right of it"
+    );
 }

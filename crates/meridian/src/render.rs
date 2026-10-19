@@ -66,6 +66,8 @@ pub struct Assets {
     pub icons: ButtonIcons,
     pub wallpaper: Uploaded,
     pub glyphs: text::Glyphs,
+    /// What glyphs and shapes are rasterized with.
+    pub raster: std::cell::RefCell<raster::Rasterizer>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -654,7 +656,7 @@ impl<'a> Painter<'a> {
             now: self.now,
             target: self.target,
             area: self.place.area,
-            glyphs: &self.assets.glyphs,
+            assets: self.assets,
         };
         scene::surface_elements(self.renderer, surface, at, scale, alpha, painting)
     }

@@ -14,7 +14,7 @@ use skrifa::{
     },
 };
 
-use super::raster::{Outline, Rasterizer, Shape};
+use super::raster::{Outline, Rasterizer, Rule, Shape, extent};
 use crate::{
     fonts::Face,
     geometry::{Physical, Point, Rectangle, Size},
@@ -33,8 +33,10 @@ const SUBPIXELS: f64 = 4.0;
 /// from beside another.
 const PADDING: i32 = 1;
 
+/// A glyph as rasterized: of which face, at what size and stretch across,
+/// in 64ths and 256ths, and at which step across a pixel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct Key {
+pub struct Key {
     face: u64,
     glyph: u32,
     ppem: u32,
@@ -109,6 +111,14 @@ pub struct Placed {
     pub place: Rectangle<i32, Physical>,
 }
 
+/// A glyph too large for a page, and where it goes, in output pixels,
+/// padding included: drawn from coverage of its own.
+#[derive(Debug, Clone, Copy)]
+pub struct Large {
+    pub key: Key,
+    pub place: Rectangle<i32, Physical>,
+}
+
 /// Glyphs of one face at one size, in output pixels: ems across and down.
 #[derive(Debug, Clone, Copy)]
 pub struct Run<'a> {
@@ -129,7 +139,6 @@ struct Atlas {
     pages_made: u64,
     hinters: HashMap<(u64, u32), (Option<HintingInstance>, u64)>,
     pending: Vec<Pending>,
-    rasterizer: Rasterizer,
 }
 
 impl std::fmt::Debug for Atlas {
@@ -178,7 +187,8 @@ impl Glyphs {
 
     /// Places glyphs of `run` with their pens at `pens`, in output pixels,
     /// those that show within `bounds`: the glyphs not drawn before are
-    /// rasterized by the next [`Glyphs::flush`].
+    /// rasterized by the next [`Glyphs::flush`]; those too large for a
+    /// page are given apart.
     ///
     /// # Errors
     /// When a page cannot be made.
@@ -188,18 +198,19 @@ impl Glyphs {
         run: Run<'_>,
         pens: impl IntoIterator<Item = (u32, Point<f64, Physical>)>,
         bounds: Rectangle<i32, Physical>,
-    ) -> Result<Vec<Placed>, VulkanError> {
+    ) -> Result<(Vec<Placed>, Vec<Large>), VulkanError> {
         let atlas = &mut *self.0.borrow_mut();
         let ppem = (run.ppem * 64.0).round();
         let stretch = (run.stretch * 256.0).round();
+        let mut placed = Vec::new();
+        let mut large = Vec::new();
         if ppem < 1.0
             || stretch < 1.0
             || ppem > f64::from(u32::MAX)
             || stretch > f64::from(u32::MAX)
         {
-            return Ok(Vec::new());
+            return Ok((placed, large));
         }
-        let mut placed = Vec::new();
         for (glyph, pen) in pens {
             let steps = ((pen.x - pen.x.floor()) * SUBPIXELS).round();
             let pixel = Point::<i32, Physical>::from((
@@ -239,6 +250,10 @@ impl Glyphs {
             if !place.overlaps(bounds) {
                 continue;
             }
+            if extent.size.w > PAGE || extent.size.h > PAGE {
+                large.push(Large { key, place });
+                continue;
+            }
             let (page, source) = if let Some(slot) = entry.slot {
                 slot
             } else {
@@ -271,7 +286,16 @@ impl Glyphs {
                 place,
             });
         }
-        Ok(placed)
+        Ok((placed, large))
+    }
+
+    /// A large glyph's outline, in its pixels.
+    pub fn outline(&self, face: &Face, large: &Large) -> Vec<[f32; 4]> {
+        self.0
+            .borrow_mut()
+            .outline(face, large.key)
+            .map(|(_, lines)| lines)
+            .unwrap_or_default()
     }
 
     /// Rasterizes the glyphs placed since the last time into their pages.
@@ -279,7 +303,11 @@ impl Glyphs {
     /// # Errors
     /// When the GPU refuses a draw: the page it was for goes, its glyphs
     /// rasterized again into another as they are next drawn.
-    pub fn flush(&self, renderer: &mut Renderer) -> Result<(), VulkanError> {
+    pub fn flush(
+        &self,
+        renderer: &mut Renderer,
+        rasterizer: &mut Rasterizer,
+    ) -> Result<(), VulkanError> {
         let atlas = &mut *self.0.borrow_mut();
         let mut pending = std::mem::take(&mut atlas.pending);
         pending.sort_by_key(|glyph| glyph.page);
@@ -298,12 +326,13 @@ impl Glyphs {
                     let shape = Shape {
                         lines: &glyph.lines,
                         size: glyph.size,
+                        rule: Rule::NonZero,
                     };
                     (shape, glyph.at)
                 })
                 .collect();
             let page = atlas.pages[at].texture.clone();
-            if let Err(error) = atlas.rasterizer.rasterize(renderer, &page, &shapes) {
+            if let Err(error) = rasterizer.rasterize(renderer, &page, &shapes) {
                 atlas.drop_page(at);
                 failed.get_or_insert(error);
             }
@@ -364,34 +393,20 @@ impl Atlas {
         };
         drawn.ok()?;
         let mut lines = pen.outline.lines();
-        let (left, top, right, bottom) = lines.iter().fold(
-            (f32::MAX, f32::MAX, f32::MIN, f32::MIN),
-            |(left, top, right, bottom), &[x0, y0, x1, y1]| {
-                (
-                    left.min(x0).min(x1),
-                    top.min(y0).min(y1),
-                    right.max(x0).max(x1),
-                    bottom.max(y0).max(y1),
-                )
-            },
+        let reach = extent(&lines)?;
+        let (x, y) = (
+            (reach.loc.x - PADDING) as f32,
+            (reach.loc.y - PADDING) as f32,
         );
-        if lines.is_empty() || !(left.is_finite() && right.is_finite()) {
-            return None;
-        }
-        let (left, top) = (left.floor(), top.floor());
-        let (right, bottom) = (right.ceil(), bottom.ceil());
-        let width = right - left;
-        let height = bottom - top;
-        let padding = PADDING as f32;
         for line in &mut lines {
-            line[0] += padding - left;
-            line[2] += padding - left;
-            line[1] += padding - top;
-            line[3] += padding - top;
+            line[0] -= x;
+            line[2] -= x;
+            line[1] -= y;
+            line[3] -= y;
         }
         let bounds = Rectangle::new(
-            (left as i32 - PADDING, top as i32 - PADDING).into(),
-            (width as i32 + 2 * PADDING, height as i32 + 2 * PADDING).into(),
+            (reach.loc.x - PADDING, reach.loc.y - PADDING).into(),
+            (reach.size.w + 2 * PADDING, reach.size.h + 2 * PADDING).into(),
         );
         Some((bounds, lines))
     }

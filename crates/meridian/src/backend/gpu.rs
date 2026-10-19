@@ -234,15 +234,9 @@ impl Gpu {
         origin: Point<i32, Logical>,
     ) -> Option<Snapshot> {
         let scale = largest_scale(shell);
-        Snapshot::of_surface(
-            &mut self.renderer,
-            &self.assets.glyphs,
-            surface,
-            origin,
-            scale,
-        )
-        .inspect_err(|error| tracing::warn!("could not take a snapshot of a surface: {error}"))
-        .ok()
+        Snapshot::of_surface(&mut self.renderer, &self.assets, surface, origin, scale)
+            .inspect_err(|error| tracing::warn!("could not take a snapshot of a surface: {error}"))
+            .ok()
     }
 
     /// A picture of a window as it is, titlebar and all, this size.
@@ -456,7 +450,7 @@ impl Gpu {
                 now: std::time::Instant::now(),
                 target: &crate::render::target::Target::SDR,
                 area: None,
-                glyphs: &self.assets.glyphs,
+                assets: &self.assets,
             },
         )
     }

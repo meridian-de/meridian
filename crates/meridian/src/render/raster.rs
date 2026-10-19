@@ -1,6 +1,6 @@
 //! Shapes rasterized on the GPU: an outline flattened into lines on the
 //! CPU and cut into bands of rows, how much of each pixel it winds round
-//! summed line by line on the GPU, then made coverage.
+//! summed line by line on the GPU, then made coverage by its fill rule.
 //! Glyphs, icons and paths all go through it.
 
 use meridian_kms::drm::buffer::DrmFourcc;
@@ -11,7 +11,7 @@ use crate::{
     geometry::{Physical, Point, Rectangle, Size, Transform},
     renderer::{
         self,
-        programs::{covered, raster_16, raster_64, raster_256},
+        programs::{covered, covered_even_odd, raster_16, raster_64, raster_256},
     },
     scene::{self, Draw, Drawn, Element, Id, Input, Sampled},
 };
@@ -21,6 +21,16 @@ const MOST_STEPS: f32 = 1024.0;
 const BAND: i32 = 16;
 /// The most lines one draw takes, as the largest raster shader holds.
 const MOST_LINES: usize = 256;
+/// The largest a scratch is a side.
+const TILE: i32 = 1024;
+
+/// Which pixels an outline covers: those it winds round at all, or those
+/// it winds round an odd number of times.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Rule {
+    NonZero,
+    EvenOdd,
+}
 
 /// An outline in pixels, flattened into lines as it is drawn. Lines that
 /// run straight across add nothing to a pixel's winding and are left out.
@@ -104,11 +114,13 @@ impl Outline {
     }
 }
 
-/// A shape to rasterize: its lines, in the pixels of a mask `size` large.
+/// A shape to rasterize: its lines, in the pixels of a mask `size` large,
+/// and its rule.
 #[derive(Debug, Clone, Copy)]
 pub struct Shape<'a> {
     pub lines: &'a [[f32; 4]],
     pub size: Size<i32, Physical>,
+    pub rule: Rule,
 }
 
 /// What shapes are summed in before they become coverage: half floats, a
@@ -121,10 +133,52 @@ pub struct Rasterizer {
 impl Rasterizer {
     /// Rasterizes each shape into `target`, a texture of coverage, at the
     /// top left given with it; the rest of the target is left as it is.
+    /// Shapes are summed a tile at most at a time, so the scratch stays
+    /// small however large they are.
     ///
     /// # Errors
     /// When the GPU refuses a texture or a draw.
     pub fn rasterize(
+        &mut self,
+        renderer: &mut Renderer,
+        target: &Texture,
+        shapes: &[(Shape<'_>, Point<i32, Physical>)],
+    ) -> Result<(), VulkanError> {
+        let tiles: Vec<_> = shapes
+            .iter()
+            .filter(|(shape, _)| shape.size.w > TILE || shape.size.h > TILE)
+            .flat_map(|(shape, at)| tiled(shape, *at))
+            .collect();
+        let pieces = shapes
+            .iter()
+            .filter(|(shape, _)| shape.size.w <= TILE && shape.size.h <= TILE)
+            .copied()
+            .chain(tiles.iter().map(|tile| {
+                let shape = Shape {
+                    lines: &tile.lines,
+                    size: tile.size,
+                    rule: tile.rule,
+                };
+                (shape, tile.at)
+            }));
+        let mut batch = Vec::new();
+        let mut region: Option<Rectangle<i32, Physical>> = None;
+        for (shape, at) in pieces {
+            let rect = Rectangle::new(at, shape.size);
+            let merged = region.map_or(rect, |region| region.merge(rect));
+            if merged.size.w > TILE || merged.size.h > TILE {
+                self.summed(renderer, target, &batch)?;
+                batch.clear();
+                region = Some(rect);
+            } else {
+                region = Some(merged);
+            }
+            batch.push((shape, at));
+        }
+        self.summed(renderer, target, &batch)
+    }
+
+    fn summed(
         &mut self,
         renderer: &mut Renderer,
         target: &Texture,
@@ -183,7 +237,11 @@ impl Rasterizer {
                     transform: Transform::Normal,
                     content: None,
                 };
-                let draw = Draw::effect(&covered::SHADER, &(), Input::Texture(sampled));
+                let shader = match shape.rule {
+                    Rule::NonZero => &covered::SHADER,
+                    Rule::EvenOdd => &covered_even_odd::SHADER,
+                };
+                let draw = Draw::effect(shader, &(), Input::Texture(sampled));
                 let mut element = Element::new(Id::new(), rect, draw);
                 // Coverage takes the place of what was there.
                 element.opaque = vec![rect];
@@ -225,6 +283,61 @@ impl Rasterizer {
 
 type OutputElement = Element<Texture>;
 
+/// The whole pixels `lines` reach into; none for no lines.
+pub fn extent(lines: &[[f32; 4]]) -> Option<Rectangle<i32, Physical>> {
+    let (left, top, right, bottom) = lines.iter().fold(
+        (f32::MAX, f32::MAX, f32::MIN, f32::MIN),
+        |(left, top, right, bottom), &[x0, y0, x1, y1]| {
+            (
+                left.min(x0).min(x1),
+                top.min(y0).min(y1),
+                right.max(x0).max(x1),
+                bottom.max(y0).max(y1),
+            )
+        },
+    );
+    if lines.is_empty() || !(left.is_finite() && right.is_finite()) {
+        return None;
+    }
+    let start = Point::from((left.floor() as i32, top.floor() as i32));
+    let end = Point::from((right.ceil() as i32, bottom.ceil() as i32));
+    Some(Rectangle::from_extremities(start, end))
+}
+
+struct Tile {
+    lines: Vec<[f32; 4]>,
+    size: Size<i32, Physical>,
+    rule: Rule,
+    at: Point<i32, Physical>,
+}
+
+fn tiled(shape: &Shape<'_>, at: Point<i32, Physical>) -> Vec<Tile> {
+    let mut tiles = Vec::new();
+    for top in (0..shape.size.h).step_by(TILE as usize) {
+        for left in (0..shape.size.w).step_by(TILE as usize) {
+            let size = Size::from((TILE.min(shape.size.w - left), TILE.min(shape.size.h - top)));
+            let (x, y) = (left as f32, top as f32);
+            let lines = shape
+                .lines
+                .iter()
+                .filter(|line| {
+                    line[1].min(line[3]) < y + size.h as f32
+                        && line[1].max(line[3]) > y
+                        && line[0].min(line[2]) < x + size.w as f32
+                })
+                .map(|line| [line[0] - x, line[1] - y, line[2] - x, line[3] - y])
+                .collect();
+            tiles.push(Tile {
+                lines,
+                size,
+                rule: shape.rule,
+                at: (at.x + left, at.y + top).into(),
+            });
+        }
+    }
+    tiles
+}
+
 fn bands(shape: &Shape<'_>, at: Point<i32, Physical>) -> Vec<OutputElement> {
     let mut drawn = Vec::new();
     let (width, height) = (shape.size.w, shape.size.h);
@@ -233,8 +346,11 @@ fn bands(shape: &Shape<'_>, at: Point<i32, Physical>) -> Vec<OutputElement> {
         let crossing: Vec<[f32; 4]> = shape
             .lines
             .iter()
+            // One wholly right of the mask adds nothing to it.
             .filter(|line| {
-                line[1].min(line[3]) < bottom as f32 && line[1].max(line[3]) > top as f32
+                line[1].min(line[3]) < bottom as f32
+                    && line[1].max(line[3]) > top as f32
+                    && line[0].min(line[2]) < width as f32
             })
             .copied()
             .collect();
@@ -309,7 +425,7 @@ mod tests {
     use super::*;
     use crate::backend::gpu::Gpu;
 
-    fn rasterized(outline: Outline, size: (i32, i32)) -> Vec<u8> {
+    fn rasterized(outline: Outline, size: (i32, i32), rule: Rule) -> Vec<u8> {
         let mut gpu = Gpu::any().expect("a GPU");
         let target =
             renderer::texture_of(&mut gpu.renderer, DrmFourcc::R8, (size.0 + 10, size.1 + 10))
@@ -318,6 +434,7 @@ mod tests {
         let shape = Shape {
             lines: &lines,
             size: Size::from(size),
+            rule,
         };
         Rasterizer::default()
             .rasterize(&mut gpu.renderer, &target, &[(shape, Point::from((3, 5)))])
@@ -343,7 +460,7 @@ mod tests {
     fn a_rectangle_covers_its_pixels_and_shares_those_at_its_edges() {
         let mut outline = Outline::default();
         rectangle(&mut outline, 2.0, 3.5, 10.25, 4.0);
-        let covered = rasterized(outline, (20, 10));
+        let covered = rasterized(outline, (20, 10), Rule::NonZero);
         let at = |x: usize, y: usize| covered[y * 20 + x];
         assert_eq!(at(5, 5), 255);
         assert_eq!(at(1, 5), 0);
@@ -352,6 +469,37 @@ mod tests {
         assert!(at(5, 3).abs_diff(128) <= 1, "{}", at(5, 3));
         assert!(at(12, 5).abs_diff(64) <= 1, "{}", at(12, 5));
         assert_eq!(at(13, 5), 0);
+    }
+
+    #[test]
+    fn a_shape_larger_than_a_tile_is_rasterized_a_tile_at_a_time() {
+        let mut outline = Outline::default();
+        let (c, r) = (1150.0, 1100.0);
+        let k = 0.552_284_8 * r;
+        outline.move_to(c + r, c);
+        outline.cubic_to(c + r, c + k, c + k, c + r, c, c + r);
+        outline.cubic_to(c - k, c + r, c - r, c + k, c - r, c);
+        outline.cubic_to(c - r, c - k, c - k, c - r, c, c - r);
+        outline.cubic_to(c + k, c - r, c + r, c - k, c + r, c);
+        let covered = rasterized(outline, (2300, 2300), Rule::NonZero);
+        let at = |x: usize, y: usize| covered[y * 2300 + x];
+        // Either side of where tiles meet, across and down.
+        assert_eq!(
+            [
+                at(1023, 1150),
+                at(1024, 1150),
+                at(1150, 1023),
+                at(1150, 1024)
+            ],
+            [255; 4]
+        );
+        assert_eq!([at(2100, 1023), at(2100, 1024)], [255; 2]);
+        let area: f64 = covered.iter().map(|&value| f64::from(value) / 255.0).sum();
+        let expected = std::f64::consts::PI * 1100.0 * 1100.0;
+        assert!(
+            (area - expected).abs() < expected * 0.001,
+            "{area} against {expected}"
+        );
     }
 
     #[test]
@@ -365,7 +513,7 @@ mod tests {
         outline.cubic_to(c - k, c + r, c - r, c + k, c - r, c);
         outline.cubic_to(c - r, c - k, c - k, c - r, c, c - r);
         outline.cubic_to(c + k, c - r, c + r, c - k, c + r, c);
-        let covered = rasterized(outline, (80, 80));
+        let covered = rasterized(outline, (80, 80), Rule::NonZero);
         let area: f64 = covered.iter().map(|&value| f64::from(value) / 255.0).sum();
         let expected = std::f64::consts::PI * 900.0;
         assert!(
@@ -375,16 +523,21 @@ mod tests {
     }
 
     #[test]
-    fn overlapping_contours_cover_as_one() {
-        let mut outline = Outline::default();
-        rectangle(&mut outline, 0.0, 0.0, 20.0, 20.0);
-        rectangle(&mut outline, 10.0, 10.0, 20.0, 20.0);
-        let covered = rasterized(outline, (40, 40));
-        let at = |x: usize, y: usize| covered[y * 40 + x];
-        assert_eq!(
-            [at(5, 5), at(15, 15), at(25, 25), at(5, 25)],
-            [255, 255, 255, 0]
-        );
+    fn overlapping_contours_cover_by_their_rule() {
+        let overlapping = || {
+            let mut outline = Outline::default();
+            rectangle(&mut outline, 0.0, 0.0, 20.0, 20.0);
+            rectangle(&mut outline, 10.0, 10.0, 20.0, 20.0);
+            outline
+        };
+        let nonzero = rasterized(overlapping(), (40, 40), Rule::NonZero);
+        let even_odd = rasterized(overlapping(), (40, 40), Rule::EvenOdd);
+        let at = |covered: &[u8], x: usize, y: usize| covered[y * 40 + x];
+        assert_eq!(at(&nonzero, 15, 15), 255);
+        assert_eq!(at(&nonzero, 5, 25), 0);
+        assert_eq!(at(&even_odd, 15, 15), 0);
+        assert_eq!(at(&even_odd, 5, 5), 255);
+        assert_eq!(at(&even_odd, 25, 25), 255);
     }
 
     #[test]
@@ -401,7 +554,7 @@ mod tests {
             outline.line_to(x + 1.0, 0.0);
         }
         outline.line_to(TEETH as f32, 0.0);
-        let covered = rasterized(outline, (600, 10));
+        let covered = rasterized(outline, (600, 10), Rule::NonZero);
         let at = |x: usize, y: usize| covered[y * 600 + x];
         for x in [3, 299, 597] {
             assert!(at(x, 4).abs_diff(128) <= 1, "{x}: {}", at(x, 4));

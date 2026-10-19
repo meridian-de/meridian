@@ -2,29 +2,35 @@
 //! it, at the output's own scale, with its animations where they are.
 
 mod layer;
+mod shapes;
 
 use std::{cell::RefCell, collections::HashSet, time::Instant};
 
 use meridian_canvas::{
-    Contrast as CanvasContrast, Filter, Glass, Group, Image, NodeData, NodeId, Rect,
-    Rectangle as Filled, Shadow, Text, limits,
+    Cap, Contrast as CanvasContrast, FillRule, Filter, Glass, Group, Image, Join, NodeData, NodeId,
+    Paint, Path, PathElement, Rect, Rectangle as Filled, Shadow, Stroke, Text, limits,
 };
 use meridian_vulkan::{Renderer, Texture};
+use tiny_skia_path::{LineCap, LineJoin, PathBuilder, PathSegment, PathStroker, StrokeDash};
 
-pub use self::layer::Layers;
-use self::layer::{Cast, Look};
+pub use self::{layer::Layers, shapes::Shapes};
+use self::{
+    layer::{Cast, Look},
+    shapes::{Outlined, Shape},
+};
 use super::{
-    OutputElement,
+    Assets, OutputElement,
     glass::Placed,
+    raster::{Outline, Rule, extent},
     rounded::{Radii, RoundedRect, shaped, unit_space},
     target::Target,
-    text::{Glyphs, PAGE, Placed as PlacedGlyph, RUN, Run},
+    text::{PAGE, Placed as PlacedGlyph, RUN, Run},
 };
 use crate::{
     canvas::{Canvas, image_of},
     geometry::{Buffer, Logical, Physical, Point, Rectangle, Scale},
     glass::Contrast,
-    renderer::programs::{box_shadow, glyphs},
+    renderer::programs::{box_shadow, glyphs, masked, symbolic},
     scene::{Draw, Element, Id, Input, Sampled},
 };
 
@@ -40,7 +46,7 @@ pub struct Painting<'a> {
     pub now: Instant,
     pub target: &'a Target,
     pub area: Option<Rectangle<i32, Physical>>,
-    pub glyphs: &'a Glyphs,
+    pub assets: &'a Assets,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -167,9 +173,11 @@ pub fn elements(
         return Vec::new();
     };
     let mut layers = std::mem::take(&mut canvas.layers);
+    let mut shapes = std::mem::take(&mut canvas.shapes);
     let mut building = Building {
         canvas,
         layers: &mut layers,
+        shapes: &mut shapes,
         layered: HashSet::new(),
         glass: Vec::new(),
         renderer,
@@ -188,6 +196,8 @@ pub fn elements(
     let glass = std::mem::take(&mut building.glass);
     layers.keep(&layered);
     canvas.layers = layers;
+    shapes.keep_drawn();
+    canvas.shapes = shapes;
     if !glass.is_empty() {
         // As a surface's glass does, the blur of what is behind the canvas
         // goes under all it draws, its panes in the order they come.
@@ -214,6 +224,7 @@ pub fn elements(
 struct Building<'a, 'b> {
     canvas: &'a Canvas,
     layers: &'a mut Layers,
+    shapes: &'a mut Shapes,
     layered: HashSet<NodeId>,
     glass: Vec<GlassPane>,
     renderer: &'a mut Renderer,
@@ -245,13 +256,66 @@ impl Building<'_, '_> {
                     self.glass.push(pane);
                 }
             }
-            NodeData::Text(text) => self.text(&node.attached.runs, &text, placing, drawn),
-            NodeData::Icon(_) | NodeData::Path(_) => {}
+            NodeData::Text(text) => self.text(id, &node.attached.runs, &text, placing, drawn),
+            NodeData::Path(path) => self.path(id, ids[0], &path, placing, drawn),
+            NodeData::Icon(_) => {}
+        }
+    }
+
+    fn path(
+        &mut self,
+        id: NodeId,
+        element: Id,
+        path: &Path,
+        placing: Placing,
+        drawn: &mut Vec<OutputElement>,
+    ) {
+        let color = match &path.paint {
+            Paint::Fill { color, .. } => *color,
+            Paint::Stroke(stroke) => stroke.color,
+        };
+        if color[3] <= 0.0 {
+            return;
+        }
+        let (spot, painting) = (self.spot, self.painting);
+        let at = (
+            spot.origin.x + placing.offset.0 * spot.scale.x,
+            spot.origin.y + placing.offset.1 * spot.scale.y,
+        );
+        let base = Point::<i32, Physical>::from((at.0.floor() as i32, at.1.floor() as i32));
+        let placed = [
+            placing.scale.0 * spot.scale.x,
+            placing.scale.1 * spot.scale.y,
+            at.0 - at.0.floor(),
+            at.1 - at.1.floor(),
+        ];
+        let shape = Shape::Path {
+            elements: &path.elements,
+            paint: &path.paint,
+            placed,
+        };
+        let coverage = self.shapes.coverage(
+            self.renderer,
+            &mut painting.assets.raster.borrow_mut(),
+            ((id, 0), shape),
+            from_base(self.bounds, base),
+            || outlined(path, placed),
+        );
+        match coverage {
+            Ok(Some((texture, shown))) => drawn.push(masked_by(
+                element,
+                texture,
+                to_base(shown, base),
+                premultiplied(color, painting),
+            )),
+            Ok(None) => {}
+            Err(error) => tracing::warn!("cannot rasterize a canvas path: {error}"),
         }
     }
 
     fn text(
         &mut self,
+        id: NodeId,
         runs: &RefCell<Vec<Id>>,
         text: &Text,
         placing: Placing,
@@ -289,7 +353,8 @@ impl Building<'_, '_> {
             ));
             (glyph.id, pen)
         });
-        let placed = match painting.glyphs.place(self.renderer, run, pens, self.bounds) {
+        let glyphs = &painting.assets.glyphs;
+        let (placed, large) = match glyphs.place(self.renderer, run, pens, self.bounds) {
             Ok(placed) => placed,
             Err(error) => {
                 tracing::warn!("cannot place a canvas text's glyphs: {error}");
@@ -301,16 +366,41 @@ impl Building<'_, '_> {
         let pieces = placed
             .chunk_by(|one, other| one.page.same(&other.page))
             .flat_map(|page| page.chunks(RUN));
-        for (at, piece) in pieces.enumerate() {
-            if runs.len() <= at {
-                runs.push(Id::new());
+        let mut count = 0;
+        for piece in pieces {
+            drawn.push(glyph_run(run_id(&mut runs, count), piece, color));
+            count += 1;
+        }
+        for (at, glyph) in (0..).zip(&large) {
+            let base = glyph.place.loc;
+            let coverage = self.shapes.coverage(
+                self.renderer,
+                &mut painting.assets.raster.borrow_mut(),
+                ((id, at), Shape::Glyph(glyph.key)),
+                from_base(self.bounds, base),
+                || {
+                    let lines = glyphs.outline(&face, glyph);
+                    Some((Rectangle::from_size(glyph.place.size), lines, Rule::NonZero))
+                },
+            );
+            match coverage {
+                Ok(Some((texture, shown))) => {
+                    let element = run_id(&mut runs, count);
+                    count += 1;
+                    drawn.push(masked_by(element, texture, to_base(shown, base), color));
+                }
+                Ok(None) => {}
+                Err(error) => tracing::warn!("cannot rasterize a large glyph: {error}"),
             }
-            drawn.push(glyph_run(runs[at], piece, color));
         }
     }
 
     fn rasterize(&mut self) {
-        if let Err(error) = self.painting.glyphs.flush(self.renderer) {
+        let assets = self.painting.assets;
+        if let Err(error) = assets
+            .glyphs
+            .flush(self.renderer, &mut assets.raster.borrow_mut())
+        {
             tracing::warn!("cannot rasterize a canvas text's glyphs: {error}");
         }
     }
@@ -377,6 +467,161 @@ impl Building<'_, '_> {
 
 fn marker(id: Id, at: Point<i32, Physical>) -> OutputElement {
     Element::new(id, Rectangle::new(at, (0, 0).into()), Draw::Solid([0.0; 4]))
+}
+
+fn run_id(runs: &mut Vec<Id>, at: usize) -> Id {
+    while runs.len() <= at {
+        runs.push(Id::new());
+    }
+    runs[at]
+}
+
+fn from_base(
+    rect: Rectangle<i32, Physical>,
+    base: Point<i32, Physical>,
+) -> Rectangle<i32, Physical> {
+    Rectangle::new((rect.loc.x - base.x, rect.loc.y - base.y).into(), rect.size)
+}
+
+fn to_base(rect: Rectangle<i32, Physical>, base: Point<i32, Physical>) -> Rectangle<i32, Physical> {
+    Rectangle::new((rect.loc.x + base.x, rect.loc.y + base.y).into(), rect.size)
+}
+
+fn outlined(path: &Path, [across, down, x, y]: [f64; 4]) -> Option<Outlined> {
+    let at = |x0: f32, y0: f32| {
+        (
+            (x + f64::from(x0) * across) as f32,
+            (y + f64::from(y0) * down) as f32,
+        )
+    };
+    let mut outline = Outline::default();
+    let rule = match &path.paint {
+        Paint::Fill { rule, .. } => {
+            for element in &path.elements {
+                match *element {
+                    PathElement::Move(to) => {
+                        let (x, y) = at(to.x, to.y);
+                        outline.move_to(x, y);
+                    }
+                    PathElement::Line(to) => {
+                        let (x, y) = at(to.x, to.y);
+                        outline.line_to(x, y);
+                    }
+                    PathElement::Quadratic(control, to) => {
+                        let (x1, y1) = at(control.x, control.y);
+                        let (x, y) = at(to.x, to.y);
+                        outline.quad_to(x1, y1, x, y);
+                    }
+                    PathElement::Cubic(first, second, to) => {
+                        let (x1, y1) = at(first.x, first.y);
+                        let (x2, y2) = at(second.x, second.y);
+                        let (x, y) = at(to.x, to.y);
+                        outline.cubic_to(x1, y1, x2, y2, x, y);
+                    }
+                    PathElement::Close => outline.close(),
+                }
+            }
+            match rule {
+                FillRule::NonZero => Rule::NonZero,
+                FillRule::EvenOdd => Rule::EvenOdd,
+            }
+        }
+        Paint::Stroke(stroke) => {
+            for segment in stroked(&path.elements, stroke, across.max(down))?.segments() {
+                match segment {
+                    PathSegment::MoveTo(to) => {
+                        let (x, y) = at(to.x, to.y);
+                        outline.move_to(x, y);
+                    }
+                    PathSegment::LineTo(to) => {
+                        let (x, y) = at(to.x, to.y);
+                        outline.line_to(x, y);
+                    }
+                    PathSegment::QuadTo(control, to) => {
+                        let (x1, y1) = at(control.x, control.y);
+                        let (x, y) = at(to.x, to.y);
+                        outline.quad_to(x1, y1, x, y);
+                    }
+                    PathSegment::CubicTo(first, second, to) => {
+                        let (x1, y1) = at(first.x, first.y);
+                        let (x2, y2) = at(second.x, second.y);
+                        let (x, y) = at(to.x, to.y);
+                        outline.cubic_to(x1, y1, x2, y2, x, y);
+                    }
+                    PathSegment::Close => outline.close(),
+                }
+            }
+            Rule::NonZero
+        }
+    };
+    let lines = outline.lines();
+    Some((extent(&lines)?, lines, rule))
+}
+
+fn stroked(elements: &[PathElement], stroke: &Stroke, scale: f64) -> Option<tiny_skia_path::Path> {
+    let mut builder = PathBuilder::new();
+    for element in elements {
+        match *element {
+            PathElement::Move(to) => builder.move_to(to.x, to.y),
+            PathElement::Line(to) => builder.line_to(to.x, to.y),
+            PathElement::Quadratic(control, to) => {
+                builder.quad_to(control.x, control.y, to.x, to.y);
+            }
+            PathElement::Cubic(first, second, to) => {
+                builder.cubic_to(first.x, first.y, second.x, second.y, to.x, to.y);
+            }
+            PathElement::Close => builder.close(),
+        }
+    }
+    let resolution = if scale > 0.0 { scale as f32 } else { 1.0 };
+    let mut path = builder.finish()?;
+    if !stroke.dashes.is_empty() {
+        let mut dashes = stroke.dashes.clone();
+        if dashes.len() % 2 == 1 {
+            dashes.extend_from_within(..);
+        }
+        let dash = StrokeDash::new(dashes, stroke.dash_offset)?;
+        path = path.dash(&dash, resolution)?;
+    }
+    let style = tiny_skia_path::Stroke {
+        width: stroke.width,
+        miter_limit: stroke.miter_limit,
+        line_cap: match stroke.cap {
+            Cap::Butt => LineCap::Butt,
+            Cap::Round => LineCap::Round,
+            Cap::Square => LineCap::Square,
+        },
+        line_join: match stroke.join {
+            Join::Miter => LineJoin::Miter,
+            Join::Round => LineJoin::Round,
+            Join::Bevel => LineJoin::Bevel,
+        },
+        dash: None,
+    };
+    PathStroker::new().stroke(&path, &style, resolution)
+}
+
+fn masked_by(
+    id: Id,
+    coverage: Texture,
+    geometry: Rectangle<i32, Physical>,
+    color: [f32; 4],
+) -> OutputElement {
+    let sampled = Sampled {
+        image: coverage,
+        src: Rectangle::from_size((f64::from(geometry.size.w), f64::from(geometry.size.h)).into()),
+        transform: crate::geometry::Transform::Normal,
+        content: None,
+    };
+    Element::new(
+        id,
+        geometry,
+        Draw::effect(
+            &masked::SHADER,
+            &symbolic::Params { color },
+            Input::Texture(sampled),
+        ),
+    )
 }
 
 fn glyph_run(id: Id, glyphs: &[PlacedGlyph], color: [f32; 4]) -> OutputElement {
@@ -743,7 +988,7 @@ mod tests {
             now: Instant::now(),
             target: &Target::SDR,
             area: None,
-            glyphs: &Glyphs::default(),
+            assets: &Assets::default(),
         };
         let element = cast(scene::Id::new(), shadow, whole, spot, painting).expect("a shadow");
         let texture = renderer::texture(&mut gpu.renderer, SIZE).expect("a texture");
@@ -874,7 +1119,7 @@ mod tests {
 
     #[test]
     fn a_glyph_is_drawn_from_where_it_is_in_its_page() {
-        use crate::render::raster::{Outline, Rasterizer, Shape};
+        use crate::render::raster::{Outline, Rasterizer, Rule, Shape};
 
         let mut gpu = Gpu::any().expect("a GPU");
         let page = renderer::texture_of(
@@ -893,6 +1138,7 @@ mod tests {
         let shape = |lines| Shape {
             lines,
             size: Size::from((10, 10)),
+            rule: Rule::NonZero,
         };
         Rasterizer::default()
             .rasterize(
