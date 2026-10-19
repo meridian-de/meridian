@@ -3,7 +3,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     os::{fd::AsRawFd, unix::net::UnixStream},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
@@ -13,7 +13,7 @@ use std::{
 use meridian_canvas::FontId;
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle,
-    backend::WaylandError,
+    backend::{ObjectId, WaylandError},
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
         wl_compositor::WlCompositor,
@@ -70,6 +70,7 @@ pub(crate) struct Shared {
     changed: RefCell<Vec<Box<dyn Fn()>>>,
     outputs_changed: RefCell<Vec<OutputsChanged>>,
     caps_lock_changed: RefCell<Vec<CapsLockChanged>>,
+    touchscreen_changed: RefCell<Vec<TouchscreenChanged>>,
     lost: Cell<bool>,
     lost_told: RefCell<Vec<Box<dyn Fn()>>>,
     repeat: RefCell<Option<glib::Source>>,
@@ -117,12 +118,15 @@ impl draw::Fonts for Fonts {
 
 type OutputsChanged = Box<dyn Fn(&[Output])>;
 type CapsLockChanged = Box<dyn Fn(bool)>;
+type TouchscreenChanged = Box<dyn Fn(bool)>;
 
 #[derive(Default)]
 pub(crate) struct Heard {
     pub(crate) changed: bool,
     pub(crate) outputs_changed: bool,
     pub(crate) caps_lock_changed: bool,
+    pub(crate) touchscreen_changed: bool,
+    pub(crate) touchscreens: HashSet<ObjectId>,
     pub(crate) outputs: Outputs,
     pub(crate) pressed: Option<(WlSeat, u32)>,
     pub(crate) keys: seat::Keys,
@@ -204,6 +208,7 @@ impl Display {
             changed: RefCell::default(),
             outputs_changed: RefCell::default(),
             caps_lock_changed: RefCell::default(),
+            touchscreen_changed: RefCell::default(),
             lost: Cell::new(false),
             lost_told: RefCell::default(),
             repeat: RefCell::default(),
@@ -246,6 +251,20 @@ impl Display {
     pub fn on_caps_lock(&self, changed: impl Fn(bool) + 'static) {
         self.0
             .caps_lock_changed
+            .borrow_mut()
+            .push(Box::new(changed));
+    }
+
+    /// Whether a seat has a touchscreen.
+    pub fn touchscreen(&self) -> bool {
+        !self.0.heard.borrow().touchscreens.is_empty()
+    }
+
+    /// Calls `changed` with whether there is a touchscreen each time the
+    /// first comes or the last goes.
+    pub fn on_touchscreen(&self, changed: impl Fn(bool) + 'static) {
+        self.0
+            .touchscreen_changed
             .borrow_mut()
             .push(Box::new(changed));
     }
@@ -419,19 +438,26 @@ impl Display {
         for held in locks {
             held.tell();
         }
-        let (changed, outputs, caps_lock) = {
+        let (changed, outputs, caps_lock, touchscreen) = {
             let mut heard = self.0.heard.borrow_mut();
             let outputs = std::mem::take(&mut heard.outputs_changed);
             let caps_lock = std::mem::take(&mut heard.caps_lock_changed);
+            let touchscreen = std::mem::take(&mut heard.touchscreen_changed);
             (
                 std::mem::take(&mut heard.changed),
                 outputs.then(|| heard.outputs.listed()),
                 caps_lock.then_some(heard.keys.caps_lock),
+                touchscreen.then(|| !heard.touchscreens.is_empty()),
             )
         };
         if let Some(on) = caps_lock {
             for changed in self.0.caps_lock_changed.borrow().iter() {
                 changed(on);
+            }
+        }
+        if let Some(there) = touchscreen {
+            for changed in self.0.touchscreen_changed.borrow().iter() {
+                changed(there);
             }
         }
         if let Some(outputs) = outputs {

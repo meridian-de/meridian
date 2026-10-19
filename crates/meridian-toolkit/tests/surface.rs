@@ -1,6 +1,6 @@
 use std::num::NonZeroU32;
 
-use meridian_testing::{Session, wait_until};
+use meridian_testing::{Fake, Session, wait_until};
 use meridian_toolkit::{
     Anchor, Display, Layer, LayerOptions, LayerSurface,
     canvas::{Edit, NodeData, NodeId, Rect, Rectangle},
@@ -83,6 +83,27 @@ fn a_display_tells_when_the_compositor_is_gone() {
             session.compositor().quit();
             run_until("the compositor gone", || lost.get() > 0);
             assert_eq!(lost.get(), 1);
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_display_tells_when_a_touchscreen_comes_and_goes() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let told = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let heard = std::rc::Rc::clone(&told);
+            display.on_touchscreen(move |there| heard.borrow_mut().push(there));
+            assert!(!display.touchscreen());
+            compositor.fake(Fake::Touchscreen(true));
+            run_until("the touchscreen", || display.touchscreen());
+            compositor.fake(Fake::Touchscreen(false));
+            run_until("no touchscreen", || !display.touchscreen());
+            assert_eq!(*told.borrow(), [true, false]);
         })
         .unwrap();
 }

@@ -102,7 +102,7 @@ pub(crate) fn add_text_input(
 
 impl Dispatch<WlSeat, Mutex<Devices>> for Heard {
     fn event(
-        _: &mut Self,
+        heard: &mut Self,
         seat: &WlSeat,
         event: wl_seat::Event,
         devices: &Mutex<Devices>,
@@ -127,6 +127,15 @@ impl Dispatch<WlSeat, Mutex<Devices>> for Heard {
             gone.release();
         }
         let touch = capabilities.contains(Capability::Touch);
+        let had = !heard.touchscreens.is_empty();
+        if touch {
+            heard.touchscreens.insert(seat.id());
+        } else {
+            heard.touchscreens.remove(&seat.id());
+        }
+        if had == heard.touchscreens.is_empty() {
+            heard.touchscreen_changed = true;
+        }
         if touch && devices.touch.is_none() {
             let touching = Touching {
                 seat: seat.clone(),
