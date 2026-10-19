@@ -371,3 +371,21 @@ fn a_prompt_typed_into_is_kept_above_the_keys() {
         "the prompt back to the whole display",
     );
 }
+
+#[test]
+fn a_window_opened_while_the_keys_are_up_is_told_the_whole_display() {
+    let session = Session::start();
+    let _keys = keyboard(&session);
+    session.request(Request::OnScreenKeyboard(Some(Switch::On)));
+    wait_until(|| shown(&session), "the keyboard up");
+    // Past the time the room the keys take settles in.
+    std::thread::sleep(Duration::from_millis(400));
+    session.settle();
+    let (_client, window) = session.open_window(Solid::new("sized", 0x40_40C0).filling_bounds());
+    session.settle();
+    session.request(Request::OnScreenKeyboard(Some(Switch::Off)));
+    wait_until(
+        || session.window(window.id).height == SIZE.1,
+        "the window as tall as the display once the keys are down",
+    );
+}

@@ -57,11 +57,19 @@ pub fn stacked(map: &LayerMap, layer: Layer) -> Vec<LayerSurface> {
 /// What of an output windows may cover: all of it but the zones layer
 /// surfaces keep for themselves.
 pub fn usable_area(output: &Output) -> Rectangle<i32, Logical> {
-    let mut zone = map_of(output).usable();
-    zone.loc += output.current_location();
+    let mut zone = zones_leave(output);
     let keys = area_above_keys(output);
     let bottom = (zone.loc.y + zone.size.h).min(keys.loc.y + keys.size.h);
     zone.size.h = bottom - zone.loc.y;
+    zone
+}
+
+/// What of an output the zones layer surfaces keep leave, the on-screen
+/// keyboard's room not taken off: it comes and goes, and a window sized
+/// to what it leaves would stay that small once it went.
+pub fn zones_leave(output: &Output) -> Rectangle<i32, Logical> {
+    let mut zone = map_of(output).usable();
+    zone.loc += output.current_location();
     zone
 }
 

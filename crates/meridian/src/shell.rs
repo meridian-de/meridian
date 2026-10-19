@@ -13,7 +13,7 @@ use crate::{
     },
     control::WindowChange,
     geometry::{Logical, Point, Rectangle, Size},
-    layers::{self, KeyboardInteractivity, area_above_keys, usable_area},
+    layers::{self, KeyboardInteractivity, area_above_keys, usable_area, zones_leave},
     outputs::Output,
     render::{SurfaceHit, lamp::Lamp, snapshot::Reshaped},
     scene,
@@ -39,7 +39,7 @@ fn room_for(window: &Window, output: &Output) -> Rectangle<i32, Logical> {
     if window.bare() && window.frame().size == whole.size {
         whole
     } else {
-        usable_area(output)
+        zones_leave(output)
     }
 }
 
@@ -270,7 +270,7 @@ impl State {
         // What a client picking its own size keeps within.
         let bounds = self
             .output_at(self.shell.pointer)
-            .map(|output| usable_area(&output).size - Size::from((0, titlebar)));
+            .map(|output| zones_leave(&output).size - Size::from((0, titlebar)));
         let Some(window) = self.shell.window(id) else {
             return;
         };

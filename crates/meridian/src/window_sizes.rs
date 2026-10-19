@@ -10,7 +10,7 @@ use std::{
 use crate::{
     disk::Disk,
     geometry::{Logical, Size},
-    layers::usable_area,
+    layers::zones_leave,
     state::State,
     window::{Window, WindowId},
 };
@@ -145,7 +145,7 @@ impl State {
             .by_app
             .get(&kept_app(window)?)?
             .size?;
-        let area = usable_area(&self.output_at(self.shell.pointer)?);
+        let area = zones_leave(&self.output_at(self.shell.pointer)?);
         Some(Size::from((
             size.w.min(area.size.w),
             size.h.min(area.size.h - window.titlebar_height()),

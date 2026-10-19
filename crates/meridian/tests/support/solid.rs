@@ -202,6 +202,9 @@ pub struct Solid {
     /// Asks the same once the finger first moves, as toolkits do once it
     /// went past their drag threshold.
     pub moving_once_dragged: bool,
+    /// Takes the bounds it is told as its size, as apps sizing themselves to
+    /// the display do.
+    pub filling_bounds: bool,
     /// Takes no touch, as apps that never ask for it.
     pub touchless: bool,
     /// Asks to hold the pointer once it comes over its window.
@@ -419,6 +422,7 @@ impl Solid {
             pointing_popup: false,
             moving_on_touch: false,
             moving_once_dragged: false,
+            filling_bounds: false,
             touchless: false,
             holding: None,
             holding_at_once: false,
@@ -758,6 +762,11 @@ impl Solid {
 
     pub fn moving_once_dragged(mut self) -> Self {
         self.moving_once_dragged = true;
+        self
+    }
+
+    pub fn filling_bounds(mut self) -> Self {
+        self.filling_bounds = true;
         self
     }
 
@@ -2035,6 +2044,11 @@ impl Dispatch<xdg_toplevel::XdgToplevel, usize> for Client {
                 if held || !client.options.held_sizes_only {
                     client.windows[index].configured = Some((width, height));
                 }
+            }
+            xdg_toplevel::Event::ConfigureBounds { width, height }
+                if client.options.filling_bounds && width > 0 && height > 0 =>
+            {
+                client.windows[index].size = (width, height);
             }
             xdg_toplevel::Event::Close if client.options.stays_open => {}
             xdg_toplevel::Event::Close => {
