@@ -1,20 +1,28 @@
 //! Scenes drawn as the pictures stored beside this file show them, but for
 //! rounding: windows with their frames and shadows, glass, the overview,
-//! color conversion, the color picker's loupe, Alt+Tab's switcher, and
-//! outputs scaled and turned. The pictures were first drawn by the GLES
+//! color conversion, the color picker's loupe, Alt+Tab's switcher,
+//! outputs scaled and turned, and a canvas of every kind of node. The pictures were first drawn by the GLES
 //! renderer Meridian had before; with `MERIDIAN_WRITE_PICTURES` set, each
 //! scene's picture is written anew from what is drawn now.
 
 mod support;
 
-use std::path::PathBuf;
+use std::{num::NonZeroU32, path::PathBuf};
 
 use meridian::control::{Image, KeyAction, Request, Switch};
 use meridian::geometry::Size;
+use meridian_canvas::{
+    Border, Cap, Clip, Contrast as GlassContrast, DropShadow, Edit, FillRule, FontId, Glass, Glyph,
+    Group, Icon, Image as Picture, ImageId, Join, NodeData, NodeId, Paint, Path, PathElement,
+    Point, Rect, Rectangle, Shadow, Stroke, Text,
+};
+use skrifa::{FontRef, MetadataProvider, instance::LocationRef, instance::Size as Ppem};
 use wayland_client::protocol::wl_output::Transform;
 
 use support::{
-    Session, Solid, displays,
+    Session, Solid,
+    canvas::Painted,
+    displays,
     glass::meridian_glass_v1::Contrast,
     solid::{ColorSpace, Decorations, Running},
 };
@@ -23,9 +31,9 @@ const ROUNDING: u8 = 3;
 const EDGES: usize = 3;
 const MOST: u8 = 40;
 
-type Scene = fn(&Session) -> Vec<Running>;
+type Scene<T> = fn(&Session) -> T;
 
-fn shot(scene: Scene) -> Image {
+fn shot<T>(scene: Scene<T>) -> Image {
     let session = Session::configured(|config| {
         config.output_size = Some(Size::from((800, 500)));
     });
@@ -72,7 +80,7 @@ fn opaque(image: &Image) -> impl Fn(u32, u32) -> [u8; 4] + '_ {
     }
 }
 
-fn same_as_picture(name: &str, scene: Scene) {
+fn same_as_picture<T>(name: &str, scene: Scene<T>) {
     let drawn = shot(scene);
     let (width, height) = (drawn.width, drawn.height);
     if std::env::var_os("MERIDIAN_WRITE_PICTURES").is_some() {
@@ -229,6 +237,223 @@ fn rotated(session: &Session) -> Vec<Running> {
     windows(session)
 }
 
+const SANS: &str = "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf";
+
+fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
+    Rect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+fn at(x: f32, y: f32) -> Point {
+    Point { x, y }
+}
+
+fn sans(line: &str, size: f32, origin: Point) -> NodeData {
+    let data = std::fs::read(SANS).expect("Adwaita Sans");
+    let font = FontRef::new(&data).expect("a font");
+    let metrics = font.glyph_metrics(Ppem::new(size), LocationRef::default());
+    let mut pen = 0.0;
+    let glyphs = line
+        .chars()
+        .filter_map(|character| font.charmap().map(character))
+        .map(|glyph| {
+            let placed = Glyph {
+                id: glyph.to_u32(),
+                offset: at(pen, 0.0),
+            };
+            pen += metrics.advance_width(glyph).unwrap_or_default();
+            placed
+        })
+        .collect();
+    NodeData::Text(Text {
+        origin,
+        font: FontId(1),
+        size,
+        color: [0.1, 0.1, 0.12, 1.0],
+        glyphs,
+    })
+}
+
+type Canvas = (Running, Painted, Vec<Box<dyn std::any::Any>>);
+
+fn canvas(session: &Session) -> Canvas {
+    let (behind, window) = session.open_window(
+        Solid::new("behind", 0x30_A050)
+            .decorations(Decorations::Client)
+            .size(200, 150),
+    );
+    session.move_window(window.id, 320, 200);
+    session.settle();
+    let mut painted = Painted::at_top_left(session.connect(), (420, 320));
+    let font = painted.font(1, SANS, Vec::new());
+    // A checker of four pixels, stretched.
+    let image = painted.image(1, &[0xFFE0_4040, 0xFFF0_F0F0, 0xFFF0_F0F0, 0xFF40_60E0], 2);
+    let id = |n: u32| NodeId(NonZeroU32::new(n).expect("a node"));
+    let mut edits = vec![
+        Edit::Size {
+            width: 420,
+            height: 320,
+        },
+        Edit::Node {
+            id: id(1),
+            node: NodeData::Group(Group::default()),
+        },
+    ];
+    edits.extend(
+        canvas_nodes()
+            .into_iter()
+            .map(|(n, node)| Edit::Node { id: id(n), node }),
+    );
+    edits.push(Edit::Children {
+        group: id(9),
+        children: vec![id(10)],
+    });
+    edits.push(Edit::Children {
+        group: id(1),
+        children: [2, 3, 4, 5, 6, 7, 8, 9, 11].map(id).to_vec(),
+    });
+    edits.push(Edit::Root(Some(id(1))));
+    painted.edit(&edits);
+    (behind, painted, vec![Box::new(font), Box::new(image)])
+}
+
+fn canvas_nodes() -> Vec<(u32, NodeData)> {
+    let mut nodes = card();
+    nodes.extend(shapes());
+    nodes
+}
+
+fn card() -> Vec<(u32, NodeData)> {
+    let card = rect(30.0, 30.0, 170.0, 100.0);
+    vec![
+        (
+            2,
+            NodeData::Shadow(Shadow {
+                rect: card,
+                radii: [12.0; 4],
+                offset: at(0.0, 6.0),
+                blur: 16.0,
+                spread: 0.0,
+                color: [0.0, 0.0, 0.0, 0.4],
+                inset: false,
+            }),
+        ),
+        (
+            3,
+            NodeData::Rectangle(Rectangle {
+                rect: card,
+                radii: [12.0; 4],
+                color: [1.0; 4],
+                border: Some(Border {
+                    width: 1.0,
+                    color: [0.0, 0.0, 0.0, 0.15],
+                }),
+            }),
+        ),
+        (4, sans("Meridian canvas", 18.0, at(46.0, 66.0))),
+        (
+            5,
+            NodeData::Icon(Icon {
+                rect: rect(46.0, 84.0, 32.0, 32.0),
+                name: "battery-empty-symbolic".to_owned(),
+                palette: [
+                    [0.1, 0.1, 0.12, 1.0],
+                    [0.2, 0.6, 0.3, 1.0],
+                    [0.9, 0.6, 0.1, 1.0],
+                    [0.9, 0.2, 0.2, 1.0],
+                ],
+            }),
+        ),
+        (
+            6,
+            NodeData::Icon(Icon {
+                rect: rect(90.0, 84.0, 32.0, 32.0),
+                name: "folder-documents".to_owned(),
+                palette: [[0.0, 0.0, 0.0, 1.0]; 4],
+            }),
+        ),
+    ]
+}
+
+fn shapes() -> Vec<(u32, NodeData)> {
+    vec![
+        (
+            7,
+            NodeData::Path(Path {
+                elements: vec![
+                    PathElement::Move(at(300.0, 40.0)),
+                    PathElement::Cubic(at(360.0, 0.0), at(400.0, 90.0), at(300.0, 130.0)),
+                    PathElement::Cubic(at(200.0, 90.0), at(240.0, 0.0), at(300.0, 40.0)),
+                    PathElement::Close,
+                ],
+                paint: Paint::Fill {
+                    rule: FillRule::NonZero,
+                    color: [0.25, 0.4, 0.9, 1.0],
+                },
+            }),
+        ),
+        (
+            8,
+            NodeData::Path(Path {
+                elements: vec![
+                    PathElement::Move(at(220.0, 160.0)),
+                    PathElement::Quadratic(at(260.0, 120.0), at(300.0, 160.0)),
+                    PathElement::Quadratic(at(340.0, 200.0), at(390.0, 160.0)),
+                ],
+                paint: Paint::Stroke(Stroke {
+                    width: 6.0,
+                    cap: Cap::Round,
+                    join: Join::Round,
+                    miter_limit: 4.0,
+                    dashes: vec![14.0, 10.0],
+                    dash_offset: 0.0,
+                    color: [0.95, 0.55, 0.15, 1.0],
+                }),
+            }),
+        ),
+        (
+            9,
+            NodeData::Group(Group {
+                translation: at(30.0, 170.0),
+                opacity: 0.85,
+                clip: Some(Clip {
+                    rect: rect(0.0, 0.0, 160.0, 110.0),
+                    radii: [18.0; 4],
+                }),
+                shadows: vec![DropShadow {
+                    offset: at(4.0, 6.0),
+                    blur: 12.0,
+                    color: [0.0, 0.0, 0.0, 0.5],
+                }],
+                ..Group::default()
+            }),
+        ),
+        (
+            10,
+            NodeData::Image(Picture {
+                rect: rect(0.0, 0.0, 160.0, 110.0),
+                image: ImageId(1),
+                source: None,
+                radii: [0.0; 4],
+            }),
+        ),
+        (
+            11,
+            NodeData::Glass(Glass {
+                rect: rect(250.0, 210.0, 140.0, 90.0),
+                radii: [16.0; 4],
+                opacity: 1.0,
+                contrast: GlassContrast::Light,
+                frost: 3,
+            }),
+        ),
+    ]
+}
+
 #[test]
 fn windows_frames_and_shadows_match() {
     same_as_picture("windows", windows);
@@ -267,4 +492,9 @@ fn the_switcher_matches() {
 #[test]
 fn a_rotated_output_matches() {
     same_as_picture("rotated", rotated);
+}
+
+#[test]
+fn a_canvas_of_every_kind_of_node_matches() {
+    same_as_picture("canvas", canvas);
 }
