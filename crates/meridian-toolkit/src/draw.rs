@@ -639,6 +639,7 @@ fn background(look: &Look, touched: Touched, place: Place, foreground: Color) ->
     if fill.is_none() && look.border.is_none() {
         return None;
     }
+    let (color, bottom) = fill.map_or(([0.0; 4], None), |fill| fill.over(foreground));
     Some(Rectangle {
         rect: Rect {
             x: 0.0,
@@ -647,8 +648,8 @@ fn background(look: &Look, touched: Touched, place: Place, foreground: Color) ->
             height: place.height,
         },
         radii: look.radii,
-        color: fill.map_or([0.0; 4], |fill| fill.over(foreground)),
-        bottom: None,
+        color,
+        bottom,
         border: look.border.map(|(width, paint)| Border {
             width,
             color: paint.over(foreground),
@@ -726,7 +727,7 @@ mod tests {
         entry::Secret,
         tree::{Node, Place, Shown},
         view::{
-            BoxShadow, Glass, Paint, View, column, empty, entry, icon, label, picture, row,
+            BoxShadow, Fill, Glass, Paint, View, column, empty, entry, icon, label, picture, row,
             secret_entry, spinner, stack,
         },
     };
@@ -832,6 +833,22 @@ mod tests {
         assert_eq!(text.font, FontId(7));
         assert_eq!(text.glyphs.len(), 4);
         assert!(canvas.fonts.0.iter().all(|path| path.is_absolute()));
+    }
+
+    #[test]
+    fn a_gradient_fills_from_its_top_colour_down_to_its_bottom_one() {
+        let (top, bottom) = ([0.5, 0.7, 0.9, 1.0], [0.2, 0.5, 0.9, 1.0]);
+        let mut canvas = Canvas::new(empty().fill(Fill::Gradient { top, bottom }));
+        let edits = canvas.draw(None);
+        let filled = edits.iter().find_map(|edit| match edit {
+            Edit::Node {
+                node: NodeData::Rectangle(rectangle),
+                ..
+            } => Some(rectangle),
+            _ => None,
+        });
+        let filled = filled.expect("a rectangle");
+        assert_eq!((filled.color, filled.bottom), (top, Some(bottom)));
     }
 
     #[test]

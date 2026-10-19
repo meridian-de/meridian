@@ -129,6 +129,36 @@ impl Paint {
     }
 }
 
+/// What a view is filled with: a paint, or a gradient shading straight
+/// down from its top color to its bottom one, as CSS's
+/// `linear-gradient(top, bottom)`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Fill {
+    Paint(Paint),
+    Gradient { top: Color, bottom: Color },
+}
+
+impl From<Paint> for Fill {
+    fn from(paint: Paint) -> Self {
+        Self::Paint(paint)
+    }
+}
+
+impl From<Color> for Fill {
+    fn from(color: Color) -> Self {
+        Self::Paint(Paint::Color(color))
+    }
+}
+
+impl Fill {
+    pub(crate) fn over(self, foreground: Color) -> (Color, Option<Color>) {
+        match self {
+            Self::Paint(paint) => (paint.over(foreground), None),
+            Self::Gradient { top, bottom } => (top, Some(bottom)),
+        }
+    }
+}
+
 /// What is behind a surface, seen blurred through a view.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Glass {
@@ -151,9 +181,9 @@ pub struct BoxShadow {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Look {
     pub(crate) foreground: Option<Color>,
-    pub(crate) fill: Option<Paint>,
-    pub(crate) hovered: Option<Paint>,
-    pub(crate) pressed: Option<Paint>,
+    pub(crate) fill: Option<Fill>,
+    pub(crate) hovered: Option<Fill>,
+    pub(crate) pressed: Option<Fill>,
     pub(crate) radii: [f32; 4],
     pub(crate) border: Option<(f32, Paint)>,
     pub(crate) opacity: f32,
@@ -690,22 +720,22 @@ impl<M> View<M> {
     }
 
     #[must_use]
-    pub fn fill(mut self, paint: impl Into<Paint>) -> Self {
-        self.look.fill = Some(paint.into());
+    pub fn fill(mut self, fill: impl Into<Fill>) -> Self {
+        self.look.fill = Some(fill.into());
         self
     }
 
     /// Its fill while the pointer is over it.
     #[must_use]
-    pub fn hovered_fill(mut self, paint: impl Into<Paint>) -> Self {
-        self.look.hovered = Some(paint.into());
+    pub fn hovered_fill(mut self, fill: impl Into<Fill>) -> Self {
+        self.look.hovered = Some(fill.into());
         self
     }
 
     /// Its fill while it is pressed.
     #[must_use]
-    pub fn pressed_fill(mut self, paint: impl Into<Paint>) -> Self {
-        self.look.pressed = Some(paint.into());
+    pub fn pressed_fill(mut self, fill: impl Into<Fill>) -> Self {
+        self.look.pressed = Some(fill.into());
         self
     }
 
