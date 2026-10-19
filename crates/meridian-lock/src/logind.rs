@@ -214,9 +214,34 @@ impl Logind {
         );
     }
 
+    fn session_active(&self) -> bool {
+        let Some(session) = &self.session else {
+            return true;
+        };
+        self.bus
+            .call_sync(
+                Some(SERVICE),
+                session,
+                PROPERTIES,
+                "Get",
+                Some(&(SESSION, "Active").to_variant()),
+                Some(VariantTy::new("(v)").expect("a valid type")),
+                DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .ok()
+            .and_then(|reply| reply.child_value(0).as_variant()?.get::<bool>())
+            .unwrap_or(true)
+    }
+
     /// Suspends the machine, unless something holds idleness off through
-    /// logind, as `systemd-inhibit --what=idle` does.
+    /// logind, as `systemd-inhibit --what=idle` does, or the session is in
+    /// the background: another one in front is in use.
     pub fn suspend(&self) {
+        if !self.session_active() {
+            return;
+        }
         let inhibited = self
             .bus
             .call_sync(

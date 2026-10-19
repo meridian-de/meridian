@@ -46,6 +46,7 @@ const MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.login1.Manag
 const SESSION_XML: &str = r#"<node><interface name="org.freedesktop.login1.Session">
   <method name="SetLockedHint"><arg type="b" direction="in"/></method>
   <property name="LockedHint" type="b" access="read"/>
+  <property name="Active" type="b" access="read"/>
   <signal name="Lock"/><signal name="Unlock"/>
 </interface></node>"#;
 
@@ -449,7 +450,10 @@ impl Daemon {
             .object_with_properties(
                 SESSION_PATH,
                 SESSION_XML,
-                &[("LockedHint", false.to_variant())],
+                &[
+                    ("LockedHint", false.to_variant()),
+                    ("Active", true.to_variant()),
+                ],
                 |call, properties| {
                     if let Some((locked,)) = call.parameters.get::<(bool,)>() {
                         properties.set("LockedHint", locked.to_variant());
@@ -786,6 +790,32 @@ fn idling_suspends_once_asked_to() {
     daemon.keep_busy(Duration::from_millis(1500));
     assert_eq!(suspends(), 0, "input keeps it awake");
     wait_until("the machine suspended", || suspends() == 1);
+}
+
+#[test]
+fn idling_in_the_background_never_suspends() {
+    let Some(daemon) = Daemon::start(60, 0) else {
+        return;
+    };
+    let status = daemon
+        .session
+        .command("gsettings")
+        .args([
+            "set",
+            "org.meridian.behaviour",
+            "idle-suspend-plugged-in",
+            "1",
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    daemon
+        .logind
+        .properties(SESSION_PATH)
+        .set("Active", false.to_variant());
+    daemon.switch_away();
+    thread::sleep(Duration::from_millis(2500));
+    assert!(daemon.logind.calls_to("Suspend").is_empty());
 }
 
 #[test]
