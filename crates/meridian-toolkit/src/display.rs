@@ -2,7 +2,7 @@
 //! events come.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     os::{fd::AsRawFd, unix::net::UnixStream},
     path::{Path, PathBuf},
@@ -60,6 +60,7 @@ pub(crate) struct Shared {
     pub(crate) fonts: RefCell<Fonts>,
     changed: RefCell<Vec<Box<dyn Fn()>>>,
     outputs_changed: RefCell<Vec<OutputsChanged>>,
+    lost: Cell<bool>,
 }
 
 pub(crate) struct Globals {
@@ -173,6 +174,7 @@ impl Display {
             fonts: RefCell::new(fonts),
             changed: RefCell::default(),
             outputs_changed: RefCell::default(),
+            lost: Cell::new(false),
         }));
         // The outputs' names and sizes, before anything is put on them.
         display.roundtrip();
@@ -216,6 +218,15 @@ impl Display {
         }
     }
 
+    /// Runs the thread's main context for as long as the compositor is
+    /// there.
+    pub fn run(&self) {
+        let context = glib::MainContext::ref_thread_default();
+        while !self.0.lost.get() {
+            context.iteration(true);
+        }
+    }
+
     /// Waits for the compositor to answer all asked so far, taking its
     /// events on the way.
     pub fn roundtrip(&self) {
@@ -244,6 +255,7 @@ impl Display {
                 };
                 if condition.intersects(glib::IOCondition::HUP | glib::IOCondition::ERR) {
                     tracing::error!("lost the compositor");
+                    shared.lost.set(true);
                     return glib::ControlFlow::Break;
                 }
                 Self(shared).read();

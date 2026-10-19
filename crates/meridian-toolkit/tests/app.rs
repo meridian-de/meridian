@@ -916,3 +916,29 @@ fn a_choice_on_a_shadowed_card_is_pressed_where_it_is_drawn() {
         })
         .unwrap();
 }
+
+#[test]
+fn a_display_runs_until_the_compositor_is_gone() {
+    let session = Session::start();
+    let stream = session.compositor().connect();
+    let (connected, heard_connected) = std::sync::mpsc::channel();
+    let (ran, heard_ran) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let context = glib::MainContext::new();
+        context
+            .with_thread_default(|| {
+                let display = Display::from_socket(stream).unwrap();
+                connected.send(()).unwrap();
+                display.run();
+                ran.send(()).unwrap();
+            })
+            .unwrap();
+    });
+    heard_connected
+        .recv_timeout(Duration::from_secs(10))
+        .expect("connected");
+    drop(session);
+    heard_ran
+        .recv_timeout(Duration::from_secs(10))
+        .expect("run returned once the compositor was gone");
+}
