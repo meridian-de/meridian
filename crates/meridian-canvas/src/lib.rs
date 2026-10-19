@@ -22,9 +22,10 @@
 //! An animation takes a channel of a node (a group's translation, scale or
 //! opacity, a shape's bounds, a color) from where it is shown to a target
 //! along a curve: a spring as `meridian-motion` has them, critically damped
-//! and taking about its response to arrive, or a decay, which goes to its
+//! and taking about its response to arrive, a decay, which goes to its
 //! target as a fling does, fastest at first and slowing by its rate each
-//! second. The node's value is the target from then on: an edit giving the
+//! second, or a shake, swinging about its target as what is refused shakes
+//! in `meridian-motion`. The node's value is the target from then on: an edit giving the
 //! same value leaves the animation running, an edit giving another sets
 //! the value at once and ends it. An animation sent while another runs on
 //! the same channel starts from where that one shows the value, a spring at
@@ -60,7 +61,10 @@
 //! A channel is 0 translation (two values), 1 scale (two), 2 opacity (one),
 //! 3 bounds (four) or 4 color (four); its target and velocity hold as many
 //! `f32`. A curve is a `u8`, 0 for a spring followed by its response in
-//! seconds, 1 for a decay followed by its rate; a decay takes no velocity.
+//! seconds, 1 for a decay followed by its rate, 2 for a shake followed by
+//! its swing, as many `f32` as the channel has, which keeps the target
+//! within the channel's bounds swung either way; only a spring takes a
+//! velocity.
 //! A cookie of 0 asks for no word of the end.
 //!
 //! A path element is a `u8`, 0 move, 1 line, 2 quadratic, 3 cubic or 4
@@ -420,4 +424,8 @@ pub enum Curve {
     /// Going to the target from `x` as a fling does, at
     /// `target - (target - x) e^(-rate t)`.
     Decay { rate: f32 },
+    /// Shaking about the target as what is refused does: out to
+    /// `target + swing` first, back across and out the other way, each
+    /// swing smaller, at rest on the target 450 ms on.
+    Shake { swing: [f32; 4] },
 }

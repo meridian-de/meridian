@@ -4,13 +4,14 @@
 
 use std::{
     cell::{Cell, RefCell},
+    fmt::Write as _,
     rc::Rc,
     time::{Duration, Instant},
 };
 
 use gtk::{gdk, gio, glib, prelude::*};
 
-use crate::{Animated, CSS_CURVE, Spring};
+use crate::{Animated, CSS_CURVE, SHAKE, SWING, SWINGS, Spring};
 
 const STYLE: &str = include_str!("widget.css");
 
@@ -64,12 +65,25 @@ pub fn add_timed_style(css: &'static str) {
 fn springs_style() -> String {
     let token =
         |name: &str, spring: Spring| format!("--{name}: {}ms {CSS_CURVE};", spring.css_millis());
+    let mut swings = String::new();
+    for (when, share) in SWINGS {
+        // Adding 0 makes -0 a plain 0.
+        let out = SWING * share + 0.0;
+        let _ = write!(
+            swings,
+            " {:.0}% {{ transform: translateX({out:.0}px); }}",
+            when * 100.0
+        );
+    }
     format!(
-        ":root {{ {} {} {} {} }}\n{STYLE}",
+        ":root {{ {} {} {} {} }}\n\
+         @keyframes refused {{ 0% {{ transform: translateX(0); }}{swings} }}\n\
+         .shakes.refused {{ animation: refused {}ms ease-in-out; }}\n{STYLE}",
         token("quick", Spring::QUICK),
         token("swift", Spring::SWIFT),
         token("smooth", Spring::SMOOTH),
         token("slow", Spring::SLOW),
+        SHAKE.as_millis(),
     )
 }
 
@@ -381,6 +395,21 @@ mod tests {
         let style = timed(&springs_style(), 2.0);
         assert!(
             style.contains(&format!("--quick: {}ms", Spring::QUICK.css_millis() / 2)),
+            "{style}"
+        );
+    }
+
+    #[test]
+    fn the_shake_is_written_as_css_keyframes() {
+        let style = springs_style();
+        assert!(
+            style.contains(
+                "@keyframes refused { 0% { transform: translateX(0); } \
+                 15% { transform: translateX(-12px); } 35% { transform: translateX(10px); } \
+                 55% { transform: translateX(-7px); } 75% { transform: translateX(4px); } \
+                 90% { transform: translateX(-2px); } 100% { transform: translateX(0px); } }\n\
+                 .shakes.refused { animation: refused 450ms ease-in-out; }"
+            ),
             "{style}"
         );
     }

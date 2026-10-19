@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use meridian_motion::{Animated, Spring};
+use meridian_motion::{Animated, Shake, Spring};
 
 use crate::{Animation, Curve};
 
@@ -21,6 +21,7 @@ pub struct Motion {
 enum Part {
     Spring(Animated),
     Decay(Decay),
+    Shake(Shake),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -77,6 +78,9 @@ impl Motion {
                     rate: f64::from(rate) * pace,
                     start: now,
                 }),
+                Curve::Shake { swing } => {
+                    Part::Shake(Shake::new(from, to, f64::from(swing[index]), now, pace))
+                }
             }
         };
         Self {
@@ -92,6 +96,7 @@ impl Motion {
             Part::Spring(spring) => spring.value(now),
             Part::Decay(decay) if decay.done(now) => decay.to,
             Part::Decay(decay) => decay.to + decay.away * decay.left(now),
+            Part::Shake(shake) => shake.value(now),
         })
     }
 
@@ -101,6 +106,7 @@ impl Motion {
             Part::Spring(spring) => spring.velocity(now),
             Part::Decay(decay) if decay.done(now) => 0.0,
             Part::Decay(decay) => -decay.rate * decay.away * decay.left(now),
+            Part::Shake(shake) => shake.velocity(now),
         })
     }
 
@@ -109,6 +115,7 @@ impl Motion {
         let ends = |part: &Part| match part {
             Part::Spring(spring) => spring.ends(),
             Part::Decay(decay) => decay.ends(),
+            Part::Shake(shake) => shake.ends(),
         };
         self.parts[1..self.count]
             .iter()

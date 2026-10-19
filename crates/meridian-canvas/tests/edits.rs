@@ -191,6 +191,16 @@ fn every_kind() -> Vec<Edit> {
         curve: Curve::Decay { rate: 4.0 },
         cookie: 0,
     }));
+    edits.push(Edit::Animate(Animation {
+        node: id(1),
+        channel: Channel::Translation,
+        target: [5.0, -5.0, 0.0, 0.0],
+        velocity: None,
+        curve: Curve::Shake {
+            swing: [-12.0, 0.0, 0.0, 0.0],
+        },
+        cookie: 4,
+    }));
     edits.push(Edit::Destroy(id(9)));
     edits
 }
@@ -248,6 +258,43 @@ fn values_out_of_their_bounds_are_malformed() {
     for (index, value, what) in cases {
         let error = decoded(&rectangle_with(index, value)).expect_err(what);
         assert_eq!((error.offset, error.what), (0, what));
+    }
+}
+
+#[test]
+fn a_shake_swinging_its_target_out_of_its_bounds_either_way_is_malformed() {
+    let shake = |channel, target, swing| {
+        bytes(&[Edit::Animate(Animation {
+            node: id(1),
+            channel,
+            target,
+            velocity: None,
+            curve: Curve::Shake { swing },
+            cookie: 0,
+        })])
+    };
+    let faded = shake(Channel::Opacity, [0.8, 0.0, 0.0, 0.0], [0.1, 0.0, 0.0, 0.0]);
+    assert!(decoded(&faded).is_ok());
+    for (channel, target, swing) in [
+        (Channel::Opacity, [0.8, 0.0, 0.0, 0.0], [0.3, 0.0, 0.0, 0.0]),
+        (
+            Channel::Opacity,
+            [0.8, 0.0, 0.0, 0.0],
+            [-0.3, 0.0, 0.0, 0.0],
+        ),
+        (
+            Channel::Bounds,
+            [0.0, 0.0, 10.0, 10.0],
+            [0.0, 0.0, 0.0, 11.0],
+        ),
+        (
+            Channel::Translation,
+            [limits::COORDINATE, 0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0, 0.0],
+        ),
+    ] {
+        let error = decoded(&shake(channel, target, swing)).expect_err("out of bounds");
+        assert_eq!(error.what, "a shake swings out of bounds", "{channel:?}");
     }
 }
 

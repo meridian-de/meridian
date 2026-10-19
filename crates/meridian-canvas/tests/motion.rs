@@ -73,6 +73,27 @@ fn a_decay_goes_fastest_first_and_lands_on_its_target() {
 }
 
 #[test]
+fn a_shake_swings_each_value_its_own_way_about_its_target_and_lands_there() {
+    let now = Instant::now();
+    let shake = animation(
+        Channel::Translation,
+        [100.0, 40.0, 0.0, 0.0],
+        Curve::Shake {
+            swing: [-12.0, 0.0, 0.0, 0.0],
+        },
+    );
+    let motion = Motion::new(&shake, [100.0, 40.0, 0.0, 0.0], [0.0; 4], now, 1.0);
+    let first = motion.value(now + Duration::from_micros(67_499));
+    assert!((first[0] - 88.0).abs() < 0.01, "{first:?}");
+    assert_eq!(first[1], 40.0);
+    let back = motion.value(now + Duration::from_micros(157_499))[0];
+    assert!((back - 110.0).abs() < 0.01, "{back}");
+    assert_eq!(motion.ends(), now + Duration::from_millis(450));
+    assert_eq!(motion.value(motion.ends()), [100.0, 40.0, 0.0, 0.0]);
+    assert_eq!(motion.velocity(motion.ends()), [0.0; 4]);
+}
+
+#[test]
 fn every_value_of_a_channel_moves_and_the_rest_stay_0() {
     let now = Instant::now();
     let grow = animation(
@@ -94,7 +115,13 @@ fn every_value_of_a_channel_moves_and_the_rest_stay_0() {
 #[test]
 fn at_an_infinite_pace_it_is_there_at_once() {
     let now = Instant::now();
-    for curve in [Curve::Spring { response: 0.4 }, Curve::Decay { rate: 4.0 }] {
+    for curve in [
+        Curve::Spring { response: 0.4 },
+        Curve::Decay { rate: 4.0 },
+        Curve::Shake {
+            swing: [-12.0, 0.0, 0.0, 0.0],
+        },
+    ] {
         let slide = animation(Channel::Translation, [80.0, 0.0, 0.0, 0.0], curve);
         let motion = Motion::new(&slide, [0.0; 4], [0.0; 4], now, f64::INFINITY);
         assert!(motion.done(now));

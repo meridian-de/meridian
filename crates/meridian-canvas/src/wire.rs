@@ -139,6 +139,12 @@ impl Writer<'_> {
                 self.u8(1);
                 self.f32(rate);
             }
+            Curve::Shake { swing } => {
+                self.u8(2);
+                for value in &swing[..len] {
+                    self.f32(*value);
+                }
+            }
         }
         self.u32(animation.cookie);
     }
@@ -577,13 +583,8 @@ impl Reader<'_, '_> {
         };
         let mut target = [0.0; 4];
         for (index, value) in target[..channel.count()].iter_mut().enumerate() {
-            *value = match channel {
-                Channel::Translation => self.coordinate()?,
-                Channel::Scale => self.within(0.0, limits::SCALE, "a scale is out of bounds")?,
-                Channel::Opacity | Channel::Color => self.unit()?,
-                Channel::Bounds if index < 2 => self.coordinate()?,
-                Channel::Bounds => self.length()?,
-            };
+            let (low, high, what) = bounds(channel, index);
+            *value = self.within(low, high, what)?;
         }
         let velocity = if self.bool()? {
             let mut velocity = [0.0; 4];
@@ -605,6 +606,18 @@ impl Reader<'_, '_> {
             1 => Curve::Decay {
                 rate: self.positive(limits::DECAY_RATE, "a rate is out of bounds")?,
             },
+            2 => {
+                let mut swing = [0.0; 4];
+                for (index, value) in swing[..channel.count()].iter_mut().enumerate() {
+                    *value = self.f32()?;
+                    let (low, high, _) = bounds(channel, index);
+                    let ends = [target[index] - *value, target[index] + *value];
+                    if !ends.iter().all(|end| (low..=high).contains(end)) {
+                        return Err("a shake swings out of bounds");
+                    }
+                }
+                Curve::Shake { swing }
+            }
             _ => return Err("no curve has this byte"),
         };
         Ok(Animation {
@@ -807,5 +820,20 @@ impl Reader<'_, '_> {
             dash_offset: self.coordinate()?,
             color: self.color()?,
         })
+    }
+}
+
+fn bounds(channel: Channel, index: usize) -> (f32, f32, &'static str) {
+    const COORDINATE: (f32, f32, &str) = (
+        -limits::COORDINATE,
+        limits::COORDINATE,
+        "a coordinate is out of bounds",
+    );
+    match channel {
+        Channel::Translation => COORDINATE,
+        Channel::Scale => (0.0, limits::SCALE, "a scale is out of bounds"),
+        Channel::Opacity | Channel::Color => (0.0, 1.0, "a share is not from 0 to 1"),
+        Channel::Bounds if index < 2 => COORDINATE,
+        Channel::Bounds => (0.0, limits::COORDINATE, "a length is out of bounds"),
     }
 }

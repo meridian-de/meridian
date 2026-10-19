@@ -446,6 +446,35 @@ fn an_animation_moves_through_the_way_while_animations_play() {
 }
 
 #[test]
+fn a_shake_swings_one_way_then_the_other_and_comes_to_rest_where_it_was() {
+    let session = Session::configured(|config| {
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.1;
+    });
+    let mut painted = canvas_of(
+        &session,
+        vec![(2, filled(rect(40.0, 0.0, 20.0, 100.0), RED))],
+        &[2],
+    );
+    painted.edit(&[Edit::Animate(Animation {
+        node: id(1),
+        channel: Channel::Translation,
+        target: [0.0; 4],
+        velocity: None,
+        curve: Curve::Shake {
+            swing: [-12.0, 0.0, 0.0, 0.0],
+        },
+        cookie: 7,
+    })]);
+    let red = |x| session.screenshot().pixel(x, 50) == [0xFF, 0, 0];
+    wait_until(|| red(30), "swung left");
+    wait_until(|| red(68) && !red(45), "swung right");
+    wait_until(|| painted.told().settled == [7], "the shake ended");
+    session.settle();
+    assert!(red(40) && red(59) && !red(39) && !red(60));
+}
+
+#[test]
 fn a_sharp_shadow_is_spread_round_its_rectangle_and_not_under_it() {
     let session = Session::start();
     let _painted = canvas_of(

@@ -6,11 +6,13 @@
 
 #[cfg(feature = "gtk")]
 mod crossfade;
+mod shake;
 #[cfg(feature = "gtk")]
 mod widget;
 
 #[cfg(feature = "gtk")]
 pub use crossfade::Crossfade;
+pub use shake::{SHAKE, SWING, SWINGS, Shake};
 #[cfg(feature = "gtk")]
 pub use widget::{Fade, Sprung, add_timed_style, lingers, reduced, speed, travelling};
 
