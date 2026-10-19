@@ -217,6 +217,8 @@ pub(crate) struct Stack<M> {
 
 pub(crate) struct LazyGrid<M> {
     pub(crate) columns: usize,
+    pub(crate) fit: Option<(usize, usize)>,
+    pub(crate) scroll_to: Option<(Key, usize)>,
     pub(crate) count: usize,
     pub(crate) cell: [f32; 2],
     pub(crate) spacing: [f32; 2],
@@ -444,6 +446,8 @@ pub fn lazy_grid<M>(
 ) -> View<M> {
     view(Kind::LazyGrid(LazyGrid {
         columns: columns.max(1),
+        fit: None,
+        scroll_to: None,
         count,
         cell: [cell.0, cell.1],
         spacing: [0.0; 2],
@@ -491,6 +495,26 @@ impl<M> View<M> {
             Kind::Grid(grid) => grid.spacing = [columns, rows],
             Kind::LazyGrid(grid) => grid.spacing = [columns, rows],
             _ => {}
+        }
+        self
+    }
+
+    /// A lazy grid's columns as many as fit, between `least` and `most`,
+    /// its cells widened to fill the room it is given.
+    #[must_use]
+    pub fn fit_columns(mut self, least: usize, most: usize) -> Self {
+        if let Kind::LazyGrid(grid) = &mut self.kind {
+            grid.fit = Some((least.max(1), most.max(least).max(1)));
+        }
+        self
+    }
+
+    /// Moves the scroll view a lazy grid is in to show its cell `index`
+    /// first, each time `generation` is another.
+    #[must_use]
+    pub fn scrolled_to(mut self, index: usize, generation: impl Hash) -> Self {
+        if let Kind::LazyGrid(grid) = &mut self.kind {
+            grid.scroll_to = Some((Key::of(generation), index));
         }
         self
     }

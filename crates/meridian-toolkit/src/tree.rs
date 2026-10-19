@@ -147,6 +147,10 @@ impl Glide {
 
 pub(crate) struct Lazy<M> {
     pub(crate) columns: usize,
+    pub(crate) fit: Option<(usize, usize)>,
+    pub(crate) laid_columns: usize,
+    pub(crate) scroll_to: Option<(Key, usize)>,
+    pub(crate) scrolled: Option<Key>,
     pub(crate) count: usize,
     pub(crate) cell: [f32; 2],
     pub(crate) spacing: [f32; 2],
@@ -156,9 +160,35 @@ pub(crate) struct Lazy<M> {
 }
 
 impl<M> Lazy<M> {
+    pub(crate) fn columns_in(&self, width: Option<f32>) -> usize {
+        match (self.fit, width) {
+            (Some((least, most)), Some(width)) => {
+                let [cell, spacing] = [self.cell[0], self.spacing[0]];
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "a count of columns, never negative"
+                )]
+                let fits = ((width + spacing) / (cell + spacing)).floor().max(0.0) as usize;
+                fits.clamp(least, most)
+            }
+            (Some((least, _)), None) => least,
+            (None, _) => self.columns,
+        }
+    }
+
+    pub(crate) fn cell_width(&self, width: f32, columns: usize) -> f32 {
+        if self.fit.is_none() {
+            return self.cell[0];
+        }
+        let gaps = columns.saturating_sub(1) as f32 * self.spacing[0];
+        ((width - gaps) / columns.max(1) as f32).max(0.0)
+    }
+
     fn lays_out_as(&self, other: &Self) -> bool {
         let bits = |values: [f32; 2]| values.map(f32::to_bits);
         self.columns == other.columns
+            && self.fit == other.fit
             && self.count == other.count
             && bits(self.cell) == bits(other.cell)
             && bits(self.spacing) == bits(other.spacing)
@@ -324,10 +354,13 @@ impl<M> Node<M> {
             }
             (Shown::LazyGrid(lazy), Shown::LazyGrid(new)) => {
                 changed |= !lazy.lays_out_as(&new);
+                changed |= new.scroll_to.map(|(key, _)| key) != lazy.scrolled;
                 let built = std::mem::take(&mut lazy.built);
                 **lazy = Lazy {
                     built,
                     rebuild: true,
+                    laid_columns: lazy.laid_columns,
+                    scrolled: lazy.scrolled,
                     ..*new
                 };
             }
@@ -479,6 +512,10 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
         Kind::LazyGrid(grid) => (
             Shown::LazyGrid(Box::new(Lazy {
                 columns: grid.columns,
+                fit: grid.fit,
+                laid_columns: grid.columns,
+                scroll_to: grid.scroll_to,
+                scrolled: None,
                 count: grid.count,
                 cell: grid.cell,
                 spacing: grid.spacing,
