@@ -3,19 +3,24 @@
 
 use std::time::Instant;
 
-use meridian_canvas::{Image, NodeData, NodeId, Rect, Rectangle as Filled};
+use meridian_canvas::{Image, NodeData, NodeId, Rect, Rectangle as Filled, Shadow};
 use meridian_vulkan::Texture;
 
 use super::{
     OutputElement,
-    rounded::{Radii, RoundedRect, shaped},
+    rounded::{Radii, RoundedRect, shaped, unit_space},
     target::Target,
 };
 use crate::{
     canvas::{Canvas, image_of},
     geometry::{Buffer, Logical, Physical, Point, Rectangle, Scale},
-    scene::{Element, Sampled},
+    renderer::programs::box_shadow,
+    scene::{Draw, Element, Sampled},
 };
+
+/// Deviations past which a blur leaves less than a byte of alpha, as
+/// `box_shadow.frag` has it.
+const REACH: f64 = 4.0;
 
 /// What a frame draws with: when it is drawn, and in what colors.
 #[derive(Debug, Clone, Copy)]
@@ -78,16 +83,21 @@ impl Spot {
         Rectangle::new(rect.loc + origin, rect.size)
     }
 
+    fn exact(&self, rect: Rectangle<f64, Logical>) -> Rectangle<f64, Physical> {
+        Rectangle::new(
+            (
+                self.origin.x + rect.loc.x * self.scale.x,
+                self.origin.y + rect.loc.y * self.scale.y,
+            )
+                .into(),
+            (rect.size.w * self.scale.x, rect.size.h * self.scale.y).into(),
+        )
+    }
+
     fn physical(&self, rect: Rectangle<f64, Logical>) -> Rectangle<i32, Physical> {
-        let loc = Point::<f64, Physical>::from((
-            self.origin.x + rect.loc.x * self.scale.x,
-            self.origin.y + rect.loc.y * self.scale.y,
-        ));
-        let end = Point::<f64, Physical>::from((
-            loc.x + rect.size.w * self.scale.x,
-            loc.y + rect.size.h * self.scale.y,
-        ));
-        let (loc, end) = (loc.to_i32_round(), end.to_i32_round());
+        let exact = self.exact(rect);
+        let loc = exact.loc.to_i32_round();
+        let end = (exact.loc + exact.size).to_i32_round();
         Rectangle::new(loc, (end - loc).to_size())
     }
 }
@@ -157,11 +167,12 @@ pub fn elements(canvas: &Canvas, spot: Spot, painting: Painting<'_>) -> Vec<Outp
                     drawn.push(element);
                 }
             }
-            NodeData::Shadow(_)
-            | NodeData::Glass(_)
-            | NodeData::Text(_)
-            | NodeData::Icon(_)
-            | NodeData::Path(_) => {}
+            NodeData::Shadow(shadow) => {
+                if let Some(element) = cast(node.attached.ids[0], shadow, placing, spot, painting) {
+                    drawn.push(element);
+                }
+            }
+            NodeData::Glass(_) | NodeData::Text(_) | NodeData::Icon(_) | NodeData::Path(_) => {}
         }
         if let Some(clip) = placing.clip {
             let clip = spot.physical(clip);
@@ -248,14 +259,7 @@ fn picture(
         content: None,
     };
     let radii = placing.radii(image.radii);
-    let shape = Rectangle::<f64, Physical>::new(
-        (
-            spot.origin.x + area.loc.x * spot.scale.x,
-            spot.origin.y + area.loc.y * spot.scale.y,
-        )
-            .into(),
-        (area.size.w * spot.scale.x, area.size.h * spot.scale.y).into(),
-    );
+    let shape = spot.exact(area);
     let mut element = Element::new(
         id,
         geometry,
@@ -269,4 +273,301 @@ fn picture(
     element.alpha = placing.opacity;
     element.held = picture.held;
     Some(element)
+}
+
+fn spread_radius(radius: f32, grow: f32) -> f32 {
+    let change = grow.abs();
+    let by = if radius < change {
+        grow * (1.0 + (radius / change - 1.0).powi(3))
+    } else {
+        grow
+    };
+    (radius + by).max(0.0)
+}
+
+fn from(rect: Rectangle<f64, Physical>, origin: Point<i32, Physical>) -> ([f32; 2], [f32; 2]) {
+    (
+        [
+            (rect.loc.x - f64::from(origin.x)) as f32,
+            (rect.loc.y - f64::from(origin.y)) as f32,
+        ],
+        [rect.size.w as f32, rect.size.h as f32],
+    )
+}
+
+fn inside(
+    rect: Rectangle<f64, Physical>,
+    radius: f64,
+    margin: f64,
+) -> Option<Rectangle<i32, Physical>> {
+    let by = radius + margin;
+    let start = Point::<f64, Physical>::from((rect.loc.x + by, rect.loc.y + by)).to_i32_ceil();
+    let end = Point::<f64, Physical>::from((
+        rect.loc.x + rect.size.w - by,
+        rect.loc.y + rect.size.h - by,
+    ))
+    .to_i32_floor();
+    (end.x > start.x && end.y > start.y).then(|| Rectangle::from_extremities(start, end))
+}
+
+fn cast(
+    id: crate::scene::Id,
+    shadow: &Shadow,
+    placing: Placing,
+    spot: Spot,
+    painting: Painting<'_>,
+) -> Option<OutputElement> {
+    if shadow.color[3] <= 0.0 {
+        return None;
+    }
+    let grow = if shadow.inset {
+        -shadow.spread
+    } else {
+        shadow.spread
+    };
+    let rect = shadow.rect;
+    let cast = Rect {
+        x: rect.x - grow + shadow.offset.x,
+        y: rect.y - grow + shadow.offset.y,
+        width: (rect.width + 2.0 * grow).max(0.0),
+        height: (rect.height + 2.0 * grow).max(0.0),
+    };
+    let shape = spot.exact(placing.rect(rect));
+    if shape.size.w <= 0.0 || shape.size.h <= 0.0 {
+        return None;
+    }
+    let to_pixels = spot.scale.x;
+    let shape_radii = placing.radii(shadow.radii).scaled(to_pixels);
+    let cast_radii = placing
+        .radii(shadow.radii.map(|radius| spread_radius(radius, grow)))
+        .scaled(to_pixels);
+    let cast = spot.exact(placing.rect(cast));
+    // A blur radius is twice the deviation, as CSS's; a pixel's own width
+    // blurs as a deviation of the square root of a twelfth would.
+    let deviation = |scale: f64, spot: f64| {
+        let pixels = f64::from(shadow.blur) / 2.0 * scale * spot;
+        (pixels * pixels + 1.0 / 12.0).sqrt()
+    };
+    let deviation = (
+        deviation(placing.scale.0, spot.scale.x),
+        deviation(placing.scale.1, spot.scale.y),
+    );
+    let (geometry, hole) = if shadow.inset {
+        let reach = REACH * deviation.0.max(deviation.1);
+        (shape.to_i32_up(), inside(cast, cast_radii.largest(), reach))
+    } else {
+        if cast.size.w <= 0.0 || cast.size.h <= 0.0 {
+            return None;
+        }
+        let reach = Rectangle::<f64, Physical>::new(
+            (
+                cast.loc.x - REACH * deviation.0,
+                cast.loc.y - REACH * deviation.1,
+            )
+                .into(),
+            (
+                cast.size.w + 2.0 * REACH * deviation.0,
+                cast.size.h + 2.0 * REACH * deviation.1,
+            )
+                .into(),
+        );
+        (reach.to_i32_up(), inside(shape, shape_radii.largest(), 1.0))
+    };
+    let (shape_origin, shape_size) = from(shape, geometry.loc);
+    let (cast_origin, cast_size) = from(cast, geometry.loc);
+    let params = box_shadow::Params {
+        color: premultiplied(shadow.color, painting),
+        area: [geometry.size.w as f32, geometry.size.h as f32],
+        shape_origin,
+        shape_size,
+        shape_radii: shape_radii.params(),
+        cast_origin,
+        cast_size,
+        cast_radii: cast_radii.params(),
+        deviation: [deviation.0 as f32, deviation.1 as f32],
+        inset: f32::from(u8::from(shadow.inset)),
+    };
+    let mut element = Element::new(
+        id,
+        geometry,
+        Draw::effect(&box_shadow::SHADER, &params, unit_space()),
+    );
+    element.alpha = placing.opacity;
+    element.hole = hole.and_then(|hole| hole.intersection(geometry));
+    Some(element)
+}
+
+#[cfg(test)]
+mod tests {
+    use meridian_canvas::Point as At;
+
+    use super::*;
+    use crate::{
+        backend::gpu::Gpu,
+        geometry::{Size, Transform},
+        renderer, scene,
+    };
+
+    const SIZE: (i32, i32) = (200, 160);
+
+    fn rounded(inset: bool, spread: f32) -> Shadow {
+        Shadow {
+            rect: Rect {
+                x: 40.0,
+                y: 40.0,
+                width: 120.0,
+                height: 80.0,
+            },
+            radii: [24.0; 4],
+            offset: At { x: 0.0, y: 0.0 },
+            blur: 16.0,
+            spread,
+            color: [0.0, 0.0, 0.0, 1.0],
+            inset,
+        }
+    }
+
+    fn drawn(shadow: &Shadow) -> Vec<u8> {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let spot = Spot {
+            origin: Point::from((0.0, 0.0)),
+            scale: Scale::from(1.0),
+            alpha: 1.0,
+        };
+        let whole = Placing {
+            offset: (0.0, 0.0),
+            scale: (1.0, 1.0),
+            opacity: 1.0,
+            clip: None,
+        };
+        let painting = Painting {
+            now: Instant::now(),
+            target: &Target::SDR,
+        };
+        let element = cast(scene::Id::new(), shadow, whole, spot, painting).expect("a shadow");
+        let texture = renderer::texture(&mut gpu.renderer, SIZE).expect("a texture");
+        scene::draw_into(
+            &mut gpu.renderer,
+            &texture,
+            vec![element],
+            Size::from(SIZE),
+            Transform::Normal,
+            [0.0; 4],
+        )
+        .expect("drawn");
+        let image = renderer::read(
+            &mut gpu.renderer,
+            &texture,
+            Rectangle::from_size(Size::from(SIZE)),
+        )
+        .expect("read back");
+        image.pixels.chunks_exact(4).map(|pixel| pixel[3]).collect()
+    }
+
+    fn within(
+        (x, y): (f64, f64),
+        (left, top, width, height): (f64, f64, f64, f64),
+        radius: f64,
+    ) -> bool {
+        let (right, bottom) = (left + width, top + height);
+        if x < left || x > right || y < top || y > bottom {
+            return false;
+        }
+        let near_x = x.clamp(left + radius, right - radius);
+        let near_y = y.clamp(top + radius, bottom - radius);
+        (x - near_x).hypot(y - near_y) <= radius
+    }
+
+    fn blurred(p: (f64, f64), shape: (f64, f64, f64, f64), radius: f64, deviation: f64) -> f64 {
+        const STEP: f64 = 0.1;
+        let reach = (5.0 * deviation / STEP).ceil() as i32;
+        let mut sum = 0.0;
+        for j in -reach..=reach {
+            for i in -reach..=reach {
+                let (dx, dy) = (f64::from(i) * STEP, f64::from(j) * STEP);
+                if within((p.0 + dx, p.1 + dy), shape, radius) {
+                    sum += (-(dx * dx + dy * dy) / (2.0 * deviation * deviation)).exp();
+                }
+            }
+        }
+        sum * STEP * STEP / (2.0 * std::f64::consts::PI * deviation * deviation)
+    }
+
+    fn deviation() -> f64 {
+        (8.0_f64 * 8.0 + 1.0 / 12.0).sqrt()
+    }
+
+    #[test]
+    fn a_rounded_shadow_is_the_gaussian_blur_of_its_shape() {
+        let alpha = drawn(&rounded(false, 0.0));
+        let shape = (40.0, 40.0, 120.0, 80.0);
+        for (x, y) in [
+            (30, 30),
+            (34, 36),
+            (36, 20),
+            (20, 36),
+            (24, 80),
+            (100, 30),
+            (165, 125),
+            (170, 100),
+            (8, 8),
+        ] {
+            let expected = blurred(
+                (f64::from(x) + 0.5, f64::from(y) + 0.5),
+                shape,
+                24.0,
+                deviation(),
+            );
+            let seen = alpha[(y * SIZE.0 + x) as usize];
+            let expected = (expected * 255.0).round() as i32;
+            assert!(
+                (i32::from(seen) - expected).abs() <= 2,
+                "at ({x}, {y}): {seen}, expected {expected}"
+            );
+        }
+        // None under the rectangle.
+        assert_eq!(alpha[(80 * SIZE.0 + 100) as usize], 0);
+    }
+
+    #[test]
+    fn an_inset_shadow_is_what_the_blur_of_its_hole_leaves() {
+        let alpha = drawn(&rounded(true, 6.0));
+        // Shrunk by 6, the hole's corners are rounded by 18.
+        let hole = (46.0, 46.0, 108.0, 68.0);
+        for (x, y) in [
+            (52, 52),
+            (50, 50),
+            (48, 80),
+            (100, 44),
+            (100, 60),
+            (150, 110),
+            (100, 80),
+        ] {
+            let expected = 1.0
+                - blurred(
+                    (f64::from(x) + 0.5, f64::from(y) + 0.5),
+                    hole,
+                    18.0,
+                    deviation(),
+                );
+            let seen = alpha[(y * SIZE.0 + x) as usize];
+            let expected = (expected * 255.0).round() as i32;
+            assert!(
+                (i32::from(seen) - expected).abs() <= 2,
+                "at ({x}, {y}): {seen}, expected {expected}"
+            );
+        }
+        assert_eq!(alpha[(30 * SIZE.0 + 100) as usize], 0);
+    }
+
+    #[test]
+    fn a_spread_keeps_a_square_corner_square_and_rounds_a_round_one_on() {
+        assert!((spread_radius(0.0, 8.0)).abs() < f32::EPSILON);
+        assert!((spread_radius(24.0, 8.0) - 32.0).abs() < 1e-5);
+        assert!((spread_radius(24.0, -6.0) - 18.0).abs() < 1e-5);
+        assert!((spread_radius(2.0, -6.0)).abs() < f32::EPSILON);
+        // Below the spread, the corner grows by less, smoothly from none.
+        let small = spread_radius(2.0, 8.0);
+        assert!(small > 2.0 && small < 10.0, "{small}");
+    }
 }

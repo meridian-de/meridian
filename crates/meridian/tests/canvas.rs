@@ -9,7 +9,7 @@ use std::num::NonZeroU32;
 
 use meridian_canvas::{
     Animation, Border, Channel, Clip, Curve, Edit, Group, Image, ImageId, NodeData, NodeId, Point,
-    Rect, Rectangle,
+    Rect, Rectangle, Shadow,
 };
 use support::{BACKGROUND, Session, canvas::Painted, wait_until};
 
@@ -35,6 +35,23 @@ fn filled(rect: Rect, color: [f32; 4]) -> NodeData {
         radii: [0.0; 4],
         color,
         border: None,
+    })
+}
+
+const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+
+fn shadow(offset: (f32, f32), blur: f32, spread: f32, inset: bool) -> NodeData {
+    NodeData::Shadow(Shadow {
+        rect: rect(60.0, 30.0, 80.0, 40.0),
+        radii: [0.0; 4],
+        offset: Point {
+            x: offset.0,
+            y: offset.1,
+        },
+        blur,
+        spread,
+        color: BLACK,
+        inset,
     })
 }
 
@@ -301,4 +318,76 @@ fn an_animation_moves_through_the_way_while_animations_play() {
     wait_until(|| painted.told().settled == [1], "the fade ended");
     session.settle();
     assert_eq!(session.screenshot().pixel(50, 50), BACKGROUND);
+}
+
+#[test]
+fn a_sharp_shadow_is_spread_round_its_rectangle_and_not_under_it() {
+    let session = Session::start();
+    let _painted = canvas_of(
+        &session,
+        vec![(2, shadow((0.0, 0.0), 0.0, 4.0, false))],
+        &[2],
+    );
+    let shot = session.screenshot();
+    assert_eq!(shot.pixel(100, 50), BACKGROUND);
+    assert_eq!(shot.pixel(60, 50), BACKGROUND);
+    assert_eq!(shot.pixel(58, 50), [0, 0, 0]);
+    assert_eq!(shot.pixel(100, 72), [0, 0, 0]);
+    assert_eq!(shot.pixel(54, 50), BACKGROUND);
+    assert_eq!(shot.pixel(100, 76), BACKGROUND);
+}
+
+#[test]
+fn a_blurred_shadow_fades_outwards_and_falls_where_it_is_moved() {
+    let session = Session::start();
+    let _painted = canvas_of(
+        &session,
+        vec![(2, shadow((0.0, 6.0), 12.0, 0.0, false))],
+        &[2],
+    );
+    let shot = session.screenshot();
+    assert_eq!(shot.pixel(100, 50), BACKGROUND);
+    let below: Vec<u8> = (71..95).map(|y| shot.pixel(100, y)[1]).collect();
+    assert!(below[0] < BACKGROUND[1] - 60, "{below:?}");
+    assert!(below.windows(2).all(|pair| pair[0] <= pair[1]), "{below:?}");
+    assert_eq!(*below.last().unwrap(), BACKGROUND[1], "{below:?}");
+    // Moved down, it shows more below than above.
+    let above = shot.pixel(100, 27)[1];
+    let under = shot.pixel(100, 72)[1];
+    assert!(under + 20 < above, "above {above}, below {under}");
+}
+
+#[test]
+fn an_inset_shadow_darkens_inside_the_edge_only() {
+    let session = Session::start();
+    let _painted = canvas_of(
+        &session,
+        vec![(2, shadow((0.0, 0.0), 0.0, 6.0, true))],
+        &[2],
+    );
+    let shot = session.screenshot();
+    assert_eq!(shot.pixel(62, 50), [0, 0, 0]);
+    assert_eq!(shot.pixel(100, 33), [0, 0, 0]);
+    assert_eq!(shot.pixel(100, 50), BACKGROUND);
+    assert_eq!(shot.pixel(58, 50), BACKGROUND);
+    assert_eq!(shot.pixel(100, 28), BACKGROUND);
+}
+
+#[test]
+fn a_rounded_shadow_keeps_its_corners_round() {
+    let session = Session::start();
+    let rounded = NodeData::Shadow(Shadow {
+        radii: [16.0; 4],
+        ..match shadow((0.0, 0.0), 0.0, 8.0, false) {
+            NodeData::Shadow(shadow) => shadow,
+            _ => unreachable!(),
+        }
+    });
+    let _painted = canvas_of(&session, vec![(2, rounded)], &[2]);
+    let shot = session.screenshot();
+    // The spread corner's radius is 24 about (76, 46): its very corner
+    // stays clear, a point just inside the curve is dark.
+    assert_eq!(shot.pixel(53, 23), BACKGROUND);
+    assert_eq!(shot.pixel(60, 30), [0, 0, 0]);
+    assert_eq!(shot.pixel(53, 50), [0, 0, 0]);
 }

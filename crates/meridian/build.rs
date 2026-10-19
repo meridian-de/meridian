@@ -11,12 +11,13 @@ use meridian_glsl::{Stage, Ty, Uniform};
 /// at.
 const MOST_REACH: i32 = 72;
 
-const PIECES: [(&str, &str); 8] = [
+const PIECES: [(&str, &str); 9] = [
     ("//_SAMPLED_", "sampled.glsl"),
     ("//_SHAPE_", "shape.glsl"),
     ("//_DEBUG_", "debug.glsl"),
     ("//_COVERAGE_", "coverage.glsl"),
     ("//_GAUSS_", "gauss.glsl"),
+    ("//_ERFC_", "erfc.glsl"),
     ("//_LIGHT_", "light.glsl"),
     ("//_DITHER_", "dither.glsl"),
     ("//_COLOR_", "color.glsl"),
@@ -58,13 +59,14 @@ const fn defined(program: Program, defines: &'static [&'static str]) -> Program 
     Program { defines, ..program }
 }
 
-const PROGRAMS: [Program; 19] = [
+const PROGRAMS: [Program; 20] = [
     texture("rounded_texture", "rounded_texture.frag"),
     defined(
         texture("rounded_texture_converted", "rounded_texture.frag"),
         &["CONVERT"],
     ),
     pixel("rounded_rect", "rounded_rect.frag"),
+    pixel("box_shadow", "box_shadow.frag"),
     texture("premultiply", "premultiply.frag"),
     texture("symbolic", "symbolic.frag"),
     pixel("shadow_shape", "shadow_shape.frag"),

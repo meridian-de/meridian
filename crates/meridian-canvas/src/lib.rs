@@ -184,8 +184,9 @@ pub struct Clip {
     pub radii: Radii,
 }
 
-/// What a group's picture is passed through: blurred by a radius in
-/// logical pixels, its brightness and saturation multiplied.
+/// What a group's picture is passed through: blurred by a Gaussian whose
+/// standard deviation is `blur` logical pixels, as CSS's `blur()` filter,
+/// its brightness and saturation multiplied.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Filter {
     pub blur: f32,
@@ -193,7 +194,9 @@ pub struct Filter {
     pub saturation: f32,
 }
 
-/// The shape of what a group draws, moved, blurred and in a color.
+/// The shape of what a group draws, moved, blurred and in a color. The
+/// blur is a radius as CSS's `drop-shadow()` has it: twice the standard
+/// deviation of the Gaussian.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DropShadow {
     pub offset: Point,
@@ -217,7 +220,9 @@ pub struct Border {
 }
 
 /// The shadow of a rounded rectangle: cast outside it, or, inset, inside
-/// it, as CSS's box-shadow.
+/// it, as CSS's box-shadow. The blur is a radius, twice the standard
+/// deviation of the Gaussian; the spread grows the shape cast (shrinks it,
+/// inset) and its corners' radii with it, as CSS has them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shadow {
     pub rect: Rect,

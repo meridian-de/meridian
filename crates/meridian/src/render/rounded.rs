@@ -52,14 +52,14 @@ impl Radii {
         self.largest() <= 0.0
     }
 
-    fn largest(&self) -> f64 {
+    pub fn largest(&self) -> f64 {
         self.top_left
             .max(self.top_right)
             .max(self.bottom_right)
             .max(self.bottom_left)
     }
 
-    fn params(&self) -> [f32; 4] {
+    pub fn params(&self) -> [f32; 4] {
         [
             self.top_left as f32,
             self.top_right as f32,
