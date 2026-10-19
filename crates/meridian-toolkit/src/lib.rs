@@ -7,6 +7,7 @@ mod display;
 mod draw;
 mod input;
 mod layout;
+mod outputs;
 mod protocol;
 mod seat;
 mod surface;
@@ -18,8 +19,10 @@ pub use display::{Display, Error};
 pub use meridian_canvas as canvas;
 pub use meridian_motion::Spring;
 pub use meridian_style as style;
+pub use outputs::Output;
 pub use surface::{Anchor, KeyboardInteractivity, Layer, LayerOptions, LayerSurface};
 pub use view::{
-    Align, Axis, BoxShadow, DEFAULT_FONT, Drag, DragPhase, Finger, Glass, Key, Paint, Phase, Side,
-    Sides, Touch, View, column, empty, grid, icon, label, lazy_grid, overlay, row, scroll, stack,
+    Align, Axis, BoxShadow, DEFAULT_FONT, Drag, DragPhase, Finger, Glass, Key, Paint, Phase,
+    Placed, Side, Sides, Touch, View, column, empty, grid, icon, label, lazy_grid, overlay, row,
+    scroll, stack,
 };

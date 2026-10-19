@@ -1,0 +1,175 @@
+//! The displays Meridian has, by name and logical size, as they come, go
+//! and change.
+
+use std::sync::{Mutex, PoisonError};
+
+use wayland_client::{
+    Connection, Dispatch, Proxy, QueueHandle,
+    protocol::{
+        wl_output::{self, WlOutput},
+        wl_registry::WlRegistry,
+    },
+};
+use wayland_protocols::xdg::xdg_output::zv1::client::{
+    zxdg_output_manager_v1::ZxdgOutputManagerV1,
+    zxdg_output_v1::{self, ZxdgOutputV1},
+};
+
+use crate::display::Heard;
+
+pub(crate) const VERSIONS: std::ops::RangeInclusive<u32> = 4..=4;
+
+/// A display, as wide and tall as surfaces on it are laid out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Output {
+    /// Its connector's, as `eDP-1`.
+    pub name: String,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// What an output was told last, and what of it is in effect since the
+/// last done: its name comes once, and its logical size after its first
+/// done.
+#[derive(Debug, Default)]
+pub(crate) struct Told {
+    name: Option<String>,
+    size: Option<(i32, i32)>,
+    pub(crate) current: Option<Output>,
+}
+
+pub(crate) struct Bound {
+    global: u32,
+    pub(crate) output: WlOutput,
+    logical: Option<ZxdgOutputV1>,
+}
+
+impl Bound {
+    pub(crate) fn told(&self) -> std::sync::MutexGuard<'_, Told> {
+        self.output
+            .data::<Mutex<Told>>()
+            .expect("an output's data")
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Drop for Bound {
+    fn drop(&mut self) {
+        if let Some(logical) = &self.logical {
+            logical.destroy();
+        }
+        self.output.release();
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Outputs {
+    pub(crate) manager: Option<ZxdgOutputManagerV1>,
+    pub(crate) bound: Vec<Bound>,
+}
+
+impl Outputs {
+    pub(crate) fn bind(
+        &mut self,
+        registry: &WlRegistry,
+        global: u32,
+        version: u32,
+        handle: &QueueHandle<Heard>,
+    ) {
+        if version < *VERSIONS.start() {
+            return;
+        }
+        let output: WlOutput = registry.bind(
+            global,
+            version.min(*VERSIONS.end()),
+            handle,
+            Mutex::<Told>::default(),
+        );
+        let logical = self
+            .manager
+            .as_ref()
+            .map(|manager| manager.get_xdg_output(&output, handle, output.clone()));
+        self.bound.push(Bound {
+            global,
+            output,
+            logical,
+        });
+    }
+
+    pub(crate) fn remove(&mut self, global: u32) -> bool {
+        let before = self.bound.len();
+        self.bound.retain(|bound| bound.global != global);
+        self.bound.len() != before
+    }
+
+    pub(crate) fn listed(&self) -> Vec<Output> {
+        self.bound
+            .iter()
+            .filter_map(|bound| bound.told().current.clone())
+            .collect()
+    }
+
+    pub(crate) fn named(&self, name: &str) -> Option<WlOutput> {
+        self.bound
+            .iter()
+            .find(|bound| {
+                bound
+                    .told()
+                    .current
+                    .as_ref()
+                    .is_some_and(|output| output.name == name)
+            })
+            .map(|bound| bound.output.clone())
+    }
+}
+
+impl Dispatch<WlOutput, Mutex<Told>> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &WlOutput,
+        event: wl_output::Event,
+        told: &Mutex<Told>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+        match event {
+            wl_output::Event::Name { name } => told.name = Some(name),
+            wl_output::Event::Done => {
+                let (Some(name), Some((width, height))) = (told.name.clone(), told.size) else {
+                    return;
+                };
+                let now = Some(Output {
+                    name,
+                    width,
+                    height,
+                });
+                if told.current != now {
+                    told.current = now;
+                    heard.outputs_changed = true;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<ZxdgOutputV1, WlOutput> for Heard {
+    fn event(
+        _: &mut Self,
+        _: &ZxdgOutputV1,
+        event: zxdg_output_v1::Event,
+        output: &WlOutput,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zxdg_output_v1::Event::LogicalSize { width, height } = event
+            && let Some(told) = output.data::<Mutex<Told>>()
+        {
+            told.lock().unwrap_or_else(PoisonError::into_inner).size = Some((width, height));
+        }
+    }
+}
+
+wayland_client::delegate_noop!(Heard: ignore ZxdgOutputManagerV1);

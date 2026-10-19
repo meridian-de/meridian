@@ -17,6 +17,7 @@ use wayland_client::{
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
         wl_compositor::WlCompositor,
+        wl_output::WlOutput,
         wl_registry::{self, WlRegistry},
         wl_seat::WlSeat,
     },
@@ -26,6 +27,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLay
 
 use crate::{
     draw,
+    outputs::{Output, Outputs},
     protocol::{
         meridian_canvas_font_v1::{self, MeridianCanvasFontV1},
         meridian_canvas_manager_v1::MeridianCanvasManagerV1,
@@ -57,6 +59,7 @@ pub(crate) struct Shared {
     pub(crate) globals: Globals,
     pub(crate) fonts: RefCell<Fonts>,
     changed: RefCell<Vec<Box<dyn Fn()>>>,
+    outputs_changed: RefCell<Vec<OutputsChanged>>,
 }
 
 pub(crate) struct Globals {
@@ -99,9 +102,13 @@ impl draw::Fonts for Fonts {
     }
 }
 
-#[derive(Debug, Default)]
+type OutputsChanged = Box<dyn Fn(&[Output])>;
+
+#[derive(Default)]
 pub(crate) struct Heard {
     pub(crate) changed: bool,
+    pub(crate) outputs_changed: bool,
+    pub(crate) outputs: Outputs,
 }
 
 impl Display {
@@ -138,12 +145,17 @@ impl Display {
                 .bind(&handle, 1..=1, ())
                 .map_err(|_| Error::Missing("meridian_canvas_manager_v1"))?,
         };
+        let mut heard = Heard::default();
+        heard.outputs.manager = globals.bind(&handle, 3..=3, ()).ok();
         globals.contents().with_list(|listed| {
-            for global in listed
-                .iter()
-                .filter(|global| global.interface == WlSeat::interface().name)
-            {
-                bind_seat(globals.registry(), global.name, global.version, &handle);
+            for global in listed {
+                if global.interface == WlSeat::interface().name {
+                    bind_seat(globals.registry(), global.name, global.version, &handle);
+                } else if global.interface == WlOutput::interface().name {
+                    heard
+                        .outputs
+                        .bind(globals.registry(), global.name, global.version, &handle);
+                }
             }
         });
         let fonts = Fonts {
@@ -154,12 +166,15 @@ impl Display {
         let display = Self(Rc::new(Shared {
             connection,
             queue: RefCell::new(queue),
-            heard: RefCell::default(),
+            heard: RefCell::new(heard),
             handle,
             globals: bound,
             fonts: RefCell::new(fonts),
             changed: RefCell::default(),
+            outputs_changed: RefCell::default(),
         }));
+        // The outputs' names and sizes, before anything is put on them.
+        display.roundtrip();
         display.read_as_events_come();
         Ok(display)
     }
@@ -172,6 +187,21 @@ impl Display {
     /// was told, its size among them.
     pub fn on_change(&self, changed: impl Fn() + 'static) {
         self.0.changed.borrow_mut().push(Box::new(changed));
+    }
+
+    /// The displays Meridian has, as far as it has told.
+    pub fn outputs(&self) -> Vec<Output> {
+        self.0.heard.borrow().outputs.listed()
+    }
+
+    /// Calls `changed` with the outputs each time one comes, goes or
+    /// changes.
+    pub fn on_outputs(&self, changed: impl Fn(&[Output]) + 'static) {
+        self.0.outputs_changed.borrow_mut().push(Box::new(changed));
+    }
+
+    pub(crate) fn output(&self, name: &str) -> Option<WlOutput> {
+        self.0.heard.borrow().outputs.named(name)
     }
 
     /// Sends what was asked for.
@@ -238,7 +268,20 @@ impl Display {
     }
 
     fn tell(&self) {
-        if std::mem::take(&mut self.0.heard.borrow_mut().changed) {
+        let (changed, outputs) = {
+            let mut heard = self.0.heard.borrow_mut();
+            let outputs = std::mem::take(&mut heard.outputs_changed);
+            (
+                std::mem::take(&mut heard.changed),
+                outputs.then(|| heard.outputs.listed()),
+            )
+        };
+        if let Some(outputs) = outputs {
+            for changed in self.0.outputs_changed.borrow().iter() {
+                changed(&outputs);
+            }
+        }
+        if changed {
             for changed in self.0.changed.borrow().iter() {
                 changed();
             }
@@ -259,21 +302,29 @@ fn bind_seat(registry: &WlRegistry, name: u32, version: u32, handle: &QueueHandl
 
 impl Dispatch<WlRegistry, GlobalListContents> for Heard {
     fn event(
-        _: &mut Self,
+        heard: &mut Self,
         registry: &WlRegistry,
         event: wl_registry::Event,
         _: &GlobalListContents,
         _: &Connection,
         handle: &QueueHandle<Self>,
     ) {
-        if let wl_registry::Event::Global {
-            name,
-            interface,
-            version,
-        } = event
-            && interface == WlSeat::interface().name
-        {
-            bind_seat(registry, name, version, handle);
+        match event {
+            wl_registry::Event::Global {
+                name,
+                interface,
+                version,
+            } => {
+                if interface == WlSeat::interface().name {
+                    bind_seat(registry, name, version, handle);
+                } else if interface == WlOutput::interface().name {
+                    heard.outputs.bind(registry, name, version, handle);
+                }
+            }
+            wl_registry::Event::GlobalRemove { name } => {
+                heard.outputs_changed |= heard.outputs.remove(name);
+            }
+            _ => {}
         }
     }
 }

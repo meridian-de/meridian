@@ -342,6 +342,8 @@ fn touched<M>(root: &Node<M>, press: &Press, phase: Phase, told: &mut Vec<M>) {
             phase,
             x: press.at.0 - corner.0,
             y: press.at.1 - corner.1,
+            width: node.place.width,
+            height: node.place.height,
         }));
     }
 }
@@ -349,6 +351,7 @@ fn touched<M>(root: &Node<M>, press: &Press, phase: Phase, told: &mut Vec<M>) {
 fn dragged<M>(node: &Node<M>, press: &Press, phase: DragPhase, told: &mut Vec<M>) {
     if let Some(drag) = &node.handlers.drag {
         told.push(drag(Drag {
+            finger: press.by,
             phase,
             dx: press.at.0 - press.from.0,
             dy: press.at.1 - press.from.1,
@@ -703,7 +706,14 @@ mod tests {
         let mut surface = Surface::new(empty().on_press(Told::Pressed(1)).on_drag(Told::Dragged));
         surface.take(down(10.0, 10.0));
         assert_eq!(surface.take(moved(14.0, 10.0)), []);
-        let drag = |phase, dx, dy| Told::Dragged(Drag { phase, dx, dy });
+        let drag = |phase, dx, dy| {
+            Told::Dragged(Drag {
+                finger: FINGER,
+                phase,
+                dx,
+                dy,
+            })
+        };
         assert_eq!(
             surface.take(moved(30.0, 10.0)),
             [drag(DragPhase::Began, 20.0, 0.0)]
@@ -728,6 +738,8 @@ mod tests {
                 phase,
                 x,
                 y,
+                width: 100.0,
+                height: 100.0,
             })
         };
         assert_eq!(surface.take(down(20.0, 20.0)), []);

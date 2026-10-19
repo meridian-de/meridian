@@ -18,7 +18,7 @@ meridian-text.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 wayland-client.workspace = true
-wayland-protocols.workspace = true
+wayland-protocols = { workspace = true, features = ["unstable"] }
 wayland-protocols-wlr.workspace = true
 wayland-scanner.workspace = true
 

@@ -8,7 +8,9 @@ use meridian_canvas::{Curve, Motion, NodeData, NodeId};
 use meridian_motion::Spring;
 use meridian_text::{Font, Set};
 
-use crate::view::{Axis, Handlers, Icon, Key, Kind, Label, Layout, Look, Side, View};
+use crate::view::{
+    Axis, Handlers, Icon, Key, Kind, Label, Layout, Look, PopoverOptions, Side, View,
+};
 
 pub(crate) type Build<M> = Rc<dyn Fn(usize) -> View<M>>;
 
@@ -188,15 +190,17 @@ pub(crate) struct Touched {
 
 pub(crate) struct Popover<M> {
     pub(crate) side: Side,
+    pub(crate) options: PopoverOptions<M>,
     pub(crate) root: Node<M>,
     /// Taken from it since it was last drawn.
     pub(crate) gone: Vec<Node<M>>,
 }
 
 impl<M> Popover<M> {
-    fn new(popover: crate::view::Popover<M>) -> Box<Self> {
+    fn new(popover: crate::view::Popover<M>, options: PopoverOptions<M>) -> Box<Self> {
         Box::new(Self {
             side: popover.side,
+            options,
             root: Node::new(*popover.root),
             gone: Vec::new(),
         })
@@ -276,7 +280,9 @@ impl<M> Node<M> {
             sent: Sent::default(),
             leaving: None,
             departing: Vec::new(),
-            popover: view.popover.map(Popover::new),
+            popover: view
+                .popover
+                .map(|popover| Popover::new(popover, view.popover_options)),
             window: None,
             glide: None,
             dropped: Vec::new(),
@@ -293,9 +299,12 @@ impl<M> Node<M> {
         match (&mut self.popover, view.popover) {
             (Some(popover), Some(new)) => {
                 popover.side = new.side;
+                popover.options = view.popover_options;
                 popover.root.update(*new.root, &mut popover.gone);
             }
-            (popover, new) => *popover = new.map(Popover::new),
+            (popover, new) => {
+                *popover = new.map(|new| Popover::new(new, view.popover_options));
+            }
         }
         match (&mut self.shown, shown) {
             (Shown::Label(text), Shown::Label(new)) => {

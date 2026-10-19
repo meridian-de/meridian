@@ -255,13 +255,15 @@ pub enum Phase {
 }
 
 /// A finger on a view that reads fingers, at a point in the view's
-/// logical pixels.
+/// logical pixels, and how large the view is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Touch {
     pub finger: Finger,
     pub phase: Phase,
     pub x: f32,
     pub y: f32,
+    pub width: f32,
+    pub height: f32,
 }
 
 /// Where a drag is on its way.
@@ -272,9 +274,11 @@ pub enum DragPhase {
     Ended,
 }
 
-/// A view dragged, by how far from where the finger came down.
+/// A view dragged, by which finger and how far from where it came down
+/// on the surface.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Drag {
+    pub finger: Finger,
     pub phase: DragPhase,
     pub dx: f32,
     pub dy: f32,
@@ -293,6 +297,32 @@ pub enum Side {
 pub(crate) struct Popover<M> {
     pub(crate) side: Side,
     pub(crate) root: Box<View<M>>,
+}
+
+/// Where a popover went: its top left from its view's, and its size, in
+/// logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placed {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+pub(crate) struct PopoverOptions<M> {
+    pub(crate) offset: (f32, f32),
+    pub(crate) passive: bool,
+    pub(crate) placed: Option<Rc<dyn Fn(Placed) -> M>>,
+}
+
+impl<M> Default for PopoverOptions<M> {
+    fn default() -> Self {
+        Self {
+            offset: (0.0, 0.0),
+            passive: false,
+            placed: None,
+        }
+    }
 }
 
 pub(crate) struct Handlers<M> {
@@ -328,6 +358,7 @@ pub struct View<M> {
     pub(crate) look: Look,
     pub(crate) handlers: Handlers<M>,
     pub(crate) popover: Option<Popover<M>>,
+    pub(crate) popover_options: PopoverOptions<M>,
 }
 
 /// The font views' text is set in when none is given.
@@ -341,6 +372,7 @@ fn view<M>(kind: Kind<M>) -> View<M> {
         look: Look::default(),
         handlers: Handlers::default(),
         popover: None,
+        popover_options: PopoverOptions::default(),
     }
 }
 
@@ -559,6 +591,29 @@ impl<M> View<M> {
             side,
             root: Box::new(content),
         });
+        self
+    }
+
+    /// Moves its popover by `x` and `y` from where its side puts it.
+    #[must_use]
+    pub fn popover_offset(mut self, x: f32, y: f32) -> Self {
+        self.popover_options.offset = (x, y);
+        self
+    }
+
+    /// Lets the pointer and fingers through its popover, to what is under
+    /// it, as for something shown only to be seen.
+    #[must_use]
+    pub fn passive_popover(mut self) -> Self {
+        self.popover_options.passive = true;
+        self
+    }
+
+    /// Has the component told where its popover went, as it shows and each
+    /// time it moves.
+    #[must_use]
+    pub fn on_popover_placed(mut self, placed: impl Fn(Placed) -> M + 'static) -> Self {
+        self.popover_options.placed = Some(Rc::new(placed));
         self
     }
 

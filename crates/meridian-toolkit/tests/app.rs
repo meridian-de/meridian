@@ -1,7 +1,7 @@
 use meridian_testing::{Fake, Session, wait_until};
 use meridian_toolkit::{
-    Anchor, App, Component, Display, Drag, DragPhase, Layer, LayerOptions, Sender, Side, Spring,
-    Surface, empty, grid, label, layer, lazy_grid, row, scroll, stack, style::Style,
+    Anchor, App, Component, Display, Drag, DragPhase, Layer, LayerOptions, Output, Placed, Sender,
+    Side, Spring, Surface, empty, grid, label, layer, lazy_grid, row, scroll, stack, style::Style,
 };
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -462,6 +462,139 @@ fn popovers_show_beside_their_views_and_take_presses() {
             });
             assert!(!app.with(|popovers| popovers.open));
             assert!(shows(50, 20, [0xFF, 0, 0]));
+        })
+        .unwrap();
+}
+
+struct OnOutput {
+    output: Option<String>,
+}
+
+impl Component for OnOutput {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+        vec![layer(
+            "square",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                output: self.output.clone(),
+                namespace: "on-output".to_owned(),
+                ..LayerOptions::default()
+            },
+            empty().least(40.0, 40.0).fill(RED),
+        )]
+    }
+}
+
+#[test]
+fn outputs_are_listed_and_a_surface_goes_on_the_one_named() {
+    let session = Session::builder().outputs(2).start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let mut listed = display.outputs();
+            listed.sort_by(|one, other| one.name.cmp(&other.name));
+            let mut expected: Vec<Output> = compositor
+                .outputs()
+                .into_iter()
+                .map(|output| Output {
+                    name: output.name,
+                    width: output.width,
+                    height: output.height,
+                })
+                .collect();
+            expected.sort_by(|one, other| one.name.cmp(&other.name));
+            assert_eq!(listed, expected);
+            let second = compositor.outputs()[1].clone();
+            let _app = App::new(&display, |_| OnOutput {
+                output: Some(second.name.clone()),
+            });
+            run_until("the square on the second output", || {
+                compositor.layers().iter().any(|layer| {
+                    layer.namespace == "on-output"
+                        && layer.output == second.name
+                        && layer.x == second.x
+                })
+            });
+        })
+        .unwrap();
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Shown {
+    Under,
+    Over,
+    Placed(Placed),
+}
+
+#[derive(Default)]
+struct Through {
+    told: Vec<Shown>,
+}
+
+impl Component for Through {
+    type Message = Shown;
+
+    fn update(&mut self, shown: Shown) {
+        self.told.push(shown);
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<Shown>> {
+        vec![layer(
+            "through",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            empty()
+                .least(100.0, 40.0)
+                .fill(RED)
+                .on_press(Shown::Under)
+                .popover(
+                    Side::Bottom,
+                    empty().least(60.0, 30.0).fill(GREEN).on_press(Shown::Over),
+                )
+                .popover_offset(0.0, -20.0)
+                .passive_popover()
+                .on_popover_placed(Shown::Placed),
+        )]
+    }
+}
+
+#[test]
+fn a_passive_popover_lets_presses_through_and_tells_where_it_went() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Through::default());
+            run_until("the popover over its view", || {
+                compositor.screenshot().pixel(50, 35) == [0, 0xFF, 0]
+            });
+            let placed = Shown::Placed(Placed {
+                x: 20.0,
+                y: 20.0,
+                width: 60.0,
+                height: 30.0,
+            });
+            run_until("told where it went", || {
+                app.with(|through| through.told.contains(&placed))
+            });
+            compositor.click(50, 30);
+            run_until("pressed under it", || {
+                app.with(|through| through.told.contains(&Shown::Under))
+            });
+            assert!(!app.with(|through| through.told.contains(&Shown::Over)));
         })
         .unwrap();
 }

@@ -20,7 +20,7 @@ use crate::{
         Anchor, Bounds, LayerOptions, LayerSurface, Parent, Placement, PopupSurface, Showing,
     },
     tree::{Node, Place, Popover},
-    view::{Axis, Key, View},
+    view::{Axis, Key, Placed, View},
 };
 
 /// What a part of the desktop shows, described anew from its state each
@@ -134,6 +134,8 @@ struct Drawn {
 struct Popup {
     anchor: NodeId,
     placement: Placement,
+    passive: bool,
+    told: Option<Bounds>,
     // Before the surface: the popups open from it, in here, are destroyed
     // first, as xdg-shell asks.
     drawn: Drawn,
@@ -282,11 +284,15 @@ fn describe<M>(
 ) {
     let mut kept: Vec<Option<Shown<M>>> = std::mem::take(shown).into_iter().map(Some).collect();
     for described in surfaces {
+        // A layer surface keeps its layer, namespace and output; one the
+        // compositor closed, as its output went, is made again.
         let found = kept.iter_mut().find(|kept| {
             kept.as_ref().is_some_and(|kept| {
                 kept.key == described.key
                     && kept.options.layer == described.options.layer
                     && kept.options.namespace == described.options.namespace
+                    && kept.options.output == described.options.output
+                    && !kept.surface.closed()
             })
         });
         let surface = if let Some(mut kept) = found.and_then(Option::take) {
@@ -409,6 +415,21 @@ impl Drawn {
                 popup
                     .drawn
                     .take(&popup.surface, &mut popover.root, &mut popover.gone, heard);
+                let placed = popup.surface.placed();
+                if placed.is_some() && placed != popup.told {
+                    popup.told = placed;
+                    if let (Some((x, y, width, height)), Some(tell)) =
+                        (placed, &popover.options.placed)
+                    {
+                        let (left, top, _, _) = popup.placement.anchor;
+                        heard.told.push(tell(Placed {
+                            x: (x - left) as f32,
+                            y: (y - top) as f32,
+                            width: width as f32,
+                            height: height as f32,
+                        }));
+                    }
+                }
             }
         }
     }
@@ -484,11 +505,14 @@ impl Drawn {
                 .root
                 .measure(Axis::Down, Some(width as f32), typesetter)
                 .1;
+            let (dx, dy) = popover.options.offset;
             let placement = Placement {
                 anchor: rect,
                 size: (width, whole(height)),
                 side: popover.side,
+                offset: (dx.round() as i32, dy.round() as i32),
             };
+            let passive = popover.options.passive;
             let at = self.popups.iter().position(|popup| popup.anchor == anchor);
             let popup = if let Some(at) = at {
                 let popup = &mut self.popups[at];
@@ -496,16 +520,26 @@ impl Drawn {
                     popup.surface.reposition(placement);
                     popup.placement = placement;
                 }
+                if popup.passive != passive {
+                    popup.surface.set_passive(passive);
+                    popup.passive = passive;
+                }
                 popup
             } else {
                 // A new canvas: what the popover sent before was to another.
                 popover.root.unsend();
                 popover.gone.clear();
+                let surface = PopupSurface::new(display, parent, placement);
+                if passive {
+                    surface.set_passive(true);
+                }
                 self.popups.push(Popup {
                     anchor,
                     placement,
+                    passive,
+                    told: None,
                     drawn: Drawn::default(),
-                    surface: PopupSurface::new(display, parent, placement),
+                    surface,
                 });
                 self.popups.last_mut().expect("just pushed")
             };

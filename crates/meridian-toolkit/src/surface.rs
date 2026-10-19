@@ -4,7 +4,10 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use meridian_canvas::Edit;
-use wayland_client::{Connection, Dispatch, QueueHandle, protocol::wl_surface::WlSurface};
+use wayland_client::{
+    Connection, Dispatch, QueueHandle,
+    protocol::{wl_region::WlRegion, wl_surface::WlSurface},
+};
 use wayland_protocols::xdg::shell::client::{
     xdg_popup::{self, XdgPopup},
     xdg_positioner::{self as positioner, ConstraintAdjustment, XdgPositioner},
@@ -44,6 +47,9 @@ pub struct LayerOptions {
     /// From the top, right, bottom and left edges.
     pub margins: [i32; 4],
     pub keyboard: KeyboardInteractivity,
+    /// The output it goes on, by name; the compositor picks one for none,
+    /// or one it does not have.
+    pub output: Option<String>,
     /// What it is, for the compositor's rules.
     pub namespace: String,
 }
@@ -57,6 +63,7 @@ impl Default for LayerOptions {
             exclusive_zone: 0,
             margins: [0; 4],
             keyboard: KeyboardInteractivity::None,
+            output: None,
             namespace: String::new(),
         }
     }
@@ -69,6 +76,7 @@ pub(crate) struct Told {
     closed: bool,
     pub(crate) input: Vec<Input>,
     settled: Vec<u32>,
+    placed: Option<Bounds>,
     /// Its role's state was set since it last committed.
     uncommitted: bool,
 }
@@ -203,9 +211,13 @@ impl LayerSurface {
     pub fn new(display: &Display, options: &LayerOptions) -> Self {
         let mut painted = Painted::new(display);
         let shared = display.shared();
+        let output = options
+            .output
+            .as_deref()
+            .and_then(|name| display.output(name));
         let layer = shared.globals.layer_shell.get_layer_surface(
             &painted.surface,
-            None,
+            output.as_ref(),
             options.layer,
             options.namespace.clone(),
             &shared.handle,
@@ -270,6 +282,7 @@ pub(crate) struct Placement {
     pub(crate) anchor: Bounds,
     pub(crate) size: (u32, u32),
     pub(crate) side: Side,
+    pub(crate) offset: (i32, i32),
 }
 
 #[derive(Clone, Copy)]
@@ -324,6 +337,22 @@ impl PopupSurface {
         self.popup.reposition(&positioner, 0);
         positioner.destroy();
     }
+
+    pub(crate) fn placed(&self) -> Option<Bounds> {
+        self.painted.told().placed
+    }
+
+    pub(crate) fn set_passive(&self, passive: bool) {
+        let painted = &self.painted;
+        if passive {
+            let shared = painted.display.shared();
+            let nowhere = shared.globals.compositor.create_region(&shared.handle, ());
+            painted.surface.set_input_region(Some(&nowhere));
+            nowhere.destroy();
+        } else {
+            painted.surface.set_input_region(None);
+        }
+    }
 }
 
 impl Drop for PopupSurface {
@@ -364,6 +393,7 @@ fn positioner(display: &Display, placement: Placement) -> XdgPositioner {
     };
     positioner.set_anchor(anchor);
     positioner.set_gravity(gravity);
+    positioner.set_offset(placement.offset.0, placement.offset.1);
     positioner.set_constraint_adjustment(adjustment);
     positioner
 }
@@ -397,9 +427,15 @@ impl Dispatch<XdgPopup, Shared> for Heard {
     ) {
         let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
         match event {
-            xdg_popup::Event::Configure { width, height, .. } => {
+            xdg_popup::Event::Configure {
+                x,
+                y,
+                width,
+                height,
+            } => {
                 let side = |side: i32| u32::try_from(side).unwrap_or(0);
                 told.size = Some((side(width), side(height)));
+                told.placed = Some((x, y, width, height));
             }
             xdg_popup::Event::PopupDone => told.closed = true,
             _ => return,
@@ -409,6 +445,7 @@ impl Dispatch<XdgPopup, Shared> for Heard {
 }
 
 wayland_client::delegate_noop!(Heard: ignore XdgPositioner);
+wayland_client::delegate_noop!(Heard: ignore WlRegion);
 
 impl Dispatch<ZwlrLayerSurfaceV1, Shared> for Heard {
     fn event(
