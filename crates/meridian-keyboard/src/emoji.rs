@@ -4,131 +4,100 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use adw::prelude::*;
 use meridian_emoji::Group;
+use meridian_text::{Font, Typesetter};
+use meridian_toolkit::{
+    Align, Axis, Sides, View, column, grid, icon, label, lazy_grid, overlay, row, scroll,
+    style::Style,
+};
+
+use crate::keys::{Message, font};
+
+/// Each emoji's cell at least, and how many fit across at least and most.
+const CELL: f32 = 48.0;
+const COLUMNS: (usize, usize) = (6, 32);
 
 pub struct EmojiPage {
-    pub widget: gtk::Box,
-    bar: gtk::Grid,
-    view: gtk::GridView,
-    list: gtk::StringList,
-    groups_bar: gtk::Box,
-    groups: RefCell<Option<Vec<Group>>>,
+    groups: Option<Vec<Group>>,
+    list: Rc<Vec<String>>,
+    starts: Vec<(&'static str, usize)>,
+    scrolled: (usize, u64),
 }
 
 impl EmojiPage {
-    /// The page, `first` and `last` at the ends of its bottom row, typing
-    /// the emoji tapped through `picked`.
-    pub fn new(
-        first: &gtk::Widget,
-        last: &gtk::Widget,
-        picked: impl Fn(&str) + 'static,
-    ) -> Rc<Self> {
-        let emoji = gtk::StringList::new(&[]);
-        let factory = gtk::SignalListItemFactory::new();
-        factory.connect_setup(|_, item| {
-            if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
-                item.set_child(Some(&gtk::Label::builder().css_classes(["emoji"]).build()));
-            }
-        });
-        factory.connect_bind(|_, item| {
-            let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
-                return;
-            };
-            if let (Some(label), Some(emoji)) = (
-                item.child().and_downcast::<gtk::Label>(),
-                item.item().and_downcast::<gtk::StringObject>(),
-            ) {
-                label.set_label(&emoji.string());
-            }
-        });
-        let view = gtk::GridView::builder()
-            .model(&gtk::NoSelection::new(Some(emoji.clone())))
-            .factory(&factory)
-            .single_click_activate(true)
-            .min_columns(6)
-            .max_columns(32)
-            .focusable(false)
-            .build();
-        view.connect_activate(move |view, position| {
-            let emoji = view
-                .model()
-                .and_then(|model| model.item(position))
-                .and_downcast::<gtk::StringObject>();
-            if let Some(emoji) = emoji {
-                picked(&emoji.string());
-            }
-        });
-        let scrolled = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .vexpand(true)
-            .child(&view)
-            .build();
-        let groups_bar = gtk::Box::builder().homogeneous(true).hexpand(true).build();
-        // Its ends as wide as the keys they are.
-        let bar = gtk::Grid::builder()
-            .column_homogeneous(true)
-            .row_homogeneous(true)
-            .build();
-        bar.attach(first, 0, 0, 3, 1);
-        bar.attach(&groups_bar, 3, 0, 20, 1);
-        bar.attach(last, 23, 0, 3, 1);
-        let widget = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .css_classes(["emoji-page"])
-            .build();
-        widget.append(&scrolled);
-        widget.append(&bar);
-        Rc::new(Self {
-            widget,
-            bar,
-            view,
-            list: emoji,
-            groups_bar,
-            groups: RefCell::default(),
-        })
-    }
-
-    /// Has the row along the bottom as tall as a row of keys, `row`.
-    pub fn fit(&self, row: i32) {
-        self.bar.set_height_request(row);
+    pub fn new() -> Self {
+        Self {
+            groups: None,
+            list: Rc::default(),
+            starts: Vec::new(),
+            scrolled: (0, 0),
+        }
     }
 
     /// Fills the page anew, with the emoji picked last first, at its top.
-    pub fn show(&self) {
-        let mut groups = self.groups.borrow_mut();
-        let groups = groups.get_or_insert_with(|| meridian_emoji::read_drawn(&self.widget));
+    pub fn show(&mut self) {
+        let groups = self.groups.get_or_insert_with(drawn_groups);
         let recent = meridian_emoji::recent();
-        let mut starts: Vec<(&str, u32)> = Vec::new();
-        let mut texts: Vec<&str> = Vec::new();
+        let mut starts = Vec::new();
+        let mut list = Vec::new();
         if !recent.is_empty() {
             starts.push(("emoji-recent-symbolic", 0));
-            texts.extend(recent.iter().map(String::as_str));
+            list.extend(recent);
         }
         for group in groups.iter() {
-            starts.push((group.icon, texts.len() as u32));
-            texts.extend(group.emoji.iter().map(|emoji| emoji.text.as_str()));
+            starts.push((group.icon, list.len()));
+            list.extend(group.emoji.iter().map(|emoji| emoji.text.clone()));
         }
-        self.list.splice(0, self.list.n_items(), &texts);
-        while let Some(child) = self.groups_bar.first_child() {
-            self.groups_bar.remove(&child);
-        }
-        for (icon, start) in starts {
-            let button = gtk::Button::builder()
-                .icon_name(icon)
-                .css_classes(["key", "function"])
-                .focusable(false)
-                .build();
-            let view = self.view.downgrade();
-            button.connect_clicked(move |_| {
-                if let Some(view) = view.upgrade() {
-                    view.scroll_to(start, gtk::ListScrollFlags::NONE, None);
-                }
-            });
-            self.groups_bar.append(&button);
-        }
-        if self.list.n_items() > 0 {
-            self.view.scroll_to(0, gtk::ListScrollFlags::NONE, None);
-        }
+        self.list = Rc::new(list);
+        self.starts = starts;
+        self.scroll_to(0);
     }
+
+    /// Scrolls to the emoji at `index`.
+    pub fn scroll_to(&mut self, index: usize) {
+        self.scrolled = (index, self.scrolled.1 + 1);
+    }
+
+    /// The page, `row` the height of a row of keys, `first` and `last` at
+    /// the ends of its bottom row.
+    pub fn view(
+        &self,
+        style: &Style,
+        row_height: f32,
+        first: View<Message>,
+        last: View<Message>,
+    ) -> View<Message> {
+        let emoji = Rc::clone(&self.list);
+        let cells = lazy_grid(COLUMNS.0, self.list.len(), (CELL, CELL), move |index| {
+            label(emoji[index].clone())
+                .font(font(28))
+                .align(Align::Center, Align::Center)
+                .on_press(Message::Emoji(emoji[index].clone()))
+        })
+        .fit_columns(COLUMNS.0, COLUMNS.1)
+        .scrolled_to(self.scrolled.0, self.scrolled.1);
+        let groups = row(self.starts.iter().map(|&(name, start)| {
+            overlay([icon(name, 16.0).align(Align::Center, Align::Center)])
+                .margin(Sides::all(crate::keys::KEY_MARGIN))
+                .radius(crate::keys::KEY_RADIUS)
+                .control(style, true)
+                .on_press(Message::EmojiGroup(start))
+        }))
+        .homogeneous();
+        // Its ends as wide as the keys they are.
+        let bar = grid([
+            first.cell(0, 0, 3, 1),
+            groups.cell(3, 0, 20, 1),
+            last.cell(23, 0, 3, 1),
+        ])
+        .grid_homogeneous(true, true)
+        .least(0.0, row_height);
+        column([scroll(Axis::Down, cells).expand(true, true), bar])
+    }
+}
+
+fn drawn_groups() -> Vec<Group> {
+    let typesetter = RefCell::new(Typesetter::default());
+    let font = Font::from_description(&font(28));
+    meridian_emoji::read(|character| typesetter.borrow_mut().draws(character, &font))
 }

@@ -9,18 +9,14 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-adw = { workspace = true, features = ["v1_6"] }
 gio.workspace = true
 glib.workspace = true
 glib-unix.workspace = true
-gtk = { workspace = true, features = ["v4_22"] }
-gtk4-layer-shell.workspace = true
 meridian-control.workspace = true
-meridian-emoji = { workspace = true, features = ["gtk"] }
-meridian-face.workspace = true
-meridian-glass.workspace = true
+meridian-emoji.workspace = true
 meridian-i18n.workspace = true
-meridian-motion = { workspace = true, features = ["gtk"] }
+meridian-text.workspace = true
+meridian-toolkit.workspace = true
 meridian-typing.workspace = true
 meridian-watchdog.workspace = true
 tracing.workspace = true
@@ -29,9 +25,6 @@ wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["unstable"] }
 wayland-protocols-misc.workspace = true
 xkbcommon.workspace = true
-
-[build-dependencies]
-glib-build-tools = "0.22"
 
 [dev-dependencies]
 meridian-testing.workspace = true

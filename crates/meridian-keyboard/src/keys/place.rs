@@ -6,16 +6,35 @@
 //! shorter; floating, near an edge or a corner it makes them larger or
 //! smaller there, and further in it moves them.
 
-use std::rc::Rc;
+use meridian_toolkit::{
+    Align, Anchor, Finger, KeyboardInteractivity, Layer, LayerOptions, Output, Paint, Phase, Sides,
+    Touch, View, column, empty, overlay,
+    style::{Style, Tier, alpha},
+};
 
-use adw::prelude::*;
-use gtk4_layer_shell::{Edge, LayerShell};
-use meridian_glass::{Corners, Tier};
+use super::{
+    Keys, Message,
+    look::CARD_RADIUS,
+    toolbar::{TOOLBAR_BELOW, TOOLBAR_HEIGHT, TOOLBAR_WIDTH},
+};
+use crate::kept::{Floating, Mode, Orientation};
 
-use super::{Keys, mark};
-use crate::kept::{Floating, Mode, Orientation, Side};
-
-const RADIUS: i32 = 16;
+/// The namespace Meridian knows the keyboard's surface by.
+pub const NAMESPACE: &str = "keyboard";
+const PADDING: Sides = Sides {
+    top: 4.0,
+    right: 6.0,
+    bottom: 8.0,
+    left: 6.0,
+};
+/// Floating, the room round the plate for its shadow, and its handle.
+const FLOATING_MARGIN: Sides = Sides {
+    top: 12.0,
+    right: 12.0,
+    bottom: 20.0,
+    left: 12.0,
+};
+const HANDLE: f32 = 20.0;
 const FLOATING_WIDTH: i32 = 380;
 const FLOATING_ROW: i32 = 44;
 const FLOATING_ABOVE: i32 = 96;
@@ -28,8 +47,17 @@ const HEIGHT_MOST: f64 = 1.5;
 const ONE_HANDED: f64 = 0.78;
 const ONE_HANDED_WIDEST: i32 = 480;
 /// How far in from an edge of the frame a finger takes that edge, floating.
-const EDGE_REACH: f64 = 48.0;
+const EDGE_REACH: f32 = 48.0;
 const BUILT_IN: [&str; 3] = ["eDP", "LVDS", "DSI"];
+
+/// Where the keyboard's surface is on the display: from its left and its
+/// bottom, and how tall.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Frame {
+    left: i32,
+    bottom: i32,
+    height: i32,
+}
 
 #[derive(Debug, Clone, Copy, Default)]
 struct Edges {
@@ -39,181 +67,88 @@ struct Edges {
     bottom: bool,
 }
 
-/// A handle being dragged: which one, how the plate was as it started, and
-/// where on the display the finger started.
+/// What a finger drags: the floating plate's handle, which moves it, or the
+/// frame round it while it is resized.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grip {
+    Handle,
+    Frame,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resize {
+    Start,
+    Reset,
+    Done,
+}
+
+/// A handle being dragged: by which finger, which edges, how the plate was
+/// as it started, and where on the display the finger started.
 pub struct Dragging {
+    finger: Finger,
     edges: Option<Edges>,
     floating: (i32, i32, i32, i32),
     height: f64,
-    from: (f64, f64),
-    to: Option<(f64, f64)>,
-    touched: Option<(i32, i32, i32)>,
-    last: (f64, f64),
+    from: (f32, f32),
+    touched: Option<Frame>,
 }
 
 impl Keys {
-    pub(super) fn fit_to_display(self: &Rc<Self>) {
-        self.take_up_kept();
-        let weak = Rc::downgrade(self);
-        self.kept.connect_changed(move || {
-            if let Some(keys) = weak.upgrade()
-                && !keys.resizing.get()
-                && keys.dragging.borrow().is_none()
-            {
-                keys.take_up_kept();
-            }
-        });
-        let Some(display) = gtk::gdk::Display::default() else {
-            return;
-        };
-        let weak = Rc::downgrade(self);
-        let follow = move |monitor: &gtk::gdk::Monitor| {
-            let weak = weak.clone();
-            monitor.connect_geometry_notify(move |_| {
-                if let Some(keys) = weak.upgrade() {
-                    keys.take_up_kept();
-                }
-            });
-        };
-        let monitors = display.monitors();
-        monitors
-            .iter::<gtk::gdk::Monitor>()
-            .flatten()
-            .for_each(|monitor| follow(&monitor));
-        let weak = Rc::downgrade(self);
-        monitors.connect_items_changed(move |monitors, at, _, added| {
-            (at..at + added)
-                .filter_map(|index| monitors.item(index).and_downcast::<gtk::gdk::Monitor>())
-                .for_each(|monitor| follow(&monitor));
-            if let Some(keys) = weak.upgrade() {
-                keys.take_up_kept();
-            }
-        });
+    pub(super) fn output(&self) -> Option<&Output> {
+        self.outputs
+            .iter()
+            .find(|output| {
+                BUILT_IN
+                    .iter()
+                    .any(|prefix| output.name.starts_with(prefix))
+            })
+            .or_else(|| self.outputs.first())
     }
 
-    fn take_up_kept(self: &Rc<Self>) {
-        let Some(monitor) = keyboard_monitor() else {
+    pub(super) fn take_up_kept(&mut self) {
+        let Some(orientation) = self
+            .output()
+            .map(|output| Orientation::of(output.width, output.height))
+        else {
             return;
         };
-        self.window.set_monitor(Some(&monitor));
-        let display = monitor.geometry();
-        let orientation = Orientation::of(display.width(), display.height());
-        self.orientation.set(orientation);
-        self.height.set(self.kept.height(orientation));
-        self.one_handed_side.set(self.kept.side());
-        self.floating.set(self.kept.floating(orientation));
+        self.orientation = orientation;
+        self.height = self.kept.height(orientation);
+        self.one_handed_side = self.kept.side();
+        self.floating = self.kept.floating(orientation);
         self.apply_mode(self.kept.mode(orientation));
     }
 
-    pub(super) fn set_mode(self: &Rc<Self>, mode: Mode) {
-        self.kept.set_mode(self.orientation.get(), mode);
+    pub(super) fn set_mode(&mut self, mode: Mode) {
+        self.kept.set_mode(self.orientation, mode);
         self.apply_mode(mode);
     }
 
-    fn apply_mode(self: &Rc<Self>, mode: Mode) {
-        self.mode.set(mode);
+    fn apply_mode(&mut self, mode: Mode) {
+        self.mode = mode;
         self.put_accents_away();
-        let floating = mode == Mode::Floating;
-        self.window.set_anchor(Edge::Right, !floating);
-        mark(&self.plate, "floating", floating);
-        if !floating {
-            self.window.set_margin(Edge::Left, 0);
-            self.window.set_margin(Edge::Bottom, 0);
-        }
-        // Along the bottom, the plate keeps the room windows keep, its
-        // surface still reaching the edge to take that room too.
-        let gap = if floating { 0 } else { self.kept.docked_gap() };
-        self.plate.set_margin_start(gap);
-        self.plate.set_margin_end(gap);
-        self.plate.set_margin_bottom(gap);
-        mark(&self.plate, "inset", gap > 0);
-        self.handle.set_visible(floating);
-        self.place_side();
-        self.fit();
-        self.dress();
         self.show_page();
-    }
-
-    fn place_side(&self) {
-        let one_handed = self.mode.get() == Mode::OneHanded;
-        self.side.set_visible(one_handed);
-        let keys_on = self.one_handed_side.get();
-        match keys_on {
-            Side::Right => self
-                .body
-                .reorder_child_after(&self.side, None::<&gtk::Widget>),
-            Side::Left => self.body.reorder_child_after(&self.side, Some(&self.pages)),
-        }
-        self.swap.set_icon_name(match keys_on {
-            Side::Right => "go-previous-symbolic",
-            Side::Left => "go-next-symbolic",
-        });
-    }
-
-    pub(super) fn swap_sides(self: &Rc<Self>) {
-        let side = self.one_handed_side.get().other();
-        self.one_handed_side.set(side);
-        self.kept.set_side(side);
-        self.place_side();
-    }
-
-    fn display_and_row(&self) -> Option<(gtk::gdk::Rectangle, i32)> {
-        let display = keyboard_monitor()?.geometry();
-        let row = if self.mode.get() == Mode::Floating {
-            self.floating_now(display).3
-        } else {
-            let suits = (f64::from(display.height()) * 0.07).clamp(44.0, 72.0);
-            (suits * self.height.get()).round() as i32
-        };
-        Some((display, row))
-    }
-
-    pub(super) fn fit(&self) {
-        let Some((display, row)) = self.display_and_row() else {
-            return;
-        };
-        self.pages
-            .set_height_request(row * self.extras.get().rows());
-        if let Some(page) = self.emoji.get() {
-            page.fit(row);
-        }
-        if let Some(page) = self.clipboard.get() {
-            page.fit(row);
-        }
-        let width = match self.mode.get() {
-            Mode::Floating => self.floating_now(display).2,
-            Mode::OneHanded => {
-                { (f64::from(display.width()) * ONE_HANDED).round() as i32 }.min(ONE_HANDED_WIDEST)
-            }
-            Mode::Docked | Mode::Split => -1,
-        };
-        self.pages.set_width_request(width);
-        self.pages.set_hexpand(width < 0);
-        if self.mode.get() == Mode::Floating {
+        if mode == Mode::Floating {
             self.move_floating(0, 0);
         }
-        // A window keeps the size it has however much smaller its keys
-        // become, a row taken away or a narrower mode leaving it as it was,
-        // until its default size changes: set to what it was already, GTK
-        // does not look again.
-        self.window.set_default_size(0, 0);
-        self.window.set_default_size(1, 1);
     }
 
-    fn dress(&self) {
-        let (corners, tier) = if self.mode.get() == Mode::Floating {
-            (Corners::Radius(RADIUS), Tier::Card)
-        } else if self.plate.has_css_class("inset") {
-            (Corners::Radius(RADIUS), Tier::Bar)
+    pub(super) fn swap_sides(&mut self) {
+        self.one_handed_side = self.one_handed_side.other();
+        self.kept.set_side(self.one_handed_side);
+    }
+
+    fn row_height(&self, display: &Output) -> i32 {
+        if self.mode == Mode::Floating {
+            self.floating_now(display).3
         } else {
-            (Corners::Each([RADIUS, RADIUS, 0, 0]), Tier::Bar)
-        };
-        meridian_glass::Glass::shared().make(&self.plate, corners, tier);
+            (suited_row(display) * self.height).round() as i32
+        }
     }
 
-    fn floating_now(&self, display: gtk::gdk::Rectangle) -> (i32, i32, i32, i32) {
-        let floating = self.floating.get();
-        let widest = (display.width() - 2 * RADIUS).max(FLOATING_NARROWEST);
+    pub(super) fn floating_now(&self, display: &Output) -> (i32, i32, i32, i32) {
+        let floating = self.floating;
+        let widest = (display.width - 2 * CARD_RADIUS as i32).max(FLOATING_NARROWEST);
         let width = floating
             .width
             .unwrap_or(FLOATING_WIDTH)
@@ -222,45 +157,204 @@ impl Keys {
             .row
             .unwrap_or(FLOATING_ROW)
             .clamp(ROW_LOWEST, ROW_TALLEST);
-        let left = floating.left.unwrap_or((display.width() - width) / 2);
+        let left = floating.left.unwrap_or((display.width - width) / 2);
         let bottom = floating.bottom.unwrap_or(FLOATING_ABOVE);
         (left, bottom, width, row)
     }
 
-    fn move_floating(&self, dx: i32, dy: i32) {
-        let Some(display) = keyboard_monitor().map(|monitor| monitor.geometry()) else {
+    fn move_floating(&mut self, dx: i32, dy: i32) {
+        let Some(display) = self.output().cloned() else {
             return;
         };
-        let (left, bottom, width, row) = self.floating_now(display);
-        let (shown_width, shown_height) = self.floating_size();
-        let left = (left + dx).clamp(0, (display.width() - shown_width).max(0));
-        let bottom = (bottom - dy).clamp(0, (display.height() - shown_height).max(0));
-        self.floating.set(Floating {
+        let (left, bottom, width, row) = self.floating_now(&display);
+        let (shown_width, shown_height) = self.surface_size(&display);
+        let left = (left + dx).clamp(0, (display.width - shown_width).max(0));
+        let bottom = (bottom - dy).clamp(0, (display.height - shown_height).max(0));
+        self.floating = Floating {
             left: Some(left),
             bottom: Some(bottom),
             width: Some(width),
             row: Some(row),
-        });
-        self.window.set_margin(Edge::Left, left);
-        self.window.set_margin(Edge::Bottom, bottom);
+        };
     }
 
-    fn floating_size(&self) -> (i32, i32) {
-        (self.window.width(), self.window.height())
+    fn surface_size(&self, display: &Output) -> (i32, i32) {
+        let rows = self.extras.rows() as f32;
+        let row = self.row_height(display) as f32;
+        let mut height = PADDING.top + TOOLBAR_HEIGHT + TOOLBAR_BELOW + rows * row + PADDING.bottom;
+        let width = if self.mode == Mode::Floating {
+            height += HANDLE + FLOATING_MARGIN.top + FLOATING_MARGIN.bottom;
+            let keys = (self.floating_now(display).2 as f32).max(TOOLBAR_WIDTH);
+            keys + PADDING.left + PADDING.right + FLOATING_MARGIN.left + FLOATING_MARGIN.right
+        } else {
+            height += self.kept.docked_gap() as f32;
+            display.width as f32
+        };
+        (width.ceil() as i32, height.ceil() as i32)
     }
 
-    pub(super) fn drags_by_handle(self: &Rc<Self>) {
-        self.follows_drag(&self.handle, Grip::Handle);
+    pub(super) fn frame(&self, display: &Output) -> Frame {
+        let (left, bottom) = if self.mode == Mode::Floating {
+            let (left, bottom, _, _) = self.floating_now(display);
+            (left, bottom)
+        } else {
+            (0, 0)
+        };
+        Frame {
+            left,
+            bottom,
+            height: self.surface_size(display).1,
+        }
     }
 
-    fn edges_at(&self, frame: &gtk::Widget, (x, y): (f64, f64)) -> Option<Edges> {
-        if self.mode.get() != Mode::Floating {
+    pub(super) fn layer_options(&self, display: &Output) -> LayerOptions {
+        let (anchor, margins) = if self.mode == Mode::Floating {
+            let (left, bottom, _, _) = self.floating_now(display);
+            (Anchor::Left | Anchor::Bottom, [0, 0, bottom, left])
+        } else {
+            (Anchor::Left | Anchor::Right | Anchor::Bottom, [0; 4])
+        };
+        LayerOptions {
+            layer: Layer::Overlay,
+            anchor,
+            margins,
+            // Its own keys type through the seat.
+            keyboard: KeyboardInteractivity::None,
+            output: Some(display.name.clone()),
+            namespace: NAMESPACE.to_owned(),
+            ..LayerOptions::default()
+        }
+    }
+
+    pub(super) fn plate(&self, style: &Style, display: &Output) -> View<Message> {
+        let row = self.row_height(display) as f32;
+        let floating = self.mode == Mode::Floating;
+        let mut content = vec![self.toolbar_view(style), self.body(style, display, row)];
+        if floating {
+            content.push(handle());
+        }
+        let plate = column([column(content).margin(PADDING)]);
+        if floating {
+            return plate
+                .part(style, Tier::Card)
+                .radius(CARD_RADIUS)
+                .margin(FLOATING_MARGIN);
+        }
+        let gap = self.kept.docked_gap() as f32;
+        let plate = plate.part(style, Tier::Bar);
+        if gap > 0.0 {
+            plate.radius(CARD_RADIUS).margin(Sides {
+                top: 0.0,
+                right: gap,
+                bottom: gap,
+                left: gap,
+            })
+        } else {
+            plate.radii([CARD_RADIUS, CARD_RADIUS, 0.0, 0.0])
+        }
+    }
+
+    /// The frame round the keys while they are resized, and its handles:
+    /// at its corners and sides floating, at its top edge otherwise. They
+    /// only show where it is taken: a finger anywhere on it drags it.
+    pub(super) fn frame_view(&self, style: &Style) -> View<Message> {
+        let accent = style.accent.background;
+        let floating = self.mode == Mode::Floating;
+        let ends = [Align::Start, Align::Center, Align::End];
+        let mut grips = Vec::new();
+        for across in ends {
+            for down in ends {
+                let size = match (across, down) {
+                    (Align::Center, Align::Center) => continue,
+                    (Align::Center, _) => (48.0, 6.0),
+                    (_, Align::Center) => (6.0, 48.0),
+                    _ => (14.0, 14.0),
+                };
+                // Only the top's along the bottom of the display.
+                if !floating && (across, down) != (Align::Center, Align::Start) {
+                    continue;
+                }
+                grips.push(
+                    empty()
+                        .least(size.0, size.1)
+                        .radius(99.0)
+                        .fill(accent)
+                        .margin(Sides::all(6.0))
+                        .align(across, down),
+                );
+            }
+        }
+        overlay(grips)
+            .expand(true, true)
+            .radius(12.0)
+            .fill(alpha(accent, 0.12))
+            .border(2.0, accent)
+            .on_touch(|touch| Some(Message::Grip(Grip::Frame, touch)))
+    }
+
+    pub(super) fn grip(&mut self, grip: Grip, touch: Touch) {
+        let Some(display) = self.output().cloned() else {
+            return;
+        };
+        let at = (touch.x, touch.y);
+        match touch.phase {
+            Phase::Down => {
+                if self.dragging.is_some() {
+                    return;
+                }
+                let edges = match grip {
+                    Grip::Handle => None,
+                    Grip::Frame => self.edges_at(at, (touch.width, touch.height)),
+                };
+                let drawn = self.drawn.get();
+                self.dragging = Some(Dragging {
+                    finger: touch.finger,
+                    edges,
+                    floating: self.floating_now(&display),
+                    height: self.height,
+                    from: on_display(&display, at, drawn),
+                    touched: matches!(touch.finger, Finger::Touch(_)).then_some(drawn),
+                });
+            }
+            Phase::Moved => {
+                let Some(dragging) = self
+                    .dragging
+                    .as_ref()
+                    .filter(|dragging| dragging.finger == touch.finger)
+                else {
+                    return;
+                };
+                let frame = dragging.touched.unwrap_or_else(|| self.drawn.get());
+                let to = on_display(&display, at, frame);
+                self.follow_drag(&display, to);
+            }
+            Phase::Up | Phase::Cancelled => {
+                if self
+                    .dragging
+                    .as_ref()
+                    .is_none_or(|dragging| dragging.finger != touch.finger)
+                {
+                    return;
+                }
+                let moved = self
+                    .dragging
+                    .take()
+                    .is_some_and(|dragging| dragging.edges.is_none());
+                // Resized, it is kept once done.
+                if moved && !self.resizing {
+                    self.kept.set_floating(self.orientation, self.floating);
+                }
+            }
+        }
+    }
+
+    fn edges_at(&self, (x, y): (f32, f32), (width, height): (f32, f32)) -> Option<Edges> {
+        if self.mode != Mode::Floating {
             return Some(Edges {
                 top: true,
                 ..Edges::default()
             });
         }
-        let (width, height) = (f64::from(frame.width()), f64::from(frame.height()));
         let edges = Edges {
             left: x < EDGE_REACH,
             right: x > width - EDGE_REACH,
@@ -270,212 +364,39 @@ impl Keys {
         (edges.left || edges.right || edges.top || edges.bottom).then_some(edges)
     }
 
-    /// The frame's handles: at its corners and sides floating, at its top
-    /// edge otherwise. They only show where it is taken: a finger anywhere
-    /// on the frame drags it.
-    pub(super) fn build_frame(self: &Rc<Self>) {
-        let middle = gtk::Box::builder().hexpand(true).vexpand(true).build();
-        self.frame.attach(&middle, 1, 1, 1, 1);
-        let ends = [gtk::Align::Start, gtk::Align::Center, gtk::Align::End];
-        for (column, halign) in (0..).zip(ends) {
-            for (row, valign) in (0..).zip(ends) {
-                if (column, row) == (1, 1) {
-                    continue;
-                }
-                let grip = gtk::Box::builder()
-                    .css_classes(["keyboard-frame-grip"])
-                    .halign(halign)
-                    .valign(valign)
-                    .can_target(false)
-                    .build();
-                if column == 1 {
-                    grip.add_css_class("across");
-                }
-                if row == 1 {
-                    grip.add_css_class("down");
-                }
-                // Only the top's along the bottom of the display.
-                if (column, row) != (1, 0) {
-                    grip.add_css_class("floating-only");
-                }
-                self.frame.attach(&grip, column, row, 1, 1);
-            }
-        }
-        self.follows_drag(&self.frame, Grip::Frame);
-    }
-
-    fn follows_drag(self: &Rc<Self>, widget: &impl IsA<gtk::Widget>, grip: Grip) {
-        let drag = gtk::GestureDrag::new();
-        let weak = Rc::downgrade(self);
-        drag.connect_drag_begin(move |gesture, x, y| {
-            let Some(keys) = weak.upgrade() else {
-                return;
-            };
-            let drawn = keys.drawn.get();
-            let Some(widget) = gesture.widget() else {
-                return;
-            };
-            let Some(last) = on_surface(&widget, (x, y)) else {
-                return;
-            };
-            let edges = match grip {
-                Grip::Handle => None,
-                Grip::Frame => keys.edges_at(&widget, (x, y)),
-            };
-            let Some(from) = on_display(last, drawn) else {
-                return;
-            };
-            let floating = keyboard_monitor().map_or((0, 0, 0, 0), |monitor| {
-                keys.floating_now(monitor.geometry())
-            });
-            // Meridian tells a finger where it is on the surface as it was
-            // where the finger came down, however the surface moves.
-            let touched = gesture.current_sequence().map(|_| drawn);
-            keys.dragging.replace(Some(Dragging {
-                edges,
-                floating,
-                height: keys.height.get(),
-                from,
-                to: None,
-                touched,
-                last,
-            }));
-        });
-        let weak = Rc::downgrade(self);
-        drag.connect_drag_update(move |gesture, dx, dy| {
-            let Some(keys) = weak.upgrade() else {
-                return;
-            };
-            let (Some((x, y)), Some(widget)) = (gesture.start_point(), gesture.widget()) else {
-                return;
-            };
-            let Some(at) = on_surface(&widget, (x + dx, y + dy)) else {
-                return;
-            };
-            let (surface, last) = match keys.dragging.borrow_mut().as_mut() {
-                Some(dragging) => (dragging.touched, std::mem::replace(&mut dragging.last, at)),
-                None => return,
-            };
-            // GTK repeats the pointer's place each time the plate is laid
-            // out anew. Read against the grown plate, it would grow it on.
-            if at == last {
-                return;
-            }
-            let Some(to) = on_display(at, surface.unwrap_or_else(|| keys.drawn.get())) else {
-                return;
-            };
-            let waiting = keys
-                .dragging
-                .borrow_mut()
-                .as_mut()
-                .is_some_and(|dragging| dragging.to.replace(to).is_some());
-            if waiting {
-                return;
-            }
-            let weak = Rc::downgrade(&keys);
-            keys.window.add_tick_callback(move |_, _| {
-                if let Some(keys) = weak.upgrade() {
-                    keys.follow_drag();
-                }
-                glib::ControlFlow::Break
-            });
-        });
-        let weak = Rc::downgrade(self);
-        drag.connect_drag_end(move |_, _, _| {
-            let Some(keys) = weak.upgrade() else {
-                return;
-            };
-            keys.follow_drag();
-            let moved = keys
-                .dragging
-                .take()
-                .is_some_and(|dragging| dragging.edges.is_none());
-            // Resized, it is kept once done.
-            if moved && !keys.resizing.get() {
-                keys.kept
-                    .set_floating(keys.orientation.get(), keys.floating.get());
-            }
-        });
-        widget.add_controller(drag);
-    }
-
-    pub(super) fn follows_frames(self: &Rc<Self>) {
-        self.follows_clock();
-        // Put on another display, the window is made anew with a clock of
-        // its own.
-        let weak = Rc::downgrade(self);
-        self.window.connect_realize(move |_| {
-            if let Some(keys) = weak.upgrade() {
-                keys.follows_clock();
-            }
-        });
-    }
-
-    fn follows_clock(self: &Rc<Self>) {
-        let Some(clock) = self.window.frame_clock() else {
+    /// Moves or resizes the plate as far as the handle dragged has gone,
+    /// to `to` on the display, since it was taken.
+    fn follow_drag(&mut self, display: &Output, to: (f32, f32)) {
+        let Some(dragging) = &self.dragging else {
             return;
         };
-        let weak = Rc::downgrade(self);
-        clock.connect_after_paint(move |_| {
-            let Some(keys) = weak.upgrade() else {
-                return;
-            };
-            let (left, bottom) = match keyboard_monitor() {
-                Some(monitor) if keys.mode.get() == Mode::Floating => {
-                    let (left, bottom, _, _) = keys.floating_now(monitor.geometry());
-                    (left, bottom)
-                }
-                _ => (0, 0),
-            };
-            keys.drawn.set((left, bottom, keys.window.height()));
-        });
-    }
-
-    /// Moves or resizes the plate as far as the handle dragged has gone
-    /// since it was taken.
-    fn follow_drag(&self) {
-        let (edges, start, height, from, to) = {
-            let mut dragging = self.dragging.borrow_mut();
-            let Some(dragging) = dragging.as_mut() else {
-                return;
-            };
-            let Some(to) = dragging.to.take() else {
-                return;
-            };
-            (
-                dragging.edges,
-                dragging.floating,
-                dragging.height,
-                dragging.from,
-                to,
-            )
-        };
-        let Some(display) = keyboard_monitor().map(|monitor| monitor.geometry()) else {
-            return;
-        };
+        let (edges, start, height, from) = (
+            dragging.edges,
+            dragging.floating,
+            dragging.height,
+            dragging.from,
+        );
         let (dx, dy) = (to.0 - from.0, to.1 - from.1);
         let (left, bottom, width, row) = start;
-        let rows = self.extras.get().rows();
+        let rows = self.extras.rows();
         let Some(edges) = edges else {
-            self.floating.set(Floating {
+            self.floating = Floating {
                 left: Some(left + dx.round() as i32),
                 bottom: Some(bottom - dy.round() as i32),
                 width: Some(width),
                 row: Some(row),
-            });
+            };
             self.move_floating(0, 0);
             return;
         };
-        if self.mode.get() != Mode::Floating {
-            let suits = (f64::from(display.height()) * 0.07).clamp(44.0, 72.0);
-            let tall = suits * height * f64::from(rows);
-            let scale = height * (tall - dy) / tall;
-            self.height.set(scale.clamp(HEIGHT_LEAST, HEIGHT_MOST));
-            self.fit();
+        if self.mode != Mode::Floating {
+            let tall = suited_row(display) * height * f64::from(rows);
+            let scale = height * (tall - f64::from(dy)) / tall;
+            self.height = scale.clamp(HEIGHT_LEAST, HEIGHT_MOST);
             return;
         }
         let (dx, dy) = (dx.round() as i32, dy.round() as i32);
-        let widest = (display.width() - 2 * RADIUS).max(FLOATING_NARROWEST);
+        let widest = (display.width - 2 * CARD_RADIUS as i32).max(FLOATING_NARROWEST);
         let mut floating = (left, bottom, width, row);
         if edges.right {
             floating.2 = (width + dx).clamp(FLOATING_NARROWEST, widest);
@@ -491,97 +412,64 @@ impl Keys {
             floating.3 = (row + dy / rows).clamp(ROW_LOWEST, ROW_TALLEST);
             floating.1 = bottom - (floating.3 - row) * rows;
         }
-        self.floating.set(Floating {
+        self.floating = Floating {
             left: Some(floating.0),
             bottom: Some(floating.1),
             width: Some(floating.2),
             row: Some(floating.3),
-        });
-        self.fit();
+        };
     }
 
-    pub(super) fn resize(self: &Rc<Self>, step: Resize) {
-        let orientation = self.orientation.get();
+    pub(super) fn resize(&mut self, step: Resize) {
         match step {
             Resize::Start => {
                 self.let_go_of_presses();
-                self.resizing.set(true);
-                let floating = self.mode.get() == Mode::Floating;
-                let mut handle = self.frame.first_child();
-                while let Some(widget) = handle {
-                    if widget.has_css_class("floating-only") {
-                        widget.set_visible(floating);
-                    }
-                    handle = widget.next_sibling();
-                }
-                self.frame.set_visible(true);
-                self.toolbar.set_visible_child_name("resizing");
+                self.resizing = true;
             }
             Resize::Reset => {
-                if self.mode.get() == Mode::Floating {
-                    let floating = self.floating.get();
-                    self.floating.set(Floating {
+                if self.mode == Mode::Floating {
+                    self.floating = Floating {
                         width: None,
                         row: None,
-                        ..floating
-                    });
+                        ..self.floating
+                    };
                 } else {
-                    self.height.set(1.0);
+                    self.height = 1.0;
                 }
-                self.fit();
             }
             Resize::Done => {
                 // Kept while still resizing, or the first kept would set the
                 // plate out again as the rest was.
-                self.kept.set_height(orientation, self.height.get());
-                self.kept.set_floating(orientation, self.floating.get());
-                self.resizing.set(false);
-                self.frame.set_visible(false);
-                self.toolbar.set_visible_child_name("tools");
+                self.kept.set_height(self.orientation, self.height);
+                self.kept.set_floating(self.orientation, self.floating);
+                self.resizing = false;
             }
         }
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Grip {
-    Handle,
-    Frame,
+/// How wide the one-handed keys are on `display`.
+pub fn one_handed_width(display: &Output) -> i32 {
+    ((f64::from(display.width) * ONE_HANDED).round() as i32).min(ONE_HANDED_WIDEST)
 }
 
-#[derive(Debug, Clone, Copy)]
-pub enum Resize {
-    Start,
-    Reset,
-    Done,
+fn suited_row(display: &Output) -> f64 {
+    (f64::from(display.height) * 0.07).clamp(44.0, 72.0)
 }
 
-fn on_display(at: (f64, f64), (left, bottom, height): (i32, i32, i32)) -> Option<(f64, f64)> {
-    let display = keyboard_monitor()?.geometry();
-    Some((
-        f64::from(left) + at.0,
-        f64::from(display.height() - bottom - height) + at.1,
-    ))
+fn on_display(display: &Output, at: (f32, f32), frame: Frame) -> (f32, f32) {
+    (
+        frame.left as f32 + at.0,
+        (display.height - frame.bottom - frame.height) as f32 + at.1,
+    )
 }
 
-fn on_surface(widget: &gtk::Widget, point: (f64, f64)) -> Option<(f64, f64)> {
-    let at = widget.compute_point(
-        &widget.root()?,
-        &gtk::graphene::Point::new(point.0 as f32, point.1 as f32),
-    )?;
-    Some((f64::from(at.x()), f64::from(at.y())))
-}
-
-fn keyboard_monitor() -> Option<gtk::gdk::Monitor> {
-    let monitors: Vec<gtk::gdk::Monitor> = gtk::gdk::Display::default()?
-        .monitors()
-        .iter::<gtk::gdk::Monitor>()
-        .flatten()
-        .collect();
-    let built_in = monitors.iter().find(|monitor| {
-        monitor
-            .connector()
-            .is_some_and(|connector| BUILT_IN.iter().any(|prefix| connector.starts_with(prefix)))
-    });
-    built_in.or(monitors.first()).cloned()
+fn handle() -> View<Message> {
+    overlay([empty()
+        .least(48.0, 5.0)
+        .radius(3.0)
+        .fill(Paint::Current(0.3))
+        .align(Align::Center, Align::Center)])
+    .least(0.0, HANDLE)
+    .on_touch(|touch| Some(Message::Grip(Grip::Handle, touch)))
 }

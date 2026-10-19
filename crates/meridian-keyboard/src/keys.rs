@@ -11,20 +11,23 @@
 //! it, split in two for the thumbs or narrowed to one side; its resize
 //! button frames the plate with handles to make it larger or smaller.
 
+mod look;
 mod place;
 mod press;
 mod toolbar;
 
 use std::{
-    cell::{Cell, OnceCell, RefCell},
+    cell::Cell,
     collections::HashMap,
     rc::Rc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
-use adw::prelude::*;
-use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
-use meridian_glass::{Corners, Tier};
+use meridian_control::{Follower, Layouts};
+use meridian_toolkit::{
+    Component, Display, Output, Placed as PopoverPlaced, Sender, Spring, Surface, Timer, Touch,
+    View, grid, layer, overlay, row, stack, style::Style,
+};
 use meridian_typing::{Key as Pressed, Modifiers, Named};
 
 use crate::{
@@ -36,11 +39,17 @@ use crate::{
 };
 
 use self::{
-    place::Dragging,
+    place::{Dragging, Frame, Grip, Resize},
     press::{Offered, Press},
+    toolbar::Tool,
 };
 
-const NAMESPACE: &str = "keyboard";
+pub use self::look::{KEY_MARGIN, KEY_RADIUS, font};
+
+const DOUBLE_TAP: Duration = Duration::from_millis(400);
+/// Backspace held deletes again after this, then every `REPEAT`.
+const REPEAT_DELAY: Duration = Duration::from_millis(400);
+const REPEAT: Duration = Duration::from_millis(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shift {
@@ -56,293 +65,208 @@ enum Latch {
     Locked,
 }
 
-struct Placed {
-    button: gtk::Button,
-    key: Key,
-    face: Option<gtk::Label>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Shown {
+    Keys,
+    Emoji,
+    Clipboard,
 }
 
-impl Placed {
-    fn text(&self) -> glib::GString {
-        match &self.face {
-            Some(face) => face.label(),
-            None => self.button.label().unwrap_or_default(),
-        }
-    }
+#[derive(Debug, Clone)]
+struct Placed {
+    key: Key,
+    column: u32,
+    span: u32,
+    row: u32,
+}
 
-    fn set_text(&self, text: &str) {
-        match &self.face {
-            Some(face) => face.set_label(text),
-            None => self.button.set_label(text),
-        }
-    }
+#[derive(Debug, Default)]
+struct Grid {
+    keys: Vec<Placed>,
+    columns: u32,
+    rows: u32,
+    size: (f32, f32),
 }
 
 type Built = (Vec<Vec<Key>>, String, bool);
 
+#[derive(Debug, Clone)]
+pub enum Message {
+    /// A finger or the pointer on the grid.
+    Finger(Touch),
+    /// The press numbered so was held still long enough.
+    Held(u64),
+    /// Backspace held long enough to go on deleting, and each time it does.
+    Repeating,
+    Repeat,
+    /// A key off the grid, as the emoji page's, pressed.
+    Act(Action),
+    /// Backspace off the grid, down or lifted.
+    Delete(bool),
+    /// One of the accents offered tapped, and where they went.
+    Accent(usize),
+    AccentsPlaced(PopoverPlaced),
+    Tool(Tool),
+    ModesDismissed,
+    Mode(Mode),
+    SwapSides,
+    Resize(Resize),
+    /// A finger on the floating plate's handle, or on the frame round it.
+    Grip(Grip, Touch),
+    Emoji(String),
+    EmojiGroup(usize),
+    Paste(String),
+    Entries(Vec<String>),
+    ClipboardChanged,
+    ClearClipboard,
+    /// Settings, the field, the layouts or the displays changed.
+    Kept,
+    Field,
+    Layouts(Layouts),
+    Outputs(Vec<Output>),
+}
+
 pub struct Keys {
+    sender: Sender<Message>,
     seat: Rc<Seat>,
-    layouts: RefCell<Option<Rc<meridian_face::Keyboard>>>,
     kept: Kept,
-    window: gtk::Window,
-    plate: gtk::Box,
-    toolbar: gtk::Stack,
-    body: gtk::Box,
-    side: gtk::Box,
-    swap: gtk::Button,
-    extra_keys: gtk::Button,
-    pin: gtk::Button,
-    pages: gtk::Stack,
-    grid: gtk::Grid,
-    emoji: OnceCell<Rc<EmojiPage>>,
-    clipboard: OnceCell<Rc<ClipboardPage>>,
-    handle: gtk::Box,
-    preview: gtk::Label,
-    preview_card: gtk::Popover,
-    frame: gtk::Grid,
-    orientation: Cell<Orientation>,
-    mode: Cell<Mode>,
-    one_handed_side: Cell<Side>,
-    height: Cell<f64>,
-    floating: Cell<Floating>,
-    resizing: Cell<bool>,
-    dragging: RefCell<Option<Dragging>>,
-    drawn: Cell<(i32, i32, i32)>,
-    placed: RefCell<Vec<Placed>>,
-    presses: RefCell<Vec<Press>>,
-    previewed: Cell<Option<usize>>,
-    offered: RefCell<Option<Offered>>,
-    page: Cell<Page>,
-    extras: Cell<Extras>,
-    shift: Cell<Shift>,
-    tapped: RefCell<Option<(Action, Instant)>>,
-    modifiers: RefCell<HashMap<Modifier, Latch>>,
-    repeating: RefCell<Option<glib::SourceId>>,
-    active: Cell<bool>,
-    built: RefCell<Option<Built>>,
+    _follower: Option<Follower>,
+    layouts: Layouts,
+    outputs: Vec<Output>,
+    orientation: Orientation,
+    mode: Mode,
+    one_handed_side: Side,
+    height: f64,
+    floating: Floating,
+    resizing: bool,
+    dragging: Option<Dragging>,
+    drawn: Cell<Frame>,
+    modes_open: bool,
+    shown: Shown,
+    page: Page,
+    extras: Extras,
+    built: Option<Built>,
+    grid: Grid,
+    presses: Vec<Press>,
+    pressed: u64,
+    previewed: Option<usize>,
+    offered: Option<Offered>,
+    shift: Shift,
+    tapped: Option<(Action, Instant)>,
+    modifiers: HashMap<Modifier, Latch>,
+    repeating: Option<Timer>,
+    active: bool,
+    emoji: Option<EmojiPage>,
+    clipboard: Option<ClipboardPage>,
 }
 
 impl Keys {
-    pub fn new(application: &adw::Application, seat: Rc<Seat>) -> Rc<Self> {
-        let window = layer_window(application);
-        let (pages, grid) = pages();
-        let side = side_column();
-        let body = gtk::Box::builder().build();
-        body.append(&pages);
-        body.append(&side);
-        let handle = floating_handle();
-        let toolbar = gtk::Stack::builder()
-            .css_classes(["keyboard-toolbar"])
-            .transition_type(gtk::StackTransitionType::Crossfade)
-            .build();
-        let plate = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .css_classes(["keyboard-plate"])
-            .build();
-        plate.append(&toolbar);
-        plate.append(&body);
-        plate.append(&handle);
-        let (preview, preview_card) = preview(&plate);
-        let frame = gtk::Grid::builder()
-            .css_classes(["keyboard-frame"])
-            .visible(false)
-            .build();
-        let root = gtk::Overlay::builder().child(&plate).build();
-        root.add_overlay(&frame);
-        window.set_child(Some(&root));
+    pub fn new(display: &Display, seat: Rc<Seat>, sender: Sender<Message>) -> Self {
         let kept = Kept::new();
-        let keys = Rc::new(Self {
+        let told = sender.clone();
+        kept.connect_changed(move || told.send(Message::Kept));
+        let told = sender.clone();
+        seat.connect_changed(move || told.send(Message::Field));
+        let told = sender.clone();
+        display.on_outputs(move |outputs| told.send(Message::Outputs(outputs.to_vec())));
+        let told = sender.clone();
+        let follower = meridian_control::follow(&["keyboard-layout"], move |event| {
+            told.send(Message::Layouts(Layouts::told(event)));
+        });
+        let mut keys = Self {
+            sender,
             seat,
-            layouts: RefCell::default(),
-            one_handed_side: Cell::new(kept.side()),
+            one_handed_side: kept.side(),
             kept,
-            window,
-            plate,
-            toolbar,
-            body,
-            side,
-            swap: gtk::Button::builder()
-                .css_classes(["tool"])
-                .focusable(false)
-                .build(),
-            extra_keys: toolbar::extra_keys_button(),
-            pin: toolbar::pin_button(),
-            pages,
-            grid,
-            emoji: OnceCell::new(),
-            clipboard: OnceCell::new(),
-            handle,
-            preview,
-            preview_card,
-            frame,
-            orientation: Cell::new(Orientation::Landscape),
-            mode: Cell::new(Mode::Docked),
-            height: Cell::new(1.0),
-            floating: Cell::new(Floating::default()),
-            resizing: Cell::new(false),
-            dragging: RefCell::default(),
-            drawn: Cell::new((0, 0, 0)),
-            placed: RefCell::default(),
-            presses: RefCell::default(),
-            previewed: Cell::new(None),
-            offered: RefCell::default(),
-            page: Cell::new(Page::Letters),
-            extras: Cell::new(Extras::default()),
-            shift: Cell::new(Shift::Off),
-            tapped: RefCell::default(),
-            modifiers: RefCell::default(),
-            repeating: RefCell::default(),
-            active: Cell::new(false),
-            built: RefCell::default(),
-        });
-        let weak = Rc::downgrade(&keys);
-        root.connect_get_child_position(move |_, child| {
-            weak.upgrade().and_then(|keys| keys.overlay_place(child))
-        });
-        let weak = Rc::downgrade(&keys);
-        let layouts = meridian_face::Keyboard::follow(move || {
-            if let Some(keys) = weak.upgrade() {
-                keys.show_page();
-            }
-        });
-        keys.layouts.replace(Some(layouts));
-        let weak = Rc::downgrade(&keys);
-        keys.seat.connect_changed(move || {
-            if let Some(keys) = weak.upgrade() {
-                keys.follow_field();
-            }
-        });
-        keys.build_toolbar();
-        keys.build_side();
-        keys.build_frame();
-        keys.follows_fingers();
-        keys.drags_by_handle();
-        keys.fit_to_display();
-        keys.show_page();
-        keys.prepares_preview();
-        keys.window.present();
-        keys.follows_frames();
+            _follower: follower,
+            layouts: Layouts::default(),
+            outputs: display.outputs(),
+            orientation: Orientation::Landscape,
+            mode: Mode::Docked,
+            height: 1.0,
+            floating: Floating::default(),
+            resizing: false,
+            dragging: None,
+            drawn: Cell::default(),
+            modes_open: false,
+            shown: Shown::Keys,
+            page: Page::Letters,
+            extras: Extras::default(),
+            built: None,
+            grid: Grid::default(),
+            presses: Vec::new(),
+            pressed: 0,
+            previewed: None,
+            offered: None,
+            shift: Shift::Off,
+            tapped: None,
+            modifiers: HashMap::new(),
+            repeating: None,
+            active: false,
+            emoji: None,
+            clipboard: None,
+        };
+        keys.take_up_kept();
         keys
     }
 
-    fn prepares_preview(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        self.window.connect_map(move |_| {
-            let weak = weak.clone();
-            glib::idle_add_local_once(move || {
-                if let Some(keys) = weak.upgrade() {
-                    keys.show_preview_once();
-                }
-            });
-        });
-    }
-
-    fn show_preview_once(self: &Rc<Self>) {
-        let card = &self.preview_card;
-        card.set_opacity(0.0);
-        card.popup();
-        let Some(clock) = card.frame_clock() else {
-            card.popdown();
-            card.set_opacity(1.0);
-            return;
-        };
-        let painted: Rc<Cell<Option<glib::SignalHandlerId>>> = Rc::default();
-        let (weak, handler) = (Rc::downgrade(self), Rc::clone(&painted));
-        let id = clock.connect_after_paint(move |clock| {
-            if let Some(id) = handler.take() {
-                clock.disconnect(id);
-            }
-            if let Some(keys) = weak.upgrade() {
-                if keys.previewed.get().is_none() {
-                    keys.preview_card.popdown();
-                }
-                keys.preview_card.set_opacity(1.0);
-            }
-        });
-        painted.set(Some(id));
-    }
-
-    fn overlay_place(&self, child: &gtk::Widget) -> Option<gtk::gdk::Rectangle> {
-        let root = self.window.child()?;
-        if child != self.frame.upcast_ref::<gtk::Widget>() {
-            return None;
-        }
-        let bounds = self.body.compute_bounds(&root)?;
-        Some(rectangle(&bounds))
-    }
-
-    fn follow_field(self: &Rc<Self>) {
+    fn follow_field(&mut self) {
         let field = self.seat.field();
-        if field.active && !self.active.get() {
-            self.page.set(match field.purpose {
+        if field.active && !self.active {
+            self.page = match field.purpose {
                 Purpose::Digits => Page::Numbers,
                 Purpose::Text => Page::Letters,
-            });
-            self.pages.set_visible_child_name("keys");
+            };
+            self.shown = Shown::Keys;
         }
-        if !field.active && self.active.get() {
+        if !field.active && self.active {
             self.put_accents_away();
         }
-        self.active.set(field.active);
-        if self.shift.get() != Shift::Locked {
+        self.active = field.active;
+        if self.shift != Shift::Locked {
             let before = field.before.trim_end_matches(' ');
             let starts = before.is_empty()
                 || before.ends_with(['.', '!', '?', '\n']) && field.before.ends_with(' ');
             let capital = field.active && field.capitalized && starts;
-            self.shift
-                .set(if capital { Shift::Capital } else { Shift::Off });
+            self.shift = if capital { Shift::Capital } else { Shift::Off };
         }
         self.show_page();
     }
 
     fn group(&self) -> (u32, usize, String) {
-        let layouts = self.layouts.borrow();
-        let Some(layouts) = layouts.as_ref().map(|keyboard| keyboard.layouts()) else {
-            return (0, 1, String::new());
-        };
-        let active = layouts.active.max(1);
-        let short = layouts.short.get(active - 1).cloned().unwrap_or_default();
-        ((active - 1) as u32, layouts.names.len().max(1), short)
+        let active = self.layouts.active.max(1);
+        let short = self
+            .layouts
+            .short
+            .get(active - 1)
+            .cloned()
+            .unwrap_or_default();
+        (
+            u32::try_from(active - 1).unwrap_or(0),
+            self.layouts.names.len().max(1),
+            short,
+        )
     }
 
-    /// Shows the page in use: its keys built anew only for another page,
-    /// layout, mode or rows added, and otherwise only labeled as shift has
-    /// them.
-    fn show_page(self: &Rc<Self>) {
+    fn show_page(&mut self) {
         let (group, layouts, short) = self.group();
         let letters = self.seat.letters(group);
-        let extras = self.kept.extras();
-        mark(&self.extra_keys, "on", extras.keys);
-        mark(&self.pin, "on", self.kept.pinned());
-        if self.extras.replace(extras) != extras {
-            self.fit();
-        }
-        let rows = layout::page(self.page.get(), &letters, layouts, extras);
-        let built = (rows, short, self.mode.get() == Mode::Split);
-        if self.built.borrow().as_ref() != Some(&built) {
+        self.extras = self.kept.extras();
+        let rows = layout::page(self.page, &letters, layouts, self.extras);
+        let built = (rows, short, self.mode == Mode::Split);
+        if self.built.as_ref() != Some(&built) {
             self.build(&built);
-            self.built.replace(Some(built));
+            self.built = Some(built);
         }
-        self.relabel();
     }
 
-    fn build(&self, (rows, short, split): &Built) {
-        self.stop_repeating();
+    fn build(&mut self, (rows, _, split): &Built) {
+        self.repeating = None;
         self.let_go_of_presses();
-        while let Some(child) = self.grid.first_child() {
-            self.grid.remove(&child);
-        }
-        let mut placed = Vec::new();
         let widest = rows.iter().map(|row| layout::width(row)).max().unwrap_or(0);
         let middle = widest / 2;
         let gap = if *split { widest / 2 } else { 0 };
-        if gap > 0 {
-            // The grid gives columns with nothing in them no room.
-            let between = gtk::Box::builder().can_target(false).build();
-            let tall = i32::try_from(rows.len()).unwrap_or(1);
-            self.grid
-                .attach(&between, middle.cast_signed(), 0, gap.cast_signed(), tall);
-        }
+        let mut keys = Vec::new();
         for (y, row) in (0..).zip(rows) {
             let mut x = (widest - layout::width(row)) / 2;
             for key in row {
@@ -358,163 +282,31 @@ impl Keys {
                 } else {
                     vec![(x + gap, key.width)]
                 };
-                for (at, width) in pieces {
-                    let (button, face) = key_button(key, short);
-                    self.grid
-                        .attach(&button, at.cast_signed(), y, width.cast_signed(), 1);
-                    placed.push(Placed {
-                        button,
+                for (column, span) in pieces {
+                    keys.push(Placed {
                         key: key.clone(),
-                        face,
+                        column,
+                        span,
+                        row: y,
                     });
                 }
                 x = end;
             }
         }
-        self.placed.replace(placed);
+        self.grid.keys = keys;
+        self.grid.columns = widest + gap;
+        self.grid.rows = u32::try_from(rows.len()).unwrap_or(0);
     }
 
-    fn relabel(&self) {
-        let (shift, upper) = (self.shift.get(), self.upper());
-        let down = self.held_down();
-        let latched = self.modifiers.borrow();
-        for placed in self.placed.borrow().iter() {
-            let button = &placed.button;
-            match &placed.key.action {
-                Action::Text { plain, shifted } => {
-                    placed.set_text(if upper { shifted } else { plain });
-                }
-                Action::Shift => {
-                    button.set_label(if shift == Shift::Locked { "⇪" } else { "⇧" });
-                    mark(button, "on", upper);
-                }
-                Action::Modifier(modifier) => {
-                    let latch = latched.get(modifier);
-                    let held = down.contains(&placed.key.action);
-                    mark(button, "on", latch.is_some() || held);
-                    mark(button, "locked", latch == Some(&Latch::Locked));
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn show_emoji(self: &Rc<Self>) {
-        let page = self.emoji.get_or_init(|| {
-            let (_, _, short) = self.group();
-            let letters = self.working_button(&Key::new(Action::Page(Page::Letters), 0), &short);
-            let backspace = self.working_button(&Key::new(Action::Backspace, 0), &short);
-            let weak = Rc::downgrade(self);
-            let page = EmojiPage::new(letters.upcast_ref(), backspace.upcast_ref(), move |emoji| {
-                if let Some(keys) = weak.upgrade() {
-                    keys.type_text(emoji);
-                    meridian_emoji::keep_picked(emoji);
-                }
-            });
-            self.pages.add_named(&page.widget, Some("emoji"));
-            page
-        });
-        self.fit();
-        page.show();
-        self.pages.set_visible_child_name("emoji");
-    }
-
-    fn show_clipboard(self: &Rc<Self>) {
-        let page = self.clipboard.get_or_init(|| {
-            let (_, _, short) = self.group();
-            let letters = self.working_button(&Key::new(Action::Page(Page::Letters), 0), &short);
-            let backspace = self.working_button(&Key::new(Action::Backspace, 0), &short);
-            let weak = Rc::downgrade(self);
-            let page =
-                ClipboardPage::new(letters.upcast_ref(), backspace.upcast_ref(), move |text| {
-                    if let Some(keys) = weak.upgrade() {
-                        keys.type_text(text);
-                    }
-                });
-            self.pages.add_named(&page.widget, Some("clipboard"));
-            page
-        });
-        self.fit();
-        page.show();
-        self.pages.set_visible_child_name("clipboard");
-    }
-
-    fn working_button(self: &Rc<Self>, key: &Key, layout_name: &str) -> gtk::Button {
-        let (button, _) = key_button(key, layout_name);
-        button.set_can_target(true);
-        if key.action == Action::Backspace {
-            self.repeats(&button);
-        } else {
-            let (weak, action) = (Rc::downgrade(self), key.action.clone());
-            button.connect_clicked(move |_| {
-                if let Some(keys) = weak.upgrade() {
-                    keys.act(&action);
-                }
-            });
-        }
-        button
-    }
-
-    fn repeats(self: &Rc<Self>, button: &gtk::Button) {
-        let press = gtk::GestureClick::new();
-        press.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let weak = Rc::downgrade(self);
-        press.connect_pressed(move |_, _, _, _| {
-            if let Some(keys) = weak.upgrade() {
-                keys.start_deleting();
-            }
-        });
-        let weak = Rc::downgrade(self);
-        press.connect_released(move |_, _, _, _| {
-            if let Some(keys) = weak.upgrade() {
-                keys.stop_repeating();
-            }
-        });
-        let weak = Rc::downgrade(self);
-        press.connect_cancel(move |_, _| {
-            if let Some(keys) = weak.upgrade() {
-                keys.stop_repeating();
-            }
-        });
-        button.add_controller(press);
-    }
-
-    fn start_deleting(self: &Rc<Self>) {
-        self.use_held_down();
-        self.backspace();
-        let weak = Rc::downgrade(self);
-        let wait = glib::timeout_add_local_once(press::REPEAT_DELAY, move || {
-            let Some(keys) = weak.upgrade() else {
-                return;
-            };
-            let weak = Rc::downgrade(&keys);
-            let again = glib::timeout_add_local(press::REPEAT, move || {
-                let Some(keys) = weak.upgrade() else {
-                    return glib::ControlFlow::Break;
-                };
-                keys.backspace();
-                glib::ControlFlow::Continue
-            });
-            keys.repeating.replace(Some(again));
-        });
-        self.stop_repeating();
-        self.repeating.replace(Some(wait));
-    }
-
-    fn stop_repeating(&self) {
-        if let Some(source) = self.repeating.take() {
-            source.remove();
-        }
-    }
-
-    fn act(self: &Rc<Self>, action: &Action) {
+    fn act(&mut self, action: &Action) {
         if !holds(action) {
             self.use_held_down();
         }
         match action {
             Action::Text { plain, shifted } => {
                 if self.modifiers_held() == Modifiers::NONE {
-                    self.type_text(if self.upper() { shifted } else { plain });
+                    let text = if self.upper() { shifted } else { plain };
+                    self.type_text(&text.clone());
                 } else if let Some(character) = plain.chars().next() {
                     self.seat.press(Pressed::Character(character), self.held());
                     self.let_go_of_modifiers();
@@ -526,26 +318,23 @@ impl Keys {
             Action::Control(control) => self.press(named(*control)),
             Action::Modifier(modifier) => {
                 let again = self.tapped_again(action);
-                let mut latched = self.modifiers.borrow_mut();
-                match (latched.get(modifier), again) {
+                match (self.modifiers.get(modifier), again) {
                     (None, _) => {
-                        latched.insert(*modifier, Latch::Once);
+                        self.modifiers.insert(*modifier, Latch::Once);
                     }
                     (Some(Latch::Once), true) => {
-                        latched.insert(*modifier, Latch::Locked);
+                        self.modifiers.insert(*modifier, Latch::Locked);
                     }
                     (Some(_), _) => {
-                        latched.remove(modifier);
+                        self.modifiers.remove(modifier);
                     }
                 }
-                drop(latched);
-                self.relabel();
             }
             Action::Shift => self.tap_shift(),
             Action::Page(page) => {
-                self.page.set(*page);
+                self.page = *page;
+                self.shown = Shown::Keys;
                 self.show_page();
-                self.pages.set_visible_child_name("keys");
             }
             Action::NextLayout => {
                 let (group, layouts, _) = self.group();
@@ -554,11 +343,10 @@ impl Keys {
         }
     }
 
-    fn type_text(self: &Rc<Self>, text: &str) {
+    fn type_text(&mut self, text: &str) {
         self.seat.type_text(text);
-        if matches!(self.shift.get(), Shift::Once | Shift::Capital) {
-            self.shift.set(Shift::Off);
-            self.relabel();
+        if matches!(self.shift, Shift::Once | Shift::Capital) {
+            self.shift = Shift::Off;
         }
     }
 
@@ -567,37 +355,39 @@ impl Keys {
             .press(Pressed::Named(Named::BackSpace), self.held());
     }
 
-    fn press(self: &Rc<Self>, named: Named) {
+    fn start_deleting(&mut self) {
+        self.use_held_down();
+        self.backspace();
+        self.repeating = Some(self.sender.after(REPEAT_DELAY, Message::Repeating));
+    }
+
+    fn press(&mut self, named: Named) {
         self.seat.press(Pressed::Named(named), self.held());
         self.let_go_of_modifiers();
     }
 
-    fn tap_shift(&self) {
+    fn tap_shift(&mut self) {
         let again = self.tapped_again(&Action::Shift);
-        self.shift.set(match (self.shift.get(), again) {
+        self.shift = match (self.shift, again) {
             (Shift::Off, _) => Shift::Once,
             (Shift::Once, true) => Shift::Locked,
             (Shift::Capital | Shift::Once | Shift::Locked, _) => Shift::Off,
-        });
-        self.relabel();
+        };
     }
 
-    fn tapped_again(&self, action: &Action) -> bool {
+    fn tapped_again(&mut self, action: &Action) -> bool {
         let now = Instant::now();
         self.tapped
-            .replace(Some((action.clone(), now)))
-            .is_some_and(|(tapped, at)| {
-                tapped == *action && now.duration_since(at) < press::DOUBLE_TAP
-            })
+            .replace((action.clone(), now))
+            .is_some_and(|(tapped, at)| tapped == *action && now.duration_since(at) < DOUBLE_TAP)
     }
 
     fn upper(&self) -> bool {
-        self.shift.get() != Shift::Off || self.held_down().contains(&Action::Shift)
+        self.shift != Shift::Off || self.held_down().contains(&Action::Shift)
     }
 
     fn modifiers_held(&self) -> Modifiers {
         let down = self.held_down();
-        let latched = self.modifiers.borrow();
         [
             (Modifier::Control, Modifiers::CONTROL),
             (Modifier::Alt, Modifiers::ALT),
@@ -605,13 +395,13 @@ impl Keys {
         ]
         .into_iter()
         .filter(|(modifier, _)| {
-            latched.contains_key(modifier) || down.contains(&Action::Modifier(*modifier))
+            self.modifiers.contains_key(modifier) || down.contains(&Action::Modifier(*modifier))
         })
         .fold(Modifiers::NONE, |held, (_, bit)| held | bit)
     }
 
     fn held(&self) -> Modifiers {
-        let shift = matches!(self.shift.get(), Shift::Once | Shift::Locked)
+        let shift = matches!(self.shift, Shift::Once | Shift::Locked)
             || self.held_down().contains(&Action::Shift);
         if shift {
             self.modifiers_held() | Modifiers::SHIFT
@@ -620,163 +410,209 @@ impl Keys {
         }
     }
 
-    fn let_go_of_modifiers(&self) {
-        let latched = self.modifiers.borrow().len();
-        self.modifiers
-            .borrow_mut()
-            .retain(|_, latch| *latch == Latch::Locked);
-        let shift = self.shift.get() == Shift::Once;
-        if shift {
-            self.shift.set(Shift::Off);
+    fn let_go_of_modifiers(&mut self) {
+        self.modifiers.retain(|_, latch| *latch == Latch::Locked);
+        if self.shift == Shift::Once {
+            self.shift = Shift::Off;
         }
-        if shift || latched != self.modifiers.borrow().len() {
-            self.relabel();
+    }
+
+    fn turn_to(&mut self, shown: Shown) {
+        if self.shown == shown {
+            self.shown = Shown::Keys;
+            return;
+        }
+        self.shown = shown;
+        match shown {
+            Shown::Emoji => self.emoji.get_or_insert_with(EmojiPage::new).show(),
+            Shown::Clipboard => {
+                let sender = self.sender.clone();
+                self.clipboard
+                    .get_or_insert_with(|| ClipboardPage::new(sender))
+                    .show();
+            }
+            Shown::Keys => {}
         }
     }
 }
 
-fn layer_window(application: &adw::Application) -> gtk::Window {
-    let window = gtk::Window::builder()
-        .application(application)
-        .title("Keyboard")
-        .css_classes(["keyboard"])
-        .build();
-    window.init_layer_shell();
-    window.set_namespace(Some(NAMESPACE));
-    window.set_layer(Layer::Overlay);
-    for edge in [Edge::Left, Edge::Right, Edge::Bottom] {
-        window.set_anchor(edge, true);
+impl Component for Keys {
+    type Message = Message;
+
+    fn update(&mut self, message: Message) {
+        match message {
+            Message::Finger(touch) => self.finger(touch),
+            Message::Held(press) => self.held_long(press),
+            Message::Repeating => {
+                self.backspace();
+                self.repeating = Some(self.sender.every(REPEAT, Message::Repeat));
+            }
+            Message::Repeat => self.backspace(),
+            Message::Act(action) => self.act(&action),
+            Message::Delete(down) => {
+                if down {
+                    self.start_deleting();
+                } else {
+                    self.repeating = None;
+                }
+            }
+            Message::Accent(index) => self.type_accent(index),
+            Message::AccentsPlaced(placed) => {
+                if let Some(offered) = &mut self.offered {
+                    offered.placed = Some(placed);
+                }
+            }
+            Message::Tool(tool) => self.use_tool(tool),
+            Message::ModesDismissed => self.modes_open = false,
+            Message::Mode(mode) => {
+                self.modes_open = false;
+                self.set_mode(mode);
+            }
+            Message::SwapSides => self.swap_sides(),
+            Message::Resize(step) => self.resize(step),
+            Message::Grip(grip, touch) => self.grip(grip, touch),
+            Message::Emoji(emoji) => {
+                self.type_text(&emoji);
+                meridian_emoji::keep_picked(&emoji);
+            }
+            Message::EmojiGroup(start) => {
+                if let Some(page) = &mut self.emoji {
+                    page.scroll_to(start);
+                }
+            }
+            Message::Paste(text) => self.type_text(&text),
+            Message::Entries(entries) => {
+                if let Some(page) = &mut self.clipboard {
+                    page.entries = entries;
+                }
+            }
+            Message::ClipboardChanged => {
+                if let Some(page) = self
+                    .clipboard
+                    .as_ref()
+                    .filter(|_| self.shown == Shown::Clipboard)
+                {
+                    page.show();
+                }
+            }
+            Message::ClearClipboard => crate::clipboard::clear_history(),
+            Message::Kept => {
+                if !self.resizing && self.dragging.is_none() {
+                    self.take_up_kept();
+                }
+            }
+            Message::Field => self.follow_field(),
+            Message::Layouts(layouts) => {
+                self.layouts = layouts;
+                self.show_page();
+            }
+            Message::Outputs(outputs) => {
+                self.outputs = outputs;
+                self.take_up_kept();
+            }
+        }
     }
-    window.set_exclusive_zone(0);
-    window.set_keyboard_mode(KeyboardMode::None);
-    window
+
+    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+        let Some(output) = self.output() else {
+            return Vec::new();
+        };
+        self.drawn.set(self.frame(output));
+        vec![layer(
+            place::NAMESPACE,
+            self.layer_options(output),
+            self.plate(style, output),
+        )]
+    }
 }
 
-fn pages() -> (gtk::Stack, gtk::Grid) {
-    let grid = gtk::Grid::builder()
-        .column_homogeneous(true)
-        .row_homogeneous(true)
-        .hexpand(true)
-        .build();
-    let pages = gtk::Stack::builder()
-        .transition_type(gtk::StackTransitionType::Crossfade)
-        .hhomogeneous(true)
-        .vhomogeneous(true)
-        .build();
-    pages.add_named(&grid, Some("keys"));
-    (pages, grid)
-}
+impl Keys {
+    fn pages(&self, style: &Style, row_height: f32) -> View<Message> {
+        let mut pages = vec![self.grid_view(style).key(Shown::Keys)];
+        let (_, _, short) = self.group();
+        let letters =
+            || look::working_key(style, &Key::new(Action::Page(Page::Letters), 0), &short);
+        let backspace = || look::working_key(style, &Key::new(Action::Backspace, 0), &short);
+        if let Some(page) = &self.emoji {
+            pages.push(
+                page.view(style, row_height, letters(), backspace())
+                    .key(Shown::Emoji),
+            );
+        }
+        if let Some(page) = &self.clipboard {
+            pages.push(
+                page.view(style, row_height, letters(), backspace())
+                    .key(Shown::Clipboard),
+            );
+        }
+        stack(self.shown, pages).crossfade(Spring::QUICK)
+    }
 
-/// A letter pressed, larger above the finger, on a popover over `plate`:
-/// a surface of its own, so that its glass blurs the keys under it.
-fn preview(plate: &gtk::Box) -> (gtk::Label, gtk::Popover) {
-    let preview = gtk::Label::builder().css_classes(["key-preview"]).build();
-    let card = gtk::Popover::builder()
-        .child(&preview)
-        .has_arrow(false)
-        .autohide(false)
-        .can_target(false)
-        .position(gtk::PositionType::Top)
-        .css_classes(["keyboard-card"])
-        .build();
-    card.set_parent(plate);
-    meridian_glass::Glass::shared().make(&preview, Corners::Radius(16), Tier::Menu);
-    (preview, card)
-}
+    fn grid_view(&self, style: &Style) -> View<Message> {
+        let (_, _, short) = self.group();
+        let upper = self.upper();
+        let down = self.held_down();
+        let cells = self.grid.keys.iter().enumerate().map(|(index, placed)| {
+            let pressed = self
+                .presses
+                .iter()
+                .any(|press| press.pressed && press.key == Some(index));
+            let mut key = self
+                .key_view(style, &placed.key, &short, upper, &down, pressed)
+                .key(index)
+                .cell(
+                    placed.column as usize,
+                    placed.row as usize,
+                    placed.span as usize,
+                    1,
+                );
+            if let Some(text) =
+                press::previewed(&placed.key, upper).filter(|_| self.previewed == Some(index))
+            {
+                key = self.previewing(style, index, key, text);
+            } else if let Some(offered) =
+                self.offered.as_ref().filter(|offered| offered.key == index)
+            {
+                key = press::offering(style, key, offered);
+            }
+            key
+        });
+        grid(cells)
+            .grid_homogeneous(true, true)
+            .expand(true, true)
+            .on_touch(|touch| Some(Message::Finger(touch)))
+    }
 
-fn side_column() -> gtk::Box {
-    gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .css_classes(["keyboard-side"])
-        .valign(gtk::Align::Center)
-        .halign(gtk::Align::Center)
-        .hexpand(true)
-        .spacing(12)
-        .visible(false)
-        .build()
-}
-
-fn floating_handle() -> gtk::Box {
-    let handle = gtk::Box::builder()
-        .css_classes(["keyboard-handle"])
-        .halign(gtk::Align::Fill)
-        .visible(false)
-        .build();
-    handle.append(
-        &gtk::Box::builder()
-            .css_classes(["keyboard-handle-pill"])
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .hexpand(true)
-            .build(),
-    );
-    handle
+    fn body(&self, style: &Style, display: &Output, row_height: f32) -> View<Message> {
+        let rows = self.extras.rows() as f32;
+        let (width, expand) = match self.mode {
+            Mode::Floating => (self.floating_now(display).2 as f32, true),
+            Mode::OneHanded => (place::one_handed_width(display) as f32, false),
+            Mode::Docked | Mode::Split => (0.0, true),
+        };
+        let pages = self
+            .pages(style, row_height)
+            .least(width, row_height * rows)
+            .expand(expand, false);
+        let keys = if self.mode == Mode::OneHanded {
+            let side = self.side_view(style);
+            match self.one_handed_side {
+                Side::Right => row([side, pages]),
+                Side::Left => row([pages, side]),
+            }
+        } else {
+            row([pages])
+        };
+        if self.resizing {
+            overlay([keys, self.frame_view(style)])
+        } else {
+            overlay([keys])
+        }
+    }
 }
 
 fn holds(action: &Action) -> bool {
     matches!(action, Action::Shift | Action::Modifier(_))
-}
-
-fn key_button(key: &Key, layout_name: &str) -> (gtk::Button, Option<gtk::Label>) {
-    let button = gtk::Button::builder()
-        .css_classes(["key"])
-        .focusable(false)
-        .can_focus(false)
-        .can_target(false)
-        .build();
-    if let (Some(digit), Action::Text { plain, .. }) = (key.digit, &key.action) {
-        let face = gtk::Label::new(Some(plain));
-        let corner = gtk::Label::builder()
-            .label(digit)
-            .css_classes(["key-digit"])
-            .halign(gtk::Align::End)
-            .valign(gtk::Align::Start)
-            .build();
-        let overlay = gtk::Overlay::builder().child(&face).build();
-        overlay.add_overlay(&corner);
-        button.set_child(Some(&overlay));
-        return (button, Some(face));
-    }
-    let label = |text: &str| button.set_label(text);
-    let icon = |name: &str| button.set_icon_name(name);
-    match &key.action {
-        Action::Text { plain, .. } => label(plain),
-        Action::Shift => label("⇧"),
-        Action::Backspace => icon("edit-clear-symbolic"),
-        Action::Enter => label("⏎"),
-        Action::Space => {
-            label(layout_name);
-            button.add_css_class("space");
-        }
-        Action::Page(Page::Letters) => label("ABC"),
-        Action::Page(Page::Numbers) => label("?123"),
-        Action::Page(Page::Symbols) => label("=\\<"),
-        Action::Page(Page::Controls) => icon("view-more-horizontal-symbolic"),
-        Action::NextLayout => icon("preferences-desktop-locale-symbolic"),
-        Action::Control(control) => label(control.label()),
-        Action::Modifier(modifier) => label(modifier.label()),
-    }
-    if !matches!(key.action, Action::Text { .. }) {
-        button.add_css_class("function");
-    }
-    (button, None)
-}
-
-fn mark(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
-    if on {
-        widget.add_css_class(class);
-    } else {
-        widget.remove_css_class(class);
-    }
-}
-
-fn rectangle(bounds: &gtk::graphene::Rect) -> gtk::gdk::Rectangle {
-    gtk::gdk::Rectangle::new(
-        bounds.x().round() as i32,
-        bounds.y().round() as i32,
-        bounds.width().round() as i32,
-        bounds.height().round() as i32,
-    )
 }
 
 fn named(control: Control) -> Named {

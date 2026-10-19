@@ -4,210 +4,172 @@
 //! Reset and Done instead. Beside the one-handed keys, buttons back to the
 //! whole width and over to the other side.
 
-use std::rc::Rc;
-
-use adw::prelude::*;
 use meridian_i18n::gettext;
+use meridian_toolkit::{
+    Align, Side as PopoverSide, Sides, Spring, View, column, empty, icon, label, overlay, row,
+    stack,
+    style::{Style, Tier},
+};
 
-use super::{Keys, mark, place::Resize};
-use crate::kept::Mode;
-use meridian_glass::{Corners, Glass, Tier};
+use super::{
+    Keys, Message, Shown,
+    look::{self, TOOL_SPACING, TOOL_WIDTH, tool, worded},
+    place::Resize,
+};
+use crate::kept::{Mode, Side};
+
+/// How tall the toolbar is, and the room under it and at its ends.
+pub const TOOLBAR_HEIGHT: f32 = 36.0;
+pub const TOOLBAR_BELOW: f32 = 2.0;
+const TOOLBAR_ENDS: f32 = 3.0;
+/// How many buttons it has, and so how wide it is at least.
+const TOOLS: f32 = 7.0;
+pub const TOOLBAR_WIDTH: f32 = TOOLS * TOOL_WIDTH + TOOLS * TOOL_SPACING + 2.0 * TOOLBAR_ENDS;
+const MODE_HEIGHT: f32 = 32.0;
+const MENU_PADDING: f32 = 4.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tool {
+    Modes,
+    Emoji,
+    Clipboard,
+    ExtraKeys,
+    Pin,
+    Hide,
+}
 
 impl Keys {
-    pub(super) fn build_toolbar(self: &Rc<Self>) {
-        let tools = gtk::Box::builder().spacing(4).build();
-        tools.append(&self.modes_button());
-        let weak = Rc::downgrade(self);
-        tools.append(&tool(
-            "zoom-fit-best-symbolic",
-            &gettext("Resize"),
-            move || {
-                if let Some(keys) = weak.upgrade() {
-                    keys.resize(Resize::Start);
-                }
-            },
-        ));
-        let weak = Rc::downgrade(self);
-        tools.append(&tool("face-smile-symbolic", &gettext("Emoji"), move || {
-            if let Some(keys) = weak.upgrade() {
-                if keys.pages.visible_child_name().as_deref() == Some("emoji") {
-                    keys.pages.set_visible_child_name("keys");
-                } else {
-                    keys.show_emoji();
-                }
-            }
-        }));
-        let weak = Rc::downgrade(self);
-        tools.append(&tool(
-            "edit-paste-symbolic",
-            &gettext("Clipboard History"),
-            move || {
-                if let Some(keys) = weak.upgrade() {
-                    if keys.pages.visible_child_name().as_deref() == Some("clipboard") {
-                        keys.pages.set_visible_child_name("keys");
-                    } else {
-                        keys.show_clipboard();
-                    }
-                }
-            },
-        ));
-        let weak = Rc::downgrade(self);
-        self.extra_keys.connect_clicked(move |_| {
-            if let Some(keys) = weak.upgrade() {
-                keys.kept.set_extra_keys(!keys.extras.get().keys);
-            }
-        });
-        tools.append(&self.extra_keys);
-        tools.append(&gtk::Box::builder().hexpand(true).build());
-        let weak = Rc::downgrade(self);
-        self.pin.connect_clicked(move |_| {
-            if let Some(keys) = weak.upgrade() {
-                keys.kept.set_pinned(!keys.kept.pinned());
-            }
-        });
-        tools.append(&self.pin);
-        tools.append(&tool("go-down-symbolic", &gettext("Hide"), || {
-            meridian_control::tell("on-screen-keyboard off");
-        }));
-        self.toolbar.add_named(&tools, Some("tools"));
-
-        let resizing = gtk::Box::builder().spacing(4).build();
-        let weak = Rc::downgrade(self);
-        resizing.append(&worded(&gettext("Reset"), move || {
-            if let Some(keys) = weak.upgrade() {
-                keys.resize(Resize::Reset);
-            }
-        }));
-        resizing.append(&gtk::Box::builder().hexpand(true).build());
-        let weak = Rc::downgrade(self);
-        let done = worded(&gettext("Done"), move || {
-            if let Some(keys) = weak.upgrade() {
-                keys.resize(Resize::Done);
-            }
-        });
-        done.add_css_class("suggested-action");
-        resizing.append(&done);
-        self.toolbar.add_named(&resizing, Some("resizing"));
-        self.toolbar.set_visible_child_name("tools");
+    pub(super) fn use_tool(&mut self, tool: Tool) {
+        match tool {
+            Tool::Modes => self.modes_open = !self.modes_open,
+            Tool::Emoji => self.turn_to(Shown::Emoji),
+            Tool::Clipboard => self.turn_to(Shown::Clipboard),
+            Tool::ExtraKeys => self.kept.set_extra_keys(!self.extras.keys),
+            Tool::Pin => self.kept.set_pinned(!self.kept.pinned()),
+            Tool::Hide => meridian_control::tell("on-screen-keyboard off"),
+        }
     }
 
-    fn modes_button(self: &Rc<Self>) -> gtk::MenuButton {
-        let menu = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .css_classes(["keyboard-modes", "keyboard-card-face"])
-            .build();
-        let popover = gtk::Popover::builder()
-            .child(&menu)
-            .has_arrow(false)
-            .css_classes(["keyboard-card"])
-            .build();
-        let mut choices = Vec::new();
-        for mode in Mode::ALL {
-            let (icon, name) = match mode {
+    pub(super) fn toolbar_view(&self, style: &Style) -> View<Message> {
+        let mut modes = tool(
+            style,
+            "input-keyboard-symbolic",
+            Message::Tool(Tool::Modes),
+            self.modes_open,
+        );
+        if self.modes_open {
+            modes = modes
+                .popover(PopoverSide::Top, self.modes_menu(style))
+                .on_popover_dismissed(Message::ModesDismissed);
+        }
+        let tools = row([
+            modes,
+            tool(
+                style,
+                "zoom-fit-best-symbolic",
+                Message::Resize(Resize::Start),
+                false,
+            ),
+            tool(
+                style,
+                "face-smile-symbolic",
+                Message::Tool(Tool::Emoji),
+                false,
+            ),
+            tool(
+                style,
+                "edit-paste-symbolic",
+                Message::Tool(Tool::Clipboard),
+                false,
+            ),
+            tool(
+                style,
+                "utilities-terminal-symbolic",
+                Message::Tool(Tool::ExtraKeys),
+                self.extras.keys,
+            ),
+            empty().expand(true, false),
+            tool(
+                style,
+                "view-pin-symbolic",
+                Message::Tool(Tool::Pin),
+                self.kept.pinned(),
+            ),
+            tool(style, "go-down-symbolic", Message::Tool(Tool::Hide), false),
+        ])
+        .spacing(TOOL_SPACING)
+        .key(false);
+        let resizing = row([
+            worded(
+                style,
+                &gettext("Reset"),
+                Message::Resize(Resize::Reset),
+                false,
+            ),
+            empty().expand(true, false),
+            worded(style, &gettext("Done"), Message::Resize(Resize::Done), true),
+        ])
+        .spacing(TOOL_SPACING)
+        .key(true);
+        stack(self.resizing, [tools, resizing])
+            .crossfade(Spring::QUICK)
+            .least(0.0, TOOLBAR_HEIGHT)
+            .margin(Sides {
+                top: 0.0,
+                right: TOOLBAR_ENDS,
+                bottom: TOOLBAR_BELOW,
+                left: TOOLBAR_ENDS,
+            })
+    }
+
+    fn modes_menu(&self, style: &Style) -> View<Message> {
+        let items = Mode::ALL.into_iter().map(|mode| {
+            let (name, text) = match mode {
                 Mode::Docked => ("input-keyboard-symbolic", gettext("Docked")),
                 Mode::Floating => ("keyboard-floating-symbolic", gettext("Floating")),
                 Mode::Split => ("view-dual-symbolic", gettext("Split")),
                 Mode::OneHanded => ("sidebar-show-right-symbolic", gettext("One-Handed")),
             };
-            let content = gtk::Box::builder().spacing(12).build();
-            content.append(&gtk::Image::from_icon_name(icon));
-            content.append(&gtk::Label::new(Some(&name)));
-            let choice = gtk::Button::builder()
-                .child(&content)
-                .css_classes(["flat", "keyboard-mode"])
-                .focusable(false)
-                .build();
-            let (weak, shown) = (Rc::downgrade(self), popover.downgrade());
-            choice.connect_clicked(move |_| {
-                if let Some(popover) = shown.upgrade() {
-                    popover.popdown();
-                }
-                if let Some(keys) = weak.upgrade() {
-                    keys.set_mode(mode);
-                }
-            });
-            menu.append(&choice);
-            choices.push((mode, choice));
-        }
-        let weak = Rc::downgrade(self);
-        let face = menu.downgrade();
-        popover.connect_show(move |_| {
-            if let Some(face) = face.upgrade() {
-                Glass::shared().make(&face, Corners::Radius(16), Tier::Menu);
-            }
-            if let Some(keys) = weak.upgrade() {
-                for (mode, choice) in &choices {
-                    mark(choice, "on", *mode == keys.mode.get());
-                }
+            let item = overlay([row([icon(name, 16.0), label(text)])
+                .spacing(12.0)
+                .margin(Sides {
+                    top: 0.0,
+                    right: 16.0,
+                    bottom: 0.0,
+                    left: 12.0,
+                })
+                .align(Align::Start, Align::Center)])
+            .least(0.0, MODE_HEIGHT)
+            .radius(look::CARD_RADIUS)
+            .flat_control(style)
+            .on_press(Message::Mode(mode));
+            if mode == self.mode {
+                item.foreground(style.accent.color)
+            } else {
+                item
             }
         });
-        gtk::MenuButton::builder()
-            .icon_name("input-keyboard-symbolic")
-            .tooltip_text(gettext("Keyboard Mode"))
-            .css_classes(["tool"])
-            .focusable(false)
-            .direction(gtk::ArrowType::Up)
-            .popover(&popover)
-            .build()
+        column([column(items).margin(Sides::all(MENU_PADDING))])
+            .part(style, Tier::Menu)
+            .radius(look::CARD_RADIUS)
     }
 
-    pub(super) fn build_side(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        self.side.append(&tool(
-            "view-fullscreen-symbolic",
-            &gettext("Full Width"),
-            move || {
-                if let Some(keys) = weak.upgrade() {
-                    keys.set_mode(Mode::Docked);
-                }
-            },
-        ));
-        self.swap.set_tooltip_text(Some(&gettext("Other Side")));
-        let weak = Rc::downgrade(self);
-        self.swap.connect_clicked(move |_| {
-            if let Some(keys) = weak.upgrade() {
-                keys.swap_sides();
-            }
-        });
-        self.side.append(&self.swap);
+    pub(super) fn side_view(&self, style: &Style) -> View<Message> {
+        let swap = match self.one_handed_side {
+            Side::Right => "go-previous-symbolic",
+            Side::Left => "go-next-symbolic",
+        };
+        column([
+            tool(
+                style,
+                "view-fullscreen-symbolic",
+                Message::Mode(Mode::Docked),
+                false,
+            ),
+            tool(style, swap, Message::SwapSides, false),
+        ])
+        .spacing(12.0)
+        .align(Align::Center, Align::Center)
+        .expand(true, true)
     }
-}
-
-pub(super) fn extra_keys_button() -> gtk::Button {
-    gtk::Button::builder()
-        .icon_name("utilities-terminal-symbolic")
-        .tooltip_text(gettext("Extra Keys"))
-        .css_classes(["tool"])
-        .focusable(false)
-        .build()
-}
-
-pub(super) fn pin_button() -> gtk::Button {
-    gtk::Button::builder()
-        .icon_name("view-pin-symbolic")
-        .tooltip_text(gettext("Keep Up"))
-        .css_classes(["tool"])
-        .focusable(false)
-        .build()
-}
-
-fn tool(icon: &str, name: &str, clicked: impl Fn() + 'static) -> gtk::Button {
-    let button = gtk::Button::builder()
-        .icon_name(icon)
-        .tooltip_text(name)
-        .css_classes(["tool"])
-        .focusable(false)
-        .build();
-    button.connect_clicked(move |_| clicked());
-    button
-}
-
-fn worded(text: &str, clicked: impl Fn() + 'static) -> gtk::Button {
-    let button = gtk::Button::builder()
-        .label(text)
-        .css_classes(["tool", "worded"])
-        .focusable(false)
-        .build();
-    button.connect_clicked(move |_| clicked());
-    button
 }

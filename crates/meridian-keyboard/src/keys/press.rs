@@ -7,154 +7,130 @@
 //! for a letter's digit, which is offered first and typed. Held on shift or
 //! a modifier, it holds that for the keys other fingers type.
 
-use std::{rc::Rc, time::Duration};
+use std::time::Duration;
 
-use adw::prelude::*;
-use gtk::gdk;
-use meridian_glass::{Corners, Glass, Tier};
+use meridian_toolkit::{
+    Align, Finger, Phase, Placed as PopoverPlaced, Side, Sides, Timer, Touch, View, label, row,
+    style::{Style, Tier},
+};
 use meridian_typing::{Key as Pressed, Modifiers, Named};
 
-use super::{Keys, holds, mark};
-use crate::layout::Action;
+use super::{Keys, Message, holds, look};
+use crate::layout::{Action, Key};
 
-/// Two taps on shift this close together keep it on.
-pub const DOUBLE_TAP: Duration = Duration::from_millis(400);
-/// Backspace held deletes again after this, then every `REPEAT`.
-pub const REPEAT_DELAY: Duration = Duration::from_millis(400);
-pub const REPEAT: Duration = Duration::from_millis(60);
 const LONG_PRESS: Duration = Duration::from_millis(400);
-const SWIPE_DOWN: f64 = 60.0;
-const CURSOR_STEP: f64 = 16.0;
-const NEAR: f64 = 8.0;
+const SWIPE_DOWN: f32 = 60.0;
+const CURSOR_STEP: f32 = 16.0;
+const NEAR: f32 = 8.0;
+const ACCENT: (f32, f32) = (44.0, 52.0);
+const ACCENT_MARGIN: f32 = 3.0;
+const CARD_PADDING: f32 = 4.0;
 
 /// A finger, or the pointer's button, down on the keys.
 pub struct Press {
-    sequence: Option<gdk::EventSequence>,
-    key: Option<usize>,
-    from: (f64, f64),
+    /// Numbered so that a long press told late finds it, or none.
+    id: u64,
+    finger: Finger,
+    pub(super) key: Option<usize>,
+    from: (f32, f32),
     moved: i32,
     done: bool,
-    held: Option<glib::SourceId>,
+    pub(super) pressed: bool,
+    held: Option<Timer>,
     offering: bool,
 }
 
 /// The accents a letter held offers, over it.
 pub struct Offered {
-    popover: gtk::Popover,
-    choices: Vec<(gtk::Button, String)>,
+    pub(super) key: usize,
+    choices: Vec<String>,
     picked: Option<usize>,
     first: Option<usize>,
-}
-
-impl Press {
-    fn forget_holding(&mut self) {
-        if let Some(source) = self.held.take() {
-            source.remove();
-        }
-    }
+    pub(super) placed: Option<PopoverPlaced>,
 }
 
 impl Keys {
-    pub(super) fn follows_fingers(self: &Rc<Self>) {
-        let fingers = gtk::EventControllerLegacy::new();
-        fingers.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let weak = Rc::downgrade(self);
-        fingers.connect_event(move |_, event| {
-            let Some(keys) = weak.upgrade() else {
-                return glib::Propagation::Proceed;
-            };
-            if keys.finger(event) {
-                glib::Propagation::Stop
-            } else {
-                glib::Propagation::Proceed
-            }
-        });
-        self.grid.add_controller(fingers);
-    }
-
-    fn finger(self: &Rc<Self>, event: &gdk::Event) -> bool {
-        let Some(at) = event.position() else {
-            return false;
-        };
-        let touch = |event: &gdk::Event| Some(event.event_sequence());
-        match event.event_type() {
-            gdk::EventType::TouchBegin => self.begin(touch(event), at),
-            gdk::EventType::ButtonPress if primary(event) => self.begin(None, at),
-            gdk::EventType::TouchUpdate => self.moved(touch(event).as_ref(), at),
-            gdk::EventType::MotionNotify => self.moved(None, at),
-            gdk::EventType::TouchEnd => self.end(touch(event).as_ref(), false),
-            gdk::EventType::ButtonRelease if primary(event) => self.end(None, false),
-            gdk::EventType::TouchCancel => self.end(touch(event).as_ref(), true),
-            _ => return false,
+    pub(super) fn finger(&mut self, touch: Touch) {
+        self.grid.size = (touch.width, touch.height);
+        let at = (touch.x, touch.y);
+        match touch.phase {
+            Phase::Down => self.begin(touch.finger, at),
+            Phase::Moved => self.moved(touch.finger, at),
+            Phase::Up => self.end(touch.finger, false),
+            Phase::Cancelled => self.end(touch.finger, true),
         }
-        true
     }
 
-    fn begin(self: &Rc<Self>, sequence: Option<gdk::EventSequence>, at: (f64, f64)) {
+    fn begin(&mut self, finger: Finger, at: (f32, f32)) {
         // A finger down beside the accents only puts them away.
         if self.put_accents_away() {
             return;
         }
         // The keys under the other fingers type now, before this one's,
         // but for shift and the modifiers, which go on holding.
-        let rolled: Vec<(usize, i32)> = self
-            .presses
-            .borrow_mut()
-            .iter_mut()
-            .filter(|press| !press.done && !self.holds(press.key))
-            .filter_map(|press| {
-                press.done = true;
-                press.forget_holding();
-                Some((press.key?, press.moved))
-            })
-            .collect();
+        let mut rolled = Vec::new();
+        for press in &mut self.presses {
+            if press.done || self.grid.holds(press.key) {
+                continue;
+            }
+            press.done = true;
+            press.held = None;
+            if let Some(key) = press.key {
+                rolled.push((key, press.moved));
+            }
+        }
         for (key, moved) in rolled {
             self.let_go_of_key(key);
             self.type_key(key, moved);
         }
         let key = self.key_at(at);
+        let id = self.pressed;
+        self.pressed += 1;
         let mut press = Press {
-            sequence: sequence.clone(),
+            id,
+            finger,
             key,
             from: at,
             moved: 0,
             done: false,
+            pressed: key.is_some(),
             held: None,
             offering: false,
         };
         if let Some(index) = key {
-            let action = self.placed.borrow()[index].key.action.clone();
-            self.press_key(index, matches!(action, Action::Text { .. }));
-            if action == Action::Backspace {
-                press.done = true;
-                self.start_deleting();
-            } else if !self.placed.borrow()[index].key.offers().is_empty() {
-                let weak = Rc::downgrade(self);
-                press.held = Some(glib::timeout_add_local_once(LONG_PRESS, move || {
-                    if let Some(keys) = weak.upgrade() {
-                        keys.held_long(sequence.as_ref());
+            let placed = &self.grid.keys[index].key;
+            let offers = !placed.offers().is_empty();
+            match placed.action {
+                Action::Backspace => {
+                    press.done = true;
+                    self.start_deleting();
+                }
+                Action::Text { .. } => {
+                    self.previewed = Some(index);
+                    if offers {
+                        press.held = Some(self.sender.after(LONG_PRESS, Message::Held(id)));
                     }
-                }));
+                }
+                _ => {
+                    if offers {
+                        press.held = Some(self.sender.after(LONG_PRESS, Message::Held(id)));
+                    }
+                }
             }
         }
-        self.presses.borrow_mut().push(press);
-        if self.holds(key) {
-            self.relabel();
-        }
+        self.presses.push(press);
     }
 
-    fn moved(self: &Rc<Self>, sequence: Option<&gdk::EventSequence>, at: (f64, f64)) {
-        let mut presses = self.presses.borrow_mut();
+    fn moved(&mut self, finger: Finger, at: (f32, f32)) {
         // A swipe is one finger's.
-        let [press] = presses.as_mut_slice() else {
+        let [press] = self.presses.as_mut_slice() else {
             return;
         };
-        if press.sequence.as_ref() != sequence {
+        if press.finger != finger {
             return;
         }
         if press.offering {
             let from = press.from;
-            drop(presses);
             self.slide_over_accents(from, at);
             return;
         }
@@ -163,12 +139,16 @@ impl Keys {
         }
         let (dx, dy) = (at.0 - press.from.0, at.1 - press.from.1);
         if dx.hypot(dy) > NEAR {
-            press.forget_holding();
+            press.held = None;
         }
         let on_space = press
             .key
-            .is_some_and(|key| self.placed.borrow()[key].key.action == Action::Space);
+            .is_some_and(|key| self.grid.keys[key].key.action == Action::Space);
         if on_space {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "a finger moves the cursor a few hundred characters at most"
+            )]
             let steps = (dx / CURSOR_STEP).trunc() as i32;
             while press.moved != steps {
                 let (named, step) = if press.moved < steps {
@@ -182,15 +162,13 @@ impl Keys {
             return;
         }
         let swiped_down = dy > SWIPE_DOWN && dy > 2.0 * dx.abs();
-        let swiped_left = -dx > f64::from(self.grid.width()) / 3.0 && dx.abs() > 2.0 * dy.abs();
+        let swiped_left = -dx > self.grid.size.0 / 3.0 && dx.abs() > 2.0 * dy.abs();
         if !swiped_down && !swiped_left {
             return;
         }
         press.done = true;
-        press.forget_holding();
-        let key = press.key;
-        drop(presses);
-        if let Some(key) = key {
+        press.held = None;
+        if let Some(key) = press.key {
             self.let_go_of_key(key);
         }
         if swiped_down {
@@ -201,29 +179,12 @@ impl Keys {
         }
     }
 
-    fn end(self: &Rc<Self>, sequence: Option<&gdk::EventSequence>, cancelled: bool) {
-        let press = {
-            let mut presses = self.presses.borrow_mut();
-            let Some(at) = presses
-                .iter()
-                .position(|press| press.sequence.as_ref() == sequence)
-            else {
-                return;
-            };
-            presses.remove(at)
+    fn end(&mut self, finger: Finger, cancelled: bool) {
+        let Some(at) = self.presses.iter().position(|press| press.finger == finger) else {
+            return;
         };
-        let Press {
-            key,
-            moved,
-            done,
-            mut held,
-            offering,
-            ..
-        } = press;
-        if let Some(source) = held.take() {
-            source.remove();
-        }
-        if offering {
+        let press = self.presses.remove(at);
+        if press.offering {
             if cancelled {
                 self.put_accents_away();
             } else {
@@ -231,59 +192,39 @@ impl Keys {
             }
             return;
         }
-        let Some(key) = key else {
+        let Some(key) = press.key else {
             return;
         };
         self.let_go_of_key(key);
-        if self.placed.borrow()[key].key.action == Action::Backspace {
-            self.stop_repeating();
+        if self.grid.keys[key].key.action == Action::Backspace {
+            self.repeating = None;
         }
-        if !cancelled && !done {
-            self.type_key(key, moved);
+        if !cancelled && !press.done {
+            self.type_key(key, press.moved);
         }
-        if self.holds(Some(key)) {
-            self.relabel();
-        }
-    }
-
-    fn holds(&self, key: Option<usize>) -> bool {
-        key.and_then(|key| {
-            self.placed
-                .borrow()
-                .get(key)
-                .map(|placed| holds(&placed.key.action))
-        })
-        .unwrap_or(false)
     }
 
     pub(super) fn held_down(&self) -> Vec<Action> {
-        let placed = self.placed.borrow();
         self.presses
-            .borrow()
             .iter()
-            .filter_map(|press| placed.get(press.key?))
+            .filter_map(|press| self.grid.keys.get(press.key?))
             .map(|placed| placed.key.action.clone())
             .filter(holds)
             .collect()
     }
 
-    pub(super) fn use_held_down(&self) {
-        let placed = self.placed.borrow();
-        for press in self.presses.borrow_mut().iter_mut() {
-            if press
-                .key
-                .and_then(|key| placed.get(key))
-                .is_some_and(|placed| holds(&placed.key.action))
-            {
+    pub(super) fn use_held_down(&mut self) {
+        for press in &mut self.presses {
+            if self.grid.holds(press.key) {
                 press.done = true;
             }
         }
     }
 
-    fn type_key(self: &Rc<Self>, key: usize, moved: i32) {
+    fn type_key(&mut self, key: usize, moved: i32) {
         let Some(action) = self
-            .placed
-            .borrow()
+            .grid
+            .keys
             .get(key)
             .map(|placed| placed.key.action.clone())
         else {
@@ -295,35 +236,31 @@ impl Keys {
         self.act(&action);
     }
 
-    pub(super) fn let_go_of_presses(&self) {
-        for mut press in self.presses.take() {
-            press.forget_holding();
-        }
+    pub(super) fn let_go_of_presses(&mut self) {
+        self.presses.clear();
         self.put_accents_away();
-        self.previewed.set(None);
-        self.preview_card.popdown();
+        self.previewed = None;
     }
 
-    fn key_at(&self, at: (f64, f64)) -> Option<usize> {
-        let (dx, dy) = self.window.surface_transform();
-        let point = self.window.compute_point(
-            &self.grid,
-            &gtk::graphene::Point::new((at.0 - dx) as f32, (at.1 - dy) as f32),
-        )?;
-        let (x, y) = (f64::from(point.x()), f64::from(point.y()));
-        self.placed
-            .borrow()
-            .iter()
-            .enumerate()
-            .filter_map(|(index, placed)| {
-                let bounds = placed.button.compute_bounds(&self.grid)?;
-                let (left, top) = (f64::from(bounds.x()), f64::from(bounds.y()));
-                let (right, bottom) = (
-                    left + f64::from(bounds.width()),
-                    top + f64::from(bounds.height()),
-                );
-                let away_x = (left - x).max(x - right).max(0.0);
-                let away_y = (top - y).max(y - bottom).max(0.0);
+    fn key_place(&self, index: usize) -> Option<(f32, f32, f32, f32)> {
+        let placed = self.grid.keys.get(index)?;
+        let (width, height) = self.grid.size;
+        let column = width / self.grid.columns.max(1) as f32;
+        let row = height / self.grid.rows.max(1) as f32;
+        Some((
+            placed.column as f32 * column + look::KEY_MARGIN,
+            placed.row as f32 * row + look::KEY_MARGIN,
+            placed.span as f32 * column - 2.0 * look::KEY_MARGIN,
+            row - 2.0 * look::KEY_MARGIN,
+        ))
+    }
+
+    fn key_at(&self, (x, y): (f32, f32)) -> Option<usize> {
+        (0..self.grid.keys.len())
+            .filter_map(|index| {
+                let (left, top, width, height) = self.key_place(index)?;
+                let away_x = (left - x).max(x - left - width).max(0.0);
+                let away_y = (top - y).max(y - top - height).max(0.0);
                 Some((index, away_x.hypot(away_y)))
             })
             .filter(|&(_, away)| away <= NEAR)
@@ -331,208 +268,166 @@ impl Keys {
             .map(|(index, _)| index)
     }
 
-    fn press_key(&self, key: usize, previewed: bool) {
-        let placed = self.placed.borrow();
-        let Some(placed) = placed.get(key) else {
-            return;
-        };
-        mark(&placed.button, "pressed", true);
-        if !previewed {
-            return;
+    fn let_go_of_key(&mut self, key: usize) {
+        for press in &mut self.presses {
+            if press.key == Some(key) {
+                press.pressed = false;
+            }
         }
-        let Some(bounds) = placed.button.compute_bounds(&self.plate) else {
-            return;
-        };
-        // As wide as the key and a little more, as tall as it again, its
-        // bottom half way down the key: above the finger pressing it.
-        let (width, height) = (f64::from(bounds.width()), f64::from(bounds.height()));
-        self.preview.set_label(&placed.text());
-        self.preview.set_size_request(
-            (width * 1.25).max(48.0).round() as i32,
-            (height * 1.4).round() as i32,
-        );
-        self.preview_card
-            .set_pointing_to(Some(&super::rectangle(&bounds)));
-        self.preview_card
-            .set_offset(0, (height / 2.0).round() as i32);
-        self.previewed.set(Some(key));
-        self.preview_card.popup();
-    }
-
-    fn let_go_of_key(&self, key: usize) {
-        if let Some(placed) = self.placed.borrow().get(key) {
-            mark(&placed.button, "pressed", false);
-        }
-        if self.previewed.get() == Some(key) {
-            self.previewed.set(None);
-            self.preview_card.popdown();
+        if self.previewed == Some(key) {
+            self.previewed = None;
         }
     }
 
-    fn held_long(self: &Rc<Self>, sequence: Option<&gdk::EventSequence>) {
-        let key = {
-            let mut presses = self.presses.borrow_mut();
-            let Some(press) = presses
-                .iter_mut()
-                .find(|press| press.sequence.as_ref() == sequence && !press.done)
-            else {
-                return;
-            };
-            press.held = None;
-            press.done = true;
-            press.offering = true;
-            press.key
+    pub(super) fn held_long(&mut self, id: u64) {
+        let Some(press) = self
+            .presses
+            .iter_mut()
+            .find(|press| press.id == id && !press.done)
+        else {
+            return;
         };
-        let Some(key) = key else {
+        press.held = None;
+        press.done = true;
+        press.offering = true;
+        let Some(key) = press.key else {
             return;
         };
         self.let_go_of_key(key);
-        let Some((offers, digit, bounds)) = self.placed.borrow().get(key).and_then(|placed| {
-            Some((
-                placed.key.offers(),
-                placed.key.digit.is_some(),
-                placed.button.compute_bounds(&self.grid)?,
-            ))
-        }) else {
-            return;
-        };
-        let row = gtk::Box::builder()
-            .css_classes(["accents", "keyboard-card-face"])
-            .build();
-        // Taking no grab, which would end the finger still holding the
-        // letter; the keys put it away as another finger comes down.
-        let popover = gtk::Popover::builder()
-            .child(&row)
-            .has_arrow(false)
-            .autohide(false)
-            .position(gtk::PositionType::Top)
-            .pointing_to(&super::rectangle(&bounds))
-            .css_classes(["accents", "keyboard-card"])
-            .build();
-        popover.set_parent(&self.grid);
         let upper = self.upper();
-        let mut choices = Vec::new();
-        for accent in offers {
-            let text = if upper {
-                accent.to_uppercase()
-            } else {
-                accent.to_owned()
-            };
-            let choice = gtk::Button::builder()
-                .label(&text)
-                .css_classes(["key"])
-                .focusable(false)
-                .build();
-            let (weak, tapped) = (Rc::downgrade(self), text.clone());
-            choice.connect_clicked(move |_| {
-                if let Some(keys) = weak.upgrade() {
-                    keys.put_accents_away();
-                    keys.type_text(&tapped);
+        let placed = &self.grid.keys[key].key;
+        let choices = placed
+            .offers()
+            .into_iter()
+            .map(|accent| {
+                if upper {
+                    accent.to_uppercase()
+                } else {
+                    accent.to_owned()
                 }
-            });
-            row.append(&choice);
-            choices.push((choice, text));
-        }
-        let weak = Rc::downgrade(self);
-        popover.connect_closed(move |popover| {
-            popover.unparent();
-            // Closed with the keys, as their page turns.
-            if let Some(keys) = weak.upgrade() {
-                let mut offered = keys.offered.borrow_mut();
-                if offered
-                    .as_ref()
-                    .is_some_and(|offered| offered.popover == *popover)
-                {
-                    offered.take();
-                }
-            }
-        });
-        self.put_accents_away();
-        popover.popup();
-        Glass::shared().make(&row, Corners::Radius(16), Tier::Menu);
-        let first = digit.then_some(0);
-        if let Some((choice, _)) = first.and_then(|first| choices.get(first)) {
-            mark(choice, "pressed", true);
-        }
-        self.offered.replace(Some(Offered {
-            popover,
+            })
+            .collect();
+        let first = placed.digit.is_some().then_some(0);
+        self.offered = Some(Offered {
+            key,
             choices,
             picked: first,
             first,
-        }));
+            placed: None,
+        });
     }
 
-    fn slide_over_accents(&self, from: (f64, f64), at: (f64, f64)) {
-        let mut offered = self.offered.borrow_mut();
-        let Some(offered) = offered.as_mut() else {
-            return;
-        };
+    fn slide_over_accents(&mut self, from: (f32, f32), at: (f32, f32)) {
         let slid = (at.0 - from.0).hypot(at.1 - from.1) > NEAR;
         let picked = if slid {
-            offered.choice_at(at)
+            self.accent_at(at)
         } else {
-            offered.first
+            self.offered.as_ref().and_then(|offered| offered.first)
         };
-        if picked == offered.picked {
-            return;
-        }
-        for (index, (choice, _)) in offered.choices.iter().enumerate() {
-            mark(choice, "pressed", Some(index) == picked);
-        }
-        offered.picked = picked;
-    }
-
-    fn type_picked_accent(self: &Rc<Self>) {
-        let text = self.offered.borrow().as_ref().and_then(|offered| {
-            let (_, text) = offered.choices.get(offered.picked?)?;
-            Some(text.clone())
-        });
-        if let Some(text) = text {
-            self.put_accents_away();
-            self.type_text(&text);
+        if let Some(offered) = &mut self.offered {
+            offered.picked = picked;
         }
     }
 
-    pub(super) fn put_accents_away(&self) -> bool {
-        let Some(offered) = self.offered.take() else {
-            return false;
-        };
-        offered.popover.popdown();
-        true
-    }
-}
-
-impl Offered {
-    fn choice_at(&self, at: (f64, f64)) -> Option<usize> {
-        let popup = self
-            .popover
-            .native()?
-            .surface()?
-            .downcast::<gdk::Popup>()
-            .ok()?;
-        let (dx, dy) = self.popover.surface_transform();
-        let left = f64::from(popup.position_x()) + dx;
-        let top = f64::from(popup.position_y()) + dy;
-        self.choices
-            .iter()
-            .enumerate()
-            .filter_map(|(index, (choice, _))| {
-                let bounds = choice.compute_bounds(&self.popover)?;
-                let bottom = top + f64::from(bounds.y() + bounds.height());
-                if at.1 > bottom + f64::from(bounds.height()) {
-                    return None;
-                }
-                let from = left + f64::from(bounds.x());
-                let to = from + f64::from(bounds.width());
-                Some((index, (from - at.0).max(at.0 - to).max(0.0)))
+    fn accent_at(&self, (x, y): (f32, f32)) -> Option<usize> {
+        let offered = self.offered.as_ref()?;
+        let placed = offered.placed?;
+        let (key_x, key_y, _, _) = self.key_place(offered.key)?;
+        let (left, top) = (key_x + placed.x, key_y + placed.y);
+        let (width, height) = ACCENT;
+        let bottom = top + CARD_PADDING + ACCENT_MARGIN + height;
+        if y > bottom + height {
+            return None;
+        }
+        (0..offered.choices.len())
+            .map(|index| {
+                let from = left
+                    + CARD_PADDING
+                    + ACCENT_MARGIN
+                    + index as f32 * (width + 2.0 * ACCENT_MARGIN);
+                (index, (from - x).max(x - from - width).max(0.0))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(index, _)| index)
     }
+
+    fn type_picked_accent(&mut self) {
+        if let Some(picked) = self.offered.as_ref().and_then(|offered| offered.picked) {
+            self.type_accent(picked);
+        }
+    }
+
+    pub(super) fn type_accent(&mut self, index: usize) {
+        let Some(text) = self
+            .offered
+            .take()
+            .and_then(|offered| offered.choices.into_iter().nth(index))
+        else {
+            return;
+        };
+        self.type_text(&text);
+    }
+
+    pub(super) fn put_accents_away(&mut self) -> bool {
+        self.offered.take().is_some()
+    }
+
+    pub(super) fn previewing(
+        &self,
+        style: &Style,
+        index: usize,
+        key: View<Message>,
+        text: String,
+    ) -> View<Message> {
+        let Some((_, _, width, height)) = self.key_place(index) else {
+            return key;
+        };
+        // As wide as the key and a little more, as tall as it again, its
+        // bottom half way down the key.
+        let preview = label(text)
+            .font(look::font(30))
+            .align(Align::Center, Align::Center)
+            .least((width * 1.25).max(48.0).round(), (height * 1.4).round())
+            .part(style, Tier::Menu)
+            .radius(look::CARD_RADIUS);
+        key.popover(Side::Top, preview)
+            .popover_offset(0.0, (height / 2.0).round())
+            .passive_popover()
+    }
 }
 
-fn primary(event: &gdk::Event) -> bool {
-    event
-        .downcast_ref::<gdk::ButtonEvent>()
-        .is_some_and(|button| button.button() == gdk::BUTTON_PRIMARY)
+pub(super) fn offering(style: &Style, key: View<Message>, offered: &Offered) -> View<Message> {
+    let choices = offered.choices.iter().enumerate().map(|(index, text)| {
+        let choice = label(text.clone())
+            .font(look::font(20))
+            .align(Align::Center, Align::Center)
+            .least(ACCENT.0, ACCENT.1)
+            .margin(Sides::all(ACCENT_MARGIN))
+            .radius(look::KEY_RADIUS);
+        let choice = if offered.picked == Some(index) {
+            choice.held_control(style, true, true)
+        } else {
+            choice.control(style, true)
+        };
+        choice.on_press(Message::Accent(index))
+    });
+    let card = row([row(choices).margin(Sides::all(CARD_PADDING))])
+        .part(style, Tier::Menu)
+        .radius(look::CARD_RADIUS);
+    key.popover(Side::Top, card)
+        .on_popover_placed(Message::AccentsPlaced)
+}
+
+impl super::Grid {
+    fn holds(&self, key: Option<usize>) -> bool {
+        key.and_then(|key| self.keys.get(key))
+            .is_some_and(|placed| holds(&placed.key.action))
+    }
+}
+
+pub(super) fn previewed(key: &Key, upper: bool) -> Option<String> {
+    match &key.action {
+        Action::Text { plain, shifted } => Some(if upper { shifted } else { plain }.clone()),
+        _ => None,
+    }
 }

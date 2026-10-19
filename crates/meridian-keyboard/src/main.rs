@@ -9,35 +9,24 @@ mod keys;
 mod layout;
 mod seat;
 
-use std::{cell::RefCell, rc::Rc};
-
-use adw::prelude::*;
-
 fn main() -> glib::ExitCode {
     log();
     meridian_i18n::init();
-    gio::resources_register_include!("keyboard.gresource").expect("the resources are built in");
-    let application = adw::Application::builder()
-        .application_id("org.meridian.Keyboard")
-        .build();
-    let started: Rc<RefCell<Option<Rc<keys::Keys>>>> = Rc::default();
-    application.connect_activate(move |application| {
-        if started.borrow().is_some() {
-            return;
+    let Some(seat) = seat::Seat::connect() else {
+        return glib::ExitCode::FAILURE;
+    };
+    let display = match meridian_toolkit::Display::connect() {
+        Ok(display) => display,
+        Err(error) => {
+            tracing::error!("{error}");
+            return glib::ExitCode::FAILURE;
         }
-        if !gtk4_layer_shell::is_supported() {
-            tracing::warn!("the compositor does not support wlr-layer-shell");
-            return;
-        }
-        let Some(seat) = seat::Seat::connect() else {
-            return;
-        };
-        std::mem::forget(application.hold());
-        meridian_motion::add_timed_style(include_str!("style.css"));
-        started.replace(Some(keys::Keys::new(application, seat)));
-        meridian_watchdog::ready();
-    });
-    application.run_with_args::<&str>(&[])
+    };
+    let _keys =
+        meridian_toolkit::App::new(&display, |sender| keys::Keys::new(&display, seat, sender));
+    meridian_watchdog::ready();
+    display.run();
+    glib::ExitCode::FAILURE
 }
 
 fn log() {

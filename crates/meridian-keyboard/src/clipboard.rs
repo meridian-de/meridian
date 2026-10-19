@@ -2,158 +2,132 @@
 //! each entry typed as it is tapped; along the bottom a key back to the
 //! letters, a button forgetting them all and Backspace.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    rc::Rc,
+};
 
-use adw::prelude::*;
 use meridian_i18n::gettext;
+use meridian_toolkit::{
+    Align, Axis, Sender, Sides, View, column, empty, grid, label, overlay, scroll, style::Style,
+};
+
+use crate::keys::{KEY_MARGIN, KEY_RADIUS, Message, font};
 
 const SHELL: &str = "org.meridian.Shell";
 const PATH: &str = "/org/meridian/Shell/ClipboardHistory";
 const INTERFACE: &str = "org.meridian.ClipboardHistory";
 const SHOWN_CHARS: usize = 300;
-
-type Picked = Rc<dyn Fn(&str)>;
+const SHOWN_LINES: usize = 2;
+const ENTRY_HEIGHT: f32 = 44.0;
+const ENTRY_PADDING: Sides = Sides {
+    top: 8.0,
+    right: 12.0,
+    bottom: 8.0,
+    left: 12.0,
+};
 
 pub struct ClipboardPage {
-    pub widget: gtk::Box,
-    bar: gtk::Grid,
-    rows: gtk::Box,
-    empty: gtk::Label,
-    picked: Picked,
-    heard: RefCell<Option<gio::SignalSubscription>>,
+    /// What the history holds, as last read.
+    pub entries: Vec<String>,
+    sender: Sender<Message>,
+    bus: Rc<OnceCell<gio::DBusConnection>>,
+    heard: Rc<RefCell<Option<gio::SignalSubscription>>>,
 }
 
 impl ClipboardPage {
-    /// The page, `first` and `last` at the ends of its bottom row, typing
-    /// the entry tapped through `picked`.
-    pub fn new(
-        first: &gtk::Widget,
-        last: &gtk::Widget,
-        picked: impl Fn(&str) + 'static,
-    ) -> Rc<Self> {
-        let rows = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .css_classes(["clipboard-entries"])
-            .build();
-        let empty = gtk::Label::builder()
-            .label(gettext("Nothing copied yet"))
-            .css_classes(["clipboard-empty"])
-            .vexpand(true)
-            .build();
-        let scrolled = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .vexpand(true)
-            .child(&rows)
-            .build();
-        let clear = gtk::Button::builder()
-            .label(gettext("Clear All"))
-            .css_classes(["key", "function"])
-            .focusable(false)
-            .build();
-        clear.connect_clicked(|_| clear_history());
-        // Its ends as wide as the keys they are.
-        let bar = gtk::Grid::builder()
-            .column_homogeneous(true)
-            .row_homogeneous(true)
-            .build();
-        bar.attach(first, 0, 0, 3, 1);
-        bar.attach(&clear, 3, 0, 6, 1);
-        bar.attach(&gtk::Box::builder().can_target(false).build(), 9, 0, 14, 1);
-        bar.attach(last, 23, 0, 3, 1);
-        let widget = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .css_classes(["clipboard-page"])
-            .build();
-        widget.append(&scrolled);
-        widget.append(&empty);
-        widget.append(&bar);
-        Rc::new(Self {
-            widget,
-            bar,
-            rows,
-            empty,
-            picked: Rc::new(picked),
-            heard: RefCell::default(),
-        })
+    /// The page, telling the entries it reads through `sender`.
+    pub fn new(sender: Sender<Message>) -> Self {
+        Self {
+            entries: Vec::new(),
+            sender,
+            bus: Rc::default(),
+            heard: Rc::default(),
+        }
     }
 
-    /// Has the row along the bottom as tall as a row of keys, `row`.
-    pub fn fit(&self, row: i32) {
-        self.bar.set_height_request(row);
-    }
-
-    /// Fills the page with the entries, and again as they change.
-    pub fn show(self: &Rc<Self>) {
-        let page = Rc::downgrade(self);
+    /// Reads the entries anew, and hears the history change from now on.
+    pub fn show(&self) {
+        let (sender, bus, heard) = (
+            self.sender.clone(),
+            Rc::clone(&self.bus),
+            Rc::clone(&self.heard),
+        );
         glib::spawn_future_local(async move {
-            let Some(bus) = session_bus().await else {
+            if bus.get().is_none() {
+                let Some(connected) = session_bus().await else {
+                    return;
+                };
+                bus.get_or_init(|| connected);
+            }
+            let Some(bus) = bus.get() else {
                 return;
             };
-            let Some(page) = page.upgrade() else {
-                return;
-            };
-            page.hear_changes(&bus);
-            let entries = entries(&bus).await;
-            page.fill(&entries);
+            if heard.borrow().is_none() {
+                let told = sender.clone();
+                let subscription = bus.subscribe_to_signal(
+                    Some(SHELL),
+                    Some(INTERFACE),
+                    Some("Changed"),
+                    Some(PATH),
+                    None,
+                    gio::DBusSignalFlags::NONE,
+                    move |_| told.send(Message::ClipboardChanged),
+                );
+                heard.replace(Some(subscription));
+            }
+            sender.send(Message::Entries(entries(bus).await));
         });
     }
 
-    fn hear_changes(self: &Rc<Self>, bus: &gio::DBusConnection) {
-        if self.heard.borrow().is_some() {
-            return;
-        }
-        let (page, asked) = (Rc::downgrade(self), bus.clone());
-        let subscription = bus.subscribe_to_signal(
-            Some(SHELL),
-            Some(INTERFACE),
-            Some("Changed"),
-            Some(PATH),
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |_| {
-                let (page, bus) = (page.clone(), asked.clone());
-                glib::spawn_future_local(async move {
-                    let entries = entries(&bus).await;
-                    if let Some(page) = page.upgrade()
-                        && page.widget.is_mapped()
-                    {
-                        page.fill(&entries);
-                    }
-                });
-            },
-        );
-        self.heard.replace(Some(subscription));
-    }
-
-    fn fill(&self, entries: &[String]) {
-        while let Some(child) = self.rows.first_child() {
-            self.rows.remove(&child);
-        }
-        for text in entries {
-            let shown: String = text.trim().chars().take(SHOWN_CHARS).collect();
-            let label = gtk::Label::builder()
-                .label(shown)
-                .xalign(0.0)
-                .wrap(true)
-                .wrap_mode(gtk::pango::WrapMode::WordChar)
-                .lines(2)
-                .ellipsize(gtk::pango::EllipsizeMode::End)
-                .build();
-            let entry = gtk::Button::builder()
-                .child(&label)
-                .css_classes(["key", "clipboard-entry"])
-                .focusable(false)
-                .build();
-            let (picked, text) = (Rc::clone(&self.picked), text.clone());
-            entry.connect_clicked(move |_| picked(&text));
-            self.rows.append(&entry);
-        }
-        let empty = entries.is_empty();
-        self.rows.set_visible(!empty);
-        if let Some(scrolled) = self.rows.ancestor(gtk::ScrolledWindow::static_type()) {
-            scrolled.set_visible(!empty);
-        }
-        self.empty.set_visible(empty);
+    /// The page, `row` the height of a row of keys, `first` and `last` at
+    /// the ends of its bottom row.
+    pub fn view(
+        &self,
+        style: &Style,
+        row_height: f32,
+        first: View<Message>,
+        last: View<Message>,
+    ) -> View<Message> {
+        let place = if self.entries.is_empty() {
+            label(gettext("Nothing copied yet"))
+                .opacity(0.6)
+                .align(Align::Center, Align::Center)
+                .expand(true, true)
+        } else {
+            let entries = self.entries.iter().map(|text| {
+                let shown: String = text.trim().chars().take(SHOWN_CHARS).collect();
+                overlay([label(shown)
+                    .font(font(15))
+                    .lines(SHOWN_LINES)
+                    .ellipsize()
+                    .margin(ENTRY_PADDING)
+                    .align(Align::Fill, Align::Center)])
+                .least(0.0, ENTRY_HEIGHT)
+                .margin(Sides::all(KEY_MARGIN))
+                .radius(KEY_RADIUS)
+                .control(style, true)
+                .on_press(Message::Paste(text.clone()))
+            });
+            scroll(Axis::Down, column(entries)).expand(true, true)
+        };
+        let clear = overlay([label(gettext("Clear All"))
+            .font(font(15))
+            .align(Align::Center, Align::Center)])
+        .margin(Sides::all(KEY_MARGIN))
+        .radius(KEY_RADIUS)
+        .control(style, true)
+        .on_press(Message::ClearClipboard);
+        // Its ends as wide as the keys they are.
+        let bar = grid([
+            first.cell(0, 0, 3, 1),
+            clear.cell(3, 0, 6, 1),
+            empty().cell(9, 0, 14, 1),
+            last.cell(23, 0, 3, 1),
+        ])
+        .grid_homogeneous(true, true)
+        .least(0.0, row_height);
+        column([place, bar])
     }
 }
 
@@ -189,7 +163,7 @@ async fn entries(bus: &gio::DBusConnection) -> Vec<String> {
     }
 }
 
-fn clear_history() {
+pub fn clear_history() {
     glib::spawn_future_local(async {
         let Some(bus) = session_bus().await else {
             return;
