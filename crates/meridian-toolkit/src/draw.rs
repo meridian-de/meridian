@@ -506,6 +506,16 @@ fn background(look: &Look, touched: Touched, place: Place, foreground: Color) ->
 
 #[cfg(test)]
 pub(crate) fn drawn<M>(view: crate::View<M>, width: f32, height: f32) -> Node<M> {
+    sent(view, width, height).0
+}
+
+#[cfg(test)]
+pub(crate) fn drawn_edits<M>(view: crate::View<M>, width: f32, height: f32) -> Vec<Edit> {
+    sent(view, width, height).1
+}
+
+#[cfg(test)]
+fn sent<M>(view: crate::View<M>, width: f32, height: f32) -> (Node<M>, Vec<Edit>) {
     struct Unnamed;
     impl Fonts for Unnamed {
         fn font(&mut self, _: &Path, _: u32, _: &[i16]) -> Option<FontId> {
@@ -521,16 +531,17 @@ pub(crate) fn drawn<M>(view: crate::View<M>, width: f32, height: f32) -> Node<M>
         height,
     };
     node.allocate(place, &mut typesetter);
+    let mut edits = Vec::new();
     Drawing {
         typesetter: &mut typesetter,
         fonts: &mut Unnamed,
         ids: &mut Ids::default(),
-        edits: &mut Vec::new(),
+        edits: &mut edits,
         signals: [[0.0; 4]; 3],
         foreground: [0.0, 0.0, 0.0, 1.0],
     }
     .node(&mut node, None);
-    node
+    (node, edits)
 }
 
 #[cfg(test)]
