@@ -6,8 +6,8 @@ use meridian_testing::{
 use meridian_toolkit::{
     Anchor, App, BoxShadow, Component, Display, Drag, DragPhase, KeyboardInteractivity, Layer,
     LayerOptions, Output, Placed, Secret, Sender, Side, Spring, Surface, Timer, canvas::Point,
-    column, empty, entry, grid, label, layer, lazy_grid, row, scroll, secret_entry, stack,
-    style::Style,
+    column, empty, entry, grid, label, layer, lazy_grid, overlay, picture, row, scroll,
+    secret_entry, stack, style::Style,
 };
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -842,6 +842,91 @@ fn a_surface_moved_by_its_margins_alone_goes_there() {
             run_until("the square", || shows(20, 20));
             app.sender().send(100);
             run_until("the square moved", || shows(120, 20) && !shows(20, 20));
+        })
+        .unwrap();
+}
+
+fn write_png(path: &std::path::Path, width: u32, height: u32, pixel: impl Fn(u32) -> [u8; 4]) {
+    let file = std::fs::File::create(path).expect("a file for the picture");
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let pixels: Vec<u8> = (0..height)
+        .flat_map(|_| (0..width).flat_map(&pixel))
+        .collect();
+    encoder
+        .write_header()
+        .and_then(|mut writer| writer.write_image_data(&pixels))
+        .expect("the picture written");
+}
+
+struct Pictured {
+    path: std::path::PathBuf,
+}
+
+impl Component for Pictured {
+    type Message = std::path::PathBuf;
+
+    fn update(&mut self, path: std::path::PathBuf) {
+        self.path = path;
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<std::path::PathBuf>> {
+        vec![layer(
+            "pictured",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            overlay([
+                empty().least(100.0, 100.0).fill(WHITE),
+                picture(&self.path).radius(50.0),
+            ]),
+        )]
+    }
+}
+
+#[test]
+fn a_picture_read_from_a_file_covers_its_place_cut_round() {
+    let folder = tempfile::tempdir().unwrap();
+    let halves = folder.path().join("halves.png");
+    // Red on the left, blue on the right: the middle square of it shows.
+    write_png(&halves, 200, 100, |x| {
+        if x < 100 {
+            [0xFF, 0, 0, 0xFF]
+        } else {
+            [0, 0, 0xFF, 0xFF]
+        }
+    });
+    let green = folder.path().join("green.png");
+    write_png(&green, 10, 10, |_| [0, 0xFF, 0, 0xFF]);
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Pictured {
+                path: halves.clone(),
+            });
+            let pixel = |x, y| compositor.screenshot().pixel(x, y);
+            run_until("the picture", || {
+                pixel(25, 50) == [0xFF, 0, 0] && pixel(75, 50) == [0, 0, 0xFF]
+            });
+            assert_eq!(pixel(3, 3), [0xFF; 3], "a corner cut off");
+            assert_eq!(
+                pixel(1, 50),
+                [0xFF, 0, 0],
+                "the circle reaching the left edge"
+            );
+            app.sender().send(green);
+            run_until("the other picture", || pixel(50, 50) == [0, 0xFF, 0]);
+            app.sender().send(folder.path().join("missing.png"));
+            run_until("no picture", || pixel(50, 50) == [0xFF; 3]);
+            app.sender().send(halves.clone());
+            run_until("the first picture again", || pixel(25, 50) == [0xFF, 0, 0]);
         })
         .unwrap();
 }

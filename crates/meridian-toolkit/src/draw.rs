@@ -6,7 +6,7 @@ use std::{num::NonZeroU32, path::Path};
 
 use meridian_canvas::{
     Animation, Border, Channel, Clip, Color, Curve, Edit, FontId, Glass, Glyph, Group, Icon,
-    NodeData, NodeId, Point, Rect, Rectangle, Shadow, Text,
+    Image, ImageId, NodeData, NodeId, Point, Rect, Rectangle, Shadow, Text,
 };
 use meridian_motion::Spring;
 use meridian_style::alpha;
@@ -20,6 +20,10 @@ use crate::{
 
 pub(crate) trait Fonts {
     fn font(&mut self, path: &Path, index: u32, coords: &[i16]) -> Option<FontId>;
+}
+
+pub(crate) trait Pictures {
+    fn picture(&mut self, path: &Path) -> Option<(ImageId, (u32, u32))>;
 }
 
 #[derive(Debug, Default)]
@@ -81,6 +85,7 @@ const DIMMED: f32 = 0.55;
 pub(crate) struct Drawing<'a> {
     pub(crate) typesetter: &'a mut Typesetter,
     pub(crate) fonts: &'a mut dyn Fonts,
+    pub(crate) pictures: &'a mut dyn Pictures,
     pub(crate) ids: &'a mut Ids,
     pub(crate) edits: &'a mut Vec<Edit>,
     pub(crate) signals: [Color; 3],
@@ -214,11 +219,17 @@ impl Drawing<'_> {
             width: place.width,
             height: place.height,
         };
+        let grown = 1.0 - look.scale;
         let mut group = NodeData::Group(Group {
             translation: Point {
-                x: place.x + look.offset.x,
-                y: place.y + look.offset.y,
+                x: place.x + look.offset.x + grown * place.width / 2.0,
+                y: place.y + look.offset.y + grown * place.height / 2.0,
             },
+            scale: Point {
+                x: look.scale,
+                y: look.scale,
+            },
+            filter: look.filter,
             opacity: look.opacity,
             clip: (look.clip || matches!(node.shown, Shown::Scroll(_) | Shown::Entry(_)))
                 .then_some(Clip {
@@ -226,7 +237,6 @@ impl Drawing<'_> {
                     radii: look.radii,
                 }),
             shadows: look.drop_shadows.clone(),
-            ..Group::default()
         });
         let faded = match fade {
             None => false,
@@ -324,6 +334,25 @@ impl Drawing<'_> {
         let typing = node.touched.typing;
         let content = match &mut node.shown {
             Shown::Entry(field) => self.field(field, typing, place),
+            Shown::Picture(path) => self
+                .pictures
+                .picture(path)
+                .filter(|_| place.width > 0.0 && place.height > 0.0)
+                .map(|(image, size)| {
+                    NodeData::Image(Image {
+                        rect: Rect {
+                            x: 0.0,
+                            y: 0.0,
+                            width: place.width,
+                            height: place.height,
+                        },
+                        image,
+                        source: Some(covered(size, place)),
+                        radii: node.look.radii,
+                    })
+                })
+                .into_iter()
+                .collect(),
             Shown::Label(text) => self.text(text, place),
             Shown::Icon(icon) => vec![NodeData::Icon(Icon {
                 rect: Rect {
@@ -552,6 +581,18 @@ impl Drawing<'_> {
     }
 }
 
+fn covered((width, height): (u32, u32), place: Place) -> Rect {
+    let (width, height) = (width as f32, height as f32);
+    let scale = (place.width / width).max(place.height / height);
+    let (shown_width, shown_height) = (place.width / scale, place.height / scale);
+    Rect {
+        x: (width - shown_width) / 2.0,
+        y: (height - shown_height) / 2.0,
+        width: shown_width,
+        height: shown_height,
+    }
+}
+
 fn background(look: &Look, touched: Touched, place: Place, foreground: Color) -> Option<Rectangle> {
     let fill = [
         (touched.pressed, look.pressed),
@@ -590,6 +631,16 @@ pub(crate) fn drawn_edits<M>(view: crate::View<M>, width: f32, height: f32) -> V
 }
 
 #[cfg(test)]
+struct Framed;
+
+#[cfg(test)]
+impl Pictures for Framed {
+    fn picture(&mut self, _: &Path) -> Option<(ImageId, (u32, u32))> {
+        Some((ImageId(5), (400, 200)))
+    }
+}
+
+#[cfg(test)]
 fn sent<M>(view: crate::View<M>, width: f32, height: f32) -> (Node<M>, Vec<Edit>) {
     struct Unnamed;
     impl Fonts for Unnamed {
@@ -610,6 +661,7 @@ fn sent<M>(view: crate::View<M>, width: f32, height: f32) -> (Node<M>, Vec<Edit>
     Drawing {
         typesetter: &mut typesetter,
         fonts: &mut Unnamed,
+        pictures: &mut Framed,
         ids: &mut Ids::default(),
         edits: &mut edits,
         signals: [[0.0; 4]; 3],
@@ -627,7 +679,8 @@ mod tests {
     use std::path::Path;
 
     use meridian_canvas::{
-        Animation, Channel, Color, Contrast, Edit, FontId, NodeData, NodeId, Point, Tree,
+        Animation, Channel, Color, Contrast, Edit, Filter, FontId, ImageId, NodeData, NodeId,
+        Point, Rect, Tree,
     };
     use meridian_motion::Spring;
     use meridian_text::Typesetter;
@@ -635,7 +688,9 @@ mod tests {
     use super::{Drawing, Fonts, Ids};
     use crate::{
         tree::{Node, Place, Shown},
-        view::{BoxShadow, Glass, Paint, View, column, empty, entry, icon, label, row, stack},
+        view::{
+            BoxShadow, Glass, Paint, View, column, empty, entry, icon, label, picture, row, stack,
+        },
     };
 
     const SIGNALS: [Color; 3] = [
@@ -692,6 +747,7 @@ mod tests {
             let mut drawing = Drawing {
                 typesetter: &mut self.typesetter,
                 fonts: &mut self.fonts,
+                pictures: &mut super::Framed,
                 ids: &mut self.ids,
                 edits: &mut edits,
                 signals: SIGNALS,
@@ -799,6 +855,72 @@ mod tests {
         assert_eq!(
             root_children(&canvas, &edits),
             ["glass", "rectangle", "shadow"]
+        );
+    }
+
+    #[test]
+    fn a_picture_covers_its_place_cut_evenly_and_round() {
+        let filter = Filter {
+            blur: 4.0,
+            brightness: 0.8,
+            saturation: 1.0,
+        };
+        let view = row([picture("/a.png")
+            .least(50.0, 100.0)
+            .radius(25.0)
+            .scale(0.5)
+            .filter(filter)
+            .key(1)]);
+        let mut canvas = Canvas::new(view);
+        let edits = canvas.draw(None);
+        let image = edits.iter().find_map(|edit| match edit {
+            Edit::Node {
+                node: NodeData::Image(image),
+                ..
+            } => Some(image),
+            _ => None,
+        });
+        let image = image.expect("an image node");
+        assert_eq!(image.image, ImageId(5));
+        assert_eq!(
+            image.rect,
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 50.0,
+                height: 100.0
+            }
+        );
+        // 400 by 200 pixels at half their size: 100 by 200 of them shown.
+        assert_eq!(
+            image.source,
+            Some(Rect {
+                x: 150.0,
+                y: 0.0,
+                width: 100.0,
+                height: 200.0
+            })
+        );
+        assert_eq!(image.radii, [25.0; 4]);
+        let pictured = &canvas.root.children[0];
+        let drawn = pictured.sent.group.as_ref().map(|(id, _)| *id);
+        let group = edits.iter().find_map(|edit| match edit {
+            Edit::Node {
+                id,
+                node: NodeData::Group(group),
+            } if Some(*id) == drawn => Some(group),
+            _ => None,
+        });
+        let group = group.expect("the picture's group");
+        assert_eq!(group.filter, Some(filter));
+        assert_eq!(group.scale, Point { x: 0.5, y: 0.5 });
+        let x = pictured.place.x;
+        assert_eq!(
+            group.translation,
+            Point {
+                x: x + 12.5,
+                y: 25.0
+            }
         );
     }
 

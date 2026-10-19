@@ -4,10 +4,11 @@
 
 use std::{
     hash::{BuildHasher, Hash},
+    path::PathBuf,
     rc::Rc,
 };
 
-use meridian_canvas::{Color, Contrast, DropShadow, Point};
+use meridian_canvas::{Color, Contrast, DropShadow, Filter, Point};
 use meridian_motion::Spring;
 pub use xkbcommon::xkb::Keysym;
 
@@ -160,7 +161,9 @@ pub(crate) struct Look {
     pub(crate) box_shadow: Option<BoxShadow>,
     pub(crate) drop_shadows: Vec<DropShadow>,
     pub(crate) clip: bool,
+    pub(crate) filter: Option<Filter>,
     pub(crate) offset: Point,
+    pub(crate) scale: f32,
     pub(crate) spring: Option<Spring>,
 }
 
@@ -178,7 +181,9 @@ impl Default for Look {
             box_shadow: None,
             drop_shadows: Vec::new(),
             clip: false,
+            filter: None,
             offset: Point::default(),
+            scale: 1.0,
             spring: None,
         }
     }
@@ -239,6 +244,7 @@ pub(crate) enum Kind<M> {
     LazyGrid(LazyGrid<M>),
     Label(Label),
     Icon(Icon),
+    Picture(PathBuf),
     Entry(Entry),
     Empty,
 }
@@ -539,6 +545,12 @@ pub fn icon<M>(name: impl Into<String>, size: f32) -> View<M> {
         size,
         color: None,
     }))
+}
+
+/// The picture in the file at `path`, covering the room it is given,
+/// what is left over cut off evenly; nothing until it is read.
+pub fn picture<M>(path: impl Into<PathBuf>) -> View<M> {
+    view(Kind::Picture(path.into()))
 }
 
 /// Nothing, taking only the room it is given at least.
@@ -900,6 +912,20 @@ impl<M> View<M> {
     #[must_use]
     pub fn offset(mut self, x: f32, y: f32) -> Self {
         self.look.offset = Point { x, y };
+        self
+    }
+
+    /// Draws it `scale` times as large as it is laid out, about its center.
+    #[must_use]
+    pub fn scale(mut self, scale: f32) -> Self {
+        self.look.scale = scale;
+        self
+    }
+
+    /// Blurs, darkens or grays what is in it, as one picture.
+    #[must_use]
+    pub fn filter(mut self, filter: Filter) -> Self {
+        self.look.filter = Some(filter);
         self
     }
 

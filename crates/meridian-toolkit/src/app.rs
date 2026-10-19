@@ -3,6 +3,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::HashSet,
     hash::Hash,
     rc::{Rc, Weak},
     time::{Duration, Instant},
@@ -17,6 +18,7 @@ use crate::{
     draw::{Drawing, Ids},
     focus::{Clip, Focus},
     input::Fingers,
+    picture,
     seat::Input,
     surface::{
         Anchor, Bounds, LayerOptions, LayerSurface, Parent, Placement, PopupSurface, Room, Showing,
@@ -192,6 +194,7 @@ struct Drawn {
     focus: Focus,
     text_input: TextInput,
     pasting: Option<NodeId>,
+    pictures: picture::Shown,
     popups: Vec<Popup>,
 }
 
@@ -585,9 +588,15 @@ impl Drawn {
         }
         {
             let mut fonts = display.shared().fonts.borrow_mut();
+            let mut pictures = display.shared().pictures.borrow_mut();
+            let mut asking = picture::Asking {
+                pictures: &mut pictures,
+                asked: HashSet::new(),
+            };
             let mut drawing = Drawing {
                 typesetter: &mut *typesetter,
                 fonts: &mut *fonts,
+                pictures: &mut asking,
                 ids: &mut self.ids,
                 edits: &mut edits,
                 signals: [style.success.color, style.warning.color, style.error.color],
@@ -603,6 +612,7 @@ impl Drawn {
                 edits.push(Edit::Root(Some(drawn)));
                 self.root = Some(drawn);
             }
+            self.pictures.drawn(display, asking);
         }
         if !edits.is_empty() || on.surface.pending() {
             on.surface.edit(&edits);

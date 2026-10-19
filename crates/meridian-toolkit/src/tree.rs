@@ -2,7 +2,7 @@
 //! and what it was sent to the compositor as, so that a new description
 //! changes only what differs.
 
-use std::{rc::Rc, time::Instant};
+use std::{path::PathBuf, rc::Rc, time::Instant};
 
 use meridian_canvas::{Curve, Motion, NodeData, NodeId};
 use meridian_motion::Spring;
@@ -48,6 +48,7 @@ pub(crate) enum Shown<M> {
     LazyGrid(Box<Lazy<M>>),
     Label(Box<Text>),
     Icon(Icon),
+    Picture(PathBuf),
     Entry(Box<Field>),
     Empty,
 }
@@ -100,6 +101,7 @@ impl<M> Shown<M> {
             (Self::Overlay, Self::Overlay)
             | (Self::Stack { .. }, Self::Stack { .. })
             | (Self::Entry(_), Self::Entry(_))
+            | (Self::Picture(_), Self::Picture(_))
             | (Self::Empty, Self::Empty) => true,
             _ => false,
         }
@@ -285,6 +287,7 @@ fn sort<M>(kind: &Kind<M>) -> u8 {
         Kind::Scroll(..) => 7,
         Kind::LazyGrid(_) => 8,
         Kind::Entry(_) => 9,
+        Kind::Picture(_) => 10,
     }
 }
 
@@ -301,6 +304,7 @@ impl<M> Node<M> {
             Shown::Scroll(_) => 7,
             Shown::LazyGrid(_) => 8,
             Shown::Entry(_) => 9,
+            Shown::Picture(_) => 10,
         }
     }
 
@@ -521,6 +525,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
             stack.children,
         ),
         Kind::Icon(icon) => (Shown::Icon(icon), Vec::new()),
+        Kind::Picture(path) => (Shown::Picture(path), Vec::new()),
         Kind::Scroll(axis, content) => (
             Shown::Scroll(Scrolled {
                 axis,

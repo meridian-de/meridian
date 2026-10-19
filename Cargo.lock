@@ -3174,14 +3174,18 @@ dependencies = [
 name = "meridian-toolkit"
 version = "0.1.0"
 dependencies = [
+ "gio",
  "glib",
  "glib-unix",
+ "glycin",
  "meridian-canvas",
  "meridian-motion",
  "meridian-style",
  "meridian-testing",
  "meridian-text",
+ "png",
  "rustix 1.1.5",
+ "tempfile",
  "thiserror",
  "tracing",
  "wayland-client",

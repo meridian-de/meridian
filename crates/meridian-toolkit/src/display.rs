@@ -20,6 +20,7 @@ use wayland_client::{
         wl_output::WlOutput,
         wl_registry::{self, WlRegistry},
         wl_seat::WlSeat,
+        wl_shm::WlShm,
     },
 };
 use wayland_protocols::{
@@ -32,6 +33,7 @@ use crate::{
     clipboard::Clipboard,
     draw,
     outputs::{Output, Outputs},
+    picture::Pictures,
     protocol::{
         meridian_canvas_font_v1::{self, MeridianCanvasFontV1},
         meridian_canvas_manager_v1::MeridianCanvasManagerV1,
@@ -62,6 +64,7 @@ pub(crate) struct Shared {
     pub(crate) handle: QueueHandle<Heard>,
     pub(crate) globals: Globals,
     pub(crate) fonts: RefCell<Fonts>,
+    pub(crate) pictures: RefCell<Pictures>,
     changed: RefCell<Vec<Box<dyn Fn()>>>,
     outputs_changed: RefCell<Vec<OutputsChanged>>,
     lost: Cell<bool>,
@@ -175,7 +178,14 @@ impl Display {
             handle: handle.clone(),
             made: HashMap::new(),
         };
-        let display = Self(Rc::new(Shared {
+        let shm: Option<WlShm> = globals.bind(&handle, 1..=1, ()).ok();
+        let display = Self(Rc::new_cyclic(|shared| Shared {
+            pictures: RefCell::new(Pictures::new(
+                bound.canvases.clone(),
+                shm,
+                handle.clone(),
+                shared.clone(),
+            )),
             connection,
             queue: RefCell::new(queue),
             heard: RefCell::new(heard),
