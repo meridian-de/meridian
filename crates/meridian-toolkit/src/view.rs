@@ -165,6 +165,7 @@ pub(crate) struct Look {
     pub(crate) offset: Point,
     pub(crate) scale: f32,
     pub(crate) spring: Option<Spring>,
+    pub(crate) refusals: u32,
 }
 
 impl Default for Look {
@@ -185,6 +186,7 @@ impl Default for Look {
             offset: Point::default(),
             scale: 1.0,
             spring: None,
+            refusals: 0,
         }
     }
 }
@@ -926,6 +928,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn scale(mut self, scale: f32) -> Self {
         self.look.scale = scale;
+        self
+    }
+
+    /// Shakes it as what is refused shakes each time `refusals` changes:
+    /// how often what it holds was refused. It shakes no more than it
+    /// moves when less motion is asked for.
+    #[must_use]
+    pub fn refused(mut self, refusals: u32) -> Self {
+        self.look.refusals = refusals;
         self
     }
 

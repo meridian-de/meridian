@@ -218,6 +218,7 @@ pub(crate) struct Sent {
     pub(crate) content: Vec<(NodeId, NodeData)>,
     pub(crate) ring: Option<(NodeId, NodeData)>,
     pub(crate) children: Vec<NodeId>,
+    pub(crate) refusals: u32,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

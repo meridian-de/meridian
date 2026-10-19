@@ -177,6 +177,23 @@ impl Drawing<'_> {
         true
     }
 
+    fn shake(&mut self, slot: &mut Slot, target: [f32; 4]) {
+        let Some((id, sent)) = slot.as_mut() else {
+            return;
+        };
+        #[expect(clippy::cast_possible_truncation, reason = "a dozen pixels")]
+        let swing = [meridian_motion::SWING as f32, 0.0, 0.0, 0.0];
+        self.edits.push(Edit::Animate(Animation {
+            node: *id,
+            channel: Channel::Translation,
+            target,
+            velocity: None,
+            curve: Curve::Shake { swing },
+            cookie: 0,
+        }));
+        sent.set_channel(Channel::Translation, target);
+    }
+
     fn fade(&mut self, slot: &mut Slot, opacity: f32, spring: Spring, cookie: u32) -> bool {
         let target = [opacity, 0.0, 0.0, 0.0];
         self.animate(slot, Channel::Opacity, target, curve(spring), cookie)
@@ -264,6 +281,13 @@ impl Drawing<'_> {
                 cookie,
             );
         }
+        if drawn
+            && node.sent.refusals != look.refusals
+            && let Some(target) = group.channel(Channel::Translation)
+        {
+            self.shake(&mut node.sent.group, target);
+        }
+        node.sent.refusals = look.refusals;
         let group = self.send_moving(&mut node.sent.group, group, spring);
         let mut children = Vec::new();
         self.own(node, &mut children);
@@ -688,8 +712,8 @@ mod tests {
     use std::path::Path;
 
     use meridian_canvas::{
-        Animation, Channel, Color, Contrast, Edit, Filter, FontId, ImageId, NodeData, NodeId,
-        Point, Rect, Tree,
+        Animation, Channel, Color, Contrast, Curve, Edit, Filter, FontId, ImageId, NodeData,
+        NodeId, Point, Rect, Tree,
     };
     use meridian_motion::Spring;
     use meridian_text::Typesetter;
@@ -1090,6 +1114,42 @@ mod tests {
             "{edits:?}"
         );
         assert_eq!(canvas.draw(None), []);
+    }
+
+    #[test]
+    fn a_view_refused_again_shakes_about_where_it_is_and_not_as_it_first_shows() {
+        let field = |refusals| empty().least(10.0, 10.0).offset(3.0, 4.0).refused(refusals);
+        let mut canvas = Canvas::new(field(2));
+        assert_eq!(animations(&canvas.draw(None)), []);
+        let edits = canvas.draw(Some(field(3)));
+        let shaken = group_of(&canvas.root);
+        assert!(
+            matches!(
+                &edits[..],
+                [Edit::Animate(Animation {
+                    node,
+                    channel: Channel::Translation,
+                    target: [3.0, 4.0, 0.0, 0.0],
+                    curve: Curve::Shake { swing: [-12.0, 0.0, 0.0, 0.0] },
+                    ..
+                })] if *node == shaken
+            ),
+            "{edits:?}"
+        );
+        assert_eq!(canvas.draw(Some(field(3))), []);
+        // Fading in as it first shows, it does not shake.
+        let pages = |shown| {
+            stack(shown, [empty().key(1), empty().key(2).refused(1)]).crossfade(Spring::SWIFT)
+        };
+        let mut canvas = Canvas::new(pages(1));
+        canvas.draw(None);
+        let faded = animations(&canvas.draw(Some(pages(2))));
+        assert!(
+            faded
+                .iter()
+                .all(|animation| animation.channel == Channel::Opacity),
+            "{faded:?}"
+        );
     }
 
     #[test]
