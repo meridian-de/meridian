@@ -1,0 +1,68 @@
+use std::num::NonZeroU32;
+
+use meridian_testing::{Session, wait_until};
+use meridian_toolkit::{
+    Anchor, Display, Layer, LayerOptions, LayerSurface,
+    canvas::{Edit, NodeData, NodeId, Rect, Rectangle},
+};
+
+fn run_until(what: &str, mut done: impl FnMut() -> bool) {
+    let context = glib::MainContext::ref_thread_default();
+    wait_until(what, || {
+        while context.iteration(false) {}
+        done()
+    });
+}
+
+#[test]
+fn a_layer_surface_shows_its_canvas() {
+    let session = Session::start();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(session.compositor().connect()).unwrap();
+            let surface = LayerSurface::new(
+                &display,
+                &LayerOptions {
+                    layer: Layer::Overlay,
+                    anchor: Anchor::Top | Anchor::Left,
+                    size: (120, 80),
+                    namespace: "test".to_owned(),
+                    ..LayerOptions::default()
+                },
+            );
+            run_until("configured", || surface.size().is_some());
+            assert_eq!(surface.size(), Some((120, 80)));
+            let id = NodeId(NonZeroU32::new(1).unwrap());
+            surface.edit(&[
+                Edit::Size {
+                    width: 120,
+                    height: 80,
+                },
+                Edit::Node {
+                    id,
+                    node: NodeData::Rectangle(Rectangle {
+                        rect: Rect {
+                            x: 0.0,
+                            y: 0.0,
+                            width: 120.0,
+                            height: 80.0,
+                        },
+                        radii: [0.0; 4],
+                        color: [1.0, 0.0, 0.0, 1.0],
+                        border: None,
+                    }),
+                },
+                Edit::Root(Some(id)),
+            ]);
+            run_until("the canvas shown", || {
+                session.compositor().screenshot().pixel(60, 40) == [0xFF, 0, 0]
+            });
+            drop(surface);
+            display.roundtrip();
+            run_until("the surface gone", || {
+                session.compositor().screenshot().pixel(60, 40) != [0xFF, 0, 0]
+            });
+        })
+        .unwrap();
+}

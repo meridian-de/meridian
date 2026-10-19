@@ -3144,6 +3144,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-toolkit"
+version = "0.1.0"
+dependencies = [
+ "glib",
+ "glib-unix",
+ "meridian-canvas",
+ "meridian-testing",
+ "meridian-text",
+ "thiserror",
+ "tracing",
+ "wayland-client",
+ "wayland-protocols-wlr",
+ "wayland-scanner",
+]
+
+[[package]]
 name = "meridian-typing"
 version = "0.1.0"
 dependencies = [
