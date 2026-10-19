@@ -71,6 +71,7 @@ pub(crate) struct Shared {
     outputs_changed: RefCell<Vec<OutputsChanged>>,
     caps_lock_changed: RefCell<Vec<CapsLockChanged>>,
     lost: Cell<bool>,
+    lost_told: RefCell<Vec<Box<dyn Fn()>>>,
     repeat: RefCell<Option<glib::Source>>,
 }
 
@@ -204,6 +205,7 @@ impl Display {
             outputs_changed: RefCell::default(),
             caps_lock_changed: RefCell::default(),
             lost: Cell::new(false),
+            lost_told: RefCell::default(),
             repeat: RefCell::default(),
         }));
         // The outputs' names and sizes, before anything is put on them.
@@ -254,6 +256,12 @@ impl Display {
 
     pub(crate) fn output(&self, name: &str) -> Option<WlOutput> {
         self.0.heard.borrow().outputs.named(name)
+    }
+
+    /// Calls `lost` once the compositor is gone, for a program that runs
+    /// the main context itself to end.
+    pub fn on_lost(&self, lost: impl Fn() + 'static) {
+        self.0.lost_told.borrow_mut().push(Box::new(lost));
     }
 
     /// Sends what was asked for.
@@ -314,6 +322,9 @@ impl Display {
                 if condition.intersects(glib::IOCondition::HUP | glib::IOCondition::ERR) {
                     tracing::error!("lost the compositor");
                     shared.lost.set(true);
+                    for lost in shared.lost_told.borrow().iter() {
+                        lost();
+                    }
                     return glib::ControlFlow::Break;
                 }
                 Self(shared).read();

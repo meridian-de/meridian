@@ -67,3 +67,22 @@ fn a_layer_surface_shows_its_canvas() {
         })
         .unwrap();
 }
+
+#[test]
+fn a_display_tells_when_the_compositor_is_gone() {
+    let session = Session::start();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(session.compositor().connect()).unwrap();
+            let lost = std::rc::Rc::new(std::cell::Cell::new(0));
+            let told = std::rc::Rc::clone(&lost);
+            display.on_lost(move || told.set(told.get() + 1));
+            display.roundtrip();
+            assert_eq!(lost.get(), 0);
+            session.compositor().quit();
+            run_until("the compositor gone", || lost.get() > 0);
+            assert_eq!(lost.get(), 1);
+        })
+        .unwrap();
+}

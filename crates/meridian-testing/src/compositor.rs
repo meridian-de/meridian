@@ -64,6 +64,12 @@ impl Compositor {
         }
     }
 
+    /// Tells it to quit, as `meridian quit` does: it stops, and its
+    /// clients' connections close.
+    pub fn quit(&self) {
+        self.request(Request::Quit);
+    }
+
     /// Whether it stopped, as it does when told to quit.
     pub fn stopped(&self) -> bool {
         matches!(
