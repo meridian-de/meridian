@@ -304,12 +304,6 @@ pub struct View<M> {
     pub(crate) popover: Option<Popover<M>>,
 }
 
-pub(crate) const SIGNALS: [Color; 3] = [
-    [0.106, 0.522, 0.325, 1.0],
-    [0.612, 0.431, 0.012, 1.0],
-    [0.753, 0.110, 0.157, 1.0],
-];
-
 /// The font views' text is set in when none is given.
 pub const DEFAULT_FONT: &str = "Adwaita Sans 11";
 

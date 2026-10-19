@@ -13,6 +13,7 @@ glib.workspace = true
 glib-unix.workspace = true
 meridian-canvas.workspace = true
 meridian-motion.workspace = true
+meridian-style = { workspace = true, features = ["gio"] }
 meridian-text.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

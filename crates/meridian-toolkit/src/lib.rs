@@ -16,6 +16,7 @@ pub use app::{App, Component, Sender, Surface, layer};
 pub use display::{Display, Error};
 pub use meridian_canvas as canvas;
 pub use meridian_motion::Spring;
+pub use meridian_style as style;
 pub use surface::{Anchor, KeyboardInteractivity, Layer, LayerOptions, LayerSurface};
 pub use view::{
     Align, Axis, BoxShadow, DEFAULT_FONT, Drag, DragPhase, Finger, Glass, Key, Phase, Side, Sides,

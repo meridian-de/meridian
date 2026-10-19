@@ -9,6 +9,7 @@ use std::{
 };
 
 use meridian_canvas::{Edit, NodeId};
+use meridian_style::{Session, Style};
 use meridian_text::Typesetter;
 
 use crate::{
@@ -30,8 +31,8 @@ pub trait Component {
 
     fn update(&mut self, message: Self::Message);
 
-    /// Its surfaces, each with what it shows.
-    fn view(&self) -> Vec<Surface<Self::Message>>;
+    /// Its surfaces, each with what it shows, in the session's `style`.
+    fn view(&self, style: &Style) -> Vec<Surface<Self::Message>>;
 }
 
 /// A layer surface showing `root`.
@@ -89,6 +90,8 @@ pub struct App<C: Component>(Rc<Running<C>>);
 
 struct Running<C: Component> {
     display: Display,
+    session: Session,
+    style: Cell<Style>,
     scheduled: Cell<bool>,
     inbox: Rc<RefCell<Vec<C::Message>>>,
     sender: Sender<C::Message>,
@@ -148,8 +151,11 @@ impl<C: Component + 'static> App<C> {
                 inbox: Rc::clone(&inbox),
                 wake,
             };
+            let session = Session::open();
             Running {
                 display: display.clone(),
+                style: Cell::new(Style::new(session.choices())),
+                session,
                 scheduled: Cell::new(false),
                 inbox,
                 state: RefCell::new(State {
@@ -165,6 +171,12 @@ impl<C: Component + 'static> App<C> {
         display.on_change(move || {
             if let Some(running) = weak.upgrade() {
                 schedule(&running);
+            }
+        });
+        let weak = Rc::downgrade(&running);
+        running.session.connect_changed(move || {
+            if let Some(running) = weak.upgrade() {
+                running.restyle();
             }
         });
         schedule(&running);
@@ -198,6 +210,14 @@ fn schedule<C: Component + 'static>(running: &Rc<Running<C>>) {
 }
 
 impl<C: Component + 'static> Running<C> {
+    fn restyle(self: &Rc<Self>) {
+        let style = Style::new(self.session.choices());
+        if self.style.replace(style) != style {
+            self.state.borrow_mut().described = false;
+            schedule(self);
+        }
+    }
+
     fn render(self: &Rc<Self>) {
         let state = &mut *self.state.borrow_mut();
         let now = Instant::now();
@@ -224,9 +244,10 @@ impl<C: Component + 'static> Running<C> {
             }
             state.described = false;
         }
+        let style = self.style.get();
         if !state.described {
             state.described = true;
-            let surfaces = state.component.view();
+            let surfaces = state.component.view(&style);
             describe(
                 &self.display,
                 &mut state.shown,
@@ -235,7 +256,7 @@ impl<C: Component + 'static> Running<C> {
             );
         }
         for shown in &mut state.shown {
-            shown.draw(&self.display, &mut state.typesetter);
+            shown.draw(&self.display, &mut state.typesetter, &style);
         }
     }
 
@@ -313,7 +334,7 @@ fn whole(size: f32) -> u32 {
 }
 
 impl<M> Shown<M> {
-    fn draw(&mut self, display: &Display, typesetter: &mut Typesetter) {
+    fn draw(&mut self, display: &Display, typesetter: &mut Typesetter, style: &Style) {
         if self.surface.closed() {
             return;
         }
@@ -342,8 +363,14 @@ impl<M> Shown<M> {
             parent: Parent::Layer(&self.surface),
             size,
         };
-        self.drawn
-            .draw(on, &mut self.root, &mut self.gone, display, typesetter);
+        self.drawn.draw(
+            on,
+            &mut self.root,
+            &mut self.gone,
+            display,
+            typesetter,
+            style,
+        );
     }
 }
 
@@ -393,6 +420,7 @@ impl Drawn {
         gone: &mut Vec<Node<M>>,
         display: &Display,
         typesetter: &mut Typesetter,
+        style: &Style,
     ) {
         let (width, height) = on.size;
         root.allocate(
@@ -417,6 +445,7 @@ impl Drawn {
                 fonts: &mut *fonts,
                 ids: &mut self.ids,
                 edits: &mut edits,
+                signals: [style.success.color, style.warning.color, style.error.color],
             };
             for node in gone.drain(..) {
                 drawing.forget(node);
@@ -430,7 +459,7 @@ impl Drawn {
         if !edits.is_empty() || on.surface.pending() {
             on.surface.edit(&edits);
         }
-        self.popovers(on.parent, root, display, typesetter);
+        self.popovers(on.parent, root, display, typesetter, style);
     }
 
     fn popovers<M>(
@@ -439,6 +468,7 @@ impl Drawn {
         root: &mut Node<M>,
         display: &Display,
         typesetter: &mut Typesetter,
+        style: &Style,
     ) {
         let mut anchors = Vec::new();
         anchored(root, (0.0, 0.0), &mut anchors);
@@ -507,6 +537,7 @@ impl Drawn {
                 &mut popover.gone,
                 display,
                 typesetter,
+                style,
             );
         }
     }

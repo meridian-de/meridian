@@ -5,15 +5,15 @@
 use std::{num::NonZeroU32, path::Path};
 
 use meridian_canvas::{
-    Animation, Border, Channel, Clip, Curve, Edit, FontId, Glass, Glyph, Group, Icon, NodeData,
-    NodeId, Point, Rect, Rectangle, Shadow, Text,
+    Animation, Border, Channel, Clip, Color, Curve, Edit, FontId, Glass, Glyph, Group, Icon,
+    NodeData, NodeId, Point, Rect, Rectangle, Shadow, Text,
 };
 use meridian_motion::Spring;
 use meridian_text::Typesetter;
 
 use crate::{
     tree::{self, Node, Place, Shown, Touched},
-    view::{self, Look},
+    view::Look,
 };
 
 pub(crate) trait Fonts {
@@ -72,6 +72,7 @@ pub(crate) struct Drawing<'a> {
     pub(crate) fonts: &'a mut dyn Fonts,
     pub(crate) ids: &'a mut Ids,
     pub(crate) edits: &'a mut Vec<Edit>,
+    pub(crate) signals: [Color; 3],
 }
 
 impl Drawing<'_> {
@@ -303,9 +304,9 @@ impl Drawing<'_> {
                 name: icon.name.clone(),
                 palette: [
                     icon.color,
-                    view::SIGNALS[0],
-                    view::SIGNALS[1],
-                    view::SIGNALS[2],
+                    self.signals[0],
+                    self.signals[1],
+                    self.signals[2],
                 ],
             })],
             _ => Vec::new(),
@@ -517,6 +518,7 @@ pub(crate) fn drawn<M>(view: crate::View<M>, width: f32, height: f32) -> Node<M>
         fonts: &mut Unnamed,
         ids: &mut Ids::default(),
         edits: &mut Vec::new(),
+        signals: [[0.0; 4]; 3],
     }
     .node(&mut node, None);
     node
@@ -527,7 +529,9 @@ pub(crate) fn drawn<M>(view: crate::View<M>, width: f32, height: f32) -> Node<M>
 mod tests {
     use std::path::Path;
 
-    use meridian_canvas::{Animation, Channel, Contrast, Edit, FontId, NodeData, NodeId, Point};
+    use meridian_canvas::{
+        Animation, Channel, Color, Contrast, Edit, FontId, NodeData, NodeId, Point,
+    };
     use meridian_motion::Spring;
     use meridian_text::Typesetter;
 
@@ -536,6 +540,12 @@ mod tests {
         tree::{Node, Place},
         view::{BoxShadow, Glass, View, column, empty, icon, label, stack},
     };
+
+    const SIGNALS: [Color; 3] = [
+        [0.0, 1.0, 0.0, 1.0],
+        [1.0, 1.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0, 1.0],
+    ];
 
     struct Named(Vec<std::path::PathBuf>);
 
@@ -587,6 +597,7 @@ mod tests {
                 fonts: &mut self.fonts,
                 ids: &mut self.ids,
                 edits: &mut edits,
+                signals: SIGNALS,
             };
             for node in gone {
                 drawing.forget(node);
@@ -691,21 +702,24 @@ mod tests {
     }
 
     #[test]
-    fn an_icon_is_centred_in_its_place() {
-        let mut canvas = Canvas::new(icon("go-next-symbolic", 16.0));
+    fn an_icon_is_centred_in_its_place_in_the_style_s_signals() {
+        let mut canvas = Canvas::new(icon("go-next-symbolic", 16.0).color([0.0, 0.0, 1.0, 1.0]));
         let edits = canvas.draw(None);
-        let rect = edits.iter().find_map(|edit| match edit {
+        let icon = edits.iter().find_map(|edit| match edit {
             Edit::Node {
                 node: NodeData::Icon(icon),
                 ..
-            } => Some(icon.rect),
+            } => Some(icon),
             _ => None,
         });
-        let rect = rect.expect("an icon node");
+        let icon = icon.expect("an icon node");
+        let rect = icon.rect;
         assert_eq!(
             (rect.x, rect.y, rect.width, rect.height),
             (92.0, 42.0, 16.0, 16.0)
         );
+        let [foreground, signals @ ..] = icon.palette;
+        assert_eq!((foreground, signals), ([0.0, 0.0, 1.0, 1.0], SIGNALS));
     }
 
     #[test]

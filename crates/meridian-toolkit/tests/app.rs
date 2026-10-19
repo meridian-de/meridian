@@ -1,7 +1,7 @@
 use meridian_testing::{Fake, Session, wait_until};
 use meridian_toolkit::{
     Anchor, App, Component, Display, Drag, DragPhase, Layer, LayerOptions, Sender, Side, Spring,
-    Surface, empty, grid, label, layer, lazy_grid, row, scroll, stack,
+    Surface, empty, grid, label, layer, lazy_grid, row, scroll, stack, style::Style,
 };
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -29,7 +29,7 @@ impl Component for Counter {
         self.presses += 1;
     }
 
-    fn view(&self) -> Vec<Surface<()>> {
+    fn view(&self, _: &Style) -> Vec<Surface<()>> {
         vec![layer(
             "counter",
             LayerOptions {
@@ -112,7 +112,7 @@ impl Component for Rows {
         self.pressed = Some(row);
     }
 
-    fn view(&self) -> Vec<Surface<usize>> {
+    fn view(&self, _: &Style) -> Vec<Surface<usize>> {
         vec![layer(
             "rows",
             LayerOptions {
@@ -185,7 +185,7 @@ impl Component for Pages {
         self.turned += 1;
     }
 
-    fn view(&self) -> Vec<Surface<u8>> {
+    fn view(&self, _: &Style) -> Vec<Surface<u8>> {
         vec![layer(
             "pages",
             LayerOptions {
@@ -249,7 +249,7 @@ impl Component for Fading {
         self.pressed += 1;
     }
 
-    fn view(&self) -> Vec<Surface<()>> {
+    fn view(&self, _: &Style) -> Vec<Surface<()>> {
         let mut top = vec![empty().key(1u8).least(50.0, 50.0).fill(WHITE).on_press(())];
         if self.pressed == 0 {
             top.push(
@@ -341,7 +341,7 @@ impl Component for Gestures {
         self.told.push(told);
     }
 
-    fn view(&self) -> Vec<Surface<Gesture>> {
+    fn view(&self, _: &Style) -> Vec<Surface<Gesture>> {
         vec![layer(
             "gestures",
             LayerOptions {
@@ -416,7 +416,7 @@ impl Component for Popovers {
         self.open = false;
     }
 
-    fn view(&self) -> Vec<Surface<()>> {
+    fn view(&self, _: &Style) -> Vec<Surface<()>> {
         let mut anchor = empty().least(100.0, 40.0).fill(RED);
         if self.open {
             let card = empty()
@@ -475,7 +475,7 @@ impl Component for Moved {
         self.left = left;
     }
 
-    fn view(&self) -> Vec<Surface<i32>> {
+    fn view(&self, _: &Style) -> Vec<Surface<i32>> {
         vec![layer(
             "moved",
             LayerOptions {
