@@ -69,6 +69,7 @@ pub(crate) struct Shared {
     pub(crate) locks: RefCell<Vec<Weak<lock::Held>>>,
     changed: RefCell<Vec<Box<dyn Fn()>>>,
     outputs_changed: RefCell<Vec<OutputsChanged>>,
+    caps_lock_changed: RefCell<Vec<CapsLockChanged>>,
     lost: Cell<bool>,
     repeat: RefCell<Option<glib::Source>>,
 }
@@ -114,11 +115,13 @@ impl draw::Fonts for Fonts {
 }
 
 type OutputsChanged = Box<dyn Fn(&[Output])>;
+type CapsLockChanged = Box<dyn Fn(bool)>;
 
 #[derive(Default)]
 pub(crate) struct Heard {
     pub(crate) changed: bool,
     pub(crate) outputs_changed: bool,
+    pub(crate) caps_lock_changed: bool,
     pub(crate) outputs: Outputs,
     pub(crate) pressed: Option<(WlSeat, u32)>,
     pub(crate) keys: seat::Keys,
@@ -199,6 +202,7 @@ impl Display {
             locks: RefCell::default(),
             changed: RefCell::default(),
             outputs_changed: RefCell::default(),
+            caps_lock_changed: RefCell::default(),
             lost: Cell::new(false),
             repeat: RefCell::default(),
         }));
@@ -227,6 +231,21 @@ impl Display {
     /// changes.
     pub fn on_outputs(&self, changed: impl Fn(&[Output]) + 'static) {
         self.0.outputs_changed.borrow_mut().push(Box::new(changed));
+    }
+
+    /// Whether Caps Lock is on, as far as the seat told while a surface of
+    /// the toolkit had the keyboard.
+    pub fn caps_lock(&self) -> bool {
+        self.0.heard.borrow().keys.caps_lock
+    }
+
+    /// Calls `changed` with whether Caps Lock is on each time it is turned
+    /// on or off.
+    pub fn on_caps_lock(&self, changed: impl Fn(bool) + 'static) {
+        self.0
+            .caps_lock_changed
+            .borrow_mut()
+            .push(Box::new(changed));
     }
 
     pub(crate) fn pressed(&self) -> Option<(WlSeat, u32)> {
@@ -389,14 +408,21 @@ impl Display {
         for held in locks {
             held.tell();
         }
-        let (changed, outputs) = {
+        let (changed, outputs, caps_lock) = {
             let mut heard = self.0.heard.borrow_mut();
             let outputs = std::mem::take(&mut heard.outputs_changed);
+            let caps_lock = std::mem::take(&mut heard.caps_lock_changed);
             (
                 std::mem::take(&mut heard.changed),
                 outputs.then(|| heard.outputs.listed()),
+                caps_lock.then_some(heard.keys.caps_lock),
             )
         };
+        if let Some(on) = caps_lock {
+            for changed in self.0.caps_lock_changed.borrow().iter() {
+                changed(on);
+            }
+        }
         if let Some(outputs) = outputs {
             for changed in self.0.outputs_changed.borrow().iter() {
                 changed(&outputs);

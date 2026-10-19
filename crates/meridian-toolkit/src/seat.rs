@@ -356,6 +356,7 @@ pub(crate) struct Keys {
     pub(crate) repeating: Option<Repeating>,
     /// The key that repeats changed since the timer was last set.
     pub(crate) rearm: bool,
+    pub(crate) caps_lock: bool,
 }
 
 #[derive(Clone)]
@@ -442,6 +443,12 @@ impl Dispatch<WlKeyboard, ()> for Heard {
             } => {
                 if let Some(state) = &mut heard.keys.state {
                     state.update_mask(mods_depressed, mods_latched, mods_locked, 0, 0, group);
+                    let caps_lock =
+                        state.mod_name_is_active(xkb::MOD_NAME_CAPS, xkb::STATE_MODS_LOCKED);
+                    if heard.keys.caps_lock != caps_lock {
+                        heard.keys.caps_lock = caps_lock;
+                        heard.caps_lock_changed = true;
+                    }
                 }
             }
             wl_keyboard::Event::RepeatInfo { rate, delay } => {

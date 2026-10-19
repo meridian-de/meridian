@@ -1245,6 +1245,32 @@ fn tab_moves_the_focus_shown_round_the_buttons_and_return_presses_one() {
 }
 
 #[test]
+fn caps_lock_turned_on_and_off_is_told() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let told = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let telling = std::rc::Rc::clone(&told);
+            display.on_caps_lock(move |on| telling.borrow_mut().push(on));
+            let _app = App::new(&display, |_| Keyed::default());
+            run_until("the buttons", || {
+                compositor.screenshot().pixel(40, 30) == [0, 0xFF, 0]
+            });
+            assert!(!display.caps_lock());
+            compositor.tap("Caps_Lock");
+            run_until("Caps Lock on", || *told.borrow() == [true]);
+            assert!(display.caps_lock());
+            compositor.tap("Caps_Lock");
+            run_until("Caps Lock off", || *told.borrow() == [true, false]);
+            assert!(!display.caps_lock());
+        })
+        .unwrap();
+}
+
+#[test]
 fn a_key_held_is_pressed_again_until_it_is_let_go_of() {
     let session = Session::start();
     let compositor = session.compositor();
