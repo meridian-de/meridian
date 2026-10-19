@@ -1,0 +1,20 @@
+[package]
+name = "meridian-style"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Meridian's look as typed values, for the compositor and its components"
+repository.workspace = true
+publish = false
+
+[features]
+# The choices the session's settings hold.
+gio = ["dep:gio", "meridian-accent/gio"]
+
+[dependencies]
+gio = { workspace = true, optional = true }
+meridian-accent.workspace = true
+
+[lints]
+workspace = true

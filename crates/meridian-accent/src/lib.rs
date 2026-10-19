@@ -99,11 +99,40 @@ pub fn rgba(color: u32) -> [f32; 4] {
 
 /// The text on the accent: white, unless the accent is too light for it.
 pub fn foreground(color: u32) -> &'static str {
-    if 1.05 / (luminance(channels(color)) + 0.05) >= 3.0 {
+    if white_reads_on(color) {
         "#ffffff"
     } else {
         "rgba(0, 0, 0, 0.8)"
     }
+}
+
+/// [`foreground`] as 0..1 RGBA.
+pub fn foreground_rgba(color: u32) -> [f32; 4] {
+    if white_reads_on(color) {
+        [1.0; 4]
+    } else {
+        [0.0, 0.0, 0.0, 0.8]
+    }
+}
+
+fn white_reads_on(color: u32) -> bool {
+    1.05 / (luminance(channels(color)) + 0.05) >= 3.0
+}
+
+/// The color libadwaita has stand on its own for a background color, as
+/// `--accent-color` for `--accent-bg-color`: no lighter than half in the
+/// light style, no darker than 0.85 in the dark one, in Oklab.
+pub fn standalone(color: u32, dark: bool) -> u32 {
+    let lab = Oklab::of(color);
+    Oklab {
+        l: if dark {
+            lab.l.max(0.85)
+        } else {
+            lab.l.min(0.5)
+        },
+        ..lab
+    }
+    .color()
 }
 
 /// An accent for the dark style or the light one from a picture's pixels,
@@ -343,6 +372,27 @@ mod tests {
             assert_eq!(foreground(preset.color), "#ffffff", "{}", preset.name);
         }
         assert_eq!(foreground(0xffee00), "rgba(0, 0, 0, 0.8)");
+    }
+
+    #[test]
+    fn standalone_colours_are_libadwaita_s() {
+        let near = |first: u32, second: u32| {
+            first
+                .to_be_bytes()
+                .iter()
+                .zip(second.to_be_bytes())
+                .all(|(first, second)| first.abs_diff(second) <= 2)
+        };
+        // As libadwaita's documentation lists blue's and teal's.
+        for (background, light, dark) in [
+            (0x3584e4, 0x0461be, 0x81d0ff),
+            (0x2190a4, 0x007184, 0x7bdff4),
+        ] {
+            let (got_light, got_dark) =
+                (standalone(background, false), standalone(background, true));
+            assert!(near(got_light, light), "{got_light:06x}");
+            assert!(near(got_dark, dark), "{got_dark:06x}");
+        }
     }
 
     #[test]

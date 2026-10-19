@@ -44,6 +44,7 @@ meridian-i18n = { path = "crates/meridian-i18n" }
 meridian-kms = { path = "crates/meridian-kms" }
 meridian-media = { path = "crates/meridian-media" }
 meridian-motion = { path = "crates/meridian-motion" }
+meridian-style = { path = "crates/meridian-style" }
 meridian-tailscale = { path = "crates/meridian-tailscale" }
 meridian-testing = { path = "crates/meridian-testing" }
 meridian-text = { path = "crates/meridian-text" }

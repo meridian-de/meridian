@@ -1,0 +1,458 @@
+//! Meridian's look as typed values, one set for each style: the cards,
+//! controls, shadows and glass of data/glass.css, and the colors of
+//! libadwaita's that parts are drawn in, in the session's accent. The
+//! compositor and every component take theirs from here.
+//!
+//! Colors are sRGB with straight alpha, each channel from 0 to 1, as the
+//! canvas takes them.
+
+#[cfg(feature = "gio")]
+mod settings;
+
+#[cfg(feature = "gio")]
+pub use settings::{Session, choices};
+
+pub type Color = [f32; 4];
+
+const fn rgb(color: u32, alpha: f32) -> Color {
+    [
+        channel(color >> 16),
+        channel(color >> 8),
+        channel(color),
+        alpha,
+    ]
+}
+
+const fn channel(color: u32) -> f32 {
+    (color & 0xff) as f32 / 255.0
+}
+
+const WHITE: Color = [1.0; 4];
+
+const fn black(alpha: f32) -> Color {
+    [0.0, 0.0, 0.0, alpha]
+}
+
+const fn white(alpha: f32) -> Color {
+    [1.0, 1.0, 1.0, alpha]
+}
+
+/// `color` at `alpha` of its own, as CSS's `alpha()`.
+pub const fn alpha(color: Color, alpha: f32) -> Color {
+    [color[0], color[1], color[2], color[3] * alpha]
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Scheme {
+    #[default]
+    Light,
+    Dark,
+}
+
+/// What the session's settings choose the look by.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Choices {
+    pub scheme: Scheme,
+    /// `0xRRGGBB`.
+    pub accent: u32,
+    /// Whether parts are glass, where the compositor draws it.
+    pub glass: bool,
+    /// How far glass' tints are mixed with the accent, 0 for not at all.
+    pub glass_tint: f32,
+}
+
+impl Default for Choices {
+    fn default() -> Self {
+        Self {
+            scheme: Scheme::Light,
+            accent: meridian_accent::LIBADWAITA[0].color,
+            glass: true,
+            glass_tint: 0.0,
+        }
+    }
+}
+
+/// A shadow of a rounded rectangle, as CSS's `box-shadow` has it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shadow {
+    pub x: f32,
+    pub y: f32,
+    pub blur: f32,
+    pub spread: f32,
+    pub color: Color,
+}
+
+const fn shadow(y: f32, blur: f32, color: Color) -> Shadow {
+    Shadow {
+        x: 0.0,
+        y,
+        blur,
+        spread: 0.0,
+        color,
+    }
+}
+
+/// A card without glass.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Card {
+    pub background: Color,
+    pub foreground: Color,
+    /// Drawn inside it all round, 1 pixel wide.
+    pub rim: Color,
+}
+
+/// What covers all of the screen without glass: the app grid, the overview.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Backdrop {
+    pub background: Color,
+    /// Under text right on it, in the dark style.
+    pub text_shadow: Option<Shadow>,
+}
+
+/// What each tier casts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shadows {
+    pub bar: Shadow,
+    pub card: Shadow,
+    /// Around a menu's card.
+    pub menu: Shadow,
+    pub dialog: Shadow,
+}
+
+/// One of libadwaita's colors: a fill, what goes on it, and the color as
+/// it stands on its own, for text and symbols.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Signal {
+    pub background: Color,
+    pub foreground: Color,
+    pub color: Color,
+}
+
+impl Signal {
+    fn new(background: u32, foreground: Color, scheme: Scheme) -> Self {
+        Self {
+            background: rgb(background, 1.0),
+            foreground,
+            color: rgb(
+                meridian_accent::standalone(background, scheme == Scheme::Dark),
+                1.0,
+            ),
+        }
+    }
+}
+
+/// The System Monitor's readings, each in a color of its own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Readings {
+    pub cpu: Color,
+    pub memory: Color,
+    pub gpu: Color,
+    pub vram: Color,
+    pub temperature: Color,
+    pub network: Color,
+}
+
+impl Readings {
+    const LIGHT: Self = Self {
+        cpu: rgb(0x1c71d8, 1.0),
+        memory: rgb(0x9141ac, 1.0),
+        gpu: rgb(0x26a269, 1.0),
+        vram: rgb(0x2190a4, 1.0),
+        temperature: rgb(0xe66100, 1.0),
+        network: rgb(0xc88800, 1.0),
+    };
+    /// The dark style's, which the dock's always dark tile takes too.
+    pub const DARK: Self = Self {
+        cpu: rgb(0x62a0ea, 1.0),
+        memory: rgb(0xdc8add, 1.0),
+        gpu: rgb(0x57e389, 1.0),
+        vram: rgb(0x5bc8af, 1.0),
+        temperature: rgb(0xffa348, 1.0),
+        network: rgb(0xf9f06b, 1.0),
+    };
+}
+
+/// How much of the color drawn on a control its fill is, at rest, under
+/// the pointer and pressed, as CSS's `alpha(currentColor, …)`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shades {
+    pub fill: f32,
+    pub hover: f32,
+    pub pressed: f32,
+}
+
+/// What a part of glass is, which sets how far what is behind is blurred
+/// and how the part is tinted and lifted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tier {
+    /// A bar, a dock, a pill.
+    Bar,
+    /// A card of its own.
+    Card,
+    /// A menu's or a tooltip's card, around which the menu casts its
+    /// shadow.
+    Menu,
+    /// A card body text goes over, tinted enough to read it over anything.
+    Dialog,
+    /// All of the screen.
+    Backdrop,
+}
+
+/// How a part of glass is drawn: the compositor blurs what is behind as
+/// far as `frost` says and keeps it apart from what goes over it; the part
+/// lays its fill over that, its rim inside it, and casts its depth.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Glass {
+    /// How many times what is behind is halved, from 1 to 6: each time
+    /// about doubles how far the blur reaches.
+    pub frost: u8,
+    /// Whether what goes over it is dark, which what shows through is kept
+    /// light enough for; light otherwise, kept dark enough.
+    pub dark_content: bool,
+    pub fill: Color,
+    pub foreground: Color,
+    pub rim: Color,
+    pub depth: Option<Shadow>,
+    /// Translucent accent overlay for selected controls so underlying glass shows through.
+    pub accent: Color,
+    pub destructive: Color,
+}
+
+/// A control set into another part's glass, as a tile into a card, which
+/// keeps its own colors, with a rim of its own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Inset {
+    pub rim: Color,
+}
+
+/// Meridian's look in one style and accent.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Style {
+    pub scheme: Scheme,
+    /// Whether parts are glass, where the compositor draws it.
+    pub glass: bool,
+    pub card: Card,
+    pub backdrop: Backdrop,
+    pub shadows: Shadows,
+    pub accent: Signal,
+    pub destructive: Signal,
+    pub success: Signal,
+    pub warning: Signal,
+    pub error: Signal,
+    pub readings: Readings,
+    glass_tint: f32,
+}
+
+impl Style {
+    pub fn new(choices: Choices) -> Self {
+        let scheme = choices.scheme;
+        let dark = scheme == Scheme::Dark;
+        let (red, green, yellow) = if dark {
+            (0xc01c28, 0x26a269, 0xcd9309)
+        } else {
+            (0xe01b24, 0x2ec27e, 0xe5a50a)
+        };
+        let accent = choices.accent;
+        Self {
+            scheme,
+            glass: choices.glass,
+            card: if dark {
+                Card {
+                    background: rgb(0x36363a, 1.0),
+                    foreground: WHITE,
+                    rim: rgb(0x424247, 1.0),
+                }
+            } else {
+                Card {
+                    background: WHITE,
+                    foreground: rgb(0x1c1c20, 1.0),
+                    rim: black(0.1),
+                }
+            },
+            backdrop: if dark {
+                Backdrop {
+                    background: rgb(0x101014, 1.0),
+                    text_shadow: Some(shadow(1.0, 3.0, black(0.5))),
+                }
+            } else {
+                Backdrop {
+                    background: rgb(0xfbfbfd, 1.0),
+                    text_shadow: None,
+                }
+            },
+            shadows: Shadows {
+                bar: shadow(2.0, 8.0, black(0.2)),
+                card: shadow(4.0, 16.0, black(0.2)),
+                menu: shadow(2.0, 6.0, black(0.25)),
+                dialog: shadow(16.0, 48.0, black(0.3)),
+            },
+            accent: Signal {
+                foreground: meridian_accent::foreground_rgba(accent),
+                ..Signal::new(accent, WHITE, scheme)
+            },
+            destructive: Signal::new(red, WHITE, scheme),
+            success: Signal::new(green, WHITE, scheme),
+            warning: Signal::new(yellow, black(0.8), scheme),
+            error: Signal::new(red, WHITE, scheme),
+            readings: if dark {
+                Readings::DARK
+            } else {
+                Readings::LIGHT
+            },
+            glass_tint: choices.glass_tint,
+        }
+    }
+
+    /// A control's shades; one `on_glass`, set into glass and filled at
+    /// rest, is filled lightly enough for the glass to show through.
+    pub fn controls(&self, on_glass: bool) -> Shades {
+        if on_glass {
+            Shades {
+                fill: 0.04,
+                hover: 0.1,
+                pressed: 0.16,
+            }
+        } else {
+            Shades {
+                fill: 0.1,
+                hover: 0.16,
+                pressed: 0.22,
+            }
+        }
+    }
+
+    /// How much of its text's color a row under the pointer is filled
+    /// with.
+    pub fn row_hover(&self) -> f32 {
+        0.06
+    }
+
+    pub fn glass(&self, tier: Tier) -> Glass {
+        let light = self.scheme == Scheme::Light;
+        let background = match (tier, light) {
+            (Tier::Dialog, false) => rgb(0x1c1c20, 0.55),
+            (Tier::Dialog, true) => rgb(0xfbfbfd, 0.7),
+            (Tier::Backdrop, false) => rgb(0x101014, 0.25),
+            (Tier::Backdrop, true) => rgb(0xfbfbfd, 0.08),
+            (_, false) => rgb(0x1c1c20, 0.15),
+            (_, true) => rgb(0xfbfbfd, 0.05),
+        };
+        let rim = match (tier, light) {
+            (Tier::Backdrop, _) => black(0.0),
+            // White on light glass reads as a glare, not an edge.
+            (_, true) => black(0.08),
+            (_, false) => white(0.12),
+        };
+        Glass {
+            frost: match tier {
+                Tier::Bar => 3,
+                Tier::Card | Tier::Menu | Tier::Dialog => 4,
+                Tier::Backdrop => 6,
+            },
+            dark_content: light,
+            fill: mixed(background, self.accent.background, self.glass_tint),
+            foreground: if light { rgb(0x1c1c20, 1.0) } else { WHITE },
+            rim,
+            depth: match tier {
+                Tier::Bar => Some(self.shadows.bar),
+                Tier::Card => Some(self.shadows.card),
+                Tier::Dialog => Some(self.shadows.dialog),
+                Tier::Menu | Tier::Backdrop => None,
+            },
+            accent: alpha(self.accent.background, 0.75),
+            destructive: alpha(self.destructive.background, 0.75),
+        }
+    }
+
+    pub fn inset(&self) -> Inset {
+        Inset {
+            rim: match self.scheme {
+                Scheme::Light => black(0.05),
+                Scheme::Dark => white(0.12),
+            },
+        }
+    }
+}
+
+fn mixed(base: Color, over: Color, amount: f32) -> Color {
+    let alpha = base[3] * (1.0 - amount) + over[3] * amount;
+    if alpha <= 0.0 {
+        return [0.0; 4];
+    }
+    let channel =
+        |at: usize| (base[at] * base[3] * (1.0 - amount) + over[at] * over[3] * amount) / alpha;
+    [channel(0), channel(1), channel(2), alpha]
+}
+
+#[cfg(test)]
+#[expect(clippy::float_cmp, reason = "colours are compared as they were given")]
+mod tests {
+    use super::*;
+
+    fn near(first: Color, second: Color) -> bool {
+        first
+            .iter()
+            .zip(second)
+            .all(|(first, second)| (first - second).abs() < 0.003)
+    }
+
+    #[test]
+    fn libadwaita_s_signals_stand_on_their_own_in_either_style() {
+        let light = Style::new(Choices::default());
+        assert_eq!(light.accent.background, rgb(0x3584e4, 1.0));
+        assert_eq!(light.accent.foreground, WHITE);
+        assert!(
+            near(light.accent.color, rgb(0x0461be, 1.0)),
+            "{:?}",
+            light.accent.color
+        );
+        assert_eq!(light.warning.foreground, black(0.8));
+        let dark = Style::new(Choices {
+            scheme: Scheme::Dark,
+            ..Choices::default()
+        });
+        assert_eq!(dark.destructive.background, rgb(0xc01c28, 1.0));
+        assert!(
+            near(dark.accent.color, rgb(0x81d0ff, 1.0)),
+            "{:?}",
+            dark.accent.color
+        );
+        assert_eq!(dark.readings, Readings::DARK);
+    }
+
+    #[test]
+    fn glass_is_tinted_with_the_accent_as_far_as_chosen() {
+        let plain = Style::new(Choices::default()).glass(Tier::Card);
+        assert_eq!(plain.fill, rgb(0xfbfbfd, 0.05));
+        assert!(plain.dark_content);
+        assert_eq!(plain.depth, Some(shadow(4.0, 16.0, black(0.2))));
+        let tinted = Style::new(Choices {
+            scheme: Scheme::Dark,
+            accent: 0xff0000,
+            glass_tint: 0.5,
+            ..Choices::default()
+        })
+        .glass(Tier::Bar);
+        // Half of #1c1c20 at 0.15 and half of red, premultiplied.
+        let alpha = 0.575;
+        let dim = 0x1c as f32 / 255.0 * 0.15 * 0.5;
+        assert!(near(
+            tinted.fill,
+            [
+                (dim + 0.5) / alpha,
+                dim / alpha,
+                0x20 as f32 / 255.0 * 0.075 / alpha,
+                alpha
+            ]
+        ));
+        assert_eq!(tinted.frost, 3);
+        assert!(!tinted.dark_content);
+    }
+
+    #[test]
+    fn controls_set_into_glass_let_it_show() {
+        let style = Style::new(Choices::default());
+        assert_eq!(style.controls(true).fill, 0.04);
+        assert_eq!(style.controls(false).pressed, 0.22);
+    }
+}

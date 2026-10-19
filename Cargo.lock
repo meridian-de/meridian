@@ -3108,6 +3108,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-style"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "meridian-accent",
+]
+
+[[package]]
 name = "meridian-tailscale"
 version = "0.1.0"
 dependencies = [
