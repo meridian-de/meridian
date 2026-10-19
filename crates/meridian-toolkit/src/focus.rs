@@ -6,9 +6,9 @@ use meridian_canvas::NodeId;
 use meridian_text::Typesetter;
 
 use crate::{
-    entry::Struck,
+    entry::{Composed, Field, Struck},
     input::{deepest, drawn_at, id_of, unlaid},
-    tree::{Node, Shown},
+    tree::{Node, Place, Shown},
     view::{Keystroke, Keysym},
 };
 
@@ -33,18 +33,18 @@ impl Focus {
         (x, y): (f32, f32),
         selects: bool,
         typesetter: &mut Typesetter,
-    ) {
+    ) -> bool {
         let Some(id) = deepest(root, x, y, &|node| node.focusable()) else {
-            return;
+            return false;
         };
         self.node = Some(id);
         self.visible = false;
-        if let Some((node, corner)) = find_mut(root, id, (0.0, 0.0))
-            && let Shown::Entry(field) = &mut node.shown
-        {
-            field.point(x - corner.0 + field.scroll, false, typesetter);
-            self.selecting = selects.then_some(id);
-        }
+        let Some((field, place)) = entry(root, id) else {
+            return false;
+        };
+        field.point(x - place.x + field.scroll, false, typesetter);
+        self.selecting = selects.then_some(id);
+        true
     }
 
     pub(crate) fn pointed<M>(
@@ -56,10 +56,8 @@ impl Focus {
         let Some(id) = self.selecting else {
             return;
         };
-        if let Some((node, corner)) = find_mut(root, id, (0.0, 0.0))
-            && let Shown::Entry(field) = &mut node.shown
-        {
-            field.point(x - corner.0 + field.scroll, true, typesetter);
+        if let Some((field, place)) = entry(root, id) {
+            field.point(x - place.x + field.scroll, true, typesetter);
         }
     }
 
@@ -153,6 +151,31 @@ impl Focus {
         }
     }
 
+    pub(crate) fn compose<M>(&mut self, root: &mut Node<M>, composed: Composed, told: &mut Vec<M>) {
+        self.settle(root);
+        let Some((node, _)) = self.node.and_then(|id| find_mut(root, id, (0.0, 0.0))) else {
+            return;
+        };
+        if let Shown::Entry(field) = &mut node.shown
+            && field.compose(composed)
+        {
+            told.extend(
+                node.handlers
+                    .input
+                    .as_ref()
+                    .map(|edited| edited(field.text.as_str())),
+            );
+        }
+    }
+
+    pub(crate) fn field<'a, M>(
+        &self,
+        root: &'a mut Node<M>,
+    ) -> Option<(NodeId, &'a mut Field, Place)> {
+        let id = self.node.filter(|_| self.keyboard)?;
+        entry(root, id).map(|(field, place)| (id, field, place))
+    }
+
     fn step<M>(&mut self, root: &Node<M>, back: bool) {
         let mut order = Vec::new();
         focusable(root, &mut order);
@@ -238,6 +261,23 @@ fn mark<M>(node: &mut Node<M>, focused: Option<NodeId>, visible: bool) {
     for child in &mut node.children {
         mark(child, focused, visible);
     }
+}
+
+pub(crate) fn entry<M>(root: &mut Node<M>, id: NodeId) -> Option<(&mut Field, Place)> {
+    let (node, (x, y)) = find_mut(root, id, (0.0, 0.0))?;
+    let Place { width, height, .. } = drawn_at(node);
+    let Shown::Entry(field) = &mut node.shown else {
+        return None;
+    };
+    Some((
+        field,
+        Place {
+            x,
+            y,
+            width,
+            height,
+        },
+    ))
 }
 
 fn find_mut<M>(

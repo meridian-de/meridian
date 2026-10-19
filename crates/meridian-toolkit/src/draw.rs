@@ -480,16 +480,16 @@ impl Drawing<'_> {
     }
 
     fn field(&mut self, field: &mut Field, typing: bool, place: Place) -> Vec<NodeData> {
-        let (caret, spans) = field.drawn(self.typesetter);
+        let marks = field.marks(self.typesetter);
         let color = field.color.unwrap_or(self.foreground);
-        let line = &field.line(self.typesetter).set;
-        let (height, left) = (line.height, -field.scroll);
-        let top = ((place.height - height) / 2.0).floor();
-        let strip = |x: f32, width: f32, color: Color| {
+        let top = field.top(place.height, self.typesetter);
+        let height = field.line(self.typesetter).set.height;
+        let left = -field.scroll;
+        let strip = |x: f32, y: f32, width: f32, height: f32, color: Color| {
             NodeData::Rectangle(Rectangle {
                 rect: Rect {
                     x: left + x,
-                    y: top,
+                    y: top + y,
                     width,
                     height,
                 },
@@ -500,20 +500,23 @@ impl Drawing<'_> {
         };
         let mut nodes = Vec::new();
         if typing {
-            for (start, end) in &spans {
-                nodes.push(strip(*start, end - start, self.selection));
+            for (start, end) in &marks.selected {
+                nodes.push(strip(*start, 0.0, end - start, height, self.selection));
             }
         }
         let origin = Point { x: left, y: top };
-        if field.text.is_empty() && !field.placeholder.is_empty() {
+        if field.blank() && !field.placeholder.is_empty() {
             let placeholder = self.typesetter.set(&field.placeholder, &field.font, None);
             nodes.extend(self.glyphs(&placeholder, origin, alpha(color, DIMMED)));
         } else {
             let line = field.line(self.typesetter).set.clone();
             nodes.extend(self.glyphs(&line, origin, color));
         }
-        if typing && spans.is_empty() {
-            nodes.push(strip(caret.round(), CARET, color));
+        for (start, end) in &marks.composed {
+            nodes.push(strip(*start, height - CARET, end - start, CARET, color));
+        }
+        if typing && let Some(caret) = marks.caret {
+            nodes.push(strip(caret.round(), 0.0, CARET, height, color));
         }
         nodes
     }

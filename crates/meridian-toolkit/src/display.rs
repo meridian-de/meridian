@@ -22,7 +22,10 @@ use wayland_client::{
         wl_seat::WlSeat,
     },
 };
-use wayland_protocols::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
+use wayland_protocols::{
+    wp::text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3,
+    xdg::shell::client::xdg_wm_base::{self, XdgWmBase},
+};
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
 
 use crate::{
@@ -113,6 +116,7 @@ pub(crate) struct Heard {
     pub(crate) outputs: Outputs,
     pub(crate) pressed: Option<(WlSeat, u32)>,
     pub(crate) keys: seat::Keys,
+    text_inputs: Option<ZwpTextInputManagerV3>,
 }
 
 impl Display {
@@ -151,10 +155,11 @@ impl Display {
         };
         let mut heard = Heard::default();
         heard.outputs.manager = globals.bind(&handle, 3..=3, ()).ok();
+        heard.text_inputs = globals.bind(&handle, 1..=1, ()).ok();
         globals.contents().with_list(|listed| {
             for global in listed {
                 if global.interface == WlSeat::interface().name {
-                    bind_seat(globals.registry(), global.name, global.version, &handle);
+                    heard.bind_seat(globals.registry(), global.name, global.version, &handle);
                 } else if global.interface == WlOutput::interface().name {
                     heard
                         .outputs
@@ -366,14 +371,26 @@ impl Display {
     }
 }
 
-fn bind_seat(registry: &WlRegistry, name: u32, version: u32, handle: &QueueHandle<Heard>) {
-    if version >= *seat::VERSIONS.start() {
-        registry.bind::<WlSeat, _, _>(
+impl Heard {
+    fn bind_seat(
+        &self,
+        registry: &WlRegistry,
+        name: u32,
+        version: u32,
+        handle: &QueueHandle<Self>,
+    ) {
+        if version < *seat::VERSIONS.start() {
+            return;
+        }
+        let seat = registry.bind::<WlSeat, _, _>(
             name,
             version.min(*seat::VERSIONS.end()),
             handle,
             Mutex::<seat::Devices>::default(),
         );
+        if let Some(manager) = &self.text_inputs {
+            seat::add_text_input(&seat, manager, handle);
+        }
     }
 }
 
@@ -393,7 +410,7 @@ impl Dispatch<WlRegistry, GlobalListContents> for Heard {
                 version,
             } => {
                 if interface == WlSeat::interface().name {
-                    bind_seat(registry, name, version, handle);
+                    heard.bind_seat(registry, name, version, handle);
                 } else if interface == WlOutput::interface().name {
                     heard.outputs.bind(registry, name, version, handle);
                 }
@@ -423,6 +440,7 @@ impl Dispatch<MeridianCanvasFontV1, PathBuf> for Heard {
 wayland_client::delegate_noop!(Heard: ignore WlCompositor);
 wayland_client::delegate_noop!(Heard: ignore ZwlrLayerShellV1);
 wayland_client::delegate_noop!(Heard: ignore MeridianCanvasManagerV1);
+wayland_client::delegate_noop!(Heard: ignore ZwpTextInputManagerV3);
 
 impl Dispatch<XdgWmBase, ()> for Heard {
     fn event(

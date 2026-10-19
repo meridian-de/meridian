@@ -21,6 +21,7 @@ use crate::{
     surface::{
         Anchor, Bounds, LayerOptions, LayerSurface, Parent, Placement, PopupSurface, Room, Showing,
     },
+    text_input::TextInput,
     tree::{Node, Place, Popover},
     view::{Axis, Finger, Key, Placed, View},
 };
@@ -189,6 +190,7 @@ struct Drawn {
     root: Option<NodeId>,
     fingers: Fingers,
     focus: Focus,
+    text_input: TextInput,
     popups: Vec<Popup>,
 }
 
@@ -480,9 +482,20 @@ impl Drawn {
             match &input {
                 Input::Focused(on) => self.focus.keyboard(*on),
                 Input::Key(keystroke) => self.focus.key(root, keystroke, typesetter, heard.told),
+                Input::Typing(object) => {
+                    self.text_input.entered(root, object.clone(), typesetter);
+                }
+                Input::Composed { composed, current } => {
+                    self.text_input.composed(*current);
+                    self.focus.compose(root, composed.clone(), heard.told);
+                }
                 &Input::Down { by, x, y } => {
-                    self.focus
-                        .pressed(root, (x, y), by == Finger::Pointer, typesetter);
+                    if self
+                        .focus
+                        .pressed(root, (x, y), by == Finger::Pointer, typesetter)
+                    {
+                        self.text_input.pressed();
+                    }
                 }
                 &Input::Moved {
                     by: Finger::Pointer,
@@ -541,6 +554,9 @@ impl Drawn {
         root.allocate(on.content, typesetter);
         self.fingers.mark(root);
         self.focus.mark(root);
+        if self.text_input.tell(root, &self.focus, typesetter) {
+            display.flush();
+        }
         let mut edits = Vec::new();
         if self.size != Some(on.size) {
             edits.push(Edit::Size { width, height });

@@ -27,7 +27,7 @@ use std::{
 pub use self::{
     bus::Bus,
     client::Client,
-    clients::{Copier, Input, Keys, Locker, Locking, Window},
+    clients::{Copier, Input, InputMethod, Keys, Locker, Locking, TextField, Window},
     compositor::{Compositor, Path},
     player::{PLAYER_PATH, Song, player},
     service::{Answer, Call, FdAnswer, Properties, Reply, Service, ServiceBuilder},
@@ -40,6 +40,7 @@ pub use meridian::{
         Fake, Image, KeyAction, LayerInfo, OutputInfo, Rect, Switch, TouchAction, WindowInfo,
     },
 };
+pub use wayland_protocols::wp::text_input::zv3::client::zwp_text_input_v3::ContentPurpose;
 
 /// How long a test waits for what it expects before failing.
 pub const PATIENCE: Duration = Duration::from_secs(20);

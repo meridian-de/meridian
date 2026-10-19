@@ -33,6 +33,12 @@ impl Secret {
     }
 }
 
+impl From<String> for Secret {
+    fn from(text: String) -> Self {
+        Self(Zeroizing::new(text))
+    }
+}
+
 impl From<&str> for Secret {
     fn from(text: &str) -> Self {
         Self(Zeroizing::new(text.to_owned()))
@@ -51,11 +57,35 @@ pub(crate) const WIDTH: (f32, f32) = (40.0, 160.0);
 
 const DOT: char = '\u{25CF}';
 
+/// Text-input tells an input method less than this much of a field's text,
+/// in bytes.
+const SURROUNDING: usize = 4000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Struck {
     Passed,
     Moved,
     Changed,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Preedit {
+    pub(crate) text: Secret,
+    pub(crate) caret: Option<Range<usize>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Composed {
+    pub(crate) delete: (usize, usize),
+    pub(crate) commit: Option<Secret>,
+    pub(crate) preedit: Option<Preedit>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Marks {
+    pub(crate) caret: Option<f32>,
+    pub(crate) selected: Vec<(f32, f32)>,
+    pub(crate) composed: Vec<(f32, f32)>,
 }
 
 pub(crate) struct Field {
@@ -67,6 +97,7 @@ pub(crate) struct Field {
     anchor: usize,
     caret: usize,
     pub(crate) scroll: f32,
+    preedit: Option<Preedit>,
     line: Option<Editable>,
 }
 
@@ -82,6 +113,7 @@ impl Field {
             anchor: end,
             caret: end,
             scroll: 0.0,
+            preedit: None,
             line: None,
         }
     }
@@ -101,22 +133,61 @@ impl Field {
     }
 
     pub(crate) fn shown(&self) -> Cow<'_, str> {
-        if self.secret {
-            Cow::Owned(std::iter::repeat_n(DOT, self.text.0.chars().count()).collect())
-        } else {
-            Cow::Borrowed(self.text.as_str())
+        let text = self.text.as_str();
+        let part = |part: &str| -> Cow<'_, str> {
+            if self.secret {
+                Cow::Owned(std::iter::repeat_n(DOT, part.chars().count()).collect())
+            } else {
+                Cow::Owned(part.to_owned())
+            }
+        };
+        match &self.preedit {
+            None if !self.secret => Cow::Borrowed(text),
+            None => part(text),
+            Some(preedit) => {
+                let (before, after) = text.split_at(self.caret);
+                Cow::Owned([part(before), part(preedit.text.as_str()), part(after)].concat())
+            }
         }
+    }
+
+    pub(crate) fn blank(&self) -> bool {
+        self.text.is_empty() && self.preedit.is_none()
+    }
+
+    fn shown_len(&self, part: &str) -> usize {
+        if self.secret {
+            part.chars().count() * DOT.len_utf8()
+        } else {
+            part.len()
+        }
+    }
+
+    fn composing(&self) -> Option<(usize, usize)> {
+        let preedit = self.preedit.as_ref()?;
+        Some((
+            self.shown_len(&self.text.0[..self.caret]),
+            self.shown_len(preedit.text.as_str()),
+        ))
     }
 
     fn to_shown(&self, index: usize) -> usize {
-        if self.secret {
-            self.text.0[..index].chars().count() * DOT.len_utf8()
-        } else {
-            index
-        }
+        let composed = self
+            .composing()
+            .filter(|_| index > self.caret)
+            .map_or(0, |(_, length)| length);
+        self.shown_len(&self.text.0[..index]) + composed
     }
 
-    fn to_text(&self, index: usize) -> usize {
+    fn to_text(&self, mut index: usize) -> usize {
+        if let Some((start, length)) = self.composing() {
+            if (start..start + length).contains(&index) {
+                return self.caret;
+            }
+            if index >= start + length {
+                index -= length;
+            }
+        }
         if self.secret {
             self.text
                 .0
@@ -125,6 +196,17 @@ impl Field {
                 .map_or(self.text.0.len(), |(at, _)| at)
         } else {
             index
+        }
+    }
+
+    fn shown_caret(&self) -> usize {
+        match (&self.preedit, self.composing()) {
+            (Some(preedit), Some((start, _))) => {
+                let text = preedit.text.as_str();
+                let at = preedit.caret.as_ref().map_or(text.len(), |caret| caret.end);
+                start + self.shown_len(&text[..text.floor_char_boundary(at)])
+            }
+            _ => self.to_shown(self.caret),
         }
     }
 
@@ -140,22 +222,59 @@ impl Field {
         self.anchor.min(self.caret)..self.anchor.max(self.caret)
     }
 
-    pub(crate) fn drawn(&mut self, typesetter: &mut Typesetter) -> (f32, Vec<(f32, f32)>) {
-        let (caret, selection) = (self.to_shown(self.caret), self.selection());
+    pub(crate) fn marks(&mut self, typesetter: &mut Typesetter) -> Marks {
+        let caret = self.shown_caret();
+        if let Some((start, length)) = self.composing() {
+            let preedit = self.preedit.as_ref().expect("composing");
+            let text = preedit.text.as_str();
+            let at =
+                |index: usize| start + self.shown_len(&text[..text.floor_char_boundary(index)]);
+            let chosen = preedit
+                .caret
+                .as_ref()
+                .map(|caret| at(caret.start)..at(caret.end));
+            let line = self.line(typesetter);
+            return Marks {
+                caret: chosen
+                    .as_ref()
+                    .filter(|chosen| chosen.is_empty())
+                    .map(|_| line.caret(caret)),
+                selected: chosen
+                    .filter(|chosen| !chosen.is_empty())
+                    .map_or_else(Vec::new, |chosen| line.spans(chosen)),
+                composed: line.spans(start..start + length),
+            };
+        }
+        let selection = self.selection();
         let range = self.to_shown(selection.start)..self.to_shown(selection.end);
         let line = self.line(typesetter);
-        let spans = if range.is_empty() {
-            Vec::new()
+        if range.is_empty() {
+            Marks {
+                caret: Some(line.caret(caret)),
+                ..Marks::default()
+            }
         } else {
-            line.spans(range)
-        };
-        (line.caret(caret), spans)
+            Marks {
+                selected: line.spans(range),
+                ..Marks::default()
+            }
+        }
+    }
+
+    pub(crate) fn top(&mut self, height: f32, typesetter: &mut Typesetter) -> f32 {
+        ((height - self.line(typesetter).set.height) / 2.0).floor()
+    }
+
+    pub(crate) fn caret(&mut self, typesetter: &mut Typesetter) -> (f32, f32) {
+        let caret = self.shown_caret();
+        let line = self.line(typesetter);
+        (line.caret(caret), line.set.height)
     }
 
     /// Moves the line so that the caret shows in `width`, and so that no
     /// room is left at its end while it is longer than that.
     pub(crate) fn follow_caret(&mut self, width: f32, typesetter: &mut Typesetter) {
-        let caret = self.to_shown(self.caret);
+        let caret = self.shown_caret();
         let line = self.line(typesetter);
         let (at, length) = (line.caret(caret), line.set.width);
         let most = (length - width).max(0.0);
@@ -200,6 +319,54 @@ impl Field {
             }
             _ => Struck::Passed,
         }
+    }
+
+    pub(crate) fn compose(&mut self, composed: Composed) -> bool {
+        self.preedit = None;
+        self.line = None;
+        let mut changed = false;
+        let (before, after) = composed.delete;
+        if before > 0 || after > 0 {
+            let text = self.text.as_str();
+            let selection = self.selection();
+            let start = text.floor_char_boundary(selection.start.saturating_sub(before));
+            let end = text.ceil_char_boundary(selection.end.saturating_add(after));
+            changed = start < selection.start || end > selection.end;
+            self.text = self
+                .text
+                .replaced(selection.end..end, "")
+                .replaced(start..selection.start, "");
+            let moved = selection.start - start;
+            self.anchor -= moved;
+            self.caret -= moved;
+        }
+        if let Some(commit) = composed.commit {
+            changed |= !commit.is_empty() || !self.selection().is_empty();
+            self.insert(commit.as_str());
+        }
+        if let Some(preedit) = composed.preedit.filter(|preedit| !preedit.text.is_empty()) {
+            if !self.selection().is_empty() {
+                self.insert("");
+                changed = true;
+            }
+            self.preedit = Some(preedit);
+        }
+        changed
+    }
+
+    pub(crate) fn surrounding(&self) -> Option<(String, usize, usize)> {
+        if self.secret {
+            return None;
+        }
+        let text = self.text.as_str();
+        let start = text.floor_char_boundary(self.caret.saturating_sub(SURROUNDING / 2));
+        let end = text.floor_char_boundary(start + SURROUNDING - 1);
+        let anchor = self.anchor.clamp(start, end);
+        Some((
+            text[start..end].to_owned(),
+            self.caret - start,
+            anchor - start,
+        ))
     }
 
     pub(crate) fn insert(&mut self, text: &str) {
@@ -274,7 +441,7 @@ impl Field {
 mod tests {
     use meridian_text::{Font, Typesetter};
 
-    use super::{Field, Secret, Struck};
+    use super::{Composed, Field, Preedit, Secret, Struck};
     use crate::view::{Keystroke, Keysym, Modifiers};
 
     fn field(text: &str, secret: bool) -> Field {
@@ -385,7 +552,7 @@ mod tests {
         field.follow_caret(40.0, &mut typesetter);
         assert!(field.scroll.abs() < f32::EPSILON);
         field.point(20.0, false, &mut typesetter);
-        let (caret, _) = field.drawn(&mut typesetter);
+        let (caret, _) = field.caret(&mut typesetter);
         assert!((caret - 20.0).abs() < 5.0, "{caret}");
     }
 
@@ -399,5 +566,94 @@ mod tests {
         field.describe(Secret::from(""), false, field.font.clone());
         assert_eq!(field.selection(), 0..0);
         assert_eq!(field.text.as_str(), "");
+    }
+
+    fn preedit(text: &str, caret: Option<std::ops::Range<usize>>) -> Preedit {
+        Preedit {
+            text: Secret::from(text),
+            caret,
+        }
+    }
+
+    #[test]
+    fn an_input_method_deletes_round_the_selection_commits_and_composes() {
+        let mut typesetter = Typesetter::default();
+        let mut field = field("say hello", false);
+        key(&mut field, Keysym::Left, SHIFT, &mut typesetter);
+        let composed = Composed {
+            delete: (2, 0),
+            commit: Some(Secret::from("X")),
+            preedit: None,
+        };
+        assert!(field.compose(composed));
+        assert_eq!(
+            field.text.as_str(),
+            "say heX",
+            "two bytes before the selection, then it"
+        );
+        assert_eq!(field.selection(), 7..7);
+
+        let composing = Composed {
+            preedit: Some(preedit("ny", Some(1..1))),
+            ..Composed::default()
+        };
+        assert!(
+            !field.compose(composing),
+            "only composed, the text is the same"
+        );
+        assert_eq!(field.shown(), "say heXny");
+        let marks = field.marks(&mut typesetter);
+        let line = field.line(&mut typesetter);
+        assert_eq!(marks.composed, line.spans(7..9));
+        assert_eq!(marks.caret, Some(line.caret(8)), "within what is composed");
+        let past = line.caret(9);
+        field.point(past, false, &mut typesetter);
+        assert_eq!(
+            field.selection(),
+            7..7,
+            "past what is composed is the caret"
+        );
+
+        field.compose(Composed::default());
+        assert_eq!(field.shown(), "say heX", "what is not composed again goes");
+    }
+
+    #[test]
+    fn what_is_composed_in_a_secret_shows_as_dots_and_none_of_it_is_told() {
+        let mut typesetter = Typesetter::default();
+        let mut field = field("pw", true);
+        assert_eq!(field.surrounding(), None);
+        field.compose(Composed {
+            preedit: Some(preedit("äb", None)),
+            ..Composed::default()
+        });
+        assert_eq!(field.shown(), "\u{25CF}".repeat(4));
+        assert_eq!(field.marks(&mut typesetter).caret, None, "hidden");
+        field.compose(Composed {
+            commit: Some(Secret::from("äb")),
+            ..Composed::default()
+        });
+        assert_eq!(field.text.as_str(), "pwäb");
+    }
+
+    #[test]
+    fn an_input_method_is_told_the_text_round_the_caret() {
+        let mut typesetter = Typesetter::default();
+        let mut field = field("one two", false);
+        key(&mut field, Keysym::Left, CONTROL, &mut typesetter);
+        key(&mut field, Keysym::End, SHIFT, &mut typesetter);
+        assert_eq!(field.surrounding(), Some(("one two".to_owned(), 7, 4)));
+
+        let long = "é".repeat(3000);
+        let field = super::Field::new(
+            Secret::from(long.as_str()),
+            false,
+            String::new(),
+            Font::from_description("Adwaita Sans 11"),
+        );
+        let (text, caret, anchor) = field.surrounding().unwrap();
+        assert!(text.len() < super::SURROUNDING);
+        assert_eq!((caret, anchor), (text.len(), text.len()));
+        assert!(long.ends_with(&text));
     }
 }

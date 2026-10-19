@@ -1,7 +1,7 @@
 //! Wayland clients a test runs in its own process, each on a thread and a
 //! connection of its own: a window that keeps the input that reaches it and
 //! the text typed into it, a screen locker, the keys of an on-screen
-//! keyboard, and an app copying text.
+//! keyboard, an app copying text, and an input method.
 
 use std::{
     io::Write,
@@ -49,7 +49,7 @@ use wayland_protocols::{
     },
     wp::text_input::zv3::client::{
         zwp_text_input_manager_v3::ZwpTextInputManagerV3,
-        zwp_text_input_v3::{self, ZwpTextInputV3},
+        zwp_text_input_v3::{self, ContentPurpose, ZwpTextInputV3},
     },
     xdg::decoration::zv1::client::{
         zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
@@ -66,7 +66,10 @@ use wayland_protocols::{
         xdg_toplevel_icon_v1::XdgToplevelIconV1,
     },
 };
-
+use wayland_protocols_misc::zwp_input_method_v2::client::{
+    zwp_input_method_manager_v2::ZwpInputMethodManagerV2,
+    zwp_input_method_v2::{self, ZwpInputMethodV2},
+};
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
     zwlr_layer_surface_v1::{self, Anchor, ZwlrLayerSurfaceV1},
@@ -1203,6 +1206,133 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for CopierClient {
     ]);
 }
 
+/// An input method, as one typing a script a keyboard has no keys for: told
+/// of the text field in use, and composing text in it.
+pub struct InputMethod {
+    method: ZwpInputMethodV2,
+    heard: Arc<Mutex<Composer>>,
+    running: Running,
+}
+
+/// What an input method was told of the text field in use: the text round
+/// its caret, with the caret and the selection's start in it, and its
+/// purpose.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TextField {
+    pub surrounding: Option<(String, u32, u32)>,
+    pub purpose: Option<ContentPurpose>,
+}
+
+#[derive(Debug, Default)]
+struct Composer {
+    field: Option<TextField>,
+    pending: Option<TextField>,
+    done: u32,
+}
+
+impl InputMethod {
+    pub fn new(compositor: &Compositor) -> Self {
+        let (connection, stream, globals, queue) = connect::<InputMethodClient>(compositor);
+        let handle = queue.handle();
+        let seat: WlSeat = globals.bind(&handle, 1..=1, ()).expect("wl_seat");
+        let manager: ZwpInputMethodManagerV2 = globals
+            .bind(&handle, 1..=1, ())
+            .expect("zwp_input_method_manager_v2");
+        let method = manager.get_input_method(&seat, &handle, ());
+        let heard = Arc::default();
+        let client = InputMethodClient {
+            heard: Arc::clone(&heard),
+        };
+        let running = Running::spawn(connection, stream, queue, client);
+        running.flush();
+        Self {
+            method,
+            heard,
+            running,
+        }
+    }
+
+    /// The text field in use, if any.
+    pub fn field(&self) -> Option<TextField> {
+        self.heard.lock().expect("what was heard").field.clone()
+    }
+
+    /// Waits for the text field in use to be as `check` has it.
+    #[track_caller]
+    pub fn wait_field(&self, what: &str, check: impl Fn(Option<&TextField>) -> bool) {
+        wait_until(what, || check(self.field().as_ref()));
+    }
+
+    /// Types `text` into the text field in use.
+    pub fn type_text(&self, text: &str) {
+        self.method.commit_string(text.to_owned());
+        self.commit();
+    }
+
+    /// Shows `text` composed in the text field in use, the caret at its
+    /// end.
+    pub fn compose(&self, text: &str) {
+        let end = i32::try_from(text.len()).expect("a short text");
+        self.method.set_preedit_string(text.to_owned(), end, end);
+        self.commit();
+    }
+
+    /// Takes `before` bytes before the caret and `after` after it out of
+    /// the text field in use.
+    pub fn delete(&self, before: u32, after: u32) {
+        self.method.delete_surrounding_text(before, after);
+        self.commit();
+    }
+
+    fn commit(&self) {
+        let done = self.heard.lock().expect("what was heard").done;
+        self.method.commit(done);
+        self.running.flush();
+    }
+}
+
+struct InputMethodClient {
+    heard: Arc<Mutex<Composer>>,
+}
+
+impl Dispatch<ZwpInputMethodV2, ()> for InputMethodClient {
+    fn event(
+        client: &mut Self,
+        _: &ZwpInputMethodV2,
+        event: zwp_input_method_v2::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let mut heard = client.heard.lock().expect("what was heard");
+        match event {
+            zwp_input_method_v2::Event::Activate => heard.pending = Some(TextField::default()),
+            zwp_input_method_v2::Event::Deactivate => heard.pending = None,
+            zwp_input_method_v2::Event::SurroundingText {
+                text,
+                cursor,
+                anchor,
+            } => {
+                if let Some(field) = &mut heard.pending {
+                    field.surrounding = Some((text, cursor, anchor));
+                }
+            }
+            zwp_input_method_v2::Event::ContentType { purpose, .. } => {
+                if let Some(field) = &mut heard.pending {
+                    field.purpose = purpose.into_result().ok();
+                }
+            }
+            zwp_input_method_v2::Event::Done => {
+                heard.done += 1;
+                let heard = &mut *heard;
+                heard.field.clone_from(&heard.pending);
+            }
+            zwp_input_method_v2::Event::Unavailable => panic!("another input method is in use"),
+            _ => {}
+        }
+    }
+}
+
 macro_rules! ignore_events {
     ($client:ty: $($proxy:ty),+) => {
         $(
@@ -1225,6 +1355,7 @@ ignore_events!(WindowClient: WlCompositor, WlSurface, WlShm, WlShmPool, ZwpIdleI
 ignore_events!(LockerClient: WlCompositor, WlSurface, WlShm, WlShmPool, WlOutput, ExtSessionLockManagerV1);
 ignore_events!(KeysClient: WlCompositor, WlSurface, WlShm, WlShmPool, ZwlrLayerShellV1);
 ignore_events!(CopierClient: ExtDataControlManagerV1, ExtDataControlOfferV1, WlSeat);
+ignore_events!(InputMethodClient: WlSeat, ZwpInputMethodManagerV2);
 
 impl Dispatch<WlBuffer, ()> for WindowClient {
     fn event(
@@ -1308,6 +1439,18 @@ impl Dispatch<WlRegistry, GlobalListContents> for KeysClient {
 }
 
 impl Dispatch<WlRegistry, GlobalListContents> for CopierClient {
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: wayland_client::protocol::wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<WlRegistry, GlobalListContents> for InputMethodClient {
     fn event(
         _: &mut Self,
         _: &WlRegistry,

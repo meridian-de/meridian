@@ -13,6 +13,7 @@ mod outputs;
 mod protocol;
 mod seat;
 mod surface;
+mod text_input;
 mod tree;
 mod view;
 

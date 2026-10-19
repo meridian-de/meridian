@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use meridian_testing::{Fake, KeyAction, Session, wait_until};
+use meridian_testing::{ContentPurpose, Fake, InputMethod, KeyAction, Keys, Session, wait_until};
 use meridian_toolkit::{
     Anchor, App, BoxShadow, Component, Display, Drag, DragPhase, KeyboardInteractivity, Layer,
     LayerOptions, Output, Placed, Secret, Sender, Side, Spring, Surface, Timer, canvas::Point,
@@ -1127,6 +1127,77 @@ fn keys_type_into_the_field_with_the_focus_and_enter_submits_it() {
                 app.with(|typed| typed.password.as_str() == "sesame")
             });
             assert_eq!(app.with(|typed| typed.name.clone()), "hell");
+        })
+        .unwrap();
+}
+
+#[test]
+fn an_input_method_is_told_of_the_field_with_the_focus_and_composes_in_it() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let method = InputMethod::new(compositor);
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Typed::default());
+            let told = |purpose, surrounding: Option<(&str, u32, u32)>| {
+                method.field().is_some_and(|field| {
+                    field.purpose == Some(purpose)
+                        && field.surrounding
+                            == surrounding
+                                .map(|(text, caret, anchor)| (text.to_owned(), caret, anchor))
+                })
+            };
+            run_until("the name told", || {
+                told(ContentPurpose::Normal, Some(("", 0, 0)))
+            });
+            method.type_text("hello");
+            run_until("typed", || app.with(|typed| typed.name == "hello"));
+            run_until("the text told", || {
+                told(ContentPurpose::Normal, Some(("hello", 5, 5)))
+            });
+            method.compose("wo");
+            method.delete(1, 0);
+            run_until(
+                "what was composed gone, a byte before the caret taken",
+                || app.with(|typed| typed.name == "hell"),
+            );
+            compositor.tap("Tab");
+            run_until("the secret told, and none of its text", || {
+                told(ContentPurpose::Password, None)
+            });
+            method.type_text("sesame");
+            run_until("the secret typed", || {
+                app.with(|typed| typed.password.as_str() == "sesame")
+            });
+            assert_eq!(app.with(|typed| typed.name.clone()), "hell");
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_finger_on_the_field_with_the_focus_brings_the_keys_up() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    let _keys = Keys::open(compositor, 200, 0x30_A040);
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let _app = App::new(&display, |_| Typed::default());
+            run_until("the fields", || {
+                compositor.screenshot().pixel(100, 25) == [0xFF, 0xFF, 0xFF]
+            });
+            let start = Instant::now();
+            run_until("a while", || start.elapsed() > Duration::from_millis(200));
+            assert!(
+                !compositor.on_screen_keyboard(None),
+                "not up for a field that took the focus by itself"
+            );
+            compositor.tap_touch(100, 25);
+            run_until("the keys up", || compositor.on_screen_keyboard(None));
         })
         .unwrap();
 }
