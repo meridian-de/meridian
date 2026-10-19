@@ -1,6 +1,7 @@
 //! What an output shows, as scene elements, topmost first.
 
 pub mod canvas;
+pub mod color_glyphs;
 pub mod glass;
 pub mod icon;
 pub mod lamp;
@@ -8,6 +9,7 @@ pub mod loupe;
 pub mod raster;
 pub mod rounded;
 pub mod shadow;
+pub mod shelves;
 pub mod snapshot;
 pub mod target;
 pub mod text;
@@ -603,6 +605,7 @@ impl<'a> Painter<'a> {
         let mut placed = Vec::new();
         for run in &text.runs {
             let glyphs = text::Run {
+                foreground: straight(color),
                 face: &run.face,
                 ppem: run.size * down,
                 stretch: across / down,
@@ -626,7 +629,7 @@ impl<'a> Painter<'a> {
         let color = self.target.color(color);
         let mut pieces = text.pieces.borrow_mut();
         for mut element in text::drawn(&placed, color, &mut pieces) {
-            element.alpha = alpha;
+            element.alpha *= alpha;
             self.elements.push(element);
         }
     }
@@ -1844,4 +1847,11 @@ pub fn tree_under(
             own.then(|| scene::under(root, point, Point::default()))
                 .flatten()
         })
+}
+
+fn straight([red, green, blue, alpha]: [f32; 4]) -> [f32; 4] {
+    if alpha <= 0.0 {
+        return [0.0; 4];
+    }
+    [red / alpha, green / alpha, blue / alpha, alpha]
 }

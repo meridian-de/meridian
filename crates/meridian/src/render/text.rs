@@ -1,6 +1,8 @@
 //! Text drawn from glyph outlines: each glyph rasterized once at the size
 //! and the quarter pixel across it is drawn at, kept in pages of coverage
 //! all text shares, and drawn [`RUN`] glyphs of a page to an element.
+//! Color glyphs, as emoji are, are drawn once each into pages of color
+//! beside them, and drawn from there as pictures.
 
 use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
@@ -16,7 +18,9 @@ use skrifa::{
 
 use super::{
     OutputElement,
+    color_glyphs::{self, Painted},
     raster::{Outline, Rasterizer, Rule, Shape, extent},
+    shelves::Shelves,
 };
 use crate::{
     fonts::Face,
@@ -39,7 +43,8 @@ const SUBPIXELS: f64 = 4.0;
 const PADDING: i32 = 1;
 
 /// A glyph as rasterized: of which face, at what size and stretch across,
-/// in 64ths and 256ths, and at which step across a pixel.
+/// in 64ths and 256ths, and at which step across a pixel; a color glyph
+/// painted in the color of its text, in that color too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Key {
     face: u64,
@@ -47,16 +52,25 @@ pub struct Key {
     ppem: u32,
     stretch: u32,
     step: u8,
+    tint: [u32; 4],
 }
 
 /// What is known of a glyph: the pixels its coverage takes from the pixel
 /// its pen is at, padding included, none when it covers nothing; where it
-/// is in a page, once drawn.
+/// is in a page, once drawn; whether it is a color glyph, and one painted
+/// in the color of its text, kept by that color.
 #[derive(Debug, Clone, Copy)]
 struct Entry {
     bounds: Option<Rectangle<i32, Physical>>,
     slot: Option<Slot>,
     used: u64,
+    color: Option<Tinted>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tinted {
+    No,
+    Yes,
 }
 
 type Slot = (u64, Point<i32, Physical>);
@@ -67,36 +81,9 @@ type Outlined = (Rectangle<i32, Physical>, Vec<[f32; 4]>);
 struct Page {
     id: u64,
     texture: Texture,
-    shelves: Vec<(i32, i32, i32)>,
-    bottom: i32,
+    shelves: Shelves,
+    color: bool,
     used: u64,
-}
-
-impl Page {
-    fn allocate(&mut self, size: Size<i32, Physical>) -> Option<Point<i32, Physical>> {
-        let fits = |&(_, height, filled): &(i32, i32, i32)| {
-            height >= size.h && height * 2 <= size.h * 3 && filled + size.w <= PAGE
-        };
-        if let Some(shelf) = self.shelves.iter_mut().find(|shelf| fits(shelf)) {
-            let at = Point::from((shelf.2, shelf.0));
-            shelf.2 += size.w;
-            return Some(at);
-        }
-        // Rounded up so that glyphs of sizes near it share the shelf.
-        let height = size
-            .h
-            .cast_unsigned()
-            .next_multiple_of(4)
-            .cast_signed()
-            .min(PAGE);
-        if self.bottom + height > PAGE || size.w > PAGE {
-            return None;
-        }
-        self.shelves.push((self.bottom, height, size.w));
-        let at = Point::from((0, self.bottom));
-        self.bottom += height;
-        Some(at)
-    }
 }
 
 #[derive(Debug)]
@@ -108,12 +95,14 @@ struct Pending {
 }
 
 /// A glyph placed: the page it is drawn from, where in it, and where it
-/// goes, in output pixels, padding included.
+/// goes, in output pixels, padding included; whether it is drawn in its
+/// own colors.
 #[derive(Debug, Clone)]
 pub struct Placed {
     pub page: Texture,
     pub source: Point<i32, Physical>,
     pub place: Rectangle<i32, Physical>,
+    pub color: bool,
 }
 
 /// A glyph too large for a page, and where it goes, in output pixels,
@@ -124,12 +113,15 @@ pub struct Large {
     pub place: Rectangle<i32, Physical>,
 }
 
-/// Glyphs of one face at one size, in output pixels: ems across and down.
+/// Glyphs of one face at one size, in output pixels: ems across and down;
+/// and the color of their text, straight sRGB, for color glyphs that
+/// take it.
 #[derive(Debug, Clone, Copy)]
 pub struct Run<'a> {
     pub face: &'a Arc<Face>,
     pub ppem: f64,
     pub stretch: f64,
+    pub foreground: [f32; 4],
 }
 
 #[derive(Debug, Default)]
@@ -144,6 +136,7 @@ struct Atlas {
     pages_made: u64,
     hinters: HashMap<(u64, u32), (Option<HintingInstance>, u64)>,
     pending: Vec<Pending>,
+    painted: Vec<(Painted, Slot)>,
 }
 
 impl std::fmt::Debug for Atlas {
@@ -168,6 +161,7 @@ impl Glyphs {
             atlas.hinters.clear();
             atlas.pages.clear();
             atlas.pending.clear();
+            atlas.painted.clear();
         }
         atlas.generation += 1;
         let kept = atlas.generation - 1;
@@ -228,23 +222,10 @@ impl Glyphs {
                 ppem: ppem as u32,
                 stretch: stretch as u32,
                 step: (steps % SUBPIXELS) as u8,
+                tint: [0; 4],
             };
             let generation = atlas.generation;
-            let mut outlined = None;
-            let entry = if let Some(entry) = atlas.entries.get_mut(&key) {
-                entry.used = generation;
-                *entry
-            } else {
-                let outline = atlas.outline(run.face, key);
-                let entry = Entry {
-                    bounds: outline.as_ref().map(|(bounds, _)| *bounds),
-                    slot: None,
-                    used: generation,
-                };
-                atlas.entries.insert(key, entry);
-                outlined = outline.map(|(_, lines)| lines);
-                entry
-            };
+            let (key, entry, mut made) = atlas.entry(run, key);
             let Some(extent) = entry.bounds else {
                 continue;
             };
@@ -255,27 +236,29 @@ impl Glyphs {
             if !place.overlaps(bounds) {
                 continue;
             }
-            if extent.size.w > PAGE || extent.size.h > PAGE {
+            let color = entry.color.is_some();
+            if !color && (extent.size.w > PAGE || extent.size.h > PAGE) {
                 large.push(Large { key, place });
                 continue;
             }
             let (page, source) = if let Some(slot) = entry.slot {
                 slot
             } else {
-                let Some(lines) =
-                    outlined.or_else(|| atlas.outline(run.face, key).map(|(_, lines)| lines))
-                else {
+                let Some(made) = made.take().or_else(|| atlas.made(run, key)) else {
                     continue;
                 };
-                let Some(slot) = atlas.allocate(renderer, extent.size)? else {
+                let Some(slot) = atlas.allocate(renderer, extent.size, color)? else {
                     continue;
                 };
-                atlas.pending.push(Pending {
-                    page: slot.0,
-                    lines,
-                    size: extent.size,
-                    at: slot.1,
-                });
+                match made {
+                    Made::Outline((_, lines)) => atlas.pending.push(Pending {
+                        page: slot.0,
+                        lines,
+                        size: extent.size,
+                        at: slot.1,
+                    }),
+                    Made::Painted(painted) => atlas.painted.push((painted, slot)),
+                }
                 if let Some(entry) = atlas.entries.get_mut(&key) {
                     entry.slot = Some(slot);
                 }
@@ -289,6 +272,7 @@ impl Glyphs {
                 page: page.texture.clone(),
                 source,
                 place,
+                color,
             });
         }
         Ok((placed, large))
@@ -342,11 +326,101 @@ impl Glyphs {
                 failed.get_or_insert(error);
             }
         }
+        let painted = std::mem::take(&mut atlas.painted);
+        let jobs: Vec<_> = painted
+            .iter()
+            .filter_map(|(painted, (page, at))| {
+                let page = atlas.pages.iter().find(|kept| kept.id == *page)?;
+                Some(color_glyphs::Job {
+                    painted,
+                    target: &page.texture,
+                    at: *at,
+                })
+            })
+            .collect();
+        if let Err(error) = color_glyphs::draw(renderer, rasterizer, &jobs) {
+            let drawn_into: Vec<u64> = painted.iter().map(|(_, (page, _))| *page).collect();
+            while let Some(at) = atlas
+                .pages
+                .iter()
+                .position(|page| drawn_into.contains(&page.id))
+            {
+                atlas.drop_page(at);
+            }
+            failed.get_or_insert(error);
+        }
         failed.map_or(Ok(()), Err)
     }
 }
 
+enum Made {
+    Outline(Outlined),
+    Painted(Painted),
+}
+
 impl Atlas {
+    fn entry(&mut self, run: Run<'_>, key: Key) -> (Key, Entry, Option<Made>) {
+        let generation = self.generation;
+        let tinted = Key {
+            tint: run.foreground.map(f32::to_bits),
+            ..key
+        };
+        if let Some(entry) = self.entries.get_mut(&key) {
+            entry.used = generation;
+            let entry = *entry;
+            if entry.color != Some(Tinted::Yes) {
+                return (key, entry, None);
+            }
+            if let Some(entry) = self.entries.get_mut(&tinted) {
+                entry.used = generation;
+                return (tinted, *entry, None);
+            }
+        }
+        let made = self.made(run, key);
+        let (bounds, color) = match &made {
+            Some(Made::Outline((bounds, _))) => (Some(*bounds), None),
+            Some(Made::Painted(painted)) => (
+                Some(painted.bounds),
+                Some(if painted.foreground {
+                    Tinted::Yes
+                } else {
+                    Tinted::No
+                }),
+            ),
+            None => (None, None),
+        };
+        let entry = Entry {
+            bounds,
+            slot: None,
+            used: generation,
+            color,
+        };
+        self.entries.insert(key, entry);
+        if color == Some(Tinted::Yes) {
+            self.entries.insert(tinted, entry);
+            return (tinted, entry, made);
+        }
+        (key, entry, made)
+    }
+
+    /// What the glyph `key` of `run` is drawn from: its paint where it is
+    /// a color glyph, its outline otherwise; none for a glyph that draws
+    /// nothing.
+    fn made(&mut self, run: Run<'_>, key: Key) -> Option<Made> {
+        if color_glyphs::colored(run.face, key.glyph) {
+            let drawing = color_glyphs::Drawing {
+                ppem: key.ppem as f32 / 64.0,
+                stretch: key.stretch as f32 / 256.0,
+                shift: f32::from(key.step) / SUBPIXELS as f32,
+                foreground: run.foreground,
+            };
+            if let Some(painted) = color_glyphs::paint(run.face, key.glyph, drawing) {
+                return Some(Made::Painted(painted));
+            }
+        }
+        self.outline(run.face, key).map(Made::Outline)
+    }
+
     /// A glyph's outline in its pixels, padding included, and the pixels it
     /// takes from the one its pen is at; none when it covers nothing or
     /// the face has no such glyph.
@@ -420,14 +494,17 @@ impl Atlas {
         &mut self,
         renderer: &mut Renderer,
         size: Size<i32, Physical>,
+        color: bool,
     ) -> Result<Option<Slot>, VulkanError> {
-        if size.w > PAGE || size.h > PAGE {
+        let large = size.w > PAGE || size.h > PAGE;
+        if large && !color {
             return Ok(None);
         }
         if let Some(found) = self
             .pages
             .iter_mut()
-            .find_map(|page| Some((page.id, page.allocate(size)?)))
+            .filter(|page| page.color == color)
+            .find_map(|page| Some((page.id, page.shelves.allocate(size)?)))
         {
             return Ok(Some(found));
         }
@@ -444,17 +521,24 @@ impl Atlas {
             self.drop_page(stale);
         }
         // A page drawn from may still be in a frame not yet shown, so one
-        // let go is replaced, never drawn over.
-        let texture = crate::renderer::texture_of(renderer, DrmFourcc::R8, (PAGE, PAGE))?;
+        // let go is replaced, never drawn over. A color glyph larger than
+        // a page has one of its own.
+        let page_size = if large { size } else { (PAGE, PAGE).into() };
+        let format = if color {
+            DrmFourcc::Abgr8888
+        } else {
+            DrmFourcc::R8
+        };
+        let texture = crate::renderer::texture_of(renderer, format, (page_size.w, page_size.h))?;
         self.pages_made += 1;
         let mut page = Page {
             id: self.pages_made,
             texture,
-            shelves: Vec::new(),
-            bottom: 0,
+            shelves: Shelves::new(page_size),
+            color,
             used: self.generation,
         };
-        let found = page.allocate(size).map(|at| (page.id, at));
+        let found = page.shelves.allocate(size).map(|at| (page.id, at));
         self.pages.push(page);
         Ok(found)
     }
@@ -511,14 +595,36 @@ impl OutlinePen for Pen {
 }
 
 /// Glyphs placed, drawn [`RUN`] of a page to an element in `color`,
-/// premultiplied: the `n`th element is the one `pieces` keeps `n`th.
+/// premultiplied, and color glyphs each as a picture of its own at the
+/// color's opacity: the `n`th element is the one `pieces` keeps `n`th.
 pub fn drawn(placed: &[Placed], color: [f32; 4], pieces: &mut Vec<Id>) -> Vec<OutputElement> {
-    placed
+    let covered: Vec<Placed> = placed
+        .iter()
+        .filter(|glyph| !glyph.color)
+        .cloned()
+        .collect();
+    let mut elements: Vec<OutputElement> = covered
         .chunk_by(|one, other| one.page.same(&other.page))
         .flat_map(|page| page.chunks(RUN))
         .enumerate()
         .map(|(at, glyphs)| glyph_run(piece(pieces, at), glyphs, color))
-        .collect()
+        .collect();
+    for glyph in placed.iter().filter(|glyph| glyph.color) {
+        let id = piece(pieces, elements.len());
+        let sampled = Sampled {
+            image: glyph.page.clone(),
+            src: Rectangle::new(
+                (f64::from(glyph.source.x), f64::from(glyph.source.y)).into(),
+                (f64::from(glyph.place.size.w), f64::from(glyph.place.size.h)).into(),
+            ),
+            transform: Transform::Normal,
+            content: None,
+        };
+        let mut element = Element::new(id, glyph.place, Draw::Texture(sampled));
+        element.alpha = color[3];
+        elements.push(element);
+    }
+    elements
 }
 
 /// The element a text keeps for its `at`th piece.
@@ -573,30 +679,6 @@ mod tests {
     use super::*;
     use crate::{backend::gpu::Gpu, renderer, scene};
 
-    fn page() -> Page {
-        let mut gpu = Gpu::any().expect("a GPU");
-        Page {
-            id: 1,
-            texture: crate::renderer::texture_of(&mut gpu.renderer, DrmFourcc::R8, (PAGE, PAGE))
-                .expect("a texture"),
-            shelves: Vec::new(),
-            bottom: 0,
-            used: 0,
-        }
-    }
-
-    #[test]
-    fn glyphs_near_a_shelf_height_share_it_and_others_start_their_own() {
-        let mut page = page();
-        assert_eq!(page.allocate((10, 14).into()), Some((0, 0).into()));
-        assert_eq!(page.allocate((10, 16).into()), Some((10, 0).into()));
-        // Too short for the shelf: it would waste more than a third.
-        assert_eq!(page.allocate((10, 8).into()), Some((0, 16).into()));
-        assert_eq!(page.allocate((10, 30).into()), Some((0, 24).into()));
-        assert_eq!(page.allocate((PAGE, 10).into()), Some((0, 56).into()));
-        assert_eq!(page.allocate((10, PAGE).into()), None);
-    }
-
     #[test]
     fn pages_past_the_most_kept_go_once_frames_no_longer_draw_from_them() {
         let mut gpu = Gpu::any().expect("a GPU");
@@ -605,7 +687,11 @@ mod tests {
         let whole = Size::from((PAGE, PAGE));
         let mut atlas = glyphs.0.borrow_mut();
         let first = (0..=MOST_PAGES)
-            .map(|_| atlas.allocate(&mut gpu.renderer, whole).expect("room"))
+            .map(|_| {
+                atlas
+                    .allocate(&mut gpu.renderer, whole, false)
+                    .expect("room")
+            })
             .collect::<Vec<_>>()[0]
             .expect("a page");
         let generation = atlas.generation;
@@ -616,11 +702,13 @@ mod tests {
                 ppem: 64,
                 stretch: 256,
                 step: 0,
+                tint: [0; 4],
             },
             Entry {
                 bounds: Some(Rectangle::from_size(whole)),
                 slot: Some(first),
                 used: generation,
+                color: None,
             },
         );
         assert_eq!(
@@ -642,7 +730,7 @@ mod tests {
         // Full, and none drawn from this frame: the oldest is made again.
         let ids: Vec<u64> = atlas.pages.iter().map(|page| page.id).collect();
         let (made, _) = atlas
-            .allocate(&mut gpu.renderer, whole)
+            .allocate(&mut gpu.renderer, whole, false)
             .expect("room")
             .expect("a page");
         assert_eq!(atlas.pages.len(), MOST_PAGES);
@@ -658,7 +746,7 @@ mod tests {
         glyphs
             .0
             .borrow_mut()
-            .allocate(&mut gpu.renderer, (8, 8).into())
+            .allocate(&mut gpu.renderer, (8, 8).into(), false)
             .expect("room");
         glyphs.prepare(Hinting::Slight);
         assert_eq!(glyphs.0.borrow().pages.len(), 1);
@@ -697,6 +785,7 @@ mod tests {
             page,
             source: Point::from((40, 40)),
             place: Rectangle::new((20, 30).into(), (10, 10).into()),
+            color: false,
         };
         let element = drawn(&[glyph], [0.0, 0.0, 1.0, 1.0], &mut Vec::new()).remove(0);
         let texture = renderer::texture(&mut gpu.renderer, (64, 64)).expect("a texture");

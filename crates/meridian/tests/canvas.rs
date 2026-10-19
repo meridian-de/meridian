@@ -764,6 +764,8 @@ const SANS: &str = "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf"
 
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 
+const EMOJI: &str = "/usr/share/fonts/google-noto-color-emoji-fonts/Noto-COLRv1.ttf";
+
 fn glyph_of(character: char, size: f32) -> (u32, [f32; 4]) {
     let data = std::fs::read(SANS).unwrap();
     let font = FontRef::new(&data).unwrap();
@@ -837,6 +839,41 @@ fn text_is_drawn_in_its_font_where_its_glyphs_are() {
     );
     let _font = painted.font(1, SANS, &[]);
     drawn_at(&session, (40.0, 70.0), bounds);
+}
+
+#[test]
+fn a_colour_glyph_is_drawn_in_its_own_colours_whatever_the_text_colour() {
+    let session = Session::start();
+    let data = std::fs::read(EMOJI).unwrap();
+    let font = FontRef::new(&data).unwrap();
+    let glyph = font.charmap().map('\u{1F600}').unwrap();
+    let bounds = font
+        .color_glyphs()
+        .get(glyph)
+        .and_then(|painted| painted.bounding_box(LocationRef::default(), Ppem::new(60.0)))
+        .unwrap();
+    let (top, bottom) = (-bounds.y_max, -bounds.y_min);
+    let mut painted = canvas_of(
+        &session,
+        vec![
+            (2, filled(rect(0.0, 0.0, 200.0, 100.0), WHITE)),
+            (3, text(glyph.to_u32(), 60.0, (30.0, 70.0), &[10.0])),
+        ],
+        &[2, 3],
+    );
+    let _font = painted.font(1, EMOJI, &[]);
+    // The grinning face's forehead, above its eyes, is yellow.
+    let forehead = (
+        (40.0 + f32::midpoint(bounds.x_min, bounds.x_max)).round() as i32,
+        (70.0 + top + (bottom - top) * 0.12).round() as i32,
+    );
+    wait_until(
+        || {
+            let [red, green, blue] = session.screenshot().pixel(forehead.0, forehead.1);
+            red > 0xD0 && green > 0xA0 && blue < 0x60
+        },
+        "the face drawn yellow",
+    );
 }
 
 #[test]

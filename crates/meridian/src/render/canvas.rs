@@ -372,6 +372,7 @@ impl Building<'_, '_> {
         let across = placing.scale.0 * spot.scale.x;
         let down = placing.scale.1 * spot.scale.y;
         let run = Run {
+            foreground: text.color,
             face: &face,
             ppem: f64::from(text.size) * down,
             stretch: across / down,
