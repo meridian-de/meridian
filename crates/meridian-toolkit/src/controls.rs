@@ -4,7 +4,31 @@
 use meridian_canvas::{Contrast, Point};
 use meridian_style::{Shadow, Style, Tier};
 
-use crate::view::{BoxShadow, Glass, Paint, View};
+use crate::view::{Align, BoxShadow, Glass, Paint, View, empty, overlay};
+
+const RADIO: f32 = 20.0;
+const RADIO_DOT: f32 = 8.0;
+const RADIO_RING: f32 = 0.15;
+
+/// One choice among others: a faint ring, or, chosen, a disc in the
+/// accent with a dot in it.
+pub fn radio<M>(style: &Style, chosen: bool) -> View<M> {
+    let disc = overlay([empty()
+        .least(RADIO_DOT, RADIO_DOT)
+        .radius(RADIO_DOT / 2.0)
+        .fill(Paint::Current(1.0))
+        .align(Align::Center, Align::Center)
+        .opacity(if chosen { 1.0 } else { 0.0 })])
+    .least(RADIO, RADIO)
+    .align(Align::Center, Align::Center)
+    .radius(RADIO / 2.0);
+    if chosen {
+        disc.fill(style.accent.background)
+            .foreground(style.accent.foreground)
+    } else {
+        disc.border(2.0, Paint::Current(RADIO_RING))
+    }
+}
 
 fn cast(shadow: Shadow) -> BoxShadow {
     BoxShadow {
@@ -226,5 +250,29 @@ mod tests {
         };
         assert_eq!(fill(false), Some([1.0, 1.0, 1.0, 0.1]));
         assert_eq!(fill(true), Some([1.0, 1.0, 1.0, 0.22]));
+    }
+
+    #[test]
+    fn a_radio_chosen_is_an_accent_disc_with_a_dot_and_otherwise_a_faint_ring() {
+        let dark = style(false);
+        let rectangles = |chosen| {
+            let edits = drawn_edits(super::radio::<()>(&dark, chosen), 20.0, 20.0);
+            nodes(&edits)
+                .into_iter()
+                .filter_map(|node| match node {
+                    NodeData::Rectangle(rectangle) => Some(*rectangle),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let chosen = rectangles(true);
+        assert_eq!(chosen[0].color, dark.accent.background);
+        assert_eq!(chosen[0].radii, [10.0; 4]);
+        assert_eq!(chosen[1].color, dark.accent.foreground);
+        assert_eq!(chosen[1].rect.width, 8.0);
+        let ring = rectangles(false)[0];
+        let border = ring.border.expect("a ring");
+        assert_eq!(border.width, 2.0);
+        assert_eq!(border.color[3], 0.15);
     }
 }
