@@ -96,6 +96,26 @@ fn canvas_of(session: &Session, nodes: Vec<(u32, NodeData)>, children: &[u32]) -
 }
 
 #[test]
+fn a_pacing_log_names_a_commit_of_canvas_edits_at_the_size_they_give() {
+    let folder = tempfile::tempdir().unwrap();
+    let log = folder.path().join("pacing");
+    let session = Session::configured(|config| config.pacing_log = Some(log.clone()));
+    let _painted = canvas_of(&session, Vec::new(), &[]);
+    assert!(session.alive());
+    let lines = std::fs::read_to_string(&log).unwrap();
+    let commits: Vec<_> = lines
+        .lines()
+        .filter(|line| line.starts_with("commit ") && line.contains(" buffer=canvas "))
+        .collect();
+    assert!(
+        commits
+            .iter()
+            .any(|line| line.contains(" size=200x100 ") && !line.ends_with("waited=-")),
+        "{lines}"
+    );
+}
+
+#[test]
 fn a_rectangle_is_drawn_where_it_is_in_its_colour() {
     let session = Session::start();
     let _painted = canvas_of(

@@ -12,7 +12,7 @@ use crate::{
         is_sync_subsurface, with_states, with_surface_tree_downward,
     },
     dmabuf::dmabuf_of,
-    geometry::Rectangle,
+    geometry::{Buffer, Rectangle, Size},
     glass::glass_of,
     scene,
     state::{Leaving, State},
@@ -32,11 +32,13 @@ impl State {
         let drew = brings_buffer(surface);
         // A synced subsurface's state is taken with its parent's commit,
         // where the walk from the window finds it.
-        if drew && self.backend.logs_pacing() && !is_sync_subsurface(surface) {
-            self.log_buffers(surface);
-        }
+        let brought = (drew && self.backend.logs_pacing() && !is_sync_subsurface(surface))
+            .then(|| brought(surface));
         let client_scale = crate::compositor::client_scale_of(surface);
         scene::committed(surface, client_scale, self.shell.desktop.animations);
+        if let Some(brought) = brought {
+            self.log_brought(surface, brought);
+        }
         Self::lock_surface_committed(surface);
         if let Some(icon) = self
             .shell
@@ -125,46 +127,65 @@ impl State {
     }
 }
 
+enum Brought {
+    Buffer(Size<i32, Buffer>, &'static str),
+    Canvas,
+}
+
+fn brought(surface: &WlSurface) -> Vec<(WlSurface, Brought, Option<Instant>)> {
+    // Only the states are read during the walk, which holds each
+    // surface's lock: asking a surface for its parent there deadlocks.
+    let mut brought = Vec::new();
+    with_surface_tree_downward(
+        surface,
+        &(),
+        |_, _, ()| TraversalAction::DoChildren(()),
+        |surface, states, ()| {
+            let what = if let Some(BufferAssignment::NewBuffer(buffer)) = &states
+                .cached_state
+                .get::<SurfaceAttributes>()
+                .current()
+                .buffer
+            {
+                let size = crate::buffers::dimensions(buffer).unwrap_or_default();
+                let kind = if dmabuf_of(buffer).is_some() {
+                    "dmabuf"
+                } else if crate::single_pixel::pixel_of(buffer).is_some() {
+                    "pixel"
+                } else {
+                    "shm"
+                };
+                Brought::Buffer(size, kind)
+            } else if crate::canvas::brings_edits(states) {
+                Brought::Canvas
+            } else {
+                return;
+            };
+            let sent = states
+                .data_map
+                .get::<Sent>()
+                .and_then(|sent| sent.0.lock().expect("a surface's sent commits").pop_front());
+            brought.push((surface.clone(), what, sent));
+        },
+        |_, _, ()| true,
+    );
+    brought
+}
+
 impl State {
-    fn log_buffers(&mut self, surface: &WlSurface) {
+    fn log_brought(
+        &mut self,
+        surface: &WlSurface,
+        brought: Vec<(WlSurface, Brought, Option<Instant>)>,
+    ) {
         let mut root = surface.clone();
         while let Some(parent) = get_parent(&root) {
             root = parent;
         }
-        // Only the states are read during the walk, which holds each
-        // surface's lock: asking a surface for its parent there deadlocks.
-        let mut brought = Vec::new();
-        with_surface_tree_downward(
-            surface,
-            &(),
-            |_, _, ()| TraversalAction::DoChildren(()),
-            |surface, states, ()| {
-                if let Some(BufferAssignment::NewBuffer(buffer)) = &states
-                    .cached_state
-                    .get::<SurfaceAttributes>()
-                    .current()
-                    .buffer
-                {
-                    let size = crate::buffers::dimensions(buffer).unwrap_or_default();
-                    let kind = if dmabuf_of(buffer).is_some() {
-                        "dmabuf"
-                    } else if crate::single_pixel::pixel_of(buffer).is_some() {
-                        "pixel"
-                    } else {
-                        "shm"
-                    };
-                    let sent = states.data_map.get::<Sent>().and_then(|sent| {
-                        sent.0.lock().expect("a surface's sent commits").pop_front()
-                    });
-                    brought.push((surface.clone(), size, kind, sent));
-                }
-            },
-            |_, _, ()| true,
-        );
         let window = root.id().protocol_id();
-        for (surface, size, kind, sent) in brought {
+        for (surface, what, sent) in brought {
             let id = surface.id().protocol_id();
-            let program = with_states(&surface, |states| {
+            let (program, canvas) = with_states(&surface, |states| {
                 states.data_map.insert_if_missing(|| {
                     Program(
                         surface
@@ -174,11 +195,16 @@ impl State {
                             .unwrap_or_else(|| "-".to_owned()),
                     )
                 });
-                states
+                let program = states
                     .data_map
                     .get::<Program>()
-                    .map_or_else(String::new, |program| program.0.clone())
+                    .map_or_else(String::new, |program| program.0.clone());
+                (program, crate::canvas::shown_size(states))
             });
+            let (size, kind) = match what {
+                Brought::Buffer(size, kind) => ((size.w, size.h), kind),
+                Brought::Canvas => (canvas.map_or((0, 0), |size| (size.w, size.h)), "canvas"),
+            };
             let role = match (get_parent(&surface).is_some(), is_sync_subsurface(&surface)) {
                 (false, _) => "root",
                 (true, true) => "sync",
@@ -192,7 +218,7 @@ impl State {
                 "commit",
                 format_args!(
                     "window={window} surface={id} role={role} size={}x{} buffer={kind} program={program} waited={waited}",
-                    size.w, size.h
+                    size.0, size.1
                 ),
             );
         }
@@ -218,7 +244,7 @@ fn note_sent(surface: &WlSurface) {
                     .pending()
                     .buffer,
                 Some(BufferAssignment::NewBuffer(_))
-            );
+            ) || crate::canvas::pending_edits(states);
             if brings {
                 states.data_map.insert_if_missing(Sent::default);
                 if let Some(sent) = states.data_map.get::<Sent>() {

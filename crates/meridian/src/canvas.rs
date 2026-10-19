@@ -364,6 +364,20 @@ pub fn brings_edits(states: &SurfaceData) -> bool {
     states.cached_state.get::<Edits>().current().any()
 }
 
+/// Whether a surface's pending commit carries canvas edits.
+pub fn pending_edits(states: &SurfaceData) -> bool {
+    states.cached_state.get::<Edits>().pending().any()
+}
+
+/// The size a surface's canvas shows at, as its applied commits leave it.
+pub fn shown_size(states: &SurfaceData) -> Option<Size<i32, Logical>> {
+    with_canvas(states, |canvas| match canvas.content() {
+        Content::Shown(size) => Some(size),
+        Content::Hidden | Content::None => None,
+    })
+    .flatten()
+}
+
 impl State {
     pub(crate) fn settle_canvases(&mut self, now: Instant) {
         self.shell.canvases.retain(Resource::is_alive);
