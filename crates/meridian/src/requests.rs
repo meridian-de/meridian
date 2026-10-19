@@ -266,7 +266,7 @@ impl State {
             .windows
             .iter()
             .any(|window| self.shell.shows(window) && !window.caught_up());
-        let decoding = self.backend.gpu().assets.icons.decoding();
+        let decoding = self.backend.gpu().assets.theme_icons.coming();
         for (asked, deadline, reply) in idle {
             let since = self.waits.last_commit.map_or(asked, |last| last.max(asked));
             if now.duration_since(since) >= QUIET && !animating && !catching_up && !decoding {

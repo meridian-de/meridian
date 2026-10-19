@@ -1321,7 +1321,7 @@ impl State {
             .retain(|flight| flight.carried || !flight.motion.done(now));
         let flying = overview.flying();
         self.lay_out_strip(&mut overview);
-        let icons = self.backend.gpu().assets.icons.taken();
+        let icons = self.backend.gpu().assets.theme_icons.taken();
         for thumbnail in &mut overview.strip {
             let stamp = workspace_stamp(&self.shell, thumbnail, &flying, icons);
             if thumbnail.drawn == Some(stamp) {

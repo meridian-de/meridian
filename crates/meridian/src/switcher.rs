@@ -378,7 +378,7 @@ impl State {
             return;
         };
         let scale = switcher.output.current_scale();
-        let icons = self.backend.gpu().assets.icons.taken();
+        let icons = self.backend.gpu().assets.theme_icons.taken();
         for thumbnail in &mut switcher.thumbnails {
             let Some(commits) = self
                 .shell

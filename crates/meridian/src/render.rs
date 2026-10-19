@@ -23,7 +23,7 @@ use self::{
     rounded::{Radii, RoundedRect, rounded_surface, shaped},
     shadow::{Cast, Shadows, SliceIds},
     target::Target,
-    titlebar::{ButtonIcons, ICON_SIZE},
+    titlebar::ICON_SIZE,
     wallpaper::Uploaded,
 };
 use crate::{
@@ -66,7 +66,6 @@ pub type OutputElement = Element<Texture>;
 #[derive(Debug, Default)]
 pub struct Assets {
     pub shadows: Shadows,
-    pub icons: ButtonIcons,
     pub wallpaper: Uploaded,
     pub glyphs: text::Glyphs,
     /// The icons canvases draw.
@@ -188,10 +187,6 @@ pub fn output_elements(
     };
     assets.glyphs.prepare(shell.desktop.look.hinting);
     assets.theme_icons.prepare(&shell.desktop.look.icon_theme);
-    assets.icons.prepare(
-        &shell.desktop.look.icon_theme,
-        (ICON_SIZE * place.scale.x).ceil() as u32,
-    );
     let mut painter = Painter::new(
         renderer,
         assets,
@@ -1160,13 +1155,13 @@ impl<'a> Painter<'a> {
         let pixels = (ICON_SIZE * self.place.scale.x).ceil() as u32;
         let icon = self
             .assets
-            .icons
-            .icon(&self.look.icon_theme, "window-close-symbolic", pixels);
-        if let Some(texture) = icon {
+            .theme_icons
+            .icon("window-close-symbolic", (pixels, pixels));
+        if let Some(icon) = icon {
             let inset = (overview::CLOSE_SIZE - ICON_SIZE) / 2.0;
             self.icon(
                 overview.close_icon,
-                texture,
+                icon.texture,
                 Rectangle::new(
                     area.loc - origin + Point::from((inset, inset)),
                     (ICON_SIZE, ICON_SIZE).into(),
@@ -1742,7 +1737,7 @@ impl<'a> Painter<'a> {
             let Some(center) = center else {
                 continue;
             };
-            let Some(texture) = self.assets.icons.icon(&self.look.icon_theme, name, pixels) else {
+            let Some(icon) = self.assets.theme_icons.icon(name, (pixels, pixels)) else {
                 *glyph = true;
                 continue;
             };
@@ -1752,7 +1747,7 @@ impl<'a> Painter<'a> {
                 + Point::from((corner.x * stretch.0, corner.y * stretch.1));
             self.icon(
                 *id,
-                texture,
+                icon.texture,
                 Rectangle::new(at, (ICON_SIZE * stretch.0, ICON_SIZE * stretch.1).into()),
                 paint.foreground,
                 framing.pose.alpha,

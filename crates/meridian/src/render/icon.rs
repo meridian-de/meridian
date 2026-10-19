@@ -86,6 +86,7 @@ struct Kept {
     generation: u64,
     loaded: HashMap<Key, Loaded>,
     coming: HashMap<String, (u32, u32)>,
+    taken: u64,
     wanted: Arc<Wanted>,
     drawn: mpsc::Receiver<Drawn>,
     sender: mpsc::Sender<Drawn>,
@@ -117,6 +118,7 @@ impl Default for Icons {
             generation: 0,
             loaded: HashMap::new(),
             coming: HashMap::new(),
+            taken: 0,
             wanted: Arc::default(),
             drawn,
             sender,
@@ -210,6 +212,17 @@ impl Icons {
             })
     }
 
+    /// Whether icons asked for are still on their way.
+    pub fn coming(&self) -> bool {
+        !self.0.borrow().coming.is_empty()
+    }
+
+    /// Changes each time icons are taken up, for pictures drawn once with
+    /// what there was to be drawn again.
+    pub fn taken(&self) -> u64 {
+        self.0.borrow().taken
+    }
+
     /// Takes the icons drawn since onto the GPU.
     pub fn take_up(&self, renderer: &mut Renderer) {
         let kept = &mut *self.0.borrow_mut();
@@ -217,6 +230,7 @@ impl Icons {
             if drawn.theme != kept.theme {
                 continue;
             }
+            kept.taken += 1;
             let (name, pixels) = &drawn.key;
             if kept.coming.get(name) == Some(pixels) {
                 kept.coming.remove(name);
@@ -270,7 +284,11 @@ impl Kept {
             .spawn(move || draw_wanted(&wanted, &sender, wake.as_ref()))
         {
             Ok(_) => self.drawing = true,
-            Err(error) => warn!("icons cannot be drawn: {error}"),
+            Err(error) => {
+                warn!("icons cannot be drawn: {error}");
+                // Asked for again, so that the next ask tries again.
+                self.coming.clear();
+            }
         }
     }
 }
