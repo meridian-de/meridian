@@ -27,6 +27,41 @@ const fn channel(color: u32) -> f32 {
     (color & 0xff) as f32 / 255.0
 }
 
+/// What an avatar with no picture is painted in: shading straight down
+/// from `top` to `bottom`, its initials or figure in `ink`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Avatar {
+    pub top: Color,
+    pub bottom: Color,
+    pub ink: Color,
+}
+
+const fn avatar(top: u32, bottom: u32, ink: u32) -> Avatar {
+    Avatar {
+        top: rgb(top, 1.0),
+        bottom: rgb(bottom, 1.0),
+        ink: rgb(ink, 1.0),
+    }
+}
+
+/// The avatars' colors, in either scheme; a name picks one of them.
+pub const AVATARS: [Avatar; 14] = [
+    avatar(0x83b6ec, 0x337fdc, 0xcfe1f5),
+    avatar(0x7ad9f1, 0x0f9ac8, 0xcaeaf2),
+    avatar(0x8de6b1, 0x29ae74, 0xcef8d8),
+    avatar(0xb5e98a, 0x6ab85b, 0xe6f9d7),
+    avatar(0xf8e359, 0xd29d09, 0xf9f4e1),
+    avatar(0xffcb62, 0xd68400, 0xffead1),
+    avatar(0xffa95a, 0xed5b00, 0xffe5c5),
+    avatar(0xf78773, 0xe62d42, 0xf8d2ce),
+    avatar(0xe973ab, 0xe33b6a, 0xfac7de),
+    avatar(0xcb78d4, 0x9945b5, 0xe7c2e8),
+    avatar(0x9e91e8, 0x7a59ca, 0xd5d2f5),
+    avatar(0xe3cf9c, 0xb08952, 0xf2eade),
+    avatar(0xbe916d, 0x785336, 0xe5d6ca),
+    avatar(0xc0bfbc, 0x6e6d71, 0xd8d7d3),
+];
+
 const WHITE: Color = [1.0; 4];
 
 const fn black(alpha: f32) -> Color {
