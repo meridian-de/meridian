@@ -71,13 +71,25 @@ impl<M> View<M> {
     /// lightly enough for it to show.
     #[must_use]
     pub fn control(self, style: &Style, on_glass: bool) -> Self {
-        let set_in = on_glass && style.glass;
-        let shades = style.controls(set_in);
-        let control = self
-            .fill(Paint::Current(shades.fill))
-            .hovered_fill(Paint::Current(shades.hover))
-            .pressed_fill(Paint::Current(shades.pressed));
-        if !set_in {
+        let shades = style.controls(on_glass && style.glass);
+        self.hovered_fill(Paint::Current(shades.hover))
+            .pressed_fill(Paint::Current(shades.pressed))
+            .set_in(style, on_glass, shades.fill)
+    }
+
+    /// A control pressed as its component says, for one whose presses a
+    /// view around it reads, as a key of a keyboard: filled at rest or
+    /// pressed, and never for the pointer over it.
+    #[must_use]
+    pub fn held_control(self, style: &Style, on_glass: bool, pressed: bool) -> Self {
+        let shades = style.controls(on_glass && style.glass);
+        let fill = if pressed { shades.pressed } else { shades.fill };
+        self.set_in(style, on_glass, fill)
+    }
+
+    fn set_in(self, style: &Style, on_glass: bool, fill: f32) -> Self {
+        let control = self.fill(Paint::Current(fill));
+        if !(on_glass && style.glass) {
             return control;
         }
         let inset = style.inset();
@@ -194,5 +206,25 @@ mod tests {
         });
         // Without glass, a control set into a part is filled as any other.
         assert_eq!(fill, Some([1.0, 1.0, 1.0, 0.1]));
+    }
+
+    #[test]
+    fn a_held_control_is_filled_pressed_as_its_component_says() {
+        let style = style(false);
+        let fill = |pressed| {
+            let edits = drawn_edits(
+                empty::<()>()
+                    .foreground([1.0; 4])
+                    .held_control(&style, true, pressed),
+                100.0,
+                40.0,
+            );
+            nodes(&edits).into_iter().find_map(|node| match node {
+                NodeData::Rectangle(rectangle) => Some(rectangle.color),
+                _ => None,
+            })
+        };
+        assert_eq!(fill(false), Some([1.0, 1.0, 1.0, 0.1]));
+        assert_eq!(fill(true), Some([1.0, 1.0, 1.0, 0.22]));
     }
 }
