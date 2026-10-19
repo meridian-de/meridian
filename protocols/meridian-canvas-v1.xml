@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="meridian_canvas_v1">
+  <copyright>
+    Copyright (c) 2026 sachesi
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+  </copyright>
+
+  <interface name="meridian_canvas_manager_v1" version="1">
+    <description summary="surfaces drawn by the compositor from a tree of nodes">
+      A canvas gives a surface its content as a tree of nodes the compositor
+      keeps and draws: rectangles, shadows, glass, text, icons, images and
+      paths, in groups that move, scale, fade and clip what is in them. The
+      client edits the tree; the compositor draws it at every output's own
+      scale and runs the animations the client starts on it.
+
+      Fonts and images are resources of the manager they were made from, and
+      may be drawn on any canvas made from that manager. Each is named in
+      edits by a handle the client gives it, unique among the manager's
+      resources of its kind.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager">
+        Canvases, fonts and images made from it are left alone.
+      </description>
+    </request>
+
+    <request name="get_canvas">
+      <description summary="a canvas for a surface">
+        A surface has at most one; a second is a canvas_exists error. A
+        surface with a canvas may not be given a buffer.
+      </description>
+      <arg name="id" type="new_id" interface="meridian_canvas_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+
+    <request name="create_font">
+      <description summary="a font file, to draw glyphs from">
+        The font at index in the collection at path, an absolute path under
+        one of the session's font directories, with its variation axes set
+        as variations says: tag and value pairs, each a uint holding the
+        four bytes of the tag, first byte highest, and a fixed. Axes it does
+        not name keep their defaults. A font that cannot be read sends
+        failed; text in it draws nothing.
+      </description>
+      <arg name="id" type="new_id" interface="meridian_canvas_font_v1"/>
+      <arg name="handle" type="uint"/>
+      <arg name="path" type="string"/>
+      <arg name="index" type="uint"/>
+      <arg name="variations" type="array"/>
+    </request>
+
+    <request name="create_image">
+      <description summary="a picture, from a buffer">
+        The buffer's content as it is now. A buffer in shared memory is
+        copied at once and released; one on the GPU is read for as long as
+        the image is, and released once the image is destroyed and no
+        longer drawn.
+      </description>
+      <arg name="id" type="new_id" interface="meridian_canvas_image_v1"/>
+      <arg name="handle" type="uint"/>
+      <arg name="buffer" type="object" interface="wl_buffer"/>
+    </request>
+
+    <enum name="error">
+      <entry name="canvas_exists" value="0" summary="the surface already has a canvas"/>
+      <entry name="handle_in_use" value="1" summary="the handle names another resource of the kind"/>
+      <entry name="invalid_variations" value="2" summary="variations is not a list of pairs"/>
+      <entry name="invalid_buffer" value="3" summary="the buffer cannot be read as a picture"/>
+    </enum>
+  </interface>
+
+  <interface name="meridian_canvas_v1" version="1">
+    <description summary="a surface's tree of nodes">
+      Edits are double-buffered: they are taken in the order they are sent
+      and applied, in that order, by the surface's next commit. The edits of
+      a commit may be sent in as many edit requests as they need, and an
+      edit may be split anywhere between two requests.
+
+      The encoding of edits, what each node draws and what its values may
+      be, is documented by the meridian-canvas crate. An edit the compositor
+      cannot decode, or one that breaks the tree (a node in two groups, a
+      group in itself, a node that does not exist), is an invalid_edit
+      error, which ends the client.
+
+      The surface's size is the one the edits give it. A surface whose
+      canvas has no root, or a size of zero, shows nothing, as one without a
+      buffer.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="the surface is no longer a canvas">
+        It shows nothing until given a buffer, as one whose buffer was taken
+        away, from its next commit.
+      </description>
+    </request>
+
+    <request name="edit">
+      <description summary="edits for the next commit">
+        Bytes of the edits, after those sent before since the last commit.
+        A commit's edits may take at most 16 MiB; more is a too_large
+        error.
+      </description>
+      <arg name="edits" type="array"/>
+    </request>
+
+    <event name="started">
+      <description summary="when a commit's animations began">
+        Sent for a commit that started animations, once it is applied: the
+        time they start from, in the clock wp_presentation gives, as its
+        presented event spells it. A client works out where an animated
+        value is at a time from that, as the crate documents.
+      </description>
+      <arg name="tv_sec_hi" type="uint"/>
+      <arg name="tv_sec_lo" type="uint"/>
+      <arg name="tv_nsec" type="uint"/>
+    </event>
+
+    <event name="settled">
+      <description summary="an animation came to its end">
+        The animation that asked to be told of its end with this cookie has
+        come there. One that is replaced, or whose node is set or destroyed
+        before it ends, is not reported.
+      </description>
+      <arg name="cookie" type="uint"/>
+    </event>
+
+    <enum name="error">
+      <entry name="invalid_edit" value="0" summary="the edits cannot be applied"/>
+      <entry name="buffer_attached" value="1" summary="the surface was given a buffer"/>
+      <entry name="too_large" value="2" summary="a commit's edits are too long"/>
+    </enum>
+  </interface>
+
+  <interface name="meridian_canvas_font_v1" version="1">
+    <description summary="a font to draw glyphs from"/>
+
+    <request name="destroy" type="destructor">
+      <description summary="the font is no longer needed">
+        Its handle may be given to another font. Text in it draws nothing
+        from the next commit of each canvas showing it.
+      </description>
+    </request>
+
+    <event name="failed">
+      <description summary="the font cannot be read">
+        Sent at most once, soon after the font is made.
+      </description>
+      <arg name="reason" type="string"/>
+    </event>
+  </interface>
+
+  <interface name="meridian_canvas_image_v1" version="1">
+    <description summary="a picture to draw"/>
+
+    <request name="destroy" type="destructor">
+      <description summary="the picture is no longer needed">
+        Its handle may be given to another image. Nodes drawing it draw
+        nothing from the next commit of each canvas showing it.
+      </description>
+    </request>
+  </interface>
+</protocol>

@@ -1,0 +1,396 @@
+//! The content of a `meridian_canvas_v1` surface: a tree of nodes the
+//! compositor keeps and draws, the edits a client sends to change it, and
+//! how those are written as bytes.
+//!
+//! # Nodes
+//!
+//! Coordinates are the surface's, in logical pixels, from its top left. A
+//! group places what is in it: its children are drawn in their order, each
+//! over the ones before, moved by the group's translation and scaled by its
+//! scale about the group's origin, faded together by its opacity (as one
+//! picture, not each on its own), cut to its clip, and passed through its
+//! filter and shadows. A group's children are given apart from the group
+//! itself, so a group's values change without its children being sent
+//! again.
+//!
+//! Colors are sRGB with straight alpha, each channel from 0 to 1. Radii
+//! round the corners top left, top right, bottom right, bottom left.
+//!
+//! # Animations
+//!
+//! An animation takes a channel of a node (a group's translation, scale or
+//! opacity, a shape's bounds, a color) from where it is shown to a target
+//! along a curve: a spring as `meridian-motion` has them, critically damped
+//! and taking about its response to arrive, or a decay, which goes to its
+//! target as a fling does, fastest at first and slowing by its rate each
+//! second. The node's value is the target from then on: an edit giving the
+//! same value leaves the animation running, an edit giving another sets
+//! the value at once and ends it. An animation sent while another runs on
+//! the same channel starts from where that one shows the value, a spring at
+//! that one's velocity unless one is given. [`Motion`] works out where an
+//! animation is at a time, as the compositor does.
+//!
+//! # Edits as bytes
+//!
+//! A commit's edits are written one after another, each a byte naming it
+//! followed by its values, all little-endian: `u8`, `u32`, and `f32`, which
+//! must be finite. A node id is a `u32` other than 0. An option is a `u8`, 0
+//! or 1, and the value when 1; a list is a `u32` count and its items; a
+//! string a `u32` length and as many bytes of UTF-8. A rectangle is four
+//! `f32`: x, y, width, height; radii and colors are four `f32`.
+//!
+//! | Byte | Edit | Values |
+//! |------|------|--------|
+//! | 1 | size | width `u32`, height `u32` |
+//! | 2 | root | id, or 0 for none |
+//! | 3 | destroy | id |
+//! | 4 | children | group's id, list of ids |
+//! | 5 | animate | id, channel `u8`, target, velocity option, curve, cookie `u32` |
+//! | 16 | group | id, translation x y, scale x y, opacity, clip option (rectangle, radii), filter option (blur, brightness, saturation), list of shadows (x, y, blur, color) |
+//! | 17 | rectangle | id, rectangle, radii, color, border option (width, color) |
+//! | 18 | shadow | id, rectangle, radii, x, y, blur, spread, color, inset `u8` |
+//! | 19 | glass | id, rectangle, radii, opacity, contrast `u8`, frost `u8` |
+//! | 20 | text | id, x, y, font `u32`, size, color, list of glyphs (id `u32`, x, y) |
+//! | 21 | icon | id, rectangle, name string, four colors |
+//! | 22 | image | id, rectangle, image `u32`, source rectangle option, radii |
+//! | 23 | path | id, list of elements, paint |
+//!
+//! A channel is 0 translation (two values), 1 scale (two), 2 opacity (one),
+//! 3 bounds (four) or 4 color (four); its target and velocity hold as many
+//! `f32`. A curve is a `u8`, 0 for a spring followed by its response in
+//! seconds, 1 for a decay followed by its rate; a decay takes no velocity.
+//! A cookie of 0 asks for no word of the end.
+//!
+//! A path element is a `u8`, 0 move, 1 line, 2 quadratic, 3 cubic or 4
+//! close, followed by its points' coordinates (one, one, two, three or no
+//! points). A paint is a `u8`: 0 fill, followed by its rule `u8` (0 nonzero,
+//! 1 even-odd) and color; 1 stroke, followed by its width, cap `u8` (0
+//! butt, 1 round, 2 square), join `u8` (0 miter, 1 round, 2 bevel), miter
+//! limit, list of dash lengths, dash offset and color.
+//!
+//! Each value has the bounds [`limits`] gives, and the edits of a commit
+//! must keep the tree whole: [`Tree::apply`] says what breaks it.
+
+pub mod limits;
+mod motion;
+mod tree;
+mod wire;
+
+use std::num::NonZeroU32;
+
+pub use motion::Motion;
+pub use tree::{Effect, Invalid, Node, Tree};
+pub use wire::{Decoder, Malformed};
+
+/// A node, named by the client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct NodeId(pub NonZeroU32);
+
+/// A font made from the canvas' manager, by its handle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FontId(pub u32);
+
+/// An image made from the canvas' manager, by its handle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ImageId(pub u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Top left, top right, bottom right, bottom left.
+pub type Radii = [f32; 4];
+
+/// Red, green, blue and alpha, sRGB, alpha straight.
+pub type Color = [f32; 4];
+
+/// One edit of a canvas.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Edit {
+    /// The surface's size, in whole logical pixels.
+    Size {
+        width: u32,
+        height: u32,
+    },
+    /// The node drawn as the surface's content.
+    Root(Option<NodeId>),
+    /// A node made, or given new values.
+    Node {
+        id: NodeId,
+        node: NodeData,
+    },
+    /// A group's children, in the order they are drawn, in place of those
+    /// it had.
+    Children {
+        group: NodeId,
+        children: Vec<NodeId>,
+    },
+    Destroy(NodeId),
+    Animate(Animation),
+}
+
+/// What a node draws, and with what.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NodeData {
+    Group(Group),
+    Rectangle(Rectangle),
+    Shadow(Shadow),
+    Glass(Glass),
+    Text(Text),
+    Icon(Icon),
+    Image(Image),
+    Path(Path),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Group {
+    pub translation: Point,
+    pub scale: Point,
+    pub opacity: f32,
+    pub clip: Option<Clip>,
+    pub filter: Option<Filter>,
+    /// Cast by what the group draws, under it.
+    pub shadows: Vec<DropShadow>,
+}
+
+impl Default for Group {
+    fn default() -> Self {
+        Self {
+            translation: Point::default(),
+            scale: Point { x: 1.0, y: 1.0 },
+            opacity: 1.0,
+            clip: None,
+            filter: None,
+            shadows: Vec::new(),
+        }
+    }
+}
+
+/// A rounded rectangle what is in a group is cut to, in the group's own
+/// coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Clip {
+    pub rect: Rect,
+    pub radii: Radii,
+}
+
+/// What a group's picture is passed through: blurred by a radius in
+/// logical pixels, its brightness and saturation multiplied.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Filter {
+    pub blur: f32,
+    pub brightness: f32,
+    pub saturation: f32,
+}
+
+/// The shape of what a group draws, moved, blurred and in a color.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DropShadow {
+    pub offset: Point,
+    pub blur: f32,
+    pub color: Color,
+}
+
+/// A filled rounded rectangle, with a border drawn inside its edge.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rectangle {
+    pub rect: Rect,
+    pub radii: Radii,
+    pub color: Color,
+    pub border: Option<Border>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Border {
+    pub width: f32,
+    pub color: Color,
+}
+
+/// The shadow of a rounded rectangle: cast outside it, or, inset, inside
+/// it, as CSS's box-shadow.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shadow {
+    pub rect: Rect,
+    pub radii: Radii,
+    pub offset: Point,
+    pub blur: f32,
+    pub spread: f32,
+    pub color: Color,
+    pub inset: bool,
+}
+
+/// What is behind seen through a pane of glass. A negative radius curves
+/// its corner the other way, the edge above or below reaching that far out
+/// past the side, as where a bar meets the edge it hangs from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Glass {
+    pub rect: Rect,
+    pub radii: Radii,
+    pub opacity: f32,
+    pub contrast: Contrast,
+    /// From 1, a little blurred, to [`limits::FROST`].
+    pub frost: u8,
+}
+
+/// What goes over glass, which what shows through is kept apart from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Contrast {
+    #[default]
+    None,
+    /// Light content: what shows through is kept dark enough.
+    Dark,
+    /// Dark content: what shows through is kept light enough.
+    Light,
+}
+
+/// Glyphs of one font at one size, placed from a point on their baseline.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Text {
+    pub origin: Point,
+    pub font: FontId,
+    /// In logical pixels.
+    pub size: f32,
+    pub color: Color,
+    pub glyphs: Vec<Glyph>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Glyph {
+    pub id: u32,
+    /// From the text's origin.
+    pub offset: Point,
+}
+
+/// An icon from the session's icon theme, filling its rectangle. A
+/// symbolic one is drawn in its colors: the foreground, then those for
+/// success, warning and error.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Icon {
+    pub rect: Rect,
+    pub name: String,
+    pub palette: [Color; 4],
+}
+
+/// An image stretched over its rectangle, the part of it given by the
+/// source in its pixels, or all of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Image {
+    pub rect: Rect,
+    pub image: ImageId,
+    pub source: Option<Rect>,
+    pub radii: Radii,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Path {
+    pub elements: Vec<PathElement>,
+    pub paint: Paint,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PathElement {
+    Move(Point),
+    Line(Point),
+    Quadratic(Point, Point),
+    Cubic(Point, Point, Point),
+    Close,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Paint {
+    Fill { rule: FillRule, color: Color },
+    Stroke(Stroke),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FillRule {
+    NonZero,
+    EvenOdd,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stroke {
+    pub width: f32,
+    pub cap: Cap,
+    pub join: Join,
+    pub miter_limit: f32,
+    /// Lengths on and off, in turn; none for a solid line.
+    pub dashes: Vec<f32>,
+    pub dash_offset: f32,
+    pub color: Color,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cap {
+    Butt,
+    Round,
+    Square,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Join {
+    Miter,
+    Round,
+    Bevel,
+}
+
+/// A node's channel moving to a target.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Animation {
+    pub node: NodeId,
+    pub channel: Channel,
+    /// As many values as the channel has, the rest 0.
+    pub target: [f32; 4],
+    /// Per value per second, for a spring; none keeps the velocity it is
+    /// moving at.
+    pub velocity: Option<[f32; 4]>,
+    pub curve: Curve,
+    /// Told when it ends, unless 0.
+    pub cookie: u32,
+}
+
+/// What of a node an animation moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Channel {
+    /// A group's, x and y.
+    Translation,
+    /// A group's, x and y.
+    Scale,
+    /// A group's or glass'.
+    Opacity,
+    /// The rectangle of a rectangle, shadow, glass, icon or image: x, y,
+    /// width and height.
+    Bounds,
+    /// The color of a rectangle, shadow or text, or an icon's foreground.
+    Color,
+}
+
+impl Channel {
+    /// How many values it has.
+    pub const fn count(self) -> usize {
+        match self {
+            Self::Translation | Self::Scale => 2,
+            Self::Opacity => 1,
+            Self::Bounds | Self::Color => 4,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Curve {
+    /// A critically damped spring, arriving in about this many seconds.
+    Spring { response: f32 },
+    /// Going to the target from `x` as a fling does, at
+    /// `target - (target - x) e^(-rate t)`.
+    Decay { rate: f32 },
+}

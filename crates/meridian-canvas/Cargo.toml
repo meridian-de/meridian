@@ -1,0 +1,16 @@
+[package]
+name = "meridian-canvas"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The nodes of a meridian-canvas-v1 surface, their edits and the tree they make"
+repository.workspace = true
+publish = false
+
+[dependencies]
+meridian-motion.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

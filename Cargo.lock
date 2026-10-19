@@ -1892,6 +1892,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-canvas"
+version = "0.1.0"
+dependencies = [
+ "meridian-motion",
+ "thiserror",
+]
+
+[[package]]
 name = "meridian-capture"
 version = "0.1.0"
 dependencies = [

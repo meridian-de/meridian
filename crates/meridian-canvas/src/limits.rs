@@ -1,0 +1,47 @@
+//! How far each value may go, and how much a canvas may hold. Coordinates
+//! stay well inside what an output's pixels can be counted in, so nothing
+//! the compositor works out from them overflows.
+
+/// The largest a coordinate, length, translation or radius may be either
+/// way, in logical pixels.
+pub const COORDINATE: f32 = 1.0e6;
+/// The largest a surface may be a side, in logical pixels.
+pub const SIZE: u32 = 1_000_000;
+/// The largest a group's scale may be; it is never negative.
+pub const SCALE: f32 = 1.0e3;
+/// The widest blur, of a group's filter or of a shadow, in logical pixels.
+pub const BLUR: f32 = 1.0e3;
+/// The most a filter multiplies brightness or saturation by.
+pub const FILTER_FACTOR: f32 = 100.0;
+/// The most frost glass may have.
+pub const FROST: u8 = 6;
+/// The largest text, in logical pixels.
+pub const FONT_SIZE: f32 = 4096.0;
+/// The widest stroke, and the largest miter limit.
+pub const STROKE_WIDTH: f32 = 1.0e4;
+pub const MITER_LIMIT: f32 = 1.0e3;
+/// The longest a spring may take, in seconds, and the fastest a decay may
+/// slow.
+pub const SPRING_RESPONSE: f32 = 10.0;
+pub const DECAY_RATE: f32 = 1.0e3;
+/// The fastest an animation may start, per second.
+pub const VELOCITY: f32 = 1.0e7;
+
+/// The most nodes a canvas may hold.
+pub const NODES: usize = 1 << 16;
+/// The most children a group may have.
+pub const CHILDREN: usize = 4096;
+/// The most groups above a group given children, itself included.
+pub const DEPTH: usize = 128;
+/// The most glyphs one text may have.
+pub const GLYPHS: usize = 1 << 16;
+/// The most elements one path may have.
+pub const PATH_ELEMENTS: usize = 1 << 16;
+/// The most dash lengths a stroke may have.
+pub const DASHES: usize = 32;
+/// The most shadows a group may cast.
+pub const SHADOWS: usize = 4;
+/// The longest an icon's name may be, in bytes.
+pub const ICON_NAME: usize = 255;
+/// The most bytes of edits a commit may carry.
+pub const EDIT_BYTES: usize = 16 << 20;

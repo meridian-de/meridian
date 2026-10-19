@@ -1,0 +1,134 @@
+//! Where an animated channel is at a time: what the compositor draws, and
+//! what a client works out from the time a commit's animations started.
+
+use std::time::{Duration, Instant};
+
+use meridian_motion::{Animated, Spring};
+
+use crate::{Animation, Curve};
+
+const NEAR: f64 = 0.001;
+
+/// An animation of each value of a channel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Motion {
+    parts: [Part; 4],
+    count: usize,
+    cookie: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Part {
+    Spring(Animated),
+    Decay(Decay),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Decay {
+    to: f64,
+    away: f64,
+    rate: f64,
+    start: Instant,
+}
+
+impl Decay {
+    fn left(&self, now: Instant) -> f64 {
+        (-self.rate * now.saturating_duration_since(self.start).as_secs_f64()).exp()
+    }
+
+    fn ends(&self) -> Instant {
+        if self.away == 0.0 {
+            return self.start;
+        }
+        self.start + Duration::from_secs_f64(-NEAR.ln() / self.rate)
+    }
+
+    fn done(&self, now: Instant) -> bool {
+        now >= self.ends()
+    }
+}
+
+impl Motion {
+    /// `animation` starting at `now` from `value`, moving at `velocity`
+    /// where it gives none, at `pace` times its usual speed: there at once
+    /// at an infinite pace.
+    pub fn new(
+        animation: &Animation,
+        value: [f32; 4],
+        velocity: [f32; 4],
+        now: Instant,
+        pace: f64,
+    ) -> Self {
+        let velocity = animation.velocity.unwrap_or(velocity);
+        let part = |index: usize| {
+            let from = f64::from(value[index]);
+            let to = f64::from(animation.target[index]);
+            match animation.curve {
+                Curve::Spring { response } => Part::Spring(Animated::let_go(
+                    from,
+                    f64::from(velocity[index]),
+                    to,
+                    Spring::new(f64::from(response)).at_speed(pace),
+                    now,
+                )),
+                Curve::Decay { rate } => Part::Decay(Decay {
+                    to,
+                    away: from - to,
+                    rate: f64::from(rate) * pace,
+                    start: now,
+                }),
+            }
+        };
+        Self {
+            parts: [part(0), part(1), part(2), part(3)],
+            count: animation.channel.count(),
+            cookie: animation.cookie,
+        }
+    }
+
+    /// The values at `now`, as many as the channel has, the rest 0.
+    pub fn value(&self, now: Instant) -> [f32; 4] {
+        self.each(|part| match part {
+            Part::Spring(spring) => spring.value(now),
+            Part::Decay(decay) if decay.done(now) => decay.to,
+            Part::Decay(decay) => decay.to + decay.away * decay.left(now),
+        })
+    }
+
+    /// How fast each value goes at `now`, a second.
+    pub fn velocity(&self, now: Instant) -> [f32; 4] {
+        self.each(|part| match part {
+            Part::Spring(spring) => spring.velocity(now),
+            Part::Decay(decay) if decay.done(now) => 0.0,
+            Part::Decay(decay) => -decay.rate * decay.away * decay.left(now),
+        })
+    }
+
+    /// When every value has come to rest.
+    pub fn ends(&self) -> Instant {
+        let ends = |part: &Part| match part {
+            Part::Spring(spring) => spring.ends(),
+            Part::Decay(decay) => decay.ends(),
+        };
+        self.parts[1..self.count]
+            .iter()
+            .fold(ends(&self.parts[0]), |last, part| last.max(ends(part)))
+    }
+
+    pub fn done(&self, now: Instant) -> bool {
+        now >= self.ends()
+    }
+
+    /// What its end is told by, if anything: 0 for nothing.
+    pub fn cookie(&self) -> u32 {
+        self.cookie
+    }
+
+    fn each(&self, of: impl Fn(&Part) -> f64) -> [f32; 4] {
+        let mut values = [0.0; 4];
+        for (value, part) in values.iter_mut().zip(&self.parts[..self.count]) {
+            *value = of(part) as f32;
+        }
+        values
+    }
+}
