@@ -1,6 +1,7 @@
 //! Text fields: a line of text edited by keys and the pointer, with its
-//! caret and selection; secret ones show dots for their characters and
-//! wipe what they held from memory as it goes.
+//! caret and selection; secret ones show dots for their characters unless
+//! revealed, are never copied out or told to input methods, and wipe what
+//! they held from memory as it goes.
 
 use std::{borrow::Cow, fmt, ops::Range};
 
@@ -93,6 +94,7 @@ pub(crate) struct Marks {
 pub(crate) struct Field {
     pub(crate) text: Secret,
     pub(crate) secret: bool,
+    pub(crate) revealed: bool,
     pub(crate) placeholder: String,
     pub(crate) font: Font,
     pub(crate) color: Option<Color>,
@@ -109,6 +111,7 @@ impl Field {
         Self {
             text,
             secret,
+            revealed: false,
             placeholder,
             font,
             color: None,
@@ -120,9 +123,10 @@ impl Field {
         }
     }
 
-    pub(crate) fn describe(&mut self, text: Secret, secret: bool, font: Font) {
-        if secret != self.secret || font != self.font {
+    pub(crate) fn describe(&mut self, text: Secret, secret: bool, revealed: bool, font: Font) {
+        if secret != self.secret || revealed != self.revealed || font != self.font {
             self.secret = secret;
+            self.revealed = revealed;
             self.font = font;
             self.line = None;
         }
@@ -134,17 +138,21 @@ impl Field {
         }
     }
 
+    fn dotted(&self) -> bool {
+        self.secret && !self.revealed
+    }
+
     pub(crate) fn shown(&self) -> Cow<'_, str> {
         let text = self.text.as_str();
         let part = |part: &str| -> Cow<'_, str> {
-            if self.secret {
+            if self.dotted() {
                 Cow::Owned(std::iter::repeat_n(DOT, part.chars().count()).collect())
             } else {
                 Cow::Owned(part.to_owned())
             }
         };
         match &self.preedit {
-            None if !self.secret => Cow::Borrowed(text),
+            None if !self.dotted() => Cow::Borrowed(text),
             None => part(text),
             Some(preedit) => {
                 let (before, after) = text.split_at(self.caret);
@@ -158,7 +166,7 @@ impl Field {
     }
 
     fn shown_len(&self, part: &str) -> usize {
-        if self.secret {
+        if self.dotted() {
             part.chars().count() * DOT.len_utf8()
         } else {
             part.len()
@@ -190,7 +198,7 @@ impl Field {
                 index -= length;
             }
         }
-        if self.secret {
+        if self.dotted() {
             self.text
                 .0
                 .char_indices()
@@ -574,6 +582,25 @@ mod tests {
     }
 
     #[test]
+    fn a_secret_revealed_shows_its_text_and_still_is_never_copied_or_told() {
+        let mut typesetter = Typesetter::default();
+        let mut field = field("open sesame", true);
+        let font = field.font.clone();
+        field.describe(field.text.clone(), true, true, font.clone());
+        assert_eq!(field.shown(), "open sesame");
+        key(&mut field, Keysym::Left, CONTROL, &mut typesetter);
+        assert_eq!(field.selection(), 5..5, "words, as it shows them");
+        key(&mut field, Keysym::a, CONTROL, &mut typesetter);
+        assert_eq!(
+            key(&mut field, Keysym::c, CONTROL, &mut typesetter),
+            Struck::Passed
+        );
+        assert_eq!(field.surrounding(), None);
+        field.describe(field.text.clone(), true, false, font);
+        assert_eq!(field.shown(), "\u{25CF}".repeat(11));
+    }
+
+    #[test]
     fn the_line_moves_to_show_the_caret() {
         let mut typesetter = Typesetter::default();
         let mut field = field("a line far longer than its field", false);
@@ -593,9 +620,9 @@ mod tests {
         let mut typesetter = Typesetter::default();
         let mut field = field("one", false);
         key(&mut field, Keysym::Home, NONE, &mut typesetter);
-        field.describe(Secret::from("one"), false, field.font.clone());
+        field.describe(Secret::from("one"), false, false, field.font.clone());
         assert_eq!(field.selection(), 0..0, "the same text keeps the caret");
-        field.describe(Secret::from(""), false, field.font.clone());
+        field.describe(Secret::from(""), false, false, field.font.clone());
         assert_eq!(field.selection(), 0..0);
         assert_eq!(field.text.as_str(), "");
     }

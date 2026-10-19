@@ -374,7 +374,7 @@ impl<M> Node<M> {
                 changed |= reset;
             }
             (Shown::Entry(field), Shown::Entry(new)) => {
-                field.describe(new.text.clone(), new.secret, new.font.clone());
+                field.describe(new.text.clone(), new.secret, new.revealed, new.font.clone());
                 field.placeholder.clone_from(&new.placeholder);
                 field.color = new.color;
             }
@@ -574,6 +574,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
                 Font::from_description(&entry.font),
             );
             field.color = entry.color;
+            field.revealed = entry.revealed;
             (Shown::Entry(Box::new(field)), Vec::new())
         }
         Kind::Empty => (Shown::Empty, Vec::new()),

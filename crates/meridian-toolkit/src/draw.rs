@@ -720,10 +720,11 @@ mod tests {
 
     use super::{Drawing, Fonts, Ids};
     use crate::{
+        entry::Secret,
         tree::{Node, Place, Shown},
         view::{
             BoxShadow, Glass, Paint, View, column, empty, entry, icon, label, picture, row,
-            spinner, stack,
+            secret_entry, spinner, stack,
         },
     };
 
@@ -828,6 +829,33 @@ mod tests {
         assert_eq!(text.font, FontId(7));
         assert_eq!(text.glyphs.len(), 4);
         assert!(canvas.fonts.0.iter().all(|path| path.is_absolute()));
+    }
+
+    #[test]
+    fn a_secret_field_shows_dots_unless_it_is_revealed() {
+        let field = |revealed| {
+            secret_entry(&Secret::from("ab"))
+                .revealed(revealed)
+                .least(100.0, 20.0)
+        };
+        let glyphs = |edits: &[Edit]| {
+            edits
+                .iter()
+                .find_map(|edit| match edit {
+                    Edit::Node {
+                        node: NodeData::Text(text),
+                        ..
+                    } => Some(text.glyphs.iter().map(|glyph| glyph.id).collect::<Vec<_>>()),
+                    _ => None,
+                })
+                .expect("a text node")
+        };
+        let mut canvas = Canvas::new(field(true));
+        let shown = glyphs(&canvas.draw(None));
+        assert!(shown.len() == 2 && shown[0] != shown[1], "{shown:?}");
+        let dotted = glyphs(&canvas.draw(Some(field(false))));
+        assert!(dotted.len() == 2 && dotted[0] == dotted[1], "{dotted:?}");
+        assert_eq!(glyphs(&canvas.draw(Some(field(true)))), shown);
     }
 
     fn root_children(canvas: &Canvas, edits: &[Edit]) -> Vec<&'static str> {

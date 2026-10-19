@@ -255,6 +255,7 @@ pub(crate) enum Kind<M> {
 pub(crate) struct Entry {
     pub(crate) text: Secret,
     pub(crate) secret: bool,
+    pub(crate) revealed: bool,
     pub(crate) placeholder: String,
     pub(crate) font: String,
     pub(crate) color: Option<Color>,
@@ -480,6 +481,7 @@ pub fn entry<M>(text: &str) -> View<M> {
     view(Kind::Entry(Entry {
         text: Secret::from(text),
         secret: false,
+        revealed: false,
         placeholder: String::new(),
         font: DEFAULT_FONT.to_owned(),
         color: None,
@@ -492,6 +494,7 @@ pub fn secret_entry<M>(text: &Secret) -> View<M> {
     view(Kind::Entry(Entry {
         text: text.clone(),
         secret: true,
+        revealed: false,
         placeholder: String::new(),
         font: DEFAULT_FONT.to_owned(),
         color: None,
@@ -814,6 +817,16 @@ impl<M> View<M> {
     #[must_use]
     pub fn on_submit(mut self, message: M) -> Self {
         self.handlers.submit = Some(message);
+        self
+    }
+
+    /// Shows what a secret field holds as it is, in place of dots, while
+    /// `revealed`: it is still never copied out or told to input methods.
+    #[must_use]
+    pub fn revealed(mut self, revealed: bool) -> Self {
+        if let Kind::Entry(entry) = &mut self.kind {
+            entry.revealed = revealed;
+        }
         self
     }
 
