@@ -9,8 +9,8 @@ use std::{
 
 use parley::{
     FontContext, FontFamily, FontFamilyName, FontStyle, FontVariation, FontVariations, FontWeight,
-    FontWidth, GenericFamily, Layout, LayoutContext, PositionedLayoutItem, StyleProperty,
-    fontique::SourceKind, setting::Tag,
+    FontWidth, GenericFamily, Layout, LayoutContext, Line, OverflowWrap, PositionedLayoutItem,
+    StyleProperty, fontique::SourceKind, setting::Tag,
 };
 use skrifa::{FontRef, MetadataProvider, string::StringId};
 
@@ -249,20 +249,55 @@ impl Typesetter {
         let mut set = Set::default();
         for line in text.split('\n') {
             let laid = match width {
-                Some(width) => self.fitted(line, font, width),
-                None => self.lay_out(line, font),
+                Some(width) => self.fitted(line, font, width, false),
+                None => self.lay_out(line, font, None),
             };
-            let top = set.height;
-            set.width = set.width.max(laid.width());
-            set.height += laid.height();
-            runs(&laid, top, &mut set.runs);
+            set.add(&laid);
         }
         set
     }
 
-    fn fitted(&mut self, line: &str, font: &Font, width: f32) -> Layout<()> {
-        let whole = self.lay_out(line, font);
-        if whole.width() <= width {
+    /// `text` in `font`, its lines wrapped to `width` between words, and
+    /// inside a word wider than that: at most `lines` of them, the last
+    /// cut short with an ellipsis when text is left over.
+    pub fn wrapped(&mut self, text: &str, font: &Font, width: f32, lines: Option<usize>) -> Set {
+        let mut set = Set::default();
+        let mut left = lines.unwrap_or(usize::MAX);
+        let mut paragraphs = text.split('\n').peekable();
+        while let Some(paragraph) = paragraphs.next() {
+            let laid = self.lay_out(paragraph, font, Some(width));
+            let more = paragraphs.peek().is_some();
+            if laid.len() < left || (laid.len() == left && !more) {
+                left -= laid.len();
+                set.add(&laid);
+                continue;
+            }
+            let kept = left.saturating_sub(1);
+            set.add_lines(laid.lines().take(kept));
+            if let Some(last) = laid.get(kept) {
+                let cut = self.fitted(paragraph[last.text_range()].trim_end(), font, width, true);
+                set.add(&cut);
+            }
+            break;
+        }
+        set
+    }
+
+    /// The least room `text` wraps in, as wide as the widest of what it
+    /// cannot be broken between.
+    pub fn narrowest(&mut self, text: &str, font: &Font) -> f32 {
+        text.split('\n')
+            .map(|paragraph| {
+                self.lay_out(paragraph, font, None)
+                    .calculate_content_widths()
+                    .min
+            })
+            .fold(0.0, f32::max)
+    }
+
+    fn fitted(&mut self, line: &str, font: &Font, width: f32, more: bool) -> Layout<()> {
+        let whole = self.lay_out(line, font, None);
+        if !more && whole.width() <= width {
             return whole;
         }
         let mut cuts: Vec<usize> = whole
@@ -275,11 +310,14 @@ impl Typesetter {
             })
             .filter(|&at| at > 0)
             .collect();
+        if more {
+            cuts.push(line.len());
+        }
         cuts.sort_unstable();
         cuts.dedup();
         let cut = |typesetter: &mut Self, at: usize| {
             let kept = format!("{}{ELLIPSIS}", line[..at].trim_end());
-            typesetter.lay_out(&kept, font)
+            typesetter.lay_out(&kept, font, None)
         };
         // The longest cut that fits, found by halving: a longer cut is
         // never narrower.
@@ -352,7 +390,7 @@ impl Typesetter {
         }
     }
 
-    fn lay_out(&mut self, line: &str, font: &Font) -> Layout<()> {
+    fn lay_out(&mut self, line: &str, font: &Font, width: Option<f32>) -> Layout<()> {
         let mut builder = self
             .layouts
             .ranged_builder(&mut self.fonts, line, 1.0, true);
@@ -366,8 +404,9 @@ impl Typesetter {
         builder.push_default(StyleProperty::FontVariations(FontVariations::List(
             Cow::Borrowed(&font.variations),
         )));
+        builder.push_default(StyleProperty::OverflowWrap(OverflowWrap::Anywhere));
         let mut layout = builder.build(line);
-        layout.break_all_lines(None);
+        layout.break_all_lines(width);
         layout
     }
 }
@@ -376,8 +415,28 @@ fn file_size(path: &Path) -> Option<u64> {
     std::fs::metadata(path).ok().map(|metadata| metadata.len())
 }
 
-fn runs(layout: &Layout<()>, top: f32, into: &mut Vec<Run>) {
-    for line in layout.lines() {
+impl Set {
+    fn add(&mut self, laid: &Layout<()>) {
+        self.width = self.width.max(laid.width());
+        runs(laid.lines(), self.height, &mut self.runs);
+        self.height += laid.height();
+    }
+
+    fn add_lines<'a>(&mut self, lines: impl Iterator<Item = Line<'a, ()>> + Clone) {
+        for line in lines.clone() {
+            let metrics = line.metrics();
+            self.width = self.width.max(metrics.advance - metrics.hanging_advance);
+        }
+        let top = self.height;
+        runs(lines.clone(), top, &mut self.runs);
+        self.height += lines
+            .last()
+            .map_or(0.0, |line| line.metrics().block_max_coord);
+    }
+}
+
+fn runs<'a>(lines: impl Iterator<Item = Line<'a, ()>>, top: f32, into: &mut Vec<Run>) {
+    for line in lines {
         for item in line.items() {
             let PositionedLayoutItem::GlyphRun(glyphs) = item else {
                 continue;
@@ -508,6 +567,62 @@ mod tests {
         let none = typesetter.set(text, &sans(), Some(1.0));
         let glyphs: usize = none.runs.iter().map(|run| run.glyphs.len()).sum();
         assert_eq!(glyphs, 1, "the ellipsis alone");
+    }
+
+    fn lines_of(set: &Set) -> Vec<f32> {
+        let mut baselines: Vec<f32> = set.runs.iter().map(|run| run.glyphs[0].y).collect();
+        baselines.dedup_by(|one, other| (*one - *other).abs() < 1e-3);
+        baselines
+    }
+
+    #[test]
+    fn text_wraps_between_words_to_its_width() {
+        let mut typesetter = Typesetter::default();
+        let line = typesetter.set("one one", &sans(), None);
+        let one = typesetter.set("one", &sans(), None);
+        let set = typesetter.wrapped("one one\none", &sans(), one.width + 1.0, None);
+        assert_eq!(lines_of(&set).len(), 3);
+        assert!((set.height - 3.0 * line.height).abs() < 1e-3);
+        assert!(set.width <= one.width + 1.0);
+        let wide = typesetter.wrapped("one one", &sans(), 1000.0, None);
+        assert!(
+            (wide.width - line.width).abs() < 1e-4,
+            "one line where it fits"
+        );
+        let word = typesetter.wrapped("unbreakable", &sans(), one.width, None);
+        assert!(
+            lines_of(&word).len() > 1,
+            "a word wider than the room is broken"
+        );
+        assert!(word.width <= one.width);
+    }
+
+    #[test]
+    fn wrapped_text_left_over_past_its_last_line_ends_in_an_ellipsis() {
+        let mut typesetter = Typesetter::default();
+        let one = typesetter.set("one", &sans(), None);
+        let ellipsis = typesetter.set(ELLIPSIS, &sans(), None).runs[0].glyphs[0].id;
+        let ends = |set: &Set| {
+            set.runs
+                .last()
+                .and_then(|run| run.glyphs.last())
+                .map(|glyph| glyph.id)
+        };
+        let width = one.width + 1.0;
+        let cut = typesetter.wrapped("one one one", &sans(), width, Some(2));
+        assert_eq!(lines_of(&cut).len(), 2);
+        assert!((cut.height - 2.0 * one.height).abs() < 1e-3);
+        assert!(cut.width <= width);
+        assert_eq!(ends(&cut), Some(ellipsis));
+        let paragraphs = typesetter.wrapped("one\none\none", &sans(), width, Some(2));
+        assert_eq!(lines_of(&paragraphs).len(), 2);
+        assert_eq!(
+            ends(&paragraphs),
+            Some(ellipsis),
+            "a paragraph left over too"
+        );
+        let all = typesetter.wrapped("one one", &sans(), width, Some(2));
+        assert_ne!(ends(&all), Some(ellipsis), "nothing left over");
     }
 
     #[test]
