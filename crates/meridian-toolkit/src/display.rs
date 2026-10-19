@@ -109,6 +109,7 @@ pub(crate) struct Heard {
     pub(crate) changed: bool,
     pub(crate) outputs_changed: bool,
     pub(crate) outputs: Outputs,
+    pub(crate) pressed: Option<(WlSeat, u32)>,
 }
 
 impl Display {
@@ -198,6 +199,10 @@ impl Display {
     /// changes.
     pub fn on_outputs(&self, changed: impl Fn(&[Output]) + 'static) {
         self.0.outputs_changed.borrow_mut().push(Box::new(changed));
+    }
+
+    pub(crate) fn pressed(&self) -> Option<(WlSeat, u32)> {
+        self.0.heard.borrow().pressed.clone()
     }
 
     pub(crate) fn output(&self, name: &str) -> Option<WlOutput> {

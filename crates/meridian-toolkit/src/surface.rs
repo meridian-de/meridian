@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use meridian_canvas::Edit;
 use wayland_client::{
     Connection, Dispatch, QueueHandle,
-    protocol::{wl_region::WlRegion, wl_surface::WlSurface},
+    protocol::{wl_region::WlRegion, wl_seat::WlSeat, wl_surface::WlSurface},
 };
 use wayland_protocols::xdg::shell::client::{
     xdg_popup::{self, XdgPopup},
@@ -300,7 +300,12 @@ pub(crate) struct PopupSurface {
 showing!(PopupSurface, xdg);
 
 impl PopupSurface {
-    pub(crate) fn new(display: &Display, parent: Parent<'_>, placement: Placement) -> Self {
+    pub(crate) fn new(
+        display: &Display,
+        parent: Parent<'_>,
+        placement: Placement,
+        grabbing: Option<(WlSeat, u32)>,
+    ) -> Self {
         let mut painted = Painted::new(display);
         let shared = display.shared();
         let handle = &shared.handle;
@@ -324,6 +329,9 @@ impl PopupSurface {
             ),
         };
         positioner.destroy();
+        if let Some((seat, serial)) = grabbing {
+            popup.grab(&seat, serial);
+        }
         painted.show();
         Self {
             popup,

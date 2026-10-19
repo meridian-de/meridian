@@ -317,6 +317,7 @@ pub(crate) struct PopoverOptions<M> {
     pub(crate) offset: (f32, f32),
     pub(crate) passive: bool,
     pub(crate) placed: Option<Rc<dyn Fn(Placed) -> M>>,
+    pub(crate) dismissed: Option<M>,
 }
 
 impl<M> Default for PopoverOptions<M> {
@@ -325,6 +326,7 @@ impl<M> Default for PopoverOptions<M> {
             offset: (0.0, 0.0),
             passive: false,
             placed: None,
+            dismissed: None,
         }
     }
 }
@@ -642,6 +644,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn on_popover_placed(mut self, placed: impl Fn(Placed) -> M + 'static) -> Self {
         self.popover_options.placed = Some(Rc::new(placed));
+        self
+    }
+
+    /// Has its popover take the pointer and fingers while it shows, as a
+    /// menu does: pressed outside it, it is dismissed and the component is
+    /// told `dismissed`, to stop showing it.
+    #[must_use]
+    pub fn on_popover_dismissed(mut self, dismissed: M) -> Self {
+        self.popover_options.dismissed = Some(dismissed);
         self
     }
 

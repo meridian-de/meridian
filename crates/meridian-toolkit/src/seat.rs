@@ -80,13 +80,21 @@ impl Dispatch<WlSeat, Mutex<Devices>> for Heard {
         let mut devices = devices.lock().unwrap_or_else(PoisonError::into_inner);
         let pointer = capabilities.contains(Capability::Pointer);
         if pointer && devices.pointer.is_none() {
-            devices.pointer = Some(seat.get_pointer(handle, Mutex::default()));
+            let pointing = Pointing {
+                seat: Some(seat.clone()),
+                ..Pointing::default()
+            };
+            devices.pointer = Some(seat.get_pointer(handle, Mutex::new(pointing)));
         } else if !pointer && let Some(gone) = devices.pointer.take() {
             gone.release();
         }
         let touch = capabilities.contains(Capability::Touch);
         if touch && devices.touch.is_none() {
-            devices.touch = Some(seat.get_touch(handle, Mutex::default()));
+            let touching = Touching {
+                seat: seat.clone(),
+                surfaces: HashMap::new(),
+            };
+            devices.touch = Some(seat.get_touch(handle, Mutex::new(touching)));
         } else if !touch && let Some(gone) = devices.touch.take() {
             gone.release();
         }
@@ -95,6 +103,7 @@ impl Dispatch<WlSeat, Mutex<Devices>> for Heard {
 
 #[derive(Debug, Default)]
 pub(crate) struct Pointing {
+    seat: Option<WlSeat>,
     over: Option<WlSurface>,
     at: (f32, f32),
     scrolled: (f32, f32),
@@ -192,14 +201,26 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                 None => return,
             },
             wl_pointer::Event::Button {
-                button: BTN_LEFT,
+                serial,
+                button,
                 state: WEnum::Value(state),
                 ..
             } => match state {
-                ButtonState::Pressed => Input::Down {
+                ButtonState::Pressed => {
+                    if let Some(seat) = &pointing.seat {
+                        heard.pressed = Some((seat.clone(), serial));
+                    }
+                    if button != BTN_LEFT {
+                        return;
+                    }
+                    Input::Down {
+                        by: Finger::Pointer,
+                        x: pointing.at.0,
+                        y: pointing.at.1,
+                    }
+                }
+                ButtonState::Released if button == BTN_LEFT => Input::Up {
                     by: Finger::Pointer,
-                    x: pointing.at.0,
-                    y: pointing.at.1,
                 },
                 ButtonState::Released => Input::Up {
                     by: Finger::Pointer,
@@ -222,41 +243,54 @@ fn moved(pointing: &Pointing) -> Input {
     }
 }
 
-impl Dispatch<WlTouch, Mutex<HashMap<i32, WlSurface>>> for Heard {
+#[derive(Debug)]
+pub(crate) struct Touching {
+    seat: WlSeat,
+    surfaces: HashMap<i32, WlSurface>,
+}
+
+impl Dispatch<WlTouch, Mutex<Touching>> for Heard {
     fn event(
         heard: &mut Self,
         _: &WlTouch,
         event: wl_touch::Event,
-        touching: &Mutex<HashMap<i32, WlSurface>>,
+        touching: &Mutex<Touching>,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         let mut touching = touching.lock().unwrap_or_else(PoisonError::into_inner);
+        let Touching { seat, surfaces } = &mut *touching;
         match event {
             wl_touch::Event::Down {
-                surface, id, x, y, ..
+                serial,
+                surface,
+                id,
+                x,
+                y,
+                ..
             } => {
+                heard.pressed = Some((seat.clone(), serial));
                 let by = Finger::Touch(id);
                 let (x, y) = (x as f32, y as f32);
                 queue(heard, &surface, Input::Down { by, x, y });
-                touching.insert(id, surface);
+                surfaces.insert(id, surface);
             }
             wl_touch::Event::Motion { id, x, y, .. } => {
-                if let Some(surface) = touching.get(&id) {
+                if let Some(surface) = surfaces.get(&id) {
                     let by = Finger::Touch(id);
                     let (x, y) = (x as f32, y as f32);
                     queue(heard, surface, Input::Moved { by, x, y });
                 }
             }
             wl_touch::Event::Up { id, .. } => {
-                if let Some(surface) = touching.remove(&id) {
+                if let Some(surface) = surfaces.remove(&id) {
                     let by = Finger::Touch(id);
                     queue(heard, &surface, Input::Up { by });
                 }
             }
             wl_touch::Event::Cancel => {
                 let mut cancelled: Vec<WlSurface> = Vec::new();
-                for (_, surface) in touching.drain() {
+                for (_, surface) in surfaces.drain() {
                     if !cancelled.iter().any(|seen| seen.id() == surface.id()) {
                         queue(heard, &surface, Input::Cancelled);
                         cancelled.push(surface);

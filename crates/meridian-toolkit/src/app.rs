@@ -136,6 +136,7 @@ struct Popup {
     placement: Placement,
     passive: bool,
     told: Option<Bounds>,
+    dismissed: bool,
     // Before the surface: the popups open from it, in here, are destroyed
     // first, as xdg-shell asks.
     drawn: Drawn,
@@ -415,6 +416,10 @@ impl Drawn {
                 popup
                     .drawn
                     .take(&popup.surface, &mut popover.root, &mut popover.gone, heard);
+                if popup.surface.closed() && !popup.dismissed {
+                    popup.dismissed = true;
+                    heard.told.extend(popover.options.dismissed.clone());
+                }
                 let placed = popup.surface.placed();
                 if placed.is_some() && placed != popup.told {
                     popup.told = placed;
@@ -529,7 +534,12 @@ impl Drawn {
                 // A new canvas: what the popover sent before was to another.
                 popover.root.unsend();
                 popover.gone.clear();
-                let surface = PopupSurface::new(display, parent, placement);
+                let grabbing = popover
+                    .options
+                    .dismissed
+                    .as_ref()
+                    .and_then(|_| display.pressed());
+                let surface = PopupSurface::new(display, parent, placement, grabbing);
                 if passive {
                     surface.set_passive(true);
                 }
@@ -538,6 +548,7 @@ impl Drawn {
                     placement,
                     passive,
                     told: None,
+                    dismissed: false,
                     drawn: Drawn::default(),
                     surface,
                 });
