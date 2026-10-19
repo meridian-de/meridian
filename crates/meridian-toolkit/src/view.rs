@@ -2,7 +2,10 @@
 //! changes: boxes of other views, labels, and how each is laid out and
 //! painted.
 
-use std::hash::{BuildHasher, Hash};
+use std::{
+    hash::{BuildHasher, Hash},
+    rc::Rc,
+};
 
 use meridian_canvas::{Color, Contrast, DropShadow, Point};
 use meridian_motion::Spring;
@@ -196,6 +199,75 @@ pub(crate) enum Kind<M> {
     Empty,
 }
 
+/// What points at a view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Finger {
+    /// The pointer, with its first button.
+    Pointer,
+    /// A finger on a touchscreen, by the number the seat gives it.
+    Touch(i32),
+}
+
+/// Where a finger is on its way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Down,
+    Moved,
+    Up,
+    /// Taken by the compositor, as for a gesture of its own.
+    Cancelled,
+}
+
+/// A finger on a view that reads fingers, at a point in the view's
+/// logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Touch {
+    pub finger: Finger,
+    pub phase: Phase,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// Where a drag is on its way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragPhase {
+    Began,
+    Moved,
+    Ended,
+}
+
+/// A view dragged, by how far from where the finger came down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Drag {
+    pub phase: DragPhase,
+    pub dx: f32,
+    pub dy: f32,
+}
+
+pub(crate) struct Handlers<M> {
+    pub(crate) press: Option<M>,
+    pub(crate) long_press: Option<M>,
+    pub(crate) drag: Option<Rc<dyn Fn(Drag) -> M>>,
+    pub(crate) touch: Option<Rc<dyn Fn(Touch) -> Option<M>>>,
+}
+
+impl<M> Default for Handlers<M> {
+    fn default() -> Self {
+        Self {
+            press: None,
+            long_press: None,
+            drag: None,
+            touch: None,
+        }
+    }
+}
+
+impl<M> Handlers<M> {
+    pub(crate) fn gestures(&self) -> bool {
+        self.press.is_some() || self.long_press.is_some() || self.drag.is_some()
+    }
+}
+
 /// A view: what it shows, how it is laid out and painted. `M` is what
 /// the component is told of when it is used.
 pub struct View<M> {
@@ -203,7 +275,7 @@ pub struct View<M> {
     pub(crate) kind: Kind<M>,
     pub(crate) layout: Layout,
     pub(crate) look: Look,
-    pub(crate) on_press: Option<M>,
+    pub(crate) handlers: Handlers<M>,
 }
 
 pub(crate) const SIGNALS: [Color; 3] = [
@@ -221,7 +293,7 @@ fn view<M>(kind: Kind<M>) -> View<M> {
         kind,
         layout: Layout::default(),
         look: Look::default(),
-        on_press: None,
+        handlers: Handlers::default(),
     }
 }
 
@@ -403,7 +475,34 @@ impl<M> View<M> {
     /// the pointer's first button, and let go of over it.
     #[must_use]
     pub fn on_press(mut self, message: M) -> Self {
-        self.on_press = Some(message);
+        self.handlers.press = Some(message);
+        self
+    }
+
+    /// Has the component told `message` when it is held still long
+    /// enough; it is then not pressed as it is let go of.
+    #[must_use]
+    pub fn on_long_press(mut self, message: M) -> Self {
+        self.handlers.long_press = Some(message);
+        self
+    }
+
+    /// Has the component told what `dragged` makes of it being dragged,
+    /// once a finger on it has moved far enough to drag it; it is then
+    /// not pressed as it is let go of.
+    #[must_use]
+    pub fn on_drag(mut self, dragged: impl Fn(Drag) -> M + 'static) -> Self {
+        self.handlers.drag = Some(Rc::new(dragged));
+        self
+    }
+
+    /// Has the component told what `touched` makes of each finger landing
+    /// on it, from where it lands to where it lifts, wherever it goes
+    /// meanwhile. It reads them ahead of the views in it, which take none
+    /// of them.
+    #[must_use]
+    pub fn on_touch(mut self, touched: impl Fn(Touch) -> Option<M> + 'static) -> Self {
+        self.handlers.touch = Some(Rc::new(touched));
         self
     }
 

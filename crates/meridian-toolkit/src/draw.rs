@@ -440,6 +440,33 @@ fn background(look: &Look, touched: Touched, place: Place) -> Option<Rectangle> 
 }
 
 #[cfg(test)]
+pub(crate) fn drawn<M>(view: crate::View<M>, width: f32, height: f32) -> Node<M> {
+    struct Unnamed;
+    impl Fonts for Unnamed {
+        fn font(&mut self, _: &Path, _: u32, _: &[i16]) -> Option<FontId> {
+            Some(FontId(0))
+        }
+    }
+    let mut node = Node::new(view);
+    let mut typesetter = Typesetter::default();
+    let place = Place {
+        x: 0.0,
+        y: 0.0,
+        width,
+        height,
+    };
+    node.allocate(place, &mut typesetter);
+    Drawing {
+        typesetter: &mut typesetter,
+        fonts: &mut Unnamed,
+        ids: &mut Ids::default(),
+        edits: &mut Vec::new(),
+    }
+    .node(&mut node, None);
+    node
+}
+
+#[cfg(test)]
 #[expect(clippy::float_cmp, reason = "colours are compared as they were given")]
 mod tests {
     use std::path::Path;

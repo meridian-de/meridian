@@ -16,17 +16,11 @@ use wayland_client::{
     },
 };
 
-use crate::{display::Heard, surface::Shared};
+use crate::{display::Heard, surface::Shared, view::Finger};
 
 pub(crate) const VERSIONS: std::ops::RangeInclusive<u32> = 3..=7;
 
 const BTN_LEFT: u32 = 0x110;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Finger {
-    Pointer,
-    Touch(i32),
-}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Input {

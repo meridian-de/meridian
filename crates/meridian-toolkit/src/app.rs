@@ -5,6 +5,7 @@ use std::{
     cell::{Cell, RefCell},
     hash::Hash,
     rc::{Rc, Weak},
+    time::Instant,
 };
 
 use meridian_canvas::{Edit, NodeId};
@@ -13,7 +14,7 @@ use meridian_text::Typesetter;
 use crate::{
     display::Display,
     draw::{Drawing, Ids},
-    seat::{Finger, Input},
+    input::Fingers,
     surface::{Anchor, LayerOptions, LayerSurface},
     tree::{Node, Place},
     view::{Axis, Key, View},
@@ -49,6 +50,37 @@ pub fn layer<M>(key: impl Hash, options: LayerOptions, root: View<M>) -> Surface
     }
 }
 
+/// Tells a running component messages, from timers, buses and whatever
+/// else it follows.
+pub struct Sender<M> {
+    inbox: Rc<RefCell<Vec<M>>>,
+    wake: Weak<dyn Wake>,
+}
+
+impl<M> Clone for Sender<M> {
+    fn clone(&self) -> Self {
+        Self {
+            inbox: Rc::clone(&self.inbox),
+            wake: Weak::clone(&self.wake),
+        }
+    }
+}
+
+impl<M> Sender<M> {
+    /// Tells the component `message`, then draws what it changed; nothing
+    /// once it is no longer running.
+    pub fn send(&self, message: M) {
+        self.inbox.borrow_mut().push(message);
+        if let Some(wake) = self.wake.upgrade() {
+            wake.wake();
+        }
+    }
+}
+
+trait Wake {
+    fn wake(self: Rc<Self>);
+}
+
 /// A component running on the thread-default glib main context, for as
 /// long as this is kept.
 pub struct App<C: Component>(Rc<Running<C>>);
@@ -56,12 +88,19 @@ pub struct App<C: Component>(Rc<Running<C>>);
 struct Running<C: Component> {
     display: Display,
     scheduled: Cell<bool>,
+    inbox: Rc<RefCell<Vec<C::Message>>>,
+    sender: Sender<C::Message>,
     state: RefCell<State<C>>,
+}
+
+impl<C: Component + 'static> Wake for Running<C> {
+    fn wake(self: Rc<Self>) {
+        schedule(&self);
+    }
 }
 
 struct State<C: Component> {
     component: C,
-    messages: Vec<C::Message>,
     described: bool,
     shown: Vec<Shown<C::Message>>,
     typesetter: Typesetter,
@@ -77,23 +116,32 @@ struct Shown<M> {
     ids: Ids,
     drawn: Option<(u32, u32)>,
     root_sent: Option<NodeId>,
-    pointer: Option<(f32, f32)>,
-    presses: Vec<(Finger, NodeId, (f32, f32))>,
+    fingers: Fingers,
 }
 
 impl<C: Component + 'static> App<C> {
-    /// Shows `component` once the thread-default main context runs.
-    pub fn new(display: &Display, component: C) -> Self {
-        let running = Rc::new(Running {
-            display: display.clone(),
-            scheduled: Cell::new(false),
-            state: RefCell::new(State {
-                component,
-                messages: Vec::new(),
-                described: false,
-                shown: Vec::new(),
-                typesetter: Typesetter::default(),
-            }),
+    /// Shows the component `build` makes, given what tells it messages,
+    /// once the thread-default main context runs.
+    pub fn new(display: &Display, build: impl FnOnce(Sender<C::Message>) -> C) -> Self {
+        let running = Rc::new_cyclic(|weak: &Weak<Running<C>>| {
+            let inbox = Rc::default();
+            let wake: Weak<dyn Wake> = weak.clone();
+            let sender = Sender {
+                inbox: Rc::clone(&inbox),
+                wake,
+            };
+            Running {
+                display: display.clone(),
+                scheduled: Cell::new(false),
+                inbox,
+                state: RefCell::new(State {
+                    component: build(sender.clone()),
+                    described: false,
+                    shown: Vec::new(),
+                    typesetter: Typesetter::default(),
+                }),
+                sender,
+            }
         });
         let weak = Rc::downgrade(&running);
         display.on_change(move || {
@@ -105,10 +153,9 @@ impl<C: Component + 'static> App<C> {
         Self(running)
     }
 
-    /// Tells the component `message`, then draws what it changed.
-    pub fn send(&self, message: C::Message) {
-        self.0.state.borrow_mut().messages.push(message);
-        schedule(&self.0);
+    /// What tells the component messages.
+    pub fn sender(&self) -> Sender<C::Message> {
+        self.0.sender.clone()
     }
 
     /// What `read` makes of the component as it is.
@@ -132,19 +179,27 @@ fn schedule<C: Component + 'static>(running: &Rc<Running<C>>) {
     source.attach(Some(&glib::MainContext::ref_thread_default()));
 }
 
-impl<C: Component> Running<C> {
-    fn render(&self) {
+impl<C: Component + 'static> Running<C> {
+    fn render(self: &Rc<Self>) {
         let state = &mut *self.state.borrow_mut();
+        let now = Instant::now();
+        let mut messages = Vec::new();
         for shown in &mut state.shown {
             for cookie in shown.surface.take_settled() {
                 shown.root.settle(cookie, &mut shown.gone);
             }
             for input in shown.surface.take_input() {
-                state.messages.extend(shown.take(input));
+                let fingers = &mut shown.fingers;
+                if let Some(long) = fingers.take(&shown.root, input, now, &mut messages) {
+                    self.wake_at(long);
+                }
             }
+            shown.fingers.tick(&shown.root, now, &mut messages);
         }
-        if !state.messages.is_empty() {
-            for message in std::mem::take(&mut state.messages) {
+        // Taken after what the fingers did, which comes first.
+        messages.append(&mut self.inbox.borrow_mut());
+        if !messages.is_empty() {
+            for message in messages {
                 state.component.update(message);
             }
             state.described = false;
@@ -162,6 +217,19 @@ impl<C: Component> Running<C> {
         for shown in &mut state.shown {
             shown.draw(&self.display, &mut state.typesetter);
         }
+    }
+
+    fn wake_at(self: &Rc<Self>, then: Instant) {
+        let weak = glib::thread_guard::ThreadGuard::new(Rc::downgrade(self));
+        let wait = then.saturating_duration_since(Instant::now());
+        let source =
+            glib::timeout_source_new(wait, Some("wake"), glib::Priority::DEFAULT, move || {
+                if let Some(running) = Weak::upgrade(weak.get_ref()) {
+                    schedule(&running);
+                }
+                glib::ControlFlow::Break
+            });
+        source.attach(Some(&glib::MainContext::ref_thread_default()));
     }
 }
 
@@ -197,8 +265,7 @@ fn describe<M>(
                 ids: Ids::default(),
                 drawn: None,
                 root_sent: None,
-                pointer: None,
-                presses: Vec::new(),
+                fingers: Fingers::default(),
             }
         };
         shown.push(surface);
@@ -226,38 +293,6 @@ fn whole(size: f32) -> u32 {
     // Never 0, which asks to be stretched between edges it is not
     // anchored to.
     (size.ceil() as u32).max(1)
-}
-
-impl<M: Clone> Shown<M> {
-    fn take(&mut self, input: Input) -> Option<M> {
-        match input {
-            Input::Moved { by, x, y } => {
-                if by == Finger::Pointer {
-                    self.pointer = Some((x, y));
-                }
-                for press in self.presses.iter_mut().filter(|press| press.0 == by) {
-                    press.2 = (x, y);
-                }
-            }
-            Input::Left => self.pointer = None,
-            Input::Down { by, x, y } => {
-                if by == Finger::Pointer {
-                    self.pointer = Some((x, y));
-                }
-                if let Some(pressed) = pressable(&self.root, x, y) {
-                    self.presses.retain(|press| press.0 != by);
-                    self.presses.push((by, pressed, (x, y)));
-                }
-            }
-            Input::Up { by } => {
-                let at = self.presses.iter().position(|press| press.0 == by)?;
-                let (_, pressed, (x, y)) = self.presses.remove(at);
-                return over(&self.root, pressed, x, y);
-            }
-            Input::Cancelled => self.presses.retain(|press| press.0 == Finger::Pointer),
-        }
-        None
-    }
 }
 
 impl<M> Shown<M> {
@@ -294,7 +329,7 @@ impl<M> Shown<M> {
             },
             typesetter,
         );
-        touch(&mut self.root, (0.0, 0.0), self.pointer, &self.presses);
+        self.fingers.mark(&mut self.root);
         let mut edits = Vec::new();
         if self.drawn != Some(size) {
             edits.push(Edit::Size {
@@ -321,60 +356,5 @@ impl<M> Shown<M> {
         if !edits.is_empty() || self.surface.configuring() {
             self.surface.edit(&edits);
         }
-    }
-}
-
-fn pressable<M>(node: &Node<M>, x: f32, y: f32) -> Option<NodeId> {
-    if !node.place.contains(x, y) {
-        return None;
-    }
-    let (x, y) = (x - node.place.x, y - node.place.y);
-    node.children
-        .iter()
-        .filter(|child| node.shown.shows(child))
-        .rev()
-        .find_map(|child| pressable(child, x, y))
-        .or_else(|| {
-            node.on_press
-                .as_ref()
-                .and(node.sent.group.as_ref().map(|(id, _)| *id))
-        })
-}
-
-fn over<M: Clone>(node: &Node<M>, pressed: NodeId, x: f32, y: f32) -> Option<M> {
-    let (inside, x, y) = (
-        node.place.contains(x, y),
-        x - node.place.x,
-        y - node.place.y,
-    );
-    if node
-        .sent
-        .group
-        .as_ref()
-        .is_some_and(|(id, _)| *id == pressed)
-    {
-        return node.on_press.clone().filter(|_| inside);
-    }
-    node.children
-        .iter()
-        .find_map(|child| over(child, pressed, x, y))
-}
-
-fn touch<M>(
-    node: &mut Node<M>,
-    origin: (f32, f32),
-    pointer: Option<(f32, f32)>,
-    presses: &[(Finger, NodeId, (f32, f32))],
-) {
-    let inside = |(x, y): (f32, f32)| node.place.contains(x - origin.0, y - origin.1);
-    node.touched.hovered = pointer.is_some_and(inside);
-    node.touched.pressed = node.sent.group.as_ref().is_some_and(|(id, _)| {
-        presses
-            .iter()
-            .any(|&(_, pressed, at)| pressed == *id && inside(at))
-    });
-    let origin = (origin.0 + node.place.x, origin.1 + node.place.y);
-    for child in &mut node.children {
-        touch(child, origin, pointer, presses);
     }
 }

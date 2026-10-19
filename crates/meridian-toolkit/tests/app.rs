@@ -1,7 +1,7 @@
 use meridian_testing::{Fake, Session, wait_until};
 use meridian_toolkit::{
-    Anchor, App, Component, Display, Layer, LayerOptions, Spring, Surface, empty, grid, label,
-    layer, row, stack,
+    Anchor, App, Component, Display, Drag, DragPhase, Layer, LayerOptions, Sender, Spring, Surface,
+    empty, grid, label, layer, row, stack,
 };
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -62,7 +62,7 @@ fn a_view_pressed_tells_its_component() {
     context
         .with_thread_default(|| {
             let display = Display::from_socket(compositor.connect()).unwrap();
-            let app = App::new(&display, Counter { presses: 0 });
+            let app = App::new(&display, |_| Counter { presses: 0 });
             let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
             run_until("the views shown", || {
                 shows(3, 3, [0xFF, 0, 0]) && shows(103, 3, [0xFF; 3])
@@ -147,13 +147,10 @@ fn a_stack_shows_and_takes_presses_for_one_view() {
     context
         .with_thread_default(|| {
             let display = Display::from_socket(compositor.connect()).unwrap();
-            let app = App::new(
-                &display,
-                Pages {
-                    shown: 1,
-                    turned: 0,
-                },
-            );
+            let app = App::new(&display, |_| Pages {
+                shown: 1,
+                turned: 0,
+            });
             let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
             run_until("the first page", || {
                 shows(50, 20, [0xFF, 0, 0])
@@ -226,7 +223,7 @@ fn views_fade_out_and_crossfade_on_the_compositors_springs() {
     context
         .with_thread_default(|| {
             let display = Display::from_socket(compositor.connect()).unwrap();
-            let app = App::new(&display, Fading { pressed: 0 });
+            let app = App::new(&display, |_| Fading { pressed: 0 });
             let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
             run_until("shown", || {
                 shows(75, 25, [0, 0xFF, 0]) && shows(50, 75, [0xFF, 0, 0])
@@ -238,6 +235,101 @@ fn views_fade_out_and_crossfade_on_the_compositors_springs() {
             compositor.click(25, 25);
             run_until("pressed again", || app.with(|fading| fading.pressed) == 2);
             assert!(shows(50, 75, [0, 0, 0xFF]));
+        })
+        .unwrap();
+}
+
+#[derive(Debug, Clone)]
+enum Gesture {
+    Pressed,
+    Held,
+    Dragged(Drag),
+    Later,
+}
+
+struct Gestures {
+    sender: Sender<Gesture>,
+    told: Vec<String>,
+}
+
+impl Component for Gestures {
+    type Message = Gesture;
+
+    fn update(&mut self, gesture: Gesture) {
+        if let Gesture::Pressed = gesture {
+            let sender = self.sender.clone();
+            glib::MainContext::ref_thread_default().spawn_local(async move {
+                glib::timeout_future(std::time::Duration::from_millis(50)).await;
+                sender.send(Gesture::Later);
+            });
+        }
+        let told = match gesture {
+            Gesture::Dragged(drag) => format!("{:?} {} {}", drag.phase, drag.dx, drag.dy),
+            other => format!("{other:?}"),
+        };
+        self.told.push(told);
+    }
+
+    fn view(&self) -> Vec<Surface<Gesture>> {
+        vec![layer(
+            "gestures",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            row([
+                empty()
+                    .least(100.0, 100.0)
+                    .fill(RED)
+                    .on_press(Gesture::Pressed)
+                    .on_long_press(Gesture::Held),
+                empty()
+                    .least(100.0, 100.0)
+                    .fill(BLUE)
+                    .on_drag(Gesture::Dragged),
+            ]),
+        )]
+    }
+}
+
+#[test]
+fn views_are_held_long_dragged_and_told_later() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |sender| Gestures {
+                sender,
+                told: Vec::new(),
+            });
+            let told = || app.with(|gestures| gestures.told.clone());
+            run_until("shown", || {
+                compositor.screenshot().pixel(150, 50) == [0, 0, 0xFF]
+            });
+
+            compositor.press(50, 50);
+            run_until("held long", || told() == ["Held"]);
+            compositor.release();
+            compositor.click(50, 50);
+            run_until("pressed, then told later", || told().len() == 3);
+            assert_eq!(told()[1..], ["Pressed", "Later"]);
+
+            compositor.drag((150, 50), (170, 90));
+            run_until("dragged", || {
+                told().last().is_some_and(|last| last.starts_with("Ended"))
+            });
+            let dragged = told()[3..].to_vec();
+            assert!(
+                dragged
+                    .first()
+                    .unwrap()
+                    .starts_with(&format!("{:?}", DragPhase::Began))
+            );
+            assert_eq!(dragged.last().unwrap(), "Ended 20 40", "{dragged:?}");
         })
         .unwrap();
 }

@@ -6,7 +6,7 @@ use meridian_canvas::{NodeData, NodeId};
 use meridian_motion::Spring;
 use meridian_text::{Font, Set};
 
-use crate::view::{Axis, Icon, Key, Kind, Label, Layout, Look, View};
+use crate::view::{Axis, Handlers, Icon, Key, Kind, Label, Layout, Look, View};
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Place {
@@ -128,7 +128,7 @@ pub(crate) struct Node<M> {
     pub(crate) shown: Shown,
     pub(crate) layout: Layout,
     pub(crate) look: Look,
-    pub(crate) on_press: Option<M>,
+    pub(crate) handlers: Handlers<M>,
     pub(crate) children: Vec<Node<M>>,
     pub(crate) place: Place,
     pub(crate) touched: Touched,
@@ -173,7 +173,7 @@ impl<M> Node<M> {
             shown,
             layout: view.layout,
             look: view.look,
-            on_press: view.on_press,
+            handlers: view.handlers,
             children: children.into_iter().map(Self::new).collect(),
             place: Place::default(),
             touched: Touched::default(),
@@ -189,7 +189,7 @@ impl<M> Node<M> {
         let mut changed = self.layout != view.layout;
         self.layout = view.layout;
         self.look = view.look;
-        self.on_press = view.on_press;
+        self.handlers = view.handlers;
         match (&mut self.shown, shown) {
             (Shown::Label(text), Shown::Label(new)) => {
                 let reset = text.label.text != new.label.text
