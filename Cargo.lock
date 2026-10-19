@@ -3178,6 +3178,7 @@ dependencies = [
  "glib",
  "glib-unix",
  "glycin",
+ "icu_normalizer",
  "meridian-canvas",
  "meridian-motion",
  "meridian-style",

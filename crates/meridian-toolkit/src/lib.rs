@@ -2,6 +2,7 @@
 //! surfaces, which Meridian renders, animates and composites.
 
 mod app;
+mod avatar;
 mod clipboard;
 mod controls;
 mod display;
@@ -21,6 +22,7 @@ mod tree;
 mod view;
 
 pub use app::{App, Component, Sender, Surface, Timer, layer, lock_surface};
+pub use avatar::avatar;
 pub use display::{Display, Error};
 pub use lock::{Locking, SessionLock};
 pub use meridian_canvas as canvas;
