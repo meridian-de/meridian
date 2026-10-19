@@ -49,6 +49,7 @@ pub(crate) enum Shown<M> {
     Label(Box<Text>),
     Icon(Icon),
     Picture(PathBuf),
+    Spinner,
     Entry(Box<Field>),
     Empty,
 }
@@ -102,6 +103,7 @@ impl<M> Shown<M> {
             | (Self::Stack { .. }, Self::Stack { .. })
             | (Self::Entry(_), Self::Entry(_))
             | (Self::Picture(_), Self::Picture(_))
+            | (Self::Spinner, Self::Spinner)
             | (Self::Empty, Self::Empty) => true,
             _ => false,
         }
@@ -288,6 +290,7 @@ fn sort<M>(kind: &Kind<M>) -> u8 {
         Kind::LazyGrid(_) => 8,
         Kind::Entry(_) => 9,
         Kind::Picture(_) => 10,
+        Kind::Spinner => 11,
     }
 }
 
@@ -305,6 +308,7 @@ impl<M> Node<M> {
             Shown::LazyGrid(_) => 8,
             Shown::Entry(_) => 9,
             Shown::Picture(_) => 10,
+            Shown::Spinner => 11,
         }
     }
 
@@ -526,6 +530,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
         ),
         Kind::Icon(icon) => (Shown::Icon(icon), Vec::new()),
         Kind::Picture(path) => (Shown::Picture(path), Vec::new()),
+        Kind::Spinner => (Shown::Spinner, Vec::new()),
         Kind::Scroll(axis, content) => (
             Shown::Scroll(Scrolled {
                 axis,

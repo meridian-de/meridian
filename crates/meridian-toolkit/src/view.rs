@@ -245,6 +245,7 @@ pub(crate) enum Kind<M> {
     Label(Label),
     Icon(Icon),
     Picture(PathBuf),
+    Spinner,
     Entry(Entry),
     Empty,
 }
@@ -551,6 +552,12 @@ pub fn icon<M>(name: impl Into<String>, size: f32) -> View<M> {
 /// what is left over cut off evenly; nothing until it is read.
 pub fn picture<M>(path: impl Into<PathBuf>) -> View<M> {
     view(Kind::Picture(path.into()))
+}
+
+/// Something going on: a faint ring with an arc going round it in its
+/// foreground, 16 pixels across or as large as its room up to 64.
+pub fn spinner<M>() -> View<M> {
+    view(Kind::Spinner)
 }
 
 /// Nothing, taking only the room it is given at least.

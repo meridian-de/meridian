@@ -5,8 +5,8 @@
 use std::{num::NonZeroU32, path::Path};
 
 use meridian_canvas::{
-    Animation, Border, Channel, Clip, Color, Curve, Edit, FontId, Glass, Glyph, Group, Icon,
-    Image, ImageId, NodeData, NodeId, Point, Rect, Rectangle, Shadow, Text,
+    Animation, Border, Channel, Clip, Color, Curve, Edit, FontId, Glass, Glyph, Group, Icon, Image,
+    ImageId, NodeData, NodeId, Point, Rect, Rectangle, Shadow, Spinner, Text,
 };
 use meridian_motion::Spring;
 use meridian_style::alpha;
@@ -334,6 +334,15 @@ impl Drawing<'_> {
         let typing = node.touched.typing;
         let content = match &mut node.shown {
             Shown::Entry(field) => self.field(field, typing, place),
+            Shown::Spinner => vec![NodeData::Spinner(Spinner {
+                rect: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: place.width,
+                    height: place.height,
+                },
+                color: self.foreground,
+            })],
             Shown::Picture(path) => self
                 .pictures
                 .picture(path)
@@ -689,7 +698,8 @@ mod tests {
     use crate::{
         tree::{Node, Place, Shown},
         view::{
-            BoxShadow, Glass, Paint, View, column, empty, entry, icon, label, picture, row, stack,
+            BoxShadow, Glass, Paint, View, column, empty, entry, icon, label, picture, row,
+            spinner, stack,
         },
     };
 
@@ -922,6 +932,23 @@ mod tests {
                 y: 25.0
             }
         );
+    }
+
+    #[test]
+    fn a_spinner_takes_its_room_in_the_foreground_it_is_in() {
+        let blue = [0.0, 0.0, 1.0, 1.0];
+        let mut canvas = Canvas::new(row([spinner().key(1)]).foreground(blue));
+        let edits = canvas.draw(None);
+        let spinning = edits.iter().find_map(|edit| match edit {
+            Edit::Node {
+                node: NodeData::Spinner(spinning),
+                ..
+            } => Some(spinning),
+            _ => None,
+        });
+        let spinning = spinning.expect("a spinner node");
+        assert_eq!(spinning.color, blue);
+        assert_eq!((spinning.rect.width, spinning.rect.height), (16.0, 100.0));
     }
 
     #[test]

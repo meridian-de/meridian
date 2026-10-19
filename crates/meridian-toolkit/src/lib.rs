@@ -29,5 +29,5 @@ pub use surface::{Anchor, KeyboardInteractivity, Layer, LayerOptions, LayerSurfa
 pub use view::{
     Align, Axis, BoxShadow, DEFAULT_FONT, Drag, DragPhase, Finger, Glass, Key, Keystroke, Keysym,
     Modifiers, Paint, Phase, Placed, Secret, Side, Sides, Touch, View, column, empty, entry, grid,
-    icon, label, lazy_grid, overlay, picture, row, scroll, secret_entry, stack,
+    icon, label, lazy_grid, overlay, picture, row, scroll, secret_entry, spinner, stack,
 };

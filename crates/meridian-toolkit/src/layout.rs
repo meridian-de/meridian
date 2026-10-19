@@ -11,6 +11,8 @@ use crate::{
 
 const MEASURES: usize = 4;
 
+const SPINNER: f32 = 16.0;
+
 fn index(axis: Axis) -> usize {
     match axis {
         Axis::Across => 0,
@@ -57,6 +59,7 @@ impl<M> Node<M> {
         match &mut self.shown {
             // A picture takes the room it is given and covers it.
             Shown::Empty | Shown::Picture(_) => (0.0, 0.0),
+            Shown::Spinner => (SPINNER, SPINNER),
             Shown::Label(text) => text.measure(axis, for_size, typesetter),
             Shown::Entry(field) => field.measure(axis, typesetter),
             Shown::Icon(icon) => (icon.size, icon.size),
@@ -296,7 +299,7 @@ impl<M> Node<M> {
             height,
         };
         match &mut self.shown {
-            Shown::Empty | Shown::Icon(_) | Shown::Picture(_) => {}
+            Shown::Empty | Shown::Icon(_) | Shown::Picture(_) | Shown::Spinner => {}
             Shown::Scroll(scrolled) => {
                 if let Some(content) = self.children.first_mut() {
                     lay_out_scrolled(scrolled, content, whole, typesetter);
