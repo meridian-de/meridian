@@ -1,15 +1,18 @@
 //! Where the layer surfaces of an output go: anchored to its edges, apart
 //! by their margins, each kept out of the zones the others before it keep.
+//! Those over the windows that take the keyboard are kept above the
+//! on-screen keyboard while it is up, so what is typed into stays in view.
 
 use std::sync::{Mutex, MutexGuard};
 
 use wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor;
 use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
-use super::shell::{Layer, LayerSurface};
+use super::shell::{KeyboardInteractivity, Layer, LayerSurface};
 use crate::{
     compositor::{TraversalAction, with_surface_tree_downward},
     geometry::{Logical, Point, Rectangle, Size},
+    on_screen_keyboard,
     outputs::Output,
     shell::output_area,
 };
@@ -87,6 +90,7 @@ impl LayerMap {
     pub fn arrange(&mut self, output: &Output) {
         self.layers.retain(LayerSurface::alive);
         let whole = Rectangle::from_size(output_area(output).size);
+        let keys = on_screen_keyboard::keyboard_room(output);
         let mut usable = whole;
         let (keeping, rest): (Vec<_>, Vec<_>) = self
             .layers
@@ -95,11 +99,18 @@ impl LayerMap {
         for layer in keeping.into_iter().chain(rest) {
             for_tree(layer.wl_surface(), |surface| output.enter(surface));
             let asked = layer.asked();
-            let bounds = if asked.exclusive_zone < 0 {
+            let mut bounds = if asked.exclusive_zone < 0 {
                 whole
             } else {
                 usable
             };
+            let typed_into = matches!(asked.layer, Layer::Top | Layer::Overlay)
+                && asked.keyboard_interactivity != KeyboardInteractivity::None
+                && layer.namespace() != on_screen_keyboard::NAMESPACE;
+            if typed_into {
+                let bottom = (bounds.loc.y + bounds.size.h).min(whole.size.h - keys);
+                bounds.size.h = (bottom - bounds.loc.y).max(0);
+            }
             let margin = asked.margin;
             let (x, width) = span(
                 (bounds.loc.x, bounds.size.w),

@@ -7,7 +7,8 @@ use meridian::{
     control::{Event, Fake, KeyAction, Request, Response, Switch, TouchAction},
 };
 use wayland_protocols_wlr::layer_shell::v1::client::{
-    zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
+    zwlr_layer_shell_v1::Layer,
+    zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity},
 };
 
 use support::{
@@ -327,4 +328,46 @@ fn a_floating_keyboard_takes_no_room_and_moves_no_window() {
     session.settle();
     let up = session.window(editor);
     assert_eq!((up.y, up.height), (full.y, full.height), "fitted or moved");
+}
+
+fn layer_height(session: &Session, namespace: &str) -> Option<i32> {
+    let Response::Layers(layers) = session.request(Request::Layers) else {
+        panic!("no layers");
+    };
+    layers
+        .into_iter()
+        .find(|layer| layer.namespace == namespace)
+        .map(|layer| layer.height)
+}
+
+#[test]
+fn a_prompt_typed_into_is_kept_above_the_keys() {
+    let session = Session::start();
+    let _keys = keyboard(&session);
+    let every_edge = Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right;
+    let _prompt = session.open(Solid::new("prompt", 0x80_8080).layered(Layered {
+        layer: Layer::Overlay,
+        anchor: every_edge,
+        keyboard: KeyboardInteractivity::Exclusive,
+        zone: -1,
+        ..Layered::default()
+    }));
+    let _bar = session.open(Solid::new("bar", 0x20_2020).size(0, 40).layered(Layered {
+        layer: Layer::Top,
+        anchor: Anchor::Left | Anchor::Right | Anchor::Bottom,
+        ..Layered::default()
+    }));
+    session.settle();
+    assert_eq!(layer_height(&session, "prompt"), Some(SIZE.1));
+    session.request(Request::OnScreenKeyboard(Some(Switch::On)));
+    wait_until(
+        || layer_height(&session, "prompt") == Some(SIZE.1 - KEYS_HEIGHT),
+        "the prompt above the keys",
+    );
+    assert_eq!(layer_height(&session, "bar"), Some(40));
+    session.request(Request::OnScreenKeyboard(Some(Switch::Off)));
+    wait_until(
+        || layer_height(&session, "prompt") == Some(SIZE.1),
+        "the prompt back to the whole display",
+    );
 }

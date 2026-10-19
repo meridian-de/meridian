@@ -104,8 +104,12 @@ fn docked(surface: &LayerSurface) -> bool {
 
 fn set_room(output: &Output, height: i32) {
     output.user_data().insert_if_missing(KeyboardRoom::default);
-    if let Some(room) = output.user_data().get::<KeyboardRoom>() {
-        room.0.store(height, Ordering::Relaxed);
+    let changed = output
+        .user_data()
+        .get::<KeyboardRoom>()
+        .is_some_and(|room| room.0.swap(height, Ordering::Relaxed) != height);
+    if changed {
+        map_of(output).arrange(output);
     }
 }
 
