@@ -1,11 +1,15 @@
-//! The mouse and the touchpad.
+//! The mouse and the touchpad, and when the pointer hides.
 
 use std::{cell::Cell, rc::Rc};
 
 use adw::prelude::*;
-use meridian_i18n::gettext;
+use meridian_i18n::{gettext, ngettext_f};
 
 use crate::rows::{bind_choices, bind_switch, builder, installed_settings, object, write};
+
+/// The choices of the row hiding a pointer lying still, in seconds, in its
+/// order; 0 never hides it.
+const STILL_FOR: [u32; 5] = [0, 1, 3, 5, 10];
 
 const TWO_FINGERS: u32 = 0;
 const EDGE: u32 = 1;
@@ -14,6 +18,34 @@ const OFF: u32 = 2;
 pub fn page() -> gtk::Widget {
     let builder = builder("mouse");
     let speed = |id: &str| object::<gtk::Scale>(&builder, id).adjustment();
+
+    match installed_settings("org.meridian.behaviour") {
+        Some(behaviour) => {
+            behaviour
+                .bind(
+                    "pointer-hides-while-typing",
+                    &object::<adw::SwitchRow>(&builder, "pointer_hides_while_typing"),
+                    "active",
+                )
+                .build();
+            bind_choices(
+                &object(&builder, "pointer_hides_when_still"),
+                &behaviour,
+                "pointer-hides-when-still",
+                STILL_FOR.map(|seconds| seconds.to_variant()).into(),
+                Some(|seconds| {
+                    let seconds = seconds.get::<u32>().unwrap_or_default();
+                    ngettext_f(
+                        "After {seconds} Second",
+                        "After {seconds} Seconds",
+                        seconds,
+                        &[("seconds", &seconds.to_string())],
+                    )
+                }),
+            );
+        }
+        None => object::<gtk::Widget>(&builder, "pointer_group").set_visible(false),
+    }
 
     match installed_settings("org.gnome.desktop.peripherals.mouse") {
         Some(mouse) => {

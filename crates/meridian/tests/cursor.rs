@@ -2,7 +2,9 @@
 
 mod support;
 
-use meridian::control::{Image, PenAction, PointerAction, Request};
+use std::time::Duration;
+
+use meridian::control::{Fake, Image, KeyAction, PenAction, PointerAction, Request, TouchAction};
 
 use support::{
     BACKGROUND, BLUE, RED, Session, Solid, close_to,
@@ -144,6 +146,76 @@ fn cursor_at(session: &Session, (x, y): (i32, i32)) -> Vec<bool> {
         .flat_map(|dy| (-REACH..REACH).map(move |dx| (x + dx, y + dy)))
         .map(|(x, y)| !close_to(with.pixel(x, y), without.pixel(x, y)))
         .collect()
+}
+
+fn cursor_shown(session: &Session, at: (i32, i32)) -> bool {
+    count(&cursor_at(session, at)) > 20
+}
+
+#[test]
+fn a_finger_hides_the_cursor_until_a_pointing_device_moves_it() {
+    let session = Session::start();
+    session.request(Request::Fake(Fake::Touchscreen(true)));
+    let (_client, (x, y)) = pointed(&session, None);
+    assert!(cursor_shown(&session, (x, y)));
+    let (x_at, y_at) = (f64::from(x), f64::from(y));
+    for action in [
+        TouchAction::Down {
+            finger: 0,
+            x: x_at,
+            y: y_at,
+        },
+        TouchAction::Up { finger: 0 },
+    ] {
+        session.request(Request::Touch(action));
+    }
+    wait_until(
+        || !cursor_shown(&session, (x, y)),
+        "the cursor hidden by a finger",
+    );
+    point_at(&session, (x + 20, y));
+    wait_until(
+        || cursor_shown(&session, (x + 20, y)),
+        "the cursor back as the pointer moves",
+    );
+}
+
+#[test]
+fn typing_hides_the_cursor_once_set_to() {
+    let session = Session::start();
+    let (_client, at) = pointed(&session, None);
+    session.key("a", KeyAction::Tap);
+    session.settle();
+    assert!(
+        cursor_shown(&session, at),
+        "hidden by typing while not set to"
+    );
+    session.change_settings(|desktop| desktop.behaviour.pointer_hides_while_typing = true);
+    session.key("Shift_L", KeyAction::Tap);
+    session.settle();
+    assert!(cursor_shown(&session, at), "hidden by a modifier alone");
+    session.key("a", KeyAction::Tap);
+    wait_until(
+        || !cursor_shown(&session, at),
+        "the cursor hidden by typing",
+    );
+}
+
+#[test]
+fn a_pointer_lying_still_hides_once_set_to() {
+    let session = Session::start();
+    let (_client, (x, y)) = pointed(&session, None);
+    session.change_settings(|desktop| {
+        desktop.behaviour.pointer_hides_when_still = Some(Duration::from_secs(2));
+    });
+    point_at(&session, (x + 20, y));
+    assert!(cursor_shown(&session, (x + 20, y)), "hidden as it moved");
+    wait_until(
+        || !cursor_shown(&session, (x + 20, y)),
+        "the cursor hidden once still",
+    );
+    point_at(&session, (x, y));
+    assert!(cursor_shown(&session, (x, y)), "still hidden as it moved");
 }
 
 #[test]

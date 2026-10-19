@@ -1072,7 +1072,7 @@ impl State {
         self.backend.frame_due(now, draw)
     }
 
-    fn frame_at(&mut self, at: Instant) {
+    pub(crate) fn frame_at(&mut self, at: Instant) {
         self.next_frame = Some(self.next_frame.map_or(at, |due| due.min(at)));
     }
 
@@ -1211,6 +1211,7 @@ impl State {
         if let Some(idle) = self.next_idle() {
             self.frame_at(idle);
         }
+        self.rest_still_pointer(now);
     }
 
     pub(crate) fn frame_early(&mut self, input: bool) {

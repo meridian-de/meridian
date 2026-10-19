@@ -1371,9 +1371,12 @@ mod mouse {
     use super::*;
 
     const MOUSE: &str = "org.gnome.desktop.peripherals.mouse";
-    const PRIMARY_BUTTON: i32 = 137;
-    const MOUSE_ACCELERATION: i32 = 247;
-    const MOUSE_NATURAL: i32 = 302;
+    const BEHAVIOUR: &str = "org.meridian.behaviour";
+    const HIDE_WHILE_TYPING: i32 = 137;
+    const HIDE_WHEN_STILL: i32 = 192;
+    const PRIMARY_BUTTON: i32 = 310;
+    const MOUSE_ACCELERATION: i32 = 420;
+    const MOUSE_NATURAL: i32 = 475;
 
     fn settings() -> Settings {
         let settings = Settings::standard();
@@ -1395,6 +1398,15 @@ mod mouse {
         settings.wait_value(MOUSE, "accel-profile", "'flat'");
         settings.click(ROW_X, MOUSE_NATURAL);
         settings.wait_value(MOUSE, "natural-scroll", "true");
+    }
+
+    #[test]
+    fn when_the_pointer_hides() {
+        let settings = settings();
+        settings.click(ROW_X, HIDE_WHILE_TYPING);
+        settings.wait_value(BEHAVIOUR, "pointer-hides-while-typing", "true");
+        settings.pick(HIDE_WHEN_STILL, &["Down", "Down"]);
+        settings.wait_value(BEHAVIOUR, "pointer-hides-when-still", "uint32 3");
     }
 }
 

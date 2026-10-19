@@ -597,6 +597,7 @@ impl State {
             Said::Touchscreen(false) => self.remove_touchscreen(),
             Said::Pointer { window, at, time } => {
                 if let Some(at) = self.nested_at(window, at) {
+                    self.pointer_device_used();
                     self.pointer_moved(at, time);
                 }
             }
@@ -604,8 +605,14 @@ impl State {
                 button,
                 state,
                 time,
-            } => self.pointer_button(button, state, time),
-            Said::Scroll(frame) => self.pointer_scrolled(frame),
+            } => {
+                self.pointer_device_used();
+                self.pointer_button(button, state, time);
+            }
+            Said::Scroll(frame) => {
+                self.pointer_device_used();
+                self.pointer_scrolled(frame);
+            }
             Said::Key { key, state, time } => {
                 self.key(Keycode::new(key + 8), state, time, KeyOrigin::Local);
             }

@@ -36,9 +36,10 @@ below, as in `meridian-settings window-rules`. Search finds the pages too.
   through them, and key repeat.
 - **Keyboard Shortcuts** (`shortcuts`): every shortcut, your own and those
   apps asked for. See [shortcuts](shortcuts.md).
-- **Mouse & Touchpad** (`mouse`): the primary button, pointer speed,
-  acceleration and natural scrolling for the mouse; for the touchpad, disable
-  while typing, tap to click, scrolling and the secondary click.
+- **Mouse & Touchpad** (`mouse`): whether the pointer hides while you type
+  or when it lies still; the primary button, pointer speed, acceleration and
+  natural scrolling for the mouse; for the touchpad, disable while typing, tap
+  to click, scrolling and the secondary click.
 
 ## Look
 

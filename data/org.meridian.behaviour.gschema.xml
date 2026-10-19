@@ -103,6 +103,17 @@
       <summary>Open the on-screen keyboard for a text field touched</summary>
       <description>Off, the on-screen keyboard comes up only when asked for, from its applet on the bar or with "meridian on-screen-keyboard on".</description>
     </key>
+    <key name="pointer-hides-while-typing" type="b">
+      <default>false</default>
+      <summary>Hide the pointer while typing</summary>
+      <description>A key typing into a window hides the pointer until the mouse, the touchpad or a pen moves it.</description>
+    </key>
+    <key name="pointer-hides-when-still" type="u">
+      <range min="0" max="3600"/>
+      <default>0</default>
+      <summary>Hide the pointer when still</summary>
+      <description>In seconds the pointer lies still before it hides, until the mouse, the touchpad or a pen moves it; 0 never hides it.</description>
+    </key>
     <key name="screenshot-folder" type="s">
       <default>''</default>
       <summary>Where screenshots are saved</summary>

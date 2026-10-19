@@ -46,6 +46,7 @@ impl State {
 
     pub(crate) fn touch_down(&mut self, id: u32, at: Point<f64, Logical>, time: InputTime) {
         self.seat_used();
+        self.rest_pointer();
         self.backend.log_event(
             "input",
             format_args!("touch down id={id} x={:.1} y={:.1}", at.x, at.y),

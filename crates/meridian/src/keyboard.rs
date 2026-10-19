@@ -108,6 +108,12 @@ impl State {
             self.tell_modifiers(changed);
         } else {
             self.forward_key(code, state, serial, time, changed);
+            if pressed
+                && self.shell.desktop.behaviour.pointer_hides_while_typing
+                && !syms.raw.iter().copied().all(is_modifier)
+            {
+                self.rest_pointer();
+            }
         }
         match taken {
             Some(Taken::Quit) => self.stop(),

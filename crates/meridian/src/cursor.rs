@@ -38,6 +38,8 @@ pub struct Cursor {
     shapes: HashMap<CursorIcon, Shape>,
     started: Instant,
     away: bool,
+    resting: bool,
+    used: Instant,
 }
 
 #[derive(Debug)]
@@ -86,6 +88,8 @@ impl Default for Cursor {
             shapes: HashMap::new(),
             started: Instant::now(),
             away: false,
+            resting: false,
+            used: Instant::now(),
         };
         cursor.load(CursorIcon::Default);
         cursor
@@ -112,7 +116,7 @@ impl Cursor {
 
     /// What is shown now.
     pub fn shown(&self) -> CursorImage {
-        if self.away {
+        if self.away || self.resting {
             return CursorImage::Hidden;
         }
         self.held
@@ -121,6 +125,24 @@ impl Cursor {
 
     pub fn set_away(&mut self, away: bool) {
         self.away = away;
+    }
+
+    /// Hides the cursor until a pointing device is used; whether it showed.
+    pub fn rest(&mut self) -> bool {
+        !std::mem::replace(&mut self.resting, true)
+    }
+
+    /// A pointing device used at `now`: the cursor shows again. Whether it
+    /// was resting.
+    pub fn used(&mut self, now: Instant) -> bool {
+        self.used = now;
+        std::mem::replace(&mut self.resting, false)
+    }
+
+    /// When the pointer lying still for `after` hides the cursor; none
+    /// while it is resting already.
+    pub fn rests_at(&self, after: Duration) -> Option<Instant> {
+        (!self.resting).then(|| self.used + after)
     }
 
     /// Whether what is shown plays frames in turn.

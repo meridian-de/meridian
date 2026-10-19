@@ -183,12 +183,14 @@ impl State {
         time: InputTime,
     ) {
         self.tool_near(tool, tablet);
+        self.pointer_device_used();
         self.pointer_moved(at, time);
         let focus = self.drawn_on(tool, at);
         self.tool_moved(tool, focus, at, &axes, time);
     }
 
     fn pen_moved(&mut self, tool: &Tool, at: Point<f64, Logical>, axes: Axes, time: InputTime) {
+        self.pointer_device_used();
         self.pointer_moved(at, time);
         // A tip clicking as the pointer drags through whatever is under it.
         let focus = if matches!(self.pen.tip, Some(Held::Pointer(_))) {

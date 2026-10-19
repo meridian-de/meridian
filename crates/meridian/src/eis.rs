@@ -411,6 +411,16 @@ impl State {
 
     fn eis_input(&mut self, session: SessionId, device: &mut Device, request: EisRequest) {
         let time = InputTime::now();
+        if matches!(
+            request,
+            EisRequest::PointerMotion(_)
+                | EisRequest::PointerMotionAbsolute(_)
+                | EisRequest::Button(_)
+                | EisRequest::ScrollDelta(_)
+                | EisRequest::ScrollDiscrete(_)
+        ) {
+            self.pointer_device_used();
+        }
         match request {
             EisRequest::PointerMotion(motion) => {
                 let delta = Point::from((f64::from(motion.dx), f64::from(motion.dy)));

@@ -684,6 +684,7 @@ impl State {
 
     fn inject_pointer(&mut self, action: PointerAction) {
         let time = InputTime::now();
+        self.pointer_device_used();
         match action {
             PointerAction::MoveTo { x, y } => self.pointer_moved((x, y).into(), time),
             PointerAction::MoveBy { dx, dy } => {

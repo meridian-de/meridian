@@ -8,6 +8,7 @@ use std::{
     rc::Rc,
     sync::mpsc,
     thread::{self, JoinHandle},
+    time::Duration,
 };
 
 use calloop::channel::Sender;
@@ -126,7 +127,7 @@ struct Store {
     behaviour: Option<gio::Settings>,
 }
 
-const BEHAVIOUR_KEYS: [&str; 19] = [
+const BEHAVIOUR_KEYS: [&str; 21] = [
     "resize-with-right-button",
     "edge-tiling",
     "cascade-windows",
@@ -146,6 +147,8 @@ const BEHAVIOUR_KEYS: [&str; 19] = [
     "num-lock-at-start",
     "rotation-locked",
     "on-screen-keyboard-opens",
+    "pointer-hides-while-typing",
+    "pointer-hides-when-still",
 ];
 
 impl Store {
@@ -412,6 +415,11 @@ impl Store {
             desktop.behaviour.rotation_locked = behaviour.boolean("rotation-locked");
             desktop.behaviour.on_screen_keyboard_opens =
                 behaviour.boolean("on-screen-keyboard-opens");
+            desktop.behaviour.pointer_hides_while_typing =
+                behaviour.boolean("pointer-hides-while-typing");
+            let still = behaviour.uint("pointer-hides-when-still");
+            desktop.behaviour.pointer_hides_when_still =
+                (still > 0).then(|| Duration::from_secs(still.into()));
             desktop.window_rules =
                 super::rules::read_window_rules(&behaviour.value("window-rules"));
         }

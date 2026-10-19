@@ -75,6 +75,31 @@ impl State {
         self.repoint(time);
     }
 
+    pub(crate) fn pointer_device_used(&mut self) {
+        if self.shell.cursor.used(Instant::now()) {
+            self.queue_frame();
+        }
+    }
+
+    pub(crate) fn rest_pointer(&mut self) {
+        if self.shell.cursor.rest() {
+            self.queue_frame();
+        }
+    }
+
+    pub(crate) fn rest_still_pointer(&mut self, now: Instant) {
+        let Some(at) = (self.shell.desktop.behaviour.pointer_hides_when_still)
+            .and_then(|after| self.shell.cursor.rests_at(after))
+        else {
+            return;
+        };
+        if at > now {
+            self.frame_at(at);
+        } else if self.seat.pointer.pressed().is_empty() {
+            self.rest_pointer();
+        }
+    }
+
     pub(crate) fn answer_titlebar_buttons(&mut self, now: Instant) {
         let taken = self.switcher_shown()
             || self.overview_active()

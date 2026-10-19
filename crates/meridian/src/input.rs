@@ -80,6 +80,7 @@ impl State {
     }
 
     fn pointer_input(&mut self, event: PointerEvent) {
+        self.pointer_device_used();
         match event {
             PointerEvent::Motion(event) => {
                 self.pointer_moved_by(

@@ -16,6 +16,8 @@ pub use self::shortcuts::{
 pub use meridian_displays::layouts as displays;
 pub use meridian_displays::{eight_bit, hdr_peak};
 
+use std::time::Duration;
+
 use crate::animation::Spring;
 
 /// Everything Meridian follows of the session's settings.
@@ -129,6 +131,11 @@ pub struct Behaviour {
     /// Opens the on-screen keyboard automatically when a text field is
     /// touched.
     pub on_screen_keyboard_opens: bool,
+    /// The pointer hides as a key types, until a pointing device is used.
+    pub pointer_hides_while_typing: bool,
+    /// The pointer hides once it has lain still this long, until a pointing
+    /// device is used.
+    pub pointer_hides_when_still: Option<Duration>,
 }
 
 impl Default for Behaviour {
@@ -152,6 +159,8 @@ impl Default for Behaviour {
             num_lock_at_start: true,
             rotation_locked: false,
             on_screen_keyboard_opens: true,
+            pointer_hides_while_typing: false,
+            pointer_hides_when_still: None,
         }
     }
 }
