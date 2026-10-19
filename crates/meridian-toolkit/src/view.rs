@@ -229,6 +229,7 @@ pub(crate) struct Label {
     pub(crate) ellipsize: bool,
     pub(crate) wrap: bool,
     pub(crate) lines: Option<usize>,
+    pub(crate) fitting: Option<f32>,
 }
 
 pub(crate) struct Boxed<M> {
@@ -503,6 +504,7 @@ pub fn label<M>(text: impl Into<String>) -> View<M> {
         ellipsize: false,
         wrap: false,
         lines: None,
+        fitting: None,
     }))
 }
 
@@ -1030,6 +1032,16 @@ impl<M> View<M> {
     pub fn wrap(mut self) -> Self {
         if let Kind::Label(label) = &mut self.kind {
             label.wrap = true;
+        }
+        self
+    }
+
+    /// A label as large as `largest` pixels, or smaller by as much as its
+    /// line is wider than it is high: a word or two fill a square so.
+    #[must_use]
+    pub fn fitting(mut self, largest: f32) -> Self {
+        if let Kind::Label(label) = &mut self.kind {
+            label.fitting = Some(largest);
         }
         self
     }

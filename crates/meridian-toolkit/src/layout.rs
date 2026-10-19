@@ -616,7 +616,19 @@ impl Text {
         let Self {
             label, font, whole, ..
         } = self;
-        whole.get_or_insert_with(|| typesetter.set(&label.text, font, None))
+        whole.get_or_insert_with(|| {
+            let set = typesetter.set(&label.text, font, None);
+            let Some(largest) = label.fitting else {
+                return set;
+            };
+            let wide = if set.width > 0.0 {
+                set.height / set.width
+            } else {
+                1.0
+            };
+            *font = font.clone().at(largest * wide.min(1.0));
+            typesetter.set(&label.text, font, None)
+        })
     }
 
     /// Measures are rounded up to whole pixels, so that text given its
@@ -1031,5 +1043,27 @@ mod tests {
         );
         assert!((node.children[0].place.height - 2.0 * height).abs() <= 1.0);
         assert!(node.children[1].place.y < 3.0 * height);
+    }
+
+    #[test]
+    fn a_fitting_label_is_as_large_as_it_may_be_unless_it_is_wider_than_high() {
+        let mut typesetter = Typesetter::default();
+        let mut font = |text: &str| {
+            let mut node = Node::<()>::new(label(text).fitting(40.0));
+            let (width, _) = node.measure(Axis::Across, None, &mut typesetter);
+            let (height, _) = node.measure(Axis::Down, None, &mut typesetter);
+            match &node.shown {
+                crate::tree::Shown::Label(text) => (text.font.size(), width, height),
+                _ => unreachable!("a label"),
+            }
+        };
+        let (narrow, _, _) = font("J");
+        assert_eq!(narrow, 40.0);
+        let (wide, width, height) = font("WWWW");
+        assert!(wide < 40.0, "{wide}");
+        assert!(
+            (width - 40.0 * height / wide).abs() <= 2.0,
+            "{width} wide, {height} high"
+        );
     }
 }
