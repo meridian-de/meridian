@@ -639,6 +639,7 @@ fn background(look: &Look, touched: Touched, place: Place, foreground: Color) ->
     let fill = [
         (touched.pressed, look.pressed),
         (touched.hovered, look.hovered),
+        (touched.focused, look.focused),
     ]
     .into_iter()
     .find_map(|(on, fill)| fill.filter(|_| on))
@@ -856,6 +857,25 @@ mod tests {
         });
         let filled = filled.expect("a rectangle");
         assert_eq!((filled.color, filled.bottom), (top, Some(bottom)));
+    }
+
+    #[test]
+    fn a_view_showing_the_focus_is_filled_as_it_says_then() {
+        let pill = || {
+            empty()
+                .fill([0.1, 0.1, 0.1, 1.0])
+                .focused_fill([0.2, 0.2, 0.2, 1.0])
+        };
+        let mut canvas = Canvas::new(pill());
+        canvas.draw(None);
+        canvas.root.touched.focused = true;
+        let edits = canvas.draw(None);
+        assert!(
+            edits.iter().any(|edit| matches!(edit,
+                Edit::Node { node: NodeData::Rectangle(filled), .. }
+                    if filled.color == [0.2, 0.2, 0.2, 1.0])),
+            "{edits:?}"
+        );
     }
 
     #[test]

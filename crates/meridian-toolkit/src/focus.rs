@@ -232,7 +232,7 @@ impl Focus {
     pub(crate) fn mark<M>(&mut self, root: &mut Node<M>) {
         self.settle(root);
         let focused = self.node.filter(|_| self.keyboard);
-        mark(root, focused, self.visible);
+        mark(root, focused, self.visible, false);
     }
 }
 
@@ -281,14 +281,22 @@ fn autofocused<M>(node: &Node<M>) -> Option<NodeId> {
         .find_map(autofocused)
 }
 
-fn mark<M>(node: &mut Node<M>, focused: Option<NodeId>, visible: bool) {
+fn mark<M>(node: &mut Node<M>, focused: Option<NodeId>, visible: bool, within: bool) -> bool {
     let has = focused.is_some() && id_of(node) == focused;
     let typed_in = matches!(node.shown, Shown::Entry(_));
-    node.touched.focused = has && (visible || typed_in);
+    let shows = has && (visible || typed_in);
     node.touched.typing = has && typed_in;
+    let ringed = within || node.look.focus_within;
+    let mut inside = false;
     for child in &mut node.children {
-        mark(child, focused, visible);
+        inside |= mark(child, focused, visible, ringed);
     }
+    node.touched.focused = if node.look.focus_within {
+        shows || inside
+    } else {
+        shows && !within
+    };
+    shows || inside
 }
 
 pub(crate) fn entry<M>(root: &mut Node<M>, id: NodeId) -> Option<(&mut Field, Place)> {
@@ -334,7 +342,7 @@ mod tests {
         draw::drawn,
         input::id_of,
         tree::Node,
-        view::{Keystroke, Keysym, Modifiers, View, column, empty},
+        view::{Keystroke, Keysym, Modifiers, View, column, empty, entry, row},
     };
 
     #[derive(Debug, Clone, PartialEq)]
@@ -499,5 +507,25 @@ mod tests {
             tap(&mut focus, &mut root, Keysym::a, false),
             [Told::Typed("a".to_owned())]
         );
+    }
+
+    #[test]
+    fn a_view_showing_the_focus_within_it_shows_it_for_what_is_in_it() {
+        let pill = column([
+            row([entry::<Told>("text").autofocus(), empty().least(10.0, 10.0)]).focus_within(),
+            empty().least(10.0, 10.0).on_press(Told::Pressed(0)),
+        ]);
+        let mut root = drawn(pill, 100.0, 40.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        focus.mark(&mut root);
+        let ringed = &root.children[0];
+        assert!(ringed.touched.focused);
+        assert!(!ringed.children[0].touched.focused, "no ring of its own");
+        assert!(ringed.children[0].touched.typing, "its caret shows");
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        focus.mark(&mut root);
+        assert!(!root.children[0].touched.focused);
+        assert!(root.children[1].touched.focused);
     }
 }

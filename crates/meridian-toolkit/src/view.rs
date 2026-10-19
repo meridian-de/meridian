@@ -184,6 +184,8 @@ pub(crate) struct Look {
     pub(crate) fill: Option<Fill>,
     pub(crate) hovered: Option<Fill>,
     pub(crate) pressed: Option<Fill>,
+    pub(crate) focused: Option<Fill>,
+    pub(crate) focus_within: bool,
     pub(crate) radii: [f32; 4],
     pub(crate) border: Option<(f32, Paint)>,
     pub(crate) opacity: f32,
@@ -205,6 +207,8 @@ impl Default for Look {
             fill: None,
             hovered: None,
             pressed: None,
+            focused: None,
+            focus_within: false,
             radii: [0.0; 4],
             border: None,
             opacity: 1.0,
@@ -740,6 +744,22 @@ impl<M> View<M> {
     #[must_use]
     pub fn pressed_fill(mut self, fill: impl Into<Fill>) -> Self {
         self.look.pressed = Some(fill.into());
+        self
+    }
+
+    /// Its fill while it shows the focus.
+    #[must_use]
+    pub fn focused_fill(mut self, fill: impl Into<Fill>) -> Self {
+        self.look.focused = Some(fill.into());
+        self
+    }
+
+    /// Shows the focus, its ring and its focused fill, while what has the
+    /// focus is in it, which shows none of its own: a text field in a
+    /// pill with a button beside it, the pill ringed as one.
+    #[must_use]
+    pub fn focus_within(mut self) -> Self {
+        self.look.focus_within = true;
         self
     }
 
