@@ -8,6 +8,7 @@ use std::{
 
 pub use cursor_icon::CursorIcon;
 use meridian_kms::drm::buffer::DrmFourcc;
+use resvg::tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 use tracing::warn;
 use wayland_server::protocol::wl_surface::WlSurface;
 
@@ -263,41 +264,75 @@ fn frames(images: &[xcursor::parser::Image], pixels: u32, scale: i32) -> Vec<Fra
 }
 
 fn arrow(pixels: u32, scale: i32) -> Frame {
-    let side = i32::try_from(pixels).unwrap_or(24);
-    let unit = f64::from(side) / 24.0;
-    let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, side, side)
-        .expect("a surface for the arrow");
-    {
-        let context = cairo::Context::new(&surface).expect("drawing the arrow");
-        let outline = [
-            (1.0, 1.0),
-            (1.0, 18.0),
-            (5.5, 14.0),
-            (8.5, 21.0),
-            (11.5, 19.5),
-            (8.5, 13.0),
-            (14.0, 13.0),
-        ];
-        for (x, y) in outline {
-            context.line_to(x * unit, y * unit);
-        }
-        context.close_path();
-        context.set_source_rgb(1.0, 1.0, 1.0);
-        let _ = context.fill_preserve();
-        context.set_source_rgb(0.0, 0.0, 0.0);
-        context.set_line_width(1.5 * unit);
-        let _ = context.stroke();
-    }
-    let stride = surface.stride();
-    let data = surface.data().expect("the arrow's pixels").to_vec();
-    let rows: Vec<u8> = data
-        .chunks(stride as usize)
-        .flat_map(|row| row[..side as usize * 4].to_vec())
-        .collect();
+    let side = pixels.clamp(1, 256);
+    let pixmap = drawn_arrow(side);
+    let side = side.cast_signed();
     Frame {
-        // Cairo's premultiplied ARGB in native order, as on little-endian.
-        buffer: Pixels::new(rows, DrmFourcc::Argb8888 as u32, (side, side), scale),
+        // tiny-skia's premultiplied RGBA, byte by byte.
+        buffer: Pixels::new(
+            pixmap.take(),
+            DrmFourcc::Abgr8888 as u32,
+            (side, side),
+            scale,
+        ),
         hotspot: Point::from((1, 1)),
         delay: Duration::ZERO,
+    }
+}
+
+fn drawn_arrow(side: u32) -> Pixmap {
+    let unit = side as f32 / 24.0;
+    let mut pixmap = Pixmap::new(side, side).expect("a side of 1 to 256 pixels");
+    let mut outline = PathBuilder::new();
+    outline.move_to(unit, unit);
+    for (x, y) in [
+        (1.0, 18.0),
+        (5.5, 14.0),
+        (8.5, 21.0),
+        (11.5, 19.5),
+        (8.5, 13.0),
+        (14.0, 13.0),
+    ] {
+        outline.line_to(x * unit, y * unit);
+    }
+    outline.close();
+    let outline = outline.finish().expect("the arrow's outline");
+    let mut paint = Paint {
+        anti_alias: true,
+        ..Paint::default()
+    };
+    paint.set_color(Color::WHITE);
+    pixmap.fill_path(
+        &outline,
+        &paint,
+        FillRule::Winding,
+        Transform::identity(),
+        None,
+    );
+    paint.set_color(Color::BLACK);
+    let stroke = Stroke {
+        width: 1.5 * unit,
+        ..Stroke::default()
+    };
+    pixmap.stroke_path(&outline, &paint, &stroke, Transform::identity(), None);
+    pixmap
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_arrow_drawn_without_a_theme_is_white_edged_in_black() {
+        let arrow = drawn_arrow(48);
+        let pixel = |x: u32, y: u32| arrow.pixel(x, y).expect("in the arrow's square");
+        let inside = pixel(8, 16);
+        assert_eq!(
+            [inside.red(), inside.green(), inside.blue(), inside.alpha()],
+            [255; 4]
+        );
+        let edge = pixel(2, 20);
+        assert_eq!((edge.red(), edge.alpha()), (0, 255));
+        assert_eq!(pixel(40, 8).alpha(), 0, "nothing beside it");
     }
 }
