@@ -663,7 +663,9 @@ impl Text {
                 } else {
                     natural
                 };
-                (least.ceil().min(natural), natural)
+                let least = least.ceil().min(natural);
+                let widest = self.label.widest.unwrap_or(f32::INFINITY);
+                (least, natural.min(widest).max(least))
             }
         }
     }
@@ -1043,6 +1045,23 @@ mod tests {
         );
         assert!((node.children[0].place.height - 2.0 * height).abs() <= 1.0);
         assert!(node.children[1].place.y < 3.0 * height);
+    }
+
+    #[test]
+    fn a_label_asks_for_no_more_than_it_takes_at_most_unless_it_cannot_be_narrower() {
+        let mut typesetter = Typesetter::default();
+        let text = "a long line of text to cut short";
+        let mut measured = |view: crate::view::View<()>| {
+            Node::new(view).measure(Axis::Across, None, &mut typesetter)
+        };
+        let (_, whole) = measured(label(text));
+        assert!(whole > 100.0);
+        assert_eq!(measured(label(text).ellipsize().at_most(100.0)).1, 100.0);
+        assert_eq!(measured(label("short").ellipsize().at_most(1000.0)), {
+            measured(label("short").ellipsize())
+        });
+        // Neither cut short nor wrapped, it takes all of its line.
+        assert_eq!(measured(label(text).at_most(100.0)), (whole, whole));
     }
 
     #[test]

@@ -234,6 +234,7 @@ pub(crate) struct Label {
     pub(crate) wrap: bool,
     pub(crate) lines: Option<usize>,
     pub(crate) fitting: Option<f32>,
+    pub(crate) widest: Option<f32>,
 }
 
 pub(crate) struct Boxed<M> {
@@ -511,6 +512,7 @@ pub fn label<M>(text: impl Into<String>) -> View<M> {
         wrap: false,
         lines: None,
         fitting: None,
+        widest: None,
     }))
 }
 
@@ -1074,6 +1076,17 @@ impl<M> View<M> {
     pub fn fitting(mut self, largest: f32) -> Self {
         if let Kind::Label(label) = &mut self.kind {
             label.fitting = Some(largest);
+        }
+        self
+    }
+
+    /// A label taking no more than `width` when it is given what it asks
+    /// for, cut short or wrapped there as it is to be, else as wide as it
+    /// cannot be narrower than.
+    #[must_use]
+    pub fn at_most(mut self, width: f32) -> Self {
+        if let Kind::Label(label) = &mut self.kind {
+            label.widest = Some(width);
         }
         self
     }

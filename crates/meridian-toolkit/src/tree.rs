@@ -366,7 +366,8 @@ impl<M> Node<M> {
                     || text.label.ellipsize != new.label.ellipsize
                     || text.label.wrap != new.label.wrap
                     || text.label.lines != new.label.lines
-                    || text.label.fitting.map(f32::to_bits) != new.label.fitting.map(f32::to_bits);
+                    || text.label.fitting.map(f32::to_bits) != new.label.fitting.map(f32::to_bits)
+                    || text.label.widest.map(f32::to_bits) != new.label.widest.map(f32::to_bits);
                 if reset {
                     *text = new;
                 } else {
