@@ -1,0 +1,21 @@
+[package]
+name = "meridian-control"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Meridian's control socket from the parts of its session: commands told and events followed"
+repository.workspace = true
+publish = false
+
+[dependencies]
+glib.workspace = true
+glib-unix.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

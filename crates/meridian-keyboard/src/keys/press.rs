@@ -194,7 +194,7 @@ impl Keys {
             self.let_go_of_key(key);
         }
         if swiped_down {
-            meridian_face::tell_meridian("on-screen-keyboard off");
+            meridian_control::tell("on-screen-keyboard off");
         } else {
             self.seat
                 .press(Pressed::Named(Named::BackSpace), Modifiers::CONTROL);

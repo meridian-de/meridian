@@ -2698,6 +2698,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-control"
+version = "0.1.0"
+dependencies = [
+ "glib",
+ "glib-unix",
+ "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "meridian-daemon"
 version = "0.1.0"
 dependencies = [
@@ -2774,9 +2785,9 @@ dependencies = [
  "glib",
  "gtk4",
  "libadwaita",
+ "meridian-control",
  "meridian-i18n",
  "meridian-motion",
- "serde_json",
  "tracing",
 ]
 
@@ -2839,6 +2850,7 @@ dependencies = [
  "gtk4",
  "gtk4-layer-shell",
  "libadwaita",
+ "meridian-control",
  "meridian-emoji",
  "meridian-face",
  "meridian-glass",

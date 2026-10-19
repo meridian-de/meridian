@@ -67,7 +67,7 @@ impl Keys {
         });
         tools.append(&self.pin);
         tools.append(&tool("go-down-symbolic", &gettext("Hide"), || {
-            meridian_face::tell_meridian("on-screen-keyboard off");
+            meridian_control::tell("on-screen-keyboard off");
         }));
         self.toolbar.add_named(&tools, Some("tools"));
 

@@ -549,7 +549,7 @@ impl Keys {
             }
             Action::NextLayout => {
                 let (group, layouts, _) = self.group();
-                meridian_face::switch_layout((group as usize + 1) % layouts + 1);
+                meridian_control::switch_layout((group as usize + 1) % layouts + 1);
             }
         }
     }

@@ -15,10 +15,7 @@ use meridian_i18n::gettext;
 use meridian_motion::{Fade, Spring};
 
 use crate::look::{Feedback, column, label};
-pub use crate::{
-    battery::Battery,
-    keyboard::{Keyboard, Keys, switch_layout, tell_meridian},
-};
+pub use crate::{battery::Battery, keyboard::Keyboard};
 
 const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
@@ -225,7 +222,7 @@ impl Face {
             let opened = button.clone();
             check.connect_toggled(move |check| {
                 if check.is_active() {
-                    keyboard::switch_layout(index + 1);
+                    meridian_control::switch_layout(index + 1);
                     opened.set_active(false);
                 }
             });
@@ -233,7 +230,7 @@ impl Face {
         }
     }
 
-    fn show_keys(&self, keys: &Keys) {
+    fn show_keys(&self, keys: &meridian_control::Keys) {
         self.corner.keys.set_visible(keys.available);
         let height = if keys.output.is_some() && keys.output == self.connector {
             keys.height.max(0)
@@ -355,7 +352,7 @@ impl Corner {
             .focus_on_click(false)
             .css_classes(["circular", "flat"])
             .build();
-        keys.connect_clicked(|_| tell_meridian("on-screen-keyboard toggle"));
+        keys.connect_clicked(|_| meridian_control::tell("on-screen-keyboard toggle"));
         let power_button = gtk::ToggleButton::builder()
             .icon_name("system-shutdown-symbolic")
             .tooltip_text(match power {
