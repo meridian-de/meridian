@@ -646,7 +646,7 @@ impl State {
         let whole: Rectangle<i32, Physical> = Rectangle::from_size(
             output
                 .current_mode()
-                .map(|mode| mode.size)
+                .map(|mode| output.current_transform().transform_size(mode.size))
                 .unwrap_or_default(),
         );
         let region = match frame {

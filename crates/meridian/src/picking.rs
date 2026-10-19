@@ -19,7 +19,7 @@ pub(crate) fn pixel_under(output: &Output, at: Point<f64, Logical>) -> Point<i32
     let local = (at - output_area(output).loc.to_f64()).to_physical(output.current_scale());
     let size = output
         .current_mode()
-        .map(|mode| mode.size)
+        .map(|mode| output.current_transform().transform_size(mode.size))
         .unwrap_or_default();
     (
         (local.x.floor() as i32).clamp(0, (size.w - 1).max(0)),

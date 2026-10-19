@@ -50,15 +50,17 @@ pub struct Gpu {
 pub struct Capture {
     /// Whether the cursor is drawn into it.
     pub cursor: bool,
-    /// Read back for Meridian's own use, as the display shows it, with
-    /// nothing black that captures for clients show black.
+    /// Read back for Meridian's own use, as the display shows it: upright
+    /// however the output is turned, and with nothing black that captures
+    /// for clients show black.
     pub as_shown: bool,
     pub into: CaptureInto,
 }
 
 pub enum CaptureInto {
-    /// This region of the output, in its pixels, read back into memory and
-    /// handed to `done`, or why there is none.
+    /// This region of the output, in its pixels as the capture has them
+    /// turned, read back into memory and handed to `done`, or why there is
+    /// none.
     Memory {
         region: Rectangle<i32, Physical>,
         done: Box<dyn FnOnce(Result<Image, &'static str>)>,
@@ -664,26 +666,25 @@ impl Gpu {
     }
 
     /// An output as `elements` draw it, from scratch, into memory, and the
-    /// `region` of it read back.
+    /// `region` of it read back, `upright` as it shows, or else in the
+    /// output's own orientation.
     pub fn output_image(
         &mut self,
         output: &Output,
         clear: [f32; 4],
         elements: Vec<OutputElement>,
         region: Rectangle<i32, Physical>,
+        upright: bool,
     ) -> Option<Image> {
-        let size = output.current_mode()?.size;
         let transform = output.current_transform();
+        let shown = transform.transform_size(output.current_mode()?.size);
+        let (size, transform) = if upright {
+            (shown, Transform::Normal)
+        } else {
+            (output.current_mode()?.size, transform)
+        };
         let texture = renderer::texture(&mut self.renderer, (size.w, size.h)).ok()?;
-        scene::draw_into(
-            &mut self.renderer,
-            &texture,
-            elements,
-            transform.transform_size(size),
-            transform,
-            clear,
-        )
-        .ok()?;
+        scene::draw_into(&mut self.renderer, &texture, elements, shown, transform, clear).ok()?;
         renderer::read(&mut self.renderer, &texture, region).ok()
     }
 
@@ -732,7 +733,7 @@ impl Gpu {
             };
             match capture.into {
                 CaptureInto::Memory { region, done } => done(
-                    self.output_image(output, clear, elements, region)
+                    self.output_image(output, clear, elements, region, capture.as_shown)
                         .ok_or("the frame could not be read back"),
                 ),
                 CaptureInto::Buffer(copy) => {
