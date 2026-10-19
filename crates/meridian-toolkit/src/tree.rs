@@ -6,7 +6,7 @@ use meridian_canvas::{NodeData, NodeId};
 use meridian_motion::Spring;
 use meridian_text::{Font, Set};
 
-use crate::view::{Axis, Handlers, Icon, Key, Kind, Label, Layout, Look, View};
+use crate::view::{Axis, Handlers, Icon, Key, Kind, Label, Layout, Look, Side, View};
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Place {
@@ -116,6 +116,23 @@ pub(crate) struct Touched {
     pub(crate) pressed: bool,
 }
 
+pub(crate) struct Popover<M> {
+    pub(crate) side: Side,
+    pub(crate) root: Node<M>,
+    /// Taken from it since it was last drawn.
+    pub(crate) gone: Vec<Node<M>>,
+}
+
+impl<M> Popover<M> {
+    fn new(popover: crate::view::Popover<M>) -> Box<Self> {
+        Box::new(Self {
+            side: popover.side,
+            root: Node::new(*popover.root),
+            gone: Vec::new(),
+        })
+    }
+}
+
 pub(crate) struct Departing<M> {
     pub(crate) at: usize,
     pub(crate) spring: Spring,
@@ -135,6 +152,7 @@ pub(crate) struct Node<M> {
     pub(crate) sent: Sent,
     pub(crate) leaving: Option<u32>,
     pub(crate) departing: Vec<Departing<M>>,
+    pub(crate) popover: Option<Box<Popover<M>>>,
     /// Its measures since it or what is in it last changed: along which
     /// axis, given how much room the other way, the least and natural
     /// room it takes.
@@ -180,6 +198,7 @@ impl<M> Node<M> {
             sent: Sent::default(),
             leaving: None,
             departing: Vec::new(),
+            popover: view.popover.map(Popover::new),
             measured: Vec::new(),
         }
     }
@@ -190,6 +209,13 @@ impl<M> Node<M> {
         self.layout = view.layout;
         self.look = view.look;
         self.handlers = view.handlers;
+        match (&mut self.popover, view.popover) {
+            (Some(popover), Some(new)) => {
+                popover.side = new.side;
+                popover.root.update(*new.root, &mut popover.gone);
+            }
+            (popover, new) => *popover = new.map(Popover::new),
+        }
         match (&mut self.shown, shown) {
             (Shown::Label(text), Shown::Label(new)) => {
                 let reset = text.label.text != new.label.text
@@ -261,6 +287,19 @@ impl<M> Node<M> {
             }
         }
         changed
+    }
+
+    pub(crate) fn unsend(&mut self) {
+        self.sent = Sent::default();
+        self.leaving = None;
+        self.departing.clear();
+        if let Some(popover) = &mut self.popover {
+            popover.root.unsend();
+            popover.gone.clear();
+        }
+        for child in &mut self.children {
+            child.unsend();
+        }
     }
 
     pub(crate) fn settle(&mut self, cookie: u32, gone: &mut Vec<Self>) {

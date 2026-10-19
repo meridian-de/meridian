@@ -21,6 +21,7 @@ use wayland_client::{
         wl_seat::WlSeat,
     },
 };
+use wayland_protocols::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
 
 use crate::{
@@ -61,6 +62,7 @@ pub(crate) struct Shared {
 pub(crate) struct Globals {
     pub(crate) compositor: WlCompositor,
     pub(crate) layer_shell: ZwlrLayerShellV1,
+    pub(crate) wm_base: XdgWmBase,
     pub(crate) canvases: MeridianCanvasManagerV1,
 }
 
@@ -129,6 +131,9 @@ impl Display {
             layer_shell: globals
                 .bind(&handle, 1..=4, ())
                 .map_err(|_| Error::Missing("zwlr_layer_shell_v1"))?,
+            wm_base: globals
+                .bind(&handle, 3..=7, ())
+                .map_err(|_| Error::Missing("xdg_wm_base"))?,
             canvases: globals
                 .bind(&handle, 1..=1, ())
                 .map_err(|_| Error::Missing("meridian_canvas_manager_v1"))?,
@@ -290,3 +295,18 @@ impl Dispatch<MeridianCanvasFontV1, PathBuf> for Heard {
 wayland_client::delegate_noop!(Heard: ignore WlCompositor);
 wayland_client::delegate_noop!(Heard: ignore ZwlrLayerShellV1);
 wayland_client::delegate_noop!(Heard: ignore MeridianCanvasManagerV1);
+
+impl Dispatch<XdgWmBase, ()> for Heard {
+    fn event(
+        _: &mut Self,
+        wm_base: &XdgWmBase,
+        event: xdg_wm_base::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            wm_base.pong(serial);
+        }
+    }
+}

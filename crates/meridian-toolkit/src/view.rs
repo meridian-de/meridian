@@ -244,6 +244,21 @@ pub struct Drag {
     pub dy: f32,
 }
 
+/// Which side of a view its popover goes on, as there is room for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Side {
+    #[default]
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+pub(crate) struct Popover<M> {
+    pub(crate) side: Side,
+    pub(crate) root: Box<View<M>>,
+}
+
 pub(crate) struct Handlers<M> {
     pub(crate) press: Option<M>,
     pub(crate) long_press: Option<M>,
@@ -276,6 +291,7 @@ pub struct View<M> {
     pub(crate) layout: Layout,
     pub(crate) look: Look,
     pub(crate) handlers: Handlers<M>,
+    pub(crate) popover: Option<Popover<M>>,
 }
 
 pub(crate) const SIGNALS: [Color; 3] = [
@@ -294,6 +310,7 @@ fn view<M>(kind: Kind<M>) -> View<M> {
         layout: Layout::default(),
         look: Look::default(),
         handlers: Handlers::default(),
+        popover: None,
     }
 }
 
@@ -468,6 +485,17 @@ impl<M> View<M> {
     #[must_use]
     pub fn pressed_fill(mut self, color: Color) -> Self {
         self.look.pressed = Some(color);
+        self
+    }
+
+    /// Shows `content` beside it on `side`, or the other side when there
+    /// is no room there, on a surface of its own over what is around.
+    #[must_use]
+    pub fn popover(mut self, side: Side, content: View<M>) -> Self {
+        self.popover = Some(Popover {
+            side,
+            root: Box::new(content),
+        });
         self
     }
 

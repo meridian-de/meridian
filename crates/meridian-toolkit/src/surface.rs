@@ -1,10 +1,15 @@
 //! Surfaces that show a canvas: layer surfaces, along the edges of an
-//! output or over everything.
+//! output or over everything, and popups beside part of them.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
 use meridian_canvas::Edit;
 use wayland_client::{Connection, Dispatch, QueueHandle, protocol::wl_surface::WlSurface};
+use wayland_protocols::xdg::shell::client::{
+    xdg_popup::{self, XdgPopup},
+    xdg_positioner::{self as positioner, ConstraintAdjustment, XdgPositioner},
+    xdg_surface::{self, XdgSurface},
+};
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
     self, ZwlrLayerSurfaceV1,
 };
@@ -18,6 +23,7 @@ use crate::{
     display::{Display, Heard},
     protocol::meridian_canvas_v1::{self, MeridianCanvasV1},
     seat::Input,
+    view::Side,
 };
 
 /// The most bytes of edits one request carries, inside Wayland's 4 KiB a
@@ -63,37 +69,147 @@ pub(crate) struct Told {
     closed: bool,
     pub(crate) input: Vec<Input>,
     settled: Vec<u32>,
+    /// Its role's state was set since it last committed.
+    uncommitted: bool,
 }
 
 pub(crate) type Shared = Arc<Mutex<Told>>;
 
-/// A layer surface showing a canvas.
-pub struct LayerSurface {
+struct Painted {
     display: Display,
     surface: WlSurface,
-    layer: ZwlrLayerSurfaceV1,
-    canvas: MeridianCanvasV1,
+    canvas: Option<MeridianCanvasV1>,
     told: Shared,
 }
+
+impl Painted {
+    fn new(display: &Display) -> Self {
+        let shared = display.shared();
+        let told = Shared::default();
+        let surface = shared
+            .globals
+            .compositor
+            .create_surface(&shared.handle, Arc::clone(&told));
+        Self {
+            display: display.clone(),
+            surface,
+            canvas: None,
+            told,
+        }
+    }
+
+    fn show(&mut self) {
+        let shared = self.display.shared();
+        self.canvas = Some(shared.globals.canvases.get_canvas(
+            &self.surface,
+            &shared.handle,
+            Arc::clone(&self.told),
+        ));
+        self.surface.commit();
+        self.display.flush();
+    }
+
+    fn told(&self) -> std::sync::MutexGuard<'_, Told> {
+        self.told.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn edit(&self, edits: &[Edit], ack: impl FnOnce(u32)) {
+        let mut bytes = Vec::new();
+        for edit in edits {
+            edit.write(&mut bytes);
+        }
+        if let Some(canvas) = &self.canvas {
+            for chunk in bytes.chunks(CHUNK) {
+                canvas.edit(chunk.to_vec());
+            }
+        }
+        let configure = {
+            let mut told = self.told();
+            told.uncommitted = false;
+            told.configure.take()
+        };
+        if let Some(serial) = configure {
+            ack(serial);
+        }
+        self.surface.commit();
+        self.display.flush();
+    }
+}
+
+impl Drop for Painted {
+    fn drop(&mut self) {
+        if let Some(canvas) = &self.canvas {
+            canvas.destroy();
+        }
+        self.surface.destroy();
+        self.display.flush();
+    }
+}
+
+pub(crate) trait Showing {
+    fn size(&self) -> Option<(u32, u32)>;
+    fn closed(&self) -> bool;
+    /// Whether it has what to commit: a configure to acknowledge, or its
+    /// role's state set since it last committed.
+    fn pending(&self) -> bool;
+    fn take_settled(&self) -> Vec<u32>;
+    fn take_input(&self) -> Vec<Input>;
+    fn edit(&self, edits: &[Edit]);
+}
+
+macro_rules! showing {
+    ($role:ty, $ack:ident) => {
+        impl Showing for $role {
+            fn size(&self) -> Option<(u32, u32)> {
+                self.painted.told().size
+            }
+
+            fn closed(&self) -> bool {
+                self.painted.told().closed
+            }
+
+            fn pending(&self) -> bool {
+                let told = self.painted.told();
+                told.configure.is_some() || told.uncommitted
+            }
+
+            fn take_settled(&self) -> Vec<u32> {
+                std::mem::take(&mut self.painted.told().settled)
+            }
+
+            fn take_input(&self) -> Vec<Input> {
+                std::mem::take(&mut self.painted.told().input)
+            }
+
+            fn edit(&self, edits: &[Edit]) {
+                self.painted
+                    .edit(edits, |serial| self.$ack.ack_configure(serial));
+            }
+        }
+    };
+}
+
+/// A layer surface showing a canvas.
+pub struct LayerSurface {
+    layer: ZwlrLayerSurfaceV1,
+    painted: Painted,
+}
+
+showing!(LayerSurface, layer);
 
 impl LayerSurface {
     /// The surface, its first commit sent: it has a size once the
     /// compositor configures it.
     pub fn new(display: &Display, options: &LayerOptions) -> Self {
+        let mut painted = Painted::new(display);
         let shared = display.shared();
-        let handle = &shared.handle;
-        let told = Shared::default();
-        let surface = shared
-            .globals
-            .compositor
-            .create_surface(handle, Arc::clone(&told));
         let layer = shared.globals.layer_shell.get_layer_surface(
-            &surface,
+            &painted.surface,
             None,
             options.layer,
             options.namespace.clone(),
-            handle,
-            Arc::clone(&told),
+            &shared.handle,
+            Arc::clone(&painted.told),
         );
         layer.set_size(options.size.0, options.size.1);
         layer.set_anchor(options.anchor);
@@ -101,46 +217,23 @@ impl LayerSurface {
         let [top, right, bottom, left] = options.margins;
         layer.set_margin(top, right, bottom, left);
         layer.set_keyboard_interactivity(options.keyboard);
-        let canvas = shared
-            .globals
-            .canvases
-            .get_canvas(&surface, handle, Arc::clone(&told));
-        surface.commit();
-        display.flush();
-        Self {
-            display: display.clone(),
-            surface,
-            layer,
-            canvas,
-            told,
-        }
-    }
-
-    fn told(&self) -> std::sync::MutexGuard<'_, Told> {
-        self.told.lock().unwrap_or_else(PoisonError::into_inner)
+        painted.show();
+        Self { layer, painted }
     }
 
     /// The size the compositor gave it, in logical pixels, once it did.
     pub fn size(&self) -> Option<(u32, u32)> {
-        self.told().size
+        Showing::size(self)
     }
 
     /// Whether the compositor took it away for good.
     pub fn closed(&self) -> bool {
-        self.told().closed
+        Showing::closed(self)
     }
 
-    /// Whether it was configured since it last committed.
-    pub(crate) fn configuring(&self) -> bool {
-        self.told().configure.is_some()
-    }
-
-    pub(crate) fn take_settled(&self) -> Vec<u32> {
-        std::mem::take(&mut self.told().settled)
-    }
-
-    pub(crate) fn take_input(&self) -> Vec<Input> {
-        std::mem::take(&mut self.told().input)
+    /// Sends `edits` and commits them, with the size last configured.
+    pub fn edit(&self, edits: &[Edit]) {
+        Showing::edit(self, edits);
     }
 
     pub(crate) fn reconfigure(&self, was: &LayerOptions, now: &LayerOptions) {
@@ -160,33 +253,162 @@ impl LayerSurface {
         if was.keyboard != now.keyboard {
             self.layer.set_keyboard_interactivity(now.keyboard);
         }
-    }
-
-    /// Sends `edits` and commits them, with the size last configured.
-    pub fn edit(&self, edits: &[Edit]) {
-        let mut bytes = Vec::new();
-        for edit in edits {
-            edit.write(&mut bytes);
-        }
-        for chunk in bytes.chunks(CHUNK) {
-            self.canvas.edit(chunk.to_vec());
-        }
-        if let Some(serial) = self.told().configure.take() {
-            self.layer.ack_configure(serial);
-        }
-        self.surface.commit();
-        self.display.flush();
+        self.painted.told().uncommitted = true;
     }
 }
 
 impl Drop for LayerSurface {
     fn drop(&mut self) {
-        self.canvas.destroy();
         self.layer.destroy();
-        self.surface.destroy();
-        self.display.flush();
     }
 }
+
+pub(crate) type Bounds = (i32, i32, i32, i32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Placement {
+    pub(crate) anchor: Bounds,
+    pub(crate) size: (u32, u32),
+    pub(crate) side: Side,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Parent<'a> {
+    Layer(&'a LayerSurface),
+    Popup(&'a PopupSurface),
+}
+
+pub(crate) struct PopupSurface {
+    popup: XdgPopup,
+    xdg: XdgSurface,
+    painted: Painted,
+}
+
+showing!(PopupSurface, xdg);
+
+impl PopupSurface {
+    pub(crate) fn new(display: &Display, parent: Parent<'_>, placement: Placement) -> Self {
+        let mut painted = Painted::new(display);
+        let shared = display.shared();
+        let handle = &shared.handle;
+        let xdg = shared.globals.wm_base.get_xdg_surface(
+            &painted.surface,
+            handle,
+            Arc::clone(&painted.told),
+        );
+        let positioner = positioner(display, placement);
+        let popup = match parent {
+            Parent::Layer(layer) => {
+                let popup = xdg.get_popup(None, &positioner, handle, Arc::clone(&painted.told));
+                layer.layer.get_popup(&popup);
+                popup
+            }
+            Parent::Popup(parent) => xdg.get_popup(
+                Some(&parent.xdg),
+                &positioner,
+                handle,
+                Arc::clone(&painted.told),
+            ),
+        };
+        positioner.destroy();
+        painted.show();
+        Self {
+            popup,
+            xdg,
+            painted,
+        }
+    }
+
+    pub(crate) fn reposition(&self, placement: Placement) {
+        let positioner = positioner(&self.painted.display, placement);
+        self.popup.reposition(&positioner, 0);
+        positioner.destroy();
+    }
+}
+
+impl Drop for PopupSurface {
+    fn drop(&mut self) {
+        self.popup.destroy();
+        self.xdg.destroy();
+    }
+}
+
+fn positioner(display: &Display, placement: Placement) -> XdgPositioner {
+    let shared = display.shared();
+    let positioner = shared.globals.wm_base.create_positioner(&shared.handle, ());
+    let (x, y, width, height) = placement.anchor;
+    positioner.set_anchor_rect(x, y, width.max(1), height.max(1));
+    let size = |side: u32| i32::try_from(side.max(1)).unwrap_or(i32::MAX);
+    positioner.set_size(size(placement.size.0), size(placement.size.1));
+    let (anchor, gravity, adjustment) = match placement.side {
+        Side::Top => (
+            positioner::Anchor::Top,
+            positioner::Gravity::Top,
+            ConstraintAdjustment::FlipY | ConstraintAdjustment::SlideX,
+        ),
+        Side::Bottom => (
+            positioner::Anchor::Bottom,
+            positioner::Gravity::Bottom,
+            ConstraintAdjustment::FlipY | ConstraintAdjustment::SlideX,
+        ),
+        Side::Left => (
+            positioner::Anchor::Left,
+            positioner::Gravity::Left,
+            ConstraintAdjustment::FlipX | ConstraintAdjustment::SlideY,
+        ),
+        Side::Right => (
+            positioner::Anchor::Right,
+            positioner::Gravity::Right,
+            ConstraintAdjustment::FlipX | ConstraintAdjustment::SlideY,
+        ),
+    };
+    positioner.set_anchor(anchor);
+    positioner.set_gravity(gravity);
+    positioner.set_constraint_adjustment(adjustment);
+    positioner
+}
+
+impl Dispatch<XdgSurface, Shared> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &XdgSurface,
+        event: xdg_surface::Event,
+        told: &Shared,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            told.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .configure = Some(serial);
+            heard.changed = true;
+        }
+    }
+}
+
+impl Dispatch<XdgPopup, Shared> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &XdgPopup,
+        event: xdg_popup::Event,
+        told: &Shared,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+        match event {
+            xdg_popup::Event::Configure { width, height, .. } => {
+                let side = |side: i32| u32::try_from(side).unwrap_or(0);
+                told.size = Some((side(width), side(height)));
+            }
+            xdg_popup::Event::PopupDone => told.closed = true,
+            _ => return,
+        }
+        heard.changed = true;
+    }
+}
+
+wayland_client::delegate_noop!(Heard: ignore XdgPositioner);
 
 impl Dispatch<ZwlrLayerSurfaceV1, Shared> for Heard {
     fn event(

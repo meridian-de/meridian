@@ -18,6 +18,6 @@ pub use meridian_canvas as canvas;
 pub use meridian_motion::Spring;
 pub use surface::{Anchor, KeyboardInteractivity, Layer, LayerOptions, LayerSurface};
 pub use view::{
-    Align, Axis, BoxShadow, DEFAULT_FONT, Drag, DragPhase, Finger, Glass, Key, Phase, Sides, Touch,
-    View, column, empty, grid, icon, label, overlay, row, stack,
+    Align, Axis, BoxShadow, DEFAULT_FONT, Drag, DragPhase, Finger, Glass, Key, Phase, Side, Sides,
+    Touch, View, column, empty, grid, icon, label, overlay, row, stack,
 };

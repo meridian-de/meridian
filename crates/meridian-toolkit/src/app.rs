@@ -15,8 +15,10 @@ use crate::{
     display::Display,
     draw::{Drawing, Ids},
     input::Fingers,
-    surface::{Anchor, LayerOptions, LayerSurface},
-    tree::{Node, Place},
+    surface::{
+        Anchor, Bounds, LayerOptions, LayerSurface, Parent, Placement, PopupSurface, Showing,
+    },
+    tree::{Node, Place, Popover},
     view::{Axis, Key, View},
 };
 
@@ -110,13 +112,29 @@ struct Shown<M> {
     key: Key,
     options: LayerOptions,
     sent: LayerOptions,
-    surface: LayerSurface,
     root: Node<M>,
     gone: Vec<Node<M>>,
+    // Before the surface, for the popups open from it.
+    drawn: Drawn,
+    surface: LayerSurface,
+}
+
+#[derive(Default)]
+struct Drawn {
     ids: Ids,
-    drawn: Option<(u32, u32)>,
-    root_sent: Option<NodeId>,
+    size: Option<(u32, u32)>,
+    root: Option<NodeId>,
     fingers: Fingers,
+    popups: Vec<Popup>,
+}
+
+struct Popup {
+    anchor: NodeId,
+    placement: Placement,
+    // Before the surface: the popups open from it, in here, are destroyed
+    // first, as xdg-shell asks.
+    drawn: Drawn,
+    surface: PopupSurface,
 }
 
 impl<C: Component + 'static> App<C> {
@@ -184,17 +202,19 @@ impl<C: Component + 'static> Running<C> {
         let state = &mut *self.state.borrow_mut();
         let now = Instant::now();
         let mut messages = Vec::new();
+        let mut wakes = Vec::new();
         for shown in &mut state.shown {
-            for cookie in shown.surface.take_settled() {
-                shown.root.settle(cookie, &mut shown.gone);
-            }
-            for input in shown.surface.take_input() {
-                let fingers = &mut shown.fingers;
-                if let Some(long) = fingers.take(&shown.root, input, now, &mut messages) {
-                    self.wake_at(long);
-                }
-            }
-            shown.fingers.tick(&shown.root, now, &mut messages);
+            let mut heard = Heard {
+                now,
+                told: &mut messages,
+                wakes: &mut wakes,
+            };
+            shown
+                .drawn
+                .take(&shown.surface, &mut shown.root, &mut shown.gone, &mut heard);
+        }
+        for then in wakes {
+            self.wake_at(then);
         }
         // Taken after what the fingers did, which comes first.
         messages.append(&mut self.inbox.borrow_mut());
@@ -262,10 +282,7 @@ fn describe<M>(
                 sent,
                 root,
                 gone: Vec::new(),
-                ids: Ids::default(),
-                drawn: None,
-                root_sent: None,
-                fingers: Fingers::default(),
+                drawn: Drawn::default(),
             }
         };
         shown.push(surface);
@@ -320,41 +337,214 @@ impl<M> Shown<M> {
                 self.sent.size.1
             },
         );
-        self.root.allocate(
+        let on = On {
+            surface: &self.surface,
+            parent: Parent::Layer(&self.surface),
+            size,
+        };
+        self.drawn
+            .draw(on, &mut self.root, &mut self.gone, display, typesetter);
+    }
+}
+
+struct Heard<'a, M> {
+    now: Instant,
+    told: &'a mut Vec<M>,
+    wakes: &'a mut Vec<Instant>,
+}
+
+#[derive(Clone, Copy)]
+struct On<'a> {
+    surface: &'a dyn Showing,
+    parent: Parent<'a>,
+    size: (u32, u32),
+}
+
+impl Drawn {
+    fn take<M: Clone>(
+        &mut self,
+        surface: &dyn Showing,
+        root: &mut Node<M>,
+        gone: &mut Vec<Node<M>>,
+        heard: &mut Heard<'_, M>,
+    ) {
+        for cookie in surface.take_settled() {
+            root.settle(cookie, gone);
+        }
+        for input in surface.take_input() {
+            if let Some(long) = self.fingers.take(root, input, heard.now, heard.told) {
+                heard.wakes.push(long);
+            }
+        }
+        self.fingers.tick(root, heard.now, heard.told);
+        for popup in &mut self.popups {
+            if let Some(popover) = popover(root, popup.anchor) {
+                popup
+                    .drawn
+                    .take(&popup.surface, &mut popover.root, &mut popover.gone, heard);
+            }
+        }
+    }
+
+    fn draw<M>(
+        &mut self,
+        on: On<'_>,
+        root: &mut Node<M>,
+        gone: &mut Vec<Node<M>>,
+        display: &Display,
+        typesetter: &mut Typesetter,
+    ) {
+        let (width, height) = on.size;
+        root.allocate(
             Place {
                 x: 0.0,
                 y: 0.0,
-                width: size.0 as f32,
-                height: size.1 as f32,
+                width: width as f32,
+                height: height as f32,
             },
             typesetter,
         );
-        self.fingers.mark(&mut self.root);
+        self.fingers.mark(root);
         let mut edits = Vec::new();
-        if self.drawn != Some(size) {
-            edits.push(Edit::Size {
-                width: size.0,
-                height: size.1,
-            });
-            self.drawn = Some(size);
+        if self.size != Some(on.size) {
+            edits.push(Edit::Size { width, height });
+            self.size = Some(on.size);
         }
-        let mut fonts = display.shared().fonts.borrow_mut();
-        let mut drawing = Drawing {
-            typesetter,
-            fonts: &mut *fonts,
-            ids: &mut self.ids,
-            edits: &mut edits,
-        };
-        for gone in self.gone.drain(..) {
-            drawing.forget(gone);
+        {
+            let mut fonts = display.shared().fonts.borrow_mut();
+            let mut drawing = Drawing {
+                typesetter: &mut *typesetter,
+                fonts: &mut *fonts,
+                ids: &mut self.ids,
+                edits: &mut edits,
+            };
+            for node in gone.drain(..) {
+                drawing.forget(node);
+            }
+            let drawn = drawing.node(root, None).0;
+            if self.root != Some(drawn) {
+                edits.push(Edit::Root(Some(drawn)));
+                self.root = Some(drawn);
+            }
         }
-        let root = drawing.node(&mut self.root, None).0;
-        if self.root_sent != Some(root) {
-            edits.push(Edit::Root(Some(root)));
-            self.root_sent = Some(root);
+        if !edits.is_empty() || on.surface.pending() {
+            on.surface.edit(&edits);
         }
-        if !edits.is_empty() || self.surface.configuring() {
-            self.surface.edit(&edits);
+        self.popovers(on.parent, root, display, typesetter);
+    }
+
+    fn popovers<M>(
+        &mut self,
+        parent: Parent<'_>,
+        root: &mut Node<M>,
+        display: &Display,
+        typesetter: &mut Typesetter,
+    ) {
+        let mut anchors = Vec::new();
+        anchored(root, (0.0, 0.0), &mut anchors);
+        self.popups
+            .retain(|popup| anchors.iter().any(|(anchor, _)| *anchor == popup.anchor));
+        for (anchor, rect) in anchors {
+            let Some(popover) = popover(root, anchor) else {
+                continue;
+            };
+            let width = whole(popover.root.measure(Axis::Across, None, typesetter).1);
+            let height = popover
+                .root
+                .measure(Axis::Down, Some(width as f32), typesetter)
+                .1;
+            let placement = Placement {
+                anchor: rect,
+                size: (width, whole(height)),
+                side: popover.side,
+            };
+            let at = self.popups.iter().position(|popup| popup.anchor == anchor);
+            let popup = if let Some(at) = at {
+                let popup = &mut self.popups[at];
+                if popup.placement != placement {
+                    popup.surface.reposition(placement);
+                    popup.placement = placement;
+                }
+                popup
+            } else {
+                // A new canvas: what the popover sent before was to another.
+                popover.root.unsend();
+                popover.gone.clear();
+                self.popups.push(Popup {
+                    anchor,
+                    placement,
+                    drawn: Drawn::default(),
+                    surface: PopupSurface::new(display, parent, placement),
+                });
+                self.popups.last_mut().expect("just pushed")
+            };
+            if popup.surface.closed() {
+                continue;
+            }
+            let Some(configured) = popup.surface.size() else {
+                continue;
+            };
+            let size = (
+                if configured.0 == 0 {
+                    placement.size.0
+                } else {
+                    configured.0
+                },
+                if configured.1 == 0 {
+                    placement.size.1
+                } else {
+                    configured.1
+                },
+            );
+            let on = On {
+                surface: &popup.surface,
+                parent: Parent::Popup(&popup.surface),
+                size,
+            };
+            popup.drawn.draw(
+                on,
+                &mut popover.root,
+                &mut popover.gone,
+                display,
+                typesetter,
+            );
         }
+    }
+}
+
+fn popover<M>(node: &mut Node<M>, anchor: NodeId) -> Option<&mut Popover<M>> {
+    if node
+        .sent
+        .group
+        .as_ref()
+        .is_some_and(|(id, _)| *id == anchor)
+    {
+        return node.popover.as_deref_mut();
+    }
+    node.children
+        .iter_mut()
+        .find_map(|child| popover(child, anchor))
+}
+
+fn anchored<M>(node: &Node<M>, origin: (f32, f32), anchors: &mut Vec<(NodeId, Bounds)>) {
+    let corner = (
+        origin.0 + node.place.x + node.look.offset.x,
+        origin.1 + node.place.y + node.look.offset.y,
+    );
+    if let (Some(_), Some((id, _))) = (&node.popover, &node.sent.group) {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "places on a surface are well within i32"
+        )]
+        let rect = (
+            corner.0.round() as i32,
+            corner.1.round() as i32,
+            node.place.width.round() as i32,
+            node.place.height.round() as i32,
+        );
+        anchors.push((*id, rect));
+    }
+    for child in node.children.iter().filter(|child| node.shown.shows(child)) {
+        anchored(child, corner, anchors);
     }
 }

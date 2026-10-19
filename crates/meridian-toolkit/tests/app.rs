@@ -1,7 +1,7 @@
 use meridian_testing::{Fake, Session, wait_until};
 use meridian_toolkit::{
-    Anchor, App, Component, Display, Drag, DragPhase, Layer, LayerOptions, Sender, Spring, Surface,
-    empty, grid, label, layer, row, stack,
+    Anchor, App, Component, Display, Drag, DragPhase, Layer, LayerOptions, Sender, Side, Spring,
+    Surface, empty, grid, label, layer, row, stack,
 };
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -330,6 +330,108 @@ fn views_are_held_long_dragged_and_told_later() {
                     .starts_with(&format!("{:?}", DragPhase::Began))
             );
             assert_eq!(dragged.last().unwrap(), "Ended 20 40", "{dragged:?}");
+        })
+        .unwrap();
+}
+
+struct Popovers {
+    open: bool,
+}
+
+impl Component for Popovers {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {
+        self.open = false;
+    }
+
+    fn view(&self) -> Vec<Surface<()>> {
+        let mut anchor = empty().least(100.0, 40.0).fill(RED);
+        if self.open {
+            let card = empty()
+                .least(60.0, 30.0)
+                .fill(GREEN)
+                .on_press(())
+                .popover(Side::Right, empty().least(20.0, 20.0).fill(BLUE));
+            anchor = anchor.popover(Side::Bottom, card);
+        }
+        vec![layer(
+            "popovers",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            anchor,
+        )]
+    }
+}
+
+#[test]
+fn popovers_show_beside_their_views_and_take_presses() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Popovers { open: true });
+            let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
+            run_until("both popovers", || {
+                shows(50, 20, [0xFF, 0, 0])
+                    && shows(50, 55, [0, 0xFF, 0])
+                    && shows(90, 55, [0, 0, 0xFF])
+            });
+            compositor.click(40, 55);
+            run_until("closed", || {
+                !shows(50, 55, [0, 0xFF, 0]) && !shows(90, 55, [0, 0, 0xFF])
+            });
+            assert!(!app.with(|popovers| popovers.open));
+            assert!(shows(50, 20, [0xFF, 0, 0]));
+        })
+        .unwrap();
+}
+
+struct Moved {
+    left: i32,
+}
+
+impl Component for Moved {
+    type Message = i32;
+
+    fn update(&mut self, left: i32) {
+        self.left = left;
+    }
+
+    fn view(&self) -> Vec<Surface<i32>> {
+        vec![layer(
+            "moved",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                margins: [0, 0, 0, self.left],
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            empty().least(40.0, 40.0).fill(RED),
+        )]
+    }
+}
+
+#[test]
+fn a_surface_moved_by_its_margins_alone_goes_there() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Moved { left: 0 });
+            let shows = |x, y| compositor.screenshot().pixel(x, y) == [0xFF, 0, 0];
+            run_until("the square", || shows(20, 20));
+            app.sender().send(100);
+            run_until("the square moved", || shows(120, 20) && !shows(20, 20));
         })
         .unwrap();
 }
