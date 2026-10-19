@@ -45,6 +45,7 @@ fn filled(rect: Rect, color: [f32; 4]) -> NodeData {
         rect,
         radii: [0.0; 4],
         color,
+        bottom: None,
         border: None,
     })
 }
@@ -201,12 +202,39 @@ fn a_group_moves_scales_and_cuts_what_is_in_it() {
 }
 
 #[test]
+fn a_rectangle_with_a_bottom_colour_shades_into_it_straight_down() {
+    let session = Session::start();
+    let shaded = NodeData::Rectangle(Rectangle {
+        rect: rect(0.0, 0.0, 100.0, 100.0),
+        radii: [0.0; 4],
+        color: RED,
+        bottom: Some(BLUE),
+        border: None,
+    });
+    let _painted = canvas_of(&session, vec![(2, shaded)], &[2]);
+    let shot = session.screenshot();
+    for (y, expected) in [
+        (0, [0xFE, 0, 0x01]),
+        (50, [0x7F, 0, 0x80]),
+        (99, [0x01, 0, 0xFE]),
+    ] {
+        assert!(
+            near(shot.pixel(10, y), expected),
+            "{:?} at {y}",
+            shot.pixel(10, y)
+        );
+    }
+    assert_eq!(shot.pixel(10, 50), shot.pixel(90, 50), "the same across");
+}
+
+#[test]
 fn a_border_is_drawn_inside_the_edge_over_the_fill() {
     let session = Session::start();
     let bordered = NodeData::Rectangle(Rectangle {
         rect: rect(10.0, 10.0, 80.0, 60.0),
         radii: [0.0; 4],
         color: RED,
+        bottom: None,
         border: Some(Border {
             width: 4.0,
             color: BLUE,

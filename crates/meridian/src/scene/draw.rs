@@ -607,6 +607,7 @@ mod tests {
         let mut tracker = Tracker::default();
         let params = rounded_rect::Params {
             color: [1.0, 1.0, 1.0, 1.0],
+            bottom: [1.0, 1.0, 1.0, 1.0],
             shape_size: [32.0, 32.0],
             radii: [16.0; 4],
             ..rounded_rect::Params::default()

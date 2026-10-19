@@ -192,6 +192,7 @@ pub struct RoundedRect {
     id: Id,
     area: Rectangle<f64, Logical>,
     color: [f32; 4],
+    bottom: Option<[f32; 4]>,
     radii: Radii,
     alpha: f32,
     hollow: Option<[f64; 4]>,
@@ -200,6 +201,7 @@ pub struct RoundedRect {
 impl RoundedRect {
     pub fn recolor(&mut self, convert: impl Fn([f32; 4]) -> [f32; 4]) {
         self.color = convert(self.color);
+        self.bottom = self.bottom.map(convert);
     }
 
     /// The id is the caller's, kept from frame to frame so that only what
@@ -215,9 +217,19 @@ impl RoundedRect {
             id,
             area,
             color,
+            bottom: None,
             radii,
             alpha,
             hollow: None,
+        }
+    }
+
+    /// Shading from its color at its top to `bottom`, premultiplied, at
+    /// its bottom.
+    pub fn shaded_to(self, bottom: [f32; 4]) -> Self {
+        Self {
+            bottom: Some(bottom),
+            ..self
         }
     }
 
@@ -247,6 +259,7 @@ impl RoundedRect {
         };
         let params = rounded_rect::Params {
             color: self.color,
+            bottom: self.bottom.unwrap_or(self.color),
             shape_size: [dst.size.w as f32, dst.size.h as f32],
             radii: radii.params(),
             hollow: f32::from(u8::from(self.hollow.is_some())),

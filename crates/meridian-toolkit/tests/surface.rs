@@ -50,6 +50,7 @@ fn a_layer_surface_shows_its_canvas() {
                         },
                         radii: [0.0; 4],
                         color: [1.0, 0.0, 0.0, 1.0],
+                        bottom: None,
                         border: None,
                     }),
                 },

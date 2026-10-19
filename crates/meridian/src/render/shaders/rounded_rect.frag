@@ -1,7 +1,8 @@
 //_SHAPE_
 
-// Premultiplied.
+// Premultiplied, at its top edge, shading into bottom at its bottom one.
 uniform vec4 color;
+uniform vec4 bottom;
 // In the pixels it is drawn to.
 uniform vec2 shape_size;
 uniform vec4 radii;
@@ -20,7 +21,8 @@ void main() {
         vec2 inner = shape_size - inset.xy - inset.zw;
         covered *= 1.0 - coverage(point - inset.xy, inner, inner_radii);
     }
-    vec4 shaded = color * alpha * covered;
+    vec4 painted = mix(color, bottom, clamp(v_coords.y, 0.0, 1.0));
+    vec4 shaded = painted * alpha * covered;
 
     gl_FragColor = debug_tinted(shaded);
 }

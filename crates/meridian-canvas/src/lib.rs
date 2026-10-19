@@ -49,7 +49,7 @@
 //! | 4 | children | group's id, list of ids |
 //! | 5 | animate | id, channel `u8`, target, velocity option, curve, cookie `u32` |
 //! | 16 | group | id, translation x y, scale x y, opacity, clip option (rectangle, radii), filter option (blur, brightness, saturation), list of shadows (x, y, blur, color) |
-//! | 17 | rectangle | id, rectangle, radii, color, border option (width, color) |
+//! | 17 | rectangle | id, rectangle, radii, color, bottom color option, border option (width, color) |
 //! | 18 | shadow | id, rectangle, radii, x, y, blur, spread, color, inset `u8` |
 //! | 19 | glass | id, rectangle, radii, opacity, contrast `u8`, frost `u8` |
 //! | 20 | text | id, x, y, font `u32`, size, color, list of glyphs (id `u32`, x, y) |
@@ -216,7 +216,11 @@ pub struct DropShadow {
 pub struct Rectangle {
     pub rect: Rect,
     pub radii: Radii,
+    /// Its color, or the color at its top edge with a bottom one.
     pub color: Color,
+    /// The color at its bottom edge, which the top one shades into
+    /// straight down; an animation of its color leaves it as it is.
+    pub bottom: Option<Color>,
     pub border: Option<Border>,
 }
 

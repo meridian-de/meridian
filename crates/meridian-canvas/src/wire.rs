@@ -185,6 +185,10 @@ impl Writer<'_> {
                 self.rect(rectangle.rect);
                 self.four(rectangle.radii);
                 self.four(rectangle.color);
+                self.bool(rectangle.bottom.is_some());
+                if let Some(bottom) = rectangle.bottom {
+                    self.four(bottom);
+                }
                 self.bool(rectangle.border.is_some());
                 if let Some(border) = &rectangle.border {
                     self.f32(border.width);
@@ -509,6 +513,11 @@ impl Reader<'_, '_> {
                     rect: self.rect()?,
                     radii: self.radii()?,
                     color: self.color()?,
+                    bottom: if self.bool()? {
+                        Some(self.color()?)
+                    } else {
+                        None
+                    },
                     border: if self.bool()? {
                         Some(Border {
                             width: self.length()?,

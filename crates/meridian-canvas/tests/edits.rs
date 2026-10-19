@@ -35,6 +35,7 @@ fn rectangle() -> NodeData {
         rect: RECT,
         radii: [1.0, 2.0, 3.0, 4.0],
         color: [0.1, 0.2, 0.3, 0.4],
+        bottom: Some([0.4, 0.3, 0.2, 0.1]),
         border: Some(Border {
             width: 1.0,
             color: [1.0, 1.0, 1.0, 0.5],

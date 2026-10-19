@@ -300,6 +300,7 @@ impl Drawing<'_> {
                 rect: whole,
                 radii: node.look.radii,
                 color: [0.0; 4],
+                bottom: None,
                 border: Some(Border { width, color }),
             })
         });
@@ -557,6 +558,7 @@ impl Drawing<'_> {
                 },
                 radii: [0.0; 4],
                 color,
+                bottom: None,
                 border: None,
             })
         };
@@ -646,6 +648,7 @@ fn background(look: &Look, touched: Touched, place: Place, foreground: Color) ->
         },
         radii: look.radii,
         color: fill.map_or([0.0; 4], |fill| fill.over(foreground)),
+        bottom: None,
         border: look.border.map(|(width, paint)| Border {
             width,
             color: paint.over(foreground),
