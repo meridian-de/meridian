@@ -1,0 +1,210 @@
+//! The views a component last described, kept: where each was laid out
+//! and what it was sent to the compositor as, so that a new description
+//! changes only what differs.
+
+use meridian_canvas::{NodeData, NodeId};
+use meridian_text::{Font, Set};
+
+use crate::view::{Axis, Key, Kind, Label, Layout, Look, View};
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct Place {
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+}
+
+impl Place {
+    pub(crate) fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.x && y >= self.y && x < self.x + self.width && y < self.y + self.height
+    }
+}
+
+pub(crate) enum Shown {
+    Boxed {
+        axis: Axis,
+        spacing: f32,
+        homogeneous: bool,
+    },
+    Overlay,
+    Label(Box<Text>),
+    Empty,
+}
+
+pub(crate) struct Text {
+    pub(crate) label: Label,
+    pub(crate) font: Font,
+    pub(crate) whole: Option<Set>,
+    pub(crate) fitted: Option<(f32, Set)>,
+}
+
+#[derive(Default)]
+pub(crate) struct Sent {
+    pub(crate) group: Option<(NodeId, NodeData)>,
+    pub(crate) background: Option<(NodeId, NodeData)>,
+    pub(crate) content: Vec<(NodeId, NodeData)>,
+    pub(crate) children: Vec<NodeId>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Touched {
+    pub(crate) hovered: bool,
+    pub(crate) pressed: bool,
+}
+
+pub(crate) struct Node<M> {
+    pub(crate) key: Option<Key>,
+    pub(crate) shown: Shown,
+    pub(crate) layout: Layout,
+    pub(crate) look: Look,
+    pub(crate) on_press: Option<M>,
+    pub(crate) children: Vec<Node<M>>,
+    pub(crate) place: Place,
+    pub(crate) touched: Touched,
+    pub(crate) sent: Sent,
+    /// Its measures since it or what is in it last changed: along which
+    /// axis, given how much room the other way, the least and natural
+    /// room it takes.
+    pub(crate) measured: Vec<(Axis, Option<f32>, (f32, f32))>,
+}
+
+fn sort<M>(kind: &Kind<M>) -> u8 {
+    match kind {
+        Kind::Boxed(_) => 0,
+        Kind::Overlay(_) => 1,
+        Kind::Label(_) => 2,
+        Kind::Empty => 3,
+    }
+}
+
+impl<M> Node<M> {
+    fn sort(&self) -> u8 {
+        match self.shown {
+            Shown::Boxed { .. } => 0,
+            Shown::Overlay => 1,
+            Shown::Label(_) => 2,
+            Shown::Empty => 3,
+        }
+    }
+
+    pub(crate) fn new(view: View<M>) -> Self {
+        let (shown, children) = split(view.kind);
+        Self {
+            key: view.key,
+            shown,
+            layout: view.layout,
+            look: view.look,
+            on_press: view.on_press,
+            children: children.into_iter().map(Self::new).collect(),
+            place: Place::default(),
+            touched: Touched::default(),
+            sent: Sent::default(),
+            measured: Vec::new(),
+        }
+    }
+
+    pub(crate) fn update(&mut self, view: View<M>, gone: &mut Vec<Self>) -> bool {
+        let (shown, children) = split(view.kind);
+        let mut changed = self.layout != view.layout;
+        self.layout = view.layout;
+        self.look = view.look;
+        self.on_press = view.on_press;
+        match (&mut self.shown, shown) {
+            (Shown::Label(text), Shown::Label(new)) => {
+                let reset = text.label.text != new.label.text
+                    || text.label.font != new.label.font
+                    || text.label.ellipsize != new.label.ellipsize;
+                if reset {
+                    *text = new;
+                } else {
+                    text.label.color = new.label.color;
+                }
+                changed |= reset;
+            }
+            (
+                Shown::Boxed {
+                    axis,
+                    spacing,
+                    homogeneous,
+                },
+                Shown::Boxed {
+                    axis: new_axis,
+                    spacing: new_spacing,
+                    homogeneous: new_homogeneous,
+                },
+            ) => {
+                changed |= *axis != new_axis
+                    || spacing.to_bits() != new_spacing.to_bits()
+                    || *homogeneous != new_homogeneous;
+                (*axis, *spacing, *homogeneous) = (new_axis, new_spacing, new_homogeneous);
+            }
+            (_, shown) => self.shown = shown,
+        }
+        changed |= self.update_children(children, gone);
+        if changed {
+            self.measured.clear();
+        }
+        changed
+    }
+
+    fn update_children(&mut self, views: Vec<View<M>>, gone: &mut Vec<Self>) -> bool {
+        let mut kept: Vec<Option<Self>> = std::mem::take(&mut self.children)
+            .into_iter()
+            .map(Some)
+            .collect();
+        let mut changed = kept.len() != views.len();
+        for (at, view) in views.into_iter().enumerate() {
+            let sort = sort(&view.kind);
+            let found = kept.iter().position(|node| {
+                node.as_ref().is_some_and(|node| {
+                    node.sort() == sort && node.key == view.key && node.key.is_some()
+                })
+            });
+            let found = found.or_else(|| {
+                kept.get(at)
+                    .and_then(Option::as_ref)
+                    .filter(|node| node.sort() == sort && node.key.is_none() && view.key.is_none())
+                    .map(|_| at)
+            });
+            let found = found.and_then(|found| {
+                changed |= found != at;
+                kept[found].take()
+            });
+            let child = if let Some(mut node) = found {
+                changed |= node.update(view, gone);
+                node
+            } else {
+                changed = true;
+                Self::new(view)
+            };
+            self.children.push(child);
+        }
+        gone.extend(kept.into_iter().flatten());
+        changed
+    }
+}
+
+fn split<M>(kind: Kind<M>) -> (Shown, Vec<View<M>>) {
+    match kind {
+        Kind::Boxed(boxed) => (
+            Shown::Boxed {
+                axis: boxed.axis,
+                spacing: boxed.spacing,
+                homogeneous: boxed.homogeneous,
+            },
+            boxed.children,
+        ),
+        Kind::Overlay(children) => (Shown::Overlay, children),
+        Kind::Label(label) => (
+            Shown::Label(Box::new(Text {
+                font: Font::from_description(&label.font),
+                label,
+                whole: None,
+                fitted: None,
+            })),
+            Vec::new(),
+        ),
+        Kind::Empty => (Shown::Empty, Vec::new()),
+    }
+}

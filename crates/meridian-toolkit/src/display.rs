@@ -3,19 +3,34 @@
 
 use std::{
     cell::RefCell,
+    collections::HashMap,
     os::{fd::AsRawFd, unix::net::UnixStream},
+    path::{Path, PathBuf},
     rc::Rc,
+    sync::Mutex,
 };
 
+use meridian_canvas::FontId;
 use wayland_client::{
-    Connection, Dispatch, EventQueue, QueueHandle,
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle,
     backend::WaylandError,
     globals::{GlobalListContents, registry_queue_init},
-    protocol::{wl_compositor::WlCompositor, wl_registry::WlRegistry},
+    protocol::{
+        wl_compositor::WlCompositor,
+        wl_registry::{self, WlRegistry},
+        wl_seat::WlSeat,
+    },
 };
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
 
-use crate::protocol::meridian_canvas_manager_v1::MeridianCanvasManagerV1;
+use crate::{
+    draw,
+    protocol::{
+        meridian_canvas_font_v1::{self, MeridianCanvasFontV1},
+        meridian_canvas_manager_v1::MeridianCanvasManagerV1,
+    },
+    seat,
+};
 
 /// Why there is no connection to Meridian.
 #[derive(Debug, thiserror::Error)]
@@ -39,6 +54,7 @@ pub(crate) struct Shared {
     heard: RefCell<Heard>,
     pub(crate) handle: QueueHandle<Heard>,
     pub(crate) globals: Globals,
+    pub(crate) fonts: RefCell<Fonts>,
     changed: RefCell<Vec<Box<dyn Fn()>>>,
 }
 
@@ -46,6 +62,39 @@ pub(crate) struct Globals {
     pub(crate) compositor: WlCompositor,
     pub(crate) layer_shell: ZwlrLayerShellV1,
     pub(crate) canvases: MeridianCanvasManagerV1,
+}
+
+pub(crate) struct Fonts {
+    manager: MeridianCanvasManagerV1,
+    handle: QueueHandle<Heard>,
+    made: HashMap<(PathBuf, u32, Vec<i16>), (FontId, MeridianCanvasFontV1)>,
+}
+
+impl draw::Fonts for Fonts {
+    fn font(&mut self, path: &Path, index: u32, coords: &[i16]) -> Option<FontId> {
+        let asked = (path.to_owned(), index, coords.to_owned());
+        if let Some((id, _)) = self.made.get(&asked) {
+            return Some(*id);
+        }
+        let Some(name) = path.to_str() else {
+            tracing::warn!("cannot name {} to the compositor", path.display());
+            return None;
+        };
+        let id = FontId(u32::try_from(self.made.len()).ok()?);
+        let font = self.manager.create_font(
+            id.0,
+            name.to_owned(),
+            index,
+            coords
+                .iter()
+                .flat_map(|coord| coord.to_ne_bytes())
+                .collect(),
+            &self.handle,
+            path.to_owned(),
+        );
+        self.made.insert(asked, (id, font));
+        Some(id)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -84,12 +133,26 @@ impl Display {
                 .bind(&handle, 1..=1, ())
                 .map_err(|_| Error::Missing("meridian_canvas_manager_v1"))?,
         };
+        globals.contents().with_list(|listed| {
+            for global in listed
+                .iter()
+                .filter(|global| global.interface == WlSeat::interface().name)
+            {
+                bind_seat(globals.registry(), global.name, global.version, &handle);
+            }
+        });
+        let fonts = Fonts {
+            manager: bound.canvases.clone(),
+            handle: handle.clone(),
+            made: HashMap::new(),
+        };
         let display = Self(Rc::new(Shared {
             connection,
             queue: RefCell::new(queue),
             heard: RefCell::default(),
             handle,
             globals: bound,
+            fonts: RefCell::new(fonts),
             changed: RefCell::default(),
         }));
         display.read_as_events_come();
@@ -178,15 +241,49 @@ impl Display {
     }
 }
 
+fn bind_seat(registry: &WlRegistry, name: u32, version: u32, handle: &QueueHandle<Heard>) {
+    if version >= *seat::VERSIONS.start() {
+        registry.bind::<WlSeat, _, _>(
+            name,
+            version.min(*seat::VERSIONS.end()),
+            handle,
+            Mutex::<seat::Devices>::default(),
+        );
+    }
+}
+
 impl Dispatch<WlRegistry, GlobalListContents> for Heard {
     fn event(
         _: &mut Self,
-        _: &WlRegistry,
-        _: wayland_client::protocol::wl_registry::Event,
+        registry: &WlRegistry,
+        event: wl_registry::Event,
         _: &GlobalListContents,
+        _: &Connection,
+        handle: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global {
+            name,
+            interface,
+            version,
+        } = event
+            && interface == WlSeat::interface().name
+        {
+            bind_seat(registry, name, version, handle);
+        }
+    }
+}
+
+impl Dispatch<MeridianCanvasFontV1, PathBuf> for Heard {
+    fn event(
+        _: &mut Self,
+        _: &MeridianCanvasFontV1,
+        event: meridian_canvas_font_v1::Event,
+        path: &PathBuf,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        let meridian_canvas_font_v1::Event::Failed { reason } = event;
+        tracing::warn!("the compositor cannot read {}: {reason}", path.display());
     }
 }
 

@@ -17,6 +17,7 @@ pub use wayland_protocols_wlr::layer_shell::v1::client::{
 use crate::{
     display::{Display, Heard},
     protocol::meridian_canvas_v1::{self, MeridianCanvasV1},
+    seat::Input,
 };
 
 /// The most bytes of edits one request carries, inside Wayland's 4 KiB a
@@ -24,7 +25,7 @@ use crate::{
 const CHUNK: usize = 3000;
 
 /// Where a layer surface goes and how it takes the keyboard.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LayerOptions {
     pub layer: Layer,
     pub anchor: Anchor,
@@ -56,13 +57,14 @@ impl Default for LayerOptions {
 }
 
 #[derive(Debug, Default)]
-struct Told {
+pub(crate) struct Told {
     configure: Option<u32>,
     size: Option<(u32, u32)>,
     closed: bool,
+    pub(crate) input: Vec<Input>,
 }
 
-type Shared = Arc<Mutex<Told>>;
+pub(crate) type Shared = Arc<Mutex<Told>>;
 
 /// A layer surface showing a canvas.
 pub struct LayerSurface {
@@ -79,8 +81,11 @@ impl LayerSurface {
     pub fn new(display: &Display, options: &LayerOptions) -> Self {
         let shared = display.shared();
         let handle = &shared.handle;
-        let surface = shared.globals.compositor.create_surface(handle, ());
         let told = Shared::default();
+        let surface = shared
+            .globals
+            .compositor
+            .create_surface(handle, Arc::clone(&told));
         let layer = shared.globals.layer_shell.get_layer_surface(
             &surface,
             None,
@@ -119,6 +124,34 @@ impl LayerSurface {
     /// Whether the compositor took it away for good.
     pub fn closed(&self) -> bool {
         self.told().closed
+    }
+
+    /// Whether it was configured since it last committed.
+    pub(crate) fn configuring(&self) -> bool {
+        self.told().configure.is_some()
+    }
+
+    pub(crate) fn take_input(&self) -> Vec<Input> {
+        std::mem::take(&mut self.told().input)
+    }
+
+    pub(crate) fn reconfigure(&self, was: &LayerOptions, now: &LayerOptions) {
+        if was.size != now.size {
+            self.layer.set_size(now.size.0, now.size.1);
+        }
+        if was.anchor != now.anchor {
+            self.layer.set_anchor(now.anchor);
+        }
+        if was.exclusive_zone != now.exclusive_zone {
+            self.layer.set_exclusive_zone(now.exclusive_zone);
+        }
+        if was.margins != now.margins {
+            let [top, right, bottom, left] = now.margins;
+            self.layer.set_margin(top, right, bottom, left);
+        }
+        if was.keyboard != now.keyboard {
+            self.layer.set_keyboard_interactivity(now.keyboard);
+        }
     }
 
     /// Sends `edits` and commits them, with the size last configured.
@@ -185,4 +218,14 @@ impl Dispatch<MeridianCanvasV1, ()> for Heard {
     }
 }
 
-wayland_client::delegate_noop!(Heard: ignore WlSurface);
+impl Dispatch<WlSurface, Shared> for Heard {
+    fn event(
+        _: &mut Self,
+        _: &WlSurface,
+        _: wayland_client::protocol::wl_surface::Event,
+        _: &Shared,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
