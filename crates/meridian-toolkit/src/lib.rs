@@ -29,6 +29,7 @@ pub use meridian_canvas as canvas;
 pub use meridian_motion::Spring;
 pub use meridian_style as style;
 pub use outputs::Output;
+pub use picture::KeptPicture;
 pub use surface::{Anchor, KeyboardInteractivity, Layer, LayerOptions, LayerSurface};
 pub use view::{
     Align, Axis, BoxShadow, DEFAULT_FONT, Drag, DragPhase, Fill, Finger, Glass, Key, Keystroke,

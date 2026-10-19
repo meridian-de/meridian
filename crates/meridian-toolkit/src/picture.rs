@@ -56,7 +56,10 @@ pub(crate) struct Pictures {
 struct Kept {
     shown: usize,
     picture: Picture,
+    waiting: Vec<Ready>,
 }
+
+type Ready = Box<dyn FnOnce(bool)>;
 
 enum Picture {
     Reading(glib::JoinHandle<()>),
@@ -123,18 +126,25 @@ impl Pictures {
             let Some(shared) = shared.upgrade() else {
                 return;
             };
-            shared.pictures.borrow_mut().decoded(&path, decoded);
+            let (read, waiting) = shared.pictures.borrow_mut().decoded(&path, decoded);
             shared.heard.borrow_mut().changed = true;
             let display = Display(shared);
             display.flush();
+            for ready in waiting {
+                ready(read);
+            }
             display.tell();
         });
         Picture::Reading(reading)
     }
 
-    fn decoded(&mut self, path: &Path, decoded: Result<glycin::Frame, glycin::ErrorCtx>) {
+    fn decoded(
+        &mut self,
+        path: &Path,
+        decoded: Result<glycin::Frame, glycin::ErrorCtx>,
+    ) -> (bool, Vec<Ready>) {
         if !self.kept.contains_key(path) {
-            return;
+            return (false, Vec::new());
         }
         let picture = match decoded {
             Ok(frame) => match self.hand_over(path, &frame) {
@@ -149,9 +159,27 @@ impl Pictures {
                 Picture::Unreadable
             }
         };
-        if let Some(kept) = self.kept.get_mut(path) {
-            kept.picture = picture;
+        let read = matches!(picture, Picture::Read { .. });
+        let Some(kept) = self.kept.get_mut(path) else {
+            return (false, Vec::new());
+        };
+        kept.picture = picture;
+        (read, std::mem::take(&mut kept.waiting))
+    }
+
+    fn kept(&mut self, path: &Path) -> &mut Kept {
+        if !self.kept.contains_key(path) {
+            let picture = self.read(path);
+            self.kept.insert(
+                path.to_owned(),
+                Kept {
+                    shown: 0,
+                    picture,
+                    waiting: Vec::new(),
+                },
+            );
         }
+        self.kept.get_mut(path).expect("kept")
     }
 
     fn hand_over(&mut self, path: &Path, frame: &glycin::Frame) -> io::Result<Picture> {
@@ -211,14 +239,54 @@ impl Pictures {
 
 impl draw::Pictures for Pictures {
     fn picture(&mut self, path: &Path) -> Option<(ImageId, (u32, u32))> {
-        if !self.kept.contains_key(path) {
-            let picture = self.read(path);
-            self.kept
-                .insert(path.to_owned(), Kept { shown: 0, picture });
-        }
-        match self.kept.get(path)?.picture {
+        match self.kept(path).picture {
             Picture::Read { id, size, .. } => Some((id, size)),
             Picture::Reading(_) | Picture::Unreadable => None,
+        }
+    }
+}
+
+/// A picture read ahead of a surface showing it, kept read for as long as
+/// this is held.
+pub struct KeptPicture {
+    path: PathBuf,
+    shared: Weak<Shared>,
+}
+
+impl Display {
+    /// Reads the picture in the file at `path` ahead of showing it, and
+    /// tells `ready` whether it could be read once it is: at once, when it
+    /// was read before. It stays read while what this returns is held, so
+    /// a view showing it shows it from its first frame.
+    pub fn read_picture(&self, path: &Path, ready: impl FnOnce(bool) + 'static) -> KeptPicture {
+        let read = {
+            let mut pictures = self.0.pictures.borrow_mut();
+            let kept = pictures.kept(path);
+            kept.shown += 1;
+            match kept.picture {
+                Picture::Reading(_) => {
+                    kept.waiting.push(Box::new(ready));
+                    None
+                }
+                Picture::Read { .. } => Some((true, ready)),
+                Picture::Unreadable => Some((false, ready)),
+            }
+        };
+        self.flush();
+        if let Some((read, ready)) = read {
+            ready(read);
+        }
+        KeptPicture {
+            path: path.to_owned(),
+            shared: Rc::downgrade(&self.0),
+        }
+    }
+}
+
+impl Drop for KeptPicture {
+    fn drop(&mut self) {
+        if let Some(shared) = self.shared.upgrade() {
+            shared.pictures.borrow_mut().let_go(&self.path);
         }
     }
 }

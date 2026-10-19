@@ -1,4 +1,8 @@
-use std::time::{Duration, Instant};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use meridian_testing::{
     ContentPurpose, Copier, Fake, InputMethod, KeyAction, Keys, Paster, Session, wait_until,
@@ -1072,6 +1076,56 @@ fn a_picture_read_from_a_file_covers_its_place_cut_round() {
             run_until("no picture", || pixel(50, 50) == [0xFF; 3]);
             app.sender().send(halves.clone());
             run_until("the first picture again", || pixel(25, 50) == [0xFF, 0, 0]);
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_picture_read_ahead_shows_from_its_first_frame_for_as_long_as_it_is_kept() {
+    let folder = tempfile::tempdir().unwrap();
+    let red = folder.path().join("red.png");
+    write_png(&red, 64, 64, |_| [0xFF, 0, 0, 0xFF]);
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let told = Rc::new(Cell::new(None));
+            let ready = Rc::clone(&told);
+            let _kept = display.read_picture(&red, move |read| ready.set(Some(read)));
+            run_until("the picture read", || told.get().is_some());
+            assert_eq!(told.get(), Some(true));
+            let missing = Rc::new(Cell::new(None));
+            let unread = Rc::clone(&missing);
+            let _gone = display.read_picture(&folder.path().join("missing.png"), move |read| {
+                unread.set(Some(read));
+            });
+            run_until("the missing picture tried", || missing.get().is_some());
+            assert_eq!(missing.get(), Some(false));
+            let app = App::new(&display, |_| Pictured { path: red.clone() });
+            let mut shot = None;
+            run_until("the surface", || {
+                shot = compositor
+                    .try_screenshot()
+                    .filter(|shot| shot.pixel(3, 3) == [0xFF; 3]);
+                shot.is_some()
+            });
+            assert_eq!(shot.unwrap().pixel(50, 50), [0xFF, 0, 0]);
+            // Shown no more, it is still read while it is held.
+            let green = folder.path().join("green.png");
+            write_png(&green, 8, 8, |_| [0, 0xFF, 0, 0xFF]);
+            app.sender().send(green);
+            run_until("the other picture", || {
+                compositor.screenshot().pixel(50, 50) == [0, 0xFF, 0]
+            });
+            app.sender().send(red.clone());
+            let mut seen = [0; 3];
+            run_until("green gone", || {
+                seen = compositor.screenshot().pixel(50, 50);
+                seen != [0, 0xFF, 0]
+            });
+            assert_eq!(seen, [0xFF, 0, 0]);
         })
         .unwrap();
 }
