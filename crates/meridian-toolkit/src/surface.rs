@@ -285,6 +285,14 @@ pub(crate) struct Placement {
     pub(crate) offset: (i32, i32),
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Room {
+    pub(crate) top: u32,
+    pub(crate) right: u32,
+    pub(crate) bottom: u32,
+    pub(crate) left: u32,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Parent<'a> {
     Layer(&'a LayerSurface),
@@ -350,16 +358,24 @@ impl PopupSurface {
         self.painted.told().placed
     }
 
-    pub(crate) fn set_passive(&self, passive: bool) {
+    pub(crate) fn shape(&self, room: Room, size: (u32, u32), passive: bool) {
         let painted = &self.painted;
-        if passive {
-            let shared = painted.display.shared();
-            let nowhere = shared.globals.compositor.create_region(&shared.handle, ());
-            painted.surface.set_input_region(Some(&nowhere));
-            nowhere.destroy();
-        } else {
-            painted.surface.set_input_region(None);
+        let pixels = |length: u32| i32::try_from(length).unwrap_or(i32::MAX);
+        let (x, y, width, height) = (
+            pixels(room.left),
+            pixels(room.top),
+            pixels(size.0),
+            pixels(size.1),
+        );
+        self.xdg.set_window_geometry(x, y, width, height);
+        let shared = painted.display.shared();
+        let region = shared.globals.compositor.create_region(&shared.handle, ());
+        if !passive {
+            region.add(x, y, width, height);
         }
+        painted.surface.set_input_region(Some(&region));
+        region.destroy();
+        painted.told().uncommitted = true;
     }
 }
 

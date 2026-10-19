@@ -38,7 +38,8 @@ impl<M> View<M> {
             Tier::Bar => Some(style.shadows.bar),
             Tier::Card => Some(style.shadows.card),
             Tier::Dialog => Some(style.shadows.dialog),
-            Tier::Menu | Tier::Backdrop => None,
+            Tier::Menu => Some(style.shadows.menu),
+            Tier::Backdrop => None,
         };
         let part = if style.glass {
             let glass = style.glass(tier);

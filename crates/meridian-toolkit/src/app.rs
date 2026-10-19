@@ -17,7 +17,7 @@ use crate::{
     draw::{Drawing, Ids},
     input::Fingers,
     surface::{
-        Anchor, Bounds, LayerOptions, LayerSurface, Parent, Placement, PopupSurface, Showing,
+        Anchor, Bounds, LayerOptions, LayerSurface, Parent, Placement, PopupSurface, Room, Showing,
     },
     tree::{Node, Place, Popover},
     view::{Axis, Key, Placed, View},
@@ -134,7 +134,7 @@ struct Drawn {
 struct Popup {
     anchor: NodeId,
     placement: Placement,
-    passive: bool,
+    shaped: Option<(Room, (u32, u32), bool)>,
     told: Option<Bounds>,
     dismissed: bool,
     // Before the surface: the popups open from it, in here, are destroyed
@@ -369,6 +369,12 @@ impl<M> Shown<M> {
             surface: &self.surface,
             parent: Parent::Layer(&self.surface),
             size,
+            content: Place {
+                x: 0.0,
+                y: 0.0,
+                width: size.0 as f32,
+                height: size.1 as f32,
+            },
         };
         self.drawn.draw(
             on,
@@ -392,6 +398,7 @@ struct On<'a> {
     surface: &'a dyn Showing,
     parent: Parent<'a>,
     size: (u32, u32),
+    content: Place,
 }
 
 impl Drawn {
@@ -449,15 +456,7 @@ impl Drawn {
         style: &Style,
     ) {
         let (width, height) = on.size;
-        root.allocate(
-            Place {
-                x: 0.0,
-                y: 0.0,
-                width: width as f32,
-                height: height as f32,
-            },
-            typesetter,
-        );
+        root.allocate(on.content, typesetter);
         self.fingers.mark(root);
         let mut edits = Vec::new();
         if self.size != Some(on.size) {
@@ -486,19 +485,21 @@ impl Drawn {
         if !edits.is_empty() || on.surface.pending() {
             on.surface.edit(&edits);
         }
-        self.popovers(on.parent, root, display, typesetter, style);
+        let origin = (-on.content.x, -on.content.y);
+        self.popovers(on.parent, origin, root, display, typesetter, style);
     }
 
     fn popovers<M>(
         &mut self,
         parent: Parent<'_>,
+        origin: (f32, f32),
         root: &mut Node<M>,
         display: &Display,
         typesetter: &mut Typesetter,
         style: &Style,
     ) {
         let mut anchors = Vec::new();
-        anchored(root, (0.0, 0.0), &mut anchors);
+        anchored(root, origin, &mut anchors);
         self.popups
             .retain(|popup| anchors.iter().any(|(anchor, _)| *anchor == popup.anchor));
         for (anchor, rect) in anchors {
@@ -525,10 +526,6 @@ impl Drawn {
                     popup.surface.reposition(placement);
                     popup.placement = placement;
                 }
-                if popup.passive != passive {
-                    popup.surface.set_passive(passive);
-                    popup.passive = passive;
-                }
                 popup
             } else {
                 // A new canvas: what the popover sent before was to another.
@@ -540,13 +537,10 @@ impl Drawn {
                     .as_ref()
                     .and_then(|_| display.pressed());
                 let surface = PopupSurface::new(display, parent, placement, grabbing);
-                if passive {
-                    surface.set_passive(true);
-                }
                 self.popups.push(Popup {
                     anchor,
                     placement,
-                    passive,
+                    shaped: None,
                     told: None,
                     dismissed: false,
                     drawn: Drawn::default(),
@@ -572,10 +566,24 @@ impl Drawn {
                     configured.1
                 },
             );
+            let around = shadow_room(&popover.root);
+            if popup.shaped != Some((around, size, passive)) {
+                popup.surface.shape(around, size, passive);
+                popup.shaped = Some((around, size, passive));
+            }
             let on = On {
                 surface: &popup.surface,
                 parent: Parent::Popup(&popup.surface),
-                size,
+                size: (
+                    size.0 + around.left + around.right,
+                    size.1 + around.top + around.bottom,
+                ),
+                content: Place {
+                    x: around.left as f32,
+                    y: around.top as f32,
+                    width: size.0 as f32,
+                    height: size.1 as f32,
+                },
             };
             popup.drawn.draw(
                 on,
@@ -586,6 +594,25 @@ impl Drawn {
                 style,
             );
         }
+    }
+}
+
+fn shadow_room<M>(node: &Node<M>) -> Room {
+    let Some(shadow) = node.look.box_shadow.filter(|shadow| !shadow.inset) else {
+        return Room::default();
+    };
+    let reach = shadow.blur + shadow.spread;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a shadow reaches a few pixels, never below 0"
+    )]
+    let side = |toward: f32| (reach + toward).max(0.0).ceil() as u32;
+    Room {
+        top: side(-shadow.offset.y),
+        right: side(shadow.offset.x),
+        bottom: side(shadow.offset.y),
+        left: side(-shadow.offset.x),
     }
 }
 

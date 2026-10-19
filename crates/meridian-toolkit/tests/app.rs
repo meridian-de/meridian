@@ -1,7 +1,8 @@
 use meridian_testing::{Fake, Session, wait_until};
 use meridian_toolkit::{
-    Anchor, App, Component, Display, Drag, DragPhase, Layer, LayerOptions, Output, Placed, Sender,
-    Side, Spring, Surface, empty, grid, label, layer, lazy_grid, row, scroll, stack, style::Style,
+    Anchor, App, BoxShadow, Component, Display, Drag, DragPhase, Layer, LayerOptions, Output,
+    Placed, Sender, Side, Spring, Surface, canvas::Point, empty, grid, label, layer, lazy_grid,
+    row, scroll, stack, style::Style,
 };
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -663,6 +664,80 @@ fn a_menu_takes_the_input_and_is_dismissed_by_a_press_outside_it() {
         .unwrap();
 }
 
+#[derive(Default)]
+struct Shadowed {
+    told: Vec<Placed>,
+}
+
+impl Component for Shadowed {
+    type Message = Placed;
+
+    fn update(&mut self, placed: Placed) {
+        self.told.push(placed);
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<Placed>> {
+        let card = empty().least(60.0, 30.0).fill(GREEN).box_shadow(BoxShadow {
+            offset: Point { x: 0.0, y: 4.0 },
+            blur: 12.0,
+            spread: 0.0,
+            color: [0.0, 0.0, 0.0, 1.0],
+            inset: false,
+        });
+        vec![layer(
+            "shadowed",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            empty()
+                .least(100.0, 40.0)
+                .fill(RED)
+                .popover(Side::Bottom, card)
+                .on_popover_placed(|placed| placed),
+        )]
+    }
+}
+
+#[test]
+fn a_popover_s_card_goes_beside_its_view_and_its_shadow_around_it() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Shadowed::default());
+            let pixel = |x, y| compositor.screenshot().pixel(x, y);
+            run_until("the card under its view", || {
+                pixel(50, 42) == [0, 0xFF, 0] && pixel(50, 68) == [0, 0xFF, 0]
+            });
+            let placed = Placed {
+                x: 20.0,
+                y: 40.0,
+                width: 60.0,
+                height: 30.0,
+            };
+            run_until("told where the card went", || {
+                app.with(|shadowed| shadowed.told.last() == Some(&placed))
+            });
+            assert_eq!(pixel(50, 20), [0xFF, 0, 0], "the view uncovered");
+            let shot = compositor.screenshot();
+            let [r, g, b] = shot.pixel(50, 74);
+            let [br, bg, bb] = shot.pixel(50, 120);
+            assert!(
+                u32::from(r) + u32::from(g) + u32::from(b)
+                    < u32::from(br) + u32::from(bg) + u32::from(bb),
+                "no shadow under the card: {:?} over {:?}",
+                [r, g, b],
+                [br, bg, bb]
+            );
+        })
+        .unwrap();
+}
+
 struct Moved {
     left: i32,
 }
@@ -702,6 +777,80 @@ fn a_surface_moved_by_its_margins_alone_goes_there() {
             run_until("the square", || shows(20, 20));
             app.sender().send(100);
             run_until("the square moved", || shows(120, 20) && !shows(20, 20));
+        })
+        .unwrap();
+}
+
+#[derive(Default)]
+struct Choices {
+    picked: Vec<usize>,
+}
+
+impl Component for Choices {
+    type Message = usize;
+
+    fn update(&mut self, picked: usize) {
+        self.picked.push(picked);
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<usize>> {
+        let choices = (0..3).map(|index| {
+            empty()
+                .least(50.0, 30.0)
+                .fill([0.0, 0.0, 1.0, 1.0])
+                .margin(meridian_toolkit::Sides::all(3.0))
+                .on_press(index)
+        });
+        let card = row([row(choices).margin(meridian_toolkit::Sides::all(4.0))])
+            .fill(GREEN)
+            .box_shadow(BoxShadow {
+                offset: Point { x: 0.0, y: 2.0 },
+                blur: 6.0,
+                spread: 0.0,
+                color: [0.0, 0.0, 0.0, 0.25],
+                inset: false,
+            });
+        vec![layer(
+            "choices",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Bottom | Anchor::Left,
+                margins: [0, 0, 20, 200],
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            empty().least(80.0, 40.0).fill(RED).popover(Side::Top, card),
+        )]
+    }
+}
+
+#[test]
+fn a_choice_on_a_shadowed_card_is_pressed_where_it_is_drawn() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Choices::default());
+            let height = compositor.outputs()[0].height;
+            // The view's middle; the card centered over it, its choices 56
+            // apart, the first 56 left of the middle.
+            let (x, y) = (240, height - 40);
+            let blue = |x, y| compositor.screenshot().pixel(x, y) == [0, 0, 0xFF];
+            run_until("the choices", || {
+                blue(x - 56, y - 40) && blue(x + 56, y - 40)
+            });
+            compositor.click(x - 56, y - 40);
+            run_until("the first picked", || {
+                !app.with(|choices| choices.picked.is_empty())
+            });
+            compositor.fake(Fake::Touchscreen(true));
+            compositor.tap_touch(x - 56, y - 40);
+            run_until("the first tapped", || {
+                app.with(|choices| choices.picked.len() == 2)
+            });
+            assert_eq!(app.with(|choices| choices.picked.clone()), [0, 0]);
         })
         .unwrap();
 }
