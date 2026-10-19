@@ -1,30 +1,12 @@
-//! The emoji there are to pick, as the Unicode emoji list the toolkit has
-//! built in: each one fully qualified, in the list's groups, without the
-//! tones of skin and the parts emoji are made of, and without what no font
-//! draws; and the emoji picked last, which the shell's picker and the
-//! on-screen keyboard keep alike.
+//! The emoji there are to pick, as Unicode's emoji list has them: each one
+//! fully qualified, in the list's groups, without the tones of skin, and
+//! without what no font draws; and the emoji picked last, which the
+//! shell's picker and the on-screen keyboard keep alike.
 
-use gtk::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::gettext_noop;
 
-const LIST: &str = "/org/gtk/libgtk/emoji/en.data";
-const LIST_TYPE: &str = "a(aussasasu)";
-const PARTS: &str = "Component";
-const GROUPS: [&str; 10] = [
-    gettext_noop("Smileys & Emotion"),
-    gettext_noop("People & Body"),
-    PARTS,
-    gettext_noop("Animals & Nature"),
-    gettext_noop("Food & Drink"),
-    gettext_noop("Travel & Places"),
-    gettext_noop("Activities"),
-    gettext_noop("Objects"),
-    gettext_noop("Symbols"),
-    gettext_noop("Flags"),
-];
 const SKIN_TONES: std::ops::RangeInclusive<u32> = 0x1F3FB..=0x1F3FF;
-const TONE_PLACE: u32 = 0;
-const EMOJI_FORM: u32 = 0xFE0F;
 
 pub struct Emoji {
     pub text: String,
@@ -43,9 +25,19 @@ pub const RECENT: usize = 18;
 const SETTINGS: &str = "org.meridian.behaviour";
 const RECENT_KEY: &str = "emoji-recent";
 
-/// The groups of the toolkit's list, with what the fonts `widget` draws
-/// with have.
-pub fn read_drawn(widget: &impl IsA<gtk::Widget>) -> Vec<Group> {
+/// The groups of the list, with what `drawn` says fonts have.
+pub fn read(drawn: impl Fn(char) -> bool) -> Vec<Group> {
+    groups_of(
+        emojis::iter().map(|emoji| (emoji.as_str(), emoji.name(), emoji.group())),
+        drawn,
+    )
+}
+
+/// The groups of the list, with what the fonts `widget` draws with have.
+#[cfg(feature = "gtk")]
+pub fn read_drawn(widget: &impl gtk::prelude::IsA<gtk::Widget>) -> Vec<Group> {
+    use gtk::prelude::*;
+
     let context = widget.pango_context();
     let fontset = context
         .font_description()
@@ -57,59 +49,37 @@ pub fn read_drawn(widget: &impl IsA<gtk::Widget>) -> Vec<Group> {
     })
 }
 
-fn read(drawn: impl Fn(char) -> bool) -> Vec<Group> {
-    let Ok(bytes) = gio::resources_lookup_data(LIST, gio::ResourceLookupFlags::NONE) else {
-        return Vec::new();
-    };
-    let list_type = glib::VariantTy::new(LIST_TYPE).expect("the list's type");
-    groups_of(
-        &glib::Variant::from_bytes_with_type(&bytes, list_type),
-        drawn,
-    )
-}
-
-fn groups_of(list: &glib::Variant, drawn: impl Fn(char) -> bool) -> Vec<Group> {
-    let mut groups: Vec<Group> = GROUPS
-        .iter()
-        .map(|&name| Group {
-            name: name.to_owned(),
-            icon: icon_of(name),
-            emoji: Vec::new(),
+fn groups_of<'a>(
+    list: impl IntoIterator<Item = (&'a str, &'a str, emojis::Group)>,
+    drawn: impl Fn(char) -> bool,
+) -> Vec<Group> {
+    let mut groups: Vec<(emojis::Group, Group)> = emojis::Group::iter()
+        .map(|group| {
+            let (name, icon) = described(group);
+            let described = Group {
+                name: name.to_owned(),
+                icon,
+                emoji: Vec::new(),
+            };
+            (group, described)
         })
         .collect();
-    for entry in list.iter() {
-        let Some((points, name, _, _, _, group)) =
-            entry.get::<(Vec<u32>, String, String, Vec<String>, Vec<String>, u32)>()
-        else {
+    for (text, name, group) in list {
+        let Some((_, group)) = groups.iter_mut().find(|(kind, _)| *kind == group) else {
             continue;
         };
-        let Some(text) = points
-            .into_iter()
-            .map(|point| {
-                char::from_u32(if point == TONE_PLACE {
-                    EMOJI_FORM
-                } else {
-                    point
-                })
-            })
-            .collect::<Option<String>>()
-        else {
-            continue;
-        };
-        let group = usize::try_from(group)
-            .ok()
-            .and_then(|group| groups.get_mut(group));
-        if let Some(group) = group.filter(|group| group.name != PARTS)
-            && shown(&text, &drawn)
-        {
+        if shown(text, &drawn) {
             group.emoji.push(Emoji {
-                text,
+                text: text.to_owned(),
                 name: name.to_lowercase(),
             });
         }
     }
-    groups.retain(|group| !group.emoji.is_empty());
     groups
+        .into_iter()
+        .map(|(_, group)| group)
+        .filter(|group| !group.emoji.is_empty())
+        .collect()
 }
 
 fn shown(text: &str, drawn: impl Fn(char) -> bool) -> bool {
@@ -123,17 +93,23 @@ fn joins(code: u32) -> bool {
     matches!(code, 0x200D | 0xFE0E | 0xFE0F | 0x20E3 | 0xE0020..=0xE007F)
 }
 
-fn icon_of(group: &str) -> &'static str {
+fn described(group: emojis::Group) -> (&'static str, &'static str) {
     match group {
-        "Smileys & Emotion" => "emoji-people-symbolic",
-        "People & Body" => "emoji-body-symbolic",
-        "Animals & Nature" => "emoji-nature-symbolic",
-        "Food & Drink" => "emoji-food-symbolic",
-        "Travel & Places" => "emoji-travel-symbolic",
-        "Activities" => "emoji-activities-symbolic",
-        "Objects" => "emoji-objects-symbolic",
-        "Flags" => "emoji-flags-symbolic",
-        _ => "emoji-symbols-symbolic",
+        emojis::Group::SmileysAndEmotion => {
+            (gettext_noop("Smileys & Emotion"), "emoji-people-symbolic")
+        }
+        emojis::Group::PeopleAndBody => (gettext_noop("People & Body"), "emoji-body-symbolic"),
+        emojis::Group::AnimalsAndNature => {
+            (gettext_noop("Animals & Nature"), "emoji-nature-symbolic")
+        }
+        emojis::Group::FoodAndDrink => (gettext_noop("Food & Drink"), "emoji-food-symbolic"),
+        emojis::Group::TravelAndPlaces => {
+            (gettext_noop("Travel & Places"), "emoji-travel-symbolic")
+        }
+        emojis::Group::Activities => (gettext_noop("Activities"), "emoji-activities-symbolic"),
+        emojis::Group::Objects => (gettext_noop("Objects"), "emoji-objects-symbolic"),
+        emojis::Group::Flags => (gettext_noop("Flags"), "emoji-flags-symbolic"),
+        emojis::Group::Symbols => (gettext_noop("Symbols"), "emoji-symbols-symbolic"),
     }
 }
 
@@ -207,34 +183,21 @@ pub fn keep_picked(text: &str) {
 mod tests {
     use super::*;
 
-    type Entry = (Vec<u32>, String, String, Vec<String>, Vec<String>, u32);
-
-    fn entry(points: &[u32], name: &str, group: u32) -> Entry {
-        (
-            points.to_vec(),
-            name.to_owned(),
-            String::new(),
-            Vec::new(),
-            Vec::new(),
-            group,
-        )
-    }
+    use emojis::Group as Kind;
 
     fn groups() -> Vec<Group> {
-        let list = vec![
-            entry(&[0x1F600], "grinning face", 0),
-            entry(&[0x263A, 0xFE0F], "smiling face", 0),
-            entry(&[0x1F44B], "waving hand", 1),
-            entry(&[0x1F44B, 0x1F3FB], "waving hand: light skin tone", 1),
-            entry(&[0x270C, 0], "victory hand", 1),
-            entry(&[0x1FAEA], "not in any font", 1),
-            entry(&[0x1F3FB], "light skin tone", 2),
-            entry(&[0x2744, 0xFE0F], "snowflake", 5),
-            entry(&[0x26C4], "snowman without snow", 5),
-            entry(&[0x2603, 0xFE0F], "snowman", 5),
-            entry(&[0x1F600], "in no group", 10),
+        let list = [
+            ("😀", "grinning face", Kind::SmileysAndEmotion),
+            ("☺\u{fe0f}", "smiling face", Kind::SmileysAndEmotion),
+            ("👋", "waving hand", Kind::PeopleAndBody),
+            ("👋🏻", "waving hand: light skin tone", Kind::PeopleAndBody),
+            ("✌\u{fe0f}", "victory hand", Kind::PeopleAndBody),
+            ("\u{1FAEA}", "not in any font", Kind::PeopleAndBody),
+            ("❄\u{fe0f}", "snowflake", Kind::TravelAndPlaces),
+            ("⛄", "snowman without snow", Kind::TravelAndPlaces),
+            ("☃\u{fe0f}", "snowman", Kind::TravelAndPlaces),
         ];
-        groups_of(&list.to_variant(), |point| point != '\u{1FAEA}')
+        groups_of(list, |point| point != '\u{1FAEA}')
     }
 
     fn texts(emoji: &[&Emoji]) -> Vec<String> {
@@ -266,6 +229,23 @@ mod tests {
             ]
         );
         assert_eq!(groups[0].emoji[0].name, "grinning face");
+    }
+
+    #[test]
+    fn the_whole_list_is_read_in_its_groups_without_tones() {
+        let groups = read(|_| true);
+        let names: Vec<&str> = groups.iter().map(|group| group.name.as_str()).collect();
+        assert_eq!(names[0], "Smileys & Emotion");
+        assert_eq!(names.last(), Some(&"Flags"));
+        assert_eq!(groups[0].emoji[0].text, "😀");
+        let count: usize = groups.iter().map(|group| group.emoji.len()).sum();
+        assert!(count > 1800, "{count}");
+        assert!(groups.iter().flat_map(|group| &group.emoji).all(|emoji| {
+            !emoji
+                .text
+                .chars()
+                .any(|point| SKIN_TONES.contains(&u32::from(point)))
+        }));
     }
 
     #[test]

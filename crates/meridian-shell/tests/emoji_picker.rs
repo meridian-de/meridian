@@ -132,12 +132,12 @@ fn an_emoji_clicked_is_typed_into_the_window_in_use() {
     picker
         .session
         .compositor()
-        .click(FIRST.0 + 2 * LINE, FIRST.1 + LINE);
-    picker.wait_typed("\u{1F609}");
+        .click(FIRST.0 + 2 * LINE, FIRST.1);
+    picker.wait_typed("\u{1F604}");
     wait_until("the picker closed", || !picker.shown());
     // The keyboard types its own keys again after.
     picker.session.compositor().type_text("a");
-    picker.wait_typed("\u{1F609}a");
+    picker.wait_typed("\u{1F604}a");
 }
 
 #[test]
