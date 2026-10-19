@@ -50,6 +50,7 @@ impl Snapshot {
         let place = Place {
             origin: area.loc,
             scale: Scale::from(scale),
+            area: Some(Rectangle::from_size(size)),
         };
         let mut painter = Painter::new(renderer, assets, look, &Target::SDR, place, Instant::now());
         painter.window(window, pose, f32::from(u8::from(blocked)));
@@ -84,6 +85,7 @@ impl Snapshot {
             super::canvas::Painting {
                 now: std::time::Instant::now(),
                 target: &super::target::Target::SDR,
+                area: None,
             },
         );
         Ok(Self {
@@ -195,6 +197,7 @@ pub fn picture(
     let place = Place {
         origin: frame.loc,
         scale: Scale::from(1.0),
+        area: None,
     };
     let mut painter = Painter::new(renderer, assets, look, &Target::SDR, place, Instant::now());
     painter.window(window, pose, f32::from(u8::from(blocked)));
@@ -239,6 +242,7 @@ pub fn workspace(
     let place = Place {
         origin: area.loc,
         scale,
+        area: None,
     };
     let look = &shell.desktop.look;
     let mut painter = Painter::new(renderer, assets, look, &Target::SDR, place, Instant::now());

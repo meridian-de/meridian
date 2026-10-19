@@ -69,6 +69,7 @@ pub struct Assets {
 struct Place {
     origin: Point<i32, Logical>,
     scale: Scale<f64>,
+    area: Option<Rectangle<i32, Physical>>,
 }
 
 impl Place {
@@ -171,6 +172,9 @@ pub fn output_elements(
     let place = Place {
         origin: output.current_location(),
         scale: Scale::from(output.current_scale()),
+        area: output
+            .current_mode()
+            .map(|mode| Rectangle::from_size(output.current_transform().transform_size(mode.size))),
     };
     assets.icons.prepare(
         &shell.desktop.look.icon_theme,
@@ -369,6 +373,7 @@ pub fn cursor_image(
     let place = Place {
         origin: Point::default(),
         scale: Scale::from(scale),
+        area: None,
     };
     let mut painter = Painter::new(
         renderer,
@@ -644,6 +649,7 @@ impl<'a> Painter<'a> {
         let painting = canvas::Painting {
             now: self.now,
             target: self.target,
+            area: self.place.area,
         };
         scene::surface_elements(self.renderer, surface, at, scale, alpha, painting)
     }

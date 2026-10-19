@@ -31,7 +31,9 @@ pub const VELOCITY: f32 = 1.0e7;
 pub const NODES: usize = 1 << 16;
 /// The most children a group may have.
 pub const CHILDREN: usize = 4096;
-/// The most groups above a group given children, itself included.
+/// The most groups above a group given children, itself included. A tree
+/// put together from the bottom up may grow deeper; what lies deeper than
+/// this many groups is not drawn.
 pub const DEPTH: usize = 128;
 /// The most glyphs one text may have.
 pub const GLYPHS: usize = 1 << 16;

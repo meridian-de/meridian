@@ -1,0 +1,864 @@
+//! Groups drawn on their own first: what is in one drawn into a texture,
+//! kept from frame to frame and drawn again only where it changes, then
+//! cut to the group's rounded clip, blurred and colored by its filter,
+//! casting its shadows, and faded as one picture.
+
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
+
+use meridian_canvas::NodeId;
+use meridian_kms::drm::buffer::DrmFourcc;
+use meridian_vulkan::{Renderer, Texture, VulkanError};
+
+use crate::{
+    geometry::{Buffer, Physical, Point, Rectangle, Size, Transform},
+    render::{
+        OutputElement,
+        rounded::{Radii, shaped},
+    },
+    renderer::{
+        self,
+        programs::{
+            filtered, filtered_light, gaussian, gaussian_first, halved, halved_first, symbolic,
+        },
+    },
+    scene::{self, Content, Draw, Element, History, Id, Input, Sampled, Tracker},
+};
+
+const MOST_DEVIATION: f64 = 8.0;
+
+/// Deviations past which a blur leaves less than a byte of alpha.
+const REACH: f64 = 4.0;
+
+/// What a group does to its picture, in output pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Look {
+    /// The rounded rectangle it is cut to.
+    pub clip: Option<(Rectangle<f64, Physical>, Radii)>,
+    /// The deviation of its blur, across and down.
+    pub blur: (f64, f64),
+    pub brightness: f32,
+    pub saturation: f32,
+    /// Topmost first.
+    pub shadows: Vec<Cast>,
+    pub opacity: f32,
+}
+
+impl Look {
+    #[expect(
+        clippy::float_cmp,
+        reason = "1 is exactly what leaves a colour as it is; anything else changes it"
+    )]
+    pub fn colored(&self) -> bool {
+        self.brightness != 1.0 || self.saturation != 1.0
+    }
+
+    /// Whether it does nothing to the picture but fade it.
+    pub fn plain(&self) -> bool {
+        self.clip.is_none() && !self.blurred() && !self.colored() && self.shadows.is_empty()
+    }
+
+    fn blurred(&self) -> bool {
+        self.blur.0 > 0.0 || self.blur.1 > 0.0
+    }
+
+    fn reach(&self) -> f64 {
+        self.shadows
+            .iter()
+            .map(|shadow| {
+                let (x, y) = shadow.through(self.blur);
+                REACH * x.max(y)
+            })
+            .fold(REACH * self.blur.0.max(self.blur.1), f64::max)
+    }
+
+    fn moved(&self) -> f64 {
+        self.shadows
+            .iter()
+            .map(|shadow| shadow.offset.0.abs().max(shadow.offset.1.abs()))
+            .fold(0.0, f64::max)
+    }
+
+    fn halvings(&self) -> u32 {
+        self.shadows
+            .iter()
+            .map(|shadow| {
+                let (x, y) = shadow.through(self.blur);
+                halvings(x.max(y))
+            })
+            .fold(halvings(self.blur.0.max(self.blur.1)), u32::max)
+    }
+
+    fn passes(&self) -> Self {
+        Self {
+            opacity: 1.0,
+            ..self.clone()
+        }
+    }
+}
+
+/// A shadow cast by a group's picture: its shape moved, blurred and
+/// colored.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cast {
+    pub offset: (f64, f64),
+    pub deviation: (f64, f64),
+    /// Premultiplied.
+    pub color: [f32; 4],
+}
+
+impl Cast {
+    fn through(&self, blur: (f64, f64)) -> (f64, f64) {
+        (
+            self.deviation.0.hypot(blur.0),
+            self.deviation.1.hypot(blur.1),
+        )
+    }
+}
+
+/// The pictures of a canvas' groups, by node.
+#[derive(Debug, Default)]
+pub struct Layers(HashMap<NodeId, Layer>);
+
+impl Layers {
+    pub fn of(&mut self, id: NodeId) -> &mut Layer {
+        self.0.entry(id).or_default()
+    }
+
+    /// Forgets the pictures of all but the groups `layered`.
+    pub fn keep(&mut self, layered: &HashSet<NodeId>) {
+        self.0.retain(|id, _| layered.contains(id));
+    }
+}
+
+/// One group's picture, and what is made of it.
+#[derive(Debug, Default)]
+pub struct Layer {
+    ids: Ids,
+    drawn: Option<Drawn>,
+    passes: Option<Passes>,
+    flat: Option<Flat>,
+}
+
+#[derive(Debug, Default)]
+struct Ids {
+    picture: Id,
+    flat: Id,
+    shadows: Vec<Id>,
+}
+
+#[derive(Debug)]
+struct Drawn {
+    texture: Texture,
+    tracker: Tracker<Texture>,
+    kept: bool,
+    history: Rc<History>,
+}
+
+impl Drawn {
+    fn new(renderer: &mut Renderer, size: Size<i32, Physical>) -> Result<Self, VulkanError> {
+        Ok(Self {
+            texture: renderer::texture(renderer, (size.w, size.h))?,
+            tracker: Tracker::default(),
+            kept: false,
+            history: Rc::new(History::default()),
+        })
+    }
+
+    fn size(&self) -> Size<i32, Physical> {
+        let (width, height) = self.texture.size();
+        Size::from((width.cast_signed(), height.cast_signed()))
+    }
+
+    fn update(
+        &mut self,
+        renderer: &mut Renderer,
+        elements: Vec<OutputElement>,
+    ) -> Result<bool, VulkanError> {
+        let size = self.size();
+        let age = usize::from(self.kept);
+        self.kept = false;
+        let drawn = self.tracker.frame(elements, size, age, [0.0; 4]);
+        if drawn.is_empty() {
+            self.kept = true;
+            return Ok(false);
+        }
+        let mut frame = renderer.frame(&self.texture, self.texture.size())?;
+        scene::draw(&mut frame, &drawn, size, Transform::Normal, [0.0; 4])?;
+        frame.finish()?;
+        self.kept = true;
+        self.history.changed(
+            drawn
+                .damage
+                .iter()
+                .map(|rect| {
+                    Rectangle::new(
+                        (rect.loc.x, rect.loc.y).into(),
+                        (rect.size.w, rect.size.h).into(),
+                    )
+                })
+                .collect(),
+        );
+        Ok(true)
+    }
+}
+
+#[derive(Debug)]
+struct Passes {
+    look: Look,
+    size: Size<i32, Physical>,
+    cut: Option<Texture>,
+    blur: Option<Blur>,
+    shadows: Vec<Option<Blur>>,
+    history: Rc<History>,
+}
+
+#[derive(Debug)]
+struct Flat {
+    texture: Texture,
+    history: Rc<History>,
+}
+
+#[derive(Debug)]
+struct Blur {
+    halves: Vec<Texture>,
+    across: Texture,
+    done: Texture,
+}
+
+fn halvings(deviation: f64) -> u32 {
+    let mut halvings = 0;
+    while deviation / f64::from(1_u32 << halvings) > MOST_DEVIATION {
+        halvings += 1;
+    }
+    halvings
+}
+
+fn left(deviation: f64, halvings: u32) -> f64 {
+    let texel = f64::from(1_u32 << halvings);
+    let halved = (texel * texel - 1.0) / 12.0;
+    let doubled = if halvings > 0 {
+        texel * texel / 6.0
+    } else {
+        0.0
+    };
+    ((deviation * deviation - halved - doubled).max(0.0)).sqrt() / texel
+}
+
+fn light(renderer: &mut Renderer, size: Size<i32, Physical>) -> Result<Texture, VulkanError> {
+    // Half floats: light needs more than a byte to keep dark tones apart,
+    // and a soft shadow's alpha bands in eight bits.
+    renderer::texture_of(renderer, DrmFourcc::Abgr16161616f, (size.w, size.h))
+}
+
+impl Blur {
+    fn new(
+        renderer: &mut Renderer,
+        size: Size<i32, Physical>,
+        halvings: u32,
+    ) -> Result<Self, VulkanError> {
+        let sized = |level: u32| Size::from((size.w >> level, size.h >> level));
+        let halves = (1..=halvings)
+            .map(|level| light(renderer, sized(level)))
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            halves,
+            across: light(renderer, sized(halvings))?,
+            done: light(renderer, sized(halvings))?,
+        })
+    }
+
+    fn run(
+        &self,
+        renderer: &mut Renderer,
+        picture: &Texture,
+        deviation: (f64, f64),
+    ) -> Result<(), VulkanError> {
+        let halvings = self.halves.len() as u32;
+        let mut from = picture;
+        for (index, half) in self.halves.iter().enumerate() {
+            if index == 0 {
+                scene::pass(renderer, &halved_first::SHADER, &(), Some(from), half)?;
+            } else {
+                scene::pass(renderer, &halved::SHADER, &(), Some(from), half)?;
+            }
+            from = half;
+        }
+        let (width, height) = from.size();
+        let texel = [1.0 / width as f32, 1.0 / height as f32];
+        // A deviation of nothing is a pass that takes each texel as it is.
+        let across = left(deviation.0, halvings).max(1e-3) as f32;
+        let down = left(deviation.1, halvings).max(1e-3) as f32;
+        if halvings == 0 {
+            scene::pass(
+                renderer,
+                &gaussian_first::SHADER,
+                &gaussian::Params {
+                    texel,
+                    axis: [1.0, 0.0],
+                    deviation: across,
+                },
+                Some(from),
+                &self.across,
+            )?;
+        } else {
+            scene::pass(
+                renderer,
+                &gaussian::SHADER,
+                &gaussian::Params {
+                    texel,
+                    axis: [1.0, 0.0],
+                    deviation: across,
+                },
+                Some(from),
+                &self.across,
+            )?;
+        }
+        scene::pass(
+            renderer,
+            &gaussian::SHADER,
+            &gaussian::Params {
+                texel,
+                axis: [0.0, 1.0],
+                deviation: down,
+            },
+            Some(&self.across),
+            &self.done,
+        )?;
+        Ok(())
+    }
+}
+
+fn sampled(texture: &Texture, history: &Rc<History>, shift: (f64, f64)) -> Sampled<Texture> {
+    let (width, height) = texture.size();
+    Sampled {
+        image: texture.clone(),
+        src: Rectangle::new(
+            (-shift.0, -shift.1).into(),
+            (f64::from(width), f64::from(height)).into(),
+        ),
+        transform: Transform::Normal,
+        content: Some(Content::of(history)),
+    }
+}
+
+fn grown(rect: Rectangle<i32, Physical>, by: i32) -> Rectangle<i32, Physical> {
+    Rectangle::new(
+        (rect.loc.x - by, rect.loc.y - by).into(),
+        (rect.size.w + 2 * by, rect.size.h + 2 * by).into(),
+    )
+}
+
+impl Layer {
+    /// The group's elements, topmost first, from what is in it, topmost
+    /// first: drawn into its picture, and what its look makes of it, over
+    /// only what of the output may show within `bounds`.
+    pub fn elements(
+        &mut self,
+        renderer: &mut Renderer,
+        inner: Vec<OutputElement>,
+        look: &Look,
+        bounds: Rectangle<i32, Physical>,
+    ) -> Result<Vec<OutputElement>, VulkanError> {
+        let Some(area) = area(&inner, look, bounds) else {
+            *self = Self {
+                ids: std::mem::take(&mut self.ids),
+                ..Self::default()
+            };
+            return Ok(Vec::new());
+        };
+        let drawn = match &mut self.drawn {
+            Some(drawn) if drawn.size() == area.size => drawn,
+            unfit => unfit.insert(Drawn::new(renderer, area.size)?),
+        };
+        let offset = Point::from((-area.loc.x, -area.loc.y));
+        let moved = inner
+            .into_iter()
+            .map(|element| element.moved(offset))
+            .collect();
+        let mut changed = drawn.update(renderer, moved)?;
+        if look.plain() {
+            self.passes = None;
+        } else {
+            let stale = self
+                .passes
+                .as_ref()
+                .is_none_or(|passes| passes.look != look.passes() || passes.size != area.size);
+            if stale {
+                self.passes = Some(Passes::new(renderer, look, area.size)?);
+            }
+            if let Some(passes) = &mut self.passes
+                && (changed || stale)
+            {
+                passes.run(renderer, &drawn.texture, area)?;
+                changed = true;
+            }
+        }
+        self.ids.shadows.resize_with(look.shadows.len(), Id::new);
+        let passes = self.passes.as_ref();
+        let mut elements = vec![picture(self.ids.picture, passes, drawn, look, area)];
+        if let Some(passes) = passes {
+            elements.extend(shadows(&self.ids.shadows, passes, drawn, look, area));
+        }
+        if look.opacity >= 1.0 {
+            self.flat = None;
+            return Ok(elements);
+        }
+        if elements.len() == 1 {
+            self.flat = None;
+            elements[0].alpha = look.opacity;
+            return Ok(elements);
+        }
+        self.flatten(renderer, elements, look.opacity, changed)
+    }
+
+    fn flatten(
+        &mut self,
+        renderer: &mut Renderer,
+        elements: Vec<OutputElement>,
+        opacity: f32,
+        changed: bool,
+    ) -> Result<Vec<OutputElement>, VulkanError> {
+        let Some(whole) = elements
+            .iter()
+            .map(|element| element.geometry)
+            .reduce(Rectangle::merge)
+        else {
+            return Ok(Vec::new());
+        };
+        let size = (whole.size.w, whole.size.h);
+        let fits = self.flat.as_ref().is_some_and(|flat| {
+            let (width, height) = flat.texture.size();
+            (width.cast_signed(), height.cast_signed()) == size
+        });
+        if !fits {
+            self.flat = Some(Flat {
+                texture: renderer::texture(renderer, size)?,
+                history: Rc::new(History::default()),
+            });
+        }
+        let Some(flat) = &self.flat else {
+            return Ok(Vec::new());
+        };
+        if changed || !fits {
+            let offset = Point::from((-whole.loc.x, -whole.loc.y));
+            let moved = elements
+                .into_iter()
+                .map(|element| element.moved(offset))
+                .collect();
+            scene::draw_into(
+                renderer,
+                &flat.texture,
+                moved,
+                whole.size,
+                Transform::Normal,
+                [0.0; 4],
+            )?;
+            flat.history
+                .changed(vec![Rectangle::from_size(Size::from(size))]);
+        }
+        let mut element = Element::new(
+            self.ids.flat,
+            whole,
+            Draw::Texture(sampled(&flat.texture, &flat.history, (0.0, 0.0))),
+        );
+        element.alpha = opacity;
+        Ok(vec![element])
+    }
+}
+
+fn picture(
+    id: Id,
+    passes: Option<&Passes>,
+    drawn: &Drawn,
+    look: &Look,
+    area: Rectangle<i32, Physical>,
+) -> OutputElement {
+    let colors = |light: bool, sampled: Sampled<Texture>| {
+        let input = Input::Texture(sampled);
+        if light {
+            Draw::effect(
+                &filtered_light::SHADER,
+                &filtered::Params {
+                    brightness: look.brightness,
+                    saturation: look.saturation,
+                },
+                input,
+            )
+        } else {
+            Draw::effect(
+                &filtered::SHADER,
+                &filtered::Params {
+                    brightness: look.brightness,
+                    saturation: look.saturation,
+                },
+                input,
+            )
+        }
+    };
+    let draw = match passes {
+        Some(Passes {
+            blur: Some(blur),
+            history,
+            ..
+        }) => colors(true, sampled(&blur.done, history, (0.0, 0.0))),
+        Some(Passes {
+            cut: Some(cut),
+            history,
+            ..
+        }) => {
+            let sampled = sampled(cut, history, (0.0, 0.0));
+            if look.colored() {
+                colors(false, sampled)
+            } else {
+                Draw::Texture(sampled)
+            }
+        }
+        _ => {
+            let sampled = sampled(&drawn.texture, &drawn.history, (0.0, 0.0));
+            match look.clip {
+                _ if look.colored() => colors(false, sampled),
+                Some(clip) => shaped(sampled, area, Some(clip), None),
+                None => Draw::Texture(sampled),
+            }
+        }
+    };
+    Element::new(id, area, draw)
+}
+
+fn shadows(
+    ids: &[Id],
+    passes: &Passes,
+    drawn: &Drawn,
+    look: &Look,
+    area: Rectangle<i32, Physical>,
+) -> Vec<OutputElement> {
+    look.shadows
+        .iter()
+        .zip(&passes.shadows)
+        .zip(ids)
+        .map(|((shadow, blur), id)| {
+            let (texture, history) = match (blur, &passes.cut) {
+                (Some(blur), _) => (&blur.done, &passes.history),
+                (None, Some(cut)) => (cut, &passes.history),
+                (None, None) => (&drawn.texture, &drawn.history),
+            };
+            // Moved by whole pixels where it is drawn, and by what is
+            // left of a pixel within the texture, which is clear at its
+            // edges.
+            let whole = (shadow.offset.0.floor(), shadow.offset.1.floor());
+            let texel = f64::from(area.size.w) / f64::from(texture.size().0);
+            let shift = (
+                (shadow.offset.0 - whole.0) / texel,
+                (shadow.offset.1 - whole.1) / texel,
+            );
+            let geometry = Rectangle::new(
+                (area.loc.x + whole.0 as i32, area.loc.y + whole.1 as i32).into(),
+                area.size,
+            );
+            Element::new(
+                *id,
+                geometry,
+                Draw::effect(
+                    &symbolic::SHADER,
+                    &symbolic::Params {
+                        color: shadow.color,
+                    },
+                    Input::Texture(sampled(texture, history, shift)),
+                ),
+            )
+        })
+        .collect()
+}
+
+fn area(
+    inner: &[OutputElement],
+    look: &Look,
+    bounds: Rectangle<i32, Physical>,
+) -> Option<Rectangle<i32, Physical>> {
+    let reach = look.reach().ceil() as i32;
+    let seen = grown(bounds, reach + look.moved().ceil() as i32);
+    let mut extent = inner
+        .iter()
+        .filter_map(OutputElement::area)
+        .reduce(Rectangle::merge)?
+        .intersection(seen)?;
+    if let Some((clip, _)) = look.clip {
+        extent = extent.intersection(clip.to_i32_up())?;
+    }
+    let texel = 1_i32 << look.halvings();
+    let room = grown(extent, reach);
+    Some(Rectangle::new(
+        room.loc,
+        (
+            (room.size.w + texel - 1) / texel * texel,
+            (room.size.h + texel - 1) / texel * texel,
+        )
+            .into(),
+    ))
+}
+
+impl Passes {
+    fn new(
+        renderer: &mut Renderer,
+        look: &Look,
+        size: Size<i32, Physical>,
+    ) -> Result<Self, VulkanError> {
+        // The clip is cut before the picture is blurred or casts shadows;
+        // alone, it cuts the picture as it is drawn.
+        let cut = (look.clip.is_some()
+            && (look.blurred() || look.colored() || !look.shadows.is_empty()))
+        .then(|| renderer::texture(renderer, (size.w, size.h)))
+        .transpose()?;
+        let blur = look
+            .blurred()
+            .then(|| Blur::new(renderer, size, halvings_of(look.blur)))
+            .transpose()?;
+        let shadows = look
+            .shadows
+            .iter()
+            .map(|shadow| {
+                let deviation = shadow.through(look.blur);
+                (deviation.0 > 0.0 || deviation.1 > 0.0)
+                    .then(|| Blur::new(renderer, size, halvings_of(deviation)))
+                    .transpose()
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            look: look.passes(),
+            size,
+            cut,
+            blur,
+            shadows,
+            history: Rc::new(History::default()),
+        })
+    }
+
+    fn run(
+        &mut self,
+        renderer: &mut Renderer,
+        picture: &Texture,
+        area: Rectangle<i32, Physical>,
+    ) -> Result<(), VulkanError> {
+        let source = match (&self.cut, self.look.clip) {
+            (Some(cut), Some((shape, radii))) => {
+                let shape = Rectangle::new(
+                    (
+                        shape.loc.x - f64::from(area.loc.x),
+                        shape.loc.y - f64::from(area.loc.y),
+                    )
+                        .into(),
+                    shape.size,
+                );
+                let whole = Rectangle::from_size(area.size);
+                let (width, height) = picture.size();
+                let cutting = Element::new(
+                    Id::new(),
+                    whole,
+                    shaped(
+                        Sampled {
+                            image: picture.clone(),
+                            src: Rectangle::from_size((f64::from(width), f64::from(height)).into()),
+                            transform: Transform::Normal,
+                            content: None,
+                        },
+                        whole,
+                        Some((shape, radii)),
+                        None,
+                    ),
+                );
+                scene::draw_into(
+                    renderer,
+                    cut,
+                    vec![cutting],
+                    area.size,
+                    Transform::Normal,
+                    [0.0; 4],
+                )?;
+                cut
+            }
+            _ => picture,
+        };
+        if let Some(blur) = &self.blur {
+            blur.run(renderer, source, self.look.blur)?;
+        }
+        for (shadow, blur) in self.look.shadows.iter().zip(&self.shadows) {
+            if let Some(blur) = blur {
+                blur.run(renderer, source, shadow.through(self.look.blur))?;
+            }
+        }
+        self.history
+            .changed(vec![Rectangle::from_size(Size::<i32, Buffer>::from((
+                area.size.w,
+                area.size.h,
+            )))]);
+        Ok(())
+    }
+}
+
+fn halvings_of((across, down): (f64, f64)) -> u32 {
+    halvings(across.max(down))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::gpu::Gpu;
+
+    const SIZE: (i32, i32) = (320, 240);
+
+    fn erf(x: f64) -> f64 {
+        let t = 1.0 / (1.0 + 0.327_591_1 * x.abs());
+        let polynomial = t
+            * (0.254_829_592
+                + t * (-0.284_496_736
+                    + t * (1.421_413_741 + t * (-1.453_152_027 + t * 1.061_405_429))));
+        let value = 1.0 - polynomial * (-x * x).exp();
+        value.copysign(x)
+    }
+
+    fn share(at: f64, (from, to): (f64, f64), deviation: f64) -> f64 {
+        let below = |edge: f64| 0.5 * (1.0 + erf((edge - at) / (deviation * 2_f64.sqrt())));
+        below(to) - below(from)
+    }
+
+    fn shadow(deviation: f64) -> Vec<u8> {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let square = Rectangle::new((120, 80).into(), (80, 80).into());
+        let inner = vec![Element::new(
+            Id::new(),
+            square,
+            Draw::Solid([1.0, 0.0, 0.0, 1.0]),
+        )];
+        let look = Look {
+            clip: None,
+            blur: (0.0, 0.0),
+            brightness: 1.0,
+            saturation: 1.0,
+            shadows: vec![Cast {
+                offset: (0.0, 0.0),
+                deviation: (deviation, deviation),
+                color: [0.0, 0.0, 0.0, 1.0],
+            }],
+            opacity: 1.0,
+        };
+        let whole = Rectangle::from_size(Size::from(SIZE));
+        let elements = Layer::default()
+            .elements(&mut gpu.renderer, inner, &look, whole)
+            .expect("the layer draws");
+        let cast = elements.into_iter().nth(1).expect("a shadow");
+        let texture = renderer::texture(&mut gpu.renderer, SIZE).expect("a texture");
+        scene::draw_into(
+            &mut gpu.renderer,
+            &texture,
+            vec![cast],
+            Size::from(SIZE),
+            Transform::Normal,
+            [0.0; 4],
+        )
+        .expect("drawn");
+        renderer::read(&mut gpu.renderer, &texture, whole)
+            .expect("read back")
+            .pixels
+            .chunks_exact(4)
+            .map(|pixel| pixel[3])
+            .collect()
+    }
+
+    #[test]
+    fn a_shadow_is_the_gaussian_blur_of_its_shape_however_wide() {
+        for deviation in [3.0, 12.0, 30.0] {
+            let alpha = shadow(deviation);
+            for (x, y) in [
+                (160, 160),
+                (160, 175),
+                (160, 200),
+                (100, 60),
+                (210, 120),
+                (160, 120),
+            ] {
+                let centre = (f64::from(x) + 0.5, f64::from(y) + 0.5);
+                let expected = share(centre.0, (120.0, 200.0), deviation)
+                    * share(centre.1, (80.0, 160.0), deviation);
+                let expected = (expected * 255.0).round() as i32;
+                let seen = i32::from(alpha[(y * SIZE.0 + x) as usize]);
+                assert!(
+                    (seen - expected).abs() <= 3,
+                    "deviation {deviation} at ({x}, {y}): {seen}, expected {expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_wide_blur_is_of_a_picture_halved_until_it_is_narrow_enough() {
+        assert_eq!(halvings(MOST_DEVIATION), 0);
+        assert_eq!(halvings(MOST_DEVIATION * 1.5), 1);
+        assert_eq!(halvings(MOST_DEVIATION * 5.0), 3);
+        // What the halvings and the drawing back blur by is taken off.
+        let left = left(30.0, 2);
+        let blurred = (left * 4.0).powi(2) + 15.0 / 12.0 + 16.0 / 6.0;
+        assert!((blurred - 900.0).abs() < 1e-9, "{blurred}");
+    }
+
+    fn counts(elements: &[OutputElement]) -> Vec<(*const History, u64)> {
+        elements
+            .iter()
+            .filter_map(|element| match &element.draw {
+                Draw::Texture(sampled)
+                | Draw::Effect {
+                    input: Input::Texture(sampled),
+                    ..
+                } => sampled
+                    .content
+                    .as_ref()
+                    .map(|content| (Rc::as_ptr(&content.history), content.count)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_picture_is_drawn_again_only_when_what_is_in_it_changes() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let id = Id::new();
+        let square = |x: i32| {
+            vec![Element::new(
+                id,
+                Rectangle::new((x, 80).into(), (80, 80).into()),
+                Draw::Solid([1.0, 0.0, 0.0, 1.0]),
+            )]
+        };
+        let look = Look {
+            clip: None,
+            blur: (2.0, 2.0),
+            brightness: 1.0,
+            saturation: 1.0,
+            shadows: Vec::new(),
+            opacity: 1.0,
+        };
+        let whole = Rectangle::from_size(Size::from(SIZE));
+        let mut layer = Layer::default();
+        let mut drawn = |layer: &mut Layer, x: i32, look: &Look| {
+            let elements = layer
+                .elements(&mut gpu.renderer, square(x), look, whole)
+                .expect("the layer draws");
+            (elements[0].geometry, counts(&elements))
+        };
+        let (first, before) = drawn(&mut layer, 120, &look);
+        let (again, same) = drawn(&mut layer, 120, &look);
+        assert_eq!((again, &same), (first, &before));
+        // Moved whole, it is the same picture somewhere else.
+        let (moved, after_move) = drawn(&mut layer, 140, &look);
+        assert_eq!(moved.loc.x, first.loc.x + 20);
+        assert_eq!(after_move, before);
+        let wider = Look {
+            blur: (4.0, 4.0),
+            ..look
+        };
+        let (_, after) = drawn(&mut layer, 140, &wider);
+        assert_ne!(after, before);
+    }
+}

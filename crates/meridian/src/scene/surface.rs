@@ -737,7 +737,7 @@ fn elements_of(
             alpha,
         };
         if let Some(drawn) = crate::canvas::with_canvas(states, |canvas| {
-            crate::render::canvas::elements(canvas, spot, painting)
+            crate::render::canvas::elements(canvas, renderer, spot, painting)
         }) {
             state.drawn = Some(Instant::now());
             elements.extend(drawn);

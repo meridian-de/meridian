@@ -4,12 +4,13 @@
 //!
 //! # Nodes
 //!
-//! Coordinates are the surface's, in logical pixels, from its top left. A
-//! group places what is in it: its children are drawn in their order, each
-//! over the ones before, moved by the group's translation and scaled by its
-//! scale about the group's origin, faded together by its opacity (as one
-//! picture, not each on its own), cut to its clip, and passed through its
-//! filter and shadows. A group's children are given apart from the group
+//! Coordinates are the surface's, in logical pixels, from its top left;
+//! nothing shows past the surface's size. A group places what is in it: its
+//! children are drawn in their order, each over the ones before, moved by
+//! the group's translation and scaled by its scale about the group's
+//! origin. What they draw is then cut to the group's clip, passed through
+//! its filter, casts its shadows under it, and is faded by its opacity, all
+//! as a single composited picture instead of per-child. A group's children are given apart from the group
 //! itself, so a group's values change without its children being sent
 //! again.
 //!

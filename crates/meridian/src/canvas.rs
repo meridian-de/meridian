@@ -152,6 +152,8 @@ pub struct Canvas {
     pub resources: Arc<Shared>,
     pub tree: Tree<Drawn>,
     motions: HashMap<(NodeId, Channel), Motion>,
+    /// The pictures of groups drawn on their own.
+    pub layers: crate::render::canvas::Layers,
 }
 
 /// What Meridian keeps with each node to draw it from frame to frame.
@@ -286,6 +288,7 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
                     resources,
                     tree: Tree::default(),
                     motions: HashMap::new(),
+                    layers: crate::render::canvas::Layers::default(),
                 });
             }
             Step::Bytes(bytes) => {

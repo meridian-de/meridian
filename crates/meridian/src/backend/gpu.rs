@@ -449,6 +449,7 @@ impl Gpu {
             crate::render::canvas::Painting {
                 now: std::time::Instant::now(),
                 target: &crate::render::target::Target::SDR,
+                area: None,
             },
         )
     }

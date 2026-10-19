@@ -8,8 +8,8 @@ mod support;
 use std::num::NonZeroU32;
 
 use meridian_canvas::{
-    Animation, Border, Channel, Clip, Curve, Edit, Group, Image, ImageId, NodeData, NodeId, Point,
-    Rect, Rectangle, Shadow,
+    Animation, Border, Channel, Clip, Curve, DropShadow, Edit, Filter, Group, Image, ImageId,
+    NodeData, NodeId, Point, Rect, Rectangle, Shadow,
 };
 use support::{BACKGROUND, Session, canvas::Painted, wait_until};
 
@@ -390,4 +390,204 @@ fn a_rounded_shadow_keeps_its_corners_round() {
     assert_eq!(shot.pixel(53, 23), BACKGROUND);
     assert_eq!(shot.pixel(60, 30), [0, 0, 0]);
     assert_eq!(shot.pixel(53, 50), [0, 0, 0]);
+}
+
+fn grouped(session: &Session, look: Group, more: Vec<(u32, NodeData)>) -> Painted {
+    let mut nodes = vec![
+        (2, group(look)),
+        (3, filled(rect(40.0, 20.0, 100.0, 50.0), RED)),
+    ];
+    let mut inside = vec![id(3)];
+    for (n, node) in more {
+        inside.push(id(n));
+        nodes.push((n, node));
+    }
+    let mut painted = canvas_of(session, nodes, &[2]);
+    painted.edit(&[Edit::Children {
+        group: id(2),
+        children: inside,
+    }]);
+    session.settle();
+    painted
+}
+
+fn blend(over: [u8; 3], alpha: f32, under: [u8; 3]) -> [u8; 3] {
+    [0, 1, 2]
+        .map(|i| (f32::from(over[i]) * alpha + f32::from(under[i]) * (1.0 - alpha)).round() as u8)
+}
+
+fn near(seen: [u8; 3], expected: [u8; 3]) -> bool {
+    seen.iter().zip(expected).all(|(&a, b)| a.abs_diff(b) <= 2)
+}
+
+#[test]
+fn a_faded_group_fades_as_one_picture() {
+    let session = Session::start();
+    let faded = Group {
+        opacity: 0.5,
+        ..Group::default()
+    };
+    let _painted = grouped(
+        &session,
+        faded,
+        vec![(4, filled(rect(90.0, 20.0, 100.0, 50.0), BLUE))],
+    );
+    let shot = session.screenshot();
+    // Where blue covers red, no red shows through it.
+    let over = shot.pixel(110, 40);
+    assert!(near(over, blend([0, 0, 0xFF], 0.5, BACKGROUND)), "{over:?}");
+    let red = shot.pixel(60, 40);
+    assert!(near(red, blend([0xFF, 0, 0], 0.5, BACKGROUND)), "{red:?}");
+}
+
+#[test]
+fn a_rounded_clip_cuts_the_corners_of_what_is_in_it() {
+    let session = Session::start();
+    let cut = Group {
+        clip: Some(Clip {
+            rect: rect(40.0, 20.0, 100.0, 50.0),
+            radii: [20.0; 4],
+        }),
+        ..Group::default()
+    };
+    let _painted = grouped(&session, cut, Vec::new());
+    let shot = session.screenshot();
+    assert_eq!(shot.pixel(41, 21), BACKGROUND);
+    assert_eq!(shot.pixel(138, 68), BACKGROUND);
+    assert_eq!(shot.pixel(90, 21), [0xFF, 0, 0]);
+    assert_eq!(shot.pixel(52, 32), [0xFF, 0, 0]);
+}
+
+#[test]
+fn a_group_casts_its_shadow_under_what_it_draws() {
+    let session = Session::start();
+    let casting = Group {
+        shadows: vec![DropShadow {
+            offset: Point { x: 0.0, y: 10.0 },
+            blur: 0.0,
+            color: [0.0, 0.0, 0.0, 1.0],
+        }],
+        ..Group::default()
+    };
+    let _painted = grouped(&session, casting, Vec::new());
+    let shot = session.screenshot();
+    assert_eq!(shot.pixel(90, 40), [0xFF, 0, 0]);
+    assert_eq!(shot.pixel(90, 75), [0, 0, 0]);
+    assert_eq!(shot.pixel(90, 81), BACKGROUND);
+    assert_eq!(shot.pixel(90, 25), [0xFF, 0, 0]);
+}
+
+#[test]
+fn a_blurred_shadow_fades_away_from_what_casts_it() {
+    let session = Session::start();
+    let casting = Group {
+        shadows: vec![DropShadow {
+            offset: Point { x: 0.0, y: 0.0 },
+            blur: 40.0,
+            color: [0.0, 0.0, 0.0, 1.0],
+        }],
+        ..Group::default()
+    };
+    let _painted = grouped(&session, casting, Vec::new());
+    let shot = session.screenshot();
+    let below: Vec<u8> = (71..100).map(|y| shot.pixel(90, y)[1]).collect();
+    assert!(below[0] < BACKGROUND[1] - 40, "{below:?}");
+    assert!(
+        below.windows(2).all(|pair| pair[0] <= pair[1] + 1),
+        "{below:?}"
+    );
+    assert!(below[28] > below[0] + 30, "{below:?}");
+}
+
+#[test]
+fn a_faded_shadow_fades_with_what_casts_it_and_does_not_show_through() {
+    let session = Session::start();
+    let casting = Group {
+        opacity: 0.5,
+        shadows: vec![DropShadow {
+            offset: Point { x: 0.0, y: 10.0 },
+            blur: 0.0,
+            color: [0.0, 0.0, 0.0, 1.0],
+        }],
+        ..Group::default()
+    };
+    let _painted = grouped(&session, casting, Vec::new());
+    let shot = session.screenshot();
+    let over = shot.pixel(90, 60);
+    assert!(near(over, blend([0xFF, 0, 0], 0.5, BACKGROUND)), "{over:?}");
+    let shadow = shot.pixel(90, 75);
+    assert!(
+        near(shadow, blend([0, 0, 0], 0.5, BACKGROUND)),
+        "{shadow:?}"
+    );
+}
+
+#[test]
+fn a_filter_darkens_greys_and_blurs_what_is_in_it() {
+    let session = Session::start();
+    let dark = Group {
+        filter: Some(Filter {
+            blur: 0.0,
+            brightness: 0.5,
+            saturation: 1.0,
+        }),
+        ..Group::default()
+    };
+    let mut painted = grouped(&session, dark, Vec::new());
+    let seen = session.screenshot().pixel(90, 40);
+    assert!(near(seen, [0x80, 0, 0]), "{seen:?}");
+    painted.edit(&[Edit::Node {
+        id: id(2),
+        node: group(Group {
+            filter: Some(Filter {
+                blur: 0.0,
+                brightness: 1.0,
+                saturation: 0.0,
+            }),
+            ..Group::default()
+        }),
+    }]);
+    session.settle();
+    let grey = session.screenshot().pixel(90, 40);
+    assert!(
+        grey[0] == grey[1] && grey[1] == grey[2] && grey[0] > 0,
+        "{grey:?}"
+    );
+    painted.edit(&[Edit::Node {
+        id: id(2),
+        node: group(Group {
+            filter: Some(Filter {
+                blur: 4.0,
+                brightness: 1.0,
+                saturation: 1.0,
+            }),
+            ..Group::default()
+        }),
+    }]);
+    session.settle();
+    let shot = session.screenshot();
+    // Red spreads past the rectangle's edge, and its edge is no longer red
+    // all through.
+    let past = shot.pixel(90, 73);
+    assert!(
+        past[0] > BACKGROUND[0] && past[1] < BACKGROUND[1],
+        "{past:?}"
+    );
+    let edge = shot.pixel(90, 69);
+    assert!(edge[1] > 0x10, "{edge:?}");
+    assert_eq!(shot.pixel(90, 45), [0xFF, 0, 0]);
+}
+
+#[test]
+fn nothing_shows_past_the_canvas_size() {
+    let session = Session::start();
+    let _painted = canvas_of(
+        &session,
+        vec![(2, filled(rect(150.0, 50.0, 200.0, 100.0), RED))],
+        &[2],
+    );
+    let shot = session.screenshot();
+    assert_eq!(shot.pixel(199, 99), [0xFF, 0, 0]);
+    assert_eq!(shot.pixel(200, 60), BACKGROUND);
+    assert_eq!(shot.pixel(160, 100), BACKGROUND);
 }

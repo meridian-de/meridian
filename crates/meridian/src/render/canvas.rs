@@ -1,11 +1,17 @@
 //! A canvas' tree drawn as elements: each node placed by the groups above
 //! it, at the output's own scale, with its animations where they are.
 
-use std::time::Instant;
+mod layer;
 
-use meridian_canvas::{Image, NodeData, NodeId, Rect, Rectangle as Filled, Shadow};
-use meridian_vulkan::Texture;
+use std::{collections::HashSet, time::Instant};
 
+use meridian_canvas::{
+    Filter, Group, Image, NodeData, NodeId, Rect, Rectangle as Filled, Shadow, limits,
+};
+use meridian_vulkan::{Renderer, Texture};
+
+pub use self::layer::Layers;
+use self::layer::{Cast, Look};
 use super::{
     OutputElement,
     rounded::{Radii, RoundedRect, shaped, unit_space},
@@ -22,22 +28,36 @@ use crate::{
 /// `box_shadow.frag` has it.
 const REACH: f64 = 4.0;
 
-/// What a frame draws with: when it is drawn, and in what colors.
+/// What a frame draws with: when it is drawn, in what colors, and what of
+/// the output it draws, in its pixels; none when that is all of what is
+/// drawn.
 #[derive(Debug, Clone, Copy)]
 pub struct Painting<'a> {
     pub now: Instant,
     pub target: &'a Target,
+    pub area: Option<Rectangle<i32, Physical>>,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct Placing {
     offset: (f64, f64),
     scale: (f64, f64),
-    opacity: f32,
-    clip: Option<Rectangle<f64, Logical>>,
 }
 
 impl Placing {
+    fn within(&self, group: &Group) -> Self {
+        Self {
+            offset: (
+                self.offset.0 + f64::from(group.translation.x) * self.scale.0,
+                self.offset.1 + f64::from(group.translation.y) * self.scale.1,
+            ),
+            scale: (
+                self.scale.0 * f64::from(group.scale.x),
+                self.scale.1 * f64::from(group.scale.y),
+            ),
+        }
+    }
+
     fn rect(&self, rect: Rect) -> Rectangle<f64, Logical> {
         Rectangle::new(
             Point::from((
@@ -102,87 +122,178 @@ impl Spot {
     }
 }
 
-/// A canvas' elements, topmost first.
-pub fn elements(canvas: &Canvas, spot: Spot, painting: Painting<'_>) -> Vec<OutputElement> {
-    let mut drawn = Vec::new();
+/// A canvas' elements, topmost first, none outside its surface: groups
+/// that need a picture of their own drawn into one first.
+pub fn elements(
+    canvas: &mut Canvas,
+    renderer: &mut Renderer,
+    spot: Spot,
+    painting: Painting<'_>,
+) -> Vec<OutputElement> {
     let Some(root) = canvas.tree.root() else {
-        return drawn;
+        return Vec::new();
+    };
+    let (width, height) = canvas.tree.size();
+    let surface = spot.physical(Rectangle::from_size(
+        (f64::from(width), f64::from(height)).into(),
+    ));
+    let Some(bounds) = painting
+        .area
+        .map_or(Some(surface), |area| area.intersection(surface))
+    else {
+        return Vec::new();
+    };
+    let mut layers = std::mem::take(&mut canvas.layers);
+    let mut building = Building {
+        canvas,
+        layers: &mut layers,
+        layered: HashSet::new(),
+        renderer,
+        spot,
+        painting,
+        bounds,
     };
     let whole = Placing {
         offset: (0.0, 0.0),
         scale: (1.0, 1.0),
-        opacity: spot.alpha,
-        clip: None,
     };
-    // Bottom first, without recursing: a tree may be deep.
-    let mut stack: Vec<(NodeId, Placing)> = vec![(root, whole)];
-    while let Some((id, placing)) = stack.pop() {
-        let Ok(node) = canvas.tree.get(id) else {
-            continue;
+    let mut drawn = Vec::new();
+    building.node(root, whole, 1, &mut drawn);
+    let layered = std::mem::take(&mut building.layered);
+    layers.keep(&layered);
+    canvas.layers = layers;
+    drawn.reverse();
+    for element in &mut drawn {
+        *element = element.clone().clipped(surface);
+        if spot.alpha < 1.0 {
+            element.alpha *= spot.alpha;
+            element.opaque.clear();
+        }
+    }
+    drawn
+}
+
+struct Building<'a, 'b> {
+    canvas: &'a Canvas,
+    layers: &'a mut Layers,
+    layered: HashSet<NodeId>,
+    renderer: &'a mut Renderer,
+    spot: Spot,
+    painting: Painting<'b>,
+    bounds: Rectangle<i32, Physical>,
+}
+
+impl Building<'_, '_> {
+    fn node(&mut self, id: NodeId, placing: Placing, depth: usize, drawn: &mut Vec<OutputElement>) {
+        let Ok(node) = self.canvas.tree.get(id) else {
+            return;
         };
-        let shown = canvas.shown(id, &node.data, painting.now);
-        let start = drawn.len();
-        match &shown {
-            NodeData::Group(group) => {
-                let placed = Placing {
-                    offset: (
-                        placing.offset.0 + f64::from(group.translation.x) * placing.scale.0,
-                        placing.offset.1 + f64::from(group.translation.y) * placing.scale.1,
-                    ),
-                    scale: (
-                        placing.scale.0 * f64::from(group.scale.x),
-                        placing.scale.1 * f64::from(group.scale.y),
-                    ),
-                    opacity: placing.opacity * group.opacity,
-                    clip: placing.clip,
-                };
-                let clip = group.clip.map(|clip| placed.rect(clip.rect));
-                let placed = Placing {
-                    clip: match (placed.clip, clip) {
-                        (Some(outer), Some(inner)) => {
-                            Some(outer.intersection(inner).unwrap_or_default())
-                        }
-                        (outer, inner) => inner.or(outer),
-                    },
-                    ..placed
-                };
-                if placed.opacity <= 0.0 {
-                    continue;
-                }
-                // Pushed last first, so the first is taken first.
-                stack.extend(node.children().iter().rev().map(|&child| (child, placed)));
-            }
-            NodeData::Rectangle(filled) => {
-                rectangle(
-                    &mut drawn,
-                    node.attached.ids,
-                    filled,
-                    placing,
-                    spot,
-                    painting,
-                );
-            }
+        let ids = node.attached.ids;
+        let (spot, painting) = (self.spot, self.painting);
+        match self.canvas.shown(id, &node.data, painting.now) {
+            NodeData::Group(group) => self.group(id, &group, placing, depth, drawn),
+            NodeData::Rectangle(filled) => rectangle(drawn, ids, &filled, placing, spot, painting),
             NodeData::Image(image) => {
-                if let Some(element) = picture(canvas, node.attached.ids[0], image, placing, spot) {
-                    drawn.push(element);
-                }
+                drawn.extend(picture(self.canvas, ids[0], &image, placing, spot));
             }
             NodeData::Shadow(shadow) => {
-                if let Some(element) = cast(node.attached.ids[0], shadow, placing, spot, painting) {
-                    drawn.push(element);
-                }
+                drawn.extend(cast(ids[0], &shadow, placing, spot, painting));
             }
             NodeData::Glass(_) | NodeData::Text(_) | NodeData::Icon(_) | NodeData::Path(_) => {}
         }
-        if let Some(clip) = placing.clip {
-            let clip = spot.physical(clip);
-            for element in &mut drawn[start..] {
-                *element = element.clone().clipped(clip);
+    }
+
+    fn group(
+        &mut self,
+        id: NodeId,
+        group: &Group,
+        placing: Placing,
+        depth: usize,
+        drawn: &mut Vec<OutputElement>,
+    ) {
+        if depth > limits::DEPTH || group.opacity <= 0.0 {
+            return;
+        }
+        let Ok(node) = self.canvas.tree.get(id) else {
+            return;
+        };
+        let placed = placing.within(group);
+        let mut inner = Vec::new();
+        for &child in node.children() {
+            self.node(child, placed, depth + 1, &mut inner);
+        }
+        if let Some(clip) = group.clip {
+            let cut = self.spot.physical(placed.rect(clip.rect));
+            for element in &mut inner {
+                *element = element.clone().clipped(cut);
             }
         }
+        let look = look(group, placed, self.spot, self.painting);
+        if look.plain() && !(group.opacity < 1.0 && inner.len() > 1) {
+            if group.opacity < 1.0 {
+                for element in &mut inner {
+                    element.alpha *= group.opacity;
+                    element.opaque.clear();
+                }
+            }
+            drawn.extend(inner);
+            return;
+        }
+        inner.reverse();
+        self.layered.insert(id);
+        let layer = self.layers.of(id);
+        match layer.elements(self.renderer, inner, &look, self.bounds) {
+            Ok(mut elements) => {
+                elements.reverse();
+                drawn.extend(elements);
+            }
+            Err(error) => tracing::warn!("cannot draw a canvas group on its own: {error}"),
+        }
     }
-    drawn.reverse();
-    drawn
+}
+
+fn look(group: &Group, placed: Placing, spot: Spot, painting: Painting<'_>) -> Look {
+    let pixels = (placed.scale.0 * spot.scale.x, placed.scale.1 * spot.scale.y);
+    let filter = group.filter.unwrap_or(Filter {
+        blur: 0.0,
+        brightness: 1.0,
+        saturation: 1.0,
+    });
+    Look {
+        clip: group
+            .clip
+            .filter(|clip| clip.radii.iter().any(|&radius| radius > 0.0))
+            .map(|clip| {
+                (
+                    spot.exact(placed.rect(clip.rect)),
+                    placed.radii(clip.radii).scaled(spot.scale.x),
+                )
+            }),
+        blur: (
+            f64::from(filter.blur) * pixels.0,
+            f64::from(filter.blur) * pixels.1,
+        ),
+        brightness: filter.brightness,
+        saturation: filter.saturation,
+        shadows: group
+            .shadows
+            .iter()
+            .filter(|shadow| shadow.color[3] > 0.0)
+            .map(|shadow| Cast {
+                offset: (
+                    f64::from(shadow.offset.x) * pixels.0,
+                    f64::from(shadow.offset.y) * pixels.1,
+                ),
+                // A drop shadow's blur is twice its deviation, as CSS's.
+                deviation: (
+                    f64::from(shadow.blur) / 2.0 * pixels.0,
+                    f64::from(shadow.blur) / 2.0 * pixels.1,
+                ),
+                color: premultiplied(shadow.color, painting),
+            })
+            .collect(),
+        opacity: group.opacity,
+    }
 }
 
 fn premultiplied([red, green, blue, alpha]: [f32; 4], painting: Painting<'_>) -> [f32; 4] {
@@ -207,10 +318,9 @@ fn rectangle(
     let logical = spot.logical(area);
     if filled.color[3] > 0.0 {
         let color = premultiplied(filled.color, painting);
-        let mut element =
-            RoundedRect::new(fill_id, logical, color, radii, placing.opacity).element(spot.scale);
+        let mut element = RoundedRect::new(fill_id, logical, color, radii, 1.0).element(spot.scale);
         let square = filled.radii.iter().all(|&radius| radius <= 0.0);
-        if square && color[3] >= 1.0 && placing.opacity >= 1.0 {
+        if square && color[3] >= 1.0 {
             element.opaque = vec![element.geometry];
         }
         drawn.push(element);
@@ -222,7 +332,7 @@ fn rectangle(
         let width = f64::from(border.width) * placing.scale.0.min(placing.scale.1);
         let color = premultiplied(border.color, painting);
         drawn.push(
-            RoundedRect::new(border_id, logical, color, radii, placing.opacity)
+            RoundedRect::new(border_id, logical, color, radii, 1.0)
                 .hollowed([width; 4])
                 .element(spot.scale),
         );
@@ -270,7 +380,6 @@ fn picture(
             None,
         ),
     );
-    element.alpha = placing.opacity;
     element.held = picture.held;
     Some(element)
 }
@@ -392,7 +501,6 @@ fn cast(
         geometry,
         Draw::effect(&box_shadow::SHADER, &params, unit_space()),
     );
-    element.alpha = placing.opacity;
     element.hole = hole.and_then(|hole| hole.intersection(geometry));
     Some(element)
 }
@@ -437,12 +545,11 @@ mod tests {
         let whole = Placing {
             offset: (0.0, 0.0),
             scale: (1.0, 1.0),
-            opacity: 1.0,
-            clip: None,
         };
         let painting = Painting {
             now: Instant::now(),
             target: &Target::SDR,
+            area: None,
         };
         let element = cast(scene::Id::new(), shadow, whole, spot, painting).expect("a shadow");
         let texture = renderer::texture(&mut gpu.renderer, SIZE).expect("a texture");

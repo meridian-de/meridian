@@ -178,6 +178,7 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
             let place = Place {
                 origin: crate::shell::output_area(output).loc,
                 scale: Scale::from(output.current_scale()),
+                area: None,
             };
             Panel {
                 id: &snapping.id,

@@ -20,6 +20,12 @@ pub trait Params {
     fn write(&self, block: &mut [u8]);
 }
 
+impl Params for () {
+    const SIZE: usize = 0;
+
+    fn write(&self, _: &mut [u8]) {}
+}
+
 /// Writes `values` at `offset` of a std140 block.
 pub fn put(block: &mut [u8], offset: usize, values: &[f32]) {
     for (at, value) in values.iter().enumerate() {
