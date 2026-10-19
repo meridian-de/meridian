@@ -17,7 +17,7 @@ clap_complete = { version = "4.6.9", features = ["unstable-dynamic"] }
 clap_complete_nushell = "4.6"
 cursor-icon = "1.2"
 gbm.workspace = true
-gdk-pixbuf = "0.22"
+glycin = "3.1"
 gio.workspace = true
 drm-ffi.workspace = true
 gio-unix.workspace = true

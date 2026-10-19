@@ -5,7 +5,6 @@ use std::{sync::Arc, thread, time::Instant};
 
 use anyhow::Context as _;
 use calloop::channel::Sender;
-use gdk_pixbuf::{Pixbuf, prelude::*};
 use tracing::warn;
 
 use crate::{
@@ -23,44 +22,39 @@ pub struct Picture {
 
 impl Picture {
     fn load(uri: &str) -> anyhow::Result<Self> {
-        let stream = gio::File::for_uri(uri)
-            .read(gio::Cancellable::NONE)
-            .context("reading it")?;
-        let pixbuf = Pixbuf::from_stream(&stream, gio::Cancellable::NONE).context("decoding it")?;
-        // Photos straight off a camera are often stored sideways, with the
-        // rotation in their metadata.
-        let pixbuf = pixbuf.apply_embedded_orientation().unwrap_or(pixbuf);
-        Self::from_pixbuf(&pixbuf)
-    }
-
-    fn from_pixbuf(pixbuf: &Pixbuf) -> anyhow::Result<Self> {
-        let pixbuf = if pixbuf.has_alpha() {
-            pixbuf.clone()
-        } else {
-            pixbuf
-                .add_alpha(false, 0, 0, 0)
-                .context("giving it an alpha channel")?
-        };
-        let (width, height) = (pixbuf.width(), pixbuf.height());
-        let rowstride = usize::try_from(pixbuf.rowstride()).unwrap_or(0);
-        let row_length = usize::try_from(width).unwrap_or(0) * 4;
-        let bytes = pixbuf.read_pixel_bytes();
-        let pixels = if rowstride == row_length {
-            bytes.to_vec()
-        } else {
-            // The last row can stop short of the stride.
-            bytes
-                .chunks(rowstride.max(1))
-                .flat_map(|row| &row[..row_length.min(row.len())])
-                .copied()
-                .collect()
-        };
+        let mut loader = glycin::Loader::new(gio::File::for_uri(uri));
+        loader.accepted_memory_formats(glycin::MemoryFormatSelection::R8g8b8a8);
+        let frame = glib::MainContext::new().block_on(async move {
+            let image = loader.load().await.context("reading it")?;
+            image.next_frame().await.context("decoding it")
+        })?;
+        anyhow::ensure!(
+            frame.memory_format() == glycin::MemoryFormat::R8g8b8a8,
+            "decoded as {:?}",
+            frame.memory_format()
+        );
+        let (width, height) = (frame.width(), frame.height());
         Ok(Self {
-            width,
-            height,
-            pixels,
+            width: i32::try_from(width)?,
+            height: i32::try_from(height)?,
+            pixels: rows(frame.buf_slice(), width, height, frame.stride()),
         })
     }
+}
+
+fn rows(bytes: &[u8], width: u32, height: u32, stride: u32) -> Vec<u8> {
+    let row = width as usize * 4;
+    let stride = (stride as usize).max(row);
+    if stride == row {
+        return bytes[..(row * height as usize).min(bytes.len())].to_vec();
+    }
+    // The last row can stop short of the stride.
+    bytes
+        .chunks(stride)
+        .take(height as usize)
+        .flat_map(|line| &line[..row.min(line.len())])
+        .copied()
+        .collect()
 }
 
 /// The wallpaper as it was, fading away over the one replacing it.
@@ -106,43 +100,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pictures_stay_straight_and_opaque_ones_gain_alpha() {
-        let pixbuf = Pixbuf::from_mut_slice(
-            vec![0xFF, 0x00, 0x80, 0x80],
-            gdk_pixbuf::Colorspace::Rgb,
-            true,
-            8,
-            1,
-            1,
-            4,
-        );
-        assert_eq!(
-            Picture::from_pixbuf(&pixbuf).unwrap().pixels,
-            [0xFF, 0x00, 0x80, 0x80]
-        );
-        let pixbuf = Pixbuf::from_mut_slice(
-            vec![0x10, 0x20, 0x30, 0],
-            gdk_pixbuf::Colorspace::Rgb,
-            false,
-            8,
-            1,
-            1,
-            4,
-        );
-        assert_eq!(
-            Picture::from_pixbuf(&pixbuf).unwrap().pixels,
-            [0x10, 0x20, 0x30, 0xFF]
-        );
+    fn rows_are_read_past_their_padding() {
+        // Three pixels a row, padded to sixteen bytes.
+        let mut bytes = vec![0; 32];
+        bytes[16..20].copy_from_slice(&[0x10, 0x20, 0x30, 0xFF]);
+        let pixels = rows(&bytes, 3, 2, 16);
+        assert_eq!(pixels.len(), 3 * 2 * 4);
+        assert_eq!(pixels[12..16], [0x10, 0x20, 0x30, 0xFF]);
+        assert_eq!(rows(&bytes, 4, 2, 16), bytes, "rows with no padding");
     }
 
     #[test]
-    fn rows_are_read_past_their_padding() {
-        // Three pixels a row, each three bytes, padded to twelve.
-        let mut bytes = vec![0; 24];
-        bytes[12..15].copy_from_slice(&[0x10, 0x20, 0x30]);
-        let pixbuf = Pixbuf::from_mut_slice(bytes, gdk_pixbuf::Colorspace::Rgb, false, 8, 3, 2, 12);
-        let picture = Picture::from_pixbuf(&pixbuf).unwrap();
-        assert_eq!(picture.pixels.len(), 3 * 2 * 4);
-        assert_eq!(picture.pixels[12..16], [0x10, 0x20, 0x30, 0xFF]);
+    fn a_picture_is_decoded_upright_and_straight() {
+        // A PNG of two pixels across, red then half-covered blue, turned a
+        // quarter by its EXIF orientation: upright, it is one across and
+        // two down.
+        let directory = tempfile::tempdir().expect("a directory");
+        let path = directory.path().join("turned.png");
+        write_turned_png(&path);
+        let uri = gio::prelude::FileExt::uri(&gio::File::for_path(&path));
+        let picture = Picture::load(&uri).expect("decoded");
+        assert_eq!((picture.width, picture.height), (1, 2));
+        assert_eq!(picture.pixels.len(), 8);
+        // Turned clockwise, what was on the left is on top.
+        assert_eq!(picture.pixels[..4], [0xFF, 0, 0, 0xFF]);
+        assert_eq!(picture.pixels[4..], [0, 0, 0xFF, 0x80], "not premultiplied");
+    }
+
+    fn write_turned_png(path: &std::path::Path) {
+        let file = std::fs::File::create(path).expect("the file");
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), 2, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().expect("the header");
+        // Little-endian TIFF with one entry: orientation (0x112) = 6.
+        let exif: [u8; 26] = [
+            b'I', b'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0,
+            0,
+        ];
+        writer
+            .write_chunk(png::chunk::ChunkType(*b"eXIf"), &exif)
+            .expect("the orientation");
+        writer
+            .write_image_data(&[0xFF, 0, 0, 0xFF, 0, 0, 0xFF, 0x80])
+            .expect("the pixels");
     }
 }
