@@ -5,7 +5,7 @@ use meridian_text::{Set, Typesetter};
 
 use crate::{
     tree::{Node, Place, Shown, Text},
-    view::{Align, Axis},
+    view::{Align, Axis, Cell},
 };
 
 const MEASURES: usize = 4;
@@ -56,19 +56,12 @@ impl<M> Node<M> {
         match &mut self.shown {
             Shown::Empty => (0.0, 0.0),
             Shown::Label(text) => text.measure(axis, typesetter),
-            Shown::Overlay => self
+            Shown::Icon(icon) => (icon.size, icon.size),
+            Shown::Overlay | Shown::Stack(_) => self
                 .children
                 .iter_mut()
                 .map(|child| child.measure(axis, for_size, typesetter))
-                .fold(
-                    (0.0, 0.0),
-                    |(least, natural), (child_least, child_natural)| {
-                        (
-                            f32::max(least, child_least),
-                            f32::max(natural, child_natural),
-                        )
-                    },
-                ),
+                .fold((0.0, 0.0), largest),
             &mut Shown::Boxed {
                 axis: along,
                 spacing,
@@ -85,9 +78,7 @@ impl<M> Node<M> {
                         .iter_mut()
                         .map(|child| child.measure(axis, for_size, typesetter));
                     if homogeneous {
-                        let (least, natural) = measures.fold((0.0, 0.0), |(a, b), (c, d)| {
-                            (f32::max(a, c), f32::max(b, d))
-                        });
+                        let (least, natural) = measures.fold((0.0, 0.0), largest);
                         (least * count as f32 + gaps, natural * count as f32 + gaps)
                     } else {
                         let (least, natural) =
@@ -107,10 +98,34 @@ impl<M> Node<M> {
                         .iter_mut()
                         .zip(sizes)
                         .map(|(child, size)| child.measure(axis, size, typesetter))
-                        .fold((0.0, 0.0), |(a, b), (c, d)| {
-                            (f32::max(a, c), f32::max(b, d))
-                        })
+                        .fold((0.0, 0.0), largest)
                 }
+            }
+            &mut Shown::Grid {
+                spacing,
+                homogeneous,
+            } => {
+                let across = match for_size {
+                    Some(room) => {
+                        let other = axis.other();
+                        let lines = self.lines(other, &[], spacing, homogeneous, typesetter);
+                        let edges = edges(
+                            &lines.share(room, spacing[index(other)], homogeneous[index(other)]),
+                            spacing[index(other)],
+                        );
+                        self.children
+                            .iter()
+                            .map(|child| Some(spanned(&edges, child.layout.cell, other)))
+                            .collect()
+                    }
+                    None => Vec::new(),
+                };
+                let lines = self.lines(axis, &across, spacing, homogeneous, typesetter);
+                let gaps = spacing[index(axis)] * lines.least.len().saturating_sub(1) as f32;
+                (
+                    lines.least.iter().sum::<f32>() + gaps,
+                    lines.natural.iter().sum::<f32>() + gaps,
+                )
             }
         }
     }
@@ -138,30 +153,75 @@ impl<M> Node<M> {
             .iter_mut()
             .map(|child| child.measure(along, across, typesetter))
             .collect();
-        let mut sizes: Vec<f32> = measures.iter().map(|&(least, _)| least).collect();
-        let mut extra = (free - sizes.iter().sum::<f32>()).max(0.0);
-        let gap = |at: usize| measures[at].1 - measures[at].0;
-        let mut nearest: Vec<usize> = (0..count).collect();
-        nearest.sort_by(|&a, &b| gap(a).total_cmp(&gap(b)).then(a.cmp(&b)));
-        for (given, &at) in nearest.iter().enumerate() {
-            let share = (extra / (count - given) as f32).min(gap(at));
-            sizes[at] += share;
-            extra -= share;
-        }
-        let expanding = self
+        let expand: Vec<bool> = self
             .children
             .iter()
-            .filter(|child| child.expands(along))
-            .count();
-        if expanding > 0 && extra > 0.0 {
-            let share = extra / expanding as f32;
-            for (size, child) in sizes.iter_mut().zip(&self.children) {
-                if child.expands(along) {
-                    *size += share;
+            .map(|child| child.expands(along))
+            .collect();
+        share(free, &measures, &expand)
+    }
+
+    /// A grid's columns or rows along `axis`, each child measured given
+    /// `across` the other way, or nothing when it is empty.
+    fn lines(
+        &mut self,
+        axis: Axis,
+        across: &[Option<f32>],
+        spacing: [f32; 2],
+        homogeneous: [bool; 2],
+        typesetter: &mut Typesetter,
+    ) -> Lines {
+        let at = index(axis);
+        let count = self
+            .children
+            .iter()
+            .map(|child| child.layout.cell.at[at] + child.layout.cell.span[at])
+            .max()
+            .unwrap_or(0);
+        let mut lines = Lines {
+            least: vec![0.0; count],
+            natural: vec![0.0; count],
+            expand: vec![false; count],
+        };
+        let mut spanning = Vec::new();
+        for (child_at, child) in self.children.iter_mut().enumerate() {
+            let measure = child.measure(axis, across.get(child_at).copied().flatten(), typesetter);
+            let (first, span) = (child.layout.cell.at[at], child.layout.cell.span[at]);
+            if span == 1 {
+                lines.least[first] = lines.least[first].max(measure.0);
+                lines.natural[first] = lines.natural[first].max(measure.1);
+                lines.expand[first] |= child.expands(axis);
+            } else {
+                spanning.push((first..first + span, measure, child.expands(axis)));
+            }
+        }
+        let gap = spacing[at];
+        for (span, (least, natural), expands) in spanning {
+            if expands && !lines.expand[span.clone()].iter().any(|&expand| expand) {
+                lines.expand[span.clone()].fill(true);
+            }
+            let growing: Vec<usize> = if lines.expand[span.clone()].iter().any(|&expand| expand) {
+                span.clone().filter(|&line| lines.expand[line]).collect()
+            } else {
+                span.clone().collect()
+            };
+            let gaps = gap * (span.len() - 1) as f32;
+            for (sizes, wanted) in [(&mut lines.least, least), (&mut lines.natural, natural)] {
+                let short = wanted - gaps - sizes[span.clone()].iter().sum::<f32>();
+                if short > 0.0 {
+                    for &line in &growing {
+                        sizes[line] += short / growing.len() as f32;
+                    }
                 }
             }
         }
-        sizes
+        if homogeneous[at] {
+            let least = lines.least.iter().copied().fold(0.0, f32::max);
+            let natural = lines.natural.iter().copied().fold(0.0, f32::max);
+            lines.least.fill(least);
+            lines.natural.fill(natural);
+        }
+        lines
     }
 
     pub(crate) fn allocate(&mut self, given: Place, typesetter: &mut Typesetter) {
@@ -197,20 +257,18 @@ impl<M> Node<M> {
 
     fn allocate_content(&mut self, typesetter: &mut Typesetter) {
         let Place { width, height, .. } = self.place;
+        let whole = Place {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        };
         match &mut self.shown {
-            Shown::Empty => {}
+            Shown::Empty | Shown::Icon(_) => {}
             Shown::Label(text) => text.fit(width, typesetter),
-            Shown::Overlay => {
+            Shown::Overlay | Shown::Stack(_) => {
                 for child in &mut self.children {
-                    child.allocate(
-                        Place {
-                            x: 0.0,
-                            y: 0.0,
-                            width,
-                            height,
-                        },
-                        typesetter,
-                    );
+                    child.allocate(whole, typesetter);
                 }
             }
             &mut Shown::Boxed {
@@ -224,31 +282,121 @@ impl<M> Node<M> {
                 };
                 let sizes =
                     self.distribute(along, room, Some(across), spacing, homogeneous, typesetter);
-                // Edges rounded as they add up, so that children meet on
-                // whole pixels with nothing lost between them.
-                let mut at = 0.0;
-                for (child, size) in self.children.iter_mut().zip(sizes) {
-                    let (start, end) = (f32::round(at), f32::round(at + size));
+                for (child, (start, end)) in self.children.iter_mut().zip(edges(&sizes, spacing)) {
                     let place = match along {
                         Axis::Across => Place {
                             x: start,
-                            y: 0.0,
                             width: end - start,
-                            height,
+                            ..whole
                         },
                         Axis::Down => Place {
-                            x: 0.0,
                             y: start,
-                            width,
                             height: end - start,
+                            ..whole
                         },
                     };
                     child.allocate(place, typesetter);
-                    at += size + spacing;
+                }
+            }
+            &mut Shown::Grid {
+                spacing,
+                homogeneous,
+            } => {
+                let [across, down] = spacing;
+                let columns = self.lines(Axis::Across, &[], spacing, homogeneous, typesetter);
+                let columns = edges(&columns.share(width, across, homogeneous[0]), across);
+                let widths: Vec<Option<f32>> = self
+                    .children
+                    .iter()
+                    .map(|child| Some(spanned(&columns, child.layout.cell, Axis::Across)))
+                    .collect();
+                let rows = self.lines(Axis::Down, &widths, spacing, homogeneous, typesetter);
+                let rows = edges(&rows.share(height, down, homogeneous[1]), down);
+                for child in &mut self.children {
+                    let at = child.layout.cell.at;
+                    let place = Place {
+                        x: columns[at[0]].0,
+                        y: rows[at[1]].0,
+                        width: spanned(&columns, child.layout.cell, Axis::Across),
+                        height: spanned(&rows, child.layout.cell, Axis::Down),
+                    };
+                    child.allocate(place, typesetter);
                 }
             }
         }
     }
+}
+
+struct Lines {
+    least: Vec<f32>,
+    natural: Vec<f32>,
+    expand: Vec<bool>,
+}
+
+impl Lines {
+    fn share(&self, room: f32, spacing: f32, homogeneous: bool) -> Vec<f32> {
+        let count = self.least.len();
+        let free = (room - spacing * count.saturating_sub(1) as f32).max(0.0);
+        if homogeneous {
+            return vec![free / count as f32; count];
+        }
+        let measures: Vec<(f32, f32)> = self
+            .least
+            .iter()
+            .copied()
+            .zip(self.natural.iter().copied())
+            .collect();
+        share(free, &measures, &self.expand)
+    }
+}
+
+/// Room `free` shared among things measured as `measures`: each its least,
+/// then what is left shared toward each natural size, none given more
+/// than it lacks, then the rest shared by those that `expand`.
+fn share(free: f32, measures: &[(f32, f32)], expand: &[bool]) -> Vec<f32> {
+    let count = measures.len();
+    let mut sizes: Vec<f32> = measures.iter().map(|&(least, _)| least).collect();
+    let mut extra = (free - sizes.iter().sum::<f32>()).max(0.0);
+    let gap = |at: usize| measures[at].1 - measures[at].0;
+    let mut nearest: Vec<usize> = (0..count).collect();
+    nearest.sort_by(|&a, &b| gap(a).total_cmp(&gap(b)).then(a.cmp(&b)));
+    for (given, &at) in nearest.iter().enumerate() {
+        let share = (extra / (count - given) as f32).min(gap(at));
+        sizes[at] += share;
+        extra -= share;
+    }
+    let expanding = expand.iter().filter(|&&expand| expand).count();
+    if expanding > 0 && extra > 0.0 {
+        let share = extra / expanding as f32;
+        for (size, _) in sizes.iter_mut().zip(expand).filter(|(_, expand)| **expand) {
+            *size += share;
+        }
+    }
+    sizes
+}
+
+/// Where each of `sizes` starts and ends, `spacing` between them, rounded
+/// as they add up so that they meet on whole pixels with nothing lost
+/// between them.
+fn edges(sizes: &[f32], spacing: f32) -> Vec<(f32, f32)> {
+    let mut at = 0.0;
+    sizes
+        .iter()
+        .map(|size| {
+            let edge = (f32::round(at), f32::round(at + size));
+            at += size + spacing;
+            edge
+        })
+        .collect()
+}
+
+fn spanned(edges: &[(f32, f32)], cell: Cell, axis: Axis) -> f32 {
+    let (first, span) = (cell.at[index(axis)], cell.span[index(axis)]);
+    edges[first + span - 1].1 - edges[first].0
+}
+
+fn largest((a, b): (f32, f32), (c, d): (f32, f32)) -> (f32, f32) {
+    (a.max(c), b.max(d))
 }
 
 /// Where something aligned `align` starts in room `spare` larger than it.
@@ -315,7 +463,7 @@ mod tests {
 
     use crate::{
         tree::{Node, Place},
-        view::{Align, Axis, Sides, column, empty, label, overlay, row},
+        view::{Align, Axis, Sides, column, empty, grid, label, overlay, row, stack},
     };
 
     fn laid_out(view: crate::View<()>, width: f32, height: f32) -> Node<()> {
@@ -431,6 +579,89 @@ mod tests {
             100.0,
         );
         assert_eq!(places(&node), [(45.0, 75.0, 10.0, 20.0)]);
+    }
+
+    #[test]
+    fn a_cell_spanning_columns_widens_them_all_alike() {
+        let mut node = laid_out(
+            grid([
+                empty().least(30.0, 10.0).cell(0, 0, 1, 1),
+                empty().least(10.0, 10.0).cell(1, 0, 1, 1),
+                empty().least(100.0, 10.0).cell(0, 1, 2, 1),
+            ]),
+            100.0,
+            20.0,
+        );
+        assert_eq!(
+            places(&node),
+            [
+                (0.0, 0.0, 60.0, 10.0),
+                (60.0, 0.0, 40.0, 10.0),
+                (0.0, 10.0, 100.0, 10.0)
+            ]
+        );
+        let measure = node.measure(Axis::Across, None, &mut Typesetter::default());
+        assert_eq!(measure, (100.0, 100.0));
+    }
+
+    #[test]
+    fn a_homogeneous_grid_spans_whole_columns_and_the_spacing_between() {
+        let node = laid_out(
+            grid([
+                empty().least(10.0, 10.0).cell(0, 0, 1, 1),
+                empty().least(10.0, 10.0).cell(1, 0, 3, 1),
+            ])
+            .homogeneous()
+            .spacing(2.0),
+            46.0,
+            10.0,
+        );
+        assert_eq!(
+            places(&node),
+            [(0.0, 0.0, 10.0, 10.0), (12.0, 0.0, 34.0, 10.0)]
+        );
+    }
+
+    #[test]
+    fn a_homogeneous_grid_shares_its_room_alike_whatever_its_cells_take() {
+        let node = laid_out(
+            grid([
+                empty().least(10.0, 10.0).cell(0, 0, 1, 1),
+                empty().least(30.0, 10.0).cell(1, 0, 1, 1),
+                empty().least(10.0, 10.0).cell(0, 1, 2, 1),
+            ])
+            .grid_homogeneous(true, true),
+            100.0,
+            40.0,
+        );
+        assert_eq!(
+            places(&node),
+            [
+                (0.0, 0.0, 50.0, 20.0),
+                (50.0, 0.0, 50.0, 20.0),
+                (0.0, 20.0, 100.0, 20.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_stack_takes_the_room_of_its_largest_view() {
+        let mut node = Node::<()>::new(stack(
+            1,
+            [
+                empty().key(1).least(10.0, 40.0),
+                empty().key(2).least(30.0, 20.0),
+            ],
+        ));
+        let mut typesetter = Typesetter::default();
+        assert_eq!(
+            node.measure(Axis::Across, None, &mut typesetter),
+            (30.0, 30.0)
+        );
+        assert_eq!(
+            node.measure(Axis::Down, None, &mut typesetter),
+            (40.0, 40.0)
+        );
     }
 
     #[test]

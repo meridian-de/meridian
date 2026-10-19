@@ -5,7 +5,7 @@
 use meridian_canvas::{NodeData, NodeId};
 use meridian_text::{Font, Set};
 
-use crate::view::{Axis, Key, Kind, Label, Layout, Look, View};
+use crate::view::{Axis, Icon, Key, Kind, Label, Layout, Look, View};
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Place {
@@ -28,8 +28,65 @@ pub(crate) enum Shown {
         homogeneous: bool,
     },
     Overlay,
+    Grid {
+        spacing: [f32; 2],
+        homogeneous: [bool; 2],
+    },
+    Stack(Key),
     Label(Box<Text>),
+    Icon(Icon),
     Empty,
+}
+
+impl Shown {
+    pub(crate) fn shows<M>(&self, child: &Node<M>) -> bool {
+        match self {
+            Self::Stack(key) => child.key == Some(*key),
+            _ => true,
+        }
+    }
+
+    fn lays_out_as(&self, other: &Self) -> bool {
+        let bits = |values: &[f32]| {
+            values
+                .iter()
+                .map(|value| value.to_bits())
+                .collect::<Vec<_>>()
+        };
+        match (self, other) {
+            (
+                Self::Boxed {
+                    axis,
+                    spacing,
+                    homogeneous,
+                },
+                Self::Boxed {
+                    axis: other_axis,
+                    spacing: other_spacing,
+                    homogeneous: other_homogeneous,
+                },
+            ) => {
+                axis == other_axis
+                    && spacing.to_bits() == other_spacing.to_bits()
+                    && homogeneous == other_homogeneous
+            }
+            (
+                Self::Grid {
+                    spacing,
+                    homogeneous,
+                },
+                Self::Grid {
+                    spacing: other_spacing,
+                    homogeneous: other_homogeneous,
+                },
+            ) => bits(spacing) == bits(other_spacing) && homogeneous == other_homogeneous,
+            (Self::Icon(icon), Self::Icon(other)) => icon.size.to_bits() == other.size.to_bits(),
+            (Self::Overlay, Self::Overlay)
+            | (Self::Stack(_), Self::Stack(_))
+            | (Self::Empty, Self::Empty) => true,
+            _ => false,
+        }
+    }
 }
 
 pub(crate) struct Text {
@@ -42,6 +99,8 @@ pub(crate) struct Text {
 #[derive(Default)]
 pub(crate) struct Sent {
     pub(crate) group: Option<(NodeId, NodeData)>,
+    pub(crate) shadow: Option<(NodeId, NodeData)>,
+    pub(crate) glass: Option<(NodeId, NodeData)>,
     pub(crate) background: Option<(NodeId, NodeData)>,
     pub(crate) content: Vec<(NodeId, NodeData)>,
     pub(crate) children: Vec<NodeId>,
@@ -75,6 +134,9 @@ fn sort<M>(kind: &Kind<M>) -> u8 {
         Kind::Overlay(_) => 1,
         Kind::Label(_) => 2,
         Kind::Empty => 3,
+        Kind::Grid(_) => 4,
+        Kind::Stack(..) => 5,
+        Kind::Icon(_) => 6,
     }
 }
 
@@ -85,6 +147,9 @@ impl<M> Node<M> {
             Shown::Overlay => 1,
             Shown::Label(_) => 2,
             Shown::Empty => 3,
+            Shown::Grid { .. } => 4,
+            Shown::Stack(_) => 5,
+            Shown::Icon(_) => 6,
         }
     }
 
@@ -122,24 +187,10 @@ impl<M> Node<M> {
                 }
                 changed |= reset;
             }
-            (
-                Shown::Boxed {
-                    axis,
-                    spacing,
-                    homogeneous,
-                },
-                Shown::Boxed {
-                    axis: new_axis,
-                    spacing: new_spacing,
-                    homogeneous: new_homogeneous,
-                },
-            ) => {
-                changed |= *axis != new_axis
-                    || spacing.to_bits() != new_spacing.to_bits()
-                    || *homogeneous != new_homogeneous;
-                (*axis, *spacing, *homogeneous) = (new_axis, new_spacing, new_homogeneous);
+            (shown, new) => {
+                changed |= !shown.lays_out_as(&new);
+                *shown = new;
             }
-            (_, shown) => self.shown = shown,
         }
         changed |= self.update_children(children, gone);
         if changed {
@@ -196,6 +247,15 @@ fn split<M>(kind: Kind<M>) -> (Shown, Vec<View<M>>) {
             boxed.children,
         ),
         Kind::Overlay(children) => (Shown::Overlay, children),
+        Kind::Grid(grid) => (
+            Shown::Grid {
+                spacing: grid.spacing,
+                homogeneous: grid.homogeneous,
+            },
+            grid.children,
+        ),
+        Kind::Stack(shown, children) => (Shown::Stack(shown), children),
+        Kind::Icon(icon) => (Shown::Icon(icon), Vec::new()),
         Kind::Label(label) => (
             Shown::Label(Box::new(Text {
                 font: Font::from_description(&label.font),

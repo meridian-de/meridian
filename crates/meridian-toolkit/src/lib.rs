@@ -15,4 +15,7 @@ pub use app::{App, Component, Surface, layer};
 pub use display::{Display, Error};
 pub use meridian_canvas as canvas;
 pub use surface::{Anchor, KeyboardInteractivity, Layer, LayerOptions, LayerSurface};
-pub use view::{Align, Axis, DEFAULT_FONT, Key, Sides, View, column, empty, label, overlay, row};
+pub use view::{
+    Align, Axis, BoxShadow, DEFAULT_FONT, Glass, Key, Sides, View, column, empty, grid, icon,
+    label, overlay, row, stack,
+};

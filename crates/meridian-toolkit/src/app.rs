@@ -328,6 +328,7 @@ fn pressable<M>(node: &Node<M>, x: f32, y: f32) -> Option<NodeId> {
     let (x, y) = (x - node.place.x, y - node.place.y);
     node.children
         .iter()
+        .filter(|child| node.shown.shows(child))
         .rev()
         .find_map(|child| pressable(child, x, y))
         .or_else(|| {

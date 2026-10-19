@@ -4,7 +4,7 @@
 
 use std::hash::{BuildHasher, Hash};
 
-use meridian_canvas::Color;
+use meridian_canvas::{Color, Contrast, DropShadow, Point};
 
 /// Names a view among its siblings, so that it keeps what it is shown
 /// with while they come and go around it.
@@ -79,6 +79,41 @@ pub(crate) struct Layout {
     pub(crate) align: [Align; 2],
     pub(crate) expand: [bool; 2],
     pub(crate) least: [f32; 2],
+    pub(crate) cell: Cell,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Cell {
+    pub(crate) at: [usize; 2],
+    pub(crate) span: [usize; 2],
+}
+
+impl Default for Cell {
+    fn default() -> Self {
+        Self {
+            at: [0; 2],
+            span: [1; 2],
+        }
+    }
+}
+
+/// What is behind a surface, seen blurred through a view.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Glass {
+    /// From 1, a little blurred, to the most the canvas takes.
+    pub frost: u8,
+    pub contrast: Contrast,
+    pub opacity: f32,
+}
+
+/// A shadow of a view's rounded rectangle, as CSS's box-shadow has it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BoxShadow {
+    pub offset: Point,
+    pub blur: f32,
+    pub spread: f32,
+    pub color: Color,
+    pub inset: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -89,6 +124,11 @@ pub(crate) struct Look {
     pub(crate) radii: [f32; 4],
     pub(crate) border: Option<(f32, Color)>,
     pub(crate) opacity: f32,
+    pub(crate) glass: Option<Glass>,
+    pub(crate) box_shadow: Option<BoxShadow>,
+    pub(crate) drop_shadows: Vec<DropShadow>,
+    pub(crate) clip: bool,
+    pub(crate) offset: Point,
 }
 
 impl Default for Look {
@@ -100,6 +140,11 @@ impl Default for Look {
             radii: [0.0; 4],
             border: None,
             opacity: 1.0,
+            glass: None,
+            box_shadow: None,
+            drop_shadows: Vec::new(),
+            clip: false,
+            offset: Point::default(),
         }
     }
 }
@@ -119,10 +164,26 @@ pub(crate) struct Boxed<M> {
     pub(crate) children: Vec<View<M>>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Icon {
+    pub(crate) name: String,
+    pub(crate) size: f32,
+    pub(crate) color: Color,
+}
+
+pub(crate) struct Grid<M> {
+    pub(crate) spacing: [f32; 2],
+    pub(crate) homogeneous: [bool; 2],
+    pub(crate) children: Vec<View<M>>,
+}
+
 pub(crate) enum Kind<M> {
     Boxed(Boxed<M>),
     Overlay(Vec<View<M>>),
+    Grid(Grid<M>),
+    Stack(Key, Vec<View<M>>),
     Label(Label),
+    Icon(Icon),
     Empty,
 }
 
@@ -135,6 +196,12 @@ pub struct View<M> {
     pub(crate) look: Look,
     pub(crate) on_press: Option<M>,
 }
+
+pub(crate) const SIGNALS: [Color; 3] = [
+    [0.106, 0.522, 0.325, 1.0],
+    [0.612, 0.431, 0.012, 1.0],
+    [0.753, 0.110, 0.157, 1.0],
+];
 
 /// The font views' text is set in when none is given.
 pub const DEFAULT_FONT: &str = "Adwaita Sans 11";
@@ -183,6 +250,30 @@ pub fn label<M>(text: impl Into<String>) -> View<M> {
     }))
 }
 
+/// `children` in a grid, each in the cell it is put in.
+pub fn grid<M>(children: impl IntoIterator<Item = View<M>>) -> View<M> {
+    view(Kind::Grid(Grid {
+        spacing: [0.0; 2],
+        homogeneous: [false; 2],
+        children: children.into_iter().collect(),
+    }))
+}
+
+/// The one of `children` keyed `shown`.
+pub fn stack<M>(shown: impl Hash, children: impl IntoIterator<Item = View<M>>) -> View<M> {
+    view(Kind::Stack(Key::of(shown), children.into_iter().collect()))
+}
+
+/// The icon theme's icon `name`, `size` logical pixels square, a symbolic
+/// one black.
+pub fn icon<M>(name: impl Into<String>, size: f32) -> View<M> {
+    view(Kind::Icon(Icon {
+        name: name.into(),
+        size,
+        color: [0.0, 0.0, 0.0, 1.0],
+    }))
+}
+
 /// Nothing, taking only the room it is given at least.
 pub fn empty<M>() -> View<M> {
     view(Kind::Empty)
@@ -195,21 +286,57 @@ impl<M> View<M> {
         self
     }
 
-    /// Room between a box's children.
+    /// Room between a box's children, or a grid's columns and rows.
     #[must_use]
     pub fn spacing(mut self, spacing: f32) -> Self {
-        if let Kind::Boxed(boxed) = &mut self.kind {
-            boxed.spacing = spacing;
+        match &mut self.kind {
+            Kind::Boxed(boxed) => boxed.spacing = spacing,
+            Kind::Grid(grid) => grid.spacing = [spacing; 2],
+            _ => {}
         }
         self
     }
 
-    /// A box's children each as large as the largest along it.
+    /// Room between a grid's columns, and between its rows.
+    #[must_use]
+    pub fn grid_spacing(mut self, columns: f32, rows: f32) -> Self {
+        if let Kind::Grid(grid) = &mut self.kind {
+            grid.spacing = [columns, rows];
+        }
+        self
+    }
+
+    /// A box's children each as large as the largest along it; a grid's
+    /// columns each as wide as the widest, and its rows as tall as the
+    /// tallest.
     #[must_use]
     pub fn homogeneous(mut self) -> Self {
-        if let Kind::Boxed(boxed) = &mut self.kind {
-            boxed.homogeneous = true;
+        match &mut self.kind {
+            Kind::Boxed(boxed) => boxed.homogeneous = true,
+            Kind::Grid(grid) => grid.homogeneous = [true; 2],
+            _ => {}
         }
+        self
+    }
+
+    /// A grid's columns each as wide as the widest, or its rows each as
+    /// tall as the tallest.
+    #[must_use]
+    pub fn grid_homogeneous(mut self, columns: bool, rows: bool) -> Self {
+        if let Kind::Grid(grid) = &mut self.kind {
+            grid.homogeneous = [columns, rows];
+        }
+        self
+    }
+
+    /// Puts it in a grid at `column` and `row`, spanning `columns` and
+    /// `rows`.
+    #[must_use]
+    pub fn cell(mut self, column: usize, row: usize, columns: usize, rows: usize) -> Self {
+        self.layout.cell = Cell {
+            at: [column, row],
+            span: [columns.max(1), rows.max(1)],
+        };
         self
     }
 
@@ -286,6 +413,42 @@ impl<M> View<M> {
         self
     }
 
+    /// Glass under its fill.
+    #[must_use]
+    pub fn glass(mut self, glass: Glass) -> Self {
+        self.look.glass = Some(glass);
+        self
+    }
+
+    /// A shadow of its rounded rectangle, under all it draws.
+    #[must_use]
+    pub fn box_shadow(mut self, shadow: BoxShadow) -> Self {
+        self.look.box_shadow = Some(shadow);
+        self
+    }
+
+    /// A shadow of the shape of all it draws, under it.
+    #[must_use]
+    pub fn drop_shadow(mut self, shadow: DropShadow) -> Self {
+        self.look.drop_shadows.push(shadow);
+        self
+    }
+
+    /// Cuts what is in it to its rounded rectangle.
+    #[must_use]
+    pub fn clip(mut self) -> Self {
+        self.look.clip = true;
+        self
+    }
+
+    /// Draws it `x` across and `y` down from where it is laid out, taking
+    /// the room it took there.
+    #[must_use]
+    pub fn offset(mut self, x: f32, y: f32) -> Self {
+        self.look.offset = Point { x, y };
+        self
+    }
+
     /// A label's font, as the session's settings describe fonts.
     #[must_use]
     pub fn font(mut self, font: impl Into<String>) -> Self {
@@ -295,11 +458,13 @@ impl<M> View<M> {
         self
     }
 
-    /// A label's color.
+    /// A label's color, or a symbolic icon's.
     #[must_use]
     pub fn color(mut self, color: Color) -> Self {
-        if let Kind::Label(label) = &mut self.kind {
-            label.color = color;
+        match &mut self.kind {
+            Kind::Label(label) => label.color = color,
+            Kind::Icon(icon) => icon.color = color,
+            _ => {}
         }
         self
     }

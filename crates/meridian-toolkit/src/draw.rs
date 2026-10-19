@@ -5,13 +5,14 @@
 use std::{num::NonZeroU32, path::Path};
 
 use meridian_canvas::{
-    Border, Edit, FontId, Glyph, Group, NodeData, NodeId, Point, Rect, Rectangle, Text,
+    Border, Clip, Edit, FontId, Glass, Glyph, Group, Icon, NodeData, NodeId, Point, Rect,
+    Rectangle, Shadow, Text,
 };
 use meridian_text::Typesetter;
 
 use crate::{
     tree::{self, Node, Place, Shown, Touched},
-    view::Look,
+    view::{self, Look},
 };
 
 pub(crate) trait Fonts {
@@ -44,6 +45,13 @@ pub(crate) struct Drawing<'a> {
 
 impl Drawing<'_> {
     fn send(&mut self, slot: &mut Slot, data: NodeData) -> NodeId {
+        if let Some((id, sent)) = slot
+            && std::mem::discriminant(sent) != std::mem::discriminant(&data)
+        {
+            let id = *id;
+            *slot = None;
+            self.destroy(id);
+        }
         match slot {
             Some((id, sent)) if *sent == data => *id,
             Some((id, sent)) => {
@@ -71,29 +79,88 @@ impl Drawing<'_> {
         self.ids.free.push(id);
     }
 
-    pub(crate) fn node<M>(&mut self, node: &mut Node<M>) -> NodeId {
-        let group = NodeData::Group(Group {
-            translation: Point {
-                x: node.place.x,
-                y: node.place.y,
-            },
-            opacity: node.look.opacity,
-            ..Group::default()
-        });
-        let group = self.send(&mut node.sent.group, group);
-        let mut children = Vec::new();
-        match background(&node.look, node.touched, node.place) {
-            Some(rectangle) => {
-                children.push(self.send(&mut node.sent.background, NodeData::Rectangle(rectangle)));
-            }
+    fn send_some(&mut self, slot: &mut Slot, data: Option<NodeData>, ids: &mut Vec<NodeId>) {
+        match data {
+            Some(data) => ids.push(self.send(slot, data)),
             None => {
-                if let Some((id, _)) = node.sent.background.take() {
+                if let Some((id, _)) = slot.take() {
                     self.destroy(id);
                 }
             }
         }
+    }
+
+    pub(crate) fn node<M>(&mut self, node: &mut Node<M>) -> NodeId {
+        let (look, place) = (&node.look, node.place);
+        let whole = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: place.width,
+            height: place.height,
+        };
+        let group = NodeData::Group(Group {
+            translation: Point {
+                x: place.x + look.offset.x,
+                y: place.y + look.offset.y,
+            },
+            opacity: look.opacity,
+            clip: look.clip.then_some(Clip {
+                rect: whole,
+                radii: look.radii,
+            }),
+            shadows: look.drop_shadows.clone(),
+            ..Group::default()
+        });
+        let group = self.send(&mut node.sent.group, group);
+        let shadow = look.box_shadow.map(|shadow| {
+            NodeData::Shadow(Shadow {
+                rect: whole,
+                radii: look.radii,
+                offset: shadow.offset,
+                blur: shadow.blur,
+                spread: shadow.spread,
+                color: shadow.color,
+                inset: shadow.inset,
+            })
+        });
+        let glass = look.glass.map(|glass| {
+            NodeData::Glass(Glass {
+                rect: whole,
+                radii: look.radii,
+                opacity: glass.opacity,
+                contrast: glass.contrast,
+                frost: glass.frost,
+            })
+        });
+        let background = background(look, node.touched, place).map(NodeData::Rectangle);
+        // An inset shadow goes over the fill, as CSS draws it.
+        let inset = look.box_shadow.is_some_and(|shadow| shadow.inset);
+        let mut children = Vec::new();
+        if !inset {
+            self.send_some(&mut node.sent.shadow, shadow.clone(), &mut children);
+        }
+        self.send_some(&mut node.sent.glass, glass, &mut children);
+        self.send_some(&mut node.sent.background, background, &mut children);
+        if inset {
+            self.send_some(&mut node.sent.shadow, shadow, &mut children);
+        }
         let content = match &node.shown {
-            Shown::Label(text) => self.text(text, node.place),
+            Shown::Label(text) => self.text(text, place),
+            Shown::Icon(icon) => vec![NodeData::Icon(Icon {
+                rect: Rect {
+                    x: ((place.width - icon.size) / 2.0).floor(),
+                    y: ((place.height - icon.size) / 2.0).floor(),
+                    width: icon.size,
+                    height: icon.size,
+                },
+                name: icon.name.clone(),
+                palette: [
+                    icon.color,
+                    view::SIGNALS[0],
+                    view::SIGNALS[1],
+                    view::SIGNALS[2],
+                ],
+            })],
             _ => Vec::new(),
         };
         let mut sent = std::mem::take(&mut node.sent.content).into_iter();
@@ -105,7 +172,12 @@ impl Drawing<'_> {
         for (id, _) in sent {
             self.destroy(id);
         }
-        for child in &mut node.children {
+        let Node {
+            shown,
+            children: nodes,
+            ..
+        } = node;
+        for child in nodes.iter_mut().filter(|child| shown.shows(child)) {
             children.push(self.node(child));
         }
         if node.sent.children != children {
@@ -121,11 +193,18 @@ impl Drawing<'_> {
     pub(crate) fn forget<M>(&mut self, node: Node<M>) {
         let tree::Sent {
             group,
+            shadow,
+            glass,
             background,
             content,
             ..
         } = node.sent;
-        for (id, _) in group.into_iter().chain(background).chain(content) {
+        let own = group
+            .into_iter()
+            .chain(shadow)
+            .chain(glass)
+            .chain(background);
+        for (id, _) in own.chain(content) {
             self.destroy(id);
         }
         for child in node.children {
@@ -200,13 +279,13 @@ fn background(look: &Look, touched: Touched, place: Place) -> Option<Rectangle> 
 mod tests {
     use std::path::Path;
 
-    use meridian_canvas::{Edit, FontId, NodeData, NodeId};
+    use meridian_canvas::{Contrast, Edit, FontId, NodeData, NodeId, Point};
     use meridian_text::Typesetter;
 
     use super::{Drawing, Fonts, Ids};
     use crate::{
         tree::{Node, Place},
-        view::{View, column, empty, label},
+        view::{BoxShadow, Glass, View, column, empty, icon, label, stack},
     };
 
     struct Named(Vec<std::path::PathBuf>);
@@ -292,6 +371,122 @@ mod tests {
         assert_eq!(text.font, FontId(7));
         assert_eq!(text.glyphs.len(), 4);
         assert!(canvas.fonts.0.iter().all(|path| path.is_absolute()));
+    }
+
+    fn root_children(canvas: &Canvas, edits: &[Edit]) -> Vec<&'static str> {
+        let root = canvas.root.sent.group.as_ref().unwrap().0;
+        let children = edits
+            .iter()
+            .find_map(|edit| match edit {
+                Edit::Children { group, children } if *group == root => Some(children),
+                _ => None,
+            })
+            .expect("the root's children");
+        children
+            .iter()
+            .map(|child| {
+                let node = edits.iter().find_map(|edit| match edit {
+                    Edit::Node { id, node } if id == child => Some(node),
+                    _ => None,
+                });
+                match node {
+                    Some(NodeData::Group(_)) => "group",
+                    Some(NodeData::Shadow(_)) => "shadow",
+                    Some(NodeData::Glass(_)) => "glass",
+                    Some(NodeData::Rectangle(_)) => "rectangle",
+                    Some(NodeData::Icon(_)) => "icon",
+                    Some(NodeData::Text(_)) => "text",
+                    _ => "other",
+                }
+            })
+            .collect()
+    }
+
+    fn looked(inset: bool) -> View<()> {
+        empty()
+            .glass(Glass {
+                frost: 3,
+                contrast: Contrast::None,
+                opacity: 1.0,
+            })
+            .box_shadow(BoxShadow {
+                offset: Point { x: 0.0, y: 2.0 },
+                blur: 8.0,
+                spread: 0.0,
+                color: [0.0, 0.0, 0.0, 0.3],
+                inset,
+            })
+            .fill([1.0, 1.0, 1.0, 0.5])
+    }
+
+    #[test]
+    fn a_shadow_goes_under_the_glass_and_an_inset_one_over_the_fill() {
+        let mut canvas = Canvas::new(looked(false));
+        let edits = canvas.draw(None);
+        assert_eq!(
+            root_children(&canvas, &edits),
+            ["shadow", "glass", "rectangle"]
+        );
+        let mut canvas = Canvas::new(looked(true));
+        let edits = canvas.draw(None);
+        assert_eq!(
+            root_children(&canvas, &edits),
+            ["glass", "rectangle", "shadow"]
+        );
+    }
+
+    #[test]
+    fn an_icon_is_centred_in_its_place() {
+        let mut canvas = Canvas::new(icon("go-next-symbolic", 16.0));
+        let edits = canvas.draw(None);
+        let rect = edits.iter().find_map(|edit| match edit {
+            Edit::Node {
+                node: NodeData::Icon(icon),
+                ..
+            } => Some(icon.rect),
+            _ => None,
+        });
+        let rect = rect.expect("an icon node");
+        assert_eq!(
+            (rect.x, rect.y, rect.width, rect.height),
+            (92.0, 42.0, 16.0, 16.0)
+        );
+    }
+
+    #[test]
+    fn a_stack_draws_only_the_view_it_shows_and_keeps_the_others() {
+        let pages = |shown| {
+            stack(
+                shown,
+                [
+                    empty().key(1).fill([1.0, 0.0, 0.0, 1.0]),
+                    empty().key(2).fill([0.0, 0.0, 1.0, 1.0]),
+                ],
+            )
+        };
+        let mut canvas = Canvas::new(pages(2));
+        let edits = canvas.draw(None);
+        assert_eq!(root_children(&canvas, &edits), ["group"]);
+        let second = canvas.root.children[1].sent.group.as_ref().unwrap().0;
+        assert!(canvas.root.children[0].sent.group.is_none());
+        let edits = canvas.draw(Some(pages(1)));
+        assert!(
+            !edits.iter().any(|edit| matches!(edit, Edit::Destroy(_))),
+            "{edits:?}"
+        );
+        let first = canvas.root.children[0].sent.group.as_ref().unwrap().0;
+        assert!(
+            edits.iter().any(|edit| matches!(edit,
+                Edit::Children { children, .. } if *children == [first])),
+            "{edits:?}"
+        );
+        let edits = canvas.draw(Some(pages(2)));
+        assert!(
+            edits.iter().any(|edit| matches!(edit,
+                Edit::Children { children, .. } if *children == [second])),
+            "{edits:?}"
+        );
+        assert_eq!(edits.len(), 1, "{edits:?}");
     }
 
     #[test]

@@ -1,6 +1,7 @@
 use meridian_testing::{Fake, Session, wait_until};
 use meridian_toolkit::{
-    Anchor, App, Component, Display, Layer, LayerOptions, Surface, label, layer, row,
+    Anchor, App, Component, Display, Layer, LayerOptions, Surface, empty, grid, label, layer, row,
+    stack,
 };
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -96,6 +97,75 @@ fn a_view_pressed_tells_its_component() {
 
             compositor.tap_touch(50, 20);
             run_until("tapped", || app.with(|counter| counter.presses) == 2);
+        })
+        .unwrap();
+}
+
+struct Pages {
+    shown: u8,
+    turned: u32,
+}
+
+impl Component for Pages {
+    type Message = u8;
+
+    fn update(&mut self, page: u8) {
+        self.shown = page;
+        self.turned += 1;
+    }
+
+    fn view(&self) -> Vec<Surface<u8>> {
+        vec![layer(
+            "pages",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            grid([
+                stack(
+                    self.shown,
+                    [
+                        empty().key(1u8).least(100.0, 40.0).fill(RED).on_press(2),
+                        empty().key(2u8).least(100.0, 40.0).fill(BLUE),
+                    ],
+                )
+                .cell(0, 0, 2, 1),
+                empty().least(50.0, 50.0).fill(WHITE).cell(0, 1, 1, 1),
+                empty().least(50.0, 50.0).fill(GREEN).cell(1, 1, 1, 1),
+            ]),
+        )]
+    }
+}
+
+#[test]
+fn a_stack_shows_and_takes_presses_for_one_view() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(
+                &display,
+                Pages {
+                    shown: 1,
+                    turned: 0,
+                },
+            );
+            let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
+            run_until("the first page", || {
+                shows(50, 20, [0xFF, 0, 0])
+                    && shows(25, 65, [0xFF; 3])
+                    && shows(75, 65, [0, 0xFF, 0])
+            });
+            compositor.click(50, 20);
+            run_until("the second page", || shows(50, 20, [0, 0, 0xFF]));
+            compositor.click(50, 20);
+            display.roundtrip();
+            run_until("still the second page", || shows(50, 20, [0, 0, 0xFF]));
+            assert_eq!(app.with(|pages| pages.turned), 1);
         })
         .unwrap();
 }
