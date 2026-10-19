@@ -33,10 +33,10 @@ pub const MOST_CLIPS: usize = 4;
 /// The most stops a brush's color line has, as the fill shader holds.
 pub const MOST_STOPS: usize = 32;
 /// The largest a color glyph is a side, in pixels.
-const LARGEST: i32 = 8192;
+pub(super) const LARGEST: i32 = 8192;
 /// Clear pixels round each glyph, so that none is sampled from beside
 /// another.
-const PADDING: i32 = 1;
+pub(super) const PADDING: i32 = 1;
 const FOREGROUND: u16 = 0xffff;
 
 /// Points from where they are described to where they are drawn: across
@@ -1067,7 +1067,7 @@ fn elements(ops: &[Op], clips: &Texture, below: Option<&Texture>) -> Vec<Element
         .collect()
 }
 
-fn drawn_into(
+pub(super) fn drawn_into(
     renderer: &mut Renderer,
     target: &Texture,
     places: &[Rectangle<i32, Physical>],

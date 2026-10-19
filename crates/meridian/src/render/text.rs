@@ -21,6 +21,7 @@ use super::{
     color_glyphs::{self, Painted},
     raster::{Outline, Rasterizer, Rule, Shape, extent},
     shelves::Shelves,
+    strikes::{self, Strike},
 };
 use crate::{
     fonts::Face,
@@ -137,6 +138,7 @@ struct Atlas {
     hinters: HashMap<(u64, u32), (Option<HintingInstance>, u64)>,
     pending: Vec<Pending>,
     painted: Vec<(Painted, Slot)>,
+    struck: Vec<(Strike, Slot)>,
 }
 
 impl std::fmt::Debug for Atlas {
@@ -162,6 +164,7 @@ impl Glyphs {
             atlas.pages.clear();
             atlas.pending.clear();
             atlas.painted.clear();
+            atlas.struck.clear();
         }
         atlas.generation += 1;
         let kept = atlas.generation - 1;
@@ -258,6 +261,7 @@ impl Glyphs {
                         at: slot.1,
                     }),
                     Made::Painted(painted) => atlas.painted.push((painted, slot)),
+                    Made::Strike(strike) => atlas.struck.push((strike, slot)),
                 }
                 if let Some(entry) = atlas.entries.get_mut(&key) {
                     entry.slot = Some(slot);
@@ -339,14 +343,23 @@ impl Glyphs {
             })
             .collect();
         if let Err(error) = color_glyphs::draw(renderer, rasterizer, &jobs) {
-            let drawn_into: Vec<u64> = painted.iter().map(|(_, (page, _))| *page).collect();
-            while let Some(at) = atlas
-                .pages
-                .iter()
-                .position(|page| drawn_into.contains(&page.id))
-            {
-                atlas.drop_page(at);
-            }
+            atlas.drop_pages(painted.iter().map(|(_, (page, _))| *page));
+            failed.get_or_insert(error);
+        }
+        let struck = std::mem::take(&mut atlas.struck);
+        let jobs: Vec<_> = struck
+            .iter()
+            .filter_map(|(strike, (page, at))| {
+                let page = atlas.pages.iter().find(|kept| kept.id == *page)?;
+                Some(strikes::Job {
+                    strike,
+                    target: &page.texture,
+                    at: *at,
+                })
+            })
+            .collect();
+        if let Err(error) = strikes::draw(renderer, &jobs) {
+            atlas.drop_pages(struck.iter().map(|(_, (page, _))| *page));
             failed.get_or_insert(error);
         }
         failed.map_or(Ok(()), Err)
@@ -356,6 +369,7 @@ impl Glyphs {
 enum Made {
     Outline(Outlined),
     Painted(Painted),
+    Strike(Strike),
 }
 
 impl Atlas {
@@ -379,6 +393,7 @@ impl Atlas {
         let made = self.made(run, key);
         let (bounds, color) = match &made {
             Some(Made::Outline((bounds, _))) => (Some(*bounds), None),
+            Some(Made::Strike(strike)) => (Some(strike.bounds), Some(Tinted::No)),
             Some(Made::Painted(painted)) => (
                 Some(painted.bounds),
                 Some(if painted.foreground {
@@ -404,19 +419,22 @@ impl Atlas {
     }
 
     /// What the glyph `key` of `run` is drawn from: its paint where it is
-    /// a color glyph, its outline otherwise; none for a glyph that draws
-    /// nothing.
+    /// a color glyph, its picture where the face keeps one, its outline
+    /// otherwise; none for a glyph that draws nothing.
     fn made(&mut self, run: Run<'_>, key: Key) -> Option<Made> {
-        if color_glyphs::colored(run.face, key.glyph) {
-            let drawing = color_glyphs::Drawing {
-                ppem: key.ppem as f32 / 64.0,
-                stretch: key.stretch as f32 / 256.0,
-                shift: f32::from(key.step) / SUBPIXELS as f32,
-                foreground: run.foreground,
-            };
-            if let Some(painted) = color_glyphs::paint(run.face, key.glyph, drawing) {
-                return Some(Made::Painted(painted));
-            }
+        let drawing = color_glyphs::Drawing {
+            ppem: key.ppem as f32 / 64.0,
+            stretch: key.stretch as f32 / 256.0,
+            shift: f32::from(key.step) / SUBPIXELS as f32,
+            foreground: run.foreground,
+        };
+        if color_glyphs::colored(run.face, key.glyph)
+            && let Some(painted) = color_glyphs::paint(run.face, key.glyph, drawing)
+        {
+            return Some(Made::Painted(painted));
+        }
+        if let Some(strike) = strikes::strike(run.face, key.glyph, drawing) {
+            return Some(Made::Strike(strike));
         }
         self.outline(run.face, key).map(Made::Outline)
     }
@@ -548,6 +566,14 @@ impl Atlas {
         for entry in self.entries.values_mut() {
             if entry.slot.is_some_and(|(page, _)| page == id) {
                 entry.slot = None;
+            }
+        }
+    }
+
+    fn drop_pages(&mut self, ids: impl IntoIterator<Item = u64>) {
+        for id in ids {
+            if let Some(at) = self.pages.iter().position(|page| page.id == id) {
+                self.drop_page(at);
             }
         }
     }
@@ -752,6 +778,51 @@ mod tests {
         assert_eq!(glyphs.0.borrow().pages.len(), 1);
         glyphs.prepare(Hinting::None);
         assert!(glyphs.0.borrow().pages.is_empty());
+    }
+
+    #[test]
+    fn a_glyph_kept_as_a_picture_is_drawn_into_a_page_of_colour() {
+        use super::strikes::tests::{FONTS, face, square};
+
+        let mut gpu = Gpu::any().expect("a GPU");
+        let glyphs = Glyphs::default();
+        glyphs.prepare(Hinting::Slight);
+        let face = Arc::new(face(FONTS[0]));
+        let run = Run {
+            face: &face,
+            ppem: 32.0,
+            stretch: 1.0,
+            foreground: [0.0, 0.0, 0.0, 1.0],
+        };
+        let (placed, large) = glyphs
+            .place(
+                &mut gpu.renderer,
+                run,
+                [(square(&face), Point::from((10.0, 40.0)))],
+                Rectangle::from_size((100, 100).into()),
+            )
+            .expect("placed");
+        glyphs
+            .flush(&mut gpu.renderer, &mut Rasterizer::default())
+            .expect("drawn");
+        assert!(large.is_empty());
+        let [glyph] = placed.as_slice() else {
+            panic!("one glyph placed: {placed:?}");
+        };
+        assert!(glyph.color);
+        assert_eq!(glyph.place, Rectangle::new((9, 13).into(), (34, 34).into()));
+        let image = renderer::read(
+            &mut gpu.renderer,
+            &glyph.page,
+            Rectangle::new(glyph.source, glyph.place.size),
+        )
+        .expect("read back");
+        let pixel = |x: i32, y: i32| {
+            let at = ((y * glyph.place.size.w + x) * 4) as usize;
+            &image.pixels[at..at + 4]
+        };
+        assert_eq!(pixel(4, 16), [255, 0, 0, 255]);
+        assert_eq!(pixel(30, 16), [0, 0, 255, 255]);
     }
 
     #[test]
