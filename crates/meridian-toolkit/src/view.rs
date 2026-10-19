@@ -5,6 +5,7 @@
 use std::hash::{BuildHasher, Hash};
 
 use meridian_canvas::{Color, Contrast, DropShadow, Point};
+use meridian_motion::Spring;
 
 /// Names a view among its siblings, so that it keeps what it is shown
 /// with while they come and go around it.
@@ -129,6 +130,7 @@ pub(crate) struct Look {
     pub(crate) drop_shadows: Vec<DropShadow>,
     pub(crate) clip: bool,
     pub(crate) offset: Point,
+    pub(crate) spring: Option<Spring>,
 }
 
 impl Default for Look {
@@ -145,6 +147,7 @@ impl Default for Look {
             drop_shadows: Vec::new(),
             clip: false,
             offset: Point::default(),
+            spring: None,
         }
     }
 }
@@ -177,11 +180,17 @@ pub(crate) struct Grid<M> {
     pub(crate) children: Vec<View<M>>,
 }
 
+pub(crate) struct Stack<M> {
+    pub(crate) shown: Key,
+    pub(crate) crossfade: Option<Spring>,
+    pub(crate) children: Vec<View<M>>,
+}
+
 pub(crate) enum Kind<M> {
     Boxed(Boxed<M>),
     Overlay(Vec<View<M>>),
     Grid(Grid<M>),
-    Stack(Key, Vec<View<M>>),
+    Stack(Stack<M>),
     Label(Label),
     Icon(Icon),
     Empty,
@@ -261,7 +270,11 @@ pub fn grid<M>(children: impl IntoIterator<Item = View<M>>) -> View<M> {
 
 /// The one of `children` keyed `shown`.
 pub fn stack<M>(shown: impl Hash, children: impl IntoIterator<Item = View<M>>) -> View<M> {
-    view(Kind::Stack(Key::of(shown), children.into_iter().collect()))
+    view(Kind::Stack(Stack {
+        shown: Key::of(shown),
+        crossfade: None,
+        children: children.into_iter().collect(),
+    }))
 }
 
 /// The icon theme's icon `name`, `size` logical pixels square, a symbolic
@@ -431,6 +444,25 @@ impl<M> View<M> {
     #[must_use]
     pub fn drop_shadow(mut self, shadow: DropShadow) -> Self {
         self.look.drop_shadows.push(shadow);
+        self
+    }
+
+    /// Its place, size, opacity and colors glide to what they change to
+    /// on `spring`, which it fades out on when it is taken away. It
+    /// appears at once.
+    #[must_use]
+    pub fn animate(mut self, spring: Spring) -> Self {
+        self.look.spring = Some(spring);
+        self
+    }
+
+    /// A stack's view fading in on `spring` as the one it replaces fades
+    /// out.
+    #[must_use]
+    pub fn crossfade(mut self, spring: Spring) -> Self {
+        if let Kind::Stack(stack) = &mut self.kind {
+            stack.crossfade = Some(spring);
+        }
         self
     }
 

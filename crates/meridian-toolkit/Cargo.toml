@@ -12,6 +12,7 @@ publish = false
 glib.workspace = true
 glib-unix.workspace = true
 meridian-canvas.workspace = true
+meridian-motion.workspace = true
 meridian-text.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

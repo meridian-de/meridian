@@ -3,6 +3,7 @@
 //! changes only what differs.
 
 use meridian_canvas::{NodeData, NodeId};
+use meridian_motion::Spring;
 use meridian_text::{Font, Set};
 
 use crate::view::{Axis, Icon, Key, Kind, Label, Layout, Look, View};
@@ -32,7 +33,10 @@ pub(crate) enum Shown {
         spacing: [f32; 2],
         homogeneous: [bool; 2],
     },
-    Stack(Key),
+    Stack {
+        shown: Key,
+        crossfade: Option<Spring>,
+    },
     Label(Box<Text>),
     Icon(Icon),
     Empty,
@@ -41,7 +45,7 @@ pub(crate) enum Shown {
 impl Shown {
     pub(crate) fn shows<M>(&self, child: &Node<M>) -> bool {
         match self {
-            Self::Stack(key) => child.key == Some(*key),
+            Self::Stack { shown, .. } => child.key == Some(*shown),
             _ => true,
         }
     }
@@ -82,7 +86,7 @@ impl Shown {
             ) => bits(spacing) == bits(other_spacing) && homogeneous == other_homogeneous,
             (Self::Icon(icon), Self::Icon(other)) => icon.size.to_bits() == other.size.to_bits(),
             (Self::Overlay, Self::Overlay)
-            | (Self::Stack(_), Self::Stack(_))
+            | (Self::Stack { .. }, Self::Stack { .. })
             | (Self::Empty, Self::Empty) => true,
             _ => false,
         }
@@ -112,6 +116,13 @@ pub(crate) struct Touched {
     pub(crate) pressed: bool,
 }
 
+pub(crate) struct Departing<M> {
+    pub(crate) at: usize,
+    pub(crate) spring: Spring,
+    pub(crate) node: Node<M>,
+    pub(crate) cookie: Option<u32>,
+}
+
 pub(crate) struct Node<M> {
     pub(crate) key: Option<Key>,
     pub(crate) shown: Shown,
@@ -122,6 +133,8 @@ pub(crate) struct Node<M> {
     pub(crate) place: Place,
     pub(crate) touched: Touched,
     pub(crate) sent: Sent,
+    pub(crate) leaving: Option<u32>,
+    pub(crate) departing: Vec<Departing<M>>,
     /// Its measures since it or what is in it last changed: along which
     /// axis, given how much room the other way, the least and natural
     /// room it takes.
@@ -135,7 +148,7 @@ fn sort<M>(kind: &Kind<M>) -> u8 {
         Kind::Label(_) => 2,
         Kind::Empty => 3,
         Kind::Grid(_) => 4,
-        Kind::Stack(..) => 5,
+        Kind::Stack(_) => 5,
         Kind::Icon(_) => 6,
     }
 }
@@ -148,7 +161,7 @@ impl<M> Node<M> {
             Shown::Label(_) => 2,
             Shown::Empty => 3,
             Shown::Grid { .. } => 4,
-            Shown::Stack(_) => 5,
+            Shown::Stack { .. } => 5,
             Shown::Icon(_) => 6,
         }
     }
@@ -165,6 +178,8 @@ impl<M> Node<M> {
             place: Place::default(),
             touched: Touched::default(),
             sent: Sent::default(),
+            leaving: None,
+            departing: Vec::new(),
             measured: Vec::new(),
         }
     }
@@ -231,8 +246,38 @@ impl<M> Node<M> {
             };
             self.children.push(child);
         }
-        gone.extend(kept.into_iter().flatten());
+        for (at, node) in kept.into_iter().enumerate() {
+            let Some(node) = node else {
+                continue;
+            };
+            match node.look.spring.filter(|_| node.sent.group.is_some()) {
+                Some(spring) => self.departing.push(Departing {
+                    at,
+                    spring,
+                    node,
+                    cookie: None,
+                }),
+                None => gone.push(node),
+            }
+        }
         changed
+    }
+
+    pub(crate) fn settle(&mut self, cookie: u32, gone: &mut Vec<Self>) {
+        let mut at = 0;
+        while at < self.departing.len() {
+            if self.departing[at].cookie == Some(cookie) {
+                gone.push(self.departing.remove(at).node);
+            } else {
+                at += 1;
+            }
+        }
+        for child in &mut self.children {
+            if child.leaving == Some(cookie) {
+                child.leaving = None;
+            }
+            child.settle(cookie, gone);
+        }
     }
 }
 
@@ -254,7 +299,13 @@ fn split<M>(kind: Kind<M>) -> (Shown, Vec<View<M>>) {
             },
             grid.children,
         ),
-        Kind::Stack(shown, children) => (Shown::Stack(shown), children),
+        Kind::Stack(stack) => (
+            Shown::Stack {
+                shown: stack.shown,
+                crossfade: stack.crossfade,
+            },
+            stack.children,
+        ),
         Kind::Icon(icon) => (Shown::Icon(icon), Vec::new()),
         Kind::Label(label) => (
             Shown::Label(Box::new(Text {

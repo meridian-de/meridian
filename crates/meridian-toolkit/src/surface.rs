@@ -62,6 +62,7 @@ pub(crate) struct Told {
     size: Option<(u32, u32)>,
     closed: bool,
     pub(crate) input: Vec<Input>,
+    settled: Vec<u32>,
 }
 
 pub(crate) type Shared = Arc<Mutex<Told>>;
@@ -100,7 +101,10 @@ impl LayerSurface {
         let [top, right, bottom, left] = options.margins;
         layer.set_margin(top, right, bottom, left);
         layer.set_keyboard_interactivity(options.keyboard);
-        let canvas = shared.globals.canvases.get_canvas(&surface, handle, ());
+        let canvas = shared
+            .globals
+            .canvases
+            .get_canvas(&surface, handle, Arc::clone(&told));
         surface.commit();
         display.flush();
         Self {
@@ -129,6 +133,10 @@ impl LayerSurface {
     /// Whether it was configured since it last committed.
     pub(crate) fn configuring(&self) -> bool {
         self.told().configure.is_some()
+    }
+
+    pub(crate) fn take_settled(&self) -> Vec<u32> {
+        std::mem::take(&mut self.told().settled)
     }
 
     pub(crate) fn take_input(&self) -> Vec<Input> {
@@ -206,15 +214,22 @@ impl Dispatch<ZwlrLayerSurfaceV1, Shared> for Heard {
     }
 }
 
-impl Dispatch<MeridianCanvasV1, ()> for Heard {
+impl Dispatch<MeridianCanvasV1, Shared> for Heard {
     fn event(
-        _: &mut Self,
+        heard: &mut Self,
         _: &MeridianCanvasV1,
-        _: meridian_canvas_v1::Event,
-        (): &(),
+        event: meridian_canvas_v1::Event,
+        told: &Shared,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if let meridian_canvas_v1::Event::Settled { cookie } = event {
+            told.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .settled
+                .push(cookie);
+            heard.changed = true;
+        }
     }
 }
 

@@ -136,6 +136,9 @@ impl<C: Component> Running<C> {
     fn render(&self) {
         let state = &mut *self.state.borrow_mut();
         for shown in &mut state.shown {
+            for cookie in shown.surface.take_settled() {
+                shown.root.settle(cookie, &mut shown.gone);
+            }
             for input in shown.surface.take_input() {
                 state.messages.extend(shown.take(input));
             }
@@ -310,7 +313,7 @@ impl<M> Shown<M> {
         for gone in self.gone.drain(..) {
             drawing.forget(gone);
         }
-        let root = drawing.node(&mut self.root);
+        let root = drawing.node(&mut self.root, None).0;
         if self.root_sent != Some(root) {
             edits.push(Edit::Root(Some(root)));
             self.root_sent = Some(root);

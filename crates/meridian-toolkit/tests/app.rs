@@ -1,7 +1,7 @@
 use meridian_testing::{Fake, Session, wait_until};
 use meridian_toolkit::{
-    Anchor, App, Component, Display, Layer, LayerOptions, Surface, empty, grid, label, layer, row,
-    stack,
+    Anchor, App, Component, Display, Layer, LayerOptions, Spring, Surface, empty, grid, label,
+    layer, row, stack,
 };
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -166,6 +166,78 @@ fn a_stack_shows_and_takes_presses_for_one_view() {
             display.roundtrip();
             run_until("still the second page", || shows(50, 20, [0, 0, 0xFF]));
             assert_eq!(app.with(|pages| pages.turned), 1);
+        })
+        .unwrap();
+}
+
+struct Fading {
+    pressed: u32,
+}
+
+impl Component for Fading {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {
+        self.pressed += 1;
+    }
+
+    fn view(&self) -> Vec<Surface<()>> {
+        let mut top = vec![empty().key(1u8).least(50.0, 50.0).fill(WHITE).on_press(())];
+        if self.pressed == 0 {
+            top.push(
+                empty()
+                    .key(2u8)
+                    .least(50.0, 50.0)
+                    .fill(GREEN)
+                    .animate(Spring::QUICK),
+            );
+        }
+        vec![layer(
+            "fading",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                size: (100, 100),
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            grid([
+                row(top).cell(0, 0, 1, 1),
+                stack(
+                    self.pressed.min(1),
+                    [
+                        empty().key(0u32).least(100.0, 50.0).fill(RED),
+                        empty().key(1u32).least(100.0, 50.0).fill(BLUE),
+                    ],
+                )
+                .crossfade(Spring::QUICK)
+                .cell(0, 1, 1, 1),
+            ])
+            .fill([0.0, 0.0, 0.0, 1.0]),
+        )]
+    }
+}
+
+#[test]
+fn views_fade_out_and_crossfade_on_the_compositors_springs() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, Fading { pressed: 0 });
+            let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
+            run_until("shown", || {
+                shows(75, 25, [0, 0xFF, 0]) && shows(50, 75, [0xFF, 0, 0])
+            });
+            compositor.click(25, 25);
+            run_until("faded", || {
+                shows(75, 25, [0, 0, 0]) && shows(50, 75, [0, 0, 0xFF])
+            });
+            compositor.click(25, 25);
+            run_until("pressed again", || app.with(|fading| fading.pressed) == 2);
+            assert!(shows(50, 75, [0, 0, 0xFF]));
         })
         .unwrap();
 }

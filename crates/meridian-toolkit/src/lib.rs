@@ -14,6 +14,7 @@ mod view;
 pub use app::{App, Component, Surface, layer};
 pub use display::{Display, Error};
 pub use meridian_canvas as canvas;
+pub use meridian_motion::Spring;
 pub use surface::{Anchor, KeyboardInteractivity, Layer, LayerOptions, LayerSurface};
 pub use view::{
     Align, Axis, BoxShadow, DEFAULT_FONT, Glass, Key, Sides, View, column, empty, grid, icon,

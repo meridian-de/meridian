@@ -5,9 +5,10 @@
 use std::{num::NonZeroU32, path::Path};
 
 use meridian_canvas::{
-    Border, Clip, Edit, FontId, Glass, Glyph, Group, Icon, NodeData, NodeId, Point, Rect,
-    Rectangle, Shadow, Text,
+    Animation, Border, Channel, Clip, Curve, Edit, FontId, Glass, Glyph, Group, Icon, NodeData,
+    NodeId, Point, Rect, Rectangle, Shadow, Text,
 };
+use meridian_motion::Spring;
 use meridian_text::Typesetter;
 
 use crate::{
@@ -23,6 +24,7 @@ pub(crate) trait Fonts {
 pub(crate) struct Ids {
     last: u32,
     free: Vec<NodeId>,
+    cookie: u32,
 }
 
 impl Ids {
@@ -32,6 +34,35 @@ impl Ids {
             NodeId(NonZeroU32::new(self.last).expect("fewer nodes than ids"))
         })
     }
+
+    fn cookie(&mut self) -> u32 {
+        self.cookie = self.cookie.checked_add(1).unwrap_or(1);
+        self.cookie
+    }
+}
+
+const CHANNELS: [Channel; 5] = [
+    Channel::Translation,
+    Channel::Scale,
+    Channel::Opacity,
+    Channel::Bounds,
+    Channel::Color,
+];
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a spring's response is a second or so"
+)]
+fn curve(spring: Spring) -> Curve {
+    Curve::Spring {
+        response: spring.response as f32,
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Fade {
+    In(Spring),
+    Out(Spring, u32),
 }
 
 type Slot = Option<(NodeId, NodeData)>;
@@ -74,14 +105,66 @@ impl Drawing<'_> {
         }
     }
 
+    fn send_moving(&mut self, slot: &mut Slot, data: NodeData, spring: Option<Spring>) -> NodeId {
+        if let (Some(spring), Some((id, sent))) = (spring, slot.as_mut())
+            && std::mem::discriminant(sent) == std::mem::discriminant(&data)
+        {
+            for channel in CHANNELS {
+                let (Some(was), Some(is)) = (sent.channel(channel), data.channel(channel)) else {
+                    continue;
+                };
+                if was.map(f32::to_bits) != is.map(f32::to_bits) {
+                    self.edits.push(Edit::Animate(Animation {
+                        node: *id,
+                        channel,
+                        target: is,
+                        velocity: None,
+                        curve: curve(spring),
+                        cookie: 0,
+                    }));
+                    // The canvas holds a channel's target, so the node sent
+                    // next keeps it moving.
+                    sent.set_channel(channel, is);
+                }
+            }
+        }
+        self.send(slot, data)
+    }
+
+    fn fade(&mut self, slot: &mut Slot, opacity: f32, spring: Spring, cookie: u32) -> bool {
+        let Some((id, sent)) = slot.as_mut() else {
+            return false;
+        };
+        let target = [opacity, 0.0, 0.0, 0.0];
+        if sent.channel(Channel::Opacity) == Some(target) {
+            return false;
+        }
+        self.edits.push(Edit::Animate(Animation {
+            node: *id,
+            channel: Channel::Opacity,
+            target,
+            velocity: None,
+            curve: curve(spring),
+            cookie,
+        }));
+        sent.set_channel(Channel::Opacity, target);
+        true
+    }
+
     fn destroy(&mut self, id: NodeId) {
         self.edits.push(Edit::Destroy(id));
         self.ids.free.push(id);
     }
 
-    fn send_some(&mut self, slot: &mut Slot, data: Option<NodeData>, ids: &mut Vec<NodeId>) {
+    fn send_some(
+        &mut self,
+        slot: &mut Slot,
+        data: Option<NodeData>,
+        spring: Option<Spring>,
+        ids: &mut Vec<NodeId>,
+    ) {
         match data {
-            Some(data) => ids.push(self.send(slot, data)),
+            Some(data) => ids.push(self.send_moving(slot, data, spring)),
             None => {
                 if let Some((id, _)) = slot.take() {
                     self.destroy(id);
@@ -90,15 +173,17 @@ impl Drawing<'_> {
         }
     }
 
-    pub(crate) fn node<M>(&mut self, node: &mut Node<M>) -> NodeId {
+    pub(crate) fn node<M>(&mut self, node: &mut Node<M>, fade: Option<Fade>) -> (NodeId, bool) {
+        let drawn = node.sent.group.is_some();
         let (look, place) = (&node.look, node.place);
+        let spring = look.spring;
         let whole = Rect {
             x: 0.0,
             y: 0.0,
             width: place.width,
             height: place.height,
         };
-        let group = NodeData::Group(Group {
+        let mut group = NodeData::Group(Group {
             translation: Point {
                 x: place.x + look.offset.x,
                 y: place.y + look.offset.y,
@@ -111,7 +196,45 @@ impl Drawing<'_> {
             shadows: look.drop_shadows.clone(),
             ..Group::default()
         });
-        let group = self.send(&mut node.sent.group, group);
+        let faded = match fade {
+            None => false,
+            Some(Fade::In(fade)) => {
+                if !drawn {
+                    let mut hidden = group.clone();
+                    hidden.set_channel(Channel::Opacity, [0.0; 4]);
+                    self.send(&mut node.sent.group, hidden);
+                }
+                self.fade(&mut node.sent.group, look.opacity, fade, 0)
+            }
+            Some(Fade::Out(fade, cookie)) => {
+                group.set_channel(Channel::Opacity, [0.0; 4]);
+                self.fade(&mut node.sent.group, 0.0, fade, cookie)
+            }
+        };
+        let group = self.send_moving(&mut node.sent.group, group, spring);
+        let mut children = Vec::new();
+        self.own(node, &mut children);
+        let own = children.len();
+        self.children(node, drawn, &mut children);
+        self.departing(node, own, &mut children);
+        if node.sent.children != children {
+            self.edits.push(Edit::Children {
+                group,
+                children: children.clone(),
+            });
+            node.sent.children = children;
+        }
+        (group, faded)
+    }
+
+    fn own<M>(&mut self, node: &mut Node<M>, ids: &mut Vec<NodeId>) {
+        let (look, place, spring) = (&node.look, node.place, node.look.spring);
+        let whole = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: place.width,
+            height: place.height,
+        };
         let shadow = look.box_shadow.map(|shadow| {
             NodeData::Shadow(Shadow {
                 rect: whole,
@@ -135,14 +258,13 @@ impl Drawing<'_> {
         let background = background(look, node.touched, place).map(NodeData::Rectangle);
         // An inset shadow goes over the fill, as CSS draws it.
         let inset = look.box_shadow.is_some_and(|shadow| shadow.inset);
-        let mut children = Vec::new();
         if !inset {
-            self.send_some(&mut node.sent.shadow, shadow.clone(), &mut children);
+            self.send_some(&mut node.sent.shadow, shadow.clone(), spring, ids);
         }
-        self.send_some(&mut node.sent.glass, glass, &mut children);
-        self.send_some(&mut node.sent.background, background, &mut children);
+        self.send_some(&mut node.sent.glass, glass, spring, ids);
+        self.send_some(&mut node.sent.background, background, spring, ids);
         if inset {
-            self.send_some(&mut node.sent.shadow, shadow, &mut children);
+            self.send_some(&mut node.sent.shadow, shadow, spring, ids);
         }
         let content = match &node.shown {
             Shown::Label(text) => self.text(text, place),
@@ -166,28 +288,70 @@ impl Drawing<'_> {
         let mut sent = std::mem::take(&mut node.sent.content).into_iter();
         for data in content {
             let mut slot = sent.next();
-            children.push(self.send(&mut slot, data));
+            ids.push(self.send_moving(&mut slot, data, spring));
             node.sent.content.extend(slot);
         }
         for (id, _) in sent {
             self.destroy(id);
         }
+    }
+
+    fn children<M>(&mut self, node: &mut Node<M>, drawn: bool, ids: &mut Vec<NodeId>) {
+        let crossfade = match node.shown {
+            Shown::Stack { crossfade, .. } => crossfade,
+            _ => None,
+        };
         let Node {
             shown,
-            children: nodes,
+            children,
+            sent,
             ..
         } = node;
-        for child in nodes.iter_mut().filter(|child| shown.shows(child)) {
-            children.push(self.node(child));
+        for child in children {
+            let attached = child
+                .sent
+                .group
+                .as_ref()
+                .is_some_and(|(id, _)| sent.children.contains(id));
+            if shown.shows(child) {
+                // Only a stack drawn before crossfades: what first shows is
+                // there at once.
+                let fade = crossfade
+                    .filter(|_| drawn && (!attached || child.leaving.is_some()))
+                    .map(Fade::In);
+                child.leaving = None;
+                ids.push(self.node(child, fade).0);
+            } else if let Some(crossfade) = crossfade.filter(|_| attached) {
+                let starting = child.leaving.is_none();
+                let cookie = *child.leaving.get_or_insert_with(|| self.ids.cookie());
+                let (id, faded) = self.node(child, Some(Fade::Out(crossfade, cookie)));
+                if starting && !faded {
+                    child.leaving = None;
+                } else {
+                    ids.push(id);
+                }
+            } else {
+                child.leaving = None;
+            }
         }
-        if node.sent.children != children {
-            self.edits.push(Edit::Children {
-                group,
-                children: children.clone(),
-            });
-            node.sent.children = children;
+    }
+
+    fn departing<M>(&mut self, node: &mut Node<M>, own: usize, ids: &mut Vec<NodeId>) {
+        let mut at = 0;
+        while at < node.departing.len() {
+            let departing = &mut node.departing[at];
+            let starting = departing.cookie.is_none();
+            let cookie = *departing.cookie.get_or_insert_with(|| self.ids.cookie());
+            let fade = Fade::Out(departing.spring, cookie);
+            let (id, faded) = self.node(&mut departing.node, Some(fade));
+            if starting && !faded {
+                let gone = node.departing.remove(at);
+                self.forget(gone.node);
+                continue;
+            }
+            ids.insert((own + departing.at).min(ids.len()), id);
+            at += 1;
         }
-        group
     }
 
     pub(crate) fn forget<M>(&mut self, node: Node<M>) {
@@ -207,7 +371,8 @@ impl Drawing<'_> {
         for (id, _) in own.chain(content) {
             self.destroy(id);
         }
-        for child in node.children {
+        let departed = node.departing.into_iter().map(|departing| departing.node);
+        for child in node.children.into_iter().chain(departed) {
             self.forget(child);
         }
     }
@@ -279,7 +444,8 @@ fn background(look: &Look, touched: Touched, place: Place) -> Option<Rectangle> 
 mod tests {
     use std::path::Path;
 
-    use meridian_canvas::{Contrast, Edit, FontId, NodeData, NodeId, Point};
+    use meridian_canvas::{Animation, Channel, Contrast, Edit, FontId, NodeData, NodeId, Point};
+    use meridian_motion::Spring;
     use meridian_text::Typesetter;
 
     use super::{Drawing, Fonts, Ids};
@@ -302,6 +468,7 @@ mod tests {
         fonts: Named,
         ids: Ids,
         root: Node<()>,
+        gone: Vec<Node<()>>,
     }
 
     impl Canvas {
@@ -311,11 +478,16 @@ mod tests {
                 fonts: Named(Vec::new()),
                 ids: Ids::default(),
                 root: Node::new(view),
+                gone: Vec::new(),
             }
         }
 
+        fn settle(&mut self, cookie: u32) {
+            self.root.settle(cookie, &mut self.gone);
+        }
+
         fn draw(&mut self, view: Option<View<()>>) -> Vec<Edit> {
-            let mut gone = Vec::new();
+            let mut gone = std::mem::take(&mut self.gone);
             if let Some(view) = view {
                 self.root.update(view, &mut gone);
             }
@@ -336,7 +508,7 @@ mod tests {
             for node in gone {
                 drawing.forget(node);
             }
-            drawing.node(&mut self.root);
+            drawing.node(&mut self.root, None);
             edits
         }
     }
@@ -487,6 +659,141 @@ mod tests {
             "{edits:?}"
         );
         assert_eq!(edits.len(), 1, "{edits:?}");
+    }
+
+    fn animations(edits: &[Edit]) -> Vec<Animation> {
+        edits
+            .iter()
+            .filter_map(|edit| match edit {
+                Edit::Animate(animation) => Some(*animation),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn group_of(node: &Node<()>) -> NodeId {
+        node.sent.group.as_ref().expect("drawn").0
+    }
+
+    #[test]
+    fn an_animated_view_glides_to_its_new_fill() {
+        let tinted = |color| empty().animate(Spring::QUICK).fill(color);
+        let mut canvas = Canvas::new(tinted([1.0, 0.0, 0.0, 1.0]));
+        assert_eq!(animations(&canvas.draw(None)), []);
+        let edits = canvas.draw(Some(tinted([0.0, 1.0, 0.0, 1.0])));
+        assert!(
+            matches!(
+                &edits[..],
+                [Edit::Animate(Animation {
+                    channel: Channel::Color,
+                    target: [0.0, 1.0, 0.0, 1.0],
+                    cookie: 0,
+                    ..
+                })]
+            ),
+            "{edits:?}"
+        );
+        assert_eq!(canvas.draw(None), []);
+    }
+
+    #[test]
+    fn an_animated_view_taken_away_fades_out_before_it_goes() {
+        let both = || {
+            column([
+                empty()
+                    .key(1)
+                    .least(10.0, 10.0)
+                    .animate(Spring::SWIFT)
+                    .fill([1.0; 4]),
+                empty().key(2).least(10.0, 10.0).fill([1.0; 4]),
+            ])
+        };
+        let mut canvas = Canvas::new(both());
+        canvas.draw(None);
+        let (leaving, staying) = (
+            group_of(&canvas.root.children[0]),
+            group_of(&canvas.root.children[1]),
+        );
+        let edits = canvas.draw(Some(column([empty()
+            .key(2)
+            .least(10.0, 10.0)
+            .fill([1.0; 4])])));
+        let faded = animations(&edits);
+        assert!(
+            matches!(&faded[..], [Animation { node, channel: Channel::Opacity, target: [0.0, ..], cookie, .. }]
+                if *node == leaving && *cookie != 0),
+            "{edits:?}"
+        );
+        assert!(
+            !edits.iter().any(|edit| matches!(edit, Edit::Destroy(_))),
+            "{edits:?}"
+        );
+        assert_eq!(canvas.root.sent.children, [leaving, staying]);
+        assert_eq!(canvas.draw(None), []);
+        canvas.settle(faded[0].cookie);
+        let edits = canvas.draw(None);
+        assert_eq!(
+            edits
+                .iter()
+                .filter(|edit| matches!(edit, Edit::Destroy(_)))
+                .count(),
+            2
+        );
+        assert_eq!(canvas.root.sent.children, [staying]);
+    }
+
+    #[test]
+    fn a_crossfading_stack_fades_one_view_in_as_the_other_fades_out() {
+        let pages = |shown| {
+            stack(
+                shown,
+                [
+                    empty().key(1).fill([1.0, 0.0, 0.0, 1.0]),
+                    empty().key(2).fill([0.0, 0.0, 1.0, 1.0]).opacity(0.5),
+                ],
+            )
+            .crossfade(Spring::SWIFT)
+        };
+        let mut canvas = Canvas::new(pages(1));
+        assert_eq!(animations(&canvas.draw(None)), []);
+        let edits = canvas.draw(Some(pages(2)));
+        let (first, second) = (
+            group_of(&canvas.root.children[0]),
+            group_of(&canvas.root.children[1]),
+        );
+        let created = edits.iter().find_map(|edit| match edit {
+            Edit::Node {
+                id,
+                node: NodeData::Group(group),
+            } if *id == second => Some(group.opacity),
+            _ => None,
+        });
+        assert_eq!(created, Some(0.0));
+        let faded = animations(&edits);
+        let out = faded
+            .iter()
+            .find(|fade| fade.node == first)
+            .expect("the first fading out");
+        let into = faded
+            .iter()
+            .find(|fade| fade.node == second)
+            .expect("the second fading in");
+        assert_eq!((out.target[0], into.target[0], into.cookie), (0.0, 0.5, 0));
+        assert_eq!(canvas.root.sent.children, [first, second]);
+        canvas.settle(out.cookie);
+        let edits = canvas.draw(None);
+        assert!(
+            !edits.iter().any(|edit| matches!(edit, Edit::Destroy(_))),
+            "{edits:?}"
+        );
+        assert_eq!(canvas.root.sent.children, [second]);
+        let edits = canvas.draw(Some(pages(1)));
+        let back = animations(&edits);
+        assert!(
+            back.iter()
+                .any(|fade| fade.node == first && fade.target[0] == 1.0),
+            "{edits:?}"
+        );
     }
 
     #[test]

@@ -57,7 +57,7 @@ impl<M> Node<M> {
             Shown::Empty => (0.0, 0.0),
             Shown::Label(text) => text.measure(axis, typesetter),
             Shown::Icon(icon) => (icon.size, icon.size),
-            Shown::Overlay | Shown::Stack(_) => self
+            Shown::Overlay | Shown::Stack { .. } => self
                 .children
                 .iter_mut()
                 .map(|child| child.measure(axis, for_size, typesetter))
@@ -266,7 +266,7 @@ impl<M> Node<M> {
         match &mut self.shown {
             Shown::Empty | Shown::Icon(_) => {}
             Shown::Label(text) => text.fit(width, typesetter),
-            Shown::Overlay | Shown::Stack(_) => {
+            Shown::Overlay | Shown::Stack { .. } => {
                 for child in &mut self.children {
                     child.allocate(whole, typesetter);
                 }

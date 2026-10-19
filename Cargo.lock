@@ -3151,6 +3151,7 @@ dependencies = [
  "glib",
  "glib-unix",
  "meridian-canvas",
+ "meridian-motion",
  "meridian-testing",
  "meridian-text",
  "thiserror",
