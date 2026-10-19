@@ -21,7 +21,7 @@ rustix = { workspace = true, features = ["fs", "pipe"] }
 thiserror.workspace = true
 tracing.workspace = true
 wayland-client.workspace = true
-wayland-protocols = { workspace = true, features = ["unstable"] }
+wayland-protocols = { workspace = true, features = ["staging", "unstable"] }
 wayland-protocols-wlr.workspace = true
 wayland-scanner.workspace = true
 xkbcommon.workspace = true

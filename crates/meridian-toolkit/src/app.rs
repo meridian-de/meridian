@@ -18,10 +18,12 @@ use crate::{
     draw::{Drawing, Ids},
     focus::{Clip, Focus},
     input::Fingers,
+    lock::SessionLock,
     picture,
     seat::Input,
     surface::{
-        Anchor, Bounds, LayerOptions, LayerSurface, Parent, Placement, PopupSurface, Room, Showing,
+        Anchor, Bounds, LayerOptions, LayerSurface, LockSurface, Parent, Placement, PopupSurface,
+        Room, Showing,
     },
     text_input::TextInput,
     tree::{Node, Place, Popover},
@@ -40,11 +42,16 @@ pub trait Component {
     fn view(&self, style: &Style) -> Vec<Surface<Self::Message>>;
 }
 
-/// A layer surface showing `root`.
+/// A surface showing `root`.
 pub struct Surface<M> {
     key: Key,
-    options: LayerOptions,
+    role: Role,
     root: View<M>,
+}
+
+enum Role {
+    Layer(LayerOptions),
+    Lock(SessionLock, String),
 }
 
 /// A layer surface placed as `options` say, known among the component's
@@ -53,7 +60,19 @@ pub struct Surface<M> {
 pub fn layer<M>(key: impl Hash, options: LayerOptions, root: View<M>) -> Surface<M> {
     Surface {
         key: Key::of(key),
-        options,
+        role: Role::Layer(options),
+        root,
+    }
+}
+
+/// The surface of `lock` on the output named `output`, covering it: shown
+/// once the lock holds, and gone once it is let go of. Views on it show no
+/// popovers, as nothing can be shown over a lock.
+pub fn lock_surface<M>(lock: &SessionLock, output: impl Into<String>, root: View<M>) -> Surface<M> {
+    let output = output.into();
+    Surface {
+        key: Key::of(&output),
+        role: Role::Lock(lock.clone(), output),
         root,
     }
 }
@@ -176,13 +195,56 @@ struct State<C: Component> {
 
 struct Shown<M> {
     key: Key,
-    options: LayerOptions,
-    sent: LayerOptions,
     root: Node<M>,
     gone: Vec<Node<M>>,
     // Before the surface, for the popups open from it.
     drawn: Drawn,
-    surface: LayerSurface,
+    surface: Shell,
+}
+
+enum Shell {
+    Layer {
+        options: LayerOptions,
+        sent: LayerOptions,
+        surface: LayerSurface,
+    },
+    Lock {
+        lock: SessionLock,
+        output: String,
+        surface: LockSurface,
+    },
+}
+
+impl Shell {
+    fn showing(&self) -> &dyn Showing {
+        match self {
+            Self::Layer { surface, .. } => surface,
+            Self::Lock { surface, .. } => surface,
+        }
+    }
+
+    fn closed(&self) -> bool {
+        match self {
+            Self::Layer { surface, .. } => surface.closed(),
+            Self::Lock { lock, surface, .. } => lock.object().is_none() || surface.closed(),
+        }
+    }
+
+    fn keeps(&self, role: &Role) -> bool {
+        // A layer surface keeps its layer, namespace and output.
+        let kept = match (self, role) {
+            (Self::Layer { options, .. }, Role::Layer(described)) => {
+                options.layer == described.layer
+                    && options.namespace == described.namespace
+                    && options.output == described.output
+            }
+            (Self::Lock { lock, output, .. }, Role::Lock(described, on)) => {
+                lock.same(described) && output == on
+            }
+            _ => false,
+        };
+        kept && !self.closed()
+    }
 }
 
 #[derive(Default)]
@@ -302,9 +364,12 @@ impl<C: Component + 'static> Running<C> {
                 wakes: &mut wakes,
                 clips: &mut clips,
             };
-            shown
-                .drawn
-                .take(&shown.surface, &mut shown.root, &mut shown.gone, &mut heard);
+            shown.drawn.take(
+                shown.surface.showing(),
+                &mut shown.root,
+                &mut shown.gone,
+                &mut heard,
+            );
         }
         for then in wakes {
             self.wake_at(then);
@@ -361,35 +426,50 @@ fn describe<M>(
 ) {
     let mut kept: Vec<Option<Shown<M>>> = std::mem::take(shown).into_iter().map(Some).collect();
     for described in surfaces {
-        // A layer surface keeps its layer, namespace and output; one the
-        // compositor closed, as its output went, is made again.
+        // One the compositor closed, as its output went, is made again.
         let found = kept.iter_mut().find(|kept| {
             kept.as_ref().is_some_and(|kept| {
-                kept.key == described.key
-                    && kept.options.layer == described.options.layer
-                    && kept.options.namespace == described.options.namespace
-                    && kept.options.output == described.options.output
-                    && !kept.surface.closed()
+                kept.key == described.key && kept.surface.keeps(&described.role)
             })
         });
-        let surface = if let Some(mut kept) = found.and_then(Option::take) {
+        if let Some(mut kept) = found.and_then(Option::take) {
             kept.root.update(described.root, &mut kept.gone);
-            kept.options = described.options;
-            kept
-        } else {
-            let mut root = Node::new(described.root);
-            let sent = sized(&described.options, &mut root, typesetter);
-            Shown {
-                key: described.key,
-                surface: LayerSurface::new(display, &sent),
-                options: described.options,
-                sent,
-                root,
-                gone: Vec::new(),
-                drawn: Drawn::default(),
+            if let (Shell::Layer { options, .. }, Role::Layer(described)) =
+                (&mut kept.surface, described.role)
+            {
+                *options = described;
+            }
+            shown.push(kept);
+            continue;
+        }
+        let mut root = Node::new(described.root);
+        let surface = match described.role {
+            Role::Layer(options) => {
+                let sent = sized(&options, &mut root, typesetter);
+                Shell::Layer {
+                    surface: LayerSurface::new(display, &sent),
+                    options,
+                    sent,
+                }
+            }
+            Role::Lock(lock, output) => {
+                let Some(surface) = LockSurface::new(display, &lock, &output) else {
+                    continue;
+                };
+                Shell::Lock {
+                    lock,
+                    output,
+                    surface,
+                }
             }
         };
-        shown.push(surface);
+        shown.push(Shown {
+            key: described.key,
+            surface,
+            root,
+            gone: Vec::new(),
+            drawn: Drawn::default(),
+        });
     }
 }
 
@@ -421,29 +501,47 @@ impl<M> Shown<M> {
         if self.surface.closed() {
             return;
         }
-        let sent = sized(&self.options, &mut self.root, typesetter);
-        if sent != self.sent {
-            self.surface.reconfigure(&self.sent, &sent);
-            self.sent = sent;
-        }
-        let Some(configured) = self.surface.size() else {
-            return;
+        let size = match &mut self.surface {
+            Shell::Layer {
+                options,
+                sent,
+                surface,
+            } => {
+                let sizing = sized(options, &mut self.root, typesetter);
+                if sizing != *sent {
+                    surface.reconfigure(sent, &sizing);
+                    *sent = sizing;
+                }
+                let Some(configured) = surface.size() else {
+                    return;
+                };
+                (
+                    if sent.size.0 == 0 {
+                        configured.0
+                    } else {
+                        sent.size.0
+                    },
+                    if sent.size.1 == 0 {
+                        configured.1
+                    } else {
+                        sent.size.1
+                    },
+                )
+            }
+            Shell::Lock { surface, .. } => {
+                let Some(size) = Showing::size(surface) else {
+                    return;
+                };
+                size
+            }
         };
-        let size = (
-            if self.sent.size.0 == 0 {
-                configured.0
-            } else {
-                self.sent.size.0
-            },
-            if self.sent.size.1 == 0 {
-                configured.1
-            } else {
-                self.sent.size.1
-            },
-        );
+        let parent = match &self.surface {
+            Shell::Layer { surface, .. } => Some(Parent::Layer(surface)),
+            Shell::Lock { .. } => None,
+        };
         let on = On {
-            surface: &self.surface,
-            parent: Parent::Layer(&self.surface),
+            surface: self.surface.showing(),
+            parent,
             size,
             content: Place {
                 x: 0.0,
@@ -474,7 +572,7 @@ struct Heard<'a, M> {
 #[derive(Clone, Copy)]
 struct On<'a> {
     surface: &'a dyn Showing,
-    parent: Parent<'a>,
+    parent: Option<Parent<'a>>,
     size: (u32, u32),
     content: Place,
 }
@@ -624,13 +722,17 @@ impl Drawn {
 
     fn popovers<M>(
         &mut self,
-        parent: Parent<'_>,
+        parent: Option<Parent<'_>>,
         origin: (f32, f32),
         root: &mut Node<M>,
         display: &Display,
         typesetter: &mut Typesetter,
         style: &Style,
     ) {
+        let Some(parent) = parent else {
+            self.popups.clear();
+            return;
+        };
         let mut anchors = Vec::new();
         anchored(root, origin, &mut anchors);
         self.popups
@@ -706,7 +808,7 @@ impl Drawn {
             }
             let on = On {
                 surface: &popup.surface,
-                parent: Parent::Popup(&popup.surface),
+                parent: Some(Parent::Popup(&popup.surface)),
                 size: (
                     size.0 + around.left + around.right,
                     size.1 + around.top + around.bottom,

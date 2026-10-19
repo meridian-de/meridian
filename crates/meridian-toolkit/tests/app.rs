@@ -5,9 +5,9 @@ use meridian_testing::{
 };
 use meridian_toolkit::{
     Anchor, App, BoxShadow, Component, Display, Drag, DragPhase, KeyboardInteractivity, Layer,
-    LayerOptions, Output, Placed, Secret, Sender, Side, Spring, Surface, Timer, canvas::Point,
-    column, empty, entry, grid, label, layer, lazy_grid, overlay, picture, row, scroll,
-    secret_entry, stack, style::Style,
+    LayerOptions, Locking, Output, Placed, Secret, Sender, SessionLock, Side, Spring, Surface,
+    Timer, canvas::Point, column, empty, entry, grid, label, layer, lazy_grid, lock_surface,
+    overlay, picture, row, scroll, secret_entry, stack, style::Style,
 };
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -844,6 +844,151 @@ fn a_surface_moved_by_its_margins_alone_goes_there() {
             run_until("the square moved", || shows(120, 20) && !shows(20, 20));
         })
         .unwrap();
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Locker {
+    Told(Locking),
+    Unlock,
+}
+
+struct Locked {
+    lock: Option<SessionLock>,
+    outputs: Vec<String>,
+    told: Vec<Locking>,
+}
+
+impl Locked {
+    fn new(display: &Display, sender: &Sender<Locker>) -> Self {
+        Self {
+            lock: Some(SessionLock::new(display, sender, Locker::Told)),
+            outputs: display
+                .outputs()
+                .into_iter()
+                .map(|output| output.name)
+                .collect(),
+            told: Vec::new(),
+        }
+    }
+}
+
+impl Component for Locked {
+    type Message = Locker;
+
+    fn update(&mut self, message: Locker) {
+        match message {
+            Locker::Told(locking) => self.told.push(locking),
+            Locker::Unlock => {
+                if let Some(lock) = self.lock.take() {
+                    lock.unlock();
+                }
+            }
+        }
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<Locker>> {
+        let Some(lock) = &self.lock else {
+            return Vec::new();
+        };
+        self.outputs
+            .iter()
+            .map(|output| lock_surface(lock, output, empty().fill(GREEN)))
+            .collect()
+    }
+}
+
+#[test]
+fn a_lock_covers_every_output_until_it_is_let_go_of_and_another_is_refused() {
+    let session = Session::builder().outputs(2).start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |sender| Locked::new(&display, &sender));
+            run_until("the session locked", || {
+                app.with(|locked| locked.told == [Locking::Locked])
+            });
+            let outputs = compositor.outputs();
+            let middle = |output: &meridian_testing::OutputInfo| {
+                compositor
+                    .screenshot_of(&output.name)
+                    .pixel(output.width / 2, output.height / 2)
+            };
+            run_until("every output covered", || {
+                outputs.iter().all(|output| middle(output) == [0, 0xFF, 0])
+            });
+            let other = Display::from_socket(compositor.connect()).unwrap();
+            let refused = App::new(&other, |sender| Locked::new(&other, &sender));
+            run_until("the other lock refused", || {
+                refused.with(|locked| locked.told == [Locking::Finished])
+            });
+            app.sender().send(Locker::Unlock);
+            run_until("the session unlocked", || {
+                outputs.iter().all(|output| middle(output) != [0, 0xFF, 0])
+            });
+            assert_eq!(app.with(|locked| locked.told.clone()), [Locking::Locked]);
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_lock_let_go_of_as_it_comes_in_gives_the_session_back() {
+    // It holds once it has faded in.
+    let session = Session::builder()
+        .setting("org/gnome/desktop/interface", "enable-animations", "true")
+        .start();
+    let compositor = session.compositor();
+    let output = compositor.outputs().remove(0);
+    let middle = || {
+        compositor
+            .screenshot()
+            .pixel(output.width / 2, output.height / 2)
+    };
+    let desktop = middle();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |sender| Locked::new(&display, &sender));
+            run_until("the lock coming in", || {
+                middle()[1] > desktop[1].saturating_add(30)
+            });
+            // Not reading its events meanwhile, the client has yet to hear
+            // that the lock holds once the compositor said so.
+            wait_until("the lock in", || middle() == [0, 0xFF, 0]);
+            std::thread::sleep(Duration::from_millis(100));
+            let lock = app.with(|locked| locked.lock.clone()).expect("a lock");
+            lock.unlock();
+            app.sender().send(Locker::Unlock);
+            run_until("the session given back", || middle() == desktop);
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_lock_dropped_while_it_holds_leaves_the_session_locked() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let output = compositor.outputs().remove(0);
+    let middle = || {
+        compositor
+            .screenshot()
+            .pixel(output.width / 2, output.height / 2)
+    };
+    let desktop = middle();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |sender| Locked::new(&display, &sender));
+            run_until("the lock drawn", || middle() == [0, 0xFF, 0]);
+            drop(app);
+            drop(display);
+        })
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_ne!(middle(), desktop, "the session unlocked");
 }
 
 fn write_png(path: &std::path::Path, width: u32, height: u32, pixel: impl Fn(u32) -> [u8; 4]) {

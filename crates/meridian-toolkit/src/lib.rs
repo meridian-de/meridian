@@ -10,6 +10,7 @@ mod entry;
 mod focus;
 mod input;
 mod layout;
+mod lock;
 mod outputs;
 mod picture;
 mod protocol;
@@ -19,8 +20,9 @@ mod text_input;
 mod tree;
 mod view;
 
-pub use app::{App, Component, Sender, Surface, Timer, layer};
+pub use app::{App, Component, Sender, Surface, Timer, layer, lock_surface};
 pub use display::{Display, Error};
+pub use lock::{Locking, SessionLock};
 pub use meridian_canvas as canvas;
 pub use meridian_motion::Spring;
 pub use meridian_style as style;

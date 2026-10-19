@@ -6,7 +6,7 @@ use std::{
     collections::HashMap,
     os::{fd::AsRawFd, unix::net::UnixStream},
     path::{Path, PathBuf},
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::Mutex,
 };
 
@@ -24,6 +24,7 @@ use wayland_client::{
     },
 };
 use wayland_protocols::{
+    ext::session_lock::v1::client::ext_session_lock_manager_v1::ExtSessionLockManagerV1,
     wp::text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3,
     xdg::shell::client::xdg_wm_base::{self, XdgWmBase},
 };
@@ -31,7 +32,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLay
 
 use crate::{
     clipboard::Clipboard,
-    draw,
+    draw, lock,
     outputs::{Output, Outputs},
     picture::Pictures,
     protocol::{
@@ -65,6 +66,7 @@ pub(crate) struct Shared {
     pub(crate) globals: Globals,
     pub(crate) fonts: RefCell<Fonts>,
     pub(crate) pictures: RefCell<Pictures>,
+    pub(crate) locks: RefCell<Vec<Weak<lock::Held>>>,
     changed: RefCell<Vec<Box<dyn Fn()>>>,
     outputs_changed: RefCell<Vec<OutputsChanged>>,
     lost: Cell<bool>,
@@ -122,6 +124,7 @@ pub(crate) struct Heard {
     pub(crate) keys: seat::Keys,
     text_inputs: Option<ZwpTextInputManagerV3>,
     pub(crate) clipboard: Clipboard,
+    pub(crate) session_lock: Option<ExtSessionLockManagerV1>,
 }
 
 impl Display {
@@ -162,6 +165,7 @@ impl Display {
         heard.outputs.manager = globals.bind(&handle, 3..=3, ()).ok();
         heard.text_inputs = globals.bind(&handle, 1..=1, ()).ok();
         heard.clipboard.manager = globals.bind(&handle, 3..=3, ()).ok();
+        heard.session_lock = globals.bind(&handle, 1..=1, ()).ok();
         globals.contents().with_list(|listed| {
             for global in listed {
                 if global.interface == WlSeat::interface().name {
@@ -192,6 +196,7 @@ impl Display {
             handle,
             globals: bound,
             fonts: RefCell::new(fonts),
+            locks: RefCell::default(),
             changed: RefCell::default(),
             outputs_changed: RefCell::default(),
             lost: Cell::new(false),
@@ -246,6 +251,19 @@ impl Display {
         while !self.0.lost.get() {
             context.iteration(true);
         }
+    }
+
+    pub(crate) fn dispatch(&self) -> bool {
+        let result = {
+            let mut heard = self.0.heard.borrow_mut();
+            self.0.queue.borrow_mut().blocking_dispatch(&mut heard)
+        };
+        if let Err(error) = result {
+            tracing::warn!("cannot take the compositor's events: {error}");
+            return false;
+        }
+        self.tell();
+        true
     }
 
     /// Waits for the compositor to answer all asked so far, taking its
@@ -363,6 +381,14 @@ impl Display {
     }
 
     pub(crate) fn tell(&self) {
+        let locks: Vec<Rc<lock::Held>> = {
+            let mut locks = self.0.locks.borrow_mut();
+            locks.retain(|held| held.strong_count() > 0);
+            locks.iter().filter_map(Weak::upgrade).collect()
+        };
+        for held in locks {
+            held.tell();
+        }
         let (changed, outputs) = {
             let mut heard = self.0.heard.borrow_mut();
             let outputs = std::mem::take(&mut heard.outputs_changed);

@@ -1,5 +1,6 @@
 //! Surfaces that show a canvas: layer surfaces, along the edges of an
-//! output or over everything, and popups beside part of them.
+//! output or over everything, popups beside part of them, and the
+//! surfaces of a session lock, one on each output.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -7,6 +8,9 @@ use meridian_canvas::Edit;
 use wayland_client::{
     Connection, Dispatch, QueueHandle,
     protocol::{wl_region::WlRegion, wl_seat::WlSeat, wl_surface::WlSurface},
+};
+use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_surface_v1::{
+    self, ExtSessionLockSurfaceV1,
 };
 use wayland_protocols::xdg::shell::client::{
     xdg_popup::{self, XdgPopup},
@@ -24,6 +28,7 @@ pub use wayland_protocols_wlr::layer_shell::v1::client::{
 
 use crate::{
     display::{Display, Heard},
+    lock::SessionLock,
     protocol::meridian_canvas_v1::{self, MeridianCanvasV1},
     seat::Input,
     view::Side,
@@ -107,14 +112,18 @@ impl Painted {
     }
 
     fn show(&mut self) {
+        self.paint();
+        self.surface.commit();
+        self.display.flush();
+    }
+
+    fn paint(&mut self) {
         let shared = self.display.shared();
         self.canvas = Some(shared.globals.canvases.get_canvas(
             &self.surface,
             &shared.handle,
             Arc::clone(&self.told),
         ));
-        self.surface.commit();
-        self.display.flush();
     }
 
     fn told(&self) -> std::sync::MutexGuard<'_, Told> {
@@ -272,6 +281,38 @@ impl LayerSurface {
 impl Drop for LayerSurface {
     fn drop(&mut self) {
         self.layer.destroy();
+    }
+}
+
+pub(crate) struct LockSurface {
+    object: ExtSessionLockSurfaceV1,
+    painted: Painted,
+}
+
+showing!(LockSurface, object);
+
+impl LockSurface {
+    pub(crate) fn new(display: &Display, lock: &SessionLock, output: &str) -> Option<Self> {
+        let object = lock.object()?;
+        let output = display.output(output)?;
+        let mut painted = Painted::new(display);
+        let shared = display.shared();
+        let object = object.get_lock_surface(
+            &painted.surface,
+            &output,
+            &shared.handle,
+            Arc::clone(&painted.told),
+        );
+        // Configured at once, it commits only once that is acknowledged.
+        painted.paint();
+        display.flush();
+        Some(Self { object, painted })
+    }
+}
+
+impl Drop for LockSurface {
+    fn drop(&mut self) {
+        self.object.destroy();
     }
 }
 
@@ -494,6 +535,29 @@ impl Dispatch<ZwlrLayerSurfaceV1, Shared> for Heard {
             _ => return,
         }
         heard.changed = true;
+    }
+}
+
+impl Dispatch<ExtSessionLockSurfaceV1, Shared> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &ExtSessionLockSurfaceV1,
+        event: ext_session_lock_surface_v1::Event,
+        told: &Shared,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let ext_session_lock_surface_v1::Event::Configure {
+            serial,
+            width,
+            height,
+        } = event
+        {
+            let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+            told.configure = Some(serial);
+            told.size = Some((width, height));
+            heard.changed = true;
+        }
     }
 }
 
