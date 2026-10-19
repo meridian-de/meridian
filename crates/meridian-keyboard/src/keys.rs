@@ -219,9 +219,47 @@ impl Keys {
         keys.drags_by_handle();
         keys.fit_to_display();
         keys.show_page();
+        keys.prepares_preview();
         keys.window.present();
         keys.follows_frames();
         keys
+    }
+
+    fn prepares_preview(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.window.connect_map(move |_| {
+            let weak = weak.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(keys) = weak.upgrade() {
+                    keys.show_preview_once();
+                }
+            });
+        });
+    }
+
+    fn show_preview_once(self: &Rc<Self>) {
+        let card = &self.preview_card;
+        card.set_opacity(0.0);
+        card.popup();
+        let Some(clock) = card.frame_clock() else {
+            card.popdown();
+            card.set_opacity(1.0);
+            return;
+        };
+        let painted: Rc<Cell<Option<glib::SignalHandlerId>>> = Rc::default();
+        let (weak, handler) = (Rc::downgrade(self), Rc::clone(&painted));
+        let id = clock.connect_after_paint(move |clock| {
+            if let Some(id) = handler.take() {
+                clock.disconnect(id);
+            }
+            if let Some(keys) = weak.upgrade() {
+                if keys.previewed.get().is_none() {
+                    keys.preview_card.popdown();
+                }
+                keys.preview_card.set_opacity(1.0);
+            }
+        });
+        painted.set(Some(id));
     }
 
     fn overlay_place(&self, child: &gtk::Widget) -> Option<gtk::gdk::Rectangle> {
