@@ -54,7 +54,9 @@ type the password with.
 As it comes up, a window that fills the screen is fitted into the room above
 the keys, and a floating window in use moves up just far enough to keep its
 text cursor above them. Docked along the bottom, the keys take the dock's
-place, which is gone while they are up. Going down, the room is given back,
+place, which is gone while they are up, and keep the same room from the
+screen's sides and bottom as windows do while they tile, so their sides line
+up with a window above them. Going down, the room is given back,
 the window goes back where it was and the dock comes back with it.
 
 ### Typing

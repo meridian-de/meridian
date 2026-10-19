@@ -161,6 +161,10 @@ popover.accents button.key {
 }
 
 /* Floating, with room around it for its shadow. */
+.keyboard-plate.inset {
+    border-radius: 16px;
+}
+
 .keyboard-plate.floating {
     margin: 12px 12px 20px;
     border-radius: 16px;

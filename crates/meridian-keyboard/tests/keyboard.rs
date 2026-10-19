@@ -45,6 +45,7 @@ const FIRST_OF_E: i32 = 200;
 const FIRST_OF_S: i32 = 75;
 const ACCENT: i32 = 50;
 const ACCENTS_UP: i32 = 60;
+const DOCKED_GAP: i32 = 8;
 /// Floating, the room round the plate for its shadow, and its handle.
 const FLOATING_MARGIN: (i32, i32, i32) = (12, 12, 20);
 const HANDLE: i32 = 20;
@@ -73,6 +74,7 @@ struct Keyboard {
     session: Session,
     keys: RefCell<Client>,
     grid: Cell<(f64, f64)>,
+    docked_gap: Cell<i32>,
 }
 
 impl Keyboard {
@@ -89,6 +91,7 @@ impl Keyboard {
             session,
             keys,
             grid: Cell::new(LETTERS),
+            docked_gap: Cell::new(DOCKED_GAP),
         };
         keyboard.wait_for_surface();
         keyboard
@@ -142,13 +145,15 @@ impl Keyboard {
 
     fn plate(&self) -> (i32, i32, i32, i32) {
         let surface = self.surface().expect("the keyboard's surface");
-        let (mut left, mut top) = (surface.x, surface.y);
-        let (mut right, mut bottom) = (left + surface.width, top + surface.height);
-        if surface.width < self.display_width() {
-            let (side, above, below) = FLOATING_MARGIN;
-            (left, top, right, bottom) = (left + side, top + above, right - side, bottom - below);
-        }
-        (left, top, right, bottom)
+        let (left, top) = (surface.x, surface.y);
+        let (right, bottom) = (left + surface.width, top + surface.height);
+        let (side, above, below) = if surface.width < self.display_width() {
+            FLOATING_MARGIN
+        } else {
+            let gap = self.docked_gap.get();
+            (gap, 0, gap)
+        };
+        (left + side, top + above, right - side, bottom - below)
     }
 
     fn keys(&self, mode: Mode) -> (i32, i32, i32, i32) {
@@ -863,4 +868,26 @@ fn a_top_letter_held_types_its_digit_and_the_number_row_types_them_at_once() {
     keyboard.tap((0, 6.0));
     keyboard.tap((1, 2.0));
     window.wait_typed("12q");
+}
+
+#[test]
+fn docked_the_keys_keep_the_room_windows_keep_from_the_sides() {
+    let keyboard = Keyboard::start();
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    let (_, y) = keyboard.at(Q);
+    // On Q of a plate reaching the side, in the room kept on this one.
+    let by_the_side = (SIDE + 2, y);
+    keyboard.tap_at(by_the_side);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(editor.typed(), "", "the keys reach the display's side");
+
+    let mut command = keyboard.session.command("gsettings");
+    command.args(["set", "org.meridian.behaviour", "edge-tiling", "false"]);
+    assert!(command.status().expect("gsettings runs").success());
+    keyboard.docked_gap.set(0);
+    std::thread::sleep(Duration::from_millis(300));
+    keyboard.session.compositor().settle();
+    keyboard.tap_at(by_the_side);
+    editor.wait_typed("q");
 }

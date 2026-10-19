@@ -120,6 +120,13 @@ impl Keys {
             self.window.set_margin(Edge::Left, 0);
             self.window.set_margin(Edge::Bottom, 0);
         }
+        // Along the bottom, the plate keeps the room windows keep, its
+        // surface still reaching the edge to take that room too.
+        let gap = if floating { 0 } else { self.kept.docked_gap() };
+        self.plate.set_margin_start(gap);
+        self.plate.set_margin_end(gap);
+        self.plate.set_margin_bottom(gap);
+        mark(&self.plate, "inset", gap > 0);
         self.handle.set_visible(floating);
         self.place_side();
         self.fit();
@@ -196,6 +203,8 @@ impl Keys {
     fn dress(&self) {
         let (corners, tier) = if self.mode.get() == Mode::Floating {
             (Corners::Radius(RADIUS), Tier::Card)
+        } else if self.plate.has_css_class("inset") {
+            (Corners::Radius(RADIUS), Tier::Bar)
         } else {
             (Corners::Each([RADIUS, RADIUS, 0, 0]), Tier::Bar)
         };

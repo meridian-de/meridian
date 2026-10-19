@@ -1,13 +1,17 @@
 //! What the keyboard keeps of how it was set out: its mode, how tall its
 //! keys are along the bottom and where the floating one is, apart for
 //! landscape and portrait, the side the one-handed one keeps to and the
-//! rows it adds.
+//! rows it adds; and the room windows keep from the display's sides, which
+//! the keys along the bottom keep too.
+
+use std::rc::Rc;
 
 use gio::prelude::*;
 
 use crate::layout::Extras;
 
 const SCHEMA: &str = "org.meridian.keyboard";
+const BEHAVIOUR: &str = "org.meridian.behaviour";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -93,19 +97,35 @@ pub struct Floating {
 /// installed.
 pub struct Kept {
     settings: Option<gio::Settings>,
+    behaviour: Option<gio::Settings>,
+}
+
+fn installed(schema: &str) -> bool {
+    gio::SettingsSchemaSource::default()
+        .and_then(|source| source.lookup(schema, true))
+        .is_some()
 }
 
 impl Kept {
     pub fn new() -> Self {
-        let installed = gio::SettingsSchemaSource::default()
-            .and_then(|source| source.lookup(SCHEMA, true))
-            .is_some();
-        if !installed {
+        let installed_here = installed(SCHEMA);
+        if !installed_here {
             tracing::warn!("{SCHEMA} is not installed, so nothing is kept");
         }
         Self {
-            settings: installed.then(|| gio::Settings::new(SCHEMA)),
+            settings: installed_here.then(|| gio::Settings::new(SCHEMA)),
+            behaviour: installed(BEHAVIOUR).then(|| gio::Settings::new(BEHAVIOUR)),
         }
+    }
+
+    /// The room windows filling the display keep from its sides and bottom
+    /// while they tile, as the keys along the bottom do to line up with
+    /// them; none otherwise.
+    pub fn docked_gap(&self) -> i32 {
+        self.behaviour
+            .as_ref()
+            .filter(|behaviour| behaviour.boolean("edge-tiling"))
+            .map_or(0, |behaviour| behaviour.int("tile-gap-outer").max(0))
     }
 
     pub fn mode(&self, orientation: Orientation) -> Mode {
@@ -190,8 +210,17 @@ impl Kept {
 
     /// Runs `changed` as any of it changes, here or elsewhere.
     pub fn connect_changed(&self, changed: impl Fn() + 'static) {
+        let changed = Rc::new(changed);
         if let Some(settings) = &self.settings {
+            let changed = Rc::clone(&changed);
             settings.connect_changed(None, move |_, _| changed());
+        }
+        if let Some(behaviour) = &self.behaviour {
+            behaviour.connect_changed(None, move |_, key| {
+                if matches!(key, "edge-tiling" | "tile-gap-outer") {
+                    changed();
+                }
+            });
         }
     }
 
