@@ -4,13 +4,15 @@
 use std::{
     borrow::Cow,
     collections::HashMap,
+    ops::Range,
     path::{Path, PathBuf},
 };
 
 use parley::{
-    FontContext, FontFamily, FontFamilyName, FontStyle, FontVariation, FontVariations, FontWeight,
-    FontWidth, GenericFamily, Layout, LayoutContext, Line, OverflowWrap, PositionedLayoutItem,
-    StyleProperty, fontique::SourceKind, setting::Tag,
+    Affinity, Cluster, Cursor, FontContext, FontFamily, FontFamilyName, FontStyle, FontVariation,
+    FontVariations, FontWeight, FontWidth, GenericFamily, Layout, LayoutContext, Line,
+    OverflowWrap, PositionedLayoutItem, Selection, StyleProperty, fontique::SourceKind,
+    setting::Tag,
 };
 use skrifa::{FontRef, MetadataProvider, string::StringId};
 
@@ -283,6 +285,22 @@ impl Typesetter {
         set
     }
 
+    /// `text` in `font` on one line, to be edited.
+    pub fn editable(&mut self, text: &str, font: &Font) -> Editable {
+        let layout = self.lay_out(text, font, None);
+        let mut set = Set::default();
+        set.add(&layout);
+        // An empty line is as tall as one with text in it.
+        if text.is_empty() {
+            set.height = self.lay_out(" ", font, None).height();
+        }
+        Editable {
+            layout,
+            text: text.to_owned(),
+            set,
+        }
+    }
+
     /// Whether `font`, or a font falling back for it, has a glyph for
     /// `character`.
     pub fn draws(&mut self, character: char, font: &Font) -> bool {
@@ -418,6 +436,120 @@ impl Typesetter {
         layout.break_all_lines(width);
         layout
     }
+}
+
+/// A line of text laid out to be edited: its glyphs, and where a caret
+/// stands between its characters. Places are byte indices into its text.
+pub struct Editable {
+    layout: Layout<()>,
+    text: String,
+    pub set: Set,
+}
+
+impl Editable {
+    fn cursor(&self, index: usize) -> Cursor {
+        Cursor::from_byte_index(&self.layout, index, Affinity::Downstream)
+    }
+
+    /// How far from the line's start a caret at `index` stands.
+    pub fn caret(&self, index: usize) -> f32 {
+        self.cursor(index).geometry(&self.layout, 0.0).x0 as f32
+    }
+
+    /// The place nearest `x` from the line's start.
+    pub fn index_at(&self, x: f32) -> usize {
+        Cursor::from_point(&self.layout, x, 0.0).index()
+    }
+
+    /// The place a character or cluster right of `index`, as the right
+    /// arrow moves.
+    pub fn right(&self, index: usize) -> usize {
+        self.cursor(index).next_visual(&self.layout).index()
+    }
+
+    pub fn left(&self, index: usize) -> usize {
+        self.cursor(index).previous_visual(&self.layout).index()
+    }
+
+    /// Where the word after `index` ends, past what is no word before
+    /// it, as Ctrl with the right arrow moves and with Delete deletes.
+    pub fn next_word(&self, index: usize) -> usize {
+        let rest = &self.text[index..];
+        let start = rest.find(is_word).unwrap_or(rest.len());
+        let end = rest[start..]
+            .find(|character| !is_word(character))
+            .map_or(rest.len(), |end| start + end);
+        index + end
+    }
+
+    /// Where the word before `index` starts, past what is no word after
+    /// it, as Ctrl with the left arrow moves and with Backspace deletes.
+    pub fn previous_word(&self, index: usize) -> usize {
+        let before = &self.text[..index];
+        let end = before
+            .rfind(is_word)
+            .map_or(0, |at| at + next_len(before, at));
+        before[..end]
+            .rfind(|character| !is_word(character))
+            .map_or(0, |at| at + next_len(before, at))
+    }
+
+    /// What Backspace at `index` deletes of `text`, the text laid out: the
+    /// character before it, or the whole emoji.
+    pub fn before(&self, text: &str, index: usize) -> Range<usize> {
+        let Some(cluster) = index
+            .checked_sub(1)
+            .and_then(|index| Cluster::from_byte_index(&self.layout, index))
+        else {
+            return index..index;
+        };
+        let end = cluster.text_range().end;
+        let start = if cluster.is_emoji() {
+            cluster.text_range().start
+        } else {
+            text.get(..end)
+                .and_then(|text| text.char_indices().next_back())
+                .map_or(end, |(start, _)| start)
+        };
+        start..end
+    }
+
+    /// What Delete at `index` deletes: the cluster after it.
+    pub fn after(&self, index: usize) -> Range<usize> {
+        Cluster::from_byte_index(&self.layout, index)
+            .map_or(index..index, |cluster| cluster.text_range())
+    }
+
+    /// The word around `index`, as a double click picks; none where there
+    /// is no word.
+    pub fn word_at(&self, index: usize) -> Range<usize> {
+        let start = self.text[..index]
+            .rfind(|character| !is_word(character))
+            .map_or(0, |at| at + next_len(&self.text, at));
+        let end = self.text[index..]
+            .find(|character| !is_word(character))
+            .map_or(self.text.len(), |end| index + end);
+        start..end
+    }
+
+    /// Where `range` is drawn, from the line's start: each span's start and
+    /// end, left to right.
+    pub fn spans(&self, range: Range<usize>) -> Vec<(f32, f32)> {
+        let selection = Selection::new(self.cursor(range.start), self.cursor(range.end));
+        selection
+            .geometry(&self.layout)
+            .into_iter()
+            .map(|(rect, _)| (rect.x0 as f32, rect.x1 as f32))
+            .collect()
+    }
+}
+
+fn is_word(character: char) -> bool {
+    character.is_alphanumeric() || character == '_'
+}
+
+fn next_len(text: &str, at: usize) -> usize {
+    text[at..].chars().next().map_or(0, char::len_utf8)
 }
 
 fn file_size(path: &Path) -> Option<u64> {
@@ -651,5 +783,56 @@ mod tests {
         assert_eq!(index, run.font.index);
         assert_eq!(data, run.font.data.data(), "the bytes laid out with");
         assert_eq!(typesetter.source(&run.font), Some((path, index)), "kept");
+    }
+
+    #[test]
+    fn a_caret_moves_by_characters_and_words_and_stands_between_glyphs() {
+        let mut typesetter = Typesetter::default();
+        let line = typesetter.editable("one two", &sans());
+        assert!(line.caret(0).abs() < f32::EPSILON);
+        let after_one = line.caret(3);
+        assert!(after_one > 0.0 && after_one < line.caret(7));
+        assert!((line.caret(7) - line.set.width).abs() < 0.5);
+        assert_eq!(line.index_at(after_one + 0.4), 3);
+        assert_eq!(line.index_at(-10.0), 0);
+        assert_eq!(line.index_at(1000.0), 7);
+        assert_eq!(line.right(0), 1);
+        assert_eq!(line.left(7), 6);
+        assert_eq!(line.next_word(0), 3);
+        assert_eq!(line.next_word(3), 7);
+        assert_eq!(line.previous_word(7), 4);
+        assert_eq!(line.previous_word(4), 0);
+        assert_eq!(line.word_at(5), 4..7);
+        let punctuated = typesetter.editable("one two!", &sans());
+        assert_eq!(punctuated.previous_word(8), 4, "past what is no word");
+        assert_eq!(punctuated.next_word(7), 8);
+        let spans = line.spans(4..7);
+        assert_eq!(spans.len(), 1);
+        assert!(
+            (spans[0].0 - line.caret(4)).abs() < 0.5 && (spans[0].1 - line.caret(7)).abs() < 0.5
+        );
+    }
+
+    #[test]
+    fn backspace_deletes_a_character_or_a_whole_emoji() {
+        let mut typesetter = Typesetter::default();
+        // An e and a combining acute, then a family made of four people.
+        let text = "e\u{301}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}";
+        let line = typesetter.editable(text, &sans());
+        let accent = "e\u{301}".len();
+        assert_eq!(line.before(text, text.len()), accent..text.len());
+        assert_eq!(line.before(text, accent), 1..accent);
+        assert_eq!(line.after(0), 0..accent);
+        assert_eq!(line.before(text, 0), 0..0);
+    }
+
+    #[test]
+    fn an_empty_line_is_as_tall_as_one_with_text() {
+        let mut typesetter = Typesetter::default();
+        let empty = typesetter.editable("", &sans());
+        let full = typesetter.editable("Meridian", &sans());
+        assert!(empty.set.height > 0.0);
+        assert!((empty.set.height - full.set.height).abs() < 0.5);
+        assert!(empty.caret(0).abs() < f32::EPSILON);
     }
 }
