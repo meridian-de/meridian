@@ -249,9 +249,7 @@ impl Hinting {
     }
 }
 
-/// The flat color behind the login screen, and behind the overview's
-/// cards without glass.
-pub const BACKDROP: [f32; 4] = [30.0 / 255.0, 30.0 / 255.0, 36.0 / 255.0, 1.0];
+pub use meridian_style::LOGIN_BACKDROP as BACKDROP;
 
 /// What shows where no window is: a color or two, and a picture on them.
 #[derive(Debug, Clone, PartialEq)]

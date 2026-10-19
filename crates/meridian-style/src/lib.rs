@@ -64,6 +64,10 @@ pub const AVATARS: [Avatar; 14] = [
 
 const WHITE: Color = [1.0; 4];
 
+/// The flat color behind the login screen and the lock, and behind the
+/// overview's cards without glass.
+pub const LOGIN_BACKDROP: Color = rgb(0x1e1e24, 1.0);
+
 const fn black(alpha: f32) -> Color {
     [0.0, 0.0, 0.0, alpha]
 }
