@@ -67,7 +67,7 @@ pub fn turned(before: Transform, after: Transform) -> Option<Transform> {
 
 fn restyled(before: &Look, after: &Look) -> bool {
     before.dark != after.dark
-        || before.accent.map(f32::to_bits) != after.accent.map(f32::to_bits)
+        || before.accent != after.accent
         || before.icon_theme != after.icon_theme
 }
 

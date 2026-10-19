@@ -348,10 +348,8 @@ impl Store {
                 desktop.animations.minimize = MinimizeEffect::MagicLamp;
             }
         }
-        look.accent = meridian_accent::rgba(meridian_accent::from_settings(
-            self.interface.as_ref(),
-            self.appearance.as_ref(),
-        ));
+        look.accent =
+            meridian_accent::from_settings(self.interface.as_ref(), self.appearance.as_ref());
         let input = &mut desktop.input;
         if let Some(sources) = &self.input_sources {
             let listed: Vec<(String, String)> = sources.value("sources").get().unwrap_or_default();
@@ -558,28 +556,27 @@ mod tests {
 
     #[test]
     fn the_accent_is_libadwaita_s_one_or_the_wallpaper_s() {
-        let accent = |keyfile: &str| read(keyfile).look.accent.map(f32::to_bits);
-        let rgba = |color| meridian_accent::rgba(color).map(f32::to_bits);
-        assert_eq!(accent(""), rgba(0x3584e4));
+        let accent = |keyfile: &str| read(keyfile).look.accent;
+        assert_eq!(accent(""), 0x3584e4);
         assert_eq!(
             accent("[org/gnome/desktop/interface]\naccent-color='teal'\n"),
-            rgba(0x2190a4)
+            0x2190a4
         );
         assert_eq!(
             accent(
                 "[org/gnome/desktop/interface]\naccent-color='teal'\n\
                  [org/meridian/appearance]\nwallpaper-accent=('#112233', '#445566')\n"
             ),
-            rgba(0x2190a4)
+            0x2190a4
         );
         let wallpaper = "[org/meridian/appearance]\naccent-from-wallpaper=true\n\
                          wallpaper-accent=('#112233', '#445566')\n";
-        assert_eq!(accent(wallpaper), rgba(0x112233));
+        assert_eq!(accent(wallpaper), 0x112233);
         assert_eq!(
             accent(&format!(
                 "{wallpaper}[org/gnome/desktop/interface]\ncolor-scheme='prefer-dark'\n"
             )),
-            rgba(0x445566)
+            0x445566
         );
     }
 

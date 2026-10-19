@@ -4,6 +4,7 @@
 //! the renderer draws it. Apps asking for what is behind them blurred, over
 //! ext-background-effect, get plain panes of it.
 
+use meridian_style::{Choices, Scheme, Style, Tier};
 use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource, WEnum, backend::ClientId,
     protocol::wl_surface::WlSurface,
@@ -30,8 +31,8 @@ const VERSION: u32 = 2;
 pub const MOST_FROST: u32 = 6;
 const DEFAULT_FROST: u32 = 4;
 
-/// The look of a card the shell draws, with glass and without, as
-/// data/glass.css gives it, for what Meridian draws itself.
+/// The look of a card the shell draws, with glass and without, in
+/// Meridian's style, for what Meridian draws itself.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CardGlass {
     /// Premultiplied.
@@ -51,47 +52,42 @@ pub struct CardGlass {
 
 impl CardGlass {
     pub fn of(dark: bool) -> Self {
-        if dark {
-            Self {
-                // #1c1c20 at 0.15.
-                tint: [0.0165, 0.0165, 0.0188, 0.15],
-                rim: [0.12; 4],
-                selected: [0.1, 0.1, 0.1, 0.1],
-                contrast: Contrast::Dark,
-                // #36363a and #424247.
-                plain: [0.212, 0.212, 0.227, 1.0],
-                plain_rim: [0.259, 0.259, 0.278, 1.0],
-                // #101014 at 0.25.
-                backdrop: [0.0157, 0.0157, 0.0196, 0.25],
-            }
-        } else {
-            Self {
-                // #fbfbfd at 0.05.
-                tint: [0.0492, 0.0492, 0.0496, 0.05],
-                // Black at 0.08.
-                rim: [0.0, 0.0, 0.0, 0.08],
-                // #1c1c20 at 0.1.
-                selected: [0.011, 0.011, 0.0125, 0.1],
-                contrast: Contrast::Light,
-                // White, and black at 0.1.
-                plain: [1.0, 1.0, 1.0, 1.0],
-                plain_rim: [0.0, 0.0, 0.0, 0.1],
-                // #fbfbfd at 0.08.
-                backdrop: [0.0787, 0.0787, 0.0794, 0.08],
-            }
-        }
+        Self::in_style(&Style::new(Choices {
+            scheme: if dark { Scheme::Dark } else { Scheme::Light },
+            ..Choices::default()
+        }))
     }
 
     /// As [`CardGlass::of`] the look's style, its tints mixed with the
     /// accent as far as the look has them.
     pub fn for_look(look: &crate::settings::Look) -> Self {
-        let mut card = Self::of(look.dark);
-        if look.glass_tint > 0.0 {
-            for tint in [&mut card.tint, &mut card.backdrop] {
-                *tint = tinted(*tint, look.accent, look.glass_tint);
-            }
+        Self::in_style(&Style::new(Choices {
+            scheme: if look.dark {
+                Scheme::Dark
+            } else {
+                Scheme::Light
+            },
+            accent: look.accent,
+            glass_tint: look.glass_tint,
+            ..Choices::default()
+        }))
+    }
+
+    fn in_style(style: &Style) -> Self {
+        let card = style.glass(Tier::Card);
+        Self {
+            tint: premultiplied(card.fill),
+            rim: premultiplied(card.rim),
+            selected: premultiplied(meridian_style::alpha(card.foreground, 0.1)),
+            contrast: if card.dark_content {
+                Contrast::Light
+            } else {
+                Contrast::Dark
+            },
+            plain: style.card.background,
+            plain_rim: style.card.rim,
+            backdrop: premultiplied(style.glass(Tier::Backdrop).fill),
         }
-        card
     }
 
     /// The glass across all of an output of `size`, blurred the most.
@@ -116,9 +112,8 @@ impl CardGlass {
     }
 }
 
-fn tinted(tint: [f32; 4], accent: [f32; 4], amount: f32) -> [f32; 4] {
-    let mix = |channel: usize| tint[channel] * (1.0 - amount) + accent[channel] * amount;
-    [mix(0), mix(1), mix(2), tint[3] * (1.0 - amount) + amount]
+fn premultiplied([red, green, blue, alpha]: meridian_style::Color) -> [f32; 4] {
+    [red * alpha, green * alpha, blue * alpha, alpha]
 }
 
 /// What shows through glass is kept within reach of what goes over it.
@@ -375,7 +370,7 @@ mod tests {
     fn the_accent_is_laid_over_glass_s_tint_but_not_its_rims() {
         let mut look = Look {
             dark: true,
-            accent: meridian_accent::rgba(0x1f9e7a),
+            accent: 0x1f9e7a,
             ..Look::default()
         };
         assert_eq!(CardGlass::for_look(&look), CardGlass::of(true));

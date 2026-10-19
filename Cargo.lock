@@ -2619,6 +2619,7 @@ dependencies = [
  "meridian-glsl",
  "meridian-kms",
  "meridian-motion",
+ "meridian-style",
  "meridian-testing",
  "meridian-text",
  "meridian-vulkan",

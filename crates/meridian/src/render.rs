@@ -854,7 +854,7 @@ impl<'a> Painter<'a> {
             );
             return;
         }
-        let [r, g, b, _] = self.look.accent;
+        let [r, g, b, _] = meridian_accent::rgba(self.look.accent);
         let alpha = SNAP_PREVIEW;
         self.shape(RoundedRect::new(
             snapping.id,
@@ -1010,7 +1010,7 @@ impl<'a> Painter<'a> {
             return;
         }
         let origin = self.place.origin.to_f64();
-        let [r, g, b, _] = self.look.accent;
+        let [r, g, b, _] = meridian_accent::rgba(self.look.accent);
         for (index, part) in layouts.parts.iter().enumerate() {
             let color = if layouts.hovered == Some(index) {
                 [r, g, b, 1.0]
@@ -1309,7 +1309,7 @@ impl<'a> Painter<'a> {
         shown: f32,
     ) {
         let origin = self.place.origin.to_f64();
-        let [r, g, b, _] = self.look.accent;
+        let [r, g, b, _] = meridian_accent::rgba(self.look.accent);
         for covered in covered
             .iter()
             .filter(|covered| covered.workspace == thumbnail.workspace)
@@ -1368,7 +1368,7 @@ impl<'a> Painter<'a> {
                 .collect()
         });
         let origin = self.place.origin.to_f64();
-        let [r, g, b, _] = self.look.accent;
+        let [r, g, b, _] = meridian_accent::rgba(self.look.accent);
         for thumbnail in overview
             .strip
             .iter()

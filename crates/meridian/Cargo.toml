@@ -34,6 +34,7 @@ meridian-displays.workspace = true
 meridian-dmem.workspace = true
 meridian-kms.workspace = true
 meridian-motion.workspace = true
+meridian-style.workspace = true
 meridian-text.workspace = true
 meridian-vulkan.workspace = true
 png.workspace = true
