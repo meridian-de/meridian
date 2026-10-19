@@ -1,7 +1,7 @@
 //! Laying views out: each asked how much room it takes, then given its
 //! place, a width first and the height it takes at that width.
 
-use meridian_text::{Set, Typesetter};
+use meridian_text::{Justify, Set, Typesetter};
 
 use crate::{
     entry::{self, Field},
@@ -680,10 +680,19 @@ impl Text {
             .is_none_or(|(fitted, _)| fitted.to_bits() != width.to_bits())
         {
             let Label {
-                text, wrap, lines, ..
+                text,
+                wrap,
+                centred,
+                lines,
+                ..
             } = &self.label;
             let set = if *wrap {
-                typesetter.wrapped(text, &self.font, width, *lines)
+                let justify = if *centred {
+                    Justify::Centre
+                } else {
+                    Justify::Start
+                };
+                typesetter.wrapped(text, &self.font, width, *lines, justify)
             } else {
                 typesetter.set(text, &self.font, Some(width))
             };

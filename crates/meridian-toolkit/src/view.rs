@@ -232,6 +232,7 @@ pub(crate) struct Label {
     pub(crate) color: Option<Color>,
     pub(crate) ellipsize: bool,
     pub(crate) wrap: bool,
+    pub(crate) centred: bool,
     pub(crate) lines: Option<usize>,
     pub(crate) fitting: Option<f32>,
     pub(crate) widest: Option<f32>,
@@ -510,6 +511,7 @@ pub fn label<M>(text: impl Into<String>) -> View<M> {
         color: None,
         ellipsize: false,
         wrap: false,
+        centred: false,
         lines: None,
         fitting: None,
         widest: None,
@@ -1066,6 +1068,17 @@ impl<M> View<M> {
     pub fn wrap(mut self) -> Self {
         if let Kind::Label(label) = &mut self.kind {
             label.wrap = true;
+        }
+        self
+    }
+
+    /// A label wrapped as [`View::wrap`] wraps it, each line centered along
+    /// the widest.
+    #[must_use]
+    pub fn centred(mut self) -> Self {
+        if let Kind::Label(label) = &mut self.kind {
+            label.wrap = true;
+            label.centred = true;
         }
         self
     }
