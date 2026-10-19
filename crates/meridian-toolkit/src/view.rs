@@ -420,6 +420,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) submit: Option<M>,
     pub(crate) focusable: Option<bool>,
     pub(crate) autofocus: bool,
+    pub(crate) insensitive: bool,
 }
 
 impl<M> Default for Handlers<M> {
@@ -434,6 +435,7 @@ impl<M> Default for Handlers<M> {
             submit: None,
             focusable: None,
             autofocus: false,
+            insensitive: false,
         }
     }
 }
@@ -868,6 +870,16 @@ impl<M> View<M> {
         if let Kind::Entry(entry) = &mut self.kind {
             entry.placeholder = text.into();
         }
+        self
+    }
+
+    /// While not `sensitive`, neither it nor what is in it takes presses,
+    /// touches, keys or the focus, and it is drawn half faded; the focus
+    /// it had goes, and comes back to what asks for it once it is
+    /// sensitive again.
+    #[must_use]
+    pub fn sensitive(mut self, sensitive: bool) -> Self {
+        self.handlers.insensitive = !sensitive;
         self
     }
 

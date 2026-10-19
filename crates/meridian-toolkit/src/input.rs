@@ -236,7 +236,7 @@ fn scroller<M>(node: &Node<M>, id: NodeId) -> Option<(NodeId, Axis)> {
 
 fn touchable<M>(node: &Node<M>, x: f32, y: f32) -> Option<NodeId> {
     let place = drawn_at(node);
-    if !place.contains(x, y) {
+    if !place.contains(x, y) || node.handlers.insensitive {
         return None;
     }
     if node.handlers.touch.is_some() {
@@ -266,7 +266,7 @@ pub(crate) fn deepest<M>(
     wanted: &dyn Fn(&Node<M>) -> bool,
 ) -> Option<NodeId> {
     let place = drawn_at(node);
-    if !place.contains(x, y) {
+    if !place.contains(x, y) || node.handlers.insensitive {
         return None;
     }
     let (dx, dy) = unlaid(node);
@@ -683,6 +683,21 @@ mod tests {
         assert_eq!(surface.take(&UP), [Told::Pressed(2)]);
         surface.take(&down(150.0, 50.0));
         surface.take(&moved(50.0, 50.0));
+        assert_eq!(surface.take(&UP), []);
+    }
+
+    #[test]
+    fn nothing_in_an_insensitive_view_is_pressed_or_touched() {
+        let mut surface = Surface::new(row([
+            row([empty().least(100.0, 100.0).on_press(Told::Pressed(1))]).sensitive(false),
+            empty()
+                .least(100.0, 100.0)
+                .on_touch(|touch| Some(Told::Touched(touch)))
+                .sensitive(false),
+        ]));
+        surface.take(&down(50.0, 50.0));
+        assert_eq!(surface.take(&UP), []);
+        surface.take(&down(150.0, 50.0));
         assert_eq!(surface.take(&UP), []);
     }
 

@@ -82,6 +82,8 @@ const CARET: f32 = 1.0;
 
 const DIMMED: f32 = 0.55;
 
+const INSENSITIVE: f32 = 0.5;
+
 pub(crate) struct Drawing<'a> {
     pub(crate) typesetter: &'a mut Typesetter,
     pub(crate) fonts: &'a mut dyn Fonts,
@@ -237,6 +239,11 @@ impl Drawing<'_> {
             height: place.height,
         };
         let grown = 1.0 - look.scale;
+        let opacity = if node.handlers.insensitive {
+            look.opacity * INSENSITIVE
+        } else {
+            look.opacity
+        };
         let mut group = NodeData::Group(Group {
             translation: Point {
                 x: place.x + look.offset.x + grown * place.width / 2.0,
@@ -247,7 +254,7 @@ impl Drawing<'_> {
                 y: look.scale,
             },
             filter: look.filter,
-            opacity: look.opacity,
+            opacity,
             clip: (look.clip || matches!(node.shown, Shown::Scroll(_) | Shown::Entry(_)))
                 .then_some(Clip {
                     rect: whole,
@@ -263,7 +270,7 @@ impl Drawing<'_> {
                     hidden.set_channel(Channel::Opacity, [0.0; 4]);
                     self.send(&mut node.sent.group, hidden);
                 }
-                self.fade(&mut node.sent.group, look.opacity, fade, 0)
+                self.fade(&mut node.sent.group, opacity, fade, 0)
             }
             Some(Fade::Out(fade, cookie)) => {
                 group.set_channel(Channel::Opacity, [0.0; 4]);

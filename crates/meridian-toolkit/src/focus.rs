@@ -216,10 +216,10 @@ impl Focus {
     }
 
     fn settle<M>(&mut self, root: &Node<M>) {
-        if self
-            .node
-            .is_some_and(|id| !holding(root, id, &mut Vec::new()))
-        {
+        if self.node.is_some_and(|id| {
+            let mut path = Vec::new();
+            !holding(root, id, &mut path) || path.iter().any(|node| node.handlers.insensitive)
+        }) {
             self.node = None;
             self.spaced = None;
         }
@@ -255,6 +255,9 @@ fn holding<'a, M>(node: &'a Node<M>, id: NodeId, path: &mut Vec<&'a Node<M>>) ->
 }
 
 fn focusable<M>(node: &Node<M>, order: &mut Vec<NodeId>) {
+    if node.handlers.insensitive {
+        return;
+    }
     if node.focusable()
         && let Some(id) = id_of(node)
     {
@@ -266,6 +269,9 @@ fn focusable<M>(node: &Node<M>, order: &mut Vec<NodeId>) {
 }
 
 fn autofocused<M>(node: &Node<M>) -> Option<NodeId> {
+    if node.handlers.insensitive {
+        return None;
+    }
     if node.handlers.autofocus {
         return id_of(node);
     }
@@ -461,6 +467,37 @@ mod tests {
             focus.node,
             id_of(&root.children[1]),
             "Tab went on from the view that took the focus by itself"
+        );
+    }
+
+    #[test]
+    fn an_insensitive_view_loses_the_focus_and_takes_it_back_once_sensitive() {
+        let typed = |sensitive| {
+            column([empty()
+                .least(10.0, 10.0)
+                .autofocus()
+                .sensitive(sensitive)
+                .on_key(|keystroke| {
+                    (keystroke.pressed && keystroke.keysym == Keysym::a)
+                        .then(|| Told::Typed("a".to_owned()))
+                })])
+        };
+        let mut root = drawn(typed(true), 10.0, 10.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        focus.mark(&mut root);
+        assert_eq!(focus.node, id_of(&root.children[0]));
+        root.update(typed(false), &mut Vec::new());
+        focus.mark(&mut root);
+        assert_eq!(focus.node, None);
+        assert!(tap(&mut focus, &mut root, Keysym::a, false).is_empty());
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        assert_eq!(focus.node, None, "Tab skips it");
+        root.update(typed(true), &mut Vec::new());
+        focus.mark(&mut root);
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::a, false),
+            [Told::Typed("a".to_owned())]
         );
     }
 }
