@@ -10,7 +10,7 @@ use std::{
 };
 
 use meridian_canvas::{Edit, NodeId};
-use meridian_style::{Session, Style};
+use meridian_style::{Choices, Session, Style};
 use meridian_text::Typesetter;
 
 use crate::{
@@ -40,6 +40,12 @@ pub trait Component {
 
     /// Its surfaces, each with what it shows, in the session's `style`.
     fn view(&self, style: &Style) -> Vec<Surface<Self::Message>>;
+
+    /// The choices its style is made of, from the `session`'s: those, but
+    /// for one that keeps a look of its own, as a screen always dark.
+    fn choices(&self, session: Choices) -> Choices {
+        session
+    }
 }
 
 /// A surface showing `root`.
@@ -284,14 +290,15 @@ impl<C: Component + 'static> App<C> {
                 wake,
             };
             let session = Session::open();
+            let component = build(sender.clone());
             Running {
                 display: display.clone(),
-                style: Cell::new(Style::new(session.choices())),
+                style: Cell::new(Style::new(component.choices(session.choices()))),
                 session,
                 scheduled: Cell::new(false),
                 inbox,
                 state: RefCell::new(State {
-                    component: build(sender.clone()),
+                    component,
                     described: false,
                     shown: Vec::new(),
                     typesetter: Typesetter::default(),
@@ -343,7 +350,8 @@ fn schedule<C: Component + 'static>(running: &Rc<Running<C>>) {
 
 impl<C: Component + 'static> Running<C> {
     fn restyle(self: &Rc<Self>) {
-        let style = Style::new(self.session.choices());
+        let choices = self.session.choices();
+        let style = Style::new(self.state.borrow().component.choices(choices));
         if self.style.replace(style) != style {
             self.state.borrow_mut().described = false;
             schedule(self);

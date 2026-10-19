@@ -10,8 +10,11 @@ use meridian_testing::{
 use meridian_toolkit::{
     Anchor, App, BoxShadow, Component, Display, Drag, DragPhase, KeyboardInteractivity, Layer,
     LayerOptions, Locking, Output, Placed, Secret, Sender, SessionLock, Side, Spring, Surface,
-    Timer, canvas::Point, column, empty, entry, grid, label, layer, lazy_grid, lock_surface,
-    overlay, picture, row, scroll, secret_entry, stack, style::Style,
+    Timer,
+    canvas::Point,
+    column, empty, entry, grid, label, layer, lazy_grid, lock_surface, overlay, picture, row,
+    scroll, secret_entry, stack,
+    style::{self, Scheme, Style},
 };
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -1126,6 +1129,60 @@ fn a_picture_read_ahead_shows_from_its_first_frame_for_as_long_as_it_is_kept() {
                 seen != [0, 0xFF, 0]
             });
             assert_eq!(seen, [0xFF, 0, 0]);
+        })
+        .unwrap();
+}
+
+struct Dark;
+
+impl Component for Dark {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn view(&self, style: &Style) -> Vec<Surface<()>> {
+        vec![layer(
+            "dark",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            empty().least(40.0, 40.0).fill(style.card.background),
+        )]
+    }
+
+    fn choices(&self, session: style::Choices) -> style::Choices {
+        style::Choices {
+            scheme: Scheme::Dark,
+            ..session
+        }
+    }
+}
+
+#[test]
+fn a_component_keeping_a_look_of_its_own_is_drawn_in_it() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let _app = App::new(&display, |_| Dark);
+            let dark = Style::new(style::Choices {
+                scheme: Scheme::Dark,
+                ..style::Choices::default()
+            })
+            .card
+            .background;
+            let expected = dark.map(|channel| (channel * 255.0).round() as u8);
+            run_until("the dark card", || {
+                let seen = compositor.screenshot().pixel(20, 20);
+                seen.iter()
+                    .zip(&expected)
+                    .all(|(&seen, &expected)| seen.abs_diff(expected) <= 1)
+            });
         })
         .unwrap();
 }
