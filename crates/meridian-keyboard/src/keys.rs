@@ -91,6 +91,7 @@ pub struct Keys {
     side: gtk::Box,
     swap: gtk::Button,
     extra_keys: gtk::Button,
+    pin: gtk::Button,
     pages: gtk::Stack,
     grid: gtk::Grid,
     emoji: OnceCell<Rc<EmojiPage>>,
@@ -165,6 +166,7 @@ impl Keys {
                 .focusable(false)
                 .build(),
             extra_keys: toolbar::extra_keys_button(),
+            pin: toolbar::pin_button(),
             pages,
             grid,
             emoji: OnceCell::new(),
@@ -273,6 +275,7 @@ impl Keys {
         let letters = self.seat.letters(group);
         let extras = self.kept.extras();
         mark(&self.extra_keys, "on", extras.keys);
+        mark(&self.pin, "on", self.kept.pinned());
         if self.extras.replace(extras) != extras {
             self.fit();
         }

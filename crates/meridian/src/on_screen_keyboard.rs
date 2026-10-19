@@ -342,7 +342,7 @@ impl State {
         if let Some(waiting) = keyboard.next_field.take() {
             self.loop_handle.remove(waiting);
         }
-        if in_use {
+        if in_use || self.shell.desktop.behaviour.on_screen_keyboard_pinned {
             return;
         }
         let timer = self.loop_handle.insert_source(
@@ -370,9 +370,13 @@ impl State {
         }
     }
 
+    /// A key pressed on a hardware keyboard, which types instead, unless
+    /// the keys are pinned up.
     pub(crate) fn hardware_key_pressed(&mut self) {
         self.pressed_by_finger(false);
-        self.show_on_screen_keyboard(false);
+        if !self.shell.desktop.behaviour.on_screen_keyboard_pinned {
+            self.show_on_screen_keyboard(false);
+        }
     }
 
     pub(crate) fn on_screen_keyboard_event(&self) -> Event {

@@ -1,8 +1,8 @@
 //! What the keyboard keeps of how it was set out: its mode, how tall its
 //! keys are along the bottom and where the floating one is, apart for
 //! landscape and portrait, the side the one-handed one keeps to and the
-//! rows it adds; and the room windows keep from the display's sides, which
-//! the keys along the bottom keep too.
+//! rows it adds; the room windows keep from the display's sides, which the
+//! keys along the bottom keep too, and whether the keys are pinned up.
 
 use std::rc::Rc;
 
@@ -208,6 +208,21 @@ impl Kept {
         self.write("extra-keys", &shown.to_variant());
     }
 
+    /// Whether the keys are pinned up, staying until sent down by hand.
+    pub fn pinned(&self) -> bool {
+        self.behaviour
+            .as_ref()
+            .is_some_and(|behaviour| behaviour.boolean("on-screen-keyboard-pinned"))
+    }
+
+    pub fn set_pinned(&self, pinned: bool) {
+        if let Some(behaviour) = &self.behaviour
+            && let Err(error) = behaviour.set_boolean("on-screen-keyboard-pinned", pinned)
+        {
+            tracing::warn!("cannot keep the keys pinned: {error}");
+        }
+    }
+
     /// Runs `changed` as any of it changes, here or elsewhere.
     pub fn connect_changed(&self, changed: impl Fn() + 'static) {
         let changed = Rc::new(changed);
@@ -217,7 +232,10 @@ impl Kept {
         }
         if let Some(behaviour) = &self.behaviour {
             behaviour.connect_changed(None, move |_, key| {
-                if matches!(key, "edge-tiling" | "tile-gap-outer") {
+                if matches!(
+                    key,
+                    "edge-tiling" | "tile-gap-outer" | "on-screen-keyboard-pinned"
+                ) {
                     changed();
                 }
             });

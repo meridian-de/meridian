@@ -48,7 +48,9 @@ back until the shell next starts.
 screen (or the first one, with none built in), which is there at once when a
 text field comes into use after a finger touched the screen. A key pressed on
 a hardware keyboard sends it down, fading out, as does the text field going out of use, the button with the arrow
-down, or a swipe down across the keys. It also shows over the lock screen, to
+down, or a swipe down across the keys. The pin beside that button keeps it up:
+pinned, only that button, the swipe or the bar's toggle send it down, and it
+stays pinned the next time it comes up. It also shows over the lock screen, to
 type the password with.
 
 As it comes up, a window that fills the screen is fitted into the room above

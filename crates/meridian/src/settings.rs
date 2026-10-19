@@ -131,6 +131,10 @@ pub struct Behaviour {
     /// Opens the on-screen keyboard automatically when a text field is
     /// touched.
     pub on_screen_keyboard_opens: bool,
+    /// The on-screen keyboard stays up until sent down by hand: a text
+    /// field going out of use or a key typed on a hardware keyboard leaves
+    /// it up.
+    pub on_screen_keyboard_pinned: bool,
     /// The pointer hides as a key types, until a pointing device is used.
     pub pointer_hides_while_typing: bool,
     /// The pointer hides once it has lain still this long, until a pointing
@@ -159,6 +163,7 @@ impl Default for Behaviour {
             num_lock_at_start: true,
             rotation_locked: false,
             on_screen_keyboard_opens: true,
+            on_screen_keyboard_pinned: false,
             pointer_hides_while_typing: false,
             pointer_hides_when_still: None,
         }

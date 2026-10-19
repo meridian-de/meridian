@@ -481,3 +481,28 @@ fn a_finger_on_the_bottom_edge_over_the_keys_reaches_them_at_once() {
     session.request(Request::Touch(TouchAction::Up { finger: 1 }));
     assert!(reached, "the finger held back from the keys");
 }
+
+/// Pinned, the keys stay up as a key is typed on a hardware keyboard and
+/// as the text field goes out of use, and go down only when sent down.
+#[test]
+fn pinned_it_stays_up_until_sent_down() {
+    let session =
+        Session::configured(|config| config.desktop.behaviour.on_screen_keyboard_pinned = true);
+    let _keys = keyboard(&session);
+    let (_editor, _) = editor(&session);
+    let (_other, other) = session.open_window(Solid::new("other", 0x3584E4).size(200, 100));
+    session.move_window(other.id, 600, 200);
+    session.settle();
+    tap(&session, 300.0, 140.0);
+    wait_until(|| shown(&session), "the keyboard up");
+    session.key("a", KeyAction::Tap);
+    session.settle();
+    assert!(shown(&session), "sent down by a key typed");
+    tap(&session, 700.0, 250.0);
+    // Past the wait for another field to come into use.
+    std::thread::sleep(Duration::from_millis(400));
+    session.settle();
+    assert!(shown(&session), "sent down as the field went out of use");
+    session.request(Request::OnScreenKeyboard(Some(Switch::Off)));
+    wait_until(|| !shown(&session), "the keyboard sent down");
+}

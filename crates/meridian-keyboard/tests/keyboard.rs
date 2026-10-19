@@ -891,3 +891,20 @@ fn docked_the_keys_keep_the_room_windows_keep_from_the_sides() {
     keyboard.tap_at(by_the_side);
     editor.wait_typed("q");
 }
+
+#[test]
+fn the_pin_keeps_the_keys_up_and_lets_them_go() {
+    let keyboard = Keyboard::start();
+    keyboard.bring_up();
+    let pinned = || {
+        let mut command = keyboard.session.command("gsettings");
+        command.args(["get", "org.meridian.behaviour", "on-screen-keyboard-pinned"]);
+        let output = command.output().expect("gsettings runs");
+        String::from_utf8_lossy(&output.stdout).trim() == "true"
+    };
+    let (x, y) = keyboard.last_tool();
+    keyboard.tap_at((x - TOOL, y));
+    wait_until("the keys pinned", pinned);
+    keyboard.tap_at((x - TOOL, y));
+    wait_until("the keys let go", || !pinned());
+}

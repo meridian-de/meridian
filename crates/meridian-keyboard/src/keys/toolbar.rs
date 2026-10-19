@@ -1,6 +1,6 @@
 //! Along the top of the plate: the menu of modes, resize, the emoji, the
-//! clipboard's history, the row of extra keys and the button sending the
-//! keys down; while resized,
+//! clipboard's history, the row of extra keys, the pin keeping the keys up
+//! and the button sending them down; while resized,
 //! Reset and Done instead. Beside the one-handed keys, buttons back to the
 //! whole width and over to the other side.
 
@@ -59,6 +59,13 @@ impl Keys {
         });
         tools.append(&self.extra_keys);
         tools.append(&gtk::Box::builder().hexpand(true).build());
+        let weak = Rc::downgrade(self);
+        self.pin.connect_clicked(move |_| {
+            if let Some(keys) = weak.upgrade() {
+                keys.kept.set_pinned(!keys.kept.pinned());
+            }
+        });
+        tools.append(&self.pin);
         tools.append(&tool("go-down-symbolic", &gettext("Hide"), || {
             meridian_face::tell_meridian("on-screen-keyboard off");
         }));
@@ -170,6 +177,15 @@ pub(super) fn extra_keys_button() -> gtk::Button {
     gtk::Button::builder()
         .icon_name("utilities-terminal-symbolic")
         .tooltip_text(gettext("Extra Keys"))
+        .css_classes(["tool"])
+        .focusable(false)
+        .build()
+}
+
+pub(super) fn pin_button() -> gtk::Button {
+    gtk::Button::builder()
+        .icon_name("view-pin-symbolic")
+        .tooltip_text(gettext("Keep Up"))
         .css_classes(["tool"])
         .focusable(false)
         .build()

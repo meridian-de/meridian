@@ -103,6 +103,11 @@
       <summary>Open the on-screen keyboard for a text field touched</summary>
       <description>Off, the on-screen keyboard comes up only when asked for, from its applet on the bar or with "meridian on-screen-keyboard on".</description>
     </key>
+    <key name="on-screen-keyboard-pinned" type="b">
+      <default>false</default>
+      <summary>Keep the on-screen keyboard up</summary>
+      <description>Pinned from its toolbar, the on-screen keyboard stays up until sent down by hand, whatever text field is in use and whatever is typed on a hardware keyboard.</description>
+    </key>
     <key name="pointer-hides-while-typing" type="b">
       <default>false</default>
       <summary>Hide the pointer while typing</summary>
