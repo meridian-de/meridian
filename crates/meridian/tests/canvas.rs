@@ -11,8 +11,7 @@ use meridian::geometry::Size;
 use meridian_canvas::{
     Animation, Border, Cap, Channel, Clip, Contrast, Curve, DropShadow, Edit, FillRule, Filter,
     FontId, Glass, Glyph, Group, Icon, Image, ImageId, Join, NodeData, NodeId, Paint, Path,
-    PathElement,
-    Point, Rect, Rectangle, Shadow, Stroke, Text,
+    PathElement, Point, Rect, Rectangle, Shadow, Stroke, Text,
 };
 use skrifa::{
     FontRef, MetadataProvider,
@@ -836,7 +835,7 @@ fn text_is_drawn_in_its_font_where_its_glyphs_are() {
         ],
         &[2, 3],
     );
-    let _font = painted.font(1, SANS, Vec::new());
+    let _font = painted.font(1, SANS, &[]);
     drawn_at(&session, (40.0, 70.0), bounds);
 }
 
@@ -863,7 +862,7 @@ fn text_in_a_scaled_group_is_drawn_from_its_outline_at_that_size() {
         group: id(3),
         children: vec![id(4)],
     }]);
-    let _font = painted.font(1, SANS, Vec::new());
+    let _font = painted.font(1, SANS, &[]);
     drawn_at(&session, (40.0, 70.0), bounds);
 }
 
@@ -880,7 +879,7 @@ fn text_of_more_glyphs_than_an_element_draws_shows_them_all() {
         ],
         &[2, 3],
     );
-    let _font = painted.font(1, SANS, Vec::new());
+    let _font = painted.font(1, SANS, &[]);
     for x in [offsets[0], offsets[31], offsets[32], offsets[35]] {
         let middle = (
             (x + f32::midpoint(bounds[0], bounds[2])).round() as i32,
@@ -905,7 +904,7 @@ fn text_in_a_destroyed_font_draws_nothing() {
         ],
         &[2, 3],
     );
-    let font = painted.font(1, SANS, Vec::new());
+    let font = painted.font(1, SANS, &[]);
     drawn_at(&session, (40.0, 70.0), bounds);
     font.destroy();
     painted.edit(&[]);
@@ -919,13 +918,72 @@ fn text_in_a_destroyed_font_draws_nothing() {
     );
 }
 
+fn stem_widths(session: &Session, x: i32) -> (usize, usize) {
+    let (_, [_, top, _, bottom]) = glyph_of('I', 60.0);
+    let y = (70.0 + f32::midpoint(top, bottom)).round() as i32;
+    let shot = session.screenshot();
+    let dark_in = |from: i32, to: i32| (from..to).filter(|&x| dark(shot.pixel(x, y))).count();
+    (dark_in(0, x), dark_in(x, 200))
+}
+
+#[test]
+fn a_font_is_drawn_at_the_point_its_coordinates_give_on_its_axes() {
+    let session = Session::start();
+    let (glyph, bounds) = glyph_of('I', 60.0);
+    let mut heavy = text(glyph, 60.0, (130.0, 70.0), &[0.0]);
+    if let NodeData::Text(text) = &mut heavy {
+        text.font = FontId(2);
+    }
+    let mut painted = canvas_of(
+        &session,
+        vec![
+            (2, filled(rect(0.0, 0.0, 200.0, 100.0), WHITE)),
+            (3, text(glyph, 60.0, (30.0, 70.0), &[0.0])),
+            (4, heavy),
+        ],
+        &[2, 3, 4],
+    );
+    // As heavy as it goes: as far as its weight axis goes, the axes
+    // before it at their defaults.
+    let data = std::fs::read(SANS).unwrap();
+    let weight = FontRef::new(&data)
+        .unwrap()
+        .axes()
+        .iter()
+        .position(|axis| axis.tag() == skrifa::Tag::new(b"wght"))
+        .unwrap();
+    let mut coords = vec![0; weight + 1];
+    // Far past the end, as far as it goes.
+    coords[weight] = i16::MAX;
+    let _regular = painted.font(1, SANS, &[]);
+    let _heavy = painted.font(2, SANS, &coords);
+    drawn_at(&session, (30.0, 70.0), bounds);
+    wait_until(
+        || {
+            let (regular, heavy) = stem_widths(&session, 100);
+            regular > 0 && heavy > regular + 2
+        },
+        "a heavier stem",
+    );
+}
+
+#[test]
+fn a_font_with_fewer_axes_than_coordinates_fails() {
+    let session = Session::start();
+    let mut painted = Painted::at_top_left(session.connect(), (200, 100));
+    let _font = painted.font(1, SANS, &[0; 50]);
+    wait_until(|| !painted.told().failed.is_empty(), "the failure");
+    let failed = painted.told().failed.join("\n");
+    assert!(failed.contains("50 coordinates for"), "{failed}");
+}
+
 #[test]
 fn a_font_outside_the_font_directories_or_missing_fails() {
     let session = Session::start();
     let mut painted = Painted::at_top_left(session.connect(), (200, 100));
-    let _outside = painted.font(1, "/etc/passwd", Vec::new());
-    let _missing = painted.font(2, "/usr/share/fonts/none-such.ttf", Vec::new());
-    let _relative = painted.font(3, "fonts/none-such.ttf", Vec::new());
+    let _outside = painted.font(1, "/etc/passwd", &[]);
+    let _missing = painted.font(2, "/usr/share/fonts/none-such.ttf", &[]);
+    let _relative = painted.font(3, "fonts/none-such.ttf", &[]);
     wait_until(|| painted.told().failed.len() == 3, "three failures");
     let failed = painted.told().failed.join("\n");
     assert!(failed.contains("none of the font directories"), "{failed}");
@@ -933,18 +991,18 @@ fn a_font_outside_the_font_directories_or_missing_fails() {
 }
 
 #[test]
-fn a_font_handle_in_use_or_broken_variations_end_the_client() {
+fn a_font_handle_in_use_or_broken_coordinates_end_the_client() {
     let session = Session::start();
     let mut painted = Painted::at_top_left(session.connect(), (200, 100));
-    let _first = painted.font(1, SANS, Vec::new());
-    let _second = painted.font(1, SANS, Vec::new());
+    let _first = painted.font(1, SANS, &[]);
+    let _second = painted.font(1, SANS, &[]);
     let error = painted.error().unwrap();
     assert!(error.contains("font 1 exists"), "{error}");
 
     let mut painted = Painted::at_top_left(session.connect(), (200, 100));
-    let _font = painted.font(1, SANS, vec![0; 5]);
+    let _font = painted.raw_font(1, SANS, &[0; 3]);
     let error = painted.error().unwrap();
-    assert!(error.contains("5 bytes of variations"), "{error}");
+    assert!(error.contains("3 bytes of coordinates"), "{error}");
 }
 
 fn at(x: f32, y: f32) -> Point {
@@ -1163,7 +1221,7 @@ fn a_glyph_larger_than_a_page_of_them_is_drawn_all_the_same() {
         },
         Edit::Root(Some(id(1))),
     ]);
-    let _font = painted.font(1, SANS, Vec::new());
+    let _font = painted.font(1, SANS, &[]);
     wait_until(
         || dark(session.screenshot().pixel(300, 400)),
         "the glyph drawn",
@@ -1232,7 +1290,10 @@ fn each_part_of_a_symbolic_icon_takes_its_own_colour() {
     }]);
     session.settle();
     let pixels = icon_pixels(&session);
-    assert!(!pixels.contains(&[0, 0, 0xFF]), "the error part painted again");
+    assert!(
+        !pixels.contains(&[0, 0, 0xFF]),
+        "the error part painted again"
+    );
     assert!(pixels.contains(&[0xFF, 0, 0]));
 }
 

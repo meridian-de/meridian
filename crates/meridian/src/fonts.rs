@@ -1,6 +1,6 @@
 //! Fonts clients draw text in: each file opened only from the session's
 //! font directories and read away from the loop, one face kept for all who
-//! ask for the same file, face and variations. Faces of the text Meridian
+//! ask for the same file, face and coordinates. Faces of the text Meridian
 //! sets itself share the bytes its typesetter read.
 
 use std::{
@@ -20,7 +20,6 @@ use meridian_text::{Blob, FontData};
 use skrifa::{
     FontRef, MetadataProvider,
     instance::{Location, NormalizedCoord},
-    raw::types::Tag,
 };
 
 use crate::state::State;
@@ -28,6 +27,8 @@ use crate::state::State;
 /// The largest font file read: well past any font shipped, short of a file
 /// that only takes memory.
 const MOST_BYTES: u64 = 256 << 20;
+
+const ONE: i16 = 1 << 14;
 
 static FACES: AtomicU64 = AtomicU64::new(1);
 
@@ -65,10 +66,7 @@ impl Face {
     /// its data has no such face.
     pub fn of(font: &FontData, coords: &[i16]) -> Option<Self> {
         FontRef::from_index(font.data.data(), font.index).ok()?;
-        let mut location = Location::new(coords.len());
-        for (to, &from) in location.coords_mut().iter_mut().zip(coords) {
-            *to = NormalizedCoord::from_bits(from);
-        }
+        let location = location(coords);
         Some(Self {
             id: FACES.fetch_add(1, Ordering::Relaxed),
             data: font.data.clone(),
@@ -78,13 +76,13 @@ impl Face {
     }
 }
 
-/// What a face is asked for by: its file, its index in it, and the value
-/// of each axis it sets, as a tag and a 24.8 fixed.
+/// What a face is asked for by: its file, its index in it, and its
+/// normalized coordinate on each axis from the first, as 2.14 fixed.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Asked {
     pub path: PathBuf,
     pub index: u32,
-    pub variations: Vec<(u32, i32)>,
+    pub coords: Vec<i16>,
 }
 
 /// A face opened, or why it could not be.
@@ -204,12 +202,15 @@ impl Fonts {
         let font = FontRef::from_index(&data, asked.index).map_err(|error| {
             format!("{}: no face {}: {error}", asked.path.display(), asked.index)
         })?;
-        let location = font.axes().location(
-            asked
-                .variations
-                .iter()
-                .map(|&(tag, value)| (Tag::from_u32(tag), value as f32 / 256.0)),
-        );
+        let axes = font.axes().len();
+        if asked.coords.len() > axes {
+            return Err(format!(
+                "{}: {} coordinates for {axes} axes",
+                asked.path.display(),
+                asked.coords.len()
+            ));
+        }
+        let location = location(&asked.coords);
         let face = Arc::new(Face {
             id: FACES.fetch_add(1, Ordering::Relaxed),
             data: Blob::new(data),
@@ -220,6 +221,14 @@ impl Fonts {
         self.faces.insert(asked, Arc::downgrade(&face));
         Ok(face)
     }
+}
+
+fn location(coords: &[i16]) -> Location {
+    let mut location = Location::new(coords.len());
+    for (to, &from) in location.coords_mut().iter_mut().zip(coords) {
+        *to = NormalizedCoord::from_bits(from.clamp(-ONE, ONE));
+    }
+    location
 }
 
 fn read(path: &Path, directories: &[PathBuf]) -> Result<(PathBuf, Arc<Vec<u8>>), String> {

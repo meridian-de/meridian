@@ -54,17 +54,19 @@
     <request name="create_font">
       <description summary="a font file, to draw glyphs from">
         The font at index in the collection at path, an absolute path under
-        one of the session's font directories, with its variation axes set
-        as variations says: tag and value pairs, each a uint holding the
-        four bytes of the tag, first byte highest, and a fixed. Axes it does
-        not name keep their defaults. A font that cannot be read sends
-        failed; text in it draws nothing.
+        one of the session's font directories, at the point in its variation
+        space coords gives: a coordinate for each of its axes in their
+        order, normalized as a shaper has them, each a 2.14 fixed in two
+        bytes of the machine's order, from -1 to 1; one past either end is
+        taken as that end. Axes past the last keep their
+        defaults. A font that cannot be read, or has fewer axes than coords
+        has coordinates, sends failed; text in it draws nothing.
       </description>
       <arg name="id" type="new_id" interface="meridian_canvas_font_v1"/>
       <arg name="handle" type="uint"/>
       <arg name="path" type="string"/>
       <arg name="index" type="uint"/>
-      <arg name="variations" type="array"/>
+      <arg name="coords" type="array"/>
     </request>
 
     <request name="create_image">
@@ -83,7 +85,7 @@
     <enum name="error">
       <entry name="canvas_exists" value="0" summary="the surface already has a canvas"/>
       <entry name="handle_in_use" value="1" summary="the handle names another resource of the kind"/>
-      <entry name="invalid_variations" value="2" summary="variations is not a list of pairs"/>
+      <entry name="invalid_coords" value="2" summary="coords is not a list of two-byte coordinates"/>
       <entry name="invalid_buffer" value="3" summary="the buffer cannot be read as a picture"/>
     </enum>
   </interface>

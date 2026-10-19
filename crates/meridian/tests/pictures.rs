@@ -289,7 +289,7 @@ fn canvas(session: &Session) -> Canvas {
     session.move_window(window.id, 320, 200);
     session.settle();
     let mut painted = Painted::at_top_left(session.connect(), (420, 320));
-    let font = painted.font(1, SANS, Vec::new());
+    let font = painted.font(1, SANS, &[]);
     // A checker of four pixels, stretched.
     let image = painted.image(1, &[0xFFE0_4040, 0xFFF0_F0F0, 0xFFF0_F0F0, 0xFF40_60E0], 2);
     let id = |n: u32| NodeId(NonZeroU32::new(n).expect("a node"));

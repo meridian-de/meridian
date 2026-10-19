@@ -151,15 +151,24 @@ impl Painted {
         image
     }
 
-    /// A font made from `path`, under `handle`, with its variations as
-    /// they go on the wire. One the compositor refuses ends the client, as
+    /// A font made from `path`, under `handle`, at `coords`, normalized as
+    /// 2.14 fixed. One the compositor refuses ends the client, as
     /// [`Painted::error`] then tells.
-    pub fn font(&mut self, handle: u32, path: &str, variations: Vec<u8>) -> MeridianCanvasFontV1 {
+    pub fn font(&mut self, handle: u32, path: &str, coords: &[i16]) -> MeridianCanvasFontV1 {
+        let bytes: Vec<u8> = coords
+            .iter()
+            .flat_map(|coord| coord.to_ne_bytes())
+            .collect();
+        self.raw_font(handle, path, &bytes)
+    }
+
+    /// A font whose coordinates are `bytes` as they go on the wire.
+    pub fn raw_font(&mut self, handle: u32, path: &str, bytes: &[u8]) -> MeridianCanvasFontV1 {
         let font = self.manager.create_font(
             handle,
             path.to_owned(),
             0,
-            variations,
+            bytes.to_vec(),
             &self.queue.handle(),
             (),
         );

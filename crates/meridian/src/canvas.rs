@@ -463,7 +463,7 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
                 handle,
                 path,
                 index,
-                variations,
+                coords,
             } => {
                 let object = data_init.init(
                     id,
@@ -472,10 +472,10 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
                         resources: Arc::clone(&self.0),
                     },
                 );
-                let (pairs, []) = variations.as_chunks::<8>() else {
+                let (pairs, []) = coords.as_chunks::<2>() else {
                     resource.post_error(
-                        meridian_canvas_manager_v1::Error::InvalidVariations,
-                        format!("{} bytes of variations", variations.len()),
+                        meridian_canvas_manager_v1::Error::InvalidCoords,
+                        format!("{} bytes of coordinates", coords.len()),
                     );
                     return;
                 };
@@ -489,15 +489,7 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
                 let asked = Asked {
                     path: PathBuf::from(path),
                     index,
-                    variations: pairs
-                        .iter()
-                        .map(|&[a, b, c, d, e, f, g, h]| {
-                            (
-                                u32::from_ne_bytes([a, b, c, d]),
-                                i32::from_ne_bytes([e, f, g, h]),
-                            )
-                        })
-                        .collect(),
+                    coords: pairs.iter().map(|&pair| i16::from_ne_bytes(pair)).collect(),
                 };
                 self.open_font(state, &object, handle, asked);
             }
