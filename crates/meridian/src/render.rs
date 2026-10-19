@@ -1354,9 +1354,9 @@ impl<'a> Painter<'a> {
         for &layer in layers {
             for surface in &stacked(&map, layer) {
                 let alpha = if covered && layer == Layer::Top {
-                    shell.layer_uncovered(surface.namespace(), self.now)
+                    shell.layer_uncovered(surface.namespace(), output, self.now)
                 } else {
-                    shell.layer_shown(surface.namespace(), self.now)
+                    shell.layer_shown(surface.namespace(), output, self.now)
                 };
                 self.layer_surface(surface, layer, alpha);
             }
@@ -1372,7 +1372,7 @@ impl<'a> Painter<'a> {
             .iter()
             .filter(|surface| on_screen_keyboard::over_lock(surface))
         {
-            let alpha = shell.layer_shown(surface.namespace(), self.now);
+            let alpha = shell.layer_shown(surface.namespace(), output, self.now);
             self.layer_surface(surface, Layer::Overlay, alpha);
         }
     }
@@ -1420,7 +1420,8 @@ impl<'a> Painter<'a> {
         let in_place = posing.in_place();
         for &layer in &BELOW {
             for surface in &stacked(&map, layer) {
-                let alpha = shell.layer_shown(surface.namespace(), self.now) * card.alpha * cover;
+                let alpha =
+                    shell.layer_shown(surface.namespace(), output, self.now) * card.alpha * cover;
                 let Some(geometry) = layer_geometry(surface).filter(|_| alpha > 0.0) else {
                     continue;
                 };
@@ -1443,7 +1444,7 @@ impl<'a> Painter<'a> {
         let map = map_of(output);
         for &layer in &BELOW {
             for surface in &stacked(&map, layer) {
-                let alpha = shell.layer_shown(surface.namespace(), self.now);
+                let alpha = shell.layer_shown(surface.namespace(), output, self.now);
                 let Some(geometry) = layer_geometry(surface).filter(|_| alpha > 0.0) else {
                     continue;
                 };

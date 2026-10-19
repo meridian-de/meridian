@@ -64,6 +64,7 @@ pub struct OnScreenKeyboard {
     moved: Option<(WindowId, i32)>,
     roomed: Option<Output>,
     settling: Option<(RegistrationToken, i32)>,
+    docked: Option<Output>,
 }
 
 impl Default for OnScreenKeyboard {
@@ -76,6 +77,7 @@ impl Default for OnScreenKeyboard {
             moved: None,
             roomed: None,
             settling: None,
+            docked: None,
         }
     }
 }
@@ -93,9 +95,26 @@ impl OnScreenKeyboard {
     pub fn alpha(&self, now: Instant) -> f32 {
         self.shown.value(now).clamp(0.0, 1.0) as f32
     }
+
+    /// Whether the keys are up docked on `output`, where the dock gives
+    /// them its place.
+    pub fn docked_on(&self, output: &Output) -> bool {
+        self.up() && self.docked.as_ref() == Some(output)
+    }
+
+    /// How far the dock on `output` shows at `now`: not at all under keys
+    /// docked there, coming back as they fade out.
+    pub fn dock_alpha(&self, output: &Output, now: Instant) -> f32 {
+        if self.docked.as_ref() == Some(output) {
+            1.0 - self.alpha(now)
+        } else {
+            1.0
+        }
+    }
 }
 
-fn docked(surface: &LayerSurface) -> bool {
+/// Docked along the full bottom edge of its display (false when floating).
+pub fn docked(surface: &LayerSurface) -> bool {
     surface
         .asked()
         .anchor
@@ -281,6 +300,9 @@ impl State {
         if let Some((output, height)) = &room {
             set_room(output, *height);
             self.shell.on_screen_keyboard.roomed = Some(output.clone());
+            self.shell.on_screen_keyboard.docked = Some(output.clone());
+        } else if self.shell.on_screen_keyboard.up() {
+            self.shell.on_screen_keyboard.docked = None;
         }
         let outputs: Vec<Output> = before
             .into_iter()

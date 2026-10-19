@@ -38,6 +38,7 @@ pub use self::{
 pub const ABOVE: [Layer; 2] = [Layer::Overlay, Layer::Top];
 /// The layers drawn under the windows, topmost first.
 pub const BELOW: [Layer; 2] = [Layer::Bottom, Layer::Background];
+const DOCK: &str = "dock";
 
 static NEXT_STACKED: AtomicU64 = AtomicU64::new(1);
 
@@ -206,19 +207,27 @@ impl Shell {
         self.overview.is_none() && self.layers_above(output).len() == ABOVE.len()
     }
 
-    /// Whether the layer surfaces of `namespace` are out of reach: the
-    /// on-screen keyboard once it is going down.
-    pub fn layer_hidden(&self, namespace: &str) -> bool {
-        namespace == on_screen_keyboard::NAMESPACE && !self.on_screen_keyboard.up()
+    /// Whether the layer surfaces of `namespace` on `output` are out of
+    /// reach: the on-screen keyboard once it is going down, and the dock
+    /// under keys docked there.
+    pub fn layer_hidden(&self, namespace: &str, output: &Output) -> bool {
+        let keyboard = &self.on_screen_keyboard;
+        match namespace {
+            on_screen_keyboard::NAMESPACE => !keyboard.up(),
+            DOCK => keyboard.docked_on(output),
+            _ => false,
+        }
     }
 
-    /// How far the layer surfaces of `namespace` show of themselves at
-    /// `now`: the on-screen keyboard fades out going down.
-    pub fn layer_alpha(&self, namespace: &str, now: Instant) -> f32 {
-        if namespace == on_screen_keyboard::NAMESPACE {
-            self.on_screen_keyboard.alpha(now)
-        } else {
-            1.0
+    /// How far the layer surfaces of `namespace` on `output` show of
+    /// themselves at `now`: the on-screen keyboard fades out going down,
+    /// and the dock comes back as keys docked there do.
+    pub fn layer_alpha(&self, namespace: &str, output: &Output, now: Instant) -> f32 {
+        let keyboard = &self.on_screen_keyboard;
+        match namespace {
+            on_screen_keyboard::NAMESPACE => keyboard.alpha(now),
+            DOCK => keyboard.dock_alpha(output, now),
+            _ => 1.0,
         }
     }
 }
@@ -510,7 +519,7 @@ fn desktop_menu_under(
     let within = point - output.current_location().to_f64();
     BELOW.iter().find_map(|&layer| {
         stacked(&map, layer).into_iter().find_map(|surface| {
-            if shell.layer_hidden(surface.namespace()) {
+            if shell.layer_hidden(surface.namespace(), output) {
                 return None;
             }
             let location = layer_geometry(&surface)?.loc;
@@ -537,7 +546,7 @@ fn layer_under(
     let within = point - output.current_location().to_f64();
     layers.iter().find_map(|&layer| {
         stacked(&map, layer).into_iter().find_map(|surface| {
-            if shell.layer_hidden(surface.namespace()) || !keep(&surface) {
+            if shell.layer_hidden(surface.namespace(), output) || !keep(&surface) {
                 return None;
             }
             let location = layer_geometry(&surface)?.loc;

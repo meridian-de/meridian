@@ -16,6 +16,8 @@ use crate::{
     control::Event,
     geometry::{Logical, Point, Rectangle},
     gestures::Gesture,
+    layers::{Layer, layer_geometry, map_of, stacked},
+    on_screen_keyboard,
     seat::events::InputTime,
     shell::output_area,
     state::State,
@@ -178,7 +180,14 @@ impl State {
             .front_on(&output.name())
             .and_then(|id| self.shell.window(id))
             .is_some_and(|window| window.covers(&output));
-        !covered && on_bottom(output_area(&output).to_f64(), at)
+        let within = at - output.current_location().to_f64();
+        let keys = self.shell.on_screen_keyboard.up()
+            && stacked(&map_of(&output), Layer::Overlay)
+                .iter()
+                .filter(|layer| layer.namespace() == on_screen_keyboard::NAMESPACE)
+                .filter_map(layer_geometry)
+                .any(|area| area.to_f64().contains(within));
+        !covered && !keys && on_bottom(output_area(&output).to_f64(), at)
     }
 
     fn release_resting(&mut self) {

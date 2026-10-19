@@ -12,7 +12,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 };
 
 use support::{
-    Heard, SIZE, Session, Solid, close_to,
+    BACKGROUND, Heard, SIZE, Session, Solid, close_to,
     heard::Touching,
     locker::Locker,
     solid::{Layered, Running, TEXT_CURSOR},
@@ -25,10 +25,13 @@ const KEYS_HEIGHT: i32 = 200;
 const EDITOR: u32 = 0xFF_FFFF;
 
 fn keyboard(session: &Session) -> Running {
+    keyboard_drawn(session, Solid::new("keyboard", KEYS))
+}
+
+fn keyboard_drawn(session: &Session, keys: Solid) -> Running {
     session.request(Request::Fake(Fake::Touchscreen(true)));
     let keys = session.open(
-        Solid::new("keyboard", KEYS)
-            .size(0, KEYS_HEIGHT)
+        keys.size(0, KEYS_HEIGHT)
             .hearing_pointer()
             .layered(Layered {
                 layer: Layer::Overlay,
@@ -388,4 +391,93 @@ fn a_window_opened_while_the_keys_are_up_is_told_the_whole_display() {
         || session.window(window.id).height == SIZE.1,
         "the window as tall as the display once the keys are down",
     );
+}
+
+const DOCK_COLOR: [u8; 3] = [0x30, 0x60, 0xC0];
+const DOCK_HEIGHT: i32 = 60;
+
+#[test]
+fn docked_keys_take_the_dock_s_place_and_give_it_back() {
+    let session = Session::start();
+    let dock = session.open(
+        Solid::new("dock", 0x30_60C0)
+            .size(300, DOCK_HEIGHT)
+            .layered(Layered {
+                anchor: Anchor::Bottom,
+                zone: DOCK_HEIGHT,
+                ..Layered::default()
+            }),
+    );
+    dock.heard()
+        .wait_for("the dock drawn", |heard| *heard == Heard::Drawn);
+    // Clear, showing what is under them.
+    let _keys = keyboard_drawn(&session, Solid::new("keyboard", KEYS).tint(0));
+    let (_editor, editor) = editor(&session);
+    session.maximize(editor, Switch::On);
+    session.settle();
+    let under_dock = (SIZE.0 / 2, SIZE.1 - DOCK_HEIGHT / 2);
+    assert!(close_to(
+        session.screenshot().pixel(under_dock.0, under_dock.1),
+        DOCK_COLOR
+    ));
+    let maximized = session.window(editor);
+    let gap = SIZE.1 - DOCK_HEIGHT - (maximized.y + maximized.height);
+
+    session.request(Request::OnScreenKeyboard(Some(Switch::On)));
+    let Response::Layers(layers) = session.request(Request::Layers) else {
+        panic!("no layers");
+    };
+    let keys = layers
+        .iter()
+        .find(|layer| layer.namespace == "keyboard")
+        .expect("the keys placed");
+    assert_eq!(keys.y + keys.height, SIZE.1, "the keys above the dock");
+    assert!(
+        close_to(
+            session.screenshot().pixel(under_dock.0, under_dock.1),
+            BACKGROUND
+        ),
+        "the dock under the keys"
+    );
+    wait_until(
+        || {
+            let window = session.window(editor);
+            window.y + window.height == SIZE.1 - KEYS_HEIGHT - gap
+        },
+        "the window fitted right above the keys",
+    );
+
+    session.request(Request::OnScreenKeyboard(Some(Switch::Off)));
+    wait_until(
+        || {
+            close_to(
+                session.screenshot().pixel(under_dock.0, under_dock.1),
+                DOCK_COLOR,
+            )
+        },
+        "the dock back",
+    );
+}
+
+#[test]
+fn a_finger_on_the_bottom_edge_over_the_keys_reaches_them_at_once() {
+    let session = Session::start();
+    let keys = keyboard(&session);
+    session.request(Request::OnScreenKeyboard(Some(Switch::On)));
+    wait_until(|| shown(&session), "the keyboard up");
+    session.request(Request::Touch(TouchAction::Down {
+        finger: 1,
+        x: f64::from(SIZE.0 / 2),
+        y: f64::from(SIZE.1 - 2),
+    }));
+    // Well short of the time a finger rests on the edge before it is
+    // handed to what is under it.
+    std::thread::sleep(Duration::from_millis(100));
+    let reached = keys
+        .heard()
+        .heard()
+        .iter()
+        .any(|heard| matches!(heard, Heard::Touch(_)));
+    session.request(Request::Touch(TouchAction::Up { finger: 1 }));
+    assert!(reached, "the finger held back from the keys");
 }
