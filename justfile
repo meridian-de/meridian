@@ -149,6 +149,9 @@ install:
     {{translated}} data/org.meridian.Settings.desktop.in | {{paths}} > {{datadir}}/applications/org.meridian.Settings.desktop
     # Settings has Screen Time's icon built in; search shows it too.
     install -Dm644 crates/meridian-settings/data/icons/screen-time-symbolic.svg {{datadir}}/icons/hicolor/scalable/apps/screen-time-symbolic.svg
+    # The desktop's own icons, found by name as the compositor draws its
+    # components' views.
+    for icon in data/icons/*.svg; do install -Dm644 $icon {{datadir}}/icons/hicolor/scalable/actions/$(basename $icon); done
     # Glass' colours, for apps that draw glass here as the shell does.
     install -Dm644 data/glass.css {{datadir}}/meridian/glass.css
     # Spiral's desktop menu offers these two beside its own entries.
