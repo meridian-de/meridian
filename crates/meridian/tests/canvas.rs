@@ -7,11 +7,17 @@ mod support;
 
 use std::num::NonZeroU32;
 
+use meridian::geometry::Size;
 use meridian_canvas::{
-    Animation, Border, Channel, Clip, Curve, DropShadow, Edit, Filter, Group, Image, ImageId,
-    NodeData, NodeId, Point, Rect, Rectangle, Shadow,
+    Animation, Border, Channel, Clip, Contrast, Curve, DropShadow, Edit, Filter, Glass, Group,
+    Image, ImageId, NodeData, NodeId, Point, Rect, Rectangle, Shadow,
 };
-use support::{BACKGROUND, Session, canvas::Painted, wait_until};
+use support::{
+    BACKGROUND, Session, Solid,
+    canvas::Painted,
+    solid::{Decorations, Running},
+    wait_until,
+};
 
 fn id(n: u32) -> NodeId {
     NodeId(NonZeroU32::new(n).unwrap())
@@ -590,4 +596,113 @@ fn nothing_shows_past_the_canvas_size() {
     assert_eq!(shot.pixel(199, 99), [0xFF, 0, 0]);
     assert_eq!(shot.pixel(200, 60), BACKGROUND);
     assert_eq!(shot.pixel(160, 100), BACKGROUND);
+}
+
+fn over_red_and_blue(nodes: Vec<(u32, NodeData)>, root: u32) -> (Session, Vec<Running>, Painted) {
+    let session = Session::configured(|config| config.output_size = Some(Size::from((800, 500))));
+    let mut clients = Vec::new();
+    for (name, color, x) in [("red", 0xE0_2020, 0), ("blue", 0x20_40E0, 400)] {
+        let (client, window) = session.open_window(
+            Solid::new(name, color)
+                .decorations(Decorations::Client)
+                .size(400, 500),
+        );
+        session.move_window(window.id, x, 0);
+        clients.push(client);
+    }
+    let mut painted = Painted::at_top_left(session.connect(), (800, 500));
+    let mut edits = vec![Edit::Size {
+        width: 800,
+        height: 500,
+    }];
+    edits.extend(
+        nodes
+            .into_iter()
+            .map(|(n, node)| Edit::Node { id: id(n), node }),
+    );
+    edits.push(Edit::Root(Some(id(root))));
+    painted.edit(&edits);
+    session.settle();
+    (session, clients, painted)
+}
+
+fn pane() -> NodeData {
+    NodeData::Glass(Glass {
+        rect: rect(300.0, 150.0, 200.0, 100.0),
+        radii: [20.0; 4],
+        opacity: 1.0,
+        contrast: Contrast::None,
+        frost: 4,
+    })
+}
+
+fn mixed(color: [u8; 3]) -> bool {
+    color[0] > 0x40 && color[2] > 0x60
+}
+
+#[test]
+fn glass_shows_what_is_behind_the_canvas_blurred_under_all_it_draws() {
+    let (session, _clients, mut painted) = over_red_and_blue(
+        vec![
+            (1, group(Group::default())),
+            (
+                2,
+                filled(rect(300.0, 150.0, 20.0, 100.0), [0.0, 1.0, 0.0, 0.5]),
+            ),
+            (3, pane()),
+        ],
+        1,
+    );
+    painted.edit(&[Edit::Children {
+        group: id(1),
+        children: vec![id(2), id(3)],
+    }]);
+    session.settle();
+    let shot = session.screenshot();
+    // As a surface's glass, it goes under all the canvas draws: what
+    // shows is the blur of what is behind the canvas, red and blue mixed
+    // where they meet, and the green drawn before it over it.
+    let middle = shot.pixel(400, 200);
+    assert!(mixed(middle) && middle[1] < 0x80, "{middle:?}");
+    let green = shot.pixel(310, 200);
+    assert!(green[1] > 0x60 && green[0] < 0xB0, "{green:?}");
+    assert_eq!(shot.pixel(100, 200), [0xE0, 0x20, 0x20]);
+    painted.edit(&[Edit::Children {
+        group: id(1),
+        children: vec![id(3), id(2)],
+    }]);
+    session.settle();
+    assert_eq!(session.screenshot().pixel(310, 200), green);
+}
+
+#[test]
+fn glass_in_a_group_drawn_on_its_own_still_shows_what_is_behind() {
+    let casting = Group {
+        shadows: vec![DropShadow {
+            offset: Point { x: 0.0, y: 8.0 },
+            blur: 16.0,
+            color: [0.0, 0.0, 0.0, 0.5],
+        }],
+        ..Group::default()
+    };
+    let (session, _clients, mut painted) = over_red_and_blue(
+        vec![
+            (1, group(casting)),
+            (2, pane()),
+            (
+                3,
+                filled(rect(320.0, 170.0, 20.0, 20.0), [0.0, 1.0, 0.0, 1.0]),
+            ),
+        ],
+        1,
+    );
+    painted.edit(&[Edit::Children {
+        group: id(1),
+        children: vec![id(2), id(3)],
+    }]);
+    session.settle();
+    let shot = session.screenshot();
+    let middle = shot.pixel(400, 200);
+    assert!(mixed(middle), "{middle:?}");
+    assert_eq!(shot.pixel(330, 180), [0, 0xFF, 0]);
 }

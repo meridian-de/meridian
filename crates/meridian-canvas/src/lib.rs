@@ -235,9 +235,13 @@ pub struct Shadow {
     pub inset: bool,
 }
 
-/// What is behind seen through a pane of glass. A negative radius curves
-/// its corner the other way, the edge above or below reaching that far out
-/// past the side, as where a bar meets the edge it hangs from.
+/// What is behind the surface seen through a pane of glass, blurred, over
+/// what the canvas drew before it. Groups above it move, scale, fade and
+/// cut it square, but their rounded clips, filters and shadows leave it
+/// be: in a group drawn as one picture, it goes under that picture. A
+/// negative radius curves its corner the other way, the edge above or
+/// below reaching that far out past the side, as where a bar meets the
+/// edge it hangs from.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Glass {
     pub rect: Rect,

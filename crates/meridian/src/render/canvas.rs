@@ -6,7 +6,8 @@ mod layer;
 use std::{collections::HashSet, time::Instant};
 
 use meridian_canvas::{
-    Filter, Group, Image, NodeData, NodeId, Rect, Rectangle as Filled, Shadow, limits,
+    Contrast as CanvasContrast, Filter, Glass, Group, Image, NodeData, NodeId, Rect,
+    Rectangle as Filled, Shadow, limits,
 };
 use meridian_vulkan::{Renderer, Texture};
 
@@ -14,14 +15,16 @@ pub use self::layer::Layers;
 use self::layer::{Cast, Look};
 use super::{
     OutputElement,
+    glass::Placed,
     rounded::{Radii, RoundedRect, shaped, unit_space},
     target::Target,
 };
 use crate::{
     canvas::{Canvas, image_of},
     geometry::{Buffer, Logical, Physical, Point, Rectangle, Scale},
+    glass::Contrast,
     renderer::programs::box_shadow,
-    scene::{Draw, Element, Sampled},
+    scene::{Draw, Element, Id, Sampled},
 };
 
 /// Deviations past which a blur leaves less than a byte of alpha, as
@@ -83,6 +86,17 @@ impl Placing {
             bottom_left,
         }
     }
+}
+
+/// A pane of glass of a canvas, as it was last drawn: its element, which
+/// draws nothing, marks where among an output's elements the blur of what
+/// is behind the canvas goes, under all the canvas draws.
+#[derive(Debug, Clone, Copy)]
+pub struct GlassPane {
+    pub id: Id,
+    pub placed: Placed,
+    pub contrast: Contrast,
+    pub frost: u32,
 }
 
 /// Where the canvas goes on the output: its origin in the output's pixels,
@@ -148,6 +162,7 @@ pub fn elements(
         canvas,
         layers: &mut layers,
         layered: HashSet::new(),
+        glass: Vec::new(),
         renderer,
         spot,
         painting,
@@ -160,8 +175,21 @@ pub fn elements(
     let mut drawn = Vec::new();
     building.node(root, whole, 1, &mut drawn);
     let layered = std::mem::take(&mut building.layered);
+    let glass = std::mem::take(&mut building.glass);
     layers.keep(&layered);
     canvas.layers = layers;
+    if !glass.is_empty() {
+        // As a surface's glass does, the blur of what is behind the canvas
+        // goes under all it draws, its panes in the order they come.
+        let (panes, over): (Vec<_>, Vec<_>) = drawn
+            .into_iter()
+            .partition(|element| glass.iter().any(|pane| pane.id == element.id));
+        drawn = std::iter::once(marker(canvas.floor, surface.loc))
+            .chain(panes)
+            .chain(over)
+            .collect();
+    }
+    canvas.glass = glass;
     drawn.reverse();
     for element in &mut drawn {
         *element = element.clone().clipped(surface);
@@ -177,6 +205,7 @@ struct Building<'a, 'b> {
     canvas: &'a Canvas,
     layers: &'a mut Layers,
     layered: HashSet<NodeId>,
+    glass: Vec<GlassPane>,
     renderer: &'a mut Renderer,
     spot: Spot,
     painting: Painting<'b>,
@@ -199,7 +228,13 @@ impl Building<'_, '_> {
             NodeData::Shadow(shadow) => {
                 drawn.extend(cast(ids[0], &shadow, placing, spot, painting));
             }
-            NodeData::Glass(_) | NodeData::Text(_) | NodeData::Icon(_) | NodeData::Path(_) => {}
+            NodeData::Glass(glass) => {
+                if let Some(pane) = pane(ids[0], &glass, placing, spot) {
+                    drawn.push(marker(pane.id, pane.placed.rect.loc.to_i32_round()));
+                    self.glass.push(pane);
+                }
+            }
+            NodeData::Text(_) | NodeData::Icon(_) | NodeData::Path(_) => {}
         }
     }
 
@@ -239,6 +274,16 @@ impl Building<'_, '_> {
             drawn.extend(inner);
             return;
         }
+        // Glass shows what is behind the surface, which a picture of the
+        // group cannot hold: its panes go under the picture, faded and cut
+        // square with it.
+        let (mut panes, mut inner): (Vec<_>, Vec<_>) = inner
+            .into_iter()
+            .partition(|element| self.glass.iter().any(|pane| pane.id == element.id));
+        for pane in &mut panes {
+            pane.alpha *= group.opacity;
+        }
+        drawn.append(&mut panes);
         inner.reverse();
         self.layered.insert(id);
         let layer = self.layers.of(id);
@@ -250,6 +295,37 @@ impl Building<'_, '_> {
             Err(error) => tracing::warn!("cannot draw a canvas group on its own: {error}"),
         }
     }
+}
+
+fn marker(id: Id, at: Point<i32, Physical>) -> OutputElement {
+    Element::new(id, Rectangle::new(at, (0, 0).into()), Draw::Solid([0.0; 4]))
+}
+
+fn pane(id: Id, glass: &Glass, placing: Placing, spot: Spot) -> Option<GlassPane> {
+    let rect = spot.exact(placing.rect(glass.rect));
+    if rect.size.w <= 0.0 || rect.size.h <= 0.0 || glass.opacity <= 0.0 {
+        return None;
+    }
+    let radii = placing.radii(glass.radii).scaled(spot.scale.x);
+    Some(GlassPane {
+        id,
+        placed: Placed {
+            rect,
+            radii: [
+                radii.top_left,
+                radii.top_right,
+                radii.bottom_right,
+                radii.bottom_left,
+            ],
+            opacity: glass.opacity,
+        },
+        contrast: match glass.contrast {
+            CanvasContrast::None => Contrast::None,
+            CanvasContrast::Dark => Contrast::Dark,
+            CanvasContrast::Light => Contrast::Light,
+        },
+        frost: u32::from(glass.frost),
+    })
 }
 
 fn look(group: &Group, placed: Placing, spot: Spot, painting: Painting<'_>) -> Look {

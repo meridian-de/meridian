@@ -582,7 +582,7 @@ impl Gpu {
         glass::frost(
             &mut self.renderer,
             (output, target),
-            &shell.glazed,
+            (&shell.glazed, &shell.canvases),
             &pictured,
             painted.wallpaper,
             target.color(shell.desktop.look.wallpaper.primary),

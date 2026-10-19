@@ -8,20 +8,23 @@ mod chain;
 mod pane;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     time::{Duration, Instant},
 };
 
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
+pub use self::pane::Placed;
 use self::{
     backdrop::Backdrop,
     chain::Chain,
-    pane::{Pane, Placed, pane_params},
+    pane::{Pane, pane_params},
 };
 use super::{OutputElement, Place, target::Target};
 use crate::{
+    canvas::with_canvas,
+    compositor::with_states,
     geometry::{Logical, Physical, Point, Rectangle, Scale, Size},
     glass::{CardGlass, Contrast, Glass, glass_of},
     layers::map_of,
@@ -219,6 +222,7 @@ pub struct Pictured<'a> {
 
 struct Found {
     index: usize,
+    behind: usize,
     glass: Glass,
     placed: Vec<Placed>,
     room: Option<Rectangle<i32, Physical>>,
@@ -241,9 +245,9 @@ fn thinned(frost: u32, clarity: f64) -> (u32, f32) {
     (whole as u32, 2f64.powf(halvings - whole) as f32)
 }
 
-/// Puts the blur of what is behind each glass surface, and each picture of
-/// one, among the elements right under it, bottom first, so that glass over
-/// glass shows it blurred. The elements
+/// Puts the blur of what is behind each glass surface, each picture of one
+/// and each pane of glass of a canvas among the elements right under it,
+/// bottom first, so that glass over glass shows it blurred. The elements
 /// from `wallpaper` on are the wallpaper.
 #[expect(
     clippy::too_many_arguments,
@@ -252,7 +256,7 @@ fn thinned(frost: u32, clarity: f64) -> (u32, f32) {
 pub fn frost(
     renderer: &mut Renderer,
     (output, target): (&Output, &Target),
-    glazed: &[WlSurface],
+    (glazed, canvases): (&[WlSurface], &[WlSurface]),
     pictured: &[Pictured<'_>],
     mut wallpaper: usize,
     clear: [f32; 4],
@@ -273,6 +277,12 @@ pub fn frost(
                 .iter()
                 .filter_map(|pictured| find_pictured(pictured, elements)),
         )
+        .chain(
+            canvases
+                .iter()
+                .filter(|surface| surface.is_alive())
+                .flat_map(|surface| find_in_canvas(surface, elements)),
+        )
         .collect();
     found.sort_by_key(|found| std::cmp::Reverse(found.index));
     let now = Instant::now();
@@ -291,13 +301,22 @@ pub fn frost(
         .spare
         .take_if(|(_, since)| now.saturating_duration_since(*since) > SPARE_FOR);
 
-    for found in found {
-        let below = found.index < wallpaper;
+    let mut found = VecDeque::from(found);
+    while let Some(next) = found.pop_front() {
+        let below = next.index < wallpaper;
+        let index = next.index;
         let added = glaze(
-            renderer, target, whole, clear, clarity, panes, elements, wallpaper, found,
+            renderer, target, whole, clear, clarity, panes, elements, wallpaper, next,
         );
         if below {
             wallpaper += added;
+        }
+        // The panes went in under it: what is behind glass above that
+        // reached past it starts that much further down.
+        for above in &mut found {
+            if above.behind > index {
+                above.behind += added;
+            }
         }
     }
 }
@@ -317,6 +336,7 @@ fn glaze(
     wallpaper: usize,
     Found {
         index,
+        behind,
         glass,
         placed,
         walled,
@@ -324,6 +344,12 @@ fn glaze(
     }: Found,
 ) -> usize {
     let key = elements[index].id;
+    // Cut as its surface is, as while its workspace slides.
+    let clip = elements[index].clip;
+    let bound = |element: OutputElement| match clip {
+        Some(clip) => element.clipped(clip),
+        None => element,
+    };
     let Some(bounds) = placed
         .iter()
         .map(|shape| shape.extent().to_i32_up())
@@ -346,7 +372,7 @@ fn glaze(
     let behind = if walled {
         &elements[wallpaper.max(index + 1)..]
     } else {
-        &elements[index + 1..]
+        &elements[behind..]
     };
     if let Err(error) = glazed.backdrop.update(renderer, behind, clear) {
         tracing::warn!("cannot blur what is behind glass: {error}");
@@ -358,12 +384,6 @@ fn glaze(
     glazed
         .insides
         .resize_with(placed.len().max(glazed.insides.len()), Id::new);
-    // Cut as its surface is, as while its workspace slides.
-    let clip = elements[index].clip;
-    let bound = |element: OutputElement| match clip {
-        Some(clip) => element.clipped(clip),
-        None => element,
-    };
     // Topmost first, and a shape added later is over those before it.
     let backdrop = &glazed.backdrop;
     let panes: Vec<OutputElement> = placed
@@ -408,6 +428,40 @@ fn find(surface: &WlSurface, output: &Output, elements: &[OutputElement]) -> Opt
         view.dst.to_f64(),
     )
     .map(|found| Found { walled, ..found })
+}
+
+fn find_in_canvas(surface: &WlSurface, elements: &[OutputElement]) -> Vec<Found> {
+    let at = |id: Id| elements.iter().position(|element| element.id == id);
+    with_states(surface, |states| {
+        with_canvas(states, |canvas| {
+            let Some(floor) = at(canvas.floor) else {
+                return Vec::new();
+            };
+            canvas
+                .glass
+                .iter()
+                .filter_map(|pane| {
+                    let index = at(pane.id)?;
+                    Some(Found {
+                        index,
+                        behind: floor + 1,
+                        glass: Glass {
+                            shapes: Vec::new(),
+                            contrast: pane.contrast,
+                            frost: pane.frost,
+                        },
+                        placed: vec![Placed {
+                            opacity: pane.placed.opacity * elements[index].alpha,
+                            ..pane.placed
+                        }],
+                        room: None,
+                        walled: false,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+    })
 }
 
 fn find_pictured(pictured: &Pictured<'_>, elements: &[OutputElement]) -> Option<Found> {
@@ -467,6 +521,7 @@ fn place(
         .collect();
     Some(Found {
         index,
+        behind: index + 1,
         glass,
         placed,
         room: None,

@@ -154,6 +154,10 @@ pub struct Canvas {
     motions: HashMap<(NodeId, Channel), Motion>,
     /// The pictures of groups drawn on their own.
     pub layers: crate::render::canvas::Layers,
+    /// Its panes of glass as last drawn, and the element under all it
+    /// draws, which what is behind it starts under and its panes go over.
+    pub glass: Vec<crate::render::canvas::GlassPane>,
+    pub floor: Id,
 }
 
 /// What Meridian keeps with each node to draw it from frame to frame.
@@ -289,6 +293,8 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
                     tree: Tree::default(),
                     motions: HashMap::new(),
                     layers: crate::render::canvas::Layers::default(),
+                    glass: Vec::new(),
+                    floor: Id::new(),
                 });
             }
             Step::Bytes(bytes) => {
