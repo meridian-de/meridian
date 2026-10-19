@@ -13,8 +13,9 @@ use meridian::{
     settings::{Placement, Shading, Wallpaper},
 };
 use tempfile::TempDir;
+use wayland_client::protocol::wl_output::Transform;
 
-use support::{Session, wait_until, write_png};
+use support::{Session, displays, wait_until, write_png};
 
 const PRIMARY: [u8; 3] = [0x10, 0x20, 0x30];
 const SECONDARY: [u8; 3] = [0xF0, 0xE0, 0xD0];
@@ -174,6 +175,39 @@ fn a_zoomed_picture_fills_and_crops() {
     let desk = Desk::new();
     desk.show(&desk.red(), Placement::Zoomed);
     desk.screen_shows(&[((0, 0), RED), ((desk.width - 1, desk.height - 1), RED)]);
+}
+
+#[test]
+fn a_zoomed_picture_keeps_its_shape_on_a_turned_display() {
+    let desk = Desk::new();
+    let ask = displays::Ask {
+        transform: Some(Transform::_90),
+        ..displays::Ask::default()
+    };
+    displays::configure(desk.session.connect(), "HEADLESS-1", &ask, false);
+    let (width, height) = (desk.height, desk.width);
+    wait_until(
+        || {
+            let output = &desk.session.outputs()[0];
+            (output.width, output.height) == (width, height)
+        },
+        "the display turned",
+    );
+    // Of the turned display's shape, its top third red.
+    let third = desk.picture("third.png", 200, 300, |_, y| {
+        if y < 100 {
+            [0xFF, 0x00, 0x00, 0xFF]
+        } else {
+            [0x00, 0x00, 0xFF, 0xFF]
+        }
+    });
+    desk.show(&third, Placement::Zoomed);
+    desk.screen_shows(&[
+        ((width / 2, 10), RED),
+        ((width / 2, height / 3 - 10), RED),
+        ((width / 2, height / 3 + 10), BLUE),
+        ((width - 1, height - 1), BLUE),
+    ]);
 }
 
 #[test]

@@ -128,7 +128,10 @@ fn painted(
         picture: picture.cloned(),
         area: crate::shell::output_area(output),
         bounds,
-        size: output.current_mode()?.size,
+        // The canvas is laid out as the output shows it, turned or not.
+        size: output
+            .current_transform()
+            .transform_size(output.current_mode()?.size),
     })
 }
 
