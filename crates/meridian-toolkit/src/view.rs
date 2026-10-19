@@ -697,6 +697,14 @@ impl<M> View<M> {
         self
     }
 
+    /// Its corners rounded each by its own radius: top left, top right,
+    /// bottom right, bottom left.
+    #[must_use]
+    pub fn radii(mut self, radii: [f32; 4]) -> Self {
+        self.look.radii = radii;
+        self
+    }
+
     /// Drawn inside its edge, over its fill.
     #[must_use]
     pub fn border(mut self, width: f32, paint: impl Into<Paint>) -> Self {
