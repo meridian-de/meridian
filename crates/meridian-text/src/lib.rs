@@ -1,13 +1,18 @@
 //! Text shaped and laid out with the session's fonts into runs of glyphs,
 //! each run one face at one size, for a renderer to draw.
 
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use parley::{
     FontContext, FontFamily, FontFamilyName, FontStyle, FontVariation, FontVariations, FontWeight,
     FontWidth, GenericFamily, Layout, LayoutContext, PositionedLayoutItem, StyleProperty,
-    setting::Tag,
+    fontique::SourceKind, setting::Tag,
 };
+use skrifa::{FontRef, MetadataProvider, string::StringId};
 
 pub use parley::{FontData, fontique::Blob};
 
@@ -218,6 +223,7 @@ pub struct Set {
 pub struct Typesetter {
     fonts: FontContext,
     layouts: LayoutContext<()>,
+    sources: HashMap<u64, Option<(PathBuf, u32)>>,
 }
 
 impl std::fmt::Debug for Typesetter {
@@ -231,6 +237,7 @@ impl Default for Typesetter {
         Self {
             fonts: FontContext::new(),
             layouts: LayoutContext::new(),
+            sources: HashMap::new(),
         }
     }
 }
@@ -288,6 +295,63 @@ impl Typesetter {
         cut(self, if fits == 0 { 0 } else { cuts[fits - 1] })
     }
 
+    /// The file a run's font was read from and its index there, for what
+    /// names fonts by file: found through the family its name table
+    /// gives, as the bytes the typesetter holds of it. None for a font not
+    /// from a file.
+    pub fn source(&mut self, font: &FontData) -> Option<(PathBuf, u32)> {
+        let id = font.data.id();
+        if let Some(source) = self.sources.get(&id) {
+            return source.clone();
+        }
+        let source = self.find_source(font);
+        self.sources.insert(id, source.clone());
+        source
+    }
+
+    fn find_source(&mut self, font: &FontData) -> Option<(PathBuf, u32)> {
+        let face = FontRef::from_index(font.data.data(), font.index).ok()?;
+        let names: Vec<String> = [StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME]
+            .into_iter()
+            .filter_map(|id| face.localized_strings(id).english_or_first())
+            .map(|name| name.chars().collect())
+            .collect();
+        let mut sized = Vec::new();
+        for name in names {
+            let Some(family) = self.fonts.collection.family_by_name(&name) else {
+                continue;
+            };
+            for info in family.fonts() {
+                let SourceKind::Path(path) = info.source().kind() else {
+                    continue;
+                };
+                if info.index() != font.index {
+                    continue;
+                }
+                // Held by the cache since it was laid out with, as the same
+                // bytes.
+                if self
+                    .fonts
+                    .source_cache
+                    .get(info.source())
+                    .is_some_and(|data| data.id() == font.data.id())
+                {
+                    return Some((path.to_path_buf(), font.index));
+                }
+                if file_size(path) == Some(font.data.len() as u64) {
+                    sized.push(path.to_path_buf());
+                }
+            }
+        }
+        // Read again since, its bytes no longer held: the one file of the
+        // family as long.
+        sized.dedup();
+        match sized.as_slice() {
+            [path] => Some((path.clone(), font.index)),
+            _ => None,
+        }
+    }
+
     fn lay_out(&mut self, line: &str, font: &Font) -> Layout<()> {
         let mut builder = self
             .layouts
@@ -306,6 +370,10 @@ impl Typesetter {
         layout.break_all_lines(None);
         layout
     }
+}
+
+fn file_size(path: &Path) -> Option<u64> {
+    std::fs::metadata(path).ok().map(|metadata| metadata.len())
 }
 
 fn runs(layout: &Layout<()>, top: f32, into: &mut Vec<Run>) {
@@ -440,5 +508,17 @@ mod tests {
         let none = typesetter.set(text, &sans(), Some(1.0));
         let glyphs: usize = none.runs.iter().map(|run| run.glyphs.len()).sum();
         assert_eq!(glyphs, 1, "the ellipsis alone");
+    }
+
+    #[test]
+    fn a_run_s_font_is_found_back_by_its_file() {
+        let mut typesetter = Typesetter::default();
+        let set = typesetter.set("Meridian", &sans(), None);
+        let run = &set.runs[0];
+        let (path, index) = typesetter.source(&run.font).expect("a file");
+        let data = std::fs::read(&path).expect("the file");
+        assert_eq!(index, run.font.index);
+        assert_eq!(data, run.font.data.data(), "the bytes laid out with");
+        assert_eq!(typesetter.source(&run.font), Some((path, index)), "kept");
     }
 }

@@ -3141,6 +3141,7 @@ name = "meridian-text"
 version = "0.1.0"
 dependencies = [
  "parley",
+ "skrifa 0.48.0",
 ]
 
 [[package]]

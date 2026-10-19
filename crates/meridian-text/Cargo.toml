@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 parley.workspace = true
+skrifa.workspace = true
 
 [lints]
 workspace = true
