@@ -131,24 +131,35 @@ impl Drawing<'_> {
         self.send(slot, data)
     }
 
-    fn fade(&mut self, slot: &mut Slot, opacity: f32, spring: Spring, cookie: u32) -> bool {
+    fn animate(
+        &mut self,
+        slot: &mut Slot,
+        channel: Channel,
+        target: [f32; 4],
+        curve: Curve,
+        cookie: u32,
+    ) -> bool {
         let Some((id, sent)) = slot.as_mut() else {
             return false;
         };
-        let target = [opacity, 0.0, 0.0, 0.0];
-        if sent.channel(Channel::Opacity) == Some(target) {
+        if sent.channel(channel) == Some(target) {
             return false;
         }
         self.edits.push(Edit::Animate(Animation {
             node: *id,
-            channel: Channel::Opacity,
+            channel,
             target,
             velocity: None,
-            curve: curve(spring),
+            curve,
             cookie,
         }));
-        sent.set_channel(Channel::Opacity, target);
+        sent.set_channel(channel, target);
         true
+    }
+
+    fn fade(&mut self, slot: &mut Slot, opacity: f32, spring: Spring, cookie: u32) -> bool {
+        let target = [opacity, 0.0, 0.0, 0.0];
+        self.animate(slot, Channel::Opacity, target, curve(spring), cookie)
     }
 
     fn destroy(&mut self, id: NodeId) {
@@ -174,6 +185,9 @@ impl Drawing<'_> {
     }
 
     pub(crate) fn node<M>(&mut self, node: &mut Node<M>, fade: Option<Fade>) -> (NodeId, bool) {
+        for dropped in std::mem::take(&mut node.dropped) {
+            self.forget(dropped);
+        }
         let drawn = node.sent.group.is_some();
         let (look, place) = (&node.look, node.place);
         let spring = look.spring;
@@ -189,7 +203,7 @@ impl Drawing<'_> {
                 y: place.y + look.offset.y,
             },
             opacity: look.opacity,
-            clip: look.clip.then_some(Clip {
+            clip: (look.clip || matches!(node.shown, Shown::Scroll(_))).then_some(Clip {
                 rect: whole,
                 radii: look.radii,
             }),
@@ -211,6 +225,17 @@ impl Drawing<'_> {
                 self.fade(&mut node.sent.group, 0.0, fade, cookie)
             }
         };
+        if let Some((curve, cookie)) = node.glide.take()
+            && let Some(target) = group.channel(Channel::Translation)
+        {
+            self.animate(
+                &mut node.sent.group,
+                Channel::Translation,
+                target,
+                curve,
+                cookie,
+            );
+        }
         let group = self.send_moving(&mut node.sent.group, group, spring);
         let mut children = Vec::new();
         self.own(node, &mut children);
@@ -297,6 +322,7 @@ impl Drawing<'_> {
     }
 
     fn children<M>(&mut self, node: &mut Node<M>, drawn: bool, ids: &mut Vec<NodeId>) {
+        self.scroll(node);
         let crossfade = match node.shown {
             Shown::Stack { crossfade, .. } => crossfade,
             _ => None,
@@ -334,6 +360,36 @@ impl Drawing<'_> {
                 child.leaving = None;
             }
         }
+    }
+
+    fn scroll<M>(&mut self, node: &mut Node<M>) {
+        let Shown::Scroll(scrolled) = &mut node.shown else {
+            return;
+        };
+        let (Some(glide), Some(content)) = (&mut scrolled.glide, node.children.first_mut()) else {
+            return;
+        };
+        if glide.cookie.is_some() {
+            return;
+        }
+        let target = [
+            content.place.x + content.look.offset.x,
+            content.place.y + content.look.offset.y,
+            0.0,
+            0.0,
+        ];
+        let sent = content
+            .sent
+            .group
+            .as_ref()
+            .and_then(|(_, sent)| sent.channel(Channel::Translation));
+        if sent.is_none_or(|sent| sent.map(f32::to_bits) == target.map(f32::to_bits)) {
+            scrolled.glide = None;
+            return;
+        }
+        let cookie = self.ids.cookie();
+        glide.cookie = Some(cookie);
+        content.glide = Some((glide.curve, cookie));
     }
 
     fn departing<M>(&mut self, node: &mut Node<M>, own: usize, ids: &mut Vec<NodeId>) {

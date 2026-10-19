@@ -18,7 +18,7 @@ use wayland_client::{
 
 use crate::{display::Heard, surface::Shared, view::Finger};
 
-pub(crate) const VERSIONS: std::ops::RangeInclusive<u32> = 3..=7;
+pub(crate) const VERSIONS: std::ops::RangeInclusive<u32> = 3..=8;
 
 const BTN_LEFT: u32 = 0x110;
 
@@ -39,6 +39,11 @@ pub(crate) enum Input {
         by: Finger,
     },
     Cancelled,
+    Scroll {
+        dx: f32,
+        dy: f32,
+        notches: bool,
+    },
 }
 
 fn queue(heard: &mut Heard, surface: &WlSurface, input: Input) {
@@ -92,12 +97,36 @@ impl Dispatch<WlSeat, Mutex<Devices>> for Heard {
 pub(crate) struct Pointing {
     over: Option<WlSurface>,
     at: (f32, f32),
+    scrolled: (f32, f32),
+    notched: (i32, i32),
+}
+
+impl Pointing {
+    fn take_scroll(&mut self) -> Option<Input> {
+        let (scrolled, notched) = (
+            std::mem::take(&mut self.scrolled),
+            std::mem::take(&mut self.notched),
+        );
+        if notched != (0, 0) {
+            let turned = |by: i32| by as f32 / 120.0;
+            return Some(Input::Scroll {
+                dx: turned(notched.0),
+                dy: turned(notched.1),
+                notches: true,
+            });
+        }
+        (scrolled != (0.0, 0.0)).then_some(Input::Scroll {
+            dx: scrolled.0,
+            dy: scrolled.1,
+            notches: false,
+        })
+    }
 }
 
 impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
     fn event(
         heard: &mut Self,
-        _: &WlPointer,
+        pointer: &WlPointer,
         event: wl_pointer::Event,
         pointing: &Mutex<Pointing>,
         _: &Connection,
@@ -128,6 +157,40 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                 queue(heard, &surface, Input::Left);
                 return;
             }
+            wl_pointer::Event::Axis {
+                axis: WEnum::Value(axis),
+                value,
+                ..
+            } => {
+                match axis {
+                    wl_pointer::Axis::HorizontalScroll => pointing.scrolled.0 += value as f32,
+                    wl_pointer::Axis::VerticalScroll => pointing.scrolled.1 += value as f32,
+                    _ => {}
+                }
+                // Before frames, each event is one.
+                if pointer.version() >= 5 {
+                    return;
+                }
+                match pointing.take_scroll() {
+                    Some(input) => input,
+                    None => return,
+                }
+            }
+            wl_pointer::Event::AxisValue120 {
+                axis: WEnum::Value(axis),
+                value120,
+            } => {
+                match axis {
+                    wl_pointer::Axis::HorizontalScroll => pointing.notched.0 += value120,
+                    wl_pointer::Axis::VerticalScroll => pointing.notched.1 += value120,
+                    _ => {}
+                }
+                return;
+            }
+            wl_pointer::Event::Frame => match pointing.take_scroll() {
+                Some(input) => input,
+                None => return,
+            },
             wl_pointer::Event::Button {
                 button: BTN_LEFT,
                 state: WEnum::Value(state),

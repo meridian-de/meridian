@@ -2,11 +2,15 @@
 //! and what it was sent to the compositor as, so that a new description
 //! changes only what differs.
 
-use meridian_canvas::{NodeData, NodeId};
+use std::{rc::Rc, time::Instant};
+
+use meridian_canvas::{Curve, Motion, NodeData, NodeId};
 use meridian_motion::Spring;
 use meridian_text::{Font, Set};
 
 use crate::view::{Axis, Handlers, Icon, Key, Kind, Label, Layout, Look, Side, View};
+
+pub(crate) type Build<M> = Rc<dyn Fn(usize) -> View<M>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Place {
@@ -22,7 +26,7 @@ impl Place {
     }
 }
 
-pub(crate) enum Shown {
+pub(crate) enum Shown<M> {
     Boxed {
         axis: Axis,
         spacing: f32,
@@ -37,13 +41,15 @@ pub(crate) enum Shown {
         shown: Key,
         crossfade: Option<Spring>,
     },
+    Scroll(Scrolled),
+    LazyGrid(Box<Lazy<M>>),
     Label(Box<Text>),
     Icon(Icon),
     Empty,
 }
 
-impl Shown {
-    pub(crate) fn shows<M>(&self, child: &Node<M>) -> bool {
+impl<M> Shown<M> {
+    pub(crate) fn shows(&self, child: &Node<M>) -> bool {
         match self {
             Self::Stack { shown, .. } => child.key == Some(*shown),
             _ => true,
@@ -85,11 +91,75 @@ impl Shown {
                 },
             ) => bits(spacing) == bits(other_spacing) && homogeneous == other_homogeneous,
             (Self::Icon(icon), Self::Icon(other)) => icon.size.to_bits() == other.size.to_bits(),
+            (Self::Scroll(scrolled), Self::Scroll(other)) => scrolled.axis == other.axis,
+            (Self::LazyGrid(lazy), Self::LazyGrid(other)) => lazy.lays_out_as(other),
             (Self::Overlay, Self::Overlay)
             | (Self::Stack { .. }, Self::Stack { .. })
             | (Self::Empty, Self::Empty) => true,
             _ => false,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Scrolled {
+    pub(crate) axis: Axis,
+    pub(crate) offset: f32,
+    pub(crate) most: f32,
+    pub(crate) glide: Option<Glide>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Glide {
+    pub(crate) from: f32,
+    pub(crate) to: f32,
+    pub(crate) curve: Curve,
+    pub(crate) since: Instant,
+    pub(crate) cookie: Option<u32>,
+}
+
+impl Glide {
+    pub(crate) fn at(&self, now: Instant) -> f32 {
+        let animation = meridian_canvas::Animation {
+            node: NodeId(std::num::NonZeroU32::MIN),
+            channel: meridian_canvas::Channel::Opacity,
+            target: [self.to, 0.0, 0.0, 0.0],
+            velocity: None,
+            curve: self.curve,
+            cookie: 0,
+        };
+        Motion::new(
+            &animation,
+            [self.from, 0.0, 0.0, 0.0],
+            [0.0; 4],
+            self.since,
+            1.0,
+        )
+        .value(now)[0]
+    }
+
+    pub(crate) fn span(&self) -> (f32, f32) {
+        (self.from.min(self.to), self.from.max(self.to))
+    }
+}
+
+pub(crate) struct Lazy<M> {
+    pub(crate) columns: usize,
+    pub(crate) count: usize,
+    pub(crate) cell: [f32; 2],
+    pub(crate) spacing: [f32; 2],
+    pub(crate) build: Build<M>,
+    pub(crate) built: Vec<usize>,
+    pub(crate) rebuild: bool,
+}
+
+impl<M> Lazy<M> {
+    fn lays_out_as(&self, other: &Self) -> bool {
+        let bits = |values: [f32; 2]| values.map(f32::to_bits);
+        self.columns == other.columns
+            && self.count == other.count
+            && bits(self.cell) == bits(other.cell)
+            && bits(self.spacing) == bits(other.spacing)
     }
 }
 
@@ -142,7 +212,7 @@ pub(crate) struct Departing<M> {
 
 pub(crate) struct Node<M> {
     pub(crate) key: Option<Key>,
-    pub(crate) shown: Shown,
+    pub(crate) shown: Shown<M>,
     pub(crate) layout: Layout,
     pub(crate) look: Look,
     pub(crate) handlers: Handlers<M>,
@@ -153,6 +223,10 @@ pub(crate) struct Node<M> {
     pub(crate) leaving: Option<u32>,
     pub(crate) departing: Vec<Departing<M>>,
     pub(crate) popover: Option<Box<Popover<M>>>,
+    pub(crate) window: Option<(Axis, f32, f32)>,
+    pub(crate) glide: Option<(Curve, u32)>,
+    /// A lazy grid's cells let go of since it was last drawn.
+    pub(crate) dropped: Vec<Node<M>>,
     /// Its measures since it or what is in it last changed: along which
     /// axis, given how much room the other way, the least and natural
     /// room it takes.
@@ -168,6 +242,8 @@ fn sort<M>(kind: &Kind<M>) -> u8 {
         Kind::Grid(_) => 4,
         Kind::Stack(_) => 5,
         Kind::Icon(_) => 6,
+        Kind::Scroll(..) => 7,
+        Kind::LazyGrid(_) => 8,
     }
 }
 
@@ -181,6 +257,8 @@ impl<M> Node<M> {
             Shown::Grid { .. } => 4,
             Shown::Stack { .. } => 5,
             Shown::Icon(_) => 6,
+            Shown::Scroll(_) => 7,
+            Shown::LazyGrid(_) => 8,
         }
     }
 
@@ -199,6 +277,9 @@ impl<M> Node<M> {
             leaving: None,
             departing: Vec::new(),
             popover: view.popover.map(Popover::new),
+            window: None,
+            glide: None,
+            dropped: Vec::new(),
             measured: Vec::new(),
         }
     }
@@ -228,12 +309,31 @@ impl<M> Node<M> {
                 }
                 changed |= reset;
             }
+            (Shown::Scroll(scrolled), Shown::Scroll(new)) => {
+                changed |= scrolled.axis != new.axis;
+                scrolled.axis = new.axis;
+            }
+            (Shown::LazyGrid(lazy), Shown::LazyGrid(new)) => {
+                changed |= !lazy.lays_out_as(&new);
+                let built = std::mem::take(&mut lazy.built);
+                **lazy = Lazy {
+                    built,
+                    rebuild: true,
+                    ..*new
+                };
+            }
             (shown, new) => {
                 changed |= !shown.lays_out_as(&new);
                 *shown = new;
+                if matches!(self.shown, Shown::LazyGrid(_)) {
+                    gone.append(&mut self.children);
+                }
             }
         }
-        changed |= self.update_children(children, gone);
+        // A lazy grid's cells are made as it is laid out.
+        if !matches!(self.shown, Shown::LazyGrid(_)) {
+            changed |= self.update_children(children, gone);
+        }
         if changed {
             self.measured.clear();
         }
@@ -293,6 +393,11 @@ impl<M> Node<M> {
         self.sent = Sent::default();
         self.leaving = None;
         self.departing.clear();
+        self.dropped.clear();
+        self.glide = None;
+        if let Shown::Scroll(scrolled) = &mut self.shown {
+            scrolled.glide = None;
+        }
         if let Some(popover) = &mut self.popover {
             popover.root.unsend();
             popover.gone.clear();
@@ -311,6 +416,13 @@ impl<M> Node<M> {
                 at += 1;
             }
         }
+        if let Shown::Scroll(scrolled) = &mut self.shown
+            && scrolled
+                .glide
+                .is_some_and(|glide| glide.cookie == Some(cookie))
+        {
+            scrolled.glide = None;
+        }
         for child in &mut self.children {
             if child.leaving == Some(cookie) {
                 child.leaving = None;
@@ -320,7 +432,7 @@ impl<M> Node<M> {
     }
 }
 
-fn split<M>(kind: Kind<M>) -> (Shown, Vec<View<M>>) {
+fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
     match kind {
         Kind::Boxed(boxed) => (
             Shown::Boxed {
@@ -346,6 +458,27 @@ fn split<M>(kind: Kind<M>) -> (Shown, Vec<View<M>>) {
             stack.children,
         ),
         Kind::Icon(icon) => (Shown::Icon(icon), Vec::new()),
+        Kind::Scroll(axis, content) => (
+            Shown::Scroll(Scrolled {
+                axis,
+                offset: 0.0,
+                most: 0.0,
+                glide: None,
+            }),
+            vec![*content],
+        ),
+        Kind::LazyGrid(grid) => (
+            Shown::LazyGrid(Box::new(Lazy {
+                columns: grid.columns,
+                count: grid.count,
+                cell: grid.cell,
+                spacing: grid.spacing,
+                build: grid.build,
+                built: Vec::new(),
+                rebuild: false,
+            })),
+            Vec::new(),
+        ),
         Kind::Label(label) => (
             Shown::Label(Box::new(Text {
                 font: Font::from_description(&label.font),

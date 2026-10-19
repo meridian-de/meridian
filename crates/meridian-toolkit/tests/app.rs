@@ -1,7 +1,7 @@
 use meridian_testing::{Fake, Session, wait_until};
 use meridian_toolkit::{
     Anchor, App, Component, Display, Drag, DragPhase, Layer, LayerOptions, Sender, Side, Spring,
-    Surface, empty, grid, label, layer, row, stack,
+    Surface, empty, grid, label, layer, lazy_grid, row, scroll, stack,
 };
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -97,6 +97,77 @@ fn a_view_pressed_tells_its_component() {
 
             compositor.tap_touch(50, 20);
             run_until("tapped", || app.with(|counter| counter.presses) == 2);
+        })
+        .unwrap();
+}
+
+struct Rows {
+    pressed: Option<usize>,
+}
+
+impl Component for Rows {
+    type Message = usize;
+
+    fn update(&mut self, row: usize) {
+        self.pressed = Some(row);
+    }
+
+    fn view(&self) -> Vec<Surface<usize>> {
+        vec![layer(
+            "rows",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                size: (100, 100),
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            scroll(
+                meridian_toolkit::Axis::Down,
+                lazy_grid(1, 100, (100.0, 20.0), |at| {
+                    empty()
+                        .fill(if at % 2 == 0 { RED } else { BLUE })
+                        .on_press(at)
+                }),
+            ),
+        )]
+    }
+}
+
+#[test]
+fn rows_scroll_by_the_wheel_and_fingers() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Rows { pressed: None });
+            let shows = |y, color: [u8; 3]| compositor.screenshot().pixel(50, y) == color;
+            run_until("the first rows", || {
+                shows(3, [0xFF, 0, 0]) && shows(30, [0, 0, 0xFF])
+            });
+
+            // A notch moves a 100 pixel view 100^(2/3), 22 pixels whole:
+            // the second row is at the top.
+            compositor.move_pointer(50, 50);
+            compositor.scroll(0.0, 1.0);
+            run_until("wheeled", || {
+                shows(3, [0, 0, 0xFF]) && shows(20, [0xFF, 0, 0])
+            });
+            compositor.tap_touch(50, 3);
+            run_until("the second row tapped", || {
+                app.with(|rows| rows.pressed) == Some(1)
+            });
+
+            // The finger takes the rows after 8 pixels, and moves them 64
+            // more: the fifth row ends 14 pixels down.
+            compositor.touch_drag(&[((50, 90), (50, 10))], true);
+            run_until("dragged", || {
+                shows(3, [0xFF, 0, 0]) && shows(20, [0, 0, 0xFF])
+            });
+            assert_eq!(app.with(|rows| rows.pressed), Some(1));
         })
         .unwrap();
 }

@@ -189,11 +189,21 @@ pub(crate) struct Stack<M> {
     pub(crate) children: Vec<View<M>>,
 }
 
+pub(crate) struct LazyGrid<M> {
+    pub(crate) columns: usize,
+    pub(crate) count: usize,
+    pub(crate) cell: [f32; 2],
+    pub(crate) spacing: [f32; 2],
+    pub(crate) build: Rc<dyn Fn(usize) -> View<M>>,
+}
+
 pub(crate) enum Kind<M> {
     Boxed(Boxed<M>),
     Overlay(Vec<View<M>>),
     Grid(Grid<M>),
     Stack(Stack<M>),
+    Scroll(Axis, Box<View<M>>),
+    LazyGrid(LazyGrid<M>),
     Label(Label),
     Icon(Icon),
     Empty,
@@ -366,6 +376,29 @@ pub fn stack<M>(shown: impl Hash, children: impl IntoIterator<Item = View<M>>) -
     }))
 }
 
+/// `content` scrolled along `axis`, cut to the room it is given.
+pub fn scroll<M>(axis: Axis, content: View<M>) -> View<M> {
+    view(Kind::Scroll(axis, Box::new(content)))
+}
+
+/// `count` cells `cell` large, `columns` to a row, each made by `build`
+/// from its index only once it comes into the window of the scroll view
+/// it is in, and let go of as it leaves.
+pub fn lazy_grid<M>(
+    columns: usize,
+    count: usize,
+    cell: (f32, f32),
+    build: impl Fn(usize) -> View<M> + 'static,
+) -> View<M> {
+    view(Kind::LazyGrid(LazyGrid {
+        columns: columns.max(1),
+        count,
+        cell: [cell.0, cell.1],
+        spacing: [0.0; 2],
+        build: Rc::new(build),
+    }))
+}
+
 /// The icon theme's icon `name`, `size` logical pixels square, a symbolic
 /// one black.
 pub fn icon<M>(name: impl Into<String>, size: f32) -> View<M> {
@@ -394,6 +427,7 @@ impl<M> View<M> {
         match &mut self.kind {
             Kind::Boxed(boxed) => boxed.spacing = spacing,
             Kind::Grid(grid) => grid.spacing = [spacing; 2],
+            Kind::LazyGrid(grid) => grid.spacing = [spacing; 2],
             _ => {}
         }
         self
@@ -402,8 +436,10 @@ impl<M> View<M> {
     /// Room between a grid's columns, and between its rows.
     #[must_use]
     pub fn grid_spacing(mut self, columns: f32, rows: f32) -> Self {
-        if let Kind::Grid(grid) = &mut self.kind {
-            grid.spacing = [columns, rows];
+        match &mut self.kind {
+            Kind::Grid(grid) => grid.spacing = [columns, rows],
+            Kind::LazyGrid(grid) => grid.spacing = [columns, rows],
+            _ => {}
         }
         self
     }

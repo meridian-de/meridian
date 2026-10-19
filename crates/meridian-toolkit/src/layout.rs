@@ -4,7 +4,7 @@
 use meridian_text::{Set, Typesetter};
 
 use crate::{
-    tree::{Node, Place, Shown, Text},
+    tree::{Lazy, Node, Place, Scrolled, Shown, Text},
     view::{Align, Axis, Cell},
 };
 
@@ -57,6 +57,27 @@ impl<M> Node<M> {
             Shown::Empty => (0.0, 0.0),
             Shown::Label(text) => text.measure(axis, typesetter),
             Shown::Icon(icon) => (icon.size, icon.size),
+            Shown::Scroll(scrolled) => {
+                // As GTK's scrolled window: along its axis it takes only
+                // what it is given; across, what its content takes.
+                if axis == scrolled.axis {
+                    return (0.0, 0.0);
+                }
+                self.children
+                    .iter_mut()
+                    .map(|child| child.measure(axis, None, typesetter))
+                    .fold((0.0, 0.0), largest)
+            }
+            Shown::LazyGrid(lazy) => {
+                let at = index(axis);
+                let lines = match axis {
+                    Axis::Across => lazy.columns.min(lazy.count),
+                    Axis::Down => lazy.count.div_ceil(lazy.columns),
+                };
+                let size = lines as f32 * lazy.cell[at]
+                    + lines.saturating_sub(1) as f32 * lazy.spacing[at];
+                (size, size)
+            }
             Shown::Overlay | Shown::Stack { .. } => self
                 .children
                 .iter_mut()
@@ -252,6 +273,13 @@ impl<M> Node<M> {
             width,
             height,
         };
+        if let Some((axis, start, end)) = self.window {
+            let moved = match axis {
+                Axis::Across => self.place.x - given.x,
+                Axis::Down => self.place.y - given.y,
+            };
+            self.window = Some((axis, start - moved, end - moved));
+        }
         self.allocate_content(typesetter);
     }
 
@@ -265,6 +293,26 @@ impl<M> Node<M> {
         };
         match &mut self.shown {
             Shown::Empty | Shown::Icon(_) => {}
+            Shown::Scroll(scrolled) => {
+                if let Some(content) = self.children.first_mut() {
+                    lay_out_scrolled(scrolled, content, whole, typesetter);
+                }
+            }
+            Shown::LazyGrid(lazy) => {
+                lay_out_cells(lazy, &mut self.children, &mut self.dropped, self.window);
+                let [width, height] = lazy.cell;
+                let [across, down] = lazy.spacing;
+                for (child, &at) in self.children.iter_mut().zip(&lazy.built) {
+                    let (row, column) = (at / lazy.columns, at % lazy.columns);
+                    let place = Place {
+                        x: column as f32 * (width + across),
+                        y: row as f32 * (height + down),
+                        width,
+                        height,
+                    };
+                    child.allocate(place, typesetter);
+                }
+            }
             Shown::Label(text) => text.fit(width, typesetter),
             Shown::Overlay | Shown::Stack { .. } => {
                 for child in &mut self.children {
@@ -324,6 +372,89 @@ impl<M> Node<M> {
                 }
             }
         }
+    }
+}
+
+fn lay_out_scrolled<M>(
+    scrolled: &mut Scrolled,
+    content: &mut Node<M>,
+    whole: Place,
+    typesetter: &mut Typesetter,
+) {
+    let Place { width, height, .. } = whole;
+    let (shown, across) = match scrolled.axis {
+        Axis::Across => (width, height),
+        Axis::Down => (height, width),
+    };
+    let length = content
+        .measure(scrolled.axis, Some(across), typesetter)
+        .1
+        .max(shown);
+    scrolled.most = length - shown;
+    scrolled.offset = scrolled.offset.clamp(0.0, scrolled.most);
+    let (start, end) = scrolled
+        .glide
+        .map_or((scrolled.offset, scrolled.offset), |glide| glide.span());
+    content.window = Some((scrolled.axis, start, end + shown));
+    // Moved by whole pixels, so that what is in it stays sharp.
+    let moved = -scrolled.offset.round();
+    let place = match scrolled.axis {
+        Axis::Across => Place {
+            x: moved,
+            width: length,
+            ..whole
+        },
+        Axis::Down => Place {
+            y: moved,
+            height: length,
+            ..whole
+        },
+    };
+    content.allocate(place, typesetter);
+}
+
+fn lay_out_cells<M>(
+    lazy: &mut Lazy<M>,
+    children: &mut Vec<Node<M>>,
+    dropped: &mut Vec<Node<M>>,
+    window: Option<(Axis, f32, f32)>,
+) {
+    let rows = lazy.count.div_ceil(lazy.columns);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "rows of a grid, never negative"
+    )]
+    let (first, last) = match window {
+        Some((Axis::Down, start, end)) => {
+            let row = lazy.cell[1] + lazy.spacing[1];
+            let first = (start / row).floor().max(0.0) as usize;
+            let last = (end / row).ceil().max(0.0) as usize;
+            (first.min(rows), last.min(rows))
+        }
+        _ => (0, rows),
+    };
+    let wanted = first * lazy.columns..(last * lazy.columns).min(lazy.count);
+    let (kept, left): (Vec<_>, Vec<_>) = lazy
+        .built
+        .drain(..)
+        .zip(children.drain(..))
+        .partition(|(at, _)| wanted.contains(at));
+    dropped.extend(left.into_iter().map(|(_, node)| node));
+    let rebuild = std::mem::take(&mut lazy.rebuild);
+    let mut kept = kept.into_iter().peekable();
+    for at in wanted {
+        let node = match kept.next_if(|(index, _)| *index == at) {
+            Some((_, mut node)) => {
+                if rebuild {
+                    node.update((lazy.build)(at), dropped);
+                }
+                node
+            }
+            None => Node::new((lazy.build)(at)),
+        };
+        lazy.built.push(at);
+        children.push(node);
     }
 }
 
@@ -463,7 +594,9 @@ mod tests {
 
     use crate::{
         tree::{Node, Place},
-        view::{Align, Axis, Sides, column, empty, grid, label, overlay, row, stack},
+        view::{
+            Align, Axis, Sides, column, empty, grid, label, lazy_grid, overlay, row, scroll, stack,
+        },
     };
 
     fn laid_out(view: crate::View<()>, width: f32, height: f32) -> Node<()> {
@@ -662,6 +795,34 @@ mod tests {
             node.measure(Axis::Down, None, &mut typesetter),
             (40.0, 40.0)
         );
+    }
+
+    #[test]
+    fn a_lazy_grid_makes_only_the_cells_its_scroll_view_shows() {
+        let made = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counted = std::rc::Rc::clone(&made);
+        let list = lazy_grid(1, 100, (50.0, 20.0), move |_| {
+            counted.set(counted.get() + 1);
+            empty::<()>()
+        });
+        let mut node = laid_out(scroll(Axis::Down, list), 50.0, 100.0);
+        assert_eq!(node.children[0].children.len(), 5);
+        assert_eq!(made.get(), 5);
+        let crate::tree::Shown::Scroll(scrolled) = &mut node.shown else {
+            unreachable!("a scroll view");
+        };
+        assert_eq!(scrolled.most, 1900.0);
+        scrolled.offset = 5000.0;
+        let place = node.place;
+        node.allocate(place, &mut Typesetter::default());
+        let crate::tree::Shown::Scroll(scrolled) = &node.shown else {
+            unreachable!("a scroll view");
+        };
+        assert_eq!(scrolled.offset, 1900.0);
+        let list = &node.children[0];
+        assert_eq!(places(list)[0], (0.0, 1900.0, 50.0, 20.0));
+        assert_eq!((list.children.len(), list.dropped.len()), (5, 5));
+        assert_eq!(made.get(), 10);
     }
 
     #[test]

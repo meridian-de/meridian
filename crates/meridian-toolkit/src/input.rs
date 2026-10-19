@@ -1,28 +1,43 @@
 //! The pointer and fingers on a surface's views: what they hover and
-//! press, held long or dragged, and fingers read whole by the views that
-//! ask for them.
+//! press, held long or dragged, what they scroll, and fingers read whole
+//! by the views that ask for them.
 
 use std::time::{Duration, Instant};
 
-use meridian_canvas::NodeId;
+use meridian_canvas::{Curve, NodeId};
+use meridian_motion::Spring;
 
 use crate::{
     seat::Input,
-    tree::{Node, Place},
-    view::{Drag, DragPhase, Finger, Phase, Touch},
+    tree::{Glide, Node, Place, Scrolled, Shown},
+    view::{Axis, Drag, DragPhase, Finger, Phase, Touch},
 };
 
 pub(crate) const LONG_PRESS: Duration = Duration::from_millis(500);
 
 pub(crate) const NEAR: f32 = 8.0;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// How fast a flung scroll view slows, per second, as GTK's kinetic
+/// scrolling.
+const DECELERATION: f32 = 4.0;
+
+/// How far back a finger's way is read for how fast it went as it lifts.
+const RECENT: Duration = Duration::from_millis(100);
+
+#[derive(Debug, Clone, PartialEq)]
 enum Held {
     Touch,
     Gesture {
         dragging: bool,
         done: bool,
         long: Option<Instant>,
+    },
+    Scroll {
+        scroll: NodeId,
+        axis: Axis,
+        took: f32,
+        offset: f32,
+        recent: Vec<(Instant, f32)>,
     },
 }
 
@@ -41,10 +56,17 @@ pub(crate) struct Fingers {
     presses: Vec<Press>,
 }
 
+fn along(axis: Axis, (x, y): (f32, f32)) -> f32 {
+    match axis {
+        Axis::Across => x,
+        Axis::Down => y,
+    }
+}
+
 impl Fingers {
     pub(crate) fn take<M: Clone>(
         &mut self,
-        root: &Node<M>,
+        root: &mut Node<M>,
         input: Input,
         now: Instant,
         told: &mut Vec<M>,
@@ -56,7 +78,7 @@ impl Fingers {
                 }
                 for press in self.presses.iter_mut().filter(|press| press.by == by) {
                     press.at = (x, y);
-                    moved(root, press, told);
+                    moved(root, press, now, told);
                 }
             }
             Input::Left => self.pointer = None,
@@ -65,10 +87,11 @@ impl Fingers {
                     self.pointer = Some((x, y));
                 }
                 self.presses.retain(|press| press.by != by);
+                stop_glides(root, x, y, now);
                 let (target, held) = if let Some(target) = touchable(root, x, y) {
                     (target, Held::Touch)
                 } else {
-                    let target = pressable(root, x, y)?;
+                    let target = pressable(root, x, y).or_else(|| scrollable(root, x, y))?;
                     let (node, _) = find(root, target, (0.0, 0.0))?;
                     let long = node.handlers.long_press.as_ref().map(|_| now + LONG_PRESS);
                     let held = Held::Gesture {
@@ -85,18 +108,20 @@ impl Fingers {
                     at: (x, y),
                     held,
                 };
-                if held == Held::Touch {
+                if press.held == Held::Touch {
                     touched(root, &press, Phase::Down, told);
                 }
+                let long = match press.held {
+                    Held::Gesture { long, .. } => long,
+                    _ => None,
+                };
                 self.presses.push(press);
-                if let Held::Gesture { long, .. } = held {
-                    return long;
-                }
+                return long;
             }
             Input::Up { by } => {
                 if let Some(at) = self.presses.iter().position(|press| press.by == by) {
                     let press = self.presses.remove(at);
-                    ended(root, &press, false, told);
+                    ended(root, &press, false, now, told);
                 }
             }
             Input::Cancelled => {
@@ -105,7 +130,12 @@ impl Fingers {
                     .partition(|press| press.by != Finger::Pointer);
                 self.presses = kept;
                 for press in cancelled {
-                    ended(root, &press, true, told);
+                    ended(root, &press, true, now, told);
+                }
+            }
+            Input::Scroll { dx, dy, notches } => {
+                if let Some(pointer) = self.pointer {
+                    wheel(root, pointer, (dx, dy), notches, now);
                 }
             }
         }
@@ -140,20 +170,61 @@ fn drawn_at<M>(node: &Node<M>) -> Place {
     }
 }
 
+fn unlaid<M>(node: &Node<M>) -> (f32, f32) {
+    let (Shown::Scroll(scrolled), Some(content)) = (&node.shown, node.children.first()) else {
+        return (0.0, 0.0);
+    };
+    // Layout moves it by whole pixels too.
+    let offset = scrolled.offset.round();
+    match scrolled.axis {
+        Axis::Across => (content.place.x + offset, 0.0),
+        Axis::Down => (0.0, content.place.y + offset),
+    }
+}
+
+fn id_of<M>(node: &Node<M>) -> Option<NodeId> {
+    node.sent.group.as_ref().map(|(id, _)| *id)
+}
+
 fn find<M>(node: &Node<M>, id: NodeId, origin: (f32, f32)) -> Option<(&Node<M>, (f32, f32))> {
     let place = drawn_at(node);
     let corner = (origin.0 + place.x, origin.1 + place.y);
-    if node
-        .sent
-        .group
-        .as_ref()
-        .is_some_and(|(drawn, _)| *drawn == id)
-    {
+    if id_of(node) == Some(id) {
         return Some((node, corner));
     }
+    let (dx, dy) = unlaid(node);
+    let inner = (corner.0 - dx, corner.1 - dy);
     node.children
         .iter()
-        .find_map(|child| find(child, id, corner))
+        .find_map(|child| find(child, id, inner))
+}
+
+fn scrolled<M>(node: &mut Node<M>, id: NodeId) -> Option<&mut Scrolled> {
+    if id_of(node) == Some(id) {
+        return match &mut node.shown {
+            Shown::Scroll(scrolled) => Some(scrolled),
+            _ => None,
+        };
+    }
+    node.children
+        .iter_mut()
+        .find_map(|child| scrolled(child, id))
+}
+
+fn scroller<M>(node: &Node<M>, id: NodeId) -> Option<(NodeId, Axis)> {
+    let inner = node.children.iter().find_map(|child| scroller(child, id));
+    if inner.is_some() {
+        return inner;
+    }
+    let holds = id_of(node) == Some(id)
+        || node
+            .children
+            .iter()
+            .any(|child| find(child, id, (0.0, 0.0)).is_some());
+    match &node.shown {
+        Shown::Scroll(scrolled) if holds => id_of(node).map(|own| (own, scrolled.axis)),
+        _ => None,
+    }
 }
 
 fn touchable<M>(node: &Node<M>, x: f32, y: f32) -> Option<NodeId> {
@@ -162,9 +233,10 @@ fn touchable<M>(node: &Node<M>, x: f32, y: f32) -> Option<NodeId> {
         return None;
     }
     if node.handlers.touch.is_some() {
-        return node.sent.group.as_ref().map(|(id, _)| *id);
+        return id_of(node);
     }
-    let (x, y) = (x - place.x, y - place.y);
+    let (dx, dy) = unlaid(node);
+    let (x, y) = (x - place.x + dx, y - place.y + dy);
     node.children
         .iter()
         .filter(|child| node.shown.shows(child))
@@ -173,23 +245,86 @@ fn touchable<M>(node: &Node<M>, x: f32, y: f32) -> Option<NodeId> {
 }
 
 fn pressable<M>(node: &Node<M>, x: f32, y: f32) -> Option<NodeId> {
+    deepest(node, x, y, &|node| node.handlers.gestures())
+}
+
+fn scrollable<M>(node: &Node<M>, x: f32, y: f32) -> Option<NodeId> {
+    deepest(node, x, y, &|node| matches!(node.shown, Shown::Scroll(_)))
+}
+
+fn deepest<M>(node: &Node<M>, x: f32, y: f32, wanted: &dyn Fn(&Node<M>) -> bool) -> Option<NodeId> {
     let place = drawn_at(node);
     if !place.contains(x, y) {
         return None;
     }
-    let (x, y) = (x - place.x, y - place.y);
+    let (dx, dy) = unlaid(node);
+    let (x, y) = (x - place.x + dx, y - place.y + dy);
     node.children
         .iter()
         .filter(|child| node.shown.shows(child))
         .rev()
-        .find_map(|child| pressable(child, x, y))
-        .or_else(|| {
-            node.sent
-                .group
-                .as_ref()
-                .filter(|_| node.handlers.gestures())
-                .map(|(id, _)| *id)
-        })
+        .find_map(|child| deepest(child, x, y, wanted))
+        .or_else(|| id_of(node).filter(|_| wanted(node)))
+}
+
+fn stop_glides<M>(node: &mut Node<M>, x: f32, y: f32, now: Instant) {
+    let place = drawn_at(node);
+    if !place.contains(x, y) {
+        return;
+    }
+    if let Shown::Scroll(scrolled) = &mut node.shown
+        && let Some(glide) = scrolled.glide.take()
+    {
+        scrolled.offset = glide.at(now);
+    }
+    let (dx, dy) = unlaid(node);
+    let (x, y) = (x - place.x + dx, y - place.y + dy);
+    for child in &mut node.children {
+        stop_glides(child, x, y, now);
+    }
+}
+
+fn wheel<M>(root: &mut Node<M>, at: (f32, f32), (dx, dy): (f32, f32), notches: bool, now: Instant) {
+    let Some(id) = scrollable(root, at.0, at.1) else {
+        return;
+    };
+    let shown = find(root, id, (0.0, 0.0)).map_or(0.0, |(node, _)| match &node.shown {
+        Shown::Scroll(scrolled) => along(scrolled.axis, (node.place.width, node.place.height)),
+        _ => 0.0,
+    });
+    let Some(scrolled) = scrolled(root, id) else {
+        return;
+    };
+    // A wheel turning only up and down scrolls what scrolls across, too.
+    let by = if scrolled.axis == Axis::Across && dx != 0.0 {
+        dx
+    } else {
+        dy
+    };
+    let by = if notches {
+        by * shown.powf(2.0 / 3.0)
+    } else {
+        by
+    };
+    let from = scrolled
+        .glide
+        .map_or(scrolled.offset, |glide| glide.at(now));
+    let to = (scrolled.offset + by).clamp(0.0, scrolled.most);
+    if notches {
+        scrolled.glide = Some(Glide {
+            from,
+            to,
+            curve: Curve::Spring {
+                response: Spring::QUICK.response as f32,
+            },
+            since: now,
+            cookie: None,
+        });
+    } else {
+        // A touchpad's own motion is smooth already.
+        scrolled.glide = None;
+    }
+    scrolled.offset = to;
 }
 
 fn over<M>(node: &Node<M>, corner: (f32, f32), (x, y): (f32, f32)) -> bool {
@@ -221,15 +356,32 @@ fn dragged<M>(node: &Node<M>, press: &Press, phase: DragPhase, told: &mut Vec<M>
     }
 }
 
-fn moved<M>(root: &Node<M>, press: &mut Press, told: &mut Vec<M>) {
+fn moved<M>(root: &mut Node<M>, press: &mut Press, now: Instant, told: &mut Vec<M>) {
     if press.held == Held::Touch {
         touched(root, press, Phase::Moved, told);
         return;
     }
+    if let Held::Scroll {
+        scroll,
+        axis,
+        took,
+        offset,
+        recent,
+    } = &mut press.held
+    {
+        let at = along(*axis, press.at);
+        recent.retain(|(when, _)| now.saturating_duration_since(*when) <= RECENT);
+        recent.push((now, at));
+        if let Some(scrolled) = scrolled(root, *scroll) {
+            scrolled.offset = (*offset - (at - *took)).clamp(0.0, scrolled.most);
+        }
+        return;
+    }
+    let far = f32::hypot(press.at.0 - press.from.0, press.at.1 - press.from.1) > NEAR;
     let Some((node, _)) = find(root, press.target, (0.0, 0.0)) else {
         return;
     };
-    let far = f32::hypot(press.at.0 - press.from.0, press.at.1 - press.from.1) > NEAR;
+    let draggable = node.handlers.drag.is_some();
     let Held::Gesture { dragging, long, .. } = &mut press.held else {
         return;
     };
@@ -237,14 +389,66 @@ fn moved<M>(root: &Node<M>, press: &mut Press, told: &mut Vec<M>) {
         dragged(node, press, DragPhase::Moved, told);
     } else if far {
         *long = None;
-        if node.handlers.drag.is_some() {
+        if draggable {
             *dragging = true;
             dragged(node, press, DragPhase::Began, told);
+        } else if let Finger::Touch(_) = press.by
+            // As in GTK, only fingers drag what scrolls.
+            && let Some((scroll, axis)) = scroller(root, press.target)
+        {
+            let offset = scrolled(root, scroll).map_or(0.0, |scrolled| scrolled.offset);
+            let took = along(axis, press.at);
+            press.held = Held::Scroll {
+                scroll,
+                axis,
+                took,
+                offset,
+                recent: vec![(now, took)],
+            };
         }
     }
 }
 
-fn ended<M: Clone>(root: &Node<M>, press: &Press, cancelled: bool, told: &mut Vec<M>) {
+fn fling<M>(root: &mut Node<M>, scroll: NodeId, recent: &[(Instant, f32)], now: Instant) {
+    let (Some(first), Some(last)) = (recent.first(), recent.last()) else {
+        return;
+    };
+    let lately = now.saturating_duration_since(last.0) <= RECENT;
+    let took = last.0.saturating_duration_since(first.0).as_secs_f32();
+    if !lately || took <= 0.0 {
+        return;
+    }
+    let speed = -(last.1 - first.1) / took;
+    let Some(scrolled) = scrolled(root, scroll) else {
+        return;
+    };
+    let to = (scrolled.offset + speed / DECELERATION).clamp(0.0, scrolled.most);
+    if to.to_bits() == scrolled.offset.to_bits() {
+        return;
+    }
+    scrolled.glide = Some(Glide {
+        from: scrolled.offset,
+        to,
+        curve: Curve::Decay { rate: DECELERATION },
+        since: now,
+        cookie: None,
+    });
+    scrolled.offset = to;
+}
+
+fn ended<M: Clone>(
+    root: &mut Node<M>,
+    press: &Press,
+    cancelled: bool,
+    now: Instant,
+    told: &mut Vec<M>,
+) {
+    if let Held::Scroll { scroll, recent, .. } = &press.held {
+        if !cancelled {
+            fling(root, *scroll, recent, now);
+        }
+        return;
+    }
     let Some((node, corner)) = find(root, press.target, (0.0, 0.0)) else {
         return;
     };
@@ -261,7 +465,7 @@ fn ended<M: Clone>(root: &Node<M>, press: &Press, cancelled: bool, told: &mut Ve
         Held::Gesture { done: false, .. } if !cancelled && over(node, corner, press.at) => {
             told.extend(node.handlers.press.clone());
         }
-        Held::Gesture { .. } => {}
+        Held::Gesture { .. } | Held::Scroll { .. } => {}
     }
 }
 
@@ -269,9 +473,9 @@ fn mark<M>(node: &mut Node<M>, origin: (f32, f32), pointer: Option<(f32, f32)>, 
     let place = drawn_at(node);
     let corner = (origin.0 + place.x, origin.1 + place.y);
     node.touched.hovered = pointer.is_some_and(|at| over(node, corner, at));
-    node.touched.pressed = node.sent.group.as_ref().is_some_and(|(id, _)| {
+    node.touched.pressed = id_of(node).is_some_and(|id| {
         presses.iter().any(|press| {
-            press.target == *id
+            press.target == id
                 && matches!(
                     press.held,
                     Held::Gesture {
@@ -296,7 +500,11 @@ mod tests {
         draw::drawn,
         seat::Input,
         tree::Node,
-        view::{Drag, DragPhase, Finger, Phase, Touch, View, empty, overlay, row},
+        tree::Shown,
+        view::{
+            Axis, Drag, DragPhase, Finger, Phase, Touch, View, empty, lazy_grid, overlay, row,
+            scroll,
+        },
     };
 
     #[derive(Debug, Clone, PartialEq)]
@@ -336,7 +544,8 @@ mod tests {
 
         fn take(&mut self, input: Input) -> Vec<Told> {
             let mut told = Vec::new();
-            self.fingers.take(&self.root, input, self.now, &mut told);
+            self.fingers
+                .take(&mut self.root, input, self.now, &mut told);
             told
         }
 
@@ -353,6 +562,102 @@ mod tests {
             empty().least(100.0, 100.0).on_press(Told::Pressed(1)),
             empty().least(100.0, 100.0).on_press(Told::Pressed(2)),
         ])
+    }
+
+    fn list() -> View<Told> {
+        scroll(
+            Axis::Down,
+            lazy_grid(1, 100, (200.0, 20.0), |at| {
+                empty().on_press(Told::Pressed(u8::try_from(at).unwrap_or(u8::MAX)))
+            }),
+        )
+    }
+
+    fn offset(surface: &Surface) -> (f32, bool) {
+        match &surface.root.shown {
+            Shown::Scroll(scrolled) => (scrolled.offset, scrolled.glide.is_some()),
+            _ => unreachable!("a scroll view"),
+        }
+    }
+
+    #[test]
+    fn a_finger_moving_on_a_list_scrolls_it_and_presses_nothing() {
+        let mut surface = Surface::new(list());
+        surface.take(down(50.0, 50.0));
+        surface.take(moved(50.0, 40.0));
+        assert_eq!(offset(&surface), (0.0, false));
+        surface.take(moved(50.0, 20.0));
+        assert_eq!(offset(&surface), (20.0, false));
+        assert_eq!(surface.take(UP), []);
+        assert_eq!(offset(&surface), (20.0, false));
+        assert_eq!(surface.take(down(50.0, 50.0)), []);
+        assert_eq!(surface.take(UP), [Told::Pressed(3)]);
+    }
+
+    #[test]
+    fn the_pointer_dragging_on_a_list_scrolls_nothing() {
+        let mut surface = Surface::new(list());
+        let by = Finger::Pointer;
+        surface.take(Input::Down {
+            by,
+            x: 50.0,
+            y: 50.0,
+        });
+        surface.take(Input::Moved {
+            by,
+            x: 50.0,
+            y: 10.0,
+        });
+        assert_eq!(offset(&surface), (0.0, false));
+        assert_eq!(surface.take(Input::Up { by }), []);
+    }
+
+    #[test]
+    fn a_list_let_go_of_moving_flies_on_and_a_finger_stops_it() {
+        let mut surface = Surface::new(list());
+        surface.take(down(50.0, 90.0));
+        surface.take(moved(50.0, 80.0));
+        surface.now += std::time::Duration::from_millis(50);
+        surface.take(moved(50.0, 30.0));
+        surface.take(UP);
+        // 50 pixels in 50 ms, slowing by GTK's 4 a second: 250 pixels on.
+        let (flown, gliding) = offset(&surface);
+        assert!(gliding);
+        assert!((flown - 300.0).abs() < 0.01, "{flown}");
+        surface.now += std::time::Duration::from_millis(100);
+        surface.take(down(50.0, 50.0));
+        let (stopped, gliding) = offset(&surface);
+        assert!(!gliding);
+        assert!(stopped > 50.0 && stopped < 300.0, "{stopped}");
+    }
+
+    #[test]
+    fn the_wheel_scrolls_by_notches_as_gtk_does() {
+        let mut surface = Surface::new(list());
+        surface.take(Input::Moved {
+            by: Finger::Pointer,
+            x: 50.0,
+            y: 50.0,
+        });
+        surface.take(Input::Scroll {
+            dx: 0.0,
+            dy: 1.0,
+            notches: true,
+        });
+        let (scrolled, gliding) = offset(&surface);
+        assert!(gliding);
+        assert!(
+            (scrolled - 100.0_f32.powf(2.0 / 3.0)).abs() < 0.01,
+            "{scrolled}"
+        );
+        surface.take(Input::Scroll {
+            dx: 0.0,
+            dy: -5.0,
+            notches: false,
+        });
+        let (scrolled, gliding) = offset(&surface);
+        assert!(!gliding);
+        assert!((scrolled - (100.0_f32.powf(2.0 / 3.0) - 5.0)).abs() < 0.01);
     }
 
     #[test]
@@ -374,7 +679,7 @@ mod tests {
             let mut told = Vec::new();
             surface
                 .fingers
-                .take(&surface.root, down(10.0, 10.0), surface.now, &mut told)
+                .take(&mut surface.root, down(10.0, 10.0), surface.now, &mut told)
         };
         assert_eq!(long, Some(surface.now + LONG_PRESS));
         assert_eq!(surface.wait(LONG_PRESS / 2), []);
