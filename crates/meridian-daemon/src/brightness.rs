@@ -130,7 +130,7 @@ fn built_in_connector(sysfs: &Path) -> Option<String> {
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
             let (_, connector) = name.split_once('-')?;
-            ddc::is_built_in(connector).then(|| connector.to_owned())
+            meridian_displays::is_built_in(connector).then(|| connector.to_owned())
         })
         .collect();
     connectors.sort();

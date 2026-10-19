@@ -301,6 +301,9 @@ fn set_items(row: &adw::ComboRow, labels: &[String], selected: Option<usize>) {
 }
 
 fn title_of(head: &Head) -> String {
+    if meridian_displays::is_built_in(&head.name) {
+        return gettext("Built-in Display");
+    }
     let named: Vec<&str> = [head.make.trim(), head.model.trim()]
         .into_iter()
         .filter(|part| !part.is_empty())

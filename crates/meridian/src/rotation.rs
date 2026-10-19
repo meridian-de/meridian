@@ -22,7 +22,6 @@ const SENSORS_PATH: &str = "/net/hadess/SensorProxy";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const BUS: &str = "org.freedesktop.DBus";
 const BUS_PATH: &str = "/org/freedesktop/DBus";
-const BUILT_IN: [&str; 3] = ["eDP", "LVDS", "DSI"];
 
 /// Which side of the device is up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -300,11 +299,7 @@ impl State {
         self.shell
             .outputs
             .iter()
-            .find(|output| {
-                BUILT_IN
-                    .iter()
-                    .any(|prefix| output.name().starts_with(prefix))
-            })
+            .find(|output| meridian_displays::is_built_in(&output.name()))
             .cloned()
     }
 

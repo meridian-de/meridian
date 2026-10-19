@@ -31,7 +31,6 @@ const SET_WAIT: Duration = Duration::from_millis(50);
 const TRIES: usize = 5;
 /// How long a display is left alone after an exchange that went wrong.
 const RETRY_WAIT: Duration = Duration::from_millis(50);
-const BUILT_IN: [&str; 3] = ["eDP", "LVDS", "DSI"];
 
 /// Where a display's bytes go and come from.
 pub trait Channel {
@@ -60,7 +59,7 @@ pub fn find(drm: &Path, dev: &Path) -> Vec<Found> {
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
             let (_, connector) = name.split_once('-')?;
-            if connector.starts_with("Writeback") || is_built_in(connector) {
+            if connector.starts_with("Writeback") || meridian_displays::is_built_in(connector) {
                 return None;
             }
             let path = entry.path();
@@ -80,11 +79,6 @@ pub fn find(drm: &Path, dev: &Path) -> Vec<Found> {
         .collect();
     found.sort_by(|a, b| a.connector.cmp(&b.connector));
     found
-}
-
-/// Whether a connector is of a display built in.
-pub fn is_built_in(connector: &str) -> bool {
-    BUILT_IN.iter().any(|kind| connector.starts_with(kind))
 }
 
 fn buses_of(connector: &Path) -> Vec<String> {
