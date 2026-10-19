@@ -3,7 +3,8 @@ use std::num::NonZeroU32;
 use meridian_canvas::{
     Animation, Border, Cap, Channel, Clip, Contrast, Curve, Decoder, DropShadow, Edit, Effect,
     FillRule, Filter, FontId, Glass, Glyph, Group, Icon, Image, ImageId, Invalid, Join, NodeData,
-    NodeId, Paint, Path, PathElement, Point, Rect, Rectangle, Shadow, Stroke, Text, Tree, limits,
+    NodeId, Paint, Path, PathElement, Point, Rect, Rectangle, Shadow, Spinner, Stroke, Text, Tree,
+    limits,
 };
 
 fn id(n: u32) -> NodeId {
@@ -147,6 +148,15 @@ fn every_kind() -> Vec<Edit> {
                 rule: FillRule::EvenOdd,
                 color: [0.0, 0.0, 0.0, 1.0],
             },
+        }),
+        NodeData::Spinner(Spinner {
+            rect: Rect {
+                x: 10.0,
+                y: 20.0,
+                width: 32.0,
+                height: 32.0,
+            },
+            color: [1.0, 1.0, 1.0, 0.8],
         }),
     ];
     let mut edits = vec![

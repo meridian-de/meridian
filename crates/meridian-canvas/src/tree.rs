@@ -275,10 +275,12 @@ impl NodeData {
             (NodeData::Glass(glass), Channel::Bounds) => rect(&glass.rect),
             (NodeData::Icon(icon), Channel::Bounds) => rect(&icon.rect),
             (NodeData::Image(image), Channel::Bounds) => rect(&image.rect),
+            (NodeData::Spinner(spinner), Channel::Bounds) => rect(&spinner.rect),
             (NodeData::Rectangle(shape), Channel::Color) => shape.color,
             (NodeData::Shadow(shadow), Channel::Color) => shadow.color,
             (NodeData::Text(text), Channel::Color) => text.color,
             (NodeData::Icon(icon), Channel::Color) => icon.palette[0],
+            (NodeData::Spinner(spinner), Channel::Color) => spinner.color,
             _ => return None,
         })
     }
@@ -307,10 +309,12 @@ impl NodeData {
             (NodeData::Glass(glass), Channel::Bounds) => set_rect(&mut glass.rect),
             (NodeData::Icon(icon), Channel::Bounds) => set_rect(&mut icon.rect),
             (NodeData::Image(image), Channel::Bounds) => set_rect(&mut image.rect),
+            (NodeData::Spinner(spinner), Channel::Bounds) => set_rect(&mut spinner.rect),
             (NodeData::Rectangle(shape), Channel::Color) => shape.color = values,
             (NodeData::Shadow(shadow), Channel::Color) => shadow.color = values,
             (NodeData::Text(text), Channel::Color) => text.color = values,
             (NodeData::Icon(icon), Channel::Color) => icon.palette[0] = values,
+            (NodeData::Spinner(spinner), Channel::Color) => spinner.color = values,
             _ => {}
         }
     }

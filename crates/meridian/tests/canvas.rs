@@ -11,7 +11,7 @@ use meridian::geometry::Size;
 use meridian_canvas::{
     Animation, Border, Cap, Channel, Clip, Contrast, Curve, DropShadow, Edit, FillRule, Filter,
     FontId, Glass, Glyph, Group, Icon, Image, ImageId, Join, NodeData, NodeId, Paint, Path,
-    PathElement, Point, Rect, Rectangle, Shadow, Stroke, Text,
+    PathElement, Point, Rect, Rectangle, Shadow, Spinner, Stroke, Text,
 };
 use skrifa::{
     FontRef, MetadataProvider,
@@ -296,6 +296,52 @@ fn an_image_larger_than_the_gpu_draws_fails_and_the_client_goes_on() {
     let shot = session.screenshot();
     assert_eq!(shot.pixel(50, 50), BACKGROUND);
     assert_eq!(shot.pixel(150, 50), [0, 0xFF, 0]);
+}
+
+fn dark_pixels(session: &Session, by: u8) -> Vec<(i32, i32)> {
+    let shot = session.screenshot();
+    (0..64)
+        .flat_map(|y| (0..64).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            shot.pixel(x, y)
+                .iter()
+                .zip(BACKGROUND)
+                .all(|(&dark, background)| dark < background.saturating_sub(by))
+        })
+        .collect()
+}
+
+#[test]
+fn a_spinner_s_arc_goes_round_its_faint_ring_without_commits() {
+    let session = Session::start();
+    let spinning = NodeData::Spinner(Spinner {
+        rect: rect(0.0, 0.0, 64.0, 64.0),
+        color: [0.0, 0.0, 0.0, 1.0],
+    });
+    let mut painted = Painted::at_top_left(session.connect(), (200, 100));
+    // Never settled: a spinner keeps moving.
+    painted.edit(&[
+        Edit::Size {
+            width: 200,
+            height: 100,
+        },
+        Edit::Node {
+            id: id(1),
+            node: spinning,
+        },
+        Edit::Root(Some(id(1))),
+    ]);
+    wait_until(|| !dark_pixels(&session, 150).is_empty(), "the spinner");
+    // The ring, 8 wide, is all round: its top, bottom and sides show.
+    let faint = dark_pixels(&session, 16);
+    for point in [(32, 4), (32, 60), (4, 32), (60, 32)] {
+        assert!(faint.contains(&point), "no ring at {point:?}");
+    }
+    assert!(!faint.contains(&(32, 32)), "the middle is drawn");
+    let arc = dark_pixels(&session, 150);
+    assert!(!arc.is_empty(), "no arc");
+    assert!(arc.len() < faint.len(), "the arc is the whole ring");
+    wait_until(|| dark_pixels(&session, 150) != arc, "the arc moving");
 }
 
 #[test]

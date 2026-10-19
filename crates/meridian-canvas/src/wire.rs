@@ -7,7 +7,7 @@ use std::num::NonZeroU32;
 use crate::{
     Animation, Border, Cap, Channel, Clip, Color, Contrast, Curve, DropShadow, Edit, FillRule,
     Filter, FontId, Glass, Glyph, Group, Icon, Image, ImageId, Join, NodeData, NodeId, Paint, Path,
-    PathElement, Point, Radii, Rect, Rectangle, Shadow, Stroke, Text, limits,
+    PathElement, Point, Radii, Rect, Rectangle, Shadow, Spinner, Stroke, Text, limits,
 };
 
 const SIZE: u8 = 1;
@@ -23,6 +23,7 @@ const TEXT: u8 = 20;
 const ICON: u8 = 21;
 const IMAGE: u8 = 22;
 const PATH: u8 = 23;
+const SPINNER: u8 = 24;
 
 /// Bytes that are not edits, or edits with values out of their bounds.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -241,6 +242,12 @@ impl Writer<'_> {
                     self.rect(source);
                 }
                 self.four(image.radii);
+            }
+            NodeData::Spinner(spinner) => {
+                self.u8(SPINNER);
+                self.id(id);
+                self.rect(spinner.rect);
+                self.four(spinner.color);
             }
             NodeData::Path(path) => {
                 self.u8(PATH);
@@ -546,6 +553,13 @@ impl Reader<'_, '_> {
             PATH => Edit::Node {
                 id: self.id()?,
                 node: NodeData::Path(self.path()?),
+            },
+            SPINNER => Edit::Node {
+                id: self.id()?,
+                node: NodeData::Spinner(Spinner {
+                    rect: self.rect()?,
+                    color: self.color()?,
+                }),
             },
             _ => return Err("no edit has this byte"),
         })

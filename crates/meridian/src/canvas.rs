@@ -7,7 +7,7 @@
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, sync::Arc, time::Instant};
 
 use meridian_canvas::{
-    Channel, Decoder, Effect, FontId, ImageId, Motion, NodeData, NodeId, Tree, limits,
+    Channel, Decoder, Edit, Effect, FontId, ImageId, Motion, NodeData, NodeId, Tree, limits,
 };
 use meridian_vulkan::{Texture, VulkanError};
 use wayland_server::{
@@ -167,6 +167,10 @@ pub struct Canvas {
     /// draws, which what is behind it starts under and its panes go over.
     pub glass: Vec<crate::render::canvas::GlassPane>,
     pub floor: Id,
+    /// When each spinner was made, which its arc goes round from.
+    pub spinners: HashMap<NodeId, Instant>,
+    /// Whether a spinner was drawn last time, which goes on moving.
+    pub spinning: bool,
 }
 
 /// What Meridian keeps with each node to draw it from frame to frame.
@@ -190,9 +194,9 @@ impl Canvas {
         shown
     }
 
-    /// Whether any node is on its way somewhere.
+    /// Whether any node is on its way somewhere, or a spinner shows.
     pub fn animating(&self) -> bool {
-        !self.motions.is_empty()
+        !self.motions.is_empty() || self.spinning
     }
 
     fn settle(&mut self, now: Instant) {
@@ -216,6 +220,13 @@ impl Canvas {
                 .map_err(|malformed| malformed.to_string())
                 .and_then(|edit| {
                     effects.clear();
+                    if let Edit::Node { id, node } = &edit {
+                        if matches!(node, NodeData::Spinner(_)) {
+                            self.spinners.entry(*id).or_insert(now);
+                        } else {
+                            self.spinners.remove(id);
+                        }
+                    }
                     self.tree
                         .apply(edit, &mut effects)
                         .map_err(|invalid| invalid.to_string())
@@ -261,6 +272,7 @@ impl Canvas {
             }
             Effect::Destroyed(node) => {
                 self.motions.retain(|(of, _), _| *of != node);
+                self.spinners.remove(&node);
                 false
             }
         }
@@ -307,6 +319,8 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
                     shapes: crate::render::canvas::Shapes::default(),
                     glass: Vec::new(),
                     floor: Id::new(),
+                    spinners: HashMap::new(),
+                    spinning: false,
                 });
             }
             Step::Bytes(bytes) => {

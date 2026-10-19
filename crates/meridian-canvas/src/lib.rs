@@ -55,6 +55,7 @@
 //! | 21 | icon | id, rectangle, name string, four colors |
 //! | 22 | image | id, rectangle, image `u32`, source rectangle option, radii |
 //! | 23 | path | id, list of elements, paint |
+//! | 24 | spinner | id, rectangle, color |
 //!
 //! A channel is 0 translation (two values), 1 scale (two), 2 opacity (one),
 //! 3 bounds (four) or 4 color (four); its target and velocity hold as many
@@ -151,6 +152,7 @@ pub enum NodeData {
     Icon(Icon),
     Image(Image),
     Path(Path),
+    Spinner(Spinner),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -294,6 +296,16 @@ pub struct Icon {
     pub palette: [Color; 4],
 }
 
+/// Something going on: a faint ring centered in its rectangle, as large as
+/// fits up to 64 pixels across, and an arc going round it, growing and
+/// shrinking, in its color. The arc moves from when the node is made, for
+/// as long as it is shown.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spinner {
+    pub rect: Rect,
+    pub color: Color,
+}
+
 /// An image stretched over its rectangle, the part of it given by the
 /// source in its pixels, or all of it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -382,10 +394,11 @@ pub enum Channel {
     Scale,
     /// A group's or glass'.
     Opacity,
-    /// The rectangle of a rectangle, shadow, glass, icon or image: x, y,
-    /// width and height.
+    /// The rectangle of a rectangle, shadow, glass, icon, image or
+    /// spinner: x, y, width and height.
     Bounds,
-    /// The color of a rectangle, shadow or text, or an icon's foreground.
+    /// The color of a rectangle, shadow, text or spinner, or an icon's
+    /// foreground.
     Color,
 }
 

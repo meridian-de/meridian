@@ -3,6 +3,7 @@
 
 mod layer;
 mod shapes;
+mod spinner;
 
 use std::{cell::RefCell, collections::HashSet, time::Instant};
 
@@ -184,6 +185,7 @@ pub fn elements(
         spot,
         painting,
         bounds,
+        spinning: false,
     };
     let whole = Placing {
         offset: (0.0, 0.0),
@@ -194,6 +196,7 @@ pub fn elements(
     building.rasterize();
     let layered = std::mem::take(&mut building.layered);
     let glass = std::mem::take(&mut building.glass);
+    let spinning = building.spinning;
     layers.keep(&layered);
     canvas.layers = layers;
     shapes.keep_drawn();
@@ -210,6 +213,7 @@ pub fn elements(
             .collect();
     }
     canvas.glass = glass;
+    canvas.spinning = spinning;
     drawn.reverse();
     for element in &mut drawn {
         *element = element.clone().clipped(surface);
@@ -231,6 +235,7 @@ struct Building<'a, 'b> {
     spot: Spot,
     painting: Painting<'b>,
     bounds: Rectangle<i32, Physical>,
+    spinning: bool,
 }
 
 impl Building<'_, '_> {
@@ -259,6 +264,12 @@ impl Building<'_, '_> {
             NodeData::Text(text) => self.text(id, &node.attached.runs, &text, placing, drawn),
             NodeData::Path(path) => self.path(id, ids[0], &path, placing, drawn),
             NodeData::Icon(icon) => drawn.extend(self.icon(ids[0], &icon, placing)),
+            NodeData::Spinner(spinning) => {
+                let started = canvas.spinners.get(&id).copied().unwrap_or(painting.now);
+                let element = spinner::element(ids[0], &spinning, started, placing, spot, painting);
+                self.spinning |= element.is_some();
+                drawn.extend(element);
+            }
         }
     }
 
