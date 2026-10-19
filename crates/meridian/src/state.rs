@@ -125,6 +125,7 @@ pub struct State {
     pub socket_name: Option<OsString>,
     /// Set for everything Meridian runs.
     pub environment: Vec<(OsString, OsString)>,
+    pub fonts: crate::fonts::Fonts,
     /// Kept over the wallpaper the settings ask for.
     pub own_wallpaper: Option<Wallpaper>,
     /// Kept over the keyboard layouts the settings ask for.
@@ -675,6 +676,11 @@ impl State {
             carried: None,
             socket_name,
             environment: config.environment.clone(),
+            fonts: crate::fonts::Fonts::new(
+                &handle,
+                &crate::fonts::directories(&config.environment),
+            )
+            .map_err(|error| anyhow::anyhow!("listening for fonts read: {error}"))?,
             own_wallpaper: config.wallpaper.clone(),
             own_keyboard_layout: config.keyboard_layout.clone(),
             shortcuts: config.shortcuts,

@@ -206,6 +206,7 @@ pub struct Look {
     /// for those the environment names.
     pub cursor_theme: String,
     pub cursor_size: u32,
+    pub hinting: Hinting,
 }
 
 impl Default for Look {
@@ -220,6 +221,30 @@ impl Default for Look {
             glass_tint: 0.0,
             cursor_theme: String::new(),
             cursor_size: 0,
+            hinting: Hinting::default(),
+        }
+    }
+}
+
+/// How far glyph outlines are fitted to the pixel grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Hinting {
+    /// Drawn as the font shapes them.
+    None,
+    /// Fitted up and down only, keeping their shapes and widths.
+    #[default]
+    Slight,
+    /// Fitted both ways, as the font's own instructions say where it has
+    /// them.
+    Full,
+}
+
+impl Hinting {
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "none" => Self::None,
+            "medium" | "full" => Self::Full,
+            _ => Self::Slight,
         }
     }
 }

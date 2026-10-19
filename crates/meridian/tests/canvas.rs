@@ -9,8 +9,12 @@ use std::num::NonZeroU32;
 
 use meridian::geometry::Size;
 use meridian_canvas::{
-    Animation, Border, Channel, Clip, Contrast, Curve, DropShadow, Edit, Filter, Glass, Group,
-    Image, ImageId, NodeData, NodeId, Point, Rect, Rectangle, Shadow,
+    Animation, Border, Channel, Clip, Contrast, Curve, DropShadow, Edit, Filter, FontId, Glass,
+    Glyph, Group, Image, ImageId, NodeData, NodeId, Point, Rect, Rectangle, Shadow, Text,
+};
+use skrifa::{
+    FontRef, MetadataProvider,
+    instance::{LocationRef, Size as Ppem},
 };
 use support::{
     BACKGROUND, Session, Solid,
@@ -223,6 +227,54 @@ fn an_image_is_stretched_over_its_rectangle() {
     assert_eq!(shot.pixel(20, 50), [0, 0xFF, 0]);
     assert_eq!(shot.pixel(180, 50), [0xFF, 0xFF, 0xFF]);
     assert_eq!(shot.pixel(201, 50), BACKGROUND);
+}
+
+#[test]
+fn an_image_larger_than_the_gpu_draws_fails_and_the_client_goes_on() {
+    let session = Session::start();
+    let mut painted = Painted::at_top_left(session.connect(), (200, 100));
+    let wide = 1 << 20;
+    let _wide = painted.image(8, &vec![0xFFFF_0000; wide as usize], wide);
+    let failed = painted.told().failed.join("\n");
+    assert!(failed.contains("1048576x1"), "{failed}");
+    let _image = painted.image(7, &[0xFF00_FF00], 1);
+    painted.edit(&[
+        Edit::Size {
+            width: 200,
+            height: 100,
+        },
+        Edit::Node {
+            id: id(1),
+            node: NodeData::Image(Image {
+                rect: rect(0.0, 0.0, 100.0, 100.0),
+                image: ImageId(8),
+                source: None,
+                radii: [0.0; 4],
+            }),
+        },
+        Edit::Node {
+            id: id(2),
+            node: NodeData::Image(Image {
+                rect: rect(100.0, 0.0, 100.0, 100.0),
+                image: ImageId(7),
+                source: None,
+                radii: [0.0; 4],
+            }),
+        },
+        Edit::Node {
+            id: id(3),
+            node: NodeData::Group(Group::default()),
+        },
+        Edit::Children {
+            group: id(3),
+            children: vec![id(1), id(2)],
+        },
+        Edit::Root(Some(id(3))),
+    ]);
+    session.settle();
+    let shot = session.screenshot();
+    assert_eq!(shot.pixel(50, 50), BACKGROUND);
+    assert_eq!(shot.pixel(150, 50), [0, 0xFF, 0]);
 }
 
 #[test]
@@ -705,4 +757,190 @@ fn glass_in_a_group_drawn_on_its_own_still_shows_what_is_behind() {
     let middle = shot.pixel(400, 200);
     assert!(mixed(middle), "{middle:?}");
     assert_eq!(shot.pixel(330, 180), [0, 0xFF, 0]);
+}
+
+const SANS: &str = "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf";
+
+const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+
+fn glyph_of(character: char, size: f32) -> (u32, [f32; 4]) {
+    let data = std::fs::read(SANS).unwrap();
+    let font = FontRef::new(&data).unwrap();
+    let glyph = font.charmap().map(character).unwrap();
+    let bounds = font
+        .glyph_metrics(Ppem::new(size), LocationRef::default())
+        .bounds(glyph)
+        .unwrap();
+    (
+        glyph.to_u32(),
+        [bounds.x_min, -bounds.y_max, bounds.x_max, -bounds.y_min],
+    )
+}
+
+fn text(glyph: u32, size: f32, origin: (f32, f32), offsets: &[f32]) -> NodeData {
+    NodeData::Text(Text {
+        origin: Point {
+            x: origin.0,
+            y: origin.1,
+        },
+        font: FontId(1),
+        size,
+        color: BLACK,
+        glyphs: offsets
+            .iter()
+            .map(|&x| Glyph {
+                id: glyph,
+                offset: Point { x, y: 0.0 },
+            })
+            .collect(),
+    })
+}
+
+fn dark(color: [u8; 3]) -> bool {
+    color.iter().all(|&channel| channel < 0x20)
+}
+
+#[track_caller]
+fn drawn_at(session: &Session, pen: (f32, f32), [left, top, right, bottom]: [f32; 4]) {
+    let at = |x: f32, y: f32| (x.round() as i32, y.round() as i32);
+    let middle = at(
+        pen.0 + f32::midpoint(left, right),
+        pen.1 + f32::midpoint(top, bottom),
+    );
+    wait_until(
+        || dark(session.screenshot().pixel(middle.0, middle.1)),
+        "the glyph drawn",
+    );
+    let shot = session.screenshot();
+    for (x, y) in [
+        at(pen.0 + left - 3.0, pen.1 + f32::midpoint(top, bottom)),
+        at(pen.0 + right + 3.0, pen.1 + f32::midpoint(top, bottom)),
+        at(pen.0 + f32::midpoint(left, right), pen.1 + top - 3.0),
+        at(pen.0 + f32::midpoint(left, right), pen.1 + bottom + 3.0),
+    ] {
+        assert_eq!(shot.pixel(x, y), [0xFF; 3], "at ({x}, {y})");
+    }
+}
+
+#[test]
+fn text_is_drawn_in_its_font_where_its_glyphs_are() {
+    let session = Session::start();
+    let (glyph, bounds) = glyph_of('I', 60.0);
+    let mut painted = canvas_of(
+        &session,
+        vec![
+            (2, filled(rect(0.0, 0.0, 200.0, 100.0), WHITE)),
+            (3, text(glyph, 60.0, (30.0, 70.0), &[10.0])),
+        ],
+        &[2, 3],
+    );
+    let _font = painted.font(1, SANS, Vec::new());
+    drawn_at(&session, (40.0, 70.0), bounds);
+}
+
+#[test]
+fn text_in_a_scaled_group_is_drawn_from_its_outline_at_that_size() {
+    let session = Session::start();
+    let (glyph, bounds) = glyph_of('I', 60.0);
+    let mut painted = canvas_of(
+        &session,
+        vec![
+            (2, filled(rect(0.0, 0.0, 200.0, 100.0), WHITE)),
+            (
+                3,
+                group(Group {
+                    scale: Point { x: 2.0, y: 2.0 },
+                    ..Group::default()
+                }),
+            ),
+            (4, text(glyph, 30.0, (15.0, 35.0), &[5.0])),
+        ],
+        &[2, 3],
+    );
+    painted.edit(&[Edit::Children {
+        group: id(3),
+        children: vec![id(4)],
+    }]);
+    let _font = painted.font(1, SANS, Vec::new());
+    drawn_at(&session, (40.0, 70.0), bounds);
+}
+
+#[test]
+fn text_of_more_glyphs_than_an_element_draws_shows_them_all() {
+    let session = Session::start();
+    let (glyph, bounds) = glyph_of('I', 40.0);
+    let offsets: Vec<f32> = (0..36).map(|at| at as f32 * 5.5).collect();
+    let mut painted = canvas_of(
+        &session,
+        vec![
+            (2, filled(rect(0.0, 0.0, 200.0, 100.0), WHITE)),
+            (3, text(glyph, 40.0, (0.0, 60.0), &offsets)),
+        ],
+        &[2, 3],
+    );
+    let _font = painted.font(1, SANS, Vec::new());
+    for x in [offsets[0], offsets[31], offsets[32], offsets[35]] {
+        let middle = (
+            (x + f32::midpoint(bounds[0], bounds[2])).round() as i32,
+            (60.0 + f32::midpoint(bounds[1], bounds[3])).round() as i32,
+        );
+        wait_until(
+            || dark(session.screenshot().pixel(middle.0, middle.1)),
+            "every glyph drawn",
+        );
+    }
+}
+
+#[test]
+fn text_in_a_destroyed_font_draws_nothing() {
+    let session = Session::start();
+    let (glyph, bounds) = glyph_of('I', 60.0);
+    let mut painted = canvas_of(
+        &session,
+        vec![
+            (2, filled(rect(0.0, 0.0, 200.0, 100.0), WHITE)),
+            (3, text(glyph, 60.0, (30.0, 70.0), &[10.0])),
+        ],
+        &[2, 3],
+    );
+    let font = painted.font(1, SANS, Vec::new());
+    drawn_at(&session, (40.0, 70.0), bounds);
+    font.destroy();
+    painted.edit(&[]);
+    let middle = (
+        (40.0 + f32::midpoint(bounds[0], bounds[2])).round() as i32,
+        (70.0 + f32::midpoint(bounds[1], bounds[3])).round() as i32,
+    );
+    wait_until(
+        || session.screenshot().pixel(middle.0, middle.1) == [0xFF; 3],
+        "the glyph gone",
+    );
+}
+
+#[test]
+fn a_font_outside_the_font_directories_or_missing_fails() {
+    let session = Session::start();
+    let mut painted = Painted::at_top_left(session.connect(), (200, 100));
+    let _outside = painted.font(1, "/etc/passwd", Vec::new());
+    let _missing = painted.font(2, "/usr/share/fonts/none-such.ttf", Vec::new());
+    let _relative = painted.font(3, "fonts/none-such.ttf", Vec::new());
+    wait_until(|| painted.told().failed.len() == 3, "three failures");
+    let failed = painted.told().failed.join("\n");
+    assert!(failed.contains("none of the font directories"), "{failed}");
+    assert!(failed.contains("not an absolute path"), "{failed}");
+}
+
+#[test]
+fn a_font_handle_in_use_or_broken_variations_end_the_client() {
+    let session = Session::start();
+    let mut painted = Painted::at_top_left(session.connect(), (200, 100));
+    let _first = painted.font(1, SANS, Vec::new());
+    let _second = painted.font(1, SANS, Vec::new());
+    let error = painted.error().unwrap();
+    assert!(error.contains("font 1 exists"), "{error}");
+
+    let mut painted = Painted::at_top_left(session.connect(), (200, 100));
+    let _font = painted.font(1, SANS, vec![0; 5]);
+    let error = painted.error().unwrap();
+    assert!(error.contains("5 bytes of variations"), "{error}");
 }

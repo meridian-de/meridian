@@ -4,10 +4,12 @@ pub mod canvas;
 pub mod glass;
 pub mod lamp;
 pub mod loupe;
+pub mod raster;
 pub mod rounded;
 pub mod shadow;
 pub mod snapshot;
 pub mod target;
+pub mod text;
 pub mod titlebar;
 pub mod wallpaper;
 
@@ -63,6 +65,7 @@ pub struct Assets {
     pub shadows: Shadows,
     pub icons: ButtonIcons,
     pub wallpaper: Uploaded,
+    pub glyphs: text::Glyphs,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -176,6 +179,7 @@ pub fn output_elements(
             .current_mode()
             .map(|mode| Rectangle::from_size(output.current_transform().transform_size(mode.size))),
     };
+    assets.glyphs.prepare(shell.desktop.look.hinting);
     assets.icons.prepare(
         &shell.desktop.look.icon_theme,
         (ICON_SIZE * place.scale.x).ceil() as u32,
@@ -650,6 +654,7 @@ impl<'a> Painter<'a> {
             now: self.now,
             target: self.target,
             area: self.place.area,
+            glyphs: &self.assets.glyphs,
         };
         scene::surface_elements(self.renderer, surface, at, scale, alpha, painting)
     }

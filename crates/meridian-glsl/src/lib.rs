@@ -98,6 +98,9 @@ pub struct Uniform {
     pub ty: Ty,
     pub name: String,
     pub offset: u32,
+    /// How many there are, for an array: only of vec4, whose stride in a
+    /// std140 block is its size.
+    pub length: Option<u32>,
 }
 
 /// A GLES shader as Vulkan takes it.
@@ -197,8 +200,9 @@ fn renamed(line: &str, rename: impl Fn(&str) -> Option<&'static str>) -> String 
 /// uniform in a std140 block at `PARAMS_BINDING`.
 ///
 /// # Errors
-/// When the shader declares something this does not carry over: a uniform
-/// array, several on one line, a uniform of another type, an extension.
+/// When the shader declares something this does not carry over: an array
+/// of anything but vec4, several on one line, a uniform of another type,
+/// an extension.
 pub fn translate(preprocessed: &str) -> Result<Translated, String> {
     let mut uniforms = Vec::new();
     let mut offset = 0u32;
@@ -221,8 +225,19 @@ pub fn translate(preprocessed: &str) -> Result<Translated, String> {
                 );
                 continue;
             }
-            ["uniform", ty, name] if line.trim().ends_with(';') => {
+            ["uniform", ty, declared] if line.trim().ends_with(';') => {
                 let ty = Ty::parse(ty).ok_or_else(|| format!("a uniform of type {ty}: {line}"))?;
+                let (name, length) = match declared.split_once('[') {
+                    Some((name, rest)) => {
+                        let length = rest
+                            .strip_suffix(']')
+                            .and_then(|length| length.parse::<u32>().ok())
+                            .filter(|&length| length > 0 && ty == Ty::Vec4)
+                            .ok_or_else(|| format!("an array this does not carry over: {line}"))?;
+                        (name, Some(length))
+                    }
+                    None => (*declared, None),
+                };
                 if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
                     return Err(format!("a uniform this does not carry over: {line}"));
                 }
@@ -230,10 +245,11 @@ pub fn translate(preprocessed: &str) -> Result<Translated, String> {
                 offset = offset.next_multiple_of(align);
                 uniforms.push(Uniform {
                     ty,
-                    name: (*name).to_owned(),
+                    name: name.to_owned(),
                     offset,
+                    length,
                 });
-                offset += size;
+                offset += size * length.unwrap_or(1);
                 continue;
             }
             ["uniform", ..] => return Err(format!("a uniform this does not carry over: {line}")),
@@ -256,9 +272,12 @@ pub fn translate(preprocessed: &str) -> Result<Translated, String> {
             "layout(std140, set = 0, binding = {PARAMS_BINDING}) uniform Params {{"
         );
         for uniform in &uniforms {
+            let length = uniform
+                .length
+                .map_or_else(String::new, |length| format!("[{length}]"));
             let _ = writeln!(
                 source,
-                "    layout(offset = {}) {} {};",
+                "    layout(offset = {}) {} {}{length};",
                 uniform.offset,
                 uniform.ty.glsl(),
                 uniform.name
@@ -326,7 +345,30 @@ mod tests {
     }
 
     #[test]
-    fn a_uniform_array_is_refused() {
-        assert!(translate("uniform vec4 colors[4];\n").is_err());
+    fn an_array_of_vec4_takes_a_vec4_each() {
+        let translated =
+            translate("#version 100\nuniform float a;\nuniform vec4 lines[3];\nuniform float b;\n")
+                .unwrap();
+        let laid: Vec<(&str, u32, Option<u32>)> = translated
+            .uniforms
+            .iter()
+            .map(|uniform| (uniform.name.as_str(), uniform.offset, uniform.length))
+            .collect();
+        assert_eq!(
+            laid,
+            [("a", 0, None), ("lines", 16, Some(3)), ("b", 64, None)]
+        );
+        assert!(
+            translated
+                .source
+                .contains("layout(offset = 16) vec4 lines[3];")
+        );
+        assert_eq!(translated.size, 80);
+    }
+
+    #[test]
+    fn an_array_of_anything_else_is_refused() {
+        assert!(translate("uniform float weights[4];\n").is_err());
+        assert!(translate("uniform vec4 colors[];\n").is_err());
     }
 }

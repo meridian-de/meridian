@@ -56,6 +56,7 @@ rrule = "0.14"
 rustix = "1.1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+skrifa = "0.48"
 tempfile = "3.27"
 thiserror = "2.0"
 tracing = "0.1"

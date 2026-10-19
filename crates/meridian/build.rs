@@ -59,7 +59,7 @@ const fn defined(program: Program, defines: &'static [&'static str]) -> Program 
     Program { defines, ..program }
 }
 
-const PROGRAMS: [Program; 26] = [
+const PROGRAMS: [Program; 31] = [
     texture("rounded_texture", "rounded_texture.frag"),
     defined(
         texture("rounded_texture_converted", "rounded_texture.frag"),
@@ -72,6 +72,11 @@ const PROGRAMS: [Program; 26] = [
     pixel("shadow_shape", "shadow_shape.frag"),
     texture("shadow_blur", "shadow_blur.frag"),
     texture("shadow", "shadow.frag"),
+    defined(pixel("raster_16", "raster.frag"), &["SEGMENTS 16"]),
+    defined(pixel("raster_64", "raster.frag"), &["SEGMENTS 64"]),
+    defined(pixel("raster_256", "raster.frag"), &["SEGMENTS 256"]),
+    texture("covered", "covered.frag"),
+    defined(texture("glyphs", "glyphs.frag"), &["RUN 32"]),
     texture("halved", "halved.frag"),
     defined(texture("halved_first", "halved.frag"), &["FIRST"]),
     texture("gaussian", "gaussian.frag"),
@@ -154,18 +159,39 @@ fn module(program: &Program, uniforms: &[Uniform], size: u32, out: &str, same_as
         code.push_str("}\n\n");
         return code;
     }
-    code.push_str(
-        "    #[derive(Debug, Clone, Copy, Default, PartialEq)]\n    pub struct Params {\n",
-    );
+    // The standard library gives no arrays longer than 32 a default.
+    let arrays = uniforms.iter().any(|uniform| uniform.length.is_some());
+    let derived = if arrays {
+        "Debug, Clone, Copy, PartialEq"
+    } else {
+        "Debug, Clone, Copy, Default, PartialEq"
+    };
+    let _ = write!(code, "    #[derive({derived})]\n    pub struct Params {{\n");
+    let ty = |uniform: &Uniform| match uniform.length {
+        Some(length) => format!("[{}; {length}]", rust_type(uniform.ty)),
+        None => rust_type(uniform.ty).to_owned(),
+    };
     for uniform in uniforms {
-        let _ = writeln!(
-            code,
-            "        pub {}: {},",
-            uniform.name,
-            rust_type(uniform.ty)
-        );
+        let _ = writeln!(code, "        pub {}: {},", uniform.name, ty(uniform));
     }
     code.push_str("    }\n\n");
+    if arrays {
+        code.push_str(
+            "    impl Default for Params {\n        fn default() -> Self {\n            Self {\n",
+        );
+        for uniform in uniforms {
+            let zero = match (uniform.length, uniform.ty) {
+                (Some(length), _) => format!("[[0.0; 4]; {length}]"),
+                (None, Ty::Float) => "0.0".to_owned(),
+                (None, Ty::Vec2) => "[0.0; 2]".to_owned(),
+                (None, Ty::Vec3) => "[0.0; 3]".to_owned(),
+                (None, Ty::Vec4) => "[0.0; 4]".to_owned(),
+                (None, Ty::Mat3) => "[[0.0; 3]; 3]".to_owned(),
+            };
+            let _ = writeln!(code, "                {}: {zero},", uniform.name);
+        }
+        code.push_str("            }\n        }\n    }\n\n");
+    }
     let _ = write!(
         code,
         "    impl meridian_vulkan::Params for Params {{\n\
@@ -177,6 +203,10 @@ fn module(program: &Program, uniforms: &[Uniform], size: u32, out: &str, same_as
     }
     for uniform in uniforms {
         let line = match uniform.ty {
+            _ if uniform.length.is_some() => format!(
+                "for (at, value) in self.{}.iter().enumerate() {{ meridian_vulkan::put(block, {} + at * 16, value); }}",
+                uniform.name, uniform.offset
+            ),
             Ty::Float => format!(
                 "meridian_vulkan::put(block, {}, &[self.{}]);",
                 uniform.offset, uniform.name

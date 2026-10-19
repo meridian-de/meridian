@@ -72,7 +72,8 @@
         The buffer's content as it is now. A buffer in shared memory is
         copied at once and released; one on the GPU is read for as long as
         the image is, and released once the image is destroyed and no
-        longer drawn.
+        longer drawn. A buffer neither in shared memory nor on the GPU is
+        an invalid_buffer error; one the GPU cannot take sends failed.
       </description>
       <arg name="id" type="new_id" interface="meridian_canvas_image_v1"/>
       <arg name="handle" type="uint"/>
@@ -176,5 +177,14 @@
         nothing from the next commit of each canvas showing it.
       </description>
     </request>
+
+    <event name="failed">
+      <description summary="the picture cannot be drawn">
+        Sent at most once, as the image is made, when the GPU cannot take
+        its buffer: it is larger than the GPU draws, or there is no room
+        for it. Nodes drawing it draw nothing.
+      </description>
+      <arg name="reason" type="string"/>
+    </event>
   </interface>
 </protocol>

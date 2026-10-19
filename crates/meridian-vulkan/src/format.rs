@@ -18,7 +18,8 @@ const fn fourcc(code: [u8; 4]) -> u32 {
 
 /// The DRM formats are little-endian words; Vulkan's packed formats are
 /// named from the high bits down, its byte formats from the low byte up.
-const FORMATS: [Format; 10] = [
+/// Those clients hand in come first; the rest are Meridian's own.
+const FORMATS: [Format; 11] = [
     Format {
         fourcc: fourcc(*b"AR24"),
         vk: vk::Format::B8G8R8A8_UNORM,
@@ -69,13 +70,19 @@ const FORMATS: [Format; 10] = [
         vk: vk::Format::R16G16B16A16_SFLOAT,
         alpha: false,
     },
+    // One channel of coverage, as glyphs and icons are rasterized into.
+    Format {
+        fourcc: fourcc(*b"R8  "),
+        vk: vk::Format::R8_UNORM,
+        alpha: false,
+    },
 ];
 
-/// Every format Meridian draws.
+/// Every format Meridian draws that clients may hand in.
 pub const FOURCCS: [u32; 10] = {
     let mut fourccs = [0; 10];
     let mut at = 0;
-    while at < FORMATS.len() {
+    while at < fourccs.len() {
         fourccs[at] = FORMATS[at].fourcc;
         at += 1;
     }
@@ -102,10 +109,10 @@ impl Format {
     }
 
     pub fn bytes_per_pixel(self) -> usize {
-        if self.vk == vk::Format::R16G16B16A16_SFLOAT {
-            8
-        } else {
-            4
+        match self.vk {
+            vk::Format::R16G16B16A16_SFLOAT => 8,
+            vk::Format::R8_UNORM => 1,
+            _ => 4,
         }
     }
 }
@@ -125,6 +132,13 @@ mod tests {
     fn padding_is_sampled_opaque() {
         let format = format_of(fourcc(*b"XR24")).unwrap();
         assert_eq!(format.components().a, vk::ComponentSwizzle::ONE);
+    }
+
+    #[test]
+    fn coverage_is_drawn_but_not_offered_to_clients() {
+        let coverage = fourcc(*b"R8  ");
+        assert_eq!(format_of(coverage).unwrap().bytes_per_pixel(), 1);
+        assert!(!FOURCCS.contains(&coverage));
     }
 
     #[test]

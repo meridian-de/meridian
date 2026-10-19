@@ -36,8 +36,8 @@ pub mod protocol {
 }
 
 use protocol::{
-    meridian_canvas_font_v1::MeridianCanvasFontV1,
-    meridian_canvas_image_v1::MeridianCanvasImageV1,
+    meridian_canvas_font_v1::{self, MeridianCanvasFontV1},
+    meridian_canvas_image_v1::{self, MeridianCanvasImageV1},
     meridian_canvas_manager_v1::MeridianCanvasManagerV1,
     meridian_canvas_v1::{self, MeridianCanvasV1},
 };
@@ -52,6 +52,8 @@ pub struct Told {
     configured: Option<u32>,
     pub started: u32,
     pub settled: Vec<u32>,
+    /// Why each font or image that failed did.
+    pub failed: Vec<String>,
 }
 
 pub struct Painted {
@@ -149,17 +151,19 @@ impl Painted {
         image
     }
 
-    /// A font made from `path`, under `handle`.
-    pub fn font(&mut self, handle: u32, path: &str) -> MeridianCanvasFontV1 {
+    /// A font made from `path`, under `handle`, with its variations as
+    /// they go on the wire. One the compositor refuses ends the client, as
+    /// [`Painted::error`] then tells.
+    pub fn font(&mut self, handle: u32, path: &str, variations: Vec<u8>) -> MeridianCanvasFontV1 {
         let font = self.manager.create_font(
             handle,
             path.to_owned(),
             0,
-            Vec::new(),
+            variations,
             &self.queue.handle(),
             (),
         );
-        self.roundtrip();
+        let _ = self.queue.roundtrip(&mut self.told);
         font
     }
 
@@ -251,6 +255,34 @@ impl Dispatch<MeridianCanvasV1, ()> for Told {
     }
 }
 
+impl Dispatch<MeridianCanvasFontV1, ()> for Told {
+    fn event(
+        told: &mut Self,
+        _: &MeridianCanvasFontV1,
+        event: meridian_canvas_font_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let meridian_canvas_font_v1::Event::Failed { reason } = event;
+        told.failed.push(reason);
+    }
+}
+
+impl Dispatch<MeridianCanvasImageV1, ()> for Told {
+    fn event(
+        told: &mut Self,
+        _: &MeridianCanvasImageV1,
+        event: meridian_canvas_image_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let meridian_canvas_image_v1::Event::Failed { reason } = event;
+        told.failed.push(reason);
+    }
+}
+
 macro_rules! quiet {
     ($($interface:ty),*) => {$(
         impl Dispatch<$interface, ()> for Told {
@@ -274,7 +306,5 @@ quiet!(
     WlShmPool,
     WlBuffer,
     ZwlrLayerShellV1,
-    MeridianCanvasManagerV1,
-    MeridianCanvasFontV1,
-    MeridianCanvasImageV1
+    MeridianCanvasManagerV1
 );

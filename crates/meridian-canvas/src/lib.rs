@@ -264,6 +264,9 @@ pub enum Contrast {
 }
 
 /// Glyphs of one font at one size, placed from a point on their baseline.
+/// Each is drawn from its outline at the size it shows at on each output,
+/// its pen on a whole pixel down and a quarter pixel across, fitted to the
+/// pixel grid as the session's font hinting says.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Text {
     pub origin: Point,

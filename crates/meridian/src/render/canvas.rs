@@ -3,11 +3,11 @@
 
 mod layer;
 
-use std::{collections::HashSet, time::Instant};
+use std::{cell::RefCell, collections::HashSet, time::Instant};
 
 use meridian_canvas::{
     Contrast as CanvasContrast, Filter, Glass, Group, Image, NodeData, NodeId, Rect,
-    Rectangle as Filled, Shadow, limits,
+    Rectangle as Filled, Shadow, Text, limits,
 };
 use meridian_vulkan::{Renderer, Texture};
 
@@ -18,13 +18,14 @@ use super::{
     glass::Placed,
     rounded::{Radii, RoundedRect, shaped, unit_space},
     target::Target,
+    text::{Glyphs, PAGE, Placed as PlacedGlyph, RUN, Run},
 };
 use crate::{
     canvas::{Canvas, image_of},
     geometry::{Buffer, Logical, Physical, Point, Rectangle, Scale},
     glass::Contrast,
-    renderer::programs::box_shadow,
-    scene::{Draw, Element, Id, Sampled},
+    renderer::programs::{box_shadow, glyphs},
+    scene::{Draw, Element, Id, Input, Sampled},
 };
 
 /// Deviations past which a blur leaves less than a byte of alpha, as
@@ -39,6 +40,7 @@ pub struct Painting<'a> {
     pub now: Instant,
     pub target: &'a Target,
     pub area: Option<Rectangle<i32, Physical>>,
+    pub glyphs: &'a Glyphs,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -59,6 +61,13 @@ impl Placing {
                 self.scale.1 * f64::from(group.scale.y),
             ),
         }
+    }
+
+    fn at(&self, x: f32, y: f32) -> (f64, f64) {
+        (
+            self.offset.0 + f64::from(x) * self.scale.0,
+            self.offset.1 + f64::from(y) * self.scale.1,
+        )
     }
 
     fn rect(&self, rect: Rect) -> Rectangle<f64, Logical> {
@@ -174,6 +183,7 @@ pub fn elements(
     };
     let mut drawn = Vec::new();
     building.node(root, whole, 1, &mut drawn);
+    building.rasterize();
     let layered = std::mem::take(&mut building.layered);
     let glass = std::mem::take(&mut building.glass);
     layers.keep(&layered);
@@ -214,7 +224,8 @@ struct Building<'a, 'b> {
 
 impl Building<'_, '_> {
     fn node(&mut self, id: NodeId, placing: Placing, depth: usize, drawn: &mut Vec<OutputElement>) {
-        let Ok(node) = self.canvas.tree.get(id) else {
+        let canvas = self.canvas;
+        let Ok(node) = canvas.tree.get(id) else {
             return;
         };
         let ids = node.attached.ids;
@@ -234,7 +245,73 @@ impl Building<'_, '_> {
                     self.glass.push(pane);
                 }
             }
-            NodeData::Text(_) | NodeData::Icon(_) | NodeData::Path(_) => {}
+            NodeData::Text(text) => self.text(&node.attached.runs, &text, placing, drawn),
+            NodeData::Icon(_) | NodeData::Path(_) => {}
+        }
+    }
+
+    fn text(
+        &mut self,
+        runs: &RefCell<Vec<Id>>,
+        text: &Text,
+        placing: Placing,
+        drawn: &mut Vec<OutputElement>,
+    ) {
+        let Some(face) = self
+            .canvas
+            .resources
+            .get()
+            .borrow()
+            .font(text.font)
+            .cloned()
+        else {
+            return;
+        };
+        if text.color[3] <= 0.0 {
+            return;
+        }
+        let (spot, painting) = (self.spot, self.painting);
+        let across = placing.scale.0 * spot.scale.x;
+        let down = placing.scale.1 * spot.scale.y;
+        let run = Run {
+            face: &face,
+            ppem: f64::from(text.size) * down,
+            stretch: across / down,
+        };
+        let pens = text.glyphs.iter().map(|glyph| {
+            let at = placing.at(
+                text.origin.x + glyph.offset.x,
+                text.origin.y + glyph.offset.y,
+            );
+            let pen = Point::from((
+                spot.origin.x + at.0 * spot.scale.x,
+                spot.origin.y + at.1 * spot.scale.y,
+            ));
+            (glyph.id, pen)
+        });
+        let placed = match painting.glyphs.place(self.renderer, run, pens, self.bounds) {
+            Ok(placed) => placed,
+            Err(error) => {
+                tracing::warn!("cannot place a canvas text's glyphs: {error}");
+                return;
+            }
+        };
+        let color = premultiplied(text.color, painting);
+        let mut runs = runs.borrow_mut();
+        let pieces = placed
+            .chunk_by(|one, other| one.page.same(&other.page))
+            .flat_map(|page| page.chunks(RUN));
+        for (at, piece) in pieces.enumerate() {
+            if runs.len() <= at {
+                runs.push(Id::new());
+            }
+            drawn.push(glyph_run(runs[at], piece, color));
+        }
+    }
+
+    fn rasterize(&mut self) {
+        if let Err(error) = self.painting.glyphs.flush(self.renderer) {
+            tracing::warn!("cannot rasterize a canvas text's glyphs: {error}");
         }
     }
 
@@ -285,6 +362,7 @@ impl Building<'_, '_> {
         }
         drawn.append(&mut panes);
         inner.reverse();
+        self.rasterize();
         self.layered.insert(id);
         let layer = self.layers.of(id);
         match layer.elements(self.renderer, inner, &look, self.bounds) {
@@ -299,6 +377,45 @@ impl Building<'_, '_> {
 
 fn marker(id: Id, at: Point<i32, Physical>) -> OutputElement {
     Element::new(id, Rectangle::new(at, (0, 0).into()), Draw::Solid([0.0; 4]))
+}
+
+fn glyph_run(id: Id, glyphs: &[PlacedGlyph], color: [f32; 4]) -> OutputElement {
+    let geometry = glyphs
+        .iter()
+        .map(|glyph| glyph.place)
+        .reduce(Rectangle::merge)
+        .unwrap_or_default();
+    let mut places = [[0.0; 4]; RUN];
+    let mut sources = [[0.0; 4]; RUN];
+    for ((place, source), glyph) in places.iter_mut().zip(&mut sources).zip(glyphs) {
+        let from = glyph.place.loc - geometry.loc;
+        *place = [
+            from.x as f32,
+            from.y as f32,
+            glyph.place.size.w as f32,
+            glyph.place.size.h as f32,
+        ];
+        *source = [glyph.source.x as f32, glyph.source.y as f32, 0.0, 0.0];
+    }
+    let params = glyphs::Params {
+        color,
+        area: [geometry.size.w as f32, geometry.size.h as f32],
+        page: [PAGE as f32; 2],
+        count: glyphs.len() as f32,
+        places,
+        sources,
+    };
+    let sampled = Sampled {
+        image: glyphs[0].page.clone(),
+        src: Rectangle::from_size((f64::from(PAGE), f64::from(PAGE)).into()),
+        transform: crate::geometry::Transform::Normal,
+        content: None,
+    };
+    Element::new(
+        id,
+        geometry,
+        Draw::effect(&glyphs::SHADER, &params, Input::Texture(sampled)),
+    )
 }
 
 fn pane(id: Id, glass: &Glass, placing: Placing, spot: Spot) -> Option<GlassPane> {
@@ -626,6 +743,7 @@ mod tests {
             now: Instant::now(),
             target: &Target::SDR,
             area: None,
+            glyphs: &Glyphs::default(),
         };
         let element = cast(scene::Id::new(), shadow, whole, spot, painting).expect("a shadow");
         let texture = renderer::texture(&mut gpu.renderer, SIZE).expect("a texture");
@@ -752,5 +870,69 @@ mod tests {
         // Below the spread, the corner grows by less, smoothly from none.
         let small = spread_radius(2.0, 8.0);
         assert!(small > 2.0 && small < 10.0, "{small}");
+    }
+
+    #[test]
+    fn a_glyph_is_drawn_from_where_it_is_in_its_page() {
+        use crate::render::raster::{Outline, Rasterizer, Shape};
+
+        let mut gpu = Gpu::any().expect("a GPU");
+        let page = renderer::texture_of(
+            &mut gpu.renderer,
+            meridian_kms::drm::buffer::DrmFourcc::R8,
+            (PAGE, PAGE),
+        )
+        .expect("a page");
+        // Nothing at the page's top left, all covered at (40, 40).
+        let mut square = Outline::default();
+        square.move_to(0.0, 0.0);
+        square.line_to(10.0, 0.0);
+        square.line_to(10.0, 10.0);
+        square.line_to(0.0, 10.0);
+        let lines = square.lines();
+        let shape = |lines| Shape {
+            lines,
+            size: Size::from((10, 10)),
+        };
+        Rasterizer::default()
+            .rasterize(
+                &mut gpu.renderer,
+                &page,
+                &[
+                    (shape(&[]), Point::from((0, 0))),
+                    (shape(&lines), Point::from((40, 40))),
+                ],
+            )
+            .expect("rasterized");
+        let glyph = PlacedGlyph {
+            page,
+            source: Point::from((40, 40)),
+            place: Rectangle::new((20, 30).into(), (10, 10).into()),
+        };
+        let element = glyph_run(scene::Id::new(), &[glyph], [0.0, 0.0, 1.0, 1.0]);
+        let texture = renderer::texture(&mut gpu.renderer, SIZE).expect("a texture");
+        scene::draw_into(
+            &mut gpu.renderer,
+            &texture,
+            vec![element],
+            Size::from(SIZE),
+            Transform::Normal,
+            [0.0; 4],
+        )
+        .expect("drawn");
+        let image = renderer::read(
+            &mut gpu.renderer,
+            &texture,
+            Rectangle::new((20, 30).into(), (10, 10).into()),
+        )
+        .expect("read back");
+        assert!(
+            image
+                .pixels
+                .chunks_exact(4)
+                .all(|pixel| pixel == [0, 0, 255, 255]),
+            "{:?}",
+            &image.pixels[..8]
+        );
     }
 }

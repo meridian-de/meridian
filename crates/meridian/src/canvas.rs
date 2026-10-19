@@ -4,11 +4,12 @@
 //! the commit is; the renderer draws the tree as the commit left it, with
 //! the animations started on it where they have got to.
 
-use std::{cell::RefCell, collections::HashMap, sync::Arc, time::Instant};
+use std::{cell::RefCell, collections::HashMap, path::PathBuf, sync::Arc, time::Instant};
 
-use meridian_canvas::{Channel, Decoder, Effect, ImageId, Motion, NodeData, NodeId, Tree, limits};
-use meridian_vulkan::Texture;
-use tracing::warn;
+use meridian_canvas::{
+    Channel, Decoder, Effect, FontId, ImageId, Motion, NodeData, NodeId, Tree, limits,
+};
+use meridian_vulkan::{Texture, VulkanError};
 use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource,
     backend::ClientId,
@@ -22,6 +23,7 @@ use crate::{
     },
     dispatch::{Binds, Requests},
     extension::{attach, attached},
+    fonts::{Asked, Face},
     geometry::{Logical, Size},
     protocols::canvas::{
         meridian_canvas_font_v1::{self, MeridianCanvasFontV1},
@@ -118,10 +120,15 @@ impl std::fmt::Debug for Shared {
 
 #[derive(Debug, Default)]
 pub struct Resources {
+    fonts: HashMap<u32, Option<Arc<Face>>>,
     images: HashMap<u32, Image>,
 }
 
 impl Resources {
+    pub fn font(&self, id: FontId) -> Option<&Arc<Face>> {
+        self.fonts.get(&id.0)?.as_ref()
+    }
+
     pub fn image(&self, id: ImageId) -> Option<&Image> {
         self.images.get(&id.0)
     }
@@ -165,6 +172,8 @@ pub struct Canvas {
 pub struct Drawn {
     /// Of its elements: the shape, and its border.
     pub ids: [Id; 2],
+    /// Of a text's elements, one for each run of glyphs it is drawn in.
+    pub runs: RefCell<Vec<Id>>,
 }
 
 impl Canvas {
@@ -446,8 +455,48 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
                     state.shell.canvases.push(surface);
                 }
             }
-            meridian_canvas_manager_v1::Request::CreateFont { id, .. } => {
-                data_init.init(id, Font);
+            meridian_canvas_manager_v1::Request::CreateFont {
+                id,
+                handle,
+                path,
+                index,
+                variations,
+            } => {
+                let object = data_init.init(
+                    id,
+                    FontObject {
+                        handle,
+                        resources: Arc::clone(&self.0),
+                    },
+                );
+                let (pairs, []) = variations.as_chunks::<8>() else {
+                    resource.post_error(
+                        meridian_canvas_manager_v1::Error::InvalidVariations,
+                        format!("{} bytes of variations", variations.len()),
+                    );
+                    return;
+                };
+                if self.0.get().borrow().fonts.contains_key(&handle) {
+                    resource.post_error(
+                        meridian_canvas_manager_v1::Error::HandleInUse,
+                        format!("font {handle} exists"),
+                    );
+                    return;
+                }
+                let asked = Asked {
+                    path: PathBuf::from(path),
+                    index,
+                    variations: pairs
+                        .iter()
+                        .map(|&[a, b, c, d, e, f, g, h]| {
+                            (
+                                u32::from_ne_bytes([a, b, c, d]),
+                                i32::from_ne_bytes([e, f, g, h]),
+                            )
+                        })
+                        .collect(),
+                };
+                self.open_font(state, &object, handle, asked);
             }
             meridian_canvas_manager_v1::Request::CreateImage { id, handle, buffer } => {
                 let mut resources = self.0.get().borrow_mut();
@@ -458,47 +507,97 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
                     );
                     return;
                 }
-                let Some(image) = picture(state, &buffer) else {
-                    resource.post_error(
-                        meridian_canvas_manager_v1::Error::InvalidBuffer,
-                        "the buffer cannot be read as a picture",
-                    );
-                    return;
+                let image = match picture(state, &buffer) {
+                    Ok(Some(image)) => Ok(image),
+                    Ok(None) => {
+                        resource.post_error(
+                            meridian_canvas_manager_v1::Error::InvalidBuffer,
+                            "the buffer cannot be read as a picture",
+                        );
+                        return;
+                    }
+                    Err(error) => Err(error),
                 };
-                resources.images.insert(handle, image);
-                data_init.init(
+                let object = data_init.init(
                     id,
                     ImageObject {
                         handle,
                         resources: Arc::clone(&self.0),
                     },
                 );
+                match image {
+                    Ok(image) => {
+                        resources.images.insert(handle, image);
+                    }
+                    Err(error) => object.failed(error.to_string()),
+                }
             }
             meridian_canvas_manager_v1::Request::Destroy => {}
         }
     }
 }
 
-fn picture(state: &mut State, buffer: &WlBuffer) -> Option<Image> {
+impl Manager {
+    /// Gives font `handle` the face asked for: at once when it is open,
+    /// once read otherwise, or tells why it cannot be read.
+    fn open_font(
+        &self,
+        state: &mut State,
+        object: &MeridianCanvasFontV1,
+        handle: u32,
+        asked: Asked,
+    ) {
+        let face = state.fonts.open(&asked);
+        let reading = face.is_none();
+        self.0.get().borrow_mut().fonts.insert(handle, face);
+        if !reading {
+            return;
+        }
+        let resources = Arc::clone(&self.0);
+        let told = object.clone();
+        let read = state.fonts.read(
+            asked,
+            Box::new(move |state, opened| {
+                if !told.is_alive() {
+                    return;
+                }
+                match opened {
+                    Ok(face) => {
+                        resources
+                            .get()
+                            .borrow_mut()
+                            .fonts
+                            .insert(handle, Some(face));
+                        state.queue_frame();
+                    }
+                    Err(reason) => told.failed(reason),
+                }
+            }),
+        );
+        if let Err(error) = read {
+            object.failed(format!("no thread reads it: {error}"));
+        }
+    }
+}
+
+fn picture(state: &mut State, buffer: &WlBuffer) -> Result<Option<Image>, VulkanError> {
     let renderer = &mut state.backend.gpu_mut().renderer;
     if let Some(dmabuf) = crate::dmabuf::dmabuf_of(buffer) {
-        let texture = crate::renderer::import_dmabuf(renderer, dmabuf, false)
-            .inspect_err(|error| warn!("a canvas image cannot be imported: {error}"))
-            .ok()?;
+        let texture = crate::renderer::import_dmabuf(renderer, dmabuf, false)?;
         let held = scene::Held::of(buffer.clone(), dmabuf.clone());
-        return Some(Image {
+        return Ok(Some(Image {
             texture,
             held: Some(held),
-        });
+        }));
     }
-    let texture = scene::upload(renderer, buffer)
-        .inspect_err(|error| warn!("a canvas image cannot be copied: {error}"))
-        .ok()??;
+    let Some(texture) = scene::upload(renderer, buffer)? else {
+        return Ok(None);
+    };
     buffer.release();
-    Some(Image {
+    Ok(Some(Image {
         texture,
         held: None,
-    })
+    }))
 }
 
 fn refuse_buffers(_state: &mut State, surface: &WlSurface) {
@@ -565,9 +664,12 @@ impl Requests<MeridianCanvasV1> for Object {
 }
 
 #[derive(Debug)]
-struct Font;
+struct FontObject {
+    handle: u32,
+    resources: Arc<Shared>,
+}
 
-impl Requests<MeridianCanvasFontV1> for Font {
+impl Requests<MeridianCanvasFontV1> for FontObject {
     fn request(
         &self,
         _state: &mut State,
@@ -577,6 +679,10 @@ impl Requests<MeridianCanvasFontV1> for Font {
         _display: &DisplayHandle,
         _data_init: &mut DataInit<'_, State>,
     ) {
+    }
+
+    fn destroyed(&self, _state: &mut State, _client: ClientId, _resource: &MeridianCanvasFontV1) {
+        self.resources.get().borrow_mut().fonts.remove(&self.handle);
     }
 }
 

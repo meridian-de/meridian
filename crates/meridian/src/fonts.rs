@@ -1,0 +1,341 @@
+//! Fonts clients draw text in: each file opened only from the session's
+//! font directories and read away from the loop, one face kept for all who
+//! ask for the same file, face and variations.
+
+use std::{
+    collections::HashMap,
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
+    thread,
+};
+
+use calloop::{LoopHandle, channel};
+use skrifa::{FontRef, MetadataProvider, instance::Location, raw::types::Tag};
+
+use crate::state::State;
+
+/// The largest font file read: well past any font shipped, short of a file
+/// that only takes memory.
+const MOST_BYTES: u64 = 256 << 20;
+
+static FACES: AtomicU64 = AtomicU64::new(1);
+
+/// A face of a font file at a point in its variation space.
+pub struct Face {
+    /// Unique among the faces Meridian has open, for what is kept of each.
+    pub id: u64,
+    data: Arc<[u8]>,
+    index: u32,
+    location: Location,
+}
+
+impl std::fmt::Debug for Face {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Face")
+            .field("id", &self.id)
+            .field("index", &self.index)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Face {
+    /// The face to read glyphs from.
+    pub fn font(&self) -> FontRef<'_> {
+        FontRef::from_index(&self.data, self.index)
+            .unwrap_or_else(|_| unreachable!("checked as it was opened"))
+    }
+
+    pub fn location(&self) -> &Location {
+        &self.location
+    }
+}
+
+/// What a face is asked for by: its file, its index in it, and the value
+/// of each axis it sets, as a tag and a 24.8 fixed.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Asked {
+    pub path: PathBuf,
+    pub index: u32,
+    pub variations: Vec<(u32, i32)>,
+}
+
+/// A face opened, or why it could not be.
+pub type Opened = Result<Arc<Face>, String>;
+
+/// What is done once a face is open, on the loop.
+pub type Then = Box<dyn FnOnce(&mut State, Opened)>;
+
+struct Read {
+    path: PathBuf,
+    file: Result<(PathBuf, Arc<[u8]>), String>,
+}
+
+/// The font files and faces open, and where they may be read from.
+pub struct Fonts {
+    directories: Arc<[PathBuf]>,
+    files: HashMap<PathBuf, Weak<[u8]>>,
+    faces: HashMap<Asked, Weak<Face>>,
+    waiting: HashMap<PathBuf, Vec<(Asked, Then)>>,
+    reads: channel::Sender<Read>,
+}
+
+impl std::fmt::Debug for Fonts {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Fonts")
+            .field("directories", &self.directories)
+            .field("faces", &self.faces.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Fonts {
+    /// Reads fonts from `directories`, telling what it read on `handle`'s
+    /// loop.
+    ///
+    /// # Errors
+    /// When the loop takes no channel.
+    pub fn new(
+        handle: &LoopHandle<'static, State>,
+        directories: &[PathBuf],
+    ) -> Result<Self, calloop::error::Error> {
+        let (reads, read) = channel::channel::<Read>();
+        handle
+            .insert_source(read, |event, (), state| {
+                if let channel::Event::Msg(read) = event {
+                    for (asked, then) in state.fonts.waiting.remove(&read.path).unwrap_or_default()
+                    {
+                        let opened = state.fonts.face(asked, read.file.clone());
+                        then(state, opened);
+                    }
+                }
+            })
+            .map_err(|error| error.error)?;
+        Ok(Self {
+            directories: directories
+                .iter()
+                .filter_map(|directory| fs::canonicalize(directory).ok())
+                .collect(),
+            files: HashMap::new(),
+            faces: HashMap::new(),
+            waiting: HashMap::new(),
+            reads,
+        })
+    }
+
+    /// The face asked for, when it is open already.
+    pub fn open(&self, asked: &Asked) -> Option<Arc<Face>> {
+        self.faces.get(asked).and_then(Weak::upgrade)
+    }
+
+    /// Reads the face asked for, on its own thread, and gives it to `then`
+    /// on the loop once read.
+    ///
+    /// # Errors
+    /// When no thread can be started to read it.
+    pub fn read(&mut self, asked: Asked, then: Then) -> std::io::Result<()> {
+        let path = asked.path.clone();
+        if let Some(waiting) = self.waiting.get_mut(&path) {
+            waiting.push((asked, then));
+            return Ok(());
+        }
+        let directories = Arc::clone(&self.directories);
+        let reads = self.reads.clone();
+        let reading = path.clone();
+        thread::Builder::new()
+            .name("font".to_owned())
+            .spawn(move || {
+                let file = read(&reading, &directories);
+                let _ = reads.send(Read {
+                    path: reading,
+                    file,
+                });
+            })?;
+        self.waiting.insert(path, vec![(asked, then)]);
+        Ok(())
+    }
+
+    fn face(&mut self, asked: Asked, file: Result<(PathBuf, Arc<[u8]>), String>) -> Opened {
+        let (path, data) = file?;
+        self.faces.retain(|_, face| face.strong_count() > 0);
+        self.files.retain(|_, file| file.strong_count() > 0);
+        let canonical = Asked {
+            path: path.clone(),
+            ..asked.clone()
+        };
+        if let Some(face) = self.open(&canonical) {
+            self.faces.insert(asked, Arc::downgrade(&face));
+            return Ok(face);
+        }
+        let data = if let Some(kept) = self.files.get(&path).and_then(Weak::upgrade) {
+            kept
+        } else {
+            self.files.insert(path, Arc::downgrade(&data));
+            data
+        };
+        let font = FontRef::from_index(&data, asked.index).map_err(|error| {
+            format!("{}: no face {}: {error}", asked.path.display(), asked.index)
+        })?;
+        let location = font.axes().location(
+            asked
+                .variations
+                .iter()
+                .map(|&(tag, value)| (Tag::from_u32(tag), value as f32 / 256.0)),
+        );
+        let face = Arc::new(Face {
+            id: FACES.fetch_add(1, Ordering::Relaxed),
+            data,
+            index: asked.index,
+            location,
+        });
+        self.faces.insert(canonical, Arc::downgrade(&face));
+        self.faces.insert(asked, Arc::downgrade(&face));
+        Ok(face)
+    }
+}
+
+fn read(path: &Path, directories: &[PathBuf]) -> Result<(PathBuf, Arc<[u8]>), String> {
+    let failed = |error: std::io::Error| format!("{}: {error}", path.display());
+    if !path.is_absolute() {
+        return Err(format!("{} is not an absolute path", path.display()));
+    }
+    let canonical = fs::canonicalize(path).map_err(failed)?;
+    if !directories
+        .iter()
+        .any(|directory| canonical.starts_with(directory))
+    {
+        return Err(format!(
+            "{} is in none of the font directories",
+            path.display()
+        ));
+    }
+    let metadata = fs::metadata(&canonical).map_err(failed)?;
+    if !metadata.is_file() {
+        return Err(format!("{} is not a file", path.display()));
+    }
+    if metadata.len() > MOST_BYTES {
+        return Err(format!(
+            "{} is larger than {MOST_BYTES} bytes",
+            path.display()
+        ));
+    }
+    let data = fs::read(&canonical).map_err(failed)?;
+    Ok((canonical, data.into()))
+}
+
+/// Where the session's fonts are: `~/.fonts`, and `fonts` in each of the
+/// XDG data directories, as `environment` sets them over the process'.
+pub fn directories(environment: &[(OsString, OsString)]) -> Vec<PathBuf> {
+    let variable = |name: &str| {
+        environment
+            .iter()
+            .rev()
+            .find(|(set, _)| set == name)
+            .map(|(_, value)| value.clone())
+            .or_else(|| std::env::var_os(name))
+            .filter(|value| !value.is_empty())
+    };
+    let home = variable("HOME").map(PathBuf::from);
+    let data_home = variable("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| home.as_ref().map(|home| home.join(".local/share")));
+    let data_dirs =
+        variable("XDG_DATA_DIRS").unwrap_or_else(|| OsString::from("/usr/local/share:/usr/share"));
+    home.map(|home| home.join(".fonts"))
+        .into_iter()
+        .chain(data_home.map(|data| data.join("fonts")))
+        .chain(
+            std::env::split_paths(&data_dirs)
+                .filter(|path| path.is_absolute())
+                .map(|path| path.join("fonts")),
+        )
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn environment(pairs: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
+        pairs
+            .iter()
+            .map(|&(name, value)| (name.into(), value.into()))
+            .collect()
+    }
+
+    #[test]
+    fn the_session_sets_where_fonts_are() {
+        let found = directories(&environment(&[
+            ("HOME", "/home/someone"),
+            ("XDG_DATA_HOME", "/data"),
+            ("XDG_DATA_DIRS", "/one:relative:/two"),
+        ]));
+        assert_eq!(
+            found,
+            [
+                "/home/someone/.fonts",
+                "/data/fonts",
+                "/one/fonts",
+                "/two/fonts"
+            ]
+            .map(PathBuf::from)
+        );
+    }
+
+    #[test]
+    fn a_relative_data_home_is_passed_over() {
+        let found = directories(&environment(&[
+            ("HOME", "/home/someone"),
+            ("XDG_DATA_HOME", "data"),
+            ("XDG_DATA_DIRS", "/usr/share"),
+        ]));
+        assert_eq!(
+            found,
+            [
+                "/home/someone/.fonts",
+                "/home/someone/.local/share/fonts",
+                "/usr/share/fonts"
+            ]
+            .map(PathBuf::from)
+        );
+    }
+
+    #[test]
+    fn only_files_in_the_font_directories_are_read() {
+        let root = std::env::temp_dir().join(format!("meridian-fonts-{}", std::process::id()));
+        let fonts = root.join("fonts");
+        fs::create_dir_all(&fonts).expect("the font directory");
+        fs::write(fonts.join("in.ttf"), b"font").expect("a file in it");
+        fs::write(root.join("out.ttf"), b"font").expect("a file outside");
+        std::os::unix::fs::symlink(root.join("out.ttf"), fonts.join("link.ttf"))
+            .expect("a link out of it");
+        let directories = [fs::canonicalize(&fonts).expect("its canonical path")];
+
+        let (path, data) = read(&fonts.join("in.ttf"), &directories).expect("the file in it");
+        assert_eq!(
+            (path, &*data),
+            (directories[0].join("in.ttf"), &b"font"[..])
+        );
+        for refused in [
+            root.join("out.ttf"),
+            fonts.join("link.ttf"),
+            fonts.join("../out.ttf"),
+            fonts.clone(),
+            PathBuf::from("fonts/in.ttf"),
+        ] {
+            assert!(
+                read(&refused, &directories).is_err(),
+                "{} was read",
+                refused.display()
+            );
+        }
+        fs::remove_dir_all(&root).expect("the files removed");
+    }
+}

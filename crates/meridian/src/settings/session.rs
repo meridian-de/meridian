@@ -16,7 +16,7 @@ use gio::prelude::*;
 use tracing::warn;
 
 use super::{
-    AccelProfile, ButtonLayout, ClickMethod, Desktop, Input, KeyRepeat, KeyboardLayout,
+    AccelProfile, ButtonLayout, ClickMethod, Desktop, Hinting, Input, KeyRepeat, KeyboardLayout,
     MinimizeEffect, Placement, SendEvents, Shading, WorkspaceCount,
     displays::{self, Layout},
     parse_color,
@@ -204,6 +204,7 @@ impl Store {
                     "icon-theme",
                     "cursor-theme",
                     "cursor-size",
+                    "font-hinting",
                 ],
             ),
             a11y: open(A11Y, &["reduced-motion"]),
@@ -315,6 +316,7 @@ impl Store {
             look.icon_theme = interface.string("icon-theme").into();
             look.cursor_theme = interface.string("cursor-theme").into();
             look.cursor_size = u32::try_from(interface.int("cursor-size")).unwrap_or_default();
+            look.hinting = Hinting::parse(&interface.string("font-hinting"));
             desktop.animations.enabled = interface.boolean("enable-animations");
         }
         if let Some(a11y) = &self.a11y {

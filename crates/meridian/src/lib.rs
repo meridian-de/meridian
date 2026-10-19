@@ -27,6 +27,7 @@ mod dmabuf;
 mod eis;
 mod events;
 mod extension;
+mod fonts;
 mod foreign;
 pub mod geometry;
 mod gestures;
