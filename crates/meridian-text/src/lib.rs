@@ -9,10 +9,10 @@ use std::{
 };
 
 use parley::{
-    Affinity, Cluster, Cursor, FontContext, FontFamily, FontFamilyName, FontStyle, FontVariation,
-    FontVariations, FontWeight, FontWidth, GenericFamily, Layout, LayoutContext, Line,
-    OverflowWrap, PositionedLayoutItem, Selection, StyleProperty, fontique::SourceKind,
-    setting::Tag,
+    Affinity, Cluster, Cursor, FontContext, FontFamily, FontFamilyName, FontFeature, FontFeatures,
+    FontStyle, FontVariation, FontVariations, FontWeight, FontWidth, GenericFamily, Layout,
+    LayoutContext, Line, OverflowWrap, PositionedLayoutItem, Selection, StyleProperty,
+    fontique::SourceKind, setting::Tag,
 };
 use skrifa::{FontRef, MetadataProvider, string::StringId};
 
@@ -33,13 +33,15 @@ pub struct Font {
     width: FontWidth,
     size: f32,
     variations: Vec<FontVariation>,
+    features: Vec<FontFeature>,
 }
 
 impl Font {
     /// The font a description in the session's settings names, as
     /// "Adwaita Sans Bold 11": families, style words, a size in points (or
-    /// pixels, ending in "px"), then axes as "@wght=650,wdth=90". What it
-    /// leaves out is the regular face at 10 points.
+    /// pixels, ending in "px"), then axes as "@wght=650,wdth=90" and
+    /// OpenType features as "#tnum=1,zero". What it leaves out is the
+    /// regular face at 10 points.
     pub fn from_description(description: &str) -> Self {
         let mut font = Self {
             families: Vec::new(),
@@ -48,13 +50,17 @@ impl Font {
             width: FontWidth::NORMAL,
             size: 10.0 * PIXELS_A_POINT,
             variations: Vec::new(),
+            features: Vec::new(),
         };
         let mut words: Vec<&str> = description.split_whitespace().collect();
         while let Some(word) = words.last() {
             if let Some(axes) = word.strip_prefix('@') {
                 font.variations
                     .extend(axes.split(',').filter_map(variation));
-            } else if !word.starts_with('#') {
+            } else if let Some(features) = word.strip_prefix('#') {
+                font.features
+                    .extend(features.split(',').filter_map(feature));
+            } else {
                 break;
             }
             words.pop();
@@ -172,6 +178,12 @@ fn variation(axis: &str) -> Option<FontVariation> {
     value
         .is_finite()
         .then(|| FontVariation::new(Tag::new(&tag), value))
+}
+
+fn feature(setting: &str) -> Option<FontFeature> {
+    let (tag, value) = setting.split_once('=').unwrap_or((setting, "1"));
+    let tag: [u8; 4] = tag.as_bytes().try_into().ok()?;
+    Some(FontFeature::new(Tag::new(&tag), value.parse().ok()?))
 }
 
 fn family(name: &str) -> FontFamilyName<'static> {
@@ -431,6 +443,9 @@ impl Typesetter {
         builder.push_default(StyleProperty::FontVariations(FontVariations::List(
             Cow::Borrowed(&font.variations),
         )));
+        builder.push_default(StyleProperty::FontFeatures(FontFeatures::List(
+            Cow::Borrowed(&font.features),
+        )));
         builder.push_default(StyleProperty::OverflowWrap(OverflowWrap::Anywhere));
         let mut layout = builder.build(line);
         layout.break_all_lines(width);
@@ -619,7 +634,8 @@ mod tests {
         assert_eq!(font.style, FontStyle::Italic);
         assert!((font.size - 11.0 * 96.0 / 72.0).abs() < 1e-4);
 
-        let font = Font::from_description("Cantarell, monospace Condensed 14px @wght=650");
+        let font =
+            Font::from_description("Cantarell, monospace Condensed 14px @wght=650 #tnum=1,zero");
         assert_eq!(
             font.families,
             [
@@ -632,6 +648,13 @@ mod tests {
         assert_eq!(
             font.variations,
             [FontVariation::new(Tag::new(b"wght"), 650.0)]
+        );
+        assert_eq!(
+            font.features,
+            [
+                FontFeature::new(Tag::new(b"tnum"), 1),
+                FontFeature::new(Tag::new(b"zero"), 1)
+            ]
         );
     }
 
@@ -668,6 +691,19 @@ mod tests {
         );
         assert!(glyphs[0].y > 0.0 && glyphs[0].y < set.height);
         assert!(set.width > 0.0);
+    }
+
+    #[test]
+    fn features_a_description_turns_on_change_the_glyphs() {
+        let mut typesetter = Typesetter::default();
+        let mut widths = |description: &str| {
+            let font = Font::from_description(description);
+            ["1111", "0000"].map(|digits| typesetter.set(digits, &font, None).width)
+        };
+        let [ones, zeros] = widths("Adwaita Sans 11");
+        assert!(ones < zeros - 1.0, "{ones} and {zeros}");
+        let [ones, zeros] = widths("Adwaita Sans 11 #tnum=1");
+        assert!((ones - zeros).abs() < 1e-3, "{ones} and {zeros}");
     }
 
     #[test]
