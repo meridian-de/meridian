@@ -340,7 +340,9 @@ impl<M> Node<M> {
             (Shown::Label(text), Shown::Label(new)) => {
                 let reset = text.label.text != new.label.text
                     || text.label.font != new.label.font
-                    || text.label.ellipsize != new.label.ellipsize;
+                    || text.label.ellipsize != new.label.ellipsize
+                    || text.label.wrap != new.label.wrap
+                    || text.label.lines != new.label.lines;
                 if reset {
                     *text = new;
                 } else {

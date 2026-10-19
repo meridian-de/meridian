@@ -5,7 +5,7 @@ use meridian_text::{Set, Typesetter};
 
 use crate::{
     tree::{Lazy, Node, Place, Scrolled, Shown, Text},
-    view::{Align, Axis, Cell},
+    view::{Align, Axis, Cell, Label},
 };
 
 const MEASURES: usize = 4;
@@ -55,7 +55,7 @@ impl<M> Node<M> {
     ) -> (f32, f32) {
         match &mut self.shown {
             Shown::Empty => (0.0, 0.0),
-            Shown::Label(text) => text.measure(axis, typesetter),
+            Shown::Label(text) => text.measure(axis, for_size, typesetter),
             Shown::Icon(icon) => (icon.size, icon.size),
             Shown::Scroll(scrolled) => {
                 // As GTK's scrolled window: along its axis it takes only
@@ -601,32 +601,58 @@ impl Text {
 
     /// Measures are rounded up to whole pixels, so that text given its
     /// natural room on whole pixels is never cut short.
-    fn measure(&mut self, axis: Axis, typesetter: &mut Typesetter) -> (f32, f32) {
-        let whole = self.whole(typesetter);
+    /// A wrapped label is as tall as it is wrapped to the width it is
+    /// measured for.
+    fn measure(
+        &mut self,
+        axis: Axis,
+        for_size: Option<f32>,
+        typesetter: &mut Typesetter,
+    ) -> (f32, f32) {
         match axis {
-            Axis::Down => (whole.height.ceil(), whole.height.ceil()),
+            Axis::Down => {
+                let height = match for_size {
+                    Some(width) if self.label.wrap => {
+                        self.fit(width, typesetter);
+                        self.shown().map_or(0.0, |set| set.height)
+                    }
+                    _ => self.whole(typesetter).height,
+                };
+                (height.ceil(), height.ceil())
+            }
             Axis::Across => {
-                let natural = whole.width.ceil();
-                if self.label.ellipsize {
-                    let ellipsis = typesetter.set(&self.label.text, &self.font, Some(0.0));
-                    (ellipsis.width.ceil().min(natural), natural)
+                let natural = self.whole(typesetter).width.ceil();
+                let least = if self.label.ellipsize || self.label.lines.is_some() {
+                    typesetter
+                        .set(&self.label.text, &self.font, Some(0.0))
+                        .width
+                } else if self.label.wrap {
+                    typesetter.narrowest(&self.label.text, &self.font)
                 } else {
-                    (natural, natural)
-                }
+                    natural
+                };
+                (least.ceil().min(natural), natural)
             }
         }
     }
 
     fn fit(&mut self, width: f32, typesetter: &mut Typesetter) {
         let natural = self.whole(typesetter).width.ceil();
-        if !self.label.ellipsize || width >= natural {
+        if !self.label.wrap && (!self.label.ellipsize || width >= natural) {
             self.fitted = None;
         } else if self
             .fitted
             .as_ref()
             .is_none_or(|(fitted, _)| fitted.to_bits() != width.to_bits())
         {
-            let set = typesetter.set(&self.label.text, &self.font, Some(width));
+            let Label {
+                text, wrap, lines, ..
+            } = &self.label;
+            let set = if *wrap {
+                typesetter.wrapped(text, &self.font, width, *lines)
+            } else {
+                typesetter.set(text, &self.font, Some(width))
+            };
             self.fitted = Some((width, set));
         }
     }
@@ -943,5 +969,32 @@ mod tests {
         let (least, cut_natural) = cut.measure(Axis::Across, None, &mut typesetter);
         assert_eq!(cut_natural, natural);
         assert!(least > 0.0 && least < natural / 4.0);
+    }
+
+    #[test]
+    fn a_wrapped_label_is_as_tall_as_its_lines_at_the_width_it_is_given() {
+        let mut typesetter = Typesetter::default();
+        let text = "one one one one one one";
+        let mut line = Node::<()>::new(label("one"));
+        let (width, _) = line.measure(Axis::Across, None, &mut typesetter);
+        let (height, _) = line.measure(Axis::Down, None, &mut typesetter);
+        let mut wrapped = Node::<()>::new(label(text).wrap());
+        let (least, natural) = wrapped.measure(Axis::Across, None, &mut typesetter);
+        assert!(least <= width && natural > 4.0 * width, "{least} {natural}");
+        let (tall, _) = wrapped.measure(Axis::Down, Some(width + 1.0), &mut typesetter);
+        assert!(
+            (tall - 6.0 * height).abs() <= 1.0,
+            "{tall} for {height} a line"
+        );
+        let (wide, _) = wrapped.measure(Axis::Down, Some(natural), &mut typesetter);
+        assert_eq!(wide, height);
+
+        let node = laid_out(
+            column([label::<()>(text).lines(2), empty()]),
+            width + 1.0,
+            200.0,
+        );
+        assert!((node.children[0].place.height - 2.0 * height).abs() <= 1.0);
+        assert!(node.children[1].place.y < 3.0 * height);
     }
 }

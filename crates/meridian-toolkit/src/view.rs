@@ -187,6 +187,8 @@ pub(crate) struct Label {
     pub(crate) font: String,
     pub(crate) color: Option<Color>,
     pub(crate) ellipsize: bool,
+    pub(crate) wrap: bool,
+    pub(crate) lines: Option<usize>,
 }
 
 pub(crate) struct Boxed<M> {
@@ -409,6 +411,8 @@ pub fn label<M>(text: impl Into<String>) -> View<M> {
         font: DEFAULT_FONT.to_owned(),
         color: None,
         ellipsize: false,
+        wrap: false,
+        lines: None,
     }))
 }
 
@@ -777,6 +781,27 @@ impl<M> View<M> {
     pub fn ellipsize(mut self) -> Self {
         if let Kind::Label(label) = &mut self.kind {
             label.ellipsize = true;
+        }
+        self
+    }
+
+    /// A label wrapped to the width it is given, between words, and inside
+    /// a word wider than that, taking as many lines as it needs.
+    #[must_use]
+    pub fn wrap(mut self) -> Self {
+        if let Kind::Label(label) = &mut self.kind {
+            label.wrap = true;
+        }
+        self
+    }
+
+    /// A label wrapped in at most `most` lines, the last cut short with an
+    /// ellipsis when text is left over.
+    #[must_use]
+    pub fn lines(mut self, most: usize) -> Self {
+        if let Kind::Label(label) = &mut self.kind {
+            label.wrap = true;
+            label.lines = Some(most.max(1));
         }
         self
     }
