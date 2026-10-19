@@ -20,10 +20,7 @@ use wayland_server::{
 
 use crate::{
     animation::{Animated, Spring},
-    compositor::{
-        BufferAssignment, SurfaceAttributes, add_pre_commit_hook, get_role, give_role,
-        set_role_object, with_states,
-    },
+    compositor::{add_pre_commit_hook, get_role, give_role, set_role_object, with_states},
     curtain::Curtain,
     dispatch::{Binds, Requests},
     geometry::{Logical, Point, Size},
@@ -306,14 +303,7 @@ fn check_commit(_state: &mut State, surface: &WlSurface) {
         return;
     }
     let removed = with_states(surface, |states| {
-        matches!(
-            states
-                .cached_state
-                .get::<SurfaceAttributes>()
-                .pending()
-                .buffer,
-            Some(BufferAssignment::Removed)
-        )
+        crate::compositor::attaches(states) == Some(false)
     });
     if removed {
         object.post_error(
@@ -396,14 +386,7 @@ impl Lock {
             ));
         }
         let attached = with_states(surface, |states| {
-            matches!(
-                states
-                    .cached_state
-                    .get::<SurfaceAttributes>()
-                    .pending()
-                    .buffer,
-                Some(BufferAssignment::NewBuffer(_))
-            )
+            crate::compositor::attaches(states) == Some(true)
         });
         if attached || has_buffer(surface) {
             return Some((

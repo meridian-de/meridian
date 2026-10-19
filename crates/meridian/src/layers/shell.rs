@@ -16,8 +16,7 @@ use wayland_server::{
 use super::has_buffer;
 use crate::{
     compositor::{
-        BufferAssignment, Cacheable, SurfaceAttributes, add_pre_commit_hook, get_role, give_role,
-        set_role_object, with_states,
+        Cacheable, add_pre_commit_hook, get_role, give_role, set_role_object, with_states,
     },
     dispatch::{Binds, Requests},
     geometry::{Logical, Rectangle, Size},
@@ -343,16 +342,7 @@ fn check_commit(_state: &mut State, surface: &WlSurface) {
             object.post_error(error, message);
             return;
         }
-        let mapped = match states
-            .cached_state
-            .get::<SurfaceAttributes>()
-            .pending()
-            .buffer
-        {
-            Some(BufferAssignment::NewBuffer(_)) => true,
-            Some(BufferAssignment::Removed) => false,
-            None => role.mapped,
-        };
+        let mapped = crate::compositor::attaches(states).unwrap_or(role.mapped);
         if mapped && !role.acked {
             object.post_error(
                 Error::InvalidSurfaceState,
@@ -440,14 +430,7 @@ impl Requests<ZwlrLayerShellV1> for Shell {
             return;
         }
         let attached = with_states(&surface, |states| {
-            matches!(
-                states
-                    .cached_state
-                    .get::<SurfaceAttributes>()
-                    .pending()
-                    .buffer,
-                Some(BufferAssignment::NewBuffer(_))
-            )
+            crate::compositor::attaches(states) == Some(true)
         });
         if attached || has_buffer(&surface) {
             resource.post_error(Error::AlreadyConstructed, "the surface has a buffer");

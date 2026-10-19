@@ -25,8 +25,7 @@ use super::{
 };
 use crate::{
     compositor::{
-        BufferAssignment, Cacheable, Role, SurfaceAttributes, add_pre_commit_hook, get_role,
-        give_role, set_role_object, with_states,
+        Cacheable, Role, add_pre_commit_hook, get_role, give_role, set_role_object, with_states,
     },
     dispatch::Requests,
     geometry::{Logical, Rectangle},
@@ -250,13 +249,7 @@ fn check_commit(state: &mut State, surface: &WlSurface) {
         return;
     }
     let next = with_states(surface, |states| {
-        let attached = states
-            .cached_state
-            .get::<SurfaceAttributes>()
-            .pending()
-            .buffer
-            .as_ref()
-            .map(|buffer| matches!(buffer, BufferAssignment::NewBuffer(_)));
+        let attached = crate::compositor::attaches(states);
         let mut cached = states.cached_state.get::<Cached>();
         let pending = cached.pending();
         if let Some(toplevel) = &toplevel
@@ -275,7 +268,7 @@ fn check_commit(state: &mut State, surface: &WlSurface) {
         if mapped && acked.is_none() {
             xdg.refuse_surface(
                 xdg_surface::Error::UnconfiguredBuffer,
-                "a buffer before a configure was acked",
+                "content before a configure was acked",
             );
             return Err(());
         }
@@ -362,14 +355,7 @@ impl WmBase {
             return;
         }
         let attached = with_states(surface, |states| {
-            matches!(
-                states
-                    .cached_state
-                    .get::<SurfaceAttributes>()
-                    .pending()
-                    .buffer,
-                Some(BufferAssignment::NewBuffer(_))
-            )
+            crate::compositor::attaches(states) == Some(true)
         });
         if attached || crate::scene::is_mapped(surface) {
             object.post_error(

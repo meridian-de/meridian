@@ -1,0 +1,604 @@
+//! `meridian_canvas_v1`: surfaces whose content is a tree of nodes Meridian
+//! keeps and draws, in place of buffers. A commit's edits travel with the
+//! rest of the surface's state and are applied to its tree, in order, as
+//! the commit is; the renderer draws the tree as the commit left it, with
+//! the animations started on it where they have got to.
+
+use std::{cell::RefCell, collections::HashMap, sync::Arc, time::Instant};
+
+use meridian_canvas::{Channel, Decoder, Effect, ImageId, Motion, NodeData, NodeId, Tree, limits};
+use meridian_vulkan::Texture;
+use tracing::warn;
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource,
+    backend::ClientId,
+    protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
+};
+
+use crate::{
+    compositor::{
+        BufferAssignment, Cacheable, SurfaceAttributes, SurfaceData, add_pre_commit_hook,
+        with_states,
+    },
+    dispatch::{Binds, Requests},
+    extension::{attach, attached},
+    geometry::{Logical, Size},
+    protocols::canvas::{
+        meridian_canvas_font_v1::{self, MeridianCanvasFontV1},
+        meridian_canvas_image_v1::{self, MeridianCanvasImageV1},
+        meridian_canvas_manager_v1::{self, MeridianCanvasManagerV1},
+        meridian_canvas_v1::{self, MeridianCanvasV1},
+    },
+    scene::{self, Id},
+    security::unsandboxed,
+    settings::Animations,
+    state::State,
+    user_data::ThreadBound,
+};
+
+const VERSION: u32 = 1;
+
+pub fn create_global(display: &DisplayHandle) {
+    display.create_global::<State, MeridianCanvasManagerV1, _>(VERSION, ManagerGlobal);
+}
+
+/// What a surface's commits do to its canvas, in the order they were
+/// asked for: a canvas made, edits, a canvas destroyed.
+#[derive(Debug, Default)]
+pub struct Edits(Vec<Step>);
+
+#[derive(Debug)]
+enum Step {
+    Start {
+        object: MeridianCanvasV1,
+        resources: Arc<Shared>,
+    },
+    Bytes(Vec<u8>),
+    End,
+}
+
+impl Edits {
+    fn bytes(&self) -> usize {
+        self.0
+            .iter()
+            .map(|step| match step {
+                Step::Bytes(bytes) => bytes.len(),
+                _ => 0,
+            })
+            .sum()
+    }
+
+    fn push(&mut self, bytes: Vec<u8>) {
+        if let Some(Step::Bytes(last)) = self.0.last_mut() {
+            last.extend(bytes);
+        } else {
+            self.0.push(Step::Bytes(bytes));
+        }
+    }
+
+    /// Whether a commit carries any.
+    pub fn any(&self) -> bool {
+        !self.0.is_empty()
+    }
+}
+
+impl Cacheable for Edits {
+    fn commit(&mut self) -> Self {
+        std::mem::take(self)
+    }
+
+    fn merge_into(self, into: &mut Self) {
+        for step in self.0 {
+            match step {
+                Step::Bytes(bytes) => into.push(bytes),
+                step => into.0.push(step),
+            }
+        }
+    }
+}
+
+/// The fonts and images of a manager, for every canvas made from it.
+pub struct Shared(ThreadBound<RefCell<Resources>>);
+
+impl Shared {
+    fn new() -> Self {
+        Self(ThreadBound::new(RefCell::new(Resources::default())))
+    }
+
+    pub fn get(&self) -> &RefCell<Resources> {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Shared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Shared")
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Resources {
+    images: HashMap<u32, Image>,
+}
+
+impl Resources {
+    pub fn image(&self, id: ImageId) -> Option<&Image> {
+        self.images.get(&id.0)
+    }
+}
+
+/// A picture on the GPU, and what its buffer is kept for while it is read.
+#[derive(Debug, Clone)]
+pub struct Image {
+    pub texture: Texture,
+    pub held: Option<scene::Held>,
+}
+
+/// What a surface shows of its canvas once a commit is applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Content {
+    /// It has none: it shows its buffer, if any.
+    None,
+    /// It has one, which shows nothing.
+    Hidden,
+    /// It has one this large.
+    Shown(Size<i32, Logical>),
+}
+
+/// A surface's canvas: its tree, and the animations running on it.
+#[derive(Debug)]
+pub struct Canvas {
+    object: MeridianCanvasV1,
+    pub resources: Arc<Shared>,
+    pub tree: Tree<Drawn>,
+    motions: HashMap<(NodeId, Channel), Motion>,
+}
+
+/// What Meridian keeps with each node to draw it from frame to frame.
+#[derive(Debug, Default)]
+pub struct Drawn {
+    /// Of its elements: the shape, and its border.
+    pub ids: [Id; 2],
+}
+
+impl Canvas {
+    /// A node's values as shown at `now`, its animations where they are.
+    pub fn shown(&self, id: NodeId, data: &NodeData, now: Instant) -> NodeData {
+        let mut shown = data.clone();
+        for ((node, channel), motion) in &self.motions {
+            if *node == id {
+                shown.set_channel(*channel, motion.value(now));
+            }
+        }
+        shown
+    }
+
+    /// Whether any node is on its way somewhere.
+    pub fn animating(&self) -> bool {
+        !self.motions.is_empty()
+    }
+
+    fn settle(&mut self, now: Instant) {
+        let object = &self.object;
+        self.motions.retain(|_, motion| {
+            if !motion.done(now) {
+                return true;
+            }
+            if motion.cookie() != 0 && object.is_alive() {
+                object.settled(motion.cookie());
+            }
+            false
+        });
+    }
+
+    fn apply(&mut self, bytes: &[u8], now: Instant, animations: Animations) -> bool {
+        let mut effects = Vec::new();
+        let mut started = false;
+        for edit in Decoder::new(bytes) {
+            let applied = edit
+                .map_err(|malformed| malformed.to_string())
+                .and_then(|edit| {
+                    effects.clear();
+                    self.tree
+                        .apply(edit, &mut effects)
+                        .map_err(|invalid| invalid.to_string())
+                });
+            if let Err(error) = applied {
+                self.object
+                    .post_error(meridian_canvas_v1::Error::InvalidEdit, error);
+                return started;
+            }
+            for effect in effects.drain(..) {
+                started |= self.take(&effect, now, animations);
+            }
+        }
+        started
+    }
+
+    fn take(&mut self, effect: &Effect, now: Instant, animations: Animations) -> bool {
+        match *effect {
+            Effect::Animate { animation, from } => {
+                let key = (animation.node, animation.channel);
+                let (value, velocity) =
+                    self.motions.get(&key).map_or((from, [0.0; 4]), |running| {
+                        (running.value(now), running.velocity(now))
+                    });
+                // Asked for less motion, what moves gets there at once, and
+                // only fades and colors change on their way.
+                let moves = matches!(
+                    animation.channel,
+                    Channel::Translation | Channel::Scale | Channel::Bounds
+                );
+                let pace = if animations.reduced && moves {
+                    f64::INFINITY
+                } else {
+                    animations.pace()
+                };
+                self.motions
+                    .insert(key, Motion::new(&animation, value, velocity, now, pace));
+                true
+            }
+            Effect::Set { node, channel } => {
+                self.motions.remove(&(node, channel));
+                false
+            }
+            Effect::Destroyed(node) => {
+                self.motions.retain(|(of, _), _| *of != node);
+                false
+            }
+        }
+    }
+
+    fn content(&self) -> Content {
+        let (width, height) = self.tree.size();
+        let size = Size::from((
+            i32::try_from(width).unwrap_or(i32::MAX),
+            i32::try_from(height).unwrap_or(i32::MAX),
+        ));
+        if self.tree.root().is_some() && size.w > 0 && size.h > 0 {
+            Content::Shown(size)
+        } else {
+            Content::Hidden
+        }
+    }
+}
+
+type Kept = ThreadBound<RefCell<Option<Canvas>>>;
+
+fn kept(states: &SurfaceData) -> &Kept {
+    states
+        .data_map
+        .get_or_insert(|| Kept::new(RefCell::new(None)))
+}
+
+/// Applies the canvas edits of a surface's commit, at `now`, its
+/// animations moving as `animations` say: what it shows of its canvas from
+/// then on.
+pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> Content {
+    let steps = std::mem::take(&mut states.cached_state.get::<Edits>().current().0);
+    let mut canvas = kept(states).borrow_mut();
+    let mut started = false;
+    for step in steps {
+        match step {
+            Step::Start { object, resources } => {
+                *canvas = Some(Canvas {
+                    object,
+                    resources,
+                    tree: Tree::default(),
+                    motions: HashMap::new(),
+                });
+            }
+            Step::Bytes(bytes) => {
+                if let Some(canvas) = canvas.as_mut() {
+                    started |= canvas.apply(&bytes, now, animations);
+                }
+            }
+            Step::End => *canvas = None,
+        }
+    }
+    if started && let Some(canvas) = canvas.as_ref() {
+        tell_started(&canvas.object, now);
+    }
+    canvas.as_ref().map_or(Content::None, Canvas::content)
+}
+
+fn tell_started(object: &MeridianCanvasV1, now: Instant) {
+    let clock = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    let since = Instant::now().saturating_duration_since(now);
+    let nanos = i128::from(clock.tv_sec) * 1_000_000_000 + i128::from(clock.tv_nsec)
+        - i128::try_from(since.as_nanos()).unwrap_or(0);
+    let seconds = u64::try_from(nanos / 1_000_000_000).unwrap_or(0);
+    let rest = u32::try_from(nanos % 1_000_000_000).unwrap_or(0);
+    object.started((seconds >> 32) as u32, seconds as u32, rest);
+}
+
+/// Calls `f` with a surface's canvas, from its states, if it has one.
+pub fn with_canvas<T>(states: &SurfaceData, f: impl FnOnce(&mut Canvas) -> T) -> Option<T> {
+    let kept = states.data_map.get::<Kept>()?;
+    let mut canvas = kept.borrow_mut();
+    canvas.as_mut().map(f)
+}
+
+/// Whether a surface's pending commit gives its canvas content, edits, or
+/// takes it away, the canvas destroyed; none when it does neither. A canvas
+/// counts as content from the first commit of edits on, as a buffer does,
+/// whatever its tree shows.
+pub fn pending_content(states: &SurfaceData) -> Option<bool> {
+    states
+        .cached_state
+        .get::<Edits>()
+        .pending()
+        .0
+        .iter()
+        .fold(None, |was, step| match step {
+            Step::Bytes(_) => Some(true),
+            Step::End => Some(false),
+            Step::Start { .. } => was,
+        })
+}
+
+/// Whether a surface's commit carries canvas edits, before they are
+/// applied.
+pub fn brings_edits(states: &SurfaceData) -> bool {
+    states.cached_state.get::<Edits>().current().any()
+}
+
+impl State {
+    pub(crate) fn settle_canvases(&mut self, now: Instant) {
+        self.shell.canvases.retain(Resource::is_alive);
+        for surface in &self.shell.canvases {
+            with_states(surface, |states| {
+                with_canvas(states, |canvas| canvas.settle(now))
+            });
+        }
+    }
+}
+
+impl crate::state::Shell {
+    /// Whether a node on any canvas is on its way somewhere.
+    pub fn canvases_animating(&self) -> bool {
+        self.canvases.iter().any(|surface| {
+            surface.is_alive()
+                && with_states(surface, |states| {
+                    with_canvas(states, |canvas| canvas.animating())
+                })
+                .unwrap_or(false)
+        })
+    }
+}
+
+#[derive(Debug)]
+struct ManagerGlobal;
+
+impl Binds<MeridianCanvasManagerV1> for ManagerGlobal {
+    fn bind(
+        &self,
+        _state: &mut State,
+        _display: &DisplayHandle,
+        _client: &Client,
+        resource: New<MeridianCanvasManagerV1>,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        data_init.init(resource, Manager(Arc::new(Shared::new())));
+    }
+
+    fn can_view(&self, client: &Client) -> bool {
+        unsandboxed(client)
+    }
+}
+
+#[derive(Debug)]
+struct Manager(Arc<Shared>);
+
+fn pending(surface: &WlSurface, change: impl FnOnce(&mut Edits)) {
+    if surface.is_alive() {
+        with_states(surface, |states| {
+            change(states.cached_state.get::<Edits>().pending());
+        });
+    }
+}
+
+struct Checked;
+
+impl Requests<MeridianCanvasManagerV1> for Manager {
+    fn request(
+        &self,
+        state: &mut State,
+        _client: &Client,
+        resource: &MeridianCanvasManagerV1,
+        request: meridian_canvas_manager_v1::Request,
+        _display: &DisplayHandle,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        match request {
+            meridian_canvas_manager_v1::Request::GetCanvas { id, surface } => {
+                let object = data_init.init(id, Object(surface.clone()));
+                if !attach(&surface, &object) {
+                    resource.post_error(
+                        meridian_canvas_manager_v1::Error::CanvasExists,
+                        "the surface already has a canvas",
+                    );
+                    return;
+                }
+                let first = with_states(&surface, |states| {
+                    states.data_map.insert_if_missing(|| Checked)
+                });
+                if first {
+                    add_pre_commit_hook(&surface, refuse_buffers);
+                }
+                pending(&surface, |edits| {
+                    edits.0.push(Step::Start {
+                        object,
+                        resources: Arc::clone(&self.0),
+                    });
+                });
+                state.shell.canvases.retain(Resource::is_alive);
+                if !state.shell.canvases.contains(&surface) {
+                    state.shell.canvases.push(surface);
+                }
+            }
+            meridian_canvas_manager_v1::Request::CreateFont { id, .. } => {
+                data_init.init(id, Font);
+            }
+            meridian_canvas_manager_v1::Request::CreateImage { id, handle, buffer } => {
+                let mut resources = self.0.get().borrow_mut();
+                if resources.images.contains_key(&handle) {
+                    resource.post_error(
+                        meridian_canvas_manager_v1::Error::HandleInUse,
+                        format!("image {handle} exists"),
+                    );
+                    return;
+                }
+                let Some(image) = picture(state, &buffer) else {
+                    resource.post_error(
+                        meridian_canvas_manager_v1::Error::InvalidBuffer,
+                        "the buffer cannot be read as a picture",
+                    );
+                    return;
+                };
+                resources.images.insert(handle, image);
+                data_init.init(
+                    id,
+                    ImageObject {
+                        handle,
+                        resources: Arc::clone(&self.0),
+                    },
+                );
+            }
+            meridian_canvas_manager_v1::Request::Destroy => {}
+        }
+    }
+}
+
+fn picture(state: &mut State, buffer: &WlBuffer) -> Option<Image> {
+    let renderer = &mut state.backend.gpu_mut().renderer;
+    if let Some(dmabuf) = crate::dmabuf::dmabuf_of(buffer) {
+        let texture = crate::renderer::import_dmabuf(renderer, dmabuf, false)
+            .inspect_err(|error| warn!("a canvas image cannot be imported: {error}"))
+            .ok()?;
+        let held = scene::Held::of(buffer.clone(), dmabuf.clone());
+        return Some(Image {
+            texture,
+            held: Some(held),
+        });
+    }
+    let texture = scene::upload(renderer, buffer)
+        .inspect_err(|error| warn!("a canvas image cannot be copied: {error}"))
+        .ok()??;
+    buffer.release();
+    Some(Image {
+        texture,
+        held: None,
+    })
+}
+
+fn refuse_buffers(_state: &mut State, surface: &WlSurface) {
+    with_states(surface, |states| {
+        let Some(canvas) = attached::<MeridianCanvasV1>(states) else {
+            return;
+        };
+        let attached = matches!(
+            states
+                .cached_state
+                .get::<SurfaceAttributes>()
+                .pending()
+                .buffer,
+            Some(BufferAssignment::NewBuffer(_))
+        );
+        if attached {
+            canvas.post_error(
+                meridian_canvas_v1::Error::BufferAttached,
+                "a surface with a canvas was given a buffer",
+            );
+        }
+    });
+}
+
+#[derive(Debug)]
+struct Object(WlSurface);
+
+impl Requests<MeridianCanvasV1> for Object {
+    fn request(
+        &self,
+        _state: &mut State,
+        _client: &Client,
+        resource: &MeridianCanvasV1,
+        request: meridian_canvas_v1::Request,
+        _display: &DisplayHandle,
+        _data_init: &mut DataInit<'_, State>,
+    ) {
+        match request {
+            meridian_canvas_v1::Request::Edit { edits } => {
+                let mut too_large = false;
+                pending(&self.0, |pending| {
+                    too_large = pending.bytes() + edits.len() > limits::EDIT_BYTES;
+                    if !too_large {
+                        pending.push(edits);
+                    }
+                });
+                if too_large {
+                    resource.post_error(
+                        meridian_canvas_v1::Error::TooLarge,
+                        format!(
+                            "a commit's edits are longer than {} bytes",
+                            limits::EDIT_BYTES
+                        ),
+                    );
+                }
+            }
+            meridian_canvas_v1::Request::Destroy => {}
+        }
+    }
+
+    fn destroyed(&self, _state: &mut State, _client: ClientId, _resource: &MeridianCanvasV1) {
+        pending(&self.0, |pending| pending.0.push(Step::End));
+    }
+}
+
+#[derive(Debug)]
+struct Font;
+
+impl Requests<MeridianCanvasFontV1> for Font {
+    fn request(
+        &self,
+        _state: &mut State,
+        _client: &Client,
+        _resource: &MeridianCanvasFontV1,
+        _request: meridian_canvas_font_v1::Request,
+        _display: &DisplayHandle,
+        _data_init: &mut DataInit<'_, State>,
+    ) {
+    }
+}
+
+#[derive(Debug)]
+struct ImageObject {
+    handle: u32,
+    resources: Arc<Shared>,
+}
+
+impl Requests<MeridianCanvasImageV1> for ImageObject {
+    fn request(
+        &self,
+        _state: &mut State,
+        _client: &Client,
+        _resource: &MeridianCanvasImageV1,
+        _request: meridian_canvas_image_v1::Request,
+        _display: &DisplayHandle,
+        _data_init: &mut DataInit<'_, State>,
+    ) {
+    }
+
+    fn destroyed(&self, _state: &mut State, _client: ClientId, _resource: &MeridianCanvasImageV1) {
+        self.resources
+            .get()
+            .borrow_mut()
+            .images
+            .remove(&self.handle);
+    }
+}
+
+/// Keeps an image's texture alive with what draws it.
+pub fn image_of(canvas: &Canvas, id: ImageId) -> Option<Image> {
+    canvas.resources.get().borrow().image(id).cloned()
+}

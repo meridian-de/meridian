@@ -1,5 +1,6 @@
 //! What an output shows, as scene elements, topmost first.
 
+pub mod canvas;
 pub mod glass;
 pub mod lamp;
 pub mod loupe;
@@ -640,7 +641,11 @@ impl<'a> Painter<'a> {
             self.place.scale.x * stretch.x,
             self.place.scale.y * stretch.y,
         ));
-        scene::surface_elements(self.renderer, surface, at, scale, alpha)
+        let painting = canvas::Painting {
+            now: self.now,
+            target: self.target,
+        };
+        scene::surface_elements(self.renderer, surface, at, scale, alpha, painting)
     }
 
     fn window_on_workspace(

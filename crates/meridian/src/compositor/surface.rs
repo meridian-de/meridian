@@ -194,6 +194,21 @@ pub fn with_states<T>(surface: &WlSurface, f: impl FnOnce(&SurfaceData) -> T) ->
     f(&lock(surface).data)
 }
 
+/// Whether the pending commit gives the surface content, a buffer or edits
+/// of its canvas, or takes it away; none when it does neither.
+pub fn attaches(states: &SurfaceData) -> Option<bool> {
+    match states
+        .cached_state
+        .get::<SurfaceAttributes>()
+        .pending()
+        .buffer
+    {
+        Some(BufferAssignment::NewBuffer(_)) => Some(true),
+        Some(BufferAssignment::Removed) => Some(false),
+        None => crate::canvas::pending_content(states),
+    }
+}
+
 /// Gives a surface its role, unless it has another.
 pub fn give_role(surface: &WlSurface, role: Role) -> Result<(), AlreadyHasRole> {
     let mut inner = lock(surface);

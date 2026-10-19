@@ -81,6 +81,10 @@ impl Snapshot {
             (origin - area.loc).to_f64().to_physical(scale),
             Scale::from(scale),
             1.0,
+            super::canvas::Painting {
+                now: std::time::Instant::now(),
+                target: &super::target::Target::SDR,
+            },
         );
         Ok(Self {
             id: Id::new(),

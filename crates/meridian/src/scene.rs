@@ -30,7 +30,7 @@ pub use draw::{draw, draw_into, pass, pass_over};
 pub use pixels::Pixels;
 pub use surface::{
     Held, View, bbox, committed, drawn_since, elements as surface_elements, frame_done, hides,
-    id as surface_id, id_of as surface_id_of, is_mapped, shown_on, under, view, view_of,
+    id as surface_id, id_of as surface_id_of, is_mapped, shown_on, under, upload, view, view_of,
 };
 
 /// Identifies one thing drawn from frame to frame: a surface, a shadow, a

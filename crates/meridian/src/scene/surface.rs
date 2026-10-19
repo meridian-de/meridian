@@ -25,6 +25,7 @@ use wayland_server::{
 };
 
 use super::{Content, Draw, Element, History, Id, Sampled};
+use crate::render::canvas::{Painting, Spot};
 use crate::{
     alpha_modifier::multiplier_of,
     compositor::{
@@ -63,6 +64,7 @@ enum Kind {
     Memory,
     Gpu(Dmabuf),
     Pixel([f32; 4]),
+    Canvas,
 }
 
 /// How a surface's buffer is shown: the part of it, in surface
@@ -155,6 +157,24 @@ impl State {
         self.memory = None;
         self.ahead = None;
         self.imported.clear();
+    }
+
+    fn show_canvas(&mut self, states: &SurfaceData, size: Size<i32, Logical>, client_scale: f64) {
+        self.attached = None;
+        self.memory = None;
+        self.ahead = None;
+        self.imported.clear();
+        self.kind = Some(Kind::Canvas);
+        self.size = Size::from((size.w, size.h));
+        self.alpha = true;
+        self.scale = 1;
+        self.transform = Transform::Normal;
+        let mut attributes = states.cached_state.get::<SurfaceAttributes>();
+        let attributes = attributes.current();
+        attributes.damage.clear();
+        let view = View::of(states, size, client_scale);
+        self.view = Some(view);
+        self.opaque = opaque_of(true, attributes, view.dst);
     }
 
     fn surface_size(&self) -> Size<i32, Logical> {
@@ -266,7 +286,7 @@ impl State {
                 self.imported.push((weak, texture.clone()));
                 Ok(Some(texture))
             }
-            Some(Kind::Pixel(_)) | None => Ok(None),
+            Some(Kind::Pixel(_) | Kind::Canvas) | None => Ok(None),
         }
     }
 }
@@ -384,18 +404,33 @@ fn state_of(states: &SurfaceData) -> &RefCell<State> {
 
 /// Takes in a surface's commit and those of the synced subsurfaces under
 /// it, which apply with it; `client_scale` is its client's, as Xwayland
-/// scales X11 clients.
-pub fn committed(surface: &WlSurface, client_scale: f64) {
+/// scales X11 clients. Canvas animations move as `animations` say.
+pub fn committed(surface: &WlSurface, client_scale: f64, animations: crate::settings::Animations) {
     if is_sync_subsurface(surface) {
         return;
     }
+    let now = Instant::now();
     with_surface_tree_upward(
         surface,
         &(),
         |_, _, ()| TraversalAction::DoChildren(()),
         |_, states, ()| {
+            let content = crate::canvas::committed(states, now, animations);
             let mut state = state_of(states).borrow_mut();
-            state.update(states, client_scale);
+            match content {
+                crate::canvas::Content::None => {
+                    // A canvas gone leaves the surface showing nothing,
+                    // unless the same commit gives it a buffer.
+                    if matches!(state.kind, Some(Kind::Canvas)) {
+                        state.unmap();
+                    }
+                    state.update(states, client_scale);
+                }
+                crate::canvas::Content::Hidden => state.unmap(),
+                crate::canvas::Content::Shown(size) => {
+                    state.show_canvas(states, size, client_scale);
+                }
+            }
             let buffer = state.kind.is_some().then(|| state.surface_size());
             viewporter::check(states, buffer);
         },
@@ -577,6 +612,29 @@ pub struct Held {
     pub dmabuf: Dmabuf,
 }
 
+impl Held {
+    /// Keeps `buffer`, of `dmabuf`, from its client until every holder is
+    /// gone, the frames drawing it fenced.
+    pub fn of(buffer: WlBuffer, dmabuf: Dmabuf) -> Self {
+        Self {
+            keep: Rc::new(Attached {
+                buffer,
+                release: RefCell::new(None),
+            }),
+            dmabuf,
+        }
+    }
+}
+
+/// A buffer in shared memory copied onto the GPU anew; none when it is not
+/// one, or its file cannot be read, which ends its client.
+///
+/// # Errors
+/// When the GPU refuses the texture.
+pub fn upload(renderer: &mut Renderer, buffer: &WlBuffer) -> Result<Option<Texture>, VulkanError> {
+    copy_memory(renderer, buffer, None, None)
+}
+
 impl vulkan::Fenced for Held {
     fn fenced(&self, sync_file: BorrowedFd<'_>) -> bool {
         let mut release = self.keep.release.borrow_mut();
@@ -612,19 +670,24 @@ pub fn elements(
     location: Point<f64, Physical>,
     scale: Scale<f64>,
     alpha: f32,
+    painting: Painting<'_>,
 ) -> Vec<Element<Texture>> {
-    if !surface.is_alive() {
-        return with_states(surface, |states| {
-            let state = states.data_map.get::<Kept>()?;
-            element_of(&mut state.borrow_mut(), renderer, location, scale, alpha)
-                .inspect_err(|error| warn!("a surface cannot be drawn: {error}"))
-                .ok()
-                .flatten()
-        })
-        .into_iter()
-        .collect();
-    }
     let mut elements = Vec::new();
+    if !surface.is_alive() {
+        with_states(surface, |states| {
+            if let Some(state) = states.data_map.get::<Kept>() {
+                let drawn = (location, scale, alpha, painting);
+                elements_of(
+                    &mut state.borrow_mut(),
+                    states,
+                    renderer,
+                    drawn,
+                    &mut elements,
+                );
+            }
+        });
+        return elements;
+    }
     with_surface_tree_downward(
         surface,
         &location,
@@ -643,21 +706,49 @@ pub fn elements(
                 return;
             };
             let multiplier = multiplier_of(states);
-            match element_of(
+            let drawn = (*location, scale, alpha * multiplier, painting);
+            elements_of(
                 &mut state.borrow_mut(),
+                states,
                 renderer,
-                *location,
-                scale,
-                alpha * multiplier,
-            ) {
-                Ok(Some(element)) => elements.push(element),
-                Ok(None) => {}
-                Err(error) => warn!("a surface cannot be drawn: {error}"),
-            }
+                drawn,
+                &mut elements,
+            );
         },
         |_, _, _| true,
     );
     elements
+}
+
+fn elements_of(
+    state: &mut State,
+    states: &SurfaceData,
+    renderer: &mut Renderer,
+    (location, scale, alpha, painting): (Point<f64, Physical>, Scale<f64>, f32, Painting<'_>),
+    elements: &mut Vec<Element<Texture>>,
+) {
+    if matches!(state.kind, Some(Kind::Canvas)) {
+        let Some(view) = state.view else {
+            return;
+        };
+        let spot = Spot {
+            origin: location + view.offset.to_f64().to_physical(scale),
+            scale,
+            alpha,
+        };
+        if let Some(drawn) = crate::canvas::with_canvas(states, |canvas| {
+            crate::render::canvas::elements(canvas, spot, painting)
+        }) {
+            state.drawn = Some(Instant::now());
+            elements.extend(drawn);
+        }
+        return;
+    }
+    match element_of(state, renderer, location, scale, alpha) {
+        Ok(Some(element)) => elements.push(element),
+        Ok(None) => {}
+        Err(error) => warn!("a surface cannot be drawn: {error}"),
+    }
 }
 
 fn element_of(

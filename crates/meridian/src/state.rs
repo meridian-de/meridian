@@ -251,6 +251,8 @@ pub struct Shell {
     pub dock_reach: i32,
     /// Surfaces with glass, whether or not any of them is glass now.
     pub glazed: Vec<WlSurface>,
+    /// Surfaces given a canvas, whether or not they still have it.
+    pub canvases: Vec<WlSurface>,
     pub cursor: Cursor,
     /// A window held against an output's edge, and where it goes dropped.
     pub snapping: Option<Snapping>,
@@ -379,6 +381,7 @@ impl Shell {
                 .any(|layouts| layouts.animating(Instant::now()))
             || self.on_screen_keyboard.animating(Instant::now())
             || self.text_loupe.animating(Instant::now())
+            || self.canvases_animating()
             || self.theme_fade.is_some()
             || self.curtain.is_some()
             || self.wallpaper_fade.is_some()
@@ -588,6 +591,7 @@ impl State {
 
         crate::selection::create_globals(&dh);
         glass::create_global(&dh);
+        crate::canvas::create_global(&dh);
         hdr::create_global(&dh);
         crate::color::management::create_global(&dh);
         crate::seat::cursor_shape::create_global(&dh);
@@ -1169,6 +1173,7 @@ impl State {
         self.lock_drawn();
         self.tell_idle();
         self.shell.finish_animations(now);
+        self.settle_canvases(now);
         let showing = self.backend.showing();
         let live = showing && self.draw_live_pictures();
         self.tell_outputs();

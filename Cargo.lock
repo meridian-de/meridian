@@ -1834,6 +1834,7 @@ dependencies = [
  "libdisplay-info",
  "libseat",
  "meridian-accent",
+ "meridian-canvas",
  "meridian-displays",
  "meridian-dmem",
  "meridian-glsl",

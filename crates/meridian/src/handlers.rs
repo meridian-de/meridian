@@ -36,7 +36,7 @@ impl State {
             self.log_buffers(surface);
         }
         let client_scale = crate::compositor::client_scale_of(surface);
-        scene::committed(surface, client_scale);
+        scene::committed(surface, client_scale, self.shell.desktop.animations);
         Self::lock_surface_committed(surface);
         if let Some(icon) = self
             .shell
@@ -247,7 +247,7 @@ fn brings_buffer(surface: &WlSurface) -> bool {
                     .current()
                     .buffer,
                 Some(BufferAssignment::NewBuffer(_))
-            );
+            ) || crate::canvas::brings_edits(states);
         },
         |_, _, ()| true,
     );

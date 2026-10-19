@@ -418,14 +418,7 @@ impl Toplevel {
         surface.is_alive()
             && (crate::scene::is_mapped(surface)
                 || crate::compositor::with_states(surface, |states| {
-                    matches!(
-                        states
-                            .cached_state
-                            .get::<crate::compositor::SurfaceAttributes>()
-                            .pending()
-                            .buffer,
-                        Some(crate::compositor::BufferAssignment::NewBuffer(_))
-                    )
+                    crate::compositor::attaches(states) == Some(true)
                 }))
     }
 }

@@ -30,6 +30,7 @@ libc.workspace = true
 libdisplay-info = { version = "0.3", features = ["v0_2"] }
 libseat = { version = "0.2", default-features = false }
 meridian-accent = { workspace = true, features = ["gio"] }
+meridian-canvas.workspace = true
 meridian-displays.workspace = true
 meridian-dmem.workspace = true
 meridian-kms.workspace = true

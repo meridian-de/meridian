@@ -57,6 +57,18 @@ pub mod glass {
     wayland_scanner::generate_server_code!("../../protocols/meridian-glass-v1.xml");
 }
 
+pub mod canvas {
+    use wayland_server::{self, protocol::*};
+
+    pub mod __interfaces {
+        use wayland_server::{backend as wayland_backend, protocol::__interfaces::*};
+        wayland_scanner::generate_interfaces!("../../protocols/meridian-canvas-v1.xml");
+    }
+    use self::__interfaces::*;
+
+    wayland_scanner::generate_server_code!("../../protocols/meridian-canvas-v1.xml");
+}
+
 pub mod hdr {
     use wayland_server;
 

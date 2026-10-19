@@ -1,0 +1,280 @@
+//! A client drawing a layer surface through `meridian_canvas_v1`, driven
+//! from the test's own thread: edits sent, committed and answered one
+//! round trip at a time.
+
+#![allow(
+    clippy::wildcard_imports,
+    reason = "wayland-scanner's code needs the interfaces in scope, where an expect is never fulfilled"
+)]
+
+use std::{io::Write, os::fd::AsFd};
+
+use meridian_canvas::Edit;
+use wayland_client::{
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle,
+    globals::{GlobalListContents, registry_queue_init},
+    protocol::{
+        wl_buffer::WlBuffer, wl_compositor::WlCompositor, wl_registry, wl_shm, wl_shm::WlShm,
+        wl_shm_pool::WlShmPool, wl_surface::WlSurface,
+    },
+};
+use wayland_protocols_wlr::layer_shell::v1::client::{
+    zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
+    zwlr_layer_surface_v1::{self, Anchor, ZwlrLayerSurfaceV1},
+};
+
+pub mod protocol {
+    use wayland_client::{self, protocol::*};
+
+    pub mod __interfaces {
+        use wayland_client::{backend as wayland_backend, protocol::__interfaces::*};
+        wayland_scanner::generate_interfaces!("../../protocols/meridian-canvas-v1.xml");
+    }
+    use self::__interfaces::*;
+
+    wayland_scanner::generate_client_code!("../../protocols/meridian-canvas-v1.xml");
+}
+
+use protocol::{
+    meridian_canvas_font_v1::MeridianCanvasFontV1,
+    meridian_canvas_image_v1::MeridianCanvasImageV1,
+    meridian_canvas_manager_v1::MeridianCanvasManagerV1,
+    meridian_canvas_v1::{self, MeridianCanvasV1},
+};
+
+/// The most bytes of edits one request carries, inside Wayland's 4 KiB a
+/// message.
+const CHUNK: usize = 3000;
+
+/// What the compositor told the client.
+#[derive(Debug, Default)]
+pub struct Told {
+    configured: Option<u32>,
+    pub started: u32,
+    pub settled: Vec<u32>,
+}
+
+pub struct Painted {
+    connection: Connection,
+    queue: EventQueue<Told>,
+    told: Told,
+    pub surface: WlSurface,
+    canvas: MeridianCanvasV1,
+    manager: MeridianCanvasManagerV1,
+    shm: WlShm,
+    layer: ZwlrLayerSurfaceV1,
+}
+
+impl Painted {
+    /// A layer surface on top of everything, `size` large, at the output's
+    /// top left, configured and ready to be drawn.
+    pub fn at_top_left(stream: std::os::unix::net::UnixStream, size: (u32, u32)) -> Self {
+        let connection = Connection::from_socket(stream).expect("a connection");
+        let (globals, queue) = registry_queue_init::<Told>(&connection).expect("the registry");
+        let handle = queue.handle();
+        let compositor: WlCompositor = globals.bind(&handle, 4..=6, ()).expect("wl_compositor");
+        let shell: ZwlrLayerShellV1 = globals.bind(&handle, 1..=4, ()).expect("layer shell");
+        let manager: MeridianCanvasManagerV1 = globals
+            .bind(&handle, 1..=1, ())
+            .expect("meridian_canvas_manager_v1");
+        let shm: WlShm = globals.bind(&handle, 1..=1, ()).expect("wl_shm");
+        let surface = compositor.create_surface(&handle, ());
+        let layer = shell.get_layer_surface(
+            &surface,
+            None,
+            zwlr_layer_shell_v1::Layer::Overlay,
+            "canvas".to_owned(),
+            &handle,
+            (),
+        );
+        layer.set_size(size.0, size.1);
+        layer.set_anchor(Anchor::Top | Anchor::Left);
+        let canvas = manager.get_canvas(&surface, &handle, ());
+        surface.commit();
+        let mut painted = Self {
+            connection,
+            queue,
+            told: Told::default(),
+            surface,
+            canvas,
+            manager,
+            shm,
+            layer,
+        };
+        while painted.told.configured.is_none() {
+            painted.roundtrip();
+        }
+        let serial = painted.told.configured.expect("configured");
+        painted.layer.ack_configure(serial);
+        painted
+    }
+
+    /// Sends `edits` and commits them.
+    pub fn edit(&mut self, edits: &[Edit]) {
+        let mut bytes = Vec::new();
+        for edit in edits {
+            edit.write(&mut bytes);
+        }
+        self.raw(&bytes);
+    }
+
+    /// Sends bytes as they are, split as a client may split them, and
+    /// commits them.
+    pub fn raw(&mut self, bytes: &[u8]) {
+        for chunk in bytes.chunks(CHUNK) {
+            self.canvas.edit(chunk.to_vec());
+        }
+        self.surface.commit();
+        self.roundtrip();
+    }
+
+    /// An image of `pixels`, argb8888 rows `width` wide, made under
+    /// `handle`.
+    pub fn image(&mut self, handle: u32, pixels: &[u32], width: u32) -> MeridianCanvasImageV1 {
+        let height = u32::try_from(pixels.len()).expect("few pixels") / width;
+        let mut file = tempfile::tempfile().expect("a file for the pixels");
+        for pixel in pixels {
+            file.write_all(&pixel.to_le_bytes())
+                .expect("pixels written");
+        }
+        let size = i32::try_from(pixels.len() * 4).expect("a small image");
+        let handle_q = self.queue.handle();
+        let pool: WlShmPool = self.shm.create_pool(file.as_fd(), size, &handle_q, ());
+        let (w, h) = (width.cast_signed(), height.cast_signed());
+        let buffer: WlBuffer =
+            pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &handle_q, ());
+        pool.destroy();
+        let image = self.manager.create_image(handle, &buffer, &handle_q, ());
+        self.roundtrip();
+        image
+    }
+
+    /// A font made from `path`, under `handle`.
+    pub fn font(&mut self, handle: u32, path: &str) -> MeridianCanvasFontV1 {
+        let font = self.manager.create_font(
+            handle,
+            path.to_owned(),
+            0,
+            Vec::new(),
+            &self.queue.handle(),
+            (),
+        );
+        self.roundtrip();
+        font
+    }
+
+    /// Destroys the canvas, the surface keeping its role, and commits.
+    /// Moves the surface `left` and `top` from the top left corner, off
+    /// the output where they are below 0.
+    pub fn moved(&mut self, left: i32, top: i32) {
+        self.layer.set_margin(top, 0, 0, left);
+        self.surface.commit();
+        self.roundtrip();
+    }
+
+    pub fn destroy_canvas(&mut self) {
+        self.canvas.destroy();
+        self.surface.commit();
+        self.roundtrip();
+    }
+
+    pub fn roundtrip(&mut self) {
+        self.queue
+            .roundtrip(&mut self.told)
+            .expect("the compositor answers");
+    }
+
+    /// Whether the compositor ended the client, and why.
+    pub fn error(&self) -> Option<String> {
+        match self.connection.protocol_error() {
+            Some(error) => Some(error.message),
+            None => None,
+        }
+    }
+
+    /// Sends and commits, expecting the compositor to end the client.
+    pub fn refused(&mut self, bytes: &[u8]) -> String {
+        for chunk in bytes.chunks(CHUNK) {
+            self.canvas.edit(chunk.to_vec());
+        }
+        self.surface.commit();
+        let _ = self.queue.roundtrip(&mut self.told);
+        self.error().expect("the client ended")
+    }
+
+    pub fn told(&mut self) -> &Told {
+        self.roundtrip();
+        &self.told
+    }
+}
+
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Told {
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZwlrLayerSurfaceV1, ()> for Told {
+    fn event(
+        told: &mut Self,
+        _: &ZwlrLayerSurfaceV1,
+        event: zwlr_layer_surface_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwlr_layer_surface_v1::Event::Configure { serial, .. } = event {
+            told.configured = Some(serial);
+        }
+    }
+}
+
+impl Dispatch<MeridianCanvasV1, ()> for Told {
+    fn event(
+        told: &mut Self,
+        _: &MeridianCanvasV1,
+        event: meridian_canvas_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            meridian_canvas_v1::Event::Started { .. } => told.started += 1,
+            meridian_canvas_v1::Event::Settled { cookie } => told.settled.push(cookie),
+        }
+    }
+}
+
+macro_rules! quiet {
+    ($($interface:ty),*) => {$(
+        impl Dispatch<$interface, ()> for Told {
+            fn event(
+                _: &mut Self,
+                _: &$interface,
+                _: <$interface as Proxy>::Event,
+                (): &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+    )*};
+}
+
+quiet!(
+    WlCompositor,
+    WlSurface,
+    WlShm,
+    WlShmPool,
+    WlBuffer,
+    ZwlrLayerShellV1,
+    MeridianCanvasManagerV1,
+    MeridianCanvasFontV1,
+    MeridianCanvasImageV1
+);

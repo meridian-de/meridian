@@ -38,8 +38,8 @@ pub use self::{
     region::{RectangleKind, RegionAttributes, region_of},
     surface::{
         BufferAssignment, Damage, SurfaceAttributes, SurfaceData, add_blocker,
-        add_destruction_hook, add_pre_commit_hook, get_role, give_role, remove_pre_commit_hook,
-        send_surface_state, set_role_object, with_states,
+        add_destruction_hook, add_pre_commit_hook, attaches, get_role, give_role,
+        remove_pre_commit_hook, send_surface_state, set_role_object, with_states,
     },
     transaction::{Barrier, Blocker, BlockerState},
     tree::{

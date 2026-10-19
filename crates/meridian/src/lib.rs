@@ -8,6 +8,7 @@ mod background_effect;
 mod bell;
 mod blackout;
 mod buffers;
+mod canvas;
 mod capture;
 mod clock;
 mod color;

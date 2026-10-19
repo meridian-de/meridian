@@ -1,0 +1,304 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+
+mod support;
+
+use std::num::NonZeroU32;
+
+use meridian_canvas::{
+    Animation, Border, Channel, Clip, Curve, Edit, Group, Image, ImageId, NodeData, NodeId, Point,
+    Rect, Rectangle,
+};
+use support::{BACKGROUND, Session, canvas::Painted, wait_until};
+
+fn id(n: u32) -> NodeId {
+    NodeId(NonZeroU32::new(n).unwrap())
+}
+
+fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
+    Rect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
+const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+fn filled(rect: Rect, color: [f32; 4]) -> NodeData {
+    NodeData::Rectangle(Rectangle {
+        rect,
+        radii: [0.0; 4],
+        color,
+        border: None,
+    })
+}
+
+fn group(group: Group) -> NodeData {
+    NodeData::Group(group)
+}
+
+fn canvas_of(session: &Session, nodes: Vec<(u32, NodeData)>, children: &[u32]) -> Painted {
+    let mut painted = Painted::at_top_left(session.connect(), (200, 100));
+    let mut edits: Vec<Edit> = vec![Edit::Size {
+        width: 200,
+        height: 100,
+    }];
+    edits.push(Edit::Node {
+        id: id(1),
+        node: group(Group::default()),
+    });
+    edits.extend(
+        nodes
+            .into_iter()
+            .map(|(n, node)| Edit::Node { id: id(n), node }),
+    );
+    edits.push(Edit::Children {
+        group: id(1),
+        children: children.iter().map(|&n| id(n)).collect(),
+    });
+    edits.push(Edit::Root(Some(id(1))));
+    painted.edit(&edits);
+    session.settle();
+    painted
+}
+
+#[test]
+fn a_rectangle_is_drawn_where_it_is_in_its_colour() {
+    let session = Session::start();
+    let _painted = canvas_of(
+        &session,
+        vec![(2, filled(rect(20.0, 10.0, 60.0, 40.0), RED))],
+        &[2],
+    );
+    let shot = session.screenshot();
+    assert_eq!(shot.pixel(50, 30), [0xFF, 0, 0]);
+    assert_eq!(shot.pixel(19, 30), BACKGROUND);
+    assert_eq!(shot.pixel(81, 30), BACKGROUND);
+    assert_eq!(shot.pixel(50, 51), BACKGROUND);
+}
+
+#[test]
+fn a_canvas_partly_off_the_output_draws_what_is_on_it() {
+    let session = Session::start();
+    let mut painted = canvas_of(
+        &session,
+        vec![(2, filled(rect(20.0, 10.0, 60.0, 40.0), RED))],
+        &[2],
+    );
+    painted.moved(-30, 0);
+    session.settle();
+    let shot = session.screenshot();
+    assert_eq!(shot.pixel(20, 30), [0xFF, 0, 0]);
+    assert_eq!(shot.pixel(51, 30), BACKGROUND);
+}
+
+#[test]
+fn later_children_are_drawn_over_earlier_ones() {
+    let session = Session::start();
+    let _painted = canvas_of(
+        &session,
+        vec![
+            (2, filled(rect(0.0, 0.0, 100.0, 100.0), RED)),
+            (3, filled(rect(50.0, 0.0, 100.0, 100.0), BLUE)),
+        ],
+        &[2, 3],
+    );
+    let shot = session.screenshot();
+    assert_eq!(shot.pixel(25, 50), [0xFF, 0, 0]);
+    assert_eq!(shot.pixel(75, 50), [0, 0, 0xFF]);
+    assert_eq!(shot.pixel(125, 50), [0, 0, 0xFF]);
+}
+
+#[test]
+fn a_group_moves_scales_and_cuts_what_is_in_it() {
+    let session = Session::start();
+    let moved = Group {
+        translation: Point { x: 100.0, y: 20.0 },
+        scale: Point { x: 2.0, y: 2.0 },
+        clip: Some(Clip {
+            rect: rect(0.0, 0.0, 20.0, 20.0),
+            radii: [0.0; 4],
+        }),
+        ..Group::default()
+    };
+    let painted = canvas_of(
+        &session,
+        vec![
+            (2, group(moved)),
+            (3, filled(rect(0.0, 0.0, 30.0, 30.0), RED)),
+        ],
+        &[2],
+    );
+    // Nodes may be given children once made: 3 goes into 2.
+    let shot = session.screenshot();
+    assert_eq!(shot.pixel(110, 30), BACKGROUND, "{:?}", shot.pixel(110, 30));
+    let mut painted = painted;
+    painted.edit(&[Edit::Children {
+        group: id(2),
+        children: vec![id(3)],
+    }]);
+    session.settle();
+    let shot = session.screenshot();
+    // Scaled twice: 0..40 on each side from (100, 20), cut at 20 of its own.
+    assert_eq!(shot.pixel(101, 21), [0xFF, 0, 0]);
+    assert_eq!(shot.pixel(139, 59), [0xFF, 0, 0]);
+    assert_eq!(shot.pixel(141, 30), BACKGROUND);
+    assert_eq!(shot.pixel(110, 61), BACKGROUND);
+    assert_eq!(shot.pixel(99, 30), BACKGROUND);
+}
+
+#[test]
+fn a_border_is_drawn_inside_the_edge_over_the_fill() {
+    let session = Session::start();
+    let bordered = NodeData::Rectangle(Rectangle {
+        rect: rect(10.0, 10.0, 80.0, 60.0),
+        radii: [0.0; 4],
+        color: RED,
+        border: Some(Border {
+            width: 4.0,
+            color: BLUE,
+        }),
+    });
+    let _painted = canvas_of(&session, vec![(2, bordered)], &[2]);
+    let shot = session.screenshot();
+    assert_eq!(shot.pixel(11, 40), [0, 0, 0xFF]);
+    assert_eq!(shot.pixel(13, 40), [0, 0, 0xFF]);
+    assert_eq!(shot.pixel(15, 40), [0xFF, 0, 0]);
+    assert_eq!(shot.pixel(50, 68), [0, 0, 0xFF]);
+    assert_eq!(shot.pixel(9, 40), BACKGROUND);
+}
+
+#[test]
+fn an_image_is_stretched_over_its_rectangle() {
+    let session = Session::start();
+    let mut painted = Painted::at_top_left(session.connect(), (200, 100));
+    // Two pixels: green, then white.
+    let _image = painted.image(7, &[0xFF00_FF00, 0xFFFF_FFFF], 2);
+    painted.edit(&[
+        Edit::Size {
+            width: 200,
+            height: 100,
+        },
+        Edit::Node {
+            id: id(1),
+            node: NodeData::Image(Image {
+                rect: rect(0.0, 0.0, 200.0, 100.0),
+                image: ImageId(7),
+                source: None,
+                radii: [0.0; 4],
+            }),
+        },
+        Edit::Root(Some(id(1))),
+    ]);
+    session.settle();
+    let shot = session.screenshot();
+    assert_eq!(shot.pixel(20, 50), [0, 0xFF, 0]);
+    assert_eq!(shot.pixel(180, 50), [0xFF, 0xFF, 0xFF]);
+    assert_eq!(shot.pixel(201, 50), BACKGROUND);
+}
+
+#[test]
+fn a_canvas_without_a_root_or_destroyed_shows_nothing() {
+    let session = Session::start();
+    let mut painted = canvas_of(
+        &session,
+        vec![(2, filled(rect(0.0, 0.0, 100.0, 100.0), RED))],
+        &[2],
+    );
+    assert_eq!(session.screenshot().pixel(50, 50), [0xFF, 0, 0]);
+    painted.edit(&[Edit::Root(None)]);
+    session.settle();
+    assert_eq!(session.screenshot().pixel(50, 50), BACKGROUND);
+    painted.edit(&[Edit::Root(Some(id(1)))]);
+    session.settle();
+    assert_eq!(session.screenshot().pixel(50, 50), [0xFF, 0, 0]);
+    painted.destroy_canvas();
+    session.settle();
+    assert_eq!(session.screenshot().pixel(50, 50), BACKGROUND);
+}
+
+#[test]
+fn an_edit_that_breaks_the_tree_ends_the_client() {
+    let session = Session::start();
+    let mut painted = canvas_of(
+        &session,
+        vec![(2, group(Group::default())), (3, group(Group::default()))],
+        &[2],
+    );
+    painted.edit(&[Edit::Children {
+        group: id(2),
+        children: vec![id(3)],
+    }]);
+    let mut bytes = Vec::new();
+    Edit::Children {
+        group: id(3),
+        children: vec![id(2)],
+    }
+    .write(&mut bytes);
+    let error = painted.refused(&bytes);
+    assert!(error.contains("node 2 would be in itself"), "{error}");
+}
+
+#[test]
+fn bytes_that_are_no_edit_end_the_client() {
+    let session = Session::start();
+    let mut painted = Painted::at_top_left(session.connect(), (200, 100));
+    let error = painted.refused(&[1, 2, 3]);
+    assert!(error.contains("ends early"), "{error}");
+}
+
+#[test]
+fn an_animation_ends_on_its_target_and_says_so() {
+    let session = Session::start();
+    let mut painted = canvas_of(
+        &session,
+        vec![(2, filled(rect(0.0, 0.0, 100.0, 100.0), RED))],
+        &[2],
+    );
+    painted.edit(&[Edit::Animate(Animation {
+        node: id(2),
+        channel: Channel::Color,
+        target: BLUE,
+        velocity: None,
+        curve: Curve::Spring { response: 0.2 },
+        cookie: 42,
+    })]);
+    wait_until(|| painted.told().settled == [42], "the animation settled");
+    assert_eq!(painted.told().started, 1);
+    session.settle();
+    assert_eq!(session.screenshot().pixel(50, 50), [0, 0, 0xFF]);
+}
+
+#[test]
+fn an_animation_moves_through_the_way_while_animations_play() {
+    let session = Session::configured(|config| config.desktop.animations.enabled = true);
+    let mut painted = canvas_of(
+        &session,
+        vec![(2, filled(rect(0.0, 0.0, 100.0, 100.0), RED))],
+        &[2],
+    );
+    painted.edit(&[Edit::Animate(Animation {
+        node: id(1),
+        channel: Channel::Opacity,
+        target: [0.0; 4],
+        velocity: None,
+        curve: Curve::Spring { response: 2.0 },
+        cookie: 1,
+    })]);
+    // On its way through a slow fade, red shows faded over the background.
+    wait_until(
+        || {
+            let seen = session.screenshot().pixel(50, 50);
+            seen[0] > BACKGROUND[0] && seen[1] > 0x20 && seen[1] < BACKGROUND[1] - 0x20
+        },
+        "red half faded",
+    );
+    wait_until(|| painted.told().settled == [1], "the fade ended");
+    session.settle();
+    assert_eq!(session.screenshot().pixel(50, 50), BACKGROUND);
+}

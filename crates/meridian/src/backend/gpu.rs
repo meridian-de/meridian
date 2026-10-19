@@ -446,6 +446,10 @@ impl Gpu {
             Point::from((-f64::from(geometry.loc.x), -f64::from(geometry.loc.y))),
             Scale::from(1.0),
             1.0,
+            crate::render::canvas::Painting {
+                now: std::time::Instant::now(),
+                target: &crate::render::target::Target::SDR,
+            },
         )
     }
 
@@ -684,7 +688,15 @@ impl Gpu {
             (output.current_mode()?.size, transform)
         };
         let texture = renderer::texture(&mut self.renderer, (size.w, size.h)).ok()?;
-        scene::draw_into(&mut self.renderer, &texture, elements, shown, transform, clear).ok()?;
+        scene::draw_into(
+            &mut self.renderer,
+            &texture,
+            elements,
+            shown,
+            transform,
+            clear,
+        )
+        .ok()?;
         renderer::read(&mut self.renderer, &texture, region).ok()
     }
 
