@@ -7,7 +7,7 @@ mod shapes;
 use std::{cell::RefCell, collections::HashSet, time::Instant};
 
 use meridian_canvas::{
-    Cap, Contrast as CanvasContrast, FillRule, Filter, Glass, Group, Image, Join, NodeData, NodeId,
+    Cap, Contrast as CanvasContrast, FillRule, Filter, Glass, Group, Icon, Image, Join, NodeData, NodeId,
     Paint, Path, PathElement, Rect, Rectangle as Filled, Shadow, Stroke, Text, limits,
 };
 use meridian_vulkan::{Renderer, Texture};
@@ -30,7 +30,7 @@ use crate::{
     canvas::{Canvas, image_of},
     geometry::{Buffer, Logical, Physical, Point, Rectangle, Scale},
     glass::Contrast,
-    renderer::programs::{box_shadow, glyphs, masked, symbolic},
+    renderer::programs::{box_shadow, glyphs, masked, palette, symbolic},
     scene::{Draw, Element, Id, Input, Sampled},
 };
 
@@ -258,8 +258,42 @@ impl Building<'_, '_> {
             }
             NodeData::Text(text) => self.text(id, &node.attached.runs, &text, placing, drawn),
             NodeData::Path(path) => self.path(id, ids[0], &path, placing, drawn),
-            NodeData::Icon(_) => {}
+            NodeData::Icon(icon) => drawn.extend(self.icon(ids[0], &icon, placing)),
         }
+    }
+
+    fn icon(&self, id: Id, icon: &Icon, placing: Placing) -> Option<OutputElement> {
+        let geometry = self.spot.physical(placing.rect(icon.rect));
+        if geometry.is_empty() {
+            return None;
+        }
+        let painting = self.painting;
+        let pixels = (
+            geometry.size.w.cast_unsigned(),
+            geometry.size.h.cast_unsigned(),
+        );
+        let found = painting.assets.theme_icons.icon(&icon.name, pixels)?;
+        let (width, height) = found.texture.size();
+        let sampled = Sampled {
+            image: found.texture,
+            src: Rectangle::from_size((f64::from(width), f64::from(height)).into()),
+            transform: crate::geometry::Transform::Normal,
+            content: None,
+        };
+        let draw = if found.symbolic {
+            let [foreground, success, warning, error] =
+                icon.palette.map(|color| premultiplied(color, painting));
+            let params = palette::Params {
+                foreground,
+                success,
+                warning,
+                error,
+            };
+            Draw::effect(&palette::SHADER, &params, Input::Texture(sampled))
+        } else {
+            Draw::Texture(sampled)
+        };
+        Some(Element::new(id, geometry, draw))
     }
 
     fn path(

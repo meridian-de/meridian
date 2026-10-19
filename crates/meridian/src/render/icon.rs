@@ -1,0 +1,504 @@
+//! Icons canvases draw from the session's icon theme, each found and drawn
+//! into pixels on a thread of its own at the size it shows at. A symbolic
+//! icon is drawn with its foreground black and its success, warning and
+//! error parts pure red, green and blue: drawing is linear in color, so
+//! the GPU takes each part's share of a pixel back out and paints it in
+//! the colors asked for, which change without the icon being drawn again.
+
+use std::{
+    cell::RefCell,
+    collections::{HashMap, hash_map::Entry},
+    path::Path,
+    sync::{Arc, Condvar, Mutex, PoisonError, mpsc},
+    thread,
+};
+
+use calloop::ping::Ping;
+use meridian_kms::drm::buffer::DrmFourcc;
+use meridian_vulkan::{Renderer, Texture};
+use resvg::{
+    tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform},
+    usvg,
+};
+use tracing::warn;
+
+use crate::icons::IconTheme;
+
+/// The most bytes of icons kept on the GPU while none of them was drawn in
+/// the last two frames.
+const MOST_BYTES: usize = 32 << 20;
+
+/// How symbolic icons are colored as they are drawn: each part by the
+/// class symbolic icons mark it with, the rest as foreground as far as it
+/// is filled or stroked at all, over any color the icon gives. Rules are
+/// sorted by specificity and usvg keeps the first important declaration
+/// it meets, so those that must win come first, and the shapes' own rule
+/// is made more specific with an attribute every shape drawn has.
+const SYMBOLIC: &str = r#"
+.success, .success-fill { fill: #ff0000 !important; }
+.warning, .warning-fill { fill: #00ff00 !important; }
+.error, .error-fill { fill: #0000ff !important; }
+.success-stroke { stroke: #ff0000 !important; }
+.warning-stroke { stroke: #00ff00 !important; }
+.error-stroke { stroke: #0000ff !important; }
+.foreground-fill { fill: #000000 !important; }
+.foreground-stroke { stroke: #000000 !important; }
+[fill="none"] { fill: none !important; }
+[stroke="none"] { stroke: none !important; }
+[stroke] { stroke: #000000 !important; }
+rect[width], circle[r], ellipse[rx], path[d], polygon[points], polyline[points] {
+    fill: #000000 !important;
+}
+"#;
+
+/// An icon on the GPU, premultiplied.
+#[derive(Debug, Clone)]
+pub struct Icon {
+    pub texture: Texture,
+    pub symbolic: bool,
+}
+
+type Key = (String, (u32, u32));
+
+struct Drawn {
+    theme: String,
+    key: Key,
+    pixels: Option<(Pixmap, bool)>,
+}
+
+#[derive(Default)]
+struct Wanted {
+    asked: Mutex<Asked>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct Asked {
+    sizes: HashMap<(String, String), (u32, u32)>,
+    closed: bool,
+}
+
+#[derive(Debug)]
+pub struct Icons(RefCell<Kept>);
+
+struct Kept {
+    theme: String,
+    generation: u64,
+    loaded: HashMap<Key, Loaded>,
+    coming: HashMap<String, (u32, u32)>,
+    wanted: Arc<Wanted>,
+    drawn: mpsc::Receiver<Drawn>,
+    sender: mpsc::Sender<Drawn>,
+    drawing: bool,
+    wake: Option<Ping>,
+}
+
+#[derive(Debug)]
+struct Loaded {
+    icon: Option<Icon>,
+    used: u64,
+}
+
+impl std::fmt::Debug for Kept {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Kept")
+            .field("theme", &self.theme)
+            .field("loaded", &self.loaded.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for Icons {
+    fn default() -> Self {
+        let (sender, drawn) = mpsc::channel();
+        Self(RefCell::new(Kept {
+            theme: String::new(),
+            generation: 0,
+            loaded: HashMap::new(),
+            coming: HashMap::new(),
+            wanted: Arc::default(),
+            drawn,
+            sender,
+            drawing: false,
+            wake: None,
+        }))
+    }
+}
+
+impl Drop for Icons {
+    fn drop(&mut self) {
+        let kept = self.0.get_mut();
+        kept.wanted
+            .asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .closed = true;
+        kept.wanted.changed.notify_all();
+    }
+}
+
+impl Icons {
+    /// Has `ping` pinged once icons asked for are drawn.
+    pub fn wake_with(&self, ping: Ping) {
+        self.0.borrow_mut().wake = Some(ping);
+    }
+
+    /// Starts an output's frame, icons from `theme`: what was not drawn
+    /// lately goes while there is more than the budget.
+    pub fn prepare(&self, theme: &str) {
+        let kept = &mut *self.0.borrow_mut();
+        if kept.theme != theme {
+            theme.clone_into(&mut kept.theme);
+            kept.loaded.clear();
+            kept.coming.clear();
+            kept.wanted
+                .asked
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .sizes
+                .clear();
+        }
+        kept.generation += 1;
+        let size = |loaded: &Loaded| {
+            loaded.icon.as_ref().map_or(0, |icon| {
+                let (width, height) = icon.texture.size();
+                width as usize * height as usize * 4
+            })
+        };
+        let mut total: usize = kept.loaded.values().map(size).sum();
+        if total <= MOST_BYTES {
+            return;
+        }
+        let mut stale: Vec<(u64, Key)> = kept
+            .loaded
+            .iter()
+            .filter(|(_, loaded)| loaded.used + 1 < kept.generation)
+            .map(|(key, loaded)| (loaded.used, key.clone()))
+            .collect();
+        stale.sort_unstable();
+        for (_, key) in stale {
+            if total <= MOST_BYTES {
+                break;
+            }
+            if let Some(loaded) = kept.loaded.remove(&key) {
+                total -= size(&loaded);
+            }
+        }
+    }
+
+    /// The icon `name`, `pixels` large: as drawn at that size once it is,
+    /// at the size nearest it meanwhile; none where the theme has none.
+    pub fn icon(&self, name: &str, pixels: (u32, u32)) -> Option<Icon> {
+        let kept = &mut *self.0.borrow_mut();
+        let generation = kept.generation;
+        let key = (name.to_owned(), pixels);
+        if let Some(loaded) = kept.loaded.get_mut(&key) {
+            loaded.used = generation;
+            return loaded.icon.clone();
+        }
+        kept.ask(name, pixels);
+        kept.loaded
+            .iter_mut()
+            .filter(|((loaded, _), found)| loaded == name && found.icon.is_some())
+            .min_by_key(|((_, (width, height)), _)| {
+                width.abs_diff(pixels.0) + height.abs_diff(pixels.1)
+            })
+            .and_then(|(_, found)| {
+                found.used = generation;
+                found.icon.clone()
+            })
+    }
+
+    /// Takes the icons drawn since onto the GPU.
+    pub fn take_up(&self, renderer: &mut Renderer) {
+        let kept = &mut *self.0.borrow_mut();
+        while let Ok(drawn) = kept.drawn.try_recv() {
+            if drawn.theme != kept.theme {
+                continue;
+            }
+            let (name, pixels) = &drawn.key;
+            if kept.coming.get(name) == Some(pixels) {
+                kept.coming.remove(name);
+            }
+            let icon = drawn.pixels.and_then(|(pixmap, symbolic)| {
+                let (width, height) = (pixmap.width(), pixmap.height());
+                renderer
+                    .import_memory(
+                        pixmap.data(),
+                        DrmFourcc::Abgr8888 as u32,
+                        (width, height),
+                        width as usize * 4,
+                        false,
+                    )
+                    .inspect_err(|error| warn!("icon {name}: {error}"))
+                    .ok()
+                    .map(|texture| Icon { texture, symbolic })
+            });
+            let used = kept.generation;
+            kept.loaded.insert(drawn.key, Loaded { icon, used });
+        }
+    }
+}
+
+impl Kept {
+    fn ask(&mut self, name: &str, pixels: (u32, u32)) {
+        match self.coming.entry(name.to_owned()) {
+            Entry::Occupied(coming) if *coming.get() == pixels => return,
+            Entry::Occupied(mut coming) => {
+                coming.insert(pixels);
+            }
+            Entry::Vacant(coming) => {
+                coming.insert(pixels);
+            }
+        }
+        self.wanted
+            .asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .sizes
+            .insert((self.theme.clone(), name.to_owned()), pixels);
+        self.wanted.changed.notify_one();
+        if self.drawing {
+            return;
+        }
+        let wanted = Arc::clone(&self.wanted);
+        let sender = self.sender.clone();
+        let wake = self.wake.clone();
+        match thread::Builder::new()
+            .name("icons".to_owned())
+            .spawn(move || draw_wanted(&wanted, &sender, wake.as_ref()))
+        {
+            Ok(_) => self.drawing = true,
+            Err(error) => warn!("icons cannot be drawn: {error}"),
+        }
+    }
+}
+
+fn draw_wanted(wanted: &Wanted, sender: &mpsc::Sender<Drawn>, wake: Option<&Ping>) {
+    let mut themes: HashMap<String, IconTheme> = HashMap::new();
+    loop {
+        let ((theme, name), pixels) = {
+            let mut asked = wanted.asked.lock().unwrap_or_else(PoisonError::into_inner);
+            loop {
+                if asked.closed {
+                    return;
+                }
+                if let Some(key) = asked.sizes.keys().next().cloned()
+                    && let Some(pixels) = asked.sizes.remove(&key)
+                {
+                    break (key, pixels);
+                }
+                asked = wanted
+                    .changed
+                    .wait(asked)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+        };
+        let found = themes
+            .entry(theme.clone())
+            .or_insert_with(|| IconTheme::load(&theme))
+            .find(&name, pixels.0.max(pixels.1), 1);
+        let symbolic = name.ends_with("-symbolic");
+        let drawn = Drawn {
+            pixels: found.and_then(|file| {
+                drawn(&file, pixels, symbolic)
+                    .inspect_err(|error| warn!("icon {}: {error}", file.display()))
+                    .ok()
+                    .map(|pixmap| (pixmap, symbolic))
+            }),
+            theme,
+            key: (name, pixels),
+        };
+        if sender.send(drawn).is_err() {
+            return;
+        }
+        if let Some(wake) = wake {
+            wake.ping();
+        }
+    }
+}
+
+fn drawn(file: &Path, (width, height): (u32, u32), symbolic: bool) -> Result<Pixmap, String> {
+    let data = std::fs::read(file).map_err(|error| error.to_string())?;
+    let mut pixmap = Pixmap::new(width, height).ok_or("no pixels to draw it in")?;
+    if file.extension().is_some_and(|extension| extension == "svg") {
+        let options = usvg::Options {
+            style_sheet: symbolic.then(|| SYMBOLIC.to_owned()),
+            // An icon is drawn from itself alone, never from other files.
+            image_href_resolver: usvg::ImageHrefResolver {
+                resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
+                resolve_string: Box::new(|_, _| None),
+            },
+            ..usvg::Options::default()
+        };
+        let tree = usvg::Tree::from_data(&data, &options).map_err(|error| error.to_string())?;
+        let size = tree.size();
+        let scale =
+            Transform::from_scale(width as f32 / size.width(), height as f32 / size.height());
+        resvg::render(&tree, scale, &mut pixmap.as_mut());
+        return Ok(pixmap);
+    }
+    let image = Pixmap::decode_png(&data).map_err(|error| error.to_string())?;
+    pixmap.draw_pixmap(
+        0,
+        0,
+        image.as_ref(),
+        &PixmapPaint {
+            quality: FilterQuality::Bicubic,
+            ..PixmapPaint::default()
+        },
+        Transform::from_scale(
+            width as f32 / image.width() as f32,
+            height as f32 / image.height() as f32,
+        ),
+        None,
+    );
+    if symbolic {
+        // A symbolic picture is all foreground, as far as it covers.
+        for pixel in pixmap.data_mut().chunks_exact_mut(4) {
+            pixel[..3].fill(0);
+        }
+    }
+    Ok(pixmap)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn svg(body: &str) -> std::path::PathBuf {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let file = std::env::temp_dir().join(format!(
+            "meridian-icon-{}-{}.svg",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::write(
+            &file,
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">{body}</svg>"#
+            ),
+        )
+        .expect("an icon written");
+        file
+    }
+
+    #[test]
+    fn each_part_of_a_symbolic_icon_is_drawn_in_its_own_colour() {
+        let file = svg(concat!(
+            r##"<style>rect { fill: #ffffff }</style>"##,
+            r##"<rect x="0" y="0" width="4" height="8" fill="#123456"/>"##,
+            r##"<path d="M4 0h4v8h-4z" style="fill:#2e3436"/>"##,
+            r##"<path class="error" d="M8 0h4v8h-4z" fill="#123456"/>"##,
+            r##"<path class="success" d="M12 0h4v8h-4z" fill="#123456" opacity="0.5"/>"##,
+            r##"<path d="M0 12h16" fill="none" stroke="#2e3436" stroke-width="2"/>"##,
+            r##"<path d="M0 14h8v2h-8z" fill="none" stroke="none"/>"##,
+        ));
+        let pixmap = drawn(&file, (16, 16), true).expect("drawn");
+        std::fs::remove_file(&file).expect("the icon removed");
+        let pixel = |x: u32, y: u32| {
+            let at = (y * 16 + x) as usize * 4;
+            <[u8; 4]>::try_from(&pixmap.data()[at..at + 4]).expect("a pixel")
+        };
+        assert_eq!(pixel(2, 4), [0, 0, 0, 255], "foreground, over its styles");
+        assert_eq!(
+            pixel(6, 4),
+            [0, 0, 0, 255],
+            "foreground, over its own style"
+        );
+        assert_eq!(pixel(10, 4), [0, 0, 255, 255], "error");
+        assert_eq!(pixel(14, 4), [128, 0, 0, 128], "half success");
+        assert_eq!(pixel(4, 12), [0, 0, 0, 255], "a stroke in the foreground");
+        assert_eq!(pixel(4, 15), [0; 4], "nothing where nothing is painted");
+    }
+
+    #[test]
+    fn a_full_colour_icon_keeps_its_colours_and_reads_no_other_file() {
+        let outside = svg(r##"<rect width="16" height="16" fill="#00ff00"/>"##);
+        let file = svg(&format!(
+            r##"<rect width="16" height="8" fill="#ff0000"/><image y="8" width="16" height="8" href="{}"/>"##,
+            outside.display()
+        ));
+        let pixmap = drawn(&file, (32, 32), false).expect("drawn");
+        std::fs::remove_file(&file).expect("the icon removed");
+        std::fs::remove_file(&outside).expect("the other removed");
+        assert_eq!(&pixmap.data()[..4], [255, 0, 0, 255]);
+        let below = (24 * 32 + 16) * 4;
+        assert_eq!(&pixmap.data()[below..below + 4], [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn icons_not_drawn_lately_go_once_there_are_too_many() {
+        let mut gpu = crate::backend::gpu::Gpu::any().expect("a GPU");
+        let icons = Icons::default();
+        icons.prepare("Adwaita");
+        // Five a little under a quarter of the budget each: one too many.
+        let side = 1448;
+        for (name, used) in [
+            ("older", 0),
+            ("old", 1),
+            ("lately", 2),
+            ("now", 3),
+            ("too", 3),
+        ] {
+            let texture =
+                crate::renderer::texture_of(&mut gpu.renderer, DrmFourcc::Abgr8888, (side, side))
+                    .expect("a texture");
+            icons.0.borrow_mut().loaded.insert(
+                (name.to_owned(), (8, 8)),
+                Loaded {
+                    icon: Some(Icon {
+                        texture,
+                        symbolic: false,
+                    }),
+                    used,
+                },
+            );
+        }
+        icons.0.borrow_mut().generation = 2;
+        icons.prepare("Adwaita");
+        let kept = |name: &str| {
+            icons
+                .0
+                .borrow()
+                .loaded
+                .contains_key(&(name.to_owned(), (8, 8)))
+        };
+        assert!(!kept("older"), "the least lately drawn goes");
+        assert!(
+            ["old", "lately", "now", "too"].into_iter().all(kept),
+            "the rest fit"
+        );
+        icons.prepare("AdwaitaLegacy");
+        assert!(
+            icons.0.borrow().loaded.is_empty(),
+            "another theme starts over"
+        );
+    }
+
+    #[test]
+    fn icons_the_last_frame_drew_stay_however_many_there_are() {
+        let mut gpu = crate::backend::gpu::Gpu::any().expect("a GPU");
+        let icons = Icons::default();
+        icons.prepare("Adwaita");
+        for name in ["one", "two", "three", "four", "five"] {
+            let texture =
+                crate::renderer::texture_of(&mut gpu.renderer, DrmFourcc::Abgr8888, (1448, 1448))
+                    .expect("a texture");
+            icons.0.borrow_mut().loaded.insert(
+                (name.to_owned(), (8, 8)),
+                Loaded {
+                    icon: Some(Icon {
+                        texture,
+                        symbolic: false,
+                    }),
+                    used: 1,
+                },
+            );
+        }
+        // A frame not yet shown may still draw them.
+        icons.prepare("Adwaita");
+        assert_eq!(icons.0.borrow().loaded.len(), 5);
+    }
+}

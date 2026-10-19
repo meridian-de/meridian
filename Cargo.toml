@@ -52,6 +52,7 @@ meridian-watchdog = { path = "crates/meridian-watchdog" }
 pipewire = "0.10"
 png = "0.18"
 reis = "0.7"
+resvg = { version = "0.48", default-features = false }
 rrule = "0.14"
 rustix = "1.1"
 serde = { version = "1.0", features = ["derive"] }

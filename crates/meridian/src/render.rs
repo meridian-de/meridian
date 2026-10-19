@@ -2,6 +2,7 @@
 
 pub mod canvas;
 pub mod glass;
+pub mod icon;
 pub mod lamp;
 pub mod loupe;
 pub mod raster;
@@ -66,6 +67,8 @@ pub struct Assets {
     pub icons: ButtonIcons,
     pub wallpaper: Uploaded,
     pub glyphs: text::Glyphs,
+    /// The icons canvases draw.
+    pub theme_icons: icon::Icons,
     /// What glyphs and shapes are rasterized with.
     pub raster: std::cell::RefCell<raster::Rasterizer>,
 }
@@ -182,6 +185,7 @@ pub fn output_elements(
             .map(|mode| Rectangle::from_size(output.current_transform().transform_size(mode.size))),
     };
     assets.glyphs.prepare(shell.desktop.look.hinting);
+    assets.theme_icons.prepare(&shell.desktop.look.icon_theme);
     assets.icons.prepare(
         &shell.desktop.look.icon_theme,
         (ICON_SIZE * place.scale.x).ceil() as u32,

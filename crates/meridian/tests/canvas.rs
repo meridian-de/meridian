@@ -10,7 +10,8 @@ use std::num::NonZeroU32;
 use meridian::geometry::Size;
 use meridian_canvas::{
     Animation, Border, Cap, Channel, Clip, Contrast, Curve, DropShadow, Edit, FillRule, Filter,
-    FontId, Glass, Glyph, Group, Image, ImageId, Join, NodeData, NodeId, Paint, Path, PathElement,
+    FontId, Glass, Glyph, Group, Icon, Image, ImageId, Join, NodeData, NodeId, Paint, Path,
+    PathElement,
     Point, Rect, Rectangle, Shadow, Stroke, Text,
 };
 use skrifa::{
@@ -1176,4 +1177,105 @@ fn a_glyph_larger_than_a_page_of_them_is_drawn_all_the_same() {
         [0xFF; 3],
         "right of it"
     );
+}
+
+const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
+
+fn icon(name: &str, palette: [[f32; 4]; 4]) -> NodeData {
+    NodeData::Icon(Icon {
+        rect: rect(20.0, 20.0, 64.0, 64.0),
+        name: name.to_owned(),
+        palette,
+    })
+}
+
+#[test]
+fn a_symbolic_icon_is_drawn_in_its_foreground() {
+    let session = Session::start();
+    let _painted = canvas_of(
+        &session,
+        vec![(2, icon("window-close-symbolic", [RED, GREEN, GREEN, GREEN]))],
+        &[2],
+    );
+    // The cross meets in the middle, and leaves the corners clear.
+    wait_until(
+        || session.screenshot().pixel(52, 52) == [0xFF, 0, 0],
+        "the icon drawn",
+    );
+    let shot = session.screenshot();
+    assert_eq!(shot.pixel(24, 24), BACKGROUND);
+    assert_eq!(shot.pixel(52, 30), BACKGROUND);
+}
+
+#[test]
+fn each_part_of_a_symbolic_icon_takes_its_own_colour() {
+    let session = Session::start();
+    let mut painted = canvas_of(
+        &session,
+        vec![(2, icon("battery-empty-symbolic", [RED, GREEN, GREEN, BLUE]))],
+        &[2],
+    );
+    let icon_pixels = |session: &Session| {
+        let shot = session.screenshot();
+        (20..84)
+            .flat_map(|y| (20..84).map(move |x| (x, y)))
+            .map(|(x, y)| shot.pixel(x, y))
+            .collect::<Vec<_>>()
+    };
+    wait_until(
+        || icon_pixels(&session).contains(&[0, 0, 0xFF]),
+        "the error part drawn in its colour",
+    );
+    painted.edit(&[Edit::Node {
+        id: id(2),
+        node: icon("battery-empty-symbolic", [RED, GREEN, GREEN, RED]),
+    }]);
+    session.settle();
+    let pixels = icon_pixels(&session);
+    assert!(!pixels.contains(&[0, 0, 0xFF]), "the error part painted again");
+    assert!(pixels.contains(&[0xFF, 0, 0]));
+}
+
+#[test]
+fn a_full_colour_icon_keeps_its_own_colours() {
+    let session = Session::start();
+    let _painted = canvas_of(
+        &session,
+        vec![(2, icon("folder-documents", [RED, RED, RED, RED]))],
+        &[2],
+    );
+    wait_until(
+        || session.screenshot().pixel(52, 60) != BACKGROUND,
+        "the icon drawn",
+    );
+    let middle = session.screenshot().pixel(52, 60);
+    assert_ne!(middle, [0xFF, 0, 0], "drawn in its own colours");
+}
+
+#[test]
+fn an_icon_the_theme_lacks_draws_nothing() {
+    let session = Session::start();
+    let _painted = canvas_of(
+        &session,
+        vec![
+            (
+                2,
+                NodeData::Icon(Icon {
+                    rect: rect(100.0, 20.0, 64.0, 64.0),
+                    name: "no-such-icon-anywhere".to_owned(),
+                    palette: [RED; 4],
+                }),
+            ),
+            (3, icon("window-close-symbolic", [RED, RED, RED, RED])),
+        ],
+        &[2, 3],
+    );
+    wait_until(
+        || session.screenshot().pixel(52, 52) == [0xFF, 0, 0],
+        "the icon there is drawn",
+    );
+    let shot = session.screenshot();
+    for (x, y) in [(132, 52), (110, 30), (150, 70)] {
+        assert_eq!(shot.pixel(x, y), BACKGROUND, "at ({x}, {y})");
+    }
 }

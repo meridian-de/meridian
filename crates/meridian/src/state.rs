@@ -747,10 +747,13 @@ impl State {
             .insert_source(icons, |(), (), state| {
                 let gpu = state.backend.gpu_mut();
                 gpu.assets.icons.take_up(&mut gpu.renderer);
+                gpu.assets.theme_icons.take_up(&mut gpu.renderer);
                 state.queue_frame();
             })
             .map_err(|error| anyhow::anyhow!("watching icons decoded: {}", error.error))?;
-        state.backend.gpu_mut().assets.icons.wake_with(decoded);
+        let assets = &state.backend.gpu_mut().assets;
+        assets.icons.wake_with(decoded.clone());
+        assets.theme_icons.wake_with(decoded);
         crate::tearing::create_global(&state.display);
         crate::toplevel_drag::create_global(&state.display);
         crate::virtual_pointer::create_global(&state.display);
