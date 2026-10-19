@@ -1,10 +1,10 @@
 use std::time::{Duration, Instant};
 
-use meridian_testing::{Fake, Session, wait_until};
+use meridian_testing::{Fake, KeyAction, Session, wait_until};
 use meridian_toolkit::{
-    Anchor, App, BoxShadow, Component, Display, Drag, DragPhase, Layer, LayerOptions, Output,
-    Placed, Sender, Side, Spring, Surface, Timer, canvas::Point, empty, grid, label, layer,
-    lazy_grid, row, scroll, stack, style::Style,
+    Anchor, App, BoxShadow, Component, Display, Drag, DragPhase, KeyboardInteractivity, Layer,
+    LayerOptions, Output, Placed, Sender, Side, Spring, Surface, Timer, canvas::Point, empty, grid,
+    label, layer, lazy_grid, row, scroll, stack, style::Style,
 };
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -941,4 +941,103 @@ fn a_display_runs_until_the_compositor_is_gone() {
     heard_ran
         .recv_timeout(Duration::from_secs(10))
         .expect("run returned once the compositor was gone");
+}
+
+#[derive(Default)]
+struct Keyed {
+    told: Vec<String>,
+}
+
+impl Component for Keyed {
+    type Message = String;
+
+    fn update(&mut self, told: String) {
+        self.told.push(told);
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<String>> {
+        let button = |name: &str| {
+            empty()
+                .least(60.0, 40.0)
+                .fill(GREEN)
+                .radius(8.0)
+                .margin(meridian_toolkit::Sides::all(10.0))
+                .on_press(name.to_owned())
+        };
+        vec![layer(
+            "keyed",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                keyboard: KeyboardInteractivity::Exclusive,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            row([button("first"), button("second")]).on_key(|keystroke| {
+                (keystroke.pressed && !keystroke.text.is_empty())
+                    .then(|| format!("typed {}", keystroke.text))
+            }),
+        )]
+    }
+}
+
+#[test]
+fn tab_moves_the_focus_shown_round_the_buttons_and_return_presses_one() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Keyed::default());
+            // The second button's top edge, inside it.
+            let (x, y) = (110, 11);
+            run_until("the buttons", || {
+                compositor.screenshot().pixel(x, y + 10) == [0, 0xFF, 0]
+            });
+            let before = compositor.screenshot().pixel(x, y);
+            compositor.tap("Tab");
+            compositor.tap("Tab");
+            run_until("the focus ring on the second", || {
+                compositor.screenshot().pixel(x, y) != before
+            });
+            compositor.tap("Return");
+            compositor.tap("a");
+            run_until("the second pressed, then a typed", || {
+                app.with(|keyed| keyed.told.len() == 2)
+            });
+            assert_eq!(app.with(|keyed| keyed.told.clone()), ["second", "typed a"]);
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_key_held_is_pressed_again_until_it_is_let_go_of() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Keyed::default());
+            run_until("the buttons", || {
+                compositor.screenshot().pixel(40, 30) == [0, 0xFF, 0]
+            });
+            compositor.key("b", KeyAction::Press);
+            run_until("b pressed again", || {
+                app.with(|keyed| keyed.told.len() >= 3)
+            });
+            compositor.key("b", KeyAction::Release);
+            let held = Instant::now();
+            run_until("a moment after", || {
+                held.elapsed() > Duration::from_millis(300)
+            });
+            let told = app.with(|keyed| keyed.told.clone());
+            run_until("a moment more", || {
+                held.elapsed() > Duration::from_millis(600)
+            });
+            assert_eq!(app.with(|keyed| keyed.told.clone()), told, "it went on");
+            assert!(told.iter().all(|told| told == "typed b"), "{told:?}");
+        })
+        .unwrap();
 }

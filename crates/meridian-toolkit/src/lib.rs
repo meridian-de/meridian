@@ -5,6 +5,7 @@ mod app;
 mod controls;
 mod display;
 mod draw;
+mod focus;
 mod input;
 mod layout;
 mod outputs;
@@ -22,7 +23,7 @@ pub use meridian_style as style;
 pub use outputs::Output;
 pub use surface::{Anchor, KeyboardInteractivity, Layer, LayerOptions, LayerSurface};
 pub use view::{
-    Align, Axis, BoxShadow, DEFAULT_FONT, Drag, DragPhase, Finger, Glass, Key, Paint, Phase,
-    Placed, Side, Sides, Touch, View, column, empty, grid, icon, label, lazy_grid, overlay, row,
-    scroll, stack,
+    Align, Axis, BoxShadow, DEFAULT_FONT, Drag, DragPhase, Finger, Glass, Key, Keystroke, Keysym,
+    Modifiers, Paint, Phase, Placed, Side, Sides, Touch, View, column, empty, grid, icon, label,
+    lazy_grid, overlay, row, scroll, stack,
 };

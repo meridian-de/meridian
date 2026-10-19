@@ -9,6 +9,7 @@ use std::{
 
 use meridian_canvas::{Color, Contrast, DropShadow, Point};
 use meridian_motion::Spring;
+pub use xkbcommon::xkb::Keysym;
 
 /// Names a view among its siblings, so that it keeps what it is shown
 /// with while they come and go around it.
@@ -248,6 +249,28 @@ pub enum Finger {
     Touch(i32),
 }
 
+/// A key pressed or let go of on a surface that has the keyboard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keystroke {
+    pub keysym: Keysym,
+    /// What it types, empty when it types nothing.
+    pub text: String,
+    pub modifiers: Modifiers,
+    /// Pressed, or let go of.
+    pub pressed: bool,
+    /// Pressed again by being held, as the seat repeats keys.
+    pub repeat: bool,
+}
+
+/// The modifiers held as a key is pressed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    pub shift: bool,
+    pub control: bool,
+    pub alt: bool,
+    pub logo: bool,
+}
+
 /// Where a finger is on its way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -331,11 +354,16 @@ impl<M> Default for PopoverOptions<M> {
     }
 }
 
+pub(crate) type KeyReader<M> = Rc<dyn Fn(&Keystroke) -> Option<M>>;
+
 pub(crate) struct Handlers<M> {
     pub(crate) press: Option<M>,
     pub(crate) long_press: Option<M>,
     pub(crate) drag: Option<Rc<dyn Fn(Drag) -> M>>,
     pub(crate) touch: Option<Rc<dyn Fn(Touch) -> Option<M>>>,
+    pub(crate) key: Option<KeyReader<M>>,
+    pub(crate) focusable: Option<bool>,
+    pub(crate) autofocus: bool,
 }
 
 impl<M> Default for Handlers<M> {
@@ -345,6 +373,9 @@ impl<M> Default for Handlers<M> {
             long_press: None,
             drag: None,
             touch: None,
+            key: None,
+            focusable: None,
+            autofocus: false,
         }
     }
 }
@@ -352,6 +383,10 @@ impl<M> Default for Handlers<M> {
 impl<M> Handlers<M> {
     pub(crate) fn gestures(&self) -> bool {
         self.press.is_some() || self.long_press.is_some() || self.drag.is_some()
+    }
+
+    pub(crate) fn focusable(&self) -> bool {
+        self.focusable.unwrap_or(self.press.is_some())
     }
 }
 
@@ -689,6 +724,31 @@ impl<M> View<M> {
     #[must_use]
     pub fn on_touch(mut self, touched: impl Fn(Touch) -> Option<M> + 'static) -> Self {
         self.handlers.touch = Some(Rc::new(touched));
+        self
+    }
+
+    /// Has the component told what `struck` makes of each key pressed or
+    /// let go of while it, or a view in it, has the keyboard's focus; a
+    /// key it makes nothing of goes on to the view it is in.
+    #[must_use]
+    pub fn on_key(mut self, struck: impl Fn(&Keystroke) -> Option<M> + 'static) -> Self {
+        self.handlers.key = Some(Rc::new(struck));
+        self
+    }
+
+    /// Whether it takes the keyboard's focus, Tab moving it there; views
+    /// pressed do unless said otherwise.
+    #[must_use]
+    pub fn focusable(mut self, focusable: bool) -> Self {
+        self.handlers.focusable = Some(focusable);
+        self
+    }
+
+    /// Has it take the keyboard's focus whenever nothing on its surface
+    /// has it, as it shows and after what had it goes.
+    #[must_use]
+    pub fn autofocus(mut self) -> Self {
+        self.handlers.autofocus = true;
         self
     }
 

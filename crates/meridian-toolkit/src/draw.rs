@@ -74,6 +74,7 @@ pub(crate) struct Drawing<'a> {
     pub(crate) edits: &'a mut Vec<Edit>,
     pub(crate) signals: [Color; 3],
     pub(crate) foreground: Color,
+    pub(crate) focus_ring: (Color, f32),
 }
 
 impl Drawing<'_> {
@@ -246,6 +247,16 @@ impl Drawing<'_> {
         let own = children.len();
         self.children(node, drawn, &mut children);
         self.departing(node, own, &mut children);
+        let ring = node.touched.focused.then(|| {
+            let (color, width) = self.focus_ring;
+            NodeData::Rectangle(Rectangle {
+                rect: whole,
+                radii: node.look.radii,
+                color: [0.0; 4],
+                border: Some(Border { width, color }),
+            })
+        });
+        self.send_some(&mut node.sent.ring, ring, None, &mut children);
         if node.sent.children != children {
             self.edits.push(Edit::Children {
                 group,
@@ -423,13 +434,15 @@ impl Drawing<'_> {
             glass,
             background,
             content,
+            ring,
             ..
         } = node.sent;
         let own = group
             .into_iter()
             .chain(shadow)
             .chain(glass)
-            .chain(background);
+            .chain(background)
+            .chain(ring);
         for (id, _) in own.chain(content) {
             self.destroy(id);
         }
@@ -539,6 +552,7 @@ fn sent<M>(view: crate::View<M>, width: f32, height: f32) -> (Node<M>, Vec<Edit>
         edits: &mut edits,
         signals: [[0.0; 4]; 3],
         foreground: [0.0, 0.0, 0.0, 1.0],
+        focus_ring: ([0.0, 0.0, 1.0, 0.5], 2.0),
     }
     .node(&mut node, None);
     (node, edits)
@@ -619,6 +633,7 @@ mod tests {
                 edits: &mut edits,
                 signals: SIGNALS,
                 foreground: [0.0, 0.0, 0.0, 1.0],
+                focus_ring: ([0.0, 0.0, 1.0, 0.5], 2.0),
             };
             for node in gone {
                 drawing.forget(node);

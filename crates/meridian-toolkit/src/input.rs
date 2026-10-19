@@ -67,11 +67,11 @@ impl Fingers {
     pub(crate) fn take<M: Clone>(
         &mut self,
         root: &mut Node<M>,
-        input: Input,
+        input: &Input,
         now: Instant,
         told: &mut Vec<M>,
     ) -> Option<Instant> {
-        match input {
+        match *input {
             Input::Moved { by, x, y } => {
                 if by == Finger::Pointer {
                     self.pointer = Some((x, y));
@@ -138,6 +138,8 @@ impl Fingers {
                     wheel(root, pointer, (dx, dy), notches, now);
                 }
             }
+            // The focus takes the keyboard.
+            Input::Focused(_) | Input::Key(_) => {}
         }
         None
     }
@@ -162,7 +164,7 @@ impl Fingers {
     }
 }
 
-fn drawn_at<M>(node: &Node<M>) -> Place {
+pub(crate) fn drawn_at<M>(node: &Node<M>) -> Place {
     Place {
         x: node.place.x + node.look.offset.x,
         y: node.place.y + node.look.offset.y,
@@ -170,7 +172,7 @@ fn drawn_at<M>(node: &Node<M>) -> Place {
     }
 }
 
-fn unlaid<M>(node: &Node<M>) -> (f32, f32) {
+pub(crate) fn unlaid<M>(node: &Node<M>) -> (f32, f32) {
     let (Shown::Scroll(scrolled), Some(content)) = (&node.shown, node.children.first()) else {
         return (0.0, 0.0);
     };
@@ -182,7 +184,7 @@ fn unlaid<M>(node: &Node<M>) -> (f32, f32) {
     }
 }
 
-fn id_of<M>(node: &Node<M>) -> Option<NodeId> {
+pub(crate) fn id_of<M>(node: &Node<M>) -> Option<NodeId> {
     node.sent.group.as_ref().map(|(id, _)| *id)
 }
 
@@ -252,7 +254,12 @@ fn scrollable<M>(node: &Node<M>, x: f32, y: f32) -> Option<NodeId> {
     deepest(node, x, y, &|node| matches!(node.shown, Shown::Scroll(_)))
 }
 
-fn deepest<M>(node: &Node<M>, x: f32, y: f32, wanted: &dyn Fn(&Node<M>) -> bool) -> Option<NodeId> {
+pub(crate) fn deepest<M>(
+    node: &Node<M>,
+    x: f32,
+    y: f32,
+    wanted: &dyn Fn(&Node<M>) -> bool,
+) -> Option<NodeId> {
     let place = drawn_at(node);
     if !place.contains(x, y) {
         return None;
@@ -545,7 +552,7 @@ mod tests {
             }
         }
 
-        fn take(&mut self, input: Input) -> Vec<Told> {
+        fn take(&mut self, input: &Input) -> Vec<Told> {
             let mut told = Vec::new();
             self.fingers
                 .take(&mut self.root, input, self.now, &mut told);
@@ -586,49 +593,49 @@ mod tests {
     #[test]
     fn a_finger_moving_on_a_list_scrolls_it_and_presses_nothing() {
         let mut surface = Surface::new(list());
-        surface.take(down(50.0, 50.0));
-        surface.take(moved(50.0, 40.0));
+        surface.take(&down(50.0, 50.0));
+        surface.take(&moved(50.0, 40.0));
         assert_eq!(offset(&surface), (0.0, false));
-        surface.take(moved(50.0, 20.0));
+        surface.take(&moved(50.0, 20.0));
         assert_eq!(offset(&surface), (20.0, false));
-        assert_eq!(surface.take(UP), []);
+        assert_eq!(surface.take(&UP), []);
         assert_eq!(offset(&surface), (20.0, false));
-        assert_eq!(surface.take(down(50.0, 50.0)), []);
-        assert_eq!(surface.take(UP), [Told::Pressed(3)]);
+        assert_eq!(surface.take(&down(50.0, 50.0)), []);
+        assert_eq!(surface.take(&UP), [Told::Pressed(3)]);
     }
 
     #[test]
     fn the_pointer_dragging_on_a_list_scrolls_nothing() {
         let mut surface = Surface::new(list());
         let by = Finger::Pointer;
-        surface.take(Input::Down {
+        surface.take(&Input::Down {
             by,
             x: 50.0,
             y: 50.0,
         });
-        surface.take(Input::Moved {
+        surface.take(&Input::Moved {
             by,
             x: 50.0,
             y: 10.0,
         });
         assert_eq!(offset(&surface), (0.0, false));
-        assert_eq!(surface.take(Input::Up { by }), []);
+        assert_eq!(surface.take(&Input::Up { by }), []);
     }
 
     #[test]
     fn a_list_let_go_of_moving_flies_on_and_a_finger_stops_it() {
         let mut surface = Surface::new(list());
-        surface.take(down(50.0, 90.0));
-        surface.take(moved(50.0, 80.0));
+        surface.take(&down(50.0, 90.0));
+        surface.take(&moved(50.0, 80.0));
         surface.now += std::time::Duration::from_millis(50);
-        surface.take(moved(50.0, 30.0));
-        surface.take(UP);
+        surface.take(&moved(50.0, 30.0));
+        surface.take(&UP);
         // 50 pixels in 50 ms, slowing by GTK's 4 a second: 250 pixels on.
         let (flown, gliding) = offset(&surface);
         assert!(gliding);
         assert!((flown - 300.0).abs() < 0.01, "{flown}");
         surface.now += std::time::Duration::from_millis(100);
-        surface.take(down(50.0, 50.0));
+        surface.take(&down(50.0, 50.0));
         let (stopped, gliding) = offset(&surface);
         assert!(!gliding);
         assert!(stopped > 50.0 && stopped < 300.0, "{stopped}");
@@ -637,12 +644,12 @@ mod tests {
     #[test]
     fn the_wheel_scrolls_by_notches_as_gtk_does() {
         let mut surface = Surface::new(list());
-        surface.take(Input::Moved {
+        surface.take(&Input::Moved {
             by: Finger::Pointer,
             x: 50.0,
             y: 50.0,
         });
-        surface.take(Input::Scroll {
+        surface.take(&Input::Scroll {
             dx: 0.0,
             dy: 1.0,
             notches: true,
@@ -653,7 +660,7 @@ mod tests {
             (scrolled - 100.0_f32.powf(2.0 / 3.0)).abs() < 0.01,
             "{scrolled}"
         );
-        surface.take(Input::Scroll {
+        surface.take(&Input::Scroll {
             dx: 0.0,
             dy: -5.0,
             notches: false,
@@ -666,12 +673,12 @@ mod tests {
     #[test]
     fn a_view_is_pressed_when_let_go_of_over_it() {
         let mut surface = Surface::new(two());
-        assert_eq!(surface.take(down(150.0, 50.0)), []);
-        assert_eq!(surface.take(moved(160.0, 60.0)), []);
-        assert_eq!(surface.take(UP), [Told::Pressed(2)]);
-        surface.take(down(150.0, 50.0));
-        surface.take(moved(50.0, 50.0));
-        assert_eq!(surface.take(UP), []);
+        assert_eq!(surface.take(&down(150.0, 50.0)), []);
+        assert_eq!(surface.take(&moved(160.0, 60.0)), []);
+        assert_eq!(surface.take(&UP), [Told::Pressed(2)]);
+        surface.take(&down(150.0, 50.0));
+        surface.take(&moved(50.0, 50.0));
+        assert_eq!(surface.take(&UP), []);
     }
 
     #[test]
@@ -682,30 +689,30 @@ mod tests {
             let mut told = Vec::new();
             surface
                 .fingers
-                .take(&mut surface.root, down(10.0, 10.0), surface.now, &mut told)
+                .take(&mut surface.root, &down(10.0, 10.0), surface.now, &mut told)
         };
         assert_eq!(long, Some(surface.now + LONG_PRESS));
         assert_eq!(surface.wait(LONG_PRESS / 2), []);
         assert_eq!(surface.wait(LONG_PRESS / 2), [Told::Held]);
         assert_eq!(surface.wait(LONG_PRESS), []);
-        assert_eq!(surface.take(UP), []);
+        assert_eq!(surface.take(&UP), []);
     }
 
     #[test]
     fn a_finger_moving_away_is_not_held_long() {
         let mut surface =
             Surface::new(empty().on_press(Told::Pressed(1)).on_long_press(Told::Held));
-        surface.take(down(10.0, 10.0));
-        surface.take(moved(30.0, 10.0));
+        surface.take(&down(10.0, 10.0));
+        surface.take(&moved(30.0, 10.0));
         assert_eq!(surface.wait(LONG_PRESS), []);
-        assert_eq!(surface.take(UP), [Told::Pressed(1)]);
+        assert_eq!(surface.take(&UP), [Told::Pressed(1)]);
     }
 
     #[test]
     fn a_view_dragged_far_enough_is_dragged_and_not_pressed() {
         let mut surface = Surface::new(empty().on_press(Told::Pressed(1)).on_drag(Told::Dragged));
-        surface.take(down(10.0, 10.0));
-        assert_eq!(surface.take(moved(14.0, 10.0)), []);
+        surface.take(&down(10.0, 10.0));
+        assert_eq!(surface.take(&moved(14.0, 10.0)), []);
         let drag = |phase, dx, dy| {
             Told::Dragged(Drag {
                 finger: FINGER,
@@ -715,14 +722,14 @@ mod tests {
             })
         };
         assert_eq!(
-            surface.take(moved(30.0, 10.0)),
+            surface.take(&moved(30.0, 10.0)),
             [drag(DragPhase::Began, 20.0, 0.0)]
         );
         assert_eq!(
-            surface.take(moved(30.0, 40.0)),
+            surface.take(&moved(30.0, 40.0)),
             [drag(DragPhase::Moved, 20.0, 30.0)]
         );
-        assert_eq!(surface.take(UP), [drag(DragPhase::Ended, 20.0, 30.0)]);
+        assert_eq!(surface.take(&UP), [drag(DragPhase::Ended, 20.0, 30.0)]);
     }
 
     #[test]
@@ -742,20 +749,20 @@ mod tests {
                 height: 100.0,
             })
         };
-        assert_eq!(surface.take(down(20.0, 20.0)), []);
-        surface.take(Input::Cancelled);
+        assert_eq!(surface.take(&down(20.0, 20.0)), []);
+        surface.take(&Input::Cancelled);
         assert_eq!(
-            surface.take(down(60.0, 20.0)),
+            surface.take(&down(60.0, 20.0)),
             [touch(Phase::Down, 10.0, 20.0)]
         );
         assert_eq!(
-            surface.take(moved(190.0, 120.0)),
+            surface.take(&moved(190.0, 120.0)),
             [touch(Phase::Moved, 140.0, 120.0)]
         );
-        assert_eq!(surface.take(UP), [touch(Phase::Up, 140.0, 120.0)]);
-        surface.take(down(60.0, 20.0));
+        assert_eq!(surface.take(&UP), [touch(Phase::Up, 140.0, 120.0)]);
+        surface.take(&down(60.0, 20.0));
         assert_eq!(
-            surface.take(Input::Cancelled),
+            surface.take(&Input::Cancelled),
             [touch(Phase::Cancelled, 10.0, 20.0)]
         );
     }

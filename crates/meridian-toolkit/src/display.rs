@@ -61,6 +61,7 @@ pub(crate) struct Shared {
     changed: RefCell<Vec<Box<dyn Fn()>>>,
     outputs_changed: RefCell<Vec<OutputsChanged>>,
     lost: Cell<bool>,
+    repeat: RefCell<Option<glib::Source>>,
 }
 
 pub(crate) struct Globals {
@@ -111,6 +112,7 @@ pub(crate) struct Heard {
     pub(crate) outputs_changed: bool,
     pub(crate) outputs: Outputs,
     pub(crate) pressed: Option<(WlSeat, u32)>,
+    pub(crate) keys: seat::Keys,
 }
 
 impl Display {
@@ -175,6 +177,7 @@ impl Display {
             changed: RefCell::default(),
             outputs_changed: RefCell::default(),
             lost: Cell::new(false),
+            repeat: RefCell::default(),
         }));
         // The outputs' names and sizes, before anything is put on them.
         display.roundtrip();
@@ -281,6 +284,63 @@ impl Display {
             }
         }
         self.flush();
+        self.repeat();
+        self.tell();
+    }
+
+    fn repeat(&self) {
+        let repeating = {
+            let mut heard = self.0.heard.borrow_mut();
+            if !std::mem::take(&mut heard.keys.rearm) {
+                return;
+            }
+            heard.keys.repeating.clone()
+        };
+        if let Some(source) = self.0.repeat.take() {
+            source.destroy();
+        }
+        let Some(repeating) = repeating else {
+            return;
+        };
+        let weak = glib::thread_guard::ThreadGuard::new(Rc::downgrade(&self.0));
+        let source = glib::timeout_source_new(
+            repeating.delay,
+            Some("key repeat"),
+            glib::Priority::DEFAULT,
+            move || {
+                if let Some(shared) = weak.get_ref().upgrade() {
+                    Self(shared).repeat_again(&repeating);
+                }
+                glib::ControlFlow::Break
+            },
+        );
+        source.attach(Some(&glib::MainContext::ref_thread_default()));
+        self.0.repeat.replace(Some(source));
+    }
+
+    fn repeat_again(&self, repeating: &seat::Repeating) {
+        let weak = glib::thread_guard::ThreadGuard::new(Rc::downgrade(&self.0));
+        let held = repeating.clone();
+        let source = glib::timeout_source_new(
+            repeating.every,
+            Some("key repeat"),
+            glib::Priority::DEFAULT,
+            move || {
+                let Some(shared) = weak.get_ref().upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                Self(shared).press_again(&held);
+                glib::ControlFlow::Continue
+            },
+        );
+        source.attach(Some(&glib::MainContext::ref_thread_default()));
+        // The delay's own source ends as it returns.
+        self.0.repeat.replace(Some(source));
+        self.press_again(repeating);
+    }
+
+    fn press_again(&self, repeating: &seat::Repeating) {
+        seat::repeat(&mut self.0.heard.borrow_mut(), repeating);
         self.tell();
     }
 

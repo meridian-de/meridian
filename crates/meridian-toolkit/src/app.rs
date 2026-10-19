@@ -15,7 +15,9 @@ use meridian_text::Typesetter;
 use crate::{
     display::Display,
     draw::{Drawing, Ids},
+    focus::Focus,
     input::Fingers,
+    seat::Input,
     surface::{
         Anchor, Bounds, LayerOptions, LayerSurface, Parent, Placement, PopupSurface, Room, Showing,
     },
@@ -186,6 +188,7 @@ struct Drawn {
     size: Option<(u32, u32)>,
     root: Option<NodeId>,
     fingers: Fingers,
+    focus: Focus,
     popups: Vec<Popup>,
 }
 
@@ -471,7 +474,13 @@ impl Drawn {
             root.settle(cookie, gone);
         }
         for input in surface.take_input() {
-            if let Some(long) = self.fingers.take(root, input, heard.now, heard.told) {
+            match &input {
+                Input::Focused(on) => self.focus.keyboard(*on),
+                Input::Key(keystroke) => self.focus.key(root, keystroke, heard.told),
+                &Input::Down { x, y, .. } => self.focus.pressed(root, x, y),
+                _ => {}
+            }
+            if let Some(long) = self.fingers.take(root, &input, heard.now, heard.told) {
                 heard.wakes.push(long);
             }
         }
@@ -516,6 +525,7 @@ impl Drawn {
         let (width, height) = on.size;
         root.allocate(on.content, typesetter);
         self.fingers.mark(root);
+        self.focus.mark(root);
         let mut edits = Vec::new();
         if self.size != Some(on.size) {
             edits.push(Edit::Size { width, height });
@@ -530,6 +540,7 @@ impl Drawn {
                 edits: &mut edits,
                 signals: [style.success.color, style.warning.color, style.error.color],
                 foreground: style.card.foreground,
+                focus_ring: style.focus_ring(),
             };
             for node in gone.drain(..) {
                 drawing.forget(node);

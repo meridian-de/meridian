@@ -1,28 +1,36 @@
-//! The pointer and fingers on the toolkit's surfaces, queued on the
-//! surface they are on.
+//! The pointer, fingers and keys on the toolkit's surfaces, queued on the
+//! surface they are on, or the one that has the keyboard.
 
 use std::{
     collections::HashMap,
+    os::{fd::OwnedFd, unix::fs::FileExt},
     sync::{Mutex, PoisonError},
+    time::Duration,
 };
 
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum,
     protocol::{
+        wl_keyboard::{self, KeyState, WlKeyboard},
         wl_pointer::{self, ButtonState, WlPointer},
         wl_seat::{self, Capability, WlSeat},
         wl_surface::WlSurface,
         wl_touch::{self, WlTouch},
     },
 };
+use xkbcommon::xkb;
 
-use crate::{display::Heard, surface::Shared, view::Finger};
+use crate::{
+    display::Heard,
+    surface::Shared,
+    view::{Finger, Keystroke, Modifiers},
+};
 
 pub(crate) const VERSIONS: std::ops::RangeInclusive<u32> = 3..=8;
 
 const BTN_LEFT: u32 = 0x110;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Input {
     Moved {
         by: Finger,
@@ -44,6 +52,8 @@ pub(crate) enum Input {
         dy: f32,
         notches: bool,
     },
+    Focused(bool),
+    Key(Keystroke),
 }
 
 fn queue(heard: &mut Heard, surface: &WlSurface, input: Input) {
@@ -60,6 +70,7 @@ fn queue(heard: &mut Heard, surface: &WlSurface, input: Input) {
 pub(crate) struct Devices {
     pointer: Option<WlPointer>,
     touch: Option<WlTouch>,
+    keyboard: Option<WlKeyboard>,
 }
 
 impl Dispatch<WlSeat, Mutex<Devices>> for Heard {
@@ -96,6 +107,12 @@ impl Dispatch<WlSeat, Mutex<Devices>> for Heard {
             };
             devices.touch = Some(seat.get_touch(handle, Mutex::new(touching)));
         } else if !touch && let Some(gone) = devices.touch.take() {
+            gone.release();
+        }
+        let keyboard = capabilities.contains(Capability::Keyboard);
+        if keyboard && devices.keyboard.is_none() {
+            devices.keyboard = Some(seat.get_keyboard(handle, ()));
+        } else if !keyboard && let Some(gone) = devices.keyboard.take() {
             gone.release();
         }
     }
@@ -300,4 +317,181 @@ impl Dispatch<WlTouch, Mutex<Touching>> for Heard {
             _ => {}
         }
     }
+}
+
+#[derive(Default)]
+pub(crate) struct Keys {
+    state: Option<xkb::State>,
+    focus: Option<WlSurface>,
+    rate: u32,
+    delay: Duration,
+    pub(crate) repeating: Option<Repeating>,
+    /// The key that repeats changed since the timer was last set.
+    pub(crate) rearm: bool,
+}
+
+#[derive(Clone)]
+pub(crate) struct Repeating {
+    pub(crate) surface: WlSurface,
+    pub(crate) keystroke: Keystroke,
+    code: xkb::Keycode,
+    pub(crate) delay: Duration,
+    pub(crate) every: Duration,
+}
+
+impl Keys {
+    fn stop_repeating(&mut self) {
+        if self.repeating.take().is_some() {
+            self.rearm = true;
+        }
+    }
+
+    fn modifiers(&self) -> Modifiers {
+        let Some(state) = &self.state else {
+            return Modifiers::default();
+        };
+        let on = |name: &str| state.mod_name_is_active(name, xkb::STATE_MODS_EFFECTIVE);
+        Modifiers {
+            shift: on(xkb::MOD_NAME_SHIFT),
+            control: on(xkb::MOD_NAME_CTRL),
+            alt: on(xkb::MOD_NAME_ALT),
+            logo: on(xkb::MOD_NAME_LOGO),
+        }
+    }
+
+    fn keystroke(&self, code: xkb::Keycode, pressed: bool) -> Option<Keystroke> {
+        let state = self.state.as_ref()?;
+        let text = state.key_get_utf8(code);
+        Some(Keystroke {
+            keysym: state.key_get_one_sym(code),
+            // Control characters, as Ctrl+A or Return make, type nothing.
+            text: if text.chars().any(char::is_control) {
+                String::new()
+            } else {
+                text
+            },
+            modifiers: self.modifiers(),
+            pressed,
+            repeat: false,
+        })
+    }
+}
+
+impl Dispatch<WlKeyboard, ()> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &WlKeyboard,
+        event: wl_keyboard::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_keyboard::Event::Keymap {
+                format: WEnum::Value(wl_keyboard::KeymapFormat::XkbV1),
+                fd,
+                size,
+            } => {
+                heard.keys.state =
+                    read_keymap(fd, size as usize).map(|keymap| xkb::State::new(&keymap));
+                heard.keys.stop_repeating();
+            }
+            wl_keyboard::Event::Enter { surface, .. } => {
+                heard.keys.focus = Some(surface.clone());
+                queue(heard, &surface, Input::Focused(true));
+            }
+            wl_keyboard::Event::Leave { surface, .. } => {
+                heard.keys.focus = None;
+                heard.keys.stop_repeating();
+                queue(heard, &surface, Input::Focused(false));
+            }
+            wl_keyboard::Event::Modifiers {
+                mods_depressed,
+                mods_latched,
+                mods_locked,
+                group,
+                ..
+            } => {
+                if let Some(state) = &mut heard.keys.state {
+                    state.update_mask(mods_depressed, mods_latched, mods_locked, 0, 0, group);
+                }
+            }
+            wl_keyboard::Event::RepeatInfo { rate, delay } => {
+                heard.keys.rate = u32::try_from(rate).unwrap_or(0);
+                heard.keys.delay = Duration::from_millis(u64::try_from(delay).unwrap_or(0));
+            }
+            wl_keyboard::Event::Key {
+                key,
+                state: WEnum::Value(state),
+                ..
+            } => {
+                // Evdev numbers keys 8 below xkb.
+                let code = xkb::Keycode::new(key + 8);
+                let pressed = state == KeyState::Pressed;
+                let (Some(surface), Some(keystroke)) = (
+                    heard.keys.focus.clone(),
+                    heard.keys.keystroke(code, pressed),
+                ) else {
+                    return;
+                };
+                let repeats = heard
+                    .keys
+                    .state
+                    .as_ref()
+                    .is_some_and(|state| state.get_keymap().key_repeats(code));
+                if pressed {
+                    heard.keys.stop_repeating();
+                    if repeats && heard.keys.rate > 0 {
+                        heard.keys.repeating = Some(Repeating {
+                            surface: surface.clone(),
+                            keystroke: Keystroke {
+                                repeat: true,
+                                ..keystroke.clone()
+                            },
+                            code,
+                            delay: heard.keys.delay,
+                            every: Duration::from_secs(1) / heard.keys.rate,
+                        });
+                        heard.keys.rearm = true;
+                    }
+                } else if heard
+                    .keys
+                    .repeating
+                    .as_ref()
+                    .is_some_and(|repeating| repeating.code == code)
+                {
+                    heard.keys.stop_repeating();
+                }
+                queue(heard, &surface, Input::Key(keystroke));
+            }
+            _ => {}
+        }
+    }
+}
+
+pub(crate) fn repeat(heard: &mut Heard, repeating: &Repeating) {
+    queue(
+        heard,
+        &repeating.surface,
+        Input::Key(repeating.keystroke.clone()),
+    );
+}
+
+fn read_keymap(fd: OwnedFd, size: usize) -> Option<xkb::Keymap> {
+    // Every client is handed the same file, and so its offset.
+    let mut text = vec![0; size];
+    if let Err(error) = std::fs::File::from(fd).read_exact_at(&mut text, 0) {
+        tracing::warn!("cannot read the keymap: {error}");
+        return None;
+    }
+    let text = String::from_utf8_lossy(&text)
+        .trim_end_matches('\0')
+        .to_owned();
+    let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+    xkb::Keymap::new_from_string(
+        &context,
+        text,
+        xkb::KEYMAP_FORMAT_TEXT_V1,
+        xkb::KEYMAP_COMPILE_NO_FLAGS,
+    )
 }

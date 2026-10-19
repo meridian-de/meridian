@@ -327,6 +327,12 @@ impl Style {
         0.06
     }
 
+    /// The ring inside the edge of the view with the keyboard's focus, as
+    /// libadwaita's focus ring: its color and width.
+    pub fn focus_ring(&self) -> (Color, f32) {
+        (alpha(self.accent.color, 0.5), 2.0)
+    }
+
     pub fn glass(&self, tier: Tier) -> Glass {
         let light = self.scheme == Scheme::Light;
         let background = match (tier, light) {

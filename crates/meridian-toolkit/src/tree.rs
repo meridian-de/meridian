@@ -209,6 +209,7 @@ pub(crate) struct Sent {
     pub(crate) glass: Option<(NodeId, NodeData)>,
     pub(crate) background: Option<(NodeId, NodeData)>,
     pub(crate) content: Vec<(NodeId, NodeData)>,
+    pub(crate) ring: Option<(NodeId, NodeData)>,
     pub(crate) children: Vec<NodeId>,
 }
 
@@ -216,6 +217,7 @@ pub(crate) struct Sent {
 pub(crate) struct Touched {
     pub(crate) hovered: bool,
     pub(crate) pressed: bool,
+    pub(crate) focused: bool,
 }
 
 pub(crate) struct Popover<M> {
