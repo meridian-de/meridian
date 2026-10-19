@@ -11,14 +11,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use meridian_kms::drm::buffer::DrmFourcc;
-
 use crate::{
     control::FrameNumbers,
     geometry::{Logical, Size},
     overview::{DARK_INK, WHITE_INK},
     render::shadow::SliceIds,
-    scene::{Id, Pixels},
+    scene::Id,
+    typeset::{Text, Typesetter},
 };
 
 const SPAN: Duration = Duration::from_secs(1);
@@ -80,9 +79,9 @@ pub struct Session {
 /// The numbers as text, in the style's ink, for the GPU to lay on a card.
 #[derive(Debug)]
 pub struct Panel {
-    pub text: Pixels,
-    /// Of the text.
-    pub size: Size<i32, Logical>,
+    pub text: Text,
+    /// Premultiplied.
+    pub ink: [f32; 4],
     pub ids: PanelIds,
 }
 
@@ -107,7 +106,10 @@ impl PanelIds {
 impl Panel {
     /// The card, its text inset.
     pub fn card_size(&self) -> Size<f64, Logical> {
-        self.size.to_f64() + Size::from((2.0 * PADDING, 2.0 * PADDING))
+        Size::from((
+            self.text.size.w.ceil() + 2.0 * PADDING,
+            self.text.size.h.ceil() + 2.0 * PADDING,
+        ))
     }
 }
 
@@ -173,7 +175,13 @@ impl Performance {
 
     /// Writes the numbers down again, now and then, while shown, dark on a
     /// light style.
-    pub fn write(&mut self, now: Instant, dark: bool, session: impl FnOnce() -> Session) {
+    pub fn write(
+        &mut self,
+        typesetter: &Typesetter,
+        now: Instant,
+        dark: bool,
+        session: impl FnOnce() -> Session,
+    ) {
         if !self.shown {
             self.panel = None;
             self.written = None;
@@ -192,7 +200,11 @@ impl Performance {
             .take()
             .map_or_else(PanelIds::new, |panel| panel.ids);
         let ink = if dark { WHITE_INK } else { DARK_INK };
-        self.panel = Some(draw_panel(&text, ink, ids));
+        self.panel = Some(Panel {
+            text: typesetter.set(&text, FONT, None),
+            ink,
+            ids,
+        });
     }
 
     /// The numbers over the last second.
@@ -288,39 +300,6 @@ fn describe(summary: &Summary, session: &Session) -> String {
         session.renderer
     );
     text
-}
-
-fn draw_panel(text: &str, [red, green, blue]: [f64; 3], ids: PanelIds) -> Panel {
-    let measure =
-        cairo::ImageSurface::create(cairo::Format::ARgb32, 1, 1).expect("a one pixel image");
-    let context = cairo::Context::new(&measure).expect("a context on an image");
-    let layout = pangocairo::functions::create_layout(&context);
-    pangocairo::functions::context_set_resolution(&layout.context(), 96.0);
-    layout.context_changed();
-    layout.set_font_description(Some(&pangocairo::pango::FontDescription::from_string(FONT)));
-    layout.set_text(text);
-    let (width, height) = layout.pixel_size();
-    let (width, height) = (width.max(1), height.max(1));
-    let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height)
-        .expect("a panel-sized image");
-    {
-        let cr = cairo::Context::new(&surface).expect("a context on an image");
-        pangocairo::functions::update_layout(&cr, &layout);
-        cr.set_source_rgba(red, green, blue, 1.0);
-        pangocairo::functions::show_layout(&cr, &layout);
-    }
-    surface.flush();
-    let data = surface.data().expect("the only reference to the image");
-    Panel {
-        text: Pixels::new(
-            data.to_vec(),
-            DrmFourcc::Argb8888 as u32,
-            (width, height),
-            1,
-        ),
-        size: (width, height).into(),
-        ids,
-    }
 }
 
 #[cfg(test)]

@@ -7,8 +7,8 @@ mod shapes;
 use std::{cell::RefCell, collections::HashSet, time::Instant};
 
 use meridian_canvas::{
-    Cap, Contrast as CanvasContrast, FillRule, Filter, Glass, Group, Icon, Image, Join, NodeData, NodeId,
-    Paint, Path, PathElement, Rect, Rectangle as Filled, Shadow, Stroke, Text, limits,
+    Cap, Contrast as CanvasContrast, FillRule, Filter, Glass, Group, Icon, Image, Join, NodeData,
+    NodeId, Paint, Path, PathElement, Rect, Rectangle as Filled, Shadow, Stroke, Text, limits,
 };
 use meridian_vulkan::{Renderer, Texture};
 use tiny_skia_path::{LineCap, LineJoin, PathBuilder, PathSegment, PathStroker, StrokeDash};
@@ -24,13 +24,13 @@ use super::{
     raster::{Outline, Rule, extent},
     rounded::{Radii, RoundedRect, shaped, unit_space},
     target::Target,
-    text::{PAGE, Placed as PlacedGlyph, RUN, Run},
+    text::{Run, drawn as glyphs_drawn, piece},
 };
 use crate::{
     canvas::{Canvas, image_of},
     geometry::{Buffer, Logical, Physical, Point, Rectangle, Scale},
     glass::Contrast,
-    renderer::programs::{box_shadow, glyphs, masked, palette, symbolic},
+    renderer::programs::{box_shadow, masked, palette, symbolic},
     scene::{Draw, Element, Id, Input, Sampled},
 };
 
@@ -397,14 +397,9 @@ impl Building<'_, '_> {
         };
         let color = premultiplied(text.color, painting);
         let mut runs = runs.borrow_mut();
-        let pieces = placed
-            .chunk_by(|one, other| one.page.same(&other.page))
-            .flat_map(|page| page.chunks(RUN));
-        let mut count = 0;
-        for piece in pieces {
-            drawn.push(glyph_run(run_id(&mut runs, count), piece, color));
-            count += 1;
-        }
+        let pieces = glyphs_drawn(&placed, color, &mut runs);
+        let mut count = pieces.len();
+        drawn.extend(pieces);
         for (at, glyph) in (0..).zip(&large) {
             let base = glyph.place.loc;
             let coverage = self.shapes.coverage(
@@ -419,7 +414,7 @@ impl Building<'_, '_> {
             );
             match coverage {
                 Ok(Some((texture, shown))) => {
-                    let element = run_id(&mut runs, count);
+                    let element = piece(&mut runs, count);
                     count += 1;
                     drawn.push(masked_by(element, texture, to_base(shown, base), color));
                 }
@@ -501,13 +496,6 @@ impl Building<'_, '_> {
 
 fn marker(id: Id, at: Point<i32, Physical>) -> OutputElement {
     Element::new(id, Rectangle::new(at, (0, 0).into()), Draw::Solid([0.0; 4]))
-}
-
-fn run_id(runs: &mut Vec<Id>, at: usize) -> Id {
-    while runs.len() <= at {
-        runs.push(Id::new());
-    }
-    runs[at]
 }
 
 fn from_base(
@@ -655,45 +643,6 @@ fn masked_by(
             &symbolic::Params { color },
             Input::Texture(sampled),
         ),
-    )
-}
-
-fn glyph_run(id: Id, glyphs: &[PlacedGlyph], color: [f32; 4]) -> OutputElement {
-    let geometry = glyphs
-        .iter()
-        .map(|glyph| glyph.place)
-        .reduce(Rectangle::merge)
-        .unwrap_or_default();
-    let mut places = [[0.0; 4]; RUN];
-    let mut sources = [[0.0; 4]; RUN];
-    for ((place, source), glyph) in places.iter_mut().zip(&mut sources).zip(glyphs) {
-        let from = glyph.place.loc - geometry.loc;
-        *place = [
-            from.x as f32,
-            from.y as f32,
-            glyph.place.size.w as f32,
-            glyph.place.size.h as f32,
-        ];
-        *source = [glyph.source.x as f32, glyph.source.y as f32, 0.0, 0.0];
-    }
-    let params = glyphs::Params {
-        color,
-        area: [geometry.size.w as f32, geometry.size.h as f32],
-        page: [PAGE as f32; 2],
-        count: glyphs.len() as f32,
-        places,
-        sources,
-    };
-    let sampled = Sampled {
-        image: glyphs[0].page.clone(),
-        src: Rectangle::from_size((f64::from(PAGE), f64::from(PAGE)).into()),
-        transform: crate::geometry::Transform::Normal,
-        content: None,
-    };
-    Element::new(
-        id,
-        geometry,
-        Draw::effect(&glyphs::SHADER, &params, Input::Texture(sampled)),
     )
 }
 
@@ -1149,70 +1098,5 @@ mod tests {
         // Below the spread, the corner grows by less, smoothly from none.
         let small = spread_radius(2.0, 8.0);
         assert!(small > 2.0 && small < 10.0, "{small}");
-    }
-
-    #[test]
-    fn a_glyph_is_drawn_from_where_it_is_in_its_page() {
-        use crate::render::raster::{Outline, Rasterizer, Rule, Shape};
-
-        let mut gpu = Gpu::any().expect("a GPU");
-        let page = renderer::texture_of(
-            &mut gpu.renderer,
-            meridian_kms::drm::buffer::DrmFourcc::R8,
-            (PAGE, PAGE),
-        )
-        .expect("a page");
-        // Nothing at the page's top left, all covered at (40, 40).
-        let mut square = Outline::default();
-        square.move_to(0.0, 0.0);
-        square.line_to(10.0, 0.0);
-        square.line_to(10.0, 10.0);
-        square.line_to(0.0, 10.0);
-        let lines = square.lines();
-        let shape = |lines| Shape {
-            lines,
-            size: Size::from((10, 10)),
-            rule: Rule::NonZero,
-        };
-        Rasterizer::default()
-            .rasterize(
-                &mut gpu.renderer,
-                &page,
-                &[
-                    (shape(&[]), Point::from((0, 0))),
-                    (shape(&lines), Point::from((40, 40))),
-                ],
-            )
-            .expect("rasterized");
-        let glyph = PlacedGlyph {
-            page,
-            source: Point::from((40, 40)),
-            place: Rectangle::new((20, 30).into(), (10, 10).into()),
-        };
-        let element = glyph_run(scene::Id::new(), &[glyph], [0.0, 0.0, 1.0, 1.0]);
-        let texture = renderer::texture(&mut gpu.renderer, SIZE).expect("a texture");
-        scene::draw_into(
-            &mut gpu.renderer,
-            &texture,
-            vec![element],
-            Size::from(SIZE),
-            Transform::Normal,
-            [0.0; 4],
-        )
-        .expect("drawn");
-        let image = renderer::read(
-            &mut gpu.renderer,
-            &texture,
-            Rectangle::new((20, 30).into(), (10, 10).into()),
-        )
-        .expect("read back");
-        assert!(
-            image
-                .pixels
-                .chunks_exact(4)
-                .all(|pixel| pixel == [0, 0, 255, 255]),
-            "{:?}",
-            &image.pixels[..8]
-        );
     }
 }

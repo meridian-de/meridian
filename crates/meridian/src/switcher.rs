@@ -15,7 +15,7 @@ use crate::{
     glass::{CardGlass, Glass},
     layers::usable_area,
     outputs::Output,
-    overview::{DARK_INK, Title, WHITE_INK, draw_title},
+    overview::{DARK_INK, Title, WHITE_INK, set_title},
     render::CardIds,
     scene::Id,
     seat::keyboard::{Keysym, ModifiersState},
@@ -244,7 +244,7 @@ impl State {
             .and_then(|&id| self.shell.window(id))
             .map(Window::title)
             .filter(|title| !title.is_empty())
-            .map(|title| draw_title(&title, &font, ink));
+            .map(|title| set_title(&self.shell.typesetter, &title, &font, ink));
         let quick = self.shell.desktop.animations.travel(Spring::QUICK);
         if let Some(switcher) = self.shell.switcher.as_mut() {
             switcher.title = title;

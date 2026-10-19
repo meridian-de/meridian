@@ -273,6 +273,8 @@ pub struct Shell {
     /// Black over everything, as the session starts, comes back or ends.
     pub curtain: Option<Curtain>,
     pub performance: Performance,
+    /// Sets the text of Meridian's own titles and cards.
+    pub typesetter: crate::typeset::Typesetter,
     pub screen_time: ScreenTime,
     pub window_sizes: WindowSizes,
     pub disk: crate::disk::Disk,
@@ -1153,12 +1155,14 @@ impl State {
         let dark = self.shell.desktop.look.dark;
         let (gpu, clients) = (self.backend.gpu(), &self.clients);
         let windows = self.shell.windows.len();
-        self.shell.performance.write(now, dark, || Session {
-            renderer: gpu.describe(),
-            up: now.saturating_duration_since(self.started),
-            windows,
-            clients: clients.load(Ordering::Relaxed),
-        });
+        self.shell
+            .performance
+            .write(&self.shell.typesetter, now, dark, || Session {
+                renderer: gpu.describe(),
+                up: now.saturating_duration_since(self.started),
+                windows,
+                clients: clients.load(Ordering::Relaxed),
+            });
         let started = Instant::now();
         self.backend.gpu_mut().cleanup();
         let changed = self.backend.render(&mut self.shell, now);

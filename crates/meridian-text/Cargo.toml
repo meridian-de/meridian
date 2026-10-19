@@ -1,0 +1,15 @@
+[package]
+name = "meridian-text"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Text shaped and laid out into glyph runs, with the session's fonts"
+repository.workspace = true
+publish = false
+
+[dependencies]
+parley.workspace = true
+
+[lints]
+workspace = true

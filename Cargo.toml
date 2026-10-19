@@ -46,9 +46,11 @@ meridian-media = { path = "crates/meridian-media" }
 meridian-motion = { path = "crates/meridian-motion" }
 meridian-tailscale = { path = "crates/meridian-tailscale" }
 meridian-testing = { path = "crates/meridian-testing" }
+meridian-text = { path = "crates/meridian-text" }
 meridian-typing = { path = "crates/meridian-typing" }
 meridian-vulkan = { path = "crates/meridian-vulkan" }
 meridian-watchdog = { path = "crates/meridian-watchdog" }
+parley = "0.12"
 pipewire = "0.10"
 png = "0.18"
 reis = "0.7"

@@ -1,0 +1,444 @@
+//! Text shaped and laid out with the session's fonts into runs of glyphs,
+//! each run one face at one size, for a renderer to draw.
+
+use std::borrow::Cow;
+
+use parley::{
+    FontContext, FontFamily, FontFamilyName, FontStyle, FontVariation, FontVariations, FontWeight,
+    FontWidth, GenericFamily, Layout, LayoutContext, PositionedLayoutItem, StyleProperty,
+    setting::Tag,
+};
+
+pub use parley::{FontData, fontique::Blob};
+
+const PIXELS_A_POINT: f32 = 96.0 / 72.0;
+
+/// What a line too long for its room ends in.
+const ELLIPSIS: &str = "\u{2026}";
+
+/// A font as a description names it: its families, the first that has a
+/// glyph drawing it, its style and its size.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Font {
+    families: Vec<FontFamilyName<'static>>,
+    weight: FontWeight,
+    style: FontStyle,
+    width: FontWidth,
+    size: f32,
+    variations: Vec<FontVariation>,
+}
+
+impl Font {
+    /// The font a description in the session's settings names, as
+    /// "Adwaita Sans Bold 11": families, style words, a size in points (or
+    /// pixels, ending in "px"), then axes as "@wght=650,wdth=90". What it
+    /// leaves out is the regular face at 10 points.
+    pub fn from_description(description: &str) -> Self {
+        let mut font = Self {
+            families: Vec::new(),
+            weight: FontWeight::NORMAL,
+            style: FontStyle::Normal,
+            width: FontWidth::NORMAL,
+            size: 10.0 * PIXELS_A_POINT,
+            variations: Vec::new(),
+        };
+        let mut words: Vec<&str> = description.split_whitespace().collect();
+        while let Some(word) = words.last() {
+            if let Some(axes) = word.strip_prefix('@') {
+                font.variations
+                    .extend(axes.split(',').filter_map(variation));
+            } else if !word.starts_with('#') {
+                break;
+            }
+            words.pop();
+        }
+        if let Some(size) = words.last().and_then(|word| size(word)) {
+            font.size = size;
+            words.pop();
+        }
+        while let Some(word) = words.last()
+            && font.style_word(word)
+        {
+            words.pop();
+        }
+        let families = words.join(" ");
+        font.families = families
+            .split(',')
+            .map(str::trim)
+            .filter(|family| !family.is_empty())
+            .map(family)
+            .collect();
+        font
+    }
+
+    /// The same font at `size` logical pixels.
+    #[must_use]
+    pub fn at(mut self, size: f32) -> Self {
+        self.size = size;
+        self
+    }
+
+    /// In logical pixels.
+    pub fn size(&self) -> f32 {
+        self.size
+    }
+
+    fn style_word(&mut self, word: &str) -> bool {
+        let word = word.replace('-', "").to_ascii_lowercase();
+        let weight = match word.as_str() {
+            "thin" => Some(FontWeight::THIN),
+            "ultralight" | "extralight" => Some(FontWeight::EXTRA_LIGHT),
+            "light" => Some(FontWeight::LIGHT),
+            "semilight" | "demilight" => Some(FontWeight::SEMI_LIGHT),
+            "book" => Some(FontWeight::new(380.0)),
+            "regular" => Some(FontWeight::NORMAL),
+            "medium" => Some(FontWeight::MEDIUM),
+            "semibold" | "demibold" => Some(FontWeight::SEMI_BOLD),
+            "bold" => Some(FontWeight::BOLD),
+            "ultrabold" | "extrabold" => Some(FontWeight::EXTRA_BOLD),
+            "heavy" | "black" => Some(FontWeight::BLACK),
+            "ultrablack" | "extrablack" => Some(FontWeight::EXTRA_BLACK),
+            _ => None,
+        };
+        let width = match word.as_str() {
+            "ultracondensed" => Some(FontWidth::ULTRA_CONDENSED),
+            "extracondensed" => Some(FontWidth::EXTRA_CONDENSED),
+            "condensed" => Some(FontWidth::CONDENSED),
+            "semicondensed" => Some(FontWidth::SEMI_CONDENSED),
+            "semiexpanded" => Some(FontWidth::SEMI_EXPANDED),
+            "expanded" => Some(FontWidth::EXPANDED),
+            "extraexpanded" => Some(FontWidth::EXTRA_EXPANDED),
+            "ultraexpanded" => Some(FontWidth::ULTRA_EXPANDED),
+            _ => None,
+        };
+        let style = match word.as_str() {
+            "roman" => Some(FontStyle::Normal),
+            "italic" => Some(FontStyle::Italic),
+            "oblique" => Some(FontStyle::Oblique(None)),
+            _ => None,
+        };
+        if let Some(weight) = weight {
+            self.weight = weight;
+        } else if let Some(width) = width {
+            self.width = width;
+        } else if let Some(style) = style {
+            self.style = style;
+        } else {
+            // Words for small capitals and for which way text is turned
+            // are taken but change nothing drawn here.
+            return matches!(
+                word.as_str(),
+                "normal"
+                    | "smallcaps"
+                    | "allsmallcaps"
+                    | "petitecaps"
+                    | "allpetitecaps"
+                    | "unicase"
+                    | "titlecaps"
+                    | "notrotated"
+                    | "south"
+                    | "upsidedown"
+                    | "north"
+                    | "rotatedleft"
+                    | "east"
+                    | "rotatedright"
+                    | "west"
+            );
+        }
+        true
+    }
+}
+
+fn size(word: &str) -> Option<f32> {
+    let (number, scale) = match word.strip_suffix("px") {
+        Some(pixels) => (pixels, 1.0),
+        None => (word, PIXELS_A_POINT),
+    };
+    let size: f32 = number.parse().ok()?;
+    (size.is_finite() && size > 0.0).then_some(size * scale)
+}
+
+fn variation(axis: &str) -> Option<FontVariation> {
+    let (tag, value) = axis.split_once('=')?;
+    let tag: [u8; 4] = tag.as_bytes().try_into().ok()?;
+    let value: f32 = value.parse().ok()?;
+    value
+        .is_finite()
+        .then(|| FontVariation::new(Tag::new(&tag), value))
+}
+
+fn family(name: &str) -> FontFamilyName<'static> {
+    let generic = match name.to_ascii_lowercase().as_str() {
+        "sans" | "sans-serif" => Some(GenericFamily::SansSerif),
+        "serif" => Some(GenericFamily::Serif),
+        "monospace" | "mono" => Some(GenericFamily::Monospace),
+        "system-ui" => Some(GenericFamily::SystemUi),
+        "cursive" => Some(GenericFamily::Cursive),
+        "fantasy" => Some(GenericFamily::Fantasy),
+        "emoji" => Some(GenericFamily::Emoji),
+        _ => None,
+    };
+    generic.map_or_else(
+        || FontFamilyName::Named(Cow::Owned(name.to_owned())),
+        FontFamilyName::Generic,
+    )
+}
+
+/// Glyphs of one face at one size, at a point in its variation space.
+#[derive(Debug, Clone)]
+pub struct Run {
+    pub font: FontData,
+    /// The face's variation coordinates, normalized, as 2.14 fixed.
+    pub coords: Vec<i16>,
+    /// In logical pixels.
+    pub size: f32,
+    pub glyphs: Vec<Glyph>,
+}
+
+/// A glyph and where its pen is, its baseline down from the top of the
+/// text, in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Glyph {
+    pub id: u32,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// Text set: how much room it takes, in logical pixels, and its glyphs.
+#[derive(Debug, Clone, Default)]
+pub struct Set {
+    pub width: f32,
+    pub height: f32,
+    pub runs: Vec<Run>,
+}
+
+/// Sets text in the session's fonts, found through its font
+/// configuration, falling back to whichever has a character the font asked
+/// for lacks.
+pub struct Typesetter {
+    fonts: FontContext,
+    layouts: LayoutContext<()>,
+}
+
+impl std::fmt::Debug for Typesetter {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Typesetter").finish_non_exhaustive()
+    }
+}
+
+impl Default for Typesetter {
+    fn default() -> Self {
+        Self {
+            fonts: FontContext::new(),
+            layouts: LayoutContext::new(),
+        }
+    }
+}
+
+impl Typesetter {
+    /// `text` in `font`, a line for each of its lines, none wrapped: a
+    /// line wider than `width` is cut at the end and ends in an ellipsis.
+    pub fn set(&mut self, text: &str, font: &Font, width: Option<f32>) -> Set {
+        let mut set = Set::default();
+        for line in text.split('\n') {
+            let laid = match width {
+                Some(width) => self.fitted(line, font, width),
+                None => self.lay_out(line, font),
+            };
+            let top = set.height;
+            set.width = set.width.max(laid.width());
+            set.height += laid.height();
+            runs(&laid, top, &mut set.runs);
+        }
+        set
+    }
+
+    fn fitted(&mut self, line: &str, font: &Font, width: f32) -> Layout<()> {
+        let whole = self.lay_out(line, font);
+        if whole.width() <= width {
+            return whole;
+        }
+        let mut cuts: Vec<usize> = whole
+            .lines()
+            .flat_map(|laid| laid.runs().collect::<Vec<_>>())
+            .flat_map(|run| {
+                run.clusters()
+                    .map(|cluster| cluster.text_range().start)
+                    .collect::<Vec<_>>()
+            })
+            .filter(|&at| at > 0)
+            .collect();
+        cuts.sort_unstable();
+        cuts.dedup();
+        let cut = |typesetter: &mut Self, at: usize| {
+            let kept = format!("{}{ELLIPSIS}", line[..at].trim_end());
+            typesetter.lay_out(&kept, font)
+        };
+        // The longest cut that fits, found by halving: a longer cut is
+        // never narrower.
+        let (mut fits, mut over) = (0, cuts.len());
+        while fits < over {
+            let middle = (fits + over).div_ceil(2);
+            if cut(self, cuts[middle - 1]).width() <= width {
+                fits = middle;
+            } else {
+                over = middle - 1;
+            }
+        }
+        cut(self, if fits == 0 { 0 } else { cuts[fits - 1] })
+    }
+
+    fn lay_out(&mut self, line: &str, font: &Font) -> Layout<()> {
+        let mut builder = self
+            .layouts
+            .ranged_builder(&mut self.fonts, line, 1.0, true);
+        builder.push_default(StyleProperty::FontFamily(FontFamily::List(Cow::Borrowed(
+            &font.families,
+        ))));
+        builder.push_default(StyleProperty::FontSize(font.size));
+        builder.push_default(StyleProperty::FontWeight(font.weight));
+        builder.push_default(StyleProperty::FontStyle(font.style));
+        builder.push_default(StyleProperty::FontWidth(font.width));
+        builder.push_default(StyleProperty::FontVariations(FontVariations::List(
+            Cow::Borrowed(&font.variations),
+        )));
+        let mut layout = builder.build(line);
+        layout.break_all_lines(None);
+        layout
+    }
+}
+
+fn runs(layout: &Layout<()>, top: f32, into: &mut Vec<Run>) {
+    for line in layout.lines() {
+        for item in line.items() {
+            let PositionedLayoutItem::GlyphRun(glyphs) = item else {
+                continue;
+            };
+            let run = glyphs.run();
+            into.push(Run {
+                font: run.font().clone(),
+                coords: run
+                    .normalized_coords()
+                    .iter()
+                    .map(|coord| coord.to_bits())
+                    .collect(),
+                size: run.font_size(),
+                glyphs: glyphs
+                    .positioned_glyphs()
+                    .map(|glyph| Glyph {
+                        id: glyph.id,
+                        x: glyph.x,
+                        y: top + glyph.y,
+                    })
+                    .collect(),
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_description_names_families_style_and_size() {
+        let font = Font::from_description("Adwaita Sans Semi-Bold Italic 11");
+        assert_eq!(
+            font.families,
+            [FontFamilyName::Named("Adwaita Sans".into())]
+        );
+        assert_eq!(font.weight, FontWeight::SEMI_BOLD);
+        assert_eq!(font.style, FontStyle::Italic);
+        assert!((font.size - 11.0 * 96.0 / 72.0).abs() < 1e-4);
+
+        let font = Font::from_description("Cantarell, monospace Condensed 14px @wght=650");
+        assert_eq!(
+            font.families,
+            [
+                FontFamilyName::Named("Cantarell".into()),
+                FontFamilyName::Generic(GenericFamily::Monospace)
+            ]
+        );
+        assert_eq!(font.width, FontWidth::CONDENSED);
+        assert!((font.size - 14.0).abs() < 1e-4);
+        assert_eq!(
+            font.variations,
+            [FontVariation::new(Tag::new(b"wght"), 650.0)]
+        );
+    }
+
+    #[test]
+    fn a_description_leaving_things_out_is_the_regular_face_at_ten_points() {
+        let font = Font::from_description("Sans");
+        assert_eq!(
+            font.families,
+            [FontFamilyName::Generic(GenericFamily::SansSerif)]
+        );
+        assert_eq!(font.weight, FontWeight::NORMAL);
+        assert!((font.size - 10.0 * 96.0 / 72.0).abs() < 1e-4);
+        assert!(Font::from_description("").families.is_empty());
+        // A family whose name ends in a style word keeps the rest.
+        let font = Font::from_description("Noto Sans Bold");
+        assert_eq!(font.families, [FontFamilyName::Named("Noto Sans".into())]);
+        assert_eq!(font.weight, FontWeight::BOLD);
+    }
+
+    fn sans() -> Font {
+        Font::from_description("Sans 11")
+    }
+
+    #[test]
+    fn text_is_set_as_glyphs_along_its_baseline() {
+        let set = Typesetter::default().set("Meridian", &sans(), None);
+        let glyphs: Vec<Glyph> = set.runs.iter().flat_map(|run| run.glyphs.clone()).collect();
+        assert_eq!(glyphs.len(), 8);
+        assert!(glyphs.windows(2).all(|pair| pair[1].x > pair[0].x));
+        assert!(
+            glyphs
+                .iter()
+                .all(|glyph| (glyph.y - glyphs[0].y).abs() < 1e-4)
+        );
+        assert!(glyphs[0].y > 0.0 && glyphs[0].y < set.height);
+        assert!(set.width > 0.0);
+    }
+
+    #[test]
+    fn each_line_of_text_goes_under_the_last() {
+        let mut typesetter = Typesetter::default();
+        let one = typesetter.set("one", &sans(), None);
+        let two = typesetter.set("one\ntwo", &sans(), None);
+        assert!((two.height - 2.0 * one.height).abs() < 1e-3);
+        let baselines: Vec<f32> = two.runs.iter().map(|run| run.glyphs[0].y).collect();
+        assert!((baselines[1] - baselines[0] - one.height).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_line_too_wide_is_cut_and_ends_in_an_ellipsis() {
+        let mut typesetter = Typesetter::default();
+        let text = "A title much too long for the room it is given";
+        let whole = typesetter.set(text, &sans(), None);
+        let room = whole.width / 2.0;
+        let cut = typesetter.set(text, &sans(), Some(room));
+        assert!(cut.width <= room, "{} over {room}", cut.width);
+        let kept: usize = cut.runs.iter().map(|run| run.glyphs.len()).sum::<usize>() - 1;
+        let longer = (kept + 1..=text.len())
+            .map(|end| text[..end].trim_end())
+            .find(|longer| longer.len() > kept)
+            .expect("more of the text");
+        let over = typesetter.set(&format!("{longer}{ELLIPSIS}"), &sans(), None);
+        assert!(over.width > room, "{longer:?} fits too");
+        let ellipsis = typesetter.set(ELLIPSIS, &sans(), None);
+        let last = cut.runs.last().and_then(|run| run.glyphs.last());
+        let ends = ellipsis.runs[0].glyphs[0].id;
+        assert_eq!(last.map(|glyph| glyph.id), Some(ends));
+
+        let fits = typesetter.set(text, &sans(), Some(whole.width));
+        assert!(
+            (fits.width - whole.width).abs() < 1e-4,
+            "left whole where it fits"
+        );
+        let none = typesetter.set(text, &sans(), Some(1.0));
+        let glyphs: usize = none.runs.iter().map(|run| run.glyphs.len()).sum();
+        assert_eq!(glyphs, 1, "the ellipsis alone");
+    }
+}

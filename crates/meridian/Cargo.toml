@@ -35,8 +35,8 @@ meridian-displays.workspace = true
 meridian-dmem.workspace = true
 meridian-kms.workspace = true
 meridian-motion.workspace = true
+meridian-text.workspace = true
 meridian-vulkan.workspace = true
-pangocairo = "0.22"
 png.workspace = true
 regex = "1.13"
 reis = { workspace = true, features = ["calloop"] }

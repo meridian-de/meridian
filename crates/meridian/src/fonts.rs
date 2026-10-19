@@ -1,6 +1,7 @@
 //! Fonts clients draw text in: each file opened only from the session's
 //! font directories and read away from the loop, one face kept for all who
-//! ask for the same file, face and variations.
+//! ask for the same file, face and variations. Faces of the text Meridian
+//! sets itself share the bytes its typesetter read.
 
 use std::{
     collections::HashMap,
@@ -15,7 +16,12 @@ use std::{
 };
 
 use calloop::{LoopHandle, channel};
-use skrifa::{FontRef, MetadataProvider, instance::Location, raw::types::Tag};
+use meridian_text::{Blob, FontData};
+use skrifa::{
+    FontRef, MetadataProvider,
+    instance::{Location, NormalizedCoord},
+    raw::types::Tag,
+};
 
 use crate::state::State;
 
@@ -29,7 +35,7 @@ static FACES: AtomicU64 = AtomicU64::new(1);
 pub struct Face {
     /// Unique among the faces Meridian has open, for what is kept of each.
     pub id: u64,
-    data: Arc<[u8]>,
+    data: Blob<u8>,
     index: u32,
     location: Location,
 }
@@ -47,12 +53,28 @@ impl std::fmt::Debug for Face {
 impl Face {
     /// The face to read glyphs from.
     pub fn font(&self) -> FontRef<'_> {
-        FontRef::from_index(&self.data, self.index)
+        FontRef::from_index(self.data.data(), self.index)
             .unwrap_or_else(|_| unreachable!("checked as it was opened"))
     }
 
     pub fn location(&self) -> &Location {
         &self.location
+    }
+
+    /// The face of `font` at `coords`, normalized as 2.14 fixed; none when
+    /// its data has no such face.
+    pub fn of(font: &FontData, coords: &[i16]) -> Option<Self> {
+        FontRef::from_index(font.data.data(), font.index).ok()?;
+        let mut location = Location::new(coords.len());
+        for (to, &from) in location.coords_mut().iter_mut().zip(coords) {
+            *to = NormalizedCoord::from_bits(from);
+        }
+        Some(Self {
+            id: FACES.fetch_add(1, Ordering::Relaxed),
+            data: font.data.clone(),
+            index: font.index,
+            location,
+        })
     }
 }
 
@@ -73,13 +95,13 @@ pub type Then = Box<dyn FnOnce(&mut State, Opened)>;
 
 struct Read {
     path: PathBuf,
-    file: Result<(PathBuf, Arc<[u8]>), String>,
+    file: Result<(PathBuf, Arc<Vec<u8>>), String>,
 }
 
 /// The font files and faces open, and where they may be read from.
 pub struct Fonts {
     directories: Arc<[PathBuf]>,
-    files: HashMap<PathBuf, Weak<[u8]>>,
+    files: HashMap<PathBuf, Weak<Vec<u8>>>,
     faces: HashMap<Asked, Weak<Face>>,
     waiting: HashMap<PathBuf, Vec<(Asked, Then)>>,
     reads: channel::Sender<Read>,
@@ -161,7 +183,7 @@ impl Fonts {
         Ok(())
     }
 
-    fn face(&mut self, asked: Asked, file: Result<(PathBuf, Arc<[u8]>), String>) -> Opened {
+    fn face(&mut self, asked: Asked, file: Result<(PathBuf, Arc<Vec<u8>>), String>) -> Opened {
         let (path, data) = file?;
         self.faces.retain(|_, face| face.strong_count() > 0);
         self.files.retain(|_, file| file.strong_count() > 0);
@@ -190,7 +212,7 @@ impl Fonts {
         );
         let face = Arc::new(Face {
             id: FACES.fetch_add(1, Ordering::Relaxed),
-            data,
+            data: Blob::new(data),
             index: asked.index,
             location,
         });
@@ -200,7 +222,7 @@ impl Fonts {
     }
 }
 
-fn read(path: &Path, directories: &[PathBuf]) -> Result<(PathBuf, Arc<[u8]>), String> {
+fn read(path: &Path, directories: &[PathBuf]) -> Result<(PathBuf, Arc<Vec<u8>>), String> {
     let failed = |error: std::io::Error| format!("{}: {error}", path.display());
     if !path.is_absolute() {
         return Err(format!("{} is not an absolute path", path.display()));
@@ -226,7 +248,7 @@ fn read(path: &Path, directories: &[PathBuf]) -> Result<(PathBuf, Arc<[u8]>), St
         ));
     }
     let data = fs::read(&canonical).map_err(failed)?;
-    Ok((canonical, data.into()))
+    Ok((canonical, Arc::new(data)))
 }
 
 /// Where the session's fonts are: `~/.fonts`, and `fonts` in each of the
@@ -320,7 +342,7 @@ mod tests {
 
         let (path, data) = read(&fonts.join("in.ttf"), &directories).expect("the file in it");
         assert_eq!(
-            (path, &*data),
+            (path, data.as_slice()),
             (directories[0].join("in.ttf"), &b"font"[..])
         );
         for refused in [

@@ -16,6 +16,7 @@ use crate::{
     settings::Look,
     shell::output_area,
     state::Shell,
+    typeset::Typesetter,
     window::{Window, WindowId},
     workspaces::WorkspaceId,
 };
@@ -38,7 +39,7 @@ impl Snapshot {
     pub fn take(
         renderer: &mut Renderer,
         assets: &Assets,
-        look: &Look,
+        look: (&Look, &Typesetter),
         window: &mut Window,
         blocked: bool,
         scale: f64,
@@ -54,7 +55,7 @@ impl Snapshot {
         };
         let mut painter = Painter::new(renderer, assets, look, &Target::SDR, place, Instant::now());
         painter.window(window, pose, f32::from(u8::from(blocked)));
-        let elements = painter.elements;
+        let elements = painter.finished();
         Ok(Self {
             id: Id::new(),
             texture: draw(renderer, size, elements)?,
@@ -185,7 +186,7 @@ fn draw(
 pub fn picture(
     renderer: &mut Renderer,
     assets: &Assets,
-    look: &Look,
+    look: (&Look, &Typesetter),
     window: &mut Window,
     blocked: bool,
     size: Size<i32, Logical>,
@@ -203,7 +204,7 @@ pub fn picture(
     };
     let mut painter = Painter::new(renderer, assets, look, &Target::SDR, place, Instant::now());
     painter.window(window, pose, f32::from(u8::from(blocked)));
-    let elements = painter.elements;
+    let elements = painter.finished();
     let size: Size<i32, Physical> = (size.w, size.h).into();
     scene::draw_into(renderer, target, elements, size, Transform::Normal, CLEAR)?;
     Ok(())
@@ -246,7 +247,7 @@ pub fn workspace(
         scale,
         area: None,
     };
-    let look = &shell.desktop.look;
+    let look = (&shell.desktop.look, &shell.typesetter);
     let mut painter = Painter::new(renderer, assets, look, &Target::SDR, place, Instant::now());
     for (window, blocked) in shell.windows.iter_mut().zip(blocked).rev() {
         if shell.workspaces.holds(window, workspace)
@@ -259,7 +260,7 @@ pub fn workspace(
         }
     }
     painter.wallpaper(output, shell, bounds);
-    let elements = painter.elements;
+    let elements = painter.finished();
     scene::draw_into(renderer, target, elements, size, Transform::Normal, CLEAR)?;
     Ok(())
 }

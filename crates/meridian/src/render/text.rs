@@ -14,10 +14,15 @@ use skrifa::{
     },
 };
 
-use super::raster::{Outline, Rasterizer, Rule, Shape, extent};
+use super::{
+    OutputElement,
+    raster::{Outline, Rasterizer, Rule, Shape, extent},
+};
 use crate::{
     fonts::Face,
-    geometry::{Physical, Point, Rectangle, Size},
+    geometry::{Physical, Point, Rectangle, Size, Transform},
+    renderer::programs::glyphs,
+    scene::{Draw, Element, Id, Input, Sampled},
     settings::Hinting,
 };
 
@@ -505,10 +510,68 @@ impl OutlinePen for Pen {
     }
 }
 
+/// Glyphs placed, drawn [`RUN`] of a page to an element in `color`,
+/// premultiplied: the `n`th element is the one `pieces` keeps `n`th.
+pub fn drawn(placed: &[Placed], color: [f32; 4], pieces: &mut Vec<Id>) -> Vec<OutputElement> {
+    placed
+        .chunk_by(|one, other| one.page.same(&other.page))
+        .flat_map(|page| page.chunks(RUN))
+        .enumerate()
+        .map(|(at, glyphs)| glyph_run(piece(pieces, at), glyphs, color))
+        .collect()
+}
+
+/// The element a text keeps for its `at`th piece.
+pub fn piece(pieces: &mut Vec<Id>, at: usize) -> Id {
+    while pieces.len() <= at {
+        pieces.push(Id::new());
+    }
+    pieces[at]
+}
+
+fn glyph_run(id: Id, glyphs: &[Placed], color: [f32; 4]) -> OutputElement {
+    let geometry = glyphs
+        .iter()
+        .map(|glyph| glyph.place)
+        .reduce(Rectangle::merge)
+        .unwrap_or_default();
+    let mut places = [[0.0; 4]; RUN];
+    let mut sources = [[0.0; 4]; RUN];
+    for ((place, source), glyph) in places.iter_mut().zip(&mut sources).zip(glyphs) {
+        let from = glyph.place.loc - geometry.loc;
+        *place = [
+            from.x as f32,
+            from.y as f32,
+            glyph.place.size.w as f32,
+            glyph.place.size.h as f32,
+        ];
+        *source = [glyph.source.x as f32, glyph.source.y as f32, 0.0, 0.0];
+    }
+    let params = glyphs::Params {
+        color,
+        area: [geometry.size.w as f32, geometry.size.h as f32],
+        page: [PAGE as f32; 2],
+        count: glyphs.len() as f32,
+        places,
+        sources,
+    };
+    let sampled = Sampled {
+        image: glyphs[0].page.clone(),
+        src: Rectangle::from_size((f64::from(PAGE), f64::from(PAGE)).into()),
+        transform: Transform::Normal,
+        content: None,
+    };
+    Element::new(
+        id,
+        geometry,
+        Draw::effect(&glyphs::SHADER, &params, Input::Texture(sampled)),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::gpu::Gpu;
+    use crate::{backend::gpu::Gpu, renderer, scene};
 
     fn page() -> Page {
         let mut gpu = Gpu::any().expect("a GPU");
@@ -601,5 +664,64 @@ mod tests {
         assert_eq!(glyphs.0.borrow().pages.len(), 1);
         glyphs.prepare(Hinting::None);
         assert!(glyphs.0.borrow().pages.is_empty());
+    }
+
+    #[test]
+    fn a_glyph_is_drawn_from_where_it_is_in_its_page() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let page =
+            renderer::texture_of(&mut gpu.renderer, DrmFourcc::R8, (PAGE, PAGE)).expect("a page");
+        // Nothing at the page's top left, all covered at (40, 40).
+        let mut square = Outline::default();
+        square.move_to(0.0, 0.0);
+        square.line_to(10.0, 0.0);
+        square.line_to(10.0, 10.0);
+        square.line_to(0.0, 10.0);
+        let lines = square.lines();
+        let shape = |lines| Shape {
+            lines,
+            size: Size::from((10, 10)),
+            rule: Rule::NonZero,
+        };
+        Rasterizer::default()
+            .rasterize(
+                &mut gpu.renderer,
+                &page,
+                &[
+                    (shape(&[]), Point::from((0, 0))),
+                    (shape(&lines), Point::from((40, 40))),
+                ],
+            )
+            .expect("rasterized");
+        let glyph = Placed {
+            page,
+            source: Point::from((40, 40)),
+            place: Rectangle::new((20, 30).into(), (10, 10).into()),
+        };
+        let element = drawn(&[glyph], [0.0, 0.0, 1.0, 1.0], &mut Vec::new()).remove(0);
+        let texture = renderer::texture(&mut gpu.renderer, (64, 64)).expect("a texture");
+        scene::draw_into(
+            &mut gpu.renderer,
+            &texture,
+            vec![element],
+            Size::from((64, 64)),
+            Transform::Normal,
+            [0.0; 4],
+        )
+        .expect("drawn");
+        let image = renderer::read(
+            &mut gpu.renderer,
+            &texture,
+            Rectangle::new((20, 30).into(), (10, 10).into()),
+        )
+        .expect("read back");
+        assert!(
+            image
+                .pixels
+                .chunks_exact(4)
+                .all(|pixel| pixel == [0, 0, 255, 255]),
+            "{:?}",
+            &image.pixels[..8]
+        );
     }
 }

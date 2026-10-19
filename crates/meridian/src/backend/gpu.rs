@@ -216,7 +216,7 @@ impl Gpu {
         Snapshot::take(
             &mut self.renderer,
             &self.assets,
-            &shell.desktop.look,
+            (&shell.desktop.look, &shell.typesetter),
             window,
             blocked,
             scale,
@@ -287,7 +287,7 @@ impl Gpu {
         snapshot::picture(
             &mut self.renderer,
             &self.assets,
-            &shell.desktop.look,
+            (&shell.desktop.look, &shell.typesetter),
             window,
             blocked,
             size,
@@ -379,7 +379,7 @@ impl Gpu {
         let snapshot = Snapshot::take(
             &mut self.renderer,
             &self.assets,
-            &shell.desktop.look,
+            (&shell.desktop.look, &shell.typesetter),
             window,
             false,
             scale,

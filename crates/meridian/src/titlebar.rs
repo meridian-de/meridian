@@ -1,12 +1,10 @@
 //! The header bar Meridian draws over windows it decorates, after libadwaita's:
 //! how it is laid out and painted, and where its buttons are.
 
-use meridian_kms::drm::buffer::DrmFourcc;
-
 use crate::{
-    geometry::{Logical, Point, Rectangle, Size},
-    scene::Pixels,
+    geometry::{Logical, Point, Rectangle},
     settings::{Look, WindowButton},
+    typeset::{Text, Typesetter, one_line},
 };
 
 pub const HEIGHT: i32 = 40;
@@ -96,27 +94,27 @@ pub struct Paint {
     pub discs: [f32; 3],
 }
 
-/// The title, laid out and drawn, and where on the bar it goes.
+/// The title, set, and where on the bar its top left goes.
 #[derive(Debug)]
 pub struct Title {
-    pub buffer: Pixels,
+    pub text: Text,
     pub at: Point<f64, Logical>,
-    pub size: Size<f64, Logical>,
 }
+
+/// A title shown: its color, premultiplied, and how much of it shows.
+pub type Shown<'a> = (&'a Title, [f32; 4], f32);
 
 #[derive(Debug, Clone, PartialEq)]
 struct Written {
     text: String,
     font: String,
-    color: [f32; 4],
     width: f64,
-    scale: i32,
 }
 
-/// A window's titlebar: its title, drawn again only when it changes.
+/// A window's titlebar: its title, set again only when it changes.
 #[derive(Debug, Default)]
 pub struct Titlebar {
-    title: Option<(Written, Option<Title>)>,
+    title: Option<(Written, Title)>,
 }
 
 impl Titlebar {
@@ -133,14 +131,15 @@ impl Titlebar {
         (side(look.buttons.left.len()) + side(look.buttons.right.len()) + 2.0 * TITLE_MARGIN) as i32
     }
 
-    /// How the bar is painted, and its title at `scale` with how much of
-    /// it shows, if it has one with room for it.
+    /// How the bar is painted, and its title with its color,
+    /// premultiplied, and how much of it shows, if it has one with room for
+    /// it.
     pub fn draw(
         &mut self,
         look: &Look,
         content: &Content,
-        scale: i32,
-    ) -> (Paint, Option<(&Title, f32)>) {
+        typesetter: &Typesetter,
+    ) -> (Paint, Option<Shown<'_>>) {
         let (backdrop, active) = if look.dark {
             (&DARK_BACKDROP, &DARK)
         } else {
@@ -187,29 +186,24 @@ impl Titlebar {
             self.title = None;
             return (paint, None);
         }
-        // Written whole and shown in part, so that it is not written
-        // again for every step of the focus changing.
         let written = Written {
             text: content.title.clone(),
             font: look.title_font.clone(),
-            color: foreground.premultiplied(1.0),
             width: 2.0 * half,
-            scale,
         };
-        if self
-            .title
-            .as_ref()
-            .is_none_or(|(drawn, _)| *drawn != written)
-        {
-            let title = write(&written, (width / 2.0 - half, f64::from(HEIGHT) / 2.0));
+        if self.title.as_ref().is_none_or(|(set, _)| *set != written) {
+            let title = write(
+                typesetter,
+                &written,
+                (width / 2.0 - half, f64::from(HEIGHT) / 2.0),
+            );
             self.title = Some((written, title));
         }
         (
             paint,
             self.title
                 .as_ref()
-                .and_then(|(_, title)| title.as_ref())
-                .map(|title| (title, content_alpha)),
+                .map(|(_, title)| (title, foreground.premultiplied(1.0), content_alpha)),
         )
     }
 
@@ -264,58 +258,13 @@ fn slots(look: &Look, width: i32) -> Vec<(WindowButton, f64)> {
     slots
 }
 
-fn write(written: &Written, (left, middle): (f64, f64)) -> Option<Title> {
-    let layout = |context: &cairo::Context| {
-        let layout = pangocairo::functions::create_layout(context);
-        pangocairo::functions::context_set_resolution(&layout.context(), 96.0);
-        layout.context_changed();
-        layout.set_font_description(Some(&pangocairo::pango::FontDescription::from_string(
-            &written.font,
-        )));
-        layout.set_text(&written.text);
-        layout.set_single_paragraph_mode(true);
-        layout.set_ellipsize(pangocairo::pango::EllipsizeMode::End);
-        layout.set_width((written.width * f64::from(pangocairo::pango::SCALE)) as i32);
-        layout.set_alignment(pangocairo::pango::Alignment::Center);
-        layout
-    };
-    let measure =
-        cairo::ImageSurface::create(cairo::Format::ARgb32, 1, 1).expect("a one pixel image");
-    let (_, height) =
-        layout(&cairo::Context::new(&measure).expect("a context on an image")).pixel_size();
-    let scale = written.scale.max(1);
-    let exact = Point::<f64, Logical>::from((left, middle - f64::from(height) / 2.0));
-    let at = Point::from((exact.x.floor(), exact.y.floor()));
-    let shift = exact - at;
-    let width = (written.width + shift.x).ceil() as i32;
-    let height = (f64::from(height.max(1)) + shift.y).ceil() as i32;
-    let mut surface =
-        cairo::ImageSurface::create(cairo::Format::ARgb32, width * scale, height * scale).ok()?;
-    {
-        let context = cairo::Context::new(&surface).expect("a context on an image");
-        context.scale(f64::from(scale), f64::from(scale));
-        context.translate(shift.x, shift.y);
-        let laid_out = layout(&context);
-        let [r, g, b, a] = written.color.map(f64::from);
-        let unmultiplied = |channel: f64| if a > 0.0 { channel / a } else { 0.0 };
-        context.set_source_rgba(unmultiplied(r), unmultiplied(g), unmultiplied(b), a);
-        pangocairo::functions::show_layout(&context, &laid_out);
-    }
-    surface.flush();
-    let data = surface.data().expect("the only reference to the image");
-    // Cairo's ARGB32 is native-endian, which is DRM's ARGB8888 on
-    // little-endian machines.
-    let buffer = Pixels::new(
-        data.to_vec(),
-        DrmFourcc::Argb8888 as u32,
-        (width * scale, height * scale),
-        scale,
-    );
-    Some(Title {
-        buffer,
-        at,
-        size: (f64::from(width), f64::from(height)).into(),
-    })
+fn write(typesetter: &Typesetter, written: &Written, (left, middle): (f64, f64)) -> Title {
+    let text = typesetter.set(&one_line(&written.text), &written.font, Some(written.width));
+    let at = Point::from((
+        left + (written.width - text.size.w) / 2.0,
+        middle - text.size.h / 2.0,
+    ));
+    Title { text, at }
 }
 
 #[cfg(test)]
@@ -342,22 +291,32 @@ mod tests {
     }
 
     #[test]
-    fn a_title_too_wide_for_an_image_is_left_out() {
+    fn a_title_too_wide_for_its_bar_is_cut_short_between_the_buttons() {
         let content = Content {
-            width: 40_000,
-            title: "Wide".to_owned(),
+            width: 300,
+            title: "A title far too long to be shown whole on a bar this narrow".to_owned(),
             active: 1.0,
             maximized: false,
             round: 1.0,
             buttons: [0.0; 3],
         };
+        let look = Look::default();
+        let typesetter = Typesetter::default();
         let mut titlebar = Titlebar::default();
-        let (_, title) = titlebar.draw(&Look::default(), &content, 2);
-        assert!(title.is_none());
+        let (paint, title) = titlebar.draw(&look, &content, &typesetter);
+        let (title, _, _) = title.expect("a title");
+        let close = f64::from(paint.close.expect("a close button"));
+        let end = title.at.x + title.text.size.w;
+        assert!(end <= close - SLOT_WIDTH / 2.0, "{end} reaches {close}");
+        assert!(
+            (title.at.x + end - 300.0).abs() < 1e-6,
+            "centred on the bar"
+        );
     }
 
     #[test]
     fn a_bar_between_in_use_and_not_is_painted_between_the_two() {
+        let typesetter = Typesetter::default();
         let mut titlebar = Titlebar::default();
         let mut drawn = |active: f32| {
             let content = Content {
@@ -368,9 +327,9 @@ mod tests {
                 round: 1.0,
                 buttons: [0.0; 3],
             };
-            let (paint, title) = titlebar.draw(&Look::default(), &content, 1);
-            let (title, shows) = title.expect("a title");
-            (paint.background[0], paint.foreground[3], shows, title.at)
+            let (paint, title) = titlebar.draw(&Look::default(), &content, &typesetter);
+            let (_, _, shows) = title.expect("a title");
+            (paint.background[0], paint.foreground[3], shows)
         };
         let (behind, half, in_use) = (drawn(0.0), drawn(0.5), drawn(1.0));
         assert!(behind.0 < half.0 && half.0 < in_use.0, "the bar itself");
@@ -381,6 +340,7 @@ mod tests {
 
     #[test]
     fn a_title_is_written_once_for_a_focus_that_changes() {
+        let typesetter = Typesetter::default();
         let mut titlebar = Titlebar::default();
         let mut written = |active: f32| {
             let content = Content {
@@ -391,7 +351,7 @@ mod tests {
                 round: 1.0,
                 buttons: [0.0; 3],
             };
-            titlebar.draw(&Look::default(), &content, 1);
+            titlebar.draw(&Look::default(), &content, &typesetter);
             titlebar.title.as_ref().map(|(written, _)| written.clone())
         };
         assert_eq!(written(0.0), written(0.6));

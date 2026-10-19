@@ -1,10 +1,9 @@
-//! The selected window's title, drawn in a pill.
-
-use meridian_kms::drm::buffer::DrmFourcc;
+//! The selected window's title, set in a pill.
 
 use crate::{
     geometry::{Logical, Size},
-    scene::{Id, Pixels},
+    scene::Id,
+    typeset::{Text, Typesetter, one_line},
 };
 
 /// The title's pill: text inset, how far below the window, how wide at most.
@@ -15,55 +14,31 @@ pub const TITLE_BELOW: f64 = 10.0;
 pub const TITLE_PILL: [f32; 4] = [0.0, 0.0, 0.0, 0.6];
 const TITLE_MAX_WIDTH: f64 = 360.0;
 
-/// The selected window's title, drawn in a pill.
+/// The selected window's title, set in a pill.
 #[derive(Debug)]
 pub struct Title {
-    /// The text alone, in its ink; the GPU paints the pill under it, if
-    /// any.
-    pub text: Pixels,
+    /// The text alone; the GPU paints the pill under it, if any.
+    pub text: Text,
+    /// Premultiplied.
+    pub ink: [f32; 4],
     pub size: Size<i32, Logical>,
     pub pill: Id,
 }
 
-pub(crate) const WHITE_INK: [f64; 3] = [1.0, 1.0, 1.0];
-pub(crate) const DARK_INK: [f64; 3] = [0.11, 0.11, 0.125];
+pub(crate) const WHITE_INK: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+pub(crate) const DARK_INK: [f32; 4] = [0.11, 0.11, 0.125, 1.0];
 
-pub(crate) fn draw_title(title: &str, font: &str, [red, green, blue]: [f64; 3]) -> Title {
-    let measure =
-        cairo::ImageSurface::create(cairo::Format::ARgb32, 1, 1).expect("a one pixel image");
-    let context = cairo::Context::new(&measure).expect("a context on an image");
-    let layout = pangocairo::functions::create_layout(&context);
-    pangocairo::functions::context_set_resolution(&layout.context(), 96.0);
-    layout.context_changed();
-    layout.set_font_description(Some(&pangocairo::pango::FontDescription::from_string(font)));
-    layout.set_text(title);
-    layout.set_single_paragraph_mode(true);
-    layout.set_ellipsize(pangocairo::pango::EllipsizeMode::End);
-    layout.set_width(
-        ((TITLE_MAX_WIDTH - 2.0 * TITLE_PAD_X) * f64::from(pangocairo::pango::SCALE)) as i32,
+pub(crate) fn set_title(typesetter: &Typesetter, title: &str, font: &str, ink: [f32; 4]) -> Title {
+    let text = typesetter.set(
+        &one_line(title),
+        font,
+        Some(TITLE_MAX_WIDTH - 2.0 * TITLE_PAD_X),
     );
-    let (text_width, text_height) = layout.pixel_size();
-    let width = (f64::from(text_width) + 2.0 * TITLE_PAD_X).ceil() as i32;
-    let height = (f64::from(text_height) + 2.0 * TITLE_PAD_Y).ceil() as i32;
-
-    let (text_width, text_height) = (text_width.max(1), text_height.max(1));
-    let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, text_width, text_height)
-        .expect("a title-sized image");
-    {
-        let cr = cairo::Context::new(&surface).expect("a context on an image");
-        pangocairo::functions::update_layout(&cr, &layout);
-        cr.set_source_rgba(red, green, blue, 1.0);
-        pangocairo::functions::show_layout(&cr, &layout);
-    }
-    surface.flush();
-    let data = surface.data().expect("the only reference to the image");
+    let width = (text.size.w + 2.0 * TITLE_PAD_X).ceil() as i32;
+    let height = (text.size.h + 2.0 * TITLE_PAD_Y).ceil() as i32;
     Title {
-        text: Pixels::new(
-            data.to_vec(),
-            DrmFourcc::Argb8888 as u32,
-            (text_width, text_height),
-            1,
-        ),
+        text,
+        ink,
         size: (width, height).into(),
         pill: Id::new(),
     }

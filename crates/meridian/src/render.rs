@@ -48,6 +48,7 @@ use crate::{
     switcher::{self, Switcher},
     theme_fade::{self, ThemeFade},
     tiling::Snapping,
+    typeset::{Text, Typesetter},
     window::{CORNER_RADIUS, Window, WindowId},
     workspaces::{Row, SCRATCHPAD, WorkspaceId},
     xdg::popups_of,
@@ -55,6 +56,7 @@ use crate::{
 
 const DIM: f32 = 0.3;
 const SNAP_PREVIEW: f32 = 0.35;
+const EVERYWHERE: i32 = 1 << 28;
 
 /// One thing an output shows.
 pub type OutputElement = Element<Texture>;
@@ -190,7 +192,14 @@ pub fn output_elements(
         &shell.desktop.look.icon_theme,
         (ICON_SIZE * place.scale.x).ceil() as u32,
     );
-    let mut painter = Painter::new(renderer, assets, &shell.desktop.look, target, place, now);
+    let mut painter = Painter::new(
+        renderer,
+        assets,
+        (&shell.desktop.look, &shell.typesetter),
+        target,
+        place,
+        now,
+    );
     painter.blackout = blackout;
     painter.curtain(output, shell.curtain.as_ref());
     let cursor_start = painter.elements.len();
@@ -210,7 +219,7 @@ pub fn output_elements(
     if painter.lock(output, shell.locked.as_ref()) {
         return Painted {
             wallpaper: painter.elements.len(),
-            elements: painter.elements,
+            elements: painter.finished(),
             cursor,
         };
     }
@@ -359,7 +368,7 @@ pub fn output_elements(
     let wallpaper = painter.elements.len();
     painter.wallpaper(output, shell, bounds);
     Painted {
-        elements: painter.elements,
+        elements: painter.finished(),
         cursor,
         wallpaper,
     }
@@ -388,7 +397,7 @@ pub fn cursor_image(
     let mut painter = Painter::new(
         renderer,
         assets,
-        &shell.desktop.look,
+        (&shell.desktop.look, &shell.typesetter),
         &Target::SDR,
         place,
         now,
@@ -411,6 +420,7 @@ struct Painter<'a> {
     renderer: &'a mut Renderer,
     assets: &'a Assets,
     look: &'a Look,
+    typesetter: &'a Typesetter,
     place: Place,
     target: &'a Target,
     now: Instant,
@@ -495,7 +505,7 @@ impl<'a> Painter<'a> {
     fn new(
         renderer: &'a mut Renderer,
         assets: &'a Assets,
-        look: &'a Look,
+        (look, typesetter): (&'a Look, &'a Typesetter),
         target: &'a Target,
         place: Place,
         now: Instant,
@@ -504,6 +514,7 @@ impl<'a> Painter<'a> {
             renderer,
             assets,
             look,
+            typesetter,
             place,
             target,
             now,
@@ -576,6 +587,64 @@ impl<'a> Painter<'a> {
         );
         element.alpha = alpha;
         self.picture(element);
+    }
+
+    fn text(
+        &mut self,
+        text: &Text,
+        at: Point<f64, Logical>,
+        stretch: (f64, f64),
+        color: [f32; 4],
+        alpha: f32,
+    ) {
+        let bounds = self.place.area.unwrap_or_else(|| {
+            Rectangle::new(
+                (-EVERYWHERE, -EVERYWHERE).into(),
+                (2 * EVERYWHERE, 2 * EVERYWHERE).into(),
+            )
+        });
+        let across = self.place.scale.x * stretch.0;
+        let down = self.place.scale.y * stretch.1;
+        let mut placed = Vec::new();
+        for run in &text.runs {
+            let glyphs = text::Run {
+                face: &run.face,
+                ppem: run.size * down,
+                stretch: across / down,
+            };
+            let pens = run.glyphs.iter().map(|glyph| {
+                let pen = Point::from((
+                    f64::from(glyph.x) * stretch.0,
+                    f64::from(glyph.y) * stretch.1,
+                ));
+                (glyph.id, self.place.physical(at + pen))
+            });
+            match self
+                .assets
+                .glyphs
+                .place(self.renderer, glyphs, pens, bounds)
+            {
+                Ok((more, _)) => placed.extend(more),
+                Err(error) => tracing::warn!("cannot place a title's glyphs: {error}"),
+            }
+        }
+        let color = self.target.color(color);
+        let mut pieces = text.pieces.borrow_mut();
+        for mut element in text::drawn(&placed, color, &mut pieces) {
+            element.alpha = alpha;
+            self.elements.push(element);
+        }
+    }
+
+    fn finished(self) -> Vec<OutputElement> {
+        let assets = self.assets;
+        if let Err(error) = assets
+            .glyphs
+            .flush(self.renderer, &mut assets.raster.borrow_mut())
+        {
+            tracing::warn!("cannot rasterize the glyphs of titles: {error}");
+        }
+        self.elements
     }
 
     fn icon(
@@ -837,7 +906,7 @@ impl<'a> Painter<'a> {
             let text = title.size.to_f64()
                 - Size::from((2.0 * overview::TITLE_PAD_X, 2.0 * overview::TITLE_PAD_Y));
             let at = switcher::title_at(switcher.panel, text);
-            self.pixels(&title.text, at, None, alpha);
+            self.text(&title.text, at, (1.0, 1.0), title.ink, alpha);
         }
         self.switcher_thumbnails(switcher, alpha);
         if switcher.selected_slot().is_some() {
@@ -1024,7 +1093,7 @@ impl<'a> Painter<'a> {
         ));
         let origin = self.place.origin.to_f64();
         let text = origin + at + Point::from((performance::PADDING, performance::PADDING));
-        self.pixels(&panel.text, text, None, 1.0);
+        self.text(&panel.text, text, (1.0, 1.0), panel.ink, 1.0);
         let ids = &panel.ids;
         let radius = performance::RADIUS;
         self.card_shadow(
@@ -1054,7 +1123,7 @@ impl<'a> Painter<'a> {
         ));
         let alpha = overview.content(self.now) as f32;
         let text = at + Point::from((overview::TITLE_PAD_X, overview::TITLE_PAD_Y));
-        self.pixels(&title.text, text, None, alpha);
+        self.text(&title.text, text, (1.0, 1.0), title.ink, alpha);
         let size = title.size.to_f64();
         self.shape(RoundedRect::new(
             title.pill,
@@ -1643,17 +1712,15 @@ impl<'a> Painter<'a> {
         let area = Rectangle::new(frame.loc, (frame.size.w, framing.titlebar).into());
         let bar = Size::from((f64::from(drawn.width), f64::from(crate::titlebar::HEIGHT)));
         let stretch = (area.size.w / bar.w, area.size.h / bar.h);
-        let text_scale = self.place.scale.x.ceil() as i32;
         let posed = frame != window.frame().to_f64();
-        let (paint, title) = window.titlebar.draw(self.look, &drawn, text_scale);
-        if let Some((title, shows)) = title {
+        let typesetter = self.typesetter;
+        let (paint, title) = window.titlebar.draw(self.look, &drawn, typesetter);
+        if let Some((title, color, shows)) = title {
+            // Stretched only when posed, so that a title as it is is placed
+            // on the pixels it was set for.
+            let stretch = if posed { stretch } else { (1.0, 1.0) };
             let at = area.loc + Point::from((title.at.x * stretch.0, title.at.y * stretch.1));
-            // Stretched only when posed: a title drawn as it is stays sharp.
-            // A size alone would cut the buffer to it rather than scale it.
-            let size = posed.then(|| {
-                Size::<f64, Logical>::from((title.size.w * stretch.0, title.size.h * stretch.1))
-            });
-            self.pixels(&title.buffer, at, size, framing.pose.alpha * shows);
+            self.text(&title.text, at, stretch, color, framing.pose.alpha * shows);
         }
         let maximize = if paint.maximized {
             "window-restore-symbolic"
