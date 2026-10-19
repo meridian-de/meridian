@@ -183,6 +183,30 @@ fn a_window_asking_to_move_by_a_finger_s_press_follows_the_finger() {
 }
 
 #[test]
+fn a_window_asking_to_move_once_dragged_keeps_the_point_taken_under_the_finger() {
+    let probe = Probe::with(
+        Session::start(),
+        Solid::new("probe", COLOR).moving_once_dragged(),
+    );
+    let window = |session: &Session| session.windows().remove(0);
+    let before = window(&probe.session);
+    probe.down(1, probe.at(20, 30));
+    probe.session.settle();
+    probe.to(1, probe.at(36, 30));
+    probe.session.settle();
+    for step in 1..=5 {
+        probe.to(1, probe.at(36 + 20 * step, 30 + 10 * step));
+    }
+    probe.up(1);
+    let after = window(&probe.session);
+    assert_eq!(
+        (after.x - before.x, after.y - before.y),
+        (116, 50),
+        "the window not where the finger took it"
+    );
+}
+
+#[test]
 fn a_finger_on_meridian_s_titlebar_moves_the_window() {
     let probe = Probe::start();
     let window = |session: &Session| session.windows().remove(0);

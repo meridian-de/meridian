@@ -426,7 +426,7 @@ impl State {
             && let Some((id, edges)) = self.resize_target_at(point)
         {
             self.focus(Some(id));
-            self.start_resize(id, edges, serial);
+            self.start_resize(id, edges, serial, point);
             return true;
         }
         let Some((id, surface)) = self.window_under(point) else {
@@ -452,9 +452,9 @@ impl State {
         };
         if super_held && (button == BTN_LEFT || button == resize_button) {
             if button == BTN_LEFT {
-                self.start_move(id, serial);
+                self.start_move(id, serial, point);
             } else if let Some(frame) = self.shell.window(id).map(Window::frame) {
-                self.start_resize(id, Edges::nearest(frame, point), serial);
+                self.start_resize(id, Edges::nearest(frame, point), serial, point);
             }
             return true;
         }
@@ -489,7 +489,7 @@ impl State {
             }
             _ => {
                 self.last_titlebar_click = Some((id, now));
-                self.start_move(id, serial);
+                self.start_move(id, serial, point);
             }
         }
         true
@@ -543,8 +543,8 @@ impl State {
         None
     }
 
-    pub(crate) fn start_move(&mut self, id: WindowId, serial: Serial) {
-        if let Some(grab) = self.move_grab(id, self.shell.pointer) {
+    pub(crate) fn start_move(&mut self, id: WindowId, serial: Serial, start: Point<f64, Logical>) {
+        if let Some(grab) = self.move_grab(id, start) {
             self.set_pointer_grab(PointerGrab::Move(grab), serial, true);
         }
     }
@@ -563,8 +563,14 @@ impl State {
         })
     }
 
-    pub(crate) fn start_resize(&mut self, id: WindowId, edges: Edges, serial: Serial) {
-        if let Some(grab) = self.resize_grab(id, edges, self.shell.pointer) {
+    pub(crate) fn start_resize(
+        &mut self,
+        id: WindowId,
+        edges: Edges,
+        serial: Serial,
+        start: Point<f64, Logical>,
+    ) {
+        if let Some(grab) = self.resize_grab(id, edges, start) {
             self.shell.cursor.hold(Some(grab.edges.cursor()));
             self.set_pointer_grab(PointerGrab::Resize(grab), serial, true);
         }

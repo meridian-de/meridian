@@ -23,8 +23,12 @@ use crate::{
     window::WindowId,
 };
 
+/// What holds a window its client asks to move or resize.
+/// What holds a window a client asks to move or resize, and where it
+/// pressed: the toolkit asks only once it was dragged a little way, and the
+/// window follows from the press so that the point taken stays under it.
 enum Holder {
-    Pointer,
+    Pointer { at: Point<f64, Logical> },
     Finger { slot: u32, at: Point<f64, Logical> },
 }
 
@@ -87,7 +91,7 @@ impl State {
 
     pub(super) fn move_asked(&mut self, toplevel: &Toplevel, serial: Serial) {
         match self.requested_grab(toplevel, serial) {
-            Some((id, Holder::Pointer)) => self.start_move(id, serial),
+            Some((id, Holder::Pointer { at })) => self.start_move(id, serial, at),
             Some((id, Holder::Finger { slot, at })) => {
                 if let Some(grab) = self.move_grab(id, at) {
                     self.hold_window_by_finger(slot, FingerGrab::Move(grab));
@@ -99,7 +103,7 @@ impl State {
 
     pub(super) fn resize_asked(&mut self, toplevel: &Toplevel, serial: Serial, edges: ResizeEdge) {
         match self.requested_grab(toplevel, serial) {
-            Some((id, Holder::Pointer)) => self.start_resize(id, edges.into(), serial),
+            Some((id, Holder::Pointer { at })) => self.start_resize(id, edges.into(), serial, at),
             Some((id, Holder::Finger { slot, at })) => {
                 if let Some(grab) = self.resize_grab(id, edges.into(), at) {
                     self.hold_window_by_finger(slot, FingerGrab::Resize(grab));
@@ -114,19 +118,14 @@ impl State {
         let ours = |surface: &WlSurface| surface.id().same_client_as(&window.wl_surface().id());
         if let Some(press) = self.seat.pointer.held_press(serial) {
             let (focus, _) = press.focus.as_ref()?;
-            return ours(focus).then_some((window.id, Holder::Pointer));
+            return ours(focus).then_some((window.id, Holder::Pointer { at: press.location }));
         }
         let press = self.seat.touch.held_press(serial)?;
-        let at = self
-            .finger_places
-            .get(&press.slot)
-            .copied()
-            .unwrap_or(press.location);
         ours(&press.focus.0).then_some((
             window.id,
             Holder::Finger {
                 slot: press.slot,
-                at,
+                at: press.location,
             },
         ))
     }

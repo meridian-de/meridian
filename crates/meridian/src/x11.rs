@@ -642,7 +642,7 @@ impl State {
             return;
         };
         let Some(edge) = edge else {
-            self.start_move(id, Serial::next());
+            self.start_move(id, Serial::next(), self.shell.pointer);
             return;
         };
         let edge = match edge {
@@ -655,7 +655,7 @@ impl State {
             Edge::TopRight => xdg_toplevel::ResizeEdge::TopRight,
             Edge::BottomRight => xdg_toplevel::ResizeEdge::BottomRight,
         };
-        self.start_resize(id, edge.into(), Serial::next());
+        self.start_resize(id, edge.into(), Serial::next(), self.shell.pointer);
     }
 
     fn x11_activate(&mut self, window: XWindow, active: Option<XWindow>) {

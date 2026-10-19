@@ -199,6 +199,9 @@ pub struct Solid {
     /// Asks to be moved by the press of each finger down on it, as a
     /// titlebar does.
     pub moving_on_touch: bool,
+    /// Asks the same once the finger first moves, as toolkits do once it
+    /// went past their drag threshold.
+    pub moving_once_dragged: bool,
     /// Takes no touch, as apps that never ask for it.
     pub touchless: bool,
     /// Asks to hold the pointer once it comes over its window.
@@ -415,6 +418,7 @@ impl Solid {
             text_cursor_following: false,
             pointing_popup: false,
             moving_on_touch: false,
+            moving_once_dragged: false,
             touchless: false,
             holding: None,
             holding_at_once: false,
@@ -752,6 +756,11 @@ impl Solid {
         self
     }
 
+    pub fn moving_once_dragged(mut self) -> Self {
+        self.moving_once_dragged = true;
+        self
+    }
+
     pub fn touchless(mut self) -> Self {
         self.touchless = true;
         self
@@ -923,6 +932,7 @@ struct Client {
     windows: Vec<Window>,
     outputs: Vec<(wl_output::WlOutput, String)>,
     turns: Turns,
+    to_move_by: Option<u32>,
 }
 
 #[expect(
@@ -985,6 +995,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         windows: Vec::new(),
         outputs: Vec::new(),
         turns: Turns::default(),
+        to_move_by: None,
         options,
     };
     if client.options.color_space.is_some() {
@@ -2372,6 +2383,9 @@ impl Dispatch<wl_touch::WlTouch, ()> for Client {
     ) {
         if let wl_touch::Event::Down { serial, .. } = event {
             client.hear(Heard::Touched { serial });
+            if client.options.moving_once_dragged {
+                client.to_move_by = Some(serial);
+            }
             if client.options.moving_on_touch
                 && let (Some(seat), Some(Role::Toplevel { toplevel, .. })) = (
                     client.seat.as_ref(),
@@ -2380,6 +2394,15 @@ impl Dispatch<wl_touch::WlTouch, ()> for Client {
             {
                 toplevel._move(seat, serial);
             }
+        }
+        if let wl_touch::Event::Motion { .. } = event
+            && let Some(serial) = client.to_move_by.take()
+            && let (Some(seat), Some(Role::Toplevel { toplevel, .. })) = (
+                client.seat.as_ref(),
+                client.windows.first().map(|window| &window.role),
+            )
+        {
+            toplevel._move(seat, serial);
         }
         if let wl_touch::Event::Motion { x, .. } = event
             && client.options.pointing_popup
