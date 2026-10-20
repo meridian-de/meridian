@@ -442,6 +442,7 @@ pub(crate) type Focused<M> = Rc<dyn Fn(bool) -> M>;
 
 pub(crate) struct Handlers<M> {
     pub(crate) press: Option<M>,
+    pub(crate) holds_presses: bool,
     pub(crate) long_press: Option<M>,
     pub(crate) drag: Option<Rc<dyn Fn(Drag) -> M>>,
     pub(crate) touch: Option<Rc<dyn Fn(Touch) -> Option<M>>>,
@@ -460,6 +461,7 @@ impl<M> Default for Handlers<M> {
     fn default() -> Self {
         Self {
             press: None,
+            holds_presses: false,
             long_press: None,
             drag: None,
             touch: None,
@@ -478,7 +480,10 @@ impl<M> Default for Handlers<M> {
 
 impl<M> Handlers<M> {
     pub(crate) fn gestures(&self) -> bool {
-        self.press.is_some() || self.long_press.is_some() || self.drag.is_some()
+        self.press.is_some()
+            || self.holds_presses
+            || self.long_press.is_some()
+            || self.drag.is_some()
     }
 }
 
@@ -901,6 +906,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn on_press(mut self, message: M) -> Self {
         self.handlers.press = Some(message);
+        self
+    }
+
+    /// Keeps the presses on it that nothing in it takes from what it is
+    /// in, telling nothing of them: a card on a layer that closes when
+    /// pressed beside it.
+    #[must_use]
+    pub fn holds_presses(mut self) -> Self {
+        self.handlers.holds_presses = true;
         self
     }
 

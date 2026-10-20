@@ -517,8 +517,8 @@ mod tests {
         tree::Node,
         tree::Shown,
         view::{
-            Axis, Drag, DragPhase, Finger, Phase, Touch, View, empty, lazy_grid, overlay, row,
-            scroll,
+            Align, Axis, Drag, DragPhase, Finger, Phase, Touch, View, empty, lazy_grid, overlay,
+            row, scroll,
         },
     };
 
@@ -684,6 +684,21 @@ mod tests {
         surface.take(&down(150.0, 50.0));
         surface.take(&moved(50.0, 50.0));
         assert_eq!(surface.take(&UP), []);
+    }
+
+    #[test]
+    fn a_view_holding_presses_keeps_them_from_what_it_is_in() {
+        let mut surface = Surface::new(
+            overlay([empty()
+                .least(100.0, 100.0)
+                .holds_presses()
+                .align(Align::Start, Align::Start)])
+            .on_press(Told::Pressed(1)),
+        );
+        surface.take(&down(50.0, 50.0));
+        assert_eq!(surface.take(&UP), []);
+        surface.take(&down(150.0, 50.0));
+        assert_eq!(surface.take(&UP), [Told::Pressed(1)]);
     }
 
     #[test]
