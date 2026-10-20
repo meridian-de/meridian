@@ -6,60 +6,79 @@
 //! the one it is on; the scroll wheel and a swipe turn the pages too. A
 //! secondary click on an icon opens its menu, and one on nothing a menu to
 //! sort them by name again. A click on nothing, or Escape, closes an open
-//! folder and then the whole.
+//! folder and then the whole. An open folder is a card on a surface of its
+//! own over the pages, whose glass blurs them.
 
 mod drags;
 mod folders;
 mod keys;
 mod menus;
 mod order;
-mod page;
+mod tiles;
 
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use adw::prelude::*;
 use gtk::gdk;
-use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use meridian_i18n::gettext;
+use meridian_toolkit::{
+    Align, Anchor, App, Axis, Component, KeyboardInteractivity, Keysym, Layer, LayerOptions,
+    Output, Paint, Sender, Sides, Spring, Surface, Timer, View, column, empty, entry, icon, layer,
+    overlay, pages, row, stack,
+    style::{Style, Tier},
+};
 
 use self::{
-    drags::{Board, Carried},
+    drags::{Board, Carried, Lifted},
     folders::Folder,
-    page::TilePage,
+    menus::Menu,
 };
 use crate::{
-    Shell, apps,
-    motion::{self, Crossfade, Spring, Sprung, Unfold},
-    overlays,
+    Shell,
+    apps::{self, AppChoice},
     search::{Searchable, remember_started},
-    slide::{Pose, Slide},
 };
-use meridian_glass::{Corners, Tier};
-use meridian_i18n::gettext;
 
-const STYLE: &str = include_str!("app_grid/app_grid.css");
 const OVERLAY: &str = "apps";
-const ICON_SIZE: i32 = 96;
-const PREVIEW_SIZE: i32 = 24;
-const PREVIEWED: usize = 9;
-const TILE_WIDTH: i32 = 168;
-const TILE_HEIGHT: i32 = 152;
-const TILE_RADIUS: i32 = 24;
-const FOLDER_ICON_RADIUS: i32 = 26;
-const MARGIN_X: i32 = 96;
-const ROOM_ABOVE: i32 = 132;
-const ROOM_BELOW: i32 = 150;
+const ICON_SIZE: f32 = 96.0;
+const TILE_WIDTH: f32 = 168.0;
+const TILE_HEIGHT: f32 = 152.0;
+const MARGIN_X: f32 = 96.0;
+const ROOM_ABOVE: f32 = 132.0;
+const ROOM_BELOW: f32 = 150.0;
+const SEARCH_ABOVE: f32 = 48.0;
+const SEARCH_WIDTH: f32 = 280.0;
+const SEARCH_HEIGHT: f32 = 36.0;
+const SEARCH_BELOW: f32 = 24.0;
+const SEARCH_SIDES: f32 = 12.0;
+const SEARCH_SPACING: f32 = 6.0;
+const SEARCH_SYMBOL: f32 = 16.0;
+const SEARCH_SYMBOL_OPACITY: f32 = 0.7;
+const PAGES_TOP: f32 = SEARCH_ABOVE + SEARCH_HEIGHT + SEARCH_BELOW;
+const DOTS: f32 = 20.0;
+const DOTS_BELOW: f32 = 110.0;
+const DOT: f32 = 6.0;
+const DOT_SHOWN: f32 = 8.0;
+const DOT_SPACING: f32 = 7.0;
+const DOT_OPACITY: f32 = 0.3;
+const DOT_SHOWN_OPACITY: f32 = 0.9;
 const FOLDER_COLUMNS: usize = 3;
 const FOLDER_ROWS: usize = 3;
+const FOLDER_RADIUS: f32 = 28.0;
+const FOLDER_PADDING: Sides = Sides {
+    top: 20.0,
+    right: 24.0,
+    bottom: 24.0,
+    left: 24.0,
+};
+const FOLDER_TITLE: f32 = 30.0;
+const FOLDER_TITLE_BELOW: f32 = 14.0;
+const FOLDER_DOTS_ABOVE: f32 = 8.0;
+const ZOOMED: f32 = 1.06;
+const BEHIND: f32 = 0.97;
+const BEHIND_SHOWS: f32 = 0.3;
+const FOLDER_CLOSED: f32 = 0.86;
 const FOLDER: &str = "folder:";
-/// How the pages are drawn before they come: a little large.
-const ZOOMED: Pose = Pose::scaled(1.06);
-const BEHIND: Pose = Pose::scaled(0.97);
-const BEHIND_SHOWS: f64 = 0.3;
-/// How a folder's card is drawn before it opens: small.
-const FOLDER_CLOSED: Pose = Pose::scaled(0.86);
 
 type ShownListener = Box<dyn Fn(bool)>;
 
@@ -67,58 +86,6 @@ type ShownListener = Box<dyn Fn(bool)>;
 enum Tile {
     App(gio_unix::DesktopAppInfo),
     Folder(Rc<Folder>),
-}
-
-#[derive(Clone)]
-struct Placed {
-    tile: Tile,
-    button: gtk::Button,
-}
-
-pub struct AppGrid {
-    shell: Rc<Shell>,
-    settings: Option<gio::Settings>,
-    window: gtk::Window,
-    root: gtk::Overlay,
-    search: gtk::SearchEntry,
-    shown_part: Crossfade,
-    carousel: adw::Carousel,
-    dots: adw::CarouselIndicatorDots,
-    found_page: gtk::Box,
-    behind: Sprung,
-    folder_window: gtk::Window,
-    folder_layer: gtk::Box,
-    folder_slide: Slide,
-    folder_card: gtk::Box,
-    folder_title: gtk::EditableLabel,
-    folder_pages: adw::Carousel,
-    folder_dots: adw::CarouselIndicatorDots,
-    open_folder: RefCell<Option<Rc<Folder>>>,
-    shown_folders: RefCell<Vec<Rc<Folder>>>,
-    folder_shown: Rc<Cell<bool>>,
-    unfold: Unfold,
-    apps: RefCell<Vec<(gio_unix::DesktopAppInfo, Searchable)>>,
-    pages: RefCell<Vec<Vec<Placed>>>,
-    found: RefCell<Vec<Placed>>,
-    in_folder: RefCell<Vec<Placed>>,
-    folder_room: Cell<(usize, usize)>,
-    page: Cell<usize>,
-    folder_page: Cell<usize>,
-    chosen: RefCell<Option<gtk::Button>>,
-    menu_open: Cell<bool>,
-    menu: RefCell<Option<gtk::Popover>>,
-    held: Cell<bool>,
-    long_pressed: Cell<bool>,
-    carried: RefCell<Option<Carried>>,
-    turning: RefCell<Option<(bool, glib::SourceId)>>,
-    opening: RefCell<Option<(String, glib::SourceId)>>,
-    /// Apps were installed or removed, or folders changed, since the pages
-    /// were made.
-    stale: Cell<bool>,
-    size: Cell<(usize, usize)>,
-    closing: Rc<Cell<bool>>,
-    folders: Option<gio::Settings>,
-    shown_listener: RefCell<Option<ShownListener>>,
 }
 
 impl Tile {
@@ -130,279 +97,250 @@ impl Tile {
             Self::Folder(folder) => folder_key(&folder.id),
         }
     }
+
+    fn name(&self) -> String {
+        match self {
+            Self::App(app) => gio::prelude::AppInfoExt::name(app).to_string(),
+            Self::Folder(folder) => folder.name.clone(),
+        }
+    }
+}
+
+pub struct AppGrid {
+    app: App<Grid>,
+    shown_listener: Rc<RefCell<Option<ShownListener>>>,
 }
 
 impl AppGrid {
-    pub fn new(
-        shell: &Rc<Shell>,
-        application: &adw::Application,
-        settings: Option<&gio::Settings>,
-    ) -> Rc<Self> {
-        motion::add_timed_style(STYLE);
-        let window = window_over_all(application, "app-grid");
-
-        let backdrop = gtk::Box::builder()
-            .hexpand(true)
-            .vexpand(true)
-            .css_classes(["app-grid-backdrop"])
-            .build();
-        let search = gtk::SearchEntry::builder()
-            .placeholder_text(gettext("Search"))
-            .search_delay(0)
-            .halign(gtk::Align::Center)
-            .css_classes(["app-grid-search"])
-            .build();
-        let carousel = adw::Carousel::builder()
-            .allow_scroll_wheel(true)
-            .allow_mouse_drag(true)
-            .vexpand(true)
-            .build();
-        let dots = adw::CarouselIndicatorDots::builder()
-            .carousel(&carousel)
-            .css_classes(["app-grid-dots"])
-            .build();
-        let found_page = gtk::Box::builder()
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .build();
-        let shown_part = Crossfade::default();
-        shown_part.set_vexpand(true);
-        shown_part.add(&carousel);
-        shown_part.add(&found_page);
-        let content = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .css_classes(["app-grid-content"])
-            .build();
-        content.append(&search);
-        content.append(&shown_part);
-        content.append(&dots);
-
-        let (folder_layer, folder_slide, folder_card, folder_title, folder_pages, folder_dots) =
-            folder_parts();
-        let folder_window = window_over_all(application, "app-grid-folder");
-        folder_window.set_child(Some(&folder_layer));
-
-        let dimmed = Slide::new(&content);
-        let zoomed = Slide::new(&dimmed);
-        let root = gtk::Overlay::new();
-        root.set_child(Some(&backdrop));
-        root.add_overlay(&zoomed);
-        window.set_child(Some(&root));
-        let unfold = comes_and_goes(&root, &content, zoomed, folder_layer.clone());
-        let behind = goes_behind(dimmed);
-
+    /// `settings` is `org.meridian.dock`, where the apps started last and
+    /// the order of the icons are kept.
+    pub fn new(shell: &Rc<Shell>, settings: Option<&gio::Settings>) -> Rc<Self> {
+        let shown_listener = Rc::default();
+        let folders = folders::settings();
         let grid = Rc::new(Self {
-            settings: settings.cloned(),
-            unfold,
-            window,
-            root,
-            search,
-            shown_part,
-            carousel,
-            dots,
-            found_page,
-            behind,
-            folder_window,
-            folder_layer,
-            folder_slide,
-            folder_card,
-            folder_title,
-            folder_pages,
-            folder_dots,
-            folder_shown: Rc::default(),
-            open_folder: RefCell::default(),
-            shown_folders: RefCell::default(),
-            apps: RefCell::default(),
-            pages: RefCell::default(),
-            found: RefCell::default(),
-            in_folder: RefCell::default(),
-            folder_room: Cell::new((1, 1)),
-            page: Cell::new(0),
-            folder_page: Cell::new(0),
-            chosen: RefCell::default(),
-            menu_open: Cell::new(false),
-            menu: RefCell::default(),
-            held: Cell::new(false),
-            long_pressed: Cell::new(false),
-            carried: RefCell::default(),
-            turning: RefCell::default(),
-            opening: RefCell::default(),
-            stale: Cell::new(true),
-            size: Cell::new((0, 0)),
-            closing: Rc::default(),
-            folders: folders::settings(),
-            shown_listener: RefCell::default(),
-            shell: Rc::clone(shell),
+            app: App::new(&shell.display, |sender| Grid {
+                sender,
+                shell: Rc::clone(shell),
+                settings: settings.cloned(),
+                folders: folders.clone(),
+                shown_listener: Rc::clone(&shown_listener),
+                outputs: shell.display.outputs(),
+                output: None,
+                open: false,
+                vanishing: None,
+                apps: Vec::new(),
+                stale: true,
+                size: (0, 0),
+                pages: Vec::new(),
+                shown_folders: Vec::new(),
+                page: 0,
+                text: String::new(),
+                found: Vec::new(),
+                folder: None,
+                in_folder: Vec::new(),
+                folder_room: (1, 1),
+                folder_page: 0,
+                folder_shown: false,
+                chosen: None,
+                menu: None,
+                lifted: None,
+                carried: None,
+                onto_found: None,
+                turning: None,
+                opening: None,
+                landing: None,
+                renaming: None,
+            }),
+            shown_listener,
         });
-        grid.glaze(backdrop.upcast_ref());
-        grid.connect(shell);
-        grid.add_actions();
+        grid.follow(shell, settings, folders.as_ref());
         grid
     }
 
-    fn glaze(&self, backdrop: &gtk::Widget) {
-        let glass = &self.shell.glass;
-        glass.make(backdrop, Corners::Radius(0), Tier::Backdrop);
-        glass.make(&self.search, Corners::Pill, Tier::Inset);
-        glass.make(&self.folder_card, Corners::Radius(28), Tier::Card);
-        glass.make_while(&self.folder_title, Corners::Radius(10), |title| {
-            title.has_css_class("editing")
-        });
-    }
-
-    fn connect(self: &Rc<Self>, shell: &Rc<Shell>) {
-        let weak = Rc::downgrade(self);
-        shell.apps.connect_changed(move || {
-            if let Some(grid) = weak.upgrade() {
-                grid.stale.set(true);
-            }
-        });
-        if let Some(folders) = &self.folders {
-            let weak = Rc::downgrade(self);
-            folders.connect_changed(None, move |_, _| {
-                if let Some(grid) = weak.upgrade() {
-                    grid.stale.set(true);
-                }
+    /// Lays the tiles out again as apps are installed or removed, folders
+    /// change, their order kept changes, or apps are pinned to the dock.
+    fn follow(
+        &self,
+        shell: &Rc<Shell>,
+        settings: Option<&gio::Settings>,
+        folders: Option<&gio::Settings>,
+    ) {
+        let sender = self.app.sender();
+        shell
+            .apps
+            .connect_changed(move || sender.send(Message::Stale));
+        let sender = self.app.sender();
+        shell
+            .display
+            .on_outputs(move |outputs| sender.send(Message::Outputs(outputs.to_vec())));
+        if let Some(folders) = folders {
+            let sender = self.app.sender();
+            folders.connect_changed(None, move |_, _| sender.send(Message::Stale));
+        }
+        if let Some(settings) = settings {
+            let sender = self.app.sender();
+            settings.connect_changed(Some(order::KEY), move |_, _| sender.send(Message::Stale));
+            // Pinned, an app leaves the grid for the dock; unpinned, it
+            // comes back.
+            let sender = self.app.sender();
+            settings.connect_changed(Some("favorite-apps"), move |_, _| {
+                sender.send(Message::Pinned);
             });
         }
-        self.follow_dock_settings();
-        let weak = Rc::downgrade(self);
-        self.search.connect_search_changed(move |search| {
-            if let Some(grid) = weak.upgrade() {
-                grid.find(&search.text().to_lowercase());
-            }
-        });
-
-        // Turned by the wheel or a swipe, the page has nothing chosen on it.
-        let weak = Rc::downgrade(self);
-        self.carousel.connect_page_changed(move |_, page| {
-            if let Some(grid) = weak.upgrade()
-                && grid.page.replace(page as usize) != page as usize
-                && grid.on_pages()
-            {
-                grid.choose(None);
-            }
-        });
-        let weak = Rc::downgrade(self);
-        self.folder_pages.connect_page_changed(move |_, page| {
-            if let Some(grid) = weak.upgrade()
-                && grid.folder_page.replace(page as usize) != page as usize
-                && grid.folder_shown.get()
-            {
-                grid.choose(None);
-            }
-        });
-        let weak = Rc::downgrade(self);
-        self.folder_title.connect_editing_notify(move |title| {
-            if let Some(grid) = weak.upgrade()
-                && !title.is_editing()
-            {
-                grid.rename_folder();
-            }
-        });
-        self.takes_carried();
-        if self.folders.is_some() {
-            self.takes_carried_in_folder();
-        }
-
-        for window in [&self.window, &self.folder_window] {
-            let keys = gtk::EventControllerKey::new();
-            keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-            let weak = Rc::downgrade(self);
-            keys.connect_key_pressed(move |_, key, _, _| {
-                let Some(grid) = weak.upgrade() else {
-                    return glib::Propagation::Proceed;
-                };
-                grid.key(key)
-            });
-            window.add_controller(keys);
-        }
-
-        self.takes_clicks_beside();
     }
 
-    fn takes_clicks_beside(self: &Rc<Self>) {
-        let clicks = gtk::GestureClick::builder().button(0).build();
-        let weak = Rc::downgrade(self);
-        clicks.connect_released(move |clicks, _, x, y| {
-            let Some(grid) = weak.upgrade() else {
-                return;
-            };
-            if grid.menu_open.get() {
-                grid.close_menu();
-                return;
-            }
-            let Some(picked) = grid.root.pick(x, y, gtk::PickFlags::DEFAULT) else {
-                return;
-            };
-            let on =
-                |kind: glib::Type| picked.is::<gtk::Button>() || picked.ancestor(kind).is_some();
-            if on(gtk::Button::static_type()) || on(gtk::SearchEntry::static_type()) {
-                return;
-            }
-            if clicks.current_button() == gdk::BUTTON_SECONDARY && grid.on_pages() {
-                grid.offer_sorting(x, y);
-                return;
-            }
-            grid.close();
-        });
-        self.root.add_controller(clicks);
-
-        let clicks = gtk::GestureClick::builder().button(0).build();
-        let weak = Rc::downgrade(self);
-        clicks.connect_released(move |_, _, x, y| {
-            let Some(grid) = weak.upgrade() else {
-                return;
-            };
-            if grid.menu_open.get() {
-                grid.close_menu();
-            } else if let Some(picked) = grid.folder_layer.pick(x, y, gtk::PickFlags::DEFAULT)
-                && picked != grid.folder_card
-                && !picked.is_ancestor(&grid.folder_card)
-            {
-                grid.close_folder();
-            }
-        });
-        self.folder_layer.add_controller(clicks);
-    }
-
-    /// Lays the tiles out again as their order kept, or the apps pinned to
-    /// the dock, change.
-    fn follow_dock_settings(self: &Rc<Self>) {
-        let Some(settings) = &self.settings else {
-            return;
-        };
-        let weak = Rc::downgrade(self);
-        settings.connect_changed(Some(order::KEY), move |_, _| {
-            if let Some(grid) = weak.upgrade() {
-                grid.stale.set(true);
-            }
-        });
-        // Pinned, an app leaves the grid for the dock; unpinned, it
-        // comes back. Pinned from its tile's menu, once the menu has
-        // let go of the tile.
-        let weak = Rc::downgrade(self);
-        settings.connect_changed(Some("favorite-apps"), move |_, _| {
-            let weak = weak.clone();
-            glib::idle_add_local_once(move || {
-                if let Some(grid) = weak.upgrade() {
-                    if grid.shown() {
-                        grid.refresh();
-                    } else {
-                        grid.stale.set(true);
-                    }
-                }
-            });
-        });
-    }
-
-    pub fn shown(&self) -> bool {
-        self.window.is_visible() && !self.closing.get()
-    }
-
-    /// Runs `listener` as it opens, with true, and as it closes.
+    /// Runs `listener` as it opens, with true, and once it is gone.
     pub fn connect_shown(&self, listener: impl Fn(bool) + 'static) {
         self.shown_listener.replace(Some(Box::new(listener)));
+    }
+
+    /// Opens it on `monitor`, or closes it.
+    pub fn toggle(&self, monitor: Option<&gdk::Monitor>) {
+        let connector = monitor
+            .and_then(gdk::Monitor::connector)
+            .map(|connector| connector.to_string());
+        self.app.sender().send(Message::Toggle(connector));
+    }
+
+    pub fn close(&self) {
+        self.app.sender().send(Message::Close);
+    }
+}
+
+#[derive(Debug, Clone)]
+enum Message {
+    Toggle(Option<String>),
+    Close,
+    Vanish,
+    Gone,
+    Stale,
+    Pinned,
+    Outputs(Vec<Output>),
+    Typed(String),
+    Key(Keysym),
+    Turned(usize),
+    FolderTurned(usize),
+    Pressed(String),
+    Beside,
+    FolderBeside,
+    TileMenu(String, Option<Board>, bool),
+    PagesMenu(f32, f32),
+    MenuClosed,
+    Opened(String),
+    AppChose(String, AppChoice),
+    TakeOut(String),
+    SortByName,
+    Rename,
+    Renamed(String),
+    RenameEnded(bool),
+    TitleFocused(bool),
+    Lifted(String, Option<Board>),
+    Ended,
+    Over(Board, f32, f32),
+    Left,
+    Dropped(Board, f32, f32),
+    OverFound(String),
+    LeftFound(String),
+    DroppedOnFound(String, String),
+    EdgeTurn,
+    OpenHeld(String),
+}
+
+struct Grid {
+    sender: Sender<Message>,
+    shell: Rc<Shell>,
+    settings: Option<gio::Settings>,
+    folders: Option<gio::Settings>,
+    shown_listener: Rc<RefCell<Option<ShownListener>>>,
+    outputs: Vec<Output>,
+    output: Option<String>,
+    open: bool,
+    vanishing: Option<Timer>,
+    apps: Vec<(gio_unix::DesktopAppInfo, Searchable)>,
+    /// Apps were installed or removed, or folders changed, since the pages
+    /// were made.
+    stale: bool,
+    size: (usize, usize),
+    pages: Vec<Vec<Tile>>,
+    shown_folders: Vec<Rc<Folder>>,
+    page: usize,
+    text: String,
+    found: Vec<Tile>,
+    folder: Option<Rc<Folder>>,
+    in_folder: Vec<Tile>,
+    folder_room: (usize, usize),
+    folder_page: usize,
+    folder_shown: bool,
+    chosen: Option<String>,
+    menu: Option<Menu>,
+    lifted: Option<Lifted>,
+    carried: Option<Carried>,
+    onto_found: Option<String>,
+    turning: Option<(bool, Timer)>,
+    opening: Option<(String, Timer)>,
+    landing: Option<drags::Landing>,
+    renaming: Option<String>,
+}
+
+impl Grid {
+    fn toggle(&mut self, output: Option<String>) {
+        if self.open && self.vanishing.is_none() {
+            self.close();
+        } else {
+            self.open_on(output);
+        }
+    }
+
+    fn open_on(&mut self, output: Option<String>) {
+        self.vanishing = None;
+        let sender = self.sender.clone();
+        self.shell
+            .overlays
+            .opening(OVERLAY, move || sender.send(Message::Close));
+        self.output = output;
+        self.lay_out();
+        self.open = true;
+        self.tell_shown(true);
+    }
+
+    fn lay_out(&mut self) {
+        let size = if self.display().is_some() {
+            let (width, height) = self.display_size();
+            fitting(width, height)
+        } else {
+            (6, 4)
+        };
+        let resized = std::mem::replace(&mut self.size, size) != size;
+        if std::mem::take(&mut self.stale) || resized {
+            self.list_apps();
+            self.make_pages();
+        }
+        self.text.clear();
+        self.found.clear();
+        self.page = 0;
+        self.menu = None;
+        self.chosen = None;
+        self.folder_shown = false;
+        self.renaming = None;
+    }
+
+    fn close(&mut self) {
+        if !self.open || self.vanishing.is_some() {
+            return;
+        }
+        self.shell.overlays.closed(OVERLAY);
+        self.menu = None;
+        if self.folder_described() {
+            self.vanishing = Some(self.sender.after(Duration::ZERO, Message::Vanish));
+        } else {
+            self.vanish();
+        }
+    }
+
+    fn vanish(&mut self) {
+        self.vanishing = None;
+        self.open = false;
+        self.folder_shown = false;
     }
 
     fn tell_shown(&self, shown: bool) {
@@ -411,75 +349,24 @@ impl AppGrid {
         }
     }
 
-    pub fn toggle(self: &Rc<Self>, monitor: Option<&gdk::Monitor>) {
-        if self.shown() {
-            self.close();
-        } else {
-            self.open(monitor);
-        }
+    fn display(&self) -> Option<&Output> {
+        self.outputs
+            .iter()
+            .find(|output| Some(&output.name) == self.output.as_ref())
+            .or_else(|| self.outputs.first())
     }
 
-    fn open(self: &Rc<Self>, monitor: Option<&gdk::Monitor>) {
-        self.unfold.stop();
-        self.closing.set(false);
-        let weak = Rc::downgrade(self);
-        self.shell.overlays.opening(OVERLAY, move || {
-            if let Some(grid) = weak.upgrade() {
-                grid.close();
-            }
-        });
-        self.lay_out(monitor);
-        self.window.present();
-        overlays::hold(&self.window);
-        self.search.grab_focus();
-        self.unfold.to(true, || ());
-        self.tell_shown(true);
+    fn display_size(&self) -> (f32, f32) {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "sizes of displays are well within f32"
+        )]
+        self.display().map_or((0.0, 0.0), |output| {
+            (output.width as f32, output.height as f32)
+        })
     }
 
-    fn lay_out(self: &Rc<Self>, monitor: Option<&gdk::Monitor>) {
-        let size = monitor.map_or((6, 4), |monitor| {
-            let area = monitor.geometry();
-            fitting(area.width(), area.height())
-        });
-        let resized = self.size.replace(size) != size;
-        if self.stale.replace(false) || resized {
-            self.list_apps();
-            self.make_pages();
-        }
-        self.window.set_monitor(monitor);
-        self.folder_window.set_monitor(monitor);
-        self.search.set_text("");
-        // Pages turn as the workspaces do, at the speed set now.
-        for pages in [&self.carousel, &self.folder_pages] {
-            pages.set_scroll_params(&motion::spring_params(Spring::SMOOTH));
-        }
-        self.shown_part.set_shown(&self.carousel);
-        self.show_page(0, false);
-        self.close_folder_now();
-    }
-
-    pub fn close(self: &Rc<Self>) {
-        if !self.shown() {
-            return;
-        }
-        self.shell.overlays.closed(OVERLAY);
-        overlays::let_through(&self.window);
-        overlays::let_through(&self.folder_window);
-        self.closing.set(true);
-        let weak = Rc::downgrade(self);
-        // Told once gone, so that what goes back under it meanwhile, as the
-        // dock does, is not covered as it fades.
-        self.unfold.to(false, move || {
-            if let Some(grid) = weak.upgrade() {
-                grid.closing.set(false);
-                grid.window.set_visible(false);
-                grid.folder_window.set_visible(false);
-                grid.tell_shown(false);
-            }
-        });
-    }
-
-    fn list_apps(&self) {
+    fn list_apps(&mut self) {
         let mut apps: Vec<(gio_unix::DesktopAppInfo, Searchable)> = gio::AppInfo::all()
             .into_iter()
             .filter(gio::prelude::AppInfoExt::should_show)
@@ -487,14 +374,13 @@ impl AppGrid {
             .filter_map(|app| Searchable::of(&app).map(|(_, searchable)| (app, searchable)))
             .collect();
         apps.sort_by_key(|(app, _)| gio::prelude::AppInfoExt::name(app).to_lowercase());
-        self.apps.replace(apps);
+        self.apps = apps;
     }
 
     /// The folders and the apps in none of them, in the order kept: with
     /// none, the folders first, by name, then the apps. An app pinned to the
     /// dock is there instead, and a folder left with nothing to show goes.
     fn tiles(&self) -> Vec<Tile> {
-        let apps = self.apps.borrow();
         let pinned = self.pinned();
         let in_dock = |app: &gio_unix::DesktopAppInfo| {
             gio::prelude::AppInfoExt::id(app)
@@ -503,12 +389,13 @@ impl AppGrid {
         let mut folders = self
             .folders
             .as_ref()
-            .map(|settings| folders::read(settings, &apps))
+            .map(|settings| folders::read(settings, &self.apps))
             .unwrap_or_default();
         folders.sort_by_key(|folder| folder.name.to_lowercase());
         let in_folder =
             |app: &gio_unix::DesktopAppInfo| folders.iter().any(|folder| folder.apps.contains(app));
-        let loose: Vec<Tile> = apps
+        let loose: Vec<Tile> = self
+            .apps
             .iter()
             .filter(|(app, _)| !in_folder(app) && !in_dock(app))
             .map(|(app, _)| Tile::App(app.clone()))
@@ -525,455 +412,524 @@ impl AppGrid {
         order::arranged(by_name, &self.kept_order(), Tile::key)
     }
 
-    fn make_pages(self: &Rc<Self>) {
-        self.choose(None);
-        while self.carousel.n_pages() > 0 {
-            self.carousel.remove(&self.carousel.nth_page(0));
-        }
-        let (columns, rows) = self.size.get();
+    fn make_pages(&mut self) {
+        self.chosen = None;
+        let (columns, rows) = self.size;
         let tiles = self.tiles();
-        self.shown_folders.replace(
-            tiles
-                .iter()
-                .filter_map(|tile| match tile {
-                    Tile::Folder(folder) => Some(Rc::clone(folder)),
-                    Tile::App(_) => None,
-                })
-                .collect(),
-        );
-        let mut pages = Vec::new();
-        for chunk in tiles.chunks(columns * rows) {
-            // As wide as the display, so that the next one is out of sight.
-            let page = TilePage::new(columns, rows);
-            page.set_hexpand(true);
-            let placed: Vec<Placed> = chunk
-                .iter()
-                .enumerate()
-                .map(|(index, tile)| {
-                    let button = self.movable_tile(tile, true);
-                    page.add(&button, index);
-                    Placed {
-                        tile: tile.clone(),
-                        button,
-                    }
-                })
-                .collect();
-            pages.push(placed);
-            self.carousel.append(&page);
-        }
-        self.pages.replace(pages);
-        self.show_dots(true);
+        self.shown_folders = tiles
+            .iter()
+            .filter_map(|tile| match tile {
+                Tile::Folder(folder) => Some(Rc::clone(folder)),
+                Tile::App(_) => None,
+            })
+            .collect();
+        self.pages = tiles
+            .chunks((columns * rows).max(1))
+            .map(<[Tile]>::to_vec)
+            .collect();
     }
 
-    /// Shows the dots under the pages, while there is more than one page, or
-    /// leaves them out; kept in place either way, so that the pages stay
-    /// where they are.
-    fn show_dots(&self, shown: bool) {
-        let shown = shown && self.carousel.n_pages() > 1;
-        self.dots.set_opacity(if shown { 1.0 } else { 0.0 });
-    }
-
-    fn tile(self: &Rc<Self>, tile: &Tile) -> gtk::Button {
-        let (icon, name): (gtk::Widget, String) = match tile {
-            Tile::App(app) => (apps::marked(app, &app_icon(app)), app_name(app)),
-            Tile::Folder(folder) => {
-                let icon = folder_icon(folder);
-                let glass = Rc::clone(&self.shell.glass);
-                icon.connect_map(move |icon| {
-                    glass.make(icon, Corners::Radius(FOLDER_ICON_RADIUS), Tier::Bar);
-                });
-                (icon.upcast(), folder.name.clone())
-            }
-        };
-        let content = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(8)
-            .valign(gtk::Align::Center)
-            .build();
-        content.append(&icon);
-        content.append(
-            &gtk::Label::builder()
-                .label(&name)
-                .ellipsize(gtk::pango::EllipsizeMode::End)
-                .max_width_chars(14)
-                .build(),
-        );
-        let button = gtk::Button::builder()
-            .child(&content)
-            .focusable(false)
-            .width_request(TILE_WIDTH - 12)
-            .height_request(TILE_HEIGHT - 12)
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .css_classes(["app-grid-tile", "sinks"])
-            .build();
-        self.shell
-            .glass
-            .make_while(&button, Corners::Radius(TILE_RADIUS), |tile| {
-                tile.has_css_class("chosen") || meridian_glass::lit(tile)
-            });
-        let weak = Rc::downgrade(self);
-        match tile {
-            Tile::App(app) => {
-                let app = app.clone();
-                button.connect_clicked(move |_| {
-                    if let Some(grid) = weak.upgrade()
-                        && grid.tile_clicked()
-                    {
-                        grid.start(&app);
-                    }
-                });
-            }
-            Tile::Folder(folder) => {
-                let folder = Rc::clone(folder);
-                button.connect_clicked(move |_| {
-                    if let Some(grid) = weak.upgrade()
-                        && grid.tile_clicked()
-                    {
-                        grid.open_folder(&folder, 0);
-                    }
-                });
-            }
-        }
-        button
-    }
-
-    fn open_folder(self: &Rc<Self>, folder: &Rc<Folder>, more: usize) {
-        self.show_folder(folder, more);
-        self.folder_shown.set(true);
-        self.folder_window.present();
-        overlays::hold(&self.folder_window);
-        self.behind.to(1.0, Spring::SWIFT, || ());
-        self.folder_slide
-            .show(true, FOLDER_CLOSED, Spring::SWIFT, || ());
-    }
-
-    fn show_folder(self: &Rc<Self>, folder: &Rc<Folder>, more: usize) {
-        self.open_folder.replace(Some(Rc::clone(folder)));
-        self.folder_title.set_text(&folder.name);
-        self.choose(None);
-        while self.folder_pages.n_pages() > 0 {
-            self.folder_pages.remove(&self.folder_pages.nth_page(0));
-        }
-        let (columns, rows) = folder_size(folder.apps.len() + more);
-        self.folder_room.set((columns, rows));
-        let mut placed = Vec::new();
-        for chunk in folder.apps.chunks(columns * rows) {
-            let page = TilePage::new(columns, rows);
-            for (index, app) in chunk.iter().enumerate() {
-                let tile = Tile::App(app.clone());
-                let button = self.tile(&tile);
-                self.offers_menu(&button, &tile, true);
-                self.lets_drag(&button, &tile, Some(Board::Folder));
-                page.add(&button, index);
-                placed.push(Placed { tile, button });
-            }
-            self.folder_pages.append(&page);
-        }
-        self.in_folder.replace(placed);
-        self.folder_page.set(0);
-        self.folder_dots
-            .set_visible(self.folder_pages.n_pages() > 1);
-    }
-
-    pub(super) fn show_folder_page(&self, index: usize, moving: bool) {
-        let Some(last) = self.folder_pages.n_pages().checked_sub(1) else {
-            return;
-        };
-        let index = u32::try_from(index).unwrap_or(last).min(last);
-        self.folder_page.set(index as usize);
-        self.folder_pages
-            .scroll_to(&self.folder_pages.nth_page(index), moving);
-    }
-
-    fn movable_tile(self: &Rc<Self>, tile: &Tile, on_pages: bool) -> gtk::Button {
-        let button = self.tile(tile);
-        self.offers_menu(&button, tile, false);
-        self.lets_drag(&button, tile, on_pages.then_some(Board::Pages));
-        if !on_pages && self.folders.is_some() {
-            self.takes_drops(&button, tile);
-        }
-        button
-    }
-
-    fn takes_drops(self: &Rc<Self>, button: &gtk::Button, tile: &Tile) {
-        let target = gtk::DropTarget::new(glib::Type::STRING, gdk::DragAction::MOVE);
-        target.connect_enter(|target, _, _| {
-            if let Some(button) = target.widget() {
-                button.add_css_class("drop-target");
-            }
-            gdk::DragAction::MOVE
-        });
-        target.connect_leave(|target| {
-            if let Some(button) = target.widget() {
-                button.remove_css_class("drop-target");
-            }
-        });
-        let weak = Rc::downgrade(self);
-        let tile = tile.clone();
-        target.connect_drop(move |target, value, _, _| {
-            if let Some(button) = target.widget() {
-                button.remove_css_class("drop-target");
-            }
-            let (Some(grid), Ok(dropped)) = (weak.upgrade(), value.get::<String>()) else {
-                return false;
-            };
-            let Some(folder) = grid.put_into_folder(&tile, &dropped) else {
-                return false;
-            };
-            grid.keep_folded(&tile.key(), &folder, &dropped);
-            grid.refresh();
-            true
-        });
-        button.add_controller(target);
-    }
-
-    fn put_into_folder(&self, tile: &Tile, dropped: &str) -> Option<String> {
-        let folders = self.folders.as_ref()?;
-        match tile {
-            Tile::App(app) => {
-                let id = gio::prelude::AppInfoExt::id(app)?;
-                if id == dropped {
-                    return None;
-                }
-                let name = {
-                    let apps = self.apps.borrow();
-                    let searchable = |wanted: &str| {
-                        apps.iter()
-                            .find(|(app, _)| {
-                                gio::prelude::AppInfoExt::id(app).is_some_and(|id| id == wanted)
-                            })
-                            .map(|(_, searchable)| searchable)
-                    };
-                    searchable(&id)
-                        .zip(searchable(dropped))
-                        .and_then(|(first, second)| folders::shared_name(first, second))
-                };
-                Some(folder_key(&folders::make(folders, &id, dropped, name)))
-            }
-            Tile::Folder(folder) => {
-                if folder.holds(dropped) {
-                    return None;
-                }
-                folder.add(dropped);
-                Some(folder_key(&folder.id))
-            }
-        }
-    }
-
-    fn refresh(self: &Rc<Self>) {
-        let (page, folder_page) = (self.page.get(), self.folder_page.get());
+    fn refresh(&mut self) {
+        let folder_page = self.folder_page;
         self.make_pages();
-        self.show_page(page, false);
-        let text = self.search.text().to_lowercase();
-        if !text.is_empty() {
+        self.page = self.page.min(self.pages.len().saturating_sub(1));
+        let text = self.text.to_lowercase();
+        if !text.trim().is_empty() {
             self.find(&text);
         }
-        let open = self
-            .open_folder
-            .borrow()
-            .as_ref()
-            .map(|folder| folder.id.clone());
-        let Some(open) = open else {
+        let Some(open) = self.folder.as_ref().map(|folder| folder.id.clone()) else {
             return;
         };
         let now = self
             .shown_folders
-            .borrow()
             .iter()
             .find(|folder| folder.id == open)
             .cloned();
         match now {
-            Some(folder) if self.folder_shown.get() => {
+            Some(folder) if self.folder_shown => {
                 self.show_folder(&folder, 0);
-                self.show_folder_page(folder_page, false);
+                self.folder_page = folder_page.min(self.folder_pages().saturating_sub(1));
             }
-            Some(folder) => {
-                self.open_folder.replace(Some(folder));
-            }
+            Some(folder) => self.folder = Some(folder),
             None => {
-                self.open_folder.take();
-                if self.folder_shown.get() {
+                self.folder = None;
+                if self.folder_shown {
                     self.close_folder();
                 }
             }
         }
     }
 
-    fn rename_folder(self: &Rc<Self>) {
-        let name = self.folder_title.text().trim().to_owned();
-        let folder = self.open_folder.borrow().clone();
-        let Some(folder) = folder else {
-            return;
-        };
-        if name.is_empty() || name == folder.name {
-            self.folder_title.set_text(&folder.name);
-            return;
-        }
-        folder.rename(&name);
-        self.refresh();
-    }
-
-    fn close_folder(self: &Rc<Self>) {
-        // The arrows go back to the folder they went into.
-        let chosen = self.chosen.borrow().is_some();
-        let folder = self
-            .open_folder
-            .borrow()
-            .as_ref()
-            .map(|folder| folder.id.clone());
-        let behind = self.pages.borrow().iter().flatten().find_map(|placed| {
-            matches!(&placed.tile, Tile::Folder(shown) if Some(&shown.id) == folder.as_ref())
-                .then(|| placed.button.clone())
-        });
-        self.folder_shown.set(false);
-        self.choose(behind.as_ref().filter(|_| chosen));
-        self.behind.to(0.0, Spring::SWIFT, || ());
-        overlays::let_through(&self.folder_window);
-        let weak = Rc::downgrade(self);
-        self.folder_slide
-            .show(false, FOLDER_CLOSED, Spring::SWIFT, move || {
-                // A drag begun in it goes on until put down.
-                if let Some(grid) = weak.upgrade()
-                    && grid.carried.borrow().is_none()
-                {
-                    grid.folder_window.set_visible(false);
-                }
-            });
-    }
-
-    fn close_folder_now(&self) {
-        self.choose(None);
-        self.folder_shown.set(false);
-        self.behind.set(0.0);
-        self.folder_slide.set_shown(false);
-        self.folder_window.set_visible(false);
-    }
-
-    fn find(self: &Rc<Self>, text: &str) {
-        self.choose(None);
+    fn find(&mut self, text: &str) {
+        self.chosen = None;
         if text.trim().is_empty() {
-            self.found.borrow_mut().clear();
-            self.shown_part.show(&self.carousel, Spring::QUICK);
-            self.show_dots(true);
+            self.found.clear();
             return;
         }
-        self.show_dots(false);
-        let (columns, rows) = self.size.get();
-        let mut found: Vec<(u8, gio_unix::DesktopAppInfo)> = self
+        let (columns, rows) = self.size;
+        let mut found: Vec<(u8, &gio_unix::DesktopAppInfo)> = self
             .apps
-            .borrow()
             .iter()
-            .filter_map(|(app, searchable)| Some((searchable.rank(text)?, app.clone())))
+            .filter_map(|(app, searchable)| Some((searchable.rank(text)?, app)))
             .collect();
         // Already by name, which the sort keeps among equals.
         found.sort_by_key(|(rank, _)| *rank);
         found.truncate(columns * rows);
-        while let Some(child) = self.found_page.first_child() {
-            self.found_page.remove(&child);
-        }
-        let page = TilePage::new(columns, rows);
-        let found: Vec<Placed> = found
+        self.found = found
             .into_iter()
-            .enumerate()
-            .map(|(index, (_, app))| {
-                let tile = Tile::App(app);
-                let button = self.movable_tile(&tile, false);
-                page.add(&button, index);
-                Placed { tile, button }
-            })
+            .map(|(_, app)| Tile::App(app.clone()))
             .collect();
-        self.found_page.append(&page);
         // What Enter starts.
-        self.choose(found.first().map(|placed| &placed.button));
-        self.found.replace(found);
-        self.shown_part.show(&self.found_page, Spring::QUICK);
+        self.chosen = self.found.first().map(Tile::key);
     }
 
-    fn start(self: &Rc<Self>, app: &gio_unix::DesktopAppInfo) {
-        crate::apps::launch(app, false, &WidgetExt::display(&self.window));
+    fn typed(&mut self, text: String) {
+        self.text = text;
+        self.menu = None;
+        let text = self.text.to_lowercase();
+        self.find(&text);
+    }
+
+    fn tile_by_key(&self, key: &str) -> Option<Tile> {
+        self.pages
+            .iter()
+            .flatten()
+            .chain(&self.in_folder)
+            .chain(&self.found)
+            .find(|tile| tile.key() == key)
+            .cloned()
+    }
+
+    fn pressed(&mut self, key: &str) {
+        if self.menu.take().is_some() {
+            return;
+        }
+        self.open_tile(key);
+    }
+
+    fn open_tile(&mut self, key: &str) {
+        match self.tile_by_key(key) {
+            Some(Tile::Folder(folder)) => self.open_folder(&folder, 0),
+            Some(Tile::App(app)) => self.start(&app),
+            None => {}
+        }
+    }
+
+    fn start(&mut self, app: &gio_unix::DesktopAppInfo) {
+        if let Some(display) = gdk::Display::default() {
+            apps::launch(app, false, &display);
+        } else {
+            tracing::warn!("no display to start {} on", app.name());
+        }
+        self.started(app);
+    }
+
+    fn started(&mut self, app: &gio_unix::DesktopAppInfo) {
         if let Some(settings) = &self.settings {
             remember_started(settings, app);
         }
         self.close();
     }
-}
 
-fn window_over_all(application: &adw::Application, namespace: &str) -> gtk::Window {
-    let window = gtk::Window::builder()
-        .application(application)
-        .title(gettext("Apps"))
-        .css_classes(["app-grid"])
-        .build();
-    window.init_layer_shell();
-    window.set_namespace(Some(namespace));
-    window.set_layer(Layer::Overlay);
-    for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
-        window.set_anchor(edge, true);
+    fn open_folder(&mut self, folder: &Rc<Folder>, more: usize) {
+        self.show_folder(folder, more);
+        self.folder_shown = true;
     }
-    window.set_exclusive_zone(-1);
-    window.set_keyboard_mode(KeyboardMode::Exclusive);
-    window
+
+    fn show_folder(&mut self, folder: &Rc<Folder>, more: usize) {
+        self.folder = Some(Rc::clone(folder));
+        self.renaming = None;
+        self.chosen = None;
+        self.folder_room = folder_size(folder.apps.len() + more);
+        self.in_folder = folder.apps.iter().cloned().map(Tile::App).collect();
+        self.folder_page = 0;
+    }
+
+    fn folder_pages(&self) -> usize {
+        let (columns, rows) = self.folder_room;
+        self.in_folder.len().div_ceil((columns * rows).max(1))
+    }
+
+    fn close_folder(&mut self) {
+        // The arrows go back to the folder they went into.
+        let folder = self.folder.as_ref().map(|folder| folder_key(&folder.id));
+        self.chosen = self.chosen.take().and(folder);
+        self.folder_shown = false;
+        self.renaming = None;
+        self.menu = None;
+    }
+
+    fn rename_folder(&mut self, name: &str) {
+        let name = name.trim();
+        let Some(folder) = self.folder.clone() else {
+            return;
+        };
+        if name.is_empty() || name == folder.name {
+            return;
+        }
+        folder.rename(name);
+        self.refresh();
+    }
+
+    fn folder_described(&self) -> bool {
+        self.folder_shown
+            || self
+                .lifted
+                .as_ref()
+                .is_some_and(|lifted| lifted.board == Some(Board::Folder))
+    }
+
+    fn on_pages(&self) -> bool {
+        !self.folder_shown && self.text.is_empty()
+    }
 }
 
-fn comes_and_goes(
-    root: &gtk::Overlay,
-    content: &gtk::Box,
-    zoomed: Slide,
-    folder_layer: gtk::Box,
-) -> Unfold {
-    let unfold = Unfold::moving(root, content, move |shown| {
-        zoomed.set_pose(ZOOMED.by(1.0 - shown));
-        folder_layer.set_opacity(shown);
-    });
-    unfold.set(false);
-    unfold
+impl Component for Grid {
+    type Message = Message;
+
+    fn update(&mut self, message: Message) {
+        match message {
+            Message::Toggle(output) => self.toggle(output),
+            Message::Close => self.close(),
+            Message::Vanish => self.vanish(),
+            Message::Gone => self.tell_shown(false),
+            Message::Stale => self.stale = true,
+            Message::Pinned => {
+                if self.open {
+                    self.refresh();
+                } else {
+                    self.stale = true;
+                }
+            }
+            Message::Outputs(outputs) => self.outputs = outputs,
+            Message::Typed(text) => self.typed(text),
+            Message::Key(keysym) => self.key(keysym),
+            Message::Turned(page) => {
+                // Turned by the wheel or a swipe, the page has nothing
+                // chosen on it.
+                if std::mem::replace(&mut self.page, page) != page && self.on_pages() {
+                    self.chosen = None;
+                }
+            }
+            Message::FolderTurned(page) => {
+                if std::mem::replace(&mut self.folder_page, page) != page && self.folder_shown {
+                    self.chosen = None;
+                }
+            }
+            Message::Pressed(key) => self.pressed(&key),
+            Message::Beside => {
+                if self.menu.take().is_none() {
+                    self.close();
+                }
+            }
+            Message::FolderBeside => {
+                if self.menu.take().is_none() {
+                    self.close_folder();
+                }
+            }
+            Message::TileMenu(key, board, grabs) => self.open_menu(key, board, grabs),
+            Message::PagesMenu(x, y) => self.offer_sorting(x, y),
+            Message::MenuClosed => self.menu = None,
+            Message::Opened(key) => {
+                self.menu = None;
+                self.open_tile(&key);
+            }
+            Message::AppChose(key, choice) => self.app_chose(&key, &choice),
+            Message::TakeOut(key) => self.take_out(&key),
+            Message::SortByName => self.sort_by_name(),
+            Message::Rename => {
+                if let Some(folder) = &self.folder {
+                    self.renaming = Some(folder.name.clone());
+                }
+            }
+            Message::Renamed(text) => {
+                if self.renaming.is_some() {
+                    self.renaming = Some(text);
+                }
+            }
+            Message::RenameEnded(kept) => {
+                if let Some(name) = self.renaming.take()
+                    && kept
+                {
+                    self.rename_folder(&name);
+                }
+            }
+            Message::TitleFocused(focused) => {
+                if !focused && let Some(name) = self.renaming.take() {
+                    self.rename_folder(&name);
+                }
+            }
+            Message::Lifted(key, board) => self.lift(&key, board),
+            Message::Ended => self.put_down(),
+            Message::Over(board, x, y) => self.aim(board, x, y),
+            Message::Left => {
+                self.turn_at_edge(None);
+                self.open_when_held(None);
+            }
+            Message::Dropped(board, x, y) => self.drop_at(board, x, y),
+            Message::OverFound(key) => self.onto_found = Some(key),
+            Message::LeftFound(key) => {
+                self.onto_found.take_if(|onto| *onto == key);
+            }
+            Message::DroppedOnFound(key, dropped) => self.dropped_on_found(&key, &dropped),
+            Message::EdgeTurn => self.edge_turn(),
+            Message::OpenHeld(key) => {
+                self.opening = None;
+                self.carry_into_folder(&key);
+            }
+        }
+    }
+
+    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+        if !self.open {
+            return Vec::new();
+        }
+        let options = |namespace: &str, held: bool| LayerOptions {
+            layer: Layer::Overlay,
+            anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+            exclusive_zone: -1,
+            keyboard: if held {
+                KeyboardInteractivity::Exclusive
+            } else {
+                KeyboardInteractivity::None
+            },
+            output: self.output.clone(),
+            namespace: namespace.to_owned(),
+            passive: !held,
+            ..LayerOptions::default()
+        };
+        let mut surfaces = vec![
+            layer(
+                "app-grid",
+                options("app-grid", true),
+                self.pages_root(style),
+            )
+            .zooming(Spring::SWIFT, ZOOMED)
+            .on_gone(Message::Gone),
+        ];
+        if self.folder_described() {
+            // Kept for a drag begun on it, the card is gone from sight and
+            // lets what is under it be carried over.
+            let folder = layer(
+                "app-grid-folder",
+                options("app-grid-folder", self.folder_shown),
+                self.folder_root(style),
+            );
+            surfaces.push(if self.vanishing.is_some() {
+                folder.fading(Spring::SWIFT)
+            } else {
+                folder.zooming(Spring::SWIFT, FOLDER_CLOSED)
+            });
+        }
+        surfaces
+    }
 }
 
-fn goes_behind(dimmed: Slide) -> Sprung {
-    Sprung::new(&dimmed.clone(), 0.0, move |behind| {
-        dimmed.set_pose(BEHIND.by(behind));
-        dimmed.set_opacity(1.0 - (1.0 - BEHIND_SHOWS) * behind.clamp(0.0, 1.0));
-    })
+impl Grid {
+    fn pages_root(&self, style: &Style) -> View<Message> {
+        let found = !self.text.trim().is_empty();
+        let shown = stack(
+            found,
+            [
+                self.pages_view(style).key(false),
+                self.found_view(style).key(true),
+            ],
+        )
+        .crossfade(Spring::QUICK)
+        .expand(true, true);
+        // Kept in place while they do not show, so that the pages stay
+        // where they are.
+        let dots = dots(self.pages.len(), self.page)
+            .opacity(if found || self.pages.len() < 2 {
+                0.0
+            } else {
+                1.0
+            })
+            .margin(Sides {
+                bottom: DOTS_BELOW,
+                ..Sides::default()
+            });
+        let (scale, opacity) = if self.folder_shown {
+            (BEHIND, BEHIND_SHOWS)
+        } else {
+            (1.0, 1.0)
+        };
+        let content = column([self.search(style), shown, dots])
+            .foreground(style.card.foreground)
+            .scale(scale)
+            .opacity(opacity)
+            .animate(Spring::SWIFT);
+        let mut layers = vec![
+            empty().expand(true, true).part(style, Tier::Backdrop),
+            content,
+        ];
+        layers.extend(self.pages_menu(style));
+        let takes = self.carried.is_some();
+        // The field keeps the focus, reading the keys first.
+        overlay(layers)
+            .on_key(keys::struck)
+            .focusable(false)
+            .on_press(Message::Beside)
+            .on_secondary_press(Message::PagesMenu)
+            .on_carried(move |carry| takes.then(|| carried(Board::Pages, &carry)))
+    }
+
+    fn search(&self, style: &Style) -> View<Message> {
+        let mut parts = vec![
+            icon("system-search-symbolic", SEARCH_SYMBOL)
+                .opacity(SEARCH_SYMBOL_OPACITY)
+                .align(Align::Center, Align::Center),
+            entry(&self.text)
+                .placeholder(gettext("Search"))
+                .ringless()
+                .autofocus()
+                .on_input(Message::Typed)
+                .on_key(keys::struck)
+                .expand(true, false)
+                .align(Align::Fill, Align::Center),
+        ];
+        if !self.text.is_empty() {
+            parts.push(
+                icon("edit-clear-symbolic", SEARCH_SYMBOL)
+                    .opacity(SEARCH_SYMBOL_OPACITY)
+                    .align(Align::Center, Align::Center)
+                    .on_press(Message::Typed(String::new())),
+            );
+        }
+        let shades = style.controls(style.glass);
+        overlay([row(parts).spacing(SEARCH_SPACING).margin(Sides {
+            left: SEARCH_SIDES,
+            right: SEARCH_SIDES,
+            ..Sides::default()
+        })])
+        .least(SEARCH_WIDTH + 2.0 * SEARCH_SIDES, SEARCH_HEIGHT)
+        .radius(SEARCH_HEIGHT / 2.0)
+        .fill(Paint::Current(shades.hover))
+        .inset(style)
+        .holds_presses()
+        .align(Align::Center, Align::Start)
+        .margin(Sides {
+            top: SEARCH_ABOVE,
+            bottom: SEARCH_BELOW,
+            ..Sides::default()
+        })
+    }
+
+    fn pages_view(&self, style: &Style) -> View<Message> {
+        let places = self.places(Board::Pages);
+        pages(
+            Axis::Across,
+            self.pages.iter().enumerate().map(|(page, tiles)| {
+                self.page_view(style, Board::Pages, page, tiles, places.as_ref())
+            }),
+        )
+        .showing(self.page)
+        .on_turned(Message::Turned)
+    }
+
+    fn found_view(&self, style: &Style) -> View<Message> {
+        let (columns, _) = self.size;
+        let corner = self.corner_in_page(Board::Pages);
+        overlay(self.found.iter().enumerate().map(|(slot, tile)| {
+            let (x, y) = cell(slot, columns);
+            self.tile_view(style, tile, None)
+                .align(Align::Start, Align::Start)
+                .offset(corner.0 + x, corner.1 + y)
+                .key(tile.key())
+        }))
+    }
+
+    fn folder_root(&self, style: &Style) -> View<Message> {
+        let (scale, opacity) = if self.folder_shown {
+            (1.0, 1.0)
+        } else {
+            (FOLDER_CLOSED, 0.0)
+        };
+        let card = self
+            .folder_card(style)
+            .scale(scale)
+            .opacity(opacity)
+            .animate(Spring::SWIFT)
+            .holds_presses()
+            .align(Align::Center, Align::Center);
+        let takes = self.carried.is_some();
+        let renaming = self.renaming.is_some();
+        overlay([card])
+            .on_press(Message::FolderBeside)
+            .on_carried(move |carry| takes.then(|| carried(Board::Folder, &carry)))
+            .on_key(move |keystroke| {
+                if renaming {
+                    None
+                } else {
+                    keys::struck(keystroke)
+                }
+            })
+    }
+
+    fn folder_card(&self, style: &Style) -> View<Message> {
+        let (columns, rows) = self.folder_room;
+        let places = self.places(Board::Folder);
+        let chunks: Vec<&[Tile]> = self.in_folder.chunks((columns * rows).max(1)).collect();
+        let count = chunks.len();
+        let folder_pages = pages(
+            Axis::Across,
+            chunks.into_iter().enumerate().map(|(page, tiles)| {
+                self.page_view(style, Board::Folder, page, tiles, places.as_ref())
+            }),
+        )
+        .showing(self.folder_page)
+        .on_turned(Message::FolderTurned)
+        .least(float(columns) * TILE_WIDTH, float(rows) * TILE_HEIGHT)
+        .align(Align::Center, Align::Start);
+        let mut parts = vec![
+            overlay([self.folder_title(style).align(Align::Center, Align::Center)])
+                .least(0.0, FOLDER_TITLE)
+                .margin(Sides {
+                    bottom: FOLDER_TITLE_BELOW,
+                    ..Sides::default()
+                }),
+            folder_pages,
+        ];
+        if count > 1 {
+            parts.push(dots(count, self.folder_page).margin(Sides {
+                top: FOLDER_DOTS_ABOVE,
+                ..Sides::default()
+            }));
+        }
+        overlay([column(parts).margin(FOLDER_PADDING)])
+            .radius(FOLDER_RADIUS)
+            .part(style, Tier::Card)
+    }
 }
 
-fn folder_parts() -> (
-    gtk::Box,
-    Slide,
-    gtk::Box,
-    gtk::EditableLabel,
-    adw::Carousel,
-    adw::CarouselIndicatorDots,
-) {
-    let title = gtk::EditableLabel::builder()
-        .halign(gtk::Align::Center)
-        .css_classes(["app-grid-folder-title"])
-        .build();
-    title.set_alignment(0.5);
-    let pages = adw::Carousel::builder()
-        .allow_scroll_wheel(true)
-        .allow_mouse_drag(true)
-        .build();
-    let dots = adw::CarouselIndicatorDots::builder()
-        .carousel(&pages)
-        .css_classes(["app-grid-folder-dots"])
-        .build();
-    let card = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .halign(gtk::Align::Center)
-        .valign(gtk::Align::Center)
-        .hexpand(true)
-        .css_classes(["app-grid-folder"])
-        .build();
-    card.append(&title);
-    card.append(&pages);
-    card.append(&dots);
-    let slide = Slide::new(&card);
-    slide.set_hexpand(true);
-    slide.set_opacity(0.0);
-    let layer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    layer.append(&slide);
-    (layer, slide, card, title, pages, dots)
+fn carried(board: Board, carry: &meridian_toolkit::Carry) -> Message {
+    match carry.phase {
+        meridian_toolkit::CarryPhase::Over => Message::Over(board, carry.x, carry.y),
+        meridian_toolkit::CarryPhase::Left => Message::Left,
+        meridian_toolkit::CarryPhase::Dropped(_) => Message::Dropped(board, carry.x, carry.y),
+    }
+}
+
+fn dots<M: 'static>(count: usize, shown: usize) -> View<M> {
+    row((0..count).map(|page| {
+        let (scale, opacity) = if page == shown {
+            (DOT_SHOWN / DOT, DOT_SHOWN_OPACITY)
+        } else {
+            (1.0, DOT_OPACITY)
+        };
+        empty()
+            .least(DOT, DOT)
+            .radius(DOT / 2.0)
+            .fill(Paint::Current(1.0))
+            .scale(scale)
+            .opacity(opacity)
+            .animate(Spring::SMOOTH)
+            .align(Align::Center, Align::Center)
+            .key(page)
+    }))
+    .spacing(DOT_SPACING)
+    .least(0.0, DOTS)
+    .align(Align::Center, Align::Start)
 }
 
 fn folder_size(apps: usize) -> (usize, usize) {
@@ -985,55 +941,30 @@ fn folder_key(id: &str) -> String {
     format!("{FOLDER}{id}")
 }
 
-fn int(count: usize) -> i32 {
-    i32::try_from(count).unwrap_or(i32::MAX)
-}
-
-fn place(grid: &gtk::Grid, widget: &impl IsA<gtk::Widget>, index: usize, columns: usize) {
-    grid.attach(widget, int(index % columns), int(index / columns), 1, 1);
-}
-
-fn fitting(width: i32, height: i32) -> (usize, usize) {
-    let columns = ((width - 2 * MARGIN_X) / TILE_WIDTH).clamp(3, 8);
-    let rows = ((height - ROOM_ABOVE - ROOM_BELOW) / TILE_HEIGHT).clamp(2, 4);
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a few whole columns and rows"
+)]
+fn fitting(width: f32, height: f32) -> (usize, usize) {
+    let columns = ((width - 2.0 * MARGIN_X) / TILE_WIDTH)
+        .floor()
+        .clamp(3.0, 8.0);
+    let rows = ((height - ROOM_ABOVE - ROOM_BELOW) / TILE_HEIGHT)
+        .floor()
+        .clamp(2.0, 4.0);
     (columns as usize, rows as usize)
 }
 
-fn app_name(app: &gio_unix::DesktopAppInfo) -> String {
-    gio::prelude::AppInfoExt::name(app).to_string()
+fn cell(slot: usize, columns: usize) -> (f32, f32) {
+    let columns = columns.max(1);
+    (
+        float(slot % columns) * TILE_WIDTH,
+        float(slot / columns) * TILE_HEIGHT,
+    )
 }
 
-fn app_icon(app: &gio_unix::DesktopAppInfo) -> gtk::Image {
-    let image = gtk::Image::builder().pixel_size(ICON_SIZE).build();
-    match gio::prelude::AppInfoExt::icon(app) {
-        Some(icon) => image.set_from_gicon(&icon),
-        None => image.set_icon_name(Some("application-x-executable")),
-    }
-    image
-}
-
-fn folder_icon(folder: &Folder) -> gtk::Box {
-    const SPACING: i32 = 4;
-    let inset = (ICON_SIZE - 3 * PREVIEW_SIZE - 2 * SPACING) / 2;
-    let grid = gtk::Grid::builder()
-        .row_spacing(SPACING)
-        .column_spacing(SPACING)
-        .halign(gtk::Align::Start)
-        .valign(gtk::Align::Start)
-        .margin_start(inset)
-        .margin_top(inset)
-        .build();
-    for (index, app) in folder.apps.iter().take(PREVIEWED).enumerate() {
-        let image = app_icon(app);
-        image.set_pixel_size(PREVIEW_SIZE);
-        place(&grid, &image, index, 3);
-    }
-    let icon = gtk::Box::builder()
-        .width_request(ICON_SIZE)
-        .height_request(ICON_SIZE)
-        .halign(gtk::Align::Center)
-        .css_classes(["app-grid-folder-icon"])
-        .build();
-    icon.append(&grid);
-    icon
+#[expect(clippy::cast_precision_loss, reason = "counts of tiles are small")]
+fn float(count: usize) -> f32 {
+    count as f32
 }

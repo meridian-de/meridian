@@ -4,9 +4,6 @@
 
 use std::cell::RefCell;
 
-use gtk::prelude::*;
-use gtk4_layer_shell::{KeyboardMode, LayerShell};
-
 type Open = (&'static str, Box<dyn Fn()>);
 
 #[derive(Default)]
@@ -29,22 +26,6 @@ impl Overlays {
     /// `name` has closed.
     pub fn closed(&self, name: &'static str) {
         self.open.borrow_mut().take_if(|(open, _)| *open == name);
-    }
-}
-
-/// Lets the pointer and the keys through `window` while it fades away.
-pub fn let_through(window: &gtk::Window) {
-    window.set_keyboard_mode(KeyboardMode::None);
-    if let Some(surface) = window.surface() {
-        surface.set_input_region(Some(&gtk::cairo::Region::create()));
-    }
-}
-
-/// Takes the pointer and the keys again as `window` opens.
-pub fn hold(window: &gtk::Window) {
-    window.set_keyboard_mode(KeyboardMode::Exclusive);
-    if let Some(surface) = window.surface() {
-        surface.set_input_region(None);
     }
 }
 

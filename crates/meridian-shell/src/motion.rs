@@ -4,7 +4,7 @@
 
 use adw::prelude::*;
 pub use meridian_motion::{
-    Crossfade, Fade, Spring, Sprung, add_timed_style, lingers, reduced, speed, travelling,
+    Fade, Spring, Sprung, add_timed_style, lingers, reduced, speed, travelling,
 };
 
 /// A schema's settings, or none when it is not installed.
@@ -29,12 +29,6 @@ pub fn appearance() -> Option<gio::Settings> {
     APPEARANCE.with(Clone::clone)
 }
 
-/// What libadwaita's own springs are given to move as `spring` does, at
-/// the speed of meridian's animations.
-pub fn spring_params(spring: Spring) -> adw::SpringParams {
-    adw::SpringParams::new(1.0, 1.0, spring.at_speed(speed()).stiffness())
-}
-
 /// Whether what moves for its own sake, as bars dancing to a song, may
 /// move on `widget`: animations on, and no less motion asked for.
 pub fn may_move(widget: &impl IsA<gtk::Widget>) -> bool {
@@ -52,31 +46,19 @@ pub fn at_speed(msec: u32) -> u32 {
 
 /// How the shell's cards come and go: there at once, the card, with its
 /// glass and shadow and what is on it, fades out as one. One value from 0,
-/// gone, to 1, shown; the app grid alone comes in on it too, and turning
-/// back half way goes back the way it came.
+/// gone, to 1, shown; turning back half way goes back the way it came.
 pub struct Unfold {
     shown: Sprung,
 }
 
 impl Unfold {
     pub fn new(plate: &impl IsA<gtk::Widget>, content: &impl IsA<gtk::Widget>) -> Self {
-        Self::moving(plate, content, |_| ())
-    }
-
-    /// With `moved` told how far in the card is as it comes and goes.
-    pub fn moving(
-        plate: &impl IsA<gtk::Widget>,
-        content: &impl IsA<gtk::Widget>,
-        moved: impl Fn(f64) + 'static,
-    ) -> Self {
         let (card, content) = (
             plate.clone().upcast::<gtk::Widget>(),
             content.clone().upcast::<gtk::Widget>(),
         );
         Self {
-            shown: Sprung::new(plate, 1.0, move |shown| {
-                pose(&card, &content, &moved, shown);
-            }),
+            shown: Sprung::new(plate, 1.0, move |shown| pose(&card, &content, shown)),
         }
     }
 
@@ -100,7 +82,7 @@ impl Unfold {
     }
 }
 
-fn pose(plate: &gtk::Widget, content: &gtk::Widget, moved: &dyn Fn(f64), shown: f64) {
+fn pose(plate: &gtk::Widget, content: &gtk::Widget, shown: f64) {
     let shown = shown.clamp(0.0, 1.0);
     // Asked for less motion, the card is there or not, where it comes to
     // rest, and only what is on it fades: its glass is not faded into.
@@ -111,7 +93,6 @@ fn pose(plate: &gtk::Widget, content: &gtk::Widget, moved: &dyn Fn(f64), shown: 
     };
     plate.set_opacity(plate_in);
     content.set_opacity(content_in);
-    moved(plate_in);
 }
 
 #[cfg(test)]
@@ -200,36 +181,23 @@ mod tests {
             });
     }
 
-    fn unfolding() -> (f64, f64) {
-        let (plate, content) = (
-            gtk::Box::new(gtk::Orientation::Vertical, 0),
-            gtk::Box::new(gtk::Orientation::Vertical, 0),
-        );
-        plate.append(&content);
-        let least = Rc::new(Cell::new(1.0_f64));
-        let seen = Rc::clone(&least);
-        let unfold = Unfold::moving(&plate, &content, move |shown| {
-            seen.set(seen.get().min(shown));
-        });
+    fn unfolding() -> f64 {
+        let (plate, _content, unfold) = card();
         let _window = show(&plate);
         unfold.set(false);
-        least.set(1.0);
         unfold.on(true, Spring::new(30.0), || ());
         spin_until("the card coming in", || plate.opacity() > 0.0);
-        (least.get(), plate.opacity())
+        plate.opacity()
     }
 
     #[test]
-    fn a_card_unfolding_fades_in_and_moves_unless_less_motion_is_asked_for() {
+    fn a_card_unfolding_fades_in_unless_less_motion_is_asked_for() {
         in_session(|| {
-            let (moved, shows) = unfolding();
-            assert!(moved < 0.5 && shows < 1.0, "in by {moved}, showing {shows}");
+            let shows = unfolding();
+            assert!(shows < 1.0, "showing {shows}");
             ask_for_less_motion(true);
-            let (moved, shows) = unfolding();
-            assert!(
-                (moved - 1.0).abs() < 1e-9 && (shows - 1.0).abs() < 1e-9,
-                "in by {moved}, showing {shows}"
-            );
+            let shows = unfolding();
+            assert!((shows - 1.0).abs() < 1e-9, "showing {shows}");
         });
     }
 
@@ -270,30 +238,6 @@ mod tests {
             spin_until("it there", || {
                 probe.measure(gtk::Orientation::Horizontal, -1).0 == 200
             });
-        });
-    }
-
-    #[test]
-    fn a_crossfade_fades_one_in_as_the_other_fades_out() {
-        in_session(|| {
-            let (first, second) = (
-                gtk::Label::new(Some("first")),
-                gtk::Label::new(Some("second")),
-            );
-            let crossfade = Crossfade::default();
-            crossfade.add(&first);
-            crossfade.add(&second);
-            let _window = show(&crossfade);
-            assert!(!second.is_child_visible());
-            crossfade.show(&second, Spring::new(2.0));
-            spin_until("both on their way", || {
-                first.opacity() < 0.9 && second.opacity() > 0.1
-            });
-            assert!(first.is_child_visible() && second.is_child_visible());
-            assert!(!first.can_target() && second.can_target());
-            crossfade.show(&first, Spring::QUICK);
-            spin_until("the first back alone", || !second.is_child_visible());
-            assert!((first.opacity() - 1.0).abs() < 1e-9);
         });
     }
 

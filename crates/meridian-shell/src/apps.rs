@@ -116,32 +116,6 @@ pub fn sandboxed(app: &gio_unix::DesktopAppInfo) -> bool {
     app.has_key("X-Flatpak")
 }
 
-/// `icon` as it shows `app`: with a mark at its lower end corner when the
-/// app runs sandboxed.
-pub fn marked(app: &gio_unix::DesktopAppInfo, icon: &impl IsA<gtk::Widget>) -> gtk::Widget {
-    if !sandboxed(app) {
-        return icon.as_ref().clone();
-    }
-    let overlay = gtk::Overlay::builder()
-        .child(icon)
-        .halign(gtk::Align::Center)
-        .valign(gtk::Align::Center)
-        .build();
-    let mark = sandbox_mark();
-    mark.set_halign(gtk::Align::End);
-    mark.set_valign(gtk::Align::End);
-    overlay.add_overlay(&mark);
-    overlay.upcast()
-}
-
-/// The symbol marking an app that runs sandboxed.
-pub fn sandbox_mark() -> gtk::Image {
-    gtk::Image::builder()
-        .icon_name("package-x-generic-symbolic")
-        .css_classes(["sandboxed"])
-        .build()
-}
-
 /// Whether the app's desktop file has a New Window action.
 pub fn offers_new_window(app: &gio_unix::DesktopAppInfo) -> bool {
     app.list_actions()

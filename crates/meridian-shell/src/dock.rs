@@ -216,7 +216,7 @@ impl Dock {
             tracing::warn!("org.meridian.dock is not installed, so nothing can be pinned");
         }
         motion::add_timed_style(STYLE);
-        let app_grid = AppGrid::new(shell, application, settings.as_ref());
+        let app_grid = AppGrid::new(shell, settings.as_ref());
         let dock = Self::new(shell, application, settings.as_ref(), &app_grid);
         let show_apps = gio::SimpleAction::new("show-apps", None);
         let weak = Rc::downgrade(&dock);

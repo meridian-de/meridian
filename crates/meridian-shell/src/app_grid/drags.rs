@@ -9,20 +9,18 @@
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
 use adw::prelude::*;
-use gtk::{gdk, graphene};
 
 use super::{
-    AppGrid, FOLDER, ICON_SIZE, Placed, TILE_WIDTH, Tile, folder_key,
+    FOLDER, Grid, Message, TILE_HEIGHT, TILE_WIDTH, Tile, float, folder_key,
     folders::Folder,
     order::{self, Aim},
-    page::TilePage,
 };
 use crate::motion;
 
 /// How near a side of the display a tile held there turns the page at
 /// least, all the room beside the tiles doing so; and how long it is held
 /// there before each, or on a folder before it opens.
-const EDGE: f64 = 48.0;
+const EDGE: f32 = 48.0;
 const EDGE_WAIT: Duration = Duration::from_millis(700);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,150 +29,56 @@ pub(super) enum Board {
     Folder,
 }
 
-pub(super) struct Carried {
-    key: String,
-    from: Option<Rc<Folder>>,
-    board: Board,
-    others: Vec<String>,
-    hole: usize,
-    onto: Option<String>,
-    at: (f64, f64),
+pub(super) struct Lifted {
+    pub(super) key: String,
+    pub(super) board: Option<Board>,
+    pub(super) let_go: bool,
 }
 
-impl AppGrid {
-    pub(super) fn lets_drag(
-        self: &Rc<Self>,
-        button: &gtk::Button,
-        tile: &Tile,
-        board: Option<Board>,
-    ) {
-        let key = tile.key();
-        if key.is_empty() {
+pub(super) struct Carried {
+    pub(super) key: String,
+    from: Option<Rc<Folder>>,
+    pub(super) board: Board,
+    others: Vec<String>,
+    hole: usize,
+    pub(super) onto: Option<String>,
+    at: (f32, f32),
+}
+
+pub(super) struct Landing {
+    pub(super) key: String,
+    pub(super) board: Board,
+    pub(super) at: (f32, f32),
+    pub(super) count: u64,
+}
+
+impl Grid {
+    pub(super) fn lift(&mut self, key: &str, board: Option<Board>) {
+        if self.lifted.is_some() {
             return;
         }
-        let source = gtk::DragSource::new();
-        source.set_actions(gdk::DragAction::MOVE);
-        let dragged = key.clone();
-        // A finger picks a tile up only once held long on it; moved at once,
-        // it turns the pages.
-        let weak = Rc::downgrade(self);
-        source.connect_prepare(move |source, _, _| {
-            let touch = source
-                .current_event_device()
-                .is_some_and(|device| device.source() == gdk::InputSource::Touchscreen);
-            let held = weak.upgrade().is_some_and(|grid| grid.held.get());
-            (!touch || held).then(|| gdk::ContentProvider::for_value(&dragged.to_value()))
+        self.menu = None;
+        self.lifted = Some(Lifted {
+            key: key.to_owned(),
+            board,
+            let_go: false,
         });
-        let weak = Rc::downgrade(self);
-        source.connect_drag_begin(move |source, _| {
-            let Some(button) = source.widget() else {
-                return;
-            };
-            // Its icon as it is drawn, before the tile is cleared.
-            let icon = button
-                .first_child()
-                .and_then(|content| content.first_child());
-            if let Some(icon) = icon {
-                let drawn = gtk::WidgetPaintable::new(Some(&icon)).current_image();
-                source.set_icon(Some(&drawn), ICON_SIZE / 2, ICON_SIZE / 2);
-            }
-            button.add_css_class("dragged");
-            let Some(grid) = weak.upgrade() else {
-                return;
-            };
-            grid.close_menu();
-            if let Some(board) = board {
-                grid.take_up(&key, board);
-            }
-        });
-        let weak = Rc::downgrade(self);
-        source.connect_drag_end(move |source, _, _| {
-            if let Some(button) = source.widget() {
-                button.remove_css_class("dragged");
-            }
-            if let Some(grid) = weak.upgrade() {
-                grid.put_down();
-            }
-        });
-        button.add_controller(source);
         if let Some(board) = board {
-            self.holds_still(button, board);
+            self.take_up(key, board);
         }
     }
 
-    fn holds_still(self: &Rc<Self>, button: &gtk::Button, board: Board) {
-        let press = gtk::GestureDrag::builder()
-            .button(gdk::BUTTON_PRIMARY)
-            .build();
-        let weak = Rc::downgrade(self);
-        press.connect_drag_begin(move |_, _, _| {
-            if let Some(grid) = weak.upgrade() {
-                grid.carousel_of(board).set_allow_mouse_drag(false);
-            }
-        });
-        let weak = Rc::downgrade(self);
-        press.connect_drag_end(move |_, _, _| {
-            if let Some(grid) = weak.upgrade() {
-                grid.carousel_of(board).set_allow_mouse_drag(true);
-            }
-        });
-        button.add_controller(press);
-    }
-
-    pub(super) fn takes_carried(self: &Rc<Self>) {
-        let target = gtk::DropTarget::new(glib::Type::STRING, gdk::DragAction::MOVE);
-        let weak = Rc::downgrade(self);
-        target.connect_motion(move |_, x, y| match weak.upgrade() {
-            Some(grid) if grid.aim(Board::Pages, x, y) => gdk::DragAction::MOVE,
-            _ => gdk::DragAction::empty(),
-        });
-        let weak = Rc::downgrade(self);
-        target.connect_leave(move |_| {
-            if let Some(grid) = weak.upgrade() {
-                grid.turn_at_edge(None);
-                grid.open_when_held(None);
-            }
-        });
-        let weak = Rc::downgrade(self);
-        target.connect_drop(move |_, _, x, y| {
-            weak.upgrade()
-                .is_some_and(|grid| grid.aim(Board::Pages, x, y) && grid.let_go())
-        });
-        self.root.add_controller(target);
-    }
-
-    pub(super) fn takes_carried_in_folder(self: &Rc<Self>) {
-        let target = gtk::DropTarget::new(glib::Type::STRING, gdk::DragAction::MOVE);
-        let weak = Rc::downgrade(self);
-        target.connect_motion(move |_, x, y| match weak.upgrade() {
-            Some(grid) if grid.aim_in_folder(x, y) => gdk::DragAction::MOVE,
-            _ => gdk::DragAction::empty(),
-        });
-        let weak = Rc::downgrade(self);
-        target.connect_leave(move |_| {
-            if let Some(grid) = weak.upgrade() {
-                grid.turn_at_edge(None);
-            }
-        });
-        let weak = Rc::downgrade(self);
-        target.connect_drop(move |_, _, x, y| {
-            weak.upgrade()
-                .is_some_and(|grid| grid.aim_in_folder(x, y) && grid.let_go())
-        });
-        self.folder_layer.add_controller(target);
-    }
-
-    fn take_up(&self, key: &str, board: Board) {
+    fn take_up(&mut self, key: &str, board: Board) {
         let mut others = self.keys_on(board);
         let Some(hole) = others.iter().position(|other| other == key) else {
             return;
         };
         others.remove(hole);
         let from = match board {
-            Board::Folder => self.open_folder.borrow().clone(),
+            Board::Folder => self.folder.clone(),
             Board::Pages => None,
         };
-        self.carried.replace(Some(Carried {
+        self.carried = Some(Carried {
             key: key.to_owned(),
             from,
             board,
@@ -182,220 +86,184 @@ impl AppGrid {
             hole,
             onto: None,
             at: (0.0, 0.0),
-        }));
+        });
     }
 
-    fn put_down(self: &Rc<Self>) {
-        for board in [Board::Pages, Board::Folder] {
-            self.carousel_of(board).set_allow_mouse_drag(true);
-        }
+    pub(super) fn put_down(&mut self) {
         self.turn_at_edge(None);
         self.open_when_held(None);
-        if self.carried.take().is_some() {
-            self.make_room();
-        }
-        // Kept while the drag it began went on.
-        if !self.folder_shown.get() {
-            self.folder_window.set_visible(false);
-        }
+        self.carried = None;
+        self.lifted = None;
+        self.onto_found = None;
     }
 
-    pub(super) fn carousel_of(&self, board: Board) -> &adw::Carousel {
+    fn tiles_on(&self, board: Board) -> Vec<&[Tile]> {
         match board {
-            Board::Pages => &self.carousel,
-            Board::Folder => &self.folder_pages,
-        }
-    }
-
-    /// What fills the window `board` is in, whose points are those of the
-    /// window. Both windows cover the same display, so a point is the same
-    /// in either.
-    fn window_of(&self, board: Board) -> &gtk::Widget {
-        match board {
-            Board::Pages => self.root.upcast_ref(),
-            Board::Folder => self.folder_layer.upcast_ref(),
-        }
-    }
-
-    pub(super) fn placed_on(&self, board: Board) -> Vec<Vec<Placed>> {
-        match board {
-            Board::Pages => self.pages.borrow().clone(),
+            Board::Pages => self.pages.iter().map(Vec::as_slice).collect(),
             Board::Folder => {
-                let (columns, rows) = self.folder_room.get();
-                self.in_folder
-                    .borrow()
-                    .chunks(columns * rows)
-                    .map(<[_]>::to_vec)
-                    .collect()
+                let (columns, rows) = self.folder_room;
+                self.in_folder.chunks((columns * rows).max(1)).collect()
             }
         }
     }
 
     fn keys_on(&self, board: Board) -> Vec<String> {
-        self.placed_on(board)
-            .iter()
+        self.tiles_on(board)
+            .into_iter()
             .flatten()
-            .map(|placed| placed.tile.key())
+            .map(Tile::key)
             .collect()
-    }
-
-    pub(super) fn size_of(&self, board: Board) -> (usize, usize) {
-        match board {
-            Board::Pages => self.size.get(),
-            Board::Folder => self.folder_room.get(),
-        }
     }
 
     pub(super) fn shown_page(&self, board: Board) -> usize {
         match board {
-            Board::Pages => self.page.get(),
-            Board::Folder => self.folder_page.get(),
+            Board::Pages => self.page,
+            Board::Folder => self.folder_page,
         }
     }
 
-    pub(super) fn show_page_of(&self, board: Board, index: usize, moving: bool) {
+    pub(super) fn show_page(&mut self, board: Board, index: usize) {
+        let last = self.tiles_on(board).len().saturating_sub(1);
         match board {
-            Board::Pages => self.show_page(index, moving),
-            Board::Folder => self.show_folder_page(index, moving),
+            Board::Pages => self.page = index.min(last),
+            Board::Folder => self.folder_page = index.min(last),
         }
     }
 
-    fn page_at(&self, board: Board, index: usize) -> Option<TilePage> {
-        let carousel = self.carousel_of(board);
-        let index = u32::try_from(index).ok()?;
-        (index < carousel.n_pages())
-            .then(|| carousel.nth_page(index).downcast().ok())
-            .flatten()
+    pub(super) fn places(&self, board: Board) -> Option<HashMap<String, usize>> {
+        let carried = self
+            .carried
+            .as_ref()
+            .filter(|carried| carried.board == board)?;
+        Some(
+            carried
+                .others
+                .iter()
+                .enumerate()
+                .map(|(index, key)| (key.clone(), index + usize::from(index >= carried.hole)))
+                .chain(std::iter::once((carried.key.clone(), carried.hole)))
+                .collect(),
+        )
     }
 
-    fn aim(self: &Rc<Self>, board: Board, x: f64, y: f64) -> bool {
-        let on = self.carried.borrow().as_ref().map(|carried| carried.board);
-        match on {
-            None => return false,
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a few whole columns and rows, clamped"
+    )]
+    fn slot_at(&self, board: Board, x: f32, y: f32) -> (usize, f32) {
+        let (columns, rows) = self.size_of(board);
+        let (left, top) = self.corner_of(board);
+        let across = ((x - left) / TILE_WIDTH).clamp(0.0, float(columns));
+        let column = (across as usize).min(columns.saturating_sub(1));
+        let row = (((y - top) / TILE_HEIGHT).max(0.0) as usize).min(rows.saturating_sub(1));
+        (row * columns + column, across - float(column))
+    }
+
+    pub(super) fn aim(&mut self, board: Board, x: f32, y: f32) {
+        if board == Board::Folder {
+            return self.aim_in_folder(x, y);
+        }
+        match self.carried.as_ref().map(|carried| carried.board) {
+            None => return,
             // The folder closed under it some other way, as by Escape.
-            Some(Board::Folder) if board == Board::Pages => self.carry_out_of_folder(),
-            Some(on) if on != board => return true,
-            Some(_) => {}
+            Some(Board::Folder) => self.carry_out_of_folder(),
+            Some(Board::Pages) => {}
         }
+        self.aim_on(Board::Pages, x, y);
+    }
+
+    fn aim_on(&mut self, board: Board, x: f32, y: f32) {
         let shown = self.shown_page(board);
-        let point = graphene::Point::new(x as f32, y as f32);
-        let (Some(page), Some(point)) = (
-            self.page_at(board, shown),
-            self.window_of(board)
-                .compute_point(self.carousel_of(board), &point),
-        ) else {
-            return false;
-        };
-        let (slot, across) = page.slot_at(f64::from(point.x()), f64::from(point.y()));
+        let (slot, across) = self.slot_at(board, x, y);
         let (columns, rows) = self.size_of(board);
         let first = shown * columns * rows;
-        let (changed, onto) = {
-            let mut carried = self.carried.borrow_mut();
-            let Some(carried) = carried.as_mut() else {
-                return false;
-            };
-            carried.at = (x, y);
-            let count = carried.others.len();
-            // The gap is on the page shown, its last tile going on to the
-            // next or its first back to the one before.
-            let on_page =
-                |hole: usize| hole.max(first).min((first + columns * rows - 1).min(count));
-            let joins =
-                board == Board::Pages && self.folders.is_some() && !carried.key.starts_with(FOLDER);
-            let was = (carried.hole, carried.onto.take());
-            carried.hole = on_page(carried.hole);
-            match order::aimed(first + slot, across, carried.hole, count, joins) {
-                Aim::Before(hole) => carried.hole = on_page(hole),
-                Aim::Onto(other) => carried.onto = Some(carried.others[other].clone()),
-            }
-            (
-                was != (carried.hole, carried.onto.clone()),
-                carried.onto.clone(),
-            )
+        let joins = self.folders.is_some();
+        let Some(carried) = self.carried.as_mut() else {
+            return;
         };
-        if changed {
-            self.make_room();
+        carried.at = (x, y);
+        let count = carried.others.len();
+        // The gap is on the page shown, its last tile going on to the next
+        // or its first back to the one before.
+        let on_page = |hole: usize| hole.max(first).min((first + columns * rows - 1).min(count));
+        let joins = joins && board == Board::Pages && !carried.key.starts_with(FOLDER);
+        carried.onto = None;
+        carried.hole = on_page(carried.hole);
+        match order::aimed(first + slot, f64::from(across), carried.hole, count, joins) {
+            Aim::Before(hole) => carried.hole = on_page(hole),
+            Aim::Onto(other) => carried.onto = Some(carried.others[other].clone()),
         }
+        let onto = carried.onto.clone();
         self.turn_at_edge(Some(x));
         self.open_when_held(onto.filter(|onto| onto.starts_with(FOLDER)));
-        true
     }
 
-    fn aim_in_folder(self: &Rc<Self>, x: f64, y: f64) -> bool {
-        let on_card = self
-            .folder_card
-            .compute_bounds(&self.folder_layer)
-            .is_some_and(|card| card.contains_point(&graphene::Point::new(x as f32, y as f32)));
-        if on_card {
-            return self.aim(Board::Folder, x, y);
+    fn aim_in_folder(&mut self, x: f32, y: f32) {
+        if self.carried.is_none() {
+            return;
+        }
+        let (left, top, width, height) = self.folder_card_bounds();
+        let on_card = self.folder_shown
+            && (left..left + width).contains(&x)
+            && (top..top + height).contains(&y);
+        if on_card
+            && self
+                .carried
+                .as_ref()
+                .is_some_and(|carried| carried.board == Board::Folder)
+        {
+            return self.aim_on(Board::Folder, x, y);
         }
         self.carry_out_of_folder();
-        self.aim(Board::Pages, x, y)
+        self.aim_on(Board::Pages, x, y);
     }
 
-    fn carry_out_of_folder(self: &Rc<Self>) {
+    fn carry_out_of_folder(&mut self) {
         let mut others = self.keys_on(Board::Pages);
-        let folder = self
-            .open_folder
-            .borrow()
-            .as_ref()
-            .map(|folder| folder_key(&folder.id));
-        {
-            let mut carried = self.carried.borrow_mut();
-            let Some(carried) = carried
-                .as_mut()
-                .filter(|carried| carried.board == Board::Folder)
-            else {
-                return;
-            };
-            // Taken up on the pages, it is still among them.
-            others.retain(|other| *other != carried.key);
-            carried.hole = others
-                .iter()
-                .position(|other| Some(other) == folder.as_ref())
-                .map_or(others.len(), |at| at + 1);
-            carried.others = others;
-            carried.board = Board::Pages;
-            carried.onto = None;
-        }
-        self.turn_at_edge(None);
-        if self.folder_shown.get() {
-            self.close_folder();
-        }
-        self.make_room();
-    }
-
-    fn open_when_held(self: &Rc<Self>, folder: Option<String>) {
-        if self.opening.borrow().as_ref().map(|(key, _)| key) == folder.as_ref() {
-            return;
-        }
-        if let Some((_, waiting)) = self.opening.take() {
-            waiting.remove();
-        }
-        let Some(folder) = folder else {
+        let folder = self.folder.as_ref().map(|folder| folder_key(&folder.id));
+        let Some(carried) = self
+            .carried
+            .as_mut()
+            .filter(|carried| carried.board == Board::Folder)
+        else {
             return;
         };
-        let weak = Rc::downgrade(self);
-        let key = folder.clone();
-        let waiting = glib::timeout_add_local_once(EDGE_WAIT, move || {
-            if let Some(grid) = weak.upgrade() {
-                grid.opening.take();
-                grid.carry_into_folder(&key);
-            }
-        });
-        self.opening.replace(Some((folder, waiting)));
+        // Taken up on the pages, it is still among them.
+        others.retain(|other| *other != carried.key);
+        carried.hole = others
+            .iter()
+            .position(|other| Some(other) == folder.as_ref())
+            .map_or(others.len(), |at| at + 1);
+        carried.others = others;
+        carried.board = Board::Pages;
+        carried.onto = None;
+        self.turn_at_edge(None);
+        if self.folder_shown {
+            self.close_folder();
+        }
     }
 
-    fn carry_into_folder(self: &Rc<Self>, key: &str) {
+    pub(super) fn open_when_held(&mut self, folder: Option<String>) {
+        if self.opening.as_ref().map(|(key, _)| key) == folder.as_ref() {
+            return;
+        }
+        self.opening = folder.map(|folder| {
+            let waiting = self
+                .sender
+                .after(EDGE_WAIT, Message::OpenHeld(folder.clone()));
+            (folder, waiting)
+        });
+    }
+
+    pub(super) fn carry_into_folder(&mut self, key: &str) {
         let folder = self
             .shown_folders
-            .borrow()
             .iter()
             .find(|folder| folder_key(&folder.id) == key)
             .cloned();
         let carried = self
             .carried
-            .borrow()
             .as_ref()
             .filter(|carried| carried.board == Board::Pages)
             .map(|carried| carried.key.clone());
@@ -407,7 +275,7 @@ impl AppGrid {
         let more = usize::from(!folder.holds(&carried));
         self.open_folder(&folder, more);
         let mut others = self.keys_on(Board::Folder);
-        if let Some(carried) = self.carried.borrow_mut().as_mut() {
+        if let Some(carried) = self.carried.as_mut() {
             // Back in the folder it was taken out of, it is still there.
             others.retain(|other| *other != carried.key);
             carried.hole = others.len();
@@ -415,64 +283,16 @@ impl AppGrid {
             carried.board = Board::Folder;
             carried.onto = None;
         }
-        self.make_room();
     }
 
-    fn make_room(&self) {
-        let carried = self.carried.borrow();
-        for board in [Board::Pages, Board::Folder] {
-            let (columns, rows) = self.size_of(board);
-            let room = (columns * rows).max(1);
-            let carried = carried.as_ref().filter(|carried| carried.board == board);
-            let places: Option<HashMap<&str, usize>> = carried.map(|carried| {
-                carried
-                    .others
-                    .iter()
-                    .enumerate()
-                    .map(|(index, key)| (key.as_str(), index + usize::from(index >= carried.hole)))
-                    .chain(std::iter::once((carried.key.as_str(), carried.hole)))
-                    .collect()
-            });
-            let onto = carried.and_then(|carried| carried.onto.as_deref());
-            for (index, tiles) in self.placed_on(board).iter().enumerate() {
-                let Some(page) = self.page_at(board, index) else {
-                    continue;
-                };
-                for (slot, placed) in tiles.iter().enumerate() {
-                    let key = placed.tile.key();
-                    let place = match &places {
-                        Some(places) => places.get(key.as_str()).copied(),
-                        None => Some(index * room + slot),
-                    };
-                    page.put(
-                        &placed.button,
-                        place
-                            .filter(|place| place / room == index)
-                            .map(|place| place % room),
-                    );
-                    if onto == Some(key.as_str()) {
-                        placed.button.add_css_class("drop-target");
-                    } else {
-                        placed.button.remove_css_class("drop-target");
-                    }
-                }
-            }
-        }
-    }
-
-    fn turn_at_edge(self: &Rc<Self>, x: Option<f64>) {
-        let board = self.carried.borrow().as_ref().map(|carried| carried.board);
+    pub(super) fn turn_at_edge(&mut self, x: Option<f32>) {
+        let board = self.carried.as_ref().map(|carried| carried.board);
         let (left, right) = if board == Some(Board::Folder) {
-            self.folder_card
-                .compute_bounds(&self.folder_layer)
-                .map_or((0.0, 0.0), |card| {
-                    let left = f64::from(card.x());
-                    (left + EDGE, left + f64::from(card.width()) - EDGE)
-                })
+            let (left, _, width, _) = self.folder_card_bounds();
+            (left + EDGE, left + width - EDGE)
         } else {
-            let width = f64::from(self.root.width());
-            let (columns, _) = self.size.get();
-            let beside = ((width - columns as f64 * f64::from(TILE_WIDTH)) / 2.0).max(EDGE);
+            let (width, _) = self.display_size();
+            let beside = ((width - float(self.size.0) * TILE_WIDTH) / 2.0).max(EDGE);
             (beside, width - beside)
         };
         let forward = x.and_then(|x| {
@@ -484,89 +304,66 @@ impl AppGrid {
                 None
             }
         });
-        if self.turning.borrow().as_ref().map(|(way, _)| *way) == forward {
+        if self.turning.as_ref().map(|(way, _)| *way) == forward {
             return;
         }
-        if let Some((_, waiting)) = self.turning.take() {
-            waiting.remove();
-        }
-        let (Some(forward), Some(board)) = (forward, board) else {
-            return;
-        };
-        let weak = Rc::downgrade(self);
-        let waiting = glib::timeout_add_local(EDGE_WAIT, move || {
-            let Some(grid) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            let page = grid.shown_page(board);
-            let next = if forward {
-                page + 1
-            } else {
-                page.saturating_sub(1)
-            };
-            grid.show_page_of(board, next, true);
-            let at = grid.carried.borrow().as_ref().map(|carried| carried.at);
-            if let Some((x, y)) = at
-                && grid.shown_page(board) != page
-            {
-                grid.aim(board, x, y);
-            }
-            glib::ControlFlow::Continue
-        });
-        self.turning.replace(Some((forward, waiting)));
+        self.turning = forward
+            .filter(|_| board.is_some())
+            .map(|forward| (forward, self.sender.every(EDGE_WAIT, Message::EdgeTurn)));
     }
 
-    fn let_go(self: &Rc<Self>) -> bool {
+    pub(super) fn edge_turn(&mut self) {
+        let (Some((forward, _)), Some(carried)) = (&self.turning, &self.carried) else {
+            return;
+        };
+        let (forward, board, (x, y)) = (*forward, carried.board, carried.at);
+        let page = self.shown_page(board);
+        let next = if forward {
+            page + 1
+        } else {
+            page.saturating_sub(1)
+        };
+        self.show_page(board, next);
+        if self.shown_page(board) != page {
+            self.aim_on(board, x, y);
+        }
+    }
+
+    pub(super) fn drop_at(&mut self, board: Board, x: f32, y: f32) {
+        self.aim(board, x, y);
         self.turn_at_edge(None);
         self.open_when_held(None);
+        if let Some(lifted) = self.lifted.as_mut() {
+            lifted.let_go = true;
+        }
         let Some(carried) = self.carried.take() else {
-            return false;
+            return;
         };
         // Into a folder on the pages, it has no place of its own to go to.
         let landing = carried
             .onto
             .is_none()
-            .then(|| self.spot(carried.board, carried.at))
-            .flatten()
-            .map(|spot| (carried.key.clone(), carried.board, spot));
+            .then(|| (carried.key.clone(), carried.board, carried.at));
         let left = match carried.board {
             Board::Folder => self.let_go_in_folder(carried),
             Board::Pages => self.let_go_on_pages(carried),
         };
         if left {
             self.refresh();
-            if let Some((key, board, spot)) = landing {
-                self.land(&key, board, spot);
+            if let Some((key, board, at)) = landing {
+                let count = self.landing.as_ref().map_or(0, |landing| landing.count + 1);
+                self.landing = Some(Landing {
+                    key,
+                    board,
+                    at,
+                    count,
+                });
             }
-        } else {
-            self.make_room();
-        }
-        left
-    }
-
-    fn spot(&self, board: Board, (x, y): (f64, f64)) -> Option<(f64, f64)> {
-        let point = self.window_of(board).compute_point(
-            self.carousel_of(board),
-            &graphene::Point::new(x as f32, y as f32),
-        )?;
-        let page = self.page_at(board, self.shown_page(board))?;
-        Some(page.spot_at(f64::from(point.x()), f64::from(point.y())))
-    }
-
-    fn land(&self, key: &str, board: Board, spot: (f64, f64)) {
-        let shown = self.shown_page(board);
-        let tiles = self.placed_on(board);
-        let placed = tiles
-            .get(shown)
-            .and_then(|tiles| tiles.iter().find(|placed| placed.tile.key() == key));
-        if let (Some(placed), Some(page)) = (placed, self.page_at(board, shown)) {
-            page.bring_from(&placed.button, spot);
         }
     }
 
-    fn let_go_in_folder(&self, carried: Carried) -> bool {
-        let folder = self.open_folder.borrow().clone();
-        let (Some(folders), Some(folder)) = (&self.folders, folder) else {
+    fn let_go_in_folder(&mut self, carried: Carried) -> bool {
+        let (Some(folders), Some(folder)) = (self.folders.clone(), self.folder.clone()) else {
             return false;
         };
         let Carried {
@@ -578,7 +375,7 @@ impl AppGrid {
         } = carried;
         let mut emptied = None;
         if let Some(from) = from.filter(|from| from.id != folder.id)
-            && from.take_out(folders, &key)
+            && from.take_out(&folders, &key)
         {
             emptied = Some(folder_key(&from.id));
         }
@@ -593,7 +390,7 @@ impl AppGrid {
         true
     }
 
-    fn let_go_on_pages(&self, carried: Carried) -> bool {
+    fn let_go_on_pages(&mut self, carried: Carried) -> bool {
         let Carried {
             key,
             from,
@@ -610,11 +407,10 @@ impl AppGrid {
         if let Some(onto) = onto {
             let tile = self
                 .pages
-                .borrow()
                 .iter()
                 .flatten()
-                .find(|placed| placed.tile.key() == onto)
-                .map(|placed| placed.tile.clone());
+                .find(|tile| tile.key() == onto)
+                .cloned();
             let Some(folder) = tile.and_then(|tile| self.put_into_folder(&tile, &key)) else {
                 return false;
             };
@@ -629,6 +425,53 @@ impl AppGrid {
         }
         self.keep_order(&others);
         true
+    }
+
+    pub(super) fn dropped_on_found(&mut self, key: &str, dropped: &str) {
+        self.onto_found = None;
+        if let Some(lifted) = self.lifted.as_mut() {
+            lifted.let_go = true;
+        }
+        let Some(tile) = self.found.iter().find(|tile| tile.key() == key).cloned() else {
+            return;
+        };
+        if let Some(folder) = self.put_into_folder(&tile, dropped) {
+            self.keep_folded(key, &folder, dropped);
+            self.refresh();
+        }
+    }
+
+    fn put_into_folder(&self, tile: &Tile, dropped: &str) -> Option<String> {
+        let folders = self.folders.as_ref()?;
+        match tile {
+            Tile::App(app) => {
+                let id = gio::prelude::AppInfoExt::id(app)?;
+                if id == dropped {
+                    return None;
+                }
+                let searchable = |wanted: &str| {
+                    self.apps
+                        .iter()
+                        .find(|(app, _)| {
+                            gio::prelude::AppInfoExt::id(app).is_some_and(|id| id == wanted)
+                        })
+                        .map(|(_, searchable)| searchable)
+                };
+                let name = searchable(&id)
+                    .zip(searchable(dropped))
+                    .and_then(|(first, second)| super::folders::shared_name(first, second));
+                Some(folder_key(&super::folders::make(
+                    folders, &id, dropped, name,
+                )))
+            }
+            Tile::Folder(folder) => {
+                if folder.holds(dropped) {
+                    return None;
+                }
+                folder.add(dropped);
+                Some(folder_key(&folder.id))
+            }
+        }
     }
 
     fn orders(&self) -> Option<&gio::Settings> {
@@ -653,7 +496,7 @@ impl AppGrid {
             .is_some_and(|settings| settings.set_strv(order::KEY, order).is_ok())
     }
 
-    pub(super) fn keep_folded(&self, onto: &str, folder: &str, dropped: &str) {
+    fn keep_folded(&self, onto: &str, folder: &str, dropped: &str) {
         let mut order = self.kept_order();
         if !order.is_empty() {
             order::folded(&mut order, onto, folder, dropped);
@@ -669,7 +512,8 @@ impl AppGrid {
         }
     }
 
-    pub(super) fn sort_by_name(self: &Rc<Self>) {
+    pub(super) fn sort_by_name(&mut self) {
+        self.menu = None;
         if let Some(settings) = self.orders() {
             settings.reset(order::KEY);
         }

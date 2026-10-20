@@ -3,102 +3,108 @@
 //! found or of the page shown, and Enter opens the one it is on. Page Up and
 //! Page Down turn the pages, or the folder's.
 
-use std::rc::Rc;
+use meridian_toolkit::{Keystroke, Keysym};
 
-use adw::prelude::*;
-use gtk::gdk;
+use super::{Grid, Message, Tile, drags::Board};
 
-use super::{AppGrid, Placed, drags::Board};
+pub(super) fn struck(keystroke: &Keystroke) -> Option<Message> {
+    let taken = matches!(
+        keystroke.keysym,
+        Keysym::Escape
+            | Keysym::Return
+            | Keysym::KP_Enter
+            | Keysym::Left
+            | Keysym::Right
+            | Keysym::Up
+            | Keysym::Down
+            | Keysym::Page_Up
+            | Keysym::Page_Down
+    );
+    (keystroke.pressed && taken).then_some(Message::Key(keystroke.keysym))
+}
 
-impl AppGrid {
-    pub(super) fn key(self: &Rc<Self>, key: gdk::Key) -> glib::Propagation {
+impl Grid {
+    pub(super) fn key(&mut self, keysym: Keysym) {
         // A menu a long press left open holds no keys of its own.
-        if self.menu_open.get() && key == gdk::Key::Escape {
-            self.close_menu();
-            return glib::Propagation::Stop;
+        if self.menu.is_some() {
+            if keysym == Keysym::Escape {
+                self.menu = None;
+            }
+            return;
         }
-        if self.folder_title.is_editing() || self.menu_open.get() {
-            return glib::Propagation::Proceed;
-        }
-        match key {
-            gdk::Key::Escape if self.folder_shown.get() => self.close_folder(),
-            gdk::Key::Escape => self.close(),
-            gdk::Key::Return | gdk::Key::KP_Enter => self.open_chosen(),
-            gdk::Key::Left | gdk::Key::Right | gdk::Key::Up | gdk::Key::Down => self.step(key),
-            gdk::Key::Page_Up | gdk::Key::Page_Down => {
-                if let Some(board) = self.paged() {
-                    self.turn_page(board, key == gdk::Key::Page_Down);
+        match keysym {
+            Keysym::Escape if self.folder_shown => self.close_folder(),
+            Keysym::Escape => self.close(),
+            Keysym::Return | Keysym::KP_Enter => self.open_chosen(),
+            Keysym::Page_Up | Keysym::Page_Down => {
+                if let Some(board) = self.in_use() {
+                    self.turn_page(board, keysym == Keysym::Page_Down);
                 }
             }
-            _ => return glib::Propagation::Proceed,
+            _ => self.step(keysym),
         }
-        glib::Propagation::Stop
     }
 
-    pub(super) fn on_pages(&self) -> bool {
-        !self.folder_shown.get() && self.search.text().is_empty()
-    }
-
-    fn paged(&self) -> Option<Board> {
-        if self.folder_shown.get() {
+    pub(super) fn in_use(&self) -> Option<Board> {
+        if self.folder_shown {
             Some(Board::Folder)
         } else {
             self.on_pages().then_some(Board::Pages)
         }
     }
 
-    fn in_use(&self) -> (Vec<Placed>, usize) {
-        let Some(board) = self.paged() else {
-            return (self.found.borrow().clone(), self.size.get().0);
+    fn tiles_in_use(&self) -> (Vec<String>, usize) {
+        let Some(board) = self.in_use() else {
+            return (self.found.iter().map(Tile::key).collect(), self.size.0);
         };
-        let page = self.placed_on(board).get(self.shown_page(board)).cloned();
-        (page.unwrap_or_default(), self.size_of(board).0)
+        (
+            self.keys_of_page(board, self.shown_page(board)),
+            self.size_of(board).0,
+        )
     }
 
-    pub(super) fn choose(&self, tile: Option<&gtk::Button>) {
-        if let Some(was) = self.chosen.replace(tile.cloned()) {
-            was.remove_css_class("chosen");
-        }
-        if let Some(tile) = tile {
-            tile.add_css_class("chosen");
-        }
+    fn keys_of_page(&self, board: Board, page: usize) -> Vec<String> {
+        let (columns, rows) = self.size_of(board);
+        let tiles = match board {
+            Board::Pages => self.pages.get(page).map(Vec::as_slice),
+            Board::Folder => self.in_folder.chunks((columns * rows).max(1)).nth(page),
+        };
+        tiles.unwrap_or_default().iter().map(Tile::key).collect()
     }
 
-    fn step(&self, key: gdk::Key) {
-        let (tiles, columns) = self.in_use();
+    fn step(&mut self, keysym: Keysym) {
+        let (tiles, columns) = self.tiles_in_use();
         let Some(last) = tiles.len().checked_sub(1) else {
             return;
         };
         let at = self
             .chosen
-            .borrow()
             .as_ref()
-            .and_then(|chosen| tiles.iter().position(|placed| placed.button == *chosen));
+            .and_then(|chosen| tiles.iter().position(|key| key == chosen));
         let Some(at) = at else {
-            self.choose(Some(&tiles[0].button));
+            self.chosen = Some(tiles[0].clone());
             return;
         };
         let (row, column) = (at / columns, at % columns);
-        let paged = self.paged();
-        let next = match (key, paged) {
-            (gdk::Key::Left, Some(board)) if column == 0 => {
+        let next = match (keysym, self.in_use()) {
+            (Keysym::Left, Some(board)) if column == 0 => {
                 return self.turn_page_on_row(board, false, row);
             }
-            (gdk::Key::Right, Some(board)) if column == columns - 1 || at == last => {
+            (Keysym::Right, Some(board)) if column == columns - 1 || at == last => {
                 return self.turn_page_on_row(board, true, row);
             }
-            (gdk::Key::Left, _) => at.saturating_sub(1),
-            (gdk::Key::Right, _) => (at + 1).min(last),
-            (gdk::Key::Up, _) if row > 0 => at - columns,
+            (Keysym::Left, _) => at.saturating_sub(1),
+            (Keysym::Right, _) => (at + 1).min(last),
+            (Keysym::Up, _) if row > 0 => at - columns,
             // Under the end of a row shorter than the one above it, the
             // last tile.
-            (gdk::Key::Down, _) if row < last / columns => (at + columns).min(last),
+            (Keysym::Down, _) if row < last / columns => (at + columns).min(last),
             _ => at,
         };
-        self.choose(Some(&tiles[next].button));
+        self.chosen = Some(tiles[next].clone());
     }
 
-    fn turn_page_on_row(&self, board: Board, forward: bool, row: usize) {
+    fn turn_page_on_row(&mut self, board: Board, forward: bool, row: usize) {
         let columns = self.size_of(board).0;
         let page = self.shown_page(board);
         let Some(next) = (if forward {
@@ -108,69 +114,43 @@ impl AppGrid {
         }) else {
             return;
         };
-        let tile = self.placed_on(board).get(next).and_then(|tiles| {
-            let wanted = row * columns + if forward { 0 } else { columns - 1 };
-            tiles
-                .get(wanted.min(tiles.len().saturating_sub(1)))
-                .map(|placed| placed.button.clone())
-        });
-        if let Some(tile) = tile {
-            self.show_page_of(board, next, true);
-            self.choose(Some(&tile));
+        let tiles = self.keys_of_page(board, next);
+        let wanted = row * columns + if forward { 0 } else { columns - 1 };
+        if let Some(tile) = tiles.get(wanted.min(tiles.len().saturating_sub(1))) {
+            self.chosen = Some(tile.clone());
+            self.show_page(board, next);
         }
     }
 
-    fn turn_page(&self, board: Board, forward: bool) {
-        let pages = self.placed_on(board);
+    fn turn_page(&mut self, board: Board, forward: bool) {
         let page = self.shown_page(board);
-        let at = self.chosen.borrow().as_ref().and_then(|chosen| {
-            pages
-                .get(page)?
+        let at = self.chosen.as_ref().and_then(|chosen| {
+            self.keys_of_page(board, page)
                 .iter()
-                .position(|placed| placed.button == *chosen)
+                .position(|key| key == chosen)
         });
         let next = if forward {
-            (page + 1).min(pages.len().saturating_sub(1))
+            page + 1
         } else {
             page.saturating_sub(1)
         };
+        self.show_page(board, next);
+        let next = self.shown_page(board);
         if next == page {
             return;
         }
-        let tile = at.and_then(|at| {
-            let tiles = pages.get(next)?;
-            tiles
-                .get(at.min(tiles.len().saturating_sub(1)))
-                .map(|placed| placed.button.clone())
-        });
-        self.show_page_of(board, next, true);
-        self.choose(tile.as_ref());
+        let tiles = self.keys_of_page(board, next);
+        self.chosen = at.and_then(|at| tiles.get(at.min(tiles.len().saturating_sub(1))).cloned());
     }
 
-    pub(super) fn show_page(&self, index: usize, moving: bool) {
-        let Some(last) = self.carousel.n_pages().checked_sub(1) else {
-            self.page.set(0);
+    fn open_chosen(&mut self) {
+        let Some(chosen) = self.chosen.clone() else {
             return;
         };
-        let index = u32::try_from(index).unwrap_or(last).min(last);
-        self.page.set(index as usize);
-        self.carousel
-            .scroll_to(&self.carousel.nth_page(index), moving);
-    }
-
-    fn open_chosen(&self) {
-        let Some(chosen) = self.chosen.borrow().clone() else {
-            return;
-        };
-        let in_folder = self.folder_shown.get();
-        chosen.emit_clicked();
-        if !in_folder && self.folder_shown.get() {
-            let first = self
-                .in_folder
-                .borrow()
-                .first()
-                .map(|placed| placed.button.clone());
-            self.choose(first.as_ref());
+        let in_folder = self.folder_shown;
+        self.open_tile(&chosen);
+        if !in_folder && self.folder_shown {
+            self.chosen = self.in_folder.first().map(Tile::key);
         }
     }
 }
