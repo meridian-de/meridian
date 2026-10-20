@@ -855,7 +855,7 @@ impl Drawn {
         style: &Style,
     ) -> bool {
         let (width, height) = on.size;
-        root.allocate(on.content, typesetter);
+        self.focus.allocate(root, on.content, typesetter);
         self.fingers.mark(root);
         self.focus.mark(root);
         if self.text_input.tell(root, &self.focus, typesetter) {

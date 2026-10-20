@@ -503,6 +503,13 @@ fn place_scrolled<M>(
 
 impl<M> Node<M> {
     fn scroll_target(&mut self, axis: Axis) -> Option<(f32, f32, bool)> {
+        if std::mem::take(&mut self.reveal) {
+            let length = match axis {
+                Axis::Across => self.place.width,
+                Axis::Down => self.place.height,
+            };
+            return Some((0.0, length, true));
+        }
         match &mut self.shown {
             Shown::LazyGrid(lazy) => {
                 let (generation, to) = lazy.scroll_to?;

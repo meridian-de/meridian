@@ -26,6 +26,7 @@ pub(crate) struct Focus {
     spaced: Option<NodeId>,
     selecting: Option<NodeId>,
     within: Vec<NodeId>,
+    revealing: bool,
 }
 
 impl Focus {
@@ -216,6 +217,7 @@ impl Focus {
         };
         self.node = Some(order[next]);
         self.visible = true;
+        self.revealing = true;
         self.spaced = None;
     }
 
@@ -243,6 +245,7 @@ impl Focus {
         if let Some(&next) = next {
             self.node = Some(next);
             self.visible = true;
+            self.revealing = true;
             self.spaced = None;
         }
     }
@@ -265,6 +268,24 @@ impl Focus {
             self.node = autofocused(root);
             self.visible = false;
         }
+    }
+
+    pub(crate) fn allocate<M>(
+        &mut self,
+        root: &mut Node<M>,
+        place: Place,
+        typesetter: &mut Typesetter,
+    ) {
+        let revealed = self.node.filter(|_| std::mem::take(&mut self.revealing));
+        let reveal = |root: &mut Node<M>, on: bool| {
+            if let Some((node, _)) = revealed.and_then(|id| find_mut(root, id, (0.0, 0.0))) {
+                node.reveal = on;
+            }
+        };
+        reveal(root, true);
+        root.allocate(place, typesetter);
+        // One in no scroll view would go on asking.
+        reveal(root, false);
     }
 
     pub(crate) fn mark<M>(&mut self, root: &mut Node<M>) {
@@ -426,8 +447,8 @@ mod tests {
     use crate::{
         draw::drawn,
         input::id_of,
-        tree::Node,
-        view::{Keystroke, Keysym, Modifiers, View, column, empty, entry, row},
+        tree::{Node, Place, Shown},
+        view::{Axis, Keystroke, Keysym, Modifiers, View, column, empty, entry, row, scroll},
     };
 
     #[derive(Debug, Clone, PartialEq)]
@@ -537,6 +558,36 @@ mod tests {
         focus.keyboard(true);
         tap(&mut focus, &mut root, Keysym::Down, false);
         assert!(tap(&mut focus, &mut root, Keysym::Return, false).is_empty());
+    }
+
+    #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "layout on whole pixels gives exact offsets"
+    )]
+    fn the_scroll_view_the_keyboard_moves_the_focus_in_shows_it() {
+        let buttons = (0..10).map(|at| empty().least(10.0, 10.0).on_press(Told::Pressed(at)));
+        let mut root = drawn(scroll(Axis::Down, column(buttons)).arrows(), 10.0, 30.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        let mut moved = |keysym, times| {
+            for _ in 0..times {
+                tap(&mut focus, &mut root, keysym, false);
+            }
+            let whole = Place {
+                width: 10.0,
+                height: 30.0,
+                ..Place::default()
+            };
+            focus.allocate(&mut root, whole, &mut Typesetter::default());
+            match &root.shown {
+                Shown::Scroll(scrolled) => scrolled.offset,
+                _ => unreachable!("a scroll view"),
+            }
+        };
+        assert_eq!(moved(Keysym::Down, 5), 20.0, "the fifth at the bottom");
+        assert_eq!(moved(Keysym::Up, 1), 20.0, "the fourth in sight already");
+        assert_eq!(moved(Keysym::Up, 3), 0.0, "the first at the top");
     }
 
     #[test]
