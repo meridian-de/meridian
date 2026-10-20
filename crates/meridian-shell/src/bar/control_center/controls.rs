@@ -7,7 +7,7 @@
 
 use std::borrow::Cow;
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
     Align, Paint, Sides, View, column, empty, grid, label, overlay, row, style::Style, symbol,

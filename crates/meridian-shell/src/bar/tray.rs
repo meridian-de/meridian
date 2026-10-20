@@ -15,7 +15,7 @@ use std::{
     rc::Rc,
 };
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, MENU_PADDING, Sender, Side, View, icon, menu_card, row, style::Style,

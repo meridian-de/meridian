@@ -5,7 +5,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 
 use crate::{

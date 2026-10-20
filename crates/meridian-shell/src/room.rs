@@ -1,7 +1,7 @@
 //! The room meridian keeps around tiled windows, which the clear margins
 //! of the bar and the dock merge with instead of stacking on top of.
 
-use adw::prelude::*;
+use gio::prelude::*;
 
 use crate::motion::settings_if_installed;
 

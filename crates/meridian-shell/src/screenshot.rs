@@ -23,7 +23,7 @@ use std::{
     },
 };
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_toolkit::{App, Output, Pixels, Sender};
 
 pub use self::recording::Following;
@@ -80,7 +80,7 @@ type Selections = HashMap<String, (i32, i32, i32, i32)>;
 
 pub struct Screenshots {
     wayland: Rc<Wayland>,
-    application: adw::Application,
+    application: gio::Application,
     settings: Option<gio::Settings>,
     shots: RefCell<Option<App<Shots>>>,
     sender: RefCell<Option<Sender<Message>>>,
@@ -126,7 +126,7 @@ impl Screenshots {
     pub fn new(
         display: &meridian_toolkit::Display,
         wayland: &Rc<Wayland>,
-        application: &adw::Application,
+        application: &gio::Application,
     ) -> Rc<Self> {
         let screenshots = Rc::new(Self {
             wayland: Rc::clone(wayland),

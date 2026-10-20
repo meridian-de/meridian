@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Paint, Sides, View, column, empty, grid, icon, label, menu_card, overlay, row,

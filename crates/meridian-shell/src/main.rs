@@ -42,7 +42,7 @@ mod window_menu;
 
 use std::rc::Rc;
 
-use adw::prelude::*;
+use gio::prelude::*;
 
 use crate::{
     accent::Accent,
@@ -59,7 +59,6 @@ use crate::{
     wayland::Wayland,
     window_menu::WindowMenu,
 };
-use meridian_glass::Glass;
 
 /// What the parts of the shell share.
 pub struct Shell {
@@ -67,7 +66,6 @@ pub struct Shell {
     pub display: meridian_toolkit::Display,
     pub questions: Questions,
     pub wayland: Rc<Wayland>,
-    pub glass: Rc<Glass>,
     pub apps: Rc<Apps>,
     pub screenshots: Rc<Screenshots>,
     pub overlays: Overlays,
@@ -78,43 +76,6 @@ pub struct Shell {
     /// The notification server, its banners, and the notifications the
     /// Control Center lists.
     pub notifications: Rc<notifications::Notifications>,
-    _style: Option<gio::Settings>,
-}
-
-/// The shell is dark while it is kept dark in Settings, and otherwise in
-/// the system's style. Without a settings portal, which libadwaita would
-/// learn that style from, it is read from where the portal would.
-fn follow_style() -> Option<gio::Settings> {
-    let interface = if adw::StyleManager::default().system_supports_color_schemes() {
-        None
-    } else {
-        motion::settings_if_installed("org.gnome.desktop.interface")
-    };
-    let apply = {
-        let interface = interface.clone();
-        move || {
-            let kept_dark = motion::appearance().is_some_and(|appearance| {
-                motion::has_key(&appearance, "shell-dark") && appearance.boolean("shell-dark")
-            });
-            adw::StyleManager::default().set_color_scheme(match &interface {
-                _ if kept_dark => adw::ColorScheme::ForceDark,
-                None => adw::ColorScheme::Default,
-                Some(interface) if interface.string("color-scheme") == "prefer-dark" => {
-                    adw::ColorScheme::ForceDark
-                }
-                Some(_) => adw::ColorScheme::ForceLight,
-            });
-        }
-    };
-    apply();
-    if let Some(appearance) = motion::appearance() {
-        let apply = apply.clone();
-        appearance.connect_changed(Some("shell-dark"), move |_, _| apply());
-    }
-    if let Some(interface) = &interface {
-        interface.connect_changed(Some("color-scheme"), move |_, _| apply());
-    }
-    interface
 }
 
 fn dark_style_hours() -> Option<Rc<Schedule>> {
@@ -152,8 +113,7 @@ struct Started {
 fn main() -> glib::ExitCode {
     log();
     meridian_i18n::init();
-    gio::resources_register_include!("shell.gresource").expect("the resources are built in");
-    let application = adw::Application::builder()
+    let application = gio::Application::builder()
         .application_id("org.meridian.Shell")
         .build();
     let started: Rc<std::cell::RefCell<Option<Started>>> = Rc::default();
@@ -161,11 +121,6 @@ fn main() -> glib::ExitCode {
         if started.borrow().is_some() {
             return;
         }
-        if !gtk4_layer_shell::is_supported() {
-            tracing::warn!("the compositor does not support wlr-layer-shell");
-            return;
-        }
-        let glass = Glass::shared();
         let display = match meridian_toolkit::Display::connect() {
             Ok(display) => display,
             Err(error) => {
@@ -180,21 +135,18 @@ fn main() -> glib::ExitCode {
         apps::start_from(&display);
         std::mem::forget(application.hold());
         gtk_loupe::keep_hidden();
-        let style = follow_style();
         let notifications = notifications::Notifications::new();
         let screenshots = Screenshots::new(&display, &wayland, application);
         let shell = Rc::new(Shell {
             questions: Questions::new(&display),
             display,
             screenshots,
-            glass,
             wayland,
             apps: Apps::new(),
             overlays: Overlays::default(),
             monitor: monitor::Monitor::new(),
             media: meridian_media::Players::watch(|| ()),
             notifications,
-            _style: style,
         });
         started.replace(Some(Started {
             _dock: Dock::install(&shell, application),
@@ -206,7 +158,7 @@ fn main() -> glib::ExitCode {
             _emoji_picker: EmojiPicker::new(&shell, application),
             _search: SearchCard::install(&shell, application),
             _dark_style_hours: dark_style_hours(),
-            _accent: shell.glass.accent().and_then(Accent::follow),
+            _accent: Accent::follow(),
             _cursor: cursor::Cursor::follow(),
             _gtk_theme: gtk_theme::GtkTheme::follow(),
             _sounds: sounds::Changes::follow(),

@@ -3,7 +3,7 @@
 //! clear of the edge, as a bar floating whole, or hung from the edge with
 //! its ends flaring into it; and the room it keeps from windows.
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_applets::{Lane, Placement};
 use meridian_toolkit::{
     Align, Anchor, BoxShadow, KeyboardInteractivity, Layer, LayerOptions, Output, Paint, Segment,

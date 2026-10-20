@@ -8,7 +8,7 @@
 
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
-use adw::prelude::*;
+use gio::prelude::*;
 
 use super::{
     FOLDER, Grid, Message, TILE_HEIGHT, TILE_WIDTH, Tile, float, folder_key,

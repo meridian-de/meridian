@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use adw::prelude::*;
+use gio::prelude::*;
 
 use crate::sounds;
 

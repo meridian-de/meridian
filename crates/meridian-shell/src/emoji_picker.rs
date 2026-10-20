@@ -7,7 +7,7 @@
 
 use std::{rc::Rc, time::Duration};
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_emoji::Group;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
@@ -67,7 +67,7 @@ pub struct EmojiPicker {
 }
 
 impl EmojiPicker {
-    pub fn new(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
+    pub fn new(shell: &Rc<Shell>, application: &gio::Application) -> Rc<Self> {
         let picker = Rc::new(Self {
             app: App::new(&shell.display, |sender| Card {
                 shell: Rc::clone(shell),

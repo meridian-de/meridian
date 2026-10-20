@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_noop};
 
 use crate::search::Searchable;

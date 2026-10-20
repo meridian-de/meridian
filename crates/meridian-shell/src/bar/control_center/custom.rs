@@ -7,7 +7,7 @@
 
 use std::{collections::HashMap, ffi::OsStr, time::Duration};
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_toolkit::Sender;
 
 use super::{Event, controls::Control};

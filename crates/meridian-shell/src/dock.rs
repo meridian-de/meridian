@@ -18,7 +18,7 @@ mod view;
 
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_toolkit::{
     App, Component, Output, Sender, Surface, Timer,
     style::{Choices, Style},
@@ -80,7 +80,7 @@ struct Listeners {
 impl Dock {
     /// The dock, on the display the compositor puts panels on, with the
     /// apps Show Apps opens, also on Meridian's shortcut for it.
-    pub fn install(shell: &Rc<Shell>, application: &adw::Application) -> Self {
+    pub fn install(shell: &Rc<Shell>, application: &gio::Application) -> Self {
         let settings = motion::settings_if_installed("org.meridian.dock");
         if settings.is_none() {
             tracing::warn!("org.meridian.dock is not installed, so nothing can be pinned");
@@ -137,7 +137,7 @@ impl Drop for Dock {
     }
 }
 
-fn add_actions(application: &adw::Application, sender: &Sender<Message>) {
+fn add_actions(application: &gio::Application, sender: &Sender<Message>) {
     let show_apps = gio::SimpleAction::new("show-apps", None);
     let told = sender.clone();
     show_apps.connect_activate(move |_, _| told.send(Message::ToggleApps));

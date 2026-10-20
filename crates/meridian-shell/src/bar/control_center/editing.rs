@@ -9,7 +9,7 @@
 
 use std::{collections::HashMap, time::Duration};
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Drag, DragPhase, Paint, Placed, Sides, Spring, Timer, View, empty, label, overlay, row,

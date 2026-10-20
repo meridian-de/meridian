@@ -11,7 +11,6 @@ use crate::motion;
 const SAMPLE: usize = 64;
 
 pub struct Accent {
-    style: Rc<meridian_accent::Style>,
     appearance: gio::Settings,
     interface: gio::Settings,
     background: Option<gio::Settings>,
@@ -21,31 +20,33 @@ pub struct Accent {
 }
 
 impl Accent {
-    pub fn follow(style: Rc<meridian_accent::Style>) -> Option<Rc<Self>> {
+    pub fn follow() -> Option<Rc<Self>> {
         let appearance = motion::appearance()
             .filter(|appearance| motion::has_key(appearance, "accent-from-wallpaper"))?;
         let interface = motion::settings_if_installed("org.gnome.desktop.interface")?;
         let accent = Rc::new(Self {
-            style,
             appearance,
             interface,
             background: motion::settings_if_installed("org.gnome.desktop.background"),
             asked: Cell::new(0),
         });
-        let weak = Rc::downgrade(&accent);
-        accent.style.connect_changed(move |color| {
-            if let Some(accent) = weak.upgrade() {
-                accent.changed(color);
-            }
-        });
-        let weak = Rc::downgrade(&accent);
-        accent
-            .appearance
-            .connect_changed(Some("accent-from-wallpaper"), move |_, _| {
-                if let Some(accent) = weak.upgrade() {
+        for settings in [&accent.interface, &accent.appearance] {
+            let weak = Rc::downgrade(&accent);
+            settings.connect_changed(None, move |_, key| {
+                let Some(accent) = weak.upgrade() else {
+                    return;
+                };
+                if key == "accent-from-wallpaper" {
                     accent.take_from_wallpaper();
                 }
+                if matches!(
+                    key,
+                    "accent-color" | "color-scheme" | "accent-from-wallpaper" | "wallpaper-accent"
+                ) {
+                    accent.changed();
+                }
             });
+        }
         if let Some(background) = &accent.background {
             let weak = Rc::downgrade(&accent);
             background.connect_changed(None, move |_, key| {
@@ -57,11 +58,12 @@ impl Accent {
             });
         }
         accent.take_from_wallpaper();
-        accent.changed(accent.style.accent());
+        accent.changed();
         Some(accent)
     }
 
-    fn changed(&self, color: u32) {
+    fn changed(&self) {
+        let color = meridian_accent::from_settings(Some(&self.interface), Some(&self.appearance));
         if self.appearance.boolean("accent-from-wallpaper")
             && motion::has_key(&self.interface, "accent-color")
         {

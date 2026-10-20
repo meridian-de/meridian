@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::gettext;
 
 use crate::{motion, session};
@@ -29,7 +29,7 @@ pub struct PowerButton {
 }
 
 impl PowerButton {
-    pub fn start(application: &adw::Application) -> Rc<Self> {
+    pub fn start(application: &gio::Application) -> Rc<Self> {
         let button = Rc::new(Self {
             behaviour: motion::settings_if_installed("org.meridian.behaviour")
                 .filter(|behaviour| motion::has_key(behaviour, KEY)),

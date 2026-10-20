@@ -20,7 +20,7 @@ mod sound;
 
 use std::{collections::HashMap, rc::Rc};
 
-use adw::prelude::*;
+use gio::prelude::*;
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{

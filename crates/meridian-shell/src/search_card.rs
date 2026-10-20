@@ -14,7 +14,7 @@ use std::{
     rc::Rc,
 };
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_noop};
 use meridian_toolkit::{
     Align, Anchor, App, Axis, Component, KeyboardInteractivity, Keysym, Layer, LayerOptions,
@@ -153,7 +153,7 @@ impl SearchCard {
     /// Takes the app action `search`, and the compositor's for the
     /// overview: `overview-search-begin` with the name of the display,
     /// `overview-search-key` with each key, and `overview-search-end`.
-    pub fn install(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
+    pub fn install(shell: &Rc<Shell>, application: &gio::Application) -> Rc<Self> {
         let outputs = shell.display.outputs();
         let search = Rc::new(Self {
             app: App::new(&shell.display, |sender| Card {
@@ -190,7 +190,7 @@ impl SearchCard {
         search
     }
 
-    fn take_actions(self: &Rc<Self>, application: &adw::Application) {
+    fn take_actions(self: &Rc<Self>, application: &gio::Application) {
         let toggle = gio::SimpleAction::new(ACTION, None);
         let weak = Rc::downgrade(self);
         toggle.connect_activate(move |_, _| {
@@ -258,7 +258,7 @@ enum Message {
 struct Card {
     sender: Sender<Message>,
     shell: Rc<Shell>,
-    application: adw::Application,
+    application: gio::Application,
     settings: Option<gio::Settings>,
     apps: Vec<(String, gio_unix::DesktopAppInfo, Searchable)>,
     stale: bool,

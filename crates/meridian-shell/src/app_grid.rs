@@ -18,7 +18,7 @@ mod tiles;
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Anchor, App, Axis, Component, KeyboardInteractivity, Keysym, Layer, LayerOptions,

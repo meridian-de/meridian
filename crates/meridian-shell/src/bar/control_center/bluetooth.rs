@@ -3,7 +3,7 @@
 //! disconnect, with their battery when they tell it, and an icon while one
 //! is connected. Pairing new devices is left to Settings.
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{Align, Sender, View, style::Style, switch, symbol};
 

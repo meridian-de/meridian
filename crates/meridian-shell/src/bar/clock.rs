@@ -1,7 +1,7 @@
 //! The time, as the session's clock settings have it, in a city of its own
 //! where a clock is set to one.
 
-use adw::prelude::*;
+use gio::prelude::*;
 
 use super::Bars;
 

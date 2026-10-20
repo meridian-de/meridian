@@ -4,7 +4,7 @@
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
-use adw::prelude::*;
+use gio::prelude::*;
 
 /// How often the time is looked at: well within a minute.
 const EVERY: Duration = Duration::from_secs(20);

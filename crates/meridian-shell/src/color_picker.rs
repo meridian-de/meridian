@@ -5,7 +5,7 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_toolkit::{
     Align, App, Component, DEFAULT_FONT, Sender, Sides, Surface, View,
     canvas::Color,
@@ -51,7 +51,7 @@ pub struct ColorPicker {
 }
 
 impl ColorPicker {
-    pub fn new(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
+    pub fn new(shell: &Rc<Shell>, application: &gio::Application) -> Rc<Self> {
         let picker = Rc::new(Self {
             app: App::new(&shell.display, |sender| Card {
                 shell: Rc::clone(shell),

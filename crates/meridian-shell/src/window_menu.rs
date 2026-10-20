@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Anchor, App, Component, KeyboardInteractivity, Keysym, Layer, LayerOptions, MenuItem, Surface,
@@ -52,7 +52,7 @@ pub struct WindowMenu {
 }
 
 impl WindowMenu {
-    pub fn new(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
+    pub fn new(shell: &Rc<Shell>, application: &gio::Application) -> Rc<Self> {
         let menu = Rc::new(Self {
             app: App::new(&shell.display, |_| Shown::default()),
         });

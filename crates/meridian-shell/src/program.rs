@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_applets::program::Manifest;
 use meridian_i18n::gettext_f;
 use serde_json::{Map, Value, json};

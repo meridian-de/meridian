@@ -15,7 +15,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, App, Axis, Component, HEADING_FONT, Keysym, Sender, Sides, Surface, View, column, label,
@@ -106,7 +106,7 @@ impl Kept {
 }
 
 impl ClipboardHistory {
-    pub fn new(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
+    pub fn new(shell: &Rc<Shell>, application: &gio::Application) -> Rc<Self> {
         let mut kept = None;
         let app = App::new(&shell.display, |sender| {
             let shared = Rc::new(Kept {
@@ -171,7 +171,7 @@ impl ClipboardHistory {
         });
     }
 
-    fn serve(self: &Rc<Self>, application: &adw::Application) {
+    fn serve(self: &Rc<Self>, application: &gio::Application) {
         let weak = Rc::downgrade(&self.kept);
         let heard = session::follow_meridian(&["lock"], move |event| {
             if event["event"] == "lock"

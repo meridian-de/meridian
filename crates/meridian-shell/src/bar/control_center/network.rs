@@ -11,7 +11,7 @@
 
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
-use adw::prelude::*;
+use gio::prelude::*;
 use glib::variant::ObjectPath;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_tailscale::Tailnet;

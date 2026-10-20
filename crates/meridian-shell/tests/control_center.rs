@@ -1206,13 +1206,14 @@ fn a_switch_on_takes_an_accent_beyond_libadwaita_s() {
     let center =
         Center::start_with(&[("org/meridian/appearance", "accent-from-wallpaper", "true")]);
     let magenta = [192, 58, 158];
-    let pixbuf = gtk::gdk_pixbuf::Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, false, 8, 32, 32)
-        .expect("a picture");
-    pixbuf.fill(u32::from_be_bytes([
-        magenta[0], magenta[1], magenta[2], 0xff,
-    ]));
     let path = center.session.directory().join("magenta.png");
-    pixbuf.savev(&path, "png", &[]).expect("the picture saved");
+    let mut encoder = png::Encoder::new(fs::File::create(&path).expect("the picture"), 32, 32);
+    encoder.set_color(png::ColorType::Rgb);
+    let mut writer = encoder.write_header().expect("the picture's header");
+    writer
+        .write_image_data(&magenta.repeat(32 * 32))
+        .expect("the picture saved");
+    writer.finish().expect("the picture saved");
     let mut command = center.session.command("gsettings");
     command.args([
         "set",

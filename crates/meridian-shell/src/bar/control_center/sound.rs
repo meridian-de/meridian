@@ -3,7 +3,7 @@
 //! the input chosen from pages of their own; and the keys that set them,
 //! shown on the OSD while the card is closed.
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Paint, SMALL_FONT, Sides, View, card_slider, column, icon, label, overlay, row,

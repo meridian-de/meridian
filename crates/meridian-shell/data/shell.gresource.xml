@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<gresources>
-  <gresource prefix="/org/meridian/Shell">
-    <file alias="icons/scalable/actions/network-mesh-symbolic.svg">icons/network-mesh-symbolic.svg</file>
-    <file alias="icons/scalable/actions/system-monitor-symbolic.svg">icons/system-monitor-symbolic.svg</file>
-  </gresource>
-</gresources>

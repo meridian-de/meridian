@@ -8,7 +8,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::gettext;
 
 use super::{

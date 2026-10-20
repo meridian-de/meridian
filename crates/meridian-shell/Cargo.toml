@@ -9,24 +9,19 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-adw = { workspace = true, features = ["v1_9"] }
 chrono.workspace = true
 futures-util = { workspace = true, features = ["std"] }
-gdk-wayland = { workspace = true, features = ["wayland_crate"] }
 gio.workspace = true
 gio-unix.workspace = true
 glib = { workspace = true, features = ["v2_72"] }
 glib-unix.workspace = true
 glycin.workspace = true
-gtk = { workspace = true, features = ["v4_22"] }
-gtk4-layer-shell.workspace = true
 libc.workspace = true
-meridian-accent = { workspace = true, features = ["gtk"] }
+meridian-accent = { workspace = true, features = ["gio"] }
 meridian-applets.workspace = true
 meridian-apps.workspace = true
 meridian-displays.workspace = true
 meridian-emoji.workspace = true
-meridian-glass.workspace = true
 meridian-i18n.workspace = true
 meridian-icons.workspace = true
 meridian-media.workspace = true
@@ -47,9 +42,6 @@ wayland-protocols = { workspace = true, features = ["unstable", "staging"] }
 wayland-protocols-misc.workspace = true
 wayland-protocols-wlr.workspace = true
 wayland-scanner.workspace = true
-
-[build-dependencies]
-glib-build-tools = "0.22"
 
 [dev-dependencies]
 meridian-testing.workspace = true

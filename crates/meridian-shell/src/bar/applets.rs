@@ -4,7 +4,7 @@
 //! keyboard, recording, the clipboard, keeping the screen on, Do Not
 //! Disturb, the System Monitor, Now Playing and the programs.
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_applets::{Lane, Placement};
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{

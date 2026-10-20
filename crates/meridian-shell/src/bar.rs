@@ -17,7 +17,7 @@ mod tray;
 
 use std::{collections::HashMap, rc::Rc};
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_applets::{BuiltIn, Placement};
 use meridian_i18n::gettext;
 use meridian_toolkit::{
@@ -67,7 +67,7 @@ pub struct Bar {
     app: App<Bars>,
     listeners: Listeners,
     shell: Rc<Shell>,
-    application: adw::Application,
+    application: gio::Application,
 }
 
 struct Listeners {
@@ -82,7 +82,7 @@ struct Listeners {
 impl Bar {
     /// A bar on each display, made as one is plugged in and gone as it is
     /// unplugged, with the app actions its menus run.
-    pub fn install(shell: &Rc<Shell>, application: &adw::Application) -> Self {
+    pub fn install(shell: &Rc<Shell>, application: &gio::Application) -> Self {
         let app = App::new(&shell.display, |sender| {
             Bars::new(sender, shell, application)
         });
@@ -115,7 +115,7 @@ impl Drop for Bar {
     }
 }
 
-fn add_actions(application: &adw::Application, sender: &Sender<Message>) {
+fn add_actions(application: &gio::Application, sender: &Sender<Message>) {
     for &name in ACTIONS {
         let action = gio::SimpleAction::new(name, None);
         let told = sender.clone();
@@ -271,7 +271,7 @@ struct Spot {
 struct Bars {
     sender: Sender<Message>,
     shell: Rc<Shell>,
-    application: adw::Application,
+    application: gio::Application,
     settings: Option<gio::Settings>,
     interface: Option<gio::Settings>,
     notifications: Option<gio::Settings>,
@@ -298,7 +298,7 @@ struct Bars {
 }
 
 impl Bars {
-    fn new(sender: Sender<Message>, shell: &Rc<Shell>, application: &adw::Application) -> Self {
+    fn new(sender: Sender<Message>, shell: &Rc<Shell>, application: &gio::Application) -> Self {
         sender.send(Message::Settings);
         sender.send(Message::Tick);
         let tray = Tray::new(&sender);
