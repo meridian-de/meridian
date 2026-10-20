@@ -345,6 +345,14 @@ impl State {
             pressed,
         };
         self.hold_drag(held, start, None, serial);
+        // Over what is under it from the start, which may take it before it
+        // moves at all.
+        let (location, focus) = match start {
+            Start::Pointer => (self.seat.pointer.current_location(), self.pointer_under()),
+            Start::Touch(_) => (from, self.surface_under(from)),
+        };
+        let id = self.selections.drags.next;
+        self.drag_motion(id, focus, location, InputTime::now().millis());
     }
 
     fn hold_drag(&mut self, held: Held, start: Start, keep: Option<SurfaceHit>, serial: Serial) {

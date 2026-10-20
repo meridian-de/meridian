@@ -488,6 +488,36 @@ fn text_dragged_from_one_window_drops_on_another() {
 }
 
 #[test]
+fn a_drag_is_over_what_is_under_the_pointer_before_it_moves() {
+    let session = Session::start();
+    let [(source, source_id), (target, target_id)] = side_by_side(&session);
+    session.settle();
+    let taking = dnd::accept(&surface(&target));
+    // Pressed on one window and held over the other by the time its client
+    // starts the drag, which then moves no more.
+    pointer_to(&session, center(&session, source_id));
+    let mark = source.heard().mark();
+    pointer(&session, PointerAction::Press(BTN_LEFT));
+    let Heard::Pressed { serial } = source.heard().wait_since(mark, "the press", |heard| {
+        matches!(heard, Heard::Pressed { .. })
+    }) else {
+        unreachable!()
+    };
+    pointer_to(&session, center(&session, target_id));
+    session.settle();
+    let dragging = dnd::drag(&surface(&source), serial, "meridian-drag", None);
+    taking.wait_for("the drag over the window under the pointer", |heard| {
+        *heard == Dragged::Entered
+    });
+    session.settle();
+    pointer(&session, PointerAction::Release(BTN_LEFT));
+    taking.wait_for("the drop there", |heard| {
+        *heard == Dragged::Dropped("meridian-drag".to_owned())
+    });
+    dragging.wait_for("the drag finishing", |heard| *heard == Dragged::Finished);
+}
+
+#[test]
 fn text_dragged_by_a_finger_drops_on_another_window() {
     let session = Session::start();
     session.request(Request::Fake(Fake::Touchscreen(true)));
