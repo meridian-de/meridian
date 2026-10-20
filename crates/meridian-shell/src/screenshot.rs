@@ -218,7 +218,7 @@ impl Screenshots {
             let (written, frame) = picture_window(point, &folder, small).await?;
             let png = written.png.clone();
             let shown = written.part.display().to_string();
-            let decoded = gio::spawn_blocking(move || decode(&png))
+            let decoded = gio::spawn_blocking(move || Pixels::from_png(&png))
                 .await
                 .map_err(|_| ShotError::Lost(shown.clone()))?;
             match decoded {
@@ -569,7 +569,7 @@ fn thumbnail(pixels: &Pixels) -> Option<glib::Variant> {
             true,
             8_i32,
             4_i32,
-            rgba(pixels),
+            pixels.straight(),
         )
             .to_variant(),
     )
@@ -610,89 +610,6 @@ async fn picture_window(
         part,
     };
     Ok((written, frame))
-}
-
-fn decode(png: &[u8]) -> Result<Pixels, png::DecodingError> {
-    let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
-    decoder.set_transformations(png::Transformations::normalize_to_color8());
-    let mut reader = decoder.read_info()?;
-    let mut bytes = vec![0; reader.output_buffer_size().unwrap_or(0)];
-    let frame = reader.next_frame(&mut bytes)?;
-    let (width, height) = (frame.width, frame.height);
-    let channels = frame.color_type.samples();
-    let row = frame.line_size;
-    let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
-    for line in bytes.chunks(row).take(height as usize) {
-        for pixel in line.chunks(channels).take(width as usize) {
-            let (red, green, blue, alpha) = match *pixel {
-                [grey] => (grey, grey, grey, 0xFF),
-                [grey, alpha] => (grey, grey, grey, alpha),
-                [red, green, blue] => (red, green, blue, 0xFF),
-                [red, green, blue, alpha, ..] => (red, green, blue, alpha),
-                _ => (0, 0, 0, 0),
-            };
-            let premultiplied = |channel: u8| {
-                u8::try_from((u16::from(channel) * u16::from(alpha) + 127) / 255).unwrap_or(0xFF)
-            };
-            pixels.extend(
-                u32::from_be_bytes([
-                    alpha,
-                    premultiplied(red),
-                    premultiplied(green),
-                    premultiplied(blue),
-                ])
-                .to_ne_bytes(),
-            );
-        }
-    }
-    Ok(Pixels {
-        width,
-        height,
-        stride: width * 4,
-        bytes: pixels,
-    })
-}
-
-fn rgba(pixels: &Pixels) -> Vec<u8> {
-    let row = pixels.stride as usize;
-    let mut straight = Vec::with_capacity(pixels.width as usize * pixels.height as usize * 4);
-    for line in pixels.bytes.chunks(row).take(pixels.height as usize) {
-        for pixel in line.chunks_exact(4).take(pixels.width as usize) {
-            let [alpha, red, green, blue] =
-                u32::from_ne_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]).to_be_bytes();
-            let unmultiplied = |channel: u8| match alpha {
-                0 => 0,
-                0xFF => channel,
-                _ => u8::try_from(
-                    (u32::from(channel) * 255 + u32::from(alpha) / 2) / u32::from(alpha),
-                )
-                .unwrap_or(0xFF),
-            };
-            straight.extend([
-                unmultiplied(red),
-                unmultiplied(green),
-                unmultiplied(blue),
-                alpha,
-            ]);
-        }
-    }
-    straight
-}
-
-fn png(pixels: &Pixels, small: bool) -> Result<Vec<u8>, png::EncodingError> {
-    let mut png = Vec::new();
-    let mut encoder = png::Encoder::new(&mut png, pixels.width, pixels.height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    encoder.set_compression(if small {
-        png::Compression::Balanced
-    } else {
-        png::Compression::Fast
-    });
-    let mut writer = encoder.write_header()?;
-    writer.write_image_data(&rgba(pixels))?;
-    writer.finish()?;
-    Ok(png)
 }
 
 #[derive(Clone)]
@@ -772,7 +689,7 @@ async fn part_in(folder: &Path, kind: &str) -> Result<PathBuf, ShotError> {
 }
 
 async fn encode(pixels: Pixels, small: bool) -> Result<Arc<[u8]>, ShotError> {
-    let png = gio::spawn_blocking(move || png(&pixels, small))
+    let png = gio::spawn_blocking(move || pixels.png(small))
         .await
         .map_err(|_| ShotError::Lost(gettext("Screenshot")))?
         .map_err(|error| ShotError::Unsaved {
@@ -791,25 +708,4 @@ async fn write_aside(png: Arc<[u8]>, folder: &Path) -> Result<Written, ShotError
         .map_err(|_| ShotError::Lost(shown.clone()))?
         .map_err(|source| ShotError::Unsaved { shown, source })?;
     Ok(Written { png, part })
-}
-
-#[cfg(test)]
-mod tests {
-    use meridian_toolkit::Pixels;
-
-    #[test]
-    fn a_png_read_back_is_the_pixels_it_was_written_from() {
-        // Half see-through red, and opaque blue, premultiplied.
-        let argb = |pixel: [u8; 4]| u32::from_be_bytes(pixel).to_ne_bytes();
-        let bytes = [argb([0x80, 0x80, 0, 0]), argb([0xFF, 0, 0, 0xFF])].concat();
-        let pixels = Pixels {
-            width: 2,
-            height: 1,
-            stride: 8,
-            bytes,
-        };
-        let png = super::png(&pixels, false).unwrap();
-        assert_eq!(super::rgba(&pixels), [0xFF, 0, 0, 0x80, 0, 0, 0xFF, 0xFF]);
-        assert_eq!(super::decode(&png).unwrap(), pixels);
-    }
 }
