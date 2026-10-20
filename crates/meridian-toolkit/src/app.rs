@@ -10,20 +10,21 @@ use std::{
 };
 
 use meridian_canvas::{Edit, NodeId};
+use meridian_motion::Spring;
 use meridian_style::{Choices, Session, Style};
 use meridian_text::Typesetter;
 
 use crate::{
     display::Display,
-    draw::{Drawing, Ids},
+    draw::{Drawing, Fade, Ids},
     focus::{Clip, Focus},
     input::Fingers,
     lock::SessionLock,
     picture,
     seat::Input,
     surface::{
-        Anchor, Bounds, LayerOptions, LayerSurface, LockSurface, Parent, Placement, PopupSurface,
-        Room, Showing,
+        Anchor, Bounds, KeyboardInteractivity, LayerOptions, LayerSurface, LockSurface, Parent,
+        Placement, PopupSurface, Room, Showing,
     },
     text_input::TextInput,
     tree::{Node, Place, Popover},
@@ -53,6 +54,18 @@ pub struct Surface<M> {
     key: Key,
     role: Role,
     root: View<M>,
+    fading: Option<Spring>,
+}
+
+impl<M> Surface<M> {
+    /// Fading in on `spring` as it first shows. A layer surface no longer
+    /// described lets go of the keyboard, the pointer and fingers at once,
+    /// and fades out on `spring` before it goes.
+    #[must_use]
+    pub fn fading(mut self, spring: Spring) -> Self {
+        self.fading = Some(spring);
+        self
+    }
 }
 
 enum Role {
@@ -68,6 +81,7 @@ pub fn layer<M>(key: impl Hash, options: LayerOptions, root: View<M>) -> Surface
         key: Key::of(key),
         role: Role::Layer(options),
         root,
+        fading: None,
     }
 }
 
@@ -80,6 +94,7 @@ pub fn lock_surface<M>(lock: &SessionLock, output: impl Into<String>, root: View
         key: Key::of(&output),
         role: Role::Lock(lock.clone(), output),
         root,
+        fading: None,
     }
 }
 
@@ -203,6 +218,10 @@ struct Shown<M> {
     key: Key,
     root: Node<M>,
     gone: Vec<Node<M>>,
+    fading: Option<Spring>,
+    leaving: Option<u32>,
+    fading_out: bool,
+    left: bool,
     // Before the surface, for the popups open from it.
     drawn: Drawn,
     surface: Shell,
@@ -374,13 +393,17 @@ impl<C: Component + 'static> Running<C> {
                 clips: &mut clips,
                 more: &mut more,
             };
-            shown.drawn.take(
+            let settled = shown.drawn.take(
                 shown.surface.showing(),
                 &mut shown.root,
                 &mut shown.gone,
                 &mut heard,
             );
+            shown.left |= shown
+                .leaving
+                .is_some_and(|cookie| settled.contains(&cookie));
         }
+        state.shown.retain(|shown| !shown.left);
         for then in wakes {
             self.wake_at(then);
         }
@@ -413,8 +436,11 @@ impl<C: Component + 'static> Running<C> {
         let mut moved = false;
         for shown in &mut state.shown {
             shown.draw(&self.display, &mut state.typesetter, &style);
-            moved |= shown.drawn.tell_focus(&mut shown.root, &mut told);
+            if shown.leaving.is_none() {
+                moved |= shown.drawn.tell_focus(&mut shown.root, &mut told);
+            }
         }
+        state.shown.retain(|shown| !shown.left);
         if moved || more || !told.is_empty() {
             self.inbox.borrow_mut().append(&mut told);
             schedule(self);
@@ -441,7 +467,10 @@ fn describe<M>(
     surfaces: Vec<Surface<M>>,
     typesetter: &mut Typesetter,
 ) {
-    let mut kept: Vec<Option<Shown<M>>> = std::mem::take(shown).into_iter().map(Some).collect();
+    let (leaving, staying): (Vec<_>, Vec<_>) = std::mem::take(shown)
+        .into_iter()
+        .partition(|shown| shown.leaving.is_some());
+    let mut kept: Vec<Option<Shown<M>>> = staying.into_iter().map(Some).collect();
     for described in surfaces {
         // One the compositor closed, as its output went, is made again.
         let found = kept.iter_mut().find(|kept| {
@@ -451,6 +480,7 @@ fn describe<M>(
         });
         if let Some(mut kept) = found.and_then(Option::take) {
             kept.root.update(described.root, &mut kept.gone);
+            kept.fading = described.fading;
             if let (Shell::Layer { options, .. }, Role::Layer(described)) =
                 (&mut kept.surface, described.role)
             {
@@ -485,9 +515,28 @@ fn describe<M>(
             surface,
             root,
             gone: Vec::new(),
+            fading: described.fading,
+            leaving: None,
+            fading_out: false,
+            left: false,
             drawn: Drawn::default(),
         });
     }
+    for mut going in kept.into_iter().flatten() {
+        let drawn = going.drawn.root.is_some() && !going.surface.closed();
+        if going.fading.is_some()
+            && drawn
+            && let Shell::Layer {
+                options, surface, ..
+            } = &mut going.surface
+        {
+            options.keyboard = KeyboardInteractivity::None;
+            surface.let_go();
+            going.leaving = Some(going.drawn.ids.cookie());
+            shown.push(going);
+        }
+    }
+    shown.extend(leaving);
 }
 
 fn sized<M>(
@@ -567,14 +616,23 @@ impl<M> Shown<M> {
                 height: size.1 as f32,
             },
         };
-        self.drawn.draw(
+        let fade = match (self.fading, self.leaving) {
+            (Some(spring), Some(cookie)) => Some(Fade::Out(spring, cookie)),
+            (fading, _) => fading.map(Fade::In),
+        };
+        let faded = self.drawn.draw(
             on,
             &mut self.root,
             &mut self.gone,
+            fade,
             display,
             typesetter,
             style,
         );
+        if self.leaving.is_some() && !self.fading_out {
+            self.fading_out = true;
+            self.left = !faded;
+        }
     }
 }
 
@@ -602,8 +660,9 @@ impl Drawn {
         root: &mut Node<M>,
         gone: &mut Vec<Node<M>>,
         heard: &mut Heard<'_, M>,
-    ) {
-        for cookie in surface.take_settled() {
+    ) -> Vec<u32> {
+        let settled = surface.take_settled();
+        for &cookie in &settled {
             root.settle(cookie, gone);
         }
         let mut inputs = surface.take_input().into_iter();
@@ -689,6 +748,7 @@ impl Drawn {
                 }
             }
         }
+        settled
     }
 
     /// Tells the views reading the focus on the surface and its popups,
@@ -704,15 +764,20 @@ impl Drawn {
         moved
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "what is drawn, where, and with what"
+    )]
     fn draw<M>(
         &mut self,
         on: On<'_>,
         root: &mut Node<M>,
         gone: &mut Vec<Node<M>>,
+        fade: Option<Fade>,
         display: &Display,
         typesetter: &mut Typesetter,
         style: &Style,
-    ) {
+    ) -> bool {
         let (width, height) = on.size;
         root.allocate(on.content, typesetter);
         self.fingers.mark(root);
@@ -725,7 +790,7 @@ impl Drawn {
             edits.push(Edit::Size { width, height });
             self.size = Some(on.size);
         }
-        {
+        let faded = {
             let mut fonts = display.shared().fonts.borrow_mut();
             let mut pictures = display.shared().pictures.borrow_mut();
             let mut asking = picture::Asking {
@@ -746,19 +811,21 @@ impl Drawn {
             for node in gone.drain(..) {
                 drawing.forget(node);
             }
-            let drawn = drawing.node(root, None).0;
+            let (drawn, faded) = drawing.node(root, fade);
             if self.root != Some(drawn) {
                 edits.push(Edit::Root(Some(drawn)));
                 self.root = Some(drawn);
             }
             self.pictures.drawn(display, asking);
-        }
+            faded
+        };
         if !edits.is_empty() || on.surface.pending() {
             on.surface.edit(&edits);
         }
         self.ids.sent();
         let origin = (-on.content.x, -on.content.y);
         self.popovers(on.parent, origin, root, display, typesetter, style);
+        faded
     }
 
     fn popovers<M>(
@@ -865,6 +932,7 @@ impl Drawn {
                 on,
                 &mut popover.root,
                 &mut popover.gone,
+                None,
                 display,
                 typesetter,
                 style,

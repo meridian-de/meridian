@@ -283,6 +283,15 @@ impl LayerSurface {
         }
         self.painted.told().uncommitted = true;
     }
+
+    pub(crate) fn let_go(&self) {
+        let painted = &self.painted;
+        let shared = painted.display.shared();
+        let region = shared.globals.compositor.create_region(&shared.handle, ());
+        painted.surface.set_input_region(Some(&region));
+        region.destroy();
+        painted.told().uncommitted = true;
+    }
 }
 
 impl Drop for LayerSurface {

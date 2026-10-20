@@ -1642,6 +1642,88 @@ fn a_press_puts_the_caret_where_it_lands_and_the_pointer_selects() {
         .unwrap();
 }
 
+struct Coming {
+    up: bool,
+}
+
+impl Component for Coming {
+    type Message = bool;
+
+    fn update(&mut self, up: bool) {
+        self.up = up;
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<bool>> {
+        if !self.up {
+            return Vec::new();
+        }
+        vec![
+            layer(
+                "coming",
+                LayerOptions {
+                    layer: Layer::Overlay,
+                    anchor: Anchor::Top | Anchor::Left,
+                    size: (100, 100),
+                    keyboard: KeyboardInteractivity::Exclusive,
+                    namespace: "coming".to_owned(),
+                    ..LayerOptions::default()
+                },
+                empty().fill(RED),
+            )
+            .fading(Spring::SWIFT),
+        ]
+    }
+}
+
+#[test]
+fn a_fading_surface_fades_in_and_once_taken_away_lets_go_and_fades_out() {
+    let session = Session::builder()
+        .setting("org/gnome/desktop/interface", "enable-animations", "true")
+        .setting("org/meridian/appearance", "animation-speed", "0.25")
+        .start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            // Red has no green, which the screen under it has.
+            let green = || compositor.screenshot().pixel(50, 50)[1];
+            let bare = green();
+            let between = |seen: &[u8]| {
+                seen.iter()
+                    .any(|&green| green > 0x10 && green < bare.saturating_sub(0x10))
+            };
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Coming { up: true });
+            let mut seen = Vec::new();
+            run_until("faded in", || {
+                seen.push(green());
+                seen.last() == Some(&0)
+            });
+            assert!(between(&seen), "in at once from {bare}: {seen:?}");
+            let layer = || {
+                compositor
+                    .layers()
+                    .into_iter()
+                    .find(|layer| layer.namespace == "coming")
+            };
+            assert_eq!(
+                layer().map(|layer| layer.keyboard).as_deref(),
+                Some("exclusive")
+            );
+            app.sender().send(false);
+            run_until("the keyboard let go of", || {
+                layer().is_some_and(|layer| layer.keyboard == "none")
+            });
+            seen.clear();
+            run_until("faded out and gone", || {
+                seen.push(green());
+                layer().is_none()
+            });
+            assert!(between(&seen), "gone at once to {bare}: {seen:?}");
+        })
+        .unwrap();
+}
+
 #[derive(Debug, Clone)]
 enum Onward {
     First(String),

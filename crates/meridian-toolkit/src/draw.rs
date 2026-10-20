@@ -46,7 +46,7 @@ impl Ids {
         })
     }
 
-    fn cookie(&mut self) -> u32 {
+    pub(crate) fn cookie(&mut self) -> u32 {
         self.cookie = self.cookie.checked_add(1).unwrap_or(1);
         self.cookie
     }
