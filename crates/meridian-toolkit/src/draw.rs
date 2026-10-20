@@ -639,11 +639,30 @@ impl Drawing<'_> {
                 color: self.foreground,
             })],
             Shown::Picture(pictured) => match pictured {
-                Pictured::File(path) => self.pictures.picture(path),
-                Pictured::Held(image) => Some((image.id(), image.size())),
+                Pictured::File(path) => self
+                    .pictures
+                    .picture(path)
+                    .map(|(image, size)| (image, covered(size, place), 0)),
+                Pictured::Held {
+                    image,
+                    part,
+                    blocks,
+                } => Some((
+                    image.id(),
+                    part.map_or_else(
+                        || covered(image.size(), place),
+                        |(x, y, width, height)| Rect {
+                            x,
+                            y,
+                            width,
+                            height,
+                        },
+                    ),
+                    *blocks,
+                )),
             }
             .filter(|_| place.width > 0.0 && place.height > 0.0)
-            .map(|(image, size)| {
+            .map(|(image, source, blocks)| {
                 NodeData::Image(Image {
                     rect: Rect {
                         x: 0.0,
@@ -652,9 +671,9 @@ impl Drawing<'_> {
                         height: place.height,
                     },
                     image,
-                    source: Some(covered(size, place)),
+                    source: Some(source),
                     radii: node.look.radii,
-                    blocks: 0,
+                    blocks,
                 })
             })
             .into_iter()

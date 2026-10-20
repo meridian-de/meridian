@@ -25,14 +25,14 @@ mod text_input;
 mod tree;
 mod view;
 
-pub use app::{App, Component, Sender, Surface, Timer, layer, lock_surface};
+pub use app::{App, Component, Sender, Surface, Timer, copy, layer, lock_surface};
 pub use avatar::avatar;
 pub use controls::{
     boxed_list, card_button, card_slider, level, progress, radio, slider, swatch, switch, symbol,
     tier_glass,
 };
 pub use display::{Display, Error};
-pub use image::{Dmabuf, Image};
+pub use image::{Dmabuf, Image, Pixels};
 pub use lock::{Locking, SessionLock};
 pub use menu::{MenuItem, PADDING as MENU_PADDING, fitted, menu, menu_at, menu_card, submenu};
 pub use meridian_canvas as canvas;
@@ -46,6 +46,6 @@ pub use view::{
     Align, Axis, BoxShadow, Carried, Carry, CarryPhase, Cursor, DEFAULT_FONT, Drag, DragPhase,
     Dropped, Fill, Finger, Glass, HEADING_FONT, Key, Keystroke, Keysym, Lifting, Modifiers, Paint,
     Phase, Placed, SMALL_FONT, Secret, Segment, Side, Sides, TITLE_FONT, Touch, Trace, View,
-    column, empty, entry, grid, icon, image, label, lazy_grid, marquee, overlay, pages, path,
-    picture, row, scroll, secret_entry, spinner, stack, themed_icon,
+    column, empty, entry, grid, icon, image, image_part, label, lazy_grid, marquee, overlay, pages,
+    path, picture, row, scroll, secret_entry, spinner, stack, themed_icon,
 };

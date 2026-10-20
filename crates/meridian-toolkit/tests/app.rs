@@ -9,11 +9,11 @@ use meridian_testing::{
 };
 use meridian_toolkit::{
     Align, Anchor, App, Axis, BoxShadow, Carried, Component, Display, Drag, DragPhase, Image,
-    KeyboardInteractivity, Layer, LayerOptions, Locking, Output, Placed, Secret, Sender,
+    KeyboardInteractivity, Layer, LayerOptions, Locking, Output, Pixels, Placed, Secret, Sender,
     SessionLock, Side, Spring, Surface, Timer,
     canvas::Point,
-    column, empty, entry, grid, image, label, layer, layer as layer_of, lazy_grid, lock_surface,
-    overlay, pages, picture, row, scroll, secret_entry, slider, stack,
+    column, copy, empty, entry, grid, image, image_part, label, layer, layer as layer_of,
+    lazy_grid, lock_surface, overlay, pages, picture, row, scroll, secret_entry, slider, stack,
     style::{self, Scheme, Style},
 };
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -1686,6 +1686,133 @@ fn an_image_of_pixels_held_covers_its_place_until_let_go_of() {
             run_until("the other image", || pixel(50, 50) == [0, 0xFF, 0]);
             app.sender().send(None);
             run_until("no image", || pixel(50, 50) == [0xFF; 3]);
+        })
+        .unwrap();
+}
+
+struct Outputted {
+    picture: Option<Image>,
+    copied: Vec<(&'static str, Result<Pixels, String>)>,
+}
+
+#[derive(Clone)]
+enum Picturing {
+    Pictured(Image),
+    Copied(&'static str, Result<Pixels, String>),
+}
+
+impl Component for Outputted {
+    type Message = Picturing;
+
+    fn update(&mut self, message: Picturing) {
+        match message {
+            Picturing::Pictured(picture) => self.picture = Some(picture),
+            Picturing::Copied(name, pixels) => self.copied.push((name, pixels)),
+        }
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<Picturing>> {
+        let mut surfaces = vec![layer(
+            "halves",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            row([
+                empty().least(50.0, 50.0).fill(RED),
+                empty().least(50.0, 50.0).fill(BLUE),
+            ]),
+        )];
+        let Some(picture) = &self.picture else {
+            return surfaces;
+        };
+        let copying = |name: &'static str| !self.copied.iter().any(|(copied, _)| *copied == name);
+        if copying("doubled") {
+            surfaces.push(copy(
+                "doubled",
+                (10, 10),
+                2.0,
+                image_part(picture, (45.0, 20.0, 10.0, 10.0), 0),
+                |pixels| Picturing::Copied("doubled", pixels),
+            ));
+        }
+        if copying("blocks") {
+            surfaces.push(copy(
+                "blocks",
+                (16, 16),
+                1.0,
+                image_part(picture, (42.0, 20.0, 16.0, 16.0), 16),
+                |pixels| Picturing::Copied("blocks", pixels),
+            ));
+        }
+        surfaces
+    }
+}
+
+fn rgba(pixels: &Pixels, x: u32, y: u32) -> [u8; 4] {
+    let at = (y * pixels.stride + x * 4) as usize;
+    let [alpha, red, green, blue] =
+        u32::from_ne_bytes(std::array::from_fn(|byte| pixels.bytes[at + byte])).to_be_bytes();
+    [red, green, blue, alpha]
+}
+
+#[test]
+fn an_output_pictured_is_drawn_in_parts_and_blocks_and_copied_into_pixels() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Outputted {
+                picture: None,
+                copied: Vec::new(),
+            });
+            let pixel = |x, y| compositor.screenshot().pixel(x, y);
+            run_until("the halves", || {
+                pixel(25, 25) == [0xFF, 0, 0] && pixel(75, 25) == [0, 0, 0xFF]
+            });
+            let output = display.outputs()[0].clone();
+            let sender = app.sender();
+            display.picture_output(&output.name, false, move |picture| {
+                sender.send(Picturing::Pictured(
+                    picture.expect("a picture of the output"),
+                ));
+            });
+            run_until("both copied", || app.with(|shown| shown.copied.len() == 2));
+            app.with(|shown| {
+                let picture = shown.picture.as_ref().unwrap();
+                assert_eq!(
+                    picture.size(),
+                    (output.width.unsigned_abs(), output.height.unsigned_abs())
+                );
+                for (name, copied) in &shown.copied {
+                    let pixels = copied.as_ref().unwrap();
+                    if *name == "doubled" {
+                        assert_eq!((pixels.width, pixels.height), (20, 20));
+                        // Filtered across the line between them.
+                        assert_eq!(rgba(pixels, 0, 0), [0xFF, 0, 0, 0xFF]);
+                        assert_eq!(rgba(pixels, 8, 19), [0xFF, 0, 0, 0xFF]);
+                        assert_eq!(rgba(pixels, 11, 0), [0, 0, 0xFF, 0xFF]);
+                        assert_eq!(rgba(pixels, 19, 19), [0, 0, 0xFF, 0xFF]);
+                    } else {
+                        assert_eq!((pixels.width, pixels.height), (16, 16));
+                        for (x, y) in [(0, 0), (15, 0), (8, 8), (15, 15)] {
+                            let [red, green, blue, alpha] = rgba(pixels, x, y);
+                            assert!(
+                                red.abs_diff(0x80) <= 2
+                                    && green == 0
+                                    && blue.abs_diff(0x80) <= 2
+                                    && alpha == 0xFF,
+                                "{x},{y}: {:?}",
+                                [red, green, blue, alpha]
+                            );
+                        }
+                    }
+                }
+            });
         })
         .unwrap();
 }

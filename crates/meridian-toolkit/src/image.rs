@@ -15,7 +15,7 @@ use std::{
 use meridian_canvas::ImageId;
 use rustix::fs::MemfdFlags;
 use wayland_client::{
-    Connection, Dispatch, QueueHandle,
+    Connection, Dispatch, Proxy, QueueHandle,
     protocol::{
         wl_buffer::{self, WlBuffer},
         wl_shm,
@@ -28,6 +28,7 @@ use wayland_protocols::wp::linux_dmabuf::zv1::client::{
 
 use crate::{
     display::{Display, Heard},
+    picture::Picturing,
     protocol::meridian_canvas_image_v1::{self, MeridianCanvasImageV1},
 };
 
@@ -74,6 +75,27 @@ impl Drop for Held {
     fn drop(&mut self) {
         self.object.destroy();
         let _ = self.connection.flush();
+    }
+}
+
+/// Pixels copied out of the compositor: `height` rows of `width`, `stride`
+/// bytes apart, in `wl_shm`'s ARGB8888 in the machine's byte order and
+/// premultiplied.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Pixels {
+    pub width: u32,
+    pub height: u32,
+    pub stride: u32,
+    pub bytes: Vec<u8>,
+}
+
+impl fmt::Debug for Pixels {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Pixels")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .finish_non_exhaustive()
     }
 }
 
@@ -184,6 +206,72 @@ impl Display {
         })
     }
 
+    /// What the output named `output` shows now, with the pointers on it
+    /// when `cursors` says so, told to `ready` once the compositor made
+    /// it: none when it cannot, or has no such output.
+    pub fn picture_output(
+        &self,
+        output: &str,
+        cursors: bool,
+        ready: impl FnOnce(Option<Image>) + 'static,
+    ) {
+        let asked = self.output(output).and_then(|output| {
+            let mut pictures = self.0.pictures.borrow_mut();
+            if pictures.manager.version() < 2 {
+                tracing::warn!("the compositor pictures no outputs");
+                return None;
+            }
+            let id = pictures
+                .next_handle()
+                .inspect_err(|error| tracing::warn!("cannot picture {output:?}: {error}"))
+                .ok()?;
+            let object = pictures.manager.capture_output(
+                id.0,
+                &output,
+                u32::from(cursors),
+                &pictures.handle,
+                id,
+            );
+            Some((id, object))
+        });
+        let Some((id, object)) = asked else {
+            ready(None);
+            return;
+        };
+        self.0.pictures.borrow_mut().picturing.insert(
+            id,
+            Picturing {
+                object,
+                ready: Box::new(ready),
+            },
+        );
+        self.flush();
+    }
+
+    pub(crate) fn hand_out_pictured(&self) {
+        let pictured = std::mem::take(&mut self.0.heard.borrow_mut().pictured);
+        for (id, size) in pictured {
+            let Some(Picturing { object, ready }) =
+                self.0.pictures.borrow_mut().picturing.remove(&id)
+            else {
+                continue;
+            };
+            let image = size.map(|size| {
+                Image(Rc::new(Held {
+                    id,
+                    size,
+                    object: object.clone(),
+                    connection: self.0.connection.clone(),
+                }))
+            });
+            if image.is_none() {
+                object.destroy();
+                self.flush();
+            }
+            ready(image);
+        }
+    }
+
     fn hand_over(
         &self,
         width: u32,
@@ -247,6 +335,26 @@ impl Dispatch<WlBuffer, Released> for Heard {
         if let Some(released) = released.lock().ok().and_then(|mut told| told.take()) {
             released();
         }
+    }
+}
+
+impl Dispatch<MeridianCanvasImageV1, ImageId> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &MeridianCanvasImageV1,
+        event: meridian_canvas_image_v1::Event,
+        id: &ImageId,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let size = match event {
+            meridian_canvas_image_v1::Event::Ready { width, height } => Some((width, height)),
+            meridian_canvas_image_v1::Event::Failed { reason } => {
+                tracing::warn!("the compositor cannot picture an output: {reason}");
+                None
+            }
+        };
+        heard.pictured.push((*id, size));
     }
 }
 

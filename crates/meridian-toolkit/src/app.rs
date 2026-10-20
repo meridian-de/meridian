@@ -22,13 +22,14 @@ use crate::{
     display::Display,
     draw::{Drawing, Fade, Ids},
     focus::{Clip, Focus},
+    image::Pixels,
     input::{self, Fingers, Frame, Lift},
     lock::SessionLock,
     picture,
     seat::Input,
     surface::{
-        Anchor, Bounds, IconSurface, KeyboardInteractivity, LayerOptions, LayerSurface,
-        LockSurface, Parent, Placement, PopupSurface, Room, Showing,
+        Anchor, Bounds, CopySurface, IconSurface, KeyboardInteractivity, LayerOptions,
+        LayerSurface, LockSurface, Parent, Placement, PopupSurface, Room, Showing,
     },
     text_input::TextInput,
     tree::{Node, Place, Popover, Rest},
@@ -63,7 +64,10 @@ pub struct Surface<M> {
     gone: Option<M>,
     output: Option<OnOutput<M>>,
     made: Option<OnMade<M>>,
+    copied: Option<OnCopied<M>>,
 }
+
+type OnCopied<M> = Rc<dyn Fn(Result<Pixels, String>) -> M>;
 
 type OnOutput<M> = Rc<dyn Fn(String) -> M>;
 
@@ -152,6 +156,7 @@ impl<M> Surface<M> {
 enum Role {
     Layer(LayerOptions),
     Lock(SessionLock, String),
+    Copy((u32, u32), u32),
 }
 
 /// A layer surface placed as `options` say, known among the component's
@@ -167,6 +172,38 @@ pub fn layer<M>(key: impl Hash, options: LayerOptions, root: View<M>) -> Surface
         gone: None,
         output: None,
         made: None,
+        copied: None,
+    }
+}
+
+/// A surface never shown, drawing `root` at `size` in logical pixels and
+/// copied once at `scale` into what the component is told by `copied`:
+/// pixels, or why there are none. It is copied once it is drawn with the
+/// pictures it shows read, and once only for as long as it is described
+/// at that size and scale.
+pub fn copy<M>(
+    key: impl Hash,
+    size: (u32, u32),
+    scale: f64,
+    root: View<M>,
+    copied: impl Fn(Result<Pixels, String>) -> M + 'static,
+) -> Surface<M> {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a scale is a small positive number"
+    )]
+    let scale = (scale * 120.0).round().max(1.0) as u32;
+    Surface {
+        key: Key::of(key),
+        role: Role::Copy(size, scale),
+        root,
+        fading: None,
+        shown: None,
+        gone: None,
+        output: None,
+        made: None,
+        copied: Some(Rc::new(copied)),
     }
 }
 
@@ -184,6 +221,7 @@ pub fn lock_surface<M>(lock: &SessionLock, output: impl Into<String>, root: View
         gone: None,
         output: None,
         made: None,
+        copied: None,
     }
 }
 
@@ -412,10 +450,10 @@ struct Shown<M> {
     left: bool,
     // Before the surface, for the popups open from it.
     drawn: Drawn,
-    surface: Shell,
+    surface: Shell<M>,
 }
 
-enum Shell {
+enum Shell<M> {
     Layer {
         options: LayerOptions,
         sent: LayerOptions,
@@ -426,13 +464,18 @@ enum Shell {
         output: String,
         surface: LockSurface,
     },
+    Copy {
+        surface: CopySurface,
+        copied: Option<OnCopied<M>>,
+    },
 }
 
-impl Shell {
+impl<M> Shell<M> {
     fn showing(&self) -> &dyn Showing {
         match self {
             Self::Layer { surface, .. } => surface,
             Self::Lock { surface, .. } => surface,
+            Self::Copy { surface, .. } => surface,
         }
     }
 
@@ -440,6 +483,7 @@ impl Shell {
         match self {
             Self::Layer { surface, .. } => surface.closed(),
             Self::Lock { lock, surface, .. } => lock.object().is_none() || surface.closed(),
+            Self::Copy { .. } => false,
         }
     }
 
@@ -459,6 +503,9 @@ impl Shell {
             }
             (Self::Lock { lock, output, .. }, Role::Lock(described, on)) => {
                 lock.same(described) && output == on
+            }
+            (Self::Copy { surface, .. }, Role::Copy(size, scale)) => {
+                surface.sized() == (*size, *scale)
             }
             _ => false,
         };
@@ -672,6 +719,7 @@ impl<C: Component + 'static> Running<C> {
                 shown.drawn_once = true;
                 told.extend(shown.told_shown.take());
             }
+            told.extend(shown.copied(&self.display));
             if shown.leaving.is_none() {
                 moved |= shown.drawn.tell_focus(&mut shown.root, &mut told);
                 shown.root.tell_laid_out(&mut told);
@@ -791,6 +839,10 @@ fn describe<M>(
                     surface,
                 }
             }
+            Role::Copy(size, scale) => Shell::Copy {
+                surface: CopySurface::new(display, size, scale),
+                copied: described.copied,
+            },
         };
         if let Some(made) = &described.made {
             told.push(made(surface.showing().wl_surface().clone()));
@@ -920,6 +972,21 @@ impl<M> Shown<M> {
         Some(tell(name))
     }
 
+    fn copied(&mut self, display: &Display) -> Option<M> {
+        let Shell::Copy { surface, copied } = &mut self.surface else {
+            return None;
+        };
+        copied.as_ref()?;
+        let result = if surface.asked() {
+            surface.take_copied()?
+        } else if self.drawn.root.is_some() && self.drawn.pictures.read(display) {
+            surface.copy().err().map(Err)?
+        } else {
+            return None;
+        };
+        copied.take().map(|copied| copied(result))
+    }
+
     fn update(&mut self, described: Surface<M>) {
         self.root.update(described.root, &mut self.gone);
         self.fading = described.fading;
@@ -981,10 +1048,11 @@ impl<M> Shown<M> {
                 };
                 size
             }
+            Shell::Copy { surface, .. } => surface.sized().0,
         };
         let parent = match &self.surface {
             Shell::Layer { surface, .. } => Some(Parent::Layer(surface)),
-            Shell::Lock { .. } => None,
+            Shell::Lock { .. } | Shell::Copy { .. } => None,
         };
         let solid = match &self.surface {
             Shell::Layer { sent, surface, .. } if sent.passive && self.leaving.is_none() => {

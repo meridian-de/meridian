@@ -52,6 +52,7 @@ pub(crate) struct Pictures {
     pub(crate) handle: QueueHandle<Heard>,
     shared: Weak<Shared>,
     kept: HashMap<PathBuf, Kept>,
+    pub(crate) picturing: HashMap<ImageId, Picturing>,
     next: u32,
 }
 
@@ -62,6 +63,11 @@ struct Kept {
 }
 
 type Ready = Box<dyn FnOnce(bool)>;
+
+pub(crate) struct Picturing {
+    pub(crate) object: MeridianCanvasImageV1,
+    pub(crate) ready: Box<dyn FnOnce(Option<crate::Image>)>,
+}
 
 enum Picture {
     Reading(glib::JoinHandle<()>),
@@ -87,6 +93,7 @@ impl Pictures {
             handle,
             shared,
             kept: HashMap::new(),
+            picturing: HashMap::new(),
             next: 0,
         }
     }
@@ -343,6 +350,18 @@ impl Shown {
         asking.pictures.shown(&self.paths, &asking.asked);
         self.paths = asking.asked;
         self.shared = Rc::downgrade(&display.0);
+    }
+}
+
+impl Shown {
+    pub(crate) fn read(&self, display: &Display) -> bool {
+        let pictures = display.shared().pictures.borrow();
+        self.paths.iter().all(|path| {
+            !matches!(
+                pictures.kept.get(path).map(|kept| &kept.picture),
+                Some(Picture::Reading(_))
+            )
+        })
     }
 }
 

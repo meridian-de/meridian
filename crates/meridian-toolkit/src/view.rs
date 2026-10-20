@@ -436,7 +436,11 @@ pub(crate) struct Path {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Pictured {
     File(PathBuf),
-    Held(Image),
+    Held {
+        image: Image,
+        part: Option<(f32, f32, f32, f32)>,
+        blocks: u8,
+    },
 }
 
 pub(crate) struct Entry {
@@ -901,7 +905,22 @@ pub fn picture<M>(path: impl Into<PathBuf>) -> View<M> {
 
 /// `image`, covering the room it is given as a picture does.
 pub fn image<M>(image: &Image) -> View<M> {
-    view(Kind::Picture(Pictured::Held(image.clone())))
+    view(Kind::Picture(Pictured::Held {
+        image: image.clone(),
+        part: None,
+        blocks: 0,
+    }))
+}
+
+/// The part of `image` at x, y, as wide and tall as `part` says in its
+/// pixels, stretched over the room it is given: in blocks `blocks` of its
+/// pixels across, each the mean of the pixels in it, or as it is for 0.
+pub fn image_part<M>(image: &Image, part: (f32, f32, f32, f32), blocks: u8) -> View<M> {
+    view(Kind::Picture(Pictured::Held {
+        image: image.clone(),
+        part: Some(part),
+        blocks: blocks.min(meridian_canvas::limits::BLOCKS),
+    }))
 }
 
 /// Something going on: a faint ring with an arc going round it in its

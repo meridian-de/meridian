@@ -11,7 +11,7 @@ use std::{
     task::Poll,
 };
 
-use meridian_canvas::FontId;
+use meridian_canvas::{FontId, ImageId};
 use rustix::event::{PollFd, PollFlags, Timespec};
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle,
@@ -143,6 +143,7 @@ pub(crate) struct Heard {
     pub(crate) taking: Taking,
     pub(crate) session_lock: Option<ExtSessionLockManagerV1>,
     pub(crate) cursor_shapes: Option<WpCursorShapeManagerV1>,
+    pub(crate) pictured: Vec<(ImageId, Option<(u32, u32)>)>,
 }
 
 impl Display {
@@ -176,7 +177,7 @@ impl Display {
                 .bind(&handle, 3..=7, ())
                 .map_err(|_| Error::Missing("xdg_wm_base"))?,
             canvases: globals
-                .bind(&handle, 1..=1, ())
+                .bind(&handle, 1..=2, ())
                 .map_err(|_| Error::Missing("meridian_canvas_manager_v1"))?,
         };
         let mut heard = Heard::default();
@@ -498,6 +499,7 @@ impl Display {
 
     pub(crate) fn tell(&self) {
         self.read_dropped();
+        self.hand_out_pictured();
         let locks: Vec<Rc<lock::Held>> = {
             let mut locks = self.0.locks.borrow_mut();
             locks.retain(|held| held.strong_count() > 0);

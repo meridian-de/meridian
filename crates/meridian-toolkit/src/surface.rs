@@ -4,16 +4,22 @@
 
 use std::{
     cell::RefCell,
+    fs::File,
+    io,
+    os::{fd::AsFd, unix::fs::FileExt},
     sync::{Arc, Mutex, PoisonError},
 };
 
 use meridian_canvas::Edit;
+use rustix::fs::MemfdFlags;
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle,
     protocol::{
+        wl_buffer::WlBuffer,
         wl_output::WlOutput,
         wl_region::WlRegion,
         wl_seat::WlSeat,
+        wl_shm,
         wl_surface::{self, WlSurface},
     },
 };
@@ -36,8 +42,12 @@ pub use wayland_protocols_wlr::layer_shell::v1::client::{
 
 use crate::{
     display::{Display, Heard},
+    image::Pixels,
     lock::SessionLock,
-    protocol::meridian_canvas_v1::{self, MeridianCanvasV1},
+    protocol::{
+        meridian_canvas_copy_v1::{self, MeridianCanvasCopyV1},
+        meridian_canvas_v1::{self, MeridianCanvasV1},
+    },
     seat::Input,
     view::{Align, Cursor, Side},
 };
@@ -456,6 +466,172 @@ impl Showing for IconSurface {
     fn want_cursor(&self, _: Option<Cursor>) {}
 }
 
+pub(crate) struct CopySurface {
+    painted: Painted,
+    size: (u32, u32),
+    scale: u32,
+    copying: Option<Copying>,
+}
+
+struct Copying {
+    object: MeridianCanvasCopyV1,
+    buffer: WlBuffer,
+    file: File,
+    pixels: (u32, u32, u32),
+    told: Arc<Mutex<Option<Result<(), String>>>>,
+}
+
+impl CopySurface {
+    pub(crate) fn new(display: &Display, size: (u32, u32), scale: u32) -> Self {
+        let mut painted = Painted::new(display);
+        painted.paint();
+        Self {
+            painted,
+            size,
+            scale,
+            copying: None,
+        }
+    }
+
+    pub(crate) fn sized(&self) -> ((u32, u32), u32) {
+        (self.size, self.scale)
+    }
+
+    pub(crate) fn asked(&self) -> bool {
+        self.copying.is_some()
+    }
+
+    pub(crate) fn copy(&mut self) -> Result<(), String> {
+        let (width, height) = self.size;
+        let too_large = || format!("{width}x{height} at {}/120 is too large", self.scale);
+        let pixels = |side: u32| {
+            u32::try_from(
+                (u64::from(side) * u64::from(self.scale))
+                    .div_ceil(120)
+                    .max(1),
+            )
+            .map_err(|_| too_large())
+        };
+        let (shown_width, shown_height) = (pixels(width)?, pixels(height)?);
+        let stride = shown_width.checked_mul(4).ok_or_else(too_large)?;
+        let (Ok(pool_length), Ok(buffer_width), Ok(buffer_height), Ok(row)) = (
+            i32::try_from(u64::from(stride) * u64::from(shown_height)),
+            i32::try_from(shown_width),
+            i32::try_from(shown_height),
+            i32::try_from(stride),
+        ) else {
+            return Err(too_large());
+        };
+        let display = &self.painted.display;
+        let shared = display.shared();
+        let canvas = self
+            .painted
+            .canvas
+            .as_ref()
+            .filter(|canvas| canvas.version() >= 2)
+            .ok_or("the compositor copies no canvases")?;
+        let pictures = shared.pictures.borrow();
+        let shm = pictures
+            .shm
+            .as_ref()
+            .ok_or("the compositor has no wl_shm")?;
+        let file = rustix::fs::memfd_create("copy", MemfdFlags::CLOEXEC)
+            .map(File::from)
+            .map_err(io::Error::from)
+            .and_then(|file| {
+                file.set_len(pool_length.unsigned_abs().into())
+                    .map(|()| file)
+            })
+            .map_err(|error| format!("no memory to copy into: {error}"))?;
+        let pool = shm.create_pool(file.as_fd(), pool_length, &pictures.handle, ());
+        let buffer = pool.create_buffer(
+            0,
+            buffer_width,
+            buffer_height,
+            row,
+            wl_shm::Format::Argb8888,
+            &pictures.handle,
+            (),
+        );
+        pool.destroy();
+        let told = Arc::default();
+        let object = canvas.copy(&buffer, 0, 0, self.scale, &shared.handle, Arc::clone(&told));
+        display.flush();
+        self.copying = Some(Copying {
+            object,
+            buffer,
+            file,
+            pixels: (shown_width, shown_height, stride),
+            told,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn take_copied(&mut self) -> Option<Result<Pixels, String>> {
+        let copying = self.copying.as_ref()?;
+        let told = copying
+            .told
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()?;
+        let (width, height, stride) = copying.pixels;
+        Some(told.and_then(|()| {
+            let mut bytes = vec![0; stride as usize * height as usize];
+            copying
+                .file
+                .read_exact_at(&mut bytes, 0)
+                .map_err(|error| format!("cannot read what was copied: {error}"))?;
+            Ok(Pixels {
+                width,
+                height,
+                stride,
+                bytes,
+            })
+        }))
+    }
+}
+
+impl Drop for Copying {
+    fn drop(&mut self) {
+        self.object.destroy();
+        self.buffer.destroy();
+    }
+}
+
+impl Showing for CopySurface {
+    fn size(&self) -> Option<(u32, u32)> {
+        Some(self.size)
+    }
+
+    fn closed(&self) -> bool {
+        false
+    }
+
+    fn pending(&self) -> bool {
+        false
+    }
+
+    fn take_settled(&self) -> Vec<u32> {
+        std::mem::take(&mut self.painted.told().settled)
+    }
+
+    fn take_input(&self) -> Vec<Input> {
+        Vec::new()
+    }
+
+    fn put_back(&self, _: Vec<Input>) {}
+
+    fn edit(&self, edits: &[Edit]) {
+        self.painted.edit(edits, |_| {});
+    }
+
+    fn wl_surface(&self) -> &WlSurface {
+        &self.painted.surface
+    }
+
+    fn want_cursor(&self, _: Option<Cursor>) {}
+}
+
 pub(crate) type Bounds = (i32, i32, i32, i32);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -739,6 +915,24 @@ impl Dispatch<MeridianCanvasV1, Shared> for Heard {
                 .push(cookie);
             heard.changed = true;
         }
+    }
+}
+
+impl Dispatch<MeridianCanvasCopyV1, Arc<Mutex<Option<Result<(), String>>>>> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &MeridianCanvasCopyV1,
+        event: meridian_canvas_copy_v1::Event,
+        told: &Arc<Mutex<Option<Result<(), String>>>>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let copied = match event {
+            meridian_canvas_copy_v1::Event::Done => Ok(()),
+            meridian_canvas_copy_v1::Event::Failed { reason } => Err(reason),
+        };
+        *told.lock().unwrap_or_else(PoisonError::into_inner) = Some(copied);
+        heard.changed = true;
     }
 }
 
