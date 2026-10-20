@@ -30,7 +30,7 @@ fn a_spring_starts_where_it_is_and_comes_to_rest_at_its_target() {
     let halfway = motion.value(now + Duration::from_millis(150))[0];
     assert!(halfway > 0.0 && halfway < 1.0, "{halfway}");
     assert!(!motion.done(now + Duration::from_millis(150)));
-    let end = motion.ends();
+    let end = motion.ends().expect("an end");
     assert!(end > now + Duration::from_millis(300) && end < now + Duration::from_secs(1));
     assert_eq!(motion.value(end), [0.0; 4]);
     assert!(motion.done(end));
@@ -68,8 +68,9 @@ fn a_decay_goes_fastest_first_and_lands_on_its_target() {
     let after = motion.value(now + Duration::from_millis(250))[0];
     let expected = 100.0 - 100.0 * (-1.0f32).exp();
     assert!((after - expected).abs() < 1e-3, "{after}");
-    assert_eq!(motion.value(motion.ends()), [100.0, 0.0, 0.0, 0.0]);
-    assert_eq!(motion.velocity(motion.ends()), [0.0; 4]);
+    let end = motion.ends().expect("an end");
+    assert_eq!(motion.value(end), [100.0, 0.0, 0.0, 0.0]);
+    assert_eq!(motion.velocity(end), [0.0; 4]);
 }
 
 #[test]
@@ -88,9 +89,48 @@ fn a_shake_swings_each_value_its_own_way_about_its_target_and_lands_there() {
     assert_eq!(first[1], 40.0);
     let back = motion.value(now + Duration::from_micros(157_499))[0];
     assert!((back - 110.0).abs() < 0.01, "{back}");
-    assert_eq!(motion.ends(), now + Duration::from_millis(450));
-    assert_eq!(motion.value(motion.ends()), [100.0, 40.0, 0.0, 0.0]);
-    assert_eq!(motion.velocity(motion.ends()), [0.0; 4]);
+    let end = motion.ends().expect("an end");
+    assert_eq!(end, now + Duration::from_millis(450));
+    assert_eq!(motion.value(end), [100.0, 40.0, 0.0, 0.0]);
+    assert_eq!(motion.velocity(end), [0.0; 4]);
+}
+
+#[test]
+fn a_leap_goes_on_until_told_after_how_many_leaps_to_land() {
+    let now = Instant::now();
+    let leap = |leaps| {
+        animation(
+            Channel::Translation,
+            [0.0, 30.0, 0.0, 0.0],
+            Curve::Leap {
+                height: [0.0, -10.0, 0.0, 0.0],
+                period: 0.5,
+                leaps,
+            },
+        )
+    };
+    let mut motion = Motion::new(&leap(0), [0.0, 30.0, 0.0, 0.0], [0.0; 4], now, 1.0);
+    let top = motion.value(now + Duration::from_millis(1250));
+    assert!((top[1] - 20.0).abs() < 1e-3, "{top:?}");
+    assert_eq!(motion.ends(), None);
+    assert!(!motion.done(now + Duration::from_mins(1)));
+    // Told to land after one leap well into the third, it finishes that.
+    assert!(motion.amend(&leap(1), now + Duration::from_millis(1100)));
+    assert_eq!(motion.ends(), Some(now + Duration::from_millis(1500)));
+    assert_eq!(
+        motion.value(now + Duration::from_millis(1500)),
+        [0.0, 30.0, 0.0, 0.0]
+    );
+    let other = animation(
+        Channel::Translation,
+        [0.0, 30.0, 0.0, 0.0],
+        Curve::Leap {
+            height: [0.0, -20.0, 0.0, 0.0],
+            period: 0.5,
+            leaps: 1,
+        },
+    );
+    assert!(!motion.amend(&other, now), "a leap of another height");
 }
 
 #[test]
@@ -102,14 +142,16 @@ fn every_value_of_a_channel_moves_and_the_rest_stay_0() {
         Curve::Spring { response: 0.2 },
     );
     let motion = Motion::new(&grow, [0.0; 4], [0.0; 4], now, 1.0);
-    assert_eq!(motion.value(motion.ends()), [10.0, 20.0, 30.0, 40.0]);
+    let end = motion.ends().expect("an end");
+    assert_eq!(motion.value(end), [10.0, 20.0, 30.0, 40.0]);
     let scale = animation(
         Channel::Scale,
         [2.0, 2.0, 9.0, 9.0],
         Curve::Spring { response: 0.2 },
     );
     let motion = Motion::new(&scale, [1.0, 1.0, 0.0, 0.0], [0.0; 4], now, 1.0);
-    assert_eq!(motion.value(motion.ends()), [2.0, 2.0, 0.0, 0.0]);
+    let end = motion.ends().expect("an end");
+    assert_eq!(motion.value(end), [2.0, 2.0, 0.0, 0.0]);
 }
 
 #[test]
@@ -120,6 +162,11 @@ fn at_an_infinite_pace_it_is_there_at_once() {
         Curve::Decay { rate: 4.0 },
         Curve::Shake {
             swing: [-12.0, 0.0, 0.0, 0.0],
+        },
+        Curve::Leap {
+            height: [-12.0, 0.0, 0.0, 0.0],
+            period: 0.7,
+            leaps: 0,
         },
     ] {
         let slide = animation(Channel::Translation, [80.0, 0.0, 0.0, 0.0], curve);
@@ -135,7 +182,8 @@ fn twice_as_fast_it_arrives_in_half_the_time() {
     let fade = animation(Channel::Opacity, [1.0; 4], Curve::Spring { response: 0.4 });
     let usual = Motion::new(&fade, [0.0; 4], [0.0; 4], now, 1.0);
     let quick = Motion::new(&fade, [0.0; 4], [0.0; 4], now, 2.0);
-    let (usual, quick) = (usual.ends() - now, quick.ends() - now);
+    let ends = |motion: &Motion| motion.ends().expect("an end") - now;
+    let (usual, quick) = (ends(&usual), ends(&quick));
     assert!(
         quick.abs_diff(usual / 2) < Duration::from_millis(30),
         "{quick:?} {usual:?}"

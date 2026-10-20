@@ -24,13 +24,16 @@
 //! along a curve: a spring as `meridian-motion` has them, critically damped
 //! and taking about its response to arrive, a decay, which goes to its
 //! target as a fling does, fastest at first and slowing by its rate each
-//! second, or a shake, swinging about its target as what is refused shakes
-//! in `meridian-motion`. The node's value is the target from then on: an edit giving the
+//! second, a shake, swinging about its target as what is refused shakes
+//! in `meridian-motion`, or a leap, out from its target and back as an
+//! icon leaps while its app starts. The node's value is the target from then on: an edit giving the
 //! same value leaves the animation running, an edit giving another sets
 //! the value at once and ends it. An animation sent while another runs on
 //! the same channel starts from where that one shows the value, a spring at
-//! that one's velocity unless one is given. [`Motion`] works out where an
-//! animation is at a time, as the compositor does.
+//! that one's velocity unless one is given; a leap sent while one of the
+//! same height and period leaps to the same target only tells that one
+//! when to land. [`Motion`] works out where an animation is at a time, as
+//! the compositor does.
 //!
 //! # Edits as bytes
 //!
@@ -63,8 +66,10 @@
 //! `f32`. A curve is a `u8`, 0 for a spring followed by its response in
 //! seconds, 1 for a decay followed by its rate, 2 for a shake followed by
 //! its swing, as many `f32` as the channel has, which keeps the target
-//! within the channel's bounds swung either way; only a spring takes a
-//! velocity.
+//! within the channel's bounds swung either way, or 3 for a leap followed by
+//! its height, as many `f32` as the channel has, which keeps the target
+//! within its bounds at the top of a leap, its period in seconds and the
+//! leaps it lands after as a `u32`; only a spring takes a velocity.
 //! A cookie of 0 asks for no word of the end.
 //!
 //! A path element is a `u8`, 0 move, 1 line, 2 quadratic, 3 cubic or 4
@@ -432,4 +437,16 @@ pub enum Curve {
     /// `target + swing` first, back across and out the other way, each
     /// swing smaller, at rest on the target 450 ms on.
     Shake { swing: [f32; 4] },
+    /// Leaping out to `target + height` and back along a parabola, a leap
+    /// every `period` seconds, as an icon does while its app starts; the
+    /// first goes from `x` to the target. It comes to rest on the target
+    /// after `leaps` leaps, or goes on while `leaps` is 0. Another leap of
+    /// the same height and period to the same target, sent while it goes,
+    /// changes only how many leaps it comes to rest after, counted from its
+    /// start, and never before the leap it is in comes down.
+    Leap {
+        height: [f32; 4],
+        period: f32,
+        leaps: u32,
+    },
 }

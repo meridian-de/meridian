@@ -202,6 +202,18 @@ fn every_kind() -> Vec<Edit> {
         },
         cookie: 4,
     }));
+    edits.push(Edit::Animate(Animation {
+        node: id(1),
+        channel: Channel::Translation,
+        target: [5.0, -5.0, 0.0, 0.0],
+        velocity: None,
+        curve: Curve::Leap {
+            height: [0.0, -19.0, 0.0, 0.0],
+            period: 0.7,
+            leaps: 3,
+        },
+        cookie: 0,
+    }));
     edits.push(Edit::Destroy(id(9)));
     edits
 }
@@ -260,6 +272,27 @@ fn values_out_of_their_bounds_are_malformed() {
         let error = decoded(&rectangle_with(index, value)).expect_err(what);
         assert_eq!((error.offset, error.what), (0, what));
     }
+}
+
+#[test]
+fn a_leap_out_of_its_bounds_or_without_a_period_is_malformed() {
+    let leap = |target, height, period| {
+        bytes(&[Edit::Animate(Animation {
+            node: id(1),
+            channel: Channel::Opacity,
+            target,
+            velocity: None,
+            curve: Curve::Leap {
+                height,
+                period,
+                leaps: 0,
+            },
+            cookie: 0,
+        })])
+    };
+    assert!(decoded(&leap([0.5, 0.0, 0.0, 0.0], [0.4, 0.0, 0.0, 0.0], 0.7)).is_ok());
+    assert!(decoded(&leap([0.8, 0.0, 0.0, 0.0], [0.3, 0.0, 0.0, 0.0], 0.7)).is_err());
+    assert!(decoded(&leap([0.5, 0.0, 0.0, 0.0], [0.4, 0.0, 0.0, 0.0], 0.0)).is_err());
 }
 
 #[test]

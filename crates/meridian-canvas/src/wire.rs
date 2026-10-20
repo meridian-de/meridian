@@ -145,6 +145,18 @@ impl Writer<'_> {
                     self.f32(*value);
                 }
             }
+            Curve::Leap {
+                height,
+                period,
+                leaps,
+            } => {
+                self.u8(3);
+                for value in &height[..len] {
+                    self.f32(*value);
+                }
+                self.f32(period);
+                self.u32(leaps);
+            }
         }
         self.u32(animation.cookie);
     }
@@ -626,6 +638,22 @@ impl Reader<'_, '_> {
                     }
                 }
                 Curve::Shake { swing }
+            }
+            3 => {
+                let mut height = [0.0; 4];
+                for (index, value) in height[..channel.count()].iter_mut().enumerate() {
+                    *value = self.f32()?;
+                    let (low, high, _) = bounds(channel, index);
+                    if !(low..=high).contains(&(target[index] + *value)) {
+                        return Err("a leap goes out of bounds");
+                    }
+                }
+                Curve::Leap {
+                    height,
+                    period: self
+                        .positive(limits::LEAP_PERIOD, "a leap's period is out of bounds")?,
+                    leaps: self.u32()?,
+                }
             }
             _ => return Err("no curve has this byte"),
         };

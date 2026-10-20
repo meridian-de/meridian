@@ -247,6 +247,13 @@ impl Canvas {
         match *effect {
             Effect::Animate { animation, from } => {
                 let key = (animation.node, animation.channel);
+                if self
+                    .motions
+                    .get_mut(&key)
+                    .is_some_and(|running| running.amend(&animation, now))
+                {
+                    return true;
+                }
                 let (value, velocity) =
                     self.motions.get(&key).map_or((from, [0.0; 4]), |running| {
                         (running.value(now), running.velocity(now))

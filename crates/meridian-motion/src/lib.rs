@@ -4,10 +4,12 @@
 //! shell take their springs from here, to move alike; with `gtk`, the
 //! shell, the lock screen and the polkit agent their driver too.
 
+mod leap;
 mod shake;
 #[cfg(feature = "gtk")]
 mod widget;
 
+pub use leap::Leap;
 pub use shake::{SHAKE, SWING, SWINGS, Shake};
 #[cfg(feature = "gtk")]
 pub use widget::{Fade, Sprung, add_timed_style, lingers, reduced, speed, travelling};

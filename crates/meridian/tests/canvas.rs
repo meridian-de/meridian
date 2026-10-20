@@ -503,6 +503,43 @@ fn a_shake_swings_one_way_then_the_other_and_comes_to_rest_where_it_was() {
 }
 
 #[test]
+fn a_leap_goes_on_until_told_to_land_and_comes_down_where_it_rests() {
+    let session = Session::configured(|config| {
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.1;
+    });
+    let mut painted = canvas_of(
+        &session,
+        vec![(2, filled(rect(0.0, 40.0, 100.0, 20.0), RED))],
+        &[2],
+    );
+    let leap = |leaps| {
+        Edit::Animate(Animation {
+            node: id(1),
+            channel: Channel::Translation,
+            target: [0.0; 4],
+            velocity: None,
+            curve: Curve::Leap {
+                height: [0.0, -30.0, 0.0, 0.0],
+                period: 0.1,
+                leaps,
+            },
+            cookie: leaps,
+        })
+    };
+    painted.edit(&[leap(0)]);
+    let red = |y| session.screenshot().pixel(50, y) == [0xFF, 0, 0];
+    // A leap at a tenth of the pace takes a second: up, down, and up again.
+    wait_until(|| red(15) && !red(55), "up");
+    wait_until(|| red(55), "down");
+    wait_until(|| red(15) && !red(55), "up again");
+    painted.edit(&[leap(1)]);
+    wait_until(|| painted.told().settled == [1], "landed");
+    session.settle();
+    assert!(red(40) && red(59) && !red(39) && !red(60));
+}
+
+#[test]
 fn a_sharp_shadow_is_spread_round_its_rectangle_and_not_under_it() {
     let session = Session::start();
     let _painted = canvas_of(

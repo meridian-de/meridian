@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use meridian_motion::{Animated, Shake, Spring};
+use meridian_motion::{Animated, Leap, Shake, Spring};
 
 use crate::{Animation, Curve};
 
@@ -15,6 +15,8 @@ pub struct Motion {
     parts: [Part; 4],
     count: usize,
     cookie: u32,
+    curve: Curve,
+    target: [f32; 4],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -22,6 +24,7 @@ enum Part {
     Spring(Animated),
     Decay(Decay),
     Shake(Shake),
+    Leap(Leap),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -81,13 +84,59 @@ impl Motion {
                 Curve::Shake { swing } => {
                     Part::Shake(Shake::new(from, to, f64::from(swing[index]), now, pace))
                 }
+                Curve::Leap {
+                    height,
+                    period,
+                    leaps,
+                } => Part::Leap(Leap::new(
+                    from,
+                    to,
+                    f64::from(height[index]),
+                    f64::from(period),
+                    (leaps > 0).then_some(leaps),
+                    now,
+                    pace,
+                )),
             }
         };
         Self {
             parts: [part(0), part(1), part(2), part(3)],
             count: animation.channel.count(),
             cookie: animation.cookie,
+            curve: animation.curve,
+            target: animation.target,
         }
+    }
+
+    /// Takes `animation` in its own place, at `now`, where it only changes
+    /// how many leaps this one lands after: whether it did.
+    pub fn amend(&mut self, animation: &Animation, now: Instant) -> bool {
+        let (
+            Curve::Leap { height, period, .. },
+            Curve::Leap {
+                height: asked,
+                period: asked_period,
+                leaps,
+            },
+        ) = (self.curve, animation.curve)
+        else {
+            return false;
+        };
+        let bits = |values: [f32; 4]| values.map(f32::to_bits);
+        if bits(height) != bits(asked)
+            || period.to_bits() != asked_period.to_bits()
+            || bits(self.target) != bits(animation.target)
+        {
+            return false;
+        }
+        for part in &mut self.parts[..self.count] {
+            if let Part::Leap(leap) = part {
+                leap.land_after((leaps > 0).then_some(leaps), now);
+            }
+        }
+        self.curve = animation.curve;
+        self.cookie = animation.cookie;
+        true
     }
 
     /// The values at `now`, as many as the channel has, the rest 0.
@@ -97,6 +146,7 @@ impl Motion {
             Part::Decay(decay) if decay.done(now) => decay.to,
             Part::Decay(decay) => decay.to + decay.away * decay.left(now),
             Part::Shake(shake) => shake.value(now),
+            Part::Leap(leap) => leap.value(now),
         })
     }
 
@@ -107,23 +157,29 @@ impl Motion {
             Part::Decay(decay) if decay.done(now) => 0.0,
             Part::Decay(decay) => -decay.rate * decay.away * decay.left(now),
             Part::Shake(shake) => shake.velocity(now),
+            Part::Leap(leap) => leap.velocity(now),
         })
     }
 
-    /// When every value has come to rest.
-    pub fn ends(&self) -> Instant {
+    /// When every value has come to rest; none while one leaps on.
+    pub fn ends(&self) -> Option<Instant> {
         let ends = |part: &Part| match part {
-            Part::Spring(spring) => spring.ends(),
-            Part::Decay(decay) => decay.ends(),
-            Part::Shake(shake) => shake.ends(),
+            Part::Spring(spring) => Some(spring.ends()),
+            Part::Decay(decay) => Some(decay.ends()),
+            Part::Shake(shake) => Some(shake.ends()),
+            Part::Leap(leap) => leap.ends(),
         };
-        self.parts[1..self.count]
+        self.parts[..self.count]
             .iter()
-            .fold(ends(&self.parts[0]), |last, part| last.max(ends(part)))
+            .try_fold(None, |last: Option<Instant>, part| {
+                let ends = ends(part)?;
+                Some(Some(last.map_or(ends, |last| last.max(ends))))
+            })
+            .flatten()
     }
 
     pub fn done(&self, now: Instant) -> bool {
-        now >= self.ends()
+        self.ends().is_some_and(|ends| now >= ends)
     }
 
     /// What its end is told by, if anything: 0 for nothing.

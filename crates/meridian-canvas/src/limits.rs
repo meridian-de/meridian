@@ -23,6 +23,8 @@ pub const MITER_LIMIT: f32 = 1.0e3;
 /// The longest a spring may take, in seconds, and the fastest a decay may
 /// slow.
 pub const SPRING_RESPONSE: f32 = 10.0;
+/// The longest one leap may take, in seconds.
+pub const LEAP_PERIOD: f32 = 10.0;
 pub const DECAY_RATE: f32 = 1.0e3;
 /// The fastest an animation may start, per second.
 pub const VELOCITY: f32 = 1.0e7;
