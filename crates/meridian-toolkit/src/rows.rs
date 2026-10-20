@@ -5,9 +5,10 @@ use meridian_style::{DIM, DISABLED, Style, Tier};
 
 use crate::{
     controls::switch,
+    entry::WIDTH as FIELD_WIDTH,
     view::{
-        Align, DEFAULT_FONT, Paint, SMALL_FONT, Side, Sides, View, column, entry, icon, label,
-        overlay, row,
+        Align, DEFAULT_FONT, Paint, SMALL_FONT, Side, Sides, View, column, empty, entry, icon,
+        label, overlay, row,
     },
 };
 
@@ -229,18 +230,53 @@ pub fn combo_row<M: Clone + 'static>(
 const SPIN_FIELD: f32 = 48.0;
 const SPIN_BUTTON: f32 = 30.0;
 const SPIN_SPACING: f32 = 10.0;
+const NESTED: f32 = 0.04;
 
-/// The steps a spin row's value is kept within and moved by.
+/// The steps a spin row's value is kept within and moved by; past one
+/// end, a value that wraps comes round to the other.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Steps {
     pub lower: f64,
     pub upper: f64,
     pub step: f64,
+    pub wraps: bool,
 }
 
 impl Steps {
+    #[must_use]
+    pub const fn new(lower: f64, upper: f64, step: f64) -> Self {
+        Self {
+            lower,
+            upper,
+            step,
+            wraps: false,
+        }
+    }
+
+    #[must_use]
+    pub const fn wrapping(self) -> Self {
+        Self {
+            wraps: true,
+            ..self
+        }
+    }
+
     fn within(self, value: f64) -> f64 {
-        value.clamp(self.lower, self.upper)
+        if self.wraps && value > self.upper {
+            self.lower
+        } else if self.wraps && value < self.lower {
+            self.upper
+        } else {
+            value.clamp(self.lower, self.upper)
+        }
+    }
+
+    fn can_lower(self, value: f64) -> bool {
+        self.wraps || value > self.lower
+    }
+
+    fn can_raise(self, value: f64) -> bool {
+        self.wraps || value < self.upper
     }
 }
 
@@ -302,4 +338,189 @@ pub fn spin_row<M: Clone + 'static>(
     ])
     .spacing(SPIN_SPACING);
     line(style, content, None).focus_within()
+}
+
+const SPIN_BUTTON_HEIGHT: f32 = 34.0;
+const SPIN_BUTTON_RADIUS: f32 = 9.0;
+const SPIN_BUTTON_STEP: f32 = 32.0;
+const SPIN_BUTTON_TEXT: f32 = 9.0;
+
+/// A number in a field, `text`, with a button down and a button up a step
+/// after it, all on one pill: typed in, it tells `edited`, and once Enter
+/// is pressed or it is left, `set` with the number read within `steps`,
+/// as the buttons do with theirs.
+pub fn spin_button<M: Clone + 'static>(
+    text: &str,
+    value: f64,
+    steps: Steps,
+    edited: impl Fn(String) -> M + 'static,
+    set: impl Fn(f64) -> M + 'static,
+) -> View<M> {
+    let typed = text
+        .trim()
+        .parse::<f64>()
+        .map_or(value, |typed| steps.within(typed));
+    let read = set(typed);
+    let left = read.clone();
+    let field = entry(text)
+        .digits()
+        .most_across(FIELD_WIDTH.0)
+        .on_input(edited)
+        .on_submit(read)
+        .on_focus(move |_| left.clone())
+        .align(Align::Start, Align::Center)
+        .margin(Sides {
+            left: SPIN_BUTTON_TEXT,
+            ..Sides::default()
+        })
+        .key("field");
+    let line = |at: &str| {
+        empty()
+            .least(1.0, 0.0)
+            .fill(Paint::Current(0.1))
+            .key(("line", at.to_owned()))
+    };
+    let button = |name: &str, to: f64, can: bool| {
+        overlay([icon(name, 16.0).align(Align::Center, Align::Center)])
+            .least(SPIN_BUTTON_STEP, 0.0)
+            .hovered_fill(Paint::Current(0.05))
+            .pressed_fill(Paint::Current(0.15))
+            .on_press(set(steps.within(to)))
+            .sensitive(can)
+            .opacity(if can { 1.0 } else { DISABLED })
+            .key(name.to_owned())
+    };
+    row([
+        field,
+        line("down"),
+        button(
+            "list-remove-symbolic",
+            value - steps.step,
+            steps.can_lower(value),
+        ),
+        line("up"),
+        button(
+            "list-add-symbolic",
+            value + steps.step,
+            steps.can_raise(value),
+        ),
+    ])
+    .least(0.0, SPIN_BUTTON_HEIGHT)
+    .radius(SPIN_BUTTON_RADIUS)
+    .clip()
+    .fill(Paint::Current(0.1))
+    .focus_within()
+}
+
+/// A row with its `title`, its `subtitle` unless empty and `prefixes`
+/// before them, over `rows` that show while it is `expanded`; pressed, it
+/// tells `toggled`. With `enable`, a switch on it shows whether it may
+/// expand at all, telling its message as it is pressed; it does not expand
+/// while off.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what the row shows and what it tells"
+)]
+pub fn expander_row<M: Clone>(
+    style: &Style,
+    title: impl Into<String>,
+    subtitle: impl Into<String>,
+    prefixes: impl IntoIterator<Item = View<M>>,
+    expanded: bool,
+    toggled: M,
+    enable: Option<(bool, M)>,
+    rows: impl IntoIterator<Item = View<M>>,
+) -> View<M> {
+    let enabled = enable.as_ref().is_none_or(|(on, _)| *on);
+    let expanded = expanded && enabled;
+    let mut suffixes = Vec::new();
+    if let Some((on, flipped)) = enable {
+        suffixes.push(switch(style, on).on_press(flipped).key("enable"));
+    }
+    let arrow = icon(
+        if expanded {
+            "pan-up-symbolic"
+        } else {
+            "pan-down-symbolic"
+        },
+        16.0,
+    )
+    .key("arrow");
+    suffixes.push(if expanded {
+        arrow.foreground(style.accent.color)
+    } else {
+        arrow
+    });
+    let header = action_row(
+        style,
+        title,
+        subtitle,
+        prefixes,
+        suffixes,
+        enabled.then_some(toggled),
+    )
+    .key("header");
+    if !expanded {
+        return column([header]);
+    }
+    let mut parts = vec![header];
+    for (at, row) in rows.into_iter().enumerate() {
+        parts.push(
+            empty()
+                .least(0.0, 1.0)
+                .fill(style.list.separator)
+                .key(("line", at)),
+        );
+        parts.push(row.fill(Paint::Current(NESTED)).key(("row", at)));
+    }
+    column(parts)
+}
+
+/// A field `text` is searched for in, `placeholder` dimmed in it while it
+/// is empty, a magnifier before it; typed in, it tells `edited`.
+pub fn search_entry<M: 'static>(
+    text: &str,
+    placeholder: impl Into<String>,
+    edited: impl Fn(String) -> M + 'static,
+) -> View<M> {
+    overlay([row([
+        icon("system-search-symbolic", 16.0)
+            .opacity(DIM)
+            .align(Align::Center, Align::Center),
+        entry(text)
+            .placeholder(placeholder)
+            .on_input(edited)
+            .expand(true, false)
+            .align(Align::Fill, Align::Center)
+            .key("field"),
+    ])
+    .spacing(6.0)
+    .margin(Sides {
+        top: 0.0,
+        right: SPIN_BUTTON_TEXT,
+        bottom: 0.0,
+        left: SPIN_BUTTON_TEXT,
+    })])
+    .least(0.0, SPIN_BUTTON_HEIGHT)
+    .radius(SPIN_BUTTON_RADIUS)
+    .fill(Paint::Current(0.1))
+    .focus_within()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Steps;
+
+    #[test]
+    #[expect(clippy::float_cmp, reason = "whole numbers")]
+    fn steps_keep_a_value_within_them_or_bring_it_round() {
+        let hours = Steps::new(0.0, 23.0, 1.0);
+        assert_eq!(hours.within(24.0), 23.0);
+        assert_eq!(hours.within(-1.0), 0.0);
+        assert!(!hours.can_raise(23.0));
+        let round = hours.wrapping();
+        assert_eq!(round.within(24.0), 0.0);
+        assert_eq!(round.within(-1.0), 23.0);
+        assert!(round.can_raise(23.0) && round.can_lower(0.0));
+    }
 }

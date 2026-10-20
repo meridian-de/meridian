@@ -6,6 +6,7 @@ mod avatar;
 mod carry;
 mod clipboard;
 mod controls;
+mod dialog;
 mod display;
 mod draw;
 mod entry;
@@ -33,6 +34,7 @@ pub use controls::{
     boxed_list, card_button, card_slider, check, level, progress, radio, slider, swatch, switch,
     symbol, tier_glass,
 };
+pub use dialog::{Answer, alert, dialog, shade, toast};
 pub use display::{Display, Error};
 pub use image::{Dmabuf, Image, Pixels};
 pub use lock::{Locking, SessionLock};
@@ -46,7 +48,10 @@ pub use preferences::{
     ButtonLayout, HEADER_BAR, WindowButton, header_bar, preferences_group, preferences_page,
     sidebar, sidebar_item, sidebar_title, window_buttons,
 };
-pub use rows::{Steps, action_row, combo_row, entry_row, spin_row, suffix, switch_row};
+pub use rows::{
+    Steps, action_row, combo_row, entry_row, expander_row, search_entry, spin_button, spin_row,
+    suffix, switch_row,
+};
 pub use surface::{
     Anchor, KeyboardInteractivity, Layer, LayerOptions, LayerSurface, WindowOptions, WindowState,
 };
@@ -54,6 +59,6 @@ pub use view::{
     Align, Axis, BoxShadow, Carried, Carry, CarryPhase, Cursor, DEFAULT_FONT, Drag, DragPhase,
     Dropped, Fill, Finger, Glass, HEADING_FONT, Key, Keystroke, Keysym, Lifting, Modifiers, Paint,
     Phase, Placed, SMALL_FONT, Secret, Segment, Side, Sides, TITLE_FONT, Touch, Trace, View,
-    WindowControl, column, empty, entry, grid, icon, image, image_part, label, lazy_grid, marquee,
-    overlay, pages, path, picture, row, scroll, secret_entry, spinner, stack, themed_icon,
+    WindowControl, column, empty, entry, gio_icon, grid, icon, image, image_part, label, lazy_grid,
+    marquee, overlay, pages, path, picture, row, scroll, secret_entry, spinner, stack, themed_icon,
 };

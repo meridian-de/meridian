@@ -913,6 +913,24 @@ pub fn themed_icon<M>(names: impl IntoIterator<Item = String>, size: f32) -> Vie
     }))
 }
 
+/// `icon` as a view `size` pixels square: the icon theme's by the first
+/// of its names it has, or the picture in its file.
+pub fn gio_icon<M>(icon: &gio::Icon, size: f32) -> View<M> {
+    use gio::prelude::*;
+    if let Some(path) = icon
+        .downcast_ref::<gio::FileIcon>()
+        .and_then(|icon| icon.file().path())
+    {
+        return picture(path).least(size, size);
+    }
+    let names: Vec<String> = icon
+        .downcast_ref::<gio::ThemedIcon>()
+        .map(|themed| themed.names().iter().map(ToString::to_string).collect())
+        .filter(|names: &Vec<String>| !names.is_empty())
+        .unwrap_or_else(|| vec!["application-x-executable".to_owned()]);
+    themed_icon(names, size)
+}
+
 /// The picture in the file at `path`, covering the room it is given,
 /// what is left over cut off evenly; nothing until it is read.
 pub fn picture<M>(path: impl Into<PathBuf>) -> View<M> {

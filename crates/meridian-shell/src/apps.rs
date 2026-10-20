@@ -360,22 +360,7 @@ pub fn face_of(app: Option<&gio_unix::DesktopAppInfo>, windows: &[crate::wayland
     }
 }
 
-/// `icon` as a view `size` pixels square: the icon theme's by its first
-/// name, or the picture in its file.
-pub fn icon_view<M>(icon: &gio::Icon, size: f32) -> View<M> {
-    if let Some(path) = icon
-        .downcast_ref::<gio::FileIcon>()
-        .and_then(|icon| icon.file().path())
-    {
-        return picture(path).least(size, size);
-    }
-    let names: Vec<String> = icon
-        .downcast_ref::<gio::ThemedIcon>()
-        .map(|themed| themed.names().iter().map(ToString::to_string).collect())
-        .filter(|names: &Vec<String>| !names.is_empty())
-        .unwrap_or_else(|| vec!["application-x-executable".to_owned()]);
-    meridian_toolkit::themed_icon(names, size)
-}
+pub use meridian_toolkit::gio_icon as icon_view;
 
 const DEFAULT_BROWSER: &str = "default:browser";
 const DEFAULT_TERMINAL: &str = "default:terminal";
