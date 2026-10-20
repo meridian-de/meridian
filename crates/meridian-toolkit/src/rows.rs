@@ -1,13 +1,13 @@
 //! The rows a boxed list is made of: a field under its title, a switch,
 //! a choice among a few.
 
-use meridian_style::{DIM, Style, Tier};
+use meridian_style::{DIM, DISABLED, Style, Tier};
 
 use crate::{
     controls::switch,
     view::{
-        Align, DEFAULT_FONT, Paint, SMALL_FONT, Side, Sides, View, column, icon, label, overlay,
-        row,
+        Align, DEFAULT_FONT, Paint, SMALL_FONT, Side, Sides, View, column, entry, icon, label,
+        overlay, row,
     },
 };
 
@@ -57,7 +57,20 @@ pub fn action_row<M>(
     suffixes: impl IntoIterator<Item = View<M>>,
     pressed: Option<M>,
 ) -> View<M> {
-    let subtitle = subtitle.into();
+    let mut parts: Vec<View<M>> = prefixes
+        .into_iter()
+        .map(|prefix| prefix.align(Align::Center, Align::Center))
+        .collect();
+    parts.push(titles(title.into(), subtitle.into()));
+    parts.extend(
+        suffixes
+            .into_iter()
+            .map(|suffix| suffix.align(Align::Center, Align::Center)),
+    );
+    line(style, row(parts).spacing(ROW_SPACING), pressed)
+}
+
+fn titles<M>(title: String, subtitle: String) -> View<M> {
     let mut titles = vec![label(title).wrap().align(Align::Start, Align::Center)];
     if !subtitle.is_empty() {
         titles.push(
@@ -68,21 +81,10 @@ pub fn action_row<M>(
                 .align(Align::Start, Align::Center),
         );
     }
-    let mut parts: Vec<View<M>> = prefixes
-        .into_iter()
-        .map(|prefix| prefix.align(Align::Center, Align::Center))
-        .collect();
-    parts.push(
-        column(titles)
-            .align(Align::Fill, Align::Center)
-            .expand(true, false),
-    );
-    parts.extend(
-        suffixes
-            .into_iter()
-            .map(|suffix| suffix.align(Align::Center, Align::Center)),
-    );
-    line(style, row(parts).spacing(ROW_SPACING), pressed)
+    column(titles)
+        .align(Align::Fill, Align::Center)
+        .expand(true, false)
+        .key("titles")
 }
 
 /// A box for what goes after an entry row's field, `content` in its
@@ -138,32 +140,27 @@ pub fn entry_row<M>(
     .focus_within()
 }
 
-/// A row with its `title` and a switch, `on` or off, which pressing the
-/// row flips, telling `flipped`.
+/// A row with its `title`, its `subtitle` unless empty, and a switch,
+/// `on` or off, which pressing the row flips, telling `flipped`.
 pub fn switch_row<M: Clone>(
     style: &Style,
     title: impl Into<String>,
+    subtitle: impl Into<String>,
     on: bool,
     flipped: M,
 ) -> View<M> {
     line(
         style,
-        row([
-            label(title)
-                .wrap()
-                .align(Align::Start, Align::Center)
-                .expand(true, false),
-            switch(style, on),
-        ])
-        .spacing(6.0),
+        row([titles(title.into(), subtitle.into()), switch(style, on)]).spacing(ROW_SPACING),
         Some(flipped),
     )
 }
 
-/// A row with its `title` and which of `choices` is `chosen`; pressed, it
-/// tells `opened`, and while `open` the choices show in a menu beside it,
-/// telling `picked` with the one pressed, or `dismissed` once pressed
-/// outside.
+/// A row with its `title`, its `subtitle` unless empty, and which of
+/// `choices` is `chosen`; pressed, it tells `opened`, and while `open` the
+/// choices show in a menu beside it, opening on the one chosen, Up and
+/// Down moving on from there and Home and End to the ends, telling
+/// `picked` with the one pressed, or `dismissed` once pressed outside.
 #[expect(
     clippy::too_many_arguments,
     reason = "what the row shows and what it tells"
@@ -171,6 +168,7 @@ pub fn switch_row<M: Clone>(
 pub fn combo_row<M: Clone + 'static>(
     style: &Style,
     title: impl Into<String>,
+    subtitle: impl Into<String>,
     choices: &[String],
     chosen: usize,
     open: bool,
@@ -188,7 +186,7 @@ pub fn combo_row<M: Clone + 'static>(
     .align(Align::End, Align::Center);
     if open {
         let menu = column(choices.iter().enumerate().map(|(at, choice)| {
-            overlay([row([
+            let item = overlay([row([
                 label(choice.clone()).align(Align::Start, Align::Center),
                 icon("object-select-symbolic", 16.0)
                     .align(Align::Center, Align::Center)
@@ -206,8 +204,15 @@ pub fn combo_row<M: Clone + 'static>(
             .radius(MENU_ROW_RADIUS)
             .hovered_fill(Paint::Current(style.row_hover()))
             .pressed_fill(Paint::Current(style.list_row().pressed))
-            .on_press(picked(at))
+            .on_press(picked(at));
+            // The keys go on from the one chosen, as the menu opens.
+            if at == chosen {
+                item.autofocus()
+            } else {
+                item
+            }
         }))
+        .arrows()
         .margin(Sides::all(MENU_PADDING));
         let card = overlay([menu])
             .least(MENU_WIDTH, 0.0)
@@ -217,12 +222,84 @@ pub fn combo_row<M: Clone + 'static>(
             .popover(Side::Bottom, card)
             .on_popover_dismissed(dismissed);
     }
-    let content = row([
-        label(title)
-            .align(Align::Start, Align::Center)
-            .expand(true, false),
-        value,
-    ])
-    .spacing(6.0);
+    let content = row([titles(title.into(), subtitle.into()), value]).spacing(ROW_SPACING);
     line(style, content, Some(opened))
+}
+
+const SPIN_FIELD: f32 = 48.0;
+const SPIN_BUTTON: f32 = 30.0;
+const SPIN_SPACING: f32 = 10.0;
+
+/// The steps a spin row's value is kept within and moved by.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Steps {
+    pub lower: f64,
+    pub upper: f64,
+    pub step: f64,
+}
+
+impl Steps {
+    fn within(self, value: f64) -> f64 {
+        value.clamp(self.lower, self.upper)
+    }
+}
+
+/// A row with its `title`, its `subtitle` unless empty, and a number:
+/// `text` in a field, typed in telling `edited`, then a button down and a
+/// button up a step. What is typed is read as Enter is pressed or the
+/// field is left, `set` told the number within `steps`, as it is told the
+/// number a button gives.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what the row shows and what it tells"
+)]
+pub fn spin_row<M: Clone + 'static>(
+    style: &Style,
+    title: impl Into<String>,
+    subtitle: impl Into<String>,
+    text: &str,
+    value: f64,
+    steps: Steps,
+    edited: impl Fn(String) -> M + 'static,
+    set: impl Fn(f64) -> M + 'static,
+) -> View<M> {
+    let typed = text
+        .trim()
+        .parse::<f64>()
+        .map_or(value, |typed| steps.within(typed));
+    let read = set(typed);
+    let left = read.clone();
+    let field = entry(text)
+        .digits()
+        .centred()
+        .most_across(SPIN_FIELD)
+        .on_input(edited)
+        .on_submit(read)
+        .on_focus(move |_| left.clone())
+        .align(Align::End, Align::Center)
+        .key("field");
+    let button = |name: &str, to: f64, can: bool| {
+        overlay([icon(name, 16.0).align(Align::Center, Align::Center)])
+            .least(SPIN_BUTTON, SPIN_BUTTON)
+            .radius(SPIN_BUTTON / 2.0)
+            .fill(Paint::Current(0.1))
+            .hovered_fill(Paint::Current(0.15))
+            .pressed_fill(Paint::Current(0.3))
+            .on_press(set(steps.within(to)))
+            .sensitive(can)
+            .opacity(if can { 1.0 } else { DISABLED })
+            .key(name.to_owned())
+    };
+    let content = row([
+        titles(title.into(), subtitle.into()),
+        field,
+        button(
+            "list-remove-symbolic",
+            value - steps.step,
+            value > steps.lower,
+        ),
+        button("list-add-symbolic", value + steps.step, value < steps.upper),
+    ])
+    .spacing(SPIN_SPACING);
+    line(style, content, None).focus_within()
 }

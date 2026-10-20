@@ -436,6 +436,7 @@ impl Card {
                     switch_row(
                         style,
                         choice.label.clone(),
+                        "",
                         value == 1,
                         Message::Flip(id, at),
                     )
@@ -448,6 +449,7 @@ impl Card {
                     combo_row(
                         style,
                         choice.label.clone(),
+                        "",
                         &labels,
                         value,
                         self.open == Some(at),

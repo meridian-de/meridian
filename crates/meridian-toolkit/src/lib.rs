@@ -18,6 +18,7 @@ mod lock;
 mod menu;
 mod outputs;
 mod picture;
+mod preferences;
 mod protocol;
 mod rows;
 mod seat;
@@ -30,8 +31,7 @@ pub use app::{App, Component, Sender, Surface, Timer, copy, layer, lock_surface,
 pub use avatar::avatar;
 pub use controls::{
     boxed_list, card_button, card_slider, check, level, progress, radio, slider, swatch, switch,
-    symbol,
-    tier_glass,
+    symbol, tier_glass,
 };
 pub use display::{Display, Error};
 pub use image::{Dmabuf, Image, Pixels};
@@ -42,7 +42,11 @@ pub use meridian_motion::Spring;
 pub use meridian_style as style;
 pub use outputs::Output;
 pub use picture::KeptPicture;
-pub use rows::{action_row, combo_row, entry_row, suffix, switch_row};
+pub use preferences::{
+    ButtonLayout, HEADER_BAR, WindowButton, header_bar, preferences_group, preferences_page,
+    sidebar, sidebar_item, sidebar_title, window_buttons,
+};
+pub use rows::{Steps, action_row, combo_row, entry_row, spin_row, suffix, switch_row};
 pub use surface::{
     Anchor, KeyboardInteractivity, Layer, LayerOptions, LayerSurface, WindowOptions, WindowState,
 };

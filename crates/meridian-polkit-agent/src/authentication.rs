@@ -281,6 +281,7 @@ impl Card for Authentication {
                 combo_row(
                     style,
                     gettext("Authenticate As"),
+                    "",
                     &self.names,
                     form.chosen,
                     form.choosing,

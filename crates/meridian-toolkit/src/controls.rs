@@ -11,7 +11,7 @@ use crate::view::{
 };
 
 const RADIO: f32 = 20.0;
-const RADIO_DOT: f32 = 8.0;
+const RADIO_DOT: f32 = 6.0;
 const RADIO_RING: f32 = 0.15;
 const CHECK_RADIUS: f32 = 6.0;
 const CHECK_TICK: f32 = 14.0;
@@ -728,7 +728,7 @@ mod tests {
         assert_eq!(chosen[0].color, dark.accent.background);
         assert_eq!(chosen[0].radii, [10.0; 4]);
         assert_eq!(chosen[1].color, dark.accent.foreground);
-        assert_eq!(chosen[1].rect.width, 8.0);
+        assert_eq!(chosen[1].rect.width, 6.0);
         let ring = rectangles(false)[0];
         let border = ring.border.expect("a ring");
         assert_eq!(border.width, 2.0);

@@ -50,7 +50,20 @@ impl<M> Node<M> {
             self.layout.most[across]
                 .map_or(inner, |most| inner.min(most.max(self.layout.least[across])))
         });
-        let (least, natural) = self.measure_content(axis, inner, typesetter);
+        let inner = match (self.layout.clamp, axis, inner) {
+            (Some((most, tightening)), Axis::Down, Some(width)) => {
+                let least = self.measure_content(Axis::Across, None, typesetter).0;
+                Some(clamped(width, least, most, tightening))
+            }
+            _ => inner,
+        };
+        let (least, mut natural) = self.measure_content(axis, inner, typesetter);
+        if let (Some((most, tightening)), Axis::Across) = (self.layout.clamp, axis) {
+            let lower = tightening.min(most).max(least);
+            natural = natural
+                .min(lower + 3.0 * (lower.max(most) - lower))
+                .max(least);
+        }
         let requested = self.layout.least[index(axis)];
         let least = least.max(requested);
         let most = self.layout.most[index(axis)].map_or(f32::INFINITY, |most| most.max(least));
@@ -316,8 +329,14 @@ impl<M> Node<M> {
             height: (given.height - margin.along(Axis::Down)).max(0.0),
         };
         let [align_across, align_down] = self.layout.align;
+        let mut spare = 0.0;
         let width = if let Some(share) = self.layout.share {
             room.width * share
+        } else if let Some((most, tightening)) = self.layout.clamp {
+            let least = self.measure(Axis::Across, None, typesetter).0 - margin.along(Axis::Across);
+            let width = clamped(room.width, least, most, tightening);
+            spare = ((room.width - width) / 2.0).floor();
+            width
         } else if align_across == Align::Fill {
             match self.layout.most[0] {
                 Some(most) => {
@@ -348,7 +367,7 @@ impl<M> Node<M> {
             None => height,
         };
         self.place = Place {
-            x: room.x + offset(align_across, room.width - width),
+            x: room.x + spare + offset(align_across, room.width - width - 2.0 * spare),
             y: room.y + offset(align_down, room.height - height),
             width,
             height: laid,
@@ -781,6 +800,25 @@ fn largest((a, b): (f32, f32), (c, d): (f32, f32)) -> (f32, f32) {
 }
 
 /// Where something aligned `align` starts in room `spare` larger than it.
+/// The width a clamp gives what is in it out of `room`: all of it up to
+/// `tightening` (or what it takes at least, if more), then eased out
+/// cubically toward `most`, which it reaches at three times its distance
+/// from `tightening`, past it.
+fn clamped(room: f32, least: f32, most: f32, tightening: f32) -> f32 {
+    let lower = tightening.min(most).max(least);
+    let most = lower.max(most);
+    let upper = lower + 3.0 * (most - lower);
+    if room <= lower {
+        return room;
+    }
+    if room >= upper {
+        return most;
+    }
+    let progress = (room - lower) / (upper - lower);
+    let eased = 1.0 - (1.0 - progress).powi(3);
+    (eased * (most - lower) + lower).floor()
+}
+
 fn offset(align: Align, spare: f32) -> f32 {
     match align {
         Align::Fill | Align::Start => 0.0,
@@ -967,6 +1005,21 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn a_clamp_eases_toward_its_most_and_stays_in_the_middle() {
+        let page = |width| {
+            let node = laid_out(
+                column([empty::<()>().least(0.0, 10.0).clamp(600.0, 400.0)]),
+                width,
+                100.0,
+            );
+            places(&node)[0]
+        };
+        assert_eq!(page(300.0), (0.0, 0.0, 300.0, 10.0));
+        assert_eq!(page(720.0), (70.0, 0.0, 579.0, 10.0));
+        assert_eq!(page(1400.0), (400.0, 0.0, 600.0, 10.0));
     }
 
     #[test]

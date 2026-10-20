@@ -128,6 +128,7 @@ pub(crate) struct Layout {
     pub(crate) most: [Option<f32>; 2],
     pub(crate) cut: Option<f32>,
     pub(crate) share: Option<f32>,
+    pub(crate) clamp: Option<(f32, f32)>,
     pub(crate) cell: Cell,
     /// It keeps a corner at a point of the room it is given, in place of
     /// being aligned in it.
@@ -1128,6 +1129,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn cut_down(mut self, height: f32) -> Self {
         self.layout.cut = Some(height.max(0.0));
+        self
+    }
+
+    /// Takes all the room across it is given up to `tightening`, then less
+    /// and less of what is past that, up to `most`, centered: a page's
+    /// content, which a wide window does not stretch out.
+    #[must_use]
+    pub fn clamp(mut self, most: f32, tightening: f32) -> Self {
+        self.layout.clamp = Some((most, tightening));
         self
     }
 

@@ -10,7 +10,7 @@
 mod settings;
 
 #[cfg(feature = "gio")]
-pub use settings::{Session, choices};
+pub use settings::{Session, choices, installed};
 
 pub type Color = [f32; 4];
 
@@ -70,6 +70,8 @@ pub const LOGIN_BACKDROP: Color = rgb(0x1e1e24, 1.0);
 
 /// How much of its color text that matters less is drawn in.
 pub const DIM: f32 = 0.55;
+/// How faint what cannot be used is.
+pub const DISABLED: f32 = 0.5;
 
 const fn black(alpha: f32) -> Color {
     [0.0, 0.0, 0.0, alpha]
@@ -305,6 +307,8 @@ pub struct Style {
     pub card: Card,
     /// A dialog's card, in the colors of a window.
     pub dialog: Card,
+    /// A window's sidebar, its rim the line along its side.
+    pub sidebar: Card,
     pub list: List,
     pub backdrop: Backdrop,
     pub shadows: Shadows,
@@ -354,6 +358,19 @@ impl Style {
                     background: rgb(0xfafafb, 1.0),
                     foreground: rgb(0x000006, 0.8),
                     rim: black(0.1),
+                }
+            },
+            sidebar: if dark {
+                Card {
+                    background: rgb(0x2e2e32, 1.0),
+                    foreground: WHITE,
+                    rim: rgb(0x000006, 0.36),
+                }
+            } else {
+                Card {
+                    background: rgb(0xebebed, 1.0),
+                    foreground: rgb(0x000006, 0.8),
+                    rim: rgb(0x000006, 0.07),
                 }
             },
             list: List {

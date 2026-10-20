@@ -237,7 +237,7 @@ impl Dialog {
                     true,
                     Some(LIST_RADIUS),
                     [
-                        switch_row(style, choice.clone(), *on, to.said(Said::Flipped))
+                        switch_row(style, choice.clone(), "", *on, to.said(Said::Flipped))
                             .sensitive(sensitive),
                     ],
                 )

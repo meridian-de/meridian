@@ -1,0 +1,305 @@
+//! What an app's window of settings is made of: header bars with the
+//! window's buttons, a sidebar of pages, and pages of groups of rows,
+//! measured as libadwaita measures its own.
+
+use gio::prelude::*;
+use meridian_style::{DIM, Style};
+
+use crate::view::{
+    Align, Axis, HEADING_FONT, Paint, Sides, View, WindowControl, column, empty, icon, label,
+    overlay, row, scroll,
+};
+
+/// How tall a header bar is, and how far its buttons are from its ends.
+pub const HEADER_BAR: f32 = 47.0;
+const HEADER_SIDES: f32 = 12.0;
+const WINDOW_BUTTON: f32 = 24.0;
+const WINDOW_BUTTONS_SPACING: f32 = 13.0;
+const WINDOW_BUTTON_ICON: f32 = 16.0;
+
+/// A page in the sidebar: this tall, this round, this far apart and from
+/// the sidebar's sides; its icon this far in and its title after it.
+const SIDEBAR_ITEM: f32 = 40.0;
+const SIDEBAR_ITEM_RADIUS: f32 = 8.0;
+const SIDEBAR_SPACING: f32 = 4.0;
+const SIDEBAR_SIDES: f32 = 6.0;
+const SIDEBAR_ITEM_SIDES: f32 = 14.0;
+const SIDEBAR_ICON: f32 = 16.0;
+const SIDEBAR_ICON_SPACING: f32 = 12.0;
+const SIDEBAR_TITLE: f32 = 33.0;
+const SIDEBAR_SECTIONS: f32 = 11.0;
+
+const PAGE_SPACING: f32 = 24.0;
+const PAGE_ENDS: f32 = 24.0;
+const PAGE_SIDES: f32 = 12.0;
+const PAGE_MOST: f32 = 600.0;
+const PAGE_TIGHTENING: f32 = 400.0;
+const GROUP_SPACING: f32 = 6.0;
+const SINGLE_LINE_HEADER: f32 = 34.0;
+
+/// One of the window's own buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowButton {
+    Minimize,
+    Maximize,
+    Close,
+}
+
+/// Which of the window's buttons go at the start of its header bars and
+/// which at the end, as `button-layout` says: `appmenu:minimize,close`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ButtonLayout {
+    pub start: Vec<WindowButton>,
+    pub end: Vec<WindowButton>,
+}
+
+impl Default for ButtonLayout {
+    fn default() -> Self {
+        Self::parse("appmenu:minimize,maximize,close")
+    }
+}
+
+impl ButtonLayout {
+    /// The buttons `layout` names, before and after its colon; names of
+    /// what is not a button are passed over.
+    #[must_use]
+    pub fn parse(layout: &str) -> Self {
+        let buttons = |side: &str| {
+            side.split(',')
+                .filter_map(|name| match name.trim() {
+                    "minimize" => Some(WindowButton::Minimize),
+                    "maximize" => Some(WindowButton::Maximize),
+                    "close" => Some(WindowButton::Close),
+                    _ => None,
+                })
+                .collect()
+        };
+        let (start, end) = layout.split_once(':').unwrap_or(("", layout));
+        Self {
+            start: buttons(start),
+            end: buttons(end),
+        }
+    }
+
+    /// The session's layout, or the usual one where it keeps none.
+    #[must_use]
+    pub fn of_session() -> Self {
+        crate::style::installed("org.gnome.desktop.wm.preferences")
+            .map(|settings| Self::parse(&settings.string("button-layout")))
+            .unwrap_or_default()
+    }
+}
+
+/// The window's `buttons`, closing it telling `close`; the maximize button
+/// shows that it restores while the window is `maximized`.
+pub fn window_buttons<M: Clone>(buttons: &[WindowButton], maximized: bool, close: &M) -> View<M> {
+    row(buttons.iter().map(|&button| {
+        let (name, pressed) = match button {
+            WindowButton::Minimize => ("window-minimize-symbolic", None),
+            WindowButton::Maximize if maximized => ("window-restore-symbolic", None),
+            WindowButton::Maximize => ("window-maximize-symbolic", None),
+            WindowButton::Close => ("window-close-symbolic", Some(close.clone())),
+        };
+        let shown = overlay([icon(name, WINDOW_BUTTON_ICON).align(Align::Center, Align::Center)])
+            .least(WINDOW_BUTTON, WINDOW_BUTTON)
+            .radius(WINDOW_BUTTON / 2.0)
+            .fill(Paint::Current(0.1))
+            .hovered_fill(Paint::Current(0.15))
+            .pressed_fill(Paint::Current(0.3))
+            .align(Align::Center, Align::Center)
+            .key(name);
+        match (button, pressed) {
+            (_, Some(pressed)) => shown.on_press(pressed),
+            (WindowButton::Minimize, None) => shown.on_press_window(WindowControl::Minimize),
+            _ => shown.on_press_window(WindowControl::Maximize),
+        }
+    }))
+    .spacing(WINDOW_BUTTONS_SPACING)
+}
+
+/// A bar across the top of a pane that moves the window: `title` in its
+/// middle, `start` and `end` at its ends.
+pub fn header_bar<M>(
+    title: impl Into<String>,
+    start: impl IntoIterator<Item = View<M>>,
+    end: impl IntoIterator<Item = View<M>>,
+) -> View<M> {
+    let ends = row(start
+        .into_iter()
+        .map(|view| view.align(Align::Start, Align::Center))
+        .chain([empty().expand(true, false)])
+        .chain(
+            end.into_iter()
+                .map(|view| view.align(Align::End, Align::Center)),
+        ))
+    .spacing(6.0)
+    .margin(Sides {
+        top: 0.0,
+        right: HEADER_SIDES,
+        bottom: 0.0,
+        left: HEADER_SIDES,
+    });
+    overlay([
+        ends,
+        label(title)
+            .font(HEADING_FONT)
+            .ellipsize()
+            .align(Align::Center, Align::Center),
+    ])
+    .least(0.0, HEADER_BAR)
+    .moves_window()
+}
+
+/// A section's `title` among a sidebar's pages.
+pub fn sidebar_title<M>(title: impl Into<String>) -> View<M> {
+    overlay([label(title)
+        .font(HEADING_FONT)
+        .align(Align::Start, Align::Center)
+        .margin(Sides {
+            left: SIDEBAR_SIDES,
+            ..Sides::default()
+        })])
+    .least(0.0, SIDEBAR_TITLE)
+}
+
+/// A page in a sidebar, by its `icon` and `title`, filled while it is the
+/// one `chosen`, telling `pressed` when pressed.
+pub fn sidebar_item<M>(
+    style: &Style,
+    icon_name: impl Into<String>,
+    title: impl Into<String>,
+    chosen: bool,
+    pressed: M,
+) -> View<M> {
+    let shades = style.list_row();
+    let item = overlay([row([
+        icon(icon_name, SIDEBAR_ICON).align(Align::Center, Align::Center),
+        label(title)
+            .ellipsize()
+            .align(Align::Start, Align::Center)
+            .expand(true, false),
+    ])
+    .spacing(SIDEBAR_ICON_SPACING)
+    .margin(Sides {
+        top: 0.0,
+        right: SIDEBAR_ITEM_SIDES,
+        bottom: 0.0,
+        left: SIDEBAR_ITEM_SIDES,
+    })])
+    .least(0.0, SIDEBAR_ITEM)
+    .radius(SIDEBAR_ITEM_RADIUS)
+    .hovered_fill(Paint::Current(shades.hover))
+    .pressed_fill(Paint::Current(shades.pressed))
+    .on_press(pressed);
+    if chosen {
+        item.fill(Paint::Current(0.1))
+    } else {
+        item
+    }
+}
+
+/// A sidebar's `sections`, each a title and its items, scrolled when
+/// they do not fit.
+pub fn sidebar<M>(sections: impl IntoIterator<Item = (View<M>, Vec<View<M>>)>) -> View<M> {
+    let sections = sections
+        .into_iter()
+        .map(|(title, items)| column([title].into_iter().chain(items)).spacing(SIDEBAR_SPACING));
+    scroll(
+        Axis::Down,
+        column(sections).spacing(SIDEBAR_SECTIONS).margin(Sides {
+            top: 0.0,
+            right: SIDEBAR_SIDES,
+            bottom: SIDEBAR_SIDES,
+            left: SIDEBAR_SIDES,
+        }),
+    )
+}
+
+/// A page of `groups` one under another, scrolled when they do not fit,
+/// in a column a wide window does not stretch.
+pub fn preferences_page<M>(groups: impl IntoIterator<Item = View<M>>) -> View<M> {
+    scroll(
+        Axis::Down,
+        overlay([column(groups).spacing(PAGE_SPACING).margin(Sides {
+            top: PAGE_ENDS,
+            right: PAGE_SIDES,
+            bottom: PAGE_ENDS,
+            left: PAGE_SIDES,
+        })])
+        .clamp(PAGE_MOST, PAGE_TIGHTENING),
+    )
+}
+
+/// A group of settings: its `title` and `description` over `content`,
+/// each left out when empty, and `suffix` at the end of its title.
+pub fn preferences_group<M>(
+    title: impl Into<String>,
+    description: impl Into<String>,
+    suffix: Option<View<M>>,
+    content: impl IntoIterator<Item = View<M>>,
+) -> View<M> {
+    let (title, description) = (title.into(), description.into());
+    let mut parts = Vec::new();
+    if !title.is_empty() || !description.is_empty() || suffix.is_some() {
+        let mut titles = Vec::new();
+        if !title.is_empty() {
+            titles.push(
+                label(title)
+                    .font(HEADING_FONT)
+                    .wrap()
+                    .align(Align::Start, Align::Center),
+            );
+        }
+        let single_line = description.is_empty();
+        if !single_line {
+            titles.push(
+                label(description)
+                    .wrap()
+                    .opacity(DIM)
+                    .align(Align::Start, Align::Center),
+            );
+        }
+        let titles = column(titles)
+            .spacing(GROUP_SPACING)
+            .align(Align::Fill, Align::Center)
+            .expand(true, false);
+        let header = row([titles]
+            .into_iter()
+            .chain(suffix.map(|suffix| suffix.align(Align::End, Align::Center))))
+        .spacing(GROUP_SPACING);
+        parts.push(if single_line {
+            header.least(0.0, SINGLE_LINE_HEADER)
+        } else {
+            header.margin(Sides {
+                bottom: GROUP_SPACING,
+                ..Sides::default()
+            })
+        });
+    }
+    parts.extend(content);
+    column(parts).spacing(GROUP_SPACING)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_button_layout_reads_the_buttons_on_each_side_of_its_colon() {
+        assert_eq!(
+            ButtonLayout::parse("close,minimize:appmenu"),
+            ButtonLayout {
+                start: vec![WindowButton::Close, WindowButton::Minimize],
+                end: Vec::new(),
+            }
+        );
+        assert_eq!(
+            ButtonLayout::parse("appmenu:maximize, close"),
+            ButtonLayout {
+                start: Vec::new(),
+                end: vec![WindowButton::Maximize, WindowButton::Close],
+            }
+        );
+        assert_eq!(ButtonLayout::parse("close").end, [WindowButton::Close]);
+    }
+}

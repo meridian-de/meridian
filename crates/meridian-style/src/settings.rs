@@ -76,7 +76,9 @@ impl Session {
     }
 }
 
-fn installed(schema: &str) -> Option<gio::Settings> {
+/// The settings of `schema`, unless it is not installed, where
+/// `gio::Settings::new` would abort.
+pub fn installed(schema: &str) -> Option<gio::Settings> {
     gio::SettingsSchemaSource::default()?.lookup(schema, true)?;
     Some(gio::Settings::new(schema))
 }

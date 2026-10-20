@@ -143,7 +143,12 @@ impl Focus {
             }
             (Keysym::Up | Keysym::Down, true) if !held.control && !held.alt => {
                 let before = self.node;
-                self.arrow(root, keysym == Keysym::Up);
+                self.arrow(root, keysym == Keysym::Up, false);
+                self.select_taken(root, before);
+            }
+            (Keysym::Home | Keysym::End, true) if !held.control && !held.alt => {
+                let before = self.node;
+                self.arrow(root, keysym == Keysym::Home, true);
                 self.select_taken(root, before);
             }
             (Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter, true) if !keystroke.repeat => {
@@ -226,14 +231,17 @@ impl Focus {
         self.spaced = None;
     }
 
-    fn arrow<M>(&mut self, root: &Node<M>, back: bool) {
+    fn arrow<M>(&mut self, root: &Node<M>, back: bool, to_end: bool) {
         let mut path = Vec::new();
         if let Some(id) = self.node {
             holding(root, id, &mut path);
-        } else {
-            path.push(root);
         }
-        let Some(scope) = path.into_iter().rev().find(|node| node.handlers.arrows) else {
+        let scope = match self.node {
+            Some(_) => path.into_iter().rev().find(|node| node.handlers.arrows),
+            // With nothing focused, the first view the arrows move in.
+            None => first_with_arrows(root),
+        };
+        let Some(scope) = scope else {
             return;
         };
         let mut order = Vec::new();
@@ -242,6 +250,8 @@ impl Focus {
             .node
             .and_then(|node| order.iter().position(|&id| id == node));
         let next = match (at, back) {
+            _ if to_end && back => order.first(),
+            _ if to_end => order.last(),
             (None, false) => order.first(),
             (None, true) => order.last(),
             (Some(at), false) => order.get(at + 1).or(order.last()),
@@ -359,6 +369,13 @@ fn take_asked<M>(node: &mut Node<M>, asked: &mut Option<NodeId>) {
 
 fn edited<M>(handlers: &Handlers<M>, text: &Secret, told: &mut Vec<M>) {
     told.extend(handlers.input.as_ref().map(|edited| edited(text.as_str())));
+}
+
+fn first_with_arrows<M>(node: &Node<M>) -> Option<&Node<M>> {
+    if node.handlers.arrows {
+        return Some(node);
+    }
+    node.children.iter().find_map(first_with_arrows)
 }
 
 fn holding<'a, M>(node: &'a Node<M>, id: NodeId, path: &mut Vec<&'a Node<M>>) -> bool {
@@ -554,7 +571,7 @@ mod tests {
     }
 
     #[test]
-    fn up_and_down_move_the_focus_within_what_has_the_arrows_stopping_at_its_ends() {
+    fn up_down_home_and_end_move_the_focus_within_what_has_the_arrows() {
         let mut root = drawn(buttons().arrows(), 10.0, 30.0);
         let mut focus = Focus::default();
         focus.keyboard(true);
@@ -569,6 +586,16 @@ mod tests {
         );
         tap(&mut focus, &mut root, Keysym::Up, false);
         tap(&mut focus, &mut root, Keysym::Up, false);
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Return, false),
+            [Told::Pressed(0)]
+        );
+        tap(&mut focus, &mut root, Keysym::End, false);
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Return, false),
+            [Told::Pressed(1)]
+        );
+        tap(&mut focus, &mut root, Keysym::Home, false);
         assert_eq!(
             tap(&mut focus, &mut root, Keysym::Return, false),
             [Told::Pressed(0)]
