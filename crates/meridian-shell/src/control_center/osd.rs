@@ -5,321 +5,295 @@
 
 use std::{
     cell::{Cell, RefCell},
-    pin::pin,
+    path::PathBuf,
     rc::Rc,
     time::Duration,
 };
 
-use adw::prelude::*;
-use futures_util::future::{Either, select};
-use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
-
-use super::parts::with_louder_part;
-use crate::{
-    cover,
-    motion::{self, Fade, Spring, Sprung, settings_if_installed},
+use gio::prelude::*;
+use meridian_media::Playing;
+use meridian_toolkit::{
+    Align, Anchor, App, Component, Display, HEADING_FONT, KeptPicture, KeyboardInteractivity,
+    Layer, LayerOptions, Paint, Sender, Sides, Spring, Surface, Timer, View, column, empty, icon,
+    label, layer, level, overlay, picture, row,
+    style::{Style, Tier},
     symbol,
 };
-use meridian_glass::{Corners, Glass, Tier};
-use meridian_i18n::gettext;
-use meridian_media::Playing;
 
-const STYLE: &str = include_str!("osd.css");
-/// Shown for this long after the last change, then faded out over the
-/// other.
+use crate::{
+    cover,
+    motion::{self, settings_if_installed},
+};
+
+/// Shown for this long after the last change, then faded out.
 const SHOWN_MSEC: u32 = 1500;
 const SONG_SHOWN_MSEC: u32 = 3000;
-const COVER_SIZE: i32 = 40;
-const NO_COVER_SIZE: i32 = 20;
 /// How long a song waits for its cover to be read before it shows without
 /// it, the cover following.
 const COVER_WAIT: Duration = Duration::from_millis(300);
 const DOCK_ROOM: i32 = 32;
 const DOCK_ICON_SIZE: i32 = 48;
+const MARGIN: Sides = Sides {
+    top: 12.0,
+    right: 12.0,
+    bottom: 24.0,
+    left: 12.0,
+};
+const PADDING: Sides = Sides {
+    top: 12.0,
+    right: 18.0,
+    bottom: 12.0,
+    left: 18.0,
+};
+const LEAST: f32 = 200.0;
+const SPACING: f32 = 12.0;
+const SYMBOL: f32 = 16.0;
+const COVER: f32 = 40.0;
+const COVER_RADIUS: f32 = 8.0;
+const NO_COVER: f32 = 20.0;
+/// A song's name at most across, and its artist's font and how faint.
+const SONG_WIDTH: f32 = 240.0;
+const ARTIST_FONT: &str = "Adwaita Sans 9.17";
+const ARTIST_OPACITY: f32 = 0.7;
 
 pub struct Osd {
-    window: gtk::Window,
-    setting: gtk::Box,
-    icon: symbol::Symbol,
-    level: gtk::LevelBar,
-    song: gtk::Box,
-    cover: gtk::Image,
-    title: gtk::Label,
-    artist: gtk::Label,
-    cover_load: RefCell<Option<glib::JoinHandle<()>>>,
-    cover_url: Rc<RefCell<String>>,
-    song_waiting: Cell<bool>,
+    display: Display,
+    app: App<Pill>,
+    reading: RefCell<Option<Reading>>,
+    asked: Cell<u64>,
+    cover: RefCell<Option<(String, PathBuf, KeptPicture)>>,
     told: RefCell<Option<(String, String, String)>>,
-    filled: Sprung,
-    fade: Fade,
-    timeout: RefCell<Option<glib::SourceId>>,
-    _dock: Option<gio::Settings>,
+    dock: Option<gio::Settings>,
+}
+
+struct Reading {
+    asked: u64,
+    url: String,
+    song: Option<(String, String)>,
+    picture: Option<KeptPicture>,
+    read: Read,
+    fetching: Option<glib::JoinHandle<()>>,
+}
+
+enum Read {
+    Waiting,
+    File(PathBuf),
+    Unreadable,
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        if let Some(fetching) = self.fetching.take() {
+            fetching.abort();
+        }
+    }
 }
 
 impl Osd {
-    pub fn new(application: &adw::Application, glass: &Rc<Glass>) -> Rc<Self> {
-        motion::add_timed_style(STYLE);
-        let window = gtk::Window::builder()
-            .application(application)
-            .title(gettext("OSD"))
-            .css_classes(["osd"])
-            .build();
-        window.init_layer_shell();
-        window.set_namespace(Some("osd"));
-        window.set_layer(Layer::Overlay);
-        // Over the middle of the bottom, clear of where the dock is whether
-        // it keeps its room or hides.
-        window.set_anchor(Edge::Bottom, true);
-        window.set_exclusive_zone(-1);
-        window.set_keyboard_mode(KeyboardMode::None);
-        let icon = symbol::new(None);
-        let level = gtk::LevelBar::builder()
-            .min_value(0.0)
-            .max_value(1.0)
-            .hexpand(true)
-            .valign(gtk::Align::Center)
-            .build();
-        // One color whatever the level.
-        for offset in [
-            gtk::LEVEL_BAR_OFFSET_LOW,
-            gtk::LEVEL_BAR_OFFSET_HIGH,
-            gtk::LEVEL_BAR_OFFSET_FULL,
-        ] {
-            level.remove_offset_value(Some(offset));
-        }
-        let setting = gtk::Box::builder().spacing(12).build();
-        setting.append(&icon);
-        setting.append(&with_louder_part(&level));
-        let cover = gtk::Image::builder()
-            .css_classes(["osd-cover"])
-            .overflow(gtk::Overflow::Hidden)
-            .valign(gtk::Align::Center)
-            .build();
-        let title = song_label("osd-title");
-        let artist = song_label("osd-artist");
-        let names = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .valign(gtk::Align::Center)
-            .build();
-        names.append(&title);
-        names.append(&artist);
-        let song = gtk::Box::builder().spacing(12).visible(false).build();
-        song.append(&cover);
-        song.append(&names);
-        // As large as what it shows now, in a window that may still be as
-        // large as what it showed before.
-        let pill = gtk::Box::builder()
-            .css_classes(["osd-pill"])
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::End)
-            .opacity(0.0)
-            .build();
-        pill.append(&setting);
-        pill.append(&song);
-        window.set_child(Some(&pill));
-        glass.make(&pill, Corners::Pill, Tier::Bar);
-        // Clicks go to whatever is under it.
-        window.connect_realize(|window| {
-            if let Some(surface) = window.surface() {
-                surface.set_input_region(Some(&gtk::cairo::Region::create()));
-            }
-        });
+    pub fn new(display: &Display) -> Rc<Self> {
         let dock = settings_if_installed("org.meridian.dock");
-        let clear_of_dock = {
-            let window = window.clone();
-            move |dock: Option<&gio::Settings>| {
-                let icons = dock.map_or(DOCK_ICON_SIZE, |dock| dock.int("icon-size"));
-                window.set_margin(Edge::Bottom, icons + DOCK_ROOM);
-            }
-        };
-        clear_of_dock(dock.as_ref());
-        if let Some(dock) = &dock {
-            dock.connect_changed(Some("icon-size"), move |dock, _| clear_of_dock(Some(dock)));
-        }
-        let bar = level.downgrade();
-        let filled = Sprung::new(&level, 0.0, move |filled| {
-            if let Some(bar) = bar.upgrade() {
-                bar.set_value(filled.clamp(0.0, bar.max_value()));
-            }
-        });
-        Rc::new(Self {
-            fade: Fade::new(&pill),
-            window,
-            setting,
-            icon,
-            level,
-            song,
-            cover,
-            title,
-            artist,
-            cover_load: RefCell::default(),
-            cover_url: Rc::default(),
-            song_waiting: Cell::new(false),
+        let bottom = clear_of(dock.as_ref());
+        let osd = Rc::new(Self {
+            display: display.clone(),
+            app: App::new(display, |sender| Pill {
+                sender,
+                shows: None,
+                shown: 0,
+                timer: None,
+                bottom,
+            }),
+            reading: RefCell::default(),
+            asked: Cell::new(0),
+            cover: RefCell::default(),
             told: RefCell::default(),
-            filled,
-            timeout: RefCell::default(),
-            _dock: dock,
-        })
+            dock,
+        });
+        if let Some(dock) = &osd.dock {
+            let sender = osd.app.sender();
+            dock.connect_changed(Some("icon-size"), move |dock, _| {
+                sender.send(Message::Clear(clear_of(Some(dock))));
+            });
+        }
+        osd
     }
 
     /// Shows `icon`, with a level filling a bar when there is one: how far
     /// from 0 it goes to the top, given with it.
-    pub fn show(self: &Rc<Self>, icon: &str, level: Option<(f64, f64)>) {
-        if let Some(loading) = self.cover_load.take() {
-            loading.abort();
-        }
-        self.song_waiting.set(false);
-        self.song.set_visible(false);
-        self.setting.set_visible(true);
-        symbol::replace(&self.icon, icon);
-        self.level.set_visible(level.is_some());
-        let (level, top) = level.unwrap_or((0.0, 1.0));
-        self.level.set_max_value(top);
-        self.filled.to(
-            level.clamp(0.0, top),
-            motion::travelling(Spring::QUICK),
-            || (),
-        );
-        self.present(SHOWN_MSEC);
+    pub fn show(&self, icon: &str, level: Option<(f64, f64)>) {
+        self.reading.take();
+        #[expect(clippy::cast_possible_truncation, reason = "levels are near 0 and 1")]
+        let level = level.map(|(level, top)| (level as f32, top as f32));
+        self.app
+            .sender()
+            .send(Message::Setting(icon.to_owned(), level));
     }
 
     /// Shows the song `playing` plays once its cover is read, so that the
     /// cover does not come in after it; without it, should reading take
     /// long.
     pub fn show_song(self: &Rc<Self>, playing: &Playing) {
-        if let Some(loading) = self.cover_load.take() {
-            loading.abort();
-        }
+        self.reading.take();
         self.told.replace(Some(told(playing)));
         let (title, artist, url) = (
             playing.title.clone(),
             playing.artist.clone(),
             playing.art_url.clone(),
         );
-        if url.is_empty() || *self.cover_url.borrow() == url {
-            if url.is_empty() {
-                self.set_cover(None, "");
-            }
-            self.put_song(&title, &artist);
+        if url.is_empty() {
+            self.cover.take();
+            self.app
+                .sender()
+                .send(Message::Song(title, artist, Cover::None));
             return;
         }
-        self.song_waiting.set(true);
+        let shown = self
+            .cover
+            .borrow()
+            .as_ref()
+            .and_then(|(kept, path, _)| (*kept == url).then(|| path.clone()));
+        if let Some(path) = shown {
+            self.app
+                .sender()
+                .send(Message::Song(title, artist, Cover::Picture(path)));
+            return;
+        }
+        let asked = self.read(url, Some((title, artist)));
         let weak = Rc::downgrade(self);
-        self.cover_load
-            .replace(Some(glib::spawn_future_local(async move {
-                let reading = pin!(cover::read(&url));
-                let waiting = pin!(glib::timeout_future(COVER_WAIT));
-                match select(reading, waiting).await {
-                    Either::Left((read, _)) => {
-                        if let Some(osd) = weak.upgrade() {
-                            osd.set_cover(read.as_ref(), &url);
-                            osd.put_song(&title, &artist);
-                        }
-                    }
-                    Either::Right(((), reading)) => {
-                        // Its place kept empty: the glyph only once it is
-                        // known there is no cover.
-                        if let Some(osd) = weak.upgrade() {
-                            osd.set_cover(None, "");
-                            osd.cover.set_opacity(0.0);
-                            osd.put_song(&title, &artist);
-                        }
-                        let texture = reading.await;
-                        if let Some(osd) = weak.upgrade() {
-                            osd.set_cover(texture.as_ref(), &url);
-                        }
-                    }
-                }
-            })));
-    }
-
-    fn put_song(self: &Rc<Self>, title: &str, artist: &str) {
-        self.song_waiting.set(false);
-        self.setting.set_visible(false);
-        self.song.set_visible(true);
-        self.title.set_text(title);
-        self.artist.set_text(artist);
-        self.artist.set_visible(!artist.is_empty());
-        self.present(SONG_SHOWN_MSEC);
+        glib::timeout_add_local_once(COVER_WAIT, move || {
+            if let Some(osd) = weak.upgrade() {
+                osd.waited(asked);
+            }
+        });
     }
 
     /// Shows the cover of `playing`, come after its song, if that is the
     /// song shown last; the cover before stays until it is read.
     pub fn show_cover_of(self: &Rc<Self>, playing: &Playing) {
+        let shown_url = self.cover.borrow().as_ref().map(|(url, _, _)| url.clone());
         if self.told.borrow().as_ref() != Some(&told(playing))
-            || *self.cover_url.borrow() == playing.art_url
+            || shown_url.as_deref() == Some(playing.art_url.as_str())
         {
             return;
         }
-        if self.song_waiting.get() {
+        let waiting = self
+            .reading
+            .borrow()
+            .as_ref()
+            .is_some_and(|reading| reading.song.is_some());
+        if waiting {
             self.show_song(playing);
             return;
         }
-        if let Some(loading) = self.cover_load.take() {
-            loading.abort();
-        }
-        let url = playing.art_url.clone();
-        if url.is_empty() {
-            self.set_cover(None, "");
+        self.reading.take();
+        if playing.art_url.is_empty() {
+            self.cover.take();
+            self.app.sender().send(Message::Cover(Cover::None));
             return;
         }
-        let (cover, cover_url) = (self.cover.clone(), Rc::clone(&self.cover_url));
-        self.cover_load
-            .replace(Some(glib::spawn_future_local(async move {
-                if let Some(texture) = cover::read(&url).await {
-                    show_texture(&cover, Some(&texture));
-                    cover_url.replace(url);
+        self.read(playing.art_url.clone(), None);
+    }
+
+    fn read(self: &Rc<Self>, url: String, song: Option<(String, String)>) -> u64 {
+        let asked = self.asked.get() + 1;
+        self.asked.set(asked);
+        self.reading.replace(Some(Reading {
+            asked,
+            url: url.clone(),
+            song,
+            picture: None,
+            read: Read::Waiting,
+            fetching: None,
+        }));
+        let weak = Rc::downgrade(self);
+        let fetching = glib::spawn_future_local(async move {
+            let path = cover::local(&url).await;
+            let Some(osd) = weak.upgrade() else {
+                return;
+            };
+            let Some(path) = path else {
+                osd.read_as(asked, None);
+                return;
+            };
+            let read = {
+                let (weak, path) = (Rc::downgrade(&osd), path.clone());
+                move |readable: bool| {
+                    if let Some(osd) = weak.upgrade() {
+                        osd.read_as(asked, readable.then_some(path));
+                    }
                 }
-            })));
-    }
-
-    fn set_cover(&self, texture: Option<&gtk::gdk::Texture>, url: &str) {
-        show_texture(&self.cover, texture);
-        self.cover_url.replace(if texture.is_some() {
-            url.to_owned()
-        } else {
-            String::new()
-        });
-    }
-
-    fn present(self: &Rc<Self>, msec: u32) {
-        self.window.present();
-        self.fade.to(true, Spring::QUICK, || ());
-        let osd = Rc::downgrade(self);
-        self.wait(msec, move || {
-            if let Some(osd) = osd.upgrade() {
-                osd.fade_out();
+            };
+            let picture = osd.display.read_picture(&path, read);
+            if let Some(reading) = osd.reading.borrow_mut().as_mut()
+                && reading.asked == asked
+            {
+                reading.fetching.take();
+                reading.picture = Some(picture);
             }
+            osd.settle(asked);
         });
-    }
-
-    fn fade_out(self: &Rc<Self>) {
-        let window = self.window.clone();
-        self.fade
-            .to(false, Spring::QUICK, move || window.set_visible(false));
-    }
-
-    fn wait(self: &Rc<Self>, msec: u32, then: impl FnOnce() + 'static) {
-        if let Some(timeout) = self.timeout.take() {
-            timeout.remove();
+        if let Some(reading) = self.reading.borrow_mut().as_mut()
+            && reading.asked == asked
+        {
+            reading.fetching = Some(fetching);
         }
-        let osd = Rc::downgrade(self);
-        let source = glib::timeout_add_local_once(
-            Duration::from_millis(u64::from(motion::at_speed(msec))),
-            move || {
-                if let Some(osd) = osd.upgrade() {
-                    osd.timeout.replace(None);
+        asked
+    }
+
+    fn read_as(&self, asked: u64, path: Option<PathBuf>) {
+        if let Some(reading) = self.reading.borrow_mut().as_mut()
+            && reading.asked == asked
+        {
+            reading.read = path.map_or(Read::Unreadable, Read::File);
+        }
+        self.settle(asked);
+    }
+
+    fn settle(&self, asked: u64) {
+        let reading = self.reading.borrow_mut().take_if(|reading| {
+            reading.asked == asked
+                && match reading.read {
+                    Read::File(_) => reading.picture.is_some(),
+                    Read::Unreadable => true,
+                    Read::Waiting => false,
                 }
-                then();
-            },
-        );
-        self.timeout.replace(Some(source));
+        });
+        let Some(mut reading) = reading else {
+            return;
+        };
+        let read = std::mem::replace(&mut reading.read, Read::Waiting);
+        let cover = if let (Read::File(path), Some(picture)) = (read, reading.picture.take()) {
+            self.cover.replace(Some((
+                std::mem::take(&mut reading.url),
+                path.clone(),
+                picture,
+            )));
+            Cover::Picture(path)
+        } else {
+            self.cover.take();
+            Cover::None
+        };
+        let message = match reading.song.take() {
+            Some((title, artist)) => Message::Song(title, artist, cover),
+            None => Message::Cover(cover),
+        };
+        self.app.sender().send(message);
+    }
+
+    fn waited(&self, asked: u64) {
+        let mut reading = self.reading.borrow_mut();
+        let Some(reading) = reading.as_mut().filter(|reading| reading.asked == asked) else {
+            return;
+        };
+        if let Some((title, artist)) = reading.song.take() {
+            self.app
+                .sender()
+                .send(Message::Song(title, artist, Cover::Waiting));
+        }
     }
 }
 
-fn show_texture(cover: &gtk::Image, texture: Option<&gtk::gdk::Texture>) {
-    cover.set_opacity(1.0);
-    cover::show(cover, texture, COVER_SIZE, NO_COVER_SIZE);
+fn clear_of(dock: Option<&gio::Settings>) -> i32 {
+    dock.map_or(DOCK_ICON_SIZE, |dock| dock.int("icon-size")) + DOCK_ROOM
 }
 
 fn told(playing: &Playing) -> (String, String, String) {
@@ -330,23 +304,145 @@ fn told(playing: &Playing) -> (String, String, String) {
     )
 }
 
-fn song_label(class: &str) -> gtk::Label {
-    gtk::Label::builder()
-        .css_classes([class])
-        .xalign(0.0)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
-        .max_width_chars(32)
-        .build()
+#[derive(Debug, Clone, PartialEq)]
+enum Cover {
+    Picture(PathBuf),
+    None,
+    Waiting,
 }
 
-impl Drop for Osd {
-    fn drop(&mut self) {
-        if let Some(loading) = self.cover_load.take() {
-            loading.abort();
-        }
-        if let Some(timeout) = self.timeout.take() {
-            timeout.remove();
-        }
-        self.window.destroy();
+#[derive(Debug, Clone)]
+enum Message {
+    Setting(String, Option<(f32, f32)>),
+    Song(String, String, Cover),
+    Cover(Cover),
+    Hide(u64),
+    Clear(i32),
+}
+
+enum Shows {
+    Setting(String, Option<(f32, f32)>),
+    Song(String, String, Cover),
+}
+
+struct Pill {
+    sender: Sender<Message>,
+    shows: Option<Shows>,
+    shown: u64,
+    timer: Option<Timer>,
+    bottom: i32,
+}
+
+impl Pill {
+    fn present(&mut self, shows: Shows, msec: u32) {
+        self.shows = Some(shows);
+        self.shown += 1;
+        let after = Duration::from_millis(u64::from(motion::at_speed(msec)));
+        self.timer = Some(self.sender.after(after, Message::Hide(self.shown)));
     }
+}
+
+impl Component for Pill {
+    type Message = Message;
+
+    fn update(&mut self, message: Message) {
+        match message {
+            Message::Setting(icon, level) => {
+                self.present(Shows::Setting(icon, level), SHOWN_MSEC);
+            }
+            Message::Song(title, artist, cover) => {
+                self.present(Shows::Song(title, artist, cover), SONG_SHOWN_MSEC);
+            }
+            Message::Cover(cover) => {
+                if let Some(Shows::Song(_, _, shown)) = &mut self.shows {
+                    *shown = cover;
+                }
+            }
+            Message::Hide(shown) => {
+                if shown == self.shown {
+                    self.shows = None;
+                    self.timer = None;
+                }
+            }
+            Message::Clear(bottom) => self.bottom = bottom,
+        }
+    }
+
+    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+        let Some(shows) = &self.shows else {
+            return Vec::new();
+        };
+        let (content, height) = match shows {
+            Shows::Setting(name, filled) => {
+                let mut parts = vec![symbol(name, SYMBOL).align(Align::Center, Align::Center)];
+                if let Some((filled, top)) = filled {
+                    parts.push(
+                        level(style, *filled, *top)
+                            .expand(true, false)
+                            .align(Align::Fill, Align::Center),
+                    );
+                }
+                (row(parts).spacing(SPACING), SYMBOL)
+            }
+            Shows::Song(title, artist, cover) => (song(style, title, artist, cover), COVER),
+        };
+        let pill = overlay([content.least(LEAST, 0.0).margin(PADDING)])
+            .radius(height / 2.0 + PADDING.top)
+            .part(style, Tier::Bar)
+            .margin(MARGIN);
+        vec![
+            layer(
+                "osd",
+                LayerOptions {
+                    layer: Layer::Overlay,
+                    anchor: Anchor::Bottom,
+                    exclusive_zone: -1,
+                    margins: [0, 0, self.bottom, 0],
+                    keyboard: KeyboardInteractivity::None,
+                    namespace: "osd".to_owned(),
+                    passive: true,
+                    ..LayerOptions::default()
+                },
+                pill,
+            )
+            .fading(Spring::QUICK),
+        ]
+    }
+}
+
+fn song(style: &Style, title: &str, artist: &str, cover: &Cover) -> View<Message> {
+    let cover = match cover {
+        Cover::Picture(path) => picture(path.clone())
+            .least(COVER, COVER)
+            .radius(COVER_RADIUS),
+        Cover::None => {
+            overlay([icon(cover::NO_COVER, NO_COVER).align(Align::Center, Align::Center)])
+                .least(COVER, COVER)
+                .radius(COVER_RADIUS)
+                .fill(Paint::Current(style.controls(false).fill))
+        }
+        Cover::Waiting => empty().least(COVER, COVER),
+    };
+    let mut names = vec![
+        label(title)
+            .font(HEADING_FONT)
+            .ellipsize()
+            .most_across(SONG_WIDTH)
+            .align(Align::Start, Align::Center),
+    ];
+    if !artist.is_empty() {
+        names.push(
+            label(artist)
+                .font(ARTIST_FONT)
+                .opacity(ARTIST_OPACITY)
+                .ellipsize()
+                .most_across(SONG_WIDTH)
+                .align(Align::Start, Align::Center),
+        );
+    }
+    row([
+        cover.align(Align::Start, Align::Center),
+        column(names).align(Align::Start, Align::Center),
+    ])
+    .spacing(SPACING)
 }

@@ -345,8 +345,7 @@ impl ControlCenter {
             ),
             None,
         );
-        self.osd
-            .replace(Some(Osd::new(&self.application, &self.shell.glass)));
+        self.osd.replace(Some(Osd::new(&self.shell.display)));
         self.notifications.replace(Some(Notifications::new(
             &self.application,
             &self.shell.glass,

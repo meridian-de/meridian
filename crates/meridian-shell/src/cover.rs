@@ -1,8 +1,14 @@
 //! Covers of what plays, read from where a player says off the main loop,
 //! the last few kept for every place that shows them; and the color a
-//! cover has most of, found on the GPU.
+//! cover has most of, found on the GPU. For Meridian's toolkit, which reads
+//! pictures from files, a cover from afar is fetched into a file first.
 
-use std::{cell::RefCell, collections::VecDeque};
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    hash::{DefaultHasher, Hash, Hasher},
+    path::PathBuf,
+};
 
 use gtk::{gdk, graphene, gsk, prelude::*};
 
@@ -36,6 +42,52 @@ pub async fn read(url: &str) -> Option<gdk::Texture> {
         covers.push_back((url.to_owned(), texture.clone()));
     });
     Some(texture)
+}
+
+/// The cover at `url`, a URI, as a file: its own where it is one, else
+/// fetched into the session's runtime directory, the last few kept there;
+/// none when it cannot be fetched.
+pub async fn local(url: &str) -> Option<PathBuf> {
+    let file = gio::File::for_uri(url);
+    if let Some(path) = file.path() {
+        return Some(path);
+    }
+    let fetched = glib::user_runtime_dir()
+        .join("meridian-shell")
+        .join("covers");
+    let mut hasher = DefaultHasher::new();
+    url.hash(&mut hasher);
+    let path = fetched.join(format!("{:016x}", hasher.finish()));
+    if path.exists() {
+        return Some(path);
+    }
+    let (bytes, _) = file.load_bytes_future().await.ok()?;
+    let written = path.clone();
+    gio::spawn_blocking(move || {
+        std::fs::create_dir_all(&fetched)?;
+        // Written whole before it is there to read.
+        let partial = written.with_extension("partial");
+        std::fs::write(&partial, &bytes)?;
+        std::fs::rename(&partial, &written)?;
+        forget_older(&fetched)
+    })
+    .await
+    .ok()?
+    .map_err(|error| tracing::warn!("cover {url} not kept: {error}"))
+    .ok()?;
+    Some(path)
+}
+
+fn forget_older(fetched: &std::path::Path) -> std::io::Result<()> {
+    let mut covers: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(fetched)?
+        .filter_map(Result::ok)
+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .collect();
+    covers.sort_unstable_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+    for (_, older) in covers.into_iter().skip(KEPT) {
+        std::fs::remove_file(older)?;
+    }
+    Ok(())
 }
 
 /// The cover at `url`, when it was read already.
