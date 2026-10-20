@@ -307,6 +307,24 @@ impl<M> View<M> {
         item.inset(style)
     }
 
+    /// One of icons laid out together, as the apps of a grid: filled only
+    /// under the pointer, and in the pressed shade while `chosen`, set into
+    /// the glass of what it is on only then. Being chosen is how it shows
+    /// the focus, so it has no ring.
+    #[must_use]
+    pub fn icon_control(self, style: &Style, chosen: bool) -> Self {
+        let shades = style.controls(style.glass);
+        let mut icon = if chosen {
+            self.fill(Paint::Current(shades.pressed))
+        } else {
+            self.hovered_fill(Paint::Current(shades.fill))
+                .pressed_fill(Paint::Current(shades.fill))
+        };
+        icon.look.ringless = true;
+        icon.look.touched_only = !chosen;
+        icon.inset(style)
+    }
+
     /// Selected or active control in the accent color; on glass it tints
     /// the backdrop so glass remains visible.
     #[must_use]
@@ -429,6 +447,33 @@ mod tests {
         });
         // Without glass, a control set into a part is filled as any other.
         assert_eq!(fill, Some([1.0, 1.0, 1.0, 0.1]));
+    }
+
+    #[test]
+    fn an_icon_control_is_lit_only_while_chosen_or_under_the_pointer() {
+        let drawn = |glass, chosen| {
+            let style = style(glass);
+            let edits = drawn_edits(
+                empty::<()>()
+                    .foreground([1.0; 4])
+                    .icon_control(&style, chosen),
+                100.0,
+                40.0,
+            );
+            let nodes = nodes(&edits);
+            let fill = nodes.iter().find_map(|node| match node {
+                NodeData::Rectangle(rectangle) => Some(rectangle.color),
+                _ => None,
+            });
+            let rimmed = nodes.iter().any(
+                |node| matches!(node, NodeData::Rectangle(rectangle) if rectangle.border.is_some()),
+            );
+            (fill, rimmed)
+        };
+        assert_eq!(drawn(false, false), (None, false));
+        assert_eq!(drawn(false, true), (Some([1.0, 1.0, 1.0, 0.22]), false));
+        assert!(!drawn(true, false).1, "set into the glass at rest");
+        assert!(drawn(true, true).1, "chosen, not set into the glass");
     }
 
     #[test]
