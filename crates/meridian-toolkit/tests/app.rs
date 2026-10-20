@@ -676,6 +676,97 @@ fn a_menu_takes_the_input_and_is_dismissed_by_a_press_outside_it() {
         .unwrap();
 }
 
+#[derive(Debug, Clone, PartialEq)]
+enum Opened {
+    Menu(u8),
+    Dismissed,
+    Middle(u8),
+}
+
+#[derive(Default)]
+struct TwoMenus {
+    open: Option<u8>,
+    told: Vec<Opened>,
+}
+
+impl Component for TwoMenus {
+    type Message = Opened;
+
+    fn update(&mut self, told: Opened) {
+        match told {
+            Opened::Menu(which) => self.open = Some(which),
+            Opened::Dismissed => self.open = None,
+            Opened::Middle(_) => {}
+        }
+        self.told.push(told);
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<Opened>> {
+        let opening = |which: u8| {
+            let view = empty()
+                .least(100.0, 40.0)
+                .fill(RED)
+                .on_secondary_press(move |_, _| Opened::Menu(which))
+                .on_middle_press(Opened::Middle(which));
+            if self.open == Some(which) {
+                view.popover(Side::Bottom, empty().least(60.0, 30.0).fill(GREEN))
+                    .on_popover_dismissed(Opened::Dismissed)
+            } else {
+                view
+            }
+        };
+        vec![layer(
+            "menus",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            row([opening(1), opening(2)]),
+        )]
+    }
+}
+
+#[test]
+fn a_secondary_click_closing_a_menu_opens_the_one_under_it_and_a_click_only_closes() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| TwoMenus::default());
+            let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
+            run_until("the views", || shows(150, 20, [0xFF, 0, 0]));
+            compositor.middle_click(150, 20);
+            run_until("told of the middle button", || {
+                app.with(|menus| menus.told.contains(&Opened::Middle(2)))
+            });
+            compositor.right_click(50, 20);
+            run_until("the first menu", || shows(50, 55, [0, 0xFF, 0]));
+            compositor.right_click(150, 20);
+            run_until("the second menu in its place", || {
+                shows(150, 55, [0, 0xFF, 0])
+            });
+            compositor.click(50, 20);
+            run_until("the menu gone", || !shows(150, 55, [0, 0xFF, 0]));
+            app.with(|menus| {
+                assert_eq!(
+                    menus.told,
+                    [
+                        Opened::Middle(2),
+                        Opened::Menu(1),
+                        Opened::Dismissed,
+                        Opened::Menu(2),
+                        Opened::Dismissed,
+                    ]
+                );
+            });
+        })
+        .unwrap();
+}
+
 #[derive(Default)]
 struct Shadowed {
     told: Vec<Placed>,

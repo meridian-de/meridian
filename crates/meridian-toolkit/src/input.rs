@@ -179,6 +179,8 @@ impl Fingers {
             // The focus takes the keyboard, what input methods compose and
             // what is pasted; the views taking it, what is carried.
             Input::Secondary { .. }
+            | Input::SecondaryUp { .. }
+            | Input::Middle { .. }
             | Input::Carried(_)
             | Input::Focused(_)
             | Input::Key(_)
@@ -442,6 +444,14 @@ pub(crate) fn secondary<M>(root: &Node<M>, x: f32, y: f32) -> Option<M> {
         .secondary
         .as_ref()
         .map(|pressed| pressed(x, y))
+}
+
+pub(crate) fn middle<M: Clone>(root: &Node<M>, at: (f32, f32)) -> Option<M> {
+    let id = deepest(root, Frame::SURFACE, at, &|node| {
+        node.handlers.middle.is_some()
+    })?;
+    let (node, _) = find(root, id, Frame::SURFACE)?;
+    node.handlers.middle.clone()
 }
 
 fn scrollable<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {

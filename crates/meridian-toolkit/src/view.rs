@@ -541,6 +541,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) long_press: Option<M>,
     pub(crate) held_by_fingers: bool,
     pub(crate) secondary: Option<Rc<dyn Fn(f32, f32) -> M>>,
+    pub(crate) middle: Option<M>,
     pub(crate) drag: Option<Rc<dyn Fn(Drag) -> M>>,
     pub(crate) carries: Option<Carries<M>>,
     pub(crate) carried: Option<Rc<dyn Fn(Carry) -> Option<M>>>,
@@ -568,6 +569,7 @@ impl<M> Default for Handlers<M> {
             long_press: None,
             held_by_fingers: false,
             secondary: None,
+            middle: None,
             drag: None,
             carries: None,
             carried: None,
@@ -1105,6 +1107,14 @@ impl<M> View<M> {
     #[must_use]
     pub fn on_secondary_press(mut self, pressed: impl Fn(f32, f32) -> M + 'static) -> Self {
         self.handlers.secondary = Some(Rc::new(pressed));
+        self
+    }
+
+    /// Has the component told `message` as the pointer's middle button
+    /// goes down on it.
+    #[must_use]
+    pub fn on_middle_press(mut self, message: M) -> Self {
+        self.handlers.middle = Some(message);
         self
     }
 

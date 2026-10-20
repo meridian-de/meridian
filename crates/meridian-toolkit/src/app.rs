@@ -440,6 +440,7 @@ struct Drawn {
     pasting: Option<NodeId>,
     pictures: picture::Shown,
     popups: Vec<Popup>,
+    closed_by_press: bool,
 }
 
 struct Popup {
@@ -939,6 +940,83 @@ struct On<'a> {
 }
 
 impl Drawn {
+    fn dismiss<M: Clone>(&mut self, root: &mut Node<M>, told: &mut Vec<M>) -> bool {
+        let mut any = false;
+        for popup in self.popups.iter_mut().filter(|popup| !popup.dismissed) {
+            if let Some(dismissed) =
+                popover(root, popup.anchor).and_then(|popover| popover.options.dismissed.clone())
+            {
+                popup.dismissed = true;
+                told.push(dismissed);
+                any = true;
+            }
+        }
+        any
+    }
+
+    fn route<M: Clone>(&mut self, input: &Input, root: &mut Node<M>, heard: &mut Heard<'_, M>) {
+        let typesetter = &mut *heard.typesetter;
+        match input {
+            Input::Focused(on) => self.focus.keyboard(*on),
+            Input::Key(keystroke) => {
+                let clip = self.focus.key(root, keystroke, typesetter, heard.told);
+                if let Some(Clip::Paste(id)) = clip {
+                    self.pasting = Some(id);
+                }
+                heard.clips.extend(clip);
+            }
+            Input::Pasted(pasted) => {
+                if let Some(id) = self.pasting.take() {
+                    self.focus.paste(root, id, pasted, heard.told);
+                }
+            }
+            Input::Typing(object) => {
+                self.text_input.entered(root, object.clone(), typesetter);
+            }
+            Input::Composed { composed, current } => {
+                self.text_input.composed(*current);
+                self.focus.compose(root, composed.clone(), heard.told);
+            }
+            &Input::Down { by, x, y } => {
+                if self
+                    .focus
+                    .pressed(root, (x, y), by == Finger::Pointer, typesetter)
+                {
+                    self.text_input.pressed();
+                }
+            }
+            &Input::Moved {
+                by: Finger::Pointer,
+                x,
+                y,
+            } => self.focus.pointed(root, (x, y), typesetter),
+            Input::Up {
+                by: Finger::Pointer,
+            } => {
+                self.closed_by_press = false;
+                self.focus.let_go();
+            }
+            Input::Left => self.focus.let_go(),
+            &Input::Secondary { x, y } => {
+                heard.told.extend(input::secondary(root, x, y));
+            }
+            // The secondary button closing a menu opens the one under
+            // it, as it would have with none open.
+            &Input::SecondaryUp { x, y } => {
+                if std::mem::take(&mut self.closed_by_press) {
+                    heard.told.extend(input::secondary(root, x, y));
+                }
+            }
+            &Input::Middle { x, y } => {
+                heard.told.extend(input::middle(root, (x, y)));
+            }
+            Input::Carried(carry) => {
+                *heard.taking = Some(self.fingers.carried(root, carry, heard.told));
+            }
+            _ => {}
+        }
+    }
+
     fn take<M: Clone>(
         &mut self,
         surface: &dyn Showing,
@@ -950,67 +1028,40 @@ impl Drawn {
         for &cookie in &settled {
             root.settle(cookie, gone);
         }
+        // Told before the input that follows, which may open another.
+        for popup in &mut self.popups {
+            if popup.surface.closed() && !popup.dismissed {
+                popup.dismissed = true;
+                if let Some(popover) = popover(root, popup.anchor) {
+                    heard.told.extend(popover.options.dismissed.clone());
+                }
+            }
+        }
         let mut inputs = surface.take_input().into_iter();
         while let Some(input) = inputs.next() {
             let telling = heard.told.len();
-            let typesetter = &mut *heard.typesetter;
-            match &input {
-                Input::Focused(on) => self.focus.keyboard(*on),
-                Input::Key(keystroke) => {
-                    let clip = self.focus.key(root, keystroke, typesetter, heard.told);
-                    if let Some(Clip::Paste(id)) = clip {
-                        self.pasting = Some(id);
-                    }
-                    heard.clips.extend(clip);
+            // A press beside a menu open from the surface closes it, and
+            // does nothing else.
+            let pressed = matches!(
+                input,
+                Input::Down { .. } | Input::Secondary { .. } | Input::Middle { .. }
+            );
+            if pressed && self.dismiss(root, heard.told) {
+                self.closed_by_press = true;
+            } else {
+                self.route(&input, root, heard);
+                let mut lifts = Vec::new();
+                if let Some(long) = self
+                    .fingers
+                    .take(root, &input, heard.now, heard.told, &mut lifts)
+                {
+                    heard.wakes.push(long);
                 }
-                Input::Pasted(pasted) => {
-                    if let Some(id) = self.pasting.take() {
-                        self.focus.paste(root, id, pasted, heard.told);
-                    }
-                }
-                Input::Typing(object) => {
-                    self.text_input.entered(root, object.clone(), typesetter);
-                }
-                Input::Composed { composed, current } => {
-                    self.text_input.composed(*current);
-                    self.focus.compose(root, composed.clone(), heard.told);
-                }
-                &Input::Down { by, x, y } => {
-                    if self
-                        .focus
-                        .pressed(root, (x, y), by == Finger::Pointer, typesetter)
-                    {
-                        self.text_input.pressed();
-                    }
-                }
-                &Input::Moved {
-                    by: Finger::Pointer,
-                    x,
-                    y,
-                } => self.focus.pointed(root, (x, y), typesetter),
-                Input::Up {
-                    by: Finger::Pointer,
-                }
-                | Input::Left => self.focus.let_go(),
-                &Input::Secondary { x, y } => {
-                    heard.told.extend(input::secondary(root, x, y));
-                }
-                Input::Carried(carry) => {
-                    *heard.taking = Some(self.fingers.carried(root, carry, heard.told));
-                }
-                _ => {}
+                let origin = surface.wl_surface();
+                heard
+                    .lifts
+                    .extend(lifts.into_iter().map(|lift| (lift, origin.clone())));
             }
-            let mut lifts = Vec::new();
-            if let Some(long) = self
-                .fingers
-                .take(root, &input, heard.now, heard.told, &mut lifts)
-            {
-                heard.wakes.push(long);
-            }
-            let origin = surface.wl_surface();
-            heard
-                .lifts
-                .extend(lifts.into_iter().map(|lift| (lift, origin.clone())));
             // What comes after input the component is told of goes to its
             // views as they are once it has changed them, as a key typed
             // after Enter moved the focus.
@@ -1027,10 +1078,6 @@ impl Drawn {
                 popup
                     .drawn
                     .take(&popup.surface, &mut popover.root, &mut popover.gone, heard);
-                if popup.surface.closed() && !popup.dismissed {
-                    popup.dismissed = true;
-                    heard.told.extend(popover.options.dismissed.clone());
-                }
                 let placed = popup.surface.placed();
                 if placed.is_some() && placed != popup.told {
                     popup.told = placed;

@@ -36,6 +36,7 @@ pub(crate) const VERSIONS: std::ops::RangeInclusive<u32> = 3..=8;
 
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
+const BTN_MIDDLE: u32 = 0x112;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Input {
@@ -54,6 +55,14 @@ pub(crate) enum Input {
         by: Finger,
     },
     Secondary {
+        x: f32,
+        y: f32,
+    },
+    SecondaryUp {
+        x: f32,
+        y: f32,
+    },
+    Middle {
         x: f32,
         y: f32,
     },
@@ -270,36 +279,35 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                 button,
                 state: WEnum::Value(state),
                 ..
-            } => match state {
-                ButtonState::Pressed => {
-                    if let Some(seat) = &pointing.seat {
-                        heard.pressed = Some((seat.clone(), serial));
-                    }
-                    let (x, y) = pointing.at;
-                    match button {
-                        BTN_LEFT => Input::Down {
-                            by: Finger::Pointer,
-                            x,
-                            y,
-                        },
-                        BTN_RIGHT => Input::Secondary { x, y },
-                        _ => return,
-                    }
+            } => {
+                if state == ButtonState::Pressed
+                    && let Some(seat) = &pointing.seat
+                {
+                    heard.pressed = Some((seat.clone(), serial));
                 }
-                ButtonState::Released if button == BTN_LEFT => Input::Up {
-                    by: Finger::Pointer,
-                },
-                ButtonState::Released => Input::Up {
-                    by: Finger::Pointer,
-                },
-                _ => return,
-            },
+                match pressed(button, state, pointing.at) {
+                    Some(input) => input,
+                    None => return,
+                }
+            }
             _ => return,
         };
         if let Some(surface) = &pointing.over {
             queue(heard, surface, input);
         }
     }
+}
+
+fn pressed(button: u32, state: ButtonState, (x, y): (f32, f32)) -> Option<Input> {
+    let by = Finger::Pointer;
+    Some(match (state, button) {
+        (ButtonState::Pressed, BTN_LEFT) => Input::Down { by, x, y },
+        (ButtonState::Pressed, BTN_RIGHT) => Input::Secondary { x, y },
+        (ButtonState::Pressed, BTN_MIDDLE) => Input::Middle { x, y },
+        (ButtonState::Released, BTN_LEFT) => Input::Up { by },
+        (ButtonState::Released, BTN_RIGHT) => Input::SecondaryUp { x, y },
+        _ => return None,
+    })
 }
 
 fn framed(heard: &mut Heard, pointing: &mut Pointing) {
