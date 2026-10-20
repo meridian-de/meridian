@@ -48,7 +48,7 @@ impl Radii {
         }
     }
 
-    fn is_square(&self) -> bool {
+    pub fn is_square(&self) -> bool {
         self.largest() <= 0.0
     }
 

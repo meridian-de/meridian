@@ -465,6 +465,7 @@ struct Framing {
     content: Rectangle<f64, Logical>,
     real_content: Rectangle<i32, Logical>,
     surface_offset: Point<i32, Logical>,
+    corners: i32,
 }
 
 impl Framing {
@@ -491,11 +492,12 @@ impl Framing {
             ),
             real_content: Rectangle::new(window.content_origin(), geometry.size),
             surface_offset: Point::default() - geometry.loc,
+            corners: window.corner_radius(),
         }
     }
 
     fn radius(&self) -> f64 {
-        f64::from(CORNER_RADIUS) * self.decor * self.pose.round
+        f64::from(self.corners) * self.decor * self.pose.round
     }
 }
 
@@ -711,6 +713,17 @@ impl<'a> Painter<'a> {
         alpha: f32,
         posing: Posing,
     ) -> Vec<OutputElement> {
+        self.shaped_tree(surface, origin, alpha, posing, None)
+    }
+
+    fn shaped_tree(
+        &mut self,
+        surface: &WlSurface,
+        origin: Point<f64, Physical>,
+        alpha: f32,
+        posing: Posing,
+        shape: Option<(Rectangle<f64, Physical>, Radii)>,
+    ) -> Vec<OutputElement> {
         let Posing {
             origin: from,
             stretch,
@@ -729,6 +742,7 @@ impl<'a> Painter<'a> {
             target: self.target,
             area: self.place.area,
             assets: self.assets,
+            shape,
         };
         scene::surface_elements(self.renderer, surface, at, scale, alpha, painting)
     }
@@ -818,7 +832,10 @@ impl<'a> Painter<'a> {
             let pieces = self.assets.shadows.elements(
                 self.renderer,
                 &window.ids.shadow[usize::from(active)],
-                Cast::Window { active },
+                Cast::Window {
+                    active,
+                    radius: framing.corners,
+                },
                 framing.pose.frame,
                 framing.decor,
                 (self.place.origin, self.place.scale),
@@ -1657,11 +1674,12 @@ impl<'a> Painter<'a> {
             Radii::all(framing.radius())
         }
         .scaled(place.scale.x);
-        let surfaces = self.tree(
+        let surfaces = self.shaped_tree(
             window.wl_surface(),
             surface_origin(framing.surface_offset),
             alpha,
             posing,
+            (!own_shape).then_some((shape, radii)),
         );
         let conversions = conversions(window.wl_surface(), self.target);
         let own = scene::surface_id(window.wl_surface());

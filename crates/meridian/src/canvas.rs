@@ -48,7 +48,7 @@ use crate::{
     user_data::ThreadBound,
 };
 
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, MeridianCanvasManagerV1, _>(VERSION, ManagerGlobal);
@@ -66,6 +66,7 @@ enum Step {
         resources: Arc<Shared>,
     },
     Bytes(Vec<u8>),
+    Round(u32),
     End,
 }
 
@@ -188,6 +189,10 @@ pub struct Canvas {
     pub spinners: HashMap<NodeId, Instant>,
     /// Whether a spinner was drawn last time, which goes on moving.
     pub spinning: bool,
+    /// How round the window it shows is, in logical pixels, when it said.
+    pub round: Option<i32>,
+    /// All it draws as one picture, cut to the window's rounded shape.
+    pub shaped: crate::render::canvas::Layer,
 }
 
 /// What Meridian keeps with each node to draw it from frame to frame.
@@ -350,11 +355,18 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
                     floor: Id::new(),
                     spinners: HashMap::new(),
                     spinning: false,
+                    round: None,
+                    shaped: crate::render::canvas::Layer::default(),
                 });
             }
             Step::Bytes(bytes) => {
                 if let Some(canvas) = canvas.as_mut() {
                     started |= canvas.apply(&bytes, now, animations);
+                }
+            }
+            Step::Round(radius) => {
+                if let Some(canvas) = canvas.as_mut() {
+                    canvas.round = i32::try_from(radius).ok().filter(|&radius| radius > 0);
                 }
             }
             Step::End => *canvas = None,
@@ -397,7 +409,7 @@ pub fn pending_content(states: &SurfaceData) -> Option<bool> {
         .fold(None, |was, step| match step {
             Step::Bytes(_) => Some(true),
             Step::End => Some(false),
-            Step::Start { .. } => was,
+            Step::Start { .. } | Step::Round(_) => was,
         })
 }
 
@@ -410,6 +422,11 @@ pub fn brings_edits(states: &SurfaceData) -> bool {
 /// Whether a surface's pending commit carries canvas edits.
 pub fn pending_edits(states: &SurfaceData) -> bool {
     states.cached_state.get::<Edits>().pending().any()
+}
+
+/// How round a surface's canvas says the window it shows is.
+pub fn round(states: &SurfaceData) -> Option<i32> {
+    with_canvas(states, |canvas| canvas.round).flatten()
 }
 
 /// The size a surface's canvas shows at, as its applied commits leave it.
@@ -809,6 +826,9 @@ impl Requests<MeridianCanvasV1> for Object {
                     );
                 }
             }
+            meridian_canvas_v1::Request::Round { radius } => {
+                pending(&self.0, |pending| pending.0.push(Step::Round(radius)));
+            }
             meridian_canvas_v1::Request::Destroy => {}
         }
     }
@@ -856,6 +876,7 @@ impl State {
             target: &crate::render::target::Target::SDR,
             area: Some(Rectangle::from_size(size)),
             assets: &gpu.assets,
+            shape: None,
         };
         let renderer = &mut gpu.renderer;
         let elements = surface

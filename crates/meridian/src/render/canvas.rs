@@ -14,10 +14,13 @@ use meridian_canvas::{
 use meridian_vulkan::{Renderer, Texture};
 use tiny_skia_path::{LineCap, LineJoin, PathBuilder, PathSegment, PathStroker, StrokeDash};
 
-pub use self::{layer::Layers, shapes::Shapes};
 use self::{
     layer::{Cast, Look},
     shapes::{Outlined, Shape},
+};
+pub use self::{
+    layer::{Layer, Layers},
+    shapes::Shapes,
 };
 use super::{
     Assets, OutputElement,
@@ -48,6 +51,8 @@ pub struct Painting<'a> {
     pub target: &'a Target,
     pub area: Option<Rectangle<i32, Physical>>,
     pub assets: &'a Assets,
+    /// The rounded shape of the window it is drawn in, which it is cut to.
+    pub shape: Option<(Rectangle<f64, Physical>, Radii)>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -216,6 +221,9 @@ pub fn elements(
     }
     canvas.glass = glass;
     canvas.spinning = spinning;
+    if let Some(shape) = painting.shape.filter(|(_, radii)| !radii.is_square()) {
+        drawn = cut_to(canvas, renderer, drawn, shape, bounds);
+    }
     drawn.reverse();
     for element in &mut drawn {
         *element = element.clone().clipped(surface);
@@ -512,6 +520,36 @@ impl Building<'_, '_> {
             Err(error) => tracing::warn!("cannot draw a canvas group on its own: {error}"),
         }
     }
+}
+
+fn cut_to(
+    canvas: &mut Canvas,
+    renderer: &mut Renderer,
+    drawn: Vec<OutputElement>,
+    shape: (Rectangle<f64, Physical>, Radii),
+    bounds: Rectangle<i32, Physical>,
+) -> Vec<OutputElement> {
+    let (mut kept, mut inner): (Vec<_>, Vec<_>) = drawn.into_iter().partition(|element| {
+        element.id == canvas.floor || canvas.glass.iter().any(|pane| pane.id == element.id)
+    });
+    let look = Look {
+        clip: Some(shape),
+        blur: (0.0, 0.0),
+        brightness: 1.0,
+        saturation: 1.0,
+        shadows: Vec::new(),
+        fade: [0.0; 2],
+        opacity: 1.0,
+    };
+    inner.reverse();
+    match canvas.shaped.elements(renderer, inner, &look, bounds) {
+        Ok(mut elements) => {
+            elements.reverse();
+            kept.extend(elements);
+        }
+        Err(error) => tracing::warn!("cannot round a canvas window: {error}"),
+    }
+    kept
 }
 
 fn faded_sides(inner: &[OutputElement], cut: Rectangle<i32, Physical>, width: f64) -> [f32; 2] {
@@ -1042,6 +1080,7 @@ mod tests {
             target: &Target::SDR,
             area: None,
             assets: &Assets::default(),
+            shape: None,
         };
         let element = cast(scene::Id::new(), shadow, whole, spot, painting).expect("a shadow");
         let texture = renderer::texture(&mut gpu.renderer, SIZE).expect("a texture");

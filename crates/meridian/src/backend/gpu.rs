@@ -455,6 +455,7 @@ impl Gpu {
                 target: &crate::render::target::Target::SDR,
                 area: None,
                 assets: &self.assets,
+                shape: None,
             },
         )
     }

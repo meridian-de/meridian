@@ -106,8 +106,8 @@ impl Look {
 /// Whose shadow it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Cast {
-    /// A window's, the focused one's or another's.
-    Window { active: bool },
+    /// A window's, the focused one's or another's, rounded by this much.
+    Window { active: bool, radius: i32 },
     /// A card's rounded by this much.
     Card { radius: i32 },
 }
@@ -115,8 +115,14 @@ pub enum Cast {
 impl Cast {
     fn look(self) -> Look {
         match self {
-            Self::Window { active: true } => ACTIVE,
-            Self::Window { active: false } => INACTIVE,
+            Self::Window {
+                active: true,
+                radius,
+            } => Look { radius, ..ACTIVE },
+            Self::Window {
+                active: false,
+                radius,
+            } => Look { radius, ..INACTIVE },
             Self::Card { radius } => Look::card(radius),
         }
     }
@@ -409,8 +415,14 @@ mod tests {
     use super::*;
     use crate::{backend::gpu::Gpu, renderer::programs::MOST_REACH};
 
-    const FOCUSED: Cast = Cast::Window { active: true };
-    const UNFOCUSED: Cast = Cast::Window { active: false };
+    const FOCUSED: Cast = Cast::Window {
+        active: true,
+        radius: CORNER_RADIUS,
+    };
+    const UNFOCUSED: Cast = Cast::Window {
+        active: false,
+        radius: CORNER_RADIUS,
+    };
     const CARD: Cast = Cast::Card { radius: 28 };
 
     fn baked(cast: Cast, scale: i32) -> (Baked, i32, Vec<u8>) {

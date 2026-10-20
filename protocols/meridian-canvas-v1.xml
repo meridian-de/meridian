@@ -22,7 +22,7 @@
     DEALINGS IN THE SOFTWARE.
   </copyright>
 
-  <interface name="meridian_canvas_manager_v1" version="2">
+  <interface name="meridian_canvas_manager_v1" version="3">
     <description summary="surfaces drawn by the compositor from a tree of nodes">
       A canvas gives a surface its content as a tree of nodes the compositor
       keeps and draws: rectangles, shadows, glass, text, icons, images and
@@ -106,7 +106,7 @@
     </enum>
   </interface>
 
-  <interface name="meridian_canvas_v1" version="2">
+  <interface name="meridian_canvas_v1" version="3">
     <description summary="a surface's tree of nodes">
       Edits are double-buffered: they are taken in the order they are sent
       and applied, in that order, by the surface's next commit. The edits of
@@ -159,6 +159,17 @@
       <arg name="scale" type="uint"/>
     </request>
 
+    <request name="round" since="3">
+      <description summary="how round the window it shows is">
+        For the next commit on, a window this canvas shows is rounded at
+        radius logical pixels, and its shadow cast so, in place of the
+        radius Meridian gives windows; 0 gives it that radius again. A
+        canvas that draws a card filling its window, rounded as the card, so
+        has the card's corners and shadow. Nothing else is rounded by it.
+      </description>
+      <arg name="radius" type="uint"/>
+    </request>
+
     <event name="started">
       <description summary="when a commit's animations began">
         Sent for a commit that started animations, once it is applied: the
@@ -189,7 +200,7 @@
     </enum>
   </interface>
 
-  <interface name="meridian_canvas_copy_v1" version="2">
+  <interface name="meridian_canvas_copy_v1" version="3">
     <description summary="a canvas being drawn into a buffer"/>
 
     <request name="destroy" type="destructor">
@@ -210,7 +221,7 @@
     </event>
   </interface>
 
-  <interface name="meridian_canvas_font_v1" version="2">
+  <interface name="meridian_canvas_font_v1" version="3">
     <description summary="a font to draw glyphs from"/>
 
     <request name="destroy" type="destructor">
@@ -228,7 +239,7 @@
     </event>
   </interface>
 
-  <interface name="meridian_canvas_image_v1" version="2">
+  <interface name="meridian_canvas_image_v1" version="3">
     <description summary="a picture to draw"/>
 
     <request name="destroy" type="destructor">

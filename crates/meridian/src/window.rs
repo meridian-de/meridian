@@ -691,6 +691,13 @@ impl Window {
         changed
     }
 
+    /// How round its frame's corners are, at rest: as its canvas says, or
+    /// as libadwaita rounds windows.
+    pub fn corner_radius(&self) -> i32 {
+        crate::compositor::with_states(self.wl_surface(), crate::canvas::round)
+            .unwrap_or(CORNER_RADIUS)
+    }
+
     /// Square, without a shadow: fullscreen or covering an output, or
     /// fitted to one without room around it.
     pub fn square(&self) -> bool {

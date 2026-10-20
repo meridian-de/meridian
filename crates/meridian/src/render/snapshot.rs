@@ -89,6 +89,7 @@ impl Snapshot {
                 target: &super::target::Target::SDR,
                 area: None,
                 assets,
+                shape: None,
             },
         );
         Ok(Self {

@@ -35,7 +35,7 @@ use crate::{
     security::unsandboxed,
     state::State,
     tiling::Fit,
-    window::{CORNER_RADIUS, Window, WindowId},
+    window::{Window, WindowId},
 };
 
 const BOXES_VERSION: u32 = 4;
@@ -160,7 +160,11 @@ impl State {
 
     fn tell_box(&self, window_box: &mut WindowBox, window: &Window) {
         let frame = self.box_of(window);
-        let corners = if window.square() { 0 } else { CORNER_RADIUS };
+        let corners = if window.square() {
+            0
+        } else {
+            window.corner_radius()
+        };
         if window_box.resource.version() >= 2 && window_box.told_corners != Some(corners) {
             window_box.told_corners = Some(corners);
             window_box.resource.corners(corners);
