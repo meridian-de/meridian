@@ -28,7 +28,7 @@ pub use avatar::avatar;
 pub use controls::{boxed_list, card_button, level, radio, swatch, switch, symbol};
 pub use display::{Display, Error};
 pub use lock::{Locking, SessionLock};
-pub use menu::{MenuItem, menu};
+pub use menu::{MenuItem, menu, menu_at};
 pub use meridian_canvas as canvas;
 pub use meridian_motion::Spring;
 pub use meridian_style as style;

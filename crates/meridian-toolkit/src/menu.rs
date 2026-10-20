@@ -2,8 +2,9 @@
 //! filled under the pointer and gone through by Up and Down.
 
 use meridian_style::{Style, Tier};
+use xkbcommon::xkb::Keysym;
 
-use crate::view::{Align, Paint, Sides, View, column, empty, icon, label, overlay, row};
+use crate::view::{Align, Paint, Side, Sides, View, column, empty, icon, label, overlay, row};
 
 const RADIUS: f32 = 36.0;
 const PADDING: f32 = 12.0;
@@ -18,6 +19,7 @@ const CHECK: f32 = 16.0;
 const SPACING: f32 = 6.0;
 const LINE: f32 = 0.12;
 const LINE_ENDS: f32 = 4.0;
+const FROM_POINT: (f32, f32) = (12.0, 8.0);
 const LINE_SIDES: f32 = 6.0;
 
 /// An item of a menu, telling its message as it is pressed.
@@ -85,6 +87,38 @@ pub fn menu<M: Clone + 'static>(
     overlay([column(rows).arrows().margin(Sides::all(PADDING))])
         .radius(RADIUS)
         .part(style, Tier::Menu)
+}
+
+/// A point `at` on its surface with `menu` beside it, below it or above as
+/// `downward` says, as a menu opened at the pointer: `dismissed` is told as
+/// it is clicked away or Escape is struck on it.
+pub fn menu_at<M: Clone + 'static>(
+    at: (f32, f32),
+    downward: bool,
+    menu: View<M>,
+    dismissed: M,
+) -> View<M> {
+    let (side, dy) = if downward {
+        (Side::Bottom, FROM_POINT.1)
+    } else {
+        (Side::Top, -FROM_POINT.1)
+    };
+    let escaped = dismissed.clone();
+    let menu = menu.on_key(move |keystroke| {
+        (keystroke.pressed && keystroke.keysym == Keysym::Escape).then(|| escaped.clone())
+    });
+    empty()
+        .least(1.0, 1.0)
+        .align(Align::Start, Align::Start)
+        .margin(Sides {
+            top: at.1.round(),
+            left: at.0.round(),
+            ..Sides::default()
+        })
+        .popover(side, menu)
+        .popover_align(Align::Start)
+        .popover_offset(FROM_POINT.0, dy)
+        .on_popover_dismissed(dismissed)
 }
 
 fn item_row<M: Clone + 'static>(style: &Style, item: MenuItem<M>, indented: bool) -> View<M> {

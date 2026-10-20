@@ -7,8 +7,8 @@ use std::rc::Rc;
 use adw::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Anchor, App, Component, KeyboardInteractivity, Keysym, Layer, LayerOptions, MenuItem,
-    Side, Surface, empty, layer, menu, overlay, style::Style,
+    Anchor, App, Component, KeyboardInteractivity, Keysym, Layer, LayerOptions, MenuItem, Surface,
+    layer, menu, menu_at, overlay, style::Style,
 };
 
 use crate::{Shell, session};
@@ -49,8 +49,6 @@ impl Asked {
 pub struct WindowMenu {
     app: App<Shown>,
 }
-
-const FROM_POINT: (f32, f32) = (12.0, 8.0);
 
 impl WindowMenu {
     pub fn new(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
@@ -115,27 +113,16 @@ impl Component for Shown {
         let Some((asked, downward)) = &self.open else {
             return Vec::new();
         };
-        let (side, dy) = if *downward {
-            (Side::Bottom, FROM_POINT.1)
-        } else {
-            (Side::Top, -FROM_POINT.1)
-        };
         #[expect(
             clippy::cast_possible_truncation,
             reason = "points on a display are well within f32"
         )]
-        let point = empty()
-            .least(1.0, 1.0)
-            .align(Align::Start, Align::Start)
-            .margin(meridian_toolkit::Sides {
-                top: asked.y.round() as f32,
-                left: asked.x.round() as f32,
-                ..meridian_toolkit::Sides::default()
-            })
-            .popover(side, menu(style, sections(asked)))
-            .popover_align(Align::Start)
-            .popover_offset(FROM_POINT.0, dy)
-            .on_popover_dismissed(Message::Close);
+        let point = menu_at(
+            (asked.x as f32, asked.y as f32),
+            *downward,
+            menu(style, sections(asked)),
+            Message::Close,
+        );
         let under = overlay([point])
             .on_press(Message::Close)
             .on_key(|keystroke| {
