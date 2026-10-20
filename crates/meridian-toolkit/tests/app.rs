@@ -1653,16 +1653,26 @@ fn a_press_puts_the_caret_where_it_lands_and_the_pointer_selects() {
 struct Coming {
     up: bool,
     fades_in: bool,
+    gone: u32,
+}
+
+#[derive(Debug, Clone)]
+enum Comes {
+    Up(bool),
+    Gone,
 }
 
 impl Component for Coming {
-    type Message = bool;
+    type Message = Comes;
 
-    fn update(&mut self, up: bool) {
-        self.up = up;
+    fn update(&mut self, message: Comes) {
+        match message {
+            Comes::Up(up) => self.up = up,
+            Comes::Gone => self.gone += 1,
+        }
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<bool>> {
+    fn view(&self, _: &Style) -> Vec<Surface<Comes>> {
         if !self.up {
             return Vec::new();
         }
@@ -1677,7 +1687,8 @@ impl Component for Coming {
                 ..LayerOptions::default()
             },
             empty().fill(RED),
-        );
+        )
+        .on_gone(Comes::Gone);
         vec![if self.fades_in {
             shown.fading(Spring::SWIFT)
         } else {
@@ -1707,6 +1718,7 @@ fn a_fading_surface_fades_in_and_once_taken_away_lets_go_and_fades_out() {
             let app = App::new(&display, |_| Coming {
                 up: true,
                 fades_in: true,
+                gone: 0,
             });
             let mut seen = Vec::new();
             run_until("faded in", || {
@@ -1724,16 +1736,18 @@ fn a_fading_surface_fades_in_and_once_taken_away_lets_go_and_fades_out() {
                 layer().map(|layer| layer.keyboard).as_deref(),
                 Some("exclusive")
             );
-            app.sender().send(false);
+            app.sender().send(Comes::Up(false));
             run_until("the keyboard let go of", || {
                 layer().is_some_and(|layer| layer.keyboard == "none")
             });
+            assert_eq!(app.with(|coming| coming.gone), 0, "told gone while fading");
             seen.clear();
             run_until("faded out and gone", || {
                 seen.push(green());
                 layer().is_none()
             });
             assert!(between(&seen), "gone at once to {bare}: {seen:?}");
+            run_until("told it is gone", || app.with(|coming| coming.gone) == 1);
         })
         .unwrap();
 }
@@ -1758,6 +1772,7 @@ fn a_surface_fading_out_only_is_there_at_once_and_fades_as_it_goes() {
             let app = App::new(&display, |_| Coming {
                 up: true,
                 fades_in: false,
+                gone: 0,
             });
             let mut seen = Vec::new();
             run_until("shown", || {
@@ -1771,7 +1786,7 @@ fn a_surface_fading_out_only_is_there_at_once_and_fades_as_it_goes() {
                     .into_iter()
                     .find(|layer| layer.namespace == "coming")
             };
-            app.sender().send(false);
+            app.sender().send(Comes::Up(false));
             seen.clear();
             run_until("faded out and gone", || {
                 seen.push(green());

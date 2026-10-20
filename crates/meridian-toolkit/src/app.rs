@@ -55,6 +55,7 @@ pub struct Surface<M> {
     role: Role,
     root: View<M>,
     fading: Option<Fading>,
+    gone: Option<M>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -86,6 +87,15 @@ impl<M> Surface<M> {
         });
         self
     }
+
+    /// Has the component told `message` once it is gone, no longer
+    /// described: when it fades, after it faded out, by when the compositor
+    /// has given the keyboard back to what had it.
+    #[must_use]
+    pub fn on_gone(mut self, message: M) -> Self {
+        self.gone = Some(message);
+        self
+    }
 }
 
 enum Role {
@@ -102,6 +112,7 @@ pub fn layer<M>(key: impl Hash, options: LayerOptions, root: View<M>) -> Surface
         role: Role::Layer(options),
         root,
         fading: None,
+        gone: None,
     }
 }
 
@@ -115,6 +126,7 @@ pub fn lock_surface<M>(lock: &SessionLock, output: impl Into<String>, root: View
         role: Role::Lock(lock.clone(), output),
         root,
         fading: None,
+        gone: None,
     }
 }
 
@@ -239,6 +251,7 @@ struct Shown<M> {
     root: Node<M>,
     gone: Vec<Node<M>>,
     fading: Option<Fading>,
+    told_gone: Option<M>,
     leaving: Option<u32>,
     fading_out: bool,
     left: bool,
@@ -423,7 +436,7 @@ impl<C: Component + 'static> Running<C> {
                 .leaving
                 .is_some_and(|cookie| settled.contains(&cookie));
         }
-        state.shown.retain(|shown| !shown.left);
+        leave(&mut state.shown, &mut messages);
         for then in wakes {
             self.wake_at(then);
         }
@@ -442,6 +455,7 @@ impl<C: Component + 'static> Running<C> {
             state.described = false;
         }
         let style = self.style.get();
+        let mut told = Vec::new();
         if !state.described {
             state.described = true;
             let surfaces = state.component.view(&style);
@@ -450,9 +464,9 @@ impl<C: Component + 'static> Running<C> {
                 &mut state.shown,
                 surfaces,
                 &mut state.typesetter,
+                &mut told,
             );
         }
-        let mut told = Vec::new();
         let mut moved = false;
         for shown in &mut state.shown {
             shown.draw(&self.display, &mut state.typesetter, &style);
@@ -461,7 +475,7 @@ impl<C: Component + 'static> Running<C> {
                 shown.root.tell_scrolled(&mut told);
             }
         }
-        state.shown.retain(|shown| !shown.left);
+        leave(&mut state.shown, &mut told);
         if moved || more || !told.is_empty() {
             self.inbox.borrow_mut().append(&mut told);
             schedule(self);
@@ -487,6 +501,7 @@ fn describe<M>(
     shown: &mut Vec<Shown<M>>,
     surfaces: Vec<Surface<M>>,
     typesetter: &mut Typesetter,
+    told: &mut Vec<M>,
 ) {
     let (leaving, staying): (Vec<_>, Vec<_>) = std::mem::take(shown)
         .into_iter()
@@ -502,6 +517,7 @@ fn describe<M>(
         if let Some(mut kept) = found.and_then(Option::take) {
             kept.root.update(described.root, &mut kept.gone);
             kept.fading = described.fading;
+            kept.told_gone = described.gone;
             if let (Shell::Layer { options, .. }, Role::Layer(described)) =
                 (&mut kept.surface, described.role)
             {
@@ -537,6 +553,7 @@ fn describe<M>(
             root,
             gone: Vec::new(),
             fading: described.fading,
+            told_gone: described.gone,
             leaving: None,
             fading_out: false,
             left: false,
@@ -555,9 +572,22 @@ fn describe<M>(
             surface.let_go();
             going.leaving = Some(going.drawn.ids.cookie());
             shown.push(going);
+        } else {
+            told.extend(going.told_gone);
         }
     }
     shown.extend(leaving);
+}
+
+fn leave<M>(shown: &mut Vec<Shown<M>>, told: &mut Vec<M>) {
+    let (left, staying) = std::mem::take(shown)
+        .into_iter()
+        .partition(|shown| shown.left);
+    *shown = staying;
+    told.extend(
+        left.into_iter()
+            .filter_map(|shown: Shown<M>| shown.told_gone),
+    );
 }
 
 fn sized<M>(
