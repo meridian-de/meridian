@@ -56,5 +56,19 @@ pub const SHADOWS: usize = 4;
 /// The longest an icon's name may be, in bytes, and the most names it has.
 pub const ICON_NAME: usize = 255;
 pub const ICON_NAMES: usize = 8;
+
+/// Whether `name` is one an icon theme can have: looked up as a file name,
+/// it is no longer than [`ICON_NAME`], does not start with a dot, and has
+/// only letters, digits and `-_.+`.
+#[must_use]
+pub fn icon_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= ICON_NAME
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.+".contains(&byte))
+}
+
 /// The most bytes of edits a commit may carry.
 pub const EDIT_BYTES: usize = 16 << 20;

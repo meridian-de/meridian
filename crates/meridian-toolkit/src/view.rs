@@ -912,8 +912,10 @@ pub fn icon<M>(name: impl Into<String>, size: f32) -> View<M> {
 /// pixels square.
 pub fn themed_icon<M>(names: impl IntoIterator<Item = String>, size: f32) -> View<M> {
     view(Kind::Icon(Icon {
+        // A name no icon theme has would be refused with the client.
         names: names
             .into_iter()
+            .filter(|name| meridian_canvas::limits::icon_name(name))
             .take(meridian_canvas::limits::ICON_NAMES)
             .collect(),
         size,

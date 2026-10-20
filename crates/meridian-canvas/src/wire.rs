@@ -884,13 +884,7 @@ impl Reader<'_, '_> {
                 let end = *self.at + len;
                 let name = std::str::from_utf8(&self.bytes[*self.at..end])
                     .map_err(|_| "an icon's name is not UTF-8")?;
-                // Names are looked up as file names in the icon theme.
-                if name.is_empty()
-                    || name.starts_with('.')
-                    || !name
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || b"-_.+".contains(&byte))
-                {
+                if !limits::icon_name(name) {
                     return Err("an icon's name is not one an icon theme has");
                 }
                 let name = name.to_owned();

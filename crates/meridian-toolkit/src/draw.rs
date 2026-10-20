@@ -680,6 +680,7 @@ impl Drawing<'_> {
             .collect(),
             Shown::Label(text) => self.text(text, place, node.layout.align[0]),
             Shown::Path(path) => vec![self.path(path, place)],
+            Shown::Icon(icon) if icon.names.is_empty() => Vec::new(),
             Shown::Icon(icon) => vec![NodeData::Icon(Icon {
                 rect: Rect {
                     x: ((place.width - icon.size) / 2.0).floor(),
@@ -1135,6 +1136,7 @@ mod tests {
         view::{
             Align, BoxShadow, Fill, Glass, Paint, Segment, Sides, Trace, View, column, empty,
             entry, icon, label, marquee, overlay, path, picture, row, secret_entry, spinner, stack,
+            themed_icon,
         },
     };
 
@@ -1604,6 +1606,34 @@ mod tests {
         );
         let [foreground, signals @ ..] = icon.palette;
         assert_eq!((foreground, signals), ([0.0, 0.0, 1.0, 1.0], SIGNALS));
+    }
+
+    #[test]
+    fn an_icon_draws_only_names_an_icon_theme_can_have() {
+        let names = |view: View<()>| -> Vec<Vec<String>> {
+            Canvas::new(view)
+                .draw(None)
+                .into_iter()
+                .filter_map(|edit| match edit {
+                    Edit::Node {
+                        node: NodeData::Icon(icon),
+                        ..
+                    } => Some(icon.names),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(names(icon("", 16.0)).is_empty());
+        assert!(names(icon("Firefox Web Browser", 16.0)).is_empty());
+        let names = names(themed_icon(
+            [
+                "/usr/share/pixmaps/app.png".to_owned(),
+                ".hidden".to_owned(),
+                "app-generic".to_owned(),
+            ],
+            16.0,
+        ));
+        assert_eq!(names, [["app-generic"]]);
     }
 
     #[test]
