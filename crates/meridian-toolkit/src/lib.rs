@@ -12,6 +12,7 @@ mod entry;
 mod focus;
 mod image;
 mod input;
+mod launch;
 mod layout;
 mod lock;
 mod menu;

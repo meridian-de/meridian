@@ -3456,3 +3456,27 @@ fn pages_show_the_one_asked_for_and_turn_under_a_finger() {
         })
         .unwrap();
 }
+
+#[test]
+fn a_program_started_is_handed_a_token_from_the_compositor() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let folder = tempfile::tempdir().unwrap();
+    let told = folder.path().join("token");
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = gio::AppInfo::create_from_commandline(
+                format!("sh -c 'printenv XDG_ACTIVATION_TOKEN > {}'", told.display()),
+                Some("token"),
+                gio::AppInfoCreateFlags::SUPPORTS_STARTUP_NOTIFICATION,
+            )
+            .unwrap();
+            gio::prelude::AppInfoExt::launch(&app, &[], Some(&display.launch_context())).unwrap();
+        })
+        .unwrap();
+    wait_until("the program started", || {
+        std::fs::read_to_string(&told).is_ok_and(|token| !token.trim().is_empty())
+    });
+}
