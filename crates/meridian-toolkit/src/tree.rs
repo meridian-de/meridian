@@ -521,6 +521,7 @@ impl<M> Node<M> {
                     *text = new;
                 } else {
                     text.label.color = new.label.color;
+                    text.label.links = new.label.links;
                 }
                 changed |= reset;
             }

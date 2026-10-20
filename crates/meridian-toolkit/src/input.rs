@@ -188,7 +188,9 @@ impl Fingers {
                 let (target, held) = if let Some(target) = reading_fingers(root, (x, y)) {
                     (target, Held::Touch)
                 } else {
-                    let target = pressable(root, (x, y)).or_else(|| scrollable(root, (x, y)))?;
+                    let target = linked(root, (x, y))
+                        .or_else(|| pressable(root, (x, y)))
+                        .or_else(|| scrollable(root, (x, y)))?;
                     let (node, _) = find(root, target, Frame::SURFACE)?;
                     let long = (node.handlers.carries.is_some() || holder(root, target).is_some())
                         .then_some(now + LONG_PRESS);
@@ -584,6 +586,23 @@ pub(crate) fn pressed_within<M>(node: &Node<M>, parent: Frame, at: (f32, f32), t
     }
 }
 
+fn linked<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
+    let id = deepest(root, Frame::SURFACE, at, &|node| {
+        node.handlers.gestures() || node.handlers.link.is_some()
+    })?;
+    let (node, frame) = find(root, id, Frame::SURFACE)?;
+    link_under(node, frame, at).map(|_| id)
+}
+
+fn link_under<M>(node: &Node<M>, frame: Frame, at: (f32, f32)) -> Option<usize> {
+    let (Shown::Label(text), Some((x, y))) = (&node.shown, frame.local(at)) else {
+        return None;
+    };
+    node.handlers.link.as_ref()?;
+    let (left, top) = text.origin(node.place.width, node.place.height, node.layout.align[0])?;
+    text.link_at((x - left, y - top))
+}
+
 fn pressable<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
     deepest(root, Frame::SURFACE, at, &|node| node.handlers.gestures())
 }
@@ -972,7 +991,10 @@ fn ended<M: Clone>(
         }
         Held::Gesture { dragging: true, .. } => dragged(node, press, DragPhase::Ended, told),
         Held::Gesture { done: false, .. } if !cancelled && frame.covers(node, press.at) => {
-            told.extend(node.handlers.press.clone());
+            match (&node.handlers.link, link_under(node, frame, press.at)) {
+                (Some(pressed), Some(link)) => told.push(pressed(link)),
+                _ => told.extend(node.handlers.press.clone()),
+            }
         }
         Held::Gesture { .. } | Held::Lifted(_) | Held::Scroll { .. } => {}
     }
@@ -1082,8 +1104,8 @@ mod tests {
         tree::Node,
         tree::Shown,
         view::{
-            Align, Axis, Drag, DragPhase, Finger, Phase, Touch, View, empty, lazy_grid, overlay,
-            pages, row, scroll,
+            Align, Axis, Drag, DragPhase, Finger, Phase, Touch, View, empty, label, lazy_grid,
+            overlay, pages, row, scroll,
         },
     };
 
@@ -1174,6 +1196,35 @@ mod tests {
             Shown::Scroll(scrolled) => (scrolled.offset, scrolled.glide.is_some()),
             _ => unreachable!("a scroll view"),
         }
+    }
+
+    #[test]
+    fn a_press_on_a_link_tells_the_link_rather_than_the_press_around_it() {
+        let address = 5..24;
+        let mut surface = Surface::new(
+            overlay([label("Read https://example.org")
+                .links(vec![address], |link| Told::Pressed(10 + link as u8))
+                .align(Align::Start, Align::Start)])
+            .on_press(Told::Pressed(1)),
+        );
+        let Shown::Label(text) = &surface.root.children[0].shown else {
+            unreachable!("a label");
+        };
+        let spots = &text.shown().expect("its text set").spots;
+        let middle = |spot: &meridian_text::Spot| {
+            (
+                spot.left.midpoint(spot.right),
+                spot.top.midpoint(spot.bottom),
+            )
+        };
+        let (word, link) = (middle(&spots[1]), middle(&spots[10]));
+        surface.take(&down(word.0, word.1));
+        assert_eq!(surface.take(&UP), [Told::Pressed(1)]);
+        surface.take(&down(link.0, link.1));
+        assert_eq!(surface.take(&UP), [Told::Pressed(10)]);
+        // Past the end of its text, the label is what it is in.
+        surface.take(&down(190.0, link.1));
+        assert_eq!(surface.take(&UP), [Told::Pressed(1)]);
     }
 
     #[test]

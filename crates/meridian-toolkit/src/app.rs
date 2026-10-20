@@ -1291,6 +1291,7 @@ impl Drawn {
                 foreground: style.card.foreground,
                 focus_ring: style.focus_ring(),
                 selection: style.selection(),
+                link: style.accent.color,
             };
             for node in gone.drain(..) {
                 drawing.forget(node);

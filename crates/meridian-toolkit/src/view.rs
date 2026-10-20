@@ -4,6 +4,7 @@
 
 use std::{
     hash::{BuildHasher, Hash},
+    ops::Range,
     path::PathBuf,
     rc::Rc,
 };
@@ -323,6 +324,7 @@ pub(crate) struct Label {
     pub(crate) lines: Option<usize>,
     pub(crate) fitting: Option<f32>,
     pub(crate) widest: Option<f32>,
+    pub(crate) links: Vec<Range<usize>>,
 }
 
 pub(crate) struct Boxed<M> {
@@ -613,6 +615,7 @@ pub(crate) type Pointed<M> = Rc<dyn Fn(Option<(f32, f32)>) -> M>;
 
 pub(crate) struct Handlers<M> {
     pub(crate) press: Option<M>,
+    pub(crate) link: Option<Rc<dyn Fn(usize) -> M>>,
     pub(crate) holds_presses: bool,
     pub(crate) press_within: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) solid: bool,
@@ -647,6 +650,7 @@ impl<M> Default for Handlers<M> {
     fn default() -> Self {
         Self {
             press: None,
+            link: None,
             holds_presses: false,
             press_within: None,
             solid: false,
@@ -759,6 +763,7 @@ pub fn label<M>(text: impl Into<String>) -> View<M> {
         lines: None,
         fitting: None,
         widest: None,
+        links: Vec::new(),
     }))
 }
 
@@ -1728,6 +1733,22 @@ impl<M> View<M> {
             Kind::Label(label) => label.font = font.into(),
             Kind::Entry(entry) => entry.font = font.into(),
             _ => {}
+        }
+        self
+    }
+
+    /// A label's links: the bytes of its text in `ranges` drawn as links,
+    /// a press on one telling what `pressed` makes of its place among them,
+    /// in place of what a press on the view under the label tells.
+    #[must_use]
+    pub fn links(
+        mut self,
+        ranges: Vec<Range<usize>>,
+        pressed: impl Fn(usize) -> M + 'static,
+    ) -> Self {
+        if let Kind::Label(label) = &mut self.kind {
+            label.links = ranges;
+            self.handlers.link = Some(Rc::new(pressed));
         }
         self
     }

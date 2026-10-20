@@ -11,7 +11,7 @@ use meridian_canvas::{
 };
 use meridian_motion::Spring;
 use meridian_style::alpha;
-use meridian_text::{Set, Typesetter};
+use meridian_text::{Set, Spot, Typesetter};
 
 use crate::{
     entry::Field,
@@ -160,6 +160,7 @@ pub(crate) struct Drawing<'a> {
     pub(crate) foreground: Color,
     pub(crate) focus_ring: (Color, f32),
     pub(crate) selection: Color,
+    pub(crate) link: Color,
 }
 
 impl Drawing<'_> {
@@ -834,21 +835,60 @@ impl Drawing<'_> {
     }
 
     fn text(&mut self, text: &tree::Text, place: Place, aligned: Align) -> Vec<NodeData> {
-        let Some(set) = text.shown() else {
+        let (Some(set), Some((x, y))) = (
+            text.shown(),
+            text.origin(place.width, place.height, aligned),
+        ) else {
             return Vec::new();
         };
-        let room = place.width - set.width;
-        let origin = Point {
-            x: match aligned {
-                Align::Start => 0.0,
-                Align::End => room.floor(),
-                Align::Center | Align::Fill => (room / 2.0).floor(),
-                Align::Along(share) => (room * share.clamp(0.0, 1.0)).floor(),
-            },
-            y: ((place.height - set.height) / 2.0).floor(),
-        };
+        let origin = Point { x, y };
         let color = text.label.color.unwrap_or(self.foreground);
-        self.glyphs(set, origin, color)
+        if text.label.links.is_empty() {
+            return self.glyphs(set, origin, color);
+        }
+        let linked: Vec<&Spot> = set
+            .spots
+            .iter()
+            .filter(|spot| {
+                text.label.links.iter().any(|link| {
+                    !spot.text.is_empty()
+                        && link.start <= spot.text.start
+                        && spot.text.end <= link.end
+                })
+            })
+            .collect();
+        let in_link = |glyph: &meridian_text::Glyph| {
+            linked.iter().any(|spot| {
+                (spot.left..spot.right).contains(&glyph.x)
+                    && (spot.top..spot.bottom).contains(&glyph.y)
+            })
+        };
+        let (mut plain, mut links) = (set.clone(), set.clone());
+        for (run, link_run) in plain.runs.iter_mut().zip(&mut links.runs) {
+            run.glyphs.retain(|glyph| !in_link(glyph));
+            link_run.glyphs.retain(|glyph| in_link(glyph));
+        }
+        let mut nodes = self.glyphs(&plain, origin, color);
+        nodes.extend(self.glyphs(&links, origin, self.link));
+        nodes.extend(
+            underlines(&linked)
+                .into_iter()
+                .map(|(left, right, top, size)| {
+                    NodeData::Rectangle(Rectangle {
+                        rect: Rect {
+                            x: x + left,
+                            y: y + top,
+                            width: right - left,
+                            height: size,
+                        },
+                        radii: [0.0; 4],
+                        color: self.link,
+                        bottom: None,
+                        border: None,
+                    })
+                }),
+        );
+        nodes
     }
 
     fn field(&mut self, field: &mut Field, typing: bool, place: Place) -> Vec<NodeData> {
@@ -904,7 +944,7 @@ impl Drawing<'_> {
 
     fn glyphs(&mut self, set: &Set, origin: Point, color: Color) -> Vec<NodeData> {
         let mut nodes = Vec::new();
-        for run in &set.runs {
+        for run in set.runs.iter().filter(|run| !run.glyphs.is_empty()) {
             let Some((path, index)) = self.typesetter.source(&run.font) else {
                 continue;
             };
@@ -931,6 +971,20 @@ impl Drawing<'_> {
         }
         nodes
     }
+}
+
+fn underlines(spots: &[&Spot]) -> Vec<(f32, f32, f32, f32)> {
+    let mut lines: Vec<(f32, f32, f32, f32)> = Vec::new();
+    for spot in spots {
+        let (top, size) = (spot.underline.round(), spot.underline_size.round().max(1.0));
+        match lines.last_mut() {
+            Some(line) if line.2.to_bits() == top.to_bits() && (line.1 - spot.left).abs() < 0.5 => {
+                line.1 = spot.right;
+            }
+            _ => lines.push((spot.left, spot.right, top, size)),
+        }
+    }
+    lines
 }
 
 fn covered((width, height): (u32, u32), place: Place) -> Rect {
@@ -1036,6 +1090,7 @@ fn sent<M>(view: crate::View<M>, width: f32, height: f32) -> (Node<M>, Vec<Edit>
         foreground: [0.0, 0.0, 0.0, 1.0],
         focus_ring: ([0.0, 0.0, 1.0, 0.5], 2.0),
         selection: [0.0, 0.0, 1.0, 0.3],
+        link: [0.0, 0.0, 1.0, 1.0],
     }
     .node(&mut node, None);
     (node, edits)
@@ -1124,6 +1179,7 @@ mod tests {
                 foreground: [0.0, 0.0, 0.0, 1.0],
                 focus_ring: ([0.0, 0.0, 1.0, 0.5], 2.0),
                 selection: [0.0, 0.0, 1.0, 0.3],
+                link: [0.0, 0.0, 1.0, 1.0],
             };
             for node in gone {
                 drawing.forget(node);
@@ -1164,6 +1220,35 @@ mod tests {
         assert_eq!(text.font, FontId(7));
         assert_eq!(text.glyphs.len(), 4);
         assert!(canvas.fonts.0.iter().all(|path| path.is_absolute()));
+    }
+
+    #[test]
+    fn a_label_s_links_are_drawn_in_the_link_colour_underlined() {
+        let more = 5..9;
+        let mut canvas = Canvas::new(label("Read more").links(vec![more], |_| ()));
+        let edits = canvas.draw(None);
+        let nodes: Vec<&NodeData> = edits
+            .iter()
+            .filter_map(|edit| match edit {
+                Edit::Node { node, .. } => Some(node),
+                _ => None,
+            })
+            .collect();
+        let texts: Vec<(usize, Color)> = nodes
+            .iter()
+            .filter_map(|node| match node {
+                NodeData::Text(text) => Some((text.glyphs.len(), text.color)),
+                _ => None,
+            })
+            .collect();
+        let link = [0.0, 0.0, 1.0, 1.0];
+        assert_eq!(texts, [(5, [0.0, 0.0, 0.0, 1.0]), (4, link)]);
+        let underline = nodes.iter().find_map(|node| match node {
+            NodeData::Rectangle(rectangle) if rectangle.color == link => Some(rectangle.rect),
+            _ => None,
+        });
+        let underline = underline.expect("an underline");
+        assert!(underline.x > 0.0 && underline.width > 0.0 && underline.height >= 1.0);
     }
 
     #[test]

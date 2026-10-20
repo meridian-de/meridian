@@ -900,6 +900,32 @@ impl Text {
             .map(|(_, set)| set)
             .or(self.whole.as_ref())
     }
+
+    /// Where its text is drawn from in a place `width` by `height`, put
+    /// along it as `aligned` says.
+    pub(crate) fn origin(&self, width: f32, height: f32, aligned: Align) -> Option<(f32, f32)> {
+        let set = self.shown()?;
+        let room = width - set.width;
+        let x = match aligned {
+            Align::Start => 0.0,
+            Align::End => room.floor(),
+            Align::Center | Align::Fill => (room / 2.0).floor(),
+            Align::Along(share) => (room * share.clamp(0.0, 1.0)).floor(),
+        };
+        Some((x, ((height - set.height) / 2.0).floor()))
+    }
+
+    pub(crate) fn link_at(&self, (x, y): (f32, f32)) -> Option<usize> {
+        let spot = self.shown()?.spots.iter().find(|spot| {
+            !spot.text.is_empty()
+                && (spot.left..spot.right).contains(&x)
+                && (spot.top..spot.bottom).contains(&y)
+        })?;
+        self.label
+            .links
+            .iter()
+            .position(|link| link.start <= spot.text.start && spot.text.end <= link.end)
+    }
 }
 
 #[cfg(test)]
