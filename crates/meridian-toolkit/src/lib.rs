@@ -12,6 +12,7 @@ mod dialog;
 mod display;
 mod draw;
 mod entry;
+mod export;
 mod focus;
 mod image;
 mod input;
@@ -41,6 +42,7 @@ pub use dialog::{
     Answer, alert, color_chooser, color_of, dialog, form_dialog, hex, parse_hex, shade, toast,
 };
 pub use display::{Display, Error};
+pub use export::Exported;
 pub use image::{Dmabuf, Image, Pixels};
 pub use lock::{Locking, SessionLock};
 pub use menu::{MenuItem, PADDING as MENU_PADDING, fitted, menu, menu_at, menu_card, submenu};

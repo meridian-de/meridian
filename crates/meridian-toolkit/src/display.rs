@@ -36,7 +36,9 @@ use wayland_protocols::{
     xdg::{
         activation::v1::client::xdg_activation_v1::XdgActivationV1,
         dialog::v1::client::xdg_wm_dialog_v1::XdgWmDialogV1,
-        foreign::zv2::client::zxdg_importer_v2::ZxdgImporterV2,
+        foreign::zv2::client::{
+            zxdg_exporter_v2::ZxdgExporterV2, zxdg_importer_v2::ZxdgImporterV2,
+        },
         shell::client::xdg_wm_base::{self, XdgWmBase},
     },
 };
@@ -153,6 +155,7 @@ pub(crate) struct Heard {
     pub(crate) activation: Option<XdgActivationV1>,
     pub(crate) importer: Option<ZxdgImporterV2>,
     pub(crate) dialogs: Option<XdgWmDialogV1>,
+    pub(crate) exporter: Option<ZxdgExporterV2>,
     pub(crate) shortcuts_inhibit: Option<ZwpKeyboardShortcutsInhibitManagerV1>,
     pub(crate) pictured: Vec<(ImageId, Option<(u32, u32)>)>,
 }
@@ -199,6 +202,7 @@ impl Display {
         heard.cursor_shapes = globals.bind(&handle, 1..=1, ()).ok();
         heard.activation = globals.bind(&handle, 1..=1, ()).ok();
         heard.importer = globals.bind(&handle, 1..=1, ()).ok();
+        heard.exporter = globals.bind(&handle, 1..=1, ()).ok();
         heard.dialogs = globals.bind(&handle, 1..=1, ()).ok();
         heard.shortcuts_inhibit = globals.bind(&handle, 1..=1, ()).ok();
         globals.contents().with_list(|listed| {
@@ -656,6 +660,7 @@ wayland_client::delegate_noop!(Heard: ignore WpCursorShapeManagerV1);
 wayland_client::delegate_noop!(Heard: ignore WpCursorShapeDeviceV1);
 wayland_client::delegate_noop!(Heard: ignore XdgActivationV1);
 wayland_client::delegate_noop!(Heard: ignore ZxdgImporterV2);
+wayland_client::delegate_noop!(Heard: ignore ZxdgExporterV2);
 wayland_client::delegate_noop!(Heard: ignore XdgWmDialogV1);
 wayland_client::delegate_noop!(Heard: ignore ZwpKeyboardShortcutsInhibitManagerV1);
 

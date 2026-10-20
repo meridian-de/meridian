@@ -1,0 +1,61 @@
+//! Windows handed to other programs by a handle, for them to put their
+//! own dialogs over.
+
+use wayland_client::{Connection, Dispatch, QueueHandle, protocol::wl_surface::WlSurface};
+use wayland_protocols::xdg::foreign::zv2::client::zxdg_exported_v2::{self, ZxdgExportedV2};
+
+use crate::display::Display;
+
+/// A window handed out, by its handle while this is kept.
+pub struct Exported {
+    exported: ZxdgExportedV2,
+    handle: String,
+}
+
+impl Exported {
+    pub fn handle(&self) -> &str {
+        &self.handle
+    }
+}
+
+impl Drop for Exported {
+    fn drop(&mut self) {
+        self.exported.destroy();
+    }
+}
+
+impl Display {
+    /// The window of `surface` handed out; none when the compositor hands
+    /// out no windows.
+    pub fn export(&self, surface: &WlSurface) -> Option<Exported> {
+        let foreign = self.shared().heard.borrow().exporter.clone()?;
+        let mut queue = self.connection().new_event_queue::<Handed>();
+        let exported = foreign.export_toplevel(surface, &queue.handle(), ());
+        let mut handed = Handed(None);
+        while handed.0.is_none() {
+            if let Err(error) = queue.blocking_dispatch(&mut handed) {
+                tracing::warn!("the compositor handed out no window: {error}");
+                exported.destroy();
+                return None;
+            }
+        }
+        handed.0.map(|handle| Exported { exported, handle })
+    }
+}
+
+struct Handed(Option<String>);
+
+impl Dispatch<ZxdgExportedV2, ()> for Handed {
+    fn event(
+        handed: &mut Self,
+        _: &ZxdgExportedV2,
+        event: zxdg_exported_v2::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zxdg_exported_v2::Event::Handle { handle } = event {
+            handed.0 = Some(handle);
+        }
+    }
+}
