@@ -129,6 +129,7 @@ pub struct Applets {
     settled: u64,
     settling: Option<Timer>,
     monitors: Rc<[gio::FileMonitor]>,
+    shown: bool,
     open: Option<Open>,
     lane: Option<Lane>,
     zones: Option<Rc<[String]>>,
@@ -146,7 +147,7 @@ impl Applets {
         panel: Option<gio::Settings>,
         dock: Option<gio::Settings>,
     ) -> Self {
-        let applets = Self {
+        Self {
             owner,
             sender: sender.clone(),
             panel,
@@ -156,6 +157,7 @@ impl Applets {
             settled: 0,
             settling: None,
             monitors: Rc::from([]),
+            shown: false,
             open: None,
             lane: None,
             zones: None,
@@ -164,10 +166,21 @@ impl Applets {
             groups: Vec::new(),
             scrolled: 0.0,
             dragging: None,
-        };
-        applets.look();
-        applets.watch();
-        applets
+        }
+    }
+
+    /// Hears that its page shows, or no longer does: the folders are
+    /// watched only while it does, and looked in again as it comes back.
+    pub fn showing(&mut self, shown: bool) {
+        if std::mem::replace(&mut self.shown, shown) == shown {
+            return;
+        }
+        if shown {
+            self.look();
+            self.watch();
+        } else {
+            self.monitors = Rc::from([]);
+        }
     }
 
     fn told(&self, message: Message) -> Shown {
@@ -537,10 +550,13 @@ impl Applets {
                 if *settled == self.settled {
                     self.settling = None;
                     self.look();
-                    self.watch();
+                    if self.shown {
+                        self.watch();
+                    }
                 }
             }
-            Message::Watch(monitors) => self.monitors = Rc::clone(monitors),
+            Message::Watch(monitors) if self.shown => self.monitors = Rc::clone(monitors),
+            Message::Watch(_) => {}
             Message::Pick(lane) => {
                 self.lane = *lane;
                 self.open = Some(Open::Picker);

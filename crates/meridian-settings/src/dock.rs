@@ -87,6 +87,10 @@ impl Dock {
 }
 
 impl Page for Dock {
+    fn showing(&mut self, shown: bool) {
+        self.applets.showing(shown);
+    }
+
     fn update(&mut self, ui: &Ui, message: &Shown) {
         self.applets.update(ui, message);
     }

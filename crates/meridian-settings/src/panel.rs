@@ -50,6 +50,10 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
 }
 
 impl Page for Panel {
+    fn showing(&mut self, shown: bool) {
+        self.applets.showing(shown);
+    }
+
     fn update(&mut self, ui: &Ui, message: &Shown) {
         self.applets.update(ui, message);
         if let Some(sources) = &mut self.sources {
