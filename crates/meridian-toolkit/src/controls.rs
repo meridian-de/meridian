@@ -2,9 +2,12 @@
 //! component makes its cards and buttons of, so that none paints its own.
 
 use meridian_canvas::{Contrast, Point};
-use meridian_style::{Shadow, Style, Tier};
+use meridian_motion::Spring;
+use meridian_style::{Card, Shadow, Style, Tier};
 
-use crate::view::{Align, BoxShadow, Glass, Paint, View, empty, overlay};
+use crate::view::{
+    Align, BoxShadow, Glass, HEADING_FONT, Paint, Sides, View, column, empty, label, overlay,
+};
 
 const RADIO: f32 = 20.0;
 const RADIO_DOT: f32 = 8.0;
@@ -27,6 +30,91 @@ pub fn radio<M>(style: &Style, chosen: bool) -> View<M> {
             .foreground(style.accent.foreground)
     } else {
         disc.border(2.0, Paint::Current(RADIO_RING))
+    }
+}
+
+const CARD_BUTTON: f32 = 46.0;
+
+/// A button along the bottom of a card, its words bold on a pill filled
+/// as a control, set into the card's glass when `on_glass`.
+pub fn card_button<M>(style: &Style, text: impl Into<String>, on_glass: bool) -> View<M> {
+    overlay([label(text).font(HEADING_FONT).ellipsize().margin(Sides {
+        top: 5.0,
+        right: 10.0,
+        bottom: 5.0,
+        left: 10.0,
+    })])
+    .least(0.0, CARD_BUTTON)
+    .radius(CARD_BUTTON / 2.0)
+    .control(style, on_glass)
+}
+
+const KNOB: f32 = 20.0;
+const KNOB_INSET: f32 = 3.0;
+const LIST_RADIUS: f32 = 12.0;
+
+/// On or off: a knob at one end of its track, in the accent while on,
+/// sliding to the other end on [`Spring::SWIFT`] as it flips.
+pub fn switch<M>(style: &Style, on: bool) -> View<M> {
+    let knob = empty()
+        .least(KNOB, KNOB)
+        .radius(KNOB / 2.0)
+        .fill(style.knob())
+        .box_shadow(BoxShadow {
+            offset: Point { x: 0.0, y: 2.0 },
+            blur: 4.0,
+            spread: 0.0,
+            color: [0.0, 0.0, 0.024, 0.2],
+            inset: false,
+        })
+        .margin(Sides::all(KNOB_INSET))
+        .align(if on { Align::End } else { Align::Start }, Align::Center)
+        .animate(Spring::SWIFT);
+    let track = overlay([knob])
+        .radius(KNOB / 2.0 + KNOB_INSET)
+        .least(2.0 * (KNOB + KNOB_INSET), KNOB + 2.0 * KNOB_INSET)
+        .align(Align::Center, Align::Center);
+    if on {
+        track
+            .fill(style.accent.background)
+            .foreground(style.accent.foreground)
+    } else {
+        track
+            .fill(Paint::Current(0.15))
+            .hovered_fill(Paint::Current(0.2))
+            .pressed_fill(Paint::Current(0.25))
+    }
+}
+
+/// `rows` boxed together, a line between each, `radius` round, or as
+/// round as most lists for none: set into the glass of the part they are
+/// on when `on_glass` and the style has glass, else a card of their own.
+pub fn boxed_list<M>(
+    style: &Style,
+    on_glass: bool,
+    radius: Option<f32>,
+    rows: impl IntoIterator<Item = View<M>>,
+) -> View<M> {
+    let radius = radius.unwrap_or(LIST_RADIUS);
+    let rows: Vec<_> = rows.into_iter().collect();
+    let bottom_row = rows.len().saturating_sub(1);
+    let mut boxed = Vec::new();
+    for (at, row) in rows.into_iter().enumerate() {
+        if at > 0 {
+            boxed.push(empty().least(0.0, 1.0).fill(style.list.separator));
+        }
+        // Each row's corners as the list's, for its focus ring.
+        let top = if at == 0 { radius } else { 0.0 };
+        let bottom = if at == bottom_row { radius } else { 0.0 };
+        boxed.push(row.radii([top, top, bottom, bottom]));
+    }
+    let list = column(boxed).radius(radius).clip();
+    if on_glass && style.glass {
+        list.set_in(style, true, style.controls(true).fill)
+    } else {
+        list.fill(style.list.background)
+            .foreground(style.list.foreground)
+            .box_shadow(cast(style.list.shadow))
     }
 }
 
@@ -58,6 +146,18 @@ impl<M> View<M> {
     /// drawn in. Its corners are its own.
     #[must_use]
     pub fn part(self, style: &Style, tier: Tier) -> Self {
+        self.part_or(style, tier, style.card)
+    }
+
+    /// A dialog over everything: glass and shadowed as [`Tier::Dialog`]
+    /// parts are, and in the dialog's colors where the style has no
+    /// glass.
+    #[must_use]
+    pub fn dialog(self, style: &Style) -> Self {
+        self.part_or(style, Tier::Dialog, style.dialog)
+    }
+
+    fn part_or(self, style: &Style, tier: Tier, plain: Card) -> Self {
         let depth = match tier {
             Tier::Bar => Some(style.shadows.bar),
             Tier::Card => Some(style.shadows.card),
@@ -79,9 +179,9 @@ impl<M> View<M> {
             self.fill(style.backdrop.background)
                 .foreground(style.card.foreground)
         } else {
-            self.fill(style.card.background)
-                .foreground(style.card.foreground)
-                .border(1.0, style.card.rim)
+            self.fill(plain.background)
+                .foreground(plain.foreground)
+                .border(1.0, plain.rim)
         };
         match depth {
             Some(depth) => part.box_shadow(cast(depth)),
@@ -214,6 +314,13 @@ mod tests {
         let fill = fill.expect("a fill");
         assert_eq!(fill.color, plain.card.background);
         assert_eq!(fill.border.map(|border| border.color), Some(plain.card.rim));
+
+        let edits = drawn_edits(empty::<()>().dialog(&plain), 100.0, 40.0);
+        let fill = self::nodes(&edits).into_iter().find_map(|node| match node {
+            NodeData::Rectangle(rectangle) => Some(rectangle),
+            _ => None,
+        });
+        assert_eq!(fill.map(|fill| fill.color), Some(plain.dialog.background));
     }
 
     #[test]
@@ -274,5 +381,81 @@ mod tests {
         let border = ring.border.expect("a ring");
         assert_eq!(border.width, 2.0);
         assert_eq!(border.color[3], 0.15);
+    }
+
+    #[test]
+    fn a_switch_on_is_in_the_accent_with_its_knob_at_the_far_end() {
+        let dark = style(false);
+        let drawn = |on| drawn_edits(super::switch::<()>(&dark, on), 46.0, 26.0);
+        let rectangles = |edits: &[Edit]| {
+            nodes(edits)
+                .into_iter()
+                .filter_map(|node| match node {
+                    NodeData::Rectangle(rectangle) => Some(*rectangle),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let knob_at = |edits: &[Edit]| {
+            nodes(edits)
+                .into_iter()
+                .filter_map(|node| match node {
+                    NodeData::Group(group) => Some(group.translation.x),
+                    _ => None,
+                })
+                .fold(0.0, f32::max)
+        };
+        let on = drawn(true);
+        assert_eq!(rectangles(&on)[0].color, dark.accent.background);
+        assert_eq!(rectangles(&on)[1].color, dark.knob());
+        assert_eq!(knob_at(&on), 23.0);
+        let off = drawn(false);
+        assert_eq!(rectangles(&off)[0].color[3], 0.15);
+        assert_eq!(knob_at(&off), 3.0);
+    }
+
+    #[test]
+    fn a_boxed_list_parts_its_rows_with_lines_and_rounds_only_its_ends() {
+        let dark = style(false);
+        let rows = (0..3).map(|_| empty::<()>().least(0.0, 50.0));
+        let edits = drawn_edits(super::boxed_list(&dark, false, None, rows), 300.0, 152.0);
+        let rectangles: Vec<_> = nodes(&edits)
+            .into_iter()
+            .filter_map(|node| match node {
+                NodeData::Rectangle(rectangle) => Some(*rectangle),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rectangles[0].color, dark.list.background);
+        let lines = rectangles
+            .iter()
+            .filter(|rectangle| rectangle.color == dark.list.separator)
+            .count();
+        assert_eq!(lines, 2);
+        assert!(
+            nodes(&edits)
+                .iter()
+                .any(|node| matches!(node, NodeData::Shadow(_)))
+        );
+        let node = crate::draw::drawn(
+            super::boxed_list(
+                &dark,
+                false,
+                Some(20.0),
+                (0..3).map(|_| empty::<()>().least(0.0, 50.0)),
+            ),
+            300.0,
+            152.0,
+        );
+        let radii: Vec<_> = node
+            .children
+            .iter()
+            .step_by(2)
+            .map(|row| row.look.radii)
+            .collect();
+        assert_eq!(
+            radii,
+            [[20.0, 20.0, 0.0, 0.0], [0.0; 4], [0.0, 0.0, 20.0, 20.0]]
+        );
     }
 }

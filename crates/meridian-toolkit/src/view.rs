@@ -472,6 +472,12 @@ pub struct View<M> {
 
 /// The font views' text is set in when none is given.
 pub const DEFAULT_FONT: &str = "Adwaita Sans 11";
+/// What heads a part, as a name under a picture.
+pub const HEADING_FONT: &str = "Adwaita Sans Bold 11";
+/// A dialog's title.
+pub const TITLE_FONT: &str = "Adwaita Sans ExtraBold 15";
+/// What goes smaller over or under what matters more.
+pub const SMALL_FONT: &str = "Adwaita Sans 9";
 
 fn view<M>(kind: Kind<M>) -> View<M> {
     View {

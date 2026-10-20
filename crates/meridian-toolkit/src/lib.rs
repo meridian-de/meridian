@@ -15,6 +15,7 @@ mod lock;
 mod outputs;
 mod picture;
 mod protocol;
+mod rows;
 mod seat;
 mod surface;
 mod text_input;
@@ -23,7 +24,7 @@ mod view;
 
 pub use app::{App, Component, Sender, Surface, Timer, layer, lock_surface};
 pub use avatar::avatar;
-pub use controls::radio;
+pub use controls::{boxed_list, card_button, radio, switch};
 pub use display::{Display, Error};
 pub use lock::{Locking, SessionLock};
 pub use meridian_canvas as canvas;
@@ -31,10 +32,11 @@ pub use meridian_motion::Spring;
 pub use meridian_style as style;
 pub use outputs::Output;
 pub use picture::KeptPicture;
+pub use rows::{combo_row, entry_row, suffix, switch_row};
 pub use surface::{Anchor, KeyboardInteractivity, Layer, LayerOptions, LayerSurface};
 pub use view::{
-    Align, Axis, BoxShadow, DEFAULT_FONT, Drag, DragPhase, Fill, Finger, Glass, Key, Keystroke,
-    Keysym, Modifiers, Paint, Phase, Placed, Secret, Side, Sides, Touch, View, column, empty,
-    entry, grid, icon, label, lazy_grid, overlay, picture, row, scroll, secret_entry, spinner,
-    stack,
+    Align, Axis, BoxShadow, DEFAULT_FONT, Drag, DragPhase, Fill, Finger, Glass, HEADING_FONT, Key,
+    Keystroke, Keysym, Modifiers, Paint, Phase, Placed, SMALL_FONT, Secret, Side, Sides,
+    TITLE_FONT, Touch, View, column, empty, entry, grid, icon, label, lazy_grid, overlay, picture,
+    row, scroll, secret_entry, spinner, stack,
 };
