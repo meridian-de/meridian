@@ -304,7 +304,7 @@ pub fn toast<M: Clone>(text: impl Into<String>, dismissed: M) -> View<M> {
         .pressed_fill(Paint::Current(0.3))
         .on_press(dismissed)
         .key("close");
-    overlay([row([
+    let toast = overlay([row([
         label(text)
             .wrap()
             .align(Align::Start, Align::Center)
@@ -333,14 +333,23 @@ pub fn toast<M: Clone>(text: impl Into<String>, dismissed: M) -> View<M> {
         spread: 1.0,
         color: [0.0, 0.0, 0.024, 0.07],
         inset: false,
-    })
-    .align(Align::Center, Align::End)
-    .margin(Sides {
-        top: TOAST_SIDES,
-        right: TOAST_SIDES,
-        bottom: TOAST_BOTTOM,
-        left: TOAST_SIDES,
-    })
+    });
+    overlay([toast])
+        .radius(TOAST / 2.0)
+        .box_shadow(BoxShadow {
+            offset: Point { x: 0.0, y: 2.0 },
+            blur: 6.0,
+            spread: 2.0,
+            color: [0.0, 0.0, 0.024, 0.03],
+            inset: false,
+        })
+        .align(Align::Center, Align::End)
+        .margin(Sides {
+            top: TOAST_SIDES,
+            right: TOAST_SIDES,
+            bottom: TOAST_BOTTOM,
+            left: TOAST_SIDES,
+        })
 }
 
 /// `color` as `#rrggbb`.
