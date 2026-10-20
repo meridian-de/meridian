@@ -87,7 +87,7 @@ const SLOT_STEP: i32 = 28 + 4;
 
 struct Settings {
     session: Session,
-    _app: Client,
+    app: Client,
     window: WindowId,
     beside: WindowId,
     _beside: Window,
@@ -114,7 +114,7 @@ impl Settings {
         compositor.settle();
         Self {
             session,
-            _app: app,
+            app,
             window,
             beside,
             _beside: beside_window,
@@ -4434,6 +4434,23 @@ esac
     fn visible_while_open() {
         let page = open(super::Page::Bluetooth);
         wait_set(&page.bluetooth, ADAPTER, "Discoverable", &true.to_variant());
+    }
+
+    #[test]
+    fn hidden_again_as_the_window_closes() {
+        let mut page = open(super::Page::Bluetooth);
+        wait_set(&page.bluetooth, ADAPTER, "Discoverable", &true.to_variant());
+        page.settings
+            .session
+            .compositor()
+            .close(page.settings.window);
+        assert!(page.settings.app.wait().success());
+        wait_set(
+            &page.bluetooth,
+            ADAPTER,
+            "Discoverable",
+            &false.to_variant(),
+        );
     }
 
     #[test]

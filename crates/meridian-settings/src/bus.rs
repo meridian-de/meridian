@@ -56,7 +56,13 @@ pub fn object_path(path: &str) -> ObjectPath {
         .unwrap_or_else(|_| ObjectPath::try_from("/".to_owned()).expect("the root"))
 }
 
-/// Calls a method, saying so when the service refuses.
+/// Calls a method, saying so when the service refuses. It is sent at
+/// once, so that one called as the app quits still goes, once [`flush`]
+/// is run.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "callers hand over the parameters they build"
+)]
 pub fn call(
     connection: &gio::DBusConnection,
     service: &'static str,
@@ -65,29 +71,34 @@ pub fn call(
     method: &str,
     parameters: Option<glib::Variant>,
 ) {
-    let (connection, path, interface, method) = (
-        connection.clone(),
-        path.to_owned(),
-        interface.to_owned(),
-        method.to_owned(),
+    let refused = method.to_owned();
+    connection.call(
+        Some(service),
+        path,
+        interface,
+        method,
+        parameters.as_ref(),
+        None,
+        gio::DBusCallFlags::NONE,
+        -1,
+        None::<&gio::Cancellable>,
+        move |reply| {
+            if let Err(error) = reply {
+                tracing::warn!("{service} refused {refused}: {error}");
+            }
+        },
     );
-    glib::spawn_future_local(async move {
-        if let Err(error) = connection
-            .call_future(
-                Some(service),
-                &path,
-                &interface,
-                &method,
-                parameters.as_ref(),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-            )
-            .await
+}
+
+/// Writes out what was called on the buses, for the app to quit.
+pub fn flush() {
+    for bus in [gio::BusType::System, gio::BusType::Session] {
+        if let Ok(connection) = gio::bus_get_sync(bus, gio::Cancellable::NONE)
+            && let Err(error) = connection.flush_sync(gio::Cancellable::NONE)
         {
-            tracing::warn!("{service} refused {method}: {error}");
+            tracing::warn!("cannot write out what was called on the bus: {error}");
         }
-    });
+    }
 }
 
 pub fn set_property(

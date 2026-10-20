@@ -84,7 +84,10 @@ fn main() -> glib::ExitCode {
         }
         glib::ExitCode::SUCCESS
     });
-    application.run()
+    let ran = application.run();
+    // As the window closes, Bluetooth is told to stop looking around.
+    bus::flush();
+    ran
 }
 
 fn set_wallpaper(
