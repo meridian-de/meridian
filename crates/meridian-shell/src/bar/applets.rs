@@ -27,7 +27,7 @@ const ICON_SIDES: f32 = 6.0;
 const PROGRAM_SIDES: f32 = 10.0;
 const LAYOUT_SIDES: f32 = 8.0;
 const NOW_PLAYING_SIDES: f32 = 2.0;
-const ICON: f32 = 16.0;
+pub(super) const ICON: f32 = 16.0;
 /// Between the focused window's icon and its name, and how wide the name
 /// gets before it is cut short.
 const WINDOW_SPACING: f32 = 6.0;
@@ -35,7 +35,7 @@ const WINDOW_NAME_WIDEST: f32 = 400.0;
 /// A keyboard layout's short name, two letters wide whatever the
 /// language, so that switching moves nothing beside it.
 const LAYOUT_WIDTH: f32 = 20.0;
-const MENU_GAP: f32 = 8.0;
+pub(super) const MENU_GAP: f32 = 8.0;
 const PRIVACY_ICON: f32 = 14.0;
 const PRIVACY_SPACING: f32 = 6.0;
 const PRIVACY_MARGIN: Sides = Sides {
@@ -227,8 +227,9 @@ impl Bars {
                 let card = program::applet_card(style, playback.card(style));
                 self.opening(spot, button(pill, NOW_PLAYING_SIDES), card)
             }
-            // The tray and the Control Center come with their cards.
-            "tray" | "control-center" => return None,
+            "tray" => self.tray_view(style, on_glass, spot)?,
+            // The Control Center comes with its card.
+            "control-center" => return None,
             _ => self.program_view(style, on_glass, spot)?,
         };
         Some(shown)
@@ -242,23 +243,15 @@ impl Bars {
         content: View<Message>,
         sides: f32,
     ) -> View<Message> {
-        let open = self.open.as_ref() == Some(spot);
-        overlay([content
-            .margin(Sides {
-                top: 0.0,
-                right: sides,
-                bottom: 0.0,
-                left: sides,
-            })
-            .align(Align::Center, Align::Center)])
-        .least(0.0, BUTTON)
-        .radius(BUTTON / 2.0)
-        .bar_control(style, on_glass, open)
-        .focusable(false)
+        bar_button(
+            style,
+            on_glass,
+            content,
+            sides,
+            self.open.as_ref() == Some(spot),
+        )
         .on_press(Message::Pressed(spot.output.clone(), spot.instance.clone()))
         .on_middle_press(Message::Middle(spot.output.clone(), spot.instance.clone()))
-        .margin(BUTTON_MARGIN)
-        .align(Align::Start, Align::Center)
     }
 
     fn opening(&self, spot: &Spot, button: View<Message>, card: View<Message>) -> View<Message> {
@@ -556,6 +549,29 @@ impl Bars {
             Choice::StopRecording => self.shell.screenshots.stop_recording(),
         }
     }
+}
+
+pub(super) fn bar_button(
+    style: &Style,
+    on_glass: bool,
+    content: View<Message>,
+    sides: f32,
+    open: bool,
+) -> View<Message> {
+    overlay([content
+        .margin(Sides {
+            top: 0.0,
+            right: sides,
+            bottom: 0.0,
+            left: sides,
+        })
+        .align(Align::Center, Align::Center)])
+    .least(0.0, BUTTON)
+    .radius(BUTTON / 2.0)
+    .bar_control(style, on_glass, open)
+    .focusable(false)
+    .margin(BUTTON_MARGIN)
+    .align(Align::Start, Align::Center)
 }
 
 fn toggled(style: &Style, button: View<Message>, on: bool) -> View<Message> {

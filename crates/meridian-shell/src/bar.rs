@@ -12,6 +12,7 @@ pub(crate) mod dots;
 pub(crate) mod events;
 mod look;
 mod privacy;
+mod tray;
 
 use std::{collections::HashMap, rc::Rc};
 
@@ -28,6 +29,7 @@ use self::{
     applets::{Choice, Layouts},
     calendar::Calendar,
     privacy::Privacy,
+    tray::Tray,
 };
 use crate::{
     Shell, apps, monitor, motion, now_playing,
@@ -233,6 +235,7 @@ enum Message {
     Today,
     Choose(i32),
     EventsRead(Vec<events::Event>),
+    Tray(tray::Event),
     Action(String, bool),
 }
 
@@ -267,12 +270,14 @@ struct Bars {
     playback: Option<now_playing::Playback<Message>>,
     programs: HashMap<String, program::Applet<Message>>,
     calendar: Calendar,
+    tray: Tray,
 }
 
 impl Bars {
     fn new(sender: Sender<Message>, shell: &Rc<Shell>, application: &adw::Application) -> Self {
         sender.send(Message::Settings);
         sender.send(Message::Tick);
+        let tray = Tray::new(&sender);
         Self {
             sender,
             shell: Rc::clone(shell),
@@ -298,6 +303,7 @@ impl Bars {
             playback: None,
             programs: HashMap::new(),
             calendar: Calendar::default(),
+            tray,
         }
     }
 
@@ -542,6 +548,7 @@ impl Bars {
         let Some(open) = self.open.take() else {
             return;
         };
+        self.tray.closed();
         if self.looks.contains_key(&open.instance)
             && let Some(playback) = self.playback.as_mut()
         {
@@ -728,6 +735,7 @@ impl Component for Bars {
             Message::Today => self.show_today(),
             Message::Choose(index) => self.choose(index),
             Message::EventsRead(events) => self.events_read(events),
+            Message::Tray(event) => self.tray_heard(event),
             Message::Action(name, confirmed) => self.run_action(&name, confirmed),
         }
     }
