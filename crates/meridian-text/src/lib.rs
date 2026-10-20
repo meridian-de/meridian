@@ -239,12 +239,52 @@ pub struct Glyph {
     pub y: f32,
 }
 
-/// Text set: how much room it takes, in logical pixels, and its glyphs.
+/// Text set: how much room it takes, in logical pixels, its glyphs, and
+/// where each cluster of them is.
 #[derive(Debug, Clone, Default)]
 pub struct Set {
     pub width: f32,
     pub height: f32,
     pub runs: Vec<Run>,
+    pub spots: Vec<Spot>,
+}
+
+/// Where a cluster of glyphs is drawn, in logical pixels from the top left
+/// of the text, and the bytes of the text set it stands for: none, at the
+/// cut, for an ellipsis put in. Its underline is where its font has one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spot {
+    pub text: Range<usize>,
+    pub left: f32,
+    pub right: f32,
+    pub top: f32,
+    pub bottom: f32,
+    pub underline: f32,
+    pub underline_size: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Kept {
+    Whole,
+    Start(usize),
+    Ends(usize, usize),
+}
+
+impl Kept {
+    fn of(self, range: Range<usize>, at: usize) -> Range<usize> {
+        let line = match self {
+            Self::Whole => range,
+            Self::Start(kept) if range.start >= kept => kept..kept,
+            Self::Start(kept) => range.start..range.end.min(kept),
+            Self::Ends(start, _) if range.start < start => range.start..range.end.min(start),
+            Self::Ends(start, _) if range.start < start + ELLIPSIS.len() => start..start,
+            Self::Ends(start, end) => {
+                let shift = end - (start + ELLIPSIS.len());
+                range.start + shift..range.end + shift
+            }
+        };
+        at + line.start..at + line.end
+    }
 }
 
 /// Sets text in the session's fonts, found through its font
@@ -277,12 +317,14 @@ impl Typesetter {
     /// line wider than `width` is cut at the end and ends in an ellipsis.
     pub fn set(&mut self, text: &str, font: &Font, width: Option<f32>) -> Set {
         let mut set = Set::default();
+        let mut at = 0;
         for line in text.split('\n') {
-            let laid = match width {
+            let (laid, kept) = match width {
                 Some(width) => self.fitted(line, font, width, false),
-                None => self.lay_out(line, font, None),
+                None => (self.lay_out(line, font, None), Kept::Whole),
             };
-            set.add(&laid);
+            set.add(&laid, kept, at);
+            at += line.len() + 1;
         }
         set
     }
@@ -293,9 +335,11 @@ impl Typesetter {
     /// extension.
     pub fn set_cut_in_middle(&mut self, text: &str, font: &Font, width: f32) -> Set {
         let mut set = Set::default();
+        let mut at = 0;
         for line in text.split('\n') {
-            let laid = self.fitted_in_middle(line, font, width);
-            set.add(&laid);
+            let (laid, kept) = self.fitted_in_middle(line, font, width);
+            set.add(&laid, kept, at);
+            at += line.len() + 1;
         }
         set
     }
@@ -323,6 +367,7 @@ impl Typesetter {
         };
         let mut set = Set::default();
         let mut left = lines.unwrap_or(usize::MAX);
+        let mut at = 0;
         let mut paragraphs = text.split('\n').peekable();
         while let Some(paragraph) = paragraphs.next() {
             let mut laid = self.lay_out(paragraph, font, Some(width));
@@ -332,14 +377,17 @@ impl Typesetter {
             let more = paragraphs.peek().is_some();
             if laid.len() < left || (laid.len() == left && !more) {
                 left -= laid.len();
-                set.add(&laid);
+                set.add(&laid, Kept::Whole, at);
+                at += paragraph.len() + 1;
                 continue;
             }
             let kept = left.saturating_sub(1);
-            set.add_lines(laid.lines().take(kept));
+            set.add_lines(laid.lines().take(kept), at);
             if let Some(last) = laid.get(kept) {
-                let cut = self.fitted(paragraph[last.text_range()].trim_end(), font, width, true);
-                set.add(&cut);
+                let range = last.text_range();
+                let (cut, cut_kept) =
+                    self.fitted(paragraph[range.clone()].trim_end(), font, width, true);
+                set.add(&cut, cut_kept, at + range.start);
             }
             break;
         }
@@ -350,7 +398,7 @@ impl Typesetter {
     pub fn editable(&mut self, text: &str, font: &Font) -> Editable {
         let layout = self.lay_out(text, font, None);
         let mut set = Set::default();
-        set.add(&layout);
+        set.add(&layout, Kept::Whole, 0);
         // An empty line is as tall as one with text in it.
         if text.is_empty() {
             set.height = self.lay_out(" ", font, None).height();
@@ -366,7 +414,7 @@ impl Typesetter {
     /// all of `text`.
     pub fn draws(&mut self, text: &str, font: &Font) -> bool {
         let mut set = Set::default();
-        set.add(&self.lay_out(text, font, None));
+        set.add(&self.lay_out(text, font, None), Kept::Whole, 0);
         let mut glyphs = set.runs.iter().flat_map(|run| &run.glyphs).peekable();
         glyphs.peek().is_some() && glyphs.all(|glyph| glyph.id != 0)
     }
@@ -383,10 +431,10 @@ impl Typesetter {
             .fold(0.0, f32::max)
     }
 
-    fn fitted(&mut self, line: &str, font: &Font, width: f32, more: bool) -> Layout<()> {
+    fn fitted(&mut self, line: &str, font: &Font, width: f32, more: bool) -> (Layout<()>, Kept) {
         let whole = self.lay_out(line, font, None);
         if !more && whole.width() <= width {
-            return whole;
+            return (whole, Kept::Whole);
         }
         let mut cuts: Vec<usize> = whole
             .lines()
@@ -404,15 +452,19 @@ impl Typesetter {
         cuts.sort_unstable();
         cuts.dedup();
         let cut = |typesetter: &mut Self, at: usize| {
-            let kept = format!("{}{ELLIPSIS}", line[..at].trim_end());
-            typesetter.lay_out(&kept, font, None)
+            let start = line[..at].trim_end();
+            let kept = format!("{start}{ELLIPSIS}");
+            (
+                typesetter.lay_out(&kept, font, None),
+                Kept::Start(start.len()),
+            )
         };
         // The longest cut that fits, found by halving: a longer cut is
         // never narrower.
         let (mut fits, mut over) = (0, cuts.len());
         while fits < over {
             let middle = (fits + over).div_ceil(2);
-            if cut(self, cuts[middle - 1]).width() <= width {
+            if cut(self, cuts[middle - 1]).0.width() <= width {
                 fits = middle;
             } else {
                 over = middle - 1;
@@ -421,10 +473,10 @@ impl Typesetter {
         cut(self, if fits == 0 { 0 } else { cuts[fits - 1] })
     }
 
-    fn fitted_in_middle(&mut self, line: &str, font: &Font, width: f32) -> Layout<()> {
+    fn fitted_in_middle(&mut self, line: &str, font: &Font, width: f32) -> (Layout<()>, Kept) {
         let whole = self.lay_out(line, font, None);
         if whole.width() <= width {
-            return whole;
+            return (whole, Kept::Whole);
         }
         let mut bounds: Vec<usize> = whole
             .lines()
@@ -441,19 +493,19 @@ impl Typesetter {
         let clusters = bounds.len() - 1;
         let cut = |typesetter: &mut Self, kept: usize| {
             let (start, end) = (bounds[kept.div_ceil(2)], bounds[clusters - kept / 2]);
-            let kept = format!(
-                "{}{ELLIPSIS}{}",
-                line[..start].trim_end(),
-                line[end..].trim_start()
-            );
-            typesetter.lay_out(&kept, font, None)
+            let (start, end) = (line[..start].trim_end(), line[end..].trim_start());
+            let kept = format!("{start}{ELLIPSIS}{end}");
+            (
+                typesetter.lay_out(&kept, font, None),
+                Kept::Ends(start.len(), line.len() - end.len()),
+            )
         };
         // The most clusters kept that fit, found by halving: keeping more
         // is never narrower.
         let (mut fits, mut over) = (0, clusters - 1);
         while fits < over {
             let middle = (fits + over).div_ceil(2);
-            if cut(self, middle).width() <= width {
+            if cut(self, middle).0.width() <= width {
                 fits = middle;
             } else {
                 over = middle - 1;
@@ -662,49 +714,65 @@ fn file_size(path: &Path) -> Option<u64> {
 }
 
 impl Set {
-    fn add(&mut self, laid: &Layout<()>) {
+    fn add(&mut self, laid: &Layout<()>, kept: Kept, at: usize) {
         self.width = self.width.max(laid.width());
-        runs(laid.lines(), self.height, &mut self.runs);
+        self.runs(laid.lines(), kept, at);
         self.height += laid.height();
     }
 
-    fn add_lines<'a>(&mut self, lines: impl Iterator<Item = Line<'a, ()>> + Clone) {
+    fn add_lines<'a>(&mut self, lines: impl Iterator<Item = Line<'a, ()>> + Clone, at: usize) {
         for line in lines.clone() {
             let metrics = line.metrics();
             self.width = self.width.max(metrics.advance - metrics.hanging_advance);
         }
-        let top = self.height;
-        runs(lines.clone(), top, &mut self.runs);
+        self.runs(lines.clone(), Kept::Whole, at);
         self.height += lines
             .last()
             .map_or(0.0, |line| line.metrics().block_max_coord);
     }
-}
 
-fn runs<'a>(lines: impl Iterator<Item = Line<'a, ()>>, top: f32, into: &mut Vec<Run>) {
-    for line in lines {
-        for item in line.items() {
-            let PositionedLayoutItem::GlyphRun(glyphs) = item else {
-                continue;
-            };
-            let run = glyphs.run();
-            into.push(Run {
-                font: run.font().clone(),
-                coords: run
-                    .normalized_coords()
-                    .iter()
-                    .map(|coord| coord.to_bits())
-                    .collect(),
-                size: run.font_size(),
-                glyphs: glyphs
-                    .positioned_glyphs()
-                    .map(|glyph| Glyph {
-                        id: glyph.id,
-                        x: glyph.x,
-                        y: top + glyph.y,
-                    })
-                    .collect(),
-            });
+    fn runs<'a>(&mut self, lines: impl Iterator<Item = Line<'a, ()>>, kept: Kept, at: usize) {
+        let top = self.height;
+        for line in lines {
+            let metrics = line.metrics();
+            for item in line.items() {
+                let PositionedLayoutItem::GlyphRun(glyphs) = item else {
+                    continue;
+                };
+                let run = glyphs.run();
+                let font_metrics = run.font_metrics();
+                let mut x = glyphs.offset();
+                for cluster in run.visual_clusters() {
+                    let right = x + cluster.advance();
+                    self.spots.push(Spot {
+                        text: kept.of(cluster.text_range(), at),
+                        left: x,
+                        right,
+                        top: top + metrics.block_min_coord,
+                        bottom: top + metrics.block_max_coord,
+                        underline: top + glyphs.baseline() - font_metrics.underline_offset,
+                        underline_size: font_metrics.underline_size,
+                    });
+                    x = right;
+                }
+                self.runs.push(Run {
+                    font: run.font().clone(),
+                    coords: run
+                        .normalized_coords()
+                        .iter()
+                        .map(|coord| coord.to_bits())
+                        .collect(),
+                    size: run.font_size(),
+                    glyphs: glyphs
+                        .positioned_glyphs()
+                        .map(|glyph| Glyph {
+                            id: glyph.id,
+                            x: glyph.x,
+                            y: top + glyph.y,
+                        })
+                        .collect(),
+                });
+            }
         }
     }
 }
@@ -781,6 +849,33 @@ mod tests {
         );
         assert!(glyphs[0].y > 0.0 && glyphs[0].y < set.height);
         assert!(set.width > 0.0);
+    }
+
+    #[test]
+    fn each_cluster_is_spotted_by_the_bytes_it_stands_for() {
+        let mut typesetter = Typesetter::default();
+        let set = typesetter.set("ab\ncd", &sans(), None);
+        let texts: Vec<_> = set.spots.iter().map(|spot| spot.text.clone()).collect();
+        assert_eq!(texts, [0..1, 1..2, 3..4, 4..5]);
+        assert!(set.spots[1].left >= set.spots[0].right - 1e-4);
+        assert!(set.spots[2].top >= set.spots[0].bottom - 1e-4);
+        let spot = &set.spots[0];
+        assert!(spot.underline > spot.top && spot.underline < spot.bottom);
+
+        let wide = typesetter.set("Meridian", &sans(), None).width;
+        let cut = typesetter.set("Meridian", &sans(), Some(wide / 2.0));
+        let last = cut.spots.last().expect("the ellipsis");
+        assert!(last.text.is_empty() && last.text.start < 8);
+        assert!(
+            cut.spots
+                .iter()
+                .all(|spot| spot.text.end <= last.text.start)
+        );
+
+        let middle = typesetter.set_cut_in_middle("Meridian", &sans(), wide * 0.7);
+        let texts: Vec<_> = middle.spots.iter().map(|spot| spot.text.clone()).collect();
+        assert_eq!(texts.last(), Some(&(7..8)));
+        assert!(texts.iter().any(Range::is_empty));
     }
 
     #[test]
