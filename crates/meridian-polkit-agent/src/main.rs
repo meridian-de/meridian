@@ -16,23 +16,50 @@ use std::{
     rc::Rc,
 };
 
-use crate::{agent::Agent, prompter::Prompter, screen::Screen};
+use meridian_toolkit::{App, Display};
+
+use crate::{
+    agent::Agent,
+    overlay::{Message, Overlay},
+    prompter::Prompter,
+    screen::Screen,
+};
 
 fn main() -> glib::ExitCode {
     log();
     // Passwords are typed here, for polkit and for the keyring.
     meridian_keyring::sys::harden();
     meridian_i18n::init();
-    if gtk::init().is_err() {
-        tracing::warn!("no display to ask for a password on");
-        return glib::ExitCode::FAILURE;
-    }
-    adw::init().expect("libadwaita starts once GTK has");
-    meridian_motion::add_timed_style(include_str!("style.css"));
+    let display = match Display::connect() {
+        Ok(display) => display,
+        Err(error) => {
+            tracing::warn!("no display to ask for a password on: {error}");
+            return glib::ExitCode::FAILURE;
+        }
+    };
     let main_loop = glib::MainLoop::new(None, false);
     for signal in [nix::libc::SIGTERM, nix::libc::SIGINT] {
         let main_loop = main_loop.clone();
         glib_unix::unix_signal_add_local_once(signal, move || main_loop.quit());
+    }
+    let lost = Rc::new(Cell::new(false));
+    {
+        let (lost, main_loop) = (Rc::clone(&lost), main_loop.clone());
+        display.on_lost(move || {
+            lost.set(true);
+            main_loop.quit();
+        });
+    }
+    let mut asking = None;
+    let overlay = App::new(&display, |sender| {
+        let (overlay, handle) = Overlay::new(sender);
+        asking = Some(handle);
+        overlay
+    });
+    let asking = asking.expect("the overlay is made at once");
+    {
+        let sender = overlay.sender();
+        display.on_caps_lock(move |on| sender.send(Message::CapsLock(on)));
     }
     let screen = Rc::new(Screen::default());
     let agent: Rc<RefCell<Option<Agent>>> = Rc::default();
@@ -52,9 +79,14 @@ fn main() -> glib::ExitCode {
         }
     };
     {
-        let (agent, screen, fail) = (Rc::clone(&agent), Rc::clone(&screen), fail.clone());
+        let (agent, screen, asking, fail) = (
+            Rc::clone(&agent),
+            Rc::clone(&screen),
+            asking.clone(),
+            fail.clone(),
+        );
         glib::spawn_future_local(async move {
-            match Agent::register(screen).await {
+            match Agent::register(screen, asking).await {
                 Ok(registered) => {
                     agent.replace(Some(registered));
                 }
@@ -65,7 +97,7 @@ fn main() -> glib::ExitCode {
     {
         let (prompter, screen) = (Rc::clone(&prompter), Rc::clone(&screen));
         glib::spawn_future_local(async move {
-            match Prompter::start(screen).await {
+            match Prompter::start(screen, asking).await {
                 Ok(started) => {
                     prompter.replace(Some(started));
                 }
@@ -77,7 +109,7 @@ fn main() -> glib::ExitCode {
     main_loop.run();
     agent.replace(None);
     prompter.replace(None);
-    if failures.get() == 2 {
+    if failures.get() == 2 || lost.get() {
         glib::ExitCode::FAILURE
     } else {
         glib::ExitCode::SUCCESS

@@ -16,6 +16,7 @@ use glib::Variant;
 use meridian_keyring::exchange::Exchange;
 
 use crate::{
+    overlay::Asking,
     prompt::{Answer, Dialog, Kind, Properties},
     screen::{Asker, Screen},
 };
@@ -71,6 +72,7 @@ pub struct Prompter {
 struct Shared {
     bus: DBusConnection,
     screen: Rc<Screen>,
+    asking: Asking,
     registration: Cell<Option<RegistrationId>>,
     waiting: RefCell<VecDeque<Callback>>,
     active: RefCell<Option<Active>>,
@@ -78,13 +80,15 @@ struct Shared {
 }
 
 impl Prompter {
-    pub async fn start(screen: Rc<Screen>) -> Result<Self, StartError> {
+    /// Takes the prompter's name, to ask on `asking`'s overlay.
+    pub async fn start(screen: Rc<Screen>, asking: Asking) -> Result<Self, StartError> {
         let bus = gio::bus_get_future(gio::BusType::Session)
             .await
             .map_err(StartError::NoBus)?;
         let shared = Rc::new(Shared {
             bus: bus.clone(),
             screen: Rc::clone(&screen),
+            asking,
             registration: Cell::default(),
             waiting: RefCell::default(),
             active: RefCell::default(),
@@ -253,6 +257,7 @@ impl Shared {
             let (weak, given_up) = (Rc::downgrade(self), Rc::downgrade(self));
             let (callback, gone) = (callback.clone(), callback.clone());
             Dialog::new(
+                self.asking.clone(),
                 move |answer| {
                     if let Some(shared) = weak.upgrade() {
                         shared.answered(&callback, answer);

@@ -9,16 +9,12 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-adw = { workspace = true, features = ["v1_6"] }
 gio.workspace = true
 glib.workspace = true
 glib-unix.workspace = true
-gtk = { workspace = true, features = ["v4_22"] }
-gtk4-layer-shell.workspace = true
-meridian-glass.workspace = true
 meridian-i18n.workspace = true
 meridian-keyring = { path = "../meridian-keyring" }
-meridian-motion = { workspace = true, features = ["gtk"] }
+meridian-toolkit.workspace = true
 meridian-watchdog.workspace = true
 nix = { version = "0.31", features = ["user"] }
 thiserror.workspace = true

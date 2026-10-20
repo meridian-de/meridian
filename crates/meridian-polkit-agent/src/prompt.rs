@@ -2,21 +2,17 @@
 //! the client says around it. The card stays up from one prompt to the
 //! next, so a wrong password is asked again in place.
 
-use std::{
-    cell::{Cell, RefCell},
-    collections::HashMap,
-    rc::Rc,
-};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use adw::prelude::*;
 use glib::Variant;
-use gtk::{Orientation, gdk};
-
-use meridian_glass::{Corners, Glass, Tier};
 use meridian_i18n::gettext;
 use meridian_keyring::sys::Locked;
+use meridian_toolkit::{Secret, Sides, View, boxed_list, column, style::Style, switch_row};
 
-use crate::overlay::{Overlay, label};
+use crate::overlay::{
+    Asking, Button, Card, Field, LIST_RADIUS, Message, PasswordRow, SPACING, Said, To, button,
+    buttons, password_row, text, title,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -67,21 +63,37 @@ impl Properties {
     }
 }
 
+#[derive(Default)]
+struct Form {
+    kind: Option<Kind>,
+    heading: String,
+    description: String,
+    warning: String,
+    password: Secret,
+    confirmation: Option<Secret>,
+    choice: Option<(String, bool)>,
+    proceed: String,
+    cancel: String,
+    other: Option<String>,
+    answered: bool,
+    focused: Option<Field>,
+    revealed: [bool; 2],
+    onward: u32,
+    refusals: u32,
+    shown: Option<u64>,
+}
+
+impl Form {
+    fn matching(&self) -> bool {
+        self.confirmation
+            .as_ref()
+            .is_none_or(|confirmation| confirmation.as_str() == self.password.as_str())
+    }
+}
+
 pub struct Dialog {
-    overlay: RefCell<Option<Overlay>>,
-    heading: gtk::Label,
-    description: gtk::Label,
-    warning: gtk::Label,
-    rows: adw::PreferencesGroup,
-    choices: adw::PreferencesGroup,
-    password: adw::PasswordEntryRow,
-    confirmation: adw::PasswordEntryRow,
-    choice: adw::SwitchRow,
-    cancel: gtk::Button,
-    proceed: gtk::Button,
-    other: gtk::Button,
-    kind: Cell<Kind>,
-    asked: Cell<u32>,
+    asking: Asking,
+    form: RefCell<Form>,
     on_answer: Box<dyn Fn(Answer)>,
     on_give_up: Box<dyn Fn()>,
 }
@@ -90,171 +102,21 @@ impl Dialog {
     /// Made, not shown until asked; `on_answer` hears each answer, and
     /// `on_give_up` the user giving up on a client that answered keeps
     /// waiting for.
-    pub fn new(on_answer: impl Fn(Answer) + 'static, on_give_up: impl Fn() + 'static) -> Rc<Self> {
-        let card = gtk::Box::builder()
-            .orientation(Orientation::Vertical)
-            .spacing(12)
-            .css_classes(["authentication-card"])
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .build();
-        let heading = label("", "title-2");
-        let description = label("", "body");
-        card.append(&heading);
-        card.append(&description);
-        let lists = gtk::Box::builder()
-            .orientation(Orientation::Vertical)
-            .spacing(12)
-            .margin_top(12)
-            .build();
-        let rows = adw::PreferencesGroup::new();
-        let choices = adw::PreferencesGroup::new();
-        let password = adw::PasswordEntryRow::builder()
-            .title(gettext("Password"))
-            .activates_default(true)
-            .build();
-        let confirmation = adw::PasswordEntryRow::builder()
-            .title(gettext("Confirm Password"))
-            .activates_default(true)
-            .build();
-        let choice = adw::SwitchRow::new();
-        rows.add(&password);
-        rows.add(&confirmation);
-        choices.add(&choice);
-        lists.append(&rows);
-        lists.append(&choices);
-        card.append(&lists);
-        let warning = label("", "body");
-        warning.add_css_class("error");
-        card.append(&warning);
-        let buttons = gtk::Box::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(12)
-            .homogeneous(true)
-            .margin_top(12)
-            .build();
-        let cancel = gtk::Button::new();
-        let other = gtk::Button::new();
-        let proceed = gtk::Button::builder()
-            .css_classes(["suggested-action"])
-            .build();
-        buttons.append(&cancel);
-        buttons.append(&other);
-        buttons.append(&proceed);
-        card.append(&buttons);
-        let overlay = Overlay::new(&gettext("Password Required"), card, &proceed);
-        let glass = Glass::shared();
-        for button in [&cancel, &other, &proceed] {
-            glass.make(button, Corners::Pill, Tier::Inset);
-        }
-        glass.make_lists(&lists);
-        let dialog = Rc::new(Self {
-            overlay: RefCell::new(None),
-            heading,
-            description,
-            warning,
-            rows,
-            choices,
-            password,
-            confirmation,
-            choice,
-            cancel,
-            proceed,
-            other,
-            kind: Cell::new(Kind::Password),
-            asked: Cell::default(),
+    pub fn new(
+        asking: Asking,
+        on_answer: impl Fn(Answer) + 'static,
+        on_give_up: impl Fn() + 'static,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            asking,
+            form: RefCell::default(),
             on_answer: Box::new(on_answer),
             on_give_up: Box::new(on_give_up),
-        });
-        dialog.connect(&overlay.window);
-        dialog.overlay.replace(Some(overlay));
-        dialog
-    }
-
-    fn connect(self: &Rc<Self>, window: &gtk::Window) {
-        let weak = Rc::downgrade(self);
-        self.proceed.connect_clicked(move |_| {
-            if let Some(dialog) = weak.upgrade() {
-                dialog.proceed();
-            }
-        });
-        let weak = Rc::downgrade(self);
-        self.cancel.connect_clicked(move |_| {
-            if let Some(dialog) = weak.upgrade() {
-                dialog.answer(Answer::No);
-            }
-        });
-        let weak = Rc::downgrade(self);
-        self.other.connect_clicked(move |_| {
-            if let Some(dialog) = weak.upgrade() {
-                dialog.answer(Answer::Other);
-            }
-        });
-        // With a new password, Enter in the first field goes on to the
-        // second.
-        let weak = Rc::downgrade(self);
-        self.password.connect_entry_activated(move |_| {
-            if let Some(dialog) = weak.upgrade()
-                && dialog.confirmation.is_visible()
-            {
-                dialog.confirmation.grab_focus();
-            }
-        });
-        for entry in [&self.password, &self.confirmation] {
-            let weak = Rc::downgrade(self);
-            entry.connect_changed(move |_| {
-                if let Some(dialog) = weak.upgrade() {
-                    dialog.update_proceed();
-                }
-            });
-        }
-        let weak = Rc::downgrade(self);
-        window.connect_close_request(move |_| {
-            if let Some(dialog) = weak.upgrade() {
-                dialog.dismiss();
-            }
-            glib::Propagation::Stop
-        });
-        let keys = gtk::EventControllerKey::new();
-        let weak = Rc::downgrade(self);
-        keys.connect_key_pressed(move |_, key, _, _| {
-            if key != gdk::Key::Escape {
-                return glib::Propagation::Proceed;
-            }
-            if let Some(dialog) = weak.upgrade() {
-                dialog.dismiss();
-            }
-            glib::Propagation::Stop
-        });
-        window.add_controller(keys);
+        })
     }
 
     /// Asks `kind` as `properties` say, putting the card up the first time.
-    pub fn ask(&self, kind: Kind, properties: &Properties) {
-        self.kind.set(kind);
-        let title = properties.text("title");
-        let message = properties.text("message");
-        self.heading
-            .set_text(if message.is_empty() { &title } else { &message });
-        let description = properties.text("description");
-        self.description.set_text(&description);
-        self.description.set_visible(!description.is_empty());
-        let warning = properties.text("warning");
-        self.warning.set_text(&warning);
-        self.warning.set_visible(!warning.is_empty());
-        let password = kind == Kind::Password;
-        let new = password && properties.flag("password-new");
-        self.password.set_visible(password);
-        self.password.set_text("");
-        self.confirmation.set_visible(new);
-        self.confirmation.set_text("");
-        self.password.set_activates_default(!new);
-        let choice = properties.text("choice-label");
-        self.choice.set_title(&choice);
-        self.choice.set_visible(!choice.is_empty());
-        self.choice.set_active(properties.flag("choice-chosen"));
-        self.rows.set_visible(password);
-        self.choices.set_visible(!choice.is_empty());
+    pub fn ask(self: &Rc<Self>, kind: Kind, properties: &Properties) {
         let button = |text: String, fallback: &str| {
             if text.is_empty() {
                 gettext(fallback)
@@ -262,103 +124,237 @@ impl Dialog {
                 text
             }
         };
-        self.proceed
-            .set_label(&button(properties.text("continue-label"), "Continue"));
-        self.cancel
-            .set_label(&button(properties.text("cancel-label"), "Cancel"));
-        let other = properties.text(OTHER_LABEL);
-        self.other.set_label(&other);
-        self.other.set_visible(!other.is_empty());
-        for widget in [
-            self.password.upcast_ref::<gtk::Widget>(),
-            self.confirmation.upcast_ref(),
-            self.choice.upcast_ref(),
-            self.cancel.upcast_ref(),
-            self.other.upcast_ref(),
-        ] {
-            widget.set_sensitive(true);
-        }
-        self.update_proceed();
-        let asked = self.asked.get();
-        self.asked.set(asked + 1);
-        if let Some(overlay) = &*self.overlay.borrow() {
-            overlay
-                .window
-                .set_title(Some(&button(title, "Password Required")));
-            overlay.card.remove_css_class("refused");
+        let shown = {
+            let mut form = self.form.borrow_mut();
+            let asked_before = form.kind.is_some();
+            let title = properties.text("title");
+            let message = properties.text("message");
+            form.heading = if message.is_empty() { title } else { message };
+            form.description = properties.text("description");
+            form.warning = properties.text("warning");
             // A warning on a prompt asked again is the last answer refused.
-            if asked > 0 && !warning.is_empty() {
-                let card = overlay.card.clone();
-                glib::idle_add_local_once(move || card.add_css_class("refused"));
+            if asked_before && !form.warning.is_empty() {
+                form.refusals += 1;
             }
-            if asked == 0 {
-                overlay.present();
-            }
-        }
-        if password {
-            self.password.grab_focus();
+            form.kind = Some(kind);
+            form.password = Secret::default();
+            form.confirmation =
+                (kind == Kind::Password && properties.flag("password-new")).then(Secret::default);
+            let choice = properties.text("choice-label");
+            form.choice = (!choice.is_empty()).then(|| (choice, properties.flag("choice-chosen")));
+            form.proceed = button(properties.text("continue-label"), "Continue");
+            form.cancel = button(properties.text("cancel-label"), "Cancel");
+            let other = properties.text(OTHER_LABEL);
+            form.other = (!other.is_empty()).then_some(other);
+            form.answered = false;
+            form.shown
+        };
+        if shown.is_none() {
+            let shown = self.asking.show(Rc::clone(self) as Rc<dyn Card>);
+            self.form.borrow_mut().shown = Some(shown);
         } else {
-            self.proceed.grab_focus();
+            self.asking.changed();
         }
-    }
-
-    fn update_proceed(&self) {
-        let matching =
-            !self.confirmation.is_visible() || self.password.text() == self.confirmation.text();
-        self.proceed.set_sensitive(matching);
     }
 
     fn proceed(&self) {
-        if !self.proceed.is_sensitive() {
-            return;
-        }
-        let password = (self.kind.get() == Kind::Password)
-            .then(|| Locked::from_slice(self.password.text().as_bytes()));
-        let choice = self.choice.is_visible() && self.choice.is_active();
+        let (password, choice) = {
+            let form = self.form.borrow();
+            if form.answered || !form.matching() {
+                return;
+            }
+            let password = (form.kind == Some(Kind::Password))
+                .then(|| Locked::from_slice(form.password.as_str().as_bytes()));
+            (password, form.choice.as_ref().is_some_and(|(_, on)| *on))
+        };
         self.answer(Answer::Yes { password, choice });
     }
 
     fn dismiss(&self) {
-        if self.cancel.is_sensitive() {
-            self.answer(Answer::No);
-        } else {
+        if self.form.borrow().answered {
             (self.on_give_up)();
+        } else {
+            self.answer(Answer::No);
         }
     }
 
     fn answer(&self, answer: Answer) {
-        if !self.cancel.is_sensitive() {
-            return;
+        {
+            let mut form = self.form.borrow_mut();
+            if form.answered {
+                return;
+            }
+            form.answered = true;
+            form.password = Secret::default();
+            if let Some(confirmation) = &mut form.confirmation {
+                *confirmation = Secret::default();
+            }
         }
-        if let Some(overlay) = &*self.overlay.borrow() {
-            // Losing sensitivity with the focus still in an entry leaves
-            // GtkText without the focus-out it expects.
-            gtk::prelude::GtkWindowExt::set_focus(&overlay.window, None::<&gtk::Widget>);
-        }
-        for widget in [
-            self.password.upcast_ref::<gtk::Widget>(),
-            self.confirmation.upcast_ref(),
-            self.choice.upcast_ref(),
-            self.cancel.upcast_ref(),
-            self.other.upcast_ref(),
-            self.proceed.upcast_ref(),
-        ] {
-            widget.set_sensitive(false);
-        }
-        self.password.set_text("");
-        self.confirmation.set_text("");
+        self.asking.changed();
         (self.on_answer)(answer);
+    }
+
+    fn lists(&self, style: &Style, to: To, caps_lock: bool) -> Vec<View<Message>> {
+        let form = self.form.borrow();
+        let sensitive = !form.answered;
+        let row = |field: Field, title: String, text: &Secret| {
+            password_row(
+                style,
+                to,
+                &PasswordRow {
+                    field,
+                    title,
+                    text,
+                    focused: form.focused == Some(field),
+                    revealed: form.revealed[field as usize],
+                    caps_lock,
+                    sensitive,
+                    autofocus: field == Field::Password,
+                    take_focus: if field == Field::Confirmation {
+                        form.onward
+                    } else {
+                        0
+                    },
+                },
+            )
+        };
+        let mut lists = Vec::new();
+        if form.kind == Some(Kind::Password) {
+            let mut rows = vec![row(Field::Password, gettext("Password"), &form.password)];
+            if let Some(confirmation) = &form.confirmation {
+                rows.push(row(
+                    Field::Confirmation,
+                    gettext("Confirm Password"),
+                    confirmation,
+                ));
+            }
+            lists.push(boxed_list(style, true, Some(LIST_RADIUS), rows).key("passwords"));
+        }
+        if let Some((choice, on)) = &form.choice {
+            lists.push(
+                boxed_list(
+                    style,
+                    true,
+                    Some(LIST_RADIUS),
+                    [
+                        switch_row(style, choice.clone(), *on, to.said(Said::Flipped))
+                            .sensitive(sensitive),
+                    ],
+                )
+                .key("choice"),
+            );
+        }
+        lists
     }
 
     /// Takes the card down.
     pub fn leave(&self) {
-        if let Some(overlay) = self.overlay.take() {
-            if self.asked.get() > 0 {
-                overlay.leave();
-            } else {
-                overlay.window.destroy();
-            }
+        if let Some(shown) = self.form.borrow_mut().shown.take() {
+            self.asking.leave(shown);
         }
+    }
+}
+
+impl Card for Dialog {
+    fn view(&self, style: &Style, to: To, caps_lock: bool) -> View<Message> {
+        let lists = self.lists(style, to, caps_lock);
+        let form = self.form.borrow();
+        let sensitive = !form.answered;
+        let password = form.kind == Some(Kind::Password);
+        let mut card = vec![title(form.heading.clone()).key("heading")];
+        if !form.description.is_empty() {
+            card.push(text(form.description.clone()).key("description"));
+        }
+        if !lists.is_empty() {
+            card.push(
+                column(lists)
+                    .spacing(SPACING)
+                    .margin(Sides {
+                        top: SPACING,
+                        ..Sides::default()
+                    })
+                    .key("lists"),
+            );
+        }
+        if !form.warning.is_empty() {
+            card.push(
+                text(form.warning.clone())
+                    .color(style.error.color)
+                    .key("warning"),
+            );
+        }
+        let pressed = |which| to.said(Said::Pressed(which));
+        let mut proceed = button(
+            style,
+            form.proceed.clone(),
+            true,
+            sensitive && form.matching(),
+            pressed(Button::Proceed),
+        );
+        if !password {
+            proceed = proceed.autofocus();
+        }
+        card.push(
+            buttons(
+                [Some(button(
+                    style,
+                    form.cancel.clone(),
+                    false,
+                    sensitive,
+                    pressed(Button::Cancel),
+                ))]
+                .into_iter()
+                .chain([form
+                    .other
+                    .clone()
+                    .map(|other| button(style, other, false, sensitive, pressed(Button::Other)))])
+                .chain([Some(proceed)])
+                .flatten(),
+            )
+            .key("buttons"),
+        );
+        column(card).spacing(SPACING)
+    }
+
+    fn refusals(&self) -> u32 {
+        self.form.borrow().refusals
+    }
+
+    fn heard(self: Rc<Self>, said: Said) {
+        match said {
+            Said::Typed(Field::Password, typed) => self.form.borrow_mut().password = typed,
+            Said::Typed(Field::Confirmation, typed) => {
+                self.form.borrow_mut().confirmation = Some(typed);
+            }
+            // With a new password, Enter in the first field goes on to the
+            // second.
+            Said::Entered(Field::Password) if self.form.borrow().confirmation.is_some() => {
+                self.form.borrow_mut().onward += 1;
+            }
+            Said::Entered(_) | Said::Pressed(Button::Proceed) => self.proceed(),
+            Said::Focused(field, focused) => {
+                let mut form = self.form.borrow_mut();
+                if focused {
+                    form.focused = Some(field);
+                } else if form.focused == Some(field) {
+                    form.focused = None;
+                }
+            }
+            Said::Revealed(field) => {
+                let mut form = self.form.borrow_mut();
+                form.revealed[field as usize] = !form.revealed[field as usize];
+            }
+            Said::Flipped => {
+                if let Some((_, on)) = &mut self.form.borrow_mut().choice {
+                    *on = !*on;
+                }
+            }
+            Said::Pressed(Button::Cancel) => self.answer(Answer::No),
+            Said::Pressed(Button::Other) => self.answer(Answer::Other),
+            Said::Escape => self.dismiss(),
+            Said::Opened | Said::Picked(_) | Said::Dismissed => {}
+        }
+        self.asking.changed();
     }
 }
 

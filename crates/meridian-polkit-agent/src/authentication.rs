@@ -1,24 +1,26 @@
-//! One request from polkitd to prove who is at the keyboard, in a window of
+//! One request from polkitd to prove who is at the keyboard, on a card of
 //! its own. polkitd gets exactly one answer: the password was accepted, the
 //! user gave up, or polkitd withdrew the request itself.
 
 use std::{
     cell::{Cell, RefCell},
-    rc::{Rc, Weak},
+    rc::Rc,
 };
 
-use adw::prelude::*;
 use gio::DBusMethodInvocation;
-use gtk::{Orientation, gdk};
-use nix::unistd::{Uid, User};
-
-use meridian_glass::{Corners, Glass, Tier};
 use meridian_i18n::{gettext, gettext_f};
+use meridian_toolkit::{Secret, Sides, View, avatar, boxed_list, column, combo_row, style::Style};
+use nix::unistd::{Uid, User};
 
 use crate::{
     helper::{Helper, Said},
-    overlay::{Overlay, label},
+    overlay::{
+        self, Asking, Button, Card, Field, LIST_RADIUS, Message, PasswordRow, SPACING, To, button,
+        buttons, heading, password_row, text, title,
+    },
 };
+
+const AVATAR: f32 = 64.0;
 
 const CANCELLED: &str = "org.freedesktop.PolicyKit1.Error.Cancelled";
 const FAILED: &str = "org.freedesktop.PolicyKit1.Error.Failed";
@@ -57,41 +59,58 @@ pub struct Authentication {
     message: String,
     cookie: String,
     users: Vec<u32>,
+    names: Vec<String>,
     invocation: RefCell<Option<DBusMethodInvocation>>,
     on_done: Box<dyn Fn()>,
+    asking: Asking,
     begun: Cell<bool>,
     helper: RefCell<Option<Helper>>,
     asked: Cell<bool>,
-    window: RefCell<Option<Window>>,
+    form: RefCell<Form>,
 }
 
-struct Window {
-    overlay: Overlay,
-    users: Option<adw::ComboRow>,
-    password: adw::PasswordEntryRow,
-    status: gtk::Label,
-    authenticate: gtk::Button,
+#[derive(Default)]
+struct Form {
+    chosen: usize,
+    choosing: bool,
+    prompt: Option<String>,
+    password: Secret,
+    status: Option<(String, bool)>,
+    focused: bool,
+    revealed: bool,
+    refusals: u32,
+    shown: Option<u64>,
 }
 
 impl Authentication {
-    /// `invocation` is the call to answer, `on_done` is called once it is.
+    /// `invocation` is the call to answer, `on_done` is called once it is;
+    /// it is asked on `asking`'s overlay.
     pub fn new(
         message: String,
         cookie: String,
         users: Vec<u32>,
         invocation: DBusMethodInvocation,
+        asking: Asking,
         on_done: impl Fn() + 'static,
     ) -> Rc<Self> {
+        let names = users.iter().copied().map(display_name).collect();
+        let current = nix::unistd::getuid().as_raw();
+        let chosen = users.iter().position(|&user| user == current).unwrap_or(0);
         Rc::new(Self {
             message,
             cookie,
             users,
+            names,
             invocation: RefCell::new(Some(invocation)),
             on_done: Box::new(on_done),
+            asking,
             begun: Cell::default(),
             helper: RefCell::default(),
             asked: Cell::default(),
-            window: RefCell::default(),
+            form: RefCell::new(Form {
+                chosen,
+                ..Form::default()
+            }),
         })
     }
 
@@ -107,13 +126,14 @@ impl Authentication {
         self.invocation.borrow().is_none()
     }
 
-    /// Puts the window up and starts asking.
+    /// Puts the card up and starts asking.
     pub fn begin(self: &Rc<Self>) {
         self.begun.set(true);
         if self.is_done() {
             return;
         }
-        self.window.replace(Some(self.build_window()));
+        let shown = self.asking.show(Rc::clone(self) as Rc<dyn Card>);
+        self.form.borrow_mut().shown = Some(shown);
         self.converse();
     }
 
@@ -126,8 +146,13 @@ impl Authentication {
             return;
         };
         self.helper.replace(None);
-        if let Some(window) = self.window.take() {
-            window.overlay.leave();
+        let shown = {
+            let mut form = self.form.borrow_mut();
+            form.password = Secret::default();
+            form.shown.take()
+        };
+        if let Some(shown) = shown {
+            self.asking.leave(shown);
         }
         match result {
             Ok(()) => invocation.return_value(None),
@@ -136,149 +161,13 @@ impl Authentication {
         (self.on_done)();
     }
 
-    fn build_window(self: &Rc<Self>) -> Window {
-        let content = gtk::Box::builder()
-            .orientation(Orientation::Vertical)
-            .spacing(12)
-            .css_classes(["authentication-card"])
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .build();
-        content.append(&label(&title(), "title-2"));
-        content.append(&label(&self.message, "body"));
-
-        let rows = adw::PreferencesGroup::builder().margin_top(12).build();
-        let users = self.add_users(&content, &rows);
-        let password = adw::PasswordEntryRow::builder()
-            .title(gettext("Password"))
-            .activates_default(true)
-            .sensitive(false)
-            .build();
-        rows.add(&password);
-        content.append(&rows);
-
-        let status = label("", "body");
-        status.set_visible(false);
-        content.append(&status);
-
-        let buttons = gtk::Box::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(12)
-            .homogeneous(true)
-            .margin_top(12)
-            .build();
-        let cancel = gtk::Button::with_label(&gettext("Cancel"));
-        let authenticate = gtk::Button::builder()
-            .label(gettext("Authenticate"))
-            .css_classes(["suggested-action"])
-            .sensitive(false)
-            .build();
-        buttons.append(&cancel);
-        buttons.append(&authenticate);
-        content.append(&buttons);
-
-        let overlay = Overlay::new(&title(), content, &authenticate);
-        let window = &overlay.window;
-        let glass = Glass::shared();
-        for button in [&cancel, &authenticate] {
-            glass.make(button, Corners::Pill, Tier::Inset);
-        }
-        // The rows' list, which the group keeps to itself.
-        glass.make_lists(&rows);
-
-        let weak = Rc::downgrade(self);
-        authenticate.connect_clicked(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.submit();
-            }
-        });
-        let weak = Rc::downgrade(self);
-        cancel.connect_clicked(move |_| dismiss(&weak));
-        let weak = Rc::downgrade(self);
-        window.connect_close_request(move |_| {
-            dismiss(&weak);
-            glib::Propagation::Stop
-        });
-        let keys = gtk::EventControllerKey::new();
-        let weak = Rc::downgrade(self);
-        keys.connect_key_pressed(move |_, key, _, _| {
-            if key != gdk::Key::Escape {
-                return glib::Propagation::Proceed;
-            }
-            dismiss(&weak);
-            glib::Propagation::Stop
-        });
-        window.add_controller(keys);
-        overlay.present();
-        Window {
-            overlay,
-            users,
-            password,
-            status,
-            authenticate,
-        }
-    }
-
-    fn add_users(
-        self: &Rc<Self>,
-        content: &gtk::Box,
-        rows: &adw::PreferencesGroup,
-    ) -> Option<adw::ComboRow> {
-        if let [user] = self.users[..] {
-            let name = display_name(user);
-            let avatar = adw::Avatar::builder()
-                .size(64)
-                .text(&name)
-                .show_initials(true)
-                .margin_top(12)
-                .build();
-            content.append(&avatar);
-            content.append(&label(&name, "heading"));
-            return None;
-        }
-        let names: Vec<String> = self.users.iter().copied().map(display_name).collect();
-        let current = nix::unistd::getuid().as_raw();
-        let row = adw::ComboRow::builder()
-            .title(gettext("Authenticate As"))
-            .model(&gtk::StringList::new(
-                &names.iter().map(String::as_str).collect::<Vec<_>>(),
-            ))
-            .selected(
-                self.users
-                    .iter()
-                    .position(|&user| user == current)
-                    .unwrap_or(0) as u32,
-            )
-            .build();
-        let weak = Rc::downgrade(self);
-        row.connect_selected_notify(move |_| {
-            if let Some(this) = weak.upgrade() {
-                // A password typed so far belongs to the other account;
-                // start over for this one.
-                this.helper.replace(None);
-                if let Some(window) = &*this.window.borrow() {
-                    window.status.set_visible(false);
-                }
-                this.converse();
-            }
-        });
-        rows.add(&row);
-        Some(row)
-    }
-
-    fn selected_user(&self) -> u32 {
-        let selected = self
-            .window
-            .borrow()
-            .as_ref()
-            .and_then(|window| window.users.as_ref())
-            .map_or(0, |row| row.selected() as usize);
-        self.users.get(selected).copied().unwrap_or(self.users[0])
-    }
-
     fn converse(self: &Rc<Self>) {
         self.asked.set(false);
-        let user = self.selected_user();
+        let user = self
+            .users
+            .get(self.form.borrow().chosen)
+            .copied()
+            .unwrap_or(self.users[0]);
         let name = User::from_uid(Uid::from_raw(user))
             .ok()
             .flatten()
@@ -286,7 +175,7 @@ impl Authentication {
         let weak = Rc::downgrade(self);
         match Helper::start(&name, &self.cookie, move |said| {
             if let Some(this) = weak.upgrade() {
-                this.heard(said);
+                this.told(said);
             }
         }) {
             Ok(helper) => {
@@ -299,20 +188,18 @@ impl Authentication {
         }
     }
 
-    fn heard(self: &Rc<Self>, said: Said) {
+    fn told(self: &Rc<Self>, said: Said) {
         match said {
             Said::Prompt { text, .. } => {
                 self.asked.set(true);
-                if let Some(window) = &*self.window.borrow() {
-                    window.password.set_title(&row_title(&text));
-                    window.password.set_sensitive(true);
-                    window.authenticate.set_sensitive(true);
-                    window.password.grab_focus();
-                }
+                self.form.borrow_mut().prompt = Some(row_title(&text));
             }
-            Said::Error(text) => self.show_status(&text, true),
-            Said::Info(text) => self.show_status(&text, false),
-            Said::Done(true) => self.finish(Ok(())),
+            Said::Error(text) => self.form.borrow_mut().status = Some((text, true)),
+            Said::Info(text) => self.form.borrow_mut().status = Some((text, false)),
+            Said::Done(true) => {
+                self.finish(Ok(()));
+                return;
+            }
             Said::Done(false) => {
                 self.helper.replace(None);
                 // Asking again would only fail the same way, and without a
@@ -321,58 +208,165 @@ impl Authentication {
                     self.finish(Err(&Refusal::UNASKED));
                     return;
                 }
-                let shown = self
-                    .window
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|window| window.status.is_visible());
-                if !shown {
-                    self.show_status(&gettext("Sorry, that didn’t work. Please try again."), true);
-                }
-                if let Some(window) = &*self.window.borrow() {
-                    window.overlay.card.add_css_class("refused");
+                {
+                    let mut form = self.form.borrow_mut();
+                    if form.status.is_none() {
+                        form.status =
+                            Some((gettext("Sorry, that didn’t work. Please try again."), true));
+                    }
+                    form.refusals += 1;
                 }
                 self.converse();
             }
         }
-    }
-
-    fn show_status(&self, text: &str, error: bool) {
-        if let Some(window) = &*self.window.borrow() {
-            window.status.set_text(text);
-            if error {
-                window.status.add_css_class("error");
-            } else {
-                window.status.remove_css_class("error");
-            }
-            window.status.set_visible(true);
-        }
+        self.asking.changed();
     }
 
     fn submit(&self) {
-        let window = self.window.borrow();
-        let (Some(window), Some(helper)) = (&*window, &*self.helper.borrow()) else {
+        let helper = self.helper.borrow();
+        let Some(helper) = &*helper else {
             return;
         };
-        if !window.authenticate.is_sensitive() {
+        let mut form = self.form.borrow_mut();
+        if form.prompt.is_none() {
             return;
         }
-        // The entry is made insensitive while PAM checks the password;
-        // losing sensitivity with the focus still in it leaves GtkText
-        // without the focus-out it expects.
-        gtk::prelude::GtkWindowExt::set_focus(&window.overlay.window, None::<&gtk::Widget>);
-        window.password.set_sensitive(false);
-        window.authenticate.set_sensitive(false);
-        window.status.set_visible(false);
-        window.overlay.card.remove_css_class("refused");
-        helper.answer(&window.password.text());
-        window.password.set_text("");
+        // Insensitive while PAM checks the password.
+        form.prompt = None;
+        form.status = None;
+        helper.answer(form.password.as_str());
+        form.password = Secret::default();
+    }
+
+    /// Another of the users chosen: a password typed so far belongs to the
+    /// one before, so the conversation starts over for this one.
+    fn choose(self: &Rc<Self>, chosen: usize) {
+        {
+            let mut form = self.form.borrow_mut();
+            form.choosing = false;
+            if form.chosen == chosen || chosen >= self.users.len() {
+                return;
+            }
+            form.chosen = chosen;
+            form.prompt = None;
+            form.status = None;
+            form.password = Secret::default();
+        }
+        self.helper.replace(None);
+        self.converse();
     }
 }
 
-fn dismiss(authentication: &Weak<Authentication>) {
-    if let Some(authentication) = authentication.upgrade() {
-        authentication.finish(Err(&Refusal::DISMISSED));
+impl Card for Authentication {
+    fn view(&self, style: &Style, to: To, caps_lock: bool) -> View<Message> {
+        let form = self.form.borrow();
+        let prompted = form.prompt.is_some();
+        let mut card = vec![
+            title(gettext("Authentication Required")).key("title"),
+            text(self.message.clone()).key("message"),
+        ];
+        let mut rows = Vec::new();
+        if let [name] = &self.names[..] {
+            card.push(
+                avatar(AVATAR, name, None)
+                    .margin(Sides {
+                        top: SPACING,
+                        ..Sides::default()
+                    })
+                    .key("avatar"),
+            );
+            card.push(heading(name.clone()).key("name"));
+        } else {
+            rows.push(
+                combo_row(
+                    style,
+                    gettext("Authenticate As"),
+                    &self.names,
+                    form.chosen,
+                    form.choosing,
+                    to.said(overlay::Said::Opened),
+                    move |chosen| to.said(overlay::Said::Picked(chosen)),
+                    to.said(overlay::Said::Dismissed),
+                )
+                .key("users"),
+            );
+        }
+        rows.push(password_row(
+            style,
+            to,
+            &PasswordRow {
+                field: Field::Password,
+                title: form.prompt.clone().unwrap_or_else(|| gettext("Password")),
+                text: &form.password,
+                focused: form.focused,
+                revealed: form.revealed,
+                caps_lock,
+                sensitive: prompted,
+                autofocus: true,
+                take_focus: 0,
+            },
+        ));
+        card.push(
+            boxed_list(style, true, Some(LIST_RADIUS), rows)
+                .margin(Sides {
+                    top: SPACING,
+                    ..Sides::default()
+                })
+                .key("rows"),
+        );
+        if let Some((status, error)) = &form.status {
+            let status = text(status.clone()).key("status");
+            card.push(if *error {
+                status.color(style.error.color)
+            } else {
+                status
+            });
+        }
+        let pressed = |which| to.said(overlay::Said::Pressed(which));
+        card.push(
+            buttons([
+                button(
+                    style,
+                    gettext("Cancel"),
+                    false,
+                    true,
+                    pressed(Button::Cancel),
+                ),
+                button(
+                    style,
+                    gettext("Authenticate"),
+                    true,
+                    prompted,
+                    pressed(Button::Proceed),
+                ),
+            ])
+            .key("buttons"),
+        );
+        column(card).spacing(SPACING)
+    }
+
+    fn refusals(&self) -> u32 {
+        self.form.borrow().refusals
+    }
+
+    fn heard(self: Rc<Self>, said: overlay::Said) {
+        match said {
+            overlay::Said::Typed(_, typed) => self.form.borrow_mut().password = typed,
+            overlay::Said::Entered(_) | overlay::Said::Pressed(Button::Proceed) => self.submit(),
+            overlay::Said::Focused(_, focused) => self.form.borrow_mut().focused = focused,
+            overlay::Said::Revealed(_) => {
+                let mut form = self.form.borrow_mut();
+                form.revealed = !form.revealed;
+            }
+            overlay::Said::Opened => self.form.borrow_mut().choosing = true,
+            overlay::Said::Picked(chosen) => self.choose(chosen),
+            overlay::Said::Dismissed => self.form.borrow_mut().choosing = false,
+            overlay::Said::Pressed(Button::Cancel | Button::Other) | overlay::Said::Escape => {
+                self.finish(Err(&Refusal::DISMISSED));
+            }
+            overlay::Said::Flipped => {}
+        }
+        self.asking.changed();
     }
 }
 
@@ -397,10 +391,6 @@ fn row_title(prompt: &str) -> String {
     } else {
         title.to_owned()
     }
-}
-
-fn title() -> String {
-    gettext("Authentication Required")
 }
 
 #[cfg(test)]

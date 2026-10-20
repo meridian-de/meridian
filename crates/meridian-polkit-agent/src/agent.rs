@@ -13,6 +13,7 @@ use glib::{SourceId, Variant};
 
 use crate::{
     authentication::{Authentication, Refusal},
+    overlay::Asking,
     screen::{Asker, Screen},
 };
 
@@ -61,6 +62,7 @@ pub struct Agent {
 struct Shared {
     system: DBusConnection,
     screen: Rc<Screen>,
+    asking: Asking,
     subject: Variant,
     registration: Cell<Option<RegistrationId>>,
     queue: RefCell<VecDeque<Rc<Authentication>>>,
@@ -68,8 +70,9 @@ struct Shared {
 }
 
 impl Agent {
-    /// Tells polkitd to send this login session's requests here.
-    pub async fn register(screen: Rc<Screen>) -> Result<Self, RegisterError> {
+    /// Tells polkitd to send this login session's requests here, to be
+    /// asked on `asking`'s overlay.
+    pub async fn register(screen: Rc<Screen>, asking: Asking) -> Result<Self, RegisterError> {
         let system = gio::bus_get_future(BusType::System)
             .await
             .map_err(RegisterError::NoBus)?;
@@ -84,6 +87,7 @@ impl Agent {
         let shared = Rc::new(Shared {
             system: system.clone(),
             screen: Rc::clone(&screen),
+            asking,
             subject,
             registration: Cell::default(),
             queue: RefCell::default(),
@@ -211,11 +215,18 @@ impl Shared {
             return;
         }
         let weak = Rc::downgrade(self);
-        let authentication = Authentication::new(message, cookie, users, invocation, move || {
-            if let Some(shared) = weak.upgrade() {
-                shared.schedule_advance();
-            }
-        });
+        let authentication = Authentication::new(
+            message,
+            cookie,
+            users,
+            invocation,
+            self.asking.clone(),
+            move || {
+                if let Some(shared) = weak.upgrade() {
+                    shared.schedule_advance();
+                }
+            },
+        );
         self.queue.borrow_mut().push_back(authentication);
         self.schedule_advance();
     }
