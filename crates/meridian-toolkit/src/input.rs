@@ -96,7 +96,7 @@ impl Fingers {
             Input::Moved { by, x, y } => {
                 if by == Finger::Pointer {
                     self.pointer = Some((x, y));
-                    pointed(root, (0.0, 0.0), self.pointer, told);
+                    pointed(root, Frame::SURFACE, self.pointer, told);
                 }
                 for press in self.presses.iter_mut().filter(|press| press.by == by) {
                     press.at = (x, y);
@@ -107,7 +107,7 @@ impl Fingers {
             }
             Input::Left => {
                 self.pointer = None;
-                pointed(root, (0.0, 0.0), None, told);
+                pointed(root, Frame::SURFACE, None, told);
                 self.let_go_of_pages(root, now);
             }
             Input::ScrollEnded => self.let_go_of_pages(root, now),
@@ -116,12 +116,12 @@ impl Fingers {
                     self.pointer = Some((x, y));
                 }
                 self.presses.retain(|press| press.by != by);
-                stop_glides(root, x, y, now);
-                let (target, held) = if let Some(target) = touchable(root, x, y) {
+                stop_glides(root, Frame::SURFACE, (x, y), now);
+                let (target, held) = if let Some(target) = touchable(root, Frame::SURFACE, (x, y)) {
                     (target, Held::Touch)
                 } else {
-                    let target = pressable(root, x, y).or_else(|| scrollable(root, x, y))?;
-                    let (node, _) = find(root, target, (0.0, 0.0))?;
+                    let target = pressable(root, (x, y)).or_else(|| scrollable(root, (x, y)))?;
+                    let (node, _) = find(root, target, Frame::SURFACE)?;
                     let handlers = &node.handlers;
                     let long = (handlers.long_press.is_some() || handlers.carries.is_some())
                         .then_some(now + LONG_PRESS);
@@ -190,11 +190,11 @@ impl Fingers {
     }
 
     pub(crate) fn carried<M>(&mut self, root: &Node<M>, carry: &Carry, told: &mut Vec<M>) -> bool {
-        let under = deepest(root, carry.x, carry.y, &|node| {
+        let under = deepest(root, Frame::SURFACE, (carry.x, carry.y), &|node| {
             node.handlers.carried.is_some()
         });
         let tell = |id: NodeId, phase: CarryPhase| {
-            let (node, _) = find(root, id, (0.0, 0.0))?;
+            let (node, _) = find(root, id, Frame::SURFACE)?;
             node.handlers.carried.as_ref().and_then(|carried| {
                 carried(Carry {
                     carried: carry.carried.clone(),
@@ -253,7 +253,7 @@ impl Fingers {
             if long.is_some_and(|long| long <= now) {
                 *long = None;
                 *held_long = true;
-                if let Some((node, _)) = find(root, press.target, (0.0, 0.0))
+                if let Some((node, _)) = find(root, press.target, Frame::SURFACE)
                     && let Some(long_press) = &node.handlers.long_press
                     && (press.by != Finger::Pointer || !node.handlers.held_by_fingers)
                 {
@@ -272,7 +272,7 @@ impl Fingers {
     }
 
     pub(crate) fn mark<M>(&self, root: &mut Node<M>) {
-        mark(root, (0.0, 0.0), self.pointer, &self.presses);
+        mark(root, Frame::SURFACE, self.pointer, &self.presses);
     }
 }
 
@@ -281,6 +281,54 @@ pub(crate) fn drawn_at<M>(node: &Node<M>) -> Place {
         x: node.place.x + node.look.offset.x,
         y: node.place.y + node.look.offset.y,
         ..node.place
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Frame {
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) scale: f32,
+}
+
+impl Frame {
+    pub(crate) const SURFACE: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        scale: 1.0,
+    };
+
+    pub(crate) fn of<M>(self, node: &Node<M>) -> Self {
+        let place = drawn_at(node);
+        let scale = node.look.scale;
+        let (x, y) = (
+            place.x + place.width * (1.0 - scale) / 2.0,
+            place.y + place.height * (1.0 - scale) / 2.0,
+        );
+        Self {
+            x: self.x + x * self.scale,
+            y: self.y + y * self.scale,
+            scale: self.scale * scale,
+        }
+    }
+
+    pub(crate) fn within<M>(self, node: &Node<M>) -> Self {
+        let (dx, dy) = unlaid(node);
+        Self {
+            x: self.x - dx * self.scale,
+            y: self.y - dy * self.scale,
+            ..self
+        }
+    }
+
+    pub(crate) fn local(self, (x, y): (f32, f32)) -> Option<(f32, f32)> {
+        (self.scale > 0.0).then(|| ((x - self.x) / self.scale, (y - self.y) / self.scale))
+    }
+
+    fn covers<M>(self, node: &Node<M>, at: (f32, f32)) -> bool {
+        self.local(at).is_some_and(|(x, y)| {
+            x >= 0.0 && y >= 0.0 && x < node.place.width && y < node.place.height
+        })
     }
 }
 
@@ -296,14 +344,13 @@ pub(crate) fn unlaid<M>(node: &Node<M>) -> (f32, f32) {
     }
 }
 
-pub(crate) fn solid<M>(node: &Node<M>, origin: (f32, f32), found: &mut Vec<Bounds>) {
-    let place = drawn_at(node);
-    let corner = (origin.0 + place.x, origin.1 + place.y);
+pub(crate) fn solid<M>(node: &Node<M>, parent: Frame, found: &mut Vec<Bounds>) {
+    let frame = parent.of(node);
     if node.handlers.solid {
-        let (left, top) = (corner.0.floor(), corner.1.floor());
+        let (left, top) = (frame.x.floor(), frame.y.floor());
         let (right, bottom) = (
-            (corner.0 + place.width).ceil(),
-            (corner.1 + place.height).ceil(),
+            (frame.x + node.place.width * frame.scale).ceil(),
+            (frame.y + node.place.height * frame.scale).ceil(),
         );
         #[expect(
             clippy::cast_possible_truncation,
@@ -317,9 +364,9 @@ pub(crate) fn solid<M>(node: &Node<M>, origin: (f32, f32), found: &mut Vec<Bound
         ));
         return;
     }
-    let (dx, dy) = unlaid(node);
+    let inner = frame.within(node);
     for child in node.children.iter().filter(|child| node.shown.shows(child)) {
-        solid(child, (corner.0 - dx, corner.1 - dy), found);
+        solid(child, inner, found);
     }
 }
 
@@ -327,14 +374,12 @@ pub(crate) fn id_of<M>(node: &Node<M>) -> Option<NodeId> {
     node.sent.group.as_ref().map(|(id, _)| *id)
 }
 
-fn find<M>(node: &Node<M>, id: NodeId, origin: (f32, f32)) -> Option<(&Node<M>, (f32, f32))> {
-    let place = drawn_at(node);
-    let corner = (origin.0 + place.x, origin.1 + place.y);
+fn find<M>(node: &Node<M>, id: NodeId, parent: Frame) -> Option<(&Node<M>, Frame)> {
+    let frame = parent.of(node);
     if id_of(node) == Some(id) {
-        return Some((node, corner));
+        return Some((node, frame));
     }
-    let (dx, dy) = unlaid(node);
-    let inner = (corner.0 - dx, corner.1 - dy);
+    let inner = frame.within(node);
     node.children
         .iter()
         .find_map(|child| find(child, id, inner))
@@ -361,70 +406,72 @@ fn scroller<M>(node: &Node<M>, id: NodeId) -> Option<(NodeId, Axis)> {
         || node
             .children
             .iter()
-            .any(|child| find(child, id, (0.0, 0.0)).is_some());
+            .any(|child| find(child, id, Frame::SURFACE).is_some());
     match &node.shown {
         Shown::Scroll(scrolled) if holds => id_of(node).map(|own| (own, scrolled.axis)),
         _ => None,
     }
 }
 
-fn touchable<M>(node: &Node<M>, x: f32, y: f32) -> Option<NodeId> {
-    let place = drawn_at(node);
-    if !place.contains(x, y) || node.handlers.insensitive {
+fn touchable<M>(node: &Node<M>, parent: Frame, at: (f32, f32)) -> Option<NodeId> {
+    let frame = parent.of(node);
+    if !frame.covers(node, at) || node.handlers.insensitive {
         return None;
     }
     if node.handlers.touch.is_some() {
         return id_of(node);
     }
-    let (dx, dy) = unlaid(node);
-    let (x, y) = (x - place.x + dx, y - place.y + dy);
+    let inner = frame.within(node);
     node.children
         .iter()
         .filter(|child| node.shown.shows(child))
         .rev()
-        .find_map(|child| touchable(child, x, y))
+        .find_map(|child| touchable(child, inner, at))
 }
 
-fn pressable<M>(node: &Node<M>, x: f32, y: f32) -> Option<NodeId> {
-    deepest(node, x, y, &|node| node.handlers.gestures())
+fn pressable<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
+    deepest(root, Frame::SURFACE, at, &|node| node.handlers.gestures())
 }
 
 pub(crate) fn secondary<M>(root: &Node<M>, x: f32, y: f32) -> Option<M> {
-    let id = deepest(root, x, y, &|node| node.handlers.secondary.is_some())?;
-    let (node, _) = find(root, id, (0.0, 0.0))?;
+    let id = deepest(root, Frame::SURFACE, (x, y), &|node| {
+        node.handlers.secondary.is_some()
+    })?;
+    let (node, _) = find(root, id, Frame::SURFACE)?;
     node.handlers
         .secondary
         .as_ref()
         .map(|pressed| pressed(x, y))
 }
 
-fn scrollable<M>(node: &Node<M>, x: f32, y: f32) -> Option<NodeId> {
-    deepest(node, x, y, &|node| matches!(node.shown, Shown::Scroll(_)))
+fn scrollable<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
+    deepest(root, Frame::SURFACE, at, &|node| {
+        matches!(node.shown, Shown::Scroll(_))
+    })
 }
 
 pub(crate) fn deepest<M>(
     node: &Node<M>,
-    x: f32,
-    y: f32,
+    parent: Frame,
+    at: (f32, f32),
     wanted: &dyn Fn(&Node<M>) -> bool,
 ) -> Option<NodeId> {
-    let place = drawn_at(node);
-    if !place.contains(x, y) || node.handlers.insensitive {
+    let frame = parent.of(node);
+    if !frame.covers(node, at) || node.handlers.insensitive {
         return None;
     }
-    let (dx, dy) = unlaid(node);
-    let (x, y) = (x - place.x + dx, y - place.y + dy);
+    let inner = frame.within(node);
     node.children
         .iter()
         .filter(|child| node.shown.shows(child))
         .rev()
-        .find_map(|child| deepest(child, x, y, wanted))
+        .find_map(|child| deepest(child, inner, at, wanted))
         .or_else(|| id_of(node).filter(|_| wanted(node)))
 }
 
-fn stop_glides<M>(node: &mut Node<M>, x: f32, y: f32, now: Instant) {
-    let place = drawn_at(node);
-    if !place.contains(x, y) {
+fn stop_glides<M>(node: &mut Node<M>, parent: Frame, at: (f32, f32), now: Instant) {
+    let frame = parent.of(node);
+    if !frame.covers(node, at) {
         return;
     }
     // Pages turning go on to their page, but for what moves them.
@@ -434,10 +481,9 @@ fn stop_glides<M>(node: &mut Node<M>, x: f32, y: f32, now: Instant) {
     {
         scrolled.offset = glide.at(now);
     }
-    let (dx, dy) = unlaid(node);
-    let (x, y) = (x - place.x + dx, y - place.y + dy);
+    let inner = frame.within(node);
     for child in &mut node.children {
-        stop_glides(child, x, y, now);
+        stop_glides(child, inner, at, now);
     }
 }
 
@@ -448,7 +494,7 @@ fn wheel<M>(
     notches: bool,
     now: Instant,
 ) -> Option<(NodeId, f32)> {
-    let id = scrollable(root, at.0, at.1)?;
+    let id = scrollable(root, at)?;
     let shown = shown_of(root, id);
     let scrolled = scrolled(root, id)?;
     // A wheel turning only up and down scrolls what scrolls across, too.
@@ -505,7 +551,7 @@ fn wheel<M>(
 }
 
 fn shown_of<M>(root: &Node<M>, id: NodeId) -> f32 {
-    find(root, id, (0.0, 0.0)).map_or(0.0, |(node, _)| match &node.shown {
+    find(root, id, Frame::SURFACE).map_or(0.0, |(node, _)| match &node.shown {
         Shown::Scroll(scrolled) => along(scrolled.axis, (node.place.width, node.place.height)),
         _ => 0.0,
     })
@@ -520,21 +566,19 @@ fn whole_page(page: f32) -> usize {
     page.max(0.0) as usize
 }
 
-fn over<M>(node: &Node<M>, corner: (f32, f32), (x, y): (f32, f32)) -> bool {
-    let (x, y) = (x - corner.0, y - corner.1);
-    x >= 0.0 && y >= 0.0 && x < node.place.width && y < node.place.height
-}
-
 fn touched<M>(root: &Node<M>, press: &Press, phase: Phase, told: &mut Vec<M>) {
-    let Some((node, corner)) = find(root, press.target, (0.0, 0.0)) else {
+    let Some((node, frame)) = find(root, press.target, Frame::SURFACE) else {
+        return;
+    };
+    let Some((x, y)) = frame.local(press.at) else {
         return;
     };
     if let Some(touch) = &node.handlers.touch {
         told.extend(touch(Touch {
             finger: press.by,
             phase,
-            x: press.at.0 - corner.0,
-            y: press.at.1 - corner.1,
+            x,
+            y,
             width: node.place.width,
             height: node.place.height,
         }));
@@ -581,7 +625,7 @@ fn moved<M>(
         return None;
     }
     let far = f32::hypot(press.at.0 - press.from.0, press.at.1 - press.from.1) > NEAR;
-    let (node, corner) = find(root, press.target, (0.0, 0.0))?;
+    let (node, frame) = find(root, press.target, Frame::SURFACE)?;
     let Held::Gesture {
         dragging,
         long,
@@ -614,7 +658,7 @@ fn moved<M>(
                     icon: Rc::clone(&carries.icon),
                     lifting: Lifting {
                         taken: true,
-                        from: (press.from.0 - corner.0, press.from.1 - corner.1),
+                        from: frame.local(press.from).unwrap_or_default(),
                         size: (node.place.width, node.place.height),
                     },
                     ended: ended.pop(),
@@ -717,7 +761,7 @@ fn ended<M: Clone>(
         }
         return;
     }
-    let Some((node, corner)) = find(root, press.target, (0.0, 0.0)) else {
+    let Some((node, frame)) = find(root, press.target, Frame::SURFACE) else {
         return;
     };
     match press.held {
@@ -730,32 +774,31 @@ fn ended<M: Clone>(
             touched(root, press, phase, told);
         }
         Held::Gesture { dragging: true, .. } => dragged(node, press, DragPhase::Ended, told),
-        Held::Gesture { done: false, .. } if !cancelled && over(node, corner, press.at) => {
+        Held::Gesture { done: false, .. } if !cancelled && frame.covers(node, press.at) => {
             told.extend(node.handlers.press.clone());
         }
         Held::Gesture { .. } | Held::Lifted | Held::Scroll { .. } => {}
     }
 }
 
-fn pointed<M>(node: &Node<M>, origin: (f32, f32), pointer: Option<(f32, f32)>, told: &mut Vec<M>) {
-    let place = drawn_at(node);
-    let corner = (origin.0 + place.x, origin.1 + place.y);
+fn pointed<M>(node: &Node<M>, parent: Frame, pointer: Option<(f32, f32)>, told: &mut Vec<M>) {
+    let frame = parent.of(node);
     if let Some(follows) = &node.handlers.pointer {
-        match pointer.filter(|&at| over(node, corner, at)) {
+        match pointer.filter(|&at| frame.covers(node, at)) {
             Some(at) => told.push(follows(Some(at))),
             None if node.touched.hovered => told.push(follows(None)),
             None => {}
         }
     }
+    let inner = frame.within(node);
     for child in &node.children {
-        pointed(child, corner, pointer, told);
+        pointed(child, inner, pointer, told);
     }
 }
 
-fn mark<M>(node: &mut Node<M>, origin: (f32, f32), pointer: Option<(f32, f32)>, presses: &[Press]) {
-    let place = drawn_at(node);
-    let corner = (origin.0 + place.x, origin.1 + place.y);
-    node.touched.hovered = pointer.is_some_and(|at| over(node, corner, at));
+fn mark<M>(node: &mut Node<M>, parent: Frame, pointer: Option<(f32, f32)>, presses: &[Press]) {
+    let frame = parent.of(node);
+    node.touched.hovered = pointer.is_some_and(|at| frame.covers(node, at));
     node.touched.pressed = id_of(node).is_some_and(|id| {
         presses.iter().any(|press| {
             press.target == id
@@ -766,11 +809,12 @@ fn mark<M>(node: &mut Node<M>, origin: (f32, f32), pointer: Option<(f32, f32)>, 
                         ..
                     }
                 )
-                && over(node, corner, press.at)
+                && frame.covers(node, press.at)
         })
     });
+    let inner = frame.within(node);
     for child in &mut node.children {
-        mark(child, corner, pointer, presses);
+        mark(child, inner, pointer, presses);
     }
 }
 
@@ -872,6 +916,34 @@ mod tests {
             Shown::Scroll(scrolled) => (scrolled.offset, scrolled.glide.is_some()),
             _ => unreachable!("a scroll view"),
         }
+    }
+
+    #[test]
+    fn a_view_drawn_scaled_is_pressed_where_it_is_drawn_and_touched_in_its_own_size() {
+        let mut surface = Surface::new(overlay([
+            empty().on_press(Told::Pressed(1)),
+            empty()
+                .least(100.0, 100.0)
+                .align(Align::End, Align::Start)
+                .scale(0.5)
+                .on_touch(|touch| Some(Told::Touched(touch))),
+        ]));
+        // Half as large about its middle, it leaves the room around it to
+        // what is under it.
+        surface.take(&down(110.0, 10.0));
+        assert_eq!(surface.take(&UP), [Told::Pressed(1)]);
+        let touched = surface.take(&down(170.0, 70.0));
+        assert_eq!(
+            touched,
+            [Told::Touched(Touch {
+                finger: FINGER,
+                phase: Phase::Down,
+                x: 90.0,
+                y: 90.0,
+                width: 100.0,
+                height: 100.0,
+            })]
+        );
     }
 
     #[test]

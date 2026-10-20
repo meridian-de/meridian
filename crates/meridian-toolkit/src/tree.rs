@@ -26,12 +26,6 @@ pub(crate) struct Place {
     pub(crate) height: f32,
 }
 
-impl Place {
-    pub(crate) fn contains(&self, x: f32, y: f32) -> bool {
-        x >= self.x && y >= self.y && x < self.x + self.width && y < self.y + self.height
-    }
-}
-
 pub(crate) enum Shown<M> {
     Boxed {
         axis: Axis,

@@ -750,6 +750,49 @@ fn a_popover_s_card_goes_beside_its_view_and_its_shadow_around_it() {
         .unwrap();
 }
 
+struct Halved;
+
+impl Component for Halved {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+        vec![layer(
+            "halved",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            empty()
+                .least(100.0, 40.0)
+                .fill(RED)
+                .scale(0.5)
+                .popover(Side::Bottom, empty().least(60.0, 30.0).fill(GREEN)),
+        )]
+    }
+}
+
+#[test]
+fn a_popover_goes_beside_its_view_as_that_is_drawn_scaled() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let _app = App::new(&display, |_| Halved);
+            let pixel = |x, y| compositor.screenshot().pixel(x, y);
+            // Drawn from 25 to 75 across and 10 to 30 down.
+            run_until("the card under the view as it is drawn", || {
+                pixel(50, 20) == [0xFF, 0, 0] && pixel(50, 34) == [0, 0xFF, 0]
+            });
+        })
+        .unwrap();
+}
+
 #[derive(Debug, Clone, PartialEq)]
 enum Timed {
     Start,

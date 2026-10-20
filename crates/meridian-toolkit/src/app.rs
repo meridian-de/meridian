@@ -21,7 +21,7 @@ use crate::{
     display::Display,
     draw::{Drawing, Fade, Ids},
     focus::{Clip, Focus},
-    input::{self, Fingers, Lift},
+    input::{self, Fingers, Frame, Lift},
     lock::SessionLock,
     picture,
     seat::Input,
@@ -1082,7 +1082,7 @@ impl Drawn {
         self.focus.allocate(root, on.content, typesetter);
         if let Some(layer) = on.solid {
             let mut solid = Vec::new();
-            input::solid(root, (0.0, 0.0), &mut solid);
+            input::solid(root, Frame::SURFACE, &mut solid);
             layer.reach_solid(solid);
         }
         self.fingers.mark(root);
@@ -1147,7 +1147,12 @@ impl Drawn {
             return;
         };
         let mut anchors = Vec::new();
-        anchored(root, origin, &mut anchors);
+        let frame = Frame {
+            x: origin.0,
+            y: origin.1,
+            scale: 1.0,
+        };
+        anchored(root, frame, &mut anchors);
         self.popups
             .retain(|popup| anchors.iter().any(|(anchor, _)| *anchor == popup.anchor));
         for (anchor, rect) in anchors {
@@ -1269,25 +1274,23 @@ fn popover<M>(node: &mut Node<M>, anchor: NodeId) -> Option<&mut Popover<M>> {
         .find_map(|child| popover(child, anchor))
 }
 
-fn anchored<M>(node: &Node<M>, origin: (f32, f32), anchors: &mut Vec<(NodeId, Bounds)>) {
-    let corner = (
-        origin.0 + node.place.x + node.look.offset.x,
-        origin.1 + node.place.y + node.look.offset.y,
-    );
+fn anchored<M>(node: &Node<M>, parent: Frame, anchors: &mut Vec<(NodeId, Bounds)>) {
+    let frame = parent.of(node);
     if let (Some(_), Some((id, _))) = (&node.popover, &node.sent.group) {
         #[expect(
             clippy::cast_possible_truncation,
             reason = "places on a surface are well within i32"
         )]
         let rect = (
-            corner.0.round() as i32,
-            corner.1.round() as i32,
-            node.place.width.round() as i32,
-            node.place.height.round() as i32,
+            frame.x.round() as i32,
+            frame.y.round() as i32,
+            (node.place.width * frame.scale).round() as i32,
+            (node.place.height * frame.scale).round() as i32,
         );
         anchors.push((*id, rect));
     }
+    let inner = frame.within(node);
     for child in node.children.iter().filter(|child| node.shown.shows(child)) {
-        anchored(child, corner, anchors);
+        anchored(child, inner, anchors);
     }
 }

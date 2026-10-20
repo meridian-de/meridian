@@ -11,9 +11,10 @@ use wayland_protocols::wp::text_input::zv3::client::zwp_text_input_v3::{
 
 use crate::{
     entry::{Composed, Field},
-    focus::{Focus, entry},
+    focus::{Focus, Framed, entry},
+    input::Frame,
     seat,
-    tree::{Node, Place},
+    tree::Node,
 };
 
 #[derive(Debug, Default)]
@@ -114,18 +115,23 @@ impl TextInput {
 }
 
 impl Told {
-    fn of(field: &mut Field, place: Place, typesetter: &mut Typesetter) -> Self {
+    fn of(field: &mut Field, place: Framed, typesetter: &mut Typesetter) -> Self {
         let (x, height) = field.caret(typesetter);
         let top = field.top(place.height, typesetter);
+        let Frame {
+            x: left,
+            y: above,
+            scale,
+        } = place.frame;
         #[expect(
             clippy::cast_possible_truncation,
             reason = "places on a surface are well within i32"
         )]
         let caret = (
-            (place.x + x - field.scroll).round() as i32,
-            (place.y + top).round() as i32,
+            (left + (x - field.scroll) * scale).round() as i32,
+            (above + top * scale).round() as i32,
             1,
-            height.ceil() as i32,
+            (height * scale).ceil() as i32,
         );
         Self {
             surrounding: field.surrounding(),

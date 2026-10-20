@@ -7,7 +7,7 @@ use meridian_text::Typesetter;
 
 use crate::{
     entry::{Composed, Field, Secret, Struck},
-    input::{deepest, drawn_at, id_of, unlaid},
+    input::{Frame, deepest, id_of},
     tree::{Node, Place, Shown},
     view::{Handlers, Keystroke, Keysym},
 };
@@ -42,7 +42,7 @@ impl Focus {
         selects: bool,
         typesetter: &mut Typesetter,
     ) -> bool {
-        let Some(id) = deepest(root, x, y, &|node| node.focusable()) else {
+        let Some(id) = deepest(root, Frame::SURFACE, (x, y), &|node| node.focusable()) else {
             return false;
         };
         self.node = Some(id);
@@ -50,7 +50,7 @@ impl Focus {
         let Some((field, place)) = entry(root, id) else {
             return false;
         };
-        field.point(x - place.x + field.scroll, false, typesetter);
+        field.point(place.across(x) + field.scroll, false, typesetter);
         self.selecting = selects.then_some(id);
         true
     }
@@ -65,7 +65,7 @@ impl Focus {
             return;
         };
         if let Some((field, place)) = entry(root, id) {
-            field.point(x - place.x + field.scroll, true, typesetter);
+            field.point(place.across(x) + field.scroll, true, typesetter);
         }
     }
 
@@ -97,7 +97,7 @@ impl Focus {
         }
         let focused = self.node.filter(|_| !path.is_empty());
         if let Some(id) = focused
-            && let Some((node, _)) = find_mut(root, id, (0.0, 0.0))
+            && let Some((node, _)) = find_mut(root, id, Frame::SURFACE)
             && let Shown::Entry(field) = &mut node.shown
         {
             let struck = field.key(keystroke, typesetter);
@@ -123,7 +123,8 @@ impl Focus {
             told.push(message);
             return None;
         }
-        let node = focused.and_then(|id| find_mut(root, id, (0.0, 0.0)).map(|(node, _)| &*node));
+        let node =
+            focused.and_then(|id| find_mut(root, id, Frame::SURFACE).map(|(node, _)| &*node));
         let pressing = node.and_then(|node| {
             if matches!(node.shown, Shown::Entry(_)) {
                 node.handlers.submit.clone()
@@ -175,7 +176,7 @@ impl Focus {
         if self.node != Some(id) {
             return;
         }
-        if let Some((node, _)) = find_mut(root, id, (0.0, 0.0))
+        if let Some((node, _)) = find_mut(root, id, Frame::SURFACE)
             && let Shown::Entry(field) = &mut node.shown
             && field.paste(pasted)
         {
@@ -185,7 +186,7 @@ impl Focus {
 
     pub(crate) fn compose<M>(&mut self, root: &mut Node<M>, composed: Composed, told: &mut Vec<M>) {
         self.settle(root);
-        let Some((node, _)) = self.node.and_then(|id| find_mut(root, id, (0.0, 0.0))) else {
+        let Some((node, _)) = self.node.and_then(|id| find_mut(root, id, Frame::SURFACE)) else {
             return;
         };
         if let Shown::Entry(field) = &mut node.shown
@@ -198,7 +199,7 @@ impl Focus {
     pub(crate) fn field<'a, M>(
         &self,
         root: &'a mut Node<M>,
-    ) -> Option<(NodeId, &'a mut Field, Place)> {
+    ) -> Option<(NodeId, &'a mut Field, Framed)> {
         let id = self.node.filter(|_| self.keyboard)?;
         entry(root, id).map(|(field, place)| (id, field, place))
     }
@@ -292,7 +293,7 @@ impl Focus {
     ) {
         let revealed = self.node.filter(|_| std::mem::take(&mut self.revealing));
         let reveal = |root: &mut Node<M>, on: bool| {
-            if let Some((node, _)) = revealed.and_then(|id| find_mut(root, id, (0.0, 0.0))) {
+            if let Some((node, _)) = revealed.and_then(|id| find_mut(root, id, Frame::SURFACE)) {
                 node.reveal = on;
             }
         };
@@ -326,7 +327,7 @@ impl Focus {
             }
         }
         for &id in self.within.iter().filter(|id| !within.contains(id)) {
-            if let Some((node, _)) = find_mut(root, id, (0.0, 0.0)) {
+            if let Some((node, _)) = find_mut(root, id, Frame::SURFACE) {
                 told.extend(node.handlers.focus.as_ref().map(|focused| focused(false)));
             }
         }
@@ -419,35 +420,41 @@ fn mark<M>(node: &mut Node<M>, focused: Option<NodeId>, visible: bool, within: b
     shows || inside
 }
 
-pub(crate) fn entry<M>(root: &mut Node<M>, id: NodeId) -> Option<(&mut Field, Place)> {
-    let (node, (x, y)) = find_mut(root, id, (0.0, 0.0))?;
-    let Place { width, height, .. } = drawn_at(node);
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Framed {
+    pub(crate) frame: Frame,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+}
+
+impl Framed {
+    pub(crate) fn across(self, x: f32) -> f32 {
+        (x - self.frame.x) / self.frame.scale.max(f32::MIN_POSITIVE)
+    }
+}
+
+pub(crate) fn entry<M>(root: &mut Node<M>, id: NodeId) -> Option<(&mut Field, Framed)> {
+    let (node, frame) = find_mut(root, id, Frame::SURFACE)?;
+    let Place { width, height, .. } = node.place;
     let Shown::Entry(field) = &mut node.shown else {
         return None;
     };
     Some((
         field,
-        Place {
-            x,
-            y,
+        Framed {
+            frame,
             width,
             height,
         },
     ))
 }
 
-fn find_mut<M>(
-    node: &mut Node<M>,
-    id: NodeId,
-    origin: (f32, f32),
-) -> Option<(&mut Node<M>, (f32, f32))> {
-    let place = drawn_at(node);
-    let corner = (origin.0 + place.x, origin.1 + place.y);
+fn find_mut<M>(node: &mut Node<M>, id: NodeId, parent: Frame) -> Option<(&mut Node<M>, Frame)> {
+    let frame = parent.of(node);
     if id_of(node) == Some(id) {
-        return Some((node, corner));
+        return Some((node, frame));
     }
-    let (dx, dy) = unlaid(node);
-    let inner = (corner.0 - dx, corner.1 - dy);
+    let inner = frame.within(node);
     node.children
         .iter_mut()
         .find_map(|child| find_mut(child, id, inner))
