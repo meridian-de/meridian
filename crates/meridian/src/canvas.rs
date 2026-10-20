@@ -191,8 +191,10 @@ pub struct Canvas {
     pub spinning: bool,
     /// How round the window it shows is, in logical pixels, when it said.
     pub round: Option<i32>,
-    /// All it draws as one picture, cut to the window's rounded shape.
-    pub shaped: crate::render::canvas::Layer,
+    /// What it draws in the window's corners, each corner a picture cut to
+    /// the window's rounded shape; or all it draws as the first, when the
+    /// shape does not lie on whole pixels.
+    pub shaped: [crate::render::canvas::Layer; 4],
 }
 
 /// What Meridian keeps with each node to draw it from frame to frame.
@@ -356,7 +358,7 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
                     spinners: HashMap::new(),
                     spinning: false,
                     round: None,
-                    shaped: crate::render::canvas::Layer::default(),
+                    shaped: Default::default(),
                 });
             }
             Step::Bytes(bytes) => {

@@ -3776,7 +3776,11 @@ impl Component for Rounded {
             corners: 40,
             ..WindowOptions::default()
         };
-        vec![window("main", options, empty().fill(GREEN))]
+        vec![window(
+            "main",
+            options,
+            overlay([empty().fill(RED), empty().fill(GREEN)]),
+        )]
     }
 }
 
@@ -3807,6 +3811,18 @@ fn a_window_is_as_round_as_it_says() {
             // Inside a corner rounded at Meridian's 15, outside one at 40.
             assert_ne!(shot.pixel(105, 105), [0, 0xFF, 0]);
             assert_eq!(shot.pixel(160, 102), [0, 0xFF, 0]);
+            // The green and the red under it are cut as one: along the
+            // corner's edge, green fades into what is behind the window, no
+            // red between.
+            let behind = shot.pixel(60, 60)[0];
+            for x in 100..140 {
+                for y in 100..140 {
+                    let [red, ..] = shot.pixel(x, y);
+                    assert!(red <= behind.saturating_add(2), "red at {x}, {y}: {red}");
+                }
+            }
+            assert_eq!(shot.pixel(100, 150), [0, 0xFF, 0]);
+            assert_eq!(shot.pixel(399, 150), [0, 0xFF, 0]);
         })
         .unwrap();
 }

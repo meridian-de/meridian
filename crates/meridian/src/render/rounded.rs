@@ -68,7 +68,7 @@ impl Radii {
         ]
     }
 
-    fn corners(&self, shape: Rectangle<i32, Physical>) -> Vec<Rectangle<i32, Physical>> {
+    pub(super) fn corners(&self, shape: Rectangle<i32, Physical>) -> Vec<Rectangle<i32, Physical>> {
         let (x, y, w, h) = (shape.loc.x, shape.loc.y, shape.size.w, shape.size.h);
         // The shader takes no corner past half the shape's shorter side.
         let most = f64::from(w.min(h)) / 2.0;

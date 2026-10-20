@@ -542,13 +542,48 @@ fn cut_to(
         opacity: 1.0,
     };
     inner.reverse();
-    match canvas.shaped.elements(renderer, inner, &look, bounds) {
-        Ok(mut elements) => {
-            elements.reverse();
-            kept.extend(elements);
+    let whole = shape.0.to_i32_round();
+    // Only the corners cover pixels in part where the shape lies on whole
+    // pixels; anywhere else its edges do too.
+    let (pictured, within) = if whole.to_f64() == shape.0 {
+        let corners = shape.1.corners(whole);
+        let within = Rectangle::subtract_rects_many(vec![whole], corners.iter().copied());
+        (corners, within)
+    } else {
+        (vec![whole], Vec::new())
+    };
+    let mut cut = Vec::new();
+    for (index, layer) in canvas.shaped.iter_mut().enumerate() {
+        let Some(corner) = pictured
+            .get(index)
+            .and_then(|corner| corner.intersection(bounds))
+        else {
+            let _ = layer.elements(renderer, Vec::new(), &look, bounds);
+            continue;
+        };
+        let under = inner
+            .iter()
+            .filter(|element| element.area().is_some_and(|area| area.overlaps(corner)))
+            .cloned()
+            .collect();
+        match layer.elements(renderer, under, &look, corner) {
+            Ok(elements) => cut.extend(elements),
+            Err(error) => tracing::warn!("cannot round a canvas window: {error}"),
         }
-        Err(error) => tracing::warn!("cannot round a canvas window: {error}"),
     }
+    for element in inner {
+        let Some(area) = element.area() else {
+            continue;
+        };
+        cut.extend(
+            within
+                .iter()
+                .filter(|rect| rect.overlaps(area))
+                .map(|&rect| element.clone().clipped(rect)),
+        );
+    }
+    cut.reverse();
+    kept.extend(cut);
     kept
 }
 
