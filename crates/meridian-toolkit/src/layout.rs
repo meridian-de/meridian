@@ -36,12 +36,19 @@ impl<M> Node<M> {
             return measure;
         }
         let margin = self.layout.margin;
-        let inner = for_size.map(|size| (size - margin.along(axis.other())).max(0.0));
+        let across = index(axis.other());
+        let inner = for_size.map(|size| {
+            let inner = (size - margin.along(axis.other())).max(0.0);
+            self.layout.most[across]
+                .map_or(inner, |most| inner.min(most.max(self.layout.least[across])))
+        });
         let (least, natural) = self.measure_content(axis, inner, typesetter);
         let requested = self.layout.least[index(axis)];
+        let least = least.max(requested);
+        let most = self.layout.most[index(axis)].map_or(f32::INFINITY, |most| most.max(least));
         let measure = (
-            least.max(requested) + margin.along(axis),
-            natural.max(requested) + margin.along(axis),
+            least + margin.along(axis),
+            natural.max(requested).min(most) + margin.along(axis),
         );
         if self.measured.len() == MEASURES {
             self.measured.remove(0);
@@ -284,7 +291,13 @@ impl<M> Node<M> {
         };
         let [align_across, align_down] = self.layout.align;
         let width = if align_across == Align::Fill {
-            room.width
+            match self.layout.most[0] {
+                Some(most) => {
+                    let least = self.measure(Axis::Across, None, typesetter).0;
+                    room.width.min(most.max(least - margin.along(Axis::Across)))
+                }
+                None => room.width,
+            }
         } else {
             (self.measure(Axis::Across, None, typesetter).1 - margin.along(Axis::Across))
                 .min(room.width)
@@ -1183,6 +1196,27 @@ mod tests {
         scrolled.offset = 40.0;
         node.tell_scrolled(&mut told);
         assert_eq!(told, [200.0, 40.0]);
+    }
+
+    #[test]
+    fn a_view_takes_no_more_than_its_most_and_wraps_its_text_there() {
+        let text = "Words enough to go on well past the most it is to take";
+        let mut typesetter = Typesetter::default();
+        let mut whole = Node::<()>::new(label(text).wrap());
+        let (_, natural) = whole.measure(Axis::Across, None, &mut typesetter);
+        assert!(natural > 200.0, "{natural}");
+        let mut held = laid_out(
+            column([label::<()>(text)
+                .wrap()
+                .most_across(100.0)
+                .margin(Sides::all(5.0))]),
+            400.0,
+            200.0,
+        );
+        assert_eq!(held.measure(Axis::Across, None, &mut typesetter).1, 110.0);
+        let line = whole.measure(Axis::Down, None, &mut typesetter).1;
+        assert_eq!(held.children[0].place.width, 100.0, "stretched no further");
+        assert!(held.children[0].place.height > 2.0 * line, "wrapped");
     }
 
     #[test]

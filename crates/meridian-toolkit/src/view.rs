@@ -87,6 +87,7 @@ pub(crate) struct Layout {
     pub(crate) align: [Align; 2],
     pub(crate) expand: [Option<bool>; 2],
     pub(crate) least: [f32; 2],
+    pub(crate) most: [Option<f32>; 2],
     pub(crate) cell: Cell,
     /// It keeps a corner at a point of the room it is given, in place of
     /// being aligned in it.
@@ -785,6 +786,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn least(mut self, width: f32, height: f32) -> Self {
         self.layout.least = [width, height];
+        self
+    }
+
+    /// Takes no more than `width` across, its margins aside, unless what
+    /// is in it cannot take less: what is in it is laid out in that, as
+    /// text wrapping there.
+    #[must_use]
+    pub fn most_across(mut self, width: f32) -> Self {
+        self.layout.most[0] = Some(width);
         self
     }
 
