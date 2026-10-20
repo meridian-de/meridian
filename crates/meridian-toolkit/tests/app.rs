@@ -1652,6 +1652,7 @@ fn a_press_puts_the_caret_where_it_lands_and_the_pointer_selects() {
 
 struct Coming {
     up: bool,
+    fades_in: bool,
 }
 
 impl Component for Coming {
@@ -1665,21 +1666,23 @@ impl Component for Coming {
         if !self.up {
             return Vec::new();
         }
-        vec![
-            layer(
-                "coming",
-                LayerOptions {
-                    layer: Layer::Overlay,
-                    anchor: Anchor::Top | Anchor::Left,
-                    size: (100, 100),
-                    keyboard: KeyboardInteractivity::Exclusive,
-                    namespace: "coming".to_owned(),
-                    ..LayerOptions::default()
-                },
-                empty().fill(RED),
-            )
-            .fading(Spring::SWIFT),
-        ]
+        let shown = layer(
+            "coming",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                size: (100, 100),
+                keyboard: KeyboardInteractivity::Exclusive,
+                namespace: "coming".to_owned(),
+                ..LayerOptions::default()
+            },
+            empty().fill(RED),
+        );
+        vec![if self.fades_in {
+            shown.fading(Spring::SWIFT)
+        } else {
+            shown.fading_out(Spring::SWIFT)
+        }]
     }
 }
 
@@ -1701,7 +1704,10 @@ fn a_fading_surface_fades_in_and_once_taken_away_lets_go_and_fades_out() {
                     .any(|&green| green > 0x10 && green < bare.saturating_sub(0x10))
             };
             let display = Display::from_socket(compositor.connect()).unwrap();
-            let app = App::new(&display, |_| Coming { up: true });
+            let app = App::new(&display, |_| Coming {
+                up: true,
+                fades_in: true,
+            });
             let mut seen = Vec::new();
             run_until("faded in", || {
                 seen.push(green());
@@ -1722,6 +1728,50 @@ fn a_fading_surface_fades_in_and_once_taken_away_lets_go_and_fades_out() {
             run_until("the keyboard let go of", || {
                 layer().is_some_and(|layer| layer.keyboard == "none")
             });
+            seen.clear();
+            run_until("faded out and gone", || {
+                seen.push(green());
+                layer().is_none()
+            });
+            assert!(between(&seen), "gone at once to {bare}: {seen:?}");
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_surface_fading_out_only_is_there_at_once_and_fades_as_it_goes() {
+    let session = Session::builder()
+        .setting("org/gnome/desktop/interface", "enable-animations", "true")
+        .setting("org/meridian/appearance", "animation-speed", "0.25")
+        .start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let green = || compositor.screenshot().pixel(50, 50)[1];
+            let bare = green();
+            let between = |seen: &[u8]| {
+                seen.iter()
+                    .any(|&green| green > 0x10 && green < bare.saturating_sub(0x10))
+            };
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Coming {
+                up: true,
+                fades_in: false,
+            });
+            let mut seen = Vec::new();
+            run_until("shown", || {
+                seen.push(green());
+                seen.last() == Some(&0)
+            });
+            assert!(!between(&seen), "faded in from {bare}: {seen:?}");
+            let layer = || {
+                compositor
+                    .layers()
+                    .into_iter()
+                    .find(|layer| layer.namespace == "coming")
+            };
+            app.sender().send(false);
             seen.clear();
             run_until("faded out and gone", || {
                 seen.push(green());

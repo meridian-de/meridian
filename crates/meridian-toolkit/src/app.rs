@@ -54,7 +54,13 @@ pub struct Surface<M> {
     key: Key,
     role: Role,
     root: View<M>,
-    fading: Option<Spring>,
+    fading: Option<Fading>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Fading {
+    spring: Spring,
+    coming: bool,
 }
 
 impl<M> Surface<M> {
@@ -63,7 +69,21 @@ impl<M> Surface<M> {
     /// and fades out on `spring` before it goes.
     #[must_use]
     pub fn fading(mut self, spring: Spring) -> Self {
-        self.fading = Some(spring);
+        self.fading = Some(Fading {
+            spring,
+            coming: true,
+        });
+        self
+    }
+
+    /// There at once as it first shows, and going as [`Surface::fading`]
+    /// goes.
+    #[must_use]
+    pub fn fading_out(mut self, spring: Spring) -> Self {
+        self.fading = Some(Fading {
+            spring,
+            coming: false,
+        });
         self
     }
 }
@@ -218,7 +238,7 @@ struct Shown<M> {
     key: Key,
     root: Node<M>,
     gone: Vec<Node<M>>,
-    fading: Option<Spring>,
+    fading: Option<Fading>,
     leaving: Option<u32>,
     fading_out: bool,
     left: bool,
@@ -617,8 +637,9 @@ impl<M> Shown<M> {
             },
         };
         let fade = match (self.fading, self.leaving) {
-            (Some(spring), Some(cookie)) => Some(Fade::Out(spring, cookie)),
-            (fading, _) => fading.map(Fade::In),
+            (Some(fading), Some(cookie)) => Some(Fade::Out(fading.spring, cookie)),
+            (Some(fading), None) => fading.coming.then_some(Fade::In(fading.spring)),
+            (None, _) => None,
         };
         let faded = self.drawn.draw(
             on,
