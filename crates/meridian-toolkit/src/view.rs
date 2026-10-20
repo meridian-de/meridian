@@ -213,6 +213,7 @@ pub(crate) struct Look {
     pub(crate) scale: f32,
     pub(crate) spring: Option<Spring>,
     pub(crate) refusals: u32,
+    pub(crate) leap: Option<Leap>,
     pub(crate) arrival: Option<(Point, Key)>,
 }
 
@@ -239,7 +240,25 @@ impl Default for Look {
             scale: 1.0,
             spring: None,
             refusals: 0,
+            leap: None,
             arrival: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Leap {
+    pub(crate) height: f32,
+    pub(crate) period: f32,
+    pub(crate) leaps: u32,
+}
+
+impl Leap {
+    pub(crate) fn curve(self) -> meridian_canvas::Curve {
+        meridian_canvas::Curve::Leap {
+            height: [0.0, -self.height, 0.0, 0.0],
+            period: self.period,
+            leaps: self.leaps,
         }
     }
 }
@@ -1333,6 +1352,24 @@ impl<M> View<M> {
     #[must_use]
     pub fn refused(mut self, refusals: u32) -> Self {
         self.look.refusals = refusals;
+        self
+    }
+
+    /// Has it leap up `height` and back down along a parabola, a leap
+    /// every `period` seconds at the usual pace, as an icon does while its
+    /// app starts, coming to rest after `leaps` leaps counted from when it
+    /// began, or going on while `leaps` is 0; told later how many, it
+    /// lands once the leap it is in comes down. One no longer leaping
+    /// finishes its leaps, or comes down at once on a spring from leaping
+    /// on. It leaps by moving its group, so it is to be a view of its own,
+    /// at rest where it is laid out: inside the one that moves.
+    #[must_use]
+    pub fn leaping(mut self, height: f32, period: f32, leaps: u32) -> Self {
+        self.look.leap = Some(Leap {
+            height,
+            period,
+            leaps,
+        });
         self
     }
 

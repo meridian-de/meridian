@@ -11,8 +11,8 @@ use meridian_text::{Font, Set};
 use crate::{
     entry::Field,
     view::{
-        Axis, Handlers, Icon, Key, Kind, Label, Layout, Look, Pictured, PopoverOptions, ScrollTo,
-        Side, View,
+        Axis, Handlers, Icon, Key, Kind, Label, Layout, Leap, Look, Pictured, PopoverOptions,
+        ScrollTo, Side, View,
     },
 };
 
@@ -260,6 +260,7 @@ pub(crate) struct Sent {
     pub(crate) ring: Option<(NodeId, NodeData)>,
     pub(crate) children: Vec<NodeId>,
     pub(crate) refusals: u32,
+    pub(crate) leap: Option<Leap>,
     pub(crate) arrival: Option<Key>,
 }
 

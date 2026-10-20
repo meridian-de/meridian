@@ -236,6 +236,21 @@ impl Drawing<'_> {
         sent.set_channel(Channel::Translation, target);
     }
 
+    fn leap(&mut self, slot: &mut Slot, target: [f32; 4], curve: Curve) {
+        let Some((id, sent)) = slot.as_mut() else {
+            return;
+        };
+        self.edits.push(Edit::Animate(Animation {
+            node: *id,
+            channel: Channel::Translation,
+            target,
+            velocity: None,
+            curve,
+            cookie: 0,
+        }));
+        sent.set_channel(Channel::Translation, target);
+    }
+
     fn fade(&mut self, slot: &mut Slot, opacity: f32, spring: Spring, cookie: u32) -> bool {
         let target = [opacity, 0.0, 0.0, 0.0];
         self.animate(slot, Channel::Opacity, target, curve(spring), cookie)
@@ -370,7 +385,20 @@ impl Drawing<'_> {
         {
             self.arrive(&mut node.sent.group, &group, from, spring);
         }
+        let translation = group.channel(Channel::Translation);
         let group = self.send_moving(&mut node.sent.group, group, spring);
+        if node.sent.leap != look.leap
+            && let Some(target) = translation
+        {
+            match look.leap {
+                Some(leap) => self.leap(&mut node.sent.group, target, leap.curve()),
+                None if node.sent.leap.is_some_and(|leap| leap.leaps == 0) => {
+                    self.leap(&mut node.sent.group, target, curve(Spring::QUICK));
+                }
+                None => {}
+            }
+        }
+        node.sent.leap = look.leap;
         let mut children = Vec::new();
         self.own(node, &mut children);
         let own = children.len();
@@ -1369,6 +1397,59 @@ mod tests {
             "{edits:?}"
         );
         assert_eq!(canvas.draw(None), []);
+    }
+
+    #[test]
+    fn a_view_leaps_from_where_it_rests_until_it_lands_or_comes_down() {
+        let icon = |leaps: Option<u32>| {
+            let view = empty().least(10.0, 10.0).offset(3.0, 4.0);
+            match leaps {
+                Some(leaps) => view.leaping(19.0, 0.7, leaps),
+                None => view,
+            }
+        };
+        let leap = |leaps| Curve::Leap {
+            height: [0.0, -19.0, 0.0, 0.0],
+            period: 0.7,
+            leaps,
+        };
+        let mut canvas = Canvas::new(icon(Some(0)));
+        let edits = animations(&canvas.draw(None));
+        let leaping = group_of(&canvas.root);
+        assert!(
+            matches!(
+                &edits[..],
+                [Animation {
+                    node,
+                    channel: Channel::Translation,
+                    target: [3.0, 4.0, 0.0, 0.0],
+                    curve,
+                    ..
+                }] if *node == leaping && *curve == leap(0)
+            ),
+            "{edits:?}"
+        );
+        assert_eq!(canvas.draw(Some(icon(Some(0)))), []);
+        let landing = animations(&canvas.draw(Some(icon(Some(3)))));
+        assert!(
+            matches!(&landing[..], [Animation { curve, .. }] if *curve == leap(3)),
+            "{landing:?}"
+        );
+        // Landing on its own, it is let finish.
+        assert_eq!(canvas.draw(Some(icon(None))), []);
+        canvas.draw(Some(icon(Some(0))));
+        let down = animations(&canvas.draw(Some(icon(None))));
+        assert!(
+            matches!(
+                &down[..],
+                [Animation {
+                    target: [3.0, 4.0, 0.0, 0.0],
+                    curve: Curve::Spring { .. },
+                    ..
+                }]
+            ),
+            "{down:?}"
+        );
     }
 
     #[test]
