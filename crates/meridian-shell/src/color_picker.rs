@@ -3,30 +3,31 @@
 //! it. Enter or a click puts a row on the clipboard; Escape or a click
 //! anywhere else closes the card with nothing copied.
 
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::Cell, rc::Rc};
 
 use adw::prelude::*;
-use gtk::gdk;
-use gtk4_layer_shell::LayerShell;
+use meridian_toolkit::{
+    Align, App, Component, DEFAULT_FONT, Sender, Sides, Surface, View, canvas::Color, column,
+    label, row, style::Style, swatch,
+};
 
 use crate::{
-    Shell,
-    motion::{self, Unfold},
-    overlays,
-    painted::Painted,
-    picker,
+    Shell, color,
+    picker::{self, At},
     session::{self, AskError},
-    swatch,
 };
-use meridian_glass::{Corners, Tier};
-use meridian_i18n::gettext;
 
 const ACTION: &str = "pick-color";
-const STYLE: &str = include_str!("color_picker.css");
-const WIDTH: i32 = 320;
+const WIDTH: f32 = 320.0;
+const SWATCH: f32 = 56.0;
+const SWATCH_RADIUS: f32 = 14.0;
+const SWATCH_GAP: f32 = 8.0;
+/// A notation's name: its font, how faint, how wide at least, and how far
+/// from what it names.
+const NOTATION_FONT: &str = "Adwaita Sans Bold 9.17";
+const NOTATION_OPACITY: f32 = 0.6;
+const NOTATION_WIDTH: f32 = 56.0;
+const NOTATION_GAP: f32 = 12.0;
 const NOTATIONS: [(&str, &str); 6] = [
     ("HEX", "hex"),
     ("RGB", "rgb"),
@@ -37,68 +38,26 @@ const NOTATIONS: [(&str, &str); 6] = [
 ];
 
 struct Picked {
-    color: gdk::RGBA,
+    color: Color,
     written: Vec<String>,
 }
 
 pub struct ColorPicker {
-    shell: Rc<Shell>,
-    window: gtk::Window,
-    card: gtk::Box,
-    list: gtk::ListBox,
-    shown_color: Rc<Cell<gdk::RGBA>>,
-    swatch: Painted,
-    written: RefCell<Vec<String>>,
+    app: App<Card>,
     picking: Cell<bool>,
-    unfold: Unfold,
-    closing: Rc<Cell<bool>>,
 }
 
 impl ColorPicker {
     pub fn new(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
-        motion::add_timed_style(STYLE);
-        let window = picker::layer(application, &gettext("Colour Picked"), "color-picker");
-        let shown_color = Rc::new(Cell::new(gdk::RGBA::BLACK));
-        let swatch = swatch::new(14.0, {
-            let shown_color = Rc::clone(&shown_color);
-            move || shown_color.get()
-        });
-        swatch.add_css_class("color-picker-swatch");
-        let list = gtk::ListBox::builder()
-            .selection_mode(gtk::SelectionMode::Browse)
-            .css_classes(["picker-list"])
-            .build();
-        let card = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .css_classes(["picker-card"])
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .width_request(WIDTH)
-            .build();
-        let inside = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        inside.append(&swatch);
-        inside.append(&list);
-        card.append(&inside);
-        window.set_child(Some(&card));
-        let unfold = Unfold::new(&card, &inside);
-        unfold.set(false);
-
         let picker = Rc::new(Self {
-            shell: Rc::clone(shell),
-            window,
-            card,
-            list,
-            shown_color,
-            swatch,
-            written: RefCell::default(),
+            app: App::new(&shell.display, |sender| Card {
+                shell: Rc::clone(shell),
+                sender,
+                open: None,
+                opened: 0,
+            }),
             picking: Cell::new(false),
-            unfold,
-            closing: Rc::default(),
         });
-        shell
-            .glass
-            .make(&picker.card, Corners::Radius(24), Tier::Card);
-        picker.connect();
         let action = gio::SimpleAction::new(ACTION, None);
         let weak = Rc::downgrade(&picker);
         action.connect_activate(move |_, _| {
@@ -110,133 +69,143 @@ impl ColorPicker {
         picker
     }
 
-    fn connect(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        self.list.connect_row_activated(move |_, row| {
-            if let Some(picker) = weak.upgrade() {
-                picker.copy(row.index());
-            }
-        });
-        let keys = gtk::EventControllerKey::new();
-        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let weak = Rc::downgrade(self);
-        keys.connect_key_pressed(move |_, key, _, _| match (key, weak.upgrade()) {
-            (gdk::Key::Escape, Some(picker)) => {
-                picker.close();
-                glib::Propagation::Stop
-            }
-            _ => glib::Propagation::Proceed,
-        });
-        self.window.add_controller(keys);
-        let weak = Rc::downgrade(self);
-        picker::close_outside(&self.window, &self.card, move || {
-            if let Some(picker) = weak.upgrade() {
-                picker.close();
-            }
-        });
-    }
-
     fn pick(self: &Rc<Self>) {
         if self.picking.replace(true) {
             return;
         }
-        self.close();
+        self.app.sender().send(Message::Close);
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let answer = session::ask_meridian(&["color"]).await;
-            let place = session::pointer_place().await;
+            let at = picker::pointer().await;
             let Some(picker) = weak.upgrade() else {
                 return;
             };
             picker.picking.set(false);
             match answer.and_then(|answer| picked_of(&answer)) {
-                Ok(Some(color)) => {
-                    let (connector, at) =
-                        place.map_or((None, None), |(connector, at)| (Some(connector), at));
-                    picker.open(&color, connector.as_deref(), at);
-                }
+                Ok(Some(found)) => picker.app.sender().send(Message::Show(at, Rc::new(found))),
                 // Given up on.
                 Ok(None) => {}
                 Err(error) => tracing::warn!("no colour picked: {error}"),
             }
         });
     }
+}
 
-    fn show_rows(&self) {
-        self.list.remove_all();
-        for ((notation, _), written) in NOTATIONS.iter().zip(self.written.borrow().iter()) {
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-            row.append(
-                &gtk::Label::builder()
-                    .label(*notation)
-                    .xalign(0.0)
-                    .css_classes(["color-picker-notation"])
-                    .build(),
-            );
-            row.append(
-                &gtk::Label::builder()
-                    .label(written)
-                    .xalign(0.0)
-                    .hexpand(true)
-                    .ellipsize(gtk::pango::EllipsizeMode::End)
-                    .css_classes(["color-picker-written"])
-                    .build(),
-            );
-            self.list.append(&row);
-            picker::glaze_row(&row);
+#[derive(Clone)]
+enum Message {
+    Show(At, Rc<Picked>),
+    Focused(usize, bool),
+    Copy(usize),
+    Close,
+}
+
+struct Open {
+    at: At,
+    picked: Rc<Picked>,
+    chosen: usize,
+}
+
+struct Card {
+    shell: Rc<Shell>,
+    sender: Sender<Message>,
+    open: Option<Open>,
+    opened: u64,
+}
+
+impl Card {
+    fn close(&mut self) {
+        if self.open.take().is_some() {
+            self.shell.overlays.closed(ACTION);
         }
     }
+}
 
-    fn copy(&self, index: i32) {
-        let written = usize::try_from(index)
-            .ok()
-            .and_then(|index| self.written.borrow().get(index).cloned());
-        if let Some(written) = written {
-            self.shell.wayland.copy(&written);
-        }
-        self.close();
-    }
+impl Component for Card {
+    type Message = Message;
 
-    fn shown(&self) -> bool {
-        self.window.is_visible() && !self.closing.get()
-    }
-
-    fn open(self: &Rc<Self>, picked: &Picked, connector: Option<&str>, at: Option<(i32, i32)>) {
-        self.unfold.stop();
-        self.closing.set(false);
-        let weak = Rc::downgrade(self);
-        self.shell.overlays.opening(ACTION, move || {
-            if let Some(picker) = weak.upgrade() {
-                picker.close();
+    fn update(&mut self, message: Message) {
+        match message {
+            Message::Show(at, picked) => {
+                let sender = self.sender.clone();
+                self.shell
+                    .overlays
+                    .opening(ACTION, move || sender.send(Message::Close));
+                self.open = Some(Open {
+                    at,
+                    picked,
+                    chosen: 0,
+                });
+                self.opened += 1;
             }
-        });
-        self.shown_color.set(picked.color);
-        self.swatch.queue_draw();
-        self.written.replace(picked.written.clone());
-        self.show_rows();
-        let monitor = picker::monitor_named(connector);
-        self.window.set_monitor(monitor.as_ref());
-        picker::put_corner_at(&self.card, monitor.as_ref(), at);
-        self.window.present();
-        overlays::hold(&self.window);
-        if let Some(first) = self.list.row_at_index(0) {
-            first.grab_focus();
+            Message::Focused(index, true) => {
+                if let Some(open) = &mut self.open {
+                    open.chosen = index;
+                }
+            }
+            Message::Focused(_, false) => {}
+            Message::Copy(index) => {
+                let written = self
+                    .open
+                    .as_ref()
+                    .and_then(|open| open.picked.written.get(index));
+                if let Some(written) = written {
+                    self.shell.wayland.copy(written);
+                }
+                self.close();
+            }
+            Message::Close => self.close(),
         }
-        self.unfold.set(true);
     }
 
-    fn close(&self) {
-        if !self.shown() {
-            return;
-        }
-        self.shell.overlays.closed(ACTION);
-        overlays::let_through(&self.window);
-        self.closing.set(true);
-        let (window, closing) = (self.window.clone(), Rc::clone(&self.closing));
-        self.unfold.to(false, move || {
-            closing.set(false);
-            window.set_visible(false);
-        });
+    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+        let Some(open) = &self.open else {
+            return Vec::new();
+        };
+        let written_font = format!("{DEFAULT_FONT} #tnum=1");
+        let rows = NOTATIONS.iter().zip(&open.picked.written).enumerate().map(
+            |(index, ((notation, _), written))| {
+                let shown = row([
+                    label(*notation)
+                        .font(NOTATION_FONT)
+                        .opacity(NOTATION_OPACITY)
+                        .least(NOTATION_WIDTH, 0.0)
+                        .align(Align::Start, Align::Center)
+                        .margin(Sides {
+                            right: NOTATION_GAP,
+                            ..Sides::default()
+                        }),
+                    label(written.clone())
+                        .font(written_font.clone())
+                        .ellipsize()
+                        .expand(true, false)
+                        .align(Align::Start, Align::Center),
+                ]);
+                let line = picker::row(style, shown, index == open.chosen)
+                    .on_press(Message::Copy(index))
+                    .on_focus(move |focused| Message::Focused(index, focused));
+                if index == open.chosen {
+                    line.autofocus()
+                } else {
+                    line
+                }
+            },
+        );
+        let patch: View<Message> = swatch(open.picked.color)
+            .least(0.0, SWATCH)
+            .radius(SWATCH_RADIUS)
+            .margin(Sides {
+                bottom: SWATCH_GAP,
+                ..Sides::default()
+            });
+        let card = picker::card(style, WIDTH, column([patch, column(rows).arrows()]));
+        vec![picker::surface(
+            "color-picker",
+            self.opened,
+            &open.at,
+            card,
+            Message::Close,
+        )]
     }
 }
 
@@ -248,7 +217,7 @@ fn picked_of(answer: &str) -> Result<Option<Picked>, AskError> {
     let unexpected = || AskError::Unexpected(answer.to_string());
     let color = answer["color"]
         .as_str()
-        .and_then(|color| gdk::RGBA::parse(color).ok())
+        .and_then(color::parse)
         .ok_or_else(unexpected)?;
     let written = NOTATIONS
         .iter()
@@ -266,7 +235,7 @@ mod tests {
     fn the_answer_gives_the_colour_and_each_notation_in_order() {
         let answer = r##"{"ok":true,"color":"#3584e4","formats":{"cmyk":"cmyk(77%, 42%, 0%, 11%)","hex":"#3584e4","hsl":"hsl(213, 76%, 55%)","hsv":"hsv(213, 77%, 89%)","oklch":"oklch(61.4% 0.164 255.3)","rgb":"rgb(53, 132, 228)"}}"##;
         let picked = picked_of(answer).unwrap().unwrap();
-        assert_eq!(picked.color, gdk::RGBA::parse("#3584e4").unwrap());
+        assert_eq!(Some(picked.color), color::parse("#3584e4"));
         assert_eq!(
             picked.written,
             [

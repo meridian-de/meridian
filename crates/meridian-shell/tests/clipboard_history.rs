@@ -196,9 +196,10 @@ fn it_opens_with_a_corner_at_the_pointer_away_from_the_edges() {
     compositor.move_pointer(x, y);
     compositor.chord(&["Super_L", "v"]);
     let screenshot = || compositor.screenshot();
+    // In the card's padding, clear of its rows and its round corners.
     wait_until("the card's bottom right at the pointer", || {
         let shot = screenshot();
-        close_to(shot.pixel(x - 30, y - 30), CARD, 8)
+        close_to(shot.pixel(x - 14, y - 50), CARD, 8)
             && !close_to(shot.pixel(x + 4, y - 60), CARD, 8)
             && !close_to(shot.pixel(x - 60, y + 4), CARD, 8)
     });
@@ -209,7 +210,7 @@ fn it_opens_with_a_corner_at_the_pointer_away_from_the_edges() {
     compositor.chord(&["Super_L", "v"]);
     wait_until("the card's top left at the pointer", || {
         let shot = screenshot();
-        close_to(shot.pixel(x + 30, y + 30), CARD, 8)
+        close_to(shot.pixel(x + 14, y + 50), CARD, 8)
             && !close_to(shot.pixel(x - 4, y + 60), CARD, 8)
             && !close_to(shot.pixel(x + 60, y - 4), CARD, 8)
     });

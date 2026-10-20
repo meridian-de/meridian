@@ -8,13 +8,9 @@ description = "The emoji there are to pick, and those picked last"
 repository.workspace = true
 publish = false
 
-[features]
-gtk = ["dep:gtk"]
-
 [dependencies]
 emojis.workspace = true
 gio.workspace = true
-gtk = { workspace = true, features = ["v4_22"], optional = true }
 meridian-i18n.workspace = true
 meridian-text.workspace = true
 tracing.workspace = true

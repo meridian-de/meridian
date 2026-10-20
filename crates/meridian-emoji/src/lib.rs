@@ -40,24 +40,6 @@ pub fn read_drawn_in(font: &str) -> Vec<Group> {
     read(|text| typesetter.borrow_mut().draws(text, &font))
 }
 
-/// The groups of the list, with what the fonts `widget` draws with have.
-#[cfg(feature = "gtk")]
-pub fn read_drawn(widget: &impl gtk::prelude::IsA<gtk::Widget>) -> Vec<Group> {
-    use gtk::prelude::*;
-
-    let context = widget.pango_context();
-    let fontset = context
-        .font_description()
-        .and_then(|font| context.load_fontset(&font, &gtk::pango::Language::default()));
-    read(|text| {
-        text.chars().all(|point| {
-            fontset
-                .as_ref()
-                .is_none_or(|fontset| fontset.font(u32::from(point)).has_char(point))
-        })
-    })
-}
-
 fn groups_of<'a>(
     list: impl IntoIterator<Item = (&'a str, &'a str, emojis::Group)>,
     drawn: impl Fn(&str) -> bool,

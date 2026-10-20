@@ -25,7 +25,7 @@ meridian-applets.workspace = true
 meridian-apps.workspace = true
 meridian-capture.workspace = true
 meridian-displays.workspace = true
-meridian-emoji = { workspace = true, features = ["gtk"] }
+meridian-emoji.workspace = true
 meridian-glass.workspace = true
 meridian-i18n.workspace = true
 meridian-media.workspace = true

@@ -5,6 +5,7 @@ mod app_grid;
 mod apps;
 mod calculator;
 mod clipboard_history;
+mod color;
 mod color_picker;
 mod control_center;
 mod cover;
@@ -190,7 +191,6 @@ fn main() -> glib::ExitCode {
         gtk_loupe::keep_hidden();
         let style = follow_style();
         menu::load_style();
-        picker::load_style();
         program::load_style();
         motion::add_timed_style(include_str!("pointer.css"));
         symbol::load_style();

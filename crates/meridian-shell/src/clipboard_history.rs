@@ -9,8 +9,6 @@
 //! `Changed` as they change, for a page of its own; none while the session
 //! is locked, as the keyboard shows over the lock screen too.
 
-mod color;
-
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -18,26 +16,37 @@ use std::{
 };
 
 use adw::prelude::*;
-use gtk::gdk;
-use gtk4_layer_shell::LayerShell;
+use meridian_i18n::gettext;
+use meridian_toolkit::{
+    Align, App, Axis, Component, HEADING_FONT, Keysym, Sender, Sides, Surface, View, column, label,
+    overlay, row, scroll, style::Style, swatch,
+};
 
 use crate::{
-    Shell,
-    motion::{self, Unfold},
-    overlays, picker, session, swatch,
+    Shell, color, motion,
+    picker::{self, At},
+    session,
     wayland::Change,
 };
-use meridian_glass::{Corners, Tier};
-use meridian_i18n::gettext;
 
 const ACTION: &str = "clipboard-history";
 const BEHAVIOUR: &str = "org.meridian.behaviour";
 const KEY: &str = "clipboard-history";
-const STYLE: &str = include_str!("clipboard_history.css");
 const KEPT: usize = 25;
-const WIDTH: i32 = 480;
-const LIST_HEIGHT: i32 = 420;
+const WIDTH: f32 = 480.0;
+const LIST_HEIGHT: f32 = 420.0;
+/// Of an entry, as much as its row shows, in as many lines at most.
 const SHOWN_CHARS: usize = 300;
+const SHOWN_LINES: usize = 2;
+const TITLE_SIDES: f32 = 12.0;
+const HEADER_GAP: f32 = 8.0;
+const CLEAR_HEIGHT: f32 = 28.0;
+const CLEAR_RADIUS: f32 = 10.0;
+const CLEAR_SIDES: f32 = 12.0;
+const EMPTY_OPACITY: f32 = 0.7;
+const EMPTY_ENDS: f32 = 24.0;
+const DOT: f32 = 16.0;
+const DOT_GAP: f32 = 12.0;
 const PATH: &str = "/org/meridian/Shell/ClipboardHistory";
 const INTERFACE: &str = "org.meridian.ClipboardHistory";
 const INTROSPECTION: &str = r#"<node>
@@ -50,92 +59,78 @@ const INTROSPECTION: &str = r#"<node>
 
 pub struct ClipboardHistory {
     shell: Rc<Shell>,
-    entries: RefCell<VecDeque<String>>,
-    window: gtk::Window,
-    card: gtk::Box,
-    list: gtk::ListBox,
-    empty: gtk::Label,
-    unfold: Unfold,
-    closing: Rc<Cell<bool>>,
-    locked: Cell<bool>,
+    kept: Rc<Kept>,
+    app: App<Card>,
     heard_lock: RefCell<Option<glib::JoinHandle<()>>>,
     settings: Option<gio::Settings>,
+}
+
+struct Kept {
+    entries: RefCell<VecDeque<String>>,
+    locked: Cell<bool>,
     served: RefCell<Option<(gio::DBusConnection, gio::RegistrationId)>>,
+    card: Sender<Message>,
+}
+
+impl Kept {
+    fn changed(&self) {
+        self.card.send(Message::Changed);
+        if let Some((connection, _)) = &*self.served.borrow()
+            && let Err(error) = connection.emit_signal(None, PATH, INTERFACE, "Changed", None)
+        {
+            tracing::warn!("the clipboard history's change was not told: {error}");
+        }
+    }
+
+    fn keep(&self, text: String) {
+        let mut entries = self.entries.borrow_mut();
+        entries.retain(|kept| *kept != text);
+        entries.push_front(text);
+        entries.truncate(KEPT);
+        drop(entries);
+        self.changed();
+    }
+
+    fn forget(&self, index: usize) {
+        if self.entries.borrow_mut().remove(index).is_some() {
+            self.changed();
+        }
+    }
+
+    fn clear(&self) {
+        self.entries.borrow_mut().clear();
+        self.changed();
+    }
 }
 
 impl ClipboardHistory {
     pub fn new(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
-        motion::add_timed_style(STYLE);
-        let window = picker::layer(
-            application,
-            &gettext("Clipboard History"),
-            "clipboard-history",
-        );
-
-        let title = gtk::Label::builder()
-            .label(gettext("Clipboard"))
-            .xalign(0.0)
-            .hexpand(true)
-            .css_classes(["clipboard-history-title"])
-            .build();
-        let clear = gtk::Button::builder()
-            .label(gettext("Clear All"))
-            .focusable(false)
-            .css_classes(["clipboard-history-clear"])
-            .build();
-        let header = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        header.append(&title);
-        header.append(&clear);
-        let list = gtk::ListBox::builder()
-            .selection_mode(gtk::SelectionMode::Browse)
-            .css_classes(["picker-list"])
-            .build();
-        let scrolled = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .propagate_natural_height(true)
-            .max_content_height(LIST_HEIGHT)
-            .child(&list)
-            .build();
-        let empty = gtk::Label::builder()
-            .label(gettext("Nothing copied yet"))
-            .css_classes(["clipboard-history-empty"])
-            .build();
-        let card = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .css_classes(["picker-card"])
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .width_request(WIDTH)
-            .build();
-        let inside = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        inside.append(&header);
-        inside.append(&scrolled);
-        inside.append(&empty);
-        card.append(&inside);
-        window.set_child(Some(&card));
-        let unfold = Unfold::new(&card, &inside);
-        unfold.set(false);
-
+        let mut kept = None;
+        let app = App::new(&shell.display, |sender| {
+            let shared = Rc::new(Kept {
+                entries: RefCell::default(),
+                locked: Cell::new(false),
+                served: RefCell::default(),
+                card: sender.clone(),
+            });
+            kept = Some(Rc::clone(&shared));
+            Card {
+                shell: Rc::clone(shell),
+                kept: shared,
+                sender,
+                open: None,
+                opened: 0,
+            }
+        });
         let history = Rc::new(Self {
             shell: Rc::clone(shell),
-            entries: RefCell::default(),
-            unfold,
-            closing: Rc::default(),
-            locked: Cell::new(false),
+            kept: kept.expect("made with the card"),
+            app,
             heard_lock: RefCell::default(),
             settings: motion::settings_if_installed(BEHAVIOUR)
                 .filter(|settings| motion::has_key(settings, KEY)),
-            served: RefCell::default(),
-            window,
-            card,
-            list,
-            empty,
         });
-        shell
-            .glass
-            .make(&history.card, Corners::Radius(24), Tier::Card);
-        shell.glass.make(&clear, Corners::Radius(10), Tier::Inset);
-        history.connect(&clear);
+        history.read_copies();
         let action = gio::SimpleAction::new(ACTION, None);
         let weak = Rc::downgrade(&history);
         action.connect_activate(move |_, _| {
@@ -168,20 +163,20 @@ impl ClipboardHistory {
             let on = history.on();
             action.set_enabled(on);
             if !on {
-                history.close();
-                history.clear();
+                history.app.sender().send(Message::Close);
+                history.kept.clear();
             }
         });
     }
 
     fn serve(self: &Rc<Self>, application: &adw::Application) {
-        let weak = Rc::downgrade(self);
+        let weak = Rc::downgrade(&self.kept);
         let heard = session::follow_meridian(&["lock"], move |event| {
             if event["event"] == "lock"
-                && let Some(history) = weak.upgrade()
+                && let Some(kept) = weak.upgrade()
             {
-                history.locked.set(event["locked"] == true);
-                history.tell_changed();
+                kept.locked.set(event["locked"] == true);
+                kept.changed();
             }
         });
         self.heard_lock.replace(Some(heard));
@@ -189,7 +184,7 @@ impl ClipboardHistory {
             return;
         };
         let node = gio::DBusNodeInfo::for_xml(INTROSPECTION).expect("the history's interface");
-        let weak = Rc::downgrade(self);
+        let weak = Rc::downgrade(&self.kept);
         let served = connection
             .register_object(
                 PATH,
@@ -198,7 +193,7 @@ impl ClipboardHistory {
                     .expect("the history's interface"),
             )
             .method_call(move |_, _, _, _, method, _, invocation| {
-                let Some(history) = weak.upgrade() else {
+                let Some(kept) = weak.upgrade() else {
                     invocation.return_dbus_error(
                         "org.freedesktop.DBus.Error.Failed",
                         "the shell is going",
@@ -207,16 +202,16 @@ impl ClipboardHistory {
                 };
                 match method {
                     "Entries" => {
-                        let entries: Vec<String> = if history.locked.get() {
+                        let entries: Vec<String> = if kept.locked.get() {
                             Vec::new()
                         } else {
-                            history.entries.borrow().iter().cloned().collect()
+                            kept.entries.borrow().iter().cloned().collect()
                         };
                         invocation.return_value(Some(&(entries,).to_variant()));
                     }
                     "Clear" => {
-                        if !history.locked.get() {
-                            history.clear();
+                        if !kept.locked.get() {
+                            kept.clear();
                         }
                         invocation.return_value(None);
                     }
@@ -227,68 +222,19 @@ impl ClipboardHistory {
             .build();
         match served {
             Ok(registration) => {
-                self.served.replace(Some((connection, registration)));
+                self.kept.served.replace(Some((connection, registration)));
             }
             Err(error) => tracing::warn!("the clipboard history cannot be served: {error}"),
         }
     }
 
-    fn tell_changed(&self) {
-        if let Some((connection, _)) = &*self.served.borrow()
-            && let Err(error) = connection.emit_signal(None, PATH, INTERFACE, "Changed", None)
-        {
-            tracing::warn!("the clipboard history's change was not told: {error}");
-        }
-    }
-
-    fn clear(&self) {
-        self.entries.borrow_mut().clear();
-        self.show_entries();
-        self.tell_changed();
-    }
-
-    fn connect(self: &Rc<Self>, clear: &gtk::Button) {
+    fn read_copies(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         self.shell.wayland.connect_changed(move |change| {
             if change == Change::Copied
                 && let Some(history) = weak.upgrade()
             {
                 history.read_copied();
-            }
-        });
-        let weak = Rc::downgrade(self);
-        self.list.connect_row_activated(move |_, row| {
-            if let Some(history) = weak.upgrade() {
-                history.copy_again(row.index());
-            }
-        });
-        let weak = Rc::downgrade(self);
-        clear.connect_clicked(move |_| {
-            if let Some(history) = weak.upgrade() {
-                history.clear();
-            }
-        });
-
-        let keys = gtk::EventControllerKey::new();
-        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let weak = Rc::downgrade(self);
-        keys.connect_key_pressed(move |_, key, _, _| {
-            let Some(history) = weak.upgrade() else {
-                return glib::Propagation::Proceed;
-            };
-            match key {
-                gdk::Key::Escape => history.close(),
-                gdk::Key::Delete | gdk::Key::KP_Delete => history.forget_focused(),
-                _ => return glib::Propagation::Proceed,
-            }
-            glib::Propagation::Stop
-        });
-        self.window.add_controller(keys);
-
-        let weak = Rc::downgrade(self);
-        picker::close_outside(&self.window, &self.card, move || {
-            if let Some(history) = weak.upgrade() {
-                history.close();
             }
         });
     }
@@ -308,136 +254,186 @@ impl ClipboardHistory {
             if let Some(history) = weak.upgrade()
                 && history.on()
             {
-                history.keep(text);
+                history.kept.keep(text);
             }
         });
-    }
-
-    fn keep(&self, text: String) {
-        let mut entries = self.entries.borrow_mut();
-        entries.retain(|kept| *kept != text);
-        entries.push_front(text);
-        entries.truncate(KEPT);
-        drop(entries);
-        if self.window.is_visible() {
-            self.show_entries();
-        }
-        self.tell_changed();
-    }
-
-    fn copy_again(&self, index: i32) {
-        let text = usize::try_from(index)
-            .ok()
-            .and_then(|index| self.entries.borrow().get(index).cloned());
-        if let Some(text) = text {
-            self.shell.wayland.copy(&text);
-        }
-        self.close();
-    }
-
-    fn forget_focused(&self) {
-        let Some(row) = gtk::prelude::RootExt::focus(&self.window)
-            .and_then(|focus| focus.ancestor(gtk::ListBoxRow::static_type()))
-            .and_downcast::<gtk::ListBoxRow>()
-        else {
-            return;
-        };
-        let index = row.index();
-        if let Ok(at) = usize::try_from(index) {
-            self.entries.borrow_mut().remove(at);
-        }
-        self.show_entries();
-        self.tell_changed();
-        let next = self
-            .list
-            .row_at_index(index)
-            .or_else(|| self.list.row_at_index(index - 1));
-        if let Some(next) = next {
-            next.grab_focus();
-        }
-    }
-
-    fn show_entries(&self) {
-        self.list.remove_all();
-        for text in self.entries.borrow().iter() {
-            let shown: String = text.trim().chars().take(SHOWN_CHARS).collect();
-            let label = gtk::Label::builder()
-                .label(shown)
-                .xalign(0.0)
-                .wrap(true)
-                .wrap_mode(gtk::pango::WrapMode::WordChar)
-                .lines(2)
-                .ellipsize(gtk::pango::EllipsizeMode::End)
-                .hexpand(true)
-                .build();
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-            row.append(&label);
-            if let Some(shade) = color::parse(text) {
-                let dot = swatch::new(f32::MAX, move || shade);
-                dot.set_css_classes(&["clipboard-history-color"]);
-                dot.set_valign(gtk::Align::Center);
-                row.append(&dot);
-            }
-            self.list.append(&row);
-            picker::glaze_row(&row);
-        }
-        let empty = self.entries.borrow().is_empty();
-        self.list.set_visible(!empty);
-        self.empty.set_visible(empty);
-    }
-
-    fn shown(&self) -> bool {
-        self.window.is_visible() && !self.closing.get()
     }
 
     fn toggle(self: &Rc<Self>) {
-        if self.shown() {
-            self.close();
+        if self.app.with(|card| card.open.is_some()) {
+            self.app.sender().send(Message::Close);
             return;
         }
-        let weak = Rc::downgrade(self);
+        let sender = self.app.sender();
         glib::spawn_future_local(async move {
-            let (connector, at) = session::pointer_place()
-                .await
-                .map_or((None, None), |(connector, at)| (Some(connector), at));
-            if let Some(history) = weak.upgrade() {
-                history.open(connector.as_deref(), at);
-            }
+            sender.send(Message::Open(picker::pointer().await));
         });
     }
+}
 
-    fn open(self: &Rc<Self>, connector: Option<&str>, at: Option<(i32, i32)>) {
-        self.unfold.stop();
-        self.closing.set(false);
-        let weak = Rc::downgrade(self);
-        self.shell.overlays.opening(ACTION, move || {
-            if let Some(history) = weak.upgrade() {
-                history.close();
-            }
-        });
-        let monitor = picker::monitor_named(connector);
-        self.window.set_monitor(monitor.as_ref());
-        self.show_entries();
-        picker::put_corner_at(&self.card, monitor.as_ref(), at);
-        self.window.present();
-        overlays::hold(&self.window);
-        if let Some(first) = self.list.row_at_index(0) {
-            first.grab_focus();
+#[derive(Clone)]
+enum Message {
+    Open(At),
+    Changed,
+    Focused(usize, bool),
+    Copy(usize),
+    Forget,
+    Clear,
+    Close,
+}
+
+struct Open {
+    at: At,
+    chosen: usize,
+}
+
+struct Card {
+    shell: Rc<Shell>,
+    kept: Rc<Kept>,
+    sender: Sender<Message>,
+    open: Option<Open>,
+    opened: u64,
+}
+
+impl Card {
+    fn close(&mut self) {
+        if self.open.take().is_some() {
+            self.shell.overlays.closed(ACTION);
         }
-        self.unfold.set(true);
     }
 
-    fn close(&self) {
-        if !self.shown() {
-            return;
-        }
-        self.shell.overlays.closed(ACTION);
-        overlays::let_through(&self.window);
-        self.closing.set(true);
-        let (window, closing) = (self.window.clone(), Rc::clone(&self.closing));
-        self.unfold.to(false, move || {
-            closing.set(false);
-            window.set_visible(false);
+    fn header(style: &Style) -> View<Message> {
+        let title = label(gettext("Clipboard"))
+            .font(HEADING_FONT)
+            .expand(true, false)
+            .align(Align::Start, Align::Center)
+            .margin(Sides {
+                right: TITLE_SIDES,
+                bottom: HEADER_GAP,
+                left: TITLE_SIDES,
+                ..Sides::default()
+            });
+        let clear = overlay([label(gettext("Clear All"))
+            .font(HEADING_FONT)
+            .align(Align::Center, Align::Center)
+            .margin(Sides {
+                right: CLEAR_SIDES,
+                left: CLEAR_SIDES,
+                ..Sides::default()
+            })])
+        .least(0.0, CLEAR_HEIGHT)
+        .radius(CLEAR_RADIUS)
+        .control(style, true)
+        .focusable(false)
+        .on_press(Message::Clear)
+        .margin(Sides {
+            bottom: HEADER_GAP,
+            ..Sides::default()
         });
+        row([title, clear])
+    }
+
+    fn entry(style: &Style, index: usize, text: &str, chosen: bool) -> View<Message> {
+        let shown: String = text.trim().chars().take(SHOWN_CHARS).collect();
+        let mut content = vec![
+            label(shown)
+                .lines(SHOWN_LINES)
+                .ellipsize()
+                .expand(true, false)
+                .align(Align::Start, Align::Center),
+        ];
+        if let Some(shade) = color::parse(text) {
+            content.push(
+                swatch(shade)
+                    .least(DOT, DOT)
+                    .radius(DOT / 2.0)
+                    .align(Align::Center, Align::Center)
+                    .margin(Sides {
+                        left: DOT_GAP,
+                        ..Sides::default()
+                    }),
+            );
+        }
+        let entry = picker::row(style, row(content), chosen)
+            .on_press(Message::Copy(index))
+            .on_focus(move |focused| Message::Focused(index, focused));
+        if chosen { entry.autofocus() } else { entry }
+    }
+}
+
+impl Component for Card {
+    type Message = Message;
+
+    fn update(&mut self, message: Message) {
+        match message {
+            Message::Open(at) => {
+                let sender = self.sender.clone();
+                self.shell
+                    .overlays
+                    .opening(ACTION, move || sender.send(Message::Close));
+                self.open = Some(Open { at, chosen: 0 });
+                self.opened += 1;
+            }
+            Message::Focused(index, true) => {
+                if let Some(open) = &mut self.open {
+                    open.chosen = index;
+                }
+            }
+            // Drawn anew, as after any message.
+            Message::Changed | Message::Focused(_, false) => {}
+            Message::Copy(index) => {
+                let text = self.kept.entries.borrow().get(index).cloned();
+                if let Some(text) = text {
+                    self.shell.wayland.copy(&text);
+                }
+                self.close();
+            }
+            Message::Forget => {
+                if let Some(open) = &mut self.open {
+                    self.kept.forget(open.chosen);
+                    // The one after takes its place, or the one before when
+                    // it was the last.
+                    let left = self.kept.entries.borrow().len();
+                    open.chosen = open.chosen.min(left.saturating_sub(1));
+                }
+            }
+            Message::Clear => self.kept.clear(),
+            Message::Close => self.close(),
+        }
+    }
+
+    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+        let Some(open) = &self.open else {
+            return Vec::new();
+        };
+        let entries = self.kept.entries.borrow();
+        let list = if entries.is_empty() {
+            label(gettext("Nothing copied yet"))
+                .opacity(EMPTY_OPACITY)
+                .align(Align::Center, Align::Center)
+                .margin(Sides {
+                    top: EMPTY_ENDS,
+                    bottom: EMPTY_ENDS,
+                    ..Sides::default()
+                })
+        } else {
+            let rows = entries
+                .iter()
+                .enumerate()
+                .map(|(index, text)| Card::entry(style, index, text, index == open.chosen));
+            scroll(Axis::Down, column(rows).arrows()).grows_to(LIST_HEIGHT)
+        };
+        let content = column([Card::header(style), list]).on_key(|keystroke| {
+            (keystroke.pressed && matches!(keystroke.keysym, Keysym::Delete | Keysym::KP_Delete))
+                .then_some(Message::Forget)
+        });
+        let card = picker::card(style, WIDTH, content);
+        vec![picker::surface(
+            "clipboard-history",
+            self.opened,
+            &open.at,
+            card,
+            Message::Close,
+        )]
     }
 }

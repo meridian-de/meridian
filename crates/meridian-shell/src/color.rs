@@ -2,10 +2,10 @@
 //! oklch or cmyk function, as CSS and the color picker write them. Color
 //! names are left out, being words more often than colors.
 
-use gtk::gdk;
+use meridian_toolkit::canvas::Color;
 
 /// The color `text` is, if it is one.
-pub fn parse(text: &str) -> Option<gdk::RGBA> {
+pub fn parse(text: &str) -> Option<Color> {
     let text = text.trim();
     if let Some(hex) = text.strip_prefix('#') {
         return from_hex(hex);
@@ -56,15 +56,10 @@ pub fn parse(text: &str) -> Option<gdk::RGBA> {
         _ => return None,
     };
     let unit = |part: f64| part.clamp(0.0, 1.0) as f32;
-    Some(gdk::RGBA::new(
-        unit(red),
-        unit(green),
-        unit(blue),
-        unit(alpha.unwrap_or(1.0)),
-    ))
+    Some([red, green, blue, alpha.unwrap_or(1.0)].map(unit))
 }
 
-fn from_hex(hex: &str) -> Option<gdk::RGBA> {
+fn from_hex(hex: &str) -> Option<Color> {
     if !hex.bytes().all(|digit| digit.is_ascii_hexdigit()) {
         return None;
     }
@@ -80,12 +75,7 @@ fn from_hex(hex: &str) -> Option<gdk::RGBA> {
         _ => return None,
     };
     let alpha = digits.get(3).copied().unwrap_or(255.0);
-    Some(gdk::RGBA::new(
-        digits[0] / 255.0,
-        digits[1] / 255.0,
-        digits[2] / 255.0,
-        alpha / 255.0,
-    ))
+    Some([digits[0], digits[1], digits[2], alpha].map(|part| part / 255.0))
 }
 
 fn number(part: &str) -> Option<f64> {
@@ -154,10 +144,7 @@ mod tests {
     use super::*;
 
     fn bytes(text: &str) -> Option<[u8; 4]> {
-        parse(text).map(|color| {
-            [color.red(), color.green(), color.blue(), color.alpha()]
-                .map(|part| (part * 255.0).round() as u8)
-        })
+        parse(text).map(|color| color.map(|part| (part * 255.0).round() as u8))
     }
 
     #[test]

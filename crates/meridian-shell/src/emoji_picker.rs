@@ -1,149 +1,82 @@
 //! The emoji picker: a card at the pointer with a field to find emoji by
 //! name, the emoji picked last and all the others in the groups of the
-//! Unicode emoji list, and a row of the groups to go to. Enter or
-//! a click picks one, the arrows move among them; the emoji picked is typed
-//! into the window in use once the card is gone. The list is read once,
-//! while nothing else is going on, and has widgets for a couple of hundred
-//! lines around those in sight rather than for all of them.
+//! Unicode emoji list, and a row of the groups to go to. Enter or a click
+//! picks one, the arrows move among them; the emoji picked is typed into
+//! the window in use once the card is gone. The list is read once, while
+//! nothing else is going on, and has views for the lines in sight alone.
 
-use std::{
-    cell::{Cell, OnceCell, RefCell},
-    rc::Rc,
-    time::Duration,
-};
+use std::{rc::Rc, time::Duration};
 
 use adw::prelude::*;
-use gtk::gdk;
-use gtk4_layer_shell::LayerShell;
+use meridian_emoji::Group;
+use meridian_i18n::gettext;
+use meridian_toolkit::{
+    Align, App, Axis, Component, Keysym, Sender, Sides, Surface, View, column, entry, icon, label,
+    lazy_grid, overlay, row, scroll, style::Style,
+};
 
 use crate::{
     Shell,
-    motion::{self, Unfold},
-    overlays, picker, session,
+    picker::{self, At},
 };
-use meridian_emoji::Group;
-use meridian_glass::{Corners, Glass, Tier};
-use meridian_i18n::gettext;
 
 const ACTION: &str = "emoji-picker";
-const STYLE: &str = include_str!("emoji_picker/emoji_picker.css");
-const COLUMNS: u8 = 9;
-const LINE: i32 = 40;
-const LINES: i32 = 8;
-/// Of the card: its lines, and its padding and border as picker.css has
-/// them.
-const WIDTH: i32 = COLUMNS as i32 * LINE + 26;
-/// How long after it starts the emoji are measured ahead: clear of what the
-/// session does as it starts.
-const LAID_OUT_AFTER: Duration = Duration::from_secs(3);
-/// How big an emoji is, as `emoji_picker.css` has it.
-const EMOJI_SIZE: i32 = 24;
-const FIELD_RADIUS: i32 = 14;
-const CELL_RADIUS: i32 = 10;
+const COLUMNS: usize = 9;
+const LINE: f32 = 40.0;
+const LINES: usize = 8;
+/// Of the card, at least: as wide as its lines with its padding.
+const WIDTH: f32 = COLUMNS as f32 * LINE + 40.0;
+/// How long after it starts the emoji are read: clear of what the session
+/// does as it starts.
+const READ_AFTER: Duration = Duration::from_secs(3);
+const EMOJI_FONT: &str = "Adwaita Sans 24px";
+const FIELD_HEIGHT: f32 = 40.0;
+const FIELD_RADIUS: f32 = 14.0;
+const FIELD_SIDES: f32 = 4.0;
+const FIELD_GAP: f32 = 8.0;
+const FIELD_PADDING: f32 = 12.0;
+const FIELD_SPACING: f32 = 10.0;
+const MAGNIFIER: f32 = 16.0;
+const MAGNIFIER_OPACITY: f32 = 0.7;
+const TITLE_FONT: &str = "Adwaita Sans Bold 9.17";
+const TITLE_OPACITY: f32 = 0.7;
+const TITLE_SIDES: f32 = 8.0;
+const TITLE_GAP: f32 = 4.0;
+const CELL_RADIUS: f32 = 10.0;
+const NONE_OPACITY: f32 = 0.7;
+const NONE_SIDES: f32 = 24.0;
+const BAR_GAP: f32 = 8.0;
+const GROUP_HEIGHT: f32 = 32.0;
+const GROUP_ICON: f32 = 16.0;
+const GROUP_OPACITY: f32 = 0.6;
 
-#[derive(Clone)]
 enum Line {
     Title(String),
     Emoji(Vec<String>),
 }
 
+#[derive(Clone)]
+struct Title {
+    line: usize,
+    icon: &'static str,
+}
+
 pub struct EmojiPicker {
-    shell: Rc<Shell>,
-    window: gtk::Window,
-    card: gtk::Box,
-    field: gtk::Text,
-    search: gtk::Box,
-    scrolled: gtk::ScrolledWindow,
-    lines: gio::ListStore,
-    rows: RefCell<Vec<u32>>,
-    titles: RefCell<Vec<(u32, &'static str, String)>>,
-    bar: gtk::Box,
-    none: gtk::Label,
-    unfold: Unfold,
-    closing: Rc<Cell<bool>>,
-    groups: OnceCell<Vec<Group>>,
-    chosen: Cell<Option<(u32, usize)>>,
-    going_to: Cell<Option<f64>>,
+    app: App<Card>,
 }
 
 impl EmojiPicker {
     pub fn new(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
-        motion::add_timed_style(STYLE);
-        let window = picker::layer(application, &gettext("Emoji"), "emoji-picker");
-        let field = gtk::Text::builder()
-            .placeholder_text(gettext("Search Emoji"))
-            .hexpand(true)
-            .build();
-        let search = gtk::Box::builder()
-            .spacing(10)
-            .css_classes(["emoji-field"])
-            .build();
-        search.append(&gtk::Image::from_icon_name("system-search-symbolic"));
-        search.append(&field);
-        let lines = gio::ListStore::new::<glib::BoxedAnyObject>();
-        let list = gtk::ListView::builder()
-            .model(&gtk::NoSelection::new(Some(lines.clone())))
-            .focusable(false)
-            .css_classes(["emoji-lines"])
-            .build();
-        let scrolled = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .min_content_height(LINES * LINE)
-            .max_content_height(LINES * LINE)
-            .focusable(false)
-            .child(&list)
-            .build();
-        let none = gtk::Label::builder()
-            .wrap(true)
-            .width_chars(24)
-            .max_width_chars(32)
-            .justify(gtk::Justification::Center)
-            .height_request(LINES * LINE)
-            .css_classes(["emoji-none"])
-            .visible(false)
-            .build();
-        let bar = gtk::Box::builder()
-            .homogeneous(true)
-            .css_classes(["emoji-bar"])
-            .build();
-        let inside = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        inside.append(&search);
-        inside.append(&scrolled);
-        inside.append(&none);
-        inside.append(&bar);
-        let card = gtk::Box::builder()
-            .css_classes(["picker-card", "emoji-card"])
-            .width_request(WIDTH)
-            .build();
-        card.append(&inside);
-        window.set_child(Some(&card));
-        let unfold = Unfold::new(&card, &inside);
-        unfold.set(false);
-        shell.glass.make(&card, Corners::Radius(24), Tier::Card);
-        shell
-            .glass
-            .make(&search, Corners::Radius(FIELD_RADIUS), Tier::Inset);
-
         let picker = Rc::new(Self {
-            shell: Rc::clone(shell),
-            window,
-            card,
-            field,
-            search,
-            scrolled,
-            lines,
-            rows: RefCell::default(),
-            titles: RefCell::default(),
-            bar,
-            none,
-            unfold,
-            closing: Rc::default(),
-            groups: OnceCell::new(),
-            chosen: Cell::new(None),
-            going_to: Cell::new(None),
+            app: App::new(&shell.display, |sender| Card {
+                shell: Rc::clone(shell),
+                sender,
+                groups: None,
+                open: None,
+                opened: 0,
+                picked: None,
+            }),
         });
-        list.set_factory(Some(&picker.factory()));
-        picker.connect();
         let action = gio::SimpleAction::new(ACTION, None);
         let weak = Rc::downgrade(&picker);
         action.connect_activate(move |_, _| {
@@ -152,212 +85,112 @@ impl EmojiPicker {
             }
         });
         application.add_action(&action);
-        // Read and measured ahead, for the first opening to be as quick as
-        // the rest.
-        let weak = Rc::downgrade(&picker);
-        glib::timeout_add_local_once(LAID_OUT_AFTER, move || {
-            if let Some(picker) = weak.upgrade() {
-                picker.warm_up();
+        // Read ahead, for the first opening to be as quick as the rest, and
+        // apart, as reading takes long enough to hold up input.
+        let sender = picker.app.sender();
+        glib::spawn_future_local(async move {
+            glib::timeout_future(READ_AFTER).await;
+            if let Ok(groups) =
+                gio::spawn_blocking(|| meridian_emoji::read_drawn_in(EMOJI_FONT)).await
+            {
+                sender.send(Message::Read(Rc::new(groups)));
             }
         });
         picker
     }
 
-    fn factory(self: &Rc<Self>) -> gtk::SignalListItemFactory {
-        let factory = gtk::SignalListItemFactory::new();
-        let weak = Rc::downgrade(self);
-        factory.connect_setup(move |_, item| {
-            let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
-                return;
-            };
-            item.set_activatable(false);
-            item.set_focusable(false);
-            let line = gtk::Box::builder().height_request(LINE).build();
-            line.append(
-                &gtk::Label::builder()
-                    .xalign(0.0)
-                    .valign(gtk::Align::End)
-                    .hexpand(true)
-                    .css_classes(["emoji-title"])
-                    .build(),
-            );
-            for _ in 0..COLUMNS {
-                let cell = gtk::Label::builder()
-                    .width_request(LINE)
-                    .height_request(LINE)
-                    .css_classes(["emoji-cell"])
-                    .build();
-                Glass::shared().make_while(&cell, Corners::Radius(CELL_RADIUS), |cell| {
-                    cell.has_css_class("chosen") || meridian_glass::lit(cell)
-                });
-                let click = gtk::GestureClick::new();
-                let weak = weak.clone();
-                click.connect_released(move |click, _, _, _| {
-                    if let (Some(picker), Some(cell)) =
-                        (weak.upgrade(), click.widget().and_downcast::<gtk::Label>())
-                    {
-                        picker.pick(&cell.label());
-                    }
-                });
-                cell.add_controller(click);
-                line.append(&cell);
-            }
-            item.set_child(Some(&line));
-        });
-        let weak = Rc::downgrade(self);
-        factory.connect_bind(move |_, item| {
-            if let (Some(picker), Some(item)) =
-                (weak.upgrade(), item.downcast_ref::<gtk::ListItem>())
-            {
-                picker.bind(item);
-            }
-        });
-        factory
-    }
-
-    fn bind(&self, item: &gtk::ListItem) {
-        let (Some(line), Some(boxed)) = (
-            item.child(),
-            item.item().and_downcast::<glib::BoxedAnyObject>(),
-        ) else {
+    fn toggle(&self) {
+        if self.app.with(|card| card.open.is_some()) {
+            self.app.sender().send(Message::Close);
             return;
-        };
-        let position = item.position();
-        let chosen = self
-            .chosen
-            .get()
-            .filter(|(at, _)| *at == position)
-            .map(|(_, column)| column);
-        let shown = boxed.borrow::<Line>();
-        let mut child = line.first_child();
-        let title = child.clone().and_downcast::<gtk::Label>();
-        if let Some(title) = &title {
-            title.set_visible(matches!(*shown, Line::Title(_)));
-            if let Line::Title(name) = &*shown {
-                title.set_label(name);
-            }
         }
-        child = child.and_then(|title| title.next_sibling());
-        let mut column = 0;
-        while let Some(cell) = child.and_downcast::<gtk::Label>() {
-            let text = match &*shown {
-                Line::Emoji(texts) => texts.get(column).map(String::as_str),
-                Line::Title(_) => None,
-            };
-            cell.set_visible(text.is_some());
-            cell.set_label(text.unwrap_or_default());
-            if chosen == Some(column) {
-                cell.add_css_class("chosen");
-            } else {
-                cell.remove_css_class("chosen");
-            }
-            column += 1;
-            child = cell.next_sibling();
+        let sender = self.app.sender();
+        glib::spawn_future_local(async move {
+            sender.send(Message::Open(picker::pointer().await));
+        });
+    }
+}
+
+#[derive(Clone)]
+enum Message {
+    Read(Rc<Vec<Group>>),
+    Open(At),
+    Typed(String),
+    Scrolled(f32),
+    Move(isize, isize),
+    PickChosen,
+    Pick(String),
+    Group(usize),
+    Close,
+    Gone,
+}
+
+#[derive(Clone, Copy)]
+enum ScrollTo {
+    Top(usize),
+    Sight(usize, usize),
+}
+
+struct Open {
+    at: At,
+    query: String,
+    lines: Rc<Vec<Line>>,
+    rows: Vec<usize>,
+    titles: Vec<Title>,
+    bar: Vec<Title>,
+    chosen: Option<(usize, usize)>,
+    top: usize,
+    scroll: (ScrollTo, u64),
+}
+
+struct Card {
+    shell: Rc<Shell>,
+    sender: Sender<Message>,
+    groups: Option<Rc<Vec<Group>>>,
+    open: Option<Open>,
+    opened: u64,
+    picked: Option<String>,
+}
+
+impl Card {
+    fn groups(&mut self) -> Rc<Vec<Group>> {
+        Rc::clone(
+            self.groups
+                .get_or_insert_with(|| Rc::new(meridian_emoji::read_drawn_in(EMOJI_FONT))),
+        )
+    }
+
+    fn close(&mut self) {
+        if self.open.take().is_some() {
+            self.shell.overlays.closed(ACTION);
         }
     }
 
-    fn connect(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        self.field.connect_changed(move |_| {
-            if let Some(picker) = weak.upgrade() {
-                picker.fill();
-            }
-        });
-        let scroll = self.scrolled.vadjustment();
-        let weak = Rc::downgrade(self);
-        scroll.connect_value_changed(move |_| {
-            if let Some(picker) = weak.upgrade() {
-                picker.mark_group_in_sight();
-            }
-        });
-        let weak = Rc::downgrade(self);
-        scroll.connect_changed(move |_| {
-            if let Some(picker) = weak.upgrade()
-                && let Some(top) = picker.going_to.take()
-            {
-                picker.scroll_to(top);
-            }
-        });
-        let keys = gtk::EventControllerKey::new();
-        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let weak = Rc::downgrade(self);
-        keys.connect_key_pressed(move |_, key, _, _| {
-            let Some(picker) = weak.upgrade() else {
-                return glib::Propagation::Proceed;
-            };
-            match key {
-                gdk::Key::Escape => picker.close(),
-                gdk::Key::Return | gdk::Key::KP_Enter => picker.pick_chosen(),
-                gdk::Key::Left => picker.move_by(-1, 0),
-                gdk::Key::Right => picker.move_by(1, 0),
-                gdk::Key::Up => picker.move_by(0, -1),
-                gdk::Key::Down => picker.move_by(0, 1),
-                _ => return glib::Propagation::Proceed,
-            }
-            glib::Propagation::Stop
-        });
-        self.window.add_controller(keys);
-        let weak = Rc::downgrade(self);
-        picker::close_outside(&self.window, &self.card, move || {
-            if let Some(picker) = weak.upgrade() {
-                picker.close();
-            }
-        });
-    }
-
-    fn groups(&self) -> &[Group] {
-        self.groups
-            .get_or_init(|| meridian_emoji::read_drawn(&self.window))
-    }
-
-    fn warm_up(self: &Rc<Self>) {
-        let context = self.window.pango_context();
-        let mut font = context.font_description().unwrap_or_default();
-        font.set_absolute_size(f64::from(EMOJI_SIZE * gtk::pango::SCALE));
-        let layout = gtk::pango::Layout::new(&context);
-        layout.set_font_description(Some(&font));
-        let mut left: Vec<String> = self
-            .groups()
-            .iter()
-            .flat_map(|group| group.emoji.iter().map(|emoji| emoji.text.clone()))
-            .collect();
-        glib::idle_add_local(move || {
-            let Some(emoji) = left.pop() else {
-                return glib::ControlFlow::Break;
-            };
-            layout.set_text(&emoji);
-            layout.pixel_size();
-            glib::ControlFlow::Continue
-        });
-    }
-
-    fn fill(self: &Rc<Self>) {
-        let query = self.field.text();
-        let groups = self.groups();
-        let mut lines: Vec<Line> = Vec::new();
+    fn fill(open: &mut Open, groups: &[Group], query: String) {
+        let mut lines = Vec::new();
         let mut titles = Vec::new();
         let mut rows = Vec::new();
         let mut add = |lines: &mut Vec<Line>, texts: Vec<String>| {
-            for chunk in texts.chunks(usize::from(COLUMNS)) {
-                rows.push(lines.len() as u32);
+            for chunk in texts.chunks(COLUMNS) {
+                rows.push(lines.len());
                 lines.push(Line::Emoji(chunk.to_vec()));
             }
+        };
+        let mut title = |lines: &mut Vec<Line>, icon, name| {
+            titles.push(Title {
+                line: lines.len(),
+                icon,
+            });
+            lines.push(Line::Title(name));
         };
         if query.trim().is_empty() {
             let recent = meridian_emoji::recent();
             if !recent.is_empty() && !groups.is_empty() {
-                titles.push((
-                    lines.len() as u32,
-                    "emoji-recent-symbolic",
-                    gettext("Recent"),
-                ));
-                lines.push(Line::Title(gettext("Recent")));
+                title(&mut lines, "emoji-recent-symbolic", gettext("Recent"));
                 add(&mut lines, recent);
             }
             for group in groups {
-                let name = gettext(&group.name);
-                titles.push((lines.len() as u32, group.icon, name.clone()));
-                lines.push(Line::Title(name));
+                title(&mut lines, group.icon, gettext(&group.name));
                 add(
                     &mut lines,
                     group.emoji.iter().map(|emoji| emoji.text.clone()).collect(),
@@ -370,240 +203,301 @@ impl EmojiPicker {
                 found.iter().map(|emoji| emoji.text.clone()).collect(),
             );
         }
-        self.chosen.set(rows.first().map(|&line| (line, 0)));
-        self.rows.replace(rows);
+        open.chosen = rows.first().map(|&line| (line, 0));
+        open.rows = rows;
         if query.trim().is_empty() {
-            self.show_bar(&titles);
+            open.bar.clone_from(&titles);
         }
-        self.titles.replace(titles);
-        self.search.set_visible(!groups.is_empty());
-        self.bar.set_visible(!groups.is_empty());
-        self.none.set_label(&if groups.is_empty() {
-            gettext("No emoji to show")
-        } else {
-            gettext("No emoji found")
-        });
-        self.none.set_visible(lines.is_empty());
-        self.scrolled.set_visible(!lines.is_empty());
-        let boxed: Vec<glib::BoxedAnyObject> =
-            lines.into_iter().map(glib::BoxedAnyObject::new).collect();
-        self.lines.splice(0, self.lines.n_items(), &boxed);
-        self.going_to.set(None);
-        self.scrolled.vadjustment().set_value(0.0);
-        self.mark_group_in_sight();
+        open.titles = titles;
+        open.lines = Rc::new(lines);
+        open.query = query;
+        open.top = 0;
+        open.scroll = (ScrollTo::Top(0), open.scroll.1 + 1);
     }
 
-    fn show_bar(self: &Rc<Self>, titles: &[(u32, &'static str, String)]) {
-        while let Some(child) = self.bar.first_child() {
-            self.bar.remove(&child);
+    fn picked(&mut self, text: String) {
+        if text.is_empty() {
+            return;
         }
-        for (line, icon, name) in titles {
-            let button = gtk::Button::builder()
-                .icon_name(*icon)
-                .tooltip_text(name.as_str())
-                .focusable(false)
-                .css_classes(["flat", "emoji-group"])
-                .build();
-            self.shell
-                .glass
-                .make_while(&button, Corners::Radius(CELL_RADIUS), |button| {
-                    button.has_css_class("in-sight")
-                });
-            let (weak, line) = (Rc::downgrade(self), *line);
-            button.connect_clicked(move |_| {
-                if let Some(picker) = weak.upgrade() {
-                    picker.field.set_text("");
-                    picker.scroll_to(top_of(line));
-                }
-            });
-            self.bar.append(&button);
+        meridian_emoji::keep_picked(&text);
+        self.picked = Some(text);
+        self.close();
+    }
+}
+
+impl Open {
+    fn row_length(&self, line: usize) -> usize {
+        match self.lines.get(line) {
+            Some(Line::Emoji(texts)) => texts.len(),
+            Some(Line::Title(_)) | None => 0,
         }
     }
 
-    fn scroll_to(&self, top: f64) {
-        let scroll = self.scrolled.vadjustment();
-        scroll.set_value(top);
-        if scroll.value() < top {
-            self.going_to.set(Some(top));
-        }
-    }
-
-    fn mark_group_in_sight(&self) {
-        let top = (self.scrolled.vadjustment().value() / f64::from(LINE)).round() as u32;
-        let titles = self.titles.borrow();
-        let in_sight = titles.iter().rposition(|(line, _, _)| *line <= top);
-        let mut button = self.bar.first_child();
-        let mut at = 0;
-        while let Some(shown) = button {
-            if Some(at) == in_sight {
-                shown.add_css_class("in-sight");
-            } else {
-                shown.remove_css_class("in-sight");
-            }
-            at += 1;
-            button = shown.next_sibling();
-        }
-    }
-
-    fn move_by(&self, across: isize, down: isize) {
-        let Some((line, column)) = self.chosen.get() else {
+    fn move_by(&mut self, across: isize, down: isize) {
+        let Some((line, column)) = self.chosen else {
             return;
         };
-        let rows = self.rows.borrow();
-        let Some(row) = rows.iter().position(|&kept| kept == line) else {
+        let Some(row) = self.rows.iter().position(|&kept| kept == line) else {
             return;
         };
-        let length = |row: usize| self.row_length(rows[row]);
+        let length = |row: usize| self.row_length(self.rows[row]);
         let (row, column) = if down == 0 {
             match column.checked_add_signed(across) {
                 Some(column) if column < length(row) => (row, column),
-                Some(_) if row + 1 < rows.len() => (row + 1, 0),
+                Some(_) if row + 1 < self.rows.len() => (row + 1, 0),
                 None if row > 0 => (row - 1, length(row - 1) - 1),
                 _ => (row, column),
             }
         } else {
             let row = row
                 .saturating_add_signed(down)
-                .min(rows.len().saturating_sub(1));
+                .min(self.rows.len().saturating_sub(1));
             (row, column.min(length(row) - 1))
         };
-        let line = rows[row];
-        drop(rows);
-        let before = self.chosen.replace(Some((line, column)));
-        for changed in [before.map(|(line, _)| line), Some(line)]
-            .into_iter()
-            .flatten()
-        {
-            self.bind_again(changed);
-        }
-        self.bring_into_sight(line);
-    }
-
-    fn bind_again(&self, line: u32) {
-        let shown = self
-            .lines
-            .item(line)
-            .and_downcast::<glib::BoxedAnyObject>()
-            .map(|boxed| boxed.borrow::<Line>().clone());
-        if let Some(shown) = shown {
-            self.lines
-                .splice(line, 1, &[glib::BoxedAnyObject::new(shown)]);
-        }
-    }
-
-    fn row_length(&self, line: u32) -> usize {
-        self.lines
-            .item(line)
-            .and_downcast::<glib::BoxedAnyObject>()
-            .map_or(0, |boxed| match &*boxed.borrow::<Line>() {
-                Line::Emoji(texts) => texts.len(),
-                Line::Title(_) => 0,
-            })
-    }
-
-    fn bring_into_sight(&self, line: u32) {
-        let scroll = self.scrolled.vadjustment();
+        let line = self.rows[row];
+        self.chosen = Some((line, column));
         let titled = line > 0 && self.row_length(line - 1) == 0;
-        let top = top_of(line - u32::from(titled));
-        let bottom = top_of(line + 1);
-        if top < scroll.value() {
-            scroll.set_value(top);
-        } else if bottom > scroll.value() + scroll.page_size() {
-            scroll.set_value(bottom - scroll.page_size());
+        self.scroll = (
+            ScrollTo::Sight(line - usize::from(titled), line),
+            self.scroll.1 + 1,
+        );
+    }
+
+    fn chosen_text(&self) -> Option<String> {
+        let (line, column) = self.chosen?;
+        match self.lines.get(line)? {
+            Line::Emoji(texts) => texts.get(column).cloned(),
+            Line::Title(_) => None,
         }
     }
 
-    fn pick_chosen(&self) {
-        let Some((line, column)) = self.chosen.get() else {
-            return;
-        };
-        let text = self
-            .lines
-            .item(line)
-            .and_downcast::<glib::BoxedAnyObject>()
-            .and_then(|boxed| match &*boxed.borrow::<Line>() {
-                Line::Emoji(texts) => texts.get(column).cloned(),
-                Line::Title(_) => None,
-            });
-        if let Some(text) = text {
-            self.pick(&text);
-        }
-    }
-
-    fn pick(&self, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-        meridian_emoji::keep_picked(text);
-        let (wayland, text) = (Rc::clone(&self.shell.wayland), text.to_owned());
-        self.close_and(move || {
-            wayland.type_text(&text);
-        });
-    }
-
-    fn shown(&self) -> bool {
-        self.window.is_visible() && !self.closing.get()
-    }
-
-    fn toggle(self: &Rc<Self>) {
-        if self.shown() {
-            self.close();
-            return;
-        }
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let (connector, at) = session::pointer_place()
-                .await
-                .map_or((None, None), |(connector, at)| (Some(connector), at));
-            if let Some(picker) = weak.upgrade() {
-                picker.open(connector.as_deref(), at);
-            }
-        });
-    }
-
-    fn open(self: &Rc<Self>, connector: Option<&str>, at: Option<(i32, i32)>) {
-        self.unfold.stop();
-        self.closing.set(false);
-        let weak = Rc::downgrade(self);
-        self.shell.overlays.opening(ACTION, move || {
-            if let Some(picker) = weak.upgrade() {
-                picker.close();
-            }
-        });
-        let monitor = picker::monitor_named(connector);
-        self.window.set_monitor(monitor.as_ref());
-        if self.field.text().is_empty() {
-            self.fill();
-        } else {
-            self.field.set_text("");
-        }
-        picker::put_corner_at(&self.card, monitor.as_ref(), at);
-        self.window.present();
-        overlays::hold(&self.window);
-        self.field.grab_focus();
-        self.unfold.set(true);
-    }
-
-    fn close(&self) {
-        self.close_and(|| {});
-    }
-
-    fn close_and(&self, then: impl FnOnce() + 'static) {
-        if !self.shown() {
-            return;
-        }
-        self.shell.overlays.closed(ACTION);
-        overlays::let_through(&self.window);
-        self.closing.set(true);
-        let (window, closing) = (self.window.clone(), Rc::clone(&self.closing));
-        self.unfold.to(false, move || {
-            closing.set(false);
-            window.set_visible(false);
-            then();
-        });
+    fn group_in_sight(&self) -> Option<usize> {
+        self.titles.iter().rposition(|title| title.line <= self.top)
     }
 }
 
-fn top_of(line: u32) -> f64 {
-    f64::from(line) * f64::from(LINE)
+impl Component for Card {
+    type Message = Message;
+
+    fn update(&mut self, message: Message) {
+        match message {
+            Message::Read(groups) => {
+                self.groups.get_or_insert(groups);
+            }
+            Message::Open(at) => {
+                let sender = self.sender.clone();
+                self.shell
+                    .overlays
+                    .opening(ACTION, move || sender.send(Message::Close));
+                let groups = self.groups();
+                let mut open = Open {
+                    at,
+                    query: String::new(),
+                    lines: Rc::default(),
+                    rows: Vec::new(),
+                    titles: Vec::new(),
+                    bar: Vec::new(),
+                    chosen: None,
+                    top: 0,
+                    scroll: (ScrollTo::Top(0), 0),
+                };
+                Card::fill(&mut open, &groups, String::new());
+                self.open = Some(open);
+                self.opened += 1;
+            }
+            Message::Typed(query) => {
+                let groups = self.groups();
+                if let Some(open) = &mut self.open {
+                    Card::fill(open, &groups, query);
+                }
+            }
+            Message::Scrolled(offset) => {
+                if let Some(open) = &mut self.open {
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "a line of a list, never negative"
+                    )]
+                    let top = (offset / LINE).round().max(0.0) as usize;
+                    open.top = top;
+                }
+            }
+            Message::Move(across, down) => {
+                if let Some(open) = &mut self.open {
+                    open.move_by(across, down);
+                }
+            }
+            Message::PickChosen => {
+                if let Some(text) = self.open.as_ref().and_then(Open::chosen_text) {
+                    self.picked(text);
+                }
+            }
+            Message::Pick(text) => self.picked(text),
+            Message::Group(line) => {
+                let groups = self.groups();
+                if let Some(open) = &mut self.open {
+                    Card::fill(open, &groups, String::new());
+                    open.scroll = (ScrollTo::Top(line), open.scroll.1 + 1);
+                }
+            }
+            Message::Close => self.close(),
+            Message::Gone => {
+                if let Some(text) = self.picked.take() {
+                    self.shell.wayland.type_text(&text);
+                }
+            }
+        }
+    }
+
+    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+        let Some(open) = &self.open else {
+            return Vec::new();
+        };
+        let drawn = self
+            .groups
+            .as_ref()
+            .is_some_and(|groups| !groups.is_empty());
+        let mut content = Vec::new();
+        if drawn {
+            content.push(field(style, &open.query));
+        }
+        content.push(if open.lines.is_empty() {
+            let none = if drawn {
+                gettext("No emoji found")
+            } else {
+                gettext("No emoji to show")
+            };
+            label(none)
+                .wrap()
+                .centred()
+                .opacity(NONE_OPACITY)
+                .align(Align::Center, Align::Center)
+                .least(0.0, LINES as f32 * LINE)
+                .margin(Sides {
+                    right: NONE_SIDES,
+                    left: NONE_SIDES,
+                    ..Sides::default()
+                })
+        } else {
+            list(style, open)
+        });
+        if drawn {
+            content.push(bar(style, open));
+        }
+        let card = picker::card(style, WIDTH, column(content));
+        vec![
+            picker::surface("emoji-picker", self.opened, &open.at, card, Message::Close)
+                .on_gone(Message::Gone),
+        ]
+    }
+}
+
+fn field(style: &Style, query: &str) -> View<Message> {
+    let text = entry(query)
+        .placeholder(gettext("Search Emoji"))
+        .ringless()
+        .autofocus()
+        .on_input(|typed| Message::Typed(typed.clone()))
+        .on_key(|keystroke| {
+            if !keystroke.pressed {
+                return None;
+            }
+            match keystroke.keysym {
+                Keysym::Return | Keysym::KP_Enter => Some(Message::PickChosen),
+                Keysym::Left => Some(Message::Move(-1, 0)),
+                Keysym::Right => Some(Message::Move(1, 0)),
+                Keysym::Up => Some(Message::Move(0, -1)),
+                Keysym::Down => Some(Message::Move(0, 1)),
+                _ => None,
+            }
+        })
+        .expand(true, false)
+        .align(Align::Fill, Align::Center);
+    overlay([row([
+        icon("system-search-symbolic", MAGNIFIER)
+            .opacity(MAGNIFIER_OPACITY)
+            .align(Align::Center, Align::Center),
+        text,
+    ])
+    .spacing(FIELD_SPACING)
+    .margin(Sides {
+        right: FIELD_PADDING,
+        left: FIELD_PADDING,
+        ..Sides::default()
+    })])
+    .least(0.0, FIELD_HEIGHT)
+    .radius(FIELD_RADIUS)
+    .held_control(style, true, false)
+    .margin(Sides {
+        right: FIELD_SIDES,
+        bottom: FIELD_GAP,
+        left: FIELD_SIDES,
+        ..Sides::default()
+    })
+}
+
+fn list(style: &Style, open: &Open) -> View<Message> {
+    let (lines, chosen, style) = (Rc::clone(&open.lines), open.chosen, *style);
+    let grid = lazy_grid(
+        1,
+        lines.len(),
+        (COLUMNS as f32 * LINE, LINE),
+        move |at| match &lines[at] {
+            Line::Title(name) => label(name.clone())
+                .font(TITLE_FONT)
+                .opacity(TITLE_OPACITY)
+                .align(Align::Start, Align::End)
+                .margin(Sides {
+                    right: TITLE_SIDES,
+                    bottom: TITLE_GAP,
+                    left: TITLE_SIDES,
+                    ..Sides::default()
+                }),
+            Line::Emoji(texts) => row(texts.iter().enumerate().map(|(column, text)| {
+                let cell = overlay([label(text.clone())
+                    .font(EMOJI_FONT)
+                    .align(Align::Center, Align::Center)])
+                .least(LINE, LINE)
+                .radius(CELL_RADIUS)
+                .focusable(false)
+                .on_press(Message::Pick(text.clone()));
+                if chosen == Some((at, column)) {
+                    cell.chosen(&style, true).inset(&style)
+                } else {
+                    cell.item_control(&style, true)
+                }
+            })),
+        },
+    );
+    let (scroll_to, generation) = open.scroll;
+    let grid = match scroll_to {
+        ScrollTo::Top(line) => grid.scrolled_to(line, generation),
+        ScrollTo::Sight(first, last) => grid.brought_into_sight(first, last, generation),
+    };
+    let shown = LINES as f32 * LINE;
+    scroll(Axis::Down, grid)
+        .grows_to(shown)
+        .least(0.0, shown)
+        .on_scrolled(Message::Scrolled)
+}
+
+fn bar(style: &Style, open: &Open) -> View<Message> {
+    let in_sight = open.group_in_sight();
+    row(open.bar.iter().enumerate().map(|(at, title)| {
+        let button = overlay([icon(title.icon, GROUP_ICON).align(Align::Center, Align::Center)])
+            .least(0.0, GROUP_HEIGHT)
+            .radius(CELL_RADIUS)
+            .focusable(false)
+            .on_press(Message::Group(title.line));
+        if in_sight == Some(at) {
+            button.held_control(style, true, false)
+        } else {
+            button.flat_control(style).opacity(GROUP_OPACITY)
+        }
+    }))
+    .homogeneous()
+    .margin(Sides {
+        top: BAR_GAP,
+        ..Sides::default()
+    })
 }
