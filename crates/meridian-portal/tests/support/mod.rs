@@ -68,6 +68,11 @@ impl Portal {
         self.portal.id()
     }
 
+    /// How it ended, once it has.
+    pub fn wait(&mut self) -> std::process::ExitStatus {
+        self.portal.wait()
+    }
+
     /// Calls `method` of the portal's `interface` on a thread of its own,
     /// since some only return once someone answers a dialog.
     pub fn call(

@@ -193,6 +193,13 @@ mod settings {
             .expect_err("nothing asked");
         assert!(refusal.to_string().contains("no display"), "{refusal}");
     }
+
+    #[test]
+    fn it_ends_with_status_1_once_the_compositor_is_gone() {
+        let mut portal = Portal::start();
+        portal.session.compositor().quit();
+        assert_eq!(portal.wait().code(), Some(1));
+    }
 }
 
 mod access {

@@ -68,6 +68,15 @@ fn main() -> glib::ExitCode {
 
     let portal: Rc<RefCell<Option<Portal>>> = Rc::default();
     let failed = Rc::new(Cell::new(false));
+    // The compositor gone, it can ask nothing more: it ends with status 1
+    // as the session's other parts do.
+    if let Some(display) = &display {
+        let (failure, main_loop) = (Rc::clone(&failed), main_loop.clone());
+        display.on_lost(move || {
+            failure.set(true);
+            main_loop.quit();
+        });
+    }
     let exported = Rc::clone(&portal);
     let (failing, failure) = (main_loop.clone(), Rc::clone(&failed));
     let (losing, loss) = (main_loop.clone(), Rc::clone(&failed));
