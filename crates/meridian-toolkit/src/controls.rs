@@ -6,7 +6,8 @@ use meridian_motion::Spring;
 use meridian_style::{Card, Shadow, Style, Tier};
 
 use crate::view::{
-    Align, BoxShadow, Glass, HEADING_FONT, Paint, Sides, View, column, empty, label, overlay,
+    Align, BoxShadow, Glass, HEADING_FONT, Paint, Sides, View, column, empty, icon, label, overlay,
+    stack,
 };
 
 const RADIO: f32 = 20.0;
@@ -20,6 +21,12 @@ const LEVEL_TRACK: f32 = 0.15;
 /// the same color. Its corners are its own.
 pub fn swatch<M>(color: Color) -> View<M> {
     empty().fill(color).border(1.0, SWATCH_RING)
+}
+
+/// The symbolic icon `name`, `size` pixels across, fading into another
+/// put in its place.
+pub fn symbol<M>(name: &str, size: f32) -> View<M> {
+    stack(name, [icon(name, size).key(name)]).crossfade(Spring::QUICK)
 }
 
 /// How full something is, `level` of `top`: a faint pill filled in the

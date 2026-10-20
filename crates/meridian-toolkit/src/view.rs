@@ -1148,7 +1148,7 @@ impl<M> View<M> {
     }
 
     /// A stack's view fading in on `spring` as the one it replaces fades
-    /// out.
+    /// out, whether that is hidden or taken off it.
     #[must_use]
     pub fn crossfade(mut self, spring: Spring) -> Self {
         if let Kind::Stack(stack) = &mut self.kind {

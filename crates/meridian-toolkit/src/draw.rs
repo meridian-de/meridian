@@ -1365,6 +1365,32 @@ mod tests {
     }
 
     #[test]
+    fn a_crossfading_stack_fades_out_a_view_taken_off_it_as_another_fades_in() {
+        let shown = |key: u32| stack(key, [empty().key(key)]).crossfade(Spring::SWIFT);
+        let mut canvas = Canvas::new(shown(1));
+        canvas.draw(None);
+        let first = group_of(&canvas.root.children[0]);
+        let edits = canvas.draw(Some(shown(2)));
+        let second = group_of(&canvas.root.children[0]);
+        let faded = animations(&edits);
+        let out = faded
+            .iter()
+            .find(|fade| fade.node == first)
+            .expect("the first fading out");
+        assert!(
+            faded
+                .iter()
+                .any(|fade| fade.node == second && fade.target[0] == 1.0),
+            "{faded:?}"
+        );
+        assert_eq!(out.target[0], 0.0);
+        assert_eq!(canvas.root.sent.children, [first, second]);
+        canvas.settle(out.cookie);
+        canvas.draw(None);
+        assert_eq!(canvas.root.sent.children, [second]);
+    }
+
+    #[test]
     fn a_crossfading_stack_fades_one_view_in_as_the_other_fades_out() {
         let pages = |shown| {
             stack(

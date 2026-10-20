@@ -478,11 +478,20 @@ impl<M> Node<M> {
             };
             self.children.push(child);
         }
+        // A crossfading stack fades out a view taken off it as it would
+        // one it hid.
+        let crossfade = match self.shown {
+            Shown::Stack { crossfade, .. } => crossfade,
+            _ => None,
+        };
         for (at, node) in kept.into_iter().enumerate() {
             let Some(node) = node else {
                 continue;
             };
-            match node.look.spring.filter(|_| node.sent.group.is_some()) {
+            match (node.look.spring)
+                .or(crossfade)
+                .filter(|_| node.sent.group.is_some())
+            {
                 Some(spring) => self.departing.push(Departing {
                     at,
                     spring,
