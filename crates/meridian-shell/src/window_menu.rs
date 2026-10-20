@@ -2,18 +2,16 @@
 //! asks, over everything on that display, until one is chosen or the menu is
 //! clicked away.
 
-use std::{cell::RefCell, rc::Rc};
+use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::gdk;
-use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use meridian_i18n::gettext;
-
-use crate::{
-    Shell,
-    menu::{self, Opens},
-    session,
+use meridian_toolkit::{
+    Align, Anchor, App, Component, KeyboardInteractivity, Keysym, Layer, LayerOptions, MenuItem,
+    Side, Surface, empty, layer, menu, overlay, style::Style,
 };
+
+use crate::{Shell, session};
 
 const ACTION: &str = "window-menu";
 
@@ -49,197 +47,163 @@ impl Asked {
 }
 
 pub struct WindowMenu {
-    shell: Rc<Shell>,
-    application: adw::Application,
-    shown: RefCell<Option<gtk::Window>>,
+    app: App<Shown>,
 }
+
+const FROM_POINT: (f32, f32) = (12.0, 8.0);
 
 impl WindowMenu {
     pub fn new(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
         let menu = Rc::new(Self {
-            shell: Rc::clone(shell),
-            application: application.clone(),
-            shown: RefCell::default(),
+            app: App::new(&shell.display, |_| Shown::default()),
         });
         let action = gio::SimpleAction::new(ACTION, Some(glib::VariantTy::VARDICT));
-        let weak = Rc::downgrade(&menu);
+        let (weak, display) = (Rc::downgrade(&menu), shell.display.clone());
         action.connect_activate(move |_, asked| {
             let asked = asked.and_then(Asked::from_variant);
-            if let (Some(menu), Some(asked)) = (weak.upgrade(), asked) {
-                menu.show(&asked);
-            }
+            let (Some(menu), Some(asked)) = (weak.upgrade(), asked) else {
+                return;
+            };
+            let Some(output) = display
+                .outputs()
+                .into_iter()
+                .find(|output| output.name == asked.output)
+            else {
+                tracing::warn!("no display {}", asked.output);
+                return;
+            };
+            // Into the larger part of the display, above or below the point.
+            let downward = asked.y * 2.0 <= f64::from(output.height);
+            menu.app.sender().send(Message::Show(asked, downward));
         });
         application.add_action(&action);
         menu
     }
+}
 
-    fn show(self: &Rc<Self>, asked: &Asked) {
-        self.close();
-        let Some(monitor) = monitor(&asked.output) else {
-            tracing::warn!("no display {}", asked.output);
-            return;
-        };
-        let layer = gtk::Window::builder()
-            .application(&self.application)
-            .title(gettext("Window Menu"))
-            .css_classes(["window-menu"])
-            .build();
-        layer.init_layer_shell();
-        layer.set_namespace(Some("window-menu"));
-        layer.set_layer(Layer::Overlay);
-        layer.set_monitor(Some(&monitor));
-        for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
-            layer.set_anchor(edge, true);
-        }
-        layer.set_exclusive_zone(-1);
-        layer.set_keyboard_mode(KeyboardMode::Exclusive);
-        // Not "window", whose minimize and close GtkWindow keeps for itself.
-        layer.insert_action_group("window-menu", Some(&actions(asked)));
-        let under = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        layer.set_child(Some(&under));
+#[derive(Debug, Clone)]
+enum Message {
+    Show(Asked, bool),
+    Chose(String),
+    Close,
+}
 
-        let popover = gtk::PopoverMenu::from_model(Some(&model(asked)));
-        popover.set_parent(&under);
-        popover.set_halign(gtk::Align::Start);
-        // Into the larger part of the display, above or below the point.
-        let opens = if asked.y * 2.0 <= f64::from(monitor.geometry().height()) {
-            popover.set_position(gtk::PositionType::Bottom);
-            Opens::Downward
-        } else {
-            popover.set_position(gtk::PositionType::Top);
-            Opens::Upward
-        };
-        popover.set_pointing_to(Some(&gdk::Rectangle::new(
-            asked.x.round() as i32,
-            asked.y.round() as i32,
-            1,
-            1,
-        )));
-        let weak = Rc::downgrade(self);
-        let closing = layer.clone();
-        // Gone once closed, after the item chosen has run.
-        popover.connect_closed(move |_| {
-            let (weak, closing) = (weak.clone(), closing.clone());
-            glib::idle_add_local_once(move || {
-                if let Some(menu) = weak.upgrade() {
-                    let shown = menu.shown.borrow().clone();
-                    if shown.as_ref() == Some(&closing) {
-                        menu.close();
-                    }
-                }
-            });
-        });
-        menu::dress(&self.shell, popover.upcast_ref(), opens);
-        self.shown.replace(Some(layer.clone()));
-        layer.present();
-        let weak = Rc::downgrade(self);
-        let shown = layer.clone();
-        menu::when_laid_out(&layer, move || {
-            let open = weak
-                .upgrade()
-                .is_some_and(|menu| menu.shown.borrow().as_ref() == Some(&shown));
-            if open {
-                popover.popup();
+#[derive(Default)]
+struct Shown {
+    open: Option<(Asked, bool)>,
+    opened: u64,
+}
+
+impl Component for Shown {
+    type Message = Message;
+
+    fn update(&mut self, message: Message) {
+        match message {
+            Message::Show(asked, downward) => {
+                self.open = Some((asked, downward));
+                self.opened += 1;
             }
-        });
-    }
-
-    fn close(&self) {
-        if let Some(layer) = self.shown.take() {
-            layer.destroy();
+            Message::Chose(line) => {
+                self.open = None;
+                session::tell_meridian(&line);
+            }
+            Message::Close => self.open = None,
         }
     }
+
+    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+        let Some((asked, downward)) = &self.open else {
+            return Vec::new();
+        };
+        let (side, dy) = if *downward {
+            (Side::Bottom, FROM_POINT.1)
+        } else {
+            (Side::Top, -FROM_POINT.1)
+        };
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "points on a display are well within f32"
+        )]
+        let point = empty()
+            .least(1.0, 1.0)
+            .align(Align::Start, Align::Start)
+            .margin(meridian_toolkit::Sides {
+                top: asked.y.round() as f32,
+                left: asked.x.round() as f32,
+                ..meridian_toolkit::Sides::default()
+            })
+            .popover(side, menu(style, sections(asked)))
+            .popover_align(Align::Start)
+            .popover_offset(FROM_POINT.0, dy)
+            .on_popover_dismissed(Message::Close);
+        let under = overlay([point])
+            .on_press(Message::Close)
+            .on_key(|keystroke| {
+                (keystroke.pressed && keystroke.keysym == Keysym::Escape).then_some(Message::Close)
+            });
+        vec![layer(
+            self.opened,
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+                exclusive_zone: -1,
+                keyboard: KeyboardInteractivity::Exclusive,
+                output: Some(asked.output.clone()),
+                namespace: "window-menu".to_owned(),
+                ..LayerOptions::default()
+            },
+            under,
+        )]
+    }
 }
 
-fn monitor(connector: &str) -> Option<gdk::Monitor> {
-    let display = gdk::Display::default()?;
-    display
-        .monitors()
-        .iter::<gdk::Monitor>()
-        .flatten()
-        .find(|monitor| monitor.connector().as_deref() == Some(connector))
-}
-
-fn model(asked: &Asked) -> gio::Menu {
-    let menu = gio::Menu::new();
-    let size = gio::Menu::new();
-    size.append(Some(&gettext("Minimize")), Some("window-menu.minimize"));
+fn sections(asked: &Asked) -> Vec<Vec<MenuItem<Message>>> {
+    let id = asked.window;
+    let on_off = |on: bool| if on { "on" } else { "off" };
+    let item = |label: String, line: String| MenuItem::new(label, Message::Chose(line));
     let maximize = if asked.maximized {
         gettext("Unmaximize")
     } else {
         gettext("Maximize")
     };
-    size.append(Some(&maximize), Some("window-menu.maximize"));
-    menu.append_section(None, &size);
-
-    let kept = gio::Menu::new();
-    kept.append(Some(&gettext("Always on Top")), Some("window-menu.above"));
-    kept.append(
-        Some(&gettext("On Every Workspace")),
-        Some("window-menu.sticky"),
-    );
-    menu.append_section(None, &kept);
-
+    let mut moves = Vec::new();
     if !asked.sticky {
-        let moves = gio::Menu::new();
         if asked.workspace > 1 {
-            moves.append(
-                Some(&gettext("Move to Workspace Left")),
-                Some("window-menu.left"),
-            );
+            moves.push(item(
+                gettext("Move to Workspace Left"),
+                format!("window workspace {id} {}", asked.workspace - 1),
+            ));
         }
         if asked.workspace < asked.workspaces {
-            moves.append(
-                Some(&gettext("Move to Workspace Right")),
-                Some("window-menu.right"),
-            );
-        }
-        if moves.n_items() > 0 {
-            menu.append_section(None, &moves);
+            moves.push(item(
+                gettext("Move to Workspace Right"),
+                format!("window workspace {id} {}", asked.workspace + 1),
+            ));
         }
     }
-
-    let close = gio::Menu::new();
-    close.append(Some(&gettext("Close")), Some("window-menu.close"));
-    menu.append_section(None, &close);
-    menu
-}
-
-fn actions(asked: &Asked) -> gio::SimpleActionGroup {
-    let id = asked.window;
-    let on_off = |on: bool| if on { "on" } else { "off" };
-    let group = gio::SimpleActionGroup::new();
-    let lines = [
-        ("minimize", format!("window minimize {id} on")),
-        (
-            "maximize",
-            format!("window maximize {id} {}", on_off(!asked.maximized)),
-        ),
-        (
-            "left",
-            format!(
-                "window workspace {id} {}",
-                asked.workspace.saturating_sub(1)
+    vec![
+        vec![
+            item(gettext("Minimize"), format!("window minimize {id} on")),
+            item(
+                maximize,
+                format!("window maximize {id} {}", on_off(!asked.maximized)),
             ),
-        ),
-        (
-            "right",
-            format!("window workspace {id} {}", asked.workspace + 1),
-        ),
-        ("close", format!("window close {id}")),
-    ];
-    for (name, line) in lines {
-        let action = gio::SimpleAction::new(name, None);
-        action.connect_activate(move |_, _| session::tell_meridian(&line));
-        group.add_action(&action);
-    }
-    for (name, on) in [("above", asked.above), ("sticky", asked.sticky)] {
-        let action = gio::SimpleAction::new_stateful(name, None, &on.to_variant());
-        let line = format!("window {name} {id} {}", on_off(!on));
-        action.connect_activate(move |_, _| session::tell_meridian(&line));
-        group.add_action(&action);
-    }
-    group
+        ],
+        vec![
+            item(
+                gettext("Always on Top"),
+                format!("window above {id} {}", on_off(!asked.above)),
+            )
+            .checked(asked.above),
+            item(
+                gettext("On Every Workspace"),
+                format!("window sticky {id} {}", on_off(!asked.sticky)),
+            )
+            .checked(asked.sticky),
+        ],
+        moves,
+        vec![item(gettext("Close"), format!("window close {id}"))],
+    ]
 }
 
 #[cfg(test)]
@@ -260,25 +224,12 @@ mod tests {
         }
     }
 
-    fn labels(menu: &gio::Menu) -> Vec<String> {
-        let mut labels = Vec::new();
-        for section in 0..menu.n_items() {
-            let Some(items) = menu
-                .item_link(section, gio::MENU_LINK_SECTION)
-                .and_then(|items| items.downcast::<gio::Menu>().ok())
-            else {
-                continue;
-            };
-            for item in 0..items.n_items() {
-                if let Some(label) = items
-                    .item_attribute_value(item, gio::MENU_ATTRIBUTE_LABEL, None)
-                    .and_then(|label| label.get::<String>())
-                {
-                    labels.push(label);
-                }
-            }
-        }
-        labels
+    fn labels(sections: &[Vec<MenuItem<Message>>]) -> Vec<String> {
+        sections
+            .iter()
+            .flatten()
+            .map(|item| item.label().to_owned())
+            .collect()
     }
 
     #[test]
@@ -304,7 +255,7 @@ mod tests {
     #[test]
     fn moves_are_offered_only_where_there_is_a_workspace_to_go_to() {
         assert_eq!(
-            labels(&model(&asked(1, false))),
+            labels(&sections(&asked(1, false))),
             [
                 "Minimize",
                 "Unmaximize",
@@ -314,10 +265,12 @@ mod tests {
                 "Close"
             ]
         );
-        assert!(labels(&model(&asked(3, false))).contains(&"Move to Workspace Left".to_owned()));
-        assert!(!labels(&model(&asked(3, false))).contains(&"Move to Workspace Right".to_owned()));
+        assert!(labels(&sections(&asked(3, false))).contains(&"Move to Workspace Left".to_owned()));
         assert!(
-            !labels(&model(&asked(2, true)))
+            !labels(&sections(&asked(3, false))).contains(&"Move to Workspace Right".to_owned())
+        );
+        assert!(
+            !labels(&sections(&asked(2, true)))
                 .iter()
                 .any(|label| label.starts_with("Move"))
         );

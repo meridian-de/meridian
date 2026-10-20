@@ -94,29 +94,6 @@ fn glaze_items(glass: &Rc<Glass>, widget: &gtk::Widget) {
     }
 }
 
-/// Runs `then` once `layer`, presented, has its size: a menu popped up in a
-/// layer not sized yet shows in its corner first.
-pub fn when_laid_out(layer: &gtk::Window, then: impl FnOnce() + 'static) {
-    let Some(surface) = layer.surface() else {
-        return;
-    };
-    let then = RefCell::new(Some(then));
-    let handler = Rc::new(RefCell::new(None));
-    let once = Rc::clone(&handler);
-    let id = surface.connect_layout(move |surface, width, _| {
-        if width <= 0 {
-            return;
-        }
-        if let Some(id) = once.take() {
-            surface.disconnect(id);
-        }
-        if let Some(then) = then.take() {
-            then();
-        }
-    });
-    handler.replace(Some(id));
-}
-
 /// Keeps what `popover` hangs from as it closes, for [`click_through`].
 pub fn follow(popover: &gtk::Popover) {
     popover.connect_show(|_| CLOSED.set(None));
