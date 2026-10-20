@@ -13,11 +13,46 @@ const RADIO: f32 = 20.0;
 const RADIO_DOT: f32 = 8.0;
 const RADIO_RING: f32 = 0.15;
 const SWATCH_RING: Color = [1.0, 1.0, 1.0, 0.18];
+const LEVEL: f32 = 6.0;
+const LEVEL_TRACK: f32 = 0.15;
 
 /// A patch of `color`, ringed faintly so that it shows on a card of much
 /// the same color. Its corners are its own.
 pub fn swatch<M>(color: Color) -> View<M> {
     empty().fill(color).border(1.0, SWATCH_RING)
+}
+
+/// How full something is, `level` of `top`: a faint pill filled in the
+/// color drawn on it, and in the destructive color past 1 where `top`
+/// lets it go further. The fill glides to a level it changes to.
+pub fn level<M>(style: &Style, level: f32, top: f32) -> View<M> {
+    let share = |part: f32| part / top.max(f32::EPSILON);
+    let round = LEVEL / 2.0;
+    let louder = level > 1.0;
+    let normal = empty()
+        .share_across(share(level.min(1.0)))
+        .radii(if louder {
+            [round, 0.0, 0.0, round]
+        } else {
+            [round; 4]
+        })
+        .fill(Paint::Current(1.0))
+        .animate(Spring::QUICK);
+    let mut parts = Vec::new();
+    if louder {
+        parts.push(
+            empty()
+                .share_across(share(level))
+                .radius(round)
+                .fill(style.destructive.background)
+                .animate(Spring::QUICK),
+        );
+    }
+    parts.push(normal);
+    overlay(parts)
+        .least(0.0, LEVEL)
+        .radius(round)
+        .fill(Paint::Current(LEVEL_TRACK))
 }
 
 /// One choice among others: a faint ring, or, chosen, a disc in the
@@ -431,6 +466,31 @@ mod tests {
         let border = ring.border.expect("a ring");
         assert_eq!(border.width, 2.0);
         assert_eq!(border.color[3], 0.15);
+    }
+
+    #[test]
+    fn a_level_fills_its_share_and_past_1_in_red() {
+        let dark = style(false);
+        let rectangles = |level, top| {
+            let edits = drawn_edits(super::level::<()>(&dark, level, top), 100.0, 6.0);
+            nodes(&edits)
+                .into_iter()
+                .filter_map(|node| match node {
+                    NodeData::Rectangle(rectangle) => Some(*rectangle),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let normal = rectangles(0.5, 1.0);
+        assert_eq!(normal.len(), 2);
+        assert_eq!(normal[0].color[3], 0.15);
+        assert_eq!(normal[1].rect.width, 50.0);
+        assert_eq!(normal[1].radii, [3.0; 4]);
+        let louder = rectangles(1.5, 2.0);
+        assert_eq!(louder[1].color, dark.destructive.background);
+        assert_eq!(louder[1].rect.width, 75.0);
+        assert_eq!(louder[2].rect.width, 50.0);
+        assert_eq!(louder[2].radii, [3.0, 0.0, 0.0, 3.0]);
     }
 
     #[test]

@@ -25,7 +25,7 @@ mod view;
 
 pub use app::{App, Component, Sender, Surface, Timer, layer, lock_surface};
 pub use avatar::avatar;
-pub use controls::{boxed_list, card_button, radio, swatch, switch};
+pub use controls::{boxed_list, card_button, level, radio, swatch, switch};
 pub use display::{Display, Error};
 pub use lock::{Locking, SessionLock};
 pub use menu::{MenuItem, menu};
