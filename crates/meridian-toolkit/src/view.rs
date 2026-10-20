@@ -301,7 +301,7 @@ pub(crate) enum Kind<M> {
     Overlay(Vec<View<M>>),
     Grid(Grid<M>),
     Stack(Stack<M>),
-    Scroll(Axis, Box<View<M>>, Option<f32>),
+    Scroll(Axis, Box<View<M>>, Option<f32>, Option<usize>),
     LazyGrid(LazyGrid<M>),
     Label(Label),
     Icon(Icon),
@@ -488,6 +488,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) take_focus: Option<Key>,
     pub(crate) focus: Option<Focused<M>>,
     pub(crate) scrolled: Option<Rc<dyn Fn(f32) -> M>>,
+    pub(crate) turned: Option<Rc<dyn Fn(usize) -> M>>,
     pub(crate) insensitive: bool,
 }
 
@@ -512,6 +513,7 @@ impl<M> Default for Handlers<M> {
             take_focus: None,
             focus: None,
             scrolled: None,
+            turned: None,
             insensitive: false,
         }
     }
@@ -646,7 +648,16 @@ pub fn stack<M>(shown: impl Hash, children: impl IntoIterator<Item = View<M>>) -
 
 /// `content` scrolled along `axis`, cut to the room it is given.
 pub fn scroll<M>(axis: Axis, content: View<M>) -> View<M> {
-    view(Kind::Scroll(axis, Box::new(content), None))
+    view(Kind::Scroll(axis, Box::new(content), None, None))
+}
+
+/// `children` as pages side by side along `axis`, each as large as the
+/// view, one showing at a time: turned by a finger or the pointer dragging
+/// them, by the wheel or a touchpad, and coming to rest on one, which it
+/// tells; the first showing until said otherwise.
+pub fn pages<M>(axis: Axis, children: impl IntoIterator<Item = View<M>>) -> View<M> {
+    let pages = boxed(axis, children).homogeneous();
+    view(Kind::Scroll(axis, Box::new(pages), None, Some(0)))
 }
 
 /// `count` cells `cell` large, `columns` to a row, each made by `build`
@@ -759,9 +770,28 @@ impl<M> View<M> {
     /// `most`, scrolling only past that.
     #[must_use]
     pub fn grows_to(mut self, most: f32) -> Self {
-        if let Kind::Scroll(_, _, grows) = &mut self.kind {
+        if let Kind::Scroll(_, _, grows, _) = &mut self.kind {
             *grows = Some(most);
         }
+        self
+    }
+
+    /// Pages turned to the one at `index`, on the compositor's spring, each
+    /// time it is another than described before; at once as they first
+    /// show.
+    #[must_use]
+    pub fn showing(mut self, index: usize) -> Self {
+        if let Kind::Scroll(_, _, _, Some(showing)) = &mut self.kind {
+            *showing = index;
+        }
+        self
+    }
+
+    /// Has the component told what `turned` makes of the page that pages
+    /// come to rest on, each time it is another.
+    #[must_use]
+    pub fn on_turned(mut self, turned: impl Fn(usize) -> M + 'static) -> Self {
+        self.handlers.turned = Some(Rc::new(turned));
         self
     }
 

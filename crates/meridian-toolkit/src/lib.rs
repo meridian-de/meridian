@@ -41,5 +41,5 @@ pub use view::{
     Align, Axis, BoxShadow, Carry, CarryPhase, DEFAULT_FONT, Drag, DragPhase, Fill, Finger, Glass,
     HEADING_FONT, Key, Keystroke, Keysym, Modifiers, Paint, Phase, Placed, SMALL_FONT, Secret,
     Side, Sides, TITLE_FONT, Touch, View, column, empty, entry, grid, icon, label, lazy_grid,
-    overlay, picture, row, scroll, secret_entry, spinner, stack,
+    overlay, pages, picture, row, scroll, secret_entry, spinner, stack,
 };

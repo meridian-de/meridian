@@ -1,6 +1,8 @@
 //! Laying views out: each asked how much room it takes, then given its
 //! place, a width first and the height it takes at that width.
 
+use std::time::Instant;
+
 use meridian_text::{Justify, Set, Typesetter};
 
 use crate::{
@@ -479,12 +481,16 @@ fn lay_out_scrolled<M>(
         Axis::Across => (width, height),
         Axis::Down => (height, width),
     };
-    let length = content
-        .measure(scrolled.axis, Some(across), typesetter)
-        .1
-        .max(shown);
+    let length = match scrolled.paged {
+        Some(_) => shown * content.children.len().max(1) as f32,
+        None => content
+            .measure(scrolled.axis, Some(across), typesetter)
+            .1
+            .max(shown),
+    };
     scrolled.most = length - shown;
     scrolled.offset = scrolled.offset.clamp(0.0, scrolled.most);
+    rest(scrolled, shown);
     place_scrolled(scrolled, content, whole, length, typesetter);
     // A lazy grid in it asking for cells is laid out first to find them.
     if let Some((start, end, sight)) = content.scroll_target(scrolled.axis) {
@@ -498,6 +504,31 @@ fn lay_out_scrolled<M>(
         scrolled.offset = target.clamp(0.0, scrolled.most);
         scrolled.glide = None;
         place_scrolled(scrolled, content, whole, length, typesetter);
+    }
+}
+
+fn rest(scrolled: &mut Scrolled, shown: f32) {
+    let last = (scrolled.most / shown.max(1.0)).round() as usize;
+    let Some(paged) = &mut scrolled.paged else {
+        return;
+    };
+    let laid = std::mem::replace(&mut paged.laid, true);
+    if std::mem::take(&mut paged.turning) {
+        paged.page = paged.asked.min(last);
+        paged.told = paged.page;
+        let to = paged.page as f32 * shown;
+        if laid {
+            scrolled.glide_to(to, None, Instant::now());
+        } else {
+            scrolled.offset = to;
+            scrolled.glide = None;
+        }
+        return;
+    }
+    paged.page = paged.page.min(last);
+    // Where a finger left them is theirs until they are let go of.
+    if !paged.held && scrolled.glide.is_none() {
+        scrolled.offset = paged.page as f32 * shown;
     }
 }
 

@@ -22,6 +22,10 @@ pub(crate) const NEAR: f32 = 8.0;
 /// scrolling.
 const DECELERATION: f32 = 4.0;
 
+/// How fast pages are let go of at least, in pages a second, to turn on
+/// to the next page instead of snapping back to the nearest.
+const TURNING: f32 = 0.4;
+
 /// How far back a finger's way is read for how fast it went as it lifts.
 const RECENT: Duration = Duration::from_millis(100);
 
@@ -32,6 +36,7 @@ enum Held {
         dragging: bool,
         done: bool,
         long: Option<Instant>,
+        held_long: bool,
     },
     Lifted,
     Scroll {
@@ -57,6 +62,7 @@ pub(crate) struct Fingers {
     pointer: Option<(f32, f32)>,
     presses: Vec<Press>,
     taking: Option<NodeId>,
+    wheeled: Option<(NodeId, Vec<(Instant, f32)>)>,
 }
 
 pub(crate) struct Lift<M> {
@@ -93,7 +99,11 @@ impl Fingers {
                 // The compositor has the pointer or finger for the drag now.
                 self.presses.retain(|press| press.held != Held::Lifted);
             }
-            Input::Left => self.pointer = None,
+            Input::Left => {
+                self.pointer = None;
+                self.let_go_of_pages(root, now);
+            }
+            Input::ScrollEnded => self.let_go_of_pages(root, now),
             Input::Down { by, x, y } => {
                 if by == Finger::Pointer {
                     self.pointer = Some((x, y));
@@ -105,11 +115,14 @@ impl Fingers {
                 } else {
                     let target = pressable(root, x, y).or_else(|| scrollable(root, x, y))?;
                     let (node, _) = find(root, target, (0.0, 0.0))?;
-                    let long = node.handlers.long_press.as_ref().map(|_| now + LONG_PRESS);
+                    let handlers = &node.handlers;
+                    let long = (handlers.long_press.is_some() || handlers.carries.is_some())
+                        .then_some(now + LONG_PRESS);
                     let held = Held::Gesture {
                         dragging: false,
                         done: false,
                         long,
+                        held_long: false,
                     };
                     (target, held)
                 };
@@ -146,8 +159,14 @@ impl Fingers {
                 }
             }
             Input::Scroll { dx, dy, notches } => {
-                if let Some(pointer) = self.pointer {
-                    wheel(root, pointer, (dx, dy), notches, now);
+                let held = self
+                    .pointer
+                    .and_then(|pointer| wheel(root, pointer, (dx, dy), notches, now));
+                if let Some((id, offset)) = held {
+                    let (_, recent) = self.wheeled.get_or_insert_with(|| (id, Vec::new()));
+                    recent.retain(|(when, _)| now.saturating_duration_since(*when) <= RECENT);
+                    // As a finger moving the other way.
+                    recent.push((now, -offset));
                 }
             }
             // The focus takes the keyboard, what input methods compose and
@@ -201,16 +220,31 @@ impl Fingers {
         self.taking.is_some()
     }
 
+    fn let_go_of_pages<M>(&mut self, root: &mut Node<M>, now: Instant) {
+        if let Some((id, recent)) = self.wheeled.take() {
+            rest(root, id, speed(&recent, now), now);
+        }
+    }
+
     pub(crate) fn tick<M: Clone>(&mut self, root: &Node<M>, now: Instant, told: &mut Vec<M>) {
         for press in &mut self.presses {
-            let Held::Gesture { done, long, .. } = &mut press.held else {
+            let Held::Gesture {
+                done,
+                long,
+                held_long,
+                ..
+            } = &mut press.held
+            else {
                 continue;
             };
             if long.is_some_and(|long| long <= now) {
                 *long = None;
-                *done = true;
-                if let Some((node, _)) = find(root, press.target, (0.0, 0.0)) {
-                    told.extend(node.handlers.long_press.clone());
+                *held_long = true;
+                if let Some((node, _)) = find(root, press.target, (0.0, 0.0))
+                    && let Some(long_press) = &node.handlers.long_press
+                {
+                    *done = true;
+                    told.push(long_press.clone());
                 }
             }
         }
@@ -372,7 +406,9 @@ fn stop_glides<M>(node: &mut Node<M>, x: f32, y: f32, now: Instant) {
     if !place.contains(x, y) {
         return;
     }
+    // Pages turning go on to their page, but for what moves them.
     if let Shown::Scroll(scrolled) = &mut node.shown
+        && scrolled.paged.is_none()
         && let Some(glide) = scrolled.glide.take()
     {
         scrolled.offset = glide.at(now);
@@ -384,23 +420,41 @@ fn stop_glides<M>(node: &mut Node<M>, x: f32, y: f32, now: Instant) {
     }
 }
 
-fn wheel<M>(root: &mut Node<M>, at: (f32, f32), (dx, dy): (f32, f32), notches: bool, now: Instant) {
-    let Some(id) = scrollable(root, at.0, at.1) else {
-        return;
-    };
-    let shown = find(root, id, (0.0, 0.0)).map_or(0.0, |(node, _)| match &node.shown {
-        Shown::Scroll(scrolled) => along(scrolled.axis, (node.place.width, node.place.height)),
-        _ => 0.0,
-    });
-    let Some(scrolled) = scrolled(root, id) else {
-        return;
-    };
+fn wheel<M>(
+    root: &mut Node<M>,
+    at: (f32, f32),
+    (dx, dy): (f32, f32),
+    notches: bool,
+    now: Instant,
+) -> Option<(NodeId, f32)> {
+    let id = scrollable(root, at.0, at.1)?;
+    let shown = shown_of(root, id);
+    let scrolled = scrolled(root, id)?;
     // A wheel turning only up and down scrolls what scrolls across, too.
     let by = if scrolled.axis == Axis::Across && dx != 0.0 {
         dx
     } else {
         dy
     };
+    if let Some(paged) = &mut scrolled.paged {
+        if !notches {
+            paged.held = true;
+            scrolled.stop(now);
+            scrolled.offset = (scrolled.offset + by).clamp(0.0, scrolled.most);
+            return Some((id, scrolled.offset));
+        }
+        // A wheel turning by less than notches turns once it made one.
+        paged.notched += by;
+        let turned = paged.notched.trunc();
+        paged.notched -= turned;
+        if turned != 0.0 {
+            let last = (scrolled.most / shown.max(1.0)).round();
+            let to = (paged.page as f32 + turned.signum()).clamp(0.0, last);
+            paged.page = whole_page(to);
+            scrolled.glide_to(to * shown, None, now);
+        }
+        return None;
+    }
     let by = if notches {
         by * shown.powf(2.0 / 3.0)
     } else {
@@ -414,6 +468,7 @@ fn wheel<M>(root: &mut Node<M>, at: (f32, f32), (dx, dy): (f32, f32), notches: b
         scrolled.glide = Some(Glide {
             from,
             to,
+            velocity: None,
             curve: Curve::Spring {
                 response: Spring::QUICK.response as f32,
             },
@@ -425,6 +480,23 @@ fn wheel<M>(root: &mut Node<M>, at: (f32, f32), (dx, dy): (f32, f32), notches: b
         scrolled.glide = None;
     }
     scrolled.offset = to;
+    None
+}
+
+fn shown_of<M>(root: &Node<M>, id: NodeId) -> f32 {
+    find(root, id, (0.0, 0.0)).map_or(0.0, |(node, _)| match &node.shown {
+        Shown::Scroll(scrolled) => along(scrolled.axis, (node.place.width, node.place.height)),
+        _ => 0.0,
+    })
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a page's index, whole and never below 0"
+)]
+fn whole_page(page: f32) -> usize {
+    page.max(0.0) as usize
 }
 
 fn over<M>(node: &Node<M>, corner: (f32, f32), (x, y): (f32, f32)) -> bool {
@@ -489,9 +561,21 @@ fn moved<M>(
     }
     let far = f32::hypot(press.at.0 - press.from.0, press.at.1 - press.from.1) > NEAR;
     let (node, _) = find(root, press.target, (0.0, 0.0))?;
-    let draggable = node.handlers.drag.is_some() || node.handlers.carries.is_some();
-    let Held::Gesture { dragging, long, .. } = &mut press.held else {
+    let Held::Gesture {
+        dragging,
+        long,
+        held_long,
+        ..
+    } = &mut press.held
+    else {
         return None;
+    };
+    // A finger lifts what a view carries once held long, moving what
+    // scrolls before that, as the pointer does at once.
+    let draggable = if node.handlers.carries.is_some() {
+        press.by == Finger::Pointer || *held_long
+    } else {
+        node.handlers.drag.is_some()
     };
     if *dragging {
         dragged(node, press, DragPhase::Moved, told);
@@ -511,11 +595,17 @@ fn moved<M>(
                 press.held = Held::Lifted;
                 return Some(lift);
             }
-        } else if let Finger::Touch(_) = press.by
-            // As in GTK, only fingers drag what scrolls.
-            && let Some((scroll, axis)) = scroller(root, press.target)
+        } else if let Some((scroll, axis)) = scroller(root, press.target)
+            // Only fingers drag what scrolls, but for pages, which the
+            // pointer drags too.
+            && let Some(scrolled) = scrolled(root, scroll)
+            && (matches!(press.by, Finger::Touch(_)) || scrolled.paged.is_some())
         {
-            let offset = scrolled(root, scroll).map_or(0.0, |scrolled| scrolled.offset);
+            if let Some(paged) = &mut scrolled.paged {
+                paged.held = true;
+                scrolled.stop(now);
+            }
+            let offset = scrolled.offset;
             let took = along(axis, press.at);
             press.held = Held::Scroll {
                 scroll,
@@ -529,16 +619,19 @@ fn moved<M>(
     None
 }
 
-fn fling<M>(root: &mut Node<M>, scroll: NodeId, recent: &[(Instant, f32)], now: Instant) {
+fn speed(recent: &[(Instant, f32)], now: Instant) -> f32 {
     let (Some(first), Some(last)) = (recent.first(), recent.last()) else {
-        return;
+        return 0.0;
     };
     let lately = now.saturating_duration_since(last.0) <= RECENT;
     let took = last.0.saturating_duration_since(first.0).as_secs_f32();
     if !lately || took <= 0.0 {
-        return;
+        return 0.0;
     }
-    let speed = -(last.1 - first.1) / took;
+    -(last.1 - first.1) / took
+}
+
+fn fling<M>(root: &mut Node<M>, scroll: NodeId, speed: f32, now: Instant) {
     let Some(scrolled) = scrolled(root, scroll) else {
         return;
     };
@@ -549,11 +642,36 @@ fn fling<M>(root: &mut Node<M>, scroll: NodeId, recent: &[(Instant, f32)], now: 
     scrolled.glide = Some(Glide {
         from: scrolled.offset,
         to,
+        velocity: None,
         curve: Curve::Decay { rate: DECELERATION },
         since: now,
         cookie: None,
     });
     scrolled.offset = to;
+}
+
+fn rest<M>(root: &mut Node<M>, id: NodeId, speed: f32, now: Instant) {
+    let shown = shown_of(root, id).max(1.0);
+    let Some(scrolled) = scrolled(root, id) else {
+        return;
+    };
+    let (at, last) = (scrolled.offset / shown, (scrolled.most / shown).round());
+    let Some(paged) = &mut scrolled.paged else {
+        return;
+    };
+    paged.held = false;
+    let rested = paged.page as f32;
+    let flung = speed / shown;
+    let to = if flung >= TURNING {
+        at.floor() + 1.0
+    } else if flung <= -TURNING {
+        at.ceil() - 1.0
+    } else {
+        at.round()
+    };
+    let to = to.clamp(rested - 1.0, rested + 1.0).clamp(0.0, last);
+    paged.page = whole_page(to);
+    scrolled.glide_to(to * shown, Some(speed), now);
 }
 
 fn ended<M: Clone>(
@@ -564,8 +682,11 @@ fn ended<M: Clone>(
     told: &mut Vec<M>,
 ) {
     if let Held::Scroll { scroll, recent, .. } = &press.held {
-        if !cancelled {
-            fling(root, *scroll, recent, now);
+        let speed = if cancelled { 0.0 } else { speed(recent, now) };
+        if scrolled(root, *scroll).is_some_and(|scrolled| scrolled.paged.is_some()) {
+            rest(root, *scroll, speed, now);
+        } else if speed != 0.0 {
+            fling(root, *scroll, speed, now);
         }
         return;
     }
@@ -623,7 +744,7 @@ mod tests {
         tree::Shown,
         view::{
             Align, Axis, Drag, DragPhase, Finger, Phase, Touch, View, empty, lazy_grid, overlay,
-            row, scroll,
+            pages, row, scroll,
         },
     };
 
@@ -663,10 +784,14 @@ mod tests {
         }
 
         fn take(&mut self, input: &Input) -> Vec<Told> {
-            let mut told = Vec::new();
+            self.lifting(input).0
+        }
+
+        fn lifting(&mut self, input: &Input) -> (Vec<Told>, Vec<String>) {
+            let (mut told, mut lifts) = (Vec::new(), Vec::new());
             self.fingers
-                .take(&mut self.root, input, self.now, &mut told, &mut Vec::new());
-            told
+                .take(&mut self.root, input, self.now, &mut told, &mut lifts);
+            (told, lifts.into_iter().map(|lift| lift.text).collect())
         }
 
         fn wait(&mut self, long: std::time::Duration) -> Vec<Told> {
@@ -911,5 +1036,178 @@ mod tests {
             surface.take(&Input::Cancelled),
             [touch(Phase::Cancelled, 10.0, 20.0)]
         );
+    }
+
+    fn three_pages() -> View<Told> {
+        pages(
+            Axis::Across,
+            (1..=3).map(|page| empty().on_press(Told::Pressed(page))),
+        )
+    }
+
+    fn rested(surface: &Surface) -> (f32, usize) {
+        match &surface.root.shown {
+            Shown::Scroll(scrolled) => (
+                scrolled.offset,
+                scrolled.paged.map_or(usize::MAX, |paged| paged.page),
+            ),
+            _ => unreachable!("pages"),
+        }
+    }
+
+    #[test]
+    fn pages_are_each_as_wide_as_the_view() {
+        let surface = Surface::new(three_pages());
+        let pages = &surface.root.children[0];
+        assert_eq!((pages.place.x, pages.place.width), (0.0, 600.0));
+        let placed: Vec<(f32, f32)> = pages
+            .children
+            .iter()
+            .map(|page| (page.place.x, page.place.width))
+            .collect();
+        assert_eq!(placed, [(0.0, 200.0), (200.0, 200.0), (400.0, 200.0)]);
+    }
+
+    #[test]
+    fn pages_let_go_of_rest_on_the_nearest_or_the_next_the_way_they_were_flung() {
+        let mut surface = Surface::new(three_pages());
+        surface.take(&down(150.0, 50.0));
+        surface.take(&moved(130.0, 50.0));
+        surface.take(&moved(90.0, 50.0));
+        // From where they were taken, past the threshold.
+        assert_eq!(rested(&surface), (40.0, 0));
+        // Held still, and let go short of halfway, they come back.
+        surface.now += std::time::Duration::from_millis(200);
+        assert_eq!(surface.take(&UP), []);
+        assert_eq!(rested(&surface), (0.0, 0));
+
+        surface.take(&down(150.0, 50.0));
+        surface.take(&moved(130.0, 50.0));
+        surface.now += std::time::Duration::from_millis(50);
+        surface.take(&moved(110.0, 50.0));
+        surface.take(&UP);
+        assert_eq!(rested(&surface), (200.0, 1), "flung on");
+
+        // However far and fast, one page at a time.
+        surface.take(&down(190.0, 50.0));
+        surface.take(&moved(170.0, 50.0));
+        surface.now += std::time::Duration::from_millis(10);
+        surface.take(&moved(-200.0, 50.0));
+        surface.take(&UP);
+        assert_eq!(rested(&surface), (400.0, 2));
+    }
+
+    #[test]
+    fn the_pointer_drags_pages_and_presses_what_is_on_them_held_still() {
+        let mut surface = Surface::new(three_pages());
+        let by = Finger::Pointer;
+        surface.take(&Input::Down {
+            by,
+            x: 150.0,
+            y: 50.0,
+        });
+        surface.take(&Input::Moved {
+            by,
+            x: 140.0,
+            y: 50.0,
+        });
+        surface.take(&Input::Moved {
+            by,
+            x: 20.0,
+            y: 50.0,
+        });
+        assert_eq!(surface.take(&Input::Up { by }), []);
+        assert_eq!(rested(&surface), (200.0, 1));
+        surface.take(&Input::Down {
+            by,
+            x: 150.0,
+            y: 50.0,
+        });
+        assert_eq!(surface.take(&Input::Up { by }), [Told::Pressed(2)]);
+    }
+
+    #[test]
+    fn the_wheel_turns_pages_a_notch_a_page_and_a_touchpad_as_a_finger() {
+        let mut surface = Surface::new(three_pages());
+        surface.take(&Input::Moved {
+            by: Finger::Pointer,
+            x: 50.0,
+            y: 50.0,
+        });
+        let wheel = |dy| Input::Scroll {
+            dx: 0.0,
+            dy,
+            notches: true,
+        };
+        surface.take(&wheel(1.0));
+        assert_eq!(rested(&surface), (200.0, 1));
+        surface.take(&wheel(0.5));
+        assert_eq!(rested(&surface), (200.0, 1), "turned by half a notch");
+        surface.take(&wheel(0.5));
+        assert_eq!(rested(&surface), (400.0, 2));
+        surface.take(&wheel(1.0));
+        assert_eq!(rested(&surface), (400.0, 2), "past the last");
+
+        // A touchpad takes them from where they turned to.
+        surface.now += std::time::Duration::from_secs(2);
+        surface.take(&Input::Scroll {
+            dx: -120.0,
+            dy: 0.0,
+            notches: false,
+        });
+        assert_eq!(rested(&surface), (280.0, 2));
+        surface.now += std::time::Duration::from_millis(200);
+        surface.take(&Input::ScrollEnded);
+        assert_eq!(rested(&surface), (200.0, 1));
+    }
+
+    #[test]
+    fn a_finger_turns_pages_from_what_they_carry_until_held_long_and_then_lifts_it() {
+        let carried = || {
+            empty().carries("carried", empty).on_drag(|drag| {
+                Told::Dragged(Drag {
+                    dx: 0.0,
+                    dy: 0.0,
+                    ..drag
+                })
+            })
+        };
+        let mut surface = Surface::new(pages(Axis::Across, [carried(), carried()]));
+        surface.take(&down(150.0, 50.0));
+        surface.take(&moved(130.0, 50.0));
+        assert_eq!(surface.lifting(&moved(100.0, 50.0)), (vec![], vec![]));
+        assert_eq!(rested(&surface), (30.0, 0));
+        surface.take(&UP);
+        assert_eq!(rested(&surface), (0.0, 0));
+
+        // On their way back, they go on under a finger landing.
+        surface.take(&down(150.0, 50.0));
+        assert_eq!(rested(&surface), (0.0, 0));
+        surface.wait(LONG_PRESS);
+        let (told, lifted) = surface.lifting(&moved(120.0, 50.0));
+        assert_eq!(lifted, ["carried"]);
+        assert!(
+            matches!(
+                told[..],
+                [Told::Dragged(Drag {
+                    phase: DragPhase::Began,
+                    ..
+                })]
+            ),
+            "{told:?}"
+        );
+        assert_eq!(rested(&surface), (0.0, 0));
+
+        surface.take(&Input::Down {
+            by: Finger::Pointer,
+            x: 150.0,
+            y: 50.0,
+        });
+        let (_, lifted) = surface.lifting(&Input::Moved {
+            by: Finger::Pointer,
+            x: 120.0,
+            y: 50.0,
+        });
+        assert_eq!(lifted, ["carried"], "the pointer lifts at once");
     }
 }

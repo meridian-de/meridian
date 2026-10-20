@@ -120,12 +120,48 @@ pub(crate) struct Scrolled {
     pub(crate) glide: Option<Glide>,
     pub(crate) grows: Option<f32>,
     pub(crate) told: Option<f32>,
+    pub(crate) paged: Option<Paged>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Paged {
+    pub(crate) asked: usize,
+    pub(crate) turning: bool,
+    pub(crate) page: usize,
+    pub(crate) told: usize,
+    pub(crate) laid: bool,
+    pub(crate) held: bool,
+    pub(crate) notched: f32,
+}
+
+impl Scrolled {
+    pub(crate) fn stop(&mut self, now: Instant) {
+        if let Some(glide) = self.glide.take() {
+            self.offset = glide.at(now);
+        }
+    }
+
+    pub(crate) fn glide_to(&mut self, to: f32, velocity: Option<f32>, now: Instant) {
+        let from = self.glide.map_or(self.offset, |glide| glide.at(now));
+        self.glide = Some(Glide {
+            from,
+            to,
+            velocity,
+            curve: Curve::Spring {
+                response: Spring::SMOOTH.response as f32,
+            },
+            since: now,
+            cookie: None,
+        });
+        self.offset = to;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Glide {
     pub(crate) from: f32,
     pub(crate) to: f32,
+    pub(crate) velocity: Option<f32>,
     pub(crate) curve: Curve,
     pub(crate) since: Instant,
     pub(crate) cookie: Option<u32>,
@@ -137,7 +173,7 @@ impl Glide {
             node: NodeId(std::num::NonZeroU32::MIN),
             channel: meridian_canvas::Channel::Opacity,
             target: [self.to, 0.0, 0.0, 0.0],
-            velocity: None,
+            velocity: self.velocity.map(|velocity| [velocity, 0.0, 0.0, 0.0]),
             curve: self.curve,
             cookie: 0,
         };
@@ -275,7 +311,7 @@ pub(crate) struct Node<M> {
     pub(crate) departing: Vec<Departing<M>>,
     pub(crate) popover: Option<Box<Popover<M>>>,
     pub(crate) window: Option<(Axis, f32, f32)>,
-    pub(crate) glide: Option<(Curve, u32)>,
+    pub(crate) glide: Option<(Curve, Option<[f32; 4]>, u32)>,
     /// A lazy grid's cells let go of since it was last drawn.
     pub(crate) dropped: Vec<Node<M>>,
     /// Its measures since it or what is in it last changed: along which
@@ -332,6 +368,17 @@ impl<M> Node<M> {
         {
             scrolled.told = Some(scrolled.offset);
             told.push(scrolled_to(scrolled.offset));
+        }
+        if let (
+            Shown::Scroll(Scrolled {
+                paged: Some(paged), ..
+            }),
+            Some(turned),
+        ) = (&mut self.shown, &self.handlers.turned)
+            && paged.told != paged.page
+        {
+            paged.told = paged.page;
+            told.push(turned(paged.page));
         }
         for child in &mut self.children {
             child.tell_scrolled(told);
@@ -415,6 +462,18 @@ impl<M> Node<M> {
                 changed |= scrolled.axis != new.axis || scrolled.grows != new.grows;
                 scrolled.axis = new.axis;
                 scrolled.grows = new.grows;
+                match (&mut scrolled.paged, new.paged) {
+                    (Some(paged), Some(new)) if paged.asked != new.asked => {
+                        paged.asked = new.asked;
+                        paged.turning = true;
+                        changed = true;
+                    }
+                    (Some(_), Some(_)) => {}
+                    (paged, new) => {
+                        changed |= paged.is_some() != new.is_some();
+                        *paged = new;
+                    }
+                }
             }
             (Shown::LazyGrid(lazy), Shown::LazyGrid(new)) => {
                 changed |= !lazy.lays_out_as(&new);
@@ -575,7 +634,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
         Kind::Icon(icon) => (Shown::Icon(icon), Vec::new()),
         Kind::Picture(path) => (Shown::Picture(path), Vec::new()),
         Kind::Spinner => (Shown::Spinner, Vec::new()),
-        Kind::Scroll(axis, content, grows) => (
+        Kind::Scroll(axis, content, grows, paged) => (
             Shown::Scroll(Scrolled {
                 axis,
                 offset: 0.0,
@@ -583,6 +642,15 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
                 glide: None,
                 grows,
                 told: None,
+                paged: paged.map(|asked| Paged {
+                    asked,
+                    turning: true,
+                    page: asked,
+                    told: asked,
+                    laid: false,
+                    held: false,
+                    notched: 0.0,
+                }),
             }),
             vec![*content],
         ),

@@ -63,6 +63,7 @@ pub(crate) enum Input {
         dy: f32,
         notches: bool,
     },
+    ScrollEnded,
     Focused(bool),
     Key(Keystroke),
     Typing(Option<ZwpTextInputV3>),
@@ -167,6 +168,7 @@ pub(crate) struct Pointing {
     at: (f32, f32),
     scrolled: (f32, f32),
     notched: (i32, i32),
+    stopped: bool,
 }
 
 impl Pointing {
@@ -255,10 +257,14 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                 }
                 return;
             }
-            wl_pointer::Event::Frame => match pointing.take_scroll() {
-                Some(input) => input,
-                None => return,
-            },
+            wl_pointer::Event::AxisStop { .. } => {
+                pointing.stopped = true;
+                return;
+            }
+            wl_pointer::Event::Frame => {
+                framed(heard, &mut pointing);
+                return;
+            }
             wl_pointer::Event::Button {
                 serial,
                 button,
@@ -291,6 +297,19 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
             _ => return,
         };
         if let Some(surface) = &pointing.over {
+            queue(heard, surface, input);
+        }
+    }
+}
+
+fn framed(heard: &mut Heard, pointing: &mut Pointing) {
+    let scrolled = pointing.take_scroll();
+    let stopped = std::mem::take(&mut pointing.stopped);
+    if let Some(surface) = &pointing.over {
+        for input in scrolled
+            .into_iter()
+            .chain(stopped.then_some(Input::ScrollEnded))
+        {
             queue(heard, surface, input);
         }
     }

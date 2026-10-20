@@ -15,7 +15,7 @@ use meridian_text::{Set, Typesetter};
 use crate::{
     entry::Field,
     tree::{self, Node, Place, Shown, Touched},
-    view::{Align, Look},
+    view::{Align, Axis, Look},
 };
 
 pub(crate) trait Fonts {
@@ -175,6 +175,18 @@ impl Drawing<'_> {
         curve: Curve,
         cookie: u32,
     ) -> bool {
+        self.animate_from(slot, channel, target, None, curve, cookie)
+    }
+
+    fn animate_from(
+        &mut self,
+        slot: &mut Slot,
+        channel: Channel,
+        target: [f32; 4],
+        velocity: Option<[f32; 4]>,
+        curve: Curve,
+        cookie: u32,
+    ) -> bool {
         let Some((id, sent)) = slot.as_mut() else {
             return false;
         };
@@ -185,7 +197,7 @@ impl Drawing<'_> {
             node: *id,
             channel,
             target,
-            velocity: None,
+            velocity,
             curve,
             cookie,
         }));
@@ -326,16 +338,11 @@ impl Drawing<'_> {
         let faded = fade.is_some_and(|fade| {
             self.fade_group(&mut node.sent.group, &mut group, drawn, fade, zoomed)
         });
-        if let Some((curve, cookie)) = node.glide.take()
+        if let Some((curve, velocity, cookie)) = node.glide.take()
             && let Some(target) = group.channel(Channel::Translation)
         {
-            self.animate(
-                &mut node.sent.group,
-                Channel::Translation,
-                target,
-                curve,
-                cookie,
-            );
+            let slot = &mut node.sent.group;
+            self.animate_from(slot, Channel::Translation, target, velocity, curve, cookie);
         }
         if drawn
             && node.sent.refusals != look.refusals
@@ -542,7 +549,12 @@ impl Drawing<'_> {
         }
         let cookie = self.ids.cookie();
         glide.cookie = Some(cookie);
-        content.glide = Some((glide.curve, cookie));
+        // The content moves back as the offset grows.
+        let velocity = glide.velocity.map(|velocity| match scrolled.axis {
+            Axis::Across => [-velocity, 0.0, 0.0, 0.0],
+            Axis::Down => [0.0, -velocity, 0.0, 0.0],
+        });
+        content.glide = Some((glide.curve, velocity, cookie));
     }
 
     fn departing<M>(&mut self, node: &mut Node<M>, own: usize, ids: &mut Vec<NodeId>) {

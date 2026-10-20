@@ -8,12 +8,12 @@ use meridian_testing::{
     ContentPurpose, Copier, Fake, InputMethod, KeyAction, Keys, Paster, Session, wait_until,
 };
 use meridian_toolkit::{
-    Align, Anchor, App, BoxShadow, Component, Display, Drag, DragPhase, KeyboardInteractivity,
-    Layer, LayerOptions, Locking, Output, Placed, Secret, Sender, SessionLock, Side, Spring,
-    Surface, Timer,
+    Align, Anchor, App, Axis, BoxShadow, Component, Display, Drag, DragPhase,
+    KeyboardInteractivity, Layer, LayerOptions, Locking, Output, Placed, Secret, Sender,
+    SessionLock, Side, Spring, Surface, Timer,
     canvas::Point,
-    column, empty, entry, grid, label, layer, lazy_grid, lock_surface, overlay, picture, row,
-    scroll, secret_entry, stack,
+    column, empty, entry, grid, label, layer, lazy_grid, lock_surface, overlay, pages, picture,
+    row, scroll, secret_entry, stack,
     style::{self, Scheme, Style},
 };
 
@@ -2362,6 +2362,66 @@ fn a_zooming_surface_comes_from_its_zoom_and_goes_back_to_it() {
                 !layer()
             });
             assert!(smaller(&seen), "never smaller going: {seen:?}");
+        })
+        .unwrap();
+}
+
+struct Paging {
+    page: usize,
+    turned: Vec<usize>,
+}
+
+impl Component for Paging {
+    type Message = usize;
+
+    fn update(&mut self, page: usize) {
+        self.page = page;
+        self.turned.push(page);
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<usize>> {
+        vec![layer(
+            "paging",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                size: (200, 100),
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            pages(
+                Axis::Across,
+                [RED, GREEN, BLUE].map(|color| empty().fill(color)),
+            )
+            .showing(self.page)
+            .on_turned(|page| page),
+        )]
+    }
+}
+
+#[test]
+fn pages_show_the_one_asked_for_and_turn_under_a_finger() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Paging {
+                page: 1,
+                turned: Vec::new(),
+            });
+            let shows = |color: [u8; 3]| {
+                let shot = compositor.screenshot();
+                shot.pixel(5, 50) == color && shot.pixel(195, 50) == color
+            };
+            run_until("the page asked for, at once", || shows([0, 0xFF, 0]));
+            app.sender().send(2);
+            run_until("turned to the next", || shows([0, 0, 0xFF]));
+            compositor.touch_drag(&[((40, 50), (160, 50))], false);
+            run_until("turned back by a finger", || shows([0, 0xFF, 0]));
+            assert_eq!(app.with(|paging| paging.turned.clone()), [2, 1]);
         })
         .unwrap();
 }
