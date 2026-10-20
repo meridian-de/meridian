@@ -476,6 +476,7 @@ struct Drawn {
     pictures: picture::Shown,
     popups: Vec<Popup>,
     closed_by_press: bool,
+    reopening: Option<((f32, f32), Vec<NodeId>)>,
 }
 
 struct Popup {
@@ -1039,18 +1040,18 @@ struct On<'a> {
 }
 
 impl Drawn {
-    fn dismiss<M: Clone>(&mut self, root: &mut Node<M>, told: &mut Vec<M>) -> bool {
-        let mut any = false;
+    fn dismiss<M: Clone>(&mut self, root: &mut Node<M>, told: &mut Vec<M>) -> Vec<NodeId> {
+        let mut anchors = Vec::new();
         for popup in self.popups.iter_mut().filter(|popup| !popup.dismissed) {
             if let Some(dismissed) =
                 popover(root, popup.anchor).and_then(|popover| popover.options.dismissed.clone())
             {
                 popup.dismissed = true;
                 told.push(dismissed);
-                any = true;
+                anchors.push(popup.anchor);
             }
         }
-        any
+        anchors
     }
 
     fn route<M: Clone>(&mut self, input: &Input, root: &mut Node<M>, heard: &mut Heard<'_, M>) {
@@ -1093,6 +1094,9 @@ impl Drawn {
                 by: Finger::Pointer,
             } => {
                 self.closed_by_press = false;
+                if let Some((at, closed)) = self.reopening.take() {
+                    heard.told.extend(input::reopened(root, at, &closed));
+                }
                 self.focus.let_go();
             }
             Input::Left => self.focus.let_go(),
@@ -1145,9 +1149,12 @@ impl Drawn {
                 input,
                 Input::Down { .. } | Input::Secondary { .. } | Input::Middle { .. }
             );
-            if pressed && self.dismiss(root, heard.told) {
-                self.closed_by_press = true;
+            let closed = if pressed {
+                self.dismiss(root, heard.told)
             } else {
+                Vec::new()
+            };
+            if closed.is_empty() {
                 self.route(&input, root, heard);
                 let mut lifts = Vec::new();
                 if let Some(long) = self
@@ -1160,6 +1167,16 @@ impl Drawn {
                 heard
                     .lifts
                     .extend(lifts.into_iter().map(|lift| (lift, origin.clone())));
+            } else {
+                self.closed_by_press = true;
+                if let Input::Down {
+                    by: Finger::Pointer,
+                    x,
+                    y,
+                } = input
+                {
+                    self.reopening = Some(((x, y), closed));
+                }
             }
             // What comes after input the component is told of goes to its
             // views as they are once it has changed them, as a key typed

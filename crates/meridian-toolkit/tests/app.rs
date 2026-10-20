@@ -933,6 +933,98 @@ fn a_secondary_click_closing_a_menu_opens_the_one_under_it_and_a_click_only_clos
 }
 
 #[derive(Default)]
+struct BarMenus {
+    open: Option<u8>,
+    told: Vec<Opened>,
+}
+
+impl Component for BarMenus {
+    type Message = Opened;
+
+    fn update(&mut self, told: Opened) {
+        match told {
+            Opened::Menu(which) => self.open = Some(which),
+            Opened::Dismissed => self.open = None,
+            Opened::Middle(_) => {}
+        }
+        self.told.push(told);
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<Opened>> {
+        let opening = |which: u8| {
+            let view = empty()
+                .least(100.0, 40.0)
+                .fill(RED)
+                .on_press(Opened::Menu(which))
+                .opens_menu();
+            if self.open == Some(which) {
+                view.popover(Side::Bottom, empty().least(60.0, 30.0).fill(GREEN))
+                    .on_popover_dismissed(Opened::Dismissed)
+            } else {
+                view
+            }
+        };
+        let pressed = empty()
+            .least(100.0, 40.0)
+            .fill(BLUE)
+            .on_press(Opened::Middle(3));
+        vec![layer(
+            "menus",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            row([opening(1), opening(2), pressed]),
+        )]
+    }
+}
+
+#[test]
+fn a_click_closing_a_menu_opens_another_s_and_only_closes_on_its_own_or_elsewhere() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| BarMenus::default());
+            let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
+            let told = || app.with(|menus| menus.told.clone());
+            run_until("the views", || shows(250, 20, [0, 0, 0xFF]));
+            compositor.click(50, 20);
+            run_until("the first menu", || shows(50, 55, [0, 0xFF, 0]));
+            compositor.click(150, 20);
+            run_until("the second menu in its place", || {
+                shows(150, 55, [0, 0xFF, 0])
+            });
+            compositor.click(150, 20);
+            run_until("the second menu closed", || told().len() == 4);
+            compositor.click(50, 20);
+            run_until("the first menu again", || told().len() == 5);
+            compositor.click(250, 20);
+            run_until("the menu closed beside", || told().len() == 6);
+            let closed = Instant::now();
+            run_until("a while for what may follow", || {
+                closed.elapsed() > Duration::from_millis(300)
+            });
+            assert_eq!(
+                told(),
+                [
+                    Opened::Menu(1),
+                    Opened::Dismissed,
+                    Opened::Menu(2),
+                    Opened::Dismissed,
+                    Opened::Menu(1),
+                    Opened::Dismissed,
+                ]
+            );
+        })
+        .unwrap();
+}
+
+#[derive(Default)]
 struct Shadowed {
     told: Vec<Placed>,
 }

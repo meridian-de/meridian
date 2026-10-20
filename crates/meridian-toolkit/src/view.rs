@@ -632,6 +632,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) sized: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) insensitive: bool,
     pub(crate) tooltip: Option<String>,
+    pub(crate) opens_menu: bool,
 }
 
 impl<M> Default for Handlers<M> {
@@ -663,6 +664,7 @@ impl<M> Default for Handlers<M> {
             sized: None,
             insensitive: false,
             tooltip: None,
+            opens_menu: false,
         }
     }
 }
@@ -1199,6 +1201,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn on_press(mut self, message: M) -> Self {
         self.handlers.press = Some(message);
+        self
+    }
+
+    /// Has the component told what it is pressed with by a click that
+    /// closes the menu of another view of its surface too, as one of the
+    /// buttons of a bar opening menus instead of only closing that menu.
+    #[must_use]
+    pub fn opens_menu(mut self) -> Self {
+        self.handlers.opens_menu = true;
         self
     }
 

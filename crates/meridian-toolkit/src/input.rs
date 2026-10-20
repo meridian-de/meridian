@@ -537,6 +537,16 @@ pub(crate) fn secondary<M>(root: &Node<M>, x: f32, y: f32) -> Option<M> {
         .map(|pressed| pressed(x, y))
 }
 
+pub(crate) fn reopened<M: Clone>(root: &Node<M>, at: (f32, f32), closed: &[NodeId]) -> Option<M> {
+    let id = pressable(root, at)?;
+    let (node, _) = find(root, id, Frame::SURFACE)?;
+    let drawn_as = node.sent.group.as_ref().map(|(group, _)| *group);
+    if !node.handlers.opens_menu || drawn_as.is_some_and(|group| closed.contains(&group)) {
+        return None;
+    }
+    node.handlers.press.clone()
+}
+
 pub(crate) fn middle<M: Clone>(root: &Node<M>, at: (f32, f32)) -> Option<M> {
     let id = deepest(root, Frame::SURFACE, at, &|node| {
         node.handlers.middle.is_some()
