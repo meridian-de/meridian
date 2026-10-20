@@ -43,9 +43,9 @@ pub use picture::KeptPicture;
 pub use rows::{combo_row, entry_row, suffix, switch_row};
 pub use surface::{Anchor, KeyboardInteractivity, Layer, LayerOptions, LayerSurface};
 pub use view::{
-    Align, Axis, BoxShadow, Carried, Carry, CarryPhase, DEFAULT_FONT, Drag, DragPhase, Dropped,
-    Fill, Finger, Glass, HEADING_FONT, Key, Keystroke, Keysym, Lifting, Modifiers, Paint, Phase,
-    Placed, SMALL_FONT, Secret, Segment, Side, Sides, TITLE_FONT, Touch, Trace, View, column,
-    empty, entry, grid, icon, image, label, lazy_grid, marquee, overlay, pages, path, picture, row,
-    scroll, secret_entry, spinner, stack, themed_icon,
+    Align, Axis, BoxShadow, Carried, Carry, CarryPhase, Cursor, DEFAULT_FONT, Drag, DragPhase,
+    Dropped, Fill, Finger, Glass, HEADING_FONT, Key, Keystroke, Keysym, Lifting, Modifiers, Paint,
+    Phase, Placed, SMALL_FONT, Secret, Segment, Side, Sides, TITLE_FONT, Touch, Trace, View,
+    column, empty, entry, grid, icon, image, label, lazy_grid, marquee, overlay, pages, path,
+    picture, row, scroll, secret_entry, spinner, stack, themed_icon,
 };

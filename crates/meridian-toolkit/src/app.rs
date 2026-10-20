@@ -679,6 +679,7 @@ impl<C: Component + 'static> Running<C> {
             }
         }
         leave(&mut state.shown, &mut told);
+        self.display.show_cursors();
         if moved || more || !told.is_empty() {
             self.inbox.borrow_mut().append(&mut told);
             schedule(self);
@@ -1307,6 +1308,7 @@ impl Drawn {
         if !edits.is_empty() || on.surface.pending() {
             on.surface.edit(&edits);
         }
+        on.surface.want_cursor(self.fingers.cursor(root));
         self.ids.sent();
         let origin = (-on.content.x, -on.content.y);
         self.popovers(on.parent, origin, root, display, typesetter, style);

@@ -39,7 +39,7 @@ use crate::{
     lock::SessionLock,
     protocol::meridian_canvas_v1::{self, MeridianCanvasV1},
     seat::Input,
-    view::{Align, Side},
+    view::{Align, Cursor, Side},
 };
 
 /// The most bytes of edits one request carries, inside Wayland's 4 KiB a
@@ -96,6 +96,7 @@ pub(crate) struct Told {
     /// Its role's state was set since it last committed.
     uncommitted: bool,
     entered: Vec<WlOutput>,
+    pub(crate) cursor: Option<Cursor>,
 }
 
 pub(crate) type Shared = Arc<Mutex<Told>>;
@@ -186,6 +187,7 @@ pub(crate) trait Showing {
     fn put_back(&self, input: Vec<Input>);
     fn edit(&self, edits: &[Edit]);
     fn wl_surface(&self) -> &WlSurface;
+    fn want_cursor(&self, cursor: Option<Cursor>);
 }
 
 macro_rules! showing {
@@ -225,6 +227,10 @@ macro_rules! showing {
 
             fn wl_surface(&self) -> &WlSurface {
                 &self.painted.surface
+            }
+
+            fn want_cursor(&self, cursor: Option<Cursor>) {
+                self.painted.told().cursor = cursor;
             }
         }
     };
@@ -446,6 +452,8 @@ impl Showing for IconSurface {
     fn wl_surface(&self) -> &WlSurface {
         &self.painted.surface
     }
+
+    fn want_cursor(&self, _: Option<Cursor>) {}
 }
 
 pub(crate) type Bounds = (i32, i32, i32, i32);

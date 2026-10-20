@@ -19,9 +19,12 @@ use wayland_client::{
         wl_touch::{self, WlTouch},
     },
 };
-use wayland_protocols::wp::text_input::zv3::client::{
-    zwp_text_input_manager_v3::ZwpTextInputManagerV3,
-    zwp_text_input_v3::{self, ZwpTextInputV3},
+use wayland_protocols::wp::{
+    cursor_shape::v1::client::wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
+    text_input::zv3::client::{
+        zwp_text_input_manager_v3::ZwpTextInputManagerV3,
+        zwp_text_input_v3::{self, ZwpTextInputV3},
+    },
 };
 use xkbcommon::xkb;
 
@@ -29,7 +32,7 @@ use crate::{
     display::Heard,
     entry::{Composed, Preedit, Secret},
     surface::Shared,
-    view::{Carry, Finger, Keystroke, Modifiers},
+    view::{Carry, Cursor, Finger, Keystroke, Modifiers},
 };
 
 pub(crate) const VERSIONS: std::ops::RangeInclusive<u32> = 3..=8;
@@ -138,8 +141,26 @@ impl Dispatch<WlSeat, Mutex<Devices>> for Heard {
                 seat: Some(seat.clone()),
                 ..Pointing::default()
             };
-            devices.pointer = Some(seat.get_pointer(handle, Mutex::new(pointing)));
+            let made = seat.get_pointer(handle, Mutex::new(pointing));
+            if let (Some(shapes), Some(pointing)) =
+                (&heard.cursor_shapes, made.data::<Mutex<Pointing>>())
+            {
+                pointing
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .shape = Some(shapes.get_pointer(&made, handle, ()));
+            }
+            devices.pointer = Some(made);
         } else if !pointer && let Some(gone) = devices.pointer.take() {
+            if let Some(pointing) = gone.data::<Mutex<Pointing>>()
+                && let Some(shape) = pointing
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .shape
+                    .take()
+            {
+                shape.destroy();
+            }
             gone.release();
         }
         let touch = capabilities.contains(Capability::Touch);
@@ -178,6 +199,9 @@ pub(crate) struct Pointing {
     scrolled: (f32, f32),
     notched: (i32, i32),
     stopped: bool,
+    shape: Option<WpCursorShapeDeviceV1>,
+    entered: u32,
+    shown: Option<Cursor>,
 }
 
 impl Pointing {
@@ -214,12 +238,14 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
         let mut pointing = pointing.lock().unwrap_or_else(PoisonError::into_inner);
         let input = match event {
             wl_pointer::Event::Enter {
+                serial,
                 surface,
                 surface_x,
                 surface_y,
-                ..
             } => {
                 pointing.over = Some(surface);
+                pointing.entered = serial;
+                pointing.shown = None;
                 pointing.at = (surface_x as f32, surface_y as f32);
                 moved(&pointing)
             }
@@ -295,6 +321,59 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
         if let Some(surface) = &pointing.over {
             queue(heard, surface, input);
         }
+    }
+}
+
+pub(crate) fn show_cursor(seat: &WlSeat) {
+    let Some(pointer) = seat.data::<Mutex<Devices>>().and_then(|devices| {
+        devices
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pointer
+            .clone()
+    }) else {
+        return;
+    };
+    let Some(pointing) = pointer.data::<Mutex<Pointing>>() else {
+        return;
+    };
+    let mut pointing = pointing.lock().unwrap_or_else(PoisonError::into_inner);
+    let (Some(shape), Some(over)) = (&pointing.shape, &pointing.over) else {
+        return;
+    };
+    // Only the toolkit's own surfaces.
+    let Some(told) = over.data::<Shared>() else {
+        return;
+    };
+    let wanted = told
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .cursor
+        .unwrap_or_default();
+    if pointing.shown != Some(wanted) {
+        shape.set_shape(pointing.entered, shape_of(wanted));
+        pointing.shown = Some(wanted);
+    }
+}
+
+fn shape_of(cursor: Cursor) -> Shape {
+    match cursor {
+        Cursor::Default => Shape::Default,
+        Cursor::Pointer => Shape::Pointer,
+        Cursor::Text => Shape::Text,
+        Cursor::Crosshair => Shape::Crosshair,
+        Cursor::Move => Shape::Move,
+        Cursor::Grab => Shape::Grab,
+        Cursor::Grabbing => Shape::Grabbing,
+        Cursor::NotAllowed => Shape::NotAllowed,
+        Cursor::NorthResize => Shape::NResize,
+        Cursor::NorthEastResize => Shape::NeResize,
+        Cursor::EastResize => Shape::EResize,
+        Cursor::SouthEastResize => Shape::SeResize,
+        Cursor::SouthResize => Shape::SResize,
+        Cursor::SouthWestResize => Shape::SwResize,
+        Cursor::WestResize => Shape::WResize,
+        Cursor::NorthWestResize => Shape::NwResize,
     }
 }
 

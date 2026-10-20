@@ -29,6 +29,30 @@ impl Key {
     }
 }
 
+/// What the pointer looks like: the arrow, a hand over what opens, a
+/// caret over text, a cross to choose a point, arrows to move or to resize
+/// by an edge or a corner, and a hand to grab and holding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Cursor {
+    #[default]
+    Default,
+    Pointer,
+    Text,
+    Crosshair,
+    Move,
+    Grab,
+    Grabbing,
+    NotAllowed,
+    NorthResize,
+    NorthEastResize,
+    EastResize,
+    SouthEastResize,
+    SouthResize,
+    SouthWestResize,
+    WestResize,
+    NorthWestResize,
+}
+
 /// Across or down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Axis {
@@ -644,6 +668,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) insensitive: bool,
     pub(crate) tooltip: Option<String>,
     pub(crate) opens_menu: bool,
+    pub(crate) cursor: Option<Cursor>,
 }
 
 impl<M> Default for Handlers<M> {
@@ -679,6 +704,7 @@ impl<M> Default for Handlers<M> {
             insensitive: false,
             tooltip: None,
             opens_menu: false,
+            cursor: None,
         }
     }
 }
@@ -1148,6 +1174,14 @@ impl<M> View<M> {
             side,
             root: Box::new(content),
         });
+        self
+    }
+
+    /// Has the pointer look as `cursor` says over it, unless a view in it
+    /// says otherwise.
+    #[must_use]
+    pub fn cursor(mut self, cursor: Cursor) -> Self {
+        self.handlers.cursor = Some(cursor);
         self
     }
 

@@ -27,6 +27,10 @@ use wayland_client::{
 };
 use wayland_protocols::{
     ext::session_lock::v1::client::ext_session_lock_manager_v1::ExtSessionLockManagerV1,
+    wp::cursor_shape::v1::client::{
+        wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
+        wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
+    },
     wp::text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3,
     xdg::shell::client::xdg_wm_base::{self, XdgWmBase},
 };
@@ -138,6 +142,7 @@ pub(crate) struct Heard {
     pub(crate) clipboard: Clipboard,
     pub(crate) taking: Taking,
     pub(crate) session_lock: Option<ExtSessionLockManagerV1>,
+    pub(crate) cursor_shapes: Option<WpCursorShapeManagerV1>,
 }
 
 impl Display {
@@ -179,6 +184,7 @@ impl Display {
         heard.text_inputs = globals.bind(&handle, 1..=1, ()).ok();
         heard.clipboard.manager = globals.bind(&handle, 3..=3, ()).ok();
         heard.session_lock = globals.bind(&handle, 1..=1, ()).ok();
+        heard.cursor_shapes = globals.bind(&handle, 1..=1, ()).ok();
         globals.contents().with_list(|listed| {
             for global in listed {
                 if global.interface == WlSeat::interface().name {
@@ -304,6 +310,14 @@ impl Display {
     /// the main context itself to end.
     pub fn on_lost(&self, lost: impl Fn() + 'static) {
         self.0.lost_told.borrow_mut().push(Box::new(lost));
+    }
+
+    pub(crate) fn show_cursors(&self) {
+        let seats = self.0.heard.borrow().seats.clone();
+        for seat in &seats {
+            seat::show_cursor(seat);
+        }
+        self.flush();
     }
 
     /// Sends what was asked for.
@@ -599,6 +613,8 @@ wayland_client::delegate_noop!(Heard: ignore WlCompositor);
 wayland_client::delegate_noop!(Heard: ignore ZwlrLayerShellV1);
 wayland_client::delegate_noop!(Heard: ignore MeridianCanvasManagerV1);
 wayland_client::delegate_noop!(Heard: ignore ZwpTextInputManagerV3);
+wayland_client::delegate_noop!(Heard: ignore WpCursorShapeManagerV1);
+wayland_client::delegate_noop!(Heard: ignore WpCursorShapeDeviceV1);
 
 impl Dispatch<XdgWmBase, ()> for Heard {
     fn event(

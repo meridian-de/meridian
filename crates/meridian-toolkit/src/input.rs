@@ -16,7 +16,8 @@ use crate::{
     surface::Bounds,
     tree::{Glide, Node, Place, Rest, Scrolled, Shown},
     view::{
-        Axis, Carry, CarryPhase, Drag, DragPhase, Dropped, Finger, Lifting, MakesIcon, Phase, Touch,
+        Axis, Carry, CarryPhase, Cursor, Drag, DragPhase, Dropped, Finger, Lifting, MakesIcon,
+        Phase, Touch,
     },
 };
 
@@ -99,6 +100,15 @@ fn along(axis: Axis, (x, y): (f32, f32)) -> f32 {
 }
 
 impl Fingers {
+    pub(crate) fn cursor<M>(&self, root: &Node<M>) -> Option<Cursor> {
+        let pressed = self
+            .presses
+            .iter()
+            .find(|press| press.by == Finger::Pointer)
+            .map(|press| press.from);
+        Some(cursor(root, pressed.or(self.pointer)?))
+    }
+
     pub(crate) fn take<M: Clone>(
         &mut self,
         root: &mut Node<M>,
@@ -603,6 +613,17 @@ fn link_under<M>(node: &Node<M>, frame: Frame, at: (f32, f32)) -> Option<usize> 
     text.link_at((x - left, y - top))
 }
 
+fn cursor<M>(root: &Node<M>, at: (f32, f32)) -> Cursor {
+    let Some(id) = deepest(root, Frame::SURFACE, at, &|node| {
+        node.handlers.cursor.is_some() || matches!(node.shown, Shown::Entry(_))
+    }) else {
+        return Cursor::Default;
+    };
+    find(root, id, Frame::SURFACE)
+        .and_then(|(node, _)| node.handlers.cursor)
+        .unwrap_or(Cursor::Text)
+}
+
 fn pressable<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
     deepest(root, Frame::SURFACE, at, &|node| node.handlers.gestures())
 }
@@ -1104,8 +1125,8 @@ mod tests {
         tree::Node,
         tree::Shown,
         view::{
-            Align, Axis, Drag, DragPhase, Finger, Phase, Touch, View, empty, label, lazy_grid,
-            overlay, pages, row, scroll,
+            Align, Axis, Cursor, Drag, DragPhase, Finger, Phase, Touch, View, empty, label,
+            lazy_grid, overlay, pages, row, scroll,
         },
     };
 
@@ -1196,6 +1217,46 @@ mod tests {
             Shown::Scroll(scrolled) => (scrolled.offset, scrolled.glide.is_some()),
             _ => unreachable!("a scroll view"),
         }
+    }
+
+    #[test]
+    fn the_pointer_looks_as_the_view_under_it_says_and_keeps_that_while_held() {
+        let mut surface = Surface::new(
+            row([
+                empty().least(50.0, 100.0).cursor(Cursor::Crosshair),
+                empty()
+                    .least(50.0, 100.0)
+                    .cursor(Cursor::Move)
+                    .on_drag(Told::Dragged),
+                empty().least(50.0, 100.0),
+            ])
+            .cursor(Cursor::Pointer),
+        );
+        let pointer = |x| Input::Moved {
+            by: Finger::Pointer,
+            x,
+            y: 50.0,
+        };
+        assert_eq!(surface.fingers.cursor(&surface.root), None);
+        let at = |surface: &mut Surface, x| {
+            surface.take(&pointer(x));
+            surface.fingers.cursor(&surface.root)
+        };
+        assert_eq!(at(&mut surface, 10.0), Some(Cursor::Crosshair));
+        assert_eq!(at(&mut surface, 60.0), Some(Cursor::Move));
+        // Saying nothing, as the row it is in says.
+        assert_eq!(at(&mut surface, 120.0), Some(Cursor::Pointer));
+        at(&mut surface, 60.0);
+        surface.take(&Input::Down {
+            by: Finger::Pointer,
+            x: 60.0,
+            y: 50.0,
+        });
+        assert_eq!(
+            at(&mut surface, 10.0),
+            Some(Cursor::Move),
+            "as where it was pressed"
+        );
     }
 
     #[test]
