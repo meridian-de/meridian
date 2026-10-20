@@ -91,13 +91,44 @@ impl Font {
             .filter(|family| !family.is_empty())
             .map(family)
             .collect();
-        // None named leaves the typesetter its own.
+        // None named leaves the typesetter its own. Sans-serif goes before
+        // the emoji, which have digits and spaces of their own: a family
+        // not installed would otherwise have those drawn as emoji.
         let emoji = FontFamilyName::Generic(GenericFamily::Emoji);
+        let sans = FontFamilyName::Generic(GenericFamily::SansSerif);
         font.stack.clone_from(&font.families);
         if !font.stack.is_empty() && !font.stack.contains(&emoji) {
+            if !font.stack.contains(&sans) {
+                font.stack.push(sans);
+            }
             font.stack.push(emoji);
         }
         font
+    }
+
+    /// What a description names, as it is written: its families, its style
+    /// words, and its size as written, if it has one, as "11" or "14px".
+    pub fn parts(description: &str) -> (String, Vec<String>, Option<String>) {
+        let mut words: Vec<&str> = description
+            .split_whitespace()
+            .filter(|word| !word.starts_with('@') && !word.starts_with('#'))
+            .collect();
+        let size = words
+            .last()
+            .filter(|word| size(word).is_some())
+            .map(|word| (*word).to_owned());
+        if size.is_some() {
+            words.pop();
+        }
+        let mut styles = Vec::new();
+        let mut font = Self::from_description("");
+        while let Some(word) = words.last()
+            && font.style_word(word)
+        {
+            styles.insert(0, (*word).to_owned());
+            words.pop();
+        }
+        (words.join(" "), styles, size)
     }
 
     /// The same font at `size` logical pixels.
@@ -310,6 +341,20 @@ impl Default for Typesetter {
             sources: HashMap::new(),
         }
     }
+}
+
+/// The names of the font families the session has, in order, each once.
+pub fn families() -> Vec<String> {
+    let mut fonts = FontContext::new();
+    let mut names: Vec<String> = fonts
+        .collection
+        .family_names()
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names.dedup();
+    names
 }
 
 impl Typesetter {
@@ -780,6 +825,38 @@ impl Set {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_family_not_installed_sets_digits_and_spaces_as_its_letters() {
+        let mut typesetter = Typesetter::default();
+        let font = Font::from_description("No Such Family At All 11");
+        let set = typesetter.set("Mono 11", &font, None);
+        let sources: Vec<_> = set
+            .runs
+            .iter()
+            .map(|run| typesetter.source(&run.font))
+            .collect();
+        assert!(
+            sources.windows(2).all(|pair| pair[0] == pair[1]),
+            "{sources:?}"
+        );
+    }
+
+    #[test]
+    fn a_description_parts_into_its_family_styles_and_size() {
+        assert_eq!(
+            Font::parts("Adwaita Sans Bold Italic 11"),
+            (
+                "Adwaita Sans".to_owned(),
+                vec!["Bold".to_owned(), "Italic".to_owned()],
+                Some("11".to_owned())
+            )
+        );
+        assert_eq!(
+            Font::parts("Monospace"),
+            ("Monospace".to_owned(), Vec::new(), None)
+        );
+    }
 
     #[test]
     fn a_description_names_families_style_and_size() {
