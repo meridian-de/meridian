@@ -6,7 +6,8 @@
 use std::collections::HashMap;
 
 use meridian_toolkit::{
-    Align, CarryPhase, DragPhase, HEADING_FONT, Keysym, Paint, Side, Sides, Spring, View,
+    Align, Carried, CarryPhase, DragPhase, Dropped, HEADING_FONT, Keysym, Paint, Side, Sides,
+    Spring, View,
     canvas::{DropShadow, Point},
     entry, grid, label, overlay,
     style::{Style, Tier},
@@ -122,7 +123,7 @@ impl Grid {
         if !key.is_empty() {
             let (icon_style, icon_tile, lifted) = (*style, tile.clone(), key.clone());
             button = button
-                .carries(key.clone(), move || tile_icon(&icon_style, &icon_tile))
+                .carries(key.clone(), move |_| tile_icon(&icon_style, &icon_tile))
                 .on_drag(move |drag| match drag.phase {
                     DragPhase::Began | DragPhase::Moved => Message::Lifted(lifted.clone(), board),
                     DragPhase::Ended => Message::Ended,
@@ -140,10 +141,15 @@ impl Grid {
         if board.is_none() && self.folders.is_some() && self.lifted.is_some() {
             let target = key.clone();
             button = button.on_carried(move |carry| {
+                if carry.carried == Carried::Files {
+                    return None;
+                }
                 Some(match carry.phase {
                     CarryPhase::Over => Message::OverFound(target.clone()),
-                    CarryPhase::Left => Message::LeftFound(target.clone()),
-                    CarryPhase::Dropped(dropped) => {
+                    CarryPhase::Left | CarryPhase::Dropped(Dropped::Files(_)) => {
+                        Message::LeftFound(target.clone())
+                    }
+                    CarryPhase::Dropped(Dropped::Text(dropped)) => {
                         Message::DroppedOnFound(target.clone(), dropped)
                     }
                 })

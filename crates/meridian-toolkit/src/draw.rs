@@ -205,18 +205,31 @@ impl Drawing<'_> {
         true
     }
 
-    fn arrive(&mut self, slot: &mut Slot, group: &NodeData, from: Point, spring: Option<Spring>) {
-        let Some(target) = group.channel(Channel::Translation) else {
+    fn arrive(
+        &mut self,
+        slot: &mut Slot,
+        group: &NodeData,
+        from: Point,
+        grown: (Point, Point),
+        spring: Option<Spring>,
+    ) {
+        let (Some(target), Some(scale)) = (
+            group.channel(Channel::Translation),
+            group.channel(Channel::Scale),
+        ) else {
             return;
         };
+        let (translation, grown) = grown;
         let mut away = group.clone();
         away.set_channel(
             Channel::Translation,
-            [target[0] + from.x, target[1] + from.y, 0.0, 0.0],
+            [translation.x + from.x, translation.y + from.y, 0.0, 0.0],
         );
+        away.set_channel(Channel::Scale, [grown.x, grown.y, 0.0, 0.0]);
         self.send(slot, away);
         let spring = spring.unwrap_or(Spring::SWIFT);
         self.animate(slot, Channel::Translation, target, curve(spring), 0);
+        self.animate(slot, Channel::Scale, scale, curve(spring), 0);
     }
 
     fn shake(&mut self, slot: &mut Slot, target: [f32; 4]) {
@@ -380,10 +393,11 @@ impl Drawing<'_> {
             self.shake(&mut node.sent.group, target);
         }
         node.sent.refusals = look.refusals;
-        if let Some((from, arrival)) = look.arrival
+        if let Some((from, scale, arrival)) = look.arrival
             && node.sent.arrival.replace(arrival) != Some(arrival)
         {
-            self.arrive(&mut node.sent.group, &group, from, spring);
+            let grown = posed(look, place, scale);
+            self.arrive(&mut node.sent.group, &group, from, grown, spring);
         }
         let translation = group.channel(Channel::Translation);
         let group = self.send_moving(&mut node.sent.group, group, spring);
@@ -1486,6 +1500,44 @@ mod tests {
                 .all(|animation| animation.channel == Channel::Opacity),
             "{faded:?}"
         );
+    }
+
+    #[test]
+    fn a_view_arriving_scaled_shrinks_about_its_middle_to_its_size() {
+        let icon = |arrival| empty().least(10.0, 10.0).arrives_scaled(2.0, arrival);
+        let mut canvas = Canvas::new(icon(1));
+        let edits = canvas.draw(None);
+        let grown = edits.iter().find_map(|edit| match edit {
+            Edit::Node {
+                node: NodeData::Group(group),
+                ..
+            } => Some((group.translation, group.scale)),
+            _ => None,
+        });
+        assert_eq!(
+            grown,
+            // Twice the canvas's 200 by 100 about its middle.
+            Some((
+                Point {
+                    x: -100.0,
+                    y: -50.0
+                },
+                Point { x: 2.0, y: 2.0 }
+            )),
+            "{edits:?}"
+        );
+        let channels: Vec<_> = animations(&edits)
+            .into_iter()
+            .map(|animation| (animation.channel, animation.target))
+            .collect();
+        assert_eq!(
+            channels,
+            [
+                (Channel::Translation, [0.0; 4]),
+                (Channel::Scale, [1.0, 1.0, 0.0, 0.0])
+            ]
+        );
+        assert_eq!(animations(&canvas.draw(Some(icon(1)))), []);
     }
 
     #[test]

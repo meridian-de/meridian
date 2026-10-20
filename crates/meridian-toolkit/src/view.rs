@@ -214,7 +214,8 @@ pub(crate) struct Look {
     pub(crate) spring: Option<Spring>,
     pub(crate) refusals: u32,
     pub(crate) leap: Option<Leap>,
-    pub(crate) arrival: Option<(Point, Key)>,
+    pub(crate) arrival: Option<(Point, f32, Key)>,
+    pub(crate) held: Option<Point>,
 }
 
 impl Default for Look {
@@ -242,6 +243,7 @@ impl Default for Look {
             refusals: 0,
             leap: None,
             arrival: None,
+            held: None,
         }
     }
 }
@@ -423,13 +425,24 @@ pub struct Drag {
     pub y: f32,
 }
 
-/// Text carried by a drag over a view that takes it, from wherever: what
-/// happens to it there, and where on the view's surface.
+/// Text or files carried by a drag over a view that takes them, from
+/// wherever: what they are, what happens to them there, and where on the
+/// view's surface.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Carry {
+    pub carried: Carried,
     pub phase: CarryPhase,
     pub x: f32,
     pub y: f32,
+}
+
+/// What a drag carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Carried {
+    /// Text, known on the way when the drag is of a view of this program's.
+    Text(Option<String>),
+    /// Files, their names as text too.
+    Files,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -438,13 +451,34 @@ pub enum CarryPhase {
     Over,
     /// Carried off it, or the drag ended elsewhere.
     Left,
-    /// Let go of over it, with the text carried.
-    Dropped(String),
+    /// Let go of over it, with what was carried.
+    Dropped(Dropped),
 }
+
+/// What was let go of over a view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Dropped {
+    Text(String),
+    /// The files' URIs.
+    Files(Vec<String>),
+}
+
+/// What a drag's icon is made as: whether what is under it takes it, and
+/// where on the view it carries off the drag took it, and how large that
+/// view is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lifting {
+    pub taken: bool,
+    pub from: (f32, f32),
+    pub size: (f32, f32),
+}
+
+pub(crate) type MakesIcon<M> = Rc<dyn Fn(&Lifting) -> View<M>>;
 
 pub(crate) struct Carries<M> {
     pub(crate) text: String,
-    pub(crate) icon: Rc<dyn Fn() -> View<M>>,
+    pub(crate) icon: MakesIcon<M>,
+    pub(crate) thrown_away: bool,
 }
 
 /// Which side of a view its popover goes on, as there is room for it.
@@ -1109,19 +1143,40 @@ impl<M> View<M> {
     }
 
     /// Has a drag of it carry `text` off its surface to whatever takes it,
-    /// under the view `icon` makes, held by its middle. Its drag is told as
-    /// it begins and once it ends, wherever it was let go, where it began:
-    /// what is under it on the way is told by what it is carried over.
+    /// under the view `icon` makes, held by its middle unless it says
+    /// otherwise, and made anew as what is under it takes it or not. Its
+    /// drag is told as it begins and once it ends, wherever it was let go,
+    /// where it began: what is under it on the way is told by what it is
+    /// carried over.
     #[must_use]
     pub fn carries(
         mut self,
         text: impl Into<String>,
-        icon: impl Fn() -> View<M> + 'static,
+        icon: impl Fn(&Lifting) -> View<M> + 'static,
     ) -> Self {
         self.handlers.carries = Some(Carries {
             text: text.into(),
             icon: Rc::new(icon),
+            thrown_away: false,
         });
+        self
+    }
+
+    /// Has what it carries be thrown away when nothing takes it: its icon
+    /// fades out where dropped instead of returning to its origin.
+    #[must_use]
+    pub fn thrown_away(mut self) -> Self {
+        if let Some(carries) = &mut self.handlers.carries {
+            carries.thrown_away = true;
+        }
+        self
+    }
+
+    /// Has it held by `x` and `y` from its corner as a drag's icon, in
+    /// place of its middle.
+    #[must_use]
+    pub fn held_by(mut self, x: f32, y: f32) -> Self {
+        self.look.held = Some(Point { x, y });
         self
     }
 
@@ -1391,7 +1446,16 @@ impl<M> View<M> {
     /// spring: what is let go of somewhere going into its place from there.
     #[must_use]
     pub fn arrives_from(mut self, x: f32, y: f32, arrival: impl Hash) -> Self {
-        self.look.arrival = Some((Point { x, y }, Key::of(arrival)));
+        self.look.arrival = Some((Point { x, y }, 1.0, Key::of(arrival)));
+        self
+    }
+
+    /// Has it come from `scale` times its size about its middle each time
+    /// `arrival` is another, there at once and shrinking or growing to its
+    /// size on its spring.
+    #[must_use]
+    pub fn arrives_scaled(mut self, scale: f32, arrival: impl Hash) -> Self {
+        self.look.arrival = Some((Point::default(), scale, Key::of(arrival)));
         self
     }
 

@@ -60,6 +60,19 @@ impl Default for Offered {
     }
 }
 
+pub(crate) const FILES: &str = "text/uri-list";
+
+pub(crate) fn offers(offer: &WlDataOffer, as_type: &str) -> bool {
+    offer.data::<Mutex<Offered>>().is_some_and(|offered| {
+        offered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .types
+            .iter()
+            .any(|offered| offered == as_type)
+    })
+}
+
 pub(crate) fn text_of(offer: &WlDataOffer) -> Option<&'static str> {
     let offered = offer.data::<Mutex<Offered>>()?;
     let offered = offered.lock().unwrap_or_else(PoisonError::into_inner);

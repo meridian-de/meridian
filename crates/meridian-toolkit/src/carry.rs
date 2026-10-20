@@ -1,6 +1,6 @@
 //! Text carried by drags: off a view of the toolkit's, under an icon the
-//! toolkit draws, to whatever takes it; and onto the views of the
-//! toolkit's that take what is carried over them, from wherever.
+//! toolkit draws, to whatever takes it; and text or files onto the views
+//! of the toolkit's that take what is carried over them, from wherever.
 
 use std::sync::{
     Arc,
@@ -19,10 +19,10 @@ use wayland_client::{
 };
 
 use crate::{
-    clipboard::{TEXT, action_of, text_of, write_out},
+    clipboard::{FILES, TEXT, action_of, offers, text_of, write_out},
     display::{Display, Heard},
     seat::{self, Input},
-    view::{Carry, CarryPhase},
+    view::{Carried, Carry, CarryPhase, Dropped},
 };
 
 #[derive(Default)]
@@ -30,6 +30,7 @@ pub(crate) struct Taking {
     over: Option<Over>,
     dropped: Option<Over>,
     reading: Option<glib::Source>,
+    own: Option<String>,
 }
 
 struct Over {
@@ -37,33 +38,74 @@ struct Over {
     surface: WlSurface,
     serial: u32,
     at: (f32, f32),
-    text: Option<&'static str>,
+    kind: Option<(Kind, &'static str)>,
     taken: Option<&'static str>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Text,
+    Files,
+}
+
 impl Over {
-    fn tell(&self, heard: &mut Heard, phase: CarryPhase) {
-        // A drag of something else than text is nothing to the views.
-        if self.text.is_some() {
-            let (x, y) = self.at;
-            seat::queue(heard, &self.surface, Input::Carried(Carry { phase, x, y }));
+    fn new(offer: WlDataOffer, surface: WlSurface, serial: u32, at: (f32, f32)) -> Self {
+        // Files come with their names as text too.
+        let kind = if offers(&offer, FILES) {
+            Some((Kind::Files, FILES))
+        } else {
+            text_of(&offer).map(|text| (Kind::Text, text))
+        };
+        Self {
+            offer,
+            surface,
+            serial,
+            at,
+            kind,
+            taken: None,
         }
+    }
+
+    fn tell(&self, heard: &mut Heard, phase: CarryPhase) {
+        // A drag of something else is nothing to the views.
+        let Some((kind, _)) = self.kind else {
+            return;
+        };
+        let carried = match kind {
+            Kind::Text => Carried::Text(heard.taking.own.clone()),
+            Kind::Files => Carried::Files,
+        };
+        let (x, y) = self.at;
+        let carry = Carry {
+            carried,
+            phase,
+            x,
+            y,
+        };
+        seat::queue(heard, &self.surface, Input::Carried(carry));
     }
 }
 
-pub(crate) struct Carried {
+pub(crate) struct Load {
     text: String,
+    taken: AtomicBool,
     ended: AtomicBool,
 }
 
 pub(crate) struct Lifted {
     source: WlDataSource,
-    carried: Arc<Carried>,
+    load: Arc<Load>,
 }
 
 impl Lifted {
     pub(crate) fn ended(&self) -> bool {
-        self.carried.ended.load(Ordering::Relaxed)
+        self.load.ended.load(Ordering::Relaxed)
+    }
+
+    /// Whether what is under it takes it, as far as the compositor said:
+    /// taken until it says otherwise.
+    pub(crate) fn taken(&self) -> bool {
+        self.load.taken.load(Ordering::Relaxed)
     }
 }
 
@@ -77,11 +119,12 @@ impl Display {
     pub(crate) fn lift(
         &self,
         text: String,
+        thrown_away: bool,
         origin: &WlSurface,
         icon: &WlSurface,
     ) -> Option<Lifted> {
         let shared = self.shared();
-        let heard = shared.heard.borrow();
+        let mut heard = shared.heard.borrow_mut();
         let (Some(manager), Some(device), Some((_, serial))) = (
             heard.clipboard.manager.as_ref(),
             heard.clipboard.device.as_ref(),
@@ -89,19 +132,24 @@ impl Display {
         ) else {
             return None;
         };
-        let carried = Arc::new(Carried {
-            text,
+        let load = Arc::new(Load {
+            text: text.clone(),
+            taken: AtomicBool::new(true),
             ended: AtomicBool::new(false),
         });
-        let source = manager.create_data_source(&shared.handle, Arc::clone(&carried));
+        let source = manager.create_data_source(&shared.handle, Arc::clone(&load));
         for text in TEXT {
             source.offer(text.to_owned());
         }
+        if thrown_away {
+            source.offer(meridian_motion::THROWN_AWAY.to_owned());
+        }
         source.set_actions(DndAction::Copy | DndAction::Move);
         device.start_drag(Some(&source), origin, Some(icon), *serial);
+        heard.taking.own = Some(text);
         drop(heard);
         self.flush();
-        Some(Lifted { source, carried })
+        Some(Lifted { source, load })
     }
 
     pub(crate) fn take_carried(&self, taken: bool) {
@@ -109,7 +157,7 @@ impl Display {
         let Some(over) = heard.taking.over.as_mut() else {
             return;
         };
-        let taken = over.text.filter(|_| taken);
+        let taken = over.kind.map(|(_, as_type)| as_type).filter(|_| taken);
         if over.taken == taken {
             return;
         }
@@ -131,10 +179,10 @@ impl Display {
         let Some(dropped) = shared.heard.borrow_mut().taking.dropped.take() else {
             return;
         };
-        let (Some(text), offer) = (dropped.taken, dropped.offer.clone()) else {
+        let (Some(as_type), offer) = (dropped.taken, dropped.offer.clone()) else {
             return;
         };
-        let reading = self.receive(&offer, text, "drop", move |display, read| {
+        let reading = self.receive(&offer, as_type, "drop", move |display, read| {
             display.dropped(&dropped, read);
         });
         if let Some(gone) =
@@ -149,7 +197,11 @@ impl Display {
             let mut heard = self.shared().heard.borrow_mut();
             heard.taking.reading = None;
             let phase = read.map_or(CarryPhase::Left, |read| {
-                CarryPhase::Dropped(String::from_utf8_lossy(read).into_owned())
+                let read = String::from_utf8_lossy(read);
+                CarryPhase::Dropped(match over.kind {
+                    Some((Kind::Files, _)) => Dropped::Files(uris(&read)),
+                    _ => Dropped::Text(read.into_owned()),
+                })
             });
             over.tell(&mut heard, phase);
             if read.is_some() && !action_of(&over.offer).is_empty() {
@@ -178,14 +230,7 @@ pub(crate) fn heard(heard: &mut Heard, event: wl_data_device::Event) {
             let Some(offer) = id else {
                 return;
             };
-            let over = Over {
-                text: text_of(&offer),
-                offer,
-                surface,
-                serial,
-                at: (x as f32, y as f32),
-                taken: None,
-            };
+            let over = Over::new(offer, surface, serial, (x as f32, y as f32));
             over.tell(heard, CarryPhase::Over);
             heard.taking.over = Some(over);
         }
@@ -218,24 +263,46 @@ pub(crate) fn heard(heard: &mut Heard, event: wl_data_device::Event) {
     }
 }
 
-impl Dispatch<WlDataSource, Arc<Carried>> for Heard {
+fn uris(list: &str) -> Vec<String> {
+    list.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
+}
+
+impl Dispatch<WlDataSource, Arc<Load>> for Heard {
     fn event(
         heard: &mut Self,
         _: &WlDataSource,
         event: wl_data_source::Event,
-        carried: &Arc<Carried>,
+        load: &Arc<Load>,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         match event {
             wl_data_source::Event::Send { fd, .. } => {
-                write_out(fd, carried.text.as_bytes().to_vec());
+                write_out(fd, load.text.as_bytes().to_vec());
+            }
+            wl_data_source::Event::Target { mime_type } => {
+                load.taken.store(mime_type.is_some(), Ordering::Relaxed);
+                heard.changed = true;
             }
             wl_data_source::Event::Cancelled | wl_data_source::Event::DndFinished => {
-                carried.ended.store(true, Ordering::Relaxed);
+                load.ended.store(true, Ordering::Relaxed);
+                heard.taking.own = None;
                 heard.changed = true;
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_uri_list_is_read_a_line_each_but_for_comments() {
+        let list = "# from a file manager\r\nfile:///a\r\nfile:///b%20c\r\n";
+        assert_eq!(super::uris(list), ["file:///a", "file:///b%20c"]);
     }
 }

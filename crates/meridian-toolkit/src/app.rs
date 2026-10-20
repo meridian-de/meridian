@@ -31,7 +31,7 @@ use crate::{
     },
     text_input::TextInput,
     tree::{Node, Place, Popover},
-    view::{Axis, Finger, Key, Placed, View},
+    view::{Axis, Finger, Key, Lifting, MakesIcon, Placed, View},
 };
 
 /// What a part of the desktop shows, described anew from its state each
@@ -279,7 +279,10 @@ struct State<C: Component> {
 struct Carrying<M> {
     lifted: Lifted,
     ended: Option<M>,
+    icon: MakesIcon<M>,
+    lifting: Lifting,
     root: Node<M>,
+    gone: Vec<Node<M>>,
     /// What it measured as it was taken up.
     size: (u32, u32),
     // Before the surface, as the popups of the others.
@@ -288,6 +291,8 @@ struct Carrying<M> {
 }
 
 impl<M> Carrying<M> {
+    /// Drags `lift` off `origin`, its icon held by its middle unless it
+    /// says otherwise: what to tell at once when the drag cannot begin.
     fn lift(
         display: &Display,
         lift: Lift<M>,
@@ -295,22 +300,40 @@ impl<M> Carrying<M> {
         typesetter: &mut Typesetter,
     ) -> Result<Self, Option<M>> {
         let surface = IconSurface::new(display);
-        let Some(lifted) = display.lift(lift.text, origin, surface.wl_surface()) else {
+        let Some(lifted) = display.lift(lift.text, lift.thrown_away, origin, surface.wl_surface())
+        else {
             return Err(lift.ended);
         };
-        let mut root = Node::new(lift.icon);
+        let mut root = Node::new((lift.icon)(&lift.lifting));
         let width = whole(root.measure(Axis::Across, None, typesetter).1);
         let height = whole(root.measure(Axis::Down, Some(width as f32), typesetter).1);
-        let half = |side: u32| i32::try_from(side / 2).unwrap_or(i32::MAX);
-        surface.hold_by((half(width), half(height)));
+        let half = |side: u32| (side / 2) as f32;
+        let held = root
+            .look
+            .held
+            .map_or((half(width), half(height)), |held| (held.x, held.y));
+        let point = |at: f32| at.round() as i32;
+        surface.hold_by((point(held.0), point(held.1)));
         Ok(Self {
             lifted,
             ended: lift.ended,
+            icon: lift.icon,
+            lifting: lift.lifting,
             root,
+            gone: Vec::new(),
             size: (width, height),
             drawn: Drawn::default(),
             surface,
         })
+    }
+
+    fn follow(&mut self) {
+        let taken = self.lifted.taken();
+        if taken == self.lifting.taken {
+            return;
+        }
+        self.lifting.taken = taken;
+        self.root.update((self.icon)(&self.lifting), &mut self.gone);
     }
 
     fn draw(&mut self, display: &Display, typesetter: &mut Typesetter, style: &Style) {
@@ -330,7 +353,7 @@ impl<M> Carrying<M> {
         self.drawn.draw(
             on,
             &mut self.root,
-            &mut Vec::new(),
+            &mut self.gone,
             None,
             display,
             typesetter,
@@ -582,6 +605,7 @@ impl<C: Component + 'static> Running<C> {
             );
         }
         for carrying in &mut state.carrying {
+            carrying.follow();
             carrying.draw(&self.display, &mut state.typesetter, &style);
         }
         let mut moved = false;

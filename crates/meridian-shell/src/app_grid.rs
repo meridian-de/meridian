@@ -771,7 +771,7 @@ impl Grid {
             .focusable(false)
             .on_press(Message::Beside)
             .on_secondary_press(Message::PagesMenu)
-            .on_carried(move |carry| takes.then(|| carried(Board::Pages, &carry)))
+            .on_carried(move |carry| carried(takes, Board::Pages, &carry))
     }
 
     fn search(&self, style: &Style) -> View<Message> {
@@ -856,7 +856,7 @@ impl Grid {
         let renaming = self.renaming.is_some();
         overlay([card])
             .on_press(Message::FolderBeside)
-            .on_carried(move |carry| takes.then(|| carried(Board::Folder, &carry)))
+            .on_carried(move |carry| carried(takes, Board::Folder, &carry))
             .on_key(move |keystroke| {
                 if renaming {
                     None
@@ -902,12 +902,15 @@ impl Grid {
     }
 }
 
-fn carried(board: Board, carry: &meridian_toolkit::Carry) -> Message {
-    match carry.phase {
+fn carried(takes: bool, board: Board, carry: &meridian_toolkit::Carry) -> Option<Message> {
+    if !takes || carry.carried == meridian_toolkit::Carried::Files {
+        return None;
+    }
+    Some(match carry.phase {
         meridian_toolkit::CarryPhase::Over => Message::Over(board, carry.x, carry.y),
         meridian_toolkit::CarryPhase::Left => Message::Left,
         meridian_toolkit::CarryPhase::Dropped(_) => Message::Dropped(board, carry.x, carry.y),
-    }
+    })
 }
 
 fn dots<M: 'static>(count: usize, shown: usize) -> View<M> {

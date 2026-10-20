@@ -8,7 +8,7 @@ use meridian_testing::{
     ContentPurpose, Copier, Fake, InputMethod, KeyAction, Keys, Paster, Session, wait_until,
 };
 use meridian_toolkit::{
-    Align, Anchor, App, Axis, BoxShadow, Component, Display, Drag, DragPhase, Image,
+    Align, Anchor, App, Axis, BoxShadow, Carried, Component, Display, Drag, DragPhase, Image,
     KeyboardInteractivity, Layer, LayerOptions, Locking, Output, Placed, Secret, Sender,
     SessionLock, Side, Spring, Surface, Timer,
     canvas::Point,
@@ -2292,7 +2292,16 @@ impl Component for Carriers {
                 0,
                 empty()
                     .fill(RED)
-                    .carries("org.example.App", || empty().least(20.0, 20.0).fill(GREEN))
+                    .carries("org.example.App", |lifting| {
+                        // Held by the point a fifth as far in as where the
+                        // view was taken.
+                        let (x, y) = lifting.from;
+                        empty()
+                            .least(20.0, 20.0)
+                            .fill(if lifting.taken { GREEN } else { WHITE })
+                            .held_by(x / 5.0, y / 5.0)
+                    })
+                    .thrown_away()
                     .on_drag(|drag| format!("{:?} {} {}", drag.phase, drag.dx, drag.dy)),
             ),
             at(
@@ -2300,7 +2309,10 @@ impl Component for Carriers {
                 200,
                 empty()
                     .fill(BLUE)
-                    .on_carried(|carry| Some(format!("{:?} {} {}", carry.phase, carry.x, carry.y))),
+                    .on_carried(|carry| {
+                        let own = matches!(carry.carried, Carried::Text(Some(text)) if text == "org.example.App");
+                        Some(format!("{:?} {} {} {own}", carry.phase, carry.x, carry.y))
+                    }),
             ),
             at("refusing", 400, empty().fill(YELLOW).on_carried(|_| None)),
         ]
@@ -2340,9 +2352,9 @@ fn a_view_carries_its_text_under_its_icon_to_a_view_taking_it() {
             assert_eq!(
                 told()[1..],
                 [
-                    "Over 30 40",
-                    "Over 40 60",
-                    "Dropped(\"org.example.App\") 40 60",
+                    "Over 30 40 true",
+                    "Over 40 60 true",
+                    "Dropped(Text(\"org.example.App\")) 40 60 true",
                     "Ended 20 0",
                 ]
             );
@@ -2350,18 +2362,31 @@ fn a_view_carries_its_text_under_its_icon_to_a_view_taking_it() {
                 compositor.screenshot().pixel(240, 60) == [0, 0, 0xFF]
             });
 
-            compositor.press(50, 50);
-            compositor.move_pointer(50, 80);
+            compositor.press(25, 50);
+            compositor.move_pointer(25, 80);
             run_until("taken up again", || told().len() == 6);
             compositor.move_pointer(230, 50);
             run_until("over the view taking it again", || told().len() == 7);
             compositor.move_pointer(450, 50);
             run_until("off it", || told().len() == 8);
+            run_until("its icon saying nothing takes it", || {
+                compositor.screenshot().pixel(450, 50) == [0xFF; 3]
+            });
+            assert_eq!(
+                compositor.screenshot().pixel(463, 50),
+                [0xFF; 3],
+                "held a quarter of the way across"
+            );
             compositor.release();
             run_until("ended where nothing took it", || told().len() == 9);
             assert_eq!(
                 told()[5..],
-                ["Began 0 30", "Over 30 50", "Left 30 50", "Ended 0 30"]
+                [
+                    "Began 0 30",
+                    "Over 30 50 true",
+                    "Left 30 50 true",
+                    "Ended 0 30"
+                ]
             );
         })
         .unwrap();

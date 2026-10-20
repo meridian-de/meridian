@@ -2,7 +2,10 @@
 //! press, held long or dragged, what they scroll, and fingers read whole
 //! by the views that ask for them.
 
-use std::time::{Duration, Instant};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use meridian_canvas::{Curve, NodeId};
 use meridian_motion::Spring;
@@ -11,7 +14,7 @@ use crate::{
     seat::Input,
     surface::Bounds,
     tree::{Glide, Node, Place, Scrolled, Shown},
-    view::{Axis, Carry, CarryPhase, Drag, DragPhase, Finger, Phase, Touch, View},
+    view::{Axis, Carry, CarryPhase, Drag, DragPhase, Finger, Lifting, MakesIcon, Phase, Touch},
 };
 
 pub(crate) const LONG_PRESS: Duration = Duration::from_millis(500);
@@ -67,7 +70,9 @@ pub(crate) struct Fingers {
 
 pub(crate) struct Lift<M> {
     pub(crate) text: String,
-    pub(crate) icon: View<M>,
+    pub(crate) thrown_away: bool,
+    pub(crate) icon: MakesIcon<M>,
+    pub(crate) lifting: Lifting,
     pub(crate) ended: Option<M>,
 }
 
@@ -192,6 +197,7 @@ impl Fingers {
             let (node, _) = find(root, id, (0.0, 0.0))?;
             node.handlers.carried.as_ref().and_then(|carried| {
                 carried(Carry {
+                    carried: carry.carried.clone(),
                     phase,
                     x: carry.x,
                     y: carry.y,
@@ -575,7 +581,7 @@ fn moved<M>(
         return None;
     }
     let far = f32::hypot(press.at.0 - press.from.0, press.at.1 - press.from.1) > NEAR;
-    let (node, _) = find(root, press.target, (0.0, 0.0))?;
+    let (node, corner) = find(root, press.target, (0.0, 0.0))?;
     let Held::Gesture {
         dragging,
         long,
@@ -604,7 +610,13 @@ fn moved<M>(
                 dragged(node, press, DragPhase::Ended, &mut ended);
                 let lift = Lift {
                     text: carries.text.clone(),
-                    icon: (carries.icon)(),
+                    thrown_away: carries.thrown_away,
+                    icon: Rc::clone(&carries.icon),
+                    lifting: Lifting {
+                        taken: true,
+                        from: (press.from.0 - corner.0, press.from.1 - corner.1),
+                        size: (node.place.width, node.place.height),
+                    },
                     ended: ended.pop(),
                 };
                 press.held = Held::Lifted;
@@ -1260,7 +1272,7 @@ mod tests {
     #[test]
     fn a_finger_turns_pages_from_what_they_carry_until_held_long_and_then_lifts_it() {
         let carried = || {
-            empty().carries("carried", empty).on_drag(|drag| {
+            empty().carries("carried", |_| empty()).on_drag(|drag| {
                 Told::Dragged(Drag {
                     dx: 0.0,
                     dy: 0.0,
