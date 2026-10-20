@@ -19,7 +19,7 @@ use crate::{
     animation::{Kind, Pose},
     compositor::{TraversalAction, with_surface_tree_downward},
     geometry::{Logical, Point, Rectangle, Size},
-    glass::glass_of,
+    glass::pictured_glass,
     on_screen_keyboard,
     outputs::Output,
     render::{SurfaceHit, tree_under},
@@ -291,7 +291,7 @@ impl State {
         };
         let from = snapshot.pose();
         let to = Pose { alpha: 0.0, ..from };
-        let glass = glass_of(popup.wl_surface()).map(|glass| {
+        let glass = pictured_glass(popup.wl_surface()).map(|glass| {
             let drawn = scene::bbox(popup.wl_surface(), origin);
             (glass, origin - drawn.loc)
         });

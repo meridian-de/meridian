@@ -13,7 +13,7 @@ use crate::{
     },
     dmabuf::dmabuf_of,
     geometry::{Buffer, Rectangle, Size},
-    glass::glass_of,
+    glass::pictured_glass,
     scene,
     state::{Leaving, State},
 };
@@ -112,7 +112,7 @@ impl State {
             ),
             None => (Kind::Close, Pose { alpha: 0.0, ..from }),
         };
-        let glass = glass_of(&icon.surface).map(|glass| {
+        let glass = pictured_glass(&icon.surface).map(|glass| {
             let drawn = scene::bbox(&icon.surface, origin);
             (glass, origin - drawn.loc)
         });

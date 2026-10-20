@@ -180,6 +180,24 @@ pub fn glass_of(surface: &WlSurface) -> Option<Glass> {
     })
 }
 
+/// The glass a picture of a surface keeps as it shows last: the surface's
+/// own, or its canvas' panes, whose look the first of them gives.
+pub fn pictured_glass(surface: &WlSurface) -> Option<Glass> {
+    glass_of(surface).or_else(|| {
+        with_states(surface, |states| {
+            crate::canvas::with_canvas(states, |canvas| {
+                let first = canvas.glass.first()?;
+                Some(Glass {
+                    shapes: canvas.glass.iter().map(|pane| pane.shape).collect(),
+                    contrast: first.contrast,
+                    frost: first.frost,
+                })
+            })
+            .flatten()
+        })
+    })
+}
+
 fn blurred(region: &RegionAttributes, size: Size<i32, Logical>) -> Vec<Shape> {
     let mut rects: Vec<Rectangle<i32, Logical>> = Vec::new();
     for &(kind, rect) in &region.rects {
