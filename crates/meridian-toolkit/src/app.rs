@@ -60,7 +60,10 @@ pub struct Surface<M> {
     fading: Option<Fading>,
     shown: Option<M>,
     gone: Option<M>,
+    output: Option<OnOutput<M>>,
 }
+
+type OnOutput<M> = Rc<dyn Fn(String) -> M>;
 
 #[derive(Debug, Clone, Copy)]
 struct Fading {
@@ -123,6 +126,14 @@ impl<M> Surface<M> {
         self.gone = Some(message);
         self
     }
+
+    /// Has the component told what `went` makes of the name of the
+    /// output a layer surface shows on, each time it goes on another.
+    #[must_use]
+    pub fn on_output(mut self, went: impl Fn(String) -> M + 'static) -> Self {
+        self.output = Some(Rc::new(went));
+        self
+    }
 }
 
 enum Role {
@@ -141,6 +152,7 @@ pub fn layer<M>(key: impl Hash, options: LayerOptions, root: View<M>) -> Surface
         fading: None,
         shown: None,
         gone: None,
+        output: None,
     }
 }
 
@@ -156,6 +168,7 @@ pub fn lock_surface<M>(lock: &SessionLock, output: impl Into<String>, root: View
         fading: None,
         shown: None,
         gone: None,
+        output: None,
     }
 }
 
@@ -370,6 +383,8 @@ struct Shown<M> {
     told_shown: Option<M>,
     drawn_once: bool,
     told_gone: Option<M>,
+    told_output: Option<OnOutput<M>>,
+    output: Option<String>,
     leaving: Option<u32>,
     fading_out: bool,
     left: bool,
@@ -638,6 +653,7 @@ impl<C: Component + 'static> Running<C> {
             if shown.leaving.is_none() {
                 moved |= shown.drawn.tell_focus(&mut shown.root, &mut told);
                 shown.root.tell_scrolled(&mut told);
+                told.extend(shown.went_on(&self.display));
             }
         }
         leave(&mut state.shown, &mut told);
@@ -729,6 +745,8 @@ fn describe<M>(
             told_shown: described.shown,
             drawn_once: false,
             told_gone: described.gone,
+            told_output: described.output,
+            output: None,
             leaving: None,
             fading_out: false,
             left: false,
@@ -813,6 +831,19 @@ fn whole(size: f32) -> u32 {
 }
 
 impl<M> Shown<M> {
+    fn went_on(&mut self, display: &Display) -> Option<M> {
+        let tell = self.told_output.as_ref()?;
+        let Shell::Layer { surface, .. } = &self.surface else {
+            return None;
+        };
+        let name = display.output_name(&surface.output()?)?;
+        if self.output.as_ref() == Some(&name) {
+            return None;
+        }
+        self.output = Some(name.clone());
+        Some(tell(name))
+    }
+
     fn update(&mut self, described: Surface<M>) {
         self.root.update(described.root, &mut self.gone);
         self.fading = described.fading;
@@ -820,6 +851,7 @@ impl<M> Shown<M> {
             self.told_shown = described.shown;
         }
         self.told_gone = described.gone;
+        self.told_output = described.output;
         if let (Shell::Layer { options, .. }, Role::Layer(described)) =
             (&mut self.surface, described.role)
         {

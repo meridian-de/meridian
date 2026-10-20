@@ -10,7 +10,12 @@ use std::{
 use meridian_canvas::Edit;
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle,
-    protocol::{wl_region::WlRegion, wl_seat::WlSeat, wl_surface::WlSurface},
+    protocol::{
+        wl_output::WlOutput,
+        wl_region::WlRegion,
+        wl_seat::WlSeat,
+        wl_surface::{self, WlSurface},
+    },
 };
 use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_surface_v1::{
     self, ExtSessionLockSurfaceV1,
@@ -90,6 +95,7 @@ pub(crate) struct Told {
     placed: Option<Bounds>,
     /// Its role's state was set since it last committed.
     uncommitted: bool,
+    entered: Vec<WlOutput>,
 }
 
 pub(crate) type Shared = Arc<Mutex<Told>>;
@@ -234,6 +240,10 @@ pub struct LayerSurface {
 showing!(LayerSurface, layer);
 
 impl LayerSurface {
+    pub(crate) fn output(&self) -> Option<WlOutput> {
+        self.painted.told().entered.first().cloned()
+    }
+
     /// The surface, its first commit sent: it has a size once the
     /// compositor configures it.
     pub fn new(display: &Display, options: &LayerOptions) -> Self {
@@ -726,12 +736,19 @@ impl Dispatch<MeridianCanvasV1, Shared> for Heard {
 
 impl Dispatch<WlSurface, Shared> for Heard {
     fn event(
-        _: &mut Self,
+        heard: &mut Self,
         _: &WlSurface,
-        _: wayland_client::protocol::wl_surface::Event,
-        _: &Shared,
+        event: wl_surface::Event,
+        told: &Shared,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+        match event {
+            wl_surface::Event::Enter { output } => told.entered.push(output),
+            wl_surface::Event::Leave { output } => told.entered.retain(|on| *on != output),
+            _ => return,
+        }
+        heard.changed = true;
     }
 }

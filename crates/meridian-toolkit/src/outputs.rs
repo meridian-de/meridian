@@ -19,11 +19,14 @@ use crate::display::Heard;
 
 pub(crate) const VERSIONS: std::ops::RangeInclusive<u32> = 4..=4;
 
-/// A display, as wide and tall as surfaces on it are laid out.
+/// A display, where it is among the others and as wide and tall as
+/// surfaces on it are laid out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Output {
     /// Its connector's, as `eDP-1`.
     pub name: String,
+    pub x: i32,
+    pub y: i32,
     pub width: i32,
     pub height: i32,
 }
@@ -34,6 +37,7 @@ pub struct Output {
 #[derive(Debug, Default)]
 pub(crate) struct Told {
     name: Option<String>,
+    position: (i32, i32),
     size: Option<(i32, i32)>,
     pub(crate) current: Option<Output>,
 }
@@ -147,8 +151,11 @@ impl Dispatch<WlOutput, Mutex<Told>> for Heard {
                 let (Some(name), Some((width, height))) = (told.name.clone(), told.size) else {
                     return;
                 };
+                let (x, y) = told.position;
                 let now = Some(Output {
                     name,
+                    x,
+                    y,
                     width,
                     height,
                 });
@@ -171,10 +178,16 @@ impl Dispatch<ZxdgOutputV1, WlOutput> for Heard {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let zxdg_output_v1::Event::LogicalSize { width, height } = event
-            && let Some(told) = output.data::<Mutex<Told>>()
-        {
-            told.lock().unwrap_or_else(PoisonError::into_inner).size = Some((width, height));
+        let Some(told) = output.data::<Mutex<Told>>() else {
+            return;
+        };
+        let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+        match event {
+            zxdg_output_v1::Event::LogicalPosition { x, y } => told.position = (x, y),
+            zxdg_output_v1::Event::LogicalSize { width, height } => {
+                told.size = Some((width, height));
+            }
+            _ => {}
         }
     }
 }

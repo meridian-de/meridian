@@ -481,25 +481,31 @@ fn popovers_show_beside_their_views_and_take_presses() {
 
 struct OnOutput {
     output: Option<String>,
+    went: Vec<String>,
 }
 
 impl Component for OnOutput {
-    type Message = ();
+    type Message = String;
 
-    fn update(&mut self, (): ()) {}
+    fn update(&mut self, went: String) {
+        self.went.push(went);
+    }
 
-    fn view(&self, _: &Style) -> Vec<Surface<()>> {
-        vec![layer(
-            "square",
-            LayerOptions {
-                layer: Layer::Overlay,
-                anchor: Anchor::Top | Anchor::Left,
-                output: self.output.clone(),
-                namespace: "on-output".to_owned(),
-                ..LayerOptions::default()
-            },
-            empty().least(40.0, 40.0).fill(RED),
-        )]
+    fn view(&self, _: &Style) -> Vec<Surface<String>> {
+        vec![
+            layer(
+                "square",
+                LayerOptions {
+                    layer: Layer::Overlay,
+                    anchor: Anchor::Top | Anchor::Left,
+                    output: self.output.clone(),
+                    namespace: "on-output".to_owned(),
+                    ..LayerOptions::default()
+                },
+                empty().least(40.0, 40.0).fill(RED),
+            )
+            .on_output(|name| name),
+        ]
     }
 }
 
@@ -518,6 +524,8 @@ fn outputs_are_listed_and_a_surface_goes_on_the_one_named() {
                 .into_iter()
                 .map(|output| Output {
                     name: output.name,
+                    x: output.x,
+                    y: output.y,
                     width: output.width,
                     height: output.height,
                 })
@@ -525,8 +533,9 @@ fn outputs_are_listed_and_a_surface_goes_on_the_one_named() {
             expected.sort_by(|one, other| one.name.cmp(&other.name));
             assert_eq!(listed, expected);
             let second = compositor.outputs()[1].clone();
-            let _app = App::new(&display, |_| OnOutput {
+            let app = App::new(&display, |_| OnOutput {
                 output: Some(second.name.clone()),
+                went: Vec::new(),
             });
             run_until("the square on the second output", || {
                 compositor.layers().iter().any(|layer| {
@@ -534,6 +543,9 @@ fn outputs_are_listed_and_a_surface_goes_on_the_one_named() {
                         && layer.output == second.name
                         && layer.x == second.x
                 })
+            });
+            run_until("told it went on the second output", || {
+                app.with(|square| square.went == [second.name.clone()])
             });
         })
         .unwrap();
