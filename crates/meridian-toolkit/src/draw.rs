@@ -70,10 +70,24 @@ fn curve(spring: Spring) -> Curve {
     }
 }
 
+fn posed(look: &Look, place: Place, zoom: f32) -> (Point, Point) {
+    let scale = look.scale * zoom;
+    let grown = 1.0 - scale;
+    (
+        Point {
+            x: place.x + look.offset.x + grown * place.width / 2.0,
+            y: place.y + look.offset.y + grown * place.height / 2.0,
+        },
+        Point { x: scale, y: scale },
+    )
+}
+
+/// How a view's group comes or goes: from or to transparent, and, zoomed,
+/// so many times its size.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Fade {
-    In(Spring),
-    Out(Spring, u32),
+    In(Spring, Option<f32>),
+    Out(Spring, u32, Option<f32>),
 }
 
 type Slot = Option<(NodeId, NodeData)>;
@@ -201,6 +215,53 @@ impl Drawing<'_> {
         self.animate(slot, Channel::Opacity, target, curve(spring), cookie)
     }
 
+    fn fade_group(
+        &mut self,
+        slot: &mut Slot,
+        group: &mut NodeData,
+        drawn: bool,
+        fade: Fade,
+        zoomed: Option<(Point, Point)>,
+    ) -> bool {
+        let shown = |channel| group.channel(channel).unwrap_or_default();
+        let (translation, scale) = (shown(Channel::Translation), shown(Channel::Scale));
+        let zoomed = zoomed.map(|(translation, scale)| {
+            (
+                [translation.x, translation.y, 0.0, 0.0],
+                [scale.x, scale.y, 0.0, 0.0],
+            )
+        });
+        match fade {
+            Fade::In(spring, _) => {
+                if !drawn {
+                    let mut hidden = group.clone();
+                    hidden.set_channel(Channel::Opacity, [0.0; 4]);
+                    if let Some((translation, scale)) = zoomed {
+                        hidden.set_channel(Channel::Translation, translation);
+                        hidden.set_channel(Channel::Scale, scale);
+                    }
+                    self.send(slot, hidden);
+                }
+                if zoomed.is_some() {
+                    self.animate(slot, Channel::Scale, scale, curve(spring), 0);
+                    self.animate(slot, Channel::Translation, translation, curve(spring), 0);
+                }
+                let opacity = shown(Channel::Opacity)[0];
+                self.fade(slot, opacity, spring, 0)
+            }
+            Fade::Out(spring, cookie, _) => {
+                group.set_channel(Channel::Opacity, [0.0; 4]);
+                if let Some((translation, scale)) = zoomed {
+                    group.set_channel(Channel::Translation, translation);
+                    group.set_channel(Channel::Scale, scale);
+                    self.animate(slot, Channel::Scale, scale, curve(spring), 0);
+                    self.animate(slot, Channel::Translation, translation, curve(spring), 0);
+                }
+                self.fade(slot, 0.0, spring, cookie)
+            }
+        }
+    }
+
     fn destroy(&mut self, id: NodeId) {
         self.edits.push(Edit::Destroy(id));
         self.ids.freed.push(id);
@@ -238,21 +299,15 @@ impl Drawing<'_> {
             width: place.width,
             height: place.height,
         };
-        let grown = 1.0 - look.scale;
+        let (translation, scale) = posed(look, place, 1.0);
         let opacity = if node.handlers.insensitive {
             look.opacity * INSENSITIVE
         } else {
             look.opacity
         };
         let mut group = NodeData::Group(Group {
-            translation: Point {
-                x: place.x + look.offset.x + grown * place.width / 2.0,
-                y: place.y + look.offset.y + grown * place.height / 2.0,
-            },
-            scale: Point {
-                x: look.scale,
-                y: look.scale,
-            },
+            translation,
+            scale,
             filter: look.filter,
             opacity,
             clip: (look.clip || matches!(node.shown, Shown::Scroll(_) | Shown::Entry(_)))
@@ -262,21 +317,15 @@ impl Drawing<'_> {
                 }),
             shadows: look.drop_shadows.clone(),
         });
-        let faded = match fade {
-            None => false,
-            Some(Fade::In(fade)) => {
-                if !drawn {
-                    let mut hidden = group.clone();
-                    hidden.set_channel(Channel::Opacity, [0.0; 4]);
-                    self.send(&mut node.sent.group, hidden);
-                }
-                self.fade(&mut node.sent.group, opacity, fade, 0)
+        let zoomed = match fade {
+            Some(Fade::In(_, zoom) | Fade::Out(_, _, zoom)) => {
+                zoom.map(|zoom| posed(look, place, zoom))
             }
-            Some(Fade::Out(fade, cookie)) => {
-                group.set_channel(Channel::Opacity, [0.0; 4]);
-                self.fade(&mut node.sent.group, 0.0, fade, cookie)
-            }
+            None => None,
         };
+        let faded = fade.is_some_and(|fade| {
+            self.fade_group(&mut node.sent.group, &mut group, drawn, fade, zoomed)
+        });
         if let Some((curve, cookie)) = node.glide.take()
             && let Some(target) = group.channel(Channel::Translation)
         {
@@ -448,13 +497,13 @@ impl Drawing<'_> {
                 // there at once.
                 let fade = crossfade
                     .filter(|_| drawn && (!attached || child.leaving.is_some()))
-                    .map(Fade::In);
+                    .map(|crossfade| Fade::In(crossfade, None));
                 child.leaving = None;
                 ids.push(self.node(child, fade).0);
             } else if let Some(crossfade) = crossfade.filter(|_| attached) {
                 let starting = child.leaving.is_none();
                 let cookie = *child.leaving.get_or_insert_with(|| self.ids.cookie());
-                let (id, faded) = self.node(child, Some(Fade::Out(crossfade, cookie)));
+                let (id, faded) = self.node(child, Some(Fade::Out(crossfade, cookie, None)));
                 if starting && !faded {
                     child.leaving = None;
                 } else {
@@ -502,7 +551,7 @@ impl Drawing<'_> {
             let departing = &mut node.departing[at];
             let starting = departing.cookie.is_none();
             let cookie = *departing.cookie.get_or_insert_with(|| self.ids.cookie());
-            let fade = Fade::Out(departing.spring, cookie);
+            let fade = Fade::Out(departing.spring, cookie, None);
             let (id, faded) = self.node(&mut departing.node, Some(fade));
             if starting && !faded {
                 let gone = node.departing.remove(at);

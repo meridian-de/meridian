@@ -2286,3 +2286,82 @@ fn a_view_carries_its_text_under_its_icon_to_a_view_taking_it() {
         })
         .unwrap();
 }
+
+struct Zooming {
+    up: bool,
+}
+
+impl Component for Zooming {
+    type Message = bool;
+
+    fn update(&mut self, up: bool) {
+        self.up = up;
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<bool>> {
+        if !self.up {
+            return Vec::new();
+        }
+        vec![
+            layer(
+                "zooming",
+                LayerOptions {
+                    layer: Layer::Overlay,
+                    anchor: Anchor::Top | Anchor::Left,
+                    size: (100, 100),
+                    margins: [100, 0, 0, 100],
+                    namespace: "zooming".to_owned(),
+                    ..LayerOptions::default()
+                },
+                empty().fill(RED),
+            )
+            .zooming(Spring::SMOOTH, 0.5),
+        ]
+    }
+}
+
+#[test]
+fn a_zooming_surface_comes_from_its_zoom_and_goes_back_to_it() {
+    let session = Session::builder()
+        .setting("org/gnome/desktop/interface", "enable-animations", "true")
+        .setting("org/meridian/appearance", "animation-speed", "0.25")
+        .start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            // Red has no green, which the screen under it has. By the
+            // square's edge, only the whole square is drawn.
+            let green = || {
+                let shot = compositor.screenshot();
+                (shot.pixel(150, 150)[1], shot.pixel(105, 150)[1])
+            };
+            let (bare, _) = green();
+            let smaller = |seen: &[(u8, u8)]| {
+                seen.iter()
+                    .any(|&(middle, edge)| middle < bare.saturating_sub(0x10) && edge == bare)
+            };
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Zooming { up: true });
+            let mut seen = Vec::new();
+            run_until("zoomed in", || {
+                seen.push(green());
+                seen.last() == Some(&(0, 0))
+            });
+            assert!(smaller(&seen), "never smaller coming: {seen:?}");
+            app.sender().send(false);
+            seen.clear();
+            let layer = || {
+                compositor
+                    .layers()
+                    .into_iter()
+                    .any(|layer| layer.namespace == "zooming")
+            };
+            run_until("zoomed out and gone", || {
+                seen.push(green());
+                !layer()
+            });
+            assert!(smaller(&seen), "never smaller going: {seen:?}");
+        })
+        .unwrap();
+}

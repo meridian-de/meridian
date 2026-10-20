@@ -66,6 +66,7 @@ pub struct Surface<M> {
 struct Fading {
     spring: Spring,
     coming: bool,
+    zoom: Option<f32>,
 }
 
 impl<M> Surface<M> {
@@ -77,6 +78,19 @@ impl<M> Surface<M> {
         self.fading = Some(Fading {
             spring,
             coming: true,
+            zoom: None,
+        });
+        self
+    }
+
+    /// Fading in on `spring` as it first shows, from `zoom` times its size,
+    /// and out to it once no longer described, as [`Surface::fading`].
+    #[must_use]
+    pub fn zooming(mut self, spring: Spring, zoom: f32) -> Self {
+        self.fading = Some(Fading {
+            spring,
+            coming: true,
+            zoom: Some(zoom),
         });
         self
     }
@@ -88,6 +102,7 @@ impl<M> Surface<M> {
         self.fading = Some(Fading {
             spring,
             coming: false,
+            zoom: None,
         });
         self
     }
@@ -838,8 +853,10 @@ impl<M> Shown<M> {
             solid,
         };
         let fade = match (self.fading, self.leaving) {
-            (Some(fading), Some(cookie)) => Some(Fade::Out(fading.spring, cookie)),
-            (Some(fading), None) => fading.coming.then_some(Fade::In(fading.spring)),
+            (Some(fading), Some(cookie)) => Some(Fade::Out(fading.spring, cookie, fading.zoom)),
+            (Some(fading), None) => fading
+                .coming
+                .then_some(Fade::In(fading.spring, fading.zoom)),
             (None, _) => None,
         };
         let faded = self.drawn.draw(
