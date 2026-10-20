@@ -3,8 +3,10 @@
 //! measured as libadwaita measures its own.
 
 use gio::prelude::*;
+use meridian_i18n::gettext;
 use meridian_style::{DIM, Style};
 
+use crate::access::Role;
 use crate::view::{
     Align, Axis, HEADING_FONT, Paint, Sides, View, WindowControl, column, empty, icon, label,
     overlay, row, scroll,
@@ -94,13 +96,20 @@ impl ButtonLayout {
 /// shows that it restores while the window is `maximized`.
 pub fn window_buttons<M: Clone>(buttons: &[WindowButton], maximized: bool, close: &M) -> View<M> {
     row(buttons.iter().map(|&button| {
-        let (name, pressed) = match button {
-            WindowButton::Minimize => ("window-minimize-symbolic", None),
-            WindowButton::Maximize if maximized => ("window-restore-symbolic", None),
-            WindowButton::Maximize => ("window-maximize-symbolic", None),
-            WindowButton::Close => ("window-close-symbolic", Some(close.clone())),
+        let (name, called, pressed) = match button {
+            WindowButton::Minimize => ("window-minimize-symbolic", gettext("Minimize"), None),
+            WindowButton::Maximize if maximized => {
+                ("window-restore-symbolic", gettext("Restore"), None)
+            }
+            WindowButton::Maximize => ("window-maximize-symbolic", gettext("Maximize"), None),
+            WindowButton::Close => (
+                "window-close-symbolic",
+                gettext("Close"),
+                Some(close.clone()),
+            ),
         };
         let shown = overlay([icon(name, WINDOW_BUTTON_ICON).align(Align::Center, Align::Center)])
+            .accessible_name(called)
             .least(WINDOW_BUTTON, WINDOW_BUTTON)
             .radius(WINDOW_BUTTON / 2.0)
             .fill(Paint::Current(0.1))
@@ -172,9 +181,10 @@ pub fn sidebar_item<M>(
     pressed: M,
 ) -> View<M> {
     let shades = style.list_row();
+    let title: String = title.into();
     let item = overlay([row([
         icon(icon_name, SIDEBAR_ICON).align(Align::Center, Align::Center),
-        label(title)
+        label(title.clone())
             .ellipsize()
             .align(Align::Start, Align::Center)
             .expand(true, false),
@@ -190,7 +200,10 @@ pub fn sidebar_item<M>(
     .radius(SIDEBAR_ITEM_RADIUS)
     .hovered_fill(Paint::Current(shades.hover))
     .pressed_fill(Paint::Current(shades.pressed))
-    .on_press(pressed);
+    .on_press(pressed)
+    .role(Role::Tab)
+    .accessible_name(title)
+    .selected(chosen);
     if chosen {
         item.fill(Paint::Current(0.1))
     } else {
@@ -213,6 +226,7 @@ pub fn sidebar<M>(sections: impl IntoIterator<Item = (View<M>, Vec<View<M>>)>) -
             left: SIDEBAR_SIDES,
         }),
     )
+    .role(Role::TabList)
 }
 
 /// A page of `groups` one under another, scrolled when they do not fit,
@@ -239,6 +253,7 @@ pub fn preferences_group<M>(
     content: impl IntoIterator<Item = View<M>>,
 ) -> View<M> {
     let (title, description) = (title.into(), description.into());
+    let said = (title.clone(), description.clone());
     let mut parts = Vec::new();
     if !title.is_empty() || !description.is_empty() || suffix.is_some() {
         let mut titles = Vec::new();
@@ -277,7 +292,11 @@ pub fn preferences_group<M>(
         });
     }
     parts.extend(content);
-    column(parts).spacing(GROUP_SPACING)
+    column(parts)
+        .spacing(GROUP_SPACING)
+        .role(Role::Group)
+        .accessible_name(said.0)
+        .accessible_description(said.1)
 }
 
 #[cfg(test)]

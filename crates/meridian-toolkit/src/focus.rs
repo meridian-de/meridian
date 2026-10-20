@@ -35,6 +35,20 @@ impl Focus {
         self.spaced = None;
     }
 
+    pub(crate) fn focused(&self) -> Option<NodeId> {
+        self.node.filter(|_| self.keyboard)
+    }
+
+    pub(crate) fn has_keyboard(&self) -> bool {
+        self.keyboard
+    }
+
+    pub(crate) fn focus_on(&mut self, id: NodeId) {
+        self.node = Some(id);
+        self.visible = true;
+        self.revealing = true;
+    }
+
     pub(crate) fn pressed<M>(
         &mut self,
         root: &mut Node<M>,
@@ -125,6 +139,15 @@ impl Focus {
         }
         let node =
             focused.and_then(|id| find_mut(root, id, Frame::SURFACE).map(|(node, _)| &*node));
+        if keystroke.pressed
+            && let Some(value) = node
+                .and_then(|node| node.handlers.access.as_ref())
+                .and_then(|access| access.value.as_ref())
+            && let Some(message) = value.keyed(keystroke.keysym)
+        {
+            told.push(message);
+            return None;
+        }
         let pressing = node.and_then(|node| {
             if matches!(node.shown, Shown::Entry(_)) {
                 node.handlers.submit.clone()

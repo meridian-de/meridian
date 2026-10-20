@@ -17,6 +17,7 @@ use meridian_text::Typesetter;
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use crate::{
+    access::{self, Asked, Request},
     carry::Lifted,
     controls,
     display::Display,
@@ -392,6 +393,7 @@ struct Running<C: Component> {
     scheduled: Cell<bool>,
     inbox: Rc<RefCell<Vec<C::Message>>>,
     sender: Sender<C::Message>,
+    asked: async_channel::Sender<(Key, Request)>,
     state: RefCell<State<C>>,
 }
 
@@ -514,6 +516,10 @@ struct Shown<M> {
     told_state: Option<OnState<M>>,
     state: Option<WindowState>,
     told_shortcuts: Option<OnTakenBack<M>>,
+    access: Option<access::Window>,
+    access_keyboard: Option<bool>,
+    access_stale: bool,
+    access_told: Option<(Option<accesskit::NodeId>, access::Origins)>,
     leaving: Option<u32>,
     fading_out: bool,
     left: bool,
@@ -583,6 +589,14 @@ impl<M> Shell<M> {
         })
     }
 
+    fn named(&self) -> (access::Role, String) {
+        match self {
+            Self::Layer { options, .. } => (access::Role::Pane, options.namespace.clone()),
+            Self::Window { options, .. } => (access::Role::Window, options.title.clone()),
+            Self::Lock { .. } | Self::Copy { .. } => (access::Role::Window, String::new()),
+        }
+    }
+
     fn showing(&self) -> &dyn Showing {
         match self {
             Self::Layer { surface, .. } => surface,
@@ -644,6 +658,7 @@ struct Drawn {
     popups: Vec<Popup>,
     closed_by_press: bool,
     reopening: Option<((f32, f32), Vec<NodeId>)>,
+    sent: bool,
 }
 
 struct Popup {
@@ -671,6 +686,16 @@ impl<C: Component + 'static> App<C> {
             };
             let session = Session::open();
             let component = build(sender.clone());
+            let (asked, heard) = async_channel::unbounded();
+            let weak = weak.clone();
+            glib::spawn_future_local(async move {
+                while let Ok((key, request)) = heard.recv().await {
+                    let Some(running) = weak.upgrade() else {
+                        break;
+                    };
+                    running.accessed(key, request);
+                }
+            });
             Running {
                 display: display.clone(),
                 style: Cell::new(Style::new(component.choices(session.choices()))),
@@ -678,6 +703,7 @@ impl<C: Component + 'static> App<C> {
                 session,
                 scheduled: Cell::new(false),
                 inbox,
+                asked,
                 state: RefCell::new(State {
                     component,
                     described: false,
@@ -818,6 +844,7 @@ impl<C: Component + 'static> Running<C> {
             let surfaces = state.component.view(&style);
             describe(
                 &self.display,
+                &self.asked,
                 &mut state.shown,
                 surfaces,
                 &mut state.typesetter,
@@ -844,6 +871,7 @@ impl<C: Component + 'static> Running<C> {
                 moved |= shown.drawn.tell_focus(&mut shown.root, &mut told);
                 shown.root.tell_laid_out(&mut told);
                 told.extend(shown.went_on(&self.display));
+                shown.tell_access();
             }
         }
         leave(&mut state.shown, &mut told);
@@ -886,6 +914,35 @@ impl<C: Component + 'static> Running<C> {
         }
     }
 
+    fn accessed(self: &Rc<Self>, key: Key, request: Request) {
+        if let Request::Act(request) = request {
+            let mut state = self.state.borrow_mut();
+            let Some(shown) = state
+                .shown
+                .iter_mut()
+                .find(|shown| shown.key == key && shown.leaving.is_none())
+            else {
+                return;
+            };
+            match access::act(&shown.root, &request) {
+                Some(Asked::Told(message)) => self.inbox.borrow_mut().push(message),
+                Some(Asked::Focus(id)) => shown.drawn.focus.focus_on(id),
+                None => return,
+            }
+        }
+        // A tree asked for goes to the adapter as the surfaces are drawn.
+        if let Some(shown) = self
+            .state
+            .borrow_mut()
+            .shown
+            .iter_mut()
+            .find(|shown| shown.key == key)
+        {
+            shown.access_stale = true;
+        }
+        schedule(self);
+    }
+
     fn wake_at(self: &Rc<Self>, then: Instant) {
         let weak = glib::thread_guard::ThreadGuard::new(Rc::downgrade(self));
         let wait = then.saturating_duration_since(Instant::now());
@@ -902,11 +959,15 @@ impl<C: Component + 'static> Running<C> {
 
 fn describe<M>(
     display: &Display,
+    asked: &async_channel::Sender<(Key, Request)>,
     shown: &mut Vec<Shown<M>>,
     surfaces: Vec<Surface<M>>,
     typesetter: &mut Typesetter,
     told: &mut Vec<M>,
 ) {
+    for shown in shown.iter_mut() {
+        shown.access_stale = true;
+    }
     let (mut leaving, staying): (Vec<_>, Vec<_>) = std::mem::take(shown)
         .into_iter()
         .partition(|shown| shown.leaving.is_some());
@@ -953,6 +1014,8 @@ fn describe<M>(
             told.push(made(surface.showing().wl_surface().clone()));
         }
         made = true;
+        let access = (!matches!(surface, Shell::Copy { .. }))
+            .then(|| access::Window::new(described.key, asked));
         shown.push(Shown {
             key: described.key,
             surface,
@@ -968,6 +1031,10 @@ fn describe<M>(
             told_state: described.state,
             state: None,
             told_shortcuts: described.shortcuts,
+            access,
+            access_keyboard: None,
+            access_stale: true,
+            access_told: None,
             leaving: None,
             fading_out: false,
             left: false,
@@ -1100,6 +1167,36 @@ fn whole(size: f32) -> u32 {
 }
 
 impl<M> Shown<M> {
+    fn tell_access(&mut self) {
+        let Some(window) = &mut self.access else {
+            return;
+        };
+        let (role, name) = self.surface.named();
+        let mut popups = Vec::new();
+        let mut open = &self.drawn.popups;
+        // A popup takes the keyboard from the surface it opens from.
+        let mut keyboard = self.drawn.focus.has_keyboard();
+        while let Some(popup) = open.last() {
+            popups.push((popup.anchor, popup.drawn.focus.focused()));
+            keyboard |= popup.drawn.focus.has_keyboard();
+            open = &popup.drawn.popups;
+        }
+        let focus = access::focus_of(self.drawn.focus.focused(), popups);
+        let mut origins = Vec::new();
+        popup_origins(&self.drawn.popups, 0, (0.0, 0.0), &mut origins);
+        let sent = self.drawn.take_sent();
+        let told = Some((focus, origins));
+        if std::mem::take(&mut self.access_stale) || sent || told != self.access_told {
+            let root = &self.root;
+            let origins = told.as_ref().map_or(&[][..], |(_, origins)| origins);
+            window.update(|| access::tree(root, (role, &name), focus, origins));
+            self.access_told = told;
+        }
+        if self.access_keyboard.replace(keyboard) != Some(keyboard) {
+            window.focused(keyboard);
+        }
+    }
+
     fn went_on(&mut self, display: &Display) -> Option<M> {
         let tell = self.told_output.as_ref()?;
         let Shell::Layer { surface, .. } = &self.surface else {
@@ -1322,6 +1419,24 @@ impl<M> Shown<M> {
     }
 }
 
+fn popup_origins(
+    popups: &[Popup],
+    space: u32,
+    card: (f32, f32),
+    origins: &mut Vec<(u32, (f32, f32))>,
+) {
+    for popup in popups {
+        let (Some((x, y, _, _)), Some((room, _, _))) = (popup.surface.placed(), popup.shaped)
+        else {
+            continue;
+        };
+        let at = (card.0 + x as f32, card.1 + y as f32);
+        let inner = access::popup_space(space, Some(popup.anchor));
+        origins.push((inner, (at.0 - room.left as f32, at.1 - room.top as f32)));
+        popup_origins(&popup.drawn.popups, inner, at, origins);
+    }
+}
+
 struct Heard<'a, M> {
     now: Instant,
     typesetter: &'a mut Typesetter,
@@ -1527,6 +1642,14 @@ impl Drawn {
         settled
     }
 
+    fn take_sent(&mut self) -> bool {
+        let mut sent = std::mem::take(&mut self.sent);
+        for popup in &mut self.popups {
+            sent |= popup.drawn.take_sent();
+        }
+        sent
+    }
+
     /// Tells the views reading the focus on the surface and its popups,
     /// in `told`, where it went since they were last told: whether it moved
     /// since it was marked.
@@ -1601,6 +1724,7 @@ impl Drawn {
             self.pictures.drawn(display, asking);
             faded
         };
+        self.sent |= !edits.is_empty();
         if !edits.is_empty() || on.surface.pending() {
             on.surface.edit(&edits);
         }

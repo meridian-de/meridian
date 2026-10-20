@@ -156,9 +156,11 @@ impl Bars {
                 }
                 let workspaces = self.shell.wayland.workspaces_on(Some(&spot.output));
                 let output = spot.output.clone();
-                button(dots::view(style, &workspaces), SIDES).on_wheel(move |dx, dy| {
-                    Message::Wheel(output.clone(), if dy == 0.0 { dx } else { dy })
-                })
+                button(dots::view(style, &workspaces), SIDES)
+                    .accessible_name(gettext("Workspaces"))
+                    .on_wheel(move |dx, dy| {
+                        Message::Wheel(output.clone(), if dy == 0.0 { dx } else { dy })
+                    })
             }
             "window" => self.window_view(style, on_glass, spot)?,
             "clock" => self.opening(

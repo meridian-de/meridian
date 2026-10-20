@@ -139,6 +139,7 @@ impl Page for Wifi {
             (true, true) => String::new(),
         };
         let header = switch(style, snapshot.wifi_on)
+            .accessible_name(gettext("Wi-Fi"))
             .sensitive(present)
             .on_press(told(Message::Switch(!snapshot.wifi_on)))
             .align(Align::Center, Align::Center)

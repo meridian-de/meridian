@@ -4,6 +4,7 @@
 use meridian_style::{Style, Tier};
 use xkbcommon::xkb::Keysym;
 
+use crate::access::Role;
 use crate::view::{
     Align, HEADING_FONT, Paint, Side, Sides, View, column, empty, icon, label, overlay, row,
 };
@@ -106,7 +107,12 @@ pub fn menu<M: Clone + 'static>(
     style: &Style,
     sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
 ) -> View<M> {
-    menu_card(style, column(rows(style, None, sections)).arrows())
+    menu_card(
+        style,
+        column(rows(style, None, sections))
+            .arrows()
+            .role(Role::Menu),
+    )
 }
 
 /// A menu shown in the place of the one an item of which opened it, as
@@ -122,9 +128,12 @@ pub fn submenu<M: Clone + 'static>(
     let rows = rows(style, Some(title_row(style, title.into(), back)), sections);
     menu_card(
         style,
-        column(rows).arrows().on_key(move |keystroke| {
-            (keystroke.pressed && keystroke.keysym == Keysym::Left).then(|| left.clone())
-        }),
+        column(rows)
+            .arrows()
+            .role(Role::Menu)
+            .on_key(move |keystroke| {
+                (keystroke.pressed && keystroke.keysym == Keysym::Left).then(|| left.clone())
+            }),
     )
 }
 
@@ -214,6 +223,7 @@ fn item_row<M: Clone + 'static>(style: &Style, item: MenuItem<M>, indented: bool
             .align(Align::Center, Align::Center)
     });
     let key = item.label.clone();
+    let name = item.label.clone();
     let text = label(item.label);
     let text = match item.widest {
         Some(widest) => text.ellipsize().at_most(widest),
@@ -235,7 +245,12 @@ fn item_row<M: Clone + 'static>(style: &Style, item: MenuItem<M>, indented: bool
     )
     .on_press(item.pressed.clone())
     .sensitive(item.sensitive)
+    .accessible_name(name)
     .key(key);
+    let row = match item.check {
+        Some(on) => row.role(Role::MenuItemCheckBox).toggled(on),
+        None => row.role(Role::MenuItem),
+    };
     if !item.opens {
         return row;
     }
@@ -265,6 +280,7 @@ fn title_row<M: Clone + 'static>(style: &Style, title: String, back: M) -> View<
         ]),
     )
     .on_press(back)
+    .role(Role::MenuItem)
     .key(key)
 }
 

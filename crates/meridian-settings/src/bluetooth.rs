@@ -209,6 +209,7 @@ impl Page for Bluetooth {
             ),
         };
         let header = switch(style, snapshot.powered)
+            .accessible_name(gettext("Bluetooth"))
             .sensitive(present)
             .on_press(told(Message::Powered(!snapshot.powered)))
             .align(Align::Center, Align::Center)

@@ -223,6 +223,9 @@ impl Row {
             .on_secondary_press(move |_, _| Message::Secondary(secondary.clone()))
             .on_middle_press(Message::Middle(middle))
             .on_pointer(move |at| Message::Hovered(hovered.clone(), at.is_some()));
+        if !item.name.is_empty() {
+            inner = inner.accessible_name(item.name.clone());
+        }
         if self.drop_target.as_ref() == Some(&item.key) {
             inner = inner
                 .radius(DROP_TARGET_RADIUS)

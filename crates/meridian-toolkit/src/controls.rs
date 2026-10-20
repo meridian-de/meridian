@@ -1,10 +1,13 @@
 //! The desktop's parts and controls in the session's style: what every
 //! component makes its cards and buttons of, so that none paints its own.
 
+use std::rc::Rc;
+
 use meridian_canvas::{Color, Contrast, Point};
 use meridian_motion::Spring;
 use meridian_style::{Card, Scheme, Shadow, Style, Tier};
 
+use crate::access::Role;
 use crate::view::{
     Align, BoxShadow, Glass, HEADING_FONT, Paint, Phase, Sides, View, column, empty, icon, label,
     overlay, stack,
@@ -93,7 +96,9 @@ pub fn radio<M>(style: &Style, chosen: bool) -> View<M> {
         .opacity(if chosen { 1.0 } else { 0.0 })])
     .least(RADIO, RADIO)
     .align(Align::Center, Align::Center)
-    .radius(RADIO / 2.0);
+    .radius(RADIO / 2.0)
+    .role(Role::RadioButton)
+    .toggled(chosen);
     if chosen {
         disc.fill(style.accent.background)
             .foreground(style.accent.foreground)
@@ -111,7 +116,9 @@ pub fn check<M>(style: &Style, checked: bool) -> View<M> {
     let square = overlay([tick])
         .least(RADIO, RADIO)
         .align(Align::Center, Align::Center)
-        .radius(CHECK_RADIUS);
+        .radius(CHECK_RADIUS)
+        .role(Role::CheckBox)
+        .toggled(checked);
     if checked {
         square
             .fill(style.accent.background)
@@ -330,12 +337,28 @@ fn track_and_knob<M: 'static>(
     // The knob's middle goes from one end of the track to the other but
     // for its own width, less how far it reaches past them.
     let ends = SLIDER_SIDES + KNOB / 2.0 - KNOB_PAST;
-    overlay([track, rail]).on_touch(move |touch| {
+    let slid = Rc::new(slid);
+    let set = Rc::clone(&slid);
+    let slider = overlay([track, rail]).on_touch(move |touch| {
         let along = (touch.width - 2.0 * ends).max(f32::EPSILON);
         let value = ((touch.x - ends) / along).clamp(0.0, 1.0);
         let held = matches!(touch.phase, Phase::Down | Phase::Moved);
         Some(slid(value, held))
-    })
+    });
+    adjusted(slider, value, move |share| set(share, false))
+}
+
+fn adjusted<M: 'static>(slider: View<M>, value: f32, set: impl Fn(f32) -> M + 'static) -> View<M> {
+    slider.role(Role::Slider).focusable(true).adjustable(
+        f64::from(value) * 100.0,
+        (0.0, 100.0),
+        5.0,
+        move |percent| {
+            #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
+            let share = (percent / 100.0) as f32;
+            set(share)
+        },
+    )
 }
 
 const KNOB: f32 = 20.0;
@@ -362,7 +385,9 @@ pub fn switch<M>(style: &Style, on: bool) -> View<M> {
     let track = overlay([knob])
         .radius(KNOB / 2.0 + KNOB_INSET)
         .least(2.0 * (KNOB + KNOB_INSET), KNOB + 2.0 * KNOB_INSET)
-        .align(Align::Center, Align::Center);
+        .align(Align::Center, Align::Center)
+        .role(Role::Switch)
+        .toggled(on);
     if on {
         track
             .fill(style.accent.background)

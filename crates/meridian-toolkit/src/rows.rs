@@ -2,9 +2,11 @@
 //! a choice among a few.
 
 use meridian_canvas::Point;
+use meridian_i18n::gettext;
 use meridian_style::{DIM, DISABLED, Scheme, Style, Tier};
 
 use crate::{
+    access::Role,
     controls::switch,
     entry::WIDTH as FIELD_WIDTH,
     view::{
@@ -65,17 +67,27 @@ pub fn action_row<M>(
     suffixes: impl IntoIterator<Item = View<M>>,
     pressed: Option<M>,
 ) -> View<M> {
+    let (title, subtitle) = (title.into(), subtitle.into());
     let mut parts: Vec<View<M>> = prefixes
         .into_iter()
         .map(|prefix| prefix.align(Align::Center, Align::Center))
         .collect();
-    parts.push(titles(title.into(), subtitle.into()));
+    parts.push(titles(title.clone(), subtitle.clone()));
     parts.extend(
         suffixes
             .into_iter()
             .map(|suffix| suffix.align(Align::Center, Align::Center)),
     );
-    line(style, row(parts).spacing(ROW_SPACING), pressed)
+    let pressed_row = pressed.is_some();
+    let line = line(style, row(parts).spacing(ROW_SPACING), pressed);
+    // A row pressed is a button; one that is not holds what is pressed in
+    // it under its title.
+    let line = if pressed_row {
+        line
+    } else {
+        line.role(Role::Group)
+    };
+    line.accessible_name(title).accessible_description(subtitle)
 }
 
 fn titles<M>(title: String, subtitle: String) -> View<M> {
@@ -117,6 +129,8 @@ pub fn entry_row<M>(
     suffixes: impl IntoIterator<Item = View<M>>,
 ) -> View<M> {
     let floated = focused || !empty;
+    let title: String = title.into();
+    let field = field.accessible_name(title.clone());
     let title = label(title)
         .font(if floated { SMALL_FONT } else { DEFAULT_FONT })
         .opacity(DIM)
@@ -157,11 +171,14 @@ pub fn switch_row<M: Clone>(
     on: bool,
     flipped: M,
 ) -> View<M> {
+    let (title, subtitle) = (title.into(), subtitle.into());
     line(
         style,
-        row([titles(title.into(), subtitle.into()), switch(style, on)]).spacing(ROW_SPACING),
+        row([titles(title.clone(), subtitle.clone()), switch(style, on)]).spacing(ROW_SPACING),
         Some(flipped),
     )
+    .accessible_name(title)
+    .accessible_description(subtitle)
 }
 
 /// A row with its `title`, its `subtitle` unless empty, and which of
@@ -184,8 +201,9 @@ pub fn combo_row<M: Clone + 'static>(
     picked: impl Fn(usize) -> M,
     dismissed: M,
 ) -> View<M> {
+    let shown = choices.get(chosen).cloned().unwrap_or_default();
     let mut value = row([
-        label(choices.get(chosen).cloned().unwrap_or_default())
+        label(shown.clone())
             .ellipsize()
             .align(Align::End, Align::Center),
         icon("pan-down-symbolic", 16.0).align(Align::Center, Align::Center),
@@ -212,17 +230,26 @@ pub fn combo_row<M: Clone + 'static>(
             .radius(MENU_ROW_RADIUS)
             .hovered_fill(Paint::Current(style.row_hover()))
             .pressed_fill(Paint::Current(style.list_row().pressed))
-            .on_press(picked(at));
+            .on_press(picked(at))
+            .role(Role::MenuItemRadio)
+            .toggled(at == chosen);
             // The keys go on from the one chosen, as the menu opens.
             if at == chosen { item.autofocus() } else { item }
         }))
-        .arrows();
+        .arrows()
+        .role(Role::Menu);
         value = value
             .popover(Side::Bottom, popover_card(style, menu))
             .on_popover_dismissed(dismissed);
     }
-    let content = row([titles(title.into(), subtitle.into()), value]).spacing(ROW_SPACING);
+    let (title, subtitle) = (title.into(), subtitle.into());
+    let content = row([titles(title.clone(), subtitle.clone()), value]).spacing(ROW_SPACING);
     line(style, content, Some(opened))
+        .role(Role::ComboBox)
+        .accessible_name(title)
+        .accessible_description(subtitle)
+        .accessible_value(shown)
+        .expanded(open)
 }
 
 /// `list` on the card of a menu popped over what opened it.
@@ -253,8 +280,10 @@ pub fn popover_menu<M: 'static>(
         .hovered_fill(Paint::Current(style.row_hover()))
         .pressed_fill(Paint::Current(style.list_row().pressed))
         .on_press(pressed)
+        .role(Role::MenuItem)
     }))
-    .arrows();
+    .arrows()
+    .role(Role::Menu);
     popover_card(style, list)
 }
 
@@ -334,10 +363,13 @@ pub fn search_combo_row<M: Clone + 'static>(
                 .hovered_fill(Paint::Current(style.row_hover()))
                 .pressed_fill(Paint::Current(style.list_row().pressed))
                 .on_press(picked(at))
+                .role(Role::MenuItemRadio)
+                .toggled(Some(at) == chosen)
                 .key(("choice", at)),
             )
         });
-        let list = scroll(Axis::Down, column(items).arrows()).grows_to(SEARCHED_LIST);
+        let list =
+            scroll(Axis::Down, column(items).arrows().role(Role::Menu)).grows_to(SEARCHED_LIST);
         let menu = column([
             search_entry(search, "", searched).key("search"),
             list.key("list"),
@@ -360,8 +392,16 @@ pub fn search_combo_row<M: Clone + 'static>(
         .map(|part| part.align(Align::Center, Align::Center)))
     .spacing(8.0)
     .align(Align::End, Align::Center);
-    let content = row([titles(title.into(), String::new()), value]).spacing(ROW_SPACING);
-    line(style, content, several.then_some(opened))
+    let title: String = title.into();
+    let content = row([titles(title.clone(), String::new()), value]).spacing(ROW_SPACING);
+    let line = line(style, content, several.then_some(opened))
+        .accessible_name(title)
+        .accessible_value(shown.map(|shown| shown.name.clone()).unwrap_or_default());
+    if several {
+        line.role(Role::ComboBox).expanded(open)
+    } else {
+        line.role(Role::Group)
+    }
 }
 
 const SPIN_FIELD: f32 = 48.0;
@@ -436,6 +476,7 @@ pub fn spin_row<M: Clone + 'static>(
     edited: impl Fn(String) -> M + 'static,
     set: impl Fn(f64) -> M + 'static,
 ) -> View<M> {
+    let (title, subtitle) = (title.into(), subtitle.into());
     let typed = text
         .trim()
         .parse::<f64>()
@@ -443,6 +484,8 @@ pub fn spin_row<M: Clone + 'static>(
     let read = set(typed);
     let left = read.clone();
     let field = entry(text)
+        .accessible_name(title.clone())
+        .accessible_description(subtitle.clone())
         .digits()
         .centred()
         .most_across(SPIN_FIELD)
@@ -453,6 +496,7 @@ pub fn spin_row<M: Clone + 'static>(
         .key("field");
     let button = |name: &str, to: f64, can: bool| {
         overlay([icon(name, 16.0).align(Align::Center, Align::Center)])
+            .accessible_name(step_name(name))
             .least(SPIN_BUTTON, SPIN_BUTTON)
             .radius(SPIN_BUTTON / 2.0)
             .fill(Paint::Current(0.1))
@@ -464,7 +508,7 @@ pub fn spin_row<M: Clone + 'static>(
             .key(name.to_owned())
     };
     let content = row([
-        titles(title.into(), subtitle.into()),
+        titles(title, subtitle),
         field,
         button(
             "list-remove-symbolic",
@@ -475,6 +519,14 @@ pub fn spin_row<M: Clone + 'static>(
     ])
     .spacing(SPIN_SPACING);
     line(style, content, None).focus_within()
+}
+
+fn step_name(icon: &str) -> String {
+    if icon == "list-remove-symbolic" {
+        gettext("Decrease")
+    } else {
+        gettext("Increase")
+    }
 }
 
 const SPIN_BUTTON_HEIGHT: f32 = 34.0;
@@ -519,6 +571,7 @@ pub fn spin_button<M: Clone + 'static>(
     };
     let button = |name: &str, to: f64, can: bool| {
         overlay([icon(name, 16.0).align(Align::Center, Align::Center)])
+            .accessible_name(step_name(name))
             .least(SPIN_BUTTON_STEP, 0.0)
             .hovered_fill(Paint::Current(0.05))
             .pressed_fill(Paint::Current(0.15))
@@ -570,9 +623,15 @@ pub fn expander_row<M: Clone>(
 ) -> View<M> {
     let enabled = enable.as_ref().is_none_or(|(on, _)| *on);
     let expanded = expanded && enabled;
+    let title: String = title.into();
     let mut suffixes = Vec::new();
     if let Some((on, flipped)) = enable {
-        suffixes.push(switch(style, on).on_press(flipped).key("enable"));
+        suffixes.push(
+            switch(style, on)
+                .on_press(flipped)
+                .accessible_name(title.clone())
+                .key("enable"),
+        );
     }
     let arrow = icon(
         if expanded {
@@ -596,6 +655,7 @@ pub fn expander_row<M: Clone>(
         suffixes,
         enabled.then_some(toggled),
     )
+    .expanded(expanded)
     .key("header");
     if !expanded {
         return column([header]);
@@ -627,6 +687,7 @@ pub fn search_entry<M: 'static>(
             .align(Align::Center, Align::Center),
         entry(text)
             .placeholder(placeholder)
+            .role(Role::SearchInput)
             .on_input(edited)
             .take_focus("search")
             .autofocus()
@@ -666,6 +727,8 @@ pub fn toggle_group<M: Clone>(
                 .least(TOGGLE, TOGGLE - 2.0 * TOGGLE_PADDING)
                 .radius(TOGGLE_RADIUS - TOGGLE_PADDING)
                 .on_press(pressed)
+                .role(Role::RadioButton)
+                .toggled(chosen == Some(at))
                 .key(("toggle", at));
             let toggle = if tooltip.is_empty() {
                 toggle
@@ -690,6 +753,7 @@ pub fn toggle_group<M: Clone>(
     .radius(TOGGLE_RADIUS)
     .fill(Paint::Current(0.1))
     .align(Align::Center, Align::Center)
+    .role(Role::RadioGroup)
 }
 
 #[cfg(test)]

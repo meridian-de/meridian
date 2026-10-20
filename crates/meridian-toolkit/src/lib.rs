@@ -2,6 +2,7 @@
 //! surfaces, which Meridian renders, animates and composites.
 
 pub mod accelerator;
+mod access;
 mod app;
 mod avatar;
 mod carry;
@@ -29,6 +30,7 @@ mod text_input;
 mod tree;
 mod view;
 
+pub use access::Role;
 pub use app::{App, Component, Sender, Surface, Timer, copy, layer, lock_surface, window};
 pub use avatar::avatar;
 pub use controls::{

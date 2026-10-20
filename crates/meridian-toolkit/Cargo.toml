@@ -9,12 +9,16 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+accesskit.workspace = true
+accesskit_unix.workspace = true
+async-channel.workspace = true
 gio.workspace = true
 glib.workspace = true
 glib-unix.workspace = true
 glycin.workspace = true
 icu_normalizer.workspace = true
 meridian-canvas.workspace = true
+meridian-i18n.workspace = true
 meridian-motion.workspace = true
 meridian-style = { workspace = true, features = ["gio"] }
 meridian-text.workspace = true

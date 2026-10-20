@@ -14,7 +14,10 @@ use meridian_motion::Spring;
 pub use xkbcommon::xkb::Keysym;
 
 pub use crate::entry::Secret;
-use crate::image::Image;
+use crate::{
+    access::{Access, Role, Value},
+    image::Image,
+};
 
 /// Names a view among its siblings, so that it keeps what it is shown
 /// with while they come and go around it.
@@ -688,6 +691,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) cursor: Option<Cursor>,
     pub(crate) moves_window: bool,
     pub(crate) window: Option<WindowControl>,
+    pub(crate) access: Option<Box<Access<M>>>,
 }
 
 impl<M> Default for Handlers<M> {
@@ -726,6 +730,7 @@ impl<M> Default for Handlers<M> {
             cursor: None,
             moves_window: false,
             window: None,
+            access: None,
         }
     }
 }
@@ -1592,6 +1597,96 @@ impl<M> View<M> {
     #[must_use]
     pub fn autofocus(mut self) -> Self {
         self.handlers.autofocus = true;
+        self
+    }
+
+    fn access(&mut self) -> &mut Access<M> {
+        self.handlers.access.get_or_insert_with(Box::default)
+    }
+
+    /// Says what it is to assistive technologies, where its kind and what
+    /// it takes do not.
+    #[must_use]
+    pub fn role(mut self, role: Role) -> Self {
+        self.access().role = Some(role);
+        self
+    }
+
+    /// Names it to assistive technologies, in place of its tooltip or of
+    /// the text in it.
+    #[must_use]
+    pub fn accessible_name(mut self, name: impl Into<String>) -> Self {
+        self.access().name = Some(name.into());
+        self
+    }
+
+    /// Tells assistive technologies more of it than its name.
+    #[must_use]
+    pub fn accessible_description(mut self, description: impl Into<String>) -> Self {
+        let description = description.into();
+        if !description.is_empty() {
+            self.access().description = Some(description);
+        }
+        self
+    }
+
+    /// Leaves it, and what is in it, out of what assistive technologies
+    /// are told, as what only dims what is under it.
+    #[must_use]
+    pub fn hidden_from_access(mut self) -> Self {
+        self.access().hidden = true;
+        self
+    }
+
+    /// Tells assistive technologies what it shows chosen, as a combo row
+    /// does.
+    #[must_use]
+    pub fn accessible_value(mut self, shows: impl Into<String>) -> Self {
+        self.access().shows = Some(shows.into());
+        self
+    }
+
+    /// Tells assistive technologies it is on or off, as a switch or a
+    /// check box is.
+    #[must_use]
+    pub fn toggled(mut self, on: bool) -> Self {
+        self.access().toggled = Some(on);
+        self
+    }
+
+    /// Tells assistive technologies whether what it opens is open.
+    #[must_use]
+    pub fn expanded(mut self, expanded: bool) -> Self {
+        self.access().expanded = Some(expanded);
+        self
+    }
+
+    /// Tells assistive technologies whether it is the one chosen.
+    #[must_use]
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.access().selected = Some(selected);
+        self
+    }
+
+    /// Shows the number `now` between `lower` and `upper`, set in steps of
+    /// `step`: assistive technologies set it, and Left, Right, Up, Down,
+    /// Page Up, Page Down, Home and End move it while it has the focus,
+    /// each telling what `set` makes of the number it goes to.
+    #[must_use]
+    pub fn adjustable(
+        mut self,
+        now: f64,
+        (lower, upper): (f64, f64),
+        step: f64,
+        set: impl Fn(f64) -> M + 'static,
+    ) -> Self {
+        self.access().value = Some(Value {
+            now,
+            lower,
+            upper,
+            step,
+            set: Rc::new(set),
+        });
         self
     }
 

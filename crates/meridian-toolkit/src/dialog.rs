@@ -4,8 +4,10 @@
 //! all but the toast.
 
 use meridian_canvas::Point;
+use meridian_i18n::gettext;
 use meridian_style::{DISABLED, Scheme, Style};
 
+use crate::access::Role;
 use crate::view::{
     Align, BoxShadow, HEADING_FONT, Keysym, Paint, Sides, TITLE_FONT, View, column, empty, entry,
     grid, icon, label, overlay, row,
@@ -61,7 +63,8 @@ pub fn shade<M: Clone>(style: &Style, dismissed: Option<M>) -> View<M> {
     let shade = empty()
         .expand(true, true)
         .fill([0.0, 0.0, 0.024, alpha])
-        .solid();
+        .solid()
+        .hidden_from_access();
     match dismissed {
         Some(dismissed) => shade.on_press(dismissed),
         None => shade,
@@ -94,7 +97,9 @@ pub fn dialog<M: Clone>(
     close: M,
     content: View<M>,
 ) -> View<M> {
+    let title: String = title.into();
     let close = overlay([icon("window-close-symbolic", 16.0).align(Align::Center, Align::Center)])
+        .accessible_name(gettext("Close"))
         .least(CLOSE, CLOSE)
         .radius(CLOSE / 2.0)
         .fill(Paint::Current(0.1))
@@ -108,7 +113,7 @@ pub fn dialog<M: Clone>(
         })
         .key("close");
     let header = overlay([
-        label(title)
+        label(title.clone())
             .font(HEADING_FONT)
             .ellipsize()
             .align(Align::Center, Align::Center)
@@ -128,6 +133,8 @@ pub fn dialog<M: Clone>(
             .least(width, 0.0)
             .most_across(width),
     )
+    .role(Role::Dialog)
+    .accessible_name(title)
 }
 
 /// A dialog titled `title` over `content`, `width` wide, asking for
@@ -168,8 +175,9 @@ pub fn form_dialog<M: Clone>(
             .opacity(DISABLED),
     }
     .key("confirm");
+    let title: String = title.into();
     let header = overlay([
-        label(title)
+        label(title.clone())
             .font(HEADING_FONT)
             .ellipsize()
             .align(Align::Center, Align::Center)
@@ -195,6 +203,8 @@ pub fn form_dialog<M: Clone>(
             .least(width, 0.0)
             .most_across(width),
     )
+    .role(Role::Dialog)
+    .accessible_name(title)
 }
 
 /// An alert: `heading` over `body`, then `extra` if there is some, then
@@ -207,6 +217,7 @@ pub fn alert<M: Clone>(
     answers: Vec<(String, Answer, M)>,
 ) -> View<M> {
     let (heading, body) = (heading.into(), body.into());
+    let said = (heading.clone(), body.clone());
     let mut message = Vec::new();
     if !heading.is_empty() {
         message.push(
@@ -274,12 +285,16 @@ pub fn alert<M: Clone>(
             .least(ALERT_WIDTH, 0.0)
             .most_across(ALERT_WIDTH),
     )
+    .role(Role::AlertDialog)
+    .accessible_name(said.0)
+    .accessible_description(said.1)
 }
 
 /// A toast along the bottom of the window telling `text`, closed by its
 /// button telling `dismissed`.
 pub fn toast<M: Clone>(text: impl Into<String>, dismissed: M) -> View<M> {
     let close = overlay([icon("window-close-symbolic", 16.0).align(Align::Center, Align::Center)])
+        .accessible_name(gettext("Close"))
         .least(28.0, 28.0)
         .radius(14.0)
         .hovered_fill(Paint::Current(0.15))
@@ -377,6 +392,8 @@ pub fn color_chooser<M: Clone + 'static>(
                 .border(1.0, Paint::Current(0.15))
                 .tooltip(hex(color))
                 .on_press(picked(color))
+                .role(Role::RadioButton)
+                .toggled(chosen == Some(color))
                 .cell(column, at, 1, 1)
                 .key(color)
         })
