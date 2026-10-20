@@ -1,203 +1,204 @@
 //! The tool's bars: the one to choose the kind of shot with, and the one
 //! to paint with.
 
-use adw::prelude::*;
-use gtk::{gdk, graphene, gsk};
 use meridian_i18n::gettext;
+use meridian_toolkit::{
+    Align, Paint, Sides, View, empty, entry, icon, label, overlay, row,
+    style::{Style, Tier},
+};
 
 use super::{
     marks::{self, Brush, Size},
-    tool::Mode,
+    tool::{Message, Mode, Tool},
 };
-use crate::painted::Painted;
+use crate::screenshot::Keep;
 
 pub(super) const BAR_SHADOW: i32 = 12;
+const BUTTON: f32 = 32.0;
+const PADDING: f32 = 6.0;
+const HEIGHT: f32 = BUTTON + 2.0 * PADDING;
+const TOOL_SPACING: f32 = 6.0;
+const PAINT_SPACING: f32 = 2.0;
+const LABEL_SIDES: f32 = 14.0;
+const SYMBOL: f32 = 16.0;
+const SEPARATOR_SIDES: f32 = 4.0;
+const SWATCH: f32 = 16.0;
+#[expect(clippy::cast_possible_truncation, reason = "a few pixels")]
+pub(super) const TOOL_BAR_HEIGHT: i32 = (BUTTON + 2.0 * PADDING) as i32 + BAR_SHADOW;
+/// How big the paint bar is, without its shadow's room: its brushes,
+/// colors, sizes, undo and redo, copy and save, and the lines between
+/// them.
+#[expect(clippy::cast_possible_truncation, reason = "a few pixels")]
+pub(super) const PAINT_BAR_SIZE: (i32, i32) = {
+    let buttons = (Brush::ALL.len() + marks::COLORS.len() + Size::ALL.len() + 4) as f32;
+    let separators = 4.0;
+    let gaps = buttons + separators - 1.0;
+    (
+        (2.0 * PADDING
+            + buttons * BUTTON
+            + separators * (1.0 + 2.0 * SEPARATOR_SIDES)
+            + gaps * PAINT_SPACING) as i32,
+        (BUTTON + 2.0 * PADDING) as i32,
+    )
+};
 
-pub(super) struct PaintBar {
-    pub(super) window: gtk::Window,
-    pub(super) bar: gtk::Box,
-    pub(super) brushes: Vec<(Brush, gtk::ToggleButton)>,
-    pub(super) colors: Vec<(gdk::RGBA, gtk::ToggleButton)>,
-    pub(super) sizes: Vec<(Size, gtk::ToggleButton)>,
-    pub(super) undo: gtk::Button,
-    pub(super) redo: gtk::Button,
-    pub(super) copy: gtk::Button,
-    pub(super) save: gtk::Button,
+fn bar(style: &Style, buttons: Vec<View<Message>>, spacing: f32) -> View<Message> {
+    #[expect(clippy::cast_precision_loss, reason = "a few pixels")]
+    let shadow = BAR_SHADOW as f32;
+    overlay([row(buttons).spacing(spacing).margin(Sides::all(PADDING))])
+        .radius(HEIGHT / 2.0)
+        .part(style, Tier::Bar)
+        .align(Align::Center, Align::Start)
+        .margin(Sides {
+            top: 0.0,
+            right: shadow,
+            bottom: shadow,
+            left: shadow,
+        })
 }
 
-pub(super) struct ToolBar {
-    pub(super) bar: gtk::Box,
-    pub(super) photo: gtk::ToggleButton,
-    pub(super) video: gtk::ToggleButton,
-    pub(super) modes: Vec<(Mode, gtk::ToggleButton)>,
-    pub(super) pointer: gtk::ToggleButton,
-    pub(super) system_sound: gtk::ToggleButton,
-    pub(super) microphone: gtk::ToggleButton,
-    pub(super) capture: gtk::Button,
-    pub(super) close: gtk::Button,
+fn button(
+    style: &Style,
+    content: View<Message>,
+    sides: f32,
+    checked: bool,
+    pressed: Message,
+) -> View<Message> {
+    overlay([content
+        .margin(Sides {
+            top: 0.0,
+            right: sides,
+            bottom: 0.0,
+            left: sides,
+        })
+        .align(Align::Center, Align::Center)])
+    .least(BUTTON, BUTTON)
+    .radius(BUTTON / 2.0)
+    .bar_control(style, true, checked)
+    .focusable(false)
+    .on_press(pressed)
 }
 
-impl ToolBar {
-    pub(super) fn show_video(&self, video: bool) {
-        self.pointer.set_visible(!video);
-        self.system_sound.set_visible(video);
-        self.microphone.set_visible(video);
-        if video {
-            self.capture.set_icon_name("media-record-symbolic");
-            self.capture
-                .set_tooltip_text(Some(&gettext("Start Recording")));
-        } else {
-            self.capture.set_icon_name("camera-photo-symbolic");
-            self.capture
-                .set_tooltip_text(Some(&gettext("Take Screenshot")));
-        }
+fn symbol_button(
+    style: &Style,
+    name: &str,
+    tooltip: String,
+    checked: bool,
+    pressed: Message,
+) -> View<Message> {
+    button(style, icon(name, SYMBOL), 0.0, checked, pressed).tooltip(tooltip)
+}
+
+fn separator(sides: f32) -> View<Message> {
+    empty()
+        .least(1.0, 0.0)
+        .fill(Paint::Current(0.15))
+        .margin(Sides {
+            top: 6.0,
+            right: sides,
+            bottom: 6.0,
+            left: sides,
+        })
+}
+
+pub(super) fn tool_bar(style: &Style, tool: &Tool) -> View<Message> {
+    let video = tool.video;
+    let mut buttons = vec![
+        symbol_button(
+            style,
+            "camera-photo-symbolic",
+            gettext("Screenshot"),
+            !video,
+            Message::Video(false),
+        ),
+        symbol_button(
+            style,
+            "camera-video-symbolic",
+            gettext("Screen Recording"),
+            video,
+            Message::Video(true),
+        ),
+        separator(0.0),
+    ];
+    for mode in Mode::ALL {
+        let name = match mode {
+            Mode::Selection => gettext("Selection"),
+            Mode::Window => gettext("Window"),
+            Mode::Screen => gettext("Screen"),
+        };
+        buttons.push(button(
+            style,
+            label(name),
+            LABEL_SIDES,
+            tool.mode == mode,
+            Message::Mode(mode),
+        ));
     }
-}
-
-pub(super) fn tool_bar() -> ToolBar {
-    let bar = gtk::Box::builder()
-        .spacing(6)
-        .halign(gtk::Align::Center)
-        .valign(gtk::Align::Start)
-        .margin_start(BAR_SHADOW)
-        .margin_end(BAR_SHADOW)
-        .margin_bottom(BAR_SHADOW)
-        .css_classes(["screenshot-bar"])
-        .build();
-    let kind = |icon: &str, tooltip: String| {
-        let button = gtk::ToggleButton::builder()
-            .icon_name(icon)
-            .tooltip_text(tooltip)
-            .css_classes(["screenshot-kind"])
-            .build();
-        bar.append(&button);
-        button
+    if video {
+        buttons.push(symbol_button(
+            style,
+            "audio-speakers-symbolic",
+            gettext("Record System Sound"),
+            tool.system_sound,
+            Message::SystemSound,
+        ));
+        buttons.push(symbol_button(
+            style,
+            "audio-input-microphone-symbolic",
+            gettext("Record the Microphone"),
+            tool.microphone,
+            Message::Microphone,
+        ));
+    } else {
+        buttons.push(symbol_button(
+            style,
+            "input-mouse-symbolic",
+            gettext("Show Pointer"),
+            tool.pointer,
+            Message::ShowPointer,
+        ));
+    }
+    let (name, tooltip) = if video {
+        ("media-record-symbolic", gettext("Start Recording"))
+    } else {
+        ("camera-photo-symbolic", gettext("Take Screenshot"))
     };
-    let photo = kind("camera-photo-symbolic", gettext("Screenshot"));
-    let video = kind("camera-video-symbolic", gettext("Screen Recording"));
-    video.set_group(Some(&photo));
-    bar.append(
-        &gtk::Separator::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .margin_top(6)
-            .margin_bottom(6)
-            .build(),
+    // The colors of the bar's, the other way round.
+    let ready = tool.capturable();
+    let (background, foreground) = (style.card.foreground, style.card.background);
+    buttons.push(
+        overlay([icon(name, SYMBOL).align(Align::Center, Align::Center)])
+            .least(BUTTON, BUTTON)
+            .radius(BUTTON / 2.0)
+            .fill(if ready {
+                background
+            } else {
+                [
+                    background[0],
+                    background[1],
+                    background[2],
+                    background[3] * 0.3,
+                ]
+            })
+            .foreground(foreground)
+            .focusable(false)
+            .sensitive(ready)
+            .tooltip(tooltip)
+            .on_press(Message::Take(Keep::Both)),
     );
-    let mut modes = Vec::new();
-    let mut first: Option<gtk::ToggleButton> = None;
-    for (mode, label) in [
-        (Mode::Selection, gettext("Selection")),
-        (Mode::Window, gettext("Window")),
-        (Mode::Screen, gettext("Screen")),
-    ] {
-        let button = gtk::ToggleButton::builder()
-            .label(label)
-            .css_classes(["screenshot-mode"])
-            .build();
-        if let Some(first) = &first {
-            button.set_group(Some(first));
-        } else {
-            first = Some(button.clone());
-        }
-        bar.append(&button);
-        modes.push((mode, button));
-    }
-    let toggle = |icon: &str, tooltip: String| {
-        let button = gtk::ToggleButton::builder()
-            .icon_name(icon)
-            .tooltip_text(tooltip)
-            .css_classes(["screenshot-pointer"])
-            .build();
-        bar.append(&button);
-        button
-    };
-    let pointer = toggle("input-mouse-symbolic", gettext("Show Pointer"));
-    let system_sound = toggle("audio-speakers-symbolic", gettext("Record System Sound"));
-    let microphone = toggle(
-        "audio-input-microphone-symbolic",
-        gettext("Record the Microphone"),
-    );
-    let capture = gtk::Button::builder()
-        .icon_name("camera-photo-symbolic")
-        .tooltip_text(gettext("Take Screenshot"))
-        .css_classes(["screenshot-capture"])
-        .build();
-    let close = gtk::Button::builder()
-        .icon_name("window-close-symbolic")
-        .tooltip_text(gettext("Close"))
-        .css_classes(["screenshot-close"])
-        .build();
-    bar.append(&capture);
-    bar.append(&close);
-    ToolBar {
-        bar,
-        photo,
-        video,
-        modes,
-        pointer,
-        system_sound,
-        microphone,
-        capture,
-        close,
-    }
+    buttons.push(symbol_button(
+        style,
+        "window-close-symbolic",
+        gettext("Close"),
+        false,
+        Message::Close,
+    ));
+    bar(style, buttons, TOOL_SPACING)
 }
 
-pub(super) fn paint_bar() -> PaintBar {
-    let bar = gtk::Box::builder()
-        .spacing(2)
-        .valign(gtk::Align::Start)
-        .margin_start(BAR_SHADOW)
-        .margin_end(BAR_SHADOW)
-        .margin_bottom(BAR_SHADOW)
-        .css_classes(["screenshot-bar", "screenshot-paint"])
-        .build();
-    let separator = || {
-        gtk::Separator::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .margin_start(4)
-            .margin_end(4)
-            .build()
-    };
-    let brushes = brush_buttons(&bar);
-    bar.append(&separator());
-    let colors = color_buttons(&bar);
-    bar.append(&separator());
-    let sizes = size_buttons(&bar);
-    bar.append(&separator());
-    let button = |icon: &str, tooltip: String| {
-        let button = gtk::Button::builder()
-            .icon_name(icon)
-            .tooltip_text(tooltip)
-            .css_classes(["screenshot-action"])
-            .build();
-        bar.append(&button);
-        button
-    };
-    let undo = button("edit-undo-symbolic", gettext("Undo (Ctrl+Z)"));
-    let redo = button("edit-redo-symbolic", gettext("Redo (Ctrl+Shift+Z)"));
-    bar.append(&separator());
-    let copy = button("edit-copy-symbolic", gettext("Copy (Ctrl+C)"));
-    let save = button("document-save-symbolic", gettext("Save (Ctrl+S)"));
-    let window = gtk::Window::builder()
-        .title(gettext("Screenshot Paint Bar"))
-        .css_classes(["screenshot-tool"])
-        .child(&bar)
-        .build();
-    PaintBar {
-        window,
-        bar,
-        brushes,
-        colors,
-        sizes,
-        undo,
-        redo,
-        copy,
-        save,
-    }
-}
-
-fn brush_buttons(bar: &gtk::Box) -> Vec<(Brush, gtk::ToggleButton)> {
-    Brush::ALL
+pub(super) fn paint_bar(style: &Style, tool: &Tool) -> View<Message> {
+    let foreground = style.card.foreground;
+    let mut buttons: Vec<View<Message>> = Brush::ALL
         .into_iter()
         .map(|brush| {
             let (name, key) = match brush {
@@ -209,77 +210,91 @@ fn brush_buttons(bar: &gtk::Box) -> Vec<(Brush, gtk::ToggleButton)> {
                 Brush::Redact => (gettext("Hide"), "R"),
                 Brush::Step => (gettext("Numbered Step"), "N"),
             };
-            let button = gtk::ToggleButton::builder()
-                .child(&marks::icon(brush))
-                .tooltip_text(format!("{name} ({key})"))
-                .build();
-            bar.append(&button);
-            (brush, button)
+            button(
+                style,
+                marks::icon(brush, foreground),
+                0.0,
+                tool.brush == Some(brush),
+                Message::Brush(brush),
+            )
+            .tooltip(format!("{name} ({key})"))
         })
-        .collect()
-}
-
-fn color_buttons(bar: &gtk::Box) -> Vec<(gdk::RGBA, gtk::ToggleButton)> {
-    let mut colors: Vec<(gdk::RGBA, gtk::ToggleButton)> = Vec::new();
-    for (name, spec) in marks::COLORS {
-        let swatch = gtk::Box::builder()
-            .width_request(16)
-            .height_request(16)
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .css_classes([
-                "screenshot-swatch",
-                &format!("screenshot-{}", name.to_lowercase()),
-            ])
-            .build();
-        let button = gtk::ToggleButton::builder()
-            .child(&swatch)
-            .tooltip_text(gettext(name))
-            .active(colors.is_empty())
-            .build();
-        if let Some((_, first)) = colors.first() {
-            button.set_group(Some(first));
-        }
-        bar.append(&button);
-        colors.push((marks::color(spec), button));
+        .collect();
+    buttons.push(separator(SEPARATOR_SIDES));
+    for (index, (name, color)) in marks::COLORS.into_iter().enumerate() {
+        let swatch = empty()
+            .least(SWATCH, SWATCH)
+            .radius(SWATCH / 2.0)
+            .fill(color)
+            .border(1.0, [foreground[0], foreground[1], foreground[2], 0.3]);
+        buttons.push(
+            button(
+                style,
+                swatch,
+                0.0,
+                tool.color == index,
+                Message::Color(index),
+            )
+            .tooltip(gettext(name)),
+        );
     }
-    colors
-}
-
-fn size_buttons(bar: &gtk::Box) -> Vec<(Size, gtk::ToggleButton)> {
-    let mut sizes: Vec<(Size, gtk::ToggleButton)> = Vec::new();
+    buttons.push(separator(SEPARATOR_SIDES));
     for size in Size::ALL {
-        let dot = Painted::new(move |dot, snapshot, width, height| {
-            let radius = size.dot() / 2.0;
-            let circle = gsk::RoundedRect::from_rect(
-                graphene::Rect::new(
-                    width / 2.0 - radius,
-                    height / 2.0 - radius,
-                    radius * 2.0,
-                    radius * 2.0,
-                ),
-                radius,
-            );
-            snapshot.push_rounded_clip(&circle);
-            snapshot.append_color(&dot.color(), circle.bounds());
-            snapshot.pop();
-        });
-        dot.set_size_request(16, 16);
         let name = match size {
             Size::Small => gettext("Thin"),
             Size::Medium => gettext("Medium"),
             Size::Large => gettext("Thick"),
         };
-        let button = gtk::ToggleButton::builder()
-            .child(&dot)
-            .tooltip_text(name)
-            .active(size == Size::Medium)
-            .build();
-        if let Some((_, first)) = sizes.first() {
-            button.set_group(Some(first));
-        }
-        bar.append(&button);
-        sizes.push((size, button));
+        let dot = empty()
+            .least(size.dot(), size.dot())
+            .radius(size.dot() / 2.0)
+            .fill(Paint::Current(1.0));
+        buttons.push(button(style, dot, 0.0, tool.size == size, Message::Size(size)).tooltip(name));
     }
-    sizes
+    buttons.push(separator(SEPARATOR_SIDES));
+    let ready = tool.capturable();
+    let action = |name: &str, tooltip: String, sensitive: bool, pressed: Message| {
+        let shown = button(style, icon(name, SYMBOL), 0.0, false, pressed)
+            .tooltip(tooltip)
+            .sensitive(sensitive);
+        if sensitive { shown } else { shown.opacity(0.4) }
+    };
+    buttons.extend([
+        action(
+            "edit-undo-symbolic",
+            gettext("Undo (Ctrl+Z)"),
+            tool.undoable(),
+            Message::Undo,
+        ),
+        action(
+            "edit-redo-symbolic",
+            gettext("Redo (Ctrl+Shift+Z)"),
+            tool.redoable(),
+            Message::Redo,
+        ),
+        separator(SEPARATOR_SIDES),
+        action(
+            "edit-copy-symbolic",
+            gettext("Copy (Ctrl+C)"),
+            ready,
+            Message::Take(Keep::Copy),
+        ),
+        action(
+            "document-save-symbolic",
+            gettext("Save (Ctrl+S)"),
+            ready,
+            Message::Take(Keep::Save),
+        ),
+    ]);
+    bar(style, buttons, PAINT_SPACING).align(Align::Start, Align::Start)
+}
+
+pub(super) fn text_field(text: &str) -> View<Message> {
+    overlay([entry(text)
+        .placeholder(gettext("Text"))
+        .on_input(Message::Typed)
+        .on_submit(Message::Write)
+        .take_focus(0)
+        .least(180.0, 0.0)])
+    .margin(Sides::all(PADDING))
 }

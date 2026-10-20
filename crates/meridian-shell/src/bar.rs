@@ -392,6 +392,14 @@ impl Bars {
             placed.insert(output.name.clone(), shown);
         }
         self.placed = placed;
+        #[expect(clippy::cast_possible_truncation, reason = "the height of a bar")]
+        let height = self.look().height() as i32;
+        self.shell.screenshots.bars_show(
+            self.outputs
+                .iter()
+                .map(|output| (output.name.clone(), height))
+                .collect(),
+        );
         let instances: Vec<String> = self
             .placed
             .values()

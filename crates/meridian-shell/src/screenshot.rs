@@ -14,31 +14,31 @@ mod tool;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
+    future::Future,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::atomic::{AtomicU32, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
 };
 
 use adw::prelude::*;
-use gtk::{gdk, graphene, gsk};
-use wayland_client::protocol::wl_output::Transform;
+use meridian_toolkit::{App, Output, Pixels, Sender};
 
 pub use self::recording::Following;
 use self::{
-    recording::{Recording, Source},
-    tool::{Mode, Tool},
+    recording::Recording,
+    tool::{Message, Mode, Shots},
 };
 use crate::{
     apps,
     motion::{self, settings_if_installed},
     session, sounds,
-    wayland::Wayland,
+    wayland::{self, Wayland},
 };
-use meridian_capture::{CaptureError, Picture};
-use meridian_glass::Glass;
 use meridian_i18n::{gettext, gettext_f};
 
-const STYLE: &str = include_str!("screenshot/screenshot.css");
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 const FILE_MANAGER: &str = "org.freedesktop.FileManager1";
@@ -80,11 +80,10 @@ type Selections = HashMap<String, (i32, i32, i32, i32)>;
 
 pub struct Screenshots {
     wayland: Rc<Wayland>,
-    glass: Rc<Glass>,
     application: adw::Application,
     settings: Option<gio::Settings>,
-    tool: RefCell<Option<Rc<Tool>>>,
-    opening: Cell<bool>,
+    shots: RefCell<Option<App<Shots>>>,
+    sender: RefCell<Option<Sender<Message>>>,
     told: RefCell<HashMap<u32, PathBuf>>,
     heard: RefCell<Option<gio::SignalSubscription>>,
     recording: RefCell<Option<Recording>>,
@@ -92,6 +91,7 @@ pub struct Screenshots {
     recording_followers: RefCell<Vec<(u64, Follower)>>,
     next_follower: Cell<u64>,
     dock_reach: RefCell<Option<(String, i32)>>,
+    bars: RefCell<HashMap<String, i32>>,
 }
 
 type Follower = Rc<dyn Fn(bool)>;
@@ -103,27 +103,38 @@ impl Screenshots {
         self.dock_reach.replace(reach);
     }
 
-    fn dock_top(&self, monitor: &gdk::Monitor) -> Option<i32> {
-        let connector = monitor.connector()?;
+    /// The bars along the tops of the displays are as tall as `bars` says,
+    /// by the displays' names.
+    pub fn bars_show(&self, bars: HashMap<String, i32>) {
+        self.bars.replace(bars);
+    }
+
+    fn dock_top(&self, output: &Output) -> Option<i32> {
         let reach = self.dock_reach.borrow();
         let (on, reach) = reach.as_ref()?;
-        (*on == connector).then(|| monitor.geometry().height() - reach)
+        (*on == output.name).then(|| output.height - reach)
+    }
+
+    fn bar_height(&self, output: &str) -> i32 {
+        self.bars.borrow().get(output).copied().unwrap_or(0)
+    }
+
+    fn windows(&self) -> Vec<wayland::Window> {
+        self.wayland.windows()
     }
 
     pub fn new(
+        display: &meridian_toolkit::Display,
         wayland: &Rc<Wayland>,
-        glass: &Rc<Glass>,
         application: &adw::Application,
     ) -> Rc<Self> {
-        motion::add_timed_style(STYLE);
         let screenshots = Rc::new(Self {
             wayland: Rc::clone(wayland),
-            glass: Rc::clone(glass),
             application: application.clone(),
             settings: settings_if_installed("org.meridian.behaviour")
                 .filter(|settings| motion::has_key(settings, FOLDER)),
-            tool: RefCell::default(),
-            opening: Cell::new(false),
+            shots: RefCell::default(),
+            sender: RefCell::default(),
             told: RefCell::default(),
             heard: RefCell::default(),
             recording: RefCell::default(),
@@ -131,116 +142,52 @@ impl Screenshots {
             recording_followers: RefCell::default(),
             next_follower: Cell::new(0),
             dock_reach: RefCell::default(),
+            bars: RefCell::default(),
         });
-        let action = gio::SimpleAction::new(ACTION, None);
         let weak = Rc::downgrade(&screenshots);
-        action.connect_activate(move |_, _| {
-            if let Some(screenshots) = weak.upgrade() {
-                screenshots.open(None);
-            }
-        });
-        application.add_action(&action);
-        for (name, window) in [(SCREEN_ACTION, false), (WINDOW_ACTION, true)] {
+        let shots = App::new(display, |sender| Shots::new(weak, display, sender));
+        screenshots.sender.replace(Some(shots.sender()));
+        screenshots.shots.replace(Some(shots));
+        for (name, message) in [
+            (ACTION, Message::Open(None)),
+            (SCREEN_ACTION, Message::Shoot { window: false }),
+            (WINDOW_ACTION, Message::Shoot { window: true }),
+            (RECORD_ACTION, Message::RecordScreen),
+        ] {
             let action = gio::SimpleAction::new(name, None);
             let weak = Rc::downgrade(&screenshots);
             action.connect_activate(move |_, _| {
                 if let Some(screenshots) = weak.upgrade() {
-                    screenshots.shoot(window);
+                    screenshots.tell(message.clone());
                 }
             });
             application.add_action(&action);
         }
-        let action = gio::SimpleAction::new(RECORD_ACTION, None);
-        let weak = Rc::downgrade(&screenshots);
-        action.connect_activate(move |_, _| {
-            if let Some(screenshots) = weak.upgrade() {
-                screenshots.record_screen();
-            }
-        });
-        application.add_action(&action);
         screenshots
     }
 
-    fn record_screen(self: &Rc<Self>) {
-        if self.recording() {
-            self.stop_recording();
-            return;
+    fn tell(&self, message: Message) {
+        if let Some(sender) = self.sender.borrow().as_ref() {
+            sender.send(message);
         }
-        if self.tool.borrow().is_some() || self.opening.get() {
-            return;
-        }
-        let (weak, wayland) = (Rc::downgrade(self), Rc::clone(&self.wayland));
-        glib::spawn_future_local(async move {
-            let connector = match session::pointer_output().await {
-                Ok(connector) => connector,
-                Err(error) => {
-                    tracing::warn!("no recording: {error}");
-                    return;
-                }
-            };
-            let picture = wayland.picture_output(&connector, true);
-            let thumbnail = match picture {
-                Some(picture) => picture.await.ok().map(upright).and_then(|picture| {
-                    let whole = graphene::Rect::new(
-                        0.0,
-                        0.0,
-                        picture.width() as f32,
-                        picture.height() as f32,
-                    );
-                    thumbnail(&picture, whole)
-                }),
-                None => None,
-            };
-            if let Some(screenshots) = weak.upgrade() {
-                let source = Source::Display {
-                    connector,
-                    area: None,
-                };
-                screenshots.record(source, thumbnail);
-            }
-        });
     }
 
-    fn shoot(self: &Rc<Self>, window: bool) {
-        if self.tool.borrow().is_some() || self.opening.get() {
-            return;
-        }
-        if window {
-            // The window in use as the compositor told it before the action,
-            // which comes over the bus, and where it is: what was told by
-            // then may have had the shell ask that only now.
-            let (weak, wayland) = (Rc::downgrade(self), Rc::clone(&self.wayland));
-            glib::spawn_future_local(async move {
-                wayland.caught_up().await;
-                wayland.caught_up().await;
-                let Some(screenshots) = weak.upgrade() else {
-                    return;
-                };
-                let focused = screenshots
-                    .wayland
-                    .windows()
-                    .into_iter()
-                    .find(|window| window.activated && !window.minimized)
-                    .and_then(|window| window.frame);
-                if let Some(frame) = focused {
-                    screenshots
-                        .keep_window((frame.x + frame.width / 2, frame.y + frame.height / 2));
-                }
-            });
-            return;
-        }
-        let pointer = self.shows_pointer();
+    fn shoot_window(self: &Rc<Self>) {
         let (weak, wayland) = (Rc::downgrade(self), Rc::clone(&self.wayland));
         glib::spawn_future_local(async move {
-            let shot = match picture_display(&wayland, pointer).await {
-                Ok(shot) => shot,
-                Err(error) => {
-                    tracing::warn!("no screenshot: {error}");
-                    return;
-                }
+            wayland.caught_up().await;
+            wayland.caught_up().await;
+            let Some(screenshots) = weak.upgrade() else {
+                return;
             };
-            if let Some(screenshots) = weak.upgrade() {
-                screenshots.keep(&shot, Keep::Both);
+            let focused = screenshots
+                .wayland
+                .windows()
+                .into_iter()
+                .find(|window| window.activated && !window.minimized)
+                .and_then(|window| window.frame);
+            if let Some(frame) = focused {
+                screenshots.keep_window((frame.x + frame.width / 2, frame.y + frame.height / 2));
             }
         });
     }
@@ -262,21 +209,24 @@ impl Screenshots {
         });
     }
 
-    async fn picture_window(
+    fn picture_window(
         &self,
         point: (i32, i32),
-    ) -> Result<(Written, gdk::Texture, [i32; 4]), ShotError> {
-        let (written, frame) = picture_window(point, &self.folder(), self.small()).await?;
-        let png = written.png.clone();
-        let texture = gio::spawn_blocking(move || gdk::Texture::from_bytes(&png))
-            .await
-            .map_err(|_| ShotError::Lost(written.part.display().to_string()))?;
-        match texture {
-            Ok(texture) => Ok((written, texture, frame)),
-            Err(error) => {
-                let shown = written.part.display().to_string();
-                written.discard();
-                Err(ShotError::Unreadable { shown, error })
+    ) -> impl Future<Output = Result<(Written, Pixels, [i32; 4]), ShotError>> + use<> {
+        let (folder, small) = (self.folder(), self.small());
+        async move {
+            let (written, frame) = picture_window(point, &folder, small).await?;
+            let png = written.png.clone();
+            let shown = written.part.display().to_string();
+            let decoded = gio::spawn_blocking(move || decode(&png))
+                .await
+                .map_err(|_| ShotError::Lost(shown.clone()))?;
+            match decoded {
+                Ok(pixels) => Ok((written, pixels, frame)),
+                Err(error) => {
+                    written.discard();
+                    Err(ShotError::Unreadable { shown, error })
+                }
             }
         }
     }
@@ -330,33 +280,8 @@ impl Screenshots {
 
     /// Opens the tool over every display, its bar on the one with
     /// `connector` or on the one the pointer is on.
-    pub fn open(self: &Rc<Self>, connector: Option<String>) {
-        if self.tool.borrow().is_some() || self.opening.replace(true) {
-            return;
-        }
-        let (weak, wayland) = (Rc::downgrade(self), Rc::clone(&self.wayland));
-        glib::spawn_future_local(async move {
-            let frozen = freeze(&wayland, connector).await;
-            let Some(screenshots) = weak.upgrade() else {
-                return;
-            };
-            screenshots.opening.set(false);
-            match frozen {
-                Ok((connector, frozen)) => {
-                    let tool = Tool::new(&screenshots, &connector, frozen);
-                    screenshots.tool.replace(tool);
-                }
-                Err(error) => {
-                    tracing::warn!("no screenshot: {error}");
-                }
-            }
-        });
-    }
-
-    fn close_tool(&self) {
-        if let Some(tool) = self.tool.take() {
-            tool.close();
-        }
+    pub fn open(&self, connector: Option<String>) {
+        self.tell(Message::Open(connector));
     }
 
     fn folder(&self) -> PathBuf {
@@ -379,12 +304,11 @@ impl Screenshots {
         .unwrap_or(false)
     }
 
-    fn keep(self: &Rc<Self>, shot: &gdk::Texture, keep: Keep) {
+    fn keep(self: &Rc<Self>, shot: Pixels, keep: Keep) {
         sounds::play("screen-capture");
-        let pixels = Pixels::of(shot);
         let (weak, folder, small) = (Rc::downgrade(self), self.folder(), self.small());
         glib::spawn_future_local(async move {
-            let png = match encode(pixels, small).await {
+            let png = match encode(shot, small).await {
                 Ok(png) => png,
                 Err(error) => {
                     tracing::warn!("{error}");
@@ -404,7 +328,9 @@ impl Screenshots {
                 Err(error) => Err(error),
             };
             match (path, weak.upgrade()) {
-                (Ok(path), Some(screenshots)) => screenshots.tell(path, keep.copies()).await,
+                (Ok(path), Some(screenshots)) => {
+                    screenshots.tell_shot(path, keep.copies()).await;
+                }
                 (Err(error), _) => tracing::warn!("{error}"),
                 (Ok(_), None) => {}
             }
@@ -428,37 +354,25 @@ impl Screenshots {
             return;
         }
         match written.put_away().await {
-            Ok(path) => self.tell(path, keep.copies()).await,
+            Ok(path) => self.tell_shot(path, keep.copies()).await,
             Err(error) => tracing::warn!("{error}"),
         }
     }
 
-    fn copy(&self, png: &glib::Bytes) {
-        if !self.wayland.copy_png(png)
-            && let Some(display) = gdk::Display::default()
-        {
-            display
-                .clipboard()
-                .set_content(Some(&gdk::ContentProvider::for_bytes("image/png", png)))
-                .unwrap_or_else(|error| tracing::warn!("a screenshot was not copied: {error}"));
+    fn copy(&self, png: &[u8]) {
+        if !self.wayland.copy_png(png) {
+            tracing::warn!("a screenshot was not copied: the compositor has no data control");
         }
     }
 
     fn copy_file(&self, path: &Path) {
         let file = gio::File::for_path(path);
-        if !self.wayland.copy_uri(&file.uri())
-            && let Some(display) = gdk::Display::default()
-        {
-            display
-                .clipboard()
-                .set_content(Some(&gdk::ContentProvider::for_value(
-                    &gdk::FileList::from_array(&[file]).to_value(),
-                )))
-                .unwrap_or_else(|error| tracing::warn!("a recording was not copied: {error}"));
+        if !self.wayland.copy_uri(&file.uri()) {
+            tracing::warn!("a recording was not copied: the compositor has no data control");
         }
     }
 
-    async fn tell(self: &Rc<Self>, path: PathBuf, copied: bool) {
+    async fn tell_shot(self: &Rc<Self>, path: PathBuf, copied: bool) {
         let picture = gio::File::for_path(&path).uri().to_variant();
         let summary = gettext("Screenshot Taken");
         let hints = vec![("image-path", picture)];
@@ -581,7 +495,7 @@ impl Screenshots {
             show_in_files(uri.to_string());
             return;
         }
-        let context = gdk::Display::default().map(|display| apps::launch_context(&display));
+        let context = gtk::gdk::Display::default().map(|display| apps::launch_context(&display));
         if let Err(error) = gio::AppInfo::launch_default_for_uri(&uri, context.as_ref()) {
             tracing::warn!("nothing opens {uri}: {error}");
         }
@@ -624,25 +538,10 @@ fn show_in_files(uri: String) {
     });
 }
 
-struct Frozen {
-    bare: gdk::Texture,
-    pointed: gdk::Texture,
-}
-
-impl Frozen {
-    fn picture(&self, pointer: bool) -> &gdk::Texture {
-        if pointer { &self.pointed } else { &self.bare }
-    }
-}
-
 #[derive(Debug, thiserror::Error)]
 enum ShotError {
     #[error(transparent)]
     Ask(#[from] session::AskError),
-    #[error(transparent)]
-    Picture(#[from] CaptureError),
-    #[error("the display has no output")]
-    NoOutput,
     #[error("the compositor gives no pictures of displays")]
     NoPictures,
     #[error("no display could be pictured")]
@@ -656,121 +555,27 @@ enum ShotError {
         source: std::io::Error,
     },
     #[error("{shown} cannot be read: {error}")]
-    Unreadable { shown: String, error: glib::Error },
+    Unreadable {
+        shown: String,
+        error: png::DecodingError,
+    },
     #[error("meridian-recorder cannot be run: {0}")]
     Unrecorded(String),
 }
 
-async fn freeze(
-    wayland: &Wayland,
-    connector: Option<String>,
-) -> Result<(String, Vec<(gdk::Monitor, Frozen)>), ShotError> {
-    let connector = match connector {
-        Some(connector) => connector,
-        None => session::pointer_output().await?,
-    };
-    let monitors: Vec<gdk::Monitor> = gdk::Display::default()
-        .map(|display| display.monitors())
-        .iter()
-        .flat_map(|monitors| monitors.iter::<gdk::Monitor>().flatten())
-        .collect();
-    let pictured = futures_util::future::join_all(monitors.into_iter().map(|monitor| async move {
-        let frozen = freeze_one(wayland, &monitor).await;
-        (monitor, frozen)
-    }))
-    .await;
-    let frozen: Vec<(gdk::Monitor, Frozen)> = pictured
-        .into_iter()
-        .filter_map(|(monitor, frozen)| match frozen {
-            Ok(frozen) => Some((monitor, frozen)),
-            Err(error) => {
-                tracing::warn!("{:?} not pictured: {error}", monitor.connector());
-                None
-            }
-        })
-        .collect();
-    if frozen.is_empty() {
-        return Err(ShotError::Unpictured);
-    }
-    Ok((connector, frozen))
-}
-
-async fn freeze_one(wayland: &Wayland, monitor: &gdk::Monitor) -> Result<Frozen, ShotError> {
-    let connector = monitor.connector().ok_or(ShotError::NoOutput)?;
-    let [bare, pointed] = [false, true].map(|pointer| wayland.picture_output(&connector, pointer));
-    let (Some(bare), Some(pointed)) = (bare, pointed) else {
-        return Err(ShotError::NoPictures);
-    };
-    let (bare, pointed) = futures_util::future::join(bare, pointed).await;
-    Ok(Frozen {
-        bare: upright(bare?),
-        pointed: upright(pointed?),
-    })
-}
-
-fn upright(picture: Picture) -> gdk::Texture {
-    if picture.transform == Transform::Normal {
-        return picture.texture;
-    }
-    let (width, height) = picture.upright_size();
-    let snapshot = gtk::Snapshot::new();
-    picture.draw_upright(&snapshot);
-    let renderer = gsk::GLRenderer::new();
-    let turned = snapshot.to_node().filter(|_| {
-        gdk::Display::default()
-            .is_some_and(|display| renderer.realize_for_display(&display).is_ok())
-    });
-    let Some(node) = turned else {
-        tracing::warn!("a turned display is pictured as the compositor drew it");
-        return picture.texture;
-    };
-    let texture =
-        renderer.render_texture(&node, Some(&graphene::Rect::new(0.0, 0.0, width, height)));
-    renderer.unrealize();
-    texture
-}
-
-fn thumbnail(picture: &gdk::Texture, cut: graphene::Rect) -> Option<glib::Variant> {
-    const LONGEST: f32 = 360.0;
-    let scale = (LONGEST / cut.width().max(cut.height()).max(1.0)).min(1.0);
-    let (width, height) = (
-        (cut.width() * scale).round().max(1.0),
-        (cut.height() * scale).round().max(1.0),
-    );
-    let snapshot = gtk::Snapshot::new();
-    snapshot.scale(scale, scale);
-    snapshot.translate(&graphene::Point::new(-cut.x(), -cut.y()));
-    snapshot.append_texture(
-        picture,
-        &graphene::Rect::new(0.0, 0.0, picture.width() as f32, picture.height() as f32),
-    );
-    let node = snapshot.to_node()?;
-    let renderer = gsk::GLRenderer::new();
-    let display = gdk::Display::default()?;
-    renderer.realize_for_display(&display).ok()?;
-    let small = renderer.render_texture(&node, Some(&graphene::Rect::new(0.0, 0.0, width, height)));
-    renderer.unrealize();
-    let pixels = Pixels::of(&small);
+fn thumbnail(pixels: &Pixels) -> Option<glib::Variant> {
     Some(
         (
-            small.width(),
-            small.height(),
-            i32::try_from(pixels.stride).ok()?,
+            i32::try_from(pixels.width).ok()?,
+            i32::try_from(pixels.height).ok()?,
+            i32::try_from(pixels.width * 4).ok()?,
             true,
             8_i32,
             4_i32,
-            pixels.bytes.to_vec(),
+            rgba(pixels),
         )
             .to_variant(),
     )
-}
-
-async fn picture_display(wayland: &Wayland, pointer: bool) -> Result<gdk::Texture, ShotError> {
-    let connector = session::pointer_output().await?;
-    let picture = wayland
-        .picture_output(&connector, pointer)
-        .ok_or(ShotError::NoPictures)?;
-    Ok(upright(picture.await?))
 }
 
 async fn picture_window(
@@ -804,62 +609,98 @@ async fn picture_window(
             source,
         })?;
     let written = Written {
-        png: glib::Bytes::from_owned(png),
+        png: Arc::from(png),
         part,
     };
     Ok((written, frame))
 }
 
-struct Pixels {
-    bytes: glib::Bytes,
-    stride: usize,
-    width: u32,
-    height: u32,
-}
-
-impl Pixels {
-    fn of(shot: &gdk::Texture) -> Self {
-        let mut downloader = gdk::TextureDownloader::new(shot);
-        downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
-        let (bytes, stride) = downloader.download_bytes();
-        Self {
-            bytes,
-            stride,
-            width: shot.width().unsigned_abs(),
-            height: shot.height().unsigned_abs(),
+fn decode(png: &[u8]) -> Result<Pixels, png::DecodingError> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info()?;
+    let mut bytes = vec![0; reader.output_buffer_size().unwrap_or(0)];
+    let frame = reader.next_frame(&mut bytes)?;
+    let (width, height) = (frame.width, frame.height);
+    let channels = frame.color_type.samples();
+    let row = frame.line_size;
+    let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+    for line in bytes.chunks(row).take(height as usize) {
+        for pixel in line.chunks(channels).take(width as usize) {
+            let (red, green, blue, alpha) = match *pixel {
+                [grey] => (grey, grey, grey, 0xFF),
+                [grey, alpha] => (grey, grey, grey, alpha),
+                [red, green, blue] => (red, green, blue, 0xFF),
+                [red, green, blue, alpha, ..] => (red, green, blue, alpha),
+                _ => (0, 0, 0, 0),
+            };
+            let premultiplied = |channel: u8| {
+                u8::try_from((u16::from(channel) * u16::from(alpha) + 127) / 255).unwrap_or(0xFF)
+            };
+            pixels.extend(
+                u32::from_be_bytes([
+                    alpha,
+                    premultiplied(red),
+                    premultiplied(green),
+                    premultiplied(blue),
+                ])
+                .to_ne_bytes(),
+            );
         }
     }
-
-    fn png(&self, small: bool) -> Result<Vec<u8>, png::EncodingError> {
-        let mut png = Vec::new();
-        let mut encoder = png::Encoder::new(&mut png, self.width, self.height);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        encoder.set_compression(if small {
-            png::Compression::Balanced
-        } else {
-            png::Compression::Fast
-        });
-        let mut writer = encoder.write_header()?;
-        let row = self.width as usize * 4;
-        if self.stride == row {
-            writer.write_image_data(&self.bytes)?;
-        } else {
-            let rows: Vec<u8> = self
-                .bytes
-                .chunks(self.stride)
-                .flat_map(|line| &line[..row])
-                .copied()
-                .collect();
-            writer.write_image_data(&rows)?;
-        }
-        writer.finish()?;
-        Ok(png)
-    }
+    Ok(Pixels {
+        width,
+        height,
+        stride: width * 4,
+        bytes: pixels,
+    })
 }
 
+fn rgba(pixels: &Pixels) -> Vec<u8> {
+    let row = pixels.stride as usize;
+    let mut straight = Vec::with_capacity(pixels.width as usize * pixels.height as usize * 4);
+    for line in pixels.bytes.chunks(row).take(pixels.height as usize) {
+        for pixel in line.chunks_exact(4).take(pixels.width as usize) {
+            let [alpha, red, green, blue] =
+                u32::from_ne_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]).to_be_bytes();
+            let unmultiplied = |channel: u8| match alpha {
+                0 => 0,
+                0xFF => channel,
+                _ => u8::try_from(
+                    (u32::from(channel) * 255 + u32::from(alpha) / 2) / u32::from(alpha),
+                )
+                .unwrap_or(0xFF),
+            };
+            straight.extend([
+                unmultiplied(red),
+                unmultiplied(green),
+                unmultiplied(blue),
+                alpha,
+            ]);
+        }
+    }
+    straight
+}
+
+fn png(pixels: &Pixels, small: bool) -> Result<Vec<u8>, png::EncodingError> {
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, pixels.width, pixels.height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(if small {
+        png::Compression::Balanced
+    } else {
+        png::Compression::Fast
+    });
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(&rgba(pixels))?;
+    writer.finish()?;
+    Ok(png)
+}
+
+#[derive(Clone)]
 struct Written {
-    png: glib::Bytes,
+    png: Arc<[u8]>,
     part: PathBuf,
 }
 
@@ -933,24 +774,45 @@ async fn part_in(folder: &Path, kind: &str) -> Result<PathBuf, ShotError> {
     Ok(part)
 }
 
-async fn encode(pixels: Pixels, small: bool) -> Result<glib::Bytes, ShotError> {
-    let png = gio::spawn_blocking(move || pixels.png(small))
+async fn encode(pixels: Pixels, small: bool) -> Result<Arc<[u8]>, ShotError> {
+    let png = gio::spawn_blocking(move || png(&pixels, small))
         .await
         .map_err(|_| ShotError::Lost(gettext("Screenshot")))?
         .map_err(|error| ShotError::Unsaved {
             shown: gettext("Screenshot"),
             source: std::io::Error::other(error),
         })?;
-    Ok(glib::Bytes::from_owned(png))
+    Ok(Arc::from(png))
 }
 
-async fn write_aside(png: glib::Bytes, folder: &Path) -> Result<Written, ShotError> {
+async fn write_aside(png: Arc<[u8]>, folder: &Path) -> Result<Written, ShotError> {
     let part = part_in(folder, "screenshot").await?;
     let shown = part.display().to_string();
-    let (written, path) = (png.clone(), part.clone());
+    let (written, path) = (png.to_vec(), part.clone());
     gio::spawn_blocking(move || std::fs::write(path, &written))
         .await
         .map_err(|_| ShotError::Lost(shown.clone()))?
         .map_err(|source| ShotError::Unsaved { shown, source })?;
     Ok(Written { png, part })
+}
+
+#[cfg(test)]
+mod tests {
+    use meridian_toolkit::Pixels;
+
+    #[test]
+    fn a_png_read_back_is_the_pixels_it_was_written_from() {
+        // Half see-through red, and opaque blue, premultiplied.
+        let argb = |pixel: [u8; 4]| u32::from_be_bytes(pixel).to_ne_bytes();
+        let bytes = [argb([0x80, 0x80, 0, 0]), argb([0xFF, 0, 0, 0xFF])].concat();
+        let pixels = Pixels {
+            width: 2,
+            height: 1,
+            stride: 8,
+            bytes,
+        };
+        let png = super::png(&pixels, false).unwrap();
+        assert_eq!(super::rgba(&pixels), [0xFF, 0, 0, 0x80, 0, 0, 0xFF, 0xFF]);
+        assert_eq!(super::decode(&png).unwrap(), pixels);
+    }
 }

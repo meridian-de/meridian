@@ -52,7 +52,7 @@ impl Look {
         !matches!(self, Self::Solid(_))
     }
 
-    fn height(self) -> f32 {
+    pub(super) fn height(self) -> f32 {
         if self.floats() {
             HEIGHT + 2.0 * FLOATING_PADDING
         } else {

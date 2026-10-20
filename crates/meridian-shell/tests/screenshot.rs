@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gtk::{gdk, prelude::*};
+use gio::prelude::*;
 use meridian_testing::{
     Client, Image, Service, Session, SessionBuilder, Window, WindowId, wait_until,
 };
@@ -151,15 +151,22 @@ impl Shots {
 }
 
 fn picture(path: &Path) -> (i32, i32, Vec<u8>) {
-    let texture = gdk::Texture::from_filename(path).expect("a picture");
-    let mut downloader = gdk::TextureDownloader::new(&texture);
-    downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
-    let (bytes, stride) = downloader.download_bytes();
-    let (width, height) = (texture.width(), texture.height());
-    let pixels = (0..height as usize)
-        .flat_map(|row| bytes[row * stride..row * stride + width as usize * 4].to_vec())
-        .collect();
-    (width, height, pixels)
+    decoded(&fs::read(path).expect("a picture")).expect("a PNG")
+}
+
+fn decoded(png: &[u8]) -> Option<(i32, i32, Vec<u8>)> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().ok()?;
+    let mut bytes = vec![0; reader.output_buffer_size()?];
+    let frame = reader.next_frame(&mut bytes).ok()?;
+    assert_eq!(frame.color_type, png::ColorType::Rgba, "a shot in RGBA");
+    bytes.truncate(frame.buffer_size());
+    Some((
+        i32::try_from(frame.width).ok()?,
+        i32::try_from(frame.height).ok()?,
+        bytes,
+    ))
 }
 
 fn pixels_of(pixels: &[u8], color: u32) -> usize {
@@ -619,11 +626,13 @@ fn the_last_selection_and_kind_come_back() {
         shots.screenshot().pixel(x, y) == [0, 255, 0]
     });
     compositor.tap("Print");
+    // Under the top bar, whose clock is white too, and left of the
+    // notifications of the shots taken.
     wait_until("the tool's bar", || {
         let image = shots.screenshot();
         let width = i32::try_from(image.width).expect("a width");
-        (0..120).any(|row| {
-            (width / 3..width * 2 / 3).any(|column| {
+        (40..120).any(|row| {
+            (width / 3..width / 2).any(|column| {
                 image
                     .pixel(column, row)
                     .iter()
@@ -638,9 +647,12 @@ fn the_last_selection_and_kind_come_back() {
     wait_until("the screen saved whole", || {
         fs::read_dir(shots.folder()).is_ok_and(|entries| {
             entries.flatten().any(|entry| {
-                gdk::Texture::from_filename(entry.path()).is_ok_and(|shot| {
-                    (shot.width(), shot.height()) == (screen.width, screen.height)
-                })
+                fs::read(entry.path())
+                    .ok()
+                    .and_then(|png| decoded(&png))
+                    .is_some_and(|(width, height, _)| {
+                        (width, height) == (screen.width, screen.height)
+                    })
             })
         })
     });
@@ -659,8 +671,8 @@ fn control_c_copies_without_saving() {
         paste.args(["--type", "image/png"]);
         paste.output().is_ok_and(|pasted| {
             pasted.status.success()
-                && gdk::Texture::from_bytes(&glib::Bytes::from_owned(pasted.stdout))
-                    .is_ok_and(|shot| (shot.width(), shot.height()) == (80, 60))
+                && decoded(&pasted.stdout)
+                    .is_some_and(|(width, height, _)| (width, height) == (80, 60))
         })
     });
     compositor.settle();

@@ -10,7 +10,6 @@
 //! lets several readers share one socket, and moves them on to the queue,
 //! which wakes the main loop to dispatch them.
 
-mod capture;
 mod clipboard;
 mod typing;
 
@@ -62,10 +61,7 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::{
     zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},
 };
 
-use self::{
-    capture::{Capture, capture},
-    clipboard::Clipboard,
-};
+use self::clipboard::Clipboard;
 use crate::protocols::{
     window_boxes::{
         meridian_window_box_v1::{self, MeridianWindowBoxV1},
@@ -234,7 +230,6 @@ pub struct Wayland {
     manager: Option<ZwlrForeignToplevelManagerV1>,
     workspace_manager: Option<ExtWorkspaceManagerV1>,
     idle_inhibit: Option<ZwpIdleInhibitManagerV1>,
-    capture: Option<Capture>,
     clipboard: Option<Clipboard>,
     typist: Option<RefCell<meridian_typing::Typist>>,
     listeners: RefCell<Vec<(ListenerId, Listener)>>,
@@ -272,7 +267,6 @@ impl Wayland {
             manager: globals.bind(&handle, 1..=3, ()).ok(),
             workspace_manager: globals.bind(&handle, 1..=1, ()).ok(),
             idle_inhibit: globals.bind(&handle, 1..=1, ()).ok(),
-            capture: capture(&globals, &handle),
             clipboard: globals
                 .bind(&handle, 1..=1, ())
                 .ok()

@@ -15,6 +15,7 @@ use super::{
     Follower, MICROPHONE, QUALITY, RECORDING_FOLDER, SYSTEM_SOUND, Screenshots, ShotError, name_new,
 };
 
+#[derive(Clone)]
 pub(super) enum Source {
     Display {
         connector: String,

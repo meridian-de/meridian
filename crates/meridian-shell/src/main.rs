@@ -189,10 +189,11 @@ fn main() -> glib::ExitCode {
         let style = follow_style();
         motion::add_timed_style(include_str!("pointer.css"));
         let notifications = notifications::Notifications::new();
+        let screenshots = Screenshots::new(&display, &wayland, application);
         let shell = Rc::new(Shell {
             questions: Questions::new(&display),
             display,
-            screenshots: Screenshots::new(&wayland, &glass, application),
+            screenshots,
             glass,
             wayland,
             apps: Apps::new(),

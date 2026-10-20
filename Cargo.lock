@@ -3069,7 +3069,6 @@ dependencies = [
  "meridian-accent",
  "meridian-applets",
  "meridian-apps",
- "meridian-capture",
  "meridian-displays",
  "meridian-emoji",
  "meridian-glass",
