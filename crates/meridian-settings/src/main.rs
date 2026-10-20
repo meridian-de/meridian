@@ -124,7 +124,7 @@ fn set_wallpaper(
 }
 
 struct Shown {
-    _display: Display,
+    display: Display,
     app: App<Settings>,
 }
 
@@ -152,10 +152,14 @@ fn present(
     sender.send(Message::Outputs(display.outputs().into()));
     let told = sender.clone();
     display.on_outputs(move |outputs| told.send(Message::Outputs(outputs.into())));
-    shown.replace(Some(Shown {
-        _display: display,
-        app,
-    }));
+    shown.replace(Some(Shown { display, app }));
+    let window = Rc::downgrade(shown);
+    chooser::over(move || {
+        let shown = window.upgrade()?;
+        let shown = shown.borrow();
+        let shown = shown.as_ref()?;
+        shown.display.export(&shown.app.wl_surface("settings")?)
+    });
     Some(sender)
 }
 

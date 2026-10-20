@@ -5,6 +5,7 @@ use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
 use futures_channel::oneshot;
 use gio::prelude::*;
 use glib::Variant;
+use meridian_toolkit::Exported;
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -30,6 +31,18 @@ pub enum ChooseError {
     Unopened(#[source] glib::Error),
     #[error("the file chooser went away")]
     Lost,
+}
+
+type Parent = Box<dyn Fn() -> Option<Exported>>;
+
+thread_local! {
+    static PARENT: RefCell<Option<Parent>> = RefCell::default();
+}
+
+/// Has the choosers opened from now on go over the window `export` hands
+/// out.
+pub fn over(export: impl Fn() -> Option<Exported> + 'static) {
+    PARENT.set(Some(Box::new(export)));
 }
 
 /// The paths chosen, none when the chooser was closed without choosing.
@@ -82,6 +95,12 @@ pub async fn choose(asked: Asked<'_>) -> Result<Vec<PathBuf>, ChooseError> {
             .collect();
         options.insert("filters", &filters);
     }
+    // Kept until the chooser is gone, as its handle is valid only so long.
+    let parent = PARENT.with_borrow(|export| export.as_ref().and_then(|export| export()));
+    let parent_window = parent
+        .as_ref()
+        .map(|parent| format!("wayland:{}", parent.handle()))
+        .unwrap_or_default();
     let asked = bus
         .call_future(
             Some(PORTAL),
@@ -89,7 +108,7 @@ pub async fn choose(asked: Asked<'_>) -> Result<Vec<PathBuf>, ChooseError> {
             FILE_CHOOSER,
             "OpenFile",
             Some(&Variant::tuple_from_iter([
-                "".to_variant(),
+                parent_window.to_variant(),
                 asked.title.to_variant(),
                 options.end(),
             ])),
@@ -103,6 +122,7 @@ pub async fn choose(asked: Asked<'_>) -> Result<Vec<PathBuf>, ChooseError> {
         Err(error) => Err(ChooseError::Unopened(error)),
     };
     drop(subscription);
+    drop(parent);
     let (response, results) = result?;
     if response != 0 {
         return Ok(Vec::new());

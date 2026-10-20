@@ -587,10 +587,16 @@ mod appearance {
             !portal.calls_to("OpenFile").is_empty()
         });
         let call = portal.calls_to("OpenFile").remove(0);
-        let (_, title, options) = call
+        let (parent, title, options) = call
             .parameters
             .get::<(String, String, glib::VariantDict)>()
             .unwrap();
+        assert!(
+            parent
+                .strip_prefix("wayland:")
+                .is_some_and(|handle| !handle.is_empty()),
+            "over no window: {parent:?}"
+        );
         assert_eq!(title, "Add Pictures");
         let multiple: bool = options.lookup("multiple").unwrap().unwrap();
         assert!(multiple);
