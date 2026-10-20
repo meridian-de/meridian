@@ -977,7 +977,8 @@ impl Drawn {
                 break;
             }
         }
-        self.fingers.tick(root, heard.now, heard.told);
+        let held = self.fingers.tick(root, heard.now, heard.told);
+        heard.wakes.extend(held);
         for popup in &mut self.popups {
             if let Some(popover) = popover(root, popup.anchor) {
                 popup

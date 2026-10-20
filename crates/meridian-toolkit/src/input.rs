@@ -226,7 +226,12 @@ impl Fingers {
         }
     }
 
-    pub(crate) fn tick<M: Clone>(&mut self, root: &Node<M>, now: Instant, told: &mut Vec<M>) {
+    pub(crate) fn tick<M: Clone>(
+        &mut self,
+        root: &Node<M>,
+        now: Instant,
+        told: &mut Vec<M>,
+    ) -> Option<Instant> {
         for press in &mut self.presses {
             let Held::Gesture {
                 done,
@@ -242,12 +247,20 @@ impl Fingers {
                 *held_long = true;
                 if let Some((node, _)) = find(root, press.target, (0.0, 0.0))
                     && let Some(long_press) = &node.handlers.long_press
+                    && (press.by != Finger::Pointer || !node.handlers.held_by_fingers)
                 {
                     *done = true;
                     told.push(long_press.clone());
                 }
             }
         }
+        self.presses
+            .iter()
+            .filter_map(|press| match press.held {
+                Held::Gesture { long, .. } => long,
+                _ => None,
+            })
+            .min()
     }
 
     pub(crate) fn mark<M>(&self, root: &mut Node<M>) {
@@ -800,6 +813,12 @@ mod tests {
             self.fingers.tick(&self.root, self.now, &mut told);
             told
         }
+
+        fn tick(&mut self) -> (Vec<Told>, Option<Instant>) {
+            let mut told = Vec::new();
+            let next = self.fingers.tick(&self.root, self.now, &mut told);
+            (told, next)
+        }
     }
 
     fn two() -> View<Told> {
@@ -964,6 +983,40 @@ mod tests {
         assert_eq!(surface.wait(LONG_PRESS / 2), []);
         assert_eq!(surface.wait(LONG_PRESS / 2), [Told::Held]);
         assert_eq!(surface.wait(LONG_PRESS), []);
+        assert_eq!(surface.take(&UP), []);
+    }
+
+    #[test]
+    fn a_view_woken_before_it_is_held_long_is_woken_again_then() {
+        let mut surface =
+            Surface::new(empty().on_press(Told::Pressed(1)).on_long_press(Told::Held));
+        surface.take(&down(10.0, 10.0));
+        let due = surface.now + LONG_PRESS;
+        surface.now = due
+            .checked_sub(std::time::Duration::from_micros(1))
+            .expect("a moment before");
+        assert_eq!(surface.tick(), (Vec::new(), Some(due)));
+        surface.now = due;
+        assert_eq!(surface.tick(), (vec![Told::Held], None));
+    }
+
+    #[test]
+    fn a_view_held_long_by_fingers_alone_is_pressed_as_the_pointer_lets_go() {
+        let mut surface = Surface::new(
+            empty()
+                .on_press(Told::Pressed(1))
+                .on_finger_held(Told::Held),
+        );
+        let by = Finger::Pointer;
+        surface.take(&Input::Down {
+            by,
+            x: 10.0,
+            y: 10.0,
+        });
+        assert_eq!(surface.wait(LONG_PRESS), []);
+        assert_eq!(surface.take(&Input::Up { by }), [Told::Pressed(1)]);
+        surface.take(&down(10.0, 10.0));
+        assert_eq!(surface.wait(LONG_PRESS), [Told::Held]);
         assert_eq!(surface.take(&UP), []);
     }
 

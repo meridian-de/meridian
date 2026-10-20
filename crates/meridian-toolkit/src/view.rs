@@ -476,6 +476,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) holds_presses: bool,
     pub(crate) solid: bool,
     pub(crate) long_press: Option<M>,
+    pub(crate) held_by_fingers: bool,
     pub(crate) secondary: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) drag: Option<Rc<dyn Fn(Drag) -> M>>,
     pub(crate) carries: Option<Carries<M>>,
@@ -501,6 +502,7 @@ impl<M> Default for Handlers<M> {
             holds_presses: false,
             solid: false,
             long_press: None,
+            held_by_fingers: false,
             secondary: None,
             drag: None,
             carries: None,
@@ -1048,6 +1050,14 @@ impl<M> View<M> {
     #[must_use]
     pub fn on_long_press(mut self, message: M) -> Self {
         self.handlers.long_press = Some(message);
+        self
+    }
+
+    /// As [`View::on_long_press`], held long by a finger alone.
+    #[must_use]
+    pub fn on_finger_held(mut self, message: M) -> Self {
+        self.handlers.long_press = Some(message);
+        self.handlers.held_by_fingers = true;
         self
     }
 
