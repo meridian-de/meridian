@@ -10,7 +10,8 @@ use std::{
 };
 
 use chrono::{DateTime, TimeZone};
-use gtk::{gdk, prelude::*};
+use gio::prelude::*;
+use meridian_toolkit::canvas::Color;
 use rrule::{RRuleSet, Tz};
 
 const SOURCES: &str = "org.gnome.evolution.dataserver.Sources5";
@@ -31,7 +32,7 @@ pub struct Event {
     pub start: glib::DateTime,
     pub end: glib::DateTime,
     pub all_day: bool,
-    pub color: Option<gdk::RGBA>,
+    pub color: Option<Color>,
 }
 
 impl Event {
@@ -45,7 +46,7 @@ impl Event {
 struct Opened {
     bus: String,
     path: String,
-    color: Option<gdk::RGBA>,
+    color: Option<Color>,
 }
 
 #[derive(Default)]
@@ -217,7 +218,7 @@ struct Source {
     enabled: bool,
     parent: String,
     shown: bool,
-    color: Option<gdk::RGBA>,
+    color: Option<Color>,
 }
 
 impl Source {
@@ -235,7 +236,8 @@ impl Source {
             color: file
                 .string("Calendar", "Color")
                 .ok()
-                .and_then(|color| gdk::RGBA::parse(color.as_str()).ok()),
+                .and_then(|color| meridian_accent::parse(color.as_str()))
+                .map(meridian_accent::rgba),
         })
     }
 }
@@ -267,7 +269,7 @@ fn utc(time: &glib::DateTime) -> Option<String> {
 
 fn occurrences(
     objects: &[String],
-    color: Option<gdk::RGBA>,
+    color: Option<Color>,
     from: &glib::DateTime,
     to: &glib::DateTime,
 ) -> Vec<Event> {

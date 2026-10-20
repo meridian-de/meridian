@@ -36,8 +36,9 @@ use self::{
 use crate::{
     Shell,
     app_grid::AppGrid,
-    apps, monitor, motion, now_playing,
-    panel::workspaces,
+    apps,
+    bar::dots,
+    monitor, motion, now_playing,
     program::{self, Enabled},
     room, session, system_monitor,
     wayland::{Change, ListenerId, Rect},
@@ -720,7 +721,7 @@ impl Row {
 
     fn step(&self, dx: f32, dy: f32) {
         let by = if dy == 0.0 { dx } else { dy };
-        workspaces::step_on(&self.shell.wayland, self.output.as_deref(), by);
+        dots::step_on(&self.shell.wayland, self.output.as_deref(), by);
     }
 
     fn settle(&mut self) {

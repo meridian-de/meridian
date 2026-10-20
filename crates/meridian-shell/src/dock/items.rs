@@ -3,14 +3,14 @@
 //! its name over it while the pointer is on it and a dot under it while
 //! its app runs.
 
-use std::{path::PathBuf, time::Instant};
+use std::time::Instant;
 
 use meridian_toolkit::{
-    Align, Image, Paint, Sides, Spring, View, column, empty, icon, image, label, overlay, picture,
+    Align, Image, Paint, Sides, Spring, View, column, empty, image, label, overlay,
     style::{Style, Tier},
 };
 
-use crate::apps;
+use crate::apps::Face;
 
 /// The app's icon over the corner of a minimized window's picture, or of a
 /// folder's, is this large beside an icon.
@@ -49,25 +49,6 @@ pub(super) enum Kind {
     Program,
     Applet,
     Line,
-}
-
-#[derive(Clone)]
-pub(super) enum Face {
-    Icon(gio::Icon),
-    Named(String),
-    Image(Image),
-    Picture(PathBuf),
-}
-
-impl Face {
-    pub(super) fn view<M: 'static>(&self, size: f32) -> View<M> {
-        match self {
-            Self::Icon(gicon) => apps::icon_view(gicon, size),
-            Self::Named(name) => icon(name.clone(), size),
-            Self::Image(held) => image(held).least(size, size),
-            Self::Picture(path) => picture(path.clone()).least(size, size),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy)]

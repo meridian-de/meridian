@@ -10,7 +10,9 @@ use std::{
 
 use gtk::prelude::*;
 use meridian_i18n::gettext;
-use meridian_toolkit::{MenuItem, View, picture};
+use std::path::PathBuf;
+
+use meridian_toolkit::{Image, MenuItem, View, icon, image, picture};
 
 type Listener = (u64, Rc<dyn Fn()>);
 
@@ -134,6 +136,15 @@ pub fn opens_more_windows(app: &gio_unix::DesktopAppInfo) -> bool {
         }
     }
     offers_new_window(app) || !app.boolean("DBusActivatable")
+}
+
+/// Opens Settings.
+pub fn open_settings() {
+    if let Some(settings) = gio_unix::DesktopAppInfo::new("org.meridian.Settings.desktop") {
+        launch_on_display(&settings, false);
+    } else {
+        tracing::warn!("meridian-settings is not installed");
+    }
 }
 
 /// Opens Settings at one of its pages, by the name its sidebar keeps it by.
@@ -288,6 +299,55 @@ pub fn app_menu_items<M>(
     }
     keeping.extend(last);
     vec![lead, doing, keeping]
+}
+
+/// What an icon shows.
+#[derive(Clone)]
+pub enum Face {
+    Icon(gio::Icon),
+    Named(String),
+    /// What a window of no installed app set as its icon.
+    Image(Image),
+    /// The picture in a file, as a program applet shows.
+    Picture(PathBuf),
+}
+
+impl Face {
+    /// The icon a program names: the picture in a file at an absolute
+    /// path, else the icon theme's.
+    pub fn named(icon: String) -> Self {
+        if icon.starts_with('/') {
+            Self::Picture(PathBuf::from(icon))
+        } else {
+            Self::Named(icon)
+        }
+    }
+
+    pub fn view<M: 'static>(&self, size: f32) -> View<M> {
+        match self {
+            Self::Icon(gicon) => icon_view(gicon, size),
+            Self::Named(name) => icon(name.clone(), size),
+            Self::Image(held) => image(held).least(size, size),
+            Self::Picture(path) => picture(path.clone()).least(size, size),
+        }
+    }
+}
+
+/// The face of the app of `windows`, installed as `app` or not: its
+/// installed icon first, then the icon a window set for itself.
+pub fn face_of(app: Option<&gio_unix::DesktopAppInfo>, windows: &[crate::wayland::Window]) -> Face {
+    let own = windows
+        .iter()
+        .find(|window| window.icon_image.is_some() || window.icon_name.is_some());
+    if let Some(icon) = app.and_then(gio::prelude::AppInfoExt::icon) {
+        Face::Icon(icon)
+    } else if let Some(image) = own.and_then(|window| window.icon_image.clone()) {
+        Face::Image(image)
+    } else if let Some(name) = own.and_then(|window| window.icon_name.clone()) {
+        Face::Named(name)
+    } else {
+        Face::Named("application-x-executable".to_owned())
+    }
 }
 
 /// `icon` as a view `size` pixels square: the icon theme's by its first

@@ -428,6 +428,11 @@ impl Wayland {
         self.inhibit_idle();
     }
 
+    /// Whether the session is kept from going idle.
+    pub fn kept_awake(&self) -> bool {
+        self.awake.borrow().wanted
+    }
+
     /// Takes `surface` as the one the shell always shows, while it is
     /// shown, for the idle inhibitor to go on.
     pub fn always_shows(&self, surface: Option<WlSurface>) {

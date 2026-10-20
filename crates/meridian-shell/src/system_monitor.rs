@@ -28,6 +28,11 @@ use crate::{
 const STYLE: &str = include_str!("system_monitor.css");
 const SMALL_GRAPH: (i32, i32) = (32, 14);
 const CARD_GRAPH: (i32, i32) = (170, 40);
+const READOUT_ICON: f32 = 16.0;
+const READOUT_SPACING: f32 = 10.0;
+const READOUT_PART_SPACING: f32 = 4.0;
+const READOUT_NAME_FONT: &str = "Adwaita Sans Bold 9";
+const READOUT_NAME_OPACITY: f32 = 0.6;
 const ON_CARD: [Resource; 5] = [
     Resource::Cpu,
     Resource::Memory,
@@ -547,6 +552,59 @@ impl PanelMonitor {
         drop(history);
         self.card.show();
     }
+}
+
+/// The readings `choice` switches on, in a row on a bar, each a number in
+/// `font` or a small graph, short names before them where it asks for
+/// them; its icon until there is a reading.
+pub fn readout<M: 'static>(
+    style: &Style,
+    choice: &Choice,
+    history: &VecDeque<Sample>,
+    font: &str,
+) -> View<M> {
+    let Some(latest) = history.back() else {
+        return meridian_toolkit::icon("system-monitor-symbolic", READOUT_ICON);
+    };
+    let parts: Vec<View<M>> = choice
+        .resources
+        .iter()
+        .filter(|resource| resource.value(latest).is_some())
+        .map(|&resource| {
+            let mut part = Vec::new();
+            if let Some(name) = short_name(resource).filter(|_| choice.labels) {
+                part.push(
+                    label(name)
+                        .font(READOUT_NAME_FONT)
+                        .opacity(READOUT_NAME_OPACITY)
+                        .align(Align::Start, Align::Center),
+                );
+            }
+            part.push(if choice.graphs {
+                let (values, ceiling) = series(resource, history);
+                #[expect(clippy::cast_precision_loss, reason = "a small graph")]
+                let (width, height) = (SMALL_GRAPH.0 as f32, SMALL_GRAPH.1 as f32);
+                graph::view(
+                    &values,
+                    ceiling,
+                    HISTORY,
+                    height,
+                    resource.color(&style.readings),
+                )
+                .least(width, height)
+                .align(Align::Start, Align::Center)
+            } else {
+                label(panel_text(resource, latest))
+                    .font(font)
+                    .align(Align::Start, Align::Center)
+            });
+            row(part).spacing(READOUT_PART_SPACING)
+        })
+        .collect();
+    if parts.is_empty() {
+        return meridian_toolkit::icon("system-monitor-symbolic", READOUT_ICON);
+    }
+    row(parts).spacing(READOUT_SPACING)
 }
 
 /// The System Monitor's place in the dock, as large as an icon of `size`:

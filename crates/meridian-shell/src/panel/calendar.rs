@@ -3,7 +3,6 @@
 //! cities. Opened, it starts on today.
 
 mod clocks;
-mod events;
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -12,12 +11,10 @@ use gtk::gdk;
 use meridian_glass::{Corners, Tier};
 use meridian_i18n::gettext;
 
-use self::{
-    clocks::Clocks,
-    events::{Event, Events},
-};
+use self::clocks::Clocks;
 use crate::{
     Shell,
+    bar::events::{Event, Events},
     control_center::parts::set_class,
     menu::{self, Opens},
     motion::{has_key, settings_if_installed},
@@ -446,7 +443,9 @@ fn control(icon: &str, tooltip: &str) -> gtk::Button {
 }
 
 fn event_row(event: &Event, when: &str) -> gtk::Box {
-    let color = event.color.unwrap_or(gdk::RGBA::new(0.5, 0.5, 0.5, 1.0));
+    let color = event.color.map_or(gdk::RGBA::new(0.5, 0.5, 0.5, 1.0), |[red, green, blue, alpha]| {
+        gdk::RGBA::new(red, green, blue, alpha)
+    });
     let mark = swatch::new(MARK_SIZE as f32 / 2.0, move || color);
     mark.set_size_request(MARK_SIZE, MARK_SIZE);
     mark.set_valign(gtk::Align::Center);

@@ -12,12 +12,8 @@ use meridian_toolkit::{
     style::{DIM, Style},
 };
 
-use super::{
-    Message, Row, STACK_KEY,
-    items::{Face, Item},
-    menus::Choice,
-};
-use crate::apps;
+use super::{Message, Row, STACK_KEY, items::Item, menus::Choice};
+use crate::apps::{self, Face};
 
 pub(super) const SHOWN_FILES: usize = 24;
 const REREAD: Duration = Duration::from_millis(300);

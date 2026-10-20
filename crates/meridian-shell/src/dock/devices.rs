@@ -4,7 +4,8 @@
 use gio::prelude::*;
 use meridian_toolkit::Sender;
 
-use super::{Message, Row, items::Face};
+use super::{Message, Row};
+use crate::apps::Face;
 
 /// Before a mounted drive's root URI, in the key of its icon.
 pub(super) const DEVICE_KEY: &str = "device:";

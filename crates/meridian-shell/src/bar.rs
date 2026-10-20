@@ -1,0 +1,741 @@
+//! The bar across the top of each display, its applets in three lanes as
+//! the layout in `org.meridian.panel` places them: out of the box Search,
+//! the workspaces and the focused window, whose app's menu it opens, on the
+//! left; the clock in the middle, and beside it what apps listen to or
+//! watch; the tray, the keyboard layout and the Control Center on the
+//! right.
+
+mod applets;
+mod calendar;
+mod clock;
+pub(crate) mod dots;
+pub(crate) mod events;
+mod look;
+mod privacy;
+
+use std::{collections::HashMap, rc::Rc};
+
+use adw::prelude::*;
+use meridian_applets::{BuiltIn, Placement};
+use meridian_i18n::gettext;
+use meridian_toolkit::{
+    App, Component, Output, Sender, Surface, Timer,
+    style::{Choices, Style},
+};
+use wayland_client::protocol::wl_surface::WlSurface;
+
+use self::{
+    applets::{Choice, Layouts},
+    calendar::Calendar,
+    privacy::Privacy,
+};
+use crate::{
+    Shell, apps, monitor, motion, now_playing,
+    program::{self, Enabled},
+    question::{Answer, Question, Typed},
+    room, session, system_monitor,
+    wayland::{Change, ListenerId},
+};
+
+const ACTIONS: &[&str] = &[
+    "new-window",
+    "quit-app",
+    "settings",
+    "lock",
+    "suspend",
+    "restart",
+    "power-off",
+    "log-out",
+];
+
+pub struct Bar {
+    app: App<Bars>,
+    listeners: Listeners,
+    shell: Rc<Shell>,
+    application: adw::Application,
+}
+
+struct Listeners {
+    wayland: ListenerId,
+    apps: u64,
+    settings: Vec<(gio::Settings, glib::SignalHandlerId)>,
+    _enabled: Option<Rc<Enabled>>,
+    meridian: Vec<glib::JoinHandle<()>>,
+    _recording: crate::screenshot::Following,
+}
+
+impl Bar {
+    /// A bar on each display, made as one is plugged in and gone as it is
+    /// unplugged, with the app actions its menus run.
+    pub fn install(shell: &Rc<Shell>, application: &adw::Application) -> Self {
+        let app = App::new(&shell.display, |sender| {
+            Bars::new(sender, shell, application)
+        });
+        let sender = app.sender();
+        add_actions(application, &sender);
+        let listeners = follow(shell, &sender);
+        Self {
+            app,
+            listeners,
+            shell: Rc::clone(shell),
+            application: application.clone(),
+        }
+    }
+}
+
+impl Drop for Bar {
+    fn drop(&mut self) {
+        self.shell.wayland.disconnect(self.listeners.wayland);
+        self.shell.apps.disconnect(self.listeners.apps);
+        for (settings, handler) in self.listeners.settings.drain(..) {
+            settings.disconnect(handler);
+        }
+        for heard in self.listeners.meridian.drain(..) {
+            heard.abort();
+        }
+        for name in ACTIONS {
+            self.application.remove_action(name);
+        }
+        self.app.with(|bars| bars.shell.wayland.keep_awake(false));
+    }
+}
+
+fn add_actions(application: &adw::Application, sender: &Sender<Message>) {
+    for &name in ACTIONS {
+        let action = gio::SimpleAction::new(name, None);
+        let told = sender.clone();
+        action.connect_activate(move |action, _| {
+            told.send(Message::Action(action.name().to_string(), false));
+        });
+        application.add_action(&action);
+    }
+}
+
+fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
+    let told = sender.clone();
+    let wayland = shell.wayland.connect_changed(move |change| match change {
+        Change::Windows => told.send(Message::Windows),
+        Change::Workspaces => told.send(Message::Workspaces),
+        Change::Moved | Change::Pictures | Change::Copied => {}
+    });
+    let told = sender.clone();
+    let apps = shell
+        .apps
+        .connect_changed(move || told.send(Message::Windows));
+    let told = sender.clone();
+    shell
+        .display
+        .on_outputs(move |outputs| told.send(Message::Outputs(outputs.to_vec())));
+    let mut settings = Vec::new();
+    let mut watch = |schema: Option<gio::Settings>, key: Option<&str>, message: Message| {
+        if let Some(watched) = schema {
+            let told = sender.clone();
+            let handler = watched.connect_changed(key, move |_, _| told.send(message.clone()));
+            settings.push((watched, handler));
+        }
+    };
+    let panel = motion::settings_if_installed(meridian_applets::PANEL_SCHEMA);
+    watch(panel.clone(), None, Message::Settings);
+    watch(
+        motion::settings_if_installed("org.gnome.desktop.interface"),
+        None,
+        Message::Clock,
+    );
+    watch(
+        motion::settings_if_installed("org.gnome.desktop.notifications"),
+        Some("show-banners"),
+        Message::Quiet,
+    );
+    watch(
+        motion::settings_if_installed("org.gnome.desktop.calendar"),
+        Some(calendar::WEEK_NUMBERS),
+        Message::Weeks,
+    );
+    // Only the room kept around tiles.
+    for key in room::KEYS {
+        watch(room::behaviour(), Some(key), Message::Room);
+    }
+    let enabled = panel.as_ref().map(|panel| {
+        let told = sender.clone();
+        Enabled::new(panel, move || told.send(Message::Settings))
+    });
+    if let Some(enabled) = &enabled {
+        sender.send(Message::Enabled(Rc::clone(enabled)));
+    }
+    let told = sender.clone();
+    let keyboard = session::follow_meridian(&["--state", "on-screen-keyboard"], move |event| {
+        if event["event"] == "on-screen-keyboard" {
+            told.send(Message::Keyboard(
+                event["available"] == true,
+                event["shown"] == true,
+            ));
+        }
+    });
+    let told = sender.clone();
+    let layouts = session::follow_meridian(&["keyboard-layout"], move |event| {
+        if event["event"] == "keyboard-layout" {
+            told.send(Message::Layouts(Layouts::from(event)));
+        }
+    });
+    let told = sender.clone();
+    glib::spawn_future_local(async move {
+        let answer = session::ask_meridian(&["keyboard-layout"]).await;
+        if let Some(value) = answer
+            .ok()
+            .and_then(|answer| serde_json::from_str::<serde_json::Value>(&answer).ok())
+        {
+            told.send(Message::Layouts(Layouts::from(&value)));
+        }
+    });
+    let told = sender.clone();
+    let recording = shell
+        .screenshots
+        .follow_recording(move |recording| told.send(Message::Recording(recording)));
+    privacy::follow(sender);
+    Listeners {
+        wayland,
+        apps,
+        settings,
+        _enabled: enabled,
+        meridian: vec![keyboard, layouts],
+        _recording: recording,
+    }
+}
+
+#[derive(Clone)]
+enum Message {
+    Windows,
+    Workspaces,
+    Settings,
+    Room,
+    Clock,
+    Weeks,
+    Tick,
+    Quiet,
+    Enabled(Rc<Enabled>),
+    Outputs(Vec<Output>),
+    Made(String, WlSurface),
+    Keyboard(bool, bool),
+    Layouts(Layouts),
+    Recording(bool),
+    Recorded,
+    Privacy(Privacy),
+    Readings,
+    NowPlaying(now_playing::Event),
+    Program(String, program::Event),
+    Pressed(String, String),
+    Middle(String, String),
+    Secondary(String, String),
+    Wheel(String, f32),
+    MenuClosed,
+    Chose(Choice),
+    Turn(i32),
+    Today,
+    Choose(i32),
+    EventsRead(Vec<events::Event>),
+    Action(String, bool),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Spot {
+    output: String,
+    instance: String,
+}
+
+struct Bars {
+    sender: Sender<Message>,
+    shell: Rc<Shell>,
+    application: adw::Application,
+    settings: Option<gio::Settings>,
+    interface: Option<gio::Settings>,
+    notifications: Option<gio::Settings>,
+    enabled: Option<Rc<Enabled>>,
+    outputs: Vec<Output>,
+    placed: HashMap<String, Vec<Placement>>,
+    kept_on: Option<String>,
+    now: Option<glib::DateTime>,
+    tick: Option<Timer>,
+    keyboard: (bool, bool),
+    layouts: Layouts,
+    recording: bool,
+    recorded: Option<Timer>,
+    privacy: Privacy,
+    open: Option<Spot>,
+    monitors: HashMap<String, system_monitor::Choice>,
+    readings: Option<monitor::Following>,
+    looks: HashMap<String, now_playing::Look>,
+    playback: Option<now_playing::Playback<Message>>,
+    programs: HashMap<String, program::Applet<Message>>,
+    calendar: Calendar,
+}
+
+impl Bars {
+    fn new(sender: Sender<Message>, shell: &Rc<Shell>, application: &adw::Application) -> Self {
+        sender.send(Message::Settings);
+        sender.send(Message::Tick);
+        Self {
+            sender,
+            shell: Rc::clone(shell),
+            application: application.clone(),
+            settings: motion::settings_if_installed(meridian_applets::PANEL_SCHEMA),
+            interface: motion::settings_if_installed("org.gnome.desktop.interface"),
+            notifications: motion::settings_if_installed("org.gnome.desktop.notifications"),
+            enabled: None,
+            outputs: shell.display.outputs(),
+            placed: HashMap::new(),
+            kept_on: None,
+            now: None,
+            tick: None,
+            keyboard: (false, false),
+            layouts: Layouts::default(),
+            recording: shell.screenshots.recording(),
+            recorded: None,
+            privacy: Privacy::default(),
+            open: None,
+            monitors: HashMap::new(),
+            readings: None,
+            looks: HashMap::new(),
+            playback: None,
+            programs: HashMap::new(),
+            calendar: Calendar::default(),
+        }
+    }
+
+    fn string(&self, key: &str, fallback: &str) -> String {
+        self.settings
+            .as_ref()
+            .filter(|settings| motion::has_key(settings, key))
+            .map_or_else(
+                || fallback.to_owned(),
+                |settings| settings.string(key).into(),
+            )
+    }
+
+    fn flag(&self, key: &str, fallback: bool) -> bool {
+        self.settings
+            .as_ref()
+            .filter(|settings| motion::has_key(settings, key))
+            .map_or(fallback, |settings| settings.boolean(key))
+    }
+
+    fn program(&self, kind: &str) -> Option<meridian_applets::program::Manifest> {
+        self.enabled.as_ref()?.get(kind)
+    }
+
+    fn place(&mut self) {
+        let mut placed_once: Vec<String> = Vec::new();
+        let mut placed = HashMap::new();
+        for output in &self.outputs {
+            let layout = self
+                .settings
+                .as_ref()
+                .map_or_else(meridian_applets::default_layout, |settings| {
+                    meridian_applets::layout(settings, &output.name)
+                });
+            let mut shown: Vec<Placement> = Vec::new();
+            for placement in layout {
+                let once = BuiltIn::find(placement.kind()).map(|built_in| built_in.once);
+                let wanted = match once {
+                    Some(once) => !once || !placed_once.iter().any(|kind| kind == placement.kind()),
+                    None => self.program(placement.kind()).is_some(),
+                };
+                if !wanted
+                    || shown
+                        .iter()
+                        .any(|other| other.instance == placement.instance)
+                {
+                    continue;
+                }
+                if once == Some(true) {
+                    placed_once.push(placement.kind().to_owned());
+                }
+                shown.push(placement);
+            }
+            placed.insert(output.name.clone(), shown);
+        }
+        self.placed = placed;
+        let instances: Vec<String> = self
+            .placed
+            .values()
+            .flatten()
+            .map(|placement| placement.instance.clone())
+            .collect();
+        self.follow_built_ins(&instances);
+        self.follow_programs(&instances);
+        if self.open.as_ref().is_some_and(|open| !self.places(open)) {
+            self.menu_closed();
+        }
+    }
+
+    fn places(&self, spot: &Spot) -> bool {
+        self.placed.get(&spot.output).is_some_and(|placed| {
+            placed
+                .iter()
+                .any(|placement| placement.instance == spot.instance)
+        })
+    }
+
+    fn follow_built_ins(&mut self, placed: &[String]) {
+        let of = |kind: &'static str| {
+            placed
+                .iter()
+                .filter(move |instance| meridian_applets::kind(instance) == kind)
+        };
+        let settings = self.settings.as_ref();
+        self.monitors = of("system-monitor")
+            .map(|instance| {
+                (
+                    instance.clone(),
+                    system_monitor::Choice::for_instance(settings, instance),
+                )
+            })
+            .collect();
+        self.looks = of("now-playing")
+            .map(|instance| {
+                (
+                    instance.clone(),
+                    now_playing::Look::for_instance(settings, instance),
+                )
+            })
+            .collect();
+        if self.monitors.is_empty() {
+            self.readings = None;
+        } else if self.readings.is_none() {
+            let sender = self.sender.clone();
+            self.readings = Some(
+                self.shell
+                    .monitor
+                    .follow(move || sender.send(Message::Readings)),
+            );
+        }
+        if self.looks.is_empty() {
+            self.playback = None;
+        } else {
+            let tinted = self.looks.values().any(|look| look.cover_color);
+            let (shell, sender) = (&self.shell, &self.sender);
+            self.playback
+                .get_or_insert_with(|| {
+                    now_playing::Playback::new(
+                        &shell.media,
+                        &shell.display,
+                        sender,
+                        Message::NowPlaying,
+                    )
+                })
+                .set_tinted(tinted);
+        }
+    }
+
+    fn follow_programs(&mut self, placed: &[String]) {
+        let mut running = std::mem::take(&mut self.programs);
+        for instance in placed {
+            let kind = meridian_applets::kind(instance);
+            if BuiltIn::find(kind).is_some() {
+                continue;
+            }
+            let Some(manifest) = self.program(kind) else {
+                continue;
+            };
+            // One approved at another commit is started again.
+            if let Some(applet) = running
+                .remove(instance)
+                .filter(|applet| applet.program().folder() == manifest.folder)
+            {
+                self.programs.insert(instance.clone(), applet);
+                continue;
+            }
+            let settings = self.settings.as_ref().map_or_else(
+                || serde_json::json!({}),
+                |panel| {
+                    program::settings_json(&meridian_applets::settings::values(
+                        panel,
+                        instance,
+                        &manifest.settings,
+                    ))
+                },
+            );
+            let program = program::Program::start(manifest, instance, "panel", settings);
+            let told = instance.clone();
+            let applet =
+                program::Applet::new(program, &self.shell.display, &self.sender, move |event| {
+                    Message::Program(told.clone(), event)
+                });
+            self.programs.insert(instance.clone(), applet);
+        }
+    }
+
+    fn tick(&mut self) {
+        let Ok(now) = glib::DateTime::now_local() else {
+            return;
+        };
+        let into_second = u64::try_from(now.microsecond() / 1000).unwrap_or(0);
+        let left = if self.clock_flag("clock-show-seconds", false) {
+            1000 - into_second
+        } else {
+            u64::try_from(60 - now.second()).unwrap_or(0) * 1000 - into_second
+        };
+        // A little past the turn, so that it has turned when the time is
+        // read.
+        self.tick = Some(
+            self.sender
+                .after(std::time::Duration::from_millis(left + 10), Message::Tick),
+        );
+        if self.calendar.past(&now) {
+            self.day_turned();
+        }
+        self.now = Some(now);
+    }
+
+    fn clock_flag(&self, key: &str, fallback: bool) -> bool {
+        self.interface
+            .as_ref()
+            .filter(|interface| motion::has_key(interface, key))
+            .map_or(fallback, |interface| interface.boolean(key))
+    }
+
+    fn quiet(&self) -> Option<bool> {
+        self.notifications
+            .as_ref()
+            .map(|settings| !settings.boolean("show-banners"))
+    }
+
+    fn set_quiet(&self, quiet: bool) {
+        if let Some(settings) = &self.notifications {
+            let _ = settings.set_boolean("show-banners", !quiet);
+        }
+    }
+
+    fn recording(&mut self, recording: bool) {
+        self.recording = recording;
+        self.recorded = recording.then(|| {
+            self.sender
+                .every(std::time::Duration::from_secs(1), Message::Recorded)
+        });
+    }
+
+    fn made(&mut self, output: String, surface: &WlSurface) {
+        if self
+            .kept_on
+            .as_ref()
+            .is_none_or(|kept| !self.outputs.iter().any(|shown| shown.name == *kept))
+            || self.kept_on.as_ref() == Some(&output)
+        {
+            self.shell.wayland.always_shows(Some(surface.clone()));
+            self.kept_on = Some(output);
+        }
+    }
+
+    fn outputs(&mut self, outputs: Vec<Output>) {
+        self.outputs = outputs;
+        if self
+            .kept_on
+            .as_ref()
+            .is_some_and(|kept| !self.outputs.iter().any(|shown| shown.name == *kept))
+        {
+            self.kept_on = None;
+            self.shell.wayland.always_shows(None);
+        }
+        self.place();
+    }
+
+    fn menu_closed(&mut self) {
+        let Some(open) = self.open.take() else {
+            return;
+        };
+        if self.looks.contains_key(&open.instance)
+            && let Some(playback) = self.playback.as_mut()
+        {
+            playback.closed();
+        }
+        if let Some(applet) = self.programs.get_mut(&open.instance) {
+            applet.closed();
+        }
+    }
+
+    fn open(&mut self, spot: Spot) {
+        self.menu_closed();
+        if self.looks.contains_key(&spot.instance)
+            && let Some(playback) = self.playback.as_mut()
+        {
+            playback.opened();
+        }
+        self.open = Some(spot);
+    }
+
+    fn now_playing(&mut self, event: now_playing::Event) {
+        if let Some(playback) = self.playback.as_mut() {
+            playback.update(event);
+        }
+        if self
+            .open
+            .as_ref()
+            .is_some_and(|open| self.looks.contains_key(&open.instance) && !self.shows_playing())
+        {
+            self.menu_closed();
+        }
+    }
+
+    fn shows_playing(&self) -> bool {
+        self.playback
+            .as_ref()
+            .is_some_and(|playback| self.looks.values().any(|look| playback.shows(*look)))
+    }
+
+    fn program_heard(&mut self, instance: &str, event: program::Event) {
+        let Some(applet) = self.programs.get_mut(instance) else {
+            return;
+        };
+        if !applet.update(event)
+            && self
+                .open
+                .as_ref()
+                .is_some_and(|open| open.instance == instance)
+        {
+            self.menu_closed();
+        }
+    }
+
+    /// Restart, Shut Down and Log Out close every window, so they ask
+    /// first, then run again confirmed.
+    fn run_action(&self, name: &str, confirmed: bool) {
+        match (name, confirmed) {
+            ("new-window", _) => self.new_window(),
+            ("quit-app", _) => self.quit_app(),
+            ("settings", _) => apps::open_settings(),
+            ("lock", _) => session::lock(),
+            ("suspend", _) => session::call_logind("Suspend"),
+            ("restart", true) => session::call_logind("Reboot"),
+            ("power-off", true) => session::call_logind("PowerOff"),
+            // Ending meridian ends the session it is.
+            ("log-out", true) => session::tell_meridian("quit"),
+            ("restart", false) => self.confirm(name, &gettext("Restart?"), &gettext("_Restart")),
+            ("power-off", false) => {
+                self.confirm(name, &gettext("Shut Down?"), &gettext("_Shut Down"));
+            }
+            ("log-out", false) => self.confirm(name, &gettext("Log Out?"), &gettext("_Log Out")),
+            _ => {}
+        }
+    }
+
+    fn confirm(&self, action: &str, heading: &str, confirm_label: &str) {
+        let question = Question {
+            heading: heading.to_owned(),
+            body: gettext("Open windows close, and whatever is unsaved in them is lost."),
+            answer: confirm_label.to_owned(),
+            kind: Answer::Destructive,
+            answer_by_default: true,
+            typed: Typed::Nothing,
+        };
+        let (sender, action) = (self.sender.clone(), action.to_owned());
+        question.ask(&self.shell.questions, move |_| {
+            sender.send(Message::Action(action, true));
+        });
+    }
+
+    fn focused(&self) -> Option<crate::wayland::Window> {
+        self.shell
+            .wayland
+            .windows()
+            .into_iter()
+            .find(|window| window.activated)
+    }
+
+    fn new_window(&self) {
+        if let Some(app) = self
+            .focused()
+            .and_then(|window| self.shell.apps.for_app_id(&window.app_id))
+        {
+            apps::launch_on_display(&app, true);
+        }
+    }
+
+    fn quit_app(&self) {
+        let Some(focused) = self.focused() else {
+            return;
+        };
+        for window in self.shell.wayland.windows() {
+            // A window without an app id stands for itself alone.
+            let of_app = if focused.app_id.is_empty() {
+                window.id == focused.id
+            } else {
+                window.app_id == focused.app_id
+            };
+            if of_app {
+                self.shell.wayland.close(window.id);
+            }
+        }
+    }
+}
+
+impl Component for Bars {
+    type Message = Message;
+
+    fn choices(&self, session: Choices) -> Choices {
+        session.for_shell()
+    }
+
+    fn update(&mut self, message: Message) {
+        match message {
+            Message::Windows
+            | Message::Workspaces
+            | Message::Room
+            | Message::Quiet
+            | Message::Weeks
+            | Message::Recorded
+            | Message::Readings => {}
+            Message::Settings => {
+                if let Some(settings) = &self.settings {
+                    for applet in self.programs.values() {
+                        applet.program().take_settings(settings);
+                    }
+                }
+                self.place();
+            }
+            Message::Clock | Message::Tick => self.tick(),
+            Message::Enabled(enabled) => {
+                self.enabled = Some(enabled);
+                self.place();
+            }
+            Message::Outputs(outputs) => self.outputs(outputs),
+            Message::Made(output, surface) => self.made(output, &surface),
+            Message::Keyboard(available, shown) => self.keyboard = (available, shown),
+            Message::Layouts(layouts) => self.layouts = layouts,
+            Message::Recording(recording) => self.recording(recording),
+            Message::Privacy(privacy) => {
+                self.privacy = privacy;
+                if !self.privacy.stoppable()
+                    && self
+                        .open
+                        .as_ref()
+                        .is_some_and(|open| meridian_applets::kind(&open.instance) == "privacy")
+                {
+                    self.menu_closed();
+                }
+            }
+            Message::NowPlaying(event) => self.now_playing(event),
+            Message::Program(instance, event) => self.program_heard(&instance, event),
+            Message::Pressed(output, instance) => self.pressed(Spot { output, instance }),
+            Message::Middle(output, instance) => self.middle(Spot { output, instance }),
+            Message::Secondary(output, instance) => {
+                self.press_program(Spot { output, instance }, 3);
+            }
+            Message::Wheel(output, by) => {
+                dots::step_on(&self.shell.wayland, Some(&output), by);
+            }
+            Message::MenuClosed => self.menu_closed(),
+            Message::Chose(choice) => self.chose(choice),
+            Message::Turn(months) => self.turn(months),
+            Message::Today => self.show_today(),
+            Message::Choose(index) => self.choose(index),
+            Message::EventsRead(events) => self.events_read(events),
+            Message::Action(name, confirmed) => self.run_action(&name, confirmed),
+        }
+    }
+
+    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+        self.outputs
+            .iter()
+            .map(|output| self.strip(style, output))
+            .collect()
+    }
+}

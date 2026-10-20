@@ -10,9 +10,12 @@ use gio::prelude::*;
 use super::{
     APPLET_KEY, LAUNCHER_KEY, LINE_KEY, MINIMIZED_KEY, Message, PROGRAM_KEY, Row, TRASH_KEY,
     WINDOW_KEY,
-    items::{Face, Item, Kind},
+    items::{Item, Kind},
 };
-use crate::wayland::Window;
+use crate::{
+    apps::{self, Face},
+    wayland::Window,
+};
 
 struct Wanted {
     key: String,
@@ -359,18 +362,7 @@ impl Row {
 }
 
 fn show_app(item: &mut Item, windows: &[Window]) {
-    let own = windows
-        .iter()
-        .find(|window| window.icon_image.is_some() || window.icon_name.is_some());
-    item.face = if let Some(icon) = item.app.as_ref().and_then(gio::prelude::AppInfoExt::icon) {
-        Face::Icon(icon)
-    } else if let Some(image) = own.and_then(|window| window.icon_image.clone()) {
-        Face::Image(image)
-    } else if let Some(name) = own.and_then(|window| window.icon_name.clone()) {
-        Face::Named(name)
-    } else {
-        Face::Named("application-x-executable".to_owned())
-    };
+    item.face = apps::face_of(item.app.as_ref(), windows);
     let app_name = item
         .app
         .as_ref()

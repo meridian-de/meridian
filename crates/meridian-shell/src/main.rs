@@ -10,6 +10,7 @@ mod color_picker;
 mod control_center;
 mod cover;
 mod cursor;
+mod bar;
 mod dock;
 mod emoji_picker;
 mod graph;
@@ -60,7 +61,6 @@ use crate::{
     dock::Dock,
     emoji_picker::EmojiPicker,
     overlays::Overlays,
-    panel::Panels,
     question::Questions,
     schedule::{Keys, Schedule},
     screenshot::Screenshots,
@@ -139,7 +139,8 @@ fn dark_style_hours() -> Option<Rc<Schedule>> {
 
 struct Started {
     _dock: Dock,
-    _panels: Rc<Panels>,
+    _bar: bar::Bar,
+    _control_center: Rc<control_center::ControlCenter>,
     _window_menu: Rc<WindowMenu>,
     _clipboard_history: Rc<ClipboardHistory>,
     _color_picker: Rc<ColorPicker>,
@@ -205,7 +206,8 @@ fn main() -> glib::ExitCode {
         });
         started.replace(Some(Started {
             _dock: Dock::install(&shell, application),
-            _panels: Panels::new(&shell, application),
+            _bar: bar::Bar::install(&shell, application),
+            _control_center: control_center::ControlCenter::new(&shell, application),
             _window_menu: WindowMenu::new(&shell, application),
             _clipboard_history: ClipboardHistory::new(&shell, application),
             _color_picker: ColorPicker::new(&shell, application),

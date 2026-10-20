@@ -1,16 +1,12 @@
 //! The applets in the dock that are programs: an icon each, opening the
 //! menu and the card the program describes.
 
-use std::path::PathBuf;
-
 use meridian_applets::BuiltIn;
 use meridian_toolkit::{View, style::Style};
 
-use super::{
-    Message, PROGRAM_KEY, Row,
-    items::{Face, Item},
-};
+use super::{Message, PROGRAM_KEY, Row, items::Item};
 use crate::{
+    apps::Face,
     motion,
     program::{self, Applet, Event, Popup, Program},
 };
@@ -71,13 +67,11 @@ impl Row {
 
     pub(super) fn program_shown(&self, key: &str) -> Option<(Face, String, bool)> {
         let program = self.programs.get(instance_of(key))?.program();
-        let icon = program.icon();
-        let face = if icon.starts_with('/') {
-            Face::Picture(PathBuf::from(icon))
-        } else {
-            Face::Named(icon)
-        };
-        Some((face, program.tooltip(), program.state().urgent))
+        Some((
+            Face::named(program.icon()),
+            program.tooltip(),
+            program.state().urgent,
+        ))
     }
 
     pub(super) fn program_heard(&mut self, key: &str, event: Event) {

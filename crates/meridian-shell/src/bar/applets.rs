@@ -1,0 +1,567 @@
+//! The applets of a bar, each a button in its lane as the layout places
+//! it: Search, the workspaces, the focused window and its app's menu, the
+//! clock, what apps listen to or watch, the keyboard layout, the on-screen
+//! keyboard, recording, the clipboard, keeping the screen on, Do Not
+//! Disturb, the System Monitor, Now Playing and the programs.
+
+use adw::prelude::*;
+use meridian_applets::{Lane, Placement};
+use meridian_i18n::{gettext, gettext_f};
+use meridian_toolkit::{
+    Align, MenuItem, Output, Side, Sides, View, icon, label, menu, overlay, row, style::Style,
+};
+
+use super::{Bars, Message, Spot, dots, look::Look};
+use crate::{apps, now_playing, program, search_card, session, system_monitor};
+
+const FONT: &str = "Adwaita Sans Bold 11 #tnum=1";
+const BUTTON: f32 = 24.0;
+const BUTTON_MARGIN: Sides = Sides {
+    top: 4.0,
+    right: 1.0,
+    bottom: 4.0,
+    left: 1.0,
+};
+const SIDES: f32 = 12.0;
+const ICON_SIDES: f32 = 6.0;
+const PROGRAM_SIDES: f32 = 10.0;
+const LAYOUT_SIDES: f32 = 8.0;
+const NOW_PLAYING_SIDES: f32 = 2.0;
+const ICON: f32 = 16.0;
+/// Between the focused window's icon and its name, and how wide the name
+/// gets before it is cut short.
+const WINDOW_SPACING: f32 = 6.0;
+const WINDOW_NAME_WIDEST: f32 = 400.0;
+/// A keyboard layout's short name, two letters wide whatever the
+/// language, so that switching moves nothing beside it.
+const LAYOUT_WIDTH: f32 = 20.0;
+const MENU_GAP: f32 = 8.0;
+const PRIVACY_ICON: f32 = 14.0;
+const PRIVACY_SPACING: f32 = 6.0;
+const PRIVACY_MARGIN: Sides = Sides {
+    top: 5.0,
+    right: 4.0,
+    bottom: 5.0,
+    left: 4.0,
+};
+const PRIVACY_PADDING: Sides = Sides {
+    top: 2.0,
+    right: 8.0,
+    bottom: 2.0,
+    left: 8.0,
+};
+const PILL_HEIGHT: f32 = 24.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Choice {
+    NewWindow,
+    Quit,
+    Layout(u32),
+    StopSharing,
+    StopRecording,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(super) struct Layouts {
+    names: Vec<String>,
+    short: Vec<String>,
+    active: usize,
+}
+
+impl From<&serde_json::Value> for Layouts {
+    fn from(told: &serde_json::Value) -> Self {
+        let strings = |list: &serde_json::Value| -> Vec<String> {
+            list.as_array()
+                .map(|list| {
+                    list.iter()
+                        .map(|name| name.as_str().unwrap_or_default().to_owned())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        Self {
+            names: strings(&told["layouts"]),
+            short: strings(&told["short"]),
+            active: told["active"]
+                .as_u64()
+                .and_then(|active| usize::try_from(active).ok())
+                .unwrap_or(1),
+        }
+    }
+}
+
+impl Bars {
+    pub(super) fn applets(
+        &self,
+        style: &Style,
+        look: Look,
+        output: &Output,
+        lane: Lane,
+        placed: &[Placement],
+    ) -> Vec<View<Message>> {
+        let on_glass = style.glass && look.glass();
+        let in_lane = || {
+            placed
+                .iter()
+                .filter(move |placement| placement.lane == lane)
+        };
+        let mut shown: Vec<View<Message>> = Vec::new();
+        if lane == Lane::Center {
+            shown.extend(in_lane().filter_map(|placement| {
+                (placement.kind() == "privacy")
+                    .then(|| self.privacy_pill(style, placed))
+                    .flatten()
+                    .map(|privacy| {
+                        privacy
+                            .margin(PRIVACY_MARGIN)
+                            .align(Align::Start, Align::Center)
+                            .opacity(0.0)
+                            .sensitive(false)
+                            .key(format!("balance:{}", placement.instance))
+                    })
+            }));
+        }
+        shown.extend(in_lane().filter_map(|placement| {
+            let spot = Spot {
+                output: output.name.clone(),
+                instance: placement.instance.clone(),
+            };
+            self.applet(style, on_glass, &spot, placement, placed)
+                .map(|applet| applet.key(&placement.instance))
+        }));
+        shown
+    }
+
+    fn applet(
+        &self,
+        style: &Style,
+        on_glass: bool,
+        spot: &Spot,
+        placement: &Placement,
+        placed: &[Placement],
+    ) -> Option<View<Message>> {
+        let button =
+            |content: View<Message>, sides: f32| self.button(style, on_glass, spot, content, sides);
+        let symbol = |name: &str| icon(name, ICON);
+        let shown = match placement.kind() {
+            "search" => {
+                button(symbol("system-search-symbolic"), ICON_SIDES).tooltip(gettext("Search"))
+            }
+            "clipboard" => {
+                button(symbol("edit-paste-symbolic"), PROGRAM_SIDES).tooltip(gettext("Clipboard"))
+            }
+            "workspaces" => {
+                if !self.shell.wayland.has_workspaces() {
+                    return None;
+                }
+                let workspaces = self.shell.wayland.workspaces_on(Some(&spot.output));
+                let output = spot.output.clone();
+                button(dots::view(style, &workspaces), SIDES).on_wheel(move |dx, dy| {
+                    Message::Wheel(output.clone(), if dy == 0.0 { dx } else { dy })
+                })
+            }
+            "window" => self.window_view(style, on_glass, spot)?,
+            "clock" => self.opening(
+                spot,
+                button(
+                    label(self.clock_text(&placement.instance)).font(FONT),
+                    SIDES,
+                ),
+                self.calendar_card(style),
+            ),
+            "privacy" => self.privacy_view(style, spot, placed)?,
+            "keyboard-layout" => self.layout_view(style, on_glass, spot)?,
+            "on-screen-keyboard" => {
+                let (available, shown) = self.keyboard;
+                if !available {
+                    return None;
+                }
+                toggled(
+                    style,
+                    button(symbol("input-keyboard-symbolic"), PROGRAM_SIDES),
+                    shown,
+                )
+                .tooltip(gettext("On-Screen Keyboard"))
+            }
+            "keep-awake" => {
+                if !self.shell.wayland.can_inhibit_idle() {
+                    return None;
+                }
+                toggled(
+                    style,
+                    button(
+                        symbol("preferences-desktop-screensaver-symbolic"),
+                        PROGRAM_SIDES,
+                    ),
+                    self.shell.wayland.kept_awake(),
+                )
+                .tooltip(gettext("Keep the Screen On"))
+            }
+            "do-not-disturb" => {
+                let quiet = self.quiet()?;
+                let name = if quiet {
+                    "notifications-disabled-symbolic"
+                } else {
+                    "preferences-system-notifications-symbolic"
+                };
+                toggled(style, button(symbol(name), PROGRAM_SIDES), quiet)
+                    .tooltip(gettext("Do Not Disturb"))
+            }
+            "record" => self.record_view(style, on_glass, spot),
+            "system-monitor" => {
+                let choice = self.monitors.get(&placement.instance)?;
+                let history = self.shell.monitor.history();
+                let readout = system_monitor::readout(style, choice, &history, FONT);
+                let card = program::applet_card(style, system_monitor::card(style, &history));
+                drop(history);
+                self.opening(spot, button(readout, PROGRAM_SIDES), card)
+                    .tooltip(gettext("System Monitor"))
+            }
+            "now-playing" => {
+                let look = *self.looks.get(&placement.instance)?;
+                let playback = self
+                    .playback
+                    .as_ref()
+                    .filter(|playback| playback.shows(look))?;
+                let pill = playback.pill(style, look, now_playing::Size::Bar, PILL_HEIGHT);
+                let card = program::applet_card(style, playback.card(style));
+                self.opening(spot, button(pill, NOW_PLAYING_SIDES), card)
+            }
+            // The tray and the Control Center come with their cards.
+            "tray" | "control-center" => return None,
+            _ => self.program_view(style, on_glass, spot)?,
+        };
+        Some(shown)
+    }
+
+    fn button(
+        &self,
+        style: &Style,
+        on_glass: bool,
+        spot: &Spot,
+        content: View<Message>,
+        sides: f32,
+    ) -> View<Message> {
+        let open = self.open.as_ref() == Some(spot);
+        overlay([content
+            .margin(Sides {
+                top: 0.0,
+                right: sides,
+                bottom: 0.0,
+                left: sides,
+            })
+            .align(Align::Center, Align::Center)])
+        .least(0.0, BUTTON)
+        .radius(BUTTON / 2.0)
+        .bar_control(style, on_glass, open)
+        .focusable(false)
+        .on_press(Message::Pressed(spot.output.clone(), spot.instance.clone()))
+        .on_middle_press(Message::Middle(spot.output.clone(), spot.instance.clone()))
+        .margin(BUTTON_MARGIN)
+        .align(Align::Start, Align::Center)
+    }
+
+    fn opening(&self, spot: &Spot, button: View<Message>, card: View<Message>) -> View<Message> {
+        let button = button.opens_menu();
+        if self.open.as_ref() != Some(spot) {
+            return button;
+        }
+        button
+            .popover(Side::Bottom, card)
+            .popover_offset(0.0, MENU_GAP)
+            .on_popover_dismissed(Message::MenuClosed)
+    }
+
+    fn window_view(&self, style: &Style, on_glass: bool, spot: &Spot) -> Option<View<Message>> {
+        let window = self.focused()?;
+        let app = self.shell.apps.for_app_id(&window.app_id);
+        let name = app.as_ref().map_or_else(
+            || {
+                if window.app_id.is_empty() {
+                    window.title.clone()
+                } else {
+                    window.app_id.clone()
+                }
+            },
+            |app| app.name().to_string(),
+        );
+        let shown_as = self.string("window-label", "title");
+        let mut content = Vec::new();
+        if self.flag("window-icon", true) {
+            content.push(
+                apps::face_of(app.as_ref(), std::slice::from_ref(&window))
+                    .view(ICON)
+                    .align(Align::Start, Align::Center),
+            );
+        }
+        if shown_as != "none" {
+            let text = if shown_as == "title" {
+                window.title.clone()
+            } else {
+                name.clone()
+            };
+            content.push(
+                label(text)
+                    .font(FONT)
+                    .ellipsize()
+                    .at_most(WINDOW_NAME_WIDEST)
+                    .align(Align::Start, Align::Center),
+            );
+        }
+        let mut items = Vec::new();
+        if app.is_some() {
+            items.push(MenuItem::new(
+                gettext("New Window"),
+                Message::Chose(Choice::NewWindow),
+            ));
+        }
+        items.push(MenuItem::new(
+            gettext_f("Quit {app}", &[("app", &name)]),
+            Message::Chose(Choice::Quit),
+        ));
+        let button = self.button(
+            style,
+            on_glass,
+            spot,
+            row(content).spacing(WINDOW_SPACING),
+            SIDES,
+        );
+        Some(self.opening(spot, button, menu(style, [items])))
+    }
+
+    fn layout_view(&self, style: &Style, on_glass: bool, spot: &Spot) -> Option<View<Message>> {
+        let layouts = &self.layouts;
+        if layouts.names.len() < 2 {
+            return None;
+        }
+        let index = layouts.active.saturating_sub(1);
+        let short = layouts.short.get(index).cloned().unwrap_or_default();
+        let name = layouts.names.get(index).cloned().unwrap_or_default();
+        let items: Vec<MenuItem<Message>> = (1u32..)
+            .zip(&layouts.names)
+            .map(|(number, name)| {
+                MenuItem::new(name.clone(), Message::Chose(Choice::Layout(number)))
+                    .checked(usize::try_from(number).is_ok_and(|number| number == layouts.active))
+            })
+            .collect();
+        let content = label(short).font(FONT).centred().least(LAYOUT_WIDTH, 0.0);
+        let button = self.button(style, on_glass, spot, content, LAYOUT_SIDES);
+        Some(
+            self.opening(spot, button, menu(style, [items]))
+                .tooltip(name),
+        )
+    }
+
+    fn privacy_view(
+        &self,
+        style: &Style,
+        spot: &Spot,
+        placed: &[Placement],
+    ) -> Option<View<Message>> {
+        let mut pill = self.privacy_pill(style, placed)?;
+        if self.privacy.stoppable() {
+            pill = pill.on_press(Message::Pressed(spot.output.clone(), spot.instance.clone()));
+            pill = self.opening(
+                spot,
+                pill,
+                menu(
+                    style,
+                    [vec![MenuItem::new(
+                        gettext("Stop Sharing"),
+                        Message::Chose(Choice::StopSharing),
+                    )]],
+                ),
+            );
+        }
+        Some(
+            pill.margin(PRIVACY_MARGIN)
+                .align(Align::Start, Align::Center),
+        )
+    }
+
+    fn privacy_pill(&self, style: &Style, placed: &[Placement]) -> Option<View<Message>> {
+        let privacy = &self.privacy;
+        let mut icons = Vec::new();
+        let symbol = |name: &str, tooltip: String| {
+            icon(name, PRIVACY_ICON)
+                .align(Align::Center, Align::Center)
+                .tooltip(tooltip)
+        };
+        if !privacy.recording.is_empty() {
+            icons.push(symbol(
+                "audio-input-microphone-symbolic",
+                gettext_f(
+                    "Microphone in use by {apps}",
+                    &[("apps", &privacy.recording.join(", "))],
+                ),
+            ));
+        }
+        if privacy.filming {
+            icons.push(symbol("camera-web-symbolic", gettext("Camera in use")));
+        }
+        if privacy.sharing_screen {
+            icons.push(symbol("video-display-symbolic", gettext("Screen shared")));
+        }
+        if privacy.controlled {
+            icons.push(symbol(
+                "preferences-desktop-remote-desktop-symbolic",
+                gettext("Controlled remotely"),
+            ));
+        }
+        let record_shows = placed.iter().any(|placement| placement.kind() == "record");
+        if self.recording && !record_shows {
+            icons.push(
+                symbol("media-playback-stop-symbolic", gettext("Stop Recording"))
+                    .on_press(Message::Chose(Choice::StopRecording)),
+            );
+        }
+        if icons.is_empty() {
+            return None;
+        }
+        Some(
+            overlay([row(icons).spacing(PRIVACY_SPACING).margin(PRIVACY_PADDING)])
+                .radius(f32::from(u8::MAX))
+                .fill(style.warning.background)
+                .foreground(style.warning.foreground)
+                .focusable(false),
+        )
+    }
+
+    fn record_view(&self, style: &Style, on_glass: bool, spot: &Spot) -> View<Message> {
+        let record = icon("media-record-symbolic", ICON).align(Align::Center, Align::Center);
+        let mut content = vec![if self.recording {
+            record.foreground(style.error.background)
+        } else {
+            record
+        }];
+        if self.recording {
+            content.push(
+                label(now_playing::time(
+                    self.shell.screenshots.recorded_for().unwrap_or(0),
+                ))
+                .font(FONT)
+                .align(Align::Start, Align::Center),
+            );
+        }
+        let tooltip = if self.recording {
+            gettext("Stop Recording")
+        } else {
+            gettext("Record the Screen")
+        };
+        self.button(
+            style,
+            on_glass,
+            spot,
+            row(content).spacing(WINDOW_SPACING),
+            PROGRAM_SIDES,
+        )
+        .tooltip(tooltip)
+    }
+
+    fn program_view(&self, style: &Style, on_glass: bool, spot: &Spot) -> Option<View<Message>> {
+        let applet = self.programs.get(&spot.instance)?;
+        let program = applet.program();
+        let face = apps::Face::named(program.icon())
+            .view(ICON)
+            .align(Align::Center, Align::Center);
+        let face = if program.state().urgent {
+            face.foreground(style.accent.color)
+        } else {
+            face
+        };
+        let (output, instance) = (spot.output.clone(), spot.instance.clone());
+        let mut button = self
+            .button(style, on_glass, spot, face, PROGRAM_SIDES)
+            .on_secondary_press(move |_, _| Message::Secondary(output.clone(), instance.clone()))
+            .opens_menu()
+            .tooltip(program.tooltip());
+        if self.open.as_ref() == Some(spot)
+            && let Some(popup) = applet.popup(style)
+        {
+            button = button
+                .popover(Side::Bottom, popup)
+                .popover_offset(0.0, MENU_GAP)
+                .on_popover_dismissed(Message::MenuClosed);
+        }
+        Some(button)
+    }
+
+    pub(super) fn pressed(&mut self, spot: Spot) {
+        let kind = meridian_applets::kind(&spot.instance).to_owned();
+        match kind.as_str() {
+            "search" => self.application.activate_action(search_card::ACTION, None),
+            "clipboard" => self.application.activate_action("clipboard-history", None),
+            "workspaces" => session::tell_meridian("overview toggle"),
+            "on-screen-keyboard" => {
+                let switch = if self.keyboard.1 { "off" } else { "on" };
+                session::tell_meridian(&format!("on-screen-keyboard {switch}"));
+            }
+            "keep-awake" => {
+                let awake = !self.shell.wayland.kept_awake();
+                self.shell.wayland.keep_awake(awake);
+            }
+            "do-not-disturb" => {
+                if let Some(quiet) = self.quiet() {
+                    self.set_quiet(!quiet);
+                }
+            }
+            "record" => {
+                if self.shell.screenshots.recording() {
+                    self.shell.screenshots.stop_recording();
+                } else {
+                    self.shell.screenshots.open_to_record();
+                }
+            }
+            "clock" => {
+                self.show_today();
+                self.open(spot);
+            }
+            "window" | "keyboard-layout" | "system-monitor" | "now-playing" | "privacy" => {
+                self.open(spot);
+            }
+            _ => self.press_program(spot, 1),
+        }
+    }
+
+    pub(super) fn middle(&mut self, spot: Spot) {
+        if self.looks.contains_key(&spot.instance) {
+            self.now_playing(now_playing::Event::Act(now_playing::Action::PlayPause));
+        } else {
+            self.press_program(spot, 2);
+        }
+    }
+
+    pub(super) fn press_program(&mut self, spot: Spot, button: u32) {
+        let Some(popup) = self
+            .programs
+            .get(&spot.instance)
+            .and_then(|applet| applet.press(button))
+        else {
+            return;
+        };
+        let instance = spot.instance.clone();
+        self.open(spot);
+        if let Some(applet) = self.programs.get_mut(&instance) {
+            applet.opened(popup);
+        }
+    }
+
+    pub(super) fn chose(&mut self, choice: Choice) {
+        self.menu_closed();
+        match choice {
+            Choice::NewWindow => self.new_window(),
+            Choice::Quit => self.quit_app(),
+            Choice::Layout(number) => session::tell_meridian(&format!("keyboard-layout {number}")),
+            Choice::StopSharing => self.privacy.stop_sharing(),
+            Choice::StopRecording => self.shell.screenshots.stop_recording(),
+        }
+    }
+}
+
+fn toggled(style: &Style, button: View<Message>, on: bool) -> View<Message> {
+    if on {
+        button.foreground(style.accent.color)
+    } else {
+        button
+    }
+}
