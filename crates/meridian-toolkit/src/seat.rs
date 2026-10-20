@@ -498,7 +498,7 @@ impl Keys {
         }
     }
 
-    fn modifiers(&self) -> Modifiers {
+    pub(crate) fn modifiers(&self) -> Modifiers {
         let Some(state) = &self.state else {
             return Modifiers::default();
         };

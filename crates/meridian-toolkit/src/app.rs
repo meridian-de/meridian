@@ -34,7 +34,7 @@ use crate::{
     },
     text_input::TextInput,
     tree::{Node, Place, Popover, Rest},
-    view::{Axis, Finger, Key, Lifting, MakesIcon, Placed, Side, View, WindowControl},
+    view::{Axis, Finger, Key, Lifting, MakesIcon, Modifiers, Placed, Side, View, WindowControl},
 };
 
 /// What a part of the desktop shows, described anew from its state each
@@ -68,9 +68,12 @@ pub struct Surface<M> {
     copied: Option<OnCopied<M>>,
     close: Option<M>,
     state: Option<OnState<M>>,
+    shortcuts: Option<OnTakenBack<M>>,
 }
 
 type OnState<M> = Rc<dyn Fn(WindowState) -> M>;
+
+type OnTakenBack<M> = Rc<dyn Fn(Modifiers) -> M>;
 
 type OnCopied<M> = Rc<dyn Fn(Result<Pixels, String>) -> M>;
 
@@ -166,6 +169,16 @@ impl<M> Surface<M> {
         self
     }
 
+    /// Has a window take every key, the compositor's shortcuts too, and its
+    /// component told what `taken_back` makes of the modifiers held as the
+    /// compositor takes them back, which it does on a shortcut of its own
+    /// until the window is focused again.
+    #[must_use]
+    pub fn keeps_shortcuts(mut self, taken_back: impl Fn(Modifiers) -> M + 'static) -> Self {
+        self.shortcuts = Some(Rc::new(taken_back));
+        self
+    }
+
     /// Has the component told what `changed` makes of how a window is,
     /// each time that changes.
     #[must_use]
@@ -198,6 +211,7 @@ pub fn layer<M>(key: impl Hash, options: LayerOptions, root: View<M>) -> Surface
         copied: None,
         close: None,
         state: None,
+        shortcuts: None,
     }
 }
 
@@ -231,6 +245,7 @@ pub fn copy<M>(
         copied: Some(Rc::new(copied)),
         close: None,
         state: None,
+        shortcuts: None,
     }
 }
 
@@ -250,6 +265,7 @@ pub fn window<M>(key: impl Hash, options: WindowOptions, root: View<M>) -> Surfa
         copied: None,
         close: None,
         state: None,
+        shortcuts: None,
     }
 }
 
@@ -270,6 +286,7 @@ pub fn lock_surface<M>(lock: &SessionLock, output: impl Into<String>, root: View
         copied: None,
         close: None,
         state: None,
+        shortcuts: None,
     }
 }
 
@@ -496,6 +513,7 @@ struct Shown<M> {
     told_close: Option<M>,
     told_state: Option<OnState<M>>,
     state: Option<WindowState>,
+    told_shortcuts: Option<OnTakenBack<M>>,
     leaving: Option<u32>,
     fading_out: bool,
     left: bool,
@@ -766,7 +784,7 @@ impl<C: Component + 'static> Running<C> {
                 .leaving
                 .is_some_and(|cookie| settled.contains(&cookie));
             shown.ask_window(&self.display);
-            messages.extend(shown.window_told());
+            messages.extend(shown.window_told(&self.display));
         }
         leave(&mut state.shown, &mut messages);
         if let Some(taken) = taking {
@@ -949,6 +967,7 @@ fn describe<M>(
             told_close: described.close,
             told_state: described.state,
             state: None,
+            told_shortcuts: described.shortcuts,
             leaving: None,
             fading_out: false,
             left: false,
@@ -1094,7 +1113,7 @@ impl<M> Shown<M> {
         Some(tell(name))
     }
 
-    fn window_told(&mut self) -> Vec<M>
+    fn window_told(&mut self, display: &Display) -> Vec<M>
     where
         M: Clone,
     {
@@ -1102,6 +1121,12 @@ impl<M> Shown<M> {
             return Vec::new();
         };
         let mut told = Vec::new();
+        surface.keep_shortcuts(self.told_shortcuts.is_some());
+        if surface.take_shortcuts_taken_back()
+            && let Some(taken_back) = &self.told_shortcuts
+        {
+            told.push(taken_back(display.modifiers()));
+        }
         if surface.take_close_asked() {
             told.extend(self.told_close.clone());
         }
@@ -1165,6 +1190,7 @@ impl<M> Shown<M> {
         self.told_output = described.output;
         self.told_close = described.close;
         self.told_state = described.state;
+        self.told_shortcuts = described.shortcuts;
         match (&mut self.surface, described.role) {
             (Shell::Layer { options, .. }, Role::Layer(described)) => *options = described,
             (Shell::Window { options, .. }, Role::Window(described)) => *options = described,

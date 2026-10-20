@@ -31,6 +31,7 @@ use wayland_protocols::{
         wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
         wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
     },
+    wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1,
     wp::text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3,
     xdg::{
         activation::v1::client::xdg_activation_v1::XdgActivationV1,
@@ -52,6 +53,7 @@ use crate::{
         meridian_canvas_manager_v1::MeridianCanvasManagerV1,
     },
     seat,
+    view::Modifiers,
 };
 
 /// Why there is no connection to Meridian.
@@ -151,6 +153,7 @@ pub(crate) struct Heard {
     pub(crate) activation: Option<XdgActivationV1>,
     pub(crate) importer: Option<ZxdgImporterV2>,
     pub(crate) dialogs: Option<XdgWmDialogV1>,
+    pub(crate) shortcuts_inhibit: Option<ZwpKeyboardShortcutsInhibitManagerV1>,
     pub(crate) pictured: Vec<(ImageId, Option<(u32, u32)>)>,
 }
 
@@ -197,6 +200,7 @@ impl Display {
         heard.activation = globals.bind(&handle, 1..=1, ()).ok();
         heard.importer = globals.bind(&handle, 1..=1, ()).ok();
         heard.dialogs = globals.bind(&handle, 1..=1, ()).ok();
+        heard.shortcuts_inhibit = globals.bind(&handle, 1..=1, ()).ok();
         globals.contents().with_list(|listed| {
             for global in listed {
                 if global.interface == WlSeat::interface().name {
@@ -291,6 +295,10 @@ impl Display {
             .touchscreen_changed
             .borrow_mut()
             .push(Box::new(changed));
+    }
+
+    pub(crate) fn modifiers(&self) -> Modifiers {
+        self.0.heard.borrow().keys.modifiers()
     }
 
     pub(crate) fn pressed(&self) -> Option<(WlSeat, u32)> {
@@ -631,6 +639,7 @@ wayland_client::delegate_noop!(Heard: ignore WpCursorShapeDeviceV1);
 wayland_client::delegate_noop!(Heard: ignore XdgActivationV1);
 wayland_client::delegate_noop!(Heard: ignore ZxdgImporterV2);
 wayland_client::delegate_noop!(Heard: ignore XdgWmDialogV1);
+wayland_client::delegate_noop!(Heard: ignore ZwpKeyboardShortcutsInhibitManagerV1);
 
 impl Dispatch<XdgWmBase, ()> for Heard {
     fn event(

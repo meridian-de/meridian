@@ -23,6 +23,9 @@ use wayland_client::{
         wl_surface::{self, WlSurface},
     },
 };
+use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibitor_v1::{
+    self, ZwpKeyboardShortcutsInhibitorV1,
+};
 use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_surface_v1::{
     self, ExtSessionLockSurfaceV1,
 };
@@ -147,6 +150,8 @@ pub(crate) struct Told {
     window: Option<WindowState>,
     close_asked: bool,
     orphaned: bool,
+    keeps_shortcuts: bool,
+    shortcuts_taken_back: bool,
 }
 
 pub(crate) type Shared = Arc<Mutex<Told>>;
@@ -430,6 +435,7 @@ pub(crate) struct WindowSurface {
     xdg: XdgSurface,
     dialog: Option<XdgDialogV1>,
     imported: Option<ZxdgImportedV2>,
+    inhibitor: RefCell<Option<ZwpKeyboardShortcutsInhibitorV1>>,
     painted: Painted,
 }
 
@@ -481,8 +487,43 @@ impl WindowSurface {
             xdg,
             dialog,
             imported,
+            inhibitor: RefCell::default(),
             painted,
         }
+    }
+
+    pub(crate) fn keep_shortcuts(&self, keep: bool) {
+        let mut inhibitor = self.inhibitor.borrow_mut();
+        if keep == inhibitor.is_some() {
+            return;
+        }
+        if let Some(inhibitor) = inhibitor.take() {
+            inhibitor.destroy();
+            let mut told = self.painted.told();
+            told.keeps_shortcuts = false;
+            told.shortcuts_taken_back = false;
+            return;
+        }
+        let shared = self.painted.display.shared();
+        let made = shared
+            .heard
+            .borrow()
+            .shortcuts_inhibit
+            .clone()
+            .zip(self.painted.display.seat())
+            .map(|(manager, seat)| {
+                manager.inhibit_shortcuts(
+                    &self.painted.surface,
+                    &seat,
+                    &shared.handle,
+                    Arc::clone(&self.painted.told),
+                )
+            });
+        *inhibitor = made;
+    }
+
+    pub(crate) fn take_shortcuts_taken_back(&self) -> bool {
+        std::mem::take(&mut self.painted.told().shortcuts_taken_back)
     }
 
     pub(crate) fn configured(&self) -> Option<(u32, u32)> {
@@ -546,6 +587,9 @@ impl Drop for WindowSurface {
         }
         if let Some(imported) = &self.imported {
             imported.destroy();
+        }
+        if let Some(inhibitor) = self.inhibitor.take() {
+            inhibitor.destroy();
         }
         self.toplevel.destroy();
         self.xdg.destroy();
@@ -1021,6 +1065,27 @@ impl Dispatch<XdgPopup, Shared> for Heard {
                 told.placed = Some((x, y, width, height));
             }
             xdg_popup::Event::PopupDone => told.closed = true,
+            _ => return,
+        }
+        heard.changed = true;
+    }
+}
+
+impl Dispatch<ZwpKeyboardShortcutsInhibitorV1, Shared> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &ZwpKeyboardShortcutsInhibitorV1,
+        event: zwp_keyboard_shortcuts_inhibitor_v1::Event,
+        told: &Shared,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+        match event {
+            zwp_keyboard_shortcuts_inhibitor_v1::Event::Active => told.keeps_shortcuts = true,
+            zwp_keyboard_shortcuts_inhibitor_v1::Event::Inactive => {
+                told.shortcuts_taken_back |= std::mem::take(&mut told.keeps_shortcuts);
+            }
             _ => return,
         }
         heard.changed = true;
