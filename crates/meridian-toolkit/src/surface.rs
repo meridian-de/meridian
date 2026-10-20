@@ -207,7 +207,7 @@ impl Painted {
     fn edit(&self, edits: &[Edit], ack: impl FnOnce(u32)) {
         let mut bytes = Vec::new();
         for edit in edits {
-            edit.write(&mut bytes);
+            edit.write_within_limits(&mut bytes);
         }
         if let Some(canvas) = &self.canvas {
             for chunk in bytes.chunks(CHUNK) {

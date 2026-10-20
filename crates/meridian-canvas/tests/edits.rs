@@ -289,6 +289,248 @@ fn every_cut_short_edit_is_malformed() {
     }
 }
 
+fn within_limits(edits: &[Edit]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for edit in edits {
+        edit.write_within_limits(&mut out);
+    }
+    out
+}
+
+#[test]
+fn edits_within_their_limits_are_written_within_them_as_they_are() {
+    let edits = every_kind();
+    assert_eq!(decoded(&within_limits(&edits)), Ok(edits));
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one of every kind of edit, spelled out"
+)]
+fn past_their_limits() -> Vec<Edit> {
+    let nan = f32::NAN;
+    let rect = Rect {
+        x: nan,
+        y: f32::INFINITY,
+        width: -3.0,
+        height: limits::COORDINATE * 2.0,
+    };
+    let color = [1.5, -0.1, nan, 1.000_001];
+    let sine = Sine {
+        frequency: -1.0,
+        amplitude: 3.0,
+        phase: f32::INFINITY,
+    };
+    let nodes = [
+        NodeData::Group(Group {
+            translation: Point { x: nan, y: 0.0 },
+            scale: Point { x: -1.0, y: 1.0e9 },
+            opacity: 2.0,
+            clip: Some(Clip {
+                rect,
+                radii: [-1.0; 4],
+                fade: nan,
+            }),
+            filter: Some(Filter {
+                blur: 1.0e9,
+                brightness: -1.0,
+                saturation: nan,
+            }),
+            shadows: vec![
+                DropShadow {
+                    offset: Point::default(),
+                    blur: -2.0,
+                    color,
+                };
+                limits::SHADOWS + 3
+            ],
+        }),
+        NodeData::Rectangle(Rectangle {
+            rect,
+            radii: [nan; 4],
+            color,
+            bottom: Some(color),
+            border: Some(Border { width: -1.0, color }),
+        }),
+        NodeData::Shadow(Shadow {
+            rect,
+            radii: [-4.0; 4],
+            offset: Point { x: nan, y: nan },
+            blur: nan,
+            spread: f32::NEG_INFINITY,
+            color,
+            inset: false,
+        }),
+        NodeData::Glass(Glass {
+            rect,
+            radii: [nan; 4],
+            opacity: -1.0,
+            contrast: Contrast::Dark,
+            frost: 0,
+        }),
+        NodeData::Text(Text {
+            origin: Point { x: nan, y: nan },
+            font: FontId(1),
+            size: 0.0,
+            color,
+            glyphs: vec![
+                Glyph {
+                    id: 1,
+                    offset: Point { x: nan, y: 0.0 },
+                };
+                limits::GLYPHS + 1
+            ],
+        }),
+        NodeData::Icon(Icon {
+            rect,
+            names: vec![String::new(), "Firefox Web Browser".to_owned()],
+            palette: [color; 4],
+        }),
+        NodeData::Image(Image {
+            rect,
+            image: ImageId(1),
+            source: Some(rect),
+            radii: [-1.0; 4],
+            blocks: limits::BLOCKS + 9,
+        }),
+        NodeData::Path(Path {
+            elements: vec![PathElement::Line(Point { x: nan, y: 1.0e9 })],
+            paint: Paint::Stroke(Stroke {
+                width: -2.0,
+                cap: Cap::Butt,
+                join: Join::Miter,
+                miter_limit: 0.0,
+                dashes: vec![0.0; limits::DASHES + 1],
+                dash_offset: nan,
+                color,
+            }),
+        }),
+        NodeData::Spinner(Spinner { rect, color }),
+    ];
+    let mut edits = vec![Edit::Size {
+        width: u32::MAX,
+        height: limits::SIZE + 1,
+    }];
+    edits.extend(nodes.into_iter().map(|node| Edit::Node { id: id(1), node }));
+    edits.push(Edit::Children {
+        group: id(1),
+        children: vec![id(2); limits::CHILDREN + 1],
+    });
+    let animate = |channel, target, curve| {
+        Edit::Animate(Animation {
+            node: id(1),
+            channel,
+            target,
+            velocity: Some([f32::INFINITY, nan, -1.0e9, 0.0]),
+            curve,
+            cookie: 0,
+        })
+    };
+    edits.extend([
+        animate(
+            Channel::Opacity,
+            [1.5, 0.0, 0.0, 0.0],
+            Curve::Spring { response: nan },
+        ),
+        animate(
+            Channel::Scale,
+            [-1.0, nan, 0.0, 0.0],
+            Curve::Decay { rate: 0.0 },
+        ),
+        animate(
+            Channel::Opacity,
+            [0.8, 0.0, 0.0, 0.0],
+            Curve::Shake {
+                swing: [0.3, 0.0, 0.0, 0.0],
+            },
+        ),
+        animate(
+            Channel::Translation,
+            [limits::COORDINATE, 0.0, 0.0, 0.0],
+            Curve::Shake {
+                swing: [1.0, nan, 0.0, 0.0],
+            },
+        ),
+        animate(
+            Channel::Bounds,
+            [0.0, 0.0, 10.0, 0.3],
+            Curve::Leap {
+                height: [0.0, 0.0, -11.0, 0.1],
+                period: -1.0,
+                leaps: 1,
+            },
+        ),
+        animate(
+            Channel::Color,
+            [0.7; 4],
+            Curve::Sweep {
+                span: [0.6, -0.9, nan, 0.1],
+                travel: 0.0,
+                wait: -1.0,
+            },
+        ),
+        animate(
+            Channel::Opacity,
+            [0.1, 0.0, 0.0, 0.0],
+            Curve::Wave {
+                swing: [0.5, 0.0, 0.0, 0.0],
+                sines: [sine; 3],
+            },
+        ),
+        animate(
+            Channel::Opacity,
+            [0.5, 0.0, 0.0, 0.0],
+            Curve::Wave {
+                swing: [f32::INFINITY, 0.0, 0.0, 0.0],
+                sines: [Sine {
+                    amplitude: 0.0,
+                    ..sine
+                }; 3],
+            },
+        ),
+    ]);
+    edits
+}
+
+#[test]
+#[expect(clippy::float_cmp, reason = "values kept at their bounds exactly")]
+fn edits_past_their_limits_are_written_within_them() {
+    let edits = past_their_limits();
+    for edit in &edits {
+        assert!(
+            decoded(&bytes(std::slice::from_ref(edit))).is_err(),
+            "{edit:?}"
+        );
+    }
+    let read = decoded(&within_limits(&edits)).expect("read within limits");
+    assert_eq!(read.len(), edits.len());
+    let Edit::Node {
+        node: NodeData::Rectangle(rectangle),
+        ..
+    } = &read[2]
+    else {
+        panic!("a rectangle: {:?}", read[2]);
+    };
+    assert_eq!(rectangle.color, [1.0, 0.0, 0.0, 1.0]);
+    assert_eq!(
+        (rectangle.rect.x, rectangle.rect.width),
+        (0.0, 0.0),
+        "not a number to 0, less than none to none"
+    );
+    let Edit::Node {
+        node: NodeData::Icon(icon),
+        ..
+    } = &read[6]
+    else {
+        panic!("an icon: {:?}", read[6]);
+    };
+    assert_eq!(icon.names, ["image-missing"]);
+    let Edit::Children { children, .. } = &read[10] else {
+        panic!("children: {:?}", read[10]);
+    };
+    assert_eq!(children.len(), limits::CHILDREN);
+}
+
 fn rectangle_with(index: usize, value: f32) -> Vec<u8> {
     let mut out = bytes(&[Edit::Node {
         id: id(1),
