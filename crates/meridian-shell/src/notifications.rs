@@ -810,7 +810,7 @@ impl Drop for Notifications {
 }
 
 fn markup_of(text: &str) -> (String, Vec<String>) {
-    if gtk::pango::parse_markup(&unlinked(text), '\0').is_ok() {
+    if readable(&unlinked(text)) {
         linked(text)
     } else {
         linked(&glib::markup_escape_text(text))
@@ -837,11 +837,7 @@ fn linked(markup: &str) -> (String, Vec<String>) {
         let tag = &tail[..end];
         rest = &tail[end..];
         if let Some(href) = link_of(tag) {
-            match gtk::pango::parse_markup(href, '\0')
-                .ok()
-                .map(|(_, target, _)| target.to_string())
-                .filter(|target| openable(target))
-            {
+            match text_read(href).filter(|target| openable(target)) {
                 Some(target) => {
                     within = true;
                     out.push_str(tag);
@@ -876,8 +872,12 @@ fn code_of(summary: &str, body: &str) -> Option<String> {
         "\u{43a}\u{43e}\u{434}",
         "c\u{f3}digo",
     ];
-    let body = gtk::pango::parse_markup(&unlinked(body), '\0')
-        .map_or_else(|_| body.to_owned(), |(_, text, _)| text.to_string());
+    let unlinked = unlinked(body);
+    let body = if readable(&unlinked) {
+        plain(&unlinked).0
+    } else {
+        body.to_owned()
+    };
     let text: String = format!("{summary}\n{body}")
         .split_whitespace()
         .filter(|word| !word.contains("://"))
@@ -1004,6 +1004,87 @@ fn character(name: &str) -> Option<char> {
     char::from_u32(code)
 }
 
+const TAGS: [&str; 11] = [
+    "markup", "span", "b", "big", "i", "s", "sub", "sup", "small", "tt", "u",
+];
+
+fn readable(markup: &str) -> bool {
+    let mut open: Vec<&str> = Vec::new();
+    let mut rest = markup;
+    loop {
+        let start = rest.find('<').unwrap_or(rest.len());
+        if text_read(&rest[..start]).is_none() {
+            return false;
+        }
+        if start == rest.len() {
+            return open.is_empty();
+        }
+        let Some(end) = rest[start..].find('>') else {
+            return false;
+        };
+        let tag = &rest[start + 1..start + end];
+        rest = &rest[start + end + 1..];
+        if let Some(name) = tag.strip_prefix('/') {
+            if open.pop() != Some(name.trim_end()) {
+                return false;
+            }
+            continue;
+        }
+        let (tag, closed) = tag
+            .strip_suffix('/')
+            .map_or((tag, false), |tag| (tag, true));
+        let name = tag.split(char::is_whitespace).next().unwrap_or_default();
+        if !TAGS.contains(&name) || !attributes_read(&tag[name.len()..]) {
+            return false;
+        }
+        if !closed {
+            open.push(name);
+        }
+    }
+}
+
+fn attributes_read(attributes: &str) -> bool {
+    let mut rest = attributes.trim_start();
+    while !rest.is_empty() {
+        let Some((name, value)) = rest.split_once('=') else {
+            return false;
+        };
+        let value = value.trim_start();
+        let Some(quote) = value
+            .chars()
+            .next()
+            .filter(|&quote| quote == '"' || quote == '\'')
+        else {
+            return false;
+        };
+        let Some(end) = value[1..].find(quote) else {
+            return false;
+        };
+        if name.trim_end().is_empty()
+            || name.trim_end().contains(char::is_whitespace)
+            || text_read(&value[1..=end]).is_none()
+        {
+            return false;
+        }
+        rest = value[end + 2..].trim_start();
+    }
+    true
+}
+
+fn text_read(text: &str) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(['&', '<']) {
+        out.push_str(&rest[..at]);
+        let entity = rest[at..].strip_prefix('&')?;
+        let end = entity.find(';')?;
+        out.push(character(&entity[..end])?);
+        rest = &entity[end + 1..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
 fn unlinked(markup: &str) -> String {
     let mut out = String::with_capacity(markup.len());
     let mut rest = markup;
@@ -1074,12 +1155,12 @@ fn link_addresses(text: &str, out: &mut String, links: &mut Vec<String>) {
             }
         }
         let (address, after) = address.split_at(end);
-        match gtk::pango::parse_markup(address, '\0') {
-            Ok((_, target, _)) if openable(&target) => {
+        match text_read(address) {
+            Some(target) if openable(&target) => {
                 for part in ["<a href=\"", address, "\">", address, "</a>"] {
                     out.push_str(part);
                 }
-                links.push(target.to_string());
+                links.push(target);
             }
             _ => out.push_str(address),
         }
@@ -1231,6 +1312,17 @@ mod tests {
         );
         assert_eq!(&text[links[0].0.clone()], links[0].1);
         assert_eq!(plain("a & b <i").0, "a & b ");
+    }
+
+    #[test]
+    fn text_that_is_not_markup_shows_as_it_is() {
+        assert_eq!(markup_of("a < b & c").0, "a &lt; b &amp; c");
+        assert_eq!(markup_of("<foo>x</foo>").0, "&lt;foo&gt;x&lt;/foo&gt;");
+        assert_eq!(markup_of("<b>x</i>").0, "&lt;b&gt;x&lt;/i&gt;");
+        assert_eq!(
+            markup_of("<span weight='bold'>x</span> &#169;").0,
+            "<span weight='bold'>x</span> &#169;"
+        );
     }
 
     #[test]
