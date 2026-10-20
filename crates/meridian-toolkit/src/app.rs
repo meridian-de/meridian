@@ -702,6 +702,7 @@ fn describe<M>(
         .into_iter()
         .partition(|shown| shown.leaving.is_some());
     let mut kept: Vec<Option<Shown<M>>> = staying.into_iter().map(Some).collect();
+    let mut made = false;
     for described in surfaces {
         // One the compositor closed, as its output went, is made again.
         let found = kept.iter_mut().find(|kept| {
@@ -753,6 +754,7 @@ fn describe<M>(
         if let Some(made) = &described.made {
             told.push(made(surface.showing().wl_surface().clone()));
         }
+        made = true;
         shown.push(Shown {
             key: described.key,
             surface,
@@ -787,6 +789,12 @@ fn describe<M>(
         }
     }
     shown.extend(leaving);
+    // Configured before this draw, as a layer shell client does, a surface
+    // shows with its first frame, not a turn of the main loop after the
+    // compositor arranged it.
+    if made {
+        display.roundtrip();
+    }
 }
 
 fn leave<M>(shown: &mut Vec<Shown<M>>, told: &mut Vec<M>) {
