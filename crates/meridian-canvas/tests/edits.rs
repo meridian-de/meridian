@@ -572,6 +572,39 @@ fn a_node_is_animated_only_on_channels_it_has() {
 }
 
 #[test]
+fn a_group_s_clip_is_animated_as_its_bounds() {
+    let mut tree = Tree::default();
+    let clipped = NodeData::Group(Group {
+        clip: Some(Clip {
+            rect: RECT,
+            radii: [8.0; 4],
+        }),
+        ..Group::default()
+    });
+    apply(&mut tree, vec![node(1, clipped)]).expect("a clipped group");
+    let animation = Animation {
+        node: id(1),
+        channel: Channel::Bounds,
+        target: [1.0, -2.5, 30.0, 10.0],
+        velocity: None,
+        curve: Curve::Spring { response: 0.3 },
+        cookie: 0,
+    };
+    let effects = apply(&mut tree, vec![Edit::Animate(animation)]).expect("animated");
+    assert_eq!(
+        effects,
+        [Effect::Animate {
+            animation,
+            from: [1.0, -2.5, 30.0, 40.0]
+        }]
+    );
+    let NodeData::Group(animated) = &tree.get(id(1)).expect("the group").data else {
+        unreachable!()
+    };
+    assert_eq!(animated.clip.map(|clip| clip.rect.height), Some(10.0));
+}
+
+#[test]
 fn a_canvas_holds_as_many_nodes_as_it_may_and_no_more() {
     let mut tree = Tree::default();
     let most = u32::try_from(limits::NODES).expect("small");

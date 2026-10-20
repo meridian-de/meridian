@@ -403,7 +403,7 @@ pub enum Channel {
     /// A group's or glass'.
     Opacity,
     /// The rectangle of a rectangle, shadow, glass, icon, image or
-    /// spinner: x, y, width and height.
+    /// spinner, or of a group's clip: x, y, width and height.
     Bounds,
     /// The color of a rectangle, shadow, text or spinner, or an icon's
     /// foreground.

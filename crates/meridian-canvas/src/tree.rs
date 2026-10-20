@@ -270,6 +270,7 @@ impl NodeData {
             (NodeData::Group(group), Channel::Scale) => [group.scale.x, group.scale.y, 0.0, 0.0],
             (NodeData::Group(group), Channel::Opacity) => [group.opacity, 0.0, 0.0, 0.0],
             (NodeData::Glass(glass), Channel::Opacity) => [glass.opacity, 0.0, 0.0, 0.0],
+            (NodeData::Group(group), Channel::Bounds) => rect(&group.clip.as_ref()?.rect),
             (NodeData::Rectangle(shape), Channel::Bounds) => rect(&shape.rect),
             (NodeData::Shadow(shadow), Channel::Bounds) => rect(&shadow.rect),
             (NodeData::Glass(glass), Channel::Bounds) => rect(&glass.rect),
@@ -304,6 +305,11 @@ impl NodeData {
             (NodeData::Group(group), Channel::Scale) => group.scale = crate::Point { x: a, y: b },
             (NodeData::Group(group), Channel::Opacity) => group.opacity = a,
             (NodeData::Glass(glass), Channel::Opacity) => glass.opacity = a,
+            (NodeData::Group(group), Channel::Bounds) => {
+                if let Some(clip) = &mut group.clip {
+                    set_rect(&mut clip.rect);
+                }
+            }
             (NodeData::Rectangle(shape), Channel::Bounds) => set_rect(&mut shape.rect),
             (NodeData::Shadow(shadow), Channel::Bounds) => set_rect(&mut shadow.rect),
             (NodeData::Glass(glass), Channel::Bounds) => set_rect(&mut glass.rect),
