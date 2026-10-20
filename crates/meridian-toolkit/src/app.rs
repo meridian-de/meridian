@@ -55,6 +55,7 @@ pub struct Surface<M> {
     role: Role,
     root: View<M>,
     fading: Option<Fading>,
+    shown: Option<M>,
     gone: Option<M>,
 }
 
@@ -88,6 +89,14 @@ impl<M> Surface<M> {
         self
     }
 
+    /// Has the component told `message` once it is first drawn, for what
+    /// is to change on it from how it first showed.
+    #[must_use]
+    pub fn on_shown(mut self, message: M) -> Self {
+        self.shown = Some(message);
+        self
+    }
+
     /// Has the component told `message` once it is gone, no longer
     /// described: when it fades, after it faded out, by when the compositor
     /// has given the keyboard back to what had it.
@@ -112,6 +121,7 @@ pub fn layer<M>(key: impl Hash, options: LayerOptions, root: View<M>) -> Surface
         role: Role::Layer(options),
         root,
         fading: None,
+        shown: None,
         gone: None,
     }
 }
@@ -126,6 +136,7 @@ pub fn lock_surface<M>(lock: &SessionLock, output: impl Into<String>, root: View
         role: Role::Lock(lock.clone(), output),
         root,
         fading: None,
+        shown: None,
         gone: None,
     }
 }
@@ -251,6 +262,8 @@ struct Shown<M> {
     root: Node<M>,
     gone: Vec<Node<M>>,
     fading: Option<Fading>,
+    told_shown: Option<M>,
+    drawn_once: bool,
     told_gone: Option<M>,
     leaving: Option<u32>,
     fading_out: bool,
@@ -470,6 +483,10 @@ impl<C: Component + 'static> Running<C> {
         let mut moved = false;
         for shown in &mut state.shown {
             shown.draw(&self.display, &mut state.typesetter, &style);
+            if !shown.drawn_once && shown.drawn.root.is_some() {
+                shown.drawn_once = true;
+                told.extend(shown.told_shown.take());
+            }
             if shown.leaving.is_none() {
                 moved |= shown.drawn.tell_focus(&mut shown.root, &mut told);
                 shown.root.tell_scrolled(&mut told);
@@ -517,6 +534,9 @@ fn describe<M>(
         if let Some(mut kept) = found.and_then(Option::take) {
             kept.root.update(described.root, &mut kept.gone);
             kept.fading = described.fading;
+            if !kept.drawn_once {
+                kept.told_shown = described.shown;
+            }
             kept.told_gone = described.gone;
             if let (Shell::Layer { options, .. }, Role::Layer(described)) =
                 (&mut kept.surface, described.role)
@@ -553,6 +573,8 @@ fn describe<M>(
             root,
             gone: Vec::new(),
             fading: described.fading,
+            told_shown: described.shown,
+            drawn_once: false,
             told_gone: described.gone,
             leaving: None,
             fading_out: false,

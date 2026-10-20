@@ -8,9 +8,9 @@ use meridian_testing::{
     ContentPurpose, Copier, Fake, InputMethod, KeyAction, Keys, Paster, Session, wait_until,
 };
 use meridian_toolkit::{
-    Anchor, App, BoxShadow, Component, Display, Drag, DragPhase, KeyboardInteractivity, Layer,
-    LayerOptions, Locking, Output, Placed, Secret, Sender, SessionLock, Side, Spring, Surface,
-    Timer,
+    Align, Anchor, App, BoxShadow, Component, Display, Drag, DragPhase, KeyboardInteractivity,
+    Layer, LayerOptions, Locking, Output, Placed, Secret, Sender, SessionLock, Side, Spring,
+    Surface, Timer,
     canvas::Point,
     column, empty, entry, grid, label, layer, lazy_grid, lock_surface, overlay, picture, row,
     scroll, secret_entry, stack,
@@ -1825,6 +1825,78 @@ fn the_secondary_button_tells_where_it_went_down() {
                 buttons.with(|buttons| buttons.told.clone()),
                 [Button::Secondary(70.0, 10.0), Button::First]
             );
+        })
+        .unwrap();
+}
+
+#[derive(Debug, Clone)]
+enum Unfold {
+    Shown,
+    Again,
+}
+
+#[derive(Default)]
+struct Unfolding {
+    shown: u32,
+    again: u32,
+}
+
+impl Component for Unfolding {
+    type Message = Unfold;
+
+    fn update(&mut self, message: Unfold) {
+        match message {
+            Unfold::Shown => self.shown += 1,
+            Unfold::Again => self.again += 1,
+        }
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<Unfold>> {
+        let width = if self.shown > 0 { 100.0 } else { 50.0 };
+        vec![
+            layer(
+                ("unfolding", self.again > 1),
+                LayerOptions {
+                    layer: Layer::Overlay,
+                    anchor: Anchor::Top | Anchor::Left,
+                    size: (100, 40),
+                    namespace: "unfolding".to_owned(),
+                    ..LayerOptions::default()
+                },
+                overlay([empty()
+                    .least(width, 40.0)
+                    .fill(GREEN)
+                    .align(Align::Start, Align::Fill)])
+                .fill(RED),
+            )
+            .on_shown(Unfold::Shown),
+        ]
+    }
+}
+
+#[test]
+fn a_surface_tells_once_that_it_was_first_drawn() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Unfolding::default());
+            run_until("drawn, then as wide", || {
+                compositor.screenshot().pixel(75, 20) == [0, 0xFF, 0]
+            });
+            app.sender().send(Unfold::Again);
+            run_until("described again", || {
+                app.with(|unfolding| unfolding.again) == 1
+            });
+            compositor.settle();
+            assert_eq!(app.with(|unfolding| unfolding.shown), 1);
+            // Another surface in its place tells it too.
+            app.sender().send(Unfold::Again);
+            run_until("the other one drawn", || {
+                app.with(|unfolding| unfolding.shown) == 2
+            });
         })
         .unwrap();
 }
