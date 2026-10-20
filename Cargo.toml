@@ -45,6 +45,7 @@ meridian-face = { path = "crates/meridian-face" }
 meridian-glass = { path = "crates/meridian-glass" }
 meridian-glsl = { path = "crates/meridian-glsl" }
 meridian-i18n = { path = "crates/meridian-i18n" }
+meridian-icons = { path = "crates/meridian-icons" }
 meridian-kms = { path = "crates/meridian-kms" }
 meridian-media = { path = "crates/meridian-media" }
 meridian-motion = { path = "crates/meridian-motion" }

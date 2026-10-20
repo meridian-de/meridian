@@ -32,6 +32,7 @@ meridian-accent = { workspace = true, features = ["gio"] }
 meridian-canvas.workspace = true
 meridian-displays.workspace = true
 meridian-dmem.workspace = true
+meridian-icons.workspace = true
 meridian-kms.workspace = true
 meridian-motion.workspace = true
 meridian-style.workspace = true

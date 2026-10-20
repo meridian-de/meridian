@@ -22,7 +22,7 @@ use resvg::{
 };
 use tracing::warn;
 
-use crate::icons::IconTheme;
+use meridian_icons::IconTheme;
 
 /// The most bytes of icons kept on the GPU while none of them was drawn in
 /// the last two frames.

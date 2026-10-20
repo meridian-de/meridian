@@ -74,6 +74,21 @@ impl IconTheme {
     }
 }
 
+/// The file of an icon an app keeps in a `folder` of its own, as a tray
+/// icon can: in the folder itself, or laid out under it as the hicolor
+/// theme lays its icons out.
+pub fn in_folder(folder: &Path, icon: &str, size: u32, scale: u32) -> Option<PathBuf> {
+    EXTENSIONS
+        .iter()
+        .map(|extension| folder.join(format!("{icon}.{extension}")))
+        .find(|file| file.is_file())
+        .or_else(|| {
+            let (mut hicolor, _) = Theme::read(&base_directories(), FALLBACK)?;
+            hicolor.roots = vec![folder.join(FALLBACK)];
+            hicolor.find(icon, size, scale)
+        })
+}
+
 impl Theme {
     fn read(bases: &[PathBuf], name: &str) -> Option<(Self, Vec<String>)> {
         let roots: Vec<PathBuf> = bases

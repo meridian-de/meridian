@@ -29,6 +29,7 @@ meridian-displays.workspace = true
 meridian-emoji.workspace = true
 meridian-glass.workspace = true
 meridian-i18n.workspace = true
+meridian-icons.workspace = true
 meridian-media.workspace = true
 meridian-motion = { workspace = true, features = ["gtk"] }
 meridian-tailscale.workspace = true

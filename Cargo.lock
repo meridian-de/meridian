@@ -2598,6 +2598,7 @@ dependencies = [
  "meridian-displays",
  "meridian-dmem",
  "meridian-glsl",
+ "meridian-icons",
  "meridian-kms",
  "meridian-motion",
  "meridian-style",
@@ -2813,6 +2814,13 @@ version = "0.1.0"
 dependencies = [
  "gettext-rs",
  "tracing",
+]
+
+[[package]]
+name = "meridian-icons"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]
@@ -3066,6 +3074,7 @@ dependencies = [
  "meridian-emoji",
  "meridian-glass",
  "meridian-i18n",
+ "meridian-icons",
  "meridian-media",
  "meridian-motion",
  "meridian-tailscale",

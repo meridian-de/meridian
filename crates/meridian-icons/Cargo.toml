@@ -1,0 +1,15 @@
+[package]
+name = "meridian-icons"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Icons found in the session's icon theme, as the compositor and the shell look for them"
+repository.workspace = true
+publish = false
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
