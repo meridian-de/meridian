@@ -110,6 +110,13 @@ impl Outputs {
             .collect()
     }
 
+    pub(crate) fn name_of(&self, output: &WlOutput) -> Option<String> {
+        self.bound
+            .iter()
+            .find(|bound| bound.output == *output)
+            .and_then(|bound| bound.told().current.as_ref().map(|told| told.name.clone()))
+    }
+
     pub(crate) fn named(&self, name: &str) -> Option<WlOutput> {
         self.bound
             .iter()

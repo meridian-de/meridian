@@ -407,10 +407,16 @@ impl Shell {
     }
 
     fn keeps(&self, role: &Role) -> bool {
-        // A layer surface keeps its layer, namespace and output.
+        // A layer surface keeps its namespace and output, and its layer
+        // where the compositor moves none between layers.
         let kept = match (self, role) {
-            (Self::Layer { options, .. }, Role::Layer(described)) => {
-                options.layer == described.layer
+            (
+                Self::Layer {
+                    options, surface, ..
+                },
+                Role::Layer(described),
+            ) => {
+                (options.layer == described.layer || surface.moves_between_layers())
                     && options.namespace == described.namespace
                     && options.output == described.output
             }
@@ -501,6 +507,19 @@ impl<C: Component + 'static> App<C> {
     /// What `read` makes of the component as it is.
     pub fn with<R>(&self, read: impl FnOnce(&C) -> R) -> R {
         read(&self.0.state.borrow().component)
+    }
+
+    /// The Wayland surface of the layer shown as `key`, while it is: for
+    /// what the compositor is told of a surface by protocols of its own.
+    pub fn wl_surface(&self, key: impl Hash) -> Option<WlSurface> {
+        let key = Key::of(key);
+        self.0
+            .state
+            .borrow()
+            .shown
+            .iter()
+            .find(|shown| shown.key == key && shown.leaving.is_none())
+            .map(|shown| shown.surface.showing().wl_surface().clone())
     }
 }
 

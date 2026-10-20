@@ -8,9 +8,11 @@ use std::{
     path::{Path, PathBuf},
     rc::{Rc, Weak},
     sync::Mutex,
+    task::Poll,
 };
 
 use meridian_canvas::FontId;
+use rustix::event::{PollFd, PollFlags, Timespec};
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle,
     backend::{ObjectId, WaylandError},
@@ -130,6 +132,7 @@ pub(crate) struct Heard {
     pub(crate) touchscreens: HashSet<ObjectId>,
     pub(crate) outputs: Outputs,
     pub(crate) pressed: Option<(WlSeat, u32)>,
+    pub(crate) seats: Vec<WlSeat>,
     pub(crate) keys: seat::Keys,
     text_inputs: Option<ZwpTextInputManagerV3>,
     pub(crate) clipboard: Clipboard,
@@ -276,8 +279,25 @@ impl Display {
         self.0.heard.borrow().pressed.clone()
     }
 
-    pub(crate) fn output(&self, name: &str) -> Option<WlOutput> {
+    /// The output named `name`, to put a surface on.
+    pub fn output(&self, name: &str) -> Option<WlOutput> {
         self.0.heard.borrow().outputs.named(name)
+    }
+
+    /// The name of `output`, once the compositor told it.
+    pub fn output_name(&self, output: &WlOutput) -> Option<String> {
+        self.0.heard.borrow().outputs.name_of(output)
+    }
+
+    /// The connection, for a program to bind what else it needs of the
+    /// compositor on it, on a queue of its own.
+    pub fn connection(&self) -> &Connection {
+        &self.0.connection
+    }
+
+    /// The first seat, while there is one.
+    pub fn seat(&self) -> Option<WlSeat> {
+        self.0.heard.borrow().seats.first().cloned()
     }
 
     /// Calls `lost` once the compositor is gone, for a program that runs
@@ -354,26 +374,56 @@ impl Display {
             },
         );
         source.attach(Some(&glib::MainContext::ref_thread_default()));
+        let weak = Rc::downgrade(&self.0);
+        glib::spawn_future_local(std::future::poll_fn(move |context| {
+            let Some(shared) = weak.upgrade() else {
+                return Poll::Ready(());
+            };
+            let polled = {
+                let mut heard = shared.heard.borrow_mut();
+                shared
+                    .queue
+                    .borrow_mut()
+                    .poll_dispatch_pending(context, &mut heard)
+            };
+            let display = Self(shared);
+            display.flush();
+            display.repeat();
+            display.tell();
+            if let Poll::Ready(Err(error)) = polled {
+                tracing::warn!("cannot take the compositor's events: {error}");
+                return Poll::Ready(());
+            }
+            Poll::Pending
+        }));
     }
 
     fn read(&self) {
+        let connection = &self.0.connection;
+        let read = match connection.prepare_read() {
+            // Another reader sharing the connection may have read what woke
+            // this up before it got ready: reading then waits for more to
+            // come, which an idle compositor never sends. Once ready, what
+            // is there stays until this reads along.
+            Some(guard) => {
+                let fd = guard.connection_fd();
+                let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+                if rustix::event::poll(&mut fds, Some(&Timespec::default()))
+                    .is_ok_and(|ready| ready > 0)
+                {
+                    guard.read().map(drop)
+                } else {
+                    Ok(())
+                }
+            }
+            None => connection.backend().dispatch_inner_queue().map(drop),
+        };
+        if let Err(error) = read
+            && !matches!(&error, WaylandError::Io(io)
+                if io.kind() == std::io::ErrorKind::WouldBlock)
         {
-            let mut queue = self.0.queue.borrow_mut();
-            if let Some(guard) = queue.prepare_read()
-                && let Err(error) = guard.read()
-                && !matches!(&error, WaylandError::Io(io)
-                    if io.kind() == std::io::ErrorKind::WouldBlock)
-            {
-                tracing::warn!("cannot read from the compositor: {error}");
-            }
-            let mut heard = self.0.heard.borrow_mut();
-            if let Err(error) = queue.dispatch_pending(&mut heard) {
-                tracing::warn!("cannot take the compositor's events: {error}");
-            }
+            tracing::warn!("cannot read from the compositor: {error}");
         }
-        self.flush();
-        self.repeat();
-        self.tell();
     }
 
     fn repeat(&self) {
@@ -498,6 +548,7 @@ impl Heard {
             seat::add_text_input(&seat, manager, handle);
         }
         self.clipboard.add_seat(&seat, handle);
+        self.seats.push(seat);
     }
 }
 

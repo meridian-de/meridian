@@ -285,6 +285,9 @@ impl LayerSurface {
     }
 
     pub(crate) fn reconfigure(&self, was: &LayerOptions, now: &LayerOptions) {
+        if was.layer != now.layer && self.moves_between_layers() {
+            self.layer.set_layer(now.layer);
+        }
         if was.size != now.size {
             self.layer.set_size(now.size.0, now.size.1);
         }
@@ -305,6 +308,10 @@ impl LayerSurface {
             self.reach(now.passive.then(Vec::new));
         }
         self.painted.told().uncommitted = true;
+    }
+
+    pub(crate) fn moves_between_layers(&self) -> bool {
+        self.layer.version() >= 2
     }
 
     pub(crate) fn let_go(&self) {

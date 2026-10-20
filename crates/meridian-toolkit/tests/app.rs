@@ -12,8 +12,8 @@ use meridian_toolkit::{
     KeyboardInteractivity, Layer, LayerOptions, Locking, Output, Placed, Secret, Sender,
     SessionLock, Side, Spring, Surface, Timer,
     canvas::Point,
-    column, empty, entry, grid, image, label, layer, lazy_grid, lock_surface, overlay, pages,
-    picture, row, scroll, secret_entry, stack,
+    column, empty, entry, grid, image, label, layer, layer as layer_of, lazy_grid, lock_surface,
+    overlay, pages, picture, row, scroll, secret_entry, stack,
     style::{self, Scheme, Style},
 };
 
@@ -1079,6 +1079,69 @@ fn a_picture_read_from_a_file_covers_its_place_cut_round() {
             run_until("no picture", || pixel(50, 50) == [0xFF; 3]);
             app.sender().send(halves.clone());
             run_until("the first picture again", || pixel(25, 50) == [0xFF, 0, 0]);
+        })
+        .unwrap();
+}
+
+struct Layered {
+    raised: bool,
+}
+
+impl Component for Layered {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {
+        self.raised = true;
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+        let square = |key: &str, layer, color| {
+            layer_of(
+                key,
+                LayerOptions {
+                    layer,
+                    anchor: Anchor::Top | Anchor::Left,
+                    size: (100, 100),
+                    namespace: "test".to_owned(),
+                    ..LayerOptions::default()
+                },
+                empty().fill(color),
+            )
+        };
+        vec![
+            square("red", Layer::Overlay, RED),
+            square(
+                "blue",
+                if self.raised {
+                    Layer::Overlay
+                } else {
+                    Layer::Top
+                },
+                BLUE,
+            ),
+        ]
+    }
+}
+
+#[test]
+fn a_layer_moved_to_another_goes_over_what_is_on_that_one_and_has_its_wayland_surface() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Layered { raised: false });
+            let pixel = || compositor.screenshot().pixel(50, 50);
+            run_until("red over blue", || pixel() == [0xFF, 0, 0]);
+            assert!(app.wl_surface("blue").is_some());
+            assert!(app.wl_surface("green").is_none());
+            app.sender().send(());
+            run_until("blue over red", || pixel() == [0, 0, 0xFF]);
+            let name = display.outputs()[0].name.clone();
+            let output = display.output(&name).expect("the output");
+            assert_eq!(display.output_name(&output), Some(name));
+            assert!(display.seat().is_some());
         })
         .unwrap();
 }
