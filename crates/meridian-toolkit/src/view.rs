@@ -382,14 +382,16 @@ pub enum DragPhase {
     Ended,
 }
 
-/// A view dragged, by which finger and how far from where it came down
-/// on the surface.
+/// A view dragged, by which finger, how far from where it came down on
+/// the surface, and where on the surface it is now.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Drag {
     pub finger: Finger,
     pub phase: DragPhase,
     pub dx: f32,
     pub dy: f32,
+    pub x: f32,
+    pub y: f32,
 }
 
 /// Which side of a view its popover goes on, as there is room for it.

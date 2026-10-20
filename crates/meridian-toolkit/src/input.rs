@@ -405,6 +405,8 @@ fn dragged<M>(node: &Node<M>, press: &Press, phase: DragPhase, told: &mut Vec<M>
             phase,
             dx: press.at.0 - press.from.0,
             dy: press.at.1 - press.from.1,
+            x: press.at.0,
+            y: press.at.1,
         }));
     }
 }
@@ -792,6 +794,8 @@ mod tests {
                 phase,
                 dx,
                 dy,
+                x: 10.0 + dx,
+                y: 10.0 + dy,
             })
         };
         assert_eq!(
