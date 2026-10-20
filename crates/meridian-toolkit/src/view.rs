@@ -294,6 +294,7 @@ pub(crate) struct Entry {
     pub(crate) secret: bool,
     pub(crate) revealed: bool,
     pub(crate) placeholder: String,
+    pub(crate) digits: bool,
     pub(crate) font: String,
     pub(crate) color: Option<Color>,
 }
@@ -537,6 +538,7 @@ pub fn entry<M>(text: &str) -> View<M> {
         secret: false,
         revealed: false,
         placeholder: String::new(),
+        digits: false,
         font: DEFAULT_FONT.to_owned(),
         color: None,
     }))
@@ -550,6 +552,7 @@ pub fn secret_entry<M>(text: &Secret) -> View<M> {
         secret: true,
         revealed: false,
         placeholder: String::new(),
+        digits: false,
         font: DEFAULT_FONT.to_owned(),
         color: None,
     }))
@@ -896,6 +899,16 @@ impl<M> View<M> {
     pub fn revealed(mut self, revealed: bool) -> Self {
         if let Kind::Entry(entry) = &mut self.kind {
             entry.revealed = revealed;
+        }
+        self
+    }
+
+    /// A text field asking for digits, which input methods are told, so
+    /// that on-screen keys show a number pad.
+    #[must_use]
+    pub fn digits(mut self) -> Self {
+        if let Kind::Entry(entry) = &mut self.kind {
+            entry.digits = true;
         }
         self
     }

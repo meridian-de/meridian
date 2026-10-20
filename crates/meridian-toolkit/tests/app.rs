@@ -1416,6 +1416,7 @@ fn a_key_held_is_pressed_again_until_it_is_let_go_of() {
 struct Typed {
     name: String,
     password: Secret,
+    code: String,
     submitted: Vec<String>,
 }
 
@@ -1423,6 +1424,7 @@ struct Typed {
 enum Typing {
     Name(String),
     Password(Secret),
+    Code(String),
     Submitted,
 }
 
@@ -1433,6 +1435,7 @@ impl Component for Typed {
         match typing {
             Typing::Name(name) => self.name = name,
             Typing::Password(password) => self.password = password,
+            Typing::Code(code) => self.code = code,
             Typing::Submitted => self.submitted.push(self.name.clone()),
         }
     }
@@ -1460,6 +1463,7 @@ impl Component for Typed {
                         .on_submit(Typing::Submitted),
                 ),
                 field(secret_entry(&self.password).on_secret_input(Typing::Password)),
+                field(entry(&self.code).digits().on_input(Typing::Code)),
             ])
             .fill(BLUE),
         )]
@@ -1541,6 +1545,10 @@ fn an_input_method_is_told_of_the_field_with_the_focus_and_composes_in_it() {
                 app.with(|typed| typed.password.as_str() == "sesame")
             });
             assert_eq!(app.with(|typed| typed.name.clone()), "hell");
+            compositor.tap("Tab");
+            run_until("digits asked for", || {
+                told(ContentPurpose::Digits, Some(("", 0, 0)))
+            });
         })
         .unwrap();
 }

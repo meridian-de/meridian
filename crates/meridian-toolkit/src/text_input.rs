@@ -32,6 +32,7 @@ pub(crate) struct TextInput {
 struct Told {
     surrounding: Option<(String, usize, usize)>,
     secret: bool,
+    digits: bool,
     caret: (i32, i32, i32, i32),
 }
 
@@ -129,6 +130,7 @@ impl Told {
         Self {
             surrounding: field.surrounding(),
             secret: field.secret,
+            digits: field.digits,
             caret,
         }
     }
@@ -147,15 +149,19 @@ impl Told {
                 ChangeCause::Other
             });
         }
-        if changed(&|before| before.secret == self.secret) {
-            if self.secret {
-                object.set_content_type(
-                    ContentHint::SensitiveData | ContentHint::HiddenText,
-                    ContentPurpose::Password,
-                );
+        if changed(&|before| before.secret == self.secret && before.digits == self.digits) {
+            let hint = if self.secret {
+                ContentHint::SensitiveData | ContentHint::HiddenText
             } else {
-                object.set_content_type(ContentHint::None, ContentPurpose::Normal);
-            }
+                ContentHint::None
+            };
+            let purpose = match (self.secret, self.digits) {
+                (true, true) => ContentPurpose::Pin,
+                (true, false) => ContentPurpose::Password,
+                (false, true) => ContentPurpose::Digits,
+                (false, false) => ContentPurpose::Normal,
+            };
+            object.set_content_type(hint, purpose);
         }
         if changed(&|before| before.caret == self.caret) {
             let (x, y, width, height) = self.caret;

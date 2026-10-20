@@ -386,6 +386,7 @@ impl<M> Node<M> {
             (Shown::Entry(field), Shown::Entry(new)) => {
                 field.describe(new.text.clone(), new.secret, new.revealed, new.font.clone());
                 field.placeholder.clone_from(&new.placeholder);
+                field.digits = new.digits;
                 field.color = new.color;
             }
             (Shown::Scroll(scrolled), Shown::Scroll(new)) => {
@@ -585,6 +586,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
             );
             field.color = entry.color;
             field.revealed = entry.revealed;
+            field.digits = entry.digits;
             (Shown::Entry(Box::new(field)), Vec::new())
         }
         Kind::Empty => (Shown::Empty, Vec::new()),
