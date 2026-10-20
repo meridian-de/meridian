@@ -678,6 +678,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) submit: Option<M>,
     pub(crate) focusable: Option<bool>,
     pub(crate) autofocus: bool,
+    pub(crate) modal: bool,
     pub(crate) arrows: bool,
     pub(crate) take_focus: Option<Key>,
     pub(crate) focus: Option<Focused<M>>,
@@ -717,6 +718,7 @@ impl<M> Default for Handlers<M> {
             submit: None,
             focusable: None,
             autofocus: false,
+            modal: false,
             arrows: false,
             take_focus: None,
             focus: None,
@@ -1599,6 +1601,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn autofocus(mut self) -> Self {
         self.handlers.autofocus = true;
+        self
+    }
+
+    /// Keeps the keyboard's focus in it while it shows, as a dialog over
+    /// its window does: Tab goes round what is in it alone, and the focus
+    /// goes back where it was once it is gone.
+    #[must_use]
+    pub fn modal(mut self) -> Self {
+        self.handlers.modal = true;
         self
     }
 

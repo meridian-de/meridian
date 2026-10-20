@@ -27,6 +27,8 @@ pub(crate) struct Focus {
     selecting: Option<NodeId>,
     within: Vec<NodeId>,
     revealing: bool,
+    in_modal: bool,
+    outside: Option<NodeId>,
 }
 
 impl Focus {
@@ -234,7 +236,7 @@ impl Focus {
 
     fn step<M>(&mut self, root: &Node<M>, back: bool) {
         let mut order = Vec::new();
-        focusable(root, &mut order);
+        focusable(scope(root), &mut order);
         if order.is_empty() {
             return;
         }
@@ -262,7 +264,7 @@ impl Focus {
         let scope = match self.node {
             Some(_) => path.into_iter().rev().find(|node| node.handlers.arrows),
             // With nothing focused, the first view the arrows move in.
-            None => first_with_arrows(root),
+            None => first_with_arrows(scope(root)),
         };
         let Some(scope) = scope else {
             return;
@@ -296,15 +298,23 @@ impl Focus {
             self.node = Some(id);
             self.spaced = None;
         }
+        let modal = modal(root).is_some();
+        if modal && !self.in_modal {
+            self.outside = self.node;
+        } else if !modal && self.in_modal && self.outside.is_some() {
+            self.node = self.outside.take();
+        }
+        self.in_modal = modal;
+        let scope = scope(root);
         if self.node.is_some_and(|id| {
             let mut path = Vec::new();
-            !holding(root, id, &mut path) || path.iter().any(|node| node.handlers.insensitive)
+            !holding(scope, id, &mut path) || path.iter().any(|node| node.handlers.insensitive)
         }) {
             self.node = None;
             self.spaced = None;
         }
         if self.node.is_none() {
-            self.node = autofocused(root);
+            self.node = autofocused(scope);
             self.visible = false;
         }
         self.select_taken(root, before);
@@ -399,6 +409,22 @@ fn first_with_arrows<M>(node: &Node<M>) -> Option<&Node<M>> {
         return Some(node);
     }
     node.children.iter().find_map(first_with_arrows)
+}
+
+fn modal<M>(node: &Node<M>) -> Option<&Node<M>> {
+    if node.leaving.is_some() {
+        return None;
+    }
+    node.children
+        .iter()
+        .filter(|child| node.shown.shows(child))
+        .filter_map(modal)
+        .last()
+        .or_else(|| node.handlers.modal.then_some(node))
+}
+
+fn scope<M>(root: &Node<M>) -> &Node<M> {
+    modal(root).unwrap_or(root)
 }
 
 fn holding<'a, M>(node: &'a Node<M>, id: NodeId, path: &mut Vec<&'a Node<M>>) -> bool {
@@ -591,6 +617,42 @@ mod tests {
         assert_eq!(
             tap(&mut focus, &mut root, Keysym::Return, false),
             [Told::Pressed(1)]
+        );
+    }
+
+    #[test]
+    fn a_modal_view_keeps_the_focus_until_it_goes() {
+        let dialog = |modal: bool| {
+            let sheet = column([
+                empty().least(10.0, 10.0).on_press(Told::Pressed(2)),
+                empty().least(10.0, 10.0).on_press(Told::Pressed(3)),
+            ]);
+            column([
+                empty().least(10.0, 10.0).on_press(Told::Pressed(0)),
+                empty().least(10.0, 10.0).on_press(Told::Pressed(1)),
+                if modal { sheet.modal() } else { sheet },
+            ])
+        };
+        let mut root = drawn(dialog(false), 10.0, 40.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        root.update(dialog(true), &mut Vec::new());
+        focus.mark(&mut root);
+        assert_eq!(focus.node, None, "the focus left what is under the dialog");
+        let pressed = |focus: &mut Focus, root: &mut Node<Told>| {
+            tap(focus, root, Keysym::Tab, false);
+            tap(focus, root, Keysym::Return, false)
+        };
+        assert_eq!(pressed(&mut focus, &mut root), [Told::Pressed(2)]);
+        assert_eq!(pressed(&mut focus, &mut root), [Told::Pressed(3)]);
+        assert_eq!(pressed(&mut focus, &mut root), [Told::Pressed(2)]);
+        root.update(dialog(false), &mut Vec::new());
+        focus.mark(&mut root);
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Return, false),
+            [Told::Pressed(0)],
+            "back where it was"
         );
     }
 

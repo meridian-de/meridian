@@ -465,6 +465,9 @@ fn describe<M>(node: &Node<M>, described: &mut Described, insensitive: bool) {
     if let Some(selected) = access.and_then(|access| access.selected) {
         described.set_selected(selected);
     }
+    if node.handlers.modal {
+        described.set_modal();
+    }
     if insensitive {
         described.set_disabled();
         return;

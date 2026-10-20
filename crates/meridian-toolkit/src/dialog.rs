@@ -135,6 +135,7 @@ pub fn dialog<M: Clone>(
     )
     .role(Role::Dialog)
     .accessible_name(title)
+    .modal()
 }
 
 /// A dialog titled `title` over `content`, `width` wide, asking for
@@ -205,6 +206,7 @@ pub fn form_dialog<M: Clone>(
     )
     .role(Role::Dialog)
     .accessible_name(title)
+    .modal()
 }
 
 /// An alert: `heading` over `body`, then `extra` if there is some, then
@@ -288,6 +290,7 @@ pub fn alert<M: Clone>(
     .role(Role::AlertDialog)
     .accessible_name(said.0)
     .accessible_description(said.1)
+    .modal()
 }
 
 /// A toast along the bottom of the window telling `text`, closed by its
