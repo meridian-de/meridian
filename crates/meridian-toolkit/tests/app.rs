@@ -8,12 +8,12 @@ use meridian_testing::{
     ContentPurpose, Copier, Fake, InputMethod, KeyAction, Keys, Paster, Session, wait_until,
 };
 use meridian_toolkit::{
-    Align, Anchor, App, Axis, BoxShadow, Component, Display, Drag, DragPhase,
+    Align, Anchor, App, Axis, BoxShadow, Component, Display, Drag, DragPhase, Image,
     KeyboardInteractivity, Layer, LayerOptions, Locking, Output, Placed, Secret, Sender,
     SessionLock, Side, Spring, Surface, Timer,
     canvas::Point,
-    column, empty, entry, grid, label, layer, lazy_grid, lock_surface, overlay, pages, picture,
-    row, scroll, secret_entry, stack,
+    column, empty, entry, grid, image, label, layer, lazy_grid, lock_surface, overlay, pages,
+    picture, row, scroll, secret_entry, stack,
     style::{self, Scheme, Style},
 };
 
@@ -1079,6 +1079,86 @@ fn a_picture_read_from_a_file_covers_its_place_cut_round() {
             run_until("no picture", || pixel(50, 50) == [0xFF; 3]);
             app.sender().send(halves.clone());
             run_until("the first picture again", || pixel(25, 50) == [0xFF, 0, 0]);
+        })
+        .unwrap();
+}
+
+struct Imaged {
+    image: Option<Image>,
+}
+
+impl Component for Imaged {
+    type Message = Option<Image>;
+
+    fn update(&mut self, image: Option<Image>) {
+        self.image = image;
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<Option<Image>>> {
+        vec![layer(
+            "imaged",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            overlay([
+                empty().least(100.0, 100.0).fill(WHITE),
+                self.image.as_ref().map_or_else(empty, image),
+            ]),
+        )]
+    }
+}
+
+fn argb(width: u32, height: u32, pixel: impl Fn(u32) -> [u8; 4]) -> Vec<u8> {
+    (0..height)
+        .flat_map(|_| (0..width).map(&pixel))
+        .flat_map(|[red, green, blue, alpha]| {
+            u32::from_be_bytes([alpha, red, green, blue]).to_ne_bytes()
+        })
+        .collect()
+}
+
+#[test]
+fn an_image_of_pixels_held_covers_its_place_until_let_go_of() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            // Red on the left, blue on the right, of a picture twice as
+            // wide as its place: the middle of it shows.
+            let halves = display
+                .image_from_pixels(
+                    40,
+                    20,
+                    160,
+                    &argb(40, 20, |x| {
+                        if x < 20 {
+                            [0xFF, 0, 0, 0xFF]
+                        } else {
+                            [0, 0, 0xFF, 0xFF]
+                        }
+                    }),
+                )
+                .expect("an image of pixels");
+            assert_eq!(halves.size(), (40, 20));
+            let app = App::new(&display, |_| Imaged {
+                image: Some(halves),
+            });
+            let pixel = |x, y| compositor.screenshot().pixel(x, y);
+            run_until("the image", || {
+                pixel(25, 50) == [0xFF, 0, 0] && pixel(75, 50) == [0, 0, 0xFF]
+            });
+            let green = display
+                .image_from_pixels(2, 2, 8, &argb(2, 2, |_| [0, 0xFF, 0, 0xFF]))
+                .expect("another image");
+            app.sender().send(Some(green));
+            run_until("the other image", || pixel(50, 50) == [0, 0xFF, 0]);
+            app.sender().send(None);
+            run_until("no image", || pixel(50, 50) == [0xFF; 3]);
         })
         .unwrap();
 }

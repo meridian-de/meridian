@@ -13,6 +13,7 @@ use meridian_motion::Spring;
 pub use xkbcommon::xkb::Keysym;
 
 pub use crate::entry::Secret;
+use crate::image::Image;
 
 /// Names a view among its siblings, so that it keeps what it is shown
 /// with while they come and go around it.
@@ -307,10 +308,16 @@ pub(crate) enum Kind<M> {
     LazyGrid(LazyGrid<M>),
     Label(Label),
     Icon(Icon),
-    Picture(PathBuf),
+    Picture(Pictured),
     Spinner,
     Entry(Entry),
     Empty,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Pictured {
+    File(PathBuf),
+    Held(Image),
 }
 
 pub(crate) struct Entry {
@@ -699,7 +706,12 @@ pub fn icon<M>(name: impl Into<String>, size: f32) -> View<M> {
 /// The picture in the file at `path`, covering the room it is given,
 /// what is left over cut off evenly; nothing until it is read.
 pub fn picture<M>(path: impl Into<PathBuf>) -> View<M> {
-    view(Kind::Picture(path.into()))
+    view(Kind::Picture(Pictured::File(path.into())))
+}
+
+/// `image`, covering the room it is given as a picture does.
+pub fn image<M>(image: &Image) -> View<M> {
+    view(Kind::Picture(Pictured::Held(image.clone())))
 }
 
 /// Something going on: a faint ring with an arc going round it in its

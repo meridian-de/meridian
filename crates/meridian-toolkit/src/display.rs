@@ -193,10 +193,11 @@ impl Display {
             made: HashMap::new(),
         };
         let shm: Option<WlShm> = globals.bind(&handle, 1..=1, ()).ok();
+        let dmabuf = globals.bind(&handle, 3..=5, ()).ok();
         let display = Self(Rc::new_cyclic(|shared| Shared {
             pictures: RefCell::new(Pictures::new(
                 bound.canvases.clone(),
-                shm,
+                (shm, dmabuf),
                 handle.clone(),
                 shared.clone(),
             )),

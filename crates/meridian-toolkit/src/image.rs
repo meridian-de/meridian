@@ -1,0 +1,265 @@
+//! Pictures the program holds: pixels in memory, copied to the compositor
+//! once, or a buffer on the GPU, which the compositor reads in place. Any
+//! canvas of the connection draws one while a view shows it, for as long
+//! as the program holds it.
+
+use std::{
+    fmt,
+    fs::File,
+    io::{self, Write},
+    os::fd::{AsFd, BorrowedFd},
+    rc::Rc,
+    sync::Mutex,
+};
+
+use meridian_canvas::ImageId;
+use rustix::fs::MemfdFlags;
+use wayland_client::{
+    Connection, Dispatch, QueueHandle,
+    protocol::{
+        wl_buffer::{self, WlBuffer},
+        wl_shm,
+    },
+};
+use wayland_protocols::wp::linux_dmabuf::zv1::client::{
+    zwp_linux_buffer_params_v1::{self, ZwpLinuxBufferParamsV1},
+    zwp_linux_dmabuf_v1::{self, ZwpLinuxDmabufV1},
+};
+
+use crate::{
+    display::{Display, Heard},
+    protocol::meridian_canvas_image_v1::{self, MeridianCanvasImageV1},
+};
+
+/// A picture held for views to show; let go of as the last clone of it
+/// goes.
+#[derive(Clone)]
+pub struct Image(Rc<Held>);
+
+struct Held {
+    id: ImageId,
+    size: (u32, u32),
+    object: MeridianCanvasImageV1,
+    connection: Connection,
+}
+
+impl Image {
+    /// Its size in pixels.
+    pub fn size(&self) -> (u32, u32) {
+        self.0.size
+    }
+
+    pub(crate) fn id(&self) -> ImageId {
+        self.0.id
+    }
+}
+
+impl PartialEq for Image {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl fmt::Debug for Image {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Image")
+            .field("id", &self.0.id)
+            .field("size", &self.0.size)
+            .finish()
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.object.destroy();
+        let _ = self.connection.flush();
+    }
+}
+
+/// One plane of a buffer on the GPU: a DRM fourcc and modifier, and where
+/// its rows lie in the file.
+#[derive(Debug, Clone, Copy)]
+pub struct Dmabuf<'a> {
+    pub fd: BorrowedFd<'a>,
+    pub width: u32,
+    pub height: u32,
+    pub fourcc: u32,
+    pub modifier: u64,
+    pub stride: u32,
+    pub offset: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kept {
+    Copied,
+    UntilReleased,
+}
+
+type Released = Mutex<Option<Box<dyn FnOnce() + Send>>>;
+
+impl Display {
+    /// An image of `height` rows of `width` pixels, `stride` bytes apart
+    /// in `pixels`, in `wl_shm`'s ARGB8888 in the machine's byte order and
+    /// premultiplied; none when the compositor cannot take it.
+    pub fn image_from_pixels(
+        &self,
+        width: u32,
+        height: u32,
+        stride: u32,
+        pixels: &[u8],
+    ) -> Option<Image> {
+        self.hand_over(width, height, |pictures| {
+            let shm = pictures
+                .shm
+                .as_ref()
+                .ok_or_else(|| io::Error::other("no wl_shm"))?;
+            let too_large = || io::Error::other(format!("{width}x{height} is too large"));
+            let length =
+                i32::try_from(u64::from(stride) * u64::from(height)).map_err(|_| too_large())?;
+            let (Ok(shown_width), Ok(shown_height), Ok(row)) = (
+                i32::try_from(width),
+                i32::try_from(height),
+                i32::try_from(stride),
+            ) else {
+                return Err(too_large());
+            };
+            let mut file = File::from(rustix::fs::memfd_create("image", MemfdFlags::CLOEXEC)?);
+            file.set_len(length.unsigned_abs().into())?;
+            // The last row can stop short of the stride.
+            file.write_all(&pixels[..pixels.len().min(length.unsigned_abs() as usize)])?;
+            let pool = shm.create_pool(file.as_fd(), length, &pictures.handle, ());
+            let buffer = pool.create_buffer(
+                0,
+                shown_width,
+                shown_height,
+                row,
+                wl_shm::Format::Argb8888,
+                &pictures.handle,
+                (),
+            );
+            pool.destroy();
+            Ok((buffer, Kept::Copied))
+        })
+    }
+
+    /// An image the compositor reads from `plane` for as long as it is
+    /// held or drawn; `released` is told once it is done with it, when
+    /// what is in the buffer may change. None when the compositor cannot
+    /// take buffers on the GPU.
+    pub fn image_from_dmabuf(
+        &self,
+        plane: Dmabuf<'_>,
+        released: impl FnOnce() + Send + 'static,
+    ) -> Option<Image> {
+        let released: Released = Mutex::new(Some(Box::new(released)));
+        self.hand_over(plane.width, plane.height, move |pictures| {
+            let dmabuf = pictures
+                .dmabuf
+                .as_ref()
+                .ok_or_else(|| io::Error::other("no zwp_linux_dmabuf_v1"))?;
+            let (Ok(width), Ok(height)) = (i32::try_from(plane.width), i32::try_from(plane.height))
+            else {
+                return Err(io::Error::other("too large"));
+            };
+            let params = dmabuf.create_params(&pictures.handle, ());
+            params.add(
+                plane.fd,
+                0,
+                plane.offset,
+                plane.stride,
+                (plane.modifier >> 32) as u32,
+                (plane.modifier & 0xffff_ffff) as u32,
+            );
+            let buffer = params.create_immed(
+                width,
+                height,
+                plane.fourcc,
+                zwp_linux_buffer_params_v1::Flags::empty(),
+                &pictures.handle,
+                released,
+            );
+            params.destroy();
+            Ok((buffer, Kept::UntilReleased))
+        })
+    }
+
+    fn hand_over(
+        &self,
+        width: u32,
+        height: u32,
+        make: impl FnOnce(&crate::picture::Pictures) -> io::Result<(WlBuffer, Kept)>,
+    ) -> Option<Image> {
+        let handed = {
+            let mut pictures = self.0.pictures.borrow_mut();
+            make(&pictures).and_then(|(buffer, kept)| {
+                let id = pictures.next_handle()?;
+                let object =
+                    pictures
+                        .manager
+                        .create_image(id.0, &buffer, &pictures.handle, (width, height));
+                if kept == Kept::Copied {
+                    buffer.destroy();
+                }
+                Ok((id, object))
+            })
+        };
+        let (id, object) = handed
+            .inspect_err(|error| tracing::warn!("cannot hand an image over: {error}"))
+            .ok()?;
+        self.flush();
+        Some(Image(Rc::new(Held {
+            id,
+            size: (width, height),
+            object,
+            connection: self.0.connection.clone(),
+        })))
+    }
+}
+
+wayland_client::delegate_noop!(Heard: ignore ZwpLinuxBufferParamsV1);
+
+impl Dispatch<ZwpLinuxDmabufV1, ()> for Heard {
+    fn event(
+        _: &mut Self,
+        _: &ZwpLinuxDmabufV1,
+        _: zwp_linux_dmabuf_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<WlBuffer, Released> for Heard {
+    fn event(
+        _: &mut Self,
+        buffer: &WlBuffer,
+        event: wl_buffer::Event,
+        released: &Released,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let wl_buffer::Event::Release = event else {
+            return;
+        };
+        buffer.destroy();
+        if let Some(released) = released.lock().ok().and_then(|mut told| told.take()) {
+            released();
+        }
+    }
+}
+
+impl Dispatch<MeridianCanvasImageV1, (u32, u32)> for Heard {
+    fn event(
+        _: &mut Self,
+        _: &MeridianCanvasImageV1,
+        event: meridian_canvas_image_v1::Event,
+        (width, height): &(u32, u32),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let meridian_canvas_image_v1::Event::Failed { reason } = event;
+        tracing::warn!("the compositor cannot draw an image of {width}x{height}: {reason}");
+    }
+}

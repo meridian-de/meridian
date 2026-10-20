@@ -2,7 +2,7 @@
 //! and what it was sent to the compositor as, so that a new description
 //! changes only what differs.
 
-use std::{path::PathBuf, rc::Rc, time::Instant};
+use std::{rc::Rc, time::Instant};
 
 use meridian_canvas::{Curve, Motion, NodeData, NodeId};
 use meridian_motion::Spring;
@@ -11,7 +11,8 @@ use meridian_text::{Font, Set};
 use crate::{
     entry::Field,
     view::{
-        Axis, Handlers, Icon, Key, Kind, Label, Layout, Look, PopoverOptions, ScrollTo, Side, View,
+        Axis, Handlers, Icon, Key, Kind, Label, Layout, Look, Pictured, PopoverOptions, ScrollTo,
+        Side, View,
     },
 };
 
@@ -50,7 +51,7 @@ pub(crate) enum Shown<M> {
     LazyGrid(Box<Lazy<M>>),
     Label(Box<Text>),
     Icon(Icon),
-    Picture(PathBuf),
+    Picture(Pictured),
     Spinner,
     Entry(Box<Field>),
     Empty,

@@ -15,7 +15,7 @@ use meridian_text::{Set, Typesetter};
 use crate::{
     entry::Field,
     tree::{self, Node, Place, Shown, Touched},
-    view::{Align, Axis, Look},
+    view::{Align, Axis, Look, Pictured},
 };
 
 pub(crate) trait Fonts {
@@ -452,25 +452,26 @@ impl Drawing<'_> {
                 },
                 color: self.foreground,
             })],
-            Shown::Picture(path) => self
-                .pictures
-                .picture(path)
-                .filter(|_| place.width > 0.0 && place.height > 0.0)
-                .map(|(image, size)| {
-                    NodeData::Image(Image {
-                        rect: Rect {
-                            x: 0.0,
-                            y: 0.0,
-                            width: place.width,
-                            height: place.height,
-                        },
-                        image,
-                        source: Some(covered(size, place)),
-                        radii: node.look.radii,
-                    })
+            Shown::Picture(pictured) => match pictured {
+                Pictured::File(path) => self.pictures.picture(path),
+                Pictured::Held(image) => Some((image.id(), image.size())),
+            }
+            .filter(|_| place.width > 0.0 && place.height > 0.0)
+            .map(|(image, size)| {
+                NodeData::Image(Image {
+                    rect: Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: place.width,
+                        height: place.height,
+                    },
+                    image,
+                    source: Some(covered(size, place)),
+                    radii: node.look.radii,
                 })
-                .into_iter()
-                .collect(),
+            })
+            .into_iter()
+            .collect(),
             Shown::Label(text) => self.text(text, place, node.layout.align[0]),
             Shown::Icon(icon) => vec![NodeData::Icon(Icon {
                 rect: Rect {

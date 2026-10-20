@@ -21,6 +21,7 @@ use wayland_client::{
         wl_shm_pool::WlShmPool,
     },
 };
+use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1;
 
 use crate::{
     display::{Display, Heard, Shared},
@@ -45,9 +46,10 @@ const FORMAT: (glycin::MemoryFormat, glycin::MemoryFormatSelection) = (
 );
 
 pub(crate) struct Pictures {
-    manager: MeridianCanvasManagerV1,
-    shm: Option<WlShm>,
-    handle: QueueHandle<Heard>,
+    pub(crate) manager: MeridianCanvasManagerV1,
+    pub(crate) shm: Option<WlShm>,
+    pub(crate) dmabuf: Option<ZwpLinuxDmabufV1>,
+    pub(crate) handle: QueueHandle<Heard>,
     shared: Weak<Shared>,
     kept: HashMap<PathBuf, Kept>,
     next: u32,
@@ -74,13 +76,14 @@ enum Picture {
 impl Pictures {
     pub(crate) fn new(
         manager: MeridianCanvasManagerV1,
-        shm: Option<WlShm>,
+        (shm, dmabuf): (Option<WlShm>, Option<ZwpLinuxDmabufV1>),
         handle: QueueHandle<Heard>,
         shared: Weak<Shared>,
     ) -> Self {
         Self {
             manager,
             shm,
+            dmabuf,
             handle,
             shared,
             kept: HashMap::new(),
@@ -182,6 +185,14 @@ impl Pictures {
         self.kept.get_mut(path).expect("kept")
     }
 
+    pub(crate) fn next_handle(&mut self) -> io::Result<ImageId> {
+        let next = self
+            .next
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("no image handles are left"))?;
+        Ok(ImageId(std::mem::replace(&mut self.next, next)))
+    }
+
     fn hand_over(&mut self, path: &Path, frame: &glycin::Frame) -> io::Result<Picture> {
         if frame.memory_format() != FORMAT.0 {
             return Err(io::Error::other(format!(
@@ -199,9 +210,6 @@ impl Pictures {
             i32::try_from(stride),
         ) else {
             return Err(too_large());
-        };
-        let Some(next) = self.next.checked_add(1) else {
-            return Err(io::Error::other("no image handles are left"));
         };
         let shm = self
             .shm
@@ -222,8 +230,7 @@ impl Pictures {
             &self.handle,
             (),
         );
-        let id = ImageId(self.next);
-        self.next = next;
+        let id = self.next_handle()?;
         let object = self
             .manager
             .create_image(id.0, &buffer, &self.handle, path.to_owned());

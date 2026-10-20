@@ -10,6 +10,7 @@ mod display;
 mod draw;
 mod entry;
 mod focus;
+mod image;
 mod input;
 mod layout;
 mod lock;
@@ -28,6 +29,7 @@ pub use app::{App, Component, Sender, Surface, Timer, layer, lock_surface};
 pub use avatar::avatar;
 pub use controls::{boxed_list, card_button, level, radio, swatch, switch, symbol};
 pub use display::{Display, Error};
+pub use image::{Dmabuf, Image};
 pub use lock::{Locking, SessionLock};
 pub use menu::{MenuItem, menu, menu_at};
 pub use meridian_canvas as canvas;
@@ -40,6 +42,6 @@ pub use surface::{Anchor, KeyboardInteractivity, Layer, LayerOptions, LayerSurfa
 pub use view::{
     Align, Axis, BoxShadow, Carry, CarryPhase, DEFAULT_FONT, Drag, DragPhase, Fill, Finger, Glass,
     HEADING_FONT, Key, Keystroke, Keysym, Modifiers, Paint, Phase, Placed, SMALL_FONT, Secret,
-    Side, Sides, TITLE_FONT, Touch, View, column, empty, entry, grid, icon, label, lazy_grid,
-    overlay, pages, picture, row, scroll, secret_entry, spinner, stack,
+    Side, Sides, TITLE_FONT, Touch, View, column, empty, entry, grid, icon, image, label,
+    lazy_grid, overlay, pages, picture, row, scroll, secret_entry, spinner, stack,
 };
