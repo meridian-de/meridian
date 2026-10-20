@@ -209,6 +209,7 @@ pub(crate) struct Look {
     pub(crate) drop_shadows: Vec<DropShadow>,
     pub(crate) clip: bool,
     pub(crate) filter: Option<Filter>,
+    pub(crate) pressed_filter: Option<Filter>,
     pub(crate) offset: Point,
     pub(crate) scale: f32,
     pub(crate) spring: Option<Spring>,
@@ -237,6 +238,7 @@ impl Default for Look {
             drop_shadows: Vec::new(),
             clip: false,
             filter: None,
+            pressed_filter: None,
             offset: Point::default(),
             scale: 1.0,
             spring: None,
@@ -1484,6 +1486,14 @@ impl<M> View<M> {
     #[must_use]
     pub fn filter(mut self, filter: Filter) -> Self {
         self.look.filter = Some(filter);
+        self
+    }
+
+    /// Passes what is in it through `filter` while it is pressed, as an
+    /// icon darkens under the finger.
+    #[must_use]
+    pub fn pressed_filter(mut self, filter: Filter) -> Self {
+        self.look.pressed_filter = Some(filter);
         self
     }
 

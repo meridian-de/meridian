@@ -5,8 +5,8 @@
 use std::{num::NonZeroU32, path::Path};
 
 use meridian_canvas::{
-    Animation, Border, Channel, Clip, Color, Curve, Edit, FontId, Glass, Glyph, Group, Icon, Image,
-    ImageId, NodeData, NodeId, Point, Rect, Rectangle, Shadow, Spinner, Text,
+    Animation, Border, Channel, Clip, Color, Curve, Edit, Filter, FontId, Glass, Glyph, Group,
+    Icon, Image, ImageId, NodeData, NodeId, Point, Rect, Rectangle, Shadow, Spinner, Text,
 };
 use meridian_motion::Spring;
 use meridian_style::alpha;
@@ -362,7 +362,7 @@ impl Drawing<'_> {
         let mut group = NodeData::Group(Group {
             translation,
             scale,
-            filter: look.filter,
+            filter: filter(look, node.touched),
             opacity,
             clip: (look.clip || matches!(node.shown, Shown::Scroll(_) | Shown::Entry(_)))
                 .then_some(Clip {
@@ -774,6 +774,12 @@ fn covered((width, height): (u32, u32), place: Place) -> Rect {
         width: shown_width,
         height: shown_height,
     }
+}
+
+fn filter(look: &Look, touched: Touched) -> Option<Filter> {
+    look.pressed_filter
+        .filter(|_| touched.pressed)
+        .or(look.filter)
 }
 
 fn background(
@@ -1390,6 +1396,31 @@ mod tests {
 
     fn group_of(node: &Node<()>) -> NodeId {
         node.sent.group.as_ref().expect("drawn").0
+    }
+
+    #[test]
+    fn a_view_pressed_is_passed_through_its_pressed_filter() {
+        let darker = Filter {
+            blur: 0.0,
+            brightness: 0.7,
+            saturation: 1.0,
+        };
+        let mut canvas = Canvas::new(empty().least(10.0, 10.0).pressed_filter(darker));
+        let filter = |canvas: &Canvas, edits: &[Edit]| {
+            let drawn = group_of(&canvas.root);
+            edits.iter().find_map(|edit| match edit {
+                Edit::Node {
+                    id,
+                    node: NodeData::Group(group),
+                } if *id == drawn => Some(group.filter),
+                _ => None,
+            })
+        };
+        let edits = canvas.draw(None);
+        assert_eq!(filter(&canvas, &edits), Some(None));
+        canvas.root.touched.pressed = true;
+        let edits = canvas.draw(Some(empty().least(10.0, 10.0).pressed_filter(darker)));
+        assert_eq!(filter(&canvas, &edits), Some(Some(darker)));
     }
 
     #[test]
