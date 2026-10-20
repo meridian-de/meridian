@@ -7,7 +7,7 @@ use std::{num::NonZeroU32, path::Path};
 use meridian_canvas::{
     Animation, Border, Cap, Channel, Clip, Color, Curve, Edit, FillRule, Filter, FontId, Glass,
     Glyph, Group, Icon, Image, ImageId, Join, NodeData, NodeId, PathElement, Point, Rect,
-    Rectangle, Shadow, Spinner, Stroke, Text,
+    Rectangle, Shadow, Spinner, Stroke, Text, limits,
 };
 use meridian_motion::Spring;
 use meridian_style::alpha;
@@ -33,7 +33,10 @@ pub(crate) struct Ids {
     free: Vec<NodeId>,
     freed: Vec<NodeId>,
     cookie: u32,
+    full: bool,
 }
+
+const ROOM: usize = 1024;
 
 impl Ids {
     pub(crate) fn sent(&mut self) {
@@ -45,6 +48,17 @@ impl Ids {
             self.last += 1;
             NodeId(NonZeroU32::new(self.last).expect("fewer nodes than ids"))
         })
+    }
+
+    fn fit(&mut self) -> bool {
+        let live = self.last as usize - self.free.len();
+        if live + ROOM <= limits::NODES {
+            return true;
+        }
+        if !std::mem::replace(&mut self.full, true) {
+            tracing::warn!("views left out past {} nodes", limits::NODES - ROOM);
+        }
+        false
     }
 
     pub(crate) fn cookie(&mut self) -> u32 {
@@ -719,6 +733,9 @@ impl Drawing<'_> {
                 .as_ref()
                 .is_some_and(|(id, _)| sent.children.contains(id));
             if shown.shows(child) {
+                if child.sent.group.is_none() && !self.ids.fit() {
+                    continue;
+                }
                 // Only a stack drawn before crossfades: what first shows is
                 // there at once.
                 let fade = crossfade
@@ -2355,6 +2372,16 @@ mod tests {
             "{edits:?}"
         );
         assert_eq!(edits.len(), 5, "{edits:?}");
+    }
+
+    #[test]
+    fn views_past_the_nodes_a_canvas_takes_are_left_out() {
+        let rows = (0..70).map(|_| overlay((0..1000).map(|_| empty())));
+        let mut canvas = Canvas::new(column(rows));
+        let mut tree = Tree::<()>::default();
+        for edit in canvas.draw(None) {
+            tree.apply(edit, &mut Vec::new()).unwrap();
+        }
     }
 
     #[test]
