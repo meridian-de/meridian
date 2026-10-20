@@ -14,17 +14,20 @@ use meridian_motion::Spring;
 use meridian_style::{Choices, Session, Style};
 use meridian_text::Typesetter;
 
+use wayland_client::protocol::wl_surface::WlSurface;
+
 use crate::{
+    carry::Lifted,
     display::Display,
     draw::{Drawing, Fade, Ids},
     focus::{Clip, Focus},
-    input::{self, Fingers},
+    input::{self, Fingers, Lift},
     lock::SessionLock,
     picture,
     seat::Input,
     surface::{
-        Anchor, Bounds, KeyboardInteractivity, LayerOptions, LayerSurface, LockSurface, Parent,
-        Placement, PopupSurface, Room, Showing,
+        Anchor, Bounds, IconSurface, KeyboardInteractivity, LayerOptions, LayerSurface,
+        LockSurface, Parent, Placement, PopupSurface, Room, Showing,
     },
     text_input::TextInput,
     tree::{Node, Place, Popover},
@@ -254,7 +257,71 @@ struct State<C: Component> {
     component: C,
     described: bool,
     shown: Vec<Shown<C::Message>>,
+    carrying: Vec<Carrying<C::Message>>,
     typesetter: Typesetter,
+}
+
+struct Carrying<M> {
+    lifted: Lifted,
+    ended: Option<M>,
+    root: Node<M>,
+    /// What it measured as it was taken up.
+    size: (u32, u32),
+    // Before the surface, as the popups of the others.
+    drawn: Drawn,
+    surface: IconSurface,
+}
+
+impl<M> Carrying<M> {
+    fn lift(
+        display: &Display,
+        lift: Lift<M>,
+        origin: &WlSurface,
+        typesetter: &mut Typesetter,
+    ) -> Result<Self, Option<M>> {
+        let surface = IconSurface::new(display);
+        let Some(lifted) = display.lift(lift.text, origin, surface.wl_surface()) else {
+            return Err(lift.ended);
+        };
+        let mut root = Node::new(lift.icon);
+        let width = whole(root.measure(Axis::Across, None, typesetter).1);
+        let height = whole(root.measure(Axis::Down, Some(width as f32), typesetter).1);
+        let half = |side: u32| i32::try_from(side / 2).unwrap_or(i32::MAX);
+        surface.hold_by((half(width), half(height)));
+        Ok(Self {
+            lifted,
+            ended: lift.ended,
+            root,
+            size: (width, height),
+            drawn: Drawn::default(),
+            surface,
+        })
+    }
+
+    fn draw(&mut self, display: &Display, typesetter: &mut Typesetter, style: &Style) {
+        let (width, height) = self.size;
+        let on = On {
+            surface: &self.surface,
+            parent: None,
+            size: self.size,
+            content: Place {
+                x: 0.0,
+                y: 0.0,
+                width: width as f32,
+                height: height as f32,
+            },
+            solid: None,
+        };
+        self.drawn.draw(
+            on,
+            &mut self.root,
+            &mut Vec::new(),
+            None,
+            display,
+            typesetter,
+            style,
+        );
+    }
 }
 
 struct Shown<M> {
@@ -366,6 +433,7 @@ impl<C: Component + 'static> App<C> {
                     component,
                     described: false,
                     shown: Vec::new(),
+                    carrying: Vec::new(),
                     typesetter: Typesetter::default(),
                 }),
                 sender,
@@ -429,6 +497,8 @@ impl<C: Component + 'static> Running<C> {
         let mut messages = Vec::new();
         let mut wakes = Vec::new();
         let mut clips = Vec::new();
+        let mut lifts = Vec::new();
+        let mut taking = None;
         let mut more = false;
         for shown in &mut state.shown {
             let mut heard = Heard {
@@ -437,6 +507,8 @@ impl<C: Component + 'static> Running<C> {
                 told: &mut messages,
                 wakes: &mut wakes,
                 clips: &mut clips,
+                lifts: &mut lifts,
+                taking: &mut taking,
                 more: &mut more,
             };
             let settled = shown.drawn.take(
@@ -450,6 +522,20 @@ impl<C: Component + 'static> Running<C> {
                 .is_some_and(|cookie| settled.contains(&cookie));
         }
         leave(&mut state.shown, &mut messages);
+        if let Some(taken) = taking {
+            self.display.take_carried(taken);
+        }
+        let (ended, carrying) = std::mem::take(&mut state.carrying)
+            .into_iter()
+            .partition::<Vec<_>, _>(|carrying| carrying.lifted.ended());
+        state.carrying = carrying;
+        messages.extend(ended.into_iter().filter_map(|carrying| carrying.ended));
+        for (lift, origin) in lifts {
+            match Carrying::lift(&self.display, lift, &origin, &mut state.typesetter) {
+                Ok(carrying) => state.carrying.push(carrying),
+                Err(ended) => messages.extend(ended),
+            }
+        }
         for then in wakes {
             self.wake_at(then);
         }
@@ -479,6 +565,9 @@ impl<C: Component + 'static> Running<C> {
                 &mut state.typesetter,
                 &mut told,
             );
+        }
+        for carrying in &mut state.carrying {
+            carrying.draw(&self.display, &mut state.typesetter, &style);
         }
         let mut moved = false;
         for shown in &mut state.shown {
@@ -775,6 +864,8 @@ struct Heard<'a, M> {
     told: &'a mut Vec<M>,
     wakes: &'a mut Vec<Instant>,
     clips: &'a mut Vec<Clip>,
+    lifts: &'a mut Vec<(Lift<M>, WlSurface)>,
+    taking: &'a mut Option<bool>,
     more: &'a mut bool,
 }
 
@@ -844,11 +935,22 @@ impl Drawn {
                 &Input::Secondary { x, y } => {
                     heard.told.extend(input::secondary(root, x, y));
                 }
+                Input::Carried(carry) => {
+                    *heard.taking = Some(self.fingers.carried(root, carry, heard.told));
+                }
                 _ => {}
             }
-            if let Some(long) = self.fingers.take(root, &input, heard.now, heard.told) {
+            let mut lifts = Vec::new();
+            if let Some(long) = self
+                .fingers
+                .take(root, &input, heard.now, heard.told, &mut lifts)
+            {
                 heard.wakes.push(long);
             }
+            let origin = surface.wl_surface();
+            heard
+                .lifts
+                .extend(lifts.into_iter().map(|lift| (lift, origin.clone())));
             // What comes after input the component is told of goes to its
             // views as they are once it has changed them, as a key typed
             // after Enter moved the focus.

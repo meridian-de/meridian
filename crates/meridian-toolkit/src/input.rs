@@ -11,7 +11,7 @@ use crate::{
     seat::Input,
     surface::Bounds,
     tree::{Glide, Node, Place, Scrolled, Shown},
-    view::{Axis, Drag, DragPhase, Finger, Phase, Touch},
+    view::{Axis, Carry, CarryPhase, Drag, DragPhase, Finger, Phase, Touch, View},
 };
 
 pub(crate) const LONG_PRESS: Duration = Duration::from_millis(500);
@@ -33,6 +33,7 @@ enum Held {
         done: bool,
         long: Option<Instant>,
     },
+    Lifted,
     Scroll {
         scroll: NodeId,
         axis: Axis,
@@ -55,6 +56,13 @@ struct Press {
 pub(crate) struct Fingers {
     pointer: Option<(f32, f32)>,
     presses: Vec<Press>,
+    taking: Option<NodeId>,
+}
+
+pub(crate) struct Lift<M> {
+    pub(crate) text: String,
+    pub(crate) icon: View<M>,
+    pub(crate) ended: Option<M>,
 }
 
 fn along(axis: Axis, (x, y): (f32, f32)) -> f32 {
@@ -71,6 +79,7 @@ impl Fingers {
         input: &Input,
         now: Instant,
         told: &mut Vec<M>,
+        lifts: &mut Vec<Lift<M>>,
     ) -> Option<Instant> {
         match *input {
             Input::Moved { by, x, y } => {
@@ -79,8 +88,10 @@ impl Fingers {
                 }
                 for press in self.presses.iter_mut().filter(|press| press.by == by) {
                     press.at = (x, y);
-                    moved(root, press, now, told);
+                    lifts.extend(moved(root, press, now, told));
                 }
+                // The compositor has the pointer or finger for the drag now.
+                self.presses.retain(|press| press.held != Held::Lifted);
             }
             Input::Left => self.pointer = None,
             Input::Down { by, x, y } => {
@@ -140,8 +151,9 @@ impl Fingers {
                 }
             }
             // The focus takes the keyboard, what input methods compose and
-            // what is pasted.
+            // what is pasted; the views taking it, what is carried.
             Input::Secondary { .. }
+            | Input::Carried(_)
             | Input::Focused(_)
             | Input::Key(_)
             | Input::Typing(_)
@@ -149,6 +161,44 @@ impl Fingers {
             | Input::Pasted(_) => {}
         }
         None
+    }
+
+    pub(crate) fn carried<M>(&mut self, root: &Node<M>, carry: &Carry, told: &mut Vec<M>) -> bool {
+        let under = deepest(root, carry.x, carry.y, &|node| {
+            node.handlers.carried.is_some()
+        });
+        let tell = |id: NodeId, phase: CarryPhase| {
+            let (node, _) = find(root, id, (0.0, 0.0))?;
+            node.handlers.carried.as_ref().and_then(|carried| {
+                carried(Carry {
+                    phase,
+                    x: carry.x,
+                    y: carry.y,
+                })
+            })
+        };
+        let taking = self.taking.take();
+        let stays = taking.filter(|&taking| Some(taking) == under);
+        let left = match carry.phase {
+            CarryPhase::Over | CarryPhase::Dropped(_) => taking.filter(|_| stays.is_none()),
+            CarryPhase::Left => taking,
+        };
+        if let Some(left) = left {
+            told.extend(tell(left, CarryPhase::Left));
+        }
+        match &carry.phase {
+            CarryPhase::Over => {
+                let taken = under.and_then(|id| tell(id, CarryPhase::Over).map(|told| (id, told)));
+                self.taking = taken.as_ref().map(|(id, _)| *id);
+                told.extend(taken.map(|(_, taken)| taken));
+            }
+            // Only where it was taken.
+            CarryPhase::Dropped(text) => {
+                told.extend(stays.and_then(|id| tell(id, CarryPhase::Dropped(text.clone()))));
+            }
+            CarryPhase::Left => {}
+        }
+        self.taking.is_some()
     }
 
     pub(crate) fn tick<M: Clone>(&mut self, root: &Node<M>, now: Instant, told: &mut Vec<M>) {
@@ -411,10 +461,15 @@ fn dragged<M>(node: &Node<M>, press: &Press, phase: DragPhase, told: &mut Vec<M>
     }
 }
 
-fn moved<M>(root: &mut Node<M>, press: &mut Press, now: Instant, told: &mut Vec<M>) {
+fn moved<M>(
+    root: &mut Node<M>,
+    press: &mut Press,
+    now: Instant,
+    told: &mut Vec<M>,
+) -> Option<Lift<M>> {
     if press.held == Held::Touch {
         touched(root, press, Phase::Moved, told);
-        return;
+        return None;
     }
     if let Held::Scroll {
         scroll,
@@ -430,15 +485,13 @@ fn moved<M>(root: &mut Node<M>, press: &mut Press, now: Instant, told: &mut Vec<
         if let Some(scrolled) = scrolled(root, *scroll) {
             scrolled.offset = (*offset - (at - *took)).clamp(0.0, scrolled.most);
         }
-        return;
+        return None;
     }
     let far = f32::hypot(press.at.0 - press.from.0, press.at.1 - press.from.1) > NEAR;
-    let Some((node, _)) = find(root, press.target, (0.0, 0.0)) else {
-        return;
-    };
-    let draggable = node.handlers.drag.is_some();
+    let (node, _) = find(root, press.target, (0.0, 0.0))?;
+    let draggable = node.handlers.drag.is_some() || node.handlers.carries.is_some();
     let Held::Gesture { dragging, long, .. } = &mut press.held else {
-        return;
+        return None;
     };
     if *dragging {
         dragged(node, press, DragPhase::Moved, told);
@@ -447,6 +500,17 @@ fn moved<M>(root: &mut Node<M>, press: &mut Press, now: Instant, told: &mut Vec<
         if draggable {
             *dragging = true;
             dragged(node, press, DragPhase::Began, told);
+            if let Some(carries) = &node.handlers.carries {
+                let mut ended = Vec::new();
+                dragged(node, press, DragPhase::Ended, &mut ended);
+                let lift = Lift {
+                    text: carries.text.clone(),
+                    icon: (carries.icon)(),
+                    ended: ended.pop(),
+                };
+                press.held = Held::Lifted;
+                return Some(lift);
+            }
         } else if let Finger::Touch(_) = press.by
             // As in GTK, only fingers drag what scrolls.
             && let Some((scroll, axis)) = scroller(root, press.target)
@@ -462,6 +526,7 @@ fn moved<M>(root: &mut Node<M>, press: &mut Press, now: Instant, told: &mut Vec<
             };
         }
     }
+    None
 }
 
 fn fling<M>(root: &mut Node<M>, scroll: NodeId, recent: &[(Instant, f32)], now: Instant) {
@@ -520,7 +585,7 @@ fn ended<M: Clone>(
         Held::Gesture { done: false, .. } if !cancelled && over(node, corner, press.at) => {
             told.extend(node.handlers.press.clone());
         }
-        Held::Gesture { .. } | Held::Scroll { .. } => {}
+        Held::Gesture { .. } | Held::Lifted | Held::Scroll { .. } => {}
     }
 }
 
@@ -600,7 +665,7 @@ mod tests {
         fn take(&mut self, input: &Input) -> Vec<Told> {
             let mut told = Vec::new();
             self.fingers
-                .take(&mut self.root, input, self.now, &mut told);
+                .take(&mut self.root, input, self.now, &mut told, &mut Vec::new());
             told
         }
 
@@ -762,9 +827,13 @@ mod tests {
         let mut surface = Surface::new(held());
         let long = {
             let mut told = Vec::new();
-            surface
-                .fingers
-                .take(&mut surface.root, &down(10.0, 10.0), surface.now, &mut told)
+            surface.fingers.take(
+                &mut surface.root,
+                &down(10.0, 10.0),
+                surface.now,
+                &mut told,
+                &mut Vec::new(),
+            )
         };
         assert_eq!(long, Some(surface.now + LONG_PRESS));
         assert_eq!(surface.wait(LONG_PRESS / 2), []);

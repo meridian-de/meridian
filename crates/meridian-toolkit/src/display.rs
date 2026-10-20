@@ -31,6 +31,7 @@ use wayland_protocols::{
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
 
 use crate::{
+    carry::Taking,
     clipboard::Clipboard,
     draw, lock,
     outputs::{Output, Outputs},
@@ -132,6 +133,7 @@ pub(crate) struct Heard {
     pub(crate) keys: seat::Keys,
     text_inputs: Option<ZwpTextInputManagerV3>,
     pub(crate) clipboard: Clipboard,
+    pub(crate) taking: Taking,
     pub(crate) session_lock: Option<ExtSessionLockManagerV1>,
 }
 
@@ -430,6 +432,7 @@ impl Display {
     }
 
     pub(crate) fn tell(&self) {
+        self.read_dropped();
         let locks: Vec<Rc<lock::Held>> = {
             let mut locks = self.0.locks.borrow_mut();
             locks.retain(|held| held.strong_count() > 0);

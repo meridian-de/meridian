@@ -2178,3 +2178,111 @@ fn keys_after_one_that_moves_the_focus_go_where_it_went() {
         })
         .unwrap();
 }
+
+#[derive(Default)]
+struct Carriers {
+    told: Vec<String>,
+}
+
+impl Component for Carriers {
+    type Message = String;
+
+    fn update(&mut self, told: String) {
+        self.told.push(told);
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<String>> {
+        let at = |key: &str, left: i32, view| {
+            layer(
+                key.to_owned(),
+                LayerOptions {
+                    layer: Layer::Overlay,
+                    anchor: Anchor::Top | Anchor::Left,
+                    size: (100, 100),
+                    margins: [0, 0, 0, left],
+                    namespace: "test".to_owned(),
+                    ..LayerOptions::default()
+                },
+                view,
+            )
+        };
+        vec![
+            at(
+                "from",
+                0,
+                empty()
+                    .fill(RED)
+                    .carries("org.example.App", || empty().least(20.0, 20.0).fill(GREEN))
+                    .on_drag(|drag| format!("{:?} {} {}", drag.phase, drag.dx, drag.dy)),
+            ),
+            at(
+                "onto",
+                200,
+                empty()
+                    .fill(BLUE)
+                    .on_carried(|carry| Some(format!("{:?} {} {}", carry.phase, carry.x, carry.y))),
+            ),
+            at("refusing", 400, empty().fill(YELLOW).on_carried(|_| None)),
+        ]
+    }
+}
+
+#[test]
+fn a_view_carries_its_text_under_its_icon_to_a_view_taking_it() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Carriers::default());
+            let told = || app.with(|carriers| carriers.told.clone());
+            run_until("shown", || {
+                compositor.screenshot().pixel(450, 50) == [0xFF, 0xFF, 0]
+            });
+
+            compositor.press(50, 50);
+            compositor.move_pointer(70, 50);
+            run_until("taken up", || told() == ["Began 20 0"]);
+            compositor.move_pointer(150, 150);
+            run_until("its icon under the pointer", || {
+                let shot = compositor.screenshot();
+                shot.pixel(141, 141) == [0, 0xFF, 0]
+                    && shot.pixel(158, 158) == [0, 0xFF, 0]
+                    && shot.pixel(138, 150) != [0, 0xFF, 0]
+            });
+            compositor.move_pointer(230, 40);
+            run_until("over the view taking it", || told().len() == 2);
+            compositor.move_pointer(240, 60);
+            run_until("on over it", || told().len() == 3);
+            compositor.release();
+            run_until("dropped there, then ended", || told().len() == 5);
+            assert_eq!(
+                told()[1..],
+                [
+                    "Over 30 40",
+                    "Over 40 60",
+                    "Dropped(\"org.example.App\") 40 60",
+                    "Ended 20 0",
+                ]
+            );
+            run_until("its icon gone", || {
+                compositor.screenshot().pixel(240, 60) == [0, 0, 0xFF]
+            });
+
+            compositor.press(50, 50);
+            compositor.move_pointer(50, 80);
+            run_until("taken up again", || told().len() == 6);
+            compositor.move_pointer(230, 50);
+            run_until("over the view taking it again", || told().len() == 7);
+            compositor.move_pointer(450, 50);
+            run_until("off it", || told().len() == 8);
+            compositor.release();
+            run_until("ended where nothing took it", || told().len() == 9);
+            assert_eq!(
+                told()[5..],
+                ["Began 0 30", "Over 30 50", "Left 30 50", "Ended 0 30"]
+            );
+        })
+        .unwrap();
+}

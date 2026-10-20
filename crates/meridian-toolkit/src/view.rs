@@ -394,6 +394,30 @@ pub struct Drag {
     pub y: f32,
 }
 
+/// Text carried by a drag over a view that takes it, from wherever: what
+/// happens to it there, and where on the view's surface.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Carry {
+    pub phase: CarryPhase,
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CarryPhase {
+    /// Carried onto the view, or on over it.
+    Over,
+    /// Carried off it, or the drag ended elsewhere.
+    Left,
+    /// Let go of over it, with the text carried.
+    Dropped(String),
+}
+
+pub(crate) struct Carries<M> {
+    pub(crate) text: String,
+    pub(crate) icon: Rc<dyn Fn() -> View<M>>,
+}
+
 /// Which side of a view its popover goes on, as there is room for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Side {
@@ -452,6 +476,8 @@ pub(crate) struct Handlers<M> {
     pub(crate) long_press: Option<M>,
     pub(crate) secondary: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) drag: Option<Rc<dyn Fn(Drag) -> M>>,
+    pub(crate) carries: Option<Carries<M>>,
+    pub(crate) carried: Option<Rc<dyn Fn(Carry) -> Option<M>>>,
     pub(crate) touch: Option<Rc<dyn Fn(Touch) -> Option<M>>>,
     pub(crate) key: Option<KeyReader<M>>,
     pub(crate) input: Option<Edited<M>>,
@@ -474,6 +500,8 @@ impl<M> Default for Handlers<M> {
             long_press: None,
             secondary: None,
             drag: None,
+            carries: None,
+            carried: None,
             touch: None,
             key: None,
             input: None,
@@ -495,6 +523,7 @@ impl<M> Handlers<M> {
             || self.holds_presses
             || self.long_press.is_some()
             || self.drag.is_some()
+            || self.carries.is_some()
     }
 }
 
@@ -996,6 +1025,33 @@ impl<M> View<M> {
     #[must_use]
     pub fn on_drag(mut self, dragged: impl Fn(Drag) -> M + 'static) -> Self {
         self.handlers.drag = Some(Rc::new(dragged));
+        self
+    }
+
+    /// Has a drag of it carry `text` off its surface to whatever takes it,
+    /// under the view `icon` makes, held by its middle. Its drag is told as
+    /// it begins and once it ends, wherever it was let go, where it began:
+    /// what is under it on the way is told by what it is carried over.
+    #[must_use]
+    pub fn carries(
+        mut self,
+        text: impl Into<String>,
+        icon: impl Fn() -> View<M> + 'static,
+    ) -> Self {
+        self.handlers.carries = Some(Carries {
+            text: text.into(),
+            icon: Rc::new(icon),
+        });
+        self
+    }
+
+    /// Has the component told what `carried` makes of text carried over
+    /// it by a drag, from this program or another: it takes the text while
+    /// that makes something of it, and is then told where it goes, whether
+    /// it leaves, and what it was when it is let go of over it.
+    #[must_use]
+    pub fn on_carried(mut self, carried: impl Fn(Carry) -> Option<M> + 'static) -> Self {
+        self.handlers.carried = Some(Rc::new(carried));
         self
     }
 

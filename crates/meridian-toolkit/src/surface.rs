@@ -9,7 +9,7 @@ use std::{
 
 use meridian_canvas::Edit;
 use wayland_client::{
-    Connection, Dispatch, QueueHandle,
+    Connection, Dispatch, Proxy, QueueHandle,
     protocol::{wl_region::WlRegion, wl_seat::WlSeat, wl_surface::WlSurface},
 };
 use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_surface_v1::{
@@ -179,6 +179,7 @@ pub(crate) trait Showing {
     fn take_input(&self) -> Vec<Input>;
     fn put_back(&self, input: Vec<Input>);
     fn edit(&self, edits: &[Edit]);
+    fn wl_surface(&self) -> &WlSurface;
 }
 
 macro_rules! showing {
@@ -214,6 +215,10 @@ macro_rules! showing {
             fn edit(&self, edits: &[Edit]) {
                 self.painted
                     .edit(edits, |serial| self.$ack.ack_configure(serial));
+            }
+
+            fn wl_surface(&self) -> &WlSurface {
+                &self.painted.surface
             }
         }
     };
@@ -370,6 +375,59 @@ impl LockSurface {
 impl Drop for LockSurface {
     fn drop(&mut self) {
         self.object.destroy();
+    }
+}
+
+pub(crate) struct IconSurface {
+    painted: Painted,
+}
+
+impl IconSurface {
+    pub(crate) fn new(display: &Display) -> Self {
+        let mut painted = Painted::new(display);
+        painted.paint();
+        Self { painted }
+    }
+
+    pub(crate) fn hold_by(&self, (x, y): (i32, i32)) {
+        let surface = &self.painted.surface;
+        // Moved from where it was, by the offset its first commit gives.
+        if surface.version() >= 5 {
+            surface.offset(-x, -y);
+        }
+        self.painted.told().uncommitted = true;
+    }
+}
+
+impl Showing for IconSurface {
+    fn size(&self) -> Option<(u32, u32)> {
+        None
+    }
+
+    fn closed(&self) -> bool {
+        false
+    }
+
+    fn pending(&self) -> bool {
+        self.painted.told().uncommitted
+    }
+
+    fn take_settled(&self) -> Vec<u32> {
+        std::mem::take(&mut self.painted.told().settled)
+    }
+
+    fn take_input(&self) -> Vec<Input> {
+        Vec::new()
+    }
+
+    fn put_back(&self, _: Vec<Input>) {}
+
+    fn edit(&self, edits: &[Edit]) {
+        self.painted.edit(edits, |_| {});
+    }
+
+    fn wl_surface(&self) -> &WlSurface {
+        &self.painted.surface
     }
 }
 
