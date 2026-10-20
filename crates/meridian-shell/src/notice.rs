@@ -101,8 +101,14 @@ pub fn view<M: 'static>(
             .align(Align::Start, Align::Start),
     ];
     if !notice.body.is_empty() {
+        let (ranges, targets): (Vec<_>, Vec<_>) = notice.body_links.iter().cloned().unzip();
+        let opening = Rc::clone(heard);
+        let id = notice.id;
         lines.push(
             label(notice.body.as_str())
+                .links(ranges, move |link| {
+                    opening(Heard::OpenLink(id, targets[link].clone()))
+                })
                 .font(BODY_FONT)
                 .wrap()
                 .lines(3)

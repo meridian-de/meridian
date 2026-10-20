@@ -13,6 +13,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
     fs,
+    ops::Range,
     path::PathBuf,
     rc::Rc,
     time::Duration,
@@ -109,15 +110,17 @@ impl Notification {
     }
 }
 
-/// A notification as a list shows it: its body as plain text, the first
-/// links to places of their own with the place, what it offers besides a
-/// click on it, whether it offers that, and a code it carries to copy.
+/// A notification as a list shows it: its body as plain text with where
+/// its links are in it and what each goes to, the first links to places
+/// of their own with the place, what it offers besides a click on it,
+/// whether it offers that, and a code it carries to copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
     pub id: u32,
     pub app: String,
     pub summary: String,
     pub body: String,
+    pub body_links: Vec<(Range<usize>, String)>,
     pub links: Vec<(String, String)>,
     pub icon: String,
     /// Where its image is written, as PNG.
@@ -153,11 +156,13 @@ pub enum Banner {
 impl Notice {
     fn of(notification: &Notification) -> Self {
         let (markup, links) = markup_of(&notification.body);
+        let (body, body_links) = plain(&markup);
         Self {
             id: notification.id,
             app: notification.app.clone(),
             summary: notification.summary.clone(),
-            body: plain(&markup),
+            body,
+            body_links,
             links: places_of(&links),
             icon: notification.icon.clone(),
             image: notification.picture.clone(),
@@ -943,22 +948,60 @@ fn places_of(links: &[String]) -> Vec<(String, String)> {
     places
 }
 
-fn plain(markup: &str) -> String {
+fn plain(markup: &str) -> (String, Vec<(Range<usize>, String)>) {
     let mut text = String::with_capacity(markup.len());
+    let mut links = Vec::new();
+    let mut open = None;
     let mut rest = markup;
     while let Some(start) = rest.find('<') {
-        text.push_str(&rest[..start]);
-        rest = rest[start..]
-            .find('>')
-            .map_or("", |end| &rest[start + end + 1..]);
+        unescape(&rest[..start], &mut text);
+        let Some(end) = rest[start..].find('>') else {
+            return (text, links);
+        };
+        let tag = &rest[start..=start + end];
+        if let Some(target) = link_of(tag) {
+            let mut unescaped = String::with_capacity(target.len());
+            unescape(target, &mut unescaped);
+            open = Some((text.len(), unescaped));
+        } else if tag == "</a>"
+            && let Some((from, target)) = open.take()
+        {
+            links.push((from..text.len(), target));
+        }
+        rest = &rest[start + end + 1..];
     }
-    text.push_str(rest);
-    text.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&#39;", "'")
-        .replace("&amp;", "&")
+    unescape(rest, &mut text);
+    (text, links)
+}
+
+fn unescape(text: &str, out: &mut String) {
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        let entity = &rest[at..];
+        let read = entity
+            .find(';')
+            .and_then(|end| Some((character(&entity[1..end])?, end + 1)));
+        let (character, length) = read.unwrap_or(('&', 1));
+        out.push(character);
+        rest = &entity[length..];
+    }
+    out.push_str(rest);
+}
+
+fn character(name: &str) -> Option<char> {
+    let code = match name {
+        "lt" => return Some('<'),
+        "gt" => return Some('>'),
+        "amp" => return Some('&'),
+        "quot" => return Some('"'),
+        "apos" => return Some('\''),
+        _ => match name.strip_prefix("#x").or_else(|| name.strip_prefix("#X")) {
+            Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+            None => name.strip_prefix('#')?.parse().ok()?,
+        },
+    };
+    char::from_u32(code)
 }
 
 fn unlinked(markup: &str) -> String {
@@ -1171,6 +1214,23 @@ mod tests {
             })
             .collect();
         assert_eq!(ids, [("Chat", vec![4, 3, 1]), ("Mail", vec![2])]);
+    }
+
+    #[test]
+    fn the_plain_text_tells_where_its_links_are() {
+        let (markup, _) =
+            markup_of("<b>Tom &amp; Ann</b> read https://example.org/a?b=1&amp;c=2 &#x2014; ok");
+        let (text, links) = plain(&markup);
+        assert_eq!(
+            text,
+            "Tom & Ann read https://example.org/a?b=1&c=2 \u{2014} ok"
+        );
+        assert_eq!(
+            links,
+            [(15..44, "https://example.org/a?b=1&c=2".to_owned())]
+        );
+        assert_eq!(&text[links[0].0.clone()], links[0].1);
+        assert_eq!(plain("a & b <i").0, "a & b ");
     }
 
     #[test]
