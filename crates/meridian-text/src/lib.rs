@@ -36,6 +36,7 @@ pub enum Justify {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Font {
     families: Vec<FontFamilyName<'static>>,
+    stack: Vec<FontFamilyName<'static>>,
     weight: FontWeight,
     style: FontStyle,
     width: FontWidth,
@@ -53,6 +54,7 @@ impl Font {
     pub fn from_description(description: &str) -> Self {
         let mut font = Self {
             families: Vec::new(),
+            stack: Vec::new(),
             weight: FontWeight::NORMAL,
             style: FontStyle::Normal,
             width: FontWidth::NORMAL,
@@ -89,6 +91,12 @@ impl Font {
             .filter(|family| !family.is_empty())
             .map(family)
             .collect();
+        // None named leaves the typesetter its own.
+        let emoji = FontFamilyName::Generic(GenericFamily::Emoji);
+        font.stack.clone_from(&font.families);
+        if !font.stack.is_empty() && !font.stack.contains(&emoji) {
+            font.stack.push(emoji);
+        }
         font
     }
 
@@ -462,7 +470,7 @@ impl Typesetter {
             .layouts
             .ranged_builder(&mut self.fonts, line, 1.0, true);
         builder.push_default(StyleProperty::FontFamily(FontFamily::List(Cow::Borrowed(
-            &font.families,
+            &font.stack,
         ))));
         builder.push_default(StyleProperty::FontSize(font.size));
         builder.push_default(StyleProperty::FontWeight(font.weight));
@@ -879,6 +887,10 @@ mod tests {
         assert!(
             typesetter.draws("\u{2744}\u{fe0f}", &sans()),
             "a snowflake in its emoji presentation"
+        );
+        assert!(
+            typesetter.draws("\u{1FAEB}", &Font::from_description("Adwaita Sans 11")),
+            "an emoji newer than the typesetter, after a face of text"
         );
         assert!(!typesetter.draws("a\u{10FFFD}", &sans()), "private use");
     }
