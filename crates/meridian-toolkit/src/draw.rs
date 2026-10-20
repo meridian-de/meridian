@@ -5,8 +5,9 @@
 use std::{num::NonZeroU32, path::Path};
 
 use meridian_canvas::{
-    Animation, Border, Channel, Clip, Color, Curve, Edit, Filter, FontId, Glass, Glyph, Group,
-    Icon, Image, ImageId, NodeData, NodeId, Point, Rect, Rectangle, Shadow, Spinner, Text,
+    Animation, Border, Cap, Channel, Clip, Color, Curve, Edit, FillRule, Filter, FontId, Glass,
+    Glyph, Group, Icon, Image, ImageId, Join, NodeData, NodeId, PathElement, Point, Rect,
+    Rectangle, Shadow, Spinner, Stroke, Text,
 };
 use meridian_motion::Spring;
 use meridian_style::alpha;
@@ -15,7 +16,7 @@ use meridian_text::{Set, Typesetter};
 use crate::{
     entry::Field,
     tree::{self, Node, Place, Shown, Touched},
-    view::{Align, Axis, Look, Pictured},
+    view::{self, Align, Axis, Look, Pictured, Segment, Trace},
 };
 
 pub(crate) trait Fonts {
@@ -52,6 +53,11 @@ impl Ids {
     }
 }
 
+/// How far in from a marquee's ends the line running past them fades out,
+/// and how long it waits at each end of its slide, in seconds.
+const MARQUEE_FADE: f32 = 12.0;
+const SLIDE_WAIT: f32 = 2.0;
+
 const CHANNELS: [Channel; 5] = [
     Channel::Translation,
     Channel::Scale,
@@ -68,6 +74,37 @@ fn curve(spring: Spring) -> Curve {
     Curve::Spring {
         response: spring.response as f32,
     }
+}
+
+fn group_of<M>(node: &Node<M>, whole: Rect) -> NodeData {
+    let look = &node.look;
+    let (translation, scale) = posed(look, node.place, 1.0);
+    let opacity = if node.handlers.insensitive {
+        look.opacity * INSENSITIVE
+    } else {
+        look.opacity
+    };
+    NodeData::Group(Group {
+        translation,
+        scale,
+        filter: filter(look, node.touched),
+        opacity,
+        clip: (look.clip
+            || matches!(
+                node.shown,
+                Shown::Scroll(_) | Shown::Entry(_) | Shown::Marquee(_)
+            ))
+        .then_some(Clip {
+            rect: whole,
+            radii: look.radii,
+            fade: if matches!(node.shown, Shown::Marquee(_)) {
+                MARQUEE_FADE
+            } else {
+                0.0
+            },
+        }),
+        shadows: look.drop_shadows.clone(),
+    })
 }
 
 fn posed(look: &Look, place: Place, zoom: f32) -> (Point, Point) {
@@ -142,10 +179,20 @@ impl Drawing<'_> {
     }
 
     fn send_moving(&mut self, slot: &mut Slot, data: NodeData, spring: Option<Spring>) -> NodeId {
+        self.send_gliding(slot, data, spring, &CHANNELS)
+    }
+
+    fn send_gliding(
+        &mut self,
+        slot: &mut Slot,
+        data: NodeData,
+        spring: Option<Spring>,
+        channels: &[Channel],
+    ) -> NodeId {
         if let (Some(spring), Some((id, sent))) = (spring, slot.as_mut())
             && std::mem::discriminant(sent) == std::mem::discriminant(&data)
         {
-            for channel in CHANNELS {
+            for &channel in channels {
                 let (Some(was), Some(is)) = (sent.channel(channel), data.channel(channel)) else {
                     continue;
                 };
@@ -249,19 +296,19 @@ impl Drawing<'_> {
         sent.set_channel(Channel::Translation, target);
     }
 
-    fn leap(&mut self, slot: &mut Slot, target: [f32; 4], curve: Curve) {
+    fn go_along(&mut self, slot: &mut Slot, channel: Channel, target: [f32; 4], curve: Curve) {
         let Some((id, sent)) = slot.as_mut() else {
             return;
         };
         self.edits.push(Edit::Animate(Animation {
             node: *id,
-            channel: Channel::Translation,
+            channel,
             target,
             velocity: None,
             curve,
             cookie: 0,
         }));
-        sent.set_channel(Channel::Translation, target);
+        sent.set_channel(channel, target);
     }
 
     fn fade(&mut self, slot: &mut Slot, opacity: f32, spring: Spring, cookie: u32) -> bool {
@@ -353,24 +400,7 @@ impl Drawing<'_> {
             width: place.width,
             height: place.height,
         };
-        let (translation, scale) = posed(look, place, 1.0);
-        let opacity = if node.handlers.insensitive {
-            look.opacity * INSENSITIVE
-        } else {
-            look.opacity
-        };
-        let mut group = NodeData::Group(Group {
-            translation,
-            scale,
-            filter: filter(look, node.touched),
-            opacity,
-            clip: (look.clip || matches!(node.shown, Shown::Scroll(_) | Shown::Entry(_)))
-                .then_some(Clip {
-                    rect: whole,
-                    radii: look.radii,
-                }),
-            shadows: look.drop_shadows.clone(),
-        });
+        let mut group = group_of(node, whole);
         let zoomed = match fade {
             Some(Fade::In(_, zoom) | Fade::Out(_, _, zoom)) => {
                 zoom.map(|zoom| posed(look, place, zoom))
@@ -400,19 +430,18 @@ impl Drawing<'_> {
             self.arrive(&mut node.sent.group, &group, from, grown, spring);
         }
         let translation = group.channel(Channel::Translation);
+        let moved = node
+            .sent
+            .group
+            .as_ref()
+            .and_then(|(_, sent)| sent.channel(Channel::Translation))
+            != translation;
         let group = self.send_moving(&mut node.sent.group, group, spring);
-        if node.sent.leap != look.leap
-            && let Some(target) = translation
-        {
-            match look.leap {
-                Some(leap) => self.leap(&mut node.sent.group, target, leap.curve()),
-                None if node.sent.leap.is_some_and(|leap| leap.leaps == 0) => {
-                    self.leap(&mut node.sent.group, target, curve(Spring::QUICK));
-                }
-                None => {}
-            }
+        if let Some(target) = translation {
+            self.go_on(node, target, moved);
         }
-        node.sent.leap = look.leap;
+        node.sent.leap = node.look.leap;
+        node.sent.slide = node.slide;
         let mut children = Vec::new();
         self.own(node, &mut children);
         let own = children.len();
@@ -438,6 +467,26 @@ impl Drawing<'_> {
         }
         self.foreground = inherited;
         (group, faded)
+    }
+
+    fn go_on<M>(&mut self, node: &mut Node<M>, target: [f32; 4], moved: bool) {
+        let slot = &mut node.sent.group;
+        if node.sent.leap != node.look.leap {
+            match node.look.leap {
+                Some(leap) => self.go_along(slot, Channel::Translation, target, leap.curve()),
+                None if node.sent.leap.is_some_and(|leap| leap.leaps == 0) => {
+                    self.go_along(slot, Channel::Translation, target, curve(Spring::QUICK));
+                }
+                None => {}
+            }
+        }
+        if node.sent.slide != node.slide || node.slide.is_some() && moved {
+            let along = match node.slide {
+                Some(slide) => slide.curve(SLIDE_WAIT),
+                None => curve(Spring::QUICK),
+            };
+            self.go_along(slot, Channel::Translation, target, along);
+        }
     }
 
     fn own<M>(&mut self, node: &mut Node<M>, ids: &mut Vec<NodeId>) {
@@ -478,12 +527,56 @@ impl Drawing<'_> {
             self.send_some(&mut node.sent.shadow, shadow.clone(), spring, ids);
         }
         self.send_some(&mut node.sent.glass, glass, spring, ids);
-        self.send_some(&mut node.sent.background, background, spring, ids);
+        let bounds = |slot: &Slot| {
+            slot.as_ref()
+                .and_then(|(_, sent)| sent.channel(Channel::Bounds))
+        };
+        let was = bounds(&node.sent.background);
+        match (background, look.recolor.filter(|_| spring.is_none())) {
+            (Some(background), Some(recolor)) => {
+                let slot = &mut node.sent.background;
+                ids.push(self.send_gliding(slot, background, Some(recolor), &[Channel::Color]));
+            }
+            (background, _) => self.send_some(&mut node.sent.background, background, spring, ids),
+        }
+        // A wave goes on about where the fill is laid out, which changing
+        // ends.
+        let laid = bounds(&node.sent.background);
+        if (node.sent.wave != look.wave || look.wave.is_some() && was != laid)
+            && let Some(target) = laid
+        {
+            match look.wave {
+                Some(wave) => {
+                    let slot = &mut node.sent.background;
+                    self.go_along(slot, Channel::Bounds, target, wave.curve());
+                }
+                None if node.sent.wave.is_some() => {
+                    let slot = &mut node.sent.background;
+                    self.go_along(slot, Channel::Bounds, target, curve(Spring::QUICK));
+                }
+                None => {}
+            }
+        }
+        node.sent.wave = look.wave;
         if inset {
             self.send_some(&mut node.sent.shadow, shadow, spring, ids);
         }
+        let content = self.content(node);
+        let mut sent = std::mem::take(&mut node.sent.content).into_iter();
+        for data in content {
+            let mut slot = sent.next();
+            ids.push(self.send_moving(&mut slot, data, spring));
+            node.sent.content.extend(slot);
+        }
+        for (id, _) in sent {
+            self.destroy(id);
+        }
+    }
+
+    fn content<M>(&mut self, node: &mut Node<M>) -> Vec<NodeData> {
         let typing = node.touched.typing;
-        let content = match &mut node.shown {
+        let place = node.place;
+        match &mut node.shown {
             Shown::Entry(field) => self.field(field, typing, place),
             Shown::Spinner => vec![NodeData::Spinner(Spinner {
                 rect: Rect {
@@ -515,6 +608,7 @@ impl Drawing<'_> {
             .into_iter()
             .collect(),
             Shown::Label(text) => self.text(text, place, node.layout.align[0]),
+            Shown::Path(path) => vec![self.path(path, place)],
             Shown::Icon(icon) => vec![NodeData::Icon(Icon {
                 rect: Rect {
                     x: ((place.width - icon.size) / 2.0).floor(),
@@ -522,7 +616,7 @@ impl Drawing<'_> {
                     width: icon.size,
                     height: icon.size,
                 },
-                name: icon.name.clone(),
+                names: icon.names.clone(),
                 palette: [
                     icon.color.unwrap_or(self.foreground),
                     self.signals[0],
@@ -531,15 +625,6 @@ impl Drawing<'_> {
                 ],
             })],
             _ => Vec::new(),
-        };
-        let mut sent = std::mem::take(&mut node.sent.content).into_iter();
-        for data in content {
-            let mut slot = sent.next();
-            ids.push(self.send_moving(&mut slot, data, spring));
-            node.sent.content.extend(slot);
-        }
-        for (id, _) in sent {
-            self.destroy(id);
         }
     }
 
@@ -665,6 +750,39 @@ impl Drawing<'_> {
     /// A label's text nodes, its text centered down its place, and across
     /// it unless the label is `aligned` to one side, where it keeps to that
     /// side of its place too.
+    /// `path` drawn across `place`.
+    fn path(&self, path: &view::Path, place: Place) -> NodeData {
+        let at = |x: f32, y: f32| Point {
+            x: x * place.width,
+            y: y * place.height,
+        };
+        let elements = path
+            .segments
+            .iter()
+            .map(|segment| match *segment {
+                Segment::Move(x, y) => PathElement::Move(at(x, y)),
+                Segment::Line(x, y) => PathElement::Line(at(x, y)),
+                Segment::Close => PathElement::Close,
+            })
+            .collect();
+        let paint = match path.trace {
+            Trace::Fill(paint) => meridian_canvas::Paint::Fill {
+                rule: FillRule::NonZero,
+                color: paint.over(self.foreground),
+            },
+            Trace::Line(width, paint) => meridian_canvas::Paint::Stroke(Stroke {
+                width,
+                cap: Cap::Round,
+                join: Join::Round,
+                miter_limit: 4.0,
+                dashes: Vec::new(),
+                dash_offset: 0.0,
+                color: paint.over(self.foreground),
+            }),
+        };
+        NodeData::Path(meridian_canvas::Path { elements, paint })
+    }
+
     fn text(&mut self, text: &tree::Text, place: Place, aligned: Align) -> Vec<NodeData> {
         let Some(set) = text.shown() else {
             return Vec::new();
@@ -675,6 +793,7 @@ impl Drawing<'_> {
                 Align::Start => 0.0,
                 Align::End => room.floor(),
                 Align::Center | Align::Fill => (room / 2.0).floor(),
+                Align::Along(share) => (room * share.clamp(0.0, 1.0)).floor(),
             },
             y: ((place.height - set.height) / 2.0).floor(),
         };
@@ -879,7 +998,7 @@ mod tests {
 
     use meridian_canvas::{
         Animation, Channel, Color, Contrast, Curve, Edit, Filter, FontId, ImageId, NodeData,
-        NodeId, Point, Rect, Tree,
+        NodeId, PathElement, Point, Rect, Sine, Tree,
     };
     use meridian_motion::Spring;
     use meridian_text::Typesetter;
@@ -889,8 +1008,8 @@ mod tests {
         entry::Secret,
         tree::{Node, Place, Shown},
         view::{
-            Align, BoxShadow, Fill, Glass, Paint, View, column, empty, entry, icon, label, picture,
-            row, secret_entry, spinner, stack,
+            Align, BoxShadow, Fill, Glass, Paint, Segment, Trace, View, column, empty, entry, icon,
+            label, marquee, path, picture, row, secret_entry, spinner, stack,
         },
     };
 
@@ -1026,6 +1145,39 @@ mod tests {
         assert!(
             middle > 0.0 && (end - 2.0 * middle).abs() <= 1.0,
             "{middle} {end}"
+        );
+    }
+
+    #[test]
+    fn a_path_is_drawn_across_its_room_in_the_foreground_as_its_paint_says() {
+        let segments = vec![
+            Segment::Move(0.0, 1.0),
+            Segment::Line(0.5, 0.25),
+            Segment::Close,
+        ];
+        let mut canvas = Canvas::new(path(segments, Trace::Line(1.5, Paint::Current(0.5))));
+        let edits = canvas.draw(None);
+        let drawn = edits.iter().find_map(|edit| match edit {
+            Edit::Node {
+                node: NodeData::Path(drawn),
+                ..
+            } => Some(drawn),
+            _ => None,
+        });
+        let drawn = drawn.expect("a path");
+        assert_eq!(
+            drawn.elements,
+            [
+                PathElement::Move(Point { x: 0.0, y: 100.0 }),
+                PathElement::Line(Point { x: 100.0, y: 25.0 }),
+                PathElement::Close,
+            ]
+        );
+        assert!(
+            matches!(&drawn.paint, meridian_canvas::Paint::Stroke(stroke)
+                if stroke.width == 1.5 && stroke.color == [0.0, 0.0, 0.0, 0.5]),
+            "{:?}",
+            drawn.paint
         );
     }
 
@@ -1321,7 +1473,7 @@ mod tests {
                 Edit::Node {
                     node: NodeData::Icon(icon),
                     ..
-                } => Some((icon.name.as_str(), icon.palette[0])),
+                } => Some((icon.names[0].as_str(), icon.palette[0])),
                 _ => None,
             })
             .collect();
@@ -1442,6 +1594,133 @@ mod tests {
             "{edits:?}"
         );
         assert_eq!(canvas.draw(None), []);
+    }
+
+    #[test]
+    fn a_line_wider_than_its_marquee_slides_to_its_end_and_back_and_one_that_fits_stays() {
+        let line =
+            |width| marquee(empty().least(width, 10.0), 120.0).align(Align::Start, Align::Start);
+        let mut canvas = Canvas::new(line(300.0));
+        let edits = canvas.draw(None);
+        let (cut, slid) = (group_of(&canvas.root), group_of(&canvas.root.children[0]));
+        assert!(
+            edits.iter().any(|edit| matches!(
+                edit,
+                Edit::Node { id, node: NodeData::Group(group) }
+                    if *id == cut && group.clip.is_some_and(|clip| {
+                        clip.rect.width == 120.0 && clip.fade == 12.0
+                    })
+            )),
+            "{edits:?}"
+        );
+        let sliding = animations(&edits);
+        assert!(
+            matches!(
+                &sliding[..],
+                [Animation {
+                    node,
+                    channel: Channel::Translation,
+                    target: [0.0, 0.0, 0.0, 0.0],
+                    curve: Curve::Sweep {
+                        span: [-180.0, 0.0, 0.0, 0.0],
+                        travel: 6.0,
+                        wait: 2.0,
+                    },
+                    ..
+                }] if *node == slid
+            ),
+            "{sliding:?}"
+        );
+        assert_eq!(animations(&canvas.draw(Some(line(300.0)))), []);
+        let still = animations(&canvas.draw(Some(line(100.0))));
+        assert!(
+            matches!(&still[..], [Animation { node, curve: Curve::Spring { .. }, .. }] if *node == slid),
+            "{still:?}"
+        );
+        assert_eq!(animations(&canvas.draw(Some(line(100.0)))), []);
+    }
+
+    #[test]
+    fn a_fill_recoloured_glides_to_its_colour_and_takes_its_size_at_once() {
+        let tint = |width, color| {
+            empty()
+                .least(width, 10.0)
+                .fill(color)
+                .recolors(Spring::SMOOTH)
+                .align(Align::Start, Align::Start)
+        };
+        let mut canvas = Canvas::new(tint(20.0, [1.0, 0.0, 0.0, 1.0]));
+        canvas.draw(None);
+        let edits = canvas.draw(Some(tint(30.0, [0.0, 0.0, 1.0, 1.0])));
+        assert!(
+            matches!(
+                &animations(&edits)[..],
+                [Animation {
+                    channel: Channel::Color,
+                    target: [0.0, 0.0, 1.0, 1.0],
+                    curve: Curve::Spring { .. },
+                    ..
+                }]
+            ),
+            "{edits:?}"
+        );
+        assert!(
+            edits.iter().any(|edit| matches!(
+                edit,
+                Edit::Node { node: NodeData::Rectangle(rectangle), .. }
+                    if rectangle.rect.width == 30.0
+            )),
+            "{edits:?}"
+        );
+    }
+
+    #[test]
+    fn a_waving_fill_goes_about_its_middle_until_it_stops_and_glides_back() {
+        let sines = [Sine {
+            frequency: 7.0,
+            amplitude: 0.25,
+            phase: 1.0,
+        }; 3];
+        let bar = |height, waving| {
+            let bar = empty()
+                .least(4.0, height)
+                .fill([1.0; 4])
+                .align(Align::Start, Align::Start);
+            if waving { bar.waving(6.0, sines) } else { bar }
+        };
+        let waved = |edits: &[Edit]| {
+            matches!(
+                &animations(edits)[..],
+                [Animation {
+                    channel: Channel::Bounds,
+                    curve: Curve::Wave {
+                        swing: [0.0, -3.0, 0.0, 6.0],
+                        ..
+                    },
+                    ..
+                }]
+            )
+        };
+        let mut canvas = Canvas::new(bar(14.0, true));
+        let edits = canvas.draw(None);
+        assert!(waved(&edits), "{edits:?}");
+        assert_eq!(animations(&canvas.draw(Some(bar(14.0, true)))), []);
+        // Laid out anew, it waves about where it is now.
+        let taller = canvas.draw(Some(bar(18.0, true)));
+        assert!(waved(&taller), "{taller:?}");
+        let back = animations(&canvas.draw(Some(bar(18.0, false))));
+        assert!(
+            matches!(
+                &back[..],
+                [Animation {
+                    channel: Channel::Bounds,
+                    target: [0.0, 0.0, 4.0, 18.0],
+                    curve: Curve::Spring { .. },
+                    ..
+                }]
+            ),
+            "{back:?}"
+        );
     }
 
     #[test]

@@ -306,6 +306,8 @@ struct State<C: Component> {
 struct Carrying<M> {
     lifted: Lifted,
     ended: Option<M>,
+    refused: Option<M>,
+    turned_down: Rc<Cell<bool>>,
     icon: MakesIcon<M>,
     lifting: Lifting,
     root: Node<M>,
@@ -327,7 +329,8 @@ impl<M> Carrying<M> {
         typesetter: &mut Typesetter,
     ) -> Result<Self, Option<M>> {
         let surface = IconSurface::new(display);
-        let Some(lifted) = display.lift(lift.text, lift.thrown_away, origin, surface.wl_surface())
+        let Some(lifted) =
+            display.lift(lift.carried, lift.thrown_away, origin, surface.wl_surface())
         else {
             return Err(lift.ended);
         };
@@ -344,6 +347,8 @@ impl<M> Carrying<M> {
         Ok(Self {
             lifted,
             ended: lift.ended,
+            refused: lift.refused,
+            turned_down: lift.turned_down,
             icon: lift.icon,
             lifting: lift.lifting,
             root,
@@ -612,17 +617,7 @@ impl<C: Component + 'static> Running<C> {
         if let Some(taken) = taking {
             self.display.take_carried(taken);
         }
-        let (ended, carrying) = std::mem::take(&mut state.carrying)
-            .into_iter()
-            .partition::<Vec<_>, _>(|carrying| carrying.lifted.ended());
-        state.carrying = carrying;
-        messages.extend(ended.into_iter().filter_map(|carrying| carrying.ended));
-        for (lift, origin) in lifts {
-            match Carrying::lift(&self.display, lift, &origin, &mut state.typesetter) {
-                Ok(carrying) => state.carrying.push(carrying),
-                Err(ended) => messages.extend(ended),
-            }
-        }
+        self.carry(state, lifts, more, &mut messages);
         for then in wakes {
             self.wake_at(then);
         }
@@ -653,7 +648,11 @@ impl<C: Component + 'static> Running<C> {
                 &mut told,
             );
         }
-        for carrying in &mut state.carrying {
+        for carrying in state
+            .carrying
+            .iter_mut()
+            .filter(|carrying| carrying.lifted.answered())
+        {
             carrying.follow();
             carrying.draw(&self.display, &mut state.typesetter, &style);
         }
@@ -666,7 +665,7 @@ impl<C: Component + 'static> Running<C> {
             }
             if shown.leaving.is_none() {
                 moved |= shown.drawn.tell_focus(&mut shown.root, &mut told);
-                shown.root.tell_scrolled(&mut told);
+                shown.root.tell_laid_out(&mut told);
                 told.extend(shown.went_on(&self.display));
             }
         }
@@ -674,6 +673,38 @@ impl<C: Component + 'static> Running<C> {
         if moved || more || !told.is_empty() {
             self.inbox.borrow_mut().append(&mut told);
             schedule(self);
+        }
+    }
+
+    fn carry(
+        &self,
+        state: &mut State<C>,
+        lifts: Vec<(Lift<C::Message>, WlSurface)>,
+        more: bool,
+        messages: &mut Vec<C::Message>,
+    ) {
+        for (lift, origin) in lifts {
+            match Carrying::lift(&self.display, lift, &origin, &mut state.typesetter) {
+                Ok(carrying) => state.carrying.push(carrying),
+                Err(ended) => messages.extend(ended),
+            }
+        }
+        // Turned down after it was taken up, as it may be let go of in the
+        // same breath; and ended only once the input heard before the end
+        // is taken, which may be the press let go of as it was turned down.
+        let (ended, carrying) = std::mem::take(&mut state.carrying)
+            .into_iter()
+            .partition::<Vec<_>, _>(|carrying| {
+                carrying.turned_down.get() || (!more && carrying.lifted.ended())
+            });
+        state.carrying = carrying;
+        for carrying in ended {
+            if carrying.turned_down.get() {
+                messages.extend(carrying.refused);
+                self.display.turned_down(carrying.lifted);
+            } else {
+                messages.extend(carrying.ended);
+            }
         }
     }
 

@@ -116,7 +116,7 @@ mod tests {
         let edits = drawn_edits::<()>(avatar(64.0, " ", None), 64.0, 64.0);
         assert!(
             nodes(&edits).iter().any(|node| matches!(node,
-                NodeData::Icon(icon) if icon.name == "avatar-default-symbolic"
+                NodeData::Icon(icon) if icon.names == ["avatar-default-symbolic"]
                     && icon.rect.width == 32.0)),
             "{edits:?}"
         );

@@ -11,8 +11,8 @@ use meridian_text::{Font, Set};
 use crate::{
     entry::Field,
     view::{
-        Axis, Handlers, Icon, Key, Kind, Label, Layout, Leap, Look, Pictured, PopoverOptions,
-        ScrollTo, Side, View,
+        Axis, Handlers, Icon, Key, Kind, Label, Layout, Leap, Look, Path, Pictured, PopoverOptions,
+        ScrollTo, Side, Slide, View, Wave,
     },
 };
 
@@ -47,6 +47,8 @@ pub(crate) enum Shown<M> {
     Icon(Icon),
     Picture(Pictured),
     Spinner,
+    Path(Path),
+    Marquee(f32),
     Entry(Box<Field>),
     Empty,
 }
@@ -95,12 +97,14 @@ impl<M> Shown<M> {
             ) => bits(spacing) == bits(other_spacing) && homogeneous == other_homogeneous,
             (Self::Icon(icon), Self::Icon(other)) => icon.size.to_bits() == other.size.to_bits(),
             (Self::Scroll(scrolled), Self::Scroll(other)) => scrolled.axis == other.axis,
+            (Self::Marquee(widest), Self::Marquee(other)) => widest.to_bits() == other.to_bits(),
             (Self::LazyGrid(lazy), Self::LazyGrid(other)) => lazy.lays_out_as(other),
             (Self::Overlay, Self::Overlay)
             | (Self::Stack { .. }, Self::Stack { .. })
             | (Self::Entry(_), Self::Entry(_))
             | (Self::Picture(_), Self::Picture(_))
             | (Self::Spinner, Self::Spinner)
+            | (Self::Path(_), Self::Path(_))
             | (Self::Empty, Self::Empty) => true,
             _ => false,
         }
@@ -255,6 +259,8 @@ pub(crate) struct Sent {
     pub(crate) children: Vec<NodeId>,
     pub(crate) refusals: u32,
     pub(crate) leap: Option<Leap>,
+    pub(crate) wave: Option<Wave>,
+    pub(crate) slide: Option<Slide>,
     pub(crate) arrival: Option<Key>,
 }
 
@@ -315,6 +321,8 @@ pub(crate) struct Node<M> {
     /// axis, given how much room the other way, the least and natural
     /// room it takes.
     pub(crate) measured: Vec<(Axis, Option<f32>, (f32, f32))>,
+    pub(crate) told_size: Option<(f32, f32)>,
+    pub(crate) slide: Option<Slide>,
 }
 
 fn sort<M>(kind: &Kind<M>) -> u8 {
@@ -331,6 +339,8 @@ fn sort<M>(kind: &Kind<M>) -> u8 {
         Kind::Entry(_) => 9,
         Kind::Picture(_) => 10,
         Kind::Spinner => 11,
+        Kind::Path(_) => 12,
+        Kind::Marquee(..) => 13,
     }
 }
 
@@ -349,6 +359,8 @@ impl<M> Node<M> {
             Shown::Entry(_) => 9,
             Shown::Picture(_) => 10,
             Shown::Spinner => 11,
+            Shown::Path(_) => 12,
+            Shown::Marquee(_) => 13,
         }
     }
 
@@ -358,7 +370,14 @@ impl<M> Node<M> {
             .unwrap_or(self.handlers.press.is_some() || matches!(self.shown, Shown::Entry(_)))
     }
 
-    pub(crate) fn tell_scrolled(&mut self, told: &mut Vec<M>) {
+    pub(crate) fn tell_laid_out(&mut self, told: &mut Vec<M>) {
+        let size = (self.place.width, self.place.height);
+        if let Some(sized) = &self.handlers.sized
+            && self.told_size != Some(size)
+        {
+            self.told_size = Some(size);
+            told.push(sized(size.0, size.1));
+        }
         if let (Shown::Scroll(scrolled), Some(scrolled_to)) =
             (&mut self.shown, &self.handlers.scrolled)
             && scrolled.told.map(f32::to_bits) != Some(scrolled.offset.to_bits())
@@ -378,10 +397,10 @@ impl<M> Node<M> {
             told.push(turned(paged.page));
         }
         for child in &mut self.children {
-            child.tell_scrolled(told);
+            child.tell_laid_out(told);
         }
         if let Some(popover) = &mut self.popover {
-            popover.root.tell_scrolled(told);
+            popover.root.tell_laid_out(told);
         }
     }
 
@@ -408,6 +427,8 @@ impl<M> Node<M> {
             glide: None,
             dropped: Vec::new(),
             measured: Vec::new(),
+            told_size: None,
+            slide: None,
         }
     }
 
@@ -437,6 +458,7 @@ impl<M> Node<M> {
                 let reset = text.label.text != new.label.text
                     || text.label.font != new.label.font
                     || text.label.ellipsize != new.label.ellipsize
+                    || text.label.in_middle != new.label.in_middle
                     || text.label.wrap != new.label.wrap
                     || text.label.centred != new.label.centred
                     || text.label.lines != new.label.lines
@@ -632,6 +654,8 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
         Kind::Icon(icon) => (Shown::Icon(icon), Vec::new()),
         Kind::Picture(path) => (Shown::Picture(path), Vec::new()),
         Kind::Spinner => (Shown::Spinner, Vec::new()),
+        Kind::Path(path) => (Shown::Path(path), Vec::new()),
+        Kind::Marquee(content, widest) => (Shown::Marquee(widest), vec![*content]),
         Kind::Scroll(axis, content, grows, paged) => (
             Shown::Scroll(Scrolled {
                 axis,

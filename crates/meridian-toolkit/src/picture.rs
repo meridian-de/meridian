@@ -290,6 +290,17 @@ impl Display {
     }
 }
 
+impl Display {
+    /// How many pixels across and down the picture in the file at `path`
+    /// is, once it is read, while a surface shows it or it is kept read.
+    pub fn picture_size(&self, path: &Path) -> Option<(u32, u32)> {
+        match self.0.pictures.borrow().kept.get(path)?.picture {
+            Picture::Read { size, .. } => Some(size),
+            Picture::Reading(_) | Picture::Unreadable => None,
+        }
+    }
+}
+
 impl Drop for KeptPicture {
     fn drop(&mut self) {
         if let Some(shared) = self.shared.upgrade() {

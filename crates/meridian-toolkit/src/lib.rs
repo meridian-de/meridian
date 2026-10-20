@@ -27,11 +27,13 @@ mod view;
 
 pub use app::{App, Component, Sender, Surface, Timer, layer, lock_surface};
 pub use avatar::avatar;
-pub use controls::{boxed_list, card_button, level, radio, swatch, switch, symbol};
+pub use controls::{
+    boxed_list, card_button, level, progress, radio, slider, swatch, switch, symbol,
+};
 pub use display::{Display, Error};
 pub use image::{Dmabuf, Image};
 pub use lock::{Locking, SessionLock};
-pub use menu::{MenuItem, menu, menu_at};
+pub use menu::{MenuItem, menu, menu_at, menu_card, submenu};
 pub use meridian_canvas as canvas;
 pub use meridian_motion::Spring;
 pub use meridian_style as style;
@@ -42,7 +44,7 @@ pub use surface::{Anchor, KeyboardInteractivity, Layer, LayerOptions, LayerSurfa
 pub use view::{
     Align, Axis, BoxShadow, Carried, Carry, CarryPhase, DEFAULT_FONT, Drag, DragPhase, Dropped,
     Fill, Finger, Glass, HEADING_FONT, Key, Keystroke, Keysym, Lifting, Modifiers, Paint, Phase,
-    Placed, SMALL_FONT, Secret, Side, Sides, TITLE_FONT, Touch, View, column, empty, entry, grid,
-    icon, image, label, lazy_grid, overlay, pages, picture, row, scroll, secret_entry, spinner,
-    stack,
+    Placed, SMALL_FONT, Secret, Segment, Side, Sides, TITLE_FONT, Touch, Trace, View, column,
+    empty, entry, grid, icon, image, label, lazy_grid, marquee, overlay, pages, path, picture, row,
+    scroll, secret_entry, spinner, stack, themed_icon,
 };

@@ -8,7 +8,7 @@ use std::{
     rc::Rc,
 };
 
-use meridian_canvas::{Color, Contrast, DropShadow, Filter, Point};
+use meridian_canvas::{Color, Contrast, DropShadow, Filter, Point, Sine};
 use meridian_motion::Spring;
 pub use xkbcommon::xkb::Keysym;
 
@@ -45,7 +45,7 @@ impl Axis {
 }
 
 /// Where a view goes in the room it is given, along one axis.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum Align {
     /// All of it.
     #[default]
@@ -53,6 +53,9 @@ pub enum Align {
     Start,
     Center,
     End,
+    /// This share of the way from the start to the end, from 0 to 1: a
+    /// slider's knob.
+    Along(f32),
 }
 
 /// Room around a view, in logical pixels.
@@ -213,8 +216,10 @@ pub(crate) struct Look {
     pub(crate) offset: Point,
     pub(crate) scale: f32,
     pub(crate) spring: Option<Spring>,
+    pub(crate) recolor: Option<Spring>,
     pub(crate) refusals: u32,
     pub(crate) leap: Option<Leap>,
+    pub(crate) wave: Option<Wave>,
     pub(crate) arrival: Option<(Point, f32, Key)>,
     pub(crate) held: Option<Point>,
 }
@@ -242,8 +247,10 @@ impl Default for Look {
             offset: Point::default(),
             scale: 1.0,
             spring: None,
+            recolor: None,
             refusals: 0,
             leap: None,
+            wave: None,
             arrival: None,
             held: None,
         }
@@ -267,12 +274,44 @@ impl Leap {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Wave {
+    pub(crate) swing: f32,
+    pub(crate) sines: [Sine; 3],
+}
+
+impl Wave {
+    pub(crate) fn curve(self) -> meridian_canvas::Curve {
+        meridian_canvas::Curve::Wave {
+            swing: [0.0, -self.swing / 2.0, 0.0, self.swing],
+            sines: self.sines,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Slide {
+    pub(crate) span: f32,
+    pub(crate) travel: f32,
+}
+
+impl Slide {
+    pub(crate) fn curve(self, wait: f32) -> meridian_canvas::Curve {
+        meridian_canvas::Curve::Sweep {
+            span: [-self.span, 0.0, 0.0, 0.0],
+            travel: self.travel,
+            wait,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Label {
     pub(crate) text: String,
     pub(crate) font: String,
     pub(crate) color: Option<Color>,
     pub(crate) ellipsize: bool,
+    pub(crate) in_middle: bool,
     pub(crate) wrap: bool,
     pub(crate) centred: bool,
     pub(crate) lines: Option<usize>,
@@ -289,7 +328,7 @@ pub(crate) struct Boxed<M> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Icon {
-    pub(crate) name: String,
+    pub(crate) names: Vec<String>,
     pub(crate) size: f32,
     pub(crate) color: Option<Color>,
 }
@@ -333,8 +372,33 @@ pub(crate) enum Kind<M> {
     Icon(Icon),
     Picture(Pictured),
     Spinner,
+    Path(Path),
+    Marquee(Box<View<M>>, f32),
     Entry(Entry),
     Empty,
+}
+
+/// A point of a path, from the top left of the view it is drawn across,
+/// as shares of the view's width and height.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Segment {
+    Move(f32, f32),
+    Line(f32, f32),
+    Close,
+}
+
+/// How a path is drawn: filled, or along it, as a line this wide with
+/// round ends and joins.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Trace {
+    Fill(Paint),
+    Line(f32, Paint),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Path {
+    pub(crate) segments: Vec<Segment>,
+    pub(crate) trace: Trace,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -413,6 +477,9 @@ pub enum DragPhase {
     Began,
     Moved,
     Ended,
+    /// Let go of before the compositor took up what the view carries,
+    /// which went nowhere.
+    Refused,
 }
 
 /// A view dragged, by which finger, how far from where it came down on
@@ -478,7 +545,7 @@ pub struct Lifting {
 pub(crate) type MakesIcon<M> = Rc<dyn Fn(&Lifting) -> View<M>>;
 
 pub(crate) struct Carries<M> {
-    pub(crate) text: String,
+    pub(crate) carried: Dropped,
     pub(crate) icon: MakesIcon<M>,
     pub(crate) thrown_away: bool,
 }
@@ -560,6 +627,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) focus: Option<Focused<M>>,
     pub(crate) scrolled: Option<Rc<dyn Fn(f32) -> M>>,
     pub(crate) turned: Option<Rc<dyn Fn(usize) -> M>>,
+    pub(crate) sized: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) insensitive: bool,
 }
 
@@ -589,6 +657,7 @@ impl<M> Default for Handlers<M> {
             focus: None,
             scrolled: None,
             turned: None,
+            sized: None,
             insensitive: false,
         }
     }
@@ -668,6 +737,7 @@ pub fn label<M>(text: impl Into<String>) -> View<M> {
         font: DEFAULT_FONT.to_owned(),
         color: None,
         ellipsize: false,
+        in_middle: false,
         wrap: false,
         centred: false,
         lines: None,
@@ -759,8 +829,18 @@ pub fn lazy_grid<M>(
 
 /// The icon theme's icon `name`, `size` logical pixels square.
 pub fn icon<M>(name: impl Into<String>, size: f32) -> View<M> {
+    themed_icon([name.into()], size)
+}
+
+/// The first of the icons `names` that the icon theme has, as a file's
+/// type names its own icon and then more generic ones, `size` logical
+/// pixels square.
+pub fn themed_icon<M>(names: impl IntoIterator<Item = String>, size: f32) -> View<M> {
     view(Kind::Icon(Icon {
-        name: name.into(),
+        names: names
+            .into_iter()
+            .take(meridian_canvas::limits::ICON_NAMES)
+            .collect(),
         size,
         color: None,
     }))
@@ -781,6 +861,19 @@ pub fn image<M>(image: &Image) -> View<M> {
 /// foreground, 16 pixels across or as large as its room up to 64.
 pub fn spinner<M>() -> View<M> {
     view(Kind::Spinner)
+}
+
+/// `segments` drawn across the room it is given as `trace` says, taking
+/// no room of its own.
+pub fn path<M>(segments: Vec<Segment>, trace: Trace) -> View<M> {
+    view(Kind::Path(Path { segments, trace }))
+}
+
+/// `content` in a line at most `widest` across: when it is wider, cut to
+/// that, faded at the ends it runs past, and sliding to its end and back,
+/// waiting a while at each, as a line too long for its room does.
+pub fn marquee<M>(content: View<M>, widest: f32) -> View<M> {
+    view(Kind::Marquee(Box::new(content), widest))
 }
 
 /// Nothing, taking only the room it is given at least.
@@ -1178,7 +1271,23 @@ impl<M> View<M> {
         icon: impl Fn(&Lifting) -> View<M> + 'static,
     ) -> Self {
         self.handlers.carries = Some(Carries {
-            text: text.into(),
+            carried: Dropped::Text(text.into()),
+            icon: Rc::new(icon),
+            thrown_away: false,
+        });
+        self
+    }
+
+    /// Has a drag of it carry the files of `uris` off its surface, as
+    /// [`View::carries`] carries text, their URIs as text too.
+    #[must_use]
+    pub fn carries_files(
+        mut self,
+        uris: Vec<String>,
+        icon: impl Fn(&Lifting) -> View<M> + 'static,
+    ) -> Self {
+        self.handlers.carries = Some(Carries {
+            carried: Dropped::Files(uris),
             icon: Rc::new(icon),
             thrown_away: false,
         });
@@ -1348,6 +1457,14 @@ impl<M> View<M> {
         self
     }
 
+    /// Has the component told what `sized` makes of how wide and tall it
+    /// is laid out, as it shows and each time that changes.
+    #[must_use]
+    pub fn on_sized(mut self, sized: impl Fn(f32, f32) -> M + 'static) -> Self {
+        self.handlers.sized = Some(Rc::new(sized));
+        self
+    }
+
     #[must_use]
     pub fn radius(mut self, radius: f32) -> Self {
         self.look.radii = [radius; 4];
@@ -1402,6 +1519,14 @@ impl<M> View<M> {
     #[must_use]
     pub fn animate(mut self, spring: Spring) -> Self {
         self.look.spring = Some(spring);
+        self
+    }
+
+    /// Has its fill go over to another color it is given on `spring`, as
+    /// a tint does, while its size and place follow at once.
+    #[must_use]
+    pub fn recolors(mut self, spring: Spring) -> Self {
+        self.look.recolor = Some(spring);
         self
     }
 
@@ -1461,6 +1586,16 @@ impl<M> View<M> {
             period,
             leaps,
         });
+        self
+    }
+
+    /// Has its fill grow and shrink about its middle, up to `swing` taller
+    /// and as much shorter as the sum of `sines` says, for as long as it
+    /// is described so, drawn by the compositor; one no longer waving
+    /// glides back on a spring.
+    #[must_use]
+    pub fn waving(mut self, swing: f32, sines: [Sine; 3]) -> Self {
+        self.look.wave = Some(Wave { swing, sines });
         self
     }
 
@@ -1527,6 +1662,17 @@ impl<M> View<M> {
     pub fn ellipsize(mut self) -> Self {
         if let Kind::Label(label) = &mut self.kind {
             label.ellipsize = true;
+        }
+        self
+    }
+
+    /// A label cut short as [`View::ellipsize`] cuts it, but in its middle,
+    /// as a file's name keeps its extension.
+    #[must_use]
+    pub fn ellipsize_in_middle(mut self) -> Self {
+        if let Kind::Label(label) = &mut self.kind {
+            label.ellipsize = true;
+            label.in_middle = true;
         }
         self
     }

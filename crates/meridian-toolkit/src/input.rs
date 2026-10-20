@@ -3,6 +3,7 @@
 //! by the views that ask for them.
 
 use std::{
+    cell::Cell,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -14,7 +15,9 @@ use crate::{
     seat::Input,
     surface::Bounds,
     tree::{Glide, Node, Place, Scrolled, Shown},
-    view::{Axis, Carry, CarryPhase, Drag, DragPhase, Finger, Lifting, MakesIcon, Phase, Touch},
+    view::{
+        Axis, Carry, CarryPhase, Drag, DragPhase, Dropped, Finger, Lifting, MakesIcon, Phase, Touch,
+    },
 };
 
 pub(crate) const LONG_PRESS: Duration = Duration::from_millis(500);
@@ -43,7 +46,7 @@ enum Held {
         long: Option<Instant>,
         held_long: bool,
     },
-    Lifted,
+    Lifted(Rc<Cell<bool>>),
     Scroll {
         scroll: NodeId,
         axis: Axis,
@@ -72,11 +75,13 @@ pub(crate) struct Fingers {
 }
 
 pub(crate) struct Lift<M> {
-    pub(crate) text: String,
+    pub(crate) carried: Dropped,
     pub(crate) thrown_away: bool,
     pub(crate) icon: MakesIcon<M>,
     pub(crate) lifting: Lifting,
     pub(crate) ended: Option<M>,
+    pub(crate) refused: Option<M>,
+    pub(crate) turned_down: Rc<Cell<bool>>,
 }
 
 fn along(axis: Axis, (x, y): (f32, f32)) -> f32 {
@@ -105,10 +110,12 @@ impl Fingers {
                     press.at = (x, y);
                     lifts.extend(moved(root, press, now, told));
                 }
-                // The compositor has the pointer or finger for the drag now.
-                self.presses.retain(|press| press.held != Held::Lifted);
             }
             Input::Left => {
+                // The compositor has the pointer for its drag.
+                self.presses.retain(|press| {
+                    press.by != Finger::Pointer || !matches!(press.held, Held::Lifted(_))
+                });
                 self.pointer = None;
                 self.notched = (0.0, 0.0);
                 pointed(root, Frame::SURFACE, None, told);
@@ -157,6 +164,9 @@ impl Fingers {
             Input::Up { by } => {
                 if let Some(at) = self.presses.iter().position(|press| press.by == by) {
                     let press = self.presses.remove(at);
+                    if let Held::Lifted(turned_down) = &press.held {
+                        turned_down.set(true);
+                    }
                     ended(root, &press, false, now, told);
                 }
             }
@@ -698,20 +708,24 @@ fn moved<M>(
             *dragging = true;
             dragged(node, press, DragPhase::Began, told);
             if let Some(carries) = &node.handlers.carries {
-                let mut ended = Vec::new();
+                let (mut ended, mut refused) = (Vec::new(), Vec::new());
                 dragged(node, press, DragPhase::Ended, &mut ended);
+                dragged(node, press, DragPhase::Refused, &mut refused);
+                let turned_down = Rc::new(Cell::new(false));
                 let lift = Lift {
-                    text: carries.text.clone(),
+                    carried: carries.carried.clone(),
                     thrown_away: carries.thrown_away,
                     icon: Rc::clone(&carries.icon),
                     lifting: Lifting {
-                        taken: true,
+                        taken: false,
                         from: frame.local(press.from).unwrap_or_default(),
                         size: (node.place.width, node.place.height),
                     },
                     ended: ended.pop(),
+                    refused: refused.pop(),
+                    turned_down: Rc::clone(&turned_down),
                 };
-                press.held = Held::Lifted;
+                press.held = Held::Lifted(turned_down);
                 return Some(lift);
             }
         } else if let Some((scroll, axis)) = scroller(root, press.target)
@@ -825,7 +839,7 @@ fn ended<M: Clone>(
         Held::Gesture { done: false, .. } if !cancelled && frame.covers(node, press.at) => {
             told.extend(node.handlers.press.clone());
         }
-        Held::Gesture { .. } | Held::Lifted | Held::Scroll { .. } => {}
+        Held::Gesture { .. } | Held::Lifted(_) | Held::Scroll { .. } => {}
     }
 }
 
@@ -927,7 +941,11 @@ mod tests {
             let (mut told, mut lifts) = (Vec::new(), Vec::new());
             self.fingers
                 .take(&mut self.root, input, self.now, &mut told, &mut lifts);
-            (told, lifts.into_iter().map(|lift| lift.text).collect())
+            let texts = lifts.into_iter().filter_map(|lift| match lift.carried {
+                crate::view::Dropped::Text(text) => Some(text),
+                crate::view::Dropped::Files(_) => None,
+            });
+            (told, texts.collect())
         }
 
         fn wait(&mut self, long: std::time::Duration) -> Vec<Told> {
@@ -1469,5 +1487,63 @@ mod tests {
             y: 50.0,
         });
         assert_eq!(lifted, ["carried"], "the pointer lifts at once");
+    }
+
+    #[test]
+    fn a_drag_let_go_of_on_its_surface_was_turned_down() {
+        let carried = empty().carries("carried", |_| empty()).on_drag(|drag| {
+            Told::Dragged(Drag {
+                dx: 0.0,
+                dy: 0.0,
+                ..drag
+            })
+        });
+        let lift = |surface: &mut Surface| {
+            surface.take(&Input::Down {
+                by: Finger::Pointer,
+                x: 50.0,
+                y: 50.0,
+            });
+            let (mut told, mut lifts) = (Vec::new(), Vec::new());
+            surface.fingers.take(
+                &mut surface.root,
+                &Input::Moved {
+                    by: Finger::Pointer,
+                    x: 80.0,
+                    y: 50.0,
+                },
+                surface.now,
+                &mut told,
+                &mut lifts,
+            );
+            lifts.pop().expect("a drag lifted")
+        };
+        let mut surface = Surface::new(carried);
+        let lifted = lift(&mut surface);
+        assert!(matches!(
+            lifted.refused,
+            Some(Told::Dragged(Drag {
+                phase: DragPhase::Refused,
+                ..
+            }))
+        ));
+        surface.take(&Input::Moved {
+            by: Finger::Pointer,
+            x: 90.0,
+            y: 50.0,
+        });
+        assert!(!lifted.turned_down.get());
+        surface.take(&Input::Up {
+            by: Finger::Pointer,
+        });
+        assert!(lifted.turned_down.get());
+
+        // Once the compositor has the pointer, the press is its own.
+        let lifted = lift(&mut surface);
+        surface.take(&Input::Left);
+        surface.take(&Input::Up {
+            by: Finger::Pointer,
+        });
+        assert!(!lifted.turned_down.get());
     }
 }

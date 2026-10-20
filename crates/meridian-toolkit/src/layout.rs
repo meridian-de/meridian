@@ -8,12 +8,18 @@ use meridian_text::{Justify, Set, Typesetter};
 use crate::{
     entry::{self, Field},
     tree::{Lazy, Node, Place, Scrolled, Shown, Text},
-    view::{Align, Axis, Cell, Corner, Label, ScrollTo},
+    view::{Align, Axis, Cell, Corner, Label, ScrollTo, Slide},
 };
 
 const MEASURES: usize = 4;
 
 const SPINNER: f32 = 16.0;
+
+/// How fast a line slides in a marquee too narrow for it, in logical
+/// pixels a second, and how far past the marquee it reaches before it
+/// slides.
+const SLIDE_SPEED: f32 = 30.0;
+const SLIDES_PAST: f32 = 0.5;
 
 fn index(axis: Axis) -> usize {
     match axis {
@@ -72,8 +78,9 @@ impl<M> Node<M> {
         typesetter: &mut Typesetter,
     ) -> (f32, f32) {
         match &mut self.shown {
-            // A picture takes the room it is given and covers it.
-            Shown::Empty | Shown::Picture(_) => (0.0, 0.0),
+            // A picture takes the room it is given and covers it, as a
+            // path is drawn across it.
+            Shown::Empty | Shown::Picture(_) | Shown::Path(_) => (0.0, 0.0),
             Shown::Spinner => (SPINNER, SPINNER),
             Shown::Label(text) => text.measure(axis, for_size, typesetter),
             Shown::Entry(field) => field.measure(axis, typesetter),
@@ -81,6 +88,17 @@ impl<M> Node<M> {
             Shown::Scroll(scrolled) => {
                 let (along, grows) = (scrolled.axis, scrolled.grows);
                 self.measure_scrolled(axis, along, grows, for_size, typesetter)
+            }
+            // As wide as its line up to the widest it goes, and as tall as
+            // the line is at its own width.
+            &mut Shown::Marquee(widest) => {
+                let Some(line) = self.children.first_mut() else {
+                    return (0.0, 0.0);
+                };
+                match axis {
+                    Axis::Across => (0.0, line.measure(axis, None, typesetter).1.min(widest)),
+                    Axis::Down => line.measure(axis, None, typesetter),
+                }
             }
             Shown::LazyGrid(lazy) => {
                 let at = index(axis);
@@ -383,10 +401,16 @@ impl<M> Node<M> {
             height,
         };
         match &mut self.shown {
-            Shown::Empty | Shown::Icon(_) | Shown::Picture(_) | Shown::Spinner => {}
+            Shown::Empty | Shown::Icon(_) | Shown::Picture(_) | Shown::Spinner | Shown::Path(_) => {
+            }
             Shown::Scroll(scrolled) => {
                 if let Some(content) = self.children.first_mut() {
                     lay_out_scrolled(scrolled, content, whole, typesetter);
+                }
+            }
+            Shown::Marquee(_) => {
+                if let Some(line) = self.children.first_mut() {
+                    lay_out_marquee(line, whole, typesetter);
                 }
             }
             Shown::LazyGrid(lazy) => {
@@ -468,6 +492,22 @@ impl<M> Node<M> {
             }
         }
     }
+}
+
+fn lay_out_marquee<M>(line: &mut Node<M>, whole: Place, typesetter: &mut Typesetter) {
+    let long = line.measure(Axis::Across, None, typesetter).1;
+    line.allocate(
+        Place {
+            width: long.max(whole.width),
+            ..whole
+        },
+        typesetter,
+    );
+    let span = long - whole.width;
+    line.slide = (span > SLIDES_PAST).then(|| Slide {
+        span,
+        travel: span / SLIDE_SPEED,
+    });
 }
 
 fn lay_out_scrolled<M>(
@@ -746,6 +786,7 @@ fn offset(align: Align, spare: f32) -> f32 {
         Align::Fill | Align::Start => 0.0,
         Align::Center => (spare / 2.0).floor(),
         Align::End => spare,
+        Align::Along(fraction) => spare * fraction.clamp(0.0, 1.0),
     }
 }
 
@@ -834,6 +875,7 @@ impl Text {
                 wrap,
                 centred,
                 lines,
+                in_middle,
                 ..
             } = &self.label;
             let set = if *wrap {
@@ -843,6 +885,8 @@ impl Text {
                     Justify::Start
                 };
                 typesetter.wrapped(text, &self.font, width, *lines, justify)
+            } else if *in_middle {
+                typesetter.set_cut_in_middle(text, &self.font, width)
             } else {
                 typesetter.set(text, &self.font, Some(width))
             };
@@ -1252,6 +1296,26 @@ mod tests {
     }
 
     #[test]
+    fn a_view_tells_how_large_it_is_laid_out_once_each_time_that_changes() {
+        let boxed = |width: f32| {
+            overlay([empty()
+                .least(width, 10.0)
+                .align(Align::Start, Align::Start)
+                .on_sized(|width, height| (width, height))])
+        };
+        let mut node = laid_out(boxed(30.0), 200.0, 100.0);
+        let mut told = Vec::new();
+        node.tell_laid_out(&mut told);
+        node.tell_laid_out(&mut told);
+        assert_eq!(told, [(30.0, 10.0)]);
+        let place = node.place;
+        node.update(boxed(50.0), &mut Vec::new());
+        node.allocate(place, &mut Typesetter::default());
+        node.tell_laid_out(&mut told);
+        assert_eq!(told, [(30.0, 10.0), (50.0, 10.0)]);
+    }
+
+    #[test]
     fn a_scroll_view_tells_where_it_is_scrolled_to_once_each_time_it_moves() {
         let cells = |generation: u8| {
             scroll(
@@ -1262,19 +1326,19 @@ mod tests {
         };
         let mut node = laid_out(cells(1), 200.0, 100.0);
         let mut told = Vec::new();
-        node.tell_scrolled(&mut told);
-        node.tell_scrolled(&mut told);
+        node.tell_laid_out(&mut told);
+        node.tell_laid_out(&mut told);
         assert_eq!(told, [200.0]);
         let place = node.place;
         node.update(cells(1), &mut Vec::new());
         node.allocate(place, &mut Typesetter::default());
-        node.tell_scrolled(&mut told);
+        node.tell_laid_out(&mut told);
         assert_eq!(told, [200.0], "not moved");
         let crate::tree::Shown::Scroll(scrolled) = &mut node.shown else {
             unreachable!("a scroll view");
         };
         scrolled.offset = 40.0;
-        node.tell_scrolled(&mut told);
+        node.tell_laid_out(&mut told);
         assert_eq!(told, [200.0, 40.0]);
     }
 
@@ -1357,6 +1421,44 @@ mod tests {
         let (least, cut_natural) = cut.measure(Axis::Across, None, &mut typesetter);
         assert_eq!(cut_natural, natural);
         assert!(least > 0.0 && least < natural / 4.0);
+    }
+
+    #[test]
+    fn a_label_cut_in_its_middle_keeps_the_end_of_its_text() {
+        let mut typesetter = Typesetter::default();
+        let text = "a-file-whose-name-is-much-too-long.pdf";
+        let natural = Node::<()>::new(label(text))
+            .measure(Axis::Across, None, &mut typesetter)
+            .1;
+        let mut last = |view: crate::View<()>, room: f32| {
+            let mut node = Node::<()>::new(view);
+            node.allocate(
+                Place {
+                    x: 0.0,
+                    y: 0.0,
+                    width: room,
+                    height: 20.0,
+                },
+                &mut typesetter,
+            );
+            match &node.shown {
+                crate::tree::Shown::Label(text) => text
+                    .shown()
+                    .and_then(|shown| shown.runs.last()?.glyphs.last().map(|glyph| glyph.id)),
+                _ => unreachable!("a label"),
+            }
+        };
+        let whole = last(label(text).ellipsize(), natural - 1.0);
+        let middle = last(label(text).ellipsize_in_middle(), natural / 2.0);
+        let end = last(label(text).ellipsize(), natural / 2.0);
+        let ends_in = |cut: &str| {
+            let font = meridian_text::Font::from_description(crate::DEFAULT_FONT);
+            let set = Typesetter::default().set(cut, &font, None);
+            set.runs.last()?.glyphs.last().map(|glyph| glyph.id)
+        };
+        assert_eq!(middle, ends_in("f"));
+        assert_eq!(end, ends_in("…"));
+        assert_eq!(whole, end, "cut at its end by a pixel");
     }
 
     #[test]

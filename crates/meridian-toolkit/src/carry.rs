@@ -10,6 +10,7 @@ use std::sync::{
 use wayland_client::{
     Connection, Dispatch, QueueHandle,
     protocol::{
+        wl_callback::{self, WlCallback},
         wl_data_device,
         wl_data_device_manager::DndAction,
         wl_data_offer::WlDataOffer,
@@ -30,7 +31,7 @@ pub(crate) struct Taking {
     over: Option<Over>,
     dropped: Option<Over>,
     reading: Option<glib::Source>,
-    own: Option<String>,
+    own: Option<Arc<Load>>,
 }
 
 struct Over {
@@ -72,7 +73,12 @@ impl Over {
             return;
         };
         let carried = match kind {
-            Kind::Text => Carried::Text(heard.taking.own.clone()),
+            Kind::Text => Carried::Text(heard.taking.own.as_ref().and_then(
+                |own| match &own.carried {
+                    Dropped::Text(text) => Some(text.clone()),
+                    Dropped::Files(_) => None,
+                },
+            )),
             Kind::Files => Carried::Files,
         };
         let (x, y) = self.at;
@@ -87,8 +93,11 @@ impl Over {
 }
 
 pub(crate) struct Load {
-    text: String,
+    carried: Dropped,
     taken: AtomicBool,
+    over_own: AtomicBool,
+    own_takes: AtomicBool,
+    answered: AtomicBool,
     ended: AtomicBool,
 }
 
@@ -102,10 +111,16 @@ impl Lifted {
         self.load.ended.load(Ordering::Relaxed)
     }
 
-    /// Whether what is under it takes it, as far as the compositor said:
-    /// taken until it says otherwise.
     pub(crate) fn taken(&self) -> bool {
-        self.load.taken.load(Ordering::Relaxed)
+        if self.load.over_own.load(Ordering::Relaxed) {
+            self.load.own_takes.load(Ordering::Relaxed)
+        } else {
+            self.load.taken.load(Ordering::Relaxed)
+        }
+    }
+
+    pub(crate) fn answered(&self) -> bool {
+        self.load.answered.load(Ordering::Relaxed)
     }
 }
 
@@ -118,7 +133,7 @@ impl Drop for Lifted {
 impl Display {
     pub(crate) fn lift(
         &self,
-        text: String,
+        carried: Dropped,
         thrown_away: bool,
         origin: &WlSurface,
         icon: &WlSurface,
@@ -132,12 +147,19 @@ impl Display {
         ) else {
             return None;
         };
+        let files = matches!(carried, Dropped::Files(_));
         let load = Arc::new(Load {
-            text: text.clone(),
-            taken: AtomicBool::new(true),
+            carried,
+            taken: AtomicBool::new(false),
+            over_own: AtomicBool::new(false),
+            own_takes: AtomicBool::new(false),
+            answered: AtomicBool::new(false),
             ended: AtomicBool::new(false),
         });
         let source = manager.create_data_source(&shared.handle, Arc::clone(&load));
+        if files {
+            source.offer(FILES.to_owned());
+        }
         for text in TEXT {
             source.offer(text.to_owned());
         }
@@ -146,18 +168,35 @@ impl Display {
         }
         source.set_actions(DndAction::Copy | DndAction::Move);
         device.start_drag(Some(&source), origin, Some(icon), *serial);
-        heard.taking.own = Some(text);
+        // Answered after it enters what it begins over.
+        shared
+            .connection
+            .display()
+            .sync(&shared.handle, Arc::clone(&load));
+        heard.taking.own = Some(Arc::clone(&load));
         drop(heard);
         self.flush();
         Some(Lifted { source, load })
     }
 
+    pub(crate) fn turned_down(&self, lifted: Lifted) {
+        self.shared().heard.borrow_mut().taking.own = None;
+        drop(lifted);
+        self.flush();
+    }
+
     pub(crate) fn take_carried(&self, taken: bool) {
         let mut heard = self.shared().heard.borrow_mut();
+        let Some(kind) = heard.taking.over.as_ref().map(|over| over.kind) else {
+            return;
+        };
+        let taken = kind.map(|(_, as_type)| as_type).filter(|_| taken);
+        if let Some(own) = &heard.taking.own {
+            own.own_takes.store(taken.is_some(), Ordering::Relaxed);
+        }
         let Some(over) = heard.taking.over.as_mut() else {
             return;
         };
-        let taken = over.kind.map(|(_, as_type)| as_type).filter(|_| taken);
         if over.taken == taken {
             return;
         }
@@ -231,6 +270,10 @@ pub(crate) fn heard(heard: &mut Heard, event: wl_data_device::Event) {
                 return;
             };
             let over = Over::new(offer, surface, serial, (x as f32, y as f32));
+            if let Some(own) = &heard.taking.own {
+                own.over_own.store(true, Ordering::Relaxed);
+                own.own_takes.store(false, Ordering::Relaxed);
+            }
             over.tell(heard, CarryPhase::Over);
             heard.taking.over = Some(over);
         }
@@ -242,6 +285,9 @@ pub(crate) fn heard(heard: &mut Heard, event: wl_data_device::Event) {
             }
         }
         wl_data_device::Event::Leave => {
+            if let Some(own) = &heard.taking.own {
+                own.over_own.store(false, Ordering::Relaxed);
+            }
             if let Some(over) = heard.taking.over.take() {
                 over.tell(heard, CarryPhase::Left);
                 over.offer.destroy();
@@ -271,6 +317,22 @@ fn uris(list: &str) -> Vec<String> {
         .collect()
 }
 
+impl Dispatch<WlCallback, Arc<Load>> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &WlCallback,
+        event: wl_callback::Event,
+        load: &Arc<Load>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event {
+            load.answered.store(true, Ordering::Relaxed);
+            heard.changed = true;
+        }
+    }
+}
+
 impl Dispatch<WlDataSource, Arc<Load>> for Heard {
     fn event(
         heard: &mut Self,
@@ -281,8 +343,19 @@ impl Dispatch<WlDataSource, Arc<Load>> for Heard {
         _: &QueueHandle<Self>,
     ) {
         match event {
-            wl_data_source::Event::Send { fd, .. } => {
-                write_out(fd, load.text.as_bytes().to_vec());
+            wl_data_source::Event::Send { mime_type, fd } => {
+                let sent = match &load.carried {
+                    Dropped::Text(text) => text.clone(),
+                    Dropped::Files(uris) if mime_type == FILES => {
+                        uris.iter().fold(String::new(), |mut list, uri| {
+                            list.push_str(uri);
+                            list.push_str("\r\n");
+                            list
+                        })
+                    }
+                    Dropped::Files(uris) => uris.join("\n"),
+                };
+                write_out(fd, sent.into_bytes());
             }
             wl_data_source::Event::Target { mime_type } => {
                 load.taken.store(mime_type.is_some(), Ordering::Relaxed);

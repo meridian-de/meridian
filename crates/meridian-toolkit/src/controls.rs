@@ -3,11 +3,11 @@
 
 use meridian_canvas::{Color, Contrast, Point};
 use meridian_motion::Spring;
-use meridian_style::{Card, Shadow, Style, Tier};
+use meridian_style::{Card, Scheme, Shadow, Style, Tier};
 
 use crate::view::{
-    Align, BoxShadow, Glass, HEADING_FONT, Paint, Sides, View, column, empty, icon, label, overlay,
-    stack,
+    Align, BoxShadow, Glass, HEADING_FONT, Paint, Phase, Sides, View, column, empty, icon, label,
+    overlay, stack,
 };
 
 const RADIO: f32 = 20.0;
@@ -16,6 +16,11 @@ const RADIO_RING: f32 = 0.15;
 const SWATCH_RING: Color = [1.0, 1.0, 1.0, 0.18];
 const LEVEL: f32 = 6.0;
 const LEVEL_TRACK: f32 = 0.15;
+/// How tall a progress bar is, how wide at least, and how much of the
+/// color drawn on it its track is.
+const PROGRESS: f32 = 8.0;
+const PROGRESS_LEAST: f32 = 150.0;
+const PROGRESS_TRACK: f32 = 0.15;
 
 /// A patch of `color`, ringed faintly so that it shows on a card of much
 /// the same color. Its corners are its own.
@@ -62,6 +67,19 @@ pub fn level<M>(style: &Style, level: f32, top: f32) -> View<M> {
         .fill(Paint::Current(LEVEL_TRACK))
 }
 
+/// How far something has got, `fraction` of the way: a faint pill filled
+/// in the accent up to there.
+pub fn progress<M>(style: &Style, fraction: f32) -> View<M> {
+    let round = PROGRESS / 2.0;
+    overlay([empty()
+        .share_across(fraction.clamp(0.0, 1.0))
+        .radius(round)
+        .fill(style.accent.background)])
+    .least(PROGRESS_LEAST, PROGRESS)
+    .radius(round)
+    .fill(Paint::Current(PROGRESS_TRACK))
+}
+
 /// One choice among others: a faint ring, or, chosen, a disc in the
 /// accent with a dot in it.
 pub fn radio<M>(style: &Style, chosen: bool) -> View<M> {
@@ -96,6 +114,87 @@ pub fn card_button<M>(style: &Style, text: impl Into<String>, on_glass: bool) ->
     .least(0.0, CARD_BUTTON)
     .radius(CARD_BUTTON / 2.0)
     .control(style, on_glass)
+}
+
+const SLIDER: f32 = 34.0;
+const SLIDER_SIDES: f32 = 12.0;
+const TRACK: f32 = 4.0;
+const KNOB_PAST: f32 = 8.0;
+const HELD_KNOB: f32 = 1.3;
+const HOVERED_KNOB: Color = [1.0, 1.0, 1.0, 1.0];
+
+/// Where something is set along a slider, `value` from none to all of
+/// it: a faint track filled in the accent up to a knob, which grows while
+/// `held`. A finger or the pointer landing on it sets it where it lands,
+/// and moving slides it, each time telling `slid` the value it is set to
+/// and whether it is still held.
+pub fn slider<M: 'static>(
+    style: &Style,
+    value: f32,
+    held: bool,
+    slid: impl Fn(f32, bool) -> M + 'static,
+) -> View<M> {
+    let value = value.clamp(0.0, 1.0);
+    let round = TRACK / 2.0;
+    let track = overlay([empty()
+        .share_across(value)
+        .align(Align::Start, Align::Fill)
+        .radius(round)
+        .fill(style.accent.background)])
+    .least(0.0, TRACK)
+    .radius(round)
+    .fill(Paint::Current(0.15))
+    .hovered_fill(Paint::Current(0.2))
+    .align(Align::Fill, Align::Center)
+    .margin(Sides {
+        left: SLIDER_SIDES,
+        right: SLIDER_SIDES,
+        ..Sides::default()
+    });
+    let ring = match style.scheme {
+        Scheme::Light => 0.1,
+        Scheme::Dark => 0.35,
+    };
+    let knob = overlay([empty()
+        .least(KNOB, KNOB)
+        .radius(KNOB / 2.0)
+        .fill(style.knob())
+        .hovered_fill(HOVERED_KNOB)
+        .box_shadow(BoxShadow {
+            offset: Point { x: 0.0, y: 2.0 },
+            blur: 4.0,
+            spread: 0.0,
+            color: [0.0, 0.0, 0.024, 0.2],
+            inset: false,
+        })])
+    .radius(KNOB / 2.0)
+    .box_shadow(BoxShadow {
+        offset: Point::default(),
+        blur: 0.0,
+        spread: 1.0,
+        color: [0.0, 0.0, 0.024, ring],
+        inset: false,
+    })
+    .scale(if held { HELD_KNOB } else { 1.0 })
+    .animate(Spring::QUICK);
+    let rail = overlay([overlay([knob])
+        .least(KNOB, KNOB)
+        .align(Align::Along(value), Align::Center)])
+    .least(0.0, SLIDER)
+    .margin(Sides {
+        left: SLIDER_SIDES - KNOB_PAST,
+        right: SLIDER_SIDES - KNOB_PAST,
+        ..Sides::default()
+    });
+    // The knob's middle goes from one end of the track to the other but
+    // for its own width, less how far it reaches past them.
+    let ends = SLIDER_SIDES + KNOB / 2.0 - KNOB_PAST;
+    overlay([track, rail]).on_touch(move |touch| {
+        let along = (touch.width - 2.0 * ends).max(f32::EPSILON);
+        let value = ((touch.x - ends) / along).clamp(0.0, 1.0);
+        let held = matches!(touch.phase, Phase::Down | Phase::Moved);
+        Some(slid(value, held))
+    })
 }
 
 const KNOB: f32 = 20.0;

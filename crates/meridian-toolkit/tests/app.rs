@@ -13,7 +13,7 @@ use meridian_toolkit::{
     SessionLock, Side, Spring, Surface, Timer,
     canvas::Point,
     column, empty, entry, grid, image, label, layer, layer as layer_of, lazy_grid, lock_surface,
-    overlay, pages, picture, row, scroll, secret_entry, stack,
+    overlay, pages, picture, row, scroll, secret_entry, slider, stack,
     style::{self, Scheme, Style},
 };
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -113,6 +113,70 @@ fn a_view_pressed_tells_its_component() {
 
             compositor.tap_touch(50, 20);
             run_until("tapped", || app.with(|counter| counter.presses) == 2);
+        })
+        .unwrap();
+}
+
+struct Slid {
+    value: f32,
+    held: bool,
+    told: Vec<(f32, bool)>,
+}
+
+impl Component for Slid {
+    type Message = (f32, bool);
+
+    fn update(&mut self, (value, held): (f32, bool)) {
+        self.value = value;
+        self.held = held;
+        self.told.push((value, held));
+    }
+
+    fn view(&self, style: &Style) -> Vec<Surface<(f32, bool)>> {
+        vec![layer(
+            "slider",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            slider(style, self.value, self.held, |value, held| (value, held))
+                .least(228.0, 0.0)
+                .foreground([0.0, 0.0, 0.0, 1.0]),
+        )]
+    }
+}
+
+#[test]
+fn a_slider_is_set_where_it_is_pressed_and_slid_until_let_go() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Slid {
+                value: 0.0,
+                held: false,
+                told: Vec::new(),
+            });
+            let accent = |x| {
+                let [red, green, blue] = compositor.screenshot().pixel(x, 17);
+                blue > 0xC0 && red < 0x60 && green > 0x60
+            };
+            run_until("the slider shown", || {
+                !accent(40) && compositor.screenshot().pixel(2, 17) != [0; 3]
+            });
+            compositor.press(114, 17);
+            run_until("set where pressed", || accent(40) && accent(90));
+            compositor.move_pointer(64, 30);
+            run_until("slid back", || accent(40) && !accent(90));
+            compositor.release();
+            run_until("let go", || app.with(|slid| !slid.held));
+            let told = app.with(|slid| slid.told.clone());
+            assert_eq!(told.first(), Some(&(0.5, true)), "{told:?}");
+            assert_eq!(told.last(), Some(&(0.25, false)), "{told:?}");
         })
         .unwrap();
 }
@@ -1410,6 +1474,7 @@ fn a_picture_read_ahead_shows_from_its_first_frame_for_as_long_as_it_is_kept() {
             let _kept = display.read_picture(&red, move |read| ready.set(Some(read)));
             run_until("the picture read", || told.get().is_some());
             assert_eq!(told.get(), Some(true));
+            assert_eq!(display.picture_size(&red), Some((64, 64)));
             let missing = Rc::new(Cell::new(None));
             let unread = Rc::clone(&missing);
             let _gone = display.read_picture(&folder.path().join("missing.png"), move |read| {
@@ -1417,6 +1482,10 @@ fn a_picture_read_ahead_shows_from_its_first_frame_for_as_long_as_it_is_kept() {
             });
             run_until("the missing picture tried", || missing.get().is_some());
             assert_eq!(missing.get(), Some(false));
+            assert_eq!(
+                display.picture_size(&folder.path().join("missing.png")),
+                None
+            );
             let app = App::new(&display, |_| Pictured { path: red.clone() });
             let mut shot = None;
             run_until("the surface", || {
@@ -2568,14 +2637,17 @@ fn a_view_carries_its_text_under_its_icon_to_a_view_taking_it() {
             compositor.move_pointer(70, 50);
             run_until("taken up", || told() == ["Began 20 0"]);
             compositor.move_pointer(150, 150);
-            run_until("its icon under the pointer", || {
+            run_until("its icon under the pointer, over nothing taking it", || {
                 let shot = compositor.screenshot();
-                shot.pixel(141, 141) == [0, 0xFF, 0]
-                    && shot.pixel(158, 158) == [0, 0xFF, 0]
-                    && shot.pixel(138, 150) != [0, 0xFF, 0]
+                shot.pixel(141, 141) == [0xFF; 3]
+                    && shot.pixel(158, 158) == [0xFF; 3]
+                    && shot.pixel(138, 150) != [0xFF; 3]
             });
             compositor.move_pointer(230, 40);
             run_until("over the view taking it", || told().len() == 2);
+            run_until("its icon saying it is taken", || {
+                compositor.screenshot().pixel(230, 40) == [0, 0xFF, 0]
+            });
             compositor.move_pointer(240, 60);
             run_until("on over it", || told().len() == 3);
             compositor.release();
@@ -2619,6 +2691,138 @@ fn a_view_carries_its_text_under_its_icon_to_a_view_taking_it() {
                     "Ended 0 30"
                 ]
             );
+        })
+        .unwrap();
+}
+
+#[derive(Default)]
+struct FileCarriers {
+    told: Vec<String>,
+}
+
+impl Component for FileCarriers {
+    type Message = String;
+
+    fn update(&mut self, told: String) {
+        self.told.push(told);
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<String>> {
+        let at = |key: &str, left: i32, view| {
+            layer(
+                key.to_owned(),
+                LayerOptions {
+                    layer: Layer::Overlay,
+                    anchor: Anchor::Top | Anchor::Left,
+                    size: (100, 100),
+                    margins: [0, 0, 0, left],
+                    namespace: "test".to_owned(),
+                    ..LayerOptions::default()
+                },
+                view,
+            )
+        };
+        let files = vec!["file:///a".to_owned(), "file:///b%20c".to_owned()];
+        vec![
+            at(
+                "from",
+                0,
+                empty()
+                    .fill(RED)
+                    .carries_files(files, |_| empty().least(20.0, 20.0).fill(WHITE)),
+            ),
+            at(
+                "onto",
+                200,
+                empty()
+                    .fill(BLUE)
+                    .on_carried(|carry| Some(format!("{:?} {:?}", carry.carried, carry.phase))),
+            ),
+        ]
+    }
+}
+
+#[test]
+fn a_view_carries_files_to_a_view_taking_them() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| FileCarriers::default());
+            let told = || app.with(|carriers| carriers.told.clone());
+            run_until("shown", || {
+                compositor.screenshot().pixel(250, 50) == [0, 0, 0xFF]
+            });
+            compositor.press(50, 50);
+            compositor.move_pointer(70, 50);
+            compositor.move_pointer(230, 40);
+            run_until("over the view taking them", || !told().is_empty());
+            compositor.release();
+            run_until("dropped there", || {
+                told().last().is_some_and(|last| last.contains("Dropped"))
+            });
+            assert_eq!(told()[0], "Files Over");
+            assert_eq!(
+                told().last().unwrap(),
+                "Files Dropped(Files([\"file:///a\", \"file:///b%20c\"]))"
+            );
+        })
+        .unwrap();
+}
+
+struct Keeper;
+
+impl Component for Keeper {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+        vec![layer(
+            "keeper",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                size: (200, 200),
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            empty()
+                .fill(RED)
+                .carries("org.example.App", |lifting| {
+                    empty()
+                        .least(20.0, 20.0)
+                        .fill(if lifting.taken { GREEN } else { WHITE })
+                })
+                .on_carried(|_| Some(())),
+        )]
+    }
+}
+
+#[test]
+fn a_drag_begun_over_a_view_taking_it_is_taken_from_its_first_picture() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let _app = App::new(&display, |_| Keeper);
+            run_until("shown", || {
+                compositor.screenshot().pixel(100, 100) == [0xFF, 0, 0]
+            });
+            compositor.press(50, 50);
+            compositor.move_pointer(100, 100);
+            let mut taken = false;
+            run_until("its icon saying it is taken", || {
+                let pixel = compositor.screenshot().pixel(100, 100);
+                assert_ne!(pixel, [0xFF; 3], "its icon said nothing took it");
+                taken = pixel == [0, 0xFF, 0];
+                taken
+            });
+            compositor.release();
         })
         .unwrap();
 }

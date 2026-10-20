@@ -4,7 +4,9 @@
 use meridian_style::{Style, Tier};
 use xkbcommon::xkb::Keysym;
 
-use crate::view::{Align, Paint, Side, Sides, View, column, empty, icon, label, overlay, row};
+use crate::view::{
+    Align, HEADING_FONT, Paint, Side, Sides, View, column, empty, icon, label, overlay, row,
+};
 
 const RADIUS: f32 = 36.0;
 const PADDING: f32 = 12.0;
@@ -21,6 +23,7 @@ const LINE: f32 = 0.12;
 const LINE_ENDS: f32 = 4.0;
 const FROM_POINT: (f32, f32) = (12.0, 8.0);
 const LINE_SIDES: f32 = 6.0;
+const ARROW_OPACITY: f32 = 0.3;
 
 /// An item of a menu, telling its message as it is pressed.
 pub struct MenuItem<M> {
@@ -28,6 +31,7 @@ pub struct MenuItem<M> {
     pressed: M,
     check: Option<bool>,
     widest: Option<f32>,
+    opens: bool,
 }
 
 impl<M> MenuItem<M> {
@@ -37,6 +41,7 @@ impl<M> MenuItem<M> {
             pressed,
             check: None,
             widest: None,
+            opens: false,
         }
     }
 
@@ -48,6 +53,14 @@ impl<M> MenuItem<M> {
     #[must_use]
     pub fn checked(mut self, on: bool) -> Self {
         self.check = Some(on);
+        self
+    }
+
+    /// One opening a submenu in the menu's place, as Right does while it
+    /// has the focus: an arrow at its end says so.
+    #[must_use]
+    pub fn opens_submenu(mut self) -> Self {
+        self.opens = true;
         self
     }
 
@@ -67,34 +80,71 @@ pub fn menu<M: Clone + 'static>(
     style: &Style,
     sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
 ) -> View<M> {
+    menu_card(style, column(rows(style, None, sections)).arrows())
+}
+
+/// A menu shown in the place of the one an item of which opened it, as
+/// [`menu`] is: `title` over its `sections`, on an item going back that
+/// tells `back` as it is pressed, or as Left is struck in the submenu.
+pub fn submenu<M: Clone + 'static>(
+    style: &Style,
+    title: impl Into<String>,
+    back: M,
+    sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
+) -> View<M> {
+    let left = back.clone();
+    let rows = rows(style, Some(title_row(style, title.into(), back)), sections);
+    menu_card(
+        style,
+        column(rows).arrows().on_key(move |keystroke| {
+            (keystroke.pressed && keystroke.keysym == Keysym::Left).then(|| left.clone())
+        }),
+    )
+}
+
+fn rows<M: Clone + 'static>(
+    style: &Style,
+    first: Option<View<M>>,
+    sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
+) -> Vec<View<M>> {
     let sections: Vec<_> = sections
         .into_iter()
         .filter(|items| !items.is_empty())
         .collect();
     let indented = sections.iter().flatten().any(|item| item.check.is_some());
     let mut rows = Vec::new();
+    let line = |at: usize| {
+        empty()
+            .least(0.0, 1.0)
+            .fill(Paint::Current(LINE))
+            .margin(Sides {
+                top: LINE_ENDS,
+                right: LINE_SIDES,
+                bottom: LINE_ENDS,
+                left: LINE_SIDES,
+            })
+            .key(("line", at))
+    };
+    let titled = first.is_some();
+    rows.extend(first);
     for (at, items) in sections.into_iter().enumerate() {
-        if at > 0 {
-            rows.push(
-                empty()
-                    .least(0.0, 1.0)
-                    .fill(Paint::Current(LINE))
-                    .margin(Sides {
-                        top: LINE_ENDS,
-                        right: LINE_SIDES,
-                        bottom: LINE_ENDS,
-                        left: LINE_SIDES,
-                    })
-                    .key(("line", at)),
-            );
+        if at > 0 || titled {
+            rows.push(line(at));
         }
         for item in items {
-            let first = rows.is_empty();
-            let row = item_row(style, item, indented);
-            rows.push(if first { row.autofocus() } else { row });
+            rows.push(item_row(style, item, indented));
         }
     }
-    overlay([column(rows).arrows().margin(Sides::all(PADDING))])
+    if let Some(first) = rows.first_mut() {
+        *first = std::mem::replace(first, empty()).autofocus();
+    }
+    rows
+}
+
+/// `content` on a card of the menu's tier, as menus are, for what opens
+/// from a bar or a dock as they do.
+pub fn menu_card<M: 'static>(style: &Style, content: View<M>) -> View<M> {
+    overlay([content.margin(Sides::all(PADDING))])
         .radius(RADIUS)
         .part(style, Tier::Menu)
 }
@@ -143,12 +193,56 @@ fn item_row<M: Clone + 'static>(style: &Style, item: MenuItem<M>, indented: bool
         Some(widest) => text.ellipsize().at_most(widest),
         None => text,
     };
-    overlay([row(check
-        .into_iter()
-        .chain([text.align(Align::Start, Align::Center)]))
-    .spacing(SPACING)
-    .least(0.0, ITEM)
-    .margin(Sides {
+    let arrow = item.opens.then(|| {
+        icon("go-next-symbolic", CHECK)
+            .opacity(ARROW_OPACITY)
+            .align(Align::End, Align::Center)
+            .expand(true, false)
+    });
+    let row = item_control(
+        style,
+        row(check
+            .into_iter()
+            .chain([text.align(Align::Start, Align::Center)])
+            .chain(arrow))
+        .spacing(SPACING),
+    )
+    .on_press(item.pressed.clone())
+    .key(key);
+    if !item.opens {
+        return row;
+    }
+    let opened = item.pressed;
+    row.on_key(move |keystroke| {
+        (keystroke.pressed && keystroke.keysym == Keysym::Right).then(|| opened.clone())
+    })
+}
+
+fn title_row<M: Clone + 'static>(style: &Style, title: String, back: M) -> View<M> {
+    let key = ("title", title.clone());
+    item_control(
+        style,
+        overlay([
+            icon("go-previous-symbolic", CHECK)
+                .opacity(ARROW_OPACITY)
+                .align(Align::Start, Align::Center),
+            label(title)
+                .font(HEADING_FONT)
+                .ellipsize()
+                .align(Align::Center, Align::Center)
+                .margin(Sides {
+                    left: CHECK + SPACING,
+                    right: CHECK + SPACING,
+                    ..Sides::default()
+                }),
+        ]),
+    )
+    .on_press(back)
+    .key(key)
+}
+
+fn item_control<M: 'static>(style: &Style, content: View<M>) -> View<M> {
+    overlay([content.least(0.0, ITEM).margin(Sides {
         top: ITEM_ENDS,
         right: ITEM_SIDES,
         bottom: ITEM_ENDS,
@@ -156,8 +250,6 @@ fn item_row<M: Clone + 'static>(style: &Style, item: MenuItem<M>, indented: bool
     })])
     .radius(ITEM / 2.0 + ITEM_ENDS)
     .item_control(style, true)
-    .on_press(item.pressed)
-    .key(key)
 }
 
 #[cfg(test)]
@@ -165,7 +257,7 @@ fn item_row<M: Clone + 'static>(style: &Style, item: MenuItem<M>, indented: bool
 mod tests {
     use meridian_style::{Choices, Style};
 
-    use super::{ITEM_SIDES, MenuItem, PADDING, menu};
+    use super::{CHECK, ITEM_SIDES, MenuItem, PADDING, menu, submenu};
     use crate::{draw::drawn, view::Align};
 
     #[test]
@@ -206,5 +298,41 @@ mod tests {
             let label = &item.children[0].children[1];
             assert_eq!(label.place.x, 22.0, "the label after the room for a check");
         }
+    }
+
+    #[test]
+    fn a_submenu_heads_its_items_with_a_way_back_and_marks_those_opening_more() {
+        let style = Style::new(Choices::default());
+        let node = drawn(
+            submenu(
+                &style,
+                "More",
+                0,
+                [vec![
+                    MenuItem::new("Even more", 1).opens_submenu(),
+                    MenuItem::new("Refresh", 2),
+                ]],
+            ),
+            300.0,
+            300.0,
+        );
+        let column = &node.children[0];
+        assert_eq!(column.children.len(), 4, "the title, a line and two items");
+        assert_eq!(column.children[1].place.height, 1.0);
+        let title = &column.children[0].children[0];
+        let (back, words) = (&title.children[0], &title.children[1]);
+        assert_eq!(back.place.x, 0.0, "the arrow back at the start");
+        let middle = words.place.x + words.place.width / 2.0;
+        assert!((middle - title.place.width / 2.0).abs() < 0.5, "{middle}");
+        let opening = &column.children[2];
+        let arrow = &opening.children[0].children[1];
+        let inner = opening.place.width - 2.0 * ITEM_SIDES;
+        assert_eq!(
+            arrow.place.x + arrow.place.width,
+            inner,
+            "its arrow at the end"
+        );
+        assert_eq!(arrow.place.width, CHECK);
+        assert_eq!(column.children[3].children[0].children.len(), 1, "no arrow");
     }
 }

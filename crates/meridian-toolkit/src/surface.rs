@@ -450,7 +450,7 @@ impl Showing for IconSurface {
 
 pub(crate) type Bounds = (i32, i32, i32, i32);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Placement {
     pub(crate) anchor: Bounds,
     pub(crate) size: (u32, u32),
