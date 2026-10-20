@@ -957,11 +957,16 @@ mod tests {
         canvas.root.touched.focused = true;
         let edits = canvas.draw(None);
         assert!(set_in(&edits) && !ringed(&edits), "{edits:?}");
-        let mut canvas = Canvas::new(empty().least(100.0, 40.0).list_item(&style, false));
-        canvas.draw(None);
-        canvas.root.touched.focused = true;
-        let edits = canvas.draw(None);
-        assert!(!ringed(&edits), "{edits:?}");
+        for item in [
+            empty().least(100.0, 40.0).list_item(&style, false),
+            entry("").least(100.0, 40.0).ringless(),
+        ] {
+            let mut canvas = Canvas::new(item);
+            canvas.draw(None);
+            canvas.root.touched.focused = true;
+            let edits = canvas.draw(None);
+            assert!(!ringed(&edits), "{edits:?}");
+        }
     }
 
     #[test]

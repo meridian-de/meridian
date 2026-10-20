@@ -842,6 +842,14 @@ impl<M> View<M> {
         self
     }
 
+    /// Shows the focus by its focused fill alone, or not at all: a text
+    /// field set in a box with nothing to show it, as a search field.
+    #[must_use]
+    pub fn ringless(mut self) -> Self {
+        self.look.ringless = true;
+        self
+    }
+
     /// Has Up and Down move the keyboard's focus to the view after or
     /// before the one with it among those in it that take it, as a menu's
     /// items, stopping at the first and the last.
