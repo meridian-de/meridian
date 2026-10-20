@@ -91,6 +91,10 @@ pub fn parts(text: &str) -> Vec<String> {
         // libxkbcommon names these by their older names, Prior and Next.
         _ if keysym == Keysym::Page_Up => "Page Up".to_owned(),
         _ if keysym == Keysym::Page_Down => "Page Down".to_owned(),
+        _ if keysym == Keysym::Left => "←".to_owned(),
+        _ if keysym == Keysym::Up => "↑".to_owned(),
+        _ if keysym == Keysym::Right => "→".to_owned(),
+        _ if keysym == Keysym::Down => "↓".to_owned(),
         Some(' ') => "Space".to_owned(),
         Some(character) if !character.is_control() => character.to_uppercase().collect(),
         _ => xkb::keysym_get_name(keysym).replace('_', " "),
@@ -161,6 +165,7 @@ mod tests {
         assert_eq!(canonical("<Control>"), None);
         assert_eq!(label("<Control><Alt>m"), "Ctrl+Alt+M");
         assert_eq!(label("<Shift>Page_Up"), "Shift+Page Up");
+        assert_eq!(label("<Super>Left"), "Super+←");
         assert_eq!(label("<Super>space"), "Super+Space");
         assert_eq!(label("nonsense key"), "");
         assert_eq!(label("<Super>Above_Tab"), "Super+`");
