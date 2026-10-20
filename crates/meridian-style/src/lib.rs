@@ -101,6 +101,25 @@ pub struct Choices {
     pub glass: bool,
     /// How far glass' tints are mixed with the accent, 0 for not at all.
     pub glass_tint: f32,
+    /// Whether the shell stays in the dark style whichever the session's
+    /// is.
+    pub shell_dark: bool,
+}
+
+impl Choices {
+    /// The choices the shell's parts are drawn in: these, dark while the
+    /// shell is kept dark.
+    #[must_use]
+    pub fn for_shell(self) -> Self {
+        Self {
+            scheme: if self.shell_dark {
+                Scheme::Dark
+            } else {
+                self.scheme
+            },
+            ..self
+        }
+    }
 }
 
 impl Default for Choices {
@@ -110,6 +129,7 @@ impl Default for Choices {
             accent: meridian_accent::LIBADWAITA[0].color,
             glass: true,
             glass_tint: 0.0,
+            shell_dark: false,
         }
     }
 }
@@ -558,5 +578,20 @@ mod tests {
         let style = Style::new(Choices::default());
         assert_eq!(style.controls(true).fill, 0.04);
         assert_eq!(style.controls(false).pressed, 0.22);
+    }
+
+    #[test]
+    fn the_shell_kept_dark_is_dark_in_either_style() {
+        let kept = Choices {
+            shell_dark: true,
+            ..Choices::default()
+        };
+        assert_eq!(kept.for_shell().scheme, Scheme::Dark);
+        assert_eq!(Choices::default().for_shell().scheme, Scheme::Light);
+        let dark = Choices {
+            scheme: Scheme::Dark,
+            ..Choices::default()
+        };
+        assert_eq!(dark.for_shell().scheme, Scheme::Dark);
     }
 }

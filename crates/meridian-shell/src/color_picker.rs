@@ -7,8 +7,11 @@ use std::{cell::Cell, rc::Rc};
 
 use adw::prelude::*;
 use meridian_toolkit::{
-    Align, App, Component, DEFAULT_FONT, Sender, Sides, Surface, View, canvas::Color, column,
-    label, row, style::Style, swatch,
+    Align, App, Component, DEFAULT_FONT, Sender, Sides, Surface, View,
+    canvas::Color,
+    column, label, row,
+    style::{Choices, Style},
+    swatch,
 };
 
 use crate::{
@@ -123,6 +126,10 @@ impl Card {
 
 impl Component for Card {
     type Message = Message;
+
+    fn choices(&self, session: Choices) -> Choices {
+        session.for_shell()
+    }
 
     fn update(&mut self, message: Message) {
         match message {

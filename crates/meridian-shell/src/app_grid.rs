@@ -25,7 +25,7 @@ use meridian_toolkit::{
     Align, Anchor, App, Axis, Component, KeyboardInteractivity, Keysym, Layer, LayerOptions,
     Output, Paint, Sender, Sides, Spring, Surface, Timer, View, column, empty, entry, icon, layer,
     overlay, pages, row, stack,
-    style::{Style, Tier},
+    style::{Choices, Style, Tier},
 };
 
 use self::{
@@ -586,6 +586,10 @@ impl Grid {
 
 impl Component for Grid {
     type Message = Message;
+
+    fn choices(&self, session: Choices) -> Choices {
+        session.for_shell()
+    }
 
     fn update(&mut self, message: Message) {
         match message {

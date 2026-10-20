@@ -16,7 +16,7 @@ use meridian_toolkit::{
     Align, Anchor, App, Component, Display, HEADING_FONT, KeptPicture, KeyboardInteractivity,
     Layer, LayerOptions, Paint, Sender, Sides, Spring, Surface, Timer, View, column, empty, icon,
     label, layer, level, overlay, picture, row,
-    style::{Style, Tier},
+    style::{Choices, Style, Tier},
     symbol,
 };
 
@@ -344,6 +344,10 @@ impl Pill {
 
 impl Component for Pill {
     type Message = Message;
+
+    fn choices(&self, session: Choices) -> Choices {
+        session.for_shell()
+    }
 
     fn update(&mut self, message: Message) {
         match message {

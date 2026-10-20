@@ -21,7 +21,7 @@ use meridian_toolkit::{
     Align, Anchor, App, Axis, Component, KeyboardInteractivity, Keysym, Layer, LayerOptions,
     MenuItem, Output, Paint, Sender, Sides, Spring, Surface, View, column, empty, entry, icon,
     label, layer, lazy_grid, menu, menu_at, overlay, row, scroll,
-    style::{Style, Tier},
+    style::{Choices, Style, Tier},
 };
 
 use crate::{
@@ -709,6 +709,10 @@ impl Card {
 
 impl Component for Card {
     type Message = Message;
+
+    fn choices(&self, session: Choices) -> Choices {
+        session.for_shell()
+    }
 
     fn update(&mut self, message: Message) {
         match message {

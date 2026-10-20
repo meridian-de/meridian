@@ -14,7 +14,7 @@ use meridian_toolkit::{
     Align, Anchor, App, Component, DEFAULT_FONT, Display, KeyboardInteractivity, Keysym, Layer,
     LayerOptions, Secret, Sender, Sides, Spring, Surface, View, card_button, column, entry, icon,
     label, layer, overlay, row, secret_entry,
-    style::{Style, Tier},
+    style::{Choices, Style, Tier},
 };
 
 use crate::session;
@@ -166,6 +166,10 @@ impl Cards {
 
 impl Component for Cards {
     type Message = Message;
+
+    fn choices(&self, session: Choices) -> Choices {
+        session.for_shell()
+    }
 
     fn update(&mut self, message: Message) {
         match message {

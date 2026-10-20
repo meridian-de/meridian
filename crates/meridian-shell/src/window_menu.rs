@@ -8,7 +8,8 @@ use adw::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Anchor, App, Component, KeyboardInteractivity, Keysym, Layer, LayerOptions, MenuItem, Surface,
-    layer, menu, menu_at, overlay, style::Style,
+    layer, menu, menu_at, overlay,
+    style::{Choices, Style},
 };
 
 use crate::{Shell, session};
@@ -94,6 +95,10 @@ struct Shown {
 
 impl Component for Shown {
     type Message = Message;
+
+    fn choices(&self, session: Choices) -> Choices {
+        session.for_shell()
+    }
 
     fn update(&mut self, message: Message) {
         match message {

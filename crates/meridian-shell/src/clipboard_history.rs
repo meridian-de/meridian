@@ -19,7 +19,9 @@ use adw::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, App, Axis, Component, HEADING_FONT, Keysym, Sender, Sides, Surface, View, column, label,
-    overlay, row, scroll, style::Style, swatch,
+    overlay, row, scroll,
+    style::{Choices, Style},
+    swatch,
 };
 
 use crate::{
@@ -363,6 +365,10 @@ impl Card {
 
 impl Component for Card {
     type Message = Message;
+
+    fn choices(&self, session: Choices) -> Choices {
+        session.for_shell()
+    }
 
     fn update(&mut self, message: Message) {
         match message {

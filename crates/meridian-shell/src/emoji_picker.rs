@@ -12,7 +12,8 @@ use meridian_emoji::Group;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, App, Axis, Component, Keysym, Sender, Sides, Surface, View, column, entry, icon, label,
-    lazy_grid, overlay, row, scroll, style::Style,
+    lazy_grid, overlay, row, scroll,
+    style::{Choices, Style},
 };
 
 use crate::{
@@ -278,6 +279,10 @@ impl Open {
 
 impl Component for Card {
     type Message = Message;
+
+    fn choices(&self, session: Choices) -> Choices {
+        session.for_shell()
+    }
 
     fn update(&mut self, message: Message) {
         match message {

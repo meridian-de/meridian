@@ -23,11 +23,15 @@ pub fn choices(interface: Option<&gio::Settings>, appearance: Option<&gio::Setti
         .map_or(0.0, |appearance| {
             meridian_accent::glass_tint(appearance.double("glass-tint-strength"))
         });
+    let shell_dark = appearance
+        .filter(|appearance| has_key(appearance, "shell-dark"))
+        .is_some_and(|appearance| appearance.boolean("shell-dark"));
     Choices {
         scheme,
         accent: meridian_accent::from_settings(interface, appearance),
         glass,
         glass_tint,
+        shell_dark,
     }
 }
 
@@ -63,6 +67,7 @@ impl Session {
                         | "glass"
                         | "glass-tint"
                         | "glass-tint-strength"
+                        | "shell-dark"
                 ) {
                     changed();
                 }
