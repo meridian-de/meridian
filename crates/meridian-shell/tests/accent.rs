@@ -6,7 +6,6 @@
 )]
 
 use gio::prelude::*;
-use gtk::gdk_pixbuf::{Colorspace, Pixbuf};
 use meridian_testing::{Client, Session, SessionBuilder, wait_until};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -55,10 +54,12 @@ fn the_accent_is_taken_from_the_wallpaper() {
         "true",
     ));
     let picture = |name: &str, rgb: [u8; 3]| {
-        let pixbuf = Pixbuf::new(Colorspace::Rgb, false, 8, 32, 32).unwrap();
-        pixbuf.fill(u32::from_be_bytes([rgb[0], rgb[1], rgb[2], 0xff]));
         let path = shell.session.directory().join(name);
-        pixbuf.savev(&path, "png", &[]).unwrap();
+        let mut encoder = png::Encoder::new(std::fs::File::create(&path).unwrap(), 96, 32);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&rgb.repeat(96 * 32)).unwrap();
+        writer.finish().unwrap();
         format!("'{}'", gio::File::for_path(&path).uri())
     };
     let (green, red) = (

@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gtk::prelude::*;
+use gio::prelude::*;
 use meridian_toolkit::style::Color;
 
 /// What shows where there is no cover.

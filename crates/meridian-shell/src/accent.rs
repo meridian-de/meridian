@@ -3,13 +3,12 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use adw::prelude::*;
-use gtk::gdk_pixbuf::Pixbuf;
+use gio::prelude::*;
 
 use crate::motion;
 
 /// What a picture is shrunk to before its colors are counted.
-const SAMPLE: i32 = 64;
+const SAMPLE: usize = 64;
 
 pub struct Accent {
     style: Rc<meridian_accent::Style>,
@@ -89,12 +88,18 @@ impl Accent {
             .unwrap_or_else(|| light.clone());
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
+            let light_frame = frame_of(&light).await;
+            let dark_frame = if dark == light {
+                None
+            } else {
+                frame_of(&dark).await
+            };
             let taken = gio::spawn_blocking(move || {
-                let light_pixels = pixels_of(&light);
+                let light_pixels = light_frame.as_ref().map(shrunk);
                 let dark_pixels = if dark == light {
                     light_pixels.clone()
                 } else {
-                    pixels_of(&dark)
+                    dark_frame.as_ref().map(shrunk)
                 };
                 (
                     accent_of(light_pixels.as_ref(), false),
@@ -126,20 +131,52 @@ fn accent_of(picture: Option<&(Vec<[u8; 3]>, usize)>, dark: bool) -> String {
         .map_or_else(String::new, meridian_accent::hex)
 }
 
-fn pixels_of(uri: &str) -> Option<(Vec<[u8; 3]>, usize)> {
-    let path = gio::File::for_uri(uri).path()?;
-    let pixbuf = Pixbuf::from_file_at_scale(path, SAMPLE, SAMPLE, true).ok()?;
-    let bytes = pixbuf.read_pixel_bytes();
-    let (stride, channels) = (pixbuf.rowstride() as usize, pixbuf.n_channels() as usize);
-    let width = pixbuf.width() as usize;
-    let pixels = (0..pixbuf.height() as usize)
-        .flat_map(|row| {
-            let bytes = &bytes;
-            (0..width).map(move |column| {
-                let at = row * stride + column * channels;
-                [bytes[at], bytes[at + 1], bytes[at + 2]]
-            })
+struct Frame {
+    bytes: Vec<u8>,
+    width: usize,
+    height: usize,
+    stride: usize,
+}
+
+async fn frame_of(uri: &str) -> Option<Frame> {
+    let file = gio::File::for_uri(uri);
+    file.path()?;
+    let mut loader = glycin::Loader::new(file);
+    loader.accepted_memory_formats(glycin::MemoryFormatSelection::R8g8b8a8);
+    let frame = loader.load().await.ok()?.next_frame().await.ok()?;
+    (frame.memory_format() == glycin::MemoryFormat::R8g8b8a8).then(|| Frame {
+        bytes: frame.buf_slice().to_vec(),
+        width: frame.width() as usize,
+        height: frame.height() as usize,
+        stride: frame.stride() as usize,
+    })
+}
+
+fn shrunk(frame: &Frame) -> (Vec<[u8; 3]>, usize) {
+    let longest = frame.width.max(frame.height).max(1);
+    let fit = |side: usize| (side * SAMPLE).div_ceil(longest).clamp(1, SAMPLE);
+    let (width, height) = (fit(frame.width), fit(frame.height));
+    let mut sums = vec![([0_u32; 3], 0_u32); width * height];
+    for (y, row) in frame
+        .bytes
+        .chunks(frame.stride)
+        .take(frame.height)
+        .enumerate()
+    {
+        let down = y * height / frame.height;
+        for (x, pixel) in row.chunks_exact(4).take(frame.width).enumerate() {
+            let (sum, count) = &mut sums[down * width + x * width / frame.width];
+            for (channel, &value) in sum.iter_mut().zip(&pixel[..3]) {
+                *channel += u32::from(value);
+            }
+            *count += 1;
+        }
+    }
+    let pixels = sums
+        .into_iter()
+        .map(|(sum, count)| {
+            sum.map(|channel| u8::try_from(channel / count.max(1)).unwrap_or(u8::MAX))
         })
         .collect();
-    Some((pixels, width))
+    (pixels, width)
 }
