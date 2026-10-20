@@ -35,6 +35,7 @@ use crate::{
 pub(crate) const VERSIONS: std::ops::RangeInclusive<u32> = 3..=8;
 
 const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Input {
@@ -51,6 +52,10 @@ pub(crate) enum Input {
     },
     Up {
         by: Finger,
+    },
+    Secondary {
+        x: f32,
+        y: f32,
     },
     Cancelled,
     Scroll {
@@ -263,13 +268,15 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                     if let Some(seat) = &pointing.seat {
                         heard.pressed = Some((seat.clone(), serial));
                     }
-                    if button != BTN_LEFT {
-                        return;
-                    }
-                    Input::Down {
-                        by: Finger::Pointer,
-                        x: pointing.at.0,
-                        y: pointing.at.1,
+                    let (x, y) = pointing.at;
+                    match button {
+                        BTN_LEFT => Input::Down {
+                            by: Finger::Pointer,
+                            x,
+                            y,
+                        },
+                        BTN_RIGHT => Input::Secondary { x, y },
+                        _ => return,
                     }
                 }
                 ButtonState::Released if button == BTN_LEFT => Input::Up {

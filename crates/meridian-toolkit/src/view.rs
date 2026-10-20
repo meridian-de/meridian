@@ -448,6 +448,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) holds_presses: bool,
     pub(crate) solid: bool,
     pub(crate) long_press: Option<M>,
+    pub(crate) secondary: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) drag: Option<Rc<dyn Fn(Drag) -> M>>,
     pub(crate) touch: Option<Rc<dyn Fn(Touch) -> Option<M>>>,
     pub(crate) key: Option<KeyReader<M>>,
@@ -469,6 +470,7 @@ impl<M> Default for Handlers<M> {
             holds_presses: false,
             solid: false,
             long_press: None,
+            secondary: None,
             drag: None,
             touch: None,
             key: None,
@@ -957,6 +959,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn holds_presses(mut self) -> Self {
         self.handlers.holds_presses = true;
+        self
+    }
+
+    /// Has the component told what `pressed` makes of the point on its
+    /// surface where the pointer's secondary button goes down on it: a
+    /// menu opening there.
+    #[must_use]
+    pub fn on_secondary_press(mut self, pressed: impl Fn(f32, f32) -> M + 'static) -> Self {
+        self.handlers.secondary = Some(Rc::new(pressed));
         self
     }
 

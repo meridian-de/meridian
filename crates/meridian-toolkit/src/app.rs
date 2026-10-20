@@ -791,6 +791,9 @@ impl Drawn {
                     by: Finger::Pointer,
                 }
                 | Input::Left => self.focus.let_go(),
+                &Input::Secondary { x, y } => {
+                    heard.told.extend(input::secondary(root, x, y));
+                }
                 _ => {}
             }
             if let Some(long) = self.fingers.take(root, &input, heard.now, heard.told) {

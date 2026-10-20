@@ -1757,6 +1757,78 @@ fn a_passive_layer_takes_the_pointer_over_its_solid_views_alone() {
         .unwrap();
 }
 
+#[derive(Debug, Clone, PartialEq)]
+enum Button {
+    First,
+    Secondary(f32, f32),
+}
+
+#[derive(Default)]
+struct Buttons {
+    told: Vec<Button>,
+}
+
+impl Component for Buttons {
+    type Message = Button;
+
+    fn update(&mut self, button: Button) {
+        self.told.push(button);
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<Button>> {
+        vec![layer(
+            "buttons",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                size: (100, 40),
+                namespace: "buttons".to_owned(),
+                ..LayerOptions::default()
+            },
+            row([
+                empty()
+                    .least(50.0, 40.0)
+                    .fill(GREEN)
+                    .on_press(Button::First),
+                empty()
+                    .least(50.0, 40.0)
+                    .fill(GREEN)
+                    .on_secondary_press(Button::Secondary),
+            ]),
+        )]
+    }
+}
+
+#[test]
+fn the_secondary_button_tells_where_it_went_down() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let buttons = App::new(&display, |_| Buttons::default());
+            run_until("the squares", || {
+                compositor.screenshot().pixel(3, 3) == [0, 0xFF, 0]
+            });
+            compositor.right_click(25, 20);
+            compositor.click(75, 20);
+            compositor.right_click(70, 10);
+            run_until("pressed with the secondary button", || {
+                buttons.with(|buttons| buttons.told.len()) == 1
+            });
+            compositor.click(25, 20);
+            run_until("pressed", || {
+                buttons.with(|buttons| buttons.told.len()) == 2
+            });
+            assert_eq!(
+                buttons.with(|buttons| buttons.told.clone()),
+                [Button::Secondary(70.0, 10.0), Button::First]
+            );
+        })
+        .unwrap();
+}
+
 struct Coming {
     up: bool,
     fades_in: bool,

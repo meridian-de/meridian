@@ -141,7 +141,8 @@ impl Fingers {
             }
             // The focus takes the keyboard, what input methods compose and
             // what is pasted.
-            Input::Focused(_)
+            Input::Secondary { .. }
+            | Input::Focused(_)
             | Input::Key(_)
             | Input::Typing(_)
             | Input::Composed { .. }
@@ -281,6 +282,15 @@ fn touchable<M>(node: &Node<M>, x: f32, y: f32) -> Option<NodeId> {
 
 fn pressable<M>(node: &Node<M>, x: f32, y: f32) -> Option<NodeId> {
     deepest(node, x, y, &|node| node.handlers.gestures())
+}
+
+pub(crate) fn secondary<M>(root: &Node<M>, x: f32, y: f32) -> Option<M> {
+    let id = deepest(root, x, y, &|node| node.handlers.secondary.is_some())?;
+    let (node, _) = find(root, id, (0.0, 0.0))?;
+    node.handlers
+        .secondary
+        .as_ref()
+        .map(|pressed| pressed(x, y))
 }
 
 fn scrollable<M>(node: &Node<M>, x: f32, y: f32) -> Option<NodeId> {
