@@ -6,11 +6,15 @@
 
 mod leap;
 mod shake;
+mod sweep;
+mod wave;
 #[cfg(feature = "gtk")]
 mod widget;
 
 pub use leap::Leap;
 pub use shake::{SHAKE, SWING, SWINGS, Shake};
+pub use sweep::Sweep;
+pub use wave::{Sine, Wave};
 #[cfg(feature = "gtk")]
 pub use widget::{Fade, Sprung, add_timed_style, lingers, reduced, speed, travelling};
 
