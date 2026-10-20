@@ -18,7 +18,7 @@ use crate::{
     display::Display,
     draw::{Drawing, Fade, Ids},
     focus::{Clip, Focus},
-    input::Fingers,
+    input::{self, Fingers},
     lock::SessionLock,
     picture,
     seat::Input,
@@ -680,6 +680,12 @@ impl<M> Shown<M> {
             Shell::Layer { surface, .. } => Some(Parent::Layer(surface)),
             Shell::Lock { .. } => None,
         };
+        let solid = match &self.surface {
+            Shell::Layer { sent, surface, .. } if sent.passive && self.leaving.is_none() => {
+                Some(surface)
+            }
+            _ => None,
+        };
         let on = On {
             surface: self.surface.showing(),
             parent,
@@ -690,6 +696,7 @@ impl<M> Shown<M> {
                 width: size.0 as f32,
                 height: size.1 as f32,
             },
+            solid,
         };
         let fade = match (self.fading, self.leaving) {
             (Some(fading), Some(cookie)) => Some(Fade::Out(fading.spring, cookie)),
@@ -727,6 +734,7 @@ struct On<'a> {
     parent: Option<Parent<'a>>,
     size: (u32, u32),
     content: Place,
+    solid: Option<&'a LayerSurface>,
 }
 
 impl Drawn {
@@ -856,6 +864,11 @@ impl Drawn {
     ) -> bool {
         let (width, height) = on.size;
         self.focus.allocate(root, on.content, typesetter);
+        if let Some(layer) = on.solid {
+            let mut solid = Vec::new();
+            input::solid(root, (0.0, 0.0), &mut solid);
+            layer.reach_solid(solid);
+        }
         self.fingers.mark(root);
         self.focus.mark(root);
         if self.text_input.tell(root, &self.focus, typesetter) {
@@ -992,6 +1005,7 @@ impl Drawn {
                     width: size.0 as f32,
                     height: size.1 as f32,
                 },
+                solid: None,
             };
             popup.drawn.draw(
                 on,

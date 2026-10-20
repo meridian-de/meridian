@@ -445,6 +445,7 @@ pub(crate) type Focused<M> = Rc<dyn Fn(bool) -> M>;
 pub(crate) struct Handlers<M> {
     pub(crate) press: Option<M>,
     pub(crate) holds_presses: bool,
+    pub(crate) solid: bool,
     pub(crate) long_press: Option<M>,
     pub(crate) drag: Option<Rc<dyn Fn(Drag) -> M>>,
     pub(crate) touch: Option<Rc<dyn Fn(Touch) -> Option<M>>>,
@@ -465,6 +466,7 @@ impl<M> Default for Handlers<M> {
         Self {
             press: None,
             holds_presses: false,
+            solid: false,
             long_press: None,
             drag: None,
             touch: None,
@@ -944,6 +946,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn holds_presses(mut self) -> Self {
         self.handlers.holds_presses = true;
+        self
+    }
+
+    /// Takes the pointer and fingers over it on a passive layer, which
+    /// they go through elsewhere: a card over what is still used beside
+    /// it.
+    #[must_use]
+    pub fn solid(mut self) -> Self {
+        self.handlers.solid = true;
         self
     }
 

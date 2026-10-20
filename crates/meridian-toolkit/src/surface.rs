@@ -2,7 +2,10 @@
 //! output or over everything, popups beside part of them, and the
 //! surfaces of a session lock, one on each output.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::{
+    cell::RefCell,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 use meridian_canvas::Edit;
 use wayland_client::{
@@ -220,6 +223,7 @@ macro_rules! showing {
 pub struct LayerSurface {
     layer: ZwlrLayerSurfaceV1,
     painted: Painted,
+    reach: RefCell<Option<Vec<Bounds>>>,
 }
 
 showing!(LayerSurface, layer);
@@ -248,9 +252,13 @@ impl LayerSurface {
         let [top, right, bottom, left] = options.margins;
         layer.set_margin(top, right, bottom, left);
         layer.set_keyboard_interactivity(options.keyboard);
-        let mut surface = Self { layer, painted };
+        let mut surface = Self {
+            layer,
+            painted,
+            reach: RefCell::new(None),
+        };
         if options.passive {
-            surface.take_input(false);
+            surface.reach(Some(Vec::new()));
         }
         surface.painted.show();
         surface
@@ -289,25 +297,36 @@ impl LayerSurface {
             self.layer.set_keyboard_interactivity(now.keyboard);
         }
         if was.passive != now.passive {
-            self.take_input(!now.passive);
+            self.reach(now.passive.then(Vec::new));
         }
         self.painted.told().uncommitted = true;
     }
 
     pub(crate) fn let_go(&self) {
-        self.take_input(false);
+        self.reach(Some(Vec::new()));
     }
 
-    fn take_input(&self, takes: bool) {
-        let painted = &self.painted;
-        if takes {
-            painted.surface.set_input_region(None);
-        } else {
-            let shared = painted.display.shared();
-            let region = shared.globals.compositor.create_region(&shared.handle, ());
-            painted.surface.set_input_region(Some(&region));
-            region.destroy();
+    pub(crate) fn reach_solid(&self, solid: Vec<Bounds>) {
+        if self.reach.borrow().as_ref() != Some(&solid) {
+            self.reach(Some(solid));
         }
+    }
+
+    fn reach(&self, region: Option<Vec<Bounds>>) {
+        let painted = &self.painted;
+        match &region {
+            None => painted.surface.set_input_region(None),
+            Some(parts) => {
+                let shared = painted.display.shared();
+                let made = shared.globals.compositor.create_region(&shared.handle, ());
+                for &(x, y, width, height) in parts {
+                    made.add(x, y, width, height);
+                }
+                painted.surface.set_input_region(Some(&made));
+                made.destroy();
+            }
+        }
+        self.reach.replace(region);
         painted.told().uncommitted = true;
     }
 }

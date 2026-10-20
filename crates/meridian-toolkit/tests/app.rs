@@ -1697,6 +1697,66 @@ fn a_passive_layer_lets_presses_through_to_what_is_under_it() {
         .unwrap();
 }
 
+#[derive(Default)]
+struct Halves {
+    presses: u32,
+}
+
+impl Component for Halves {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {
+        self.presses += 1;
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+        vec![layer(
+            "halves",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                size: (100, 40),
+                namespace: "halves".to_owned(),
+                passive: true,
+                ..LayerOptions::default()
+            },
+            row([
+                empty().least(50.0, 40.0).fill(GREEN).on_press(()),
+                empty().least(50.0, 40.0).fill(GREEN).solid().on_press(()),
+            ]),
+        )]
+    }
+}
+
+#[test]
+fn a_passive_layer_takes_the_pointer_over_its_solid_views_alone() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let counter = App::new(&display, |_| Counter { presses: 0 });
+            run_until("the counter shown", || {
+                compositor.screenshot().pixel(3, 3) == [0xFF, 0, 0]
+            });
+            let halves = App::new(&display, |_| Halves::default());
+            run_until("the squares over it", || {
+                compositor.screenshot().pixel(3, 3) == [0, 0xFF, 0]
+            });
+            compositor.click(75, 20);
+            run_until("the solid square pressed", || {
+                halves.with(|halves| halves.presses) == 1
+            });
+            compositor.click(25, 20);
+            run_until("the counter pressed", || {
+                counter.with(|counter| counter.presses) == 1
+            });
+            assert_eq!(halves.with(|halves| halves.presses), 1);
+        })
+        .unwrap();
+}
+
 struct Coming {
     up: bool,
     fades_in: bool,
