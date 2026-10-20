@@ -16,6 +16,7 @@ emojis.workspace = true
 gio.workspace = true
 gtk = { workspace = true, features = ["v4_22"], optional = true }
 meridian-i18n.workspace = true
+meridian-text.workspace = true
 tracing.workspace = true
 
 [lints]

@@ -25,12 +25,19 @@ pub const RECENT: usize = 18;
 const SETTINGS: &str = "org.meridian.behaviour";
 const RECENT_KEY: &str = "emoji-recent";
 
-/// The groups of the list, with what `drawn` says fonts have.
-pub fn read(drawn: impl Fn(char) -> bool) -> Vec<Group> {
+fn read(drawn: impl Fn(&str) -> bool) -> Vec<Group> {
     groups_of(
         emojis::iter().map(|emoji| (emoji.as_str(), emoji.name(), emoji.group())),
         drawn,
     )
+}
+
+/// The groups of the list, with what the session's fonts have for `font`,
+/// as the session's settings describe fonts.
+pub fn read_drawn_in(font: &str) -> Vec<Group> {
+    let typesetter = std::cell::RefCell::new(meridian_text::Typesetter::default());
+    let font = meridian_text::Font::from_description(font);
+    read(|text| typesetter.borrow_mut().draws(text, &font))
 }
 
 /// The groups of the list, with what the fonts `widget` draws with have.
@@ -42,16 +49,18 @@ pub fn read_drawn(widget: &impl gtk::prelude::IsA<gtk::Widget>) -> Vec<Group> {
     let fontset = context
         .font_description()
         .and_then(|font| context.load_fontset(&font, &gtk::pango::Language::default()));
-    read(|point| {
-        fontset
-            .as_ref()
-            .is_none_or(|fontset| fontset.font(u32::from(point)).has_char(point))
+    read(|text| {
+        text.chars().all(|point| {
+            fontset
+                .as_ref()
+                .is_none_or(|fontset| fontset.font(u32::from(point)).has_char(point))
+        })
     })
 }
 
 fn groups_of<'a>(
     list: impl IntoIterator<Item = (&'a str, &'a str, emojis::Group)>,
-    drawn: impl Fn(char) -> bool,
+    drawn: impl Fn(&str) -> bool,
 ) -> Vec<Group> {
     let mut groups: Vec<(emojis::Group, Group)> = emojis::Group::iter()
         .map(|group| {
@@ -82,15 +91,11 @@ fn groups_of<'a>(
         .collect()
 }
 
-fn shown(text: &str, drawn: impl Fn(char) -> bool) -> bool {
-    text.chars().all(|point| {
-        let code = u32::from(point);
-        !SKIN_TONES.contains(&code) && (joins(code) || drawn(point))
-    })
-}
-
-fn joins(code: u32) -> bool {
-    matches!(code, 0x200D | 0xFE0E | 0xFE0F | 0x20E3 | 0xE0020..=0xE007F)
+fn shown(text: &str, drawn: impl Fn(&str) -> bool) -> bool {
+    !text
+        .chars()
+        .any(|point| SKIN_TONES.contains(&u32::from(point)))
+        && drawn(text)
 }
 
 fn described(group: emojis::Group) -> (&'static str, &'static str) {
@@ -197,7 +202,7 @@ mod tests {
             ("⛄", "snowman without snow", Kind::TravelAndPlaces),
             ("☃\u{fe0f}", "snowman", Kind::TravelAndPlaces),
         ];
-        groups_of(list, |point| point != '\u{1FAEA}')
+        groups_of(list, |text| !text.contains('\u{1FAEA}'))
     }
 
     fn texts(emoji: &[&Emoji]) -> Vec<String> {

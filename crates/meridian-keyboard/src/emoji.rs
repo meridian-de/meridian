@@ -2,10 +2,9 @@
 //! groups, as the shell's picker has them, scrolled through; along the
 //! bottom a key back to the letters, a button to each group and Backspace.
 
-use std::{cell::RefCell, rc::Rc};
+use std::rc::Rc;
 
 use meridian_emoji::Group;
-use meridian_text::{Font, Typesetter};
 use meridian_toolkit::{
     Align, Axis, Sides, View, column, grid, icon, label, lazy_grid, overlay, row, scroll,
     style::Style,
@@ -36,7 +35,9 @@ impl EmojiPage {
 
     /// Fills the page anew, with the emoji picked last first, at its top.
     pub fn show(&mut self) {
-        let groups = self.groups.get_or_insert_with(drawn_groups);
+        let groups = self
+            .groups
+            .get_or_insert_with(|| meridian_emoji::read_drawn_in(&font(28)));
         let recent = meridian_emoji::recent();
         let mut starts = Vec::new();
         let mut list = Vec::new();
@@ -94,10 +95,4 @@ impl EmojiPage {
         .least(0.0, row_height);
         column([scroll(Axis::Down, cells).expand(true, true), bar])
     }
-}
-
-fn drawn_groups() -> Vec<Group> {
-    let typesetter = RefCell::new(Typesetter::default());
-    let font = Font::from_description(&font(28));
-    meridian_emoji::read(|character| typesetter.borrow_mut().draws(character, &font))
 }

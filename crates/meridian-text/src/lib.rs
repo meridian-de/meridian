@@ -341,11 +341,11 @@ impl Typesetter {
         }
     }
 
-    /// Whether `font`, or a font falling back for it, has a glyph for
-    /// `character`.
-    pub fn draws(&mut self, character: char, font: &Font) -> bool {
+    /// Whether `font`, or the fonts falling back for it, have glyphs for
+    /// all of `text`.
+    pub fn draws(&mut self, text: &str, font: &Font) -> bool {
         let mut set = Set::default();
-        set.add(&self.lay_out(character.encode_utf8(&mut [0; 4]), font, None));
+        set.add(&self.lay_out(text, font, None));
         let mut glyphs = set.runs.iter().flat_map(|run| &run.glyphs).peekable();
         glyphs.peek().is_some() && glyphs.all(|glyph| glyph.id != 0)
     }
@@ -873,10 +873,14 @@ mod tests {
     }
 
     #[test]
-    fn a_character_is_drawn_where_a_font_has_a_glyph_for_it() {
+    fn text_is_drawn_where_fonts_have_glyphs_for_all_of_it() {
         let mut typesetter = Typesetter::default();
-        assert!(typesetter.draws('a', &sans()));
-        assert!(!typesetter.draws('\u{10FFFD}', &sans()), "private use");
+        assert!(typesetter.draws("a", &sans()));
+        assert!(
+            typesetter.draws("\u{2744}\u{fe0f}", &sans()),
+            "a snowflake in its emoji presentation"
+        );
+        assert!(!typesetter.draws("a\u{10FFFD}", &sans()), "private use");
     }
 
     #[test]
