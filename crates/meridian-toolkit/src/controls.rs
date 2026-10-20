@@ -213,11 +213,21 @@ impl<M> View<M> {
 
     fn set_in(self, style: &Style, on_glass: bool, fill: f32) -> Self {
         let control = self.fill(Paint::Current(fill));
-        if !(on_glass && style.glass) {
-            return control;
+        if on_glass {
+            control.inset(style)
+        } else {
+            control
         }
-        let inset = style.inset();
-        control.border(1.0, inset.rim)
+    }
+
+    /// Set into the glass of the part it is on, rimmed, where the style
+    /// has glass.
+    #[must_use]
+    pub fn inset(self, style: &Style) -> Self {
+        if !style.glass {
+            return self;
+        }
+        self.border(1.0, style.inset().rim)
     }
 
     /// A control with no fill at rest, filled only under the pointer and
@@ -244,9 +254,8 @@ impl<M> View<M> {
         if !on_glass {
             return item;
         }
-        let inset = style.inset();
         item.look.touched_only = true;
-        item.border(1.0, inset.rim)
+        item.inset(style)
     }
 
     /// Selected or active control in the accent color; on glass it tints
