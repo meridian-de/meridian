@@ -185,16 +185,25 @@ pub fn slider<M: 'static>(
 }
 
 /// Where something is set between two ends, `value` from one to the
-/// other, as [`slider`] is but with its track not filled, as a balance
-/// between left and right is.
+/// other, as [`slider`] is but with its track not filled and its middle
+/// marked under it, as a balance between left and right is.
 pub fn balance_slider<M: 'static>(
     style: &Style,
     value: f32,
     held: bool,
     slid: impl Fn(f32, bool) -> M + 'static,
 ) -> View<M> {
-    track_and_knob(style, value, None, None, style.knob(), held, slid)
+    let middle = empty()
+        .least(1.0, MARK)
+        .fill(Paint::Current(0.3))
+        .align(Align::Center, Align::End);
+    overlay([
+        track_and_knob(style, value, None, None, style.knob(), held, slid),
+        middle,
+    ])
 }
+
+const MARK: f32 = 6.0;
 
 /// A volume's slider, `value` from none to `top`: the track past 1 filled
 /// in the destructive color, louder than normal, and lit over it up to

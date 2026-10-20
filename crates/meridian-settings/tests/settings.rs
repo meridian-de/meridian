@@ -2350,6 +2350,16 @@ Directories=stereo
     }
 
     #[test]
+    fn the_balance_is_marked_at_its_middle() {
+        let (settings, _daemon) = open();
+        assert!(settings.pixel(716, 318)[0] < 200, "no mark");
+        assert!(
+            settings.pixel(720, 318)[0] > 240,
+            "a mark beside the middle"
+        );
+    }
+
+    #[test]
     fn the_balance_leant_left() {
         let (settings, daemon) = open();
         settings.click(BALANCE.0, BALANCE.1);
