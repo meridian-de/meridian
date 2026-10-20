@@ -458,6 +458,7 @@ impl<C: Component + 'static> Running<C> {
             shown.draw(&self.display, &mut state.typesetter, &style);
             if shown.leaving.is_none() {
                 moved |= shown.drawn.tell_focus(&mut shown.root, &mut told);
+                shown.root.tell_scrolled(&mut told);
             }
         }
         state.shown.retain(|shown| !shown.left);

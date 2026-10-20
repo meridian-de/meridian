@@ -454,6 +454,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) arrows: bool,
     pub(crate) take_focus: Option<Key>,
     pub(crate) focus: Option<Focused<M>>,
+    pub(crate) scrolled: Option<Rc<dyn Fn(f32) -> M>>,
     pub(crate) insensitive: bool,
 }
 
@@ -473,6 +474,7 @@ impl<M> Default for Handlers<M> {
             arrows: false,
             take_focus: None,
             focus: None,
+            scrolled: None,
             insensitive: false,
         }
     }
@@ -1049,6 +1051,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn on_focus(mut self, focused: impl Fn(bool) -> M + 'static) -> Self {
         self.handlers.focus = Some(Rc::new(focused));
+        self
+    }
+
+    /// Has the component told what `scrolled` makes of how far a scroll
+    /// view's content is moved back, as it shows and each time that
+    /// changes; for one gliding, where it glides to.
+    #[must_use]
+    pub fn on_scrolled(mut self, scrolled: impl Fn(f32) -> M + 'static) -> Self {
+        self.handlers.scrolled = Some(Rc::new(scrolled));
         self
     }
 

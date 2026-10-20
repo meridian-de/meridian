@@ -119,6 +119,7 @@ pub(crate) struct Scrolled {
     pub(crate) most: f32,
     pub(crate) glide: Option<Glide>,
     pub(crate) grows: Option<f32>,
+    pub(crate) told: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -321,6 +322,22 @@ impl<M> Node<M> {
         self.handlers
             .focusable
             .unwrap_or(self.handlers.press.is_some() || matches!(self.shown, Shown::Entry(_)))
+    }
+
+    pub(crate) fn tell_scrolled(&mut self, told: &mut Vec<M>) {
+        if let (Shown::Scroll(scrolled), Some(scrolled_to)) =
+            (&mut self.shown, &self.handlers.scrolled)
+            && scrolled.told.map(f32::to_bits) != Some(scrolled.offset.to_bits())
+        {
+            scrolled.told = Some(scrolled.offset);
+            told.push(scrolled_to(scrolled.offset));
+        }
+        for child in &mut self.children {
+            child.tell_scrolled(told);
+        }
+        if let Some(popover) = &mut self.popover {
+            popover.root.tell_scrolled(told);
+        }
     }
 
     pub(crate) fn new(view: View<M>) -> Self {
@@ -554,6 +571,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
                 most: 0.0,
                 glide: None,
                 grows,
+                told: None,
             }),
             vec![*content],
         ),

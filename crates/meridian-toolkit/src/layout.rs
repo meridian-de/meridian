@@ -792,7 +792,7 @@ mod tests {
         },
     };
 
-    fn laid_out(view: crate::View<()>, width: f32, height: f32) -> Node<()> {
+    fn laid_out<M>(view: crate::View<M>, width: f32, height: f32) -> Node<M> {
         let mut node = Node::new(view);
         node.allocate(
             Place {
@@ -921,7 +921,7 @@ mod tests {
 
     #[test]
     fn a_scroll_view_grows_with_its_content_up_to_its_most() {
-        let list = |rows: usize| column((0..rows).map(|_| empty().least(10.0, 20.0)));
+        let list = |rows: usize| column((0..rows).map(|_| empty::<()>().least(10.0, 20.0)));
         let grown = |rows| {
             let node = laid_out(
                 column([scroll(Axis::Down, list(rows)).grows_to(70.0)])
@@ -1149,6 +1149,33 @@ mod tests {
         node.update(cells(3, 4, 3), &mut Vec::new());
         node.allocate(place, &mut typesetter);
         assert_eq!(offset(&node), 60.0, "the first at the top");
+    }
+
+    #[test]
+    fn a_scroll_view_tells_where_it_is_scrolled_to_once_each_time_it_moves() {
+        let cells = |generation: u8| {
+            scroll(
+                Axis::Down,
+                lazy_grid(1, 100, (50.0, 20.0), |_| empty()).scrolled_to(10, generation),
+            )
+            .on_scrolled(|offset| offset)
+        };
+        let mut node = laid_out(cells(1), 200.0, 100.0);
+        let mut told = Vec::new();
+        node.tell_scrolled(&mut told);
+        node.tell_scrolled(&mut told);
+        assert_eq!(told, [200.0]);
+        let place = node.place;
+        node.update(cells(1), &mut Vec::new());
+        node.allocate(place, &mut Typesetter::default());
+        node.tell_scrolled(&mut told);
+        assert_eq!(told, [200.0], "not moved");
+        let crate::tree::Shown::Scroll(scrolled) = &mut node.shown else {
+            unreachable!("a scroll view");
+        };
+        scrolled.offset = 40.0;
+        node.tell_scrolled(&mut told);
+        assert_eq!(told, [200.0, 40.0]);
     }
 
     #[test]
