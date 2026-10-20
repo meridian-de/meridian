@@ -88,6 +88,7 @@ pub(crate) struct Layout {
     pub(crate) expand: [Option<bool>; 2],
     pub(crate) least: [f32; 2],
     pub(crate) most: [Option<f32>; 2],
+    pub(crate) share: Option<f32>,
     pub(crate) cell: Cell,
     /// It keeps a corner at a point of the room it is given, in place of
     /// being aligned in it.
@@ -795,6 +796,14 @@ impl<M> View<M> {
     #[must_use]
     pub fn most_across(mut self, width: f32) -> Self {
         self.layout.most[0] = Some(width);
+        self
+    }
+
+    /// Takes `share` of the room across it is given, from none to all of
+    /// it, whatever it would take otherwise: the filled part of a level.
+    #[must_use]
+    pub fn share_across(mut self, share: f32) -> Self {
+        self.layout.share = Some(share.clamp(0.0, 1.0));
         self
     }
 

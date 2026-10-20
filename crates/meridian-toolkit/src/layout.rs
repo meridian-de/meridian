@@ -290,7 +290,9 @@ impl<M> Node<M> {
             height: (given.height - margin.along(Axis::Down)).max(0.0),
         };
         let [align_across, align_down] = self.layout.align;
-        let width = if align_across == Align::Fill {
+        let width = if let Some(share) = self.layout.share {
+            room.width * share
+        } else if align_across == Align::Fill {
             match self.layout.most[0] {
                 Some(most) => {
                     let least = self.measure(Axis::Across, None, typesetter).0;
@@ -1217,6 +1219,25 @@ mod tests {
         let line = whole.measure(Axis::Down, None, &mut typesetter).1;
         assert_eq!(held.children[0].place.width, 100.0, "stretched no further");
         assert!(held.children[0].place.height > 2.0 * line, "wrapped");
+    }
+
+    #[test]
+    fn a_view_takes_its_share_of_the_room_across() {
+        let node = laid_out(
+            overlay([
+                empty::<()>().share_across(0.25),
+                empty().share_across(0.5).align(Align::End, Align::Fill),
+                empty().share_across(3.0),
+            ]),
+            200.0,
+            10.0,
+        );
+        let placed: Vec<(f32, f32)> = node
+            .children
+            .iter()
+            .map(|child| (child.place.x, child.place.width))
+            .collect();
+        assert_eq!(placed, [(0.0, 50.0), (100.0, 100.0), (0.0, 200.0)]);
     }
 
     #[test]
