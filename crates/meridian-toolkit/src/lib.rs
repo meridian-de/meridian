@@ -33,7 +33,7 @@ pub use controls::{
 pub use display::{Display, Error};
 pub use image::{Dmabuf, Image};
 pub use lock::{Locking, SessionLock};
-pub use menu::{MenuItem, menu, menu_at, menu_card, submenu};
+pub use menu::{MenuItem, PADDING as MENU_PADDING, fitted, menu, menu_at, menu_card, submenu};
 pub use meridian_canvas as canvas;
 pub use meridian_motion::Spring;
 pub use meridian_style as style;

@@ -9,7 +9,7 @@ use crate::view::{
 };
 
 const RADIUS: f32 = 36.0;
-const PADDING: f32 = 12.0;
+pub const PADDING: f32 = 12.0;
 /// How tall an item is inside its padding, and how far its label is from
 /// its ends and from its edges.
 const ITEM: f32 = 32.0;
@@ -32,6 +32,7 @@ pub struct MenuItem<M> {
     check: Option<bool>,
     widest: Option<f32>,
     opens: bool,
+    sensitive: bool,
 }
 
 impl<M> MenuItem<M> {
@@ -42,6 +43,7 @@ impl<M> MenuItem<M> {
             check: None,
             widest: None,
             opens: false,
+            sensitive: true,
         }
     }
 
@@ -71,6 +73,30 @@ impl<M> MenuItem<M> {
         self.widest = Some(width);
         self
     }
+
+    /// Shown dimmed and not pressed while it is not `sensitive`.
+    #[must_use]
+    pub fn sensitive(mut self, sensitive: bool) -> Self {
+        self.sensitive = sensitive;
+        self
+    }
+}
+
+/// `sections` with their labels cut short for a menu of them to be no
+/// wider than `width`.
+pub fn fitted<M>(width: f32, sections: Vec<Vec<MenuItem<M>>>) -> Vec<Vec<MenuItem<M>>> {
+    let items = || sections.iter().flatten();
+    let mut room = width - 2.0 * (PADDING + ITEM_SIDES);
+    if items().any(|item| item.check.is_some()) {
+        room -= CHECK + SPACING;
+    }
+    if items().any(|item| item.opens) {
+        room -= CHECK + SPACING;
+    }
+    sections
+        .into_iter()
+        .map(|items| items.into_iter().map(|item| item.cut_short(room)).collect())
+        .collect()
 }
 
 /// A menu of `sections`, those with no items left out, on a card of the
@@ -208,6 +234,7 @@ fn item_row<M: Clone + 'static>(style: &Style, item: MenuItem<M>, indented: bool
         .spacing(SPACING),
     )
     .on_press(item.pressed.clone())
+    .sensitive(item.sensitive)
     .key(key);
     if !item.opens {
         return row;
@@ -257,8 +284,26 @@ fn item_control<M: 'static>(style: &Style, content: View<M>) -> View<M> {
 mod tests {
     use meridian_style::{Choices, Style};
 
-    use super::{CHECK, ITEM_SIDES, MenuItem, PADDING, menu, submenu};
+    use super::{CHECK, ITEM_SIDES, MenuItem, PADDING, fitted, menu, submenu};
     use crate::{draw::drawn, view::Align};
+
+    #[test]
+    fn a_menu_fitted_to_a_width_is_no_wider_whatever_its_items() {
+        let style = Style::new(Choices::default());
+        let long = "An item whose label goes on much further than a menu is wide";
+        let width = |sections: Vec<Vec<MenuItem<i32>>>| {
+            let menu = menu(&style, fitted(260.0, sections)).align(Align::Start, Align::Start);
+            drawn(menu, 1000.0, 200.0).place.width
+        };
+        assert_eq!(width(vec![vec![MenuItem::new(long, 0)]]), 260.0);
+        assert_eq!(
+            width(vec![
+                vec![MenuItem::new(long, 0).checked(true)],
+                vec![MenuItem::new(long, 1).opens_submenu()],
+            ]),
+            260.0
+        );
+    }
 
     #[test]
     fn an_item_cut_short_keeps_its_label_to_its_width() {
