@@ -8,21 +8,18 @@ use std::{
     time::Duration,
 };
 
-use futures_util::future;
 use gio::DBusConnection;
+use gio::prelude::*;
 use glib::{Variant, VariantDict, variant::ObjectPath};
-use gtk::{gdk, prelude::*};
-use meridian_capture::CaptureError;
 use meridian_i18n::{gettext, gettext_f};
+use meridian_toolkit::{Display, Pixels};
 
 use crate::{
-    capture::capture,
-    compose::{Composer, Piece},
     options,
     portal::{self, OBJECT_PATH, Registration, Response},
-    question::{self, Question, Text},
+    question::{Extra, Question, Text},
     request::Request,
-    wayland::Wayland,
+    shot::{self, ShotError},
 };
 
 const NAME: &str = "org.freedesktop.impl.portal.Screenshot";
@@ -59,8 +56,7 @@ pub struct Screenshot {
 }
 
 struct Camera {
-    wayland: Rc<Wayland>,
-    composer: Composer,
+    display: Display,
 }
 
 enum Call {
@@ -100,16 +96,13 @@ impl DBusMethodCall for Call {
 impl Screenshot {
     pub fn export(
         connection: &DBusConnection,
-        wayland: Option<&Rc<Wayland>>,
+        display: Option<&Display>,
     ) -> Result<Self, glib::Error> {
-        let camera = wayland
-            .zip(gdk::Display::default().filter(|_| question::can_ask()))
-            .map(|(wayland, display)| {
-                Rc::new(Camera {
-                    wayland: Rc::clone(wayland),
-                    composer: Composer::new(&display),
-                })
-            });
+        let camera = display.map(|display| {
+            Rc::new(Camera {
+                display: display.clone(),
+            })
+        });
         let id = connection
             .register_object(OBJECT_PATH, &portal::interface(INTERFACE, NAME))
             .typed_method_call::<Call>()
@@ -166,7 +159,7 @@ impl Camera {
         // The frontend only says the permission is settled once the user
         // has answered this question before; otherwise it is ours to ask.
         if !options::flag(options, "permission_store_checked", false) {
-            let who = question::app_name(app_id);
+            let who = crate::question::app_name(app_id);
             let text = Text {
                 title: gettext("Screenshot"),
                 subtitle: gettext("Take a screenshot?"),
@@ -176,14 +169,14 @@ impl Camera {
                 icon: "camera-photo-symbolic".to_owned(),
                 modal: options::flag(options, "modal", true),
             };
-            let mut question = Question::new(&text, Vec::new(), None, parent_window);
+            let mut question = Question::new(&text, Vec::new(), Extra::Nothing, parent_window);
             if !question.answer().await.granted {
                 return (Response::Cancelled, results);
             }
             drop(question);
-            settle().await;
+            self.settle().await;
         }
-        match self.take().await.and_then(|texture| save(&texture)) {
+        match self.take().await.and_then(save) {
             Ok(saving) => match saving.await {
                 Ok(uri) => {
                     results.insert_value("uri", &uri.to_variant());
@@ -201,38 +194,25 @@ impl Camera {
         }
     }
 
-    async fn take(&self) -> Result<gdk::Texture, ScreenshotError> {
-        let outputs = self.wayland.outputs();
-        let pieces = outputs.iter().map(|output| async {
-            let source = self.wayland.globals.output_sources.create_source(
-                &output.proxy,
-                &self.wayland.handle(),
-                (),
-            );
-            let picture = capture(&self.wayland, &source, false).await;
-            source.destroy();
-            picture.map(|picture| Piece {
-                picture,
-                area: output.area,
-            })
-        });
-        let pieces = glib::future_with_timeout(PATIENCE, future::try_join_all(pieces))
+    async fn take(&self) -> Result<Pixels, ScreenshotError> {
+        glib::future_with_timeout(PATIENCE, shot::desktop(&self.display))
             .await
-            .map_err(|_| ScreenshotError::TooLong)??;
-        self.composer
-            .compose(&pieces)
-            .ok_or(ScreenshotError::NoOutputs)
+            .map_err(|_| ScreenshotError::TooLong)?
+            .map_err(ScreenshotError::Shot)
+    }
+
+    async fn settle(&self) {
+        self.display.roundtrip();
+        glib::timeout_future(SETTLE).await;
     }
 }
 
 #[derive(Debug, thiserror::Error)]
 enum ScreenshotError {
     #[error(transparent)]
-    Capture(#[from] CaptureError),
+    Shot(ShotError),
     #[error("the compositor took too long to copy the screen")]
     TooLong,
-    #[error("there are no outputs to take a picture of")]
-    NoOutputs,
     #[error("cannot create {}: {source}", .path.display())]
     Folder {
         path: std::path::PathBuf,
@@ -243,15 +223,8 @@ enum ScreenshotError {
     Stamp(#[from] glib::BoolError),
 }
 
-async fn settle() {
-    if let Some(display) = gdk::Display::default() {
-        display.sync();
-    }
-    glib::timeout_future(SETTLE).await;
-}
-
 fn save(
-    texture: &gdk::Texture,
+    pixels: Pixels,
 ) -> Result<impl Future<Output = Result<String, glib::Error>> + use<>, ScreenshotError> {
     let directory = glib::user_cache_dir().join("meridian");
     std::fs::create_dir_all(&directory).map_err(|source| ScreenshotError::Folder {
@@ -260,8 +233,11 @@ fn save(
     })?;
     let stamp = glib::DateTime::now_local().and_then(|now| now.format("%Y%m%d-%H%M%S-%f"))?;
     let file = gio::File::for_path(directory.join(format!("screenshot-{stamp}.png")));
-    let png = texture.save_to_png_bytes();
     Ok(async move {
+        let png = gio::spawn_blocking(move || pixels.png(false))
+            .await
+            .map_err(|_| glib::Error::new(gio::IOErrorEnum::Failed, "the writing thread panicked"))?
+            .map_err(|error| glib::Error::new(gio::IOErrorEnum::Failed, &error.to_string()))?;
         file.replace_contents_future(png, None, false, gio::FileCreateFlags::PRIVATE)
             .await
             .map_err(|(_, error)| error)?;

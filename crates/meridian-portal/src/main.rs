@@ -1,11 +1,11 @@
 //! xdg-desktop-portal-meridian: the backend xdg-desktop-portal hands the
 //! Meridian session's portal calls to.
 
+mod accelerator;
 mod access;
-mod capture;
 mod clipboard;
-mod compose;
 mod global_shortcuts;
+mod gpu;
 mod input_capture;
 mod options;
 mod params;
@@ -23,6 +23,7 @@ mod secret;
 mod session;
 mod settings;
 mod sharing;
+mod shot;
 mod spa;
 mod stream;
 mod wayland;
@@ -34,45 +35,31 @@ use std::{
 
 use crate::{portal::Portal, wayland::Wayland};
 
-#[expect(
-    unsafe_code,
-    reason = "the environment is set before any thread starts"
-)]
 fn main() -> glib::ExitCode {
-    // libadwaita would otherwise read the desktop's appearance from the
-    // settings portal on startup: from the frontend, which is waiting for
-    // this process to answer for it, so the call sits there for the whole
-    // D-Bus timeout before the frontend gives up and offers no portals.
-    // SAFETY: nothing else runs yet that could read the environment.
-    unsafe { std::env::set_var("ADW_DISABLE_PORTAL", "1") };
     log();
     meridian_i18n::init();
-    gtk::disable_portals();
 
     // Settings can be answered without a display, and a session that has
     // not started the compositor yet is exactly when a toolkit asks for it.
-    let wayland = if gtk::init().is_ok() {
-        adw::init().expect("libadwaita starts once GTK has");
-        if let Some(display) = gtk::gdk::Display::default() {
-            let provider = gtk::CssProvider::new();
-            provider.load_from_string(include_str!("style.css"));
-            gtk::style_context_add_provider_for_display(
-                &display,
-                &provider,
-                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    let display = meridian_toolkit::Display::connect()
+        .inspect_err(|error| {
+            tracing::warn!(
+                "no display: the portal can read settings but cannot ask anything: {error}"
             );
-        }
-        // GTK first: it takes the connection the portal may have been
-        // started with, and this one then finds the compositor by name.
+        })
+        .ok();
+    // The toolkit first: it takes the connection the portal may have been
+    // started with, and this one then finds the compositor by name.
+    let wayland = display.as_ref().and_then(|_| {
         Wayland::connect()
             .inspect_err(|error| {
                 tracing::warn!("cannot take pictures of the screen: {error}");
             })
             .ok()
-    } else {
-        tracing::warn!("no display: the portal can read settings but cannot ask anything");
-        None
-    };
+    });
+    if let Some(display) = &display {
+        question::start(display);
+    }
 
     let main_loop = glib::MainLoop::new(None, false);
     for signal in [libc::SIGTERM, libc::SIGINT] {
@@ -89,7 +76,7 @@ fn main() -> glib::ExitCode {
         gio::BusType::Session,
         portal::BUS_NAME,
         gio::BusNameOwnerFlags::NONE,
-        move |connection, _| match Portal::export(&connection, wayland.as_ref()) {
+        move |connection, _| match Portal::export(&connection, wayland.as_ref(), display.as_ref()) {
             Ok(portal) => {
                 exported.replace(Some(portal));
             }

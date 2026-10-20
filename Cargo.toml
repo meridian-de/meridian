@@ -37,7 +37,6 @@ meridian-applets = { path = "crates/meridian-applets" }
 meridian-apps = { path = "crates/meridian-apps" }
 meridian-canvas = { path = "crates/meridian-canvas" }
 meridian-control = { path = "crates/meridian-control" }
-meridian-capture = { path = "crates/meridian-capture" }
 meridian-displays = { path = "crates/meridian-displays" }
 meridian-emoji = { path = "crates/meridian-emoji" }
 meridian-dmem = { path = "crates/meridian-dmem" }

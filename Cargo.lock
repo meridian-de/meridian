@@ -2613,20 +2613,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "meridian-capture"
-version = "0.1.0"
-dependencies = [
- "drm",
- "gbm",
- "glib",
- "gtk4",
- "rustix 1.1.5",
- "thiserror",
- "wayland-client",
- "wayland-protocols",
-]
-
-[[package]]
 name = "meridian-control"
 version = "0.1.0"
 dependencies = [
@@ -2917,20 +2903,16 @@ dependencies = [
  "futures-channel",
  "futures-util",
  "gbm",
- "gdk4-wayland",
  "getrandom",
  "gio",
  "gio-unix",
  "glib",
  "glib-unix",
- "gtk4",
- "libadwaita",
  "libc",
  "meridian-accent",
- "meridian-capture",
- "meridian-glass",
  "meridian-i18n",
  "meridian-testing",
+ "meridian-toolkit",
  "meridian-watchdog",
  "pipewire",
  "png",

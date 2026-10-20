@@ -39,7 +39,7 @@ use wayland_protocols::{
     wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1,
 };
 
-use meridian_capture::gpu::{self, Gpu};
+use crate::gpu::{self, Gpu};
 
 use crate::{
     params::{self, Modifiers},

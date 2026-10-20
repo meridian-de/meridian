@@ -92,17 +92,18 @@ pub struct Portal {
 
 impl Portal {
     /// Puts the interfaces up; those that need the compositor refuse every
-    /// call without `wayland`.
+    /// call without `wayland`, and the screenshot without `display`.
     pub fn export(
         connection: &DBusConnection,
         wayland: Option<&Rc<Wayland>>,
+        display: Option<&meridian_toolkit::Display>,
     ) -> Result<Self, glib::Error> {
         let sessions = Sessions::new(connection);
         let recorder = Recorder::new(Rc::clone(&sessions), wayland.cloned());
         Ok(Self {
             _settings: Settings::export(connection)?,
             _access: Access::export(connection)?,
-            _screenshot: Screenshot::export(connection, wayland)?,
+            _screenshot: Screenshot::export(connection, display)?,
             _screen_cast: ScreenCast::export(connection, &recorder)?,
             _remote_desktop: RemoteDesktop::export(connection, &recorder)?,
             _clipboard: Clipboard::export(connection, &sessions)?,

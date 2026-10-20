@@ -8,7 +8,7 @@ use glib::{Variant, VariantDict, variant::ObjectPath};
 use crate::{
     options,
     portal::{self, OBJECT_PATH, Registration, Response},
-    question::{self, Answer, Choice, Question, Text},
+    question::{self, Answer, Choice, Extra, Question, Text},
     request::Request,
 };
 
@@ -97,10 +97,17 @@ async fn ask(connection: DBusConnection, dialog: Dialog) -> Result<Option<Varian
         ));
     }
     let mut request = Request::export(&connection, &dialog.handle)?;
-    let mut question = Question::new(&dialog.text, dialog.choices, None, &dialog.parent_window);
+    let mut question = Question::new(
+        &dialog.text,
+        dialog.choices,
+        Extra::Nothing,
+        &dialog.parent_window,
+    );
     let results = VariantDict::new(None);
     let response = match request.unless_closed(question.answer()).await {
-        Some(Answer { granted, choices }) => {
+        Some(Answer {
+            granted, choices, ..
+        }) => {
             if !choices.is_empty() {
                 results.insert_value("choices", &choices.to_variant());
             }

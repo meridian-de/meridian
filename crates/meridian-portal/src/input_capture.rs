@@ -10,21 +10,21 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use adw::prelude::*;
 use futures_channel::oneshot;
 use futures_util::StreamExt;
+use gio::prelude::*;
 use gio::{DBusConnection, DBusMethodInvocation};
 use glib::{Variant, VariantDict, variant::ObjectPath};
 use meridian_i18n::{gettext, gettext_f};
 
 use crate::{
-    clipboard, global_shortcuts,
+    accelerator, clipboard,
     portal::{self, OBJECT_PATH, Registration, Response},
     protocols::input_capture::{
         meridian_input_capture_session_v1::{self, MeridianInputCaptureSessionV1},
         meridian_input_capture_v1::Capability,
     },
-    question::{self, Question, Text},
+    question::{self, Extra, Question, Text},
     request::Request,
     session,
     wayland::{Sink, Wayland},
@@ -507,7 +507,7 @@ async fn ask(app_id: &str, parent_window: &str) -> bool {
             gio::Settings::new("org.meridian.keybindings")
                 .strv("restore-shortcuts")
                 .first()
-                .map(|accelerator| global_shortcuts::label(accelerator))
+                .map(|accelerator| accelerator::label(accelerator))
         })
         .filter(|back| !back.is_empty());
     let who = question::app_name(app_id);
@@ -530,6 +530,6 @@ async fn ask(app_id: &str, parent_window: &str) -> bool {
         icon: "input-keyboard-symbolic".to_owned(),
         modal: true,
     };
-    let mut question = Question::new(&text, Vec::new(), None, parent_window);
+    let mut question = Question::new(&text, Vec::new(), Extra::Nothing, parent_window);
     question.answer().await.granted
 }

@@ -10,17 +10,18 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use adw::prelude::*;
 use futures_channel::mpsc;
 use futures_util::StreamExt;
+use gio::prelude::*;
 use gio::{DBusConnection, DBusMethodInvocation};
 use glib::{Variant, VariantDict, variant::ObjectPath};
 use meridian_i18n::{gettext, gettext_f};
 
 use crate::{
+    accelerator,
     portal::{self, OBJECT_PATH, Registration, Response},
     protocols::shortcuts::meridian_shortcut_v1::{self, MeridianShortcutV1},
-    question::{self, Question, Text},
+    question::{self, Extra, Question, Text},
     request::Request,
     session,
     wayland::{Sink, Wayland},
@@ -130,7 +131,7 @@ impl AppSession {
                 let details = VariantDict::new(None);
                 details.insert("description", &held.description);
                 let trigger = if bound.contains(&held.id) {
-                    label(&held.accelerator)
+                    accelerator::label(&held.accelerator)
                 } else {
                     String::new()
                 };
@@ -490,28 +491,13 @@ async fn take_keys(wayland: &Wayland, session: &AppSession, which: impl Fn(&str)
 }
 
 async fn ask(app_id: &str, proposed: &[(&Asked, String)], parent_window: &str) -> bool {
-    let list = gtk::ListBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .css_classes(["boxed-list"])
-        .build();
-    for (asked, accelerator) in proposed {
-        let row = adw::ActionRow::builder()
-            .title(glib::markup_escape_text(&asked.description))
-            .build();
-        let shortcut = if accelerator.is_empty() {
-            gtk::Widget::from(
-                gtk::Label::builder()
-                    .label(gettext("No shortcut"))
-                    .css_classes(["dim-label"])
-                    .build(),
-            )
-        } else {
-            adw::ShortcutLabel::new(accelerator).upcast()
-        };
-        shortcut.set_valign(gtk::Align::Center);
-        row.add_suffix(&shortcut);
-        list.append(&row);
-    }
+    let shortcuts = proposed
+        .iter()
+        .map(|(asked, accelerator)| {
+            let keys = (!accelerator.is_empty()).then(|| accelerator::label(accelerator));
+            (asked.description.clone(), keys)
+        })
+        .collect();
     let text = Text {
         title: gettext("Shortcuts"),
         subtitle: gettext("Allow shortcuts in every app?"),
@@ -524,7 +510,12 @@ async fn ask(app_id: &str, proposed: &[(&Asked, String)], parent_window: &str) -
         icon: "preferences-desktop-keyboard-shortcuts-symbolic".to_owned(),
         modal: true,
     };
-    let mut question = Question::new(&text, Vec::new(), Some(list.upcast_ref()), parent_window);
+    let mut question = Question::new(
+        &text,
+        Vec::new(),
+        Extra::Shortcuts(shortcuts),
+        parent_window,
+    );
     question.answer().await.granted
 }
 
@@ -563,15 +554,7 @@ fn accelerator_of(trigger: &str) -> Option<String> {
         text.push_str(key);
         text
     };
-    let (key, modifiers) = gtk::accelerator_parse(&text)?;
-    Some(gtk::accelerator_name(key, modifiers).to_string())
-}
-
-/// How an accelerator is shown to the user.
-pub fn label(accelerator: &str) -> String {
-    gtk::accelerator_parse(accelerator)
-        .map(|(key, modifiers)| gtk::accelerator_get_label(key, modifiers).to_string())
-        .unwrap_or_default()
+    accelerator::canonical(&text)
 }
 
 fn open_settings() {

@@ -13,24 +13,20 @@ name = "xdg-desktop-portal-meridian"
 path = "src/main.rs"
 
 [dependencies]
-adw = { workspace = true, features = ["v1_9"] }
 bitflags.workspace = true
 drm.workspace = true
 futures-channel = "0.3"
 futures-util = { workspace = true, features = ["async-await-macro", "std"] }
 gbm.workspace = true
-gdk-wayland.workspace = true
 getrandom = "0.4"
 gio.workspace = true
 gio-unix.workspace = true
 glib.workspace = true
 glib-unix.workspace = true
-gtk = { workspace = true, features = ["v4_22"] }
 libc.workspace = true
 meridian-accent = { workspace = true, features = ["gio"] }
-meridian-capture.workspace = true
-meridian-glass.workspace = true
 meridian-i18n.workspace = true
+meridian-toolkit.workspace = true
 meridian-watchdog.workspace = true
 pipewire = { workspace = true, features = ["v1_2_0"] }
 reis.workspace = true
@@ -42,6 +38,7 @@ tracing-subscriber.workspace = true
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["unstable", "staging"] }
 wayland-scanner.workspace = true
+xkbcommon.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]

@@ -3,8 +3,8 @@
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use adw::prelude::*;
 use gio::DBusConnection;
+use gio::prelude::*;
 use glib::{Variant, VariantDict, variant::ObjectPath};
 use meridian_i18n::{gettext, gettext_f};
 
@@ -13,7 +13,7 @@ use crate::{
     options,
     pipewire::PipeWire,
     portal::{self, OBJECT_PATH, Registration, Response},
-    question::{self, Question, Text},
+    question::{self, Extra, Question, Source, Sources, Text},
     remote_input::{self, RemoteInput},
     request::Request,
     session::{
@@ -496,23 +496,30 @@ impl Recorder {
                 modal: true,
             }
         };
-        let picker = Picker::new(offered, multiple, persist, session.remote);
+        let sources = Sources {
+            offered: offered.iter().map(source).collect(),
+            multiple,
+            remember: remembering(persist, session.remote),
+        };
         let mut question = Question::new(
             &text,
             Vec::new(),
-            picker.widget.as_ref(),
+            Extra::Sources(sources),
             &start.parent_window,
         );
-        picker.follow(question.grant());
-        let granted = question.answer().await.granted;
-        let chosen = picker.chosen(offered);
+        let answer = question.answer().await;
         drop(question);
-        if !granted || (!offered.is_empty() && chosen.is_empty()) {
+        let chosen: Vec<Target> = answer
+            .picked
+            .iter()
+            .filter_map(|&at| offered.get(at).cloned())
+            .collect();
+        if !answer.granted || (!offered.is_empty() && chosen.is_empty()) {
             return Err(Response::Cancelled);
         }
         Ok((
             chosen,
-            if picker.remembered() {
+            if answer.remembered {
                 persist
             } else {
                 PERSIST_NONE
@@ -710,142 +717,30 @@ pub fn restore(data: &Variant) -> Variant {
     (RESTORE_VENDOR, RESTORE_VERSION, data.clone()).to_variant()
 }
 
-/// The sources on offer, a check button each, and whether to remember the
-/// choice when the app asked to keep it.
-pub struct Picker {
-    /// None with nothing on offer and nothing to remember.
-    pub widget: Option<gtk::Widget>,
-    checks: Rc<Vec<gtk::CheckButton>>,
-    remember: Option<adw::SwitchRow>,
-}
-
-impl Picker {
-    pub fn new(offered: &[Target], multiple: bool, persist: u32, remote: bool) -> Self {
-        let list = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(12)
-            // Room for the edge of the last row, which the scroller would
-            // clip.
-            .margin_bottom(2)
-            .build();
-        let mut groups: Vec<(u32, adw::PreferencesGroup)> = Vec::new();
-        let mut checks: Vec<gtk::CheckButton> = Vec::new();
-        for target in offered {
-            let group =
-                if let Some((_, group)) = groups.iter().find(|(kind, _)| *kind == target.kind) {
-                    group.clone()
-                } else {
-                    let group = adw::PreferencesGroup::builder()
-                        .title(if target.kind == SOURCE_MONITOR {
-                            gettext("Screens")
-                        } else {
-                            gettext("Windows")
-                        })
-                        .build();
-                    list.append(&group);
-                    groups.push((target.kind, group.clone()));
-                    group
-                };
-            let check = gtk::CheckButton::new();
-            if let Some(first) = checks.first() {
-                if !multiple {
-                    // One group makes them radio buttons.
-                    check.set_group(Some(first));
-                }
-            } else {
-                check.set_active(true);
-            }
-            let subtitle = match target.kind {
-                SOURCE_WINDOW => question::app_name(&target.subtitle),
-                // A screen named by its connector alone needs it only once.
-                _ if target.title == target.subtitle => String::new(),
-                _ => target.subtitle.clone(),
-            };
-            // Window titles are whatever the app says, not markup.
-            let row = adw::ActionRow::builder()
-                .use_markup(false)
-                .title(&target.title)
-                .subtitle(&subtitle)
-                .activatable_widget(&check)
-                .build();
-            row.add_prefix(&check);
-            group.add(&row);
-            checks.push(check);
-        }
-        let scrolled = (!offered.is_empty()).then(|| {
-            gtk::ScrolledWindow::builder()
-                .hscrollbar_policy(gtk::PolicyType::Never)
-                .propagate_natural_height(true)
-                .max_content_height(360)
-                .child(&list)
-                .build()
-        });
-        let remember = remember_row(persist, remote);
-        let widget: Option<gtk::Widget> = match (scrolled, &remember) {
-            (scrolled, None) => scrolled.map(Cast::upcast),
-            (scrolled, Some(row)) => {
-                let both = gtk::Box::builder()
-                    .orientation(gtk::Orientation::Vertical)
-                    .spacing(12)
-                    .build();
-                if let Some(scrolled) = scrolled {
-                    both.append(&scrolled);
-                }
-                let group = adw::PreferencesGroup::new();
-                group.add(row);
-                both.append(&group);
-                Some(both.upcast())
-            }
-        };
-        Self {
-            widget,
-            checks: Rc::new(checks),
-            remember,
-        }
-    }
-
-    /// Lets `grant` be pressed only while something is picked.
-    pub fn follow(&self, grant: &gtk::Button) {
-        for check in self.checks.iter() {
-            let (checks, grant) = (Rc::downgrade(&self.checks), grant.downgrade());
-            check.connect_toggled(move |_| {
-                if let (Some(checks), Some(grant)) = (checks.upgrade(), grant.upgrade()) {
-                    grant.set_sensitive(checks.iter().any(gtk::CheckButton::is_active));
-                }
-            });
-        }
-    }
-
-    pub fn chosen(&self, offered: &[Target]) -> Vec<Target> {
-        self.checks
-            .iter()
-            .zip(offered)
-            .filter(|(check, _)| check.is_active())
-            .map(|(_, target)| target.clone())
-            .collect()
-    }
-
-    pub fn remembered(&self) -> bool {
-        self.remember
-            .as_ref()
-            .is_some_and(adw::SwitchRow::is_active)
+fn source(target: &Target) -> Source {
+    let subtitle = match target.kind {
+        SOURCE_WINDOW => question::app_name(&target.subtitle),
+        // A screen named by its connector alone needs it only once.
+        _ if target.title == target.subtitle => String::new(),
+        _ => target.subtitle.clone(),
+    };
+    Source {
+        group: if target.kind == SOURCE_MONITOR {
+            gettext("Screens")
+        } else {
+            gettext("Windows")
+        },
+        title: target.title.clone(),
+        subtitle,
     }
 }
 
-/// Only when the app asked to keep the choice; `remote` for a remote
-/// desktop session, which is allowed control rather than shared a screen.
-pub fn remember_row(persist: u32, remote: bool) -> Option<adw::SwitchRow> {
-    (persist != PERSIST_NONE).then(|| {
-        let subtitle = match (persist == PERSIST_UNTIL_REVOKED, remote) {
-            (true, false) => gettext("Share it again next time without asking"),
-            (false, false) => gettext("Share it again without asking until the app quits"),
-            (true, true) => gettext("Allow it again next time without asking"),
-            (false, true) => gettext("Allow it again without asking until the app quits"),
-        };
-        adw::SwitchRow::builder()
-            .title(gettext("Remember this selection"))
-            .subtitle(subtitle)
-            .build()
+fn remembering(persist: u32, remote: bool) -> Option<String> {
+    (persist != PERSIST_NONE).then(|| match (persist == PERSIST_UNTIL_REVOKED, remote) {
+        (true, false) => gettext("Share it again next time without asking"),
+        (false, false) => gettext("Share it again without asking until the app quits"),
+        (true, true) => gettext("Allow it again next time without asking"),
+        (false, true) => gettext("Allow it again without asking until the app quits"),
     })
 }
 
