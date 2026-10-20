@@ -563,11 +563,19 @@ impl<M> Node<M> {
                     ScrollTo::Start(index) => (index, index, false),
                     ScrollTo::Sight(first, last) => (first, last, true),
                 };
-                Some((
-                    line(first) as f32 * step,
-                    line(last) as f32 * step + lazy.cell[at],
-                    sight,
-                ))
+                // The first and last lines come into sight with the room
+                // around them in the scroll view, kept around a list.
+                let start = if sight && line(first) == 0 {
+                    f32::NEG_INFINITY
+                } else {
+                    line(first) as f32 * step
+                };
+                let end = if sight && line(last) >= line(lazy.count.saturating_sub(1)) {
+                    f32::INFINITY
+                } else {
+                    line(last) as f32 * step + lazy.cell[at]
+                };
+                Some((start, end, sight))
             }
             // One in a scroll view of its own moves that one.
             Shown::Scroll(_) => None,
@@ -1188,6 +1196,28 @@ mod tests {
         node.update(cells(3, 4, 3), &mut Vec::new());
         node.allocate(place, &mut typesetter);
         assert_eq!(offset(&node), 60.0, "the first at the top");
+    }
+
+    #[test]
+    fn the_first_and_last_cells_come_into_sight_with_the_room_around_them() {
+        let cells = |first, last, generation: u8| {
+            scroll(
+                Axis::Down,
+                overlay([lazy_grid(1, 10, (50.0, 20.0), |_| empty())
+                    .brought_into_sight(first, last, generation)
+                    .margin(Sides::all(8.0))]),
+            )
+        };
+        let mut node = laid_out(cells(9, 9, 1), 200.0, 100.0);
+        assert_eq!(offset(&node), 116.0, "to the end, past the last");
+        let place = node.place;
+        let mut typesetter = Typesetter::default();
+        node.update(cells(5, 5, 2), &mut Vec::new());
+        node.allocate(place, &mut typesetter);
+        assert_eq!(offset(&node), 108.0, "in sight already");
+        node.update(cells(0, 0, 3), &mut Vec::new());
+        node.allocate(place, &mut typesetter);
+        assert_eq!(offset(&node), 0.0, "to the start, before the first");
     }
 
     #[test]
