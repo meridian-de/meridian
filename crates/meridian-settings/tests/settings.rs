@@ -4464,6 +4464,21 @@ esac
     }
 
     #[test]
+    fn a_name_left_unapplied_shows_its_pencil_again() {
+        let page = open(super::Page::Bluetooth);
+        let pencil = |settings: &Settings| {
+            let shot = settings.session.compositor().screenshot();
+            (790..820).any(|x| (215..245).any(|y| shot.pixel(x, y)[0] < 100))
+        };
+        page.settings.click(COMPUTER_NAME.0, COMPUTER_NAME.1);
+        page.settings.session.compositor().type_text("x");
+        page.settings.session.compositor().settle();
+        assert!(!pencil(&page.settings), "a pencil while typed in");
+        page.settings.keys(&["Tab"]);
+        wait_until("the pencil back", || pencil(&page.settings));
+    }
+
+    #[test]
     fn visible_while_open() {
         let page = open(super::Page::Bluetooth);
         wait_set(&page.bluetooth, ADAPTER, "Discoverable", &true.to_variant());

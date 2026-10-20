@@ -294,17 +294,21 @@ pub fn text_row(
     let field = entry(&shown)
         .on_input(move |text| Message::Draft(edited.clone(), text))
         .on_focus(move |focus| {
+            let editing = Message::Editing(focused.clone(), focus);
             if focus && !drafting {
-                Message::Draft(focused.clone(), started.clone())
+                Message::Both(Rc::from([
+                    Message::Draft(focused.clone(), started.clone()),
+                    editing,
+                ]))
             } else {
-                Message::Refresh
+                editing
             }
         })
         .on_submit(applied.clone())
         .align(Align::Fill, Align::Center);
     let apply =
         (shown != text).then(|| row_button("object-select-symbolic", &gettext("Apply"), applied));
-    entry_row(style, title, drafting, shown.is_empty(), field, apply).key(id.to_owned())
+    entry_row(style, title, ui.editing(id), shown.is_empty(), field, apply).key(id.to_owned())
 }
 
 /// A row showing a property: its `title` small and dim over its `value`.

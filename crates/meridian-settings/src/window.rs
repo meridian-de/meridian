@@ -349,6 +349,7 @@ fn in_order() -> impl Iterator<Item = &'static Entry> {
 pub struct Ui {
     open: Option<String>,
     drafts: HashMap<String, String>,
+    editing: Option<String>,
     held: Option<&'static str>,
     expanded: HashSet<String>,
     outputs: Rc<[Output]>,
@@ -389,6 +390,11 @@ impl Ui {
     pub fn draft(&self, id: &str) -> Option<&str> {
         self.drafts.get(id).map(String::as_str)
     }
+
+    /// Whether the text row `id` has the keyboard's focus.
+    pub fn editing(&self, id: &str) -> bool {
+        self.editing.as_deref() == Some(id)
+    }
 }
 
 #[derive(Clone)]
@@ -411,6 +417,8 @@ pub enum Message {
     Open(String),
     Dismiss,
     Draft(String, String),
+    /// A text row took the keyboard's focus, or lost it.
+    Editing(String, bool),
     /// What is typed in a question's field that holds a password.
     AskedSecret(Secret),
     /// Escape, pressed with nothing else taking it: a dialog closes.
@@ -723,6 +731,12 @@ impl Component for Settings {
             }
             Message::Draft(id, text) => {
                 self.ui.drafts.insert(id, text);
+            }
+            Message::Editing(id, true) => self.ui.editing = Some(id),
+            Message::Editing(id, false) => {
+                if self.ui.editing == Some(id) {
+                    self.ui.editing = None;
+                }
             }
             Message::Toast(text) => {
                 self.toasts += 1;
