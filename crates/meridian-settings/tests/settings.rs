@@ -524,16 +524,98 @@ mod appearance {
         });
     }
 
+    const PORTAL: &str = "org.freedesktop.portal.Desktop";
+    const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+    const CHOOSER_XML: &str = r#"<node><interface name="org.freedesktop.portal.FileChooser">
+  <method name="OpenFile">
+    <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/>
+    <arg type="o" direction="out"/>
+  </method>
+</interface></node>"#;
+
+    fn with_chooser() -> (Settings, Service) {
+        use glib::prelude::*;
+
+        let mut portal = None;
+        let settings = Settings::prepared(builder(), |session| {
+            portal = Some(
+                Service::builder(PORTAL)
+                    .object(PORTAL_PATH, CHOOSER_XML, |call| {
+                        let (_, _, options) = call
+                            .parameters
+                            .get::<(String, String, glib::VariantDict)>()
+                            .unwrap();
+                        let token: String = options.lookup("handle_token").unwrap().unwrap();
+                        let sender = call.sender.as_deref().unwrap_or_default();
+                        let request = format!(
+                            "{PORTAL_PATH}/request/{}/{token}",
+                            sender.trim_start_matches(':').replace('.', "_")
+                        );
+                        Ok(Some(
+                            (glib::variant::ObjectPath::try_from(request).unwrap(),).to_variant(),
+                        ))
+                    })
+                    .start(session.session_bus().address()),
+            );
+        })
+        .tall(TALL_HEIGHT)
+        .at(Page::Appearance);
+        (settings, portal.unwrap())
+    }
+
+    fn choose(portal: &Service, paths: &[&std::path::Path]) {
+        use glib::prelude::*;
+
+        wait_until("the chooser asked", || {
+            !portal.calls_to("OpenFile").is_empty()
+        });
+        let call = portal.calls_to("OpenFile").remove(0);
+        let (_, title, options) = call
+            .parameters
+            .get::<(String, String, glib::VariantDict)>()
+            .unwrap();
+        assert_eq!(title, "Add Pictures");
+        let multiple: bool = options.lookup("multiple").unwrap().unwrap();
+        assert!(multiple);
+        let token: String = options.lookup("handle_token").unwrap().unwrap();
+        let sender = call.sender.unwrap();
+        let request = format!(
+            "{PORTAL_PATH}/request/{}/{token}",
+            sender.trim_start_matches(':').replace('.', "_")
+        );
+        let uris: Vec<String> = paths
+            .iter()
+            .map(|path| format!("file://{}", path.display()))
+            .collect();
+        let results = glib::VariantDict::new(None);
+        results.insert("uris", &uris);
+        // To the caller alone, as the portal answers.
+        portal
+            .connection()
+            .emit_signal(
+                Some(&sender),
+                &request,
+                "org.freedesktop.portal.Request",
+                "Response",
+                Some(&glib::Variant::tuple_from_iter([
+                    0u32.to_variant(),
+                    results.end(),
+                ])),
+            )
+            .unwrap();
+        portal
+            .connection()
+            .flush_sync(gio::Cancellable::NONE)
+            .unwrap();
+    }
+
     #[test]
     fn a_picture_is_added() {
-        let settings = settings();
+        let (settings, portal) = with_chooser();
         let chosen = settings.session.directory().join("holiday.png");
         picture(&chosen, YELLOW);
-        settings.click_to_open(TILE_X[0], TILES_Y);
-        let compositor = settings.session.compositor();
-        compositor.type_text(&chosen.display().to_string());
-        compositor.settle();
-        settings.keys(&["Return"]);
+        settings.click(TILE_X[0], TILES_Y);
+        choose(&portal, &[&chosen]);
         let copy = settings
             .session
             .directory()
@@ -549,40 +631,15 @@ mod appearance {
         });
     }
 
-    /// In the file chooser, from its top-left corner: on the first row's
-    /// name, and on the empty middle of the second row.
-    const CHOOSER_FIRST: (i32, i32) = (257, 139);
-    const CHOOSER_SECOND: (i32, i32) = (477, 174);
-
     #[test]
     fn several_pictures_are_added_at_once() {
-        let settings = settings();
+        let (settings, portal) = with_chooser();
         let folder = settings.session.directory().join("picks");
-        picture(&folder.join("first.png"), YELLOW);
-        picture(&folder.join("second.png"), GREEN);
-        settings.click_to_open(TILE_X[0], TILES_Y);
-        let compositor = settings.session.compositor();
-        // Into the folder, then all of it chosen from the list: where the
-        // keys go once the folder is open depends on how soon it is listed,
-        // so the first picture is clicked, and the second waited for to
-        // show chosen too.
-        compositor.type_text(&format!("{}/", folder.display()));
-        settings.wait_still();
-        settings.keys(&["Return"]);
-        settings.wait_still();
-        let chooser = compositor.wait_window("Add Pictures");
-        let row = |(x, y): (i32, i32)| (chooser.x + x, chooser.y + y);
-        let (first, second) = (row(CHOOSER_FIRST), row(CHOOSER_SECOND));
-        compositor.click(first.0, first.1);
-        settings.wait_still();
-        compositor.chord(&["Control_L", "a"]);
-        wait_until("both pictures chosen", || {
-            settings
-                .pixel(second.0, second.1)
-                .iter()
-                .all(|&level| level < 245)
-        });
-        settings.keys(&["Return"]);
+        let (first, second) = (folder.join("first.png"), folder.join("second.png"));
+        picture(&first, YELLOW);
+        picture(&second, GREEN);
+        settings.click(TILE_X[0], TILES_Y);
+        choose(&portal, &[&first, &second]);
         let added = settings.session.directory().join("data/backgrounds");
         settings.wait_value(
             BACKGROUND,
@@ -756,7 +813,7 @@ mod appearance {
             "'close,minimize,maximize:'"
         );
         // Read as buttons on the left, which a new set of buttons keeps.
-        settings.pick(TITLEBAR_BUTTONS, &["Down", "Down"]);
+        settings.pick(TITLEBAR_BUTTONS, &["Home", "Down"]);
         settings.wait_value(
             "org.gnome.desktop.wm.preferences",
             "button-layout",
@@ -792,13 +849,13 @@ mod appearance {
     #[test]
     fn titlebar_buttons_are_drawn_where_asked() {
         let settings = settings();
-        settings.pick(BUTTON_PLACEMENT, &["Down"]);
+        settings.pick(BUTTON_PLACEMENT, &["Home"]);
         settings.wait_value(
             "org.gnome.desktop.wm.preferences",
             "button-layout",
             "'appmenu:minimize,maximize,close'",
         );
-        settings.pick(TITLEBAR_BUTTONS, &["Down", "Down"]);
+        settings.pick(TITLEBAR_BUTTONS, &["Home", "Down"]);
         settings.wait_value(
             "org.gnome.desktop.wm.preferences",
             "button-layout",
@@ -920,8 +977,8 @@ mod displays {
     const FIRST_DISPLAY_ALONE: i32 = 136;
     const SCALE_ROW: i32 = 165;
     const ORIENTATION_ROW: i32 = 220;
-    const KEEP: (i32, i32) = (480, 472);
-    const REVERT: (i32, i32) = (480, 528);
+    const KEEP: (i32, i32) = (563, 498);
+    const REVERT: (i32, i32) = (395, 498);
 
     fn settings() -> Settings {
         let settings =
@@ -1405,7 +1462,7 @@ mod mouse {
         let settings = settings();
         settings.click(ROW_X, HIDE_WHILE_TYPING);
         settings.wait_value(BEHAVIOUR, "pointer-hides-while-typing", "true");
-        settings.pick(HIDE_WHEN_STILL, &["Down", "Down"]);
+        settings.pick(HIDE_WHEN_STILL, &["Home", "Down", "Down"]);
         settings.wait_value(BEHAVIOUR, "pointer-hides-when-still", "uint32 3");
     }
 }
@@ -2614,7 +2671,7 @@ mod panel_applets {
     #[test]
     fn a_repository_updated_once_its_commits_are_approved() {
         const UPDATE: (i32, i32) = (803, 1318);
-        const APPROVE: (i32, i32) = (563, 841);
+        const APPROVE: (i32, i32) = (563, 815);
         let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
             let commit = with_repository(session);
             let mut command = session.command("gsettings");
@@ -2894,7 +2951,7 @@ mod power {
             settings.get(BEHAVIOUR, "idle-suspend-plugged-in"),
             "uint32 0"
         );
-        settings.pick(SUSPEND_PLUGGED_IN, &["Down", "Down"]);
+        settings.pick(SUSPEND_PLUGGED_IN, &["Home", "Down"]);
         settings.wait_value(BEHAVIOUR, "idle-suspend-plugged-in", "uint32 600");
     }
 
@@ -3001,7 +3058,7 @@ mod power {
             settings.get(BEHAVIOUR, "idle-suspend-on-battery"),
             "uint32 900"
         );
-        settings.pick(SUSPEND_ON_BATTERY, &["Down"]);
+        settings.pick(SUSPEND_ON_BATTERY, &["Home"]);
         settings.wait_value(BEHAVIOUR, "idle-suspend-on-battery", "uint32 300");
     }
 
@@ -3274,7 +3331,7 @@ mod default_apps {
     use super::*;
 
     const WEB: (i32, i32) = (600, 152);
-    const FOUND: (i32, i32) = (873, 246);
+    const FOUND: (i32, i32) = (855, 224);
     const SEARCH_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
 
     fn with_browsers(session: &Session) {
@@ -3369,7 +3426,7 @@ mod default_apps {
     #[test]
     fn the_terminal_chosen_heads_the_list() {
         const TERMINAL: (i32, i32) = (600, 207);
-        const FOUND: (i32, i32) = (873, 301);
+        const FOUND: (i32, i32) = (855, 279);
         let settings =
             Settings::prepared(Session::builder().size(1600, 900), with_terminals).tall(900);
         settings.open(Page::DefaultApps);
@@ -3410,8 +3467,8 @@ mod date_time {
     const NOW: (i32, i32) = (600, 152);
     const TIME_ZONE: (i32, i32) = (600, 207);
     const ADD_CLOCK: (i32, i32) = (859, 280);
-    const HOUR_UP: (i32, i32) = (455, 535);
-    const SET: (i32, i32) = (479, 658);
+    const HOUR_UP: (i32, i32) = (455, 575);
+    const SET: (i32, i32) = (479, 632);
 
     fn with_timedated(ntp: bool) -> (Settings, Service) {
         let mut services = Vec::new();

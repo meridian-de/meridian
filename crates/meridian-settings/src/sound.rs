@@ -6,17 +6,29 @@
 //! the volume.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
+    collections::HashMap,
     rc::Rc,
     time::{Duration, Instant},
 };
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::{gettext, ngettext_f};
+use meridian_toolkit::{
+    Align, Paint, Sender, Side, Sides, Steps, Timer, View, action_row, balance_slider, boxed_list,
+    column, combo_row, dialog, empty, gio_icon, icon, label, overlay, popover_menu,
+    preferences_group, preferences_page, row, slider,
+    style::{DIM, DISABLED, Style},
+    volume_slider,
+};
 
 use crate::{
-    rows::{bind_choices, builder, follow, installed_settings, object},
+    rows::{
+        Choice, Pill, SUFFIX_SPACING, choices, follow, group, installed_settings, pill, spin,
+        switch, write,
+    },
     themes::{self, Theme},
+    window::{Message as Shown, Page, Ui},
 };
 
 const DAEMON: &str = "org.meridian.Daemon";
@@ -31,12 +43,17 @@ const HELD: Duration = Duration::from_millis(500);
 /// play it as changed.
 const PREVIEW_AFTER: Duration = Duration::from_millis(300);
 const PREVIEW_SOUND: &str = "message-new-instant";
+const VOLUME: f32 = 280.0;
+const BALANCE: f32 = 220.0;
+const APP_VOLUME: f32 = 180.0;
+const APP_DEVICE: f32 = 160.0;
+const APPS_WIDTH: f32 = 640.0;
+const APPS_HEIGHT: f32 = 473.0;
+const TEST_WIDTH: f32 = 476.0;
+const MUTE: f32 = 34.0;
+const UNMUTED: f32 = 0.4;
 
 type Playing = (u32, String, String, String, f64, bool, String);
-/// How fast a meter rises to a level told, and falls back from it, in
-/// seconds to get most of the way.
-const LEVEL_RISE: f64 = 0.03;
-const LEVEL_FALL: f64 = 0.25;
 
 struct Kind {
     output: bool,
@@ -52,6 +69,9 @@ struct Kind {
     set_volume: &'static str,
     set_muted: &'static str,
     set_profile: &'static str,
+    title: &'static str,
+    device: &'static str,
+    mute_icon: &'static str,
 }
 
 const OUTPUT: Kind = Kind {
@@ -68,6 +88,9 @@ const OUTPUT: Kind = Kind {
     set_volume: "SetVolume",
     set_muted: "SetMuted",
     set_profile: "SetOutputProfile",
+    title: meridian_i18n::gettext_noop("Output"),
+    device: meridian_i18n::gettext_noop("Output Device"),
+    mute_icon: "audio-volume-muted-symbolic",
 };
 
 const INPUT: Kind = Kind {
@@ -84,9 +107,12 @@ const INPUT: Kind = Kind {
     set_volume: "SetInputVolume",
     set_muted: "SetInputMuted",
     set_profile: "SetInputProfile",
+    title: meridian_i18n::gettext_noop("Input"),
+    device: meridian_i18n::gettext_noop("Input Device"),
+    mute_icon: "microphone-disabled-symbolic",
 };
 
-const SPEAKERS: [(&str, i32, i32); 9] = [
+const SPEAKERS: [(&str, usize, usize); 9] = [
     ("FL", 0, 0),
     ("FC", 1, 0),
     ("FR", 2, 0),
@@ -112,294 +138,87 @@ fn speaker_name(speaker: &str) -> String {
     }
 }
 
-struct Endpoint {
-    kind: &'static Kind,
-    group: adw::PreferencesGroup,
-    device: adw::ComboRow,
-    profile: adw::ComboRow,
-    volume: gtk::Scale,
-    level: Rc<Meter>,
-    mute: gtk::ToggleButton,
-    devices: RefCell<Vec<(String, String)>>,
-    profiles: RefCell<Vec<i32>>,
-    moved: Cell<Option<Instant>>,
-    apps: AppList,
+/// What a slider the user moves stands for, to keep showing where they
+/// moved it until the daemon catches up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Slid {
+    Volume(bool),
+    Balance,
+    App(u32),
+    Alert,
 }
 
-struct Meter {
-    bar: gtk::LevelBar,
-    volume: gtk::Scale,
-    mute: gtk::ToggleButton,
-    /// Whether the level told is heard after the volume, so is not made
-    /// quieter by it again.
-    after_volume: bool,
-    heard: Cell<f64>,
-    shown: Cell<f64>,
-    ticking: Cell<bool>,
-    frame: Cell<i64>,
-}
-
-struct Apps {
-    group: adw::PreferencesGroup,
-    row: adw::ActionRow,
-    dialog: adw::Dialog,
-    shown: gtk::Stack,
-}
-
-struct AppList {
-    group: adw::PreferencesGroup,
-    rows: RefCell<Vec<App>>,
-}
-
-struct App {
-    id: u32,
-    row: adw::ActionRow,
-    volume: gtk::Scale,
-    mute: gtk::ToggleButton,
-    target: gio::SimpleAction,
-    devices: gio::Menu,
-    device: gtk::Label,
-    moved: Rc<Cell<Option<Instant>>>,
+#[derive(Clone)]
+pub enum Message {
+    Proxy(gio::DBusProxy),
+    Levels(f64, f64),
+    Device(bool, usize),
+    Profile(bool, usize),
+    Slide(Slid, f64, bool),
+    Mute(bool, bool),
+    AppMute(u32, bool),
+    AppTarget(u32, String),
+    Testing(bool),
+    TestChannel(&'static str),
+    Apps(bool),
+    AlertVolume(f64, bool),
+    Preview,
 }
 
 struct Sound {
-    page: gtk::Widget,
-    proxy: RefCell<Option<gio::DBusProxy>>,
-    output: Endpoint,
-    input: Endpoint,
-    apps: Apps,
-    balance_row: adw::ActionRow,
-    balance: gtk::Scale,
-    balance_moved: Cell<Option<Instant>>,
-    test_row: adw::ActionRow,
-    channels: RefCell<Vec<String>>,
-    top: Cell<f64>,
-    showing: Cell<bool>,
-    preview: RefCell<Option<glib::SourceId>>,
+    sender: Sender<Shown>,
+    proxy: Option<gio::DBusProxy>,
+    owner: Option<String>,
+    sound: Option<gio::Settings>,
+    alerts: Option<gio::Settings>,
+    bell: Option<gio::Settings>,
+    themes: Vec<Theme>,
+    theme: String,
+    shown: bool,
+    levels: (f64, f64),
+    moved: HashMap<Slid, (f64, Instant)>,
+    held: Option<Slid>,
+    testing: bool,
+    apps: bool,
+    preview: Option<Timer>,
+    icons: RefCell<HashMap<(String, String, String), gio::Icon>>,
 }
 
-pub fn page() -> gtk::Widget {
-    let builder = builder("sound");
-    let endpoint = |kind, prefix: &str, title: String| Endpoint {
-        kind,
-        group: object(&builder, &format!("{prefix}_group")),
-        device: object(&builder, &format!("{prefix}_device")),
-        profile: object(&builder, &format!("{prefix}_profile")),
-        volume: object(&builder, &format!("{prefix}_volume")),
-        level: level(&builder, prefix, kind.output),
-        mute: object(&builder, &format!("{prefix}_mute")),
-        devices: RefCell::default(),
-        profiles: RefCell::default(),
-        moved: Cell::new(None),
-        apps: AppList {
-            group: adw::PreferencesGroup::builder().title(title).build(),
-            rows: RefCell::default(),
+pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
+    let alerts = installed_settings(sender, "org.gnome.desktop.sound");
+    let theme = alerts
+        .as_ref()
+        .map(|alerts| alerts.string("theme-name").to_string())
+        .unwrap_or_default();
+    let page = Sound {
+        sender: sender.clone(),
+        proxy: None,
+        owner: None,
+        sound: installed_settings(sender, "org.meridian.sound"),
+        bell: installed_settings(sender, "org.gnome.desktop.wm.preferences"),
+        themes: if alerts.is_some() {
+            themes::sound_themes(&themes::folders("sounds"))
+        } else {
+            Vec::new()
         },
+        alerts,
+        theme,
+        shown: false,
+        levels: (0.0, 0.0),
+        moved: HashMap::new(),
+        held: None,
+        testing: false,
+        apps: false,
+        preview: None,
+        icons: RefCell::default(),
     };
-    let balance: gtk::Scale = object(&builder, "balance");
-    balance.add_mark(0.0, gtk::PositionType::Bottom, None);
-    let sound = Rc::new(Sound {
-        page: object(&builder, "page"),
-        proxy: RefCell::default(),
-        output: endpoint(&OUTPUT, "output", gettext("Playing")),
-        input: endpoint(&INPUT, "input", gettext("Recording")),
-        apps: Apps {
-            group: object(&builder, "apps_group"),
-            row: object(&builder, "apps_row"),
-            dialog: adw::Dialog::builder()
-                .title(gettext("Apps"))
-                .content_width(640)
-                .content_height(520)
-                .build(),
-            shown: gtk::Stack::new(),
-        },
-        balance_row: object(&builder, "balance_row"),
-        balance,
-        balance_moved: Cell::new(None),
-        test_row: object(&builder, "test_row"),
-        channels: RefCell::default(),
-        top: Cell::new(1.0),
-        showing: Cell::new(false),
-        preview: RefCell::default(),
-    });
-    for endpoint in [&sound.output, &sound.input] {
-        sound.connect(endpoint);
-    }
-    sound.connect_balance();
-    sound.build_apps();
-    let weak = Rc::downgrade(&sound);
-    object::<gtk::Button>(&builder, "test").connect_clicked(move |_| {
-        if let Some(sound) = weak.upgrade() {
-            sound.test_speakers();
-        }
-    });
-    sound.watch_levels_while_seen();
-    let louder: adw::SwitchRow = object(&builder, "louder");
-    if let Some(settings) = installed_settings("org.meridian.sound") {
-        settings
-            .bind(
-                "volume-step",
-                &object::<adw::SpinRow>(&builder, "volume_step"),
-                "value",
-            )
-            .build();
-        settings.bind("louder", &louder, "active").build();
-        let weak = Rc::downgrade(&sound);
-        louder.connect_active_notify(move |louder| {
-            if let Some(sound) = weak.upgrade() {
-                sound.set_top(louder.is_active());
-            }
-        });
-        sound.set_top(louder.is_active());
-    } else {
-        object::<gtk::Widget>(&builder, "keys_group").set_visible(false);
-        louder.set_visible(false);
-    }
-    sound.bind_alerts(&builder);
-    sound.connect_daemon();
-    let page = sound.page.clone();
-    // The page's state lives as long as the page, which is as long as
-    // Settings runs.
-    page.connect_destroy(move |_| {
-        let _ = &sound;
-    });
-    page
+    page.connect();
+    Box::new(page)
 }
 
 impl Sound {
-    fn bind_alerts(self: &Rc<Self>, builder: &gtk::Builder) {
-        let rows = [
-            ("org.gnome.desktop.sound", "event-sounds", "event_sounds"),
-            ("org.gnome.desktop.wm.preferences", "audible-bell", "bell"),
-        ];
-        let mut any = false;
-        for (schema, key, id) in rows {
-            let row: adw::SwitchRow = object(builder, id);
-            match installed_settings(schema) {
-                Some(settings) => {
-                    settings.bind(key, &row, "active").build();
-                    any = true;
-                }
-                None => row.set_visible(false),
-            }
-        }
-        object::<gtk::Widget>(builder, "alerts_group").set_visible(any);
-        let theme: adw::ComboRow = object(builder, "sound_theme");
-        let volume_row: adw::ActionRow = object(builder, "alert_volume_row");
-        match installed_settings("org.gnome.desktop.sound") {
-            Some(settings) => {
-                let found = themes::sound_themes(&themes::folders("sounds"));
-                let labels = theme
-                    .model()
-                    .and_downcast::<gtk::StringList>()
-                    .expect("a combo row of strings");
-                for Theme { name, .. } in &found {
-                    labels.append(name);
-                }
-                let values = found.iter().map(|Theme { id, .. }| id.to_variant());
-                bind_choices(&theme, &settings, "theme-name", values.collect(), None);
-                for row in [theme.upcast_ref::<gtk::Widget>(), volume_row.upcast_ref()] {
-                    settings
-                        .bind("event-sounds", row, "sensitive")
-                        .get_only()
-                        .build();
-                }
-                let weak = Rc::downgrade(self);
-                settings.connect_changed(Some("theme-name"), move |_, _| {
-                    if let Some(sound) = weak.upgrade() {
-                        sound.preview();
-                    }
-                });
-            }
-            None => theme.set_visible(false),
-        }
-        match installed_settings("org.meridian.sound") {
-            Some(settings) => {
-                let volume: gtk::Scale = object(builder, "alert_volume");
-                settings
-                    .bind("alert-volume", &volume.adjustment(), "value")
-                    .build();
-                // Moved by the user, not by the setting shown.
-                let weak = Rc::downgrade(self);
-                volume.connect_change_value(move |_, _, _| {
-                    if let Some(sound) = weak.upgrade() {
-                        sound.preview();
-                    }
-                    glib::Propagation::Proceed
-                });
-            }
-            None => volume_row.set_visible(false),
-        }
-    }
-
-    fn preview(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        let waiting = glib::timeout_add_local_once(PREVIEW_AFTER, move || {
-            if let Some(sound) = weak.upgrade() {
-                sound.preview.replace(None);
-                sound.call("Play", (PREVIEW_SOUND,).to_variant());
-            }
-        });
-        if let Some(earlier) = self.preview.replace(Some(waiting)) {
-            earlier.remove();
-        }
-    }
-
-    fn connect(self: &Rc<Self>, endpoint: &Endpoint) {
-        let kind = endpoint.kind;
-        let weak = Rc::downgrade(self);
-        endpoint.device.connect_selected_notify(move |row| {
-            let Some(sound) = weak.upgrade() else {
-                return;
-            };
-            if sound.showing.get() {
-                return;
-            }
-            let endpoint = sound.endpoint(kind);
-            let name = usize::try_from(row.selected()).ok().and_then(|index| {
-                let devices = endpoint.devices.borrow();
-                devices.get(index).map(|(name, _)| name.clone())
-            });
-            if let Some(name) = name {
-                sound.call(kind.set_default, (name,).to_variant());
-            }
-        });
-        let weak = Rc::downgrade(self);
-        endpoint.profile.connect_selected_notify(move |row| {
-            let Some(sound) = weak.upgrade() else {
-                return;
-            };
-            if sound.showing.get() {
-                return;
-            }
-            let index = usize::try_from(row.selected())
-                .ok()
-                .and_then(|index| sound.endpoint(kind).profiles.borrow().get(index).copied());
-            if let Some(index) = index {
-                sound.call(kind.set_profile, (index,).to_variant());
-            }
-        });
-        let weak = Rc::downgrade(self);
-        endpoint.volume.connect_value_changed(move |scale| {
-            if let Some(sound) = weak.upgrade()
-                && !sound.showing.get()
-            {
-                sound.endpoint(kind).moved.set(Some(Instant::now()));
-                sound.call(kind.set_volume, (scale.value(),).to_variant());
-            }
-        });
-        let weak = Rc::downgrade(self);
-        endpoint.mute.connect_toggled(move |mute| {
-            if let Some(sound) = weak.upgrade()
-                && !sound.showing.get()
-            {
-                sound.call(kind.set_muted, (mute.is_active(),).to_variant());
-            }
-        });
-    }
-
-    fn connect_daemon(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
+    fn connect(&self) {
+        let sender = self.sender.clone();
         glib::spawn_future_local(async move {
             let Ok(proxy) = gio::DBusProxy::for_bus_future(
                 gio::BusType::Session,
@@ -413,365 +232,24 @@ impl Sound {
             else {
                 return;
             };
-            let Some(sound) = weak.upgrade() else {
-                return;
-            };
-            sound.proxy.replace(Some(proxy.clone()));
-            let weak = Rc::downgrade(&sound);
+            let told = sender.clone();
             proxy.connect_local("g-signal", false, move |values| {
-                if let Some(sound) = weak.upgrade()
-                    && values[2].get::<String>().as_deref() == Ok("Levels")
+                if values[2].get::<String>().as_deref() == Ok("Levels")
                     && let Ok(levels) = values[3].get::<glib::Variant>()
                     && let Some((output, input)) = levels.get::<(f64, f64)>()
                 {
-                    sound.output.level.hear(output);
-                    sound.input.level.hear(input);
+                    told.send(Shown::Sound(Message::Levels(output, input)));
                 }
                 None
             });
-            // A daemon started again has forgotten who watched.
-            let weak = Rc::downgrade(&sound);
-            proxy.connect_notify_local(Some("g-name-owner"), move |proxy, _| {
-                if let Some(sound) = weak.upgrade()
-                    && proxy.name_owner().is_some()
-                    && sound.page.is_mapped()
-                {
-                    sound.call("WatchLevels", ().to_variant());
-                }
-            });
-            if sound.page.is_mapped() {
-                sound.call("WatchLevels", ().to_variant());
-            }
-            let weak = Rc::downgrade(&sound);
-            follow(&proxy, move |proxy| {
-                if let Some(sound) = weak.upgrade() {
-                    sound.show(proxy);
-                }
-            });
+            let changed = sender.clone();
+            follow(&proxy, move |_| changed.send(Shown::Refresh));
+            sender.send(Shown::Sound(Message::Proxy(proxy)));
         });
-    }
-
-    fn watch_levels_while_seen(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        self.page.connect_map(move |_| {
-            if let Some(sound) = weak.upgrade() {
-                sound.call("WatchLevels", ().to_variant());
-            }
-        });
-        let weak = Rc::downgrade(self);
-        self.page.connect_unmap(move |_| {
-            if let Some(sound) = weak.upgrade() {
-                sound.call("UnwatchLevels", ().to_variant());
-                for endpoint in [&sound.output, &sound.input] {
-                    endpoint.level.heard.set(0.0);
-                    endpoint.level.shown.set(0.0);
-                    endpoint.level.bar.set_value(0.0);
-                }
-            }
-        });
-    }
-
-    fn connect_balance(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        self.balance.connect_value_changed(move |scale| {
-            if let Some(sound) = weak.upgrade()
-                && !sound.showing.get()
-            {
-                sound.balance_moved.set(Some(Instant::now()));
-                sound.call("SetBalance", (scale.value(),).to_variant());
-            }
-        });
-    }
-
-    fn test_speakers(self: &Rc<Self>) {
-        let grid = gtk::Grid::builder()
-            .row_spacing(12)
-            .column_spacing(12)
-            .column_homogeneous(true)
-            .row_homogeneous(true)
-            .margin_top(12)
-            .margin_bottom(24)
-            .margin_start(24)
-            .margin_end(24)
-            .build();
-        let channels = self.channels.borrow();
-        for &(speaker, column, row) in &SPEAKERS {
-            if !channels.iter().any(|channel| channel == speaker) {
-                continue;
-            }
-            let button = gtk::Button::builder()
-                .label(speaker_name(speaker))
-                .css_classes(["pill"])
-                .build();
-            let weak = Rc::downgrade(self);
-            button.connect_clicked(move |_| {
-                if let Some(sound) = weak.upgrade() {
-                    sound.call("TestChannel", (speaker,).to_variant());
-                }
-            });
-            grid.attach(&button, column, row, 1, 1);
-        }
-        let view = adw::ToolbarView::new();
-        view.add_top_bar(&adw::HeaderBar::new());
-        view.set_content(Some(&grid));
-        adw::Dialog::builder()
-            .title(gettext("Test Speakers"))
-            .child(&view)
-            .build()
-            .present(Some(&self.page));
-    }
-
-    fn endpoint(&self, kind: &Kind) -> &Endpoint {
-        if kind.output {
-            &self.output
-        } else {
-            &self.input
-        }
-    }
-
-    fn set_top(&self, louder: bool) {
-        let top = if louder { LOUDER } else { 1.0 };
-        self.top.set(top);
-        self.showing.set(true);
-        self.output.volume.adjustment().set_upper(top);
-        for app in self.output.apps.rows.borrow().iter() {
-            app.volume.adjustment().set_upper(top);
-        }
-        self.showing.set(false);
-    }
-
-    fn show(self: &Rc<Self>, proxy: &gio::DBusProxy) {
-        let there = proxy.name_owner().is_some();
-        self.showing.set(true);
-        for endpoint in [&self.output, &self.input] {
-            show_endpoint(endpoint, proxy, there);
-        }
-        let channels: Vec<String> = cached(proxy, "Channels").unwrap_or_default();
-        let sided = |sides: [&str; 3]| channels.iter().any(|channel| sides.contains(&&**channel));
-        self.balance_row
-            .set_visible(sided(["FL", "SL", "RL"]) && sided(["FR", "SR", "RR"]));
-        if !held(&self.balance_moved) {
-            self.balance
-                .set_value(cached(proxy, "Balance").unwrap_or(0.0));
-        }
-        self.test_row.set_visible(
-            channels
-                .iter()
-                .any(|channel| SPEAKERS.iter().any(|(speaker, ..)| speaker == channel)),
-        );
-        self.channels.replace(channels);
-        self.showing.set(false);
-        let mut counts = [0; 2];
-        for (endpoint, count) in [&self.output, &self.input].into_iter().zip(&mut counts) {
-            let playing: Vec<Playing> = cached(proxy, endpoint.kind.streams).unwrap_or_default();
-            let playing = if there { &playing[..] } else { &[] };
-            self.show_apps(endpoint, playing);
-            *count = playing.len();
-        }
-        self.show_app_counts(there, counts);
-    }
-
-    fn build_apps(self: &Rc<Self>) {
-        let apps = &self.apps;
-        let lists = adw::PreferencesPage::new();
-        for endpoint in [&self.output, &self.input] {
-            endpoint.apps.group.set_visible(false);
-            lists.add(&endpoint.apps.group);
-        }
-        let none = adw::StatusPage::builder()
-            .icon_name("audio-x-generic-symbolic")
-            .title(gettext("No Apps Playing or Recording"))
-            .build();
-        apps.shown.add_named(&lists, Some("lists"));
-        apps.shown.add_named(&none, Some("none"));
-        let view = adw::ToolbarView::new();
-        view.add_top_bar(&adw::HeaderBar::new());
-        view.set_content(Some(&apps.shown));
-        apps.dialog.set_child(Some(&view));
-        let weak = Rc::downgrade(self);
-        apps.row.connect_activated(move |_| {
-            if let Some(sound) = weak.upgrade() {
-                sound.apps.dialog.present(Some(&sound.page));
-            }
-        });
-    }
-
-    fn show_app_counts(&self, there: bool, [playing, recording]: [usize; 2]) {
-        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
-        let parts: Vec<String> = [
-            (playing > 0).then(|| {
-                ngettext_f(
-                    "{count} playing",
-                    "{count} playing",
-                    count(playing),
-                    &[("count", &playing.to_string())],
-                )
-            }),
-            (recording > 0).then(|| {
-                ngettext_f(
-                    "{count} recording",
-                    "{count} recording",
-                    count(recording),
-                    &[("count", &recording.to_string())],
-                )
-            }),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        let apps = &self.apps;
-        apps.group.set_visible(there);
-        apps.row.set_subtitle(&if parts.is_empty() {
-            gettext("Nothing playing or recording")
-        } else {
-            parts.join(", ")
-        });
-        apps.shown
-            .set_visible_child_name(if parts.is_empty() { "none" } else { "lists" });
-    }
-
-    fn show_apps(self: &Rc<Self>, endpoint: &Endpoint, playing: &[Playing]) {
-        let apps = &endpoint.apps;
-        let same = {
-            let rows = apps.rows.borrow();
-            rows.len() == playing.len()
-                && rows
-                    .iter()
-                    .zip(playing)
-                    .all(|(app, (id, ..))| app.id == *id)
-        };
-        if !same {
-            for app in apps.rows.take() {
-                apps.group.remove(&app.row);
-            }
-            let rows = playing
-                .iter()
-                .map(|(id, name, icon, app_id, ..)| {
-                    self.app_row(endpoint, *id, name, &app_icon(icon, app_id, name))
-                })
-                .collect();
-            apps.rows.replace(rows);
-        }
-        self.showing.set(true);
-        let devices = endpoint.devices.borrow();
-        for (app, (_, _, _, _, volume, muted, target)) in apps.rows.borrow().iter().zip(playing) {
-            if !held(&app.moved) {
-                app.volume.set_value(*volume);
-            }
-            app.mute.set_active(*muted);
-            fill_devices(&app.devices, &devices);
-            app.target.set_state(&target.to_variant());
-            app.device.set_label(&device_label(&devices, target));
-        }
-        self.showing.set(false);
-        apps.group.set_visible(!playing.is_empty());
-    }
-
-    fn app_row(self: &Rc<Self>, endpoint: &Endpoint, id: u32, name: &str, icon: &gio::Icon) -> App {
-        let output = endpoint.kind.output;
-        let volume = gtk::Scale::builder()
-            .adjustment(&gtk::Adjustment::new(
-                0.0,
-                0.0,
-                if output { self.top.get() } else { 1.0 },
-                0.05,
-                0.1,
-                0.0,
-            ))
-            .draw_value(false)
-            .width_request(180)
-            .valign(gtk::Align::Center)
-            .build();
-        let mute = gtk::ToggleButton::builder()
-            .icon_name(endpoint.mute.icon_name().unwrap_or_default())
-            .tooltip_text(gettext("Mute"))
-            .valign(gtk::Align::Center)
-            .css_classes(["flat", "mute"])
-            .build();
-        let target = gio::SimpleAction::new_stateful(
-            "target",
-            Some(glib::VariantTy::STRING),
-            &"".to_variant(),
-        );
-        let weak = Rc::downgrade(self);
-        target.connect_activate(move |action, chosen| {
-            let Some(chosen) = chosen.and_then(glib::Variant::str) else {
-                return;
-            };
-            action.set_state(&chosen.to_variant());
-            if let Some(sound) = weak.upgrade() {
-                sound.call("SetStreamTarget", (id, chosen).to_variant());
-            }
-        });
-        let actions = gio::SimpleActionGroup::new();
-        actions.add_action(&target);
-        let devices = gio::Menu::new();
-        let device = gtk::Label::builder()
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .xalign(0.0)
-            .hexpand(true)
-            .build();
-        let face = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        face.append(&device);
-        face.append(&gtk::Image::from_icon_name("pan-down-symbolic"));
-        let chooser = gtk::MenuButton::builder()
-            .child(&face)
-            .tooltip_text(if output {
-                gettext("Output")
-            } else {
-                gettext("Input")
-            })
-            .menu_model(&devices)
-            .valign(gtk::Align::Center)
-            // The same for every app, which keeps their sliders in line.
-            .width_request(160)
-            .css_classes(["flat"])
-            .build();
-        chooser.insert_action_group("app-sound", Some(&actions));
-        let row = adw::ActionRow::builder()
-            .title(glib::markup_escape_text(name))
-            .build();
-        row.add_prefix(&gtk::Image::builder().gicon(icon).pixel_size(32).build());
-        let over = gtk::Overlay::builder().child(&volume).build();
-        if output {
-            louder_part(&over, &volume);
-        }
-        row.add_suffix(&over);
-        row.add_suffix(&mute);
-        row.add_suffix(&chooser);
-        endpoint.apps.group.add(&row);
-        let moved = Rc::new(Cell::new(None));
-        let (weak, held) = (Rc::downgrade(self), Rc::clone(&moved));
-        volume.connect_value_changed(move |scale| {
-            if let Some(sound) = weak.upgrade()
-                && !sound.showing.get()
-            {
-                held.set(Some(Instant::now()));
-                sound.call("SetStreamVolume", (id, scale.value()).to_variant());
-            }
-        });
-        let weak = Rc::downgrade(self);
-        mute.connect_toggled(move |mute| {
-            if let Some(sound) = weak.upgrade()
-                && !sound.showing.get()
-            {
-                sound.call("SetStreamMuted", (id, mute.is_active()).to_variant());
-            }
-        });
-        App {
-            id,
-            row,
-            volume,
-            mute,
-            target,
-            devices,
-            device,
-            moved,
-        }
     }
 
     fn call(&self, method: &'static str, parameters: glib::Variant) {
-        let Some(proxy) = self.proxy.borrow().clone() else {
+        let Some(proxy) = self.proxy.clone() else {
             return;
         };
         glib::spawn_future_local(async move {
@@ -783,73 +261,754 @@ impl Sound {
             }
         });
     }
-}
 
-fn show_endpoint(endpoint: &Endpoint, proxy: &gio::DBusProxy, there: bool) {
-    let kind = endpoint.kind;
-    endpoint
-        .group
-        .set_visible(there && cached::<bool>(proxy, kind.there).unwrap_or(false));
-    let devices: Vec<(String, String)> = cached(proxy, kind.list).unwrap_or_default();
-    if *endpoint.devices.borrow() != devices {
-        let descriptions: Vec<&str> = devices
+    fn cached<T: glib::variant::FromVariant>(&self, name: &str) -> Option<T> {
+        self.proxy.as_ref()?.cached_property(name)?.get()
+    }
+
+    fn there(&self) -> bool {
+        self.proxy
+            .as_ref()
+            .is_some_and(|proxy| proxy.name_owner().is_some())
+    }
+
+    fn slid(&self, slid: Slid, told: f64) -> f64 {
+        match self.moved.get(&slid) {
+            Some(&(value, at)) if at.elapsed() < HELD => value,
+            _ => told,
+        }
+    }
+
+    fn top(&self) -> f64 {
+        if self
+            .sound
+            .as_ref()
+            .is_some_and(|sound| sound.boolean("louder"))
+        {
+            LOUDER
+        } else {
+            1.0
+        }
+    }
+
+    fn watch_levels(&mut self, watched: bool) {
+        if watched {
+            self.call("WatchLevels", ().to_variant());
+        } else {
+            self.call("UnwatchLevels", ().to_variant());
+            self.levels = (0.0, 0.0);
+        }
+    }
+
+    fn preview(&mut self) {
+        self.preview = Some(
+            self.sender
+                .after(PREVIEW_AFTER, Shown::Sound(Message::Preview)),
+        );
+    }
+
+    fn devices(&self, kind: &Kind) -> Vec<(String, String)> {
+        self.cached(kind.list).unwrap_or_default()
+    }
+
+    #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
+    fn endpoint(&self, ui: &Ui, style: &Style, kind: &'static Kind) -> Option<View<Shown>> {
+        if !self.there() || !self.cached::<bool>(kind.there).unwrap_or(false) {
+            return None;
+        }
+        let output = kind.output;
+        let devices = self.devices(kind);
+        let default: String = self.cached(kind.default).unwrap_or_default();
+        let chosen = devices.iter().position(|(name, _)| *name == default);
+        let labels: Vec<String> = devices
             .iter()
-            .map(|(_, description)| description.as_str())
+            .map(|(_, description)| description.clone())
             .collect();
-        endpoint
-            .device
-            .set_model(Some(&gtk::StringList::new(&descriptions)));
-        endpoint.devices.replace(devices);
+        let mut rows = vec![
+            combo_row(
+                style,
+                gettext(kind.device),
+                "",
+                &labels,
+                chosen.unwrap_or(labels.len()),
+                ui.is_open(kind.list),
+                Shown::Open(kind.list.to_owned()),
+                move |at| {
+                    Shown::Both(Rc::from([
+                        Shown::Dismiss,
+                        Shown::Sound(Message::Device(output, at)),
+                    ]))
+                },
+                Shown::Dismiss,
+            )
+            .key(kind.list),
+        ];
+        let profiles: Vec<(i32, String)> = self.cached(kind.profiles).unwrap_or_default();
+        if profiles.len() > 1 {
+            let current: i32 = self.cached(kind.profile).unwrap_or(-1);
+            let chosen = profiles.iter().position(|(index, _)| *index == current);
+            let labels: Vec<String> = profiles
+                .iter()
+                .map(|(_, description)| description.clone())
+                .collect();
+            rows.push(
+                combo_row(
+                    style,
+                    gettext("Profile"),
+                    "",
+                    &labels,
+                    chosen.unwrap_or(labels.len()),
+                    ui.is_open(kind.profiles),
+                    Shown::Open(kind.profiles.to_owned()),
+                    move |at| {
+                        Shown::Both(Rc::from([
+                            Shown::Dismiss,
+                            Shown::Sound(Message::Profile(output, at)),
+                        ]))
+                    },
+                    Shown::Dismiss,
+                )
+                .key(kind.profiles),
+            );
+        }
+        let top = if output { self.top() } else { 1.0 };
+        let volume = self.slid(
+            Slid::Volume(output),
+            self.cached(kind.volume).unwrap_or(0.0),
+        );
+        let muted = self.cached::<bool>(kind.muted).unwrap_or(false);
+        let heard = if output { self.levels.0 } else { self.levels.1 };
+        // A sink's monitor carries what it plays before its volume, a
+        // source what it hears after.
+        let level = if muted {
+            0.0
+        } else if output {
+            heard * volume
+        } else {
+            heard.min(volume)
+        };
+        #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
+        let slider = volume_slider(
+            style,
+            volume as f32,
+            top as f32,
+            level as f32,
+            self.held == Some(Slid::Volume(output)),
+            move |value, held| {
+                Shown::Sound(Message::Slide(Slid::Volume(output), f64::from(value), held))
+            },
+        )
+        .least(VOLUME, 0.0);
+        rows.push(
+            action_row(
+                style,
+                gettext("Volume"),
+                "",
+                [],
+                [row([
+                    slider,
+                    mute_button(
+                        kind.mute_icon,
+                        muted,
+                        Shown::Sound(Message::Mute(output, !muted)),
+                    ),
+                ])
+                .spacing(SUFFIX_SPACING)],
+                None,
+            )
+            .key(kind.volume),
+        );
+        if output {
+            rows.extend(self.balance_and_test(style));
+            if let Some(sound) = &self.sound {
+                rows.push(switch(
+                    style,
+                    sound,
+                    "louder",
+                    gettext("Louder Than 100%"),
+                    gettext("The volume goes up to 150%, which can distort the sound"),
+                ));
+            }
+        }
+        Some(
+            preferences_group(
+                gettext(kind.title),
+                "",
+                None,
+                [boxed_list(style, false, None, rows)],
+            )
+            .key(kind.title),
+        )
     }
-    let default: String = cached(proxy, kind.default).unwrap_or_default();
-    let index = endpoint
-        .devices
-        .borrow()
-        .iter()
-        .position(|(name, _)| *name == default);
-    endpoint.device.set_selected(position(index));
-    let profiles: Vec<(i32, String)> = cached(proxy, kind.profiles).unwrap_or_default();
-    let indices: Vec<i32> = profiles.iter().map(|(index, _)| *index).collect();
-    if *endpoint.profiles.borrow() != indices {
-        let descriptions: Vec<&str> = profiles
+
+    fn balance_and_test(&self, style: &Style) -> Vec<View<Shown>> {
+        let channels: Vec<String> = self.cached("Channels").unwrap_or_default();
+        let sided = |sides: [&str; 3]| channels.iter().any(|channel| sides.contains(&&**channel));
+        let mut rows = Vec::new();
+        if sided(["FL", "SL", "RL"]) && sided(["FR", "SR", "RR"]) {
+            let balance = self.slid(Slid::Balance, self.cached("Balance").unwrap_or(0.0));
+            let side = |text: String| {
+                label(text)
+                    .font(meridian_toolkit::SMALL_FONT)
+                    .opacity(DIM)
+                    .align(Align::Center, Align::Center)
+            };
+            #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
+            let share = f64::midpoint(balance, 1.0) as f32;
+            rows.push(
+                action_row(
+                    style,
+                    gettext("Balance"),
+                    "",
+                    [],
+                    [row([
+                        side(gettext("Left")),
+                        balance_slider(
+                            style,
+                            share,
+                            self.held == Some(Slid::Balance),
+                            |share, held| {
+                                Shown::Sound(Message::Slide(
+                                    Slid::Balance,
+                                    f64::from(share) * 2.0 - 1.0,
+                                    held,
+                                ))
+                            },
+                        )
+                        .least(BALANCE, 0.0),
+                        side(gettext("Right")),
+                    ])
+                    .spacing(6.0)],
+                    None,
+                )
+                .key("balance"),
+            );
+        }
+        if channels
             .iter()
-            .map(|(_, description)| description.as_str())
+            .any(|channel| SPEAKERS.iter().any(|(speaker, ..)| speaker == channel))
+        {
+            rows.push(
+                action_row(
+                    style,
+                    gettext("Test Speakers"),
+                    gettext("Hear each speaker say where it is"),
+                    [],
+                    [text_button(gettext("Test")).on_press(Shown::Sound(Message::Testing(true)))],
+                    Some(Shown::Sound(Message::Testing(true))),
+                )
+                .key("test"),
+            );
+        }
+        rows
+    }
+
+    fn apps_group(&self, style: &Style) -> Option<View<Shown>> {
+        if !self.there() {
+            return None;
+        }
+        let count = |kind: &Kind| {
+            self.cached::<Vec<Playing>>(kind.streams)
+                .map_or(0, |playing| playing.len())
+        };
+        let (playing, recording) = (count(&OUTPUT), count(&INPUT));
+        let counted = |n: usize, one: &str, many: &str| {
+            (n > 0).then(|| {
+                ngettext_f(
+                    one,
+                    many,
+                    u32::try_from(n).unwrap_or(u32::MAX),
+                    &[("count", &n.to_string())],
+                )
+            })
+        };
+        let parts: Vec<String> = [
+            counted(playing, "{count} playing", "{count} playing"),
+            counted(recording, "{count} recording", "{count} recording"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let subtitle = if parts.is_empty() {
+            gettext("Nothing playing or recording")
+        } else {
+            parts.join(", ")
+        };
+        Some(
+            group(
+                style,
+                "",
+                "",
+                [action_row(
+                    style,
+                    gettext("Apps"),
+                    subtitle,
+                    [],
+                    [icon("go-next-symbolic", 16.0)],
+                    Some(Shown::Sound(Message::Apps(true))),
+                )
+                .key("apps")],
+            )
+            .key("apps"),
+        )
+    }
+
+    fn alerts_group(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+        let mut rows = Vec::new();
+        let on = self
+            .alerts
+            .as_ref()
+            .is_none_or(|alerts| alerts.boolean("event-sounds"));
+        let dimmed = |row: View<Shown>| {
+            if on {
+                row
+            } else {
+                row.sensitive(false).opacity(DISABLED)
+            }
+        };
+        if let Some(alerts) = &self.alerts {
+            rows.push(switch(
+                style,
+                alerts,
+                "event-sounds",
+                gettext("Alert Sounds"),
+                gettext("For events such as a screenshot taken or a notification"),
+            ));
+            let choices_of = self
+                .themes
+                .iter()
+                .map(|Theme { id, name, .. }| Choice::new(id.as_str(), name.clone()))
+                .collect();
+            rows.push(dimmed(choices(
+                ui,
+                style,
+                alerts,
+                "theme-name",
+                gettext("Sound Theme"),
+                "",
+                choices_of,
+                None,
+            )));
+        }
+        if let Some(sound) = &self.sound {
+            #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
+            let volume = sound.double("alert-volume") as f32;
+            rows.push(dimmed(
+                action_row(
+                    style,
+                    gettext("Alert Volume"),
+                    "",
+                    [],
+                    [slider(
+                        style,
+                        volume,
+                        self.held == Some(Slid::Alert),
+                        |share, held| Shown::Sound(Message::AlertVolume(f64::from(share), held)),
+                    )
+                    .least(VOLUME, 0.0)],
+                    None,
+                )
+                .key("alert-volume"),
+            ));
+        }
+        if let Some(bell) = &self.bell {
+            rows.push(switch(
+                style,
+                bell,
+                "audible-bell",
+                gettext("App Bells"),
+                gettext("Heard when an app rings, a terminal for one"),
+            ));
+        }
+        (!rows.is_empty()).then(|| {
+            preferences_group(
+                gettext("Alerts"),
+                "",
+                None,
+                [boxed_list(style, false, None, rows)],
+            )
+            .key("alerts")
+        })
+    }
+
+    fn app_icon(&self, icon: &str, app_id: &str, name: &str) -> gio::Icon {
+        self.icons
+            .borrow_mut()
+            .entry((icon.to_owned(), app_id.to_owned(), name.to_owned()))
+            .or_insert_with(|| find_app_icon(icon, app_id, name))
+            .clone()
+    }
+
+    fn app_row(
+        &self,
+        ui: &Ui,
+        style: &Style,
+        kind: &'static Kind,
+        playing: &Playing,
+        app_icon: &gio::Icon,
+        devices: &[(String, String)],
+    ) -> View<Shown> {
+        let (id, name, _, _, volume, muted, target) = playing;
+        let id = *id;
+        let top = if kind.output { self.top() } else { 1.0 };
+        let volume = self.slid(Slid::App(id), *volume);
+        let menu_id = format!("app-target:{id}");
+        let device = devices.iter().find(|(name, _)| name == target).map_or_else(
+            || gettext("Default"),
+            |(_, description)| description.clone(),
+        );
+        let mut chooser = overlay([row([
+            label(device)
+                .ellipsize()
+                .align(Align::Start, Align::Center)
+                .expand(true, false),
+            icon("pan-down-symbolic", 16.0).align(Align::Center, Align::Center),
+        ])
+        .spacing(6.0)
+        .margin(Sides {
+            left: 10.0,
+            right: 10.0,
+            ..Sides::default()
+        })])
+        .least(APP_DEVICE, MUTE)
+        .most_across(APP_DEVICE)
+        .radius(8.0)
+        .hovered_fill(Paint::Current(0.07))
+        .pressed_fill(Paint::Current(0.16))
+        .tooltip(if kind.output {
+            gettext("Output")
+        } else {
+            gettext("Input")
+        })
+        .on_press(Shown::Open(menu_id.clone()));
+        if ui.is_open(&menu_id) {
+            let items = std::iter::once((gettext("Default"), String::new()))
+                .chain(
+                    devices
+                        .iter()
+                        .map(|(name, description)| (description.clone(), name.clone())),
+                )
+                .map(|(text, name)| {
+                    (
+                        text,
+                        Shown::Both(Rc::from([
+                            Shown::Dismiss,
+                            Shown::Sound(Message::AppTarget(id, name)),
+                        ])),
+                    )
+                });
+            chooser = chooser
+                .popover(Side::Bottom, popover_menu(style, items))
+                .on_popover_dismissed(Shown::Dismiss);
+        }
+        #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
+        let slider = volume_slider(
+            style,
+            volume as f32,
+            top as f32,
+            0.0,
+            self.held == Some(Slid::App(id)),
+            move |value, held| Shown::Sound(Message::Slide(Slid::App(id), f64::from(value), held)),
+        )
+        .least(APP_VOLUME, 0.0);
+        action_row(
+            style,
+            name.clone(),
+            "",
+            [gio_icon(app_icon, 32.0)],
+            [row([
+                slider,
+                mute_button(
+                    kind.mute_icon,
+                    *muted,
+                    Shown::Sound(Message::AppMute(id, !muted)),
+                ),
+                chooser.key("device"),
+            ])
+            .spacing(SUFFIX_SPACING)],
+            None,
+        )
+        .key(("app", id))
+    }
+
+    fn apps_dialog(&self, ui: &Ui, style: &Style) -> View<Shown> {
+        let mut groups = Vec::new();
+        for (kind, title) in [
+            (&OUTPUT, gettext("Playing")),
+            (&INPUT, gettext("Recording")),
+        ] {
+            let playing: Vec<Playing> = self.cached(kind.streams).unwrap_or_default();
+            if playing.is_empty() {
+                continue;
+            }
+            let devices = self.devices(kind);
+            let icons: Vec<gio::Icon> = playing
+                .iter()
+                .map(|(_, name, icon, app_id, ..)| self.app_icon(icon, app_id, name))
+                .collect();
+            let rows: Vec<View<Shown>> = playing
+                .iter()
+                .zip(&icons)
+                .map(|(playing, icon)| self.app_row(ui, style, kind, playing, icon, &devices))
+                .collect();
+            groups.push(
+                preferences_group(title, "", None, [boxed_list(style, false, None, rows)])
+                    .key(kind.streams),
+            );
+        }
+        let content = if groups.is_empty() {
+            overlay([column([
+                icon("audio-x-generic-symbolic", 128.0)
+                    .opacity(0.5)
+                    .align(Align::Center, Align::Center),
+                label(gettext("No Apps Playing or Recording"))
+                    .font(meridian_toolkit::TITLE_FONT)
+                    .wrap()
+                    .centred(),
+            ])
+            .spacing(24.0)
+            .align(Align::Center, Align::Center)])
+            .least(0.0, APPS_HEIGHT)
+        } else {
+            preferences_page(groups)
+                .least(0.0, APPS_HEIGHT)
+                .grows_to(APPS_HEIGHT)
+        };
+        dialog(
+            style,
+            gettext("Apps"),
+            APPS_WIDTH,
+            Shown::Sound(Message::Apps(false)),
+            content,
+        )
+    }
+
+    fn test_dialog(&self, style: &Style) -> View<Shown> {
+        let channels: Vec<String> = self.cached("Channels").unwrap_or_default();
+        let present: Vec<(&'static str, usize, usize)> = SPEAKERS
+            .iter()
+            .copied()
+            .filter(|(speaker, ..)| channels.iter().any(|channel| channel == speaker))
             .collect();
-        endpoint
-            .profile
-            .set_model(Some(&gtk::StringList::new(&descriptions)));
-        endpoint.profiles.replace(indices);
+        let used = |along: fn(&(&'static str, usize, usize)) -> usize| {
+            let mut used: Vec<usize> = present.iter().map(along).collect();
+            used.sort_unstable();
+            used.dedup();
+            used
+        };
+        let (columns, rows) = (used(|speaker| speaker.1), used(|speaker| speaker.2));
+        let lines = rows.iter().map(|&at_row| {
+            row(columns.iter().map(|&at_column| {
+                present
+                    .iter()
+                    .find(|(_, column, row)| (*column, *row) == (at_column, at_row))
+                    .map_or_else(empty, |&(speaker, ..)| {
+                        pill(style, speaker_name(speaker), Pill::Plain)
+                            .on_press(Shown::Sound(Message::TestChannel(speaker)))
+                            .key(speaker)
+                    })
+            }))
+            .homogeneous()
+            .spacing(12.0)
+            .key(at_row)
+        });
+        let content = column(lines).spacing(12.0).margin(Sides {
+            top: 12.0,
+            right: 24.0,
+            bottom: 24.0,
+            left: 24.0,
+        });
+        dialog(
+            style,
+            gettext("Test Speakers"),
+            TEST_WIDTH,
+            Shown::Sound(Message::Testing(false)),
+            content,
+        )
     }
-    let current: i32 = cached(proxy, kind.profile).unwrap_or(-1);
-    let index = endpoint
-        .profiles
-        .borrow()
-        .iter()
-        .position(|index| *index == current);
-    endpoint.profile.set_selected(position(index));
-    endpoint.profile.set_visible(profiles.len() > 1);
-    if !held(&endpoint.moved) {
-        endpoint
-            .volume
-            .set_value(cached(proxy, kind.volume).unwrap_or(0.0));
-    }
-    endpoint
-        .mute
-        .set_active(cached(proxy, kind.muted).unwrap_or(false));
 }
 
-fn device_label(devices: &[(String, String)], target: &str) -> String {
-    devices.iter().find(|(name, _)| name == target).map_or_else(
-        || gettext("Default"),
-        |(_, description)| description.clone(),
-    )
+impl Page for Sound {
+    fn update(&mut self, _: &Ui, message: &Shown) {
+        let message = match message {
+            Shown::Sound(message) => message,
+            Shown::Refresh => {
+                let owner = self
+                    .proxy
+                    .as_ref()
+                    .and_then(gio::prelude::DBusProxyExt::name_owner)
+                    .map(|owner| owner.to_string());
+                // A daemon started again has forgotten who watched.
+                if owner != self.owner {
+                    self.owner = owner;
+                    if self.owner.is_some() && self.shown {
+                        self.watch_levels(true);
+                    }
+                }
+                if let Some(alerts) = &self.alerts {
+                    let theme = alerts.string("theme-name").to_string();
+                    if theme != self.theme {
+                        self.theme = theme;
+                        self.preview();
+                    }
+                }
+                return;
+            }
+            Shown::Escape if self.testing => &Message::Testing(false),
+            Shown::Escape if self.apps => &Message::Apps(false),
+            _ => return,
+        };
+        match message {
+            Message::Proxy(proxy) => {
+                self.owner = proxy.name_owner().map(|owner| owner.to_string());
+                self.proxy = Some(proxy.clone());
+                if self.shown {
+                    self.watch_levels(true);
+                }
+            }
+            &Message::Levels(output, input) => {
+                if self.shown {
+                    self.levels = (output.clamp(0.0, 1.0), input.clamp(0.0, 1.0));
+                }
+            }
+            &Message::Device(output, at) => {
+                let kind = if output { &OUTPUT } else { &INPUT };
+                if let Some((name, _)) = self.devices(kind).get(at) {
+                    self.call(kind.set_default, (name.as_str(),).to_variant());
+                }
+            }
+            &Message::Profile(output, at) => {
+                let kind = if output { &OUTPUT } else { &INPUT };
+                let profiles: Vec<(i32, String)> = self.cached(kind.profiles).unwrap_or_default();
+                if let Some((index, _)) = profiles.get(at) {
+                    self.call(kind.set_profile, (*index,).to_variant());
+                }
+            }
+            &Message::Slide(slid, value, held) => {
+                self.moved.insert(slid, (value, Instant::now()));
+                self.held = held.then_some(slid);
+                match slid {
+                    Slid::Volume(output) => {
+                        let kind = if output { &OUTPUT } else { &INPUT };
+                        self.call(kind.set_volume, (value,).to_variant());
+                    }
+                    Slid::Balance => self.call("SetBalance", (value,).to_variant()),
+                    Slid::App(id) => self.call("SetStreamVolume", (id, value).to_variant()),
+                    Slid::Alert => {}
+                }
+            }
+            &Message::Mute(output, muted) => {
+                let kind = if output { &OUTPUT } else { &INPUT };
+                self.call(kind.set_muted, (muted,).to_variant());
+            }
+            &Message::AppMute(id, muted) => self.call("SetStreamMuted", (id, muted).to_variant()),
+            Message::AppTarget(id, name) => {
+                self.call("SetStreamTarget", (*id, name.as_str()).to_variant());
+            }
+            &Message::Testing(testing) => self.testing = testing,
+            Message::TestChannel(speaker) => self.call("TestChannel", (*speaker,).to_variant()),
+            &Message::Apps(apps) => self.apps = apps,
+            &Message::AlertVolume(volume, held) => {
+                self.held = held.then_some(Slid::Alert);
+                if let Some(sound) = &self.sound {
+                    write(sound, "alert-volume", &volume.to_variant());
+                }
+                self.preview();
+            }
+            Message::Preview => {
+                self.preview = None;
+                self.call("Play", (PREVIEW_SOUND,).to_variant());
+            }
+        }
+    }
+
+    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+        let mut groups: Vec<View<Shown>> = [&OUTPUT, &INPUT]
+            .into_iter()
+            .filter_map(|kind| self.endpoint(ui, style, kind))
+            .collect();
+        groups.extend(self.apps_group(style));
+        groups.extend(self.alerts_group(ui, style));
+        if let Some(sound) = &self.sound {
+            groups.push(
+                group(
+                    style,
+                    gettext("Volume Keys"),
+                    "",
+                    [spin(
+                        ui,
+                        style,
+                        sound,
+                        "volume-step",
+                        gettext("Volume Step"),
+                        gettext("Percent for each press of a volume key"),
+                        Steps::new(1.0, 25.0, 1.0),
+                    )],
+                )
+                .key("keys"),
+            );
+        }
+        preferences_page(groups)
+    }
+
+    fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+        if self.testing {
+            return Some(self.test_dialog(style));
+        }
+        self.apps.then(|| self.apps_dialog(ui, style))
+    }
+
+    fn showing(&mut self, shown: bool) {
+        if self.shown != shown {
+            self.shown = shown;
+            self.watch_levels(shown);
+        }
+    }
 }
 
-fn app_icon(icon: &str, app_id: &str, name: &str) -> gio::Icon {
-    let themed = gtk::gdk::Display::default()
-        .map(|display| gtk::IconTheme::for_display(&display))
-        .is_some_and(|theme| !icon.is_empty() && theme.has_icon(icon));
-    if themed {
+fn mute_button(name: &str, muted: bool, pressed: Shown) -> View<Shown> {
+    overlay([icon(name, 16.0)
+        .opacity(if muted { 1.0 } else { UNMUTED })
+        .align(Align::Center, Align::Center)])
+    .least(MUTE, MUTE)
+    .radius(8.0)
+    .hovered_fill(Paint::Current(0.07))
+    .pressed_fill(Paint::Current(0.16))
+    .tooltip(gettext("Mute"))
+    .on_press(pressed)
+    .key("mute")
+}
+
+fn text_button(text: String) -> View<Shown> {
+    overlay([label(text)
+        .font(meridian_toolkit::HEADING_FONT)
+        .align(Align::Center, Align::Center)
+        .margin(Sides {
+            left: 10.0,
+            right: 10.0,
+            ..Sides::default()
+        })])
+    .least(0.0, MUTE)
+    .radius(8.0)
+    .fill(Paint::Current(0.1))
+    .hovered_fill(Paint::Current(0.15))
+    .pressed_fill(Paint::Current(0.3))
+}
+
+fn find_app_icon(icon: &str, app_id: &str, name: &str) -> gio::Icon {
+    let theme = gio::SettingsSchemaSource::default()
+        .and_then(|source| source.lookup("org.gnome.desktop.interface", true))
+        .map(|_| {
+            gio::Settings::new("org.gnome.desktop.interface")
+                .string("icon-theme")
+                .to_string()
+        })
+        .unwrap_or_default();
+    if !icon.is_empty()
+        && meridian_icons::IconTheme::load(&theme)
+            .find(icon, 32, 1)
+            .is_some()
+    {
         return gio::ThemedIcon::new(icon).upcast();
     }
     let app_id = app_id.to_lowercase();
@@ -888,203 +1047,4 @@ fn app_icon(icon: &str, app_id: &str, name: &str) -> gio::Icon {
     by_app_id
         .or_else(|| named(&|entry| entry.name().eq_ignore_ascii_case(name)))
         .unwrap_or_else(|| gio::ThemedIcon::new("audio-x-generic-symbolic").upcast())
-}
-
-fn position(index: Option<usize>) -> u32 {
-    index
-        .and_then(|index| u32::try_from(index).ok())
-        .unwrap_or(gtk::INVALID_LIST_POSITION)
-}
-
-fn fill_devices(menu: &gio::Menu, devices: &[(String, String)]) {
-    let wanted: Vec<(String, &str)> = std::iter::once((gettext("Default"), ""))
-        .chain(
-            devices
-                .iter()
-                .map(|(name, description)| (description.clone(), name.as_str())),
-        )
-        .collect();
-    let listed: Vec<String> = (0..menu.n_items())
-        .filter_map(|index| {
-            menu.item_attribute_value(index, "label", None)?
-                .get::<String>()
-        })
-        .collect();
-    if wanted.iter().map(|(label, _)| label).eq(&listed) {
-        return;
-    }
-    menu.remove_all();
-    for (label, name) in wanted {
-        let item = gio::MenuItem::new(Some(&label), None);
-        item.set_action_and_target_value(Some("app-sound.target"), Some(&name.to_variant()));
-        menu.append_item(&item);
-    }
-}
-
-impl Meter {
-    fn hear(self: &Rc<Self>, level: f64) {
-        self.heard.set(level.clamp(0.0, 1.0));
-        if self.ticking.replace(true) {
-            return;
-        }
-        self.frame.set(0);
-        let meter = Rc::clone(self);
-        self.bar
-            .add_tick_callback(move |_, clock| meter.glide(clock));
-    }
-
-    fn glide(&self, clock: &gtk::gdk::FrameClock) -> glib::ControlFlow {
-        let now = clock.frame_time();
-        let last = self.frame.replace(now);
-        let seconds = if last == 0 {
-            0.0
-        } else {
-            (now - last) as f64 / 1e6
-        };
-        let (heard, shown) = (self.heard.get(), self.shown.get());
-        let pace = if heard > shown {
-            LEVEL_RISE
-        } else {
-            LEVEL_FALL
-        };
-        let shown = shown + (heard - shown) * (1.0 - (-seconds * 3.0 / pace).exp());
-        if heard <= 0.0 && shown < 1e-3 {
-            self.shown.set(0.0);
-            self.bar.set_value(0.0);
-            self.ticking.set(false);
-            return glib::ControlFlow::Break;
-        }
-        self.shown.set(shown);
-        let volume = self.volume.value();
-        self.bar.set_max_value(self.volume.adjustment().upper());
-        self.bar.set_value(if self.mute.is_active() {
-            0.0
-        } else if self.after_volume {
-            shown.min(volume)
-        } else {
-            shown * volume
-        });
-        glib::ControlFlow::Continue
-    }
-}
-
-fn louder_part(overlay: &gtk::Overlay, slider: &gtk::Scale) {
-    let part = gtk::Box::builder()
-        .css_classes(["louder-part"])
-        .can_target(false)
-        .visible(false)
-        .build();
-    overlay.add_overlay(&part);
-    part.insert_after(overlay, Some(slider));
-    let at = slider.clone();
-    overlay.connect_get_child_position(move |overlay, child| {
-        let (track, knob) = track_of(&at, overlay)?;
-        if child
-            .css_classes()
-            .iter()
-            .all(|class| class != "louder-part")
-        {
-            return Some(rectangle(
-                track.x(),
-                track.y(),
-                track.width(),
-                track.height(),
-            ));
-        }
-        let from = track.x() + track.width() / at.adjustment().upper() as f32;
-        // Up to the knob's edge, which it would cover past it.
-        let to = knob.map_or(from, |knob| knob.x());
-        Some(rectangle(
-            from,
-            track.y(),
-            (to - from).max(0.0),
-            track.height(),
-        ))
-    });
-    let follow = {
-        let (overlay, part, slider) = (overlay.clone(), part.clone(), slider.clone());
-        move || {
-            part.set_visible(slider.value() > 1.0);
-            overlay.queue_allocate();
-        }
-    };
-    let follow = Rc::new(follow);
-    let changed = Rc::clone(&follow);
-    slider.connect_value_changed(move |_| changed());
-    slider.adjustment().connect_upper_notify(move |_| follow());
-}
-
-fn track_of(
-    slider: &gtk::Scale,
-    overlay: &gtk::Overlay,
-) -> Option<(gtk::graphene::Rect, Option<gtk::graphene::Rect>)> {
-    let track = std::iter::successors(slider.first_child(), gtk::Widget::next_sibling)
-        .find(|child| child.css_name() == "trough")?;
-    let knob = std::iter::successors(track.first_child(), gtk::Widget::next_sibling)
-        .find(|child| child.css_name() == "slider")
-        .and_then(|knob| knob.compute_bounds(overlay));
-    Some((track.compute_bounds(overlay)?, knob))
-}
-
-fn rectangle(x: f32, y: f32, width: f32, height: f32) -> gtk::gdk::Rectangle {
-    gtk::gdk::Rectangle::new(
-        x.round() as i32,
-        y.round() as i32,
-        width.round() as i32,
-        height.round() as i32,
-    )
-}
-
-fn level(builder: &gtk::Builder, prefix: &str, output: bool) -> Rc<Meter> {
-    let bar: gtk::LevelBar = object(builder, &format!("{prefix}_level"));
-    let overlay = bar
-        .parent()
-        .and_downcast::<gtk::Overlay>()
-        .expect("a level in an overlay");
-    let slider = overlay
-        .child()
-        .and_downcast::<gtk::Scale>()
-        .expect("a slider under the level");
-    if output {
-        louder_part(&overlay, &slider);
-    } else {
-        let at = slider.clone();
-        overlay.connect_get_child_position(move |overlay, _| {
-            let (track, _) = track_of(&at, overlay)?;
-            Some(rectangle(
-                track.x(),
-                track.y(),
-                track.width(),
-                track.height(),
-            ))
-        });
-    }
-    // One color all along, as the slider over it has.
-    for offset in [
-        gtk::LEVEL_BAR_OFFSET_LOW,
-        gtk::LEVEL_BAR_OFFSET_HIGH,
-        gtk::LEVEL_BAR_OFFSET_FULL,
-    ] {
-        bar.remove_offset_value(Some(offset));
-    }
-    Rc::new(Meter {
-        bar,
-        volume: object(builder, &format!("{prefix}_volume")),
-        mute: object(builder, &format!("{prefix}_mute")),
-        // A sink's monitor carries what it plays before its volume, a
-        // source what it hears after.
-        after_volume: !output,
-        heard: Cell::new(0.0),
-        shown: Cell::new(0.0),
-        ticking: Cell::new(false),
-        frame: Cell::new(0),
-    })
-}
-
-fn held(moved: &Cell<Option<Instant>>) -> bool {
-    moved.get().is_some_and(|moved| moved.elapsed() < HELD)
-}
-
-fn cached<T: glib::variant::FromVariant>(proxy: &gio::DBusProxy, name: &str) -> Option<T> {
-    proxy.cached_property(name)?.get()
 }

@@ -7,112 +7,69 @@ use std::{
     rc::Rc,
 };
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::gettext;
+use meridian_toolkit::{
+    Align, Axis, Keysym, Paint, Sender, Sides, View, action_row, boxed_list, column, dialog,
+    expander_row, label, overlay, preferences_group, preferences_page, scroll, search_entry,
+    slider, style::Style,
+};
 use serde::Deserialize;
 
-use crate::rows::{builder, installed_settings, object, write};
+use crate::{
+    rows::{button_row, group, installed_settings, row_button, switch, write},
+    window::{Message as Shown, Page, Ui},
+};
 
 type Source = (String, String);
 
-struct Keyboard {
-    settings: gio::Settings,
-    page: gtk::Widget,
-    list: gtk::ListBox,
-    add: adw::ButtonRow,
-    layouts: HashMap<String, String>,
+const ADD_WIDTH: f32 = 420.0;
+const ADD_HEIGHT: f32 = 480.0;
+const LAYOUT: f32 = 44.0;
+const SCALE: f32 = 200.0;
+/// The milliseconds before a held key repeats, and between repeats.
+const DELAY: (f64, f64) = (100.0, 2000.0);
+const INTERVAL: (f64, f64) = (10.0, 110.0);
+const REPEAT: &str = "repeat-keys";
+
+type Edit = Rc<dyn Fn(&mut Vec<Source>)>;
+
+#[derive(Clone)]
+pub enum Message {
+    /// The sources changed by `change`, if there are still `shown` of them.
+    Change(usize, Edit),
+    Adding,
+    Search(String),
+    Add(String),
+    Close,
 }
 
-pub fn page() -> gtk::Widget {
-    let builder = builder("keyboard");
-    let page: gtk::Widget = object(&builder, "page");
-    let list: gtk::ListBox = object(&builder, "sources");
-    match installed_settings("org.gnome.desktop.input-sources") {
-        Some(settings) => {
-            let keyboard = Rc::new(Keyboard {
-                settings,
-                page: page.clone(),
-                list,
-                add: object(&builder, "add_source"),
-                layouts: known_layouts(),
-            });
-            let weak = Rc::downgrade(&keyboard);
-            keyboard
-                .settings
-                .connect_changed(Some("sources"), move |_, _| {
-                    if let Some(keyboard) = weak.upgrade() {
-                        keyboard.show_sources();
-                    }
-                });
-            keyboard.show_sources();
-            // The row keeps the rest for as long as the page is shown.
-            let keeper = Rc::clone(&keyboard);
-            keyboard
-                .add
-                .connect_activated(move |_| keeper.choose_source());
-        }
-        None => {
-            if let Some(group) = list.ancestor(adw::PreferencesGroup::static_type()) {
-                group.set_visible(false);
-            }
-        }
-    }
+struct Keyboard {
+    sources: Option<gio::Settings>,
+    keys: Option<gio::Settings>,
+    on_screen: Option<gio::Settings>,
+    behaviour: Option<gio::Settings>,
+    layouts: HashMap<String, String>,
+    adding: Option<String>,
+}
 
-    match installed_settings("org.gnome.desktop.peripherals.keyboard") {
-        Some(settings) => {
-            settings
-                .bind(
-                    "repeat",
-                    &object::<adw::ExpanderRow>(&builder, "repeat_keys"),
-                    "enable-expansion",
-                )
-                .build();
-            for (key, id) in [
-                ("delay", "repeat_delay"),
-                ("repeat-interval", "repeat_speed"),
-            ] {
-                settings
-                    .bind(
-                        key,
-                        &object::<gtk::Scale>(&builder, id).adjustment(),
-                        "value",
-                    )
-                    .build();
-            }
-        }
-        None => object::<gtk::Widget>(&builder, "typing_group").set_visible(false),
-    }
-
-    match installed_settings("org.meridian.keyboard") {
-        Some(settings) => settings
-            .bind(
-                "number-row",
-                &object::<adw::SwitchRow>(&builder, "number_row"),
-                "active",
-            )
-            .build(),
-        None => object::<gtk::Widget>(&builder, "on_screen_group").set_visible(false),
-    }
-    match installed_settings("org.meridian.behaviour") {
-        Some(settings) => settings
-            .bind(
-                "on-screen-keyboard-opens",
-                &object::<adw::SwitchRow>(&builder, "opens_row"),
-                "active",
-            )
-            .build(),
-        None => object::<gtk::Widget>(&builder, "opens_row").set_visible(false),
-    }
-    page
+pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
+    Box::new(Keyboard {
+        sources: installed_settings(sender, "org.gnome.desktop.input-sources"),
+        keys: installed_settings(sender, "org.gnome.desktop.peripherals.keyboard"),
+        on_screen: installed_settings(sender, "org.meridian.keyboard"),
+        behaviour: installed_settings(sender, "org.meridian.behaviour"),
+        layouts: known_layouts(),
+        adding: None,
+    })
 }
 
 impl Keyboard {
     fn sources(&self) -> Vec<Source> {
-        self.settings.get("sources")
-    }
-
-    fn set_sources(&self, sources: &[Source]) {
-        write(&self.settings, "sources", &sources.to_variant());
+        self.sources
+            .as_ref()
+            .map(|settings| settings.get("sources"))
+            .unwrap_or_default()
     }
 
     fn describe<'a>(&'a self, (kind, id): &'a Source) -> &'a str {
@@ -122,82 +79,9 @@ impl Keyboard {
         }
     }
 
-    fn show_sources(self: &Rc<Self>) {
-        let mut child = self.list.first_child();
-        while let Some(row) = child {
-            child = row.next_sibling();
-            if row != *self.add.upcast_ref::<gtk::Widget>() {
-                self.list.remove(&row);
-            }
-        }
-
-        let sources = self.sources();
-        if sources.is_empty() {
-            let row = adw::ActionRow::builder()
-                .title(gettext("System Default"))
-                .subtitle(gettext("The layout the session was started with"))
-                .build();
-            self.list.insert(&row, 0);
-            return;
-        }
-        for (index, source) in sources.iter().enumerate() {
-            let row = adw::ActionRow::builder()
-                .use_markup(false)
-                .title(self.describe(source))
-                .build();
-            if index > 0 {
-                row.add_suffix(&self.source_button(
-                    "go-up-symbolic",
-                    &gettext("Move Up"),
-                    move |sources| {
-                        sources.swap(index - 1, index);
-                    },
-                ));
-            }
-            row.add_suffix(&self.source_button(
-                "list-remove-symbolic",
-                &gettext("Remove"),
-                move |sources| {
-                    sources.remove(index);
-                },
-            ));
-            self.list
-                .insert(&row, i32::try_from(index).unwrap_or(i32::MAX));
-        }
-    }
-
-    fn source_button(
-        self: &Rc<Self>,
-        icon: &str,
-        tooltip: &str,
-        change: impl Fn(&mut Vec<Source>) + 'static,
-    ) -> gtk::Button {
-        let button = gtk::Button::builder()
-            .icon_name(icon)
-            .tooltip_text(tooltip)
-            .valign(gtk::Align::Center)
-            .css_classes(["flat"])
-            .build();
-        let (weak, shown) = (Rc::downgrade(self), self.sources().len());
-        button.connect_clicked(move |_| {
-            if let Some(keyboard) = weak.upgrade() {
-                let mut sources = keyboard.sources();
-                if sources.len() == shown {
-                    change(&mut sources);
-                    keyboard.set_sources(&sources);
-                }
-            }
-        });
-        button
-    }
-
-    fn choose_source(self: &Rc<Self>) {
-        let builder = builder("add-source");
-        let dialog: adw::Dialog = object(&builder, "dialog");
-        let search: gtk::SearchEntry = object(&builder, "search");
-        let view: gtk::ListView = object(&builder, "layouts");
-
+    fn offered(&self, search: &str) -> Vec<(&str, &str)> {
         let current = self.sources();
+        let searched = search.trim().to_lowercase();
         let mut offered: Vec<(&str, &str)> = self
             .layouts
             .iter()
@@ -206,92 +90,277 @@ impl Keyboard {
                     .iter()
                     .any(|(kind, known)| kind == "xkb" && known == *id)
             })
+            .filter(|(_, description)| description.to_lowercase().contains(&searched))
             .map(|(id, description)| (description.as_str(), id.as_str()))
             .collect();
         offered.sort_unstable();
-        let ids = gtk::StringList::new(&offered.iter().map(|(_, id)| *id).collect::<Vec<_>>());
-
-        let describe = {
-            let keyboard = Rc::downgrade(self);
-            move |item: &glib::Object| -> String {
-                let id = item
-                    .downcast_ref::<gtk::StringObject>()
-                    .map(gtk::StringObject::string)
-                    .unwrap_or_default();
-                keyboard
-                    .upgrade()
-                    .and_then(|keyboard| keyboard.layouts.get(id.as_str()).cloned())
-                    .unwrap_or_else(|| id.into())
-            }
-        };
-        let filter = gtk::CustomFilter::new({
-            let (search, describe) = (search.downgrade(), describe.clone());
-            move |item| {
-                let text = search
-                    .upgrade()
-                    .map(|search| search.text().to_lowercase())
-                    .unwrap_or_default();
-                describe(item).to_lowercase().contains(&text)
-            }
-        });
-        // Every keystroke rather than a pause after them, so that Enter right
-        // after typing takes the first match of all that was typed.
-        search.connect_changed({
-            let filter = filter.downgrade();
-            move |_| {
-                if let Some(filter) = filter.upgrade() {
-                    filter.changed(gtk::FilterChange::Different);
-                }
-            }
-        });
-        let shown = gtk::FilterListModel::new(Some(ids), Some(filter));
-
-        let factory = gtk::SignalListItemFactory::new();
-        factory.connect_setup(|_, item| {
-            let label = gtk::Label::builder()
-                .xalign(0.0)
-                .ellipsize(gtk::pango::EllipsizeMode::End)
-                .build();
-            item.downcast_ref::<gtk::ListItem>()
-                .expect("a list item")
-                .set_child(Some(&label));
-        });
-        factory.connect_bind(move |_, item| {
-            let item = item.downcast_ref::<gtk::ListItem>().expect("a list item");
-            if let (Some(label), Some(layout)) =
-                (item.child().and_downcast::<gtk::Label>(), item.item())
-            {
-                label.set_text(&describe(&layout));
-            }
-        });
-        view.set_model(Some(&gtk::NoSelection::new(Some(shown.clone()))));
-        view.set_factory(Some(&factory));
-
-        let add = {
-            let (keyboard, dialog) = (Rc::downgrade(self), dialog.downgrade());
-            move |position: u32| {
-                let id = shown
-                    .item(position)
-                    .and_downcast::<gtk::StringObject>()
-                    .map(|id| id.string());
-                if let (Some(id), Some(keyboard), Some(dialog)) =
-                    (id, keyboard.upgrade(), dialog.upgrade())
-                {
-                    let mut sources = keyboard.sources();
-                    sources.push(("xkb".to_owned(), id.into()));
-                    keyboard.set_sources(&sources);
-                    dialog.close();
-                }
-            }
-        };
-        let activate = add.clone();
-        view.connect_activate(move |_, position| activate(position));
-        // Enter in the search takes the first match.
-        search.connect_activate(move |_| add(0));
-
-        dialog.present(Some(&self.page));
-        search.grab_focus();
+        offered
     }
+
+    fn sources_group(&self, style: &Style) -> View<Shown> {
+        let sources = self.sources();
+        let shown = sources.len();
+        let change = |change: Edit| Shown::Keyboard(Message::Change(shown, change));
+        let mut rows: Vec<View<Shown>> = if sources.is_empty() {
+            vec![
+                action_row(
+                    style,
+                    gettext("System Default"),
+                    gettext("The layout the session was started with"),
+                    [],
+                    [],
+                    None,
+                )
+                .key("default"),
+            ]
+        } else {
+            sources
+                .iter()
+                .enumerate()
+                .map(|(index, source)| {
+                    let mut suffixes = Vec::new();
+                    if index > 0 {
+                        suffixes.push(row_button(
+                            "go-up-symbolic",
+                            &gettext("Move Up"),
+                            change(Rc::new(move |sources| sources.swap(index - 1, index))),
+                        ));
+                    }
+                    suffixes.push(row_button(
+                        "list-remove-symbolic",
+                        &gettext("Remove"),
+                        change(Rc::new(move |sources| {
+                            sources.remove(index);
+                        })),
+                    ));
+                    action_row(style, self.describe(source), "", [], suffixes, None)
+                        .key(source.clone())
+                })
+                .collect()
+        };
+        rows.push(
+            button_row(
+                style,
+                Some("list-add-symbolic"),
+                gettext("Add Input Source…"),
+                Shown::Keyboard(Message::Adding),
+            )
+            .key("add"),
+        );
+        preferences_group(
+            gettext("Input Sources"),
+            gettext(
+                "The first one is where every session starts. Super+Space moves to the next, \
+                 Shift+Super+Space back.",
+            ),
+            None,
+            [boxed_list(style, false, None, rows)],
+        )
+        .key("sources")
+    }
+
+    fn typing_group(ui: &Ui, style: &Style, keys: &gio::Settings) -> View<Shown> {
+        let repeat = keys.boolean("repeat");
+        let expanded = ui.is_expanded(REPEAT);
+        let enable = if repeat {
+            Shown::Write(keys.clone(), "repeat", false.to_variant())
+        } else {
+            Shown::Both(Rc::from([
+                Shown::Write(keys.clone(), "repeat", true.to_variant()),
+                Shown::Expand(REPEAT.to_owned(), true),
+            ]))
+        };
+        let row = expander_row(
+            style,
+            gettext("Repeat Keys"),
+            gettext("A held key types again and again"),
+            [],
+            expanded,
+            Shown::Expand(REPEAT.to_owned(), !expanded),
+            Some((repeat, enable)),
+            [
+                milliseconds(ui, style, keys, "delay", gettext("Delay"), DELAY, false),
+                // The key holds the time between repeats; faster is to the
+                // right.
+                milliseconds(
+                    ui,
+                    style,
+                    keys,
+                    "repeat-interval",
+                    gettext("Speed"),
+                    INTERVAL,
+                    true,
+                ),
+            ],
+        )
+        .key(REPEAT);
+        preferences_group(
+            gettext("Typing"),
+            "",
+            None,
+            [boxed_list(style, false, None, [row])],
+        )
+        .key("typing")
+    }
+}
+
+impl Page for Keyboard {
+    fn update(&mut self, _: &Ui, message: &Shown) {
+        let message = match message {
+            Shown::Keyboard(message) => message,
+            Shown::Escape => &Message::Close,
+            _ => return,
+        };
+        match message {
+            Message::Change(shown, change) => {
+                // Read again, as it may have changed since it was shown.
+                let mut sources = self.sources();
+                if let Some(settings) = &self.sources
+                    && sources.len() == *shown
+                {
+                    change(&mut sources);
+                    write(settings, "sources", &sources.to_variant());
+                }
+            }
+            Message::Adding => self.adding = Some(String::new()),
+            Message::Search(text) => {
+                if let Some(search) = &mut self.adding {
+                    search.clone_from(text);
+                }
+            }
+            Message::Add(id) => {
+                if let Some(settings) = &self.sources {
+                    let mut sources = self.sources();
+                    sources.push(("xkb".to_owned(), id.clone()));
+                    write(settings, "sources", &sources.to_variant());
+                }
+                self.adding = None;
+            }
+            Message::Close => self.adding = None,
+        }
+    }
+
+    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+        let mut groups = Vec::new();
+        if self.sources.is_some() {
+            groups.push(self.sources_group(style));
+        }
+        if let Some(keys) = &self.keys {
+            groups.push(Self::typing_group(ui, style, keys));
+        }
+        let mut on_screen = Vec::new();
+        if let Some(behaviour) = &self.behaviour {
+            on_screen.push(switch(
+                style,
+                behaviour,
+                "on-screen-keyboard-opens",
+                gettext("Open Automatically"),
+                gettext("Comes up when a text field is touched"),
+            ));
+        }
+        if let Some(keyboard) = &self.on_screen {
+            on_screen.push(switch(
+                style,
+                keyboard,
+                "number-row",
+                gettext("Number Row"),
+                gettext(
+                    "Digits over the letters. Without it, a long press on the top row of \
+                     letters types them",
+                ),
+            ));
+        }
+        if !on_screen.is_empty() {
+            groups
+                .push(group(style, gettext("On-Screen Keyboard"), "", on_screen).key("on-screen"));
+        }
+        preferences_page(groups)
+    }
+
+    fn dialog(&self, _: &Ui, style: &Style) -> Option<View<Shown>> {
+        let search = self.adding.as_ref()?;
+        let offered = self.offered(search);
+        let first = offered.first().map(|(_, id)| (*id).to_owned());
+        let list = column(offered.into_iter().map(|(description, id)| {
+            overlay([label(description)
+                .ellipsize()
+                .align(Align::Start, Align::Center)
+                .margin(Sides {
+                    left: 12.0,
+                    right: 12.0,
+                    ..Sides::default()
+                })])
+            .least(0.0, LAYOUT)
+            .radius(8.0)
+            .hovered_fill(Paint::Current(0.05))
+            .pressed_fill(Paint::Current(0.1))
+            .on_press(Shown::Keyboard(Message::Add(id.to_owned())))
+            .key(id.to_owned())
+        }))
+        .arrows();
+        let content = column([
+            search_entry(search, gettext("Search layouts"), |text| {
+                Shown::Keyboard(Message::Search(text))
+            })
+            .key("search"),
+            scroll(Axis::Down, list).expand(true, true).key("list"),
+        ])
+        .spacing(6.0)
+        .margin(Sides::all(6.0))
+        .least(0.0, ADD_HEIGHT)
+        // Enter takes the first match of all that was typed.
+        .on_key(move |keystroke| {
+            let entered =
+                keystroke.pressed && matches!(keystroke.keysym, Keysym::Return | Keysym::KP_Enter);
+            entered
+                .then(|| first.clone())
+                .flatten()
+                .map(|id| Shown::Keyboard(Message::Add(id)))
+        });
+        Some(dialog(
+            style,
+            gettext("Add Input Source"),
+            ADD_WIDTH,
+            Shown::Keyboard(Message::Close),
+            content,
+        ))
+    }
+}
+
+fn milliseconds(
+    ui: &Ui,
+    style: &Style,
+    settings: &gio::Settings,
+    key: &'static str,
+    title: String,
+    (lower, upper): (f64, f64),
+    inverted: bool,
+) -> View<Shown> {
+    let share = (f64::from(settings.uint(key)) - lower) / (upper - lower);
+    let share = if inverted { 1.0 - share } else { share };
+    #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
+    let share = share.clamp(0.0, 1.0) as f32;
+    let written = settings.clone();
+    action_row(
+        style,
+        title,
+        "",
+        [],
+        [slider(style, share, ui.is_held(key), move |share, held| {
+            let share = f64::from(share);
+            let share = if inverted { 1.0 - share } else { share };
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "milliseconds within the slider's range"
+            )]
+            let value = (lower + share * (upper - lower)).round() as u32;
+            Shown::Slide(written.clone(), key, value.to_variant(), held)
+        })
+        .least(SCALE, 0.0)],
+        None,
+    )
+    .key(key)
 }
 
 #[derive(Deserialize)]

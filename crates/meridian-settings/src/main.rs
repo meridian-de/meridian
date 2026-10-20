@@ -8,6 +8,7 @@ mod autostart;
 mod behaviour;
 mod bluetooth;
 mod bus;
+mod chooser;
 mod connection_details;
 mod control_center;
 mod cursors;
@@ -23,6 +24,7 @@ mod mouse;
 mod multitasking;
 mod network;
 mod notifications;
+mod panel;
 mod passwords;
 mod power;
 mod privacy;
@@ -34,36 +36,34 @@ mod shortcuts;
 mod sound;
 mod tailscale;
 mod themes;
-mod topbar;
 mod virtual_networks;
 mod wallpapers;
 mod wifi;
 mod window;
 mod window_rules;
 
-use adw::prelude::*;
+use std::{cell::RefCell, rc::Rc};
+
+use gio::prelude::*;
+use meridian_toolkit::{App, Display, Sender};
+
+use crate::window::{Message, Settings};
 
 fn main() -> glib::ExitCode {
     log();
     meridian_i18n::init();
-    gio::resources_register_include!("settings.gresource").expect("the resources are built in");
-    let application = adw::Application::builder()
+    let application = gio::Application::builder()
         .application_id("org.meridian.Settings")
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
-    application.connect_startup(|_| {
-        // Libadwaita keeps to its own accents; this one lives as long as
-        // the app.
-        if let Some(display) = gtk::gdk::Display::default() {
-            std::mem::forget(meridian_accent::Style::follow(&display));
-        }
-    });
-    application.connect_activate(|application| {
-        present(application);
+    let shown: Rc<RefCell<Option<Shown>>> = Rc::default();
+    let presented = Rc::clone(&shown);
+    application.connect_activate(move |application| {
+        present(application, &presented);
     });
     // `meridian-settings displays` opens at Displays, in the window open
     // already if there is one. `--set-wallpaper` opens nothing.
-    application.connect_command_line(|application, command_line| {
+    application.connect_command_line(move |application, command_line| {
         let arguments = command_line.arguments();
         if arguments
             .get(1)
@@ -75,13 +75,12 @@ fn main() -> glib::ExitCode {
             };
             return set_wallpaper(command_line, &command_line.create_file_for_arg(picture));
         }
-        let window = present(application);
-        if let Some(page) = command_line.arguments().get(1) {
-            let page = page.to_string_lossy();
-            WidgetExt::activate_action(&window, "win.show-page", Some(&page.to_variant()))
-                .unwrap_or_else(|error| {
-                    tracing::warn!("no page {page}: {error}");
-                });
+        let Some(sender) = present(application, &shown) else {
+            command_line.printerr_literal("the settings cannot show their window\n");
+            return glib::ExitCode::FAILURE;
+        };
+        if let Some(page) = arguments.get(1) {
+            sender.send(Message::Show(page.to_string_lossy().into_owned()));
         }
         glib::ExitCode::SUCCESS
     });
@@ -92,10 +91,14 @@ fn set_wallpaper(
     command_line: &gio::ApplicationCommandLine,
     picture: &gio::File,
 ) -> glib::ExitCode {
-    let Some(settings) = rows::installed_settings("org.gnome.desktop.background") else {
+    const BACKGROUND: &str = "org.gnome.desktop.background";
+    if gio::SettingsSchemaSource::default()
+        .and_then(|source| source.lookup(BACKGROUND, true))
+        .is_none()
+    {
         command_line.printerr_literal("no background settings are installed\n");
         return glib::ExitCode::FAILURE;
-    };
+    }
     let kept = picture
         .path()
         .ok_or_else(|| std::io::Error::other("not a local file"))
@@ -103,7 +106,7 @@ fn set_wallpaper(
     match kept {
         Ok(copy) => {
             let uri = gio::File::for_path(copy).uri();
-            wallpapers::set(&settings, &uri, &uri);
+            wallpapers::set(&gio::Settings::new(BACKGROUND), &uri, &uri);
             gio::Settings::sync();
             glib::ExitCode::SUCCESS
         }
@@ -117,6 +120,42 @@ fn set_wallpaper(
     }
 }
 
+struct Shown {
+    _display: Display,
+    app: App<Settings>,
+}
+
+fn present(
+    application: &gio::Application,
+    shown: &Rc<RefCell<Option<Shown>>>,
+) -> Option<Sender<Message>> {
+    if let Some(shown) = shown.borrow().as_ref() {
+        let sender = shown.app.sender();
+        sender.send(Message::Present);
+        return Some(sender);
+    }
+    let display = match Display::connect() {
+        Ok(display) => display,
+        Err(error) => {
+            tracing::warn!("the settings cannot show their window: {error}");
+            return None;
+        }
+    };
+    let held = application.hold();
+    let app = App::new(&display, |sender| {
+        Settings::new(sender, held, display.clone())
+    });
+    let sender = app.sender();
+    sender.send(Message::Outputs(display.outputs().into()));
+    let told = sender.clone();
+    display.on_outputs(move |outputs| told.send(Message::Outputs(outputs.into())));
+    shown.replace(Some(Shown {
+        _display: display,
+        app,
+    }));
+    Some(sender)
+}
+
 fn log() {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -127,12 +166,4 @@ fn log() {
         .with_writer(std::io::stderr)
         .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
         .init();
-}
-
-fn present(application: &adw::Application) -> gtk::Window {
-    let window = application
-        .active_window()
-        .unwrap_or_else(|| window::new(application).upcast());
-    window.present();
-    window
 }

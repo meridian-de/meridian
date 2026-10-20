@@ -6,15 +6,23 @@
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::gettext;
+use meridian_toolkit::{
+    Align, Sender, View, action_row, boxed_list, icon, preferences_group, preferences_page, row,
+    style::Style, switch,
+};
 
 use crate::{
+    applets::flat_button,
     bus::{self, Properties, get, object_path, path_of, paths_of},
-    connection_details::{self, InUse},
-    proxy,
-    rows::{builder, object},
-    tailscale, virtual_networks,
+    chooser,
+    connection_details::{self, Details, InUse},
+    proxy::Proxy,
+    rows::{SUFFIX_SPACING, row_button},
+    tailscale::Tailscale,
+    virtual_networks::VirtualNetworks,
+    window::{Asked, Message as Shown, Page, Ui},
 };
 
 pub const SERVICE: &str = "org.freedesktop.NetworkManager";
@@ -142,20 +150,20 @@ pub struct Nm {
 }
 
 impl Nm {
-    /// Follows `NetworkManager`; `shown` runs after every read.
-    pub fn follow(shown: impl Fn() + 'static) -> Rc<Self> {
+    /// Follows `NetworkManager`, the window drawn again after every read.
+    pub fn follow(sender: &Sender<Shown>) -> Rc<Self> {
         let nm = Rc::new(Self {
             connection: RefCell::default(),
             snapshot: RefCell::default(),
         });
-        let (weak, shown) = (Rc::downgrade(&nm), Rc::new(shown));
+        let (weak, sender) = (Rc::downgrade(&nm), sender.clone());
         bus::follow(SERVICE, move |connection, running| {
             let Some(nm) = weak.upgrade() else {
                 return;
             };
             nm.connection.replace(Some(connection.clone()));
-            let (connection, weak, shown) =
-                (connection.clone(), Rc::downgrade(&nm), Rc::clone(&shown));
+            let (connection, weak, sender) =
+                (connection.clone(), Rc::downgrade(&nm), sender.clone());
             glib::spawn_future_local(async move {
                 let snapshot = if running {
                     snapshot(&connection).await
@@ -164,7 +172,7 @@ impl Nm {
                 };
                 if let Some(nm) = weak.upgrade() {
                     nm.snapshot.replace(snapshot);
-                    shown();
+                    sender.send(Shown::Refresh);
                 }
             });
         });
@@ -194,175 +202,232 @@ impl Nm {
     }
 }
 
-struct Network {
-    nm: Rc<Nm>,
-    links_group: adw::PreferencesGroup,
-    links: gtk::ListBox,
-    vpn_group: adw::PreferencesGroup,
-    vpn_import: gtk::Button,
-    vpns: gtk::ListBox,
+#[derive(Clone)]
+pub enum Message {
+    /// A link brought up, or taken down, by its device.
+    Link(String, bool),
+    /// A VPN brought up by its saved connection, or taken down by its
+    /// active one.
+    Vpn(String, Option<String>),
+    Import,
+    /// Importing a VPN failed, telling this.
+    NotImported(String),
+    Tailscale(crate::tailscale::Message),
+    Proxy(crate::proxy::Message),
+    VirtualNetworks(crate::virtual_networks::Message),
 }
 
-pub fn page() -> gtk::Widget {
-    let builder = builder("network");
-    let network = Rc::new_cyclic(|weak: &std::rc::Weak<Network>| {
-        let weak = weak.clone();
-        Network {
-            nm: Nm::follow(move || {
-                if let Some(network) = weak.upgrade() {
-                    network.show();
-                }
-            }),
-            links_group: object(&builder, "links_group"),
-            links: object(&builder, "links"),
-            vpn_group: object(&builder, "vpn_group"),
-            vpn_import: object(&builder, "vpn_import"),
-            vpns: object(&builder, "vpns"),
+struct Network {
+    sender: Sender<Shown>,
+    nm: Rc<Nm>,
+    imports: bool,
+    details: Option<Details>,
+    shown: bool,
+    tailscale: Tailscale,
+    proxy: Option<Proxy>,
+    virtual_networks: VirtualNetworks,
+}
+
+pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
+    Box::new(Network {
+        sender: sender.clone(),
+        nm: Nm::follow(sender),
+        imports: glib::find_program_in_path("nmcli").is_some(),
+        details: None,
+        shown: false,
+        tailscale: Tailscale::follow(sender),
+        proxy: Proxy::follow(sender),
+        virtual_networks: VirtualNetworks::default(),
+    })
+}
+
+impl Page for Network {
+    fn update(&mut self, ui: &Ui, message: &Shown) {
+        match message {
+            Shown::Network(message) => self.network(message),
+            _ => Details::told(
+                &mut self.details,
+                self.shown,
+                &self.nm,
+                ui,
+                &self.sender,
+                message,
+            ),
         }
-    });
-    // Importing is nmcli's, whose plugins know the files.
-    network
-        .vpn_import
-        .set_visible(glib::find_program_in_path("nmcli").is_some());
-    network.vpn_import.connect_clicked(import_vpn);
-    tailscale::follow(&builder);
-    let page: gtk::Widget = object(&builder, "page");
-    virtual_networks::follow(&builder, &page);
-    proxy::follow(&builder);
-    // The page keeps what it shows for as long as it is there, which is as
-    // long as Settings runs.
-    page.connect_destroy(move |_| {
-        let _ = &network;
-    });
-    page
+    }
+
+    fn showing(&mut self, shown: bool) {
+        self.shown = shown;
+        if shown {
+            self.virtual_networks.read(&self.sender);
+        }
+    }
+
+    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+        let snapshot = self.nm.snapshot.borrow();
+        let mut groups = Vec::new();
+        if !snapshot.links.is_empty() {
+            groups.push(
+                preferences_group(
+                    "",
+                    "",
+                    None,
+                    [boxed_list(
+                        style,
+                        false,
+                        None,
+                        snapshot.links.iter().map(|link| link_row(style, link)),
+                    )],
+                )
+                .key("links"),
+            );
+        }
+        if !snapshot.vpns.is_empty() || self.imports {
+            let import = self.imports.then(|| {
+                flat_button(
+                    None,
+                    Some(gettext("Import…")),
+                    &gettext("A WireGuard or OpenVPN configuration"),
+                    Shown::Network(Message::Import),
+                )
+                .key("import")
+            });
+            groups.push(
+                preferences_group(
+                    gettext("VPN"),
+                    "",
+                    import,
+                    (!snapshot.vpns.is_empty()).then(|| {
+                        boxed_list(
+                            style,
+                            false,
+                            None,
+                            snapshot.vpns.iter().map(|vpn| vpn_row(style, vpn)),
+                        )
+                    }),
+                )
+                .key("vpn"),
+            );
+        }
+        groups.extend(self.tailscale.group(ui, style));
+        groups.extend(self.proxy.as_ref().map(|proxy| proxy.group(ui, style)));
+        groups.extend(self.virtual_networks.group(ui, style));
+        preferences_page(groups)
+    }
+
+    fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+        self.details.as_ref()?.view(ui, style)
+    }
 }
 
 impl Network {
-    fn show(self: &Rc<Self>) {
-        let snapshot = self.nm.snapshot.borrow();
-        self.links.remove_all();
-        for link in &snapshot.links {
-            self.links.append(&self.link_row(link));
-        }
-        self.links_group.set_visible(!snapshot.links.is_empty());
-        self.vpns.remove_all();
-        for vpn in &snapshot.vpns {
-            self.vpns.append(&self.vpn_row(vpn));
-        }
-        self.vpns.set_visible(!snapshot.vpns.is_empty());
-        self.vpn_group
-            .set_visible(!snapshot.vpns.is_empty() || self.vpn_import.is_visible());
-    }
-
-    fn vpn_row(self: &Rc<Self>, vpn: &Vpn) -> adw::ActionRow {
-        let on = vpn.active.is_some();
-        let switch = gtk::Switch::builder()
-            .active(on)
-            .valign(gtk::Align::Center)
-            .build();
-        let row = adw::ActionRow::builder()
-            .title(glib::markup_escape_text(&vpn.name))
-            .activatable_widget(&switch)
-            .build();
-        row.add_prefix(&gtk::Image::from_icon_name("network-vpn-symbolic"));
-        let in_use = (vpn.active.clone()).map(|active| InUse::Vpn { active });
-        row.add_suffix(&self.details_button(&vpn.path, &vpn.name, in_use));
-        row.add_suffix(&switch);
-        let (weak, turned) = (Rc::downgrade(self), vpn.clone());
-        switch.connect_active_notify(move |switch| {
-            let Some(network) = weak.upgrade() else {
-                return;
-            };
-            match (&turned.active, switch.is_active()) {
-                (None, true) => network.nm.call(
-                    PATH,
-                    MANAGER,
-                    "ActivateConnection",
-                    Some(
-                        (
-                            object_path(&turned.path),
-                            object_path("/"),
-                            object_path("/"),
-                        )
-                            .to_variant(),
-                    ),
-                ),
-                (Some(active), false) => network.nm.call(
-                    PATH,
-                    MANAGER,
-                    "DeactivateConnection",
-                    Some((object_path(active),).to_variant()),
-                ),
-                _ => {}
+    fn network(&mut self, message: &Message) {
+        match message {
+            Message::Link(device, on) => self.set_link_on(device, *on),
+            Message::Vpn(saved, None) => self.nm.call(
+                PATH,
+                MANAGER,
+                "ActivateConnection",
+                Some((object_path(saved), object_path("/"), object_path("/")).to_variant()),
+            ),
+            Message::Vpn(_, Some(active)) => self.nm.call(
+                PATH,
+                MANAGER,
+                "DeactivateConnection",
+                Some((object_path(active),).to_variant()),
+            ),
+            Message::Import => import_vpn(&self.sender),
+            Message::NotImported(told) => {
+                self.sender.send(Shown::Ask(Rc::new(Asked::failure(
+                    gettext("The VPN Was Not Imported"),
+                    told.trim(),
+                ))));
             }
-        });
-        row
-    }
-
-    fn details_button(
-        self: &Rc<Self>,
-        path: &str,
-        title: &str,
-        in_use: Option<InUse>,
-    ) -> gtk::Button {
-        let button = gtk::Button::builder()
-            .icon_name("view-more-symbolic")
-            .tooltip_text(gettext("Details"))
-            .valign(gtk::Align::Center)
-            .css_classes(["flat"])
-            .build();
-        let (weak, path, title) = (Rc::downgrade(self), path.to_owned(), title.to_owned());
-        button.connect_clicked(move |button| {
-            if let Some(network) = weak.upgrade() {
-                connection_details::show(&network.nm, &path, &title, in_use.clone(), button);
+            Message::Tailscale(message) => self.tailscale.update(&self.sender, message),
+            Message::Proxy(message) => {
+                if let Some(proxy) = &self.proxy {
+                    proxy.update(message);
+                }
             }
-        });
-        button
-    }
-
-    fn link_row(self: &Rc<Self>, link: &Link) -> adw::ActionRow {
-        let switch = gtk::Switch::builder()
-            .active(link.on())
-            .valign(gtk::Align::Center)
-            // A port with no cable in it has nothing to bring up.
-            .sensitive(link.on() || link.state > UNAVAILABLE)
-            .build();
-        let row = adw::ActionRow::builder()
-            .title(glib::markup_escape_text(&link.title()))
-            .subtitle(glib::markup_escape_text(&link.status()))
-            .activatable_widget(&switch)
-            .build();
-        row.add_prefix(&gtk::Image::from_icon_name(link.icon()));
-        if let Some(saved) = &link.saved {
-            let in_use = InUse::Device {
-                device: link.path.clone(),
-            };
-            row.add_suffix(&self.details_button(saved, &link.title(), Some(in_use)));
+            Message::VirtualNetworks(message) => self.virtual_networks.update(message),
         }
-        row.add_suffix(&switch);
-        let (weak, link) = (Rc::downgrade(self), link.clone());
-        switch.connect_active_notify(move |switch| {
-            if let Some(network) = weak.upgrade()
-                && switch.is_active() != link.on()
-            {
-                network.set_link_on(&link, switch.is_active());
-            }
-        });
-        row
     }
 
-    fn set_link_on(&self, link: &Link, on: bool) {
+    fn set_link_on(&self, device: &str, on: bool) {
         if on {
             self.nm.call(
                 PATH,
                 MANAGER,
                 "ActivateConnection",
-                Some((object_path("/"), object_path(&link.path), object_path("/")).to_variant()),
+                Some((object_path("/"), object_path(device), object_path("/")).to_variant()),
             );
         } else {
-            self.nm.call(&link.path, DEVICE, "Disconnect", None);
+            self.nm.call(device, DEVICE, "Disconnect", None);
         }
     }
+}
+
+/// A button that shows the details of the connection saved at `path`.
+pub fn details_button(path: &str, title: &str, in_use: Option<InUse>) -> View<Shown> {
+    row_button(
+        "view-more-symbolic",
+        &gettext("Details"),
+        Shown::Details(connection_details::Message::Open(
+            path.to_owned(),
+            title.to_owned(),
+            in_use,
+        )),
+    )
+    .key("details")
+}
+
+fn link_row(style: &Style, link: &Link) -> View<Shown> {
+    // A port with no cable in it has nothing to bring up.
+    let sensitive = link.on() || link.state > UNAVAILABLE;
+    let mut suffixes = Vec::new();
+    if let Some(saved) = &link.saved {
+        let in_use = InUse::Device {
+            device: link.path.clone(),
+        };
+        suffixes.push(details_button(saved, &link.title(), Some(in_use)));
+    }
+    suffixes.push(
+        switch(style, link.on())
+            .sensitive(sensitive)
+            .align(Align::Center, Align::Center)
+            .key("switch"),
+    );
+    action_row(
+        style,
+        link.title(),
+        link.status(),
+        [icon(link.icon(), 16.0)],
+        [row(suffixes).spacing(SUFFIX_SPACING)],
+        sensitive.then(|| Shown::Network(Message::Link(link.path.clone(), !link.on()))),
+    )
+    .key(link.path.clone())
+}
+
+fn vpn_row(style: &Style, vpn: &Vpn) -> View<Shown> {
+    let in_use = (vpn.active.clone()).map(|active| InUse::Vpn { active });
+    action_row(
+        style,
+        vpn.name.clone(),
+        "",
+        [icon("network-vpn-symbolic", 16.0)],
+        [row([
+            details_button(&vpn.path, &vpn.name, in_use),
+            switch(style, vpn.active.is_some())
+                .align(Align::Center, Align::Center)
+                .key("switch"),
+        ])
+        .spacing(SUFFIX_SPACING)],
+        Some(Shown::Network(Message::Vpn(
+            vpn.path.clone(),
+            vpn.active.clone(),
+        ))),
+    )
+    .key(vpn.path.clone())
 }
 
 pub fn signal_icon(strength: u8) -> &'static str {
@@ -467,26 +532,25 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
     snapshot
 }
 
-fn import_vpn(button: &gtk::Button) {
-    let filter = gtk::FileFilter::new();
-    filter.set_name(Some(&gettext("VPN Configurations")));
-    for pattern in ["*.conf", "*.ovpn"] {
-        filter.add_pattern(pattern);
-    }
-    let filters = gio::ListStore::new::<gtk::FileFilter>();
-    filters.append(&filter);
-    let dialog = gtk::FileDialog::builder()
-        .title(gettext("Import a VPN"))
-        .filters(&filters)
-        .build();
-    let window = button.root().and_downcast::<gtk::Window>();
-    let button = button.clone();
+fn import_vpn(sender: &Sender<Shown>) {
+    let sender = sender.clone();
     glib::spawn_future_local(async move {
-        let Ok(file) = dialog.open_future(window.as_ref()).await else {
-            return;
-        };
-        let Some(path) = file.path() else {
-            return;
+        let chosen = chooser::choose(chooser::Asked {
+            title: &gettext("Import a VPN"),
+            folder: false,
+            multiple: false,
+            filters: &[(&gettext("VPN Configurations"), &["*.conf", "*.ovpn"])],
+        })
+        .await;
+        let path = match chosen {
+            Ok(paths) => match paths.into_iter().next() {
+                Some(path) => path,
+                None => return,
+            },
+            Err(error) => {
+                tracing::warn!("no VPN chosen: {error}");
+                return;
+            }
         };
         let kind = if path
             .extension()
@@ -519,12 +583,7 @@ fn import_vpn(button: &gtk::Button) {
             Err(error) => Some(error.to_string()),
         };
         if let Some(told) = told {
-            let alert = adw::AlertDialog::new(
-                Some(&gettext("The VPN Was Not Imported")),
-                Some(told.trim()),
-            );
-            alert.add_response("close", &gettext("_Close"));
-            alert.choose_future(Some(&button)).await;
+            sender.send(Shown::Network(Message::NotImported(told)));
         }
     });
 }

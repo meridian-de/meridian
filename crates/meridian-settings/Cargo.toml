@@ -9,19 +9,22 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-adw = { workspace = true, features = ["v1_9"] }
+futures-channel = "0.3"
 gio = { workspace = true, features = ["v2_80"] }
 gio-unix.workspace = true
 glib = { workspace = true, features = ["v2_72"] }
 glib-unix.workspace = true
-gtk = { workspace = true, features = ["v4_22"] }
-meridian-accent = { workspace = true, features = ["gtk"] }
+glycin.workspace = true
+meridian-accent.workspace = true
 meridian-applets.workspace = true
 meridian-apps.workspace = true
 meridian-displays.workspace = true
 meridian-i18n.workspace = true
-meridian-motion = { workspace = true, features = ["gtk"] }
+meridian-icons.workspace = true
 meridian-tailscale.workspace = true
+meridian-text.workspace = true
+meridian-toolkit.workspace = true
+png.workspace = true
 qrcode = { version = "0.14", default-features = false }
 quick-xml = { version = "0.42", features = ["serialize"] }
 serde.workspace = true
@@ -29,9 +32,6 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-
-[build-dependencies]
-glib-build-tools = "0.22"
 
 [dev-dependencies]
 meridian-testing.workspace = true

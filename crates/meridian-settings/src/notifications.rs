@@ -2,16 +2,24 @@
 //! show on the lock screen, and what each app that sent one may do, in its
 //! own org.gnome.desktop.notifications.application settings.
 
-use std::{cell::RefCell, rc::Rc};
+use std::rc::Rc;
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_noop};
+use meridian_toolkit::{
+    Sender, View, action_row, boxed_list, expander_row, gio_icon, preferences_group,
+    preferences_page, style::Style, switch_row,
+};
 
-use crate::rows::{app_name_and_icon, bind_time, builder, installed_settings, object};
+use crate::{
+    rows::{app_name_and_icon, group, installed_settings, switch, time},
+    window::{Message, Page, Ui},
+};
 
 const APP_SCHEMA: &str = "org.gnome.desktop.notifications.application";
 const APP_PATH: &str = "/org/gnome/desktop/notifications/application";
 const CHILDREN: &str = "application-children";
+const SCHEDULE: &str = "schedule";
 const APP_SWITCHES: [(&str, &str); 4] = [
     ("enable", gettext_noop("Notifications")),
     ("show-banners", gettext_noop("Banners")),
@@ -19,101 +27,204 @@ const APP_SWITCHES: [(&str, &str); 4] = [
     ("show-in-lock-screen", gettext_noop("On the Lock Screen")),
 ];
 
-pub fn page() -> gtk::Widget {
-    let builder = builder("notifications");
-    let page: gtk::Widget = object(&builder, "page");
-    let Some(notifications) = installed_settings("org.gnome.desktop.notifications") else {
-        page.set_sensitive(false);
-        return page;
+struct App {
+    child: String,
+    settings: gio::Settings,
+    name: String,
+    icon: Option<gio::Icon>,
+}
+
+struct Notifications {
+    sender: Sender<Message>,
+    notifications: Option<gio::Settings>,
+    schedule: Option<gio::Settings>,
+    children: Vec<String>,
+    apps: Vec<App>,
+}
+
+pub fn page(sender: &Sender<Message>) -> Box<dyn Page> {
+    let mut page = Notifications {
+        sender: sender.clone(),
+        notifications: installed_settings(sender, "org.gnome.desktop.notifications"),
+        schedule: installed_settings(sender, "org.meridian.notifications"),
+        children: Vec::new(),
+        apps: Vec::new(),
     };
-    notifications
-        .bind(
-            "show-banners",
-            &object::<adw::SwitchRow>(&builder, "do_not_disturb"),
-            "active",
-        )
-        .invert_boolean()
-        .build();
-    notifications
-        .bind(
-            "show-in-lock-screen",
-            &object::<adw::SwitchRow>(&builder, "lock_screen"),
-            "active",
-        )
-        .build();
-    let schedule: adw::ExpanderRow = object(&builder, "schedule");
-    match installed_settings("org.meridian.notifications") {
-        Some(settings) => follow_schedule(&builder, &settings),
-        None => schedule.set_visible(false),
-    }
-    let apps = Rc::new(Apps {
-        group: object(&builder, "apps"),
-        rows: RefCell::default(),
-    });
-    apps.show(&notifications);
-    notifications.connect_changed(Some(CHILDREN), move |notifications, _| {
-        apps.show(notifications);
-    });
-    page
+    page.read_apps();
+    Box::new(page)
 }
 
-fn follow_schedule(builder: &gtk::Builder, settings: &gio::Settings) {
-    settings
-        .bind(
-            "do-not-disturb-scheduled",
-            &object::<adw::ExpanderRow>(builder, "schedule"),
-            "enable-expansion",
-        )
-        .build();
-    for (key, hour, minute) in [
-        ("do-not-disturb-from", "from_hour", "from_minute"),
-        ("do-not-disturb-until", "until_hour", "until_minute"),
-    ] {
-        bind_time(
-            settings,
-            key,
-            &object(builder, hour),
-            &object(builder, minute),
-        );
-    }
-}
-
-struct Apps {
-    group: adw::PreferencesGroup,
-    rows: RefCell<Vec<adw::ExpanderRow>>,
-}
-
-impl Apps {
-    fn show(&self, notifications: &gio::Settings) {
-        for row in self.rows.take() {
-            self.group.remove(&row);
+impl Notifications {
+    fn read_apps(&mut self) {
+        let Some(notifications) = &self.notifications else {
+            return;
+        };
+        let children: Vec<String> = notifications
+            .strv(CHILDREN)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        if children == self.children {
+            return;
         }
         let Some(schema) =
             gio::SettingsSchemaSource::default().and_then(|source| source.lookup(APP_SCHEMA, true))
         else {
-            self.group.set_visible(false);
             return;
         };
-        let mut rows = Vec::new();
-        for child in notifications.strv(CHILDREN) {
-            let settings = gio::Settings::new_full(
-                &schema,
-                None::<&gio::SettingsBackend>,
-                Some(&format!("{APP_PATH}/{child}/")),
-            );
-            let row = app_row(&settings, child.as_str());
-            self.group.add(&row);
-            rows.push(row);
-        }
-        self.group.set_visible(!rows.is_empty());
-        self.rows.replace(rows);
+        self.apps = children
+            .iter()
+            .map(|child| {
+                let settings = gio::Settings::new_full(
+                    &schema,
+                    None::<&gio::SettingsBackend>,
+                    Some(&format!("{APP_PATH}/{child}/")),
+                );
+                let sender = self.sender.clone();
+                settings.connect_changed(None, move |_, _| sender.send(Message::Refresh));
+                let (name, icon) = name_and_icon(&settings, child);
+                App {
+                    child: child.clone(),
+                    settings,
+                    name,
+                    icon,
+                }
+            })
+            .collect();
+        self.children = children;
     }
 }
 
-fn app_row(settings: &gio::Settings, child: &str) -> adw::ExpanderRow {
+impl Page for Notifications {
+    fn update(&mut self, _: &Ui, message: &Message) {
+        if let Message::Refresh = message {
+            self.read_apps();
+        }
+    }
+
+    fn view(&self, ui: &Ui, style: &Style) -> View<Message> {
+        let Some(notifications) = &self.notifications else {
+            return preferences_page([]);
+        };
+        let quiet = notifications.boolean("show-banners");
+        let mut rows = vec![
+            switch_row(
+                style,
+                gettext("Do Not Disturb"),
+                gettext("Only critical notifications show as banners, and none make a sound"),
+                !quiet,
+                Message::Write(notifications.clone(), "show-banners", (!quiet).to_variant()),
+            )
+            .key("do-not-disturb"),
+        ];
+        if let Some(schedule) = &self.schedule {
+            let scheduled = schedule.boolean("do-not-disturb-scheduled");
+            let enable = if scheduled {
+                Message::Write(
+                    schedule.clone(),
+                    "do-not-disturb-scheduled",
+                    false.to_variant(),
+                )
+            } else {
+                Message::Both(Rc::from([
+                    Message::Write(
+                        schedule.clone(),
+                        "do-not-disturb-scheduled",
+                        true.to_variant(),
+                    ),
+                    Message::Expand(SCHEDULE.to_owned(), true),
+                ]))
+            };
+            let expanded = ui.is_expanded(SCHEDULE);
+            rows.push(
+                expander_row(
+                    style,
+                    gettext("Do Not Disturb on a Schedule"),
+                    "",
+                    [],
+                    expanded,
+                    Message::Expand(SCHEDULE.to_owned(), !expanded),
+                    Some((scheduled, enable)),
+                    [
+                        action_row(
+                            style,
+                            gettext("From"),
+                            "",
+                            [],
+                            [time(ui, schedule, "do-not-disturb-from")],
+                            None,
+                        ),
+                        action_row(
+                            style,
+                            gettext("Until"),
+                            "",
+                            [],
+                            [time(ui, schedule, "do-not-disturb-until")],
+                            None,
+                        ),
+                    ],
+                )
+                .key(SCHEDULE),
+            );
+        }
+        rows.push(switch(
+            style,
+            notifications,
+            "show-in-lock-screen",
+            gettext("On the Lock Screen"),
+            "",
+        ));
+        let mut groups = vec![group(style, "", "", rows).key("general")];
+        if !self.apps.is_empty() {
+            let apps = self.apps.iter().map(|app| app_row(ui, style, app));
+            groups.push(
+                preferences_group(
+                    gettext("Apps"),
+                    gettext("Each app that has sent a notification"),
+                    None,
+                    [boxed_list(style, false, None, apps)],
+                )
+                .key("apps"),
+            );
+        }
+        preferences_page(groups)
+    }
+}
+
+fn app_row(ui: &Ui, style: &Style, app: &App) -> View<Message> {
+    let id = format!("app:{}", app.child);
+    let expanded = ui.is_expanded(&id);
+    let icon = app.icon.as_ref().map_or_else(
+        || meridian_toolkit::icon("application-x-executable-symbolic", 32.0),
+        |icon| gio_icon(icon, 32.0),
+    );
+    let subtitle = if app.settings.boolean("enable") {
+        String::new()
+    } else {
+        gettext("Off")
+    };
+    let switches = APP_SWITCHES
+        .iter()
+        .map(|&(key, title)| switch(style, &app.settings, key, gettext(title), ""));
+    expander_row(
+        style,
+        app.name.clone(),
+        subtitle,
+        [icon],
+        expanded,
+        Message::Expand(id.clone(), !expanded),
+        None,
+        switches,
+    )
+    .key(id)
+}
+
+fn name_and_icon(settings: &gio::Settings, child: &str) -> (String, Option<gio::Icon>) {
     let id = settings.string("application-id");
-    let info = id.ends_with(".desktop").then(|| desktop_app(&id)).flatten();
     let (name, icon) = if id.ends_with(".desktop") {
+        let info = gio::AppInfo::all()
+            .into_iter()
+            .find(|info| info.id().is_some_and(|known| known == id));
         app_name_and_icon(&id, info.as_ref())
     } else {
         (None, None)
@@ -125,43 +236,5 @@ fn app_row(settings: &gio::Settings, child: &str) -> adw::ExpanderRow {
             id.to_string()
         }
     });
-    let row = adw::ExpanderRow::builder()
-        .title(name)
-        .use_markup(false)
-        .build();
-    let icon = icon.map_or_else(
-        || gtk::Image::from_icon_name("application-x-executable-symbolic"),
-        |icon| gtk::Image::from_gicon(&icon),
-    );
-    icon.set_pixel_size(32);
-    row.add_prefix(&icon);
-    for (key, title) in APP_SWITCHES {
-        let switch = adw::SwitchRow::builder().title(gettext(title)).build();
-        settings.bind(key, &switch, "active").build();
-        row.add_row(&switch);
-    }
-    // Off, while the app's notifications are kept out.
-    let enabled = settings.boolean("enable");
-    row.set_subtitle(&if enabled {
-        String::new()
-    } else {
-        gettext("Off")
-    });
-    let shown = row.downgrade();
-    settings.connect_changed(Some("enable"), move |settings, _| {
-        if let Some(row) = shown.upgrade() {
-            row.set_subtitle(&if settings.boolean("enable") {
-                String::new()
-            } else {
-                gettext("Off")
-            });
-        }
-    });
-    row
-}
-
-fn desktop_app(id: &str) -> Option<gio::AppInfo> {
-    gio::AppInfo::all()
-        .into_iter()
-        .find(|info| info.id().is_some_and(|known| known == id))
+    (name, icon)
 }

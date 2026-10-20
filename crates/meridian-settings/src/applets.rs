@@ -2,14 +2,10 @@
 //! display, or of one with a layout of its own, in its three lanes, and the
 //! dock's in one; applets added, taken off and dragged from place to place.
 
-use std::{
-    cell::{Cell, RefCell},
-    path::PathBuf,
-    rc::Rc,
-};
+use std::{collections::HashMap, path::PathBuf, rc::Rc, time::Duration};
 
-use adw::prelude::*;
-use gtk::gdk;
+use gio::prelude::*;
+use glib::Variant;
 use meridian_applets::{
     EVERY_DISPLAY, Lane, Place, Placement,
     program::{self, Found},
@@ -17,412 +13,90 @@ use meridian_applets::{
     sources,
 };
 use meridian_i18n::{gettext, gettext_f};
-use meridian_motion::{Spring, Sprung, travelling};
-
-use crate::{
-    applet_sources::show_error,
-    date_time,
-    rows::{bind_choices, installed_settings, object, row_button},
+use meridian_toolkit::{
+    Align, Answer, Drag, DragPhase, Paint, Placed, Sender, Sides, Spring, Steps, Timer, View,
+    action_row, boxed_list, color_chooser, column, combo_row, dialog, empty, entry, entry_row, hex,
+    icon, label, overlay, parse_hex, preferences_group, preferences_page, row, spin_row,
+    style::{DISABLED, Style},
+    switch_row, toggle_group,
 };
 
-pub struct Lanes {
-    panel: gio::Settings,
-    groups: [adw::PreferencesGroup; 3],
-    display: adw::ComboRow,
-    display_group: adw::PreferencesGroup,
-    own_layout: adw::SwitchRow,
-    connectors: RefCell<Vec<String>>,
-    shuffle: Rc<Shuffle>,
+use crate::{
+    chooser,
+    date_time::{describe_zone, time_zones, zones_dialog},
+    rows::{Choice, choices, row_button, switch, write},
+    window::{Asked, Message as Shown, Reply, Ui},
+};
+
+/// How long the folders programs are put in stay unchanged before they
+/// are looked in again: copying an applet in changes them many times.
+const SETTLED: Duration = Duration::from_millis(300);
+const DIALOG_WIDTH: f32 = 420.0;
+const GROUPS_SPACING: f32 = 24.0;
+
+/// Whose applets: the panel's or the dock's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Owner {
+    Panel,
+    Dock,
 }
 
-impl Lanes {
-    pub fn new(builder: &gtk::Builder, panel: &gio::Settings) -> Rc<Self> {
-        let lanes = Rc::new(Self {
-            panel: panel.clone(),
-            groups: ["lane_start", "lane_center", "lane_end"].map(|id| object(builder, id)),
-            display: object(builder, "applets_display"),
-            display_group: object(builder, "applets_display_group"),
-            own_layout: object(builder, "own_layout"),
-            connectors: RefCell::default(),
-            shuffle: Rc::default(),
-        });
-        for (lane, id) in Lane::ALL
-            .into_iter()
-            .zip(["add_start", "add_center", "add_end"])
-        {
-            let weak = Rc::downgrade(&lanes);
-            object::<gtk::Button>(builder, id).connect_clicked(move |button| {
-                if let Some(lanes) = weak.upgrade() {
-                    lanes.pick(lane, button.upcast_ref());
-                }
-            });
+impl Owner {
+    fn place(self) -> Place {
+        match self {
+            Self::Panel => Place::Panel,
+            Self::Dock => Place::Dock,
         }
-        let weak = Rc::downgrade(&lanes);
-        object::<gtk::Button>(builder, "reset_applets").connect_clicked(move |button| {
-            let (weak, button) = (weak.clone(), button.clone());
-            glib::spawn_future_local(async move {
-                if ask_to_reset(button.upcast_ref()).await
-                    && let Some(lanes) = weak.upgrade()
-                {
-                    lanes.change(|placements| *placements = meridian_applets::default_layout());
-                }
-            });
-        });
-        lanes.accept_drops();
-        let weak = Rc::downgrade(&lanes);
-        show_found(move || {
-            if let Some(lanes) = weak.upgrade() {
-                lanes.show();
-            }
-        });
-        glib::spawn_future_local(look_for_programs());
-        Watch::while_shown(lanes.groups[0].upcast_ref());
-        lanes.list_displays();
-        if let Some(display) = gdk::Display::default() {
-            let weak = Rc::downgrade(&lanes);
-            display.monitors().connect_items_changed(move |_, _, _, _| {
-                if let Some(lanes) = weak.upgrade() {
-                    lanes.list_displays();
-                }
-            });
-        }
-        let weak = Rc::downgrade(&lanes);
-        lanes.display.connect_selected_notify(move |_| {
-            if let Some(lanes) = weak.upgrade() {
-                lanes.show();
-            }
-        });
-        let weak = Rc::downgrade(&lanes);
-        lanes.own_layout.connect_active_notify(move |switch| {
-            if let Some(lanes) = weak.upgrade() {
-                lanes.keep_own_layout(switch.is_active());
-            }
-        });
-        let weak = Rc::downgrade(&lanes);
-        panel.connect_changed(Some(meridian_applets::LAYOUTS), move |_, _| {
-            if let Some(lanes) = weak.upgrade() {
-                lanes.show();
-            }
-        });
-        lanes.show();
-        lanes
-    }
-
-    fn list_displays(&self) {
-        let monitors: Vec<gdk::Monitor> = gdk::Display::default()
-            .map(|display| display.monitors())
-            .into_iter()
-            .flat_map(|monitors| {
-                monitors
-                    .iter::<gdk::Monitor>()
-                    .flatten()
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        let shown = self.connector();
-        let names = gtk::StringList::new(&[&gettext("All Displays")]);
-        let mut connectors = Vec::new();
-        for monitor in &monitors {
-            let Some(connector) = monitor.connector() else {
-                continue;
-            };
-            let description = monitor.description().unwrap_or_else(|| connector.clone());
-            names.append(&format!("{description} ({connector})"));
-            connectors.push(connector.to_string());
-        }
-        let selected = connectors
-            .iter()
-            .position(|connector| *connector == shown)
-            .map_or(0, |index| index + 1);
-        self.connectors.replace(connectors);
-        self.display.set_model(Some(&names));
-        self.display
-            .set_selected(u32::try_from(selected).unwrap_or(0));
-        self.display_group.set_visible(monitors.len() > 1);
-    }
-
-    fn connector(&self) -> String {
-        let selected = self.display.selected() as usize;
-        selected
-            .checked_sub(1)
-            .and_then(|index| self.connectors.borrow().get(index).cloned())
-            .unwrap_or_default()
-    }
-
-    fn has_own_layout(&self, connector: &str) -> bool {
-        meridian_applets::layouts_from(&self.panel.value(meridian_applets::LAYOUTS))
-            .contains_key(connector)
-    }
-
-    fn layout(&self) -> (String, Vec<Placement>) {
-        let connector = self.connector();
-        let kept = if self.has_own_layout(&connector) {
-            connector
-        } else {
-            EVERY_DISPLAY.to_owned()
-        };
-        let placements = meridian_applets::layout(&self.panel, &kept);
-        (kept, placements)
-    }
-
-    fn keep_own_layout(&self, own: bool) {
-        let connector = self.connector();
-        if connector.is_empty() || own == self.has_own_layout(&connector) {
-            return;
-        }
-        let mut layouts =
-            meridian_applets::layouts_from(&self.panel.value(meridian_applets::LAYOUTS));
-        if own {
-            let every = layouts.get(EVERY_DISPLAY).cloned().unwrap_or_default();
-            layouts.insert(connector, every);
-        } else {
-            layouts.remove(&connector);
-        }
-        if let Err(error) = self.panel.set_value(
-            meridian_applets::LAYOUTS,
-            &meridian_applets::layouts_to(&layouts),
-        ) {
-            tracing::warn!("keeping the panel layouts: {error}");
-        }
-    }
-
-    fn show(self: &Rc<Self>) {
-        let connector = self.connector();
-        let own = self.has_own_layout(&connector);
-        self.own_layout.set_visible(!connector.is_empty());
-        self.own_layout.set_active(own);
-        let editable = connector.is_empty() || own;
-        for row in self.shuffle.rows.take() {
-            if let Some(group) = self.group_of(&row) {
-                group.remove(&row);
-            }
-        }
-        let (_, placements) = self.layout();
-        let mut rows = Vec::new();
-        for placement in placements {
-            let row = self.row(&placement, editable);
-            self.groups[placement.lane.index()].add(&row);
-            rows.push(row);
-        }
-        for group in &self.groups {
-            group.set_sensitive(editable);
-        }
-        self.shuffle.take_rows(rows);
-    }
-
-    fn group_of(&self, row: &adw::ActionRow) -> Option<&adw::PreferencesGroup> {
-        self.groups.iter().find(|group| row.is_ancestor(*group))
-    }
-
-    fn row(self: &Rc<Self>, placement: &Placement, editable: bool) -> adw::ActionRow {
-        let (weak, instance) = (Rc::downgrade(self), placement.instance.clone());
-        applet_row(
-            &placement.instance,
-            editable.then_some(&self.shuffle),
-            move || {
-                if let Some(lanes) = weak.upgrade() {
-                    lanes.change(|placements| placements.retain(|kept| kept.instance != instance));
-                }
-            },
-        )
-    }
-
-    fn change(&self, change: impl FnOnce(&mut Vec<Placement>)) {
-        let (kept, mut placements) = self.layout();
-        change(&mut placements);
-        meridian_applets::set_layout(&self.panel, &kept, placements);
-    }
-
-    fn accept_drops(self: &Rc<Self>) {
-        let Some(area) = self.groups[0].parent() else {
-            return;
-        };
-        let weak = Rc::downgrade(self);
-        accept_drops(
-            &area,
-            &self.groups,
-            &self.shuffle,
-            move |lane, instance, before| {
-                let (Some(lanes), Some(&lane)) = (weak.upgrade(), Lane::ALL.get(lane)) else {
-                    return;
-                };
-                lanes.change(|placements| {
-                    let Some(at) = placements.iter().position(|kept| kept.instance == instance)
-                    else {
-                        return;
-                    };
-                    let mut moved = placements.remove(at);
-                    moved.lane = lane;
-                    let to = before
-                        .and_then(|before| {
-                            placements.iter().position(|kept| kept.instance == before)
-                        })
-                        .or_else(|| {
-                            placements
-                                .iter()
-                                .rposition(|kept| kept.lane == lane)
-                                .map(|last| last + 1)
-                        })
-                        .unwrap_or(placements.len());
-                    placements.insert(to, moved);
-                });
-                // Dropped where it was, the layout does not change.
-                lanes.show();
-            },
-        );
-    }
-
-    fn pick(self: &Rc<Self>, lane: Lane, parent: &gtk::Widget) {
-        let (_, placements) = self.layout();
-        let placed: Vec<String> = placements
-            .iter()
-            .map(|kept| kept.kind().to_owned())
-            .collect();
-        let weak = Rc::downgrade(self);
-        pick(parent, Place::Panel, &placed, move |kind| {
-            if let Some(lanes) = weak.upgrade() {
-                lanes.change(|placements| {
-                    let instance = meridian_applets::new_instance(
-                        kind,
-                        placements.iter().map(|kept| kept.instance.as_str()),
-                    );
-                    let at = placements
-                        .iter()
-                        .rposition(|kept| kept.lane == lane)
-                        .map_or(placements.len(), |last| last + 1);
-                    placements.insert(at, Placement::new(lane, &instance));
-                });
-            }
-        });
     }
 }
 
-/// Everything on the dock, in one group.
-pub struct DockApplets {
-    dock: gio::Settings,
-    group: adw::PreferencesGroup,
-    shuffle: Rc<Shuffle>,
+#[derive(Clone)]
+pub enum Message {
+    Found(u64, Rc<[Found]>),
+    /// A folder applets are put in changed, and once it settled.
+    Changed,
+    Settled(u64),
+    Watch(Rc<[gio::FileMonitor]>),
+    /// The list of applets to add, for a lane of the panel.
+    Pick(Option<Lane>),
+    Picked(String),
+    Enable(String),
+    Place(String),
+    Remove(String),
+    Reset,
+    ResetNow,
+    Settings(String),
+    /// A setting of an instance set.
+    Set(String, String, Variant),
+    Color(String, String),
+    Zones(String, String),
+    Listed(Rc<[String]>),
+    Search(String),
+    Close,
+    /// The display whose layout is shown, by its place in the list.
+    Display(usize),
+    OwnLayout(bool),
+    Dragged(Drag),
+    Row(String, Placed),
+    Group(usize, Placed),
+    Scrolled(f32),
 }
 
-impl DockApplets {
-    pub fn new(builder: &gtk::Builder, dock: &gio::Settings) -> Rc<Self> {
-        let applets = Rc::new(Self {
-            dock: dock.clone(),
-            group: object(builder, "applets_group"),
-            shuffle: Rc::default(),
-        });
-        let weak = Rc::downgrade(&applets);
-        object::<gtk::Button>(builder, "add_dock_applet").connect_clicked(move |button| {
-            if let Some(applets) = weak.upgrade() {
-                let weak = Rc::downgrade(&applets);
-                let kinds: Vec<String> = applets
-                    .placed()
-                    .iter()
-                    .map(|instance| meridian_applets::kind(instance).to_owned())
-                    .collect();
-                pick(button.upcast_ref(), Place::Dock, &kinds, move |kind| {
-                    if let Some(applets) = weak.upgrade() {
-                        applets.change(|placed| {
-                            let instance = meridian_applets::new_instance(
-                                kind,
-                                placed.iter().map(String::as_str),
-                            );
-                            placed.push(instance);
-                        });
-                    }
-                });
-            }
-        });
-        let weak = Rc::downgrade(&applets);
-        object::<gtk::Button>(builder, "reset_applets").connect_clicked(move |button| {
-            let (weak, button) = (weak.clone(), button.clone());
-            glib::spawn_future_local(async move {
-                if ask_to_reset(button.upcast_ref()).await
-                    && let Some(applets) = weak.upgrade()
-                {
-                    applets.dock.reset(meridian_applets::DOCK_APPLETS);
-                }
-            });
-        });
-        let weak = Rc::downgrade(&applets);
-        let groups = [applets.group.clone()];
-        accept_drops(
-            applets.group.upcast_ref(),
-            &groups,
-            &applets.shuffle,
-            move |_, instance, before| {
-                let Some(applets) = weak.upgrade() else {
-                    return;
-                };
-                applets.change(|placed| {
-                    placed.retain(|kept| *kept != instance);
-                    let to = before
-                        .and_then(|before| placed.iter().position(|kept| *kept == before))
-                        .unwrap_or(placed.len());
-                    placed.insert(to, instance);
-                });
-                // Dropped where it was, the applets do not change.
-                applets.show();
-            },
-        );
-        let weak = Rc::downgrade(&applets);
-        show_found(move || {
-            if let Some(applets) = weak.upgrade() {
-                applets.show();
-            }
-        });
-        glib::spawn_future_local(look_for_programs());
-        Watch::while_shown(applets.group.upcast_ref());
-        let weak = Rc::downgrade(&applets);
-        dock.connect_changed(Some(meridian_applets::DOCK_APPLETS), move |_, _| {
-            if let Some(applets) = weak.upgrade() {
-                applets.show();
-            }
-        });
-        applets.show();
-        applets
-    }
-
-    fn placed(&self) -> Vec<String> {
-        self.dock
-            .strv(meridian_applets::DOCK_APPLETS)
-            .iter()
-            .map(ToString::to_string)
-            .collect()
-    }
-
-    fn change(&self, change: impl FnOnce(&mut Vec<String>)) {
-        let mut placed = self.placed();
-        change(&mut placed);
-        crate::rows::write(
-            &self.dock,
-            meridian_applets::DOCK_APPLETS,
-            &placed.to_variant(),
-        );
-    }
-
-    fn show(self: &Rc<Self>) {
-        for row in self.shuffle.rows.take() {
-            self.group.remove(&row);
-        }
-        let rows = self
-            .placed()
-            .into_iter()
-            .map(|instance| {
-                let (weak, gone) = (Rc::downgrade(self), instance.clone());
-                let row = applet_row(&instance, Some(&self.shuffle), move || {
-                    if let Some(applets) = weak.upgrade() {
-                        applets.change(|placed| placed.retain(|kept| *kept != gone));
-                    }
-                });
-                self.group.add(&row);
-                row
-            })
-            .collect();
-        self.shuffle.take_rows(rows);
-    }
+enum Open {
+    Picker,
+    Settings(String),
+    Color {
+        instance: String,
+        key: String,
+    },
+    Zones {
+        instance: String,
+        key: String,
+        search: String,
+    },
 }
 
+#[derive(Clone)]
 struct Offered {
     id: String,
     name: String,
@@ -433,76 +107,102 @@ struct Offered {
     settings: Vec<Setting>,
 }
 
-thread_local! {
-    static FOUND: RefCell<Vec<Found>> = RefCell::default();
-    static SHOW_FOUND: RefCell<Vec<Box<dyn Fn()>>> = RefCell::default();
-    static LOOKS: Cell<u64> = const { Cell::new(0) };
+struct Dragging {
+    instance: String,
+    group: usize,
+    at: usize,
+    taken: f32,
+    middle: f32,
+    x: f32,
+    top: f32,
+    place: Placed,
+    groups: Vec<(f32, f32, f32, f32, Vec<f32>)>,
 }
 
-/// Looks for the programs again, off the main loop, and shows them.
-pub async fn look_for_programs() {
-    let Some(panel) = installed_settings(meridian_applets::PANEL_SCHEMA) else {
-        return;
-    };
-    let look = LOOKS.get() + 1;
-    LOOKS.set(look);
-    let found = program::found(&panel).await;
-    if LOOKS.get() != look {
-        return;
+pub struct Applets {
+    owner: Owner,
+    sender: Sender<Shown>,
+    panel: Option<gio::Settings>,
+    dock: Option<gio::Settings>,
+    found: Rc<[Found]>,
+    looks: u64,
+    settled: u64,
+    settling: Option<Timer>,
+    monitors: Rc<[gio::FileMonitor]>,
+    open: Option<Open>,
+    lane: Option<Lane>,
+    zones: Option<Rc<[String]>>,
+    display: usize,
+    rows: HashMap<String, Placed>,
+    groups: Vec<Placed>,
+    scrolled: f32,
+    dragging: Option<Dragging>,
+}
+
+impl Applets {
+    pub fn new(
+        owner: Owner,
+        sender: &Sender<Shown>,
+        panel: Option<gio::Settings>,
+        dock: Option<gio::Settings>,
+    ) -> Self {
+        let applets = Self {
+            owner,
+            sender: sender.clone(),
+            panel,
+            dock,
+            found: Rc::from([]),
+            looks: 0,
+            settled: 0,
+            settling: None,
+            monitors: Rc::from([]),
+            open: None,
+            lane: None,
+            zones: None,
+            display: 0,
+            rows: HashMap::new(),
+            groups: Vec::new(),
+            scrolled: 0.0,
+            dragging: None,
+        };
+        applets.look();
+        applets.watch();
+        applets
     }
-    FOUND.replace(found);
-    SHOW_FOUND.with_borrow(|shows| {
-        for show in shows {
-            show();
-        }
-    });
-}
 
-/// How long the folders programs are put in stay unchanged before they
-/// are looked in again: copying an applet in changes them many times.
-const SETTLED: std::time::Duration = std::time::Duration::from_millis(300);
-
-#[derive(Default)]
-struct Watch {
-    monitors: RefCell<Vec<gio::FileMonitor>>,
-    settling: RefCell<Option<glib::SourceId>>,
-    shown: Cell<bool>,
-}
-
-impl Watch {
-    fn while_shown(shown: &gtk::Widget) {
-        let watch = Rc::new(Self::default());
-        {
-            let watch = Rc::clone(&watch);
-            shown.connect_map(move |_| {
-                watch.shown.set(true);
-                watch.start();
-            });
-        }
-        shown.connect_unmap(move |_| watch.stop());
+    fn told(&self, message: Message) -> Shown {
+        Shown::Applets(self.owner, message)
     }
 
-    fn start(self: &Rc<Self>) {
-        let Some(panel) = installed_settings(meridian_applets::PANEL_SCHEMA) else {
+    fn look(&self) {
+        let Some(panel) = self.panel.clone() else {
+            return;
+        };
+        let (sender, owner, look) = (self.sender.clone(), self.owner, self.looks + 1);
+        glib::spawn_future_local(async move {
+            let found = program::found(&panel).await;
+            sender.send(Shown::Applets(owner, Message::Found(look, found.into())));
+        });
+    }
+
+    fn watch(&self) {
+        let Some(panel) = &self.panel else {
             return;
         };
         let roots: Vec<PathBuf> = std::iter::once(program::local_folder())
             .chain(
-                sources::sources(&panel)
+                sources::sources(panel)
                     .into_iter()
                     .filter(|source| source.kind == sources::Kind::Folder)
                     .map(|source| source.folder()),
             )
             .collect();
-        let weak = Rc::downgrade(self);
+        let (sender, owner) = (self.sender.clone(), self.owner);
         glib::spawn_future_local(async move {
             let Ok(folders) = gio::spawn_blocking(move || with_subfolders(roots)).await else {
                 return;
             };
-            let Some(watch) = weak.upgrade().filter(|watch| watch.shown.get()) else {
-                return;
-            };
-            let monitors = folders
+            let monitors: Rc<[gio::FileMonitor]> = folders
                 .iter()
                 .filter_map(|folder| {
                     let monitor = gio::File::for_path(folder)
@@ -511,41 +211,1039 @@ impl Watch {
                             gio::Cancellable::NONE,
                         )
                         .ok()?;
-                    let weak = Rc::downgrade(&watch);
+                    let sender = sender.clone();
                     monitor.connect_changed(move |_, _, _, _| {
-                        if let Some(watch) = weak.upgrade() {
-                            watch.changed();
-                        }
+                        sender.send(Shown::Applets(owner, Message::Changed));
                     });
                     Some(monitor)
                 })
                 .collect();
-            watch.monitors.replace(monitors);
+            sender.send(Shown::Applets(owner, Message::Watch(monitors)));
         });
     }
 
-    fn changed(self: &Rc<Self>) {
-        if let Some(waiting) = self.settling.take() {
-            waiting.remove();
-        }
-        let weak = Rc::downgrade(self);
-        self.settling
-            .replace(Some(glib::timeout_add_local_once(SETTLED, move || {
-                if let Some(watch) = weak.upgrade() {
-                    watch.settling.take();
-                    glib::spawn_future_local(look_for_programs());
-                    watch.start();
-                }
-            })));
+    fn offered(&self, place: Place) -> Vec<Offered> {
+        let built_ins = meridian_applets::BUILT_INS
+            .iter()
+            .filter(|built_in| built_in.places.contains(&place))
+            .map(|built_in| Offered {
+                id: built_in.id.to_owned(),
+                name: built_in.name(),
+                description: built_in.description(),
+                icon: built_in.icon.to_owned(),
+                once: built_in.once,
+                program: None,
+                settings: applet_settings::built_in(built_in.id),
+            });
+        let programs = self
+            .found
+            .iter()
+            .filter(|found| found.manifest.places.contains(&place))
+            .map(|found| Offered {
+                id: found.manifest.id.clone(),
+                name: found.manifest.name.clone(),
+                description: found.manifest.description.clone(),
+                icon: found.manifest.icon.clone(),
+                once: false,
+                settings: found.manifest.settings.clone(),
+                program: Some(found.clone()),
+            });
+        built_ins.chain(programs).collect()
     }
 
-    fn stop(&self) {
-        self.shown.set(false);
-        self.monitors.take();
-        if let Some(waiting) = self.settling.take() {
-            waiting.remove();
+    fn offered_as(&self, kind: &str) -> Option<Offered> {
+        [Place::Panel, Place::Dock]
+            .into_iter()
+            .flat_map(|place| self.offered(place))
+            .find(|offered| offered.id == kind)
+    }
+
+    fn displays(ui: &Ui) -> Vec<(String, String)> {
+        std::iter::once((EVERY_DISPLAY.to_owned(), gettext("All Displays")))
+            .chain(ui.outputs().iter().map(|output| {
+                let description = if output.description.is_empty() {
+                    output.name.clone()
+                } else {
+                    output.description.clone()
+                };
+                (
+                    output.name.clone(),
+                    format!("{description} ({})", output.name),
+                )
+            }))
+            .collect()
+    }
+
+    fn connector(&self, ui: &Ui) -> String {
+        Self::displays(ui)
+            .into_iter()
+            .nth(self.display)
+            .map(|(connector, _)| connector)
+            .unwrap_or_default()
+    }
+
+    fn has_own_layout(panel: &gio::Settings, connector: &str) -> bool {
+        meridian_applets::layouts_from(&panel.value(meridian_applets::LAYOUTS))
+            .contains_key(connector)
+    }
+
+    fn layout(panel: &gio::Settings, connector: &str) -> (String, Vec<Placement>) {
+        let kept = if Self::has_own_layout(panel, connector) {
+            connector.to_owned()
+        } else {
+            EVERY_DISPLAY.to_owned()
+        };
+        let placements = meridian_applets::layout(panel, &kept);
+        (kept, placements)
+    }
+
+    fn placed(&self, connector: &str) -> Vec<(usize, String)> {
+        match self.owner {
+            Owner::Panel => self.panel.as_ref().map_or_else(Vec::new, |panel| {
+                Self::layout(panel, connector)
+                    .1
+                    .into_iter()
+                    .map(|placement| (placement.lane.index(), placement.instance))
+                    .collect()
+            }),
+            Owner::Dock => self.dock.as_ref().map_or_else(Vec::new, |dock| {
+                dock.strv(meridian_applets::DOCK_APPLETS)
+                    .iter()
+                    .map(|instance| (0, instance.to_string()))
+                    .collect()
+            }),
         }
     }
+
+    fn keep(&self, connector: &str, placed: Vec<(usize, String)>) {
+        match self.owner {
+            Owner::Panel => {
+                if let Some(panel) = &self.panel {
+                    let (kept, _) = Self::layout(panel, connector);
+                    let placements = placed
+                        .into_iter()
+                        .map(|(group, instance)| Placement::new(Lane::ALL[group], &instance))
+                        .collect();
+                    meridian_applets::set_layout(panel, &kept, placements);
+                }
+            }
+            Owner::Dock => {
+                if let Some(dock) = &self.dock {
+                    let instances: Vec<String> =
+                        placed.into_iter().map(|(_, instance)| instance).collect();
+                    write(
+                        dock,
+                        meridian_applets::DOCK_APPLETS,
+                        &instances.to_variant(),
+                    );
+                }
+            }
+        }
+    }
+
+    fn change(&self, ui: &Ui, change: impl FnOnce(&mut Vec<(usize, String)>)) {
+        let connector = self.connector(ui);
+        let mut placed = self.placed(&connector);
+        change(&mut placed);
+        self.keep(&connector, placed);
+    }
+
+    fn keep_own_layout(&self, ui: &Ui, own: bool) {
+        let (Some(panel), connector) = (&self.panel, self.connector(ui)) else {
+            return;
+        };
+        if connector.is_empty() || own == Self::has_own_layout(panel, &connector) {
+            return;
+        }
+        let mut layouts = meridian_applets::layouts_from(&panel.value(meridian_applets::LAYOUTS));
+        if own {
+            let every = layouts.get(EVERY_DISPLAY).cloned().unwrap_or_default();
+            layouts.insert(connector, every);
+        } else {
+            layouts.remove(&connector);
+        }
+        write(
+            panel,
+            meridian_applets::LAYOUTS,
+            &meridian_applets::layouts_to(&layouts),
+        );
+    }
+
+    fn place(&self, ui: &Ui, kind: &str) {
+        let lane = self.lane.map_or(0, Lane::index);
+        self.change(ui, |placed| {
+            let instance = meridian_applets::new_instance(
+                kind,
+                placed.iter().map(|(_, instance)| instance.as_str()),
+            );
+            let at = placed
+                .iter()
+                .rposition(|(group, _)| *group == lane)
+                .map_or(placed.len(), |last| last + 1);
+            placed.insert(at, (lane, instance));
+        });
+    }
+
+    fn slot(dragging: &Dragging) -> Option<(usize, usize)> {
+        let y = dragging.middle;
+        let (first, last) = (dragging.groups.first()?, dragging.groups.last()?);
+        let (left, right) = (first.2, first.2 + first.3);
+        if y < first.0 || y > last.1 || dragging.x < left || dragging.x > right {
+            return None;
+        }
+        let away = |(top, bottom): (f32, f32)| (top - y).max(y - bottom).max(0.0);
+        let (group, (_, _, _, _, middles)) = dragging
+            .groups
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| away((a.0, a.1)).total_cmp(&away((b.0, b.1))))?;
+        let at = middles
+            .iter()
+            .position(|middle| *middle > y)
+            .unwrap_or(middles.len());
+        Some((group, at))
+    }
+
+    fn begin_drag(&mut self, ui: &Ui, drag: &Drag) {
+        let (x, y) = (drag.x - drag.dx, drag.y - drag.dy + self.scrolled);
+        let Some(instance) = self
+            .rows
+            .iter()
+            .find(|(_, row)| {
+                (row.x..row.x + row.width).contains(&x) && (row.y..row.y + row.height).contains(&y)
+            })
+            .map(|(instance, _)| instance.clone())
+        else {
+            return;
+        };
+        let instance = instance.as_str();
+        let connector = self.connector(ui);
+        let placed = self.placed(&connector);
+        let (Some(&place), Some(at)) = (
+            self.rows.get(instance),
+            placed.iter().position(|(_, kept)| kept == instance),
+        ) else {
+            return;
+        };
+        let group = placed[at].0;
+        let at_in_group = placed[..at]
+            .iter()
+            .filter(|(kept, _)| *kept == group)
+            .count();
+        let height = place.height;
+        let groups = self
+            .groups
+            .iter()
+            .enumerate()
+            .map(|(index, spot)| {
+                let shift = |y: f32| match index.cmp(&group) {
+                    std::cmp::Ordering::Less | std::cmp::Ordering::Equal => y,
+                    std::cmp::Ordering::Greater => y - height,
+                };
+                let bottom = if index >= group {
+                    spot.y + spot.height - height
+                } else {
+                    spot.y + spot.height
+                };
+                let middles = placed
+                    .iter()
+                    .filter(|(kept, other)| *kept == index && other != instance)
+                    .filter_map(|(_, other)| self.rows.get(other))
+                    .map(|row| {
+                        let middle = row.y + row.height / 2.0;
+                        if index == group && middle > place.y {
+                            middle - height
+                        } else {
+                            shift(middle)
+                        }
+                    })
+                    .collect();
+                (shift(spot.y), bottom, spot.x, spot.width, middles)
+            })
+            .collect();
+        let middle = place.y + place.height / 2.0;
+        self.dragging = Some(Dragging {
+            instance: instance.to_owned(),
+            group,
+            at: at_in_group,
+            taken: middle,
+            middle: middle + drag.dy,
+            x: drag.x,
+            top: place.y - self.scrolled,
+            place,
+            groups,
+        });
+    }
+
+    fn drop_dragged(&mut self, ui: &Ui) {
+        let Some(dragging) = self.dragging.take() else {
+            return;
+        };
+        let Some((group, at)) = Self::slot(&dragging) else {
+            return;
+        };
+        let instance = dragging.instance;
+        self.change(ui, |placed| {
+            placed.retain(|(_, kept)| *kept != instance);
+            let mut seen = 0;
+            let to = placed
+                .iter()
+                .position(|(kept, _)| {
+                    if *kept == group {
+                        seen += 1;
+                        seen > at
+                    } else {
+                        false
+                    }
+                })
+                .or_else(|| {
+                    placed
+                        .iter()
+                        .rposition(|(kept, _)| *kept == group)
+                        .map(|last| last + 1)
+                })
+                .unwrap_or_else(|| {
+                    placed
+                        .iter()
+                        .position(|(kept, _)| *kept > group)
+                        .unwrap_or(placed.len())
+                });
+            placed.insert(to, (group, instance));
+        });
+    }
+
+    #[expect(clippy::too_many_lines, reason = "a case for each message")]
+    pub fn update(&mut self, ui: &Ui, message: &Shown) {
+        let message = match message {
+            Shown::Applets(owner, message) if *owner == self.owner => message,
+            Shown::Escape if self.open.is_some() => &Message::Close,
+            _ => return,
+        };
+        match message {
+            Message::Found(look, found) => {
+                if *look > self.looks {
+                    self.looks = *look;
+                    self.found = Rc::clone(found);
+                }
+            }
+            Message::Changed => {
+                self.settled += 1;
+                self.settling = Some(
+                    self.sender
+                        .after(SETTLED, self.told(Message::Settled(self.settled))),
+                );
+            }
+            Message::Settled(settled) => {
+                if *settled == self.settled {
+                    self.settling = None;
+                    self.look();
+                    self.watch();
+                }
+            }
+            Message::Watch(monitors) => self.monitors = Rc::clone(monitors),
+            Message::Pick(lane) => {
+                self.lane = *lane;
+                self.open = Some(Open::Picker);
+                self.look();
+            }
+            Message::Picked(kind) => {
+                self.open = None;
+                self.picked(ui, kind);
+            }
+            Message::Enable(kind) => self.enable(kind),
+            Message::Place(kind) => self.place(ui, kind),
+            Message::Remove(instance) => {
+                self.change(ui, |placed| placed.retain(|(_, kept)| kept != instance));
+                if let Some(panel) = &self.panel {
+                    applet_settings::forget(panel, instance);
+                }
+            }
+            Message::Reset => self.sender.send(Shown::Ask(Rc::new(Asked::new(
+                gettext("Reset the Applets?"),
+                gettext("The default applets go back in their places; those added are taken off."),
+                vec![
+                    Reply::close(gettext("Cancel")),
+                    Reply::new(
+                        gettext("Reset"),
+                        Answer::Destructive,
+                        self.told(Message::ResetNow),
+                    ),
+                ],
+            )))),
+            Message::ResetNow => match self.owner {
+                Owner::Panel => {
+                    if let Some(panel) = &self.panel {
+                        let (kept, _) = Self::layout(panel, &self.connector(ui));
+                        meridian_applets::set_layout(
+                            panel,
+                            &kept,
+                            meridian_applets::default_layout(),
+                        );
+                    }
+                }
+                Owner::Dock => {
+                    if let Some(dock) = &self.dock {
+                        dock.reset(meridian_applets::DOCK_APPLETS);
+                    }
+                }
+            },
+            Message::Settings(instance) => self.open = Some(Open::Settings(instance.clone())),
+            Message::Set(instance, key, value) => {
+                if let Some(panel) = &self.panel {
+                    applet_settings::set(panel, instance, key, value);
+                }
+                if let Some(Open::Color { instance, .. } | Open::Zones { instance, .. }) =
+                    &self.open
+                {
+                    self.open = Some(Open::Settings(instance.clone()));
+                }
+            }
+            Message::Color(instance, key) => {
+                self.open = Some(Open::Color {
+                    instance: instance.clone(),
+                    key: key.clone(),
+                });
+            }
+            Message::Zones(instance, key) => {
+                self.open = Some(Open::Zones {
+                    instance: instance.clone(),
+                    key: key.clone(),
+                    search: String::new(),
+                });
+                if self.zones.is_none() {
+                    let (sender, owner) = (self.sender.clone(), self.owner);
+                    glib::spawn_future_local(async move {
+                        if let Some(zones) = time_zones().await {
+                            sender.send(Shown::Applets(owner, Message::Listed(zones)));
+                        }
+                    });
+                }
+            }
+            Message::Listed(zones) => self.zones = Some(Rc::clone(zones)),
+            Message::Search(text) => {
+                if let Some(Open::Zones { search, .. }) = &mut self.open {
+                    search.clone_from(text);
+                }
+            }
+            Message::Close => {
+                self.open = match self.open.take() {
+                    Some(Open::Color { instance, .. } | Open::Zones { instance, .. }) => {
+                        Some(Open::Settings(instance))
+                    }
+                    _ => None,
+                };
+            }
+            Message::Display(at) => self.display = *at,
+            Message::OwnLayout(own) => self.keep_own_layout(ui, *own),
+            Message::Dragged(drag) => match drag.phase {
+                DragPhase::Began => self.begin_drag(ui, drag),
+                DragPhase::Moved => {
+                    if let Some(dragging) = &mut self.dragging {
+                        dragging.middle = dragging.taken + drag.dy;
+                        dragging.x = drag.x;
+                    }
+                }
+                DragPhase::Ended => self.drop_dragged(ui),
+                DragPhase::Refused => self.dragging = None,
+            },
+            Message::Row(instance, placed) => {
+                self.rows.insert(instance.clone(), *placed);
+            }
+            Message::Group(group, placed) => {
+                if self.groups.len() <= *group {
+                    self.groups.resize(*group + 1, *placed);
+                }
+                self.groups[*group] = *placed;
+            }
+            Message::Scrolled(offset) => self.scrolled = *offset,
+        }
+    }
+
+    fn picked(&self, ui: &Ui, kind: &str) {
+        let Some(offered) = self
+            .offered(self.owner.place())
+            .into_iter()
+            .find(|offered| offered.id == kind)
+        else {
+            return;
+        };
+        let to_enable = offered.program.as_ref().filter(|found| {
+            self.panel.as_ref().is_some_and(|panel| {
+                program::enabled(panel)
+                    .get(&offered.id)
+                    .is_none_or(|approved| {
+                        *approved != (found.source.clone(), found.commit.clone())
+                    })
+            })
+        });
+        let Some(found) = to_enable else {
+            self.place(ui, kind);
+            return;
+        };
+        let location = self.panel.as_ref().and_then(|panel| {
+            sources::sources(panel)
+                .into_iter()
+                .find(|source| source.name == found.source)
+                .map(|source| source.location)
+        });
+        let body = match location {
+            Some(location) if !found.commit.is_empty() => gettext_f(
+                "It is a program from {repository}, at commit {commit}, and stays at that commit \
+                 until the source is updated. It runs as you, and can reach what you can: enable \
+                 only an applet you trust.",
+                &[
+                    ("repository", &location),
+                    ("commit", sources::Commit::short(&found.commit)),
+                ],
+            ),
+            _ => gettext_f(
+                "It is a program in {folder}. It runs as you, and can reach what you can: enable \
+                 only an applet you trust.",
+                &[("folder", &found.manifest.folder.display().to_string())],
+            ),
+        };
+        self.sender.send(Shown::Ask(Rc::new(Asked::new(
+            gettext_f("Run “{applet}”?", &[("applet", &found.manifest.name)]),
+            body,
+            vec![
+                Reply::close(gettext("Cancel")),
+                Reply::new(
+                    gettext("Enable"),
+                    Answer::Suggested,
+                    self.told(Message::Enable(kind.to_owned())),
+                ),
+            ],
+        ))));
+    }
+
+    fn enable(&self, kind: &str) {
+        let (Some(panel), Some(found)) = (
+            self.panel.clone(),
+            self.found
+                .iter()
+                .find(|found| found.manifest.id == kind)
+                .cloned(),
+        ) else {
+            return;
+        };
+        let (sender, owner, kind) = (self.sender.clone(), self.owner, kind.to_owned());
+        glib::spawn_future_local(async move {
+            if !found.commit.is_empty()
+                && let Err(error) = sources::check_out(
+                    &sources::clone_folder(&found.source),
+                    &found.commit,
+                    &sources::checkout_folder(&found.source, &found.commit),
+                )
+                .await
+            {
+                sender.send(Shown::Ask(Rc::new(Asked::failure(
+                    gettext("Could Not Enable the Applet"),
+                    error,
+                ))));
+                return;
+            }
+            program::set_enabled(&panel, &kind, Some((&found.source, &found.commit)));
+            sender.send(Shown::Applets(owner, Message::Place(kind)));
+        });
+    }
+
+    /// The rows of the applets in each group, the one dragged lifted out
+    /// and room opened where it would go.
+    pub fn groups(&self, ui: &Ui, style: &Style) -> Vec<Vec<View<Shown>>> {
+        let connector = self.connector(ui);
+        let editable = self.owner == Owner::Dock
+            || connector.is_empty()
+            || self
+                .panel
+                .as_ref()
+                .is_some_and(|panel| Self::has_own_layout(panel, &connector));
+        let count = match self.owner {
+            Owner::Panel => Lane::ALL.len(),
+            Owner::Dock => 1,
+        };
+        let mut groups: Vec<Vec<View<Shown>>> = (0..count).map(|_| Vec::new()).collect();
+        let dragging = self.dragging.as_ref();
+        let slot =
+            dragging.map(|dragging| Self::slot(dragging).unwrap_or((dragging.group, dragging.at)));
+        for (group, instance) in self.placed(&connector) {
+            if dragging.is_some_and(|dragging| dragging.instance == instance) {
+                continue;
+            }
+            if let Some(rows) = groups.get_mut(group) {
+                rows.push(self.row(style, &instance, editable));
+            }
+        }
+        if let (Some(dragging), Some((group, at))) = (dragging, slot)
+            && let Some(rows) = groups.get_mut(group)
+        {
+            let room = empty()
+                .least(0.0, dragging.place.height)
+                .key(("room", dragging.instance.clone()));
+            rows.insert(at.min(rows.len()), room);
+        }
+        groups
+    }
+
+    /// The row dragged, where it is on the window.
+    pub fn lifted(&self, style: &Style) -> Option<View<Shown>> {
+        let dragging = self.dragging.as_ref()?;
+        let row = self.row(style, &dragging.instance, true);
+        Some(
+            boxed_list(style, false, None, [row])
+                .least(dragging.place.width, dragging.place.height)
+                .align(Align::Start, Align::Start)
+                .drawn_at(
+                    dragging.place.x,
+                    dragging.top + dragging.middle - dragging.taken,
+                )
+                .key("lifted"),
+        )
+    }
+
+    fn row(&self, style: &Style, instance: &str, editable: bool) -> View<Shown> {
+        let kind = meridian_applets::kind(instance);
+        let offered = self.offered_as(kind);
+        let title = offered
+            .as_ref()
+            .map_or_else(|| kind.to_owned(), |offered| offered.name.clone());
+        let subtitle = offered.as_ref().map_or_else(
+            || gettext("Not found"),
+            |offered| offered.description.clone(),
+        );
+        let mut prefixes = vec![icon("list-drag-handle-symbolic", 16.0).opacity(0.55)];
+        if let Some(offered) = &offered {
+            prefixes.push(icon(offered.icon.clone(), 16.0));
+        }
+        let mut suffixes = Vec::new();
+        if offered.is_some_and(|offered| {
+            !offered.settings.is_empty()
+                || ["window", "show-apps", "minimized"].contains(&offered.id.as_str())
+        }) {
+            suffixes.push(row_button(
+                "emblem-system-symbolic",
+                &gettext("Applet Settings"),
+                self.told(Message::Settings(instance.to_owned())),
+            ));
+        }
+        suffixes.push(row_button(
+            "list-remove-symbolic",
+            &gettext("Remove"),
+            self.told(Message::Remove(instance.to_owned())),
+        ));
+        let row = action_row(style, title, subtitle, prefixes, suffixes, None);
+        let (owner, placed) = (self.owner, instance.to_owned());
+        let row = if editable {
+            row.on_placed(move |spot| Shown::Applets(owner, Message::Row(placed.clone(), spot)))
+                .animate(Spring::SWIFT)
+        } else {
+            row.sensitive(false).opacity(DISABLED)
+        };
+        row.key(instance.to_owned())
+    }
+
+    /// A group of applets reporting where it is laid out, for drags.
+    pub fn placed_group(&self, group: usize, content: View<Shown>) -> View<Shown> {
+        let owner = self.owner;
+        content.on_placed(move |spot| Shown::Applets(owner, Message::Group(group, spot)))
+    }
+
+    /// The groups of applets, as one area their rows are dragged about in.
+    pub fn area(&self, groups: Vec<View<Shown>>) -> View<Shown> {
+        let owner = self.owner;
+        column(groups)
+            .spacing(GROUPS_SPACING)
+            .on_drag(move |drag| Shown::Applets(owner, Message::Dragged(drag)))
+            .key("applets-area")
+    }
+
+    /// The page's scroll, followed for drags.
+    pub fn page(&self, groups: Vec<View<Shown>>) -> View<Shown> {
+        let owner = self.owner;
+        preferences_page(groups)
+            .on_scrolled(move |offset| Shown::Applets(owner, Message::Scrolled(offset)))
+    }
+
+    /// The display row and whether it has applets of its own, while there
+    /// is more than one display.
+    pub fn display_group(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+        let panel = self.panel.as_ref()?;
+        let displays = Self::displays(ui);
+        if displays.len() <= 2 {
+            return None;
+        }
+        let labels: Vec<String> = displays.iter().map(|(_, label)| label.clone()).collect();
+        let owner = self.owner;
+        let mut rows = vec![
+            combo_row(
+                style,
+                gettext("Display"),
+                "",
+                &labels,
+                self.display.min(labels.len() - 1),
+                ui.is_open("applets-display"),
+                Shown::Open("applets-display".to_owned()),
+                move |at| {
+                    Shown::Both(Rc::from([
+                        Shown::Dismiss,
+                        Shown::Applets(owner, Message::Display(at)),
+                    ]))
+                },
+                Shown::Dismiss,
+            )
+            .key("display"),
+        ];
+        let connector = self.connector(ui);
+        if !connector.is_empty() {
+            let own = Self::has_own_layout(panel, &connector);
+            rows.push(
+                switch_row(
+                    style,
+                    gettext("Applets of Its Own"),
+                    gettext("Otherwise it has those of every display"),
+                    own,
+                    self.told(Message::OwnLayout(!own)),
+                )
+                .key("own"),
+            );
+        }
+        Some(
+            preferences_group("", "", None, [boxed_list(style, false, None, rows)])
+                .key("applets-display"),
+        )
+    }
+
+    /// The button resetting the applets to those out of the box.
+    pub fn reset_button(&self) -> View<Shown> {
+        flat_button(
+            None,
+            Some(gettext("Reset to Defaults")),
+            "",
+            self.told(Message::Reset),
+        )
+        .key("reset")
+    }
+
+    /// The button adding an applet to `lane`, or to the dock.
+    pub fn add_button(&self, lane: Option<Lane>) -> View<Shown> {
+        flat_button(
+            Some("list-add-symbolic"),
+            None,
+            &gettext("Add Applet"),
+            self.told(Message::Pick(lane)),
+        )
+        .key(("add", lane.map(Lane::index)))
+    }
+
+    pub fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+        match self.open.as_ref()? {
+            Open::Picker => Some(self.picker(ui, style)),
+            Open::Settings(instance) => self.settings_dialog(ui, style, instance),
+            Open::Color { instance, key } => {
+                let panel = self.panel.as_ref()?;
+                let current = applet_value(panel, instance, key)
+                    .and_then(|value| value.str().and_then(parse_hex));
+                let id = format!("color:{key}");
+                let text = ui
+                    .draft(&id)
+                    .map_or_else(|| current.map(hex).unwrap_or_default(), str::to_owned);
+                let (instance, key, owner) = (instance.clone(), key.clone(), self.owner);
+                Some(color_chooser(
+                    style,
+                    gettext("Choose a Color"),
+                    current,
+                    &text,
+                    move |text| Shown::Draft(id.clone(), text),
+                    move |color| {
+                        Shown::Applets(
+                            owner,
+                            Message::Set(instance.clone(), key.clone(), hex(color).to_variant()),
+                        )
+                    },
+                    self.told(Message::Close),
+                ))
+            }
+            Open::Zones {
+                instance,
+                key,
+                search,
+            } => {
+                let (instance, key, owner) = (instance.clone(), key.clone(), self.owner);
+                Some(zones_dialog(
+                    style,
+                    gettext("Time Zone"),
+                    self.zones.as_deref(),
+                    search,
+                    move |text| Shown::Applets(owner, Message::Search(text)),
+                    move |zone| {
+                        Shown::Applets(
+                            owner,
+                            Message::Set(instance.clone(), key.clone(), zone.to_variant()),
+                        )
+                    },
+                    self.told(Message::Close),
+                ))
+            }
+        }
+    }
+
+    fn picker(&self, ui: &Ui, style: &Style) -> View<Shown> {
+        let placed: Vec<String> = self
+            .placed(&self.connector(ui))
+            .into_iter()
+            .map(|(_, instance)| meridian_applets::kind(&instance).to_owned())
+            .collect();
+        let rows = self.offered(self.owner.place()).into_iter().map(|offered| {
+            let taken = offered.once && placed.contains(&offered.id);
+            let subtitle = if taken {
+                gettext("Placed already")
+            } else {
+                offered.description.clone()
+            };
+            let row = action_row(
+                style,
+                offered.name.clone(),
+                subtitle,
+                [icon(offered.icon.clone(), 16.0)],
+                [],
+                (!taken).then(|| self.told(Message::Picked(offered.id.clone()))),
+            );
+            if taken { row.opacity(DISABLED) } else { row }.key(offered.id)
+        });
+        let content =
+            preferences_page([boxed_list(style, false, None, rows)]).grows_to(ui.dialog_room());
+        dialog(
+            style,
+            gettext("Add Applet"),
+            DIALOG_WIDTH,
+            self.told(Message::Close),
+            content,
+        )
+    }
+
+    fn settings_dialog(&self, ui: &Ui, style: &Style, instance: &str) -> Option<View<Shown>> {
+        let panel = self.panel.as_ref()?;
+        let offered = self.offered_as(meridian_applets::kind(instance))?;
+        let mut rows = Vec::new();
+        match offered.id.as_str() {
+            "window" => {
+                rows.push(switch(
+                    style,
+                    panel,
+                    "window-icon",
+                    gettext("Show the Icon"),
+                    "",
+                ));
+                rows.push(choices(
+                    ui,
+                    style,
+                    panel,
+                    "window-label",
+                    gettext("Name It By"),
+                    "",
+                    vec![
+                        Choice::new("title", gettext("Its Title")),
+                        Choice::new("app-name", gettext("Its App")),
+                        Choice::new("none", gettext("Nothing")),
+                    ],
+                    None,
+                ));
+            }
+            "show-apps" => {
+                if let Some(dock) = &self.dock {
+                    rows.push(launcher_icon_row(style, dock));
+                }
+            }
+            "minimized" => {
+                if let Some(dock) = &self.dock {
+                    rows.push(switch(
+                        style,
+                        dock,
+                        "hide-minimized-apps",
+                        gettext("Hide Their Apps"),
+                        gettext(
+                            "Apps that cannot open another window go while all their windows \
+                             are minimized",
+                        ),
+                    ));
+                }
+            }
+            _ => {}
+        }
+        let values = applet_settings::values(panel, instance, &offered.settings);
+        for (setting, (_, value)) in offered.settings.iter().zip(values) {
+            rows.push(self.setting_row(ui, style, instance, setting, &value));
+        }
+        let content =
+            preferences_page([boxed_list(style, false, None, rows)]).grows_to(ui.dialog_room());
+        Some(dialog(
+            style,
+            offered.name,
+            DIALOG_WIDTH,
+            self.told(Message::Close),
+            content,
+        ))
+    }
+
+    #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
+    fn setting_row(
+        &self,
+        ui: &Ui,
+        style: &Style,
+        instance: &str,
+        setting: &Setting,
+        value: &Variant,
+    ) -> View<Shown> {
+        let owner = self.owner;
+        let (instance, key) = (instance.to_owned(), setting.key.clone());
+        let set = {
+            let (instance, key) = (instance.clone(), key.clone());
+            move |value: Variant| {
+                Shown::Applets(owner, Message::Set(instance.clone(), key.clone(), value))
+            }
+        };
+        let id = format!("applet:{instance}:{key}");
+        let text = value.str().unwrap_or_default().to_owned();
+        let row = match &setting.kind {
+            SettingKind::Text => {
+                let shown = ui.draft(&id).map_or_else(|| text.clone(), str::to_owned);
+                let applied = Shown::Both(Rc::from([
+                    set(shown.to_variant()),
+                    Shown::Undraft(id.clone()),
+                ]));
+                let edited = id.clone();
+                let field = entry(&shown)
+                    .on_input(move |text| Shown::Draft(edited.clone(), text))
+                    .on_submit(applied.clone())
+                    .align(Align::Fill, Align::Center);
+                let apply = (shown != text)
+                    .then(|| row_button("object-select-symbolic", &gettext("Apply"), applied));
+                entry_row(
+                    style,
+                    setting.name.clone(),
+                    ui.draft(&id).is_some(),
+                    shown.is_empty(),
+                    field,
+                    apply,
+                )
+            }
+            SettingKind::Switch => {
+                let on = value.get::<bool>().unwrap_or(false);
+                switch_row(style, setting.name.clone(), "", on, set((!on).to_variant()))
+            }
+            SettingKind::Number(least, most) => {
+                let number = value.get::<i32>().unwrap_or(*least);
+                let shown = ui
+                    .draft(&id)
+                    .map_or_else(|| number.to_string(), str::to_owned);
+                let edited = id.clone();
+                spin_row(
+                    style,
+                    setting.name.clone(),
+                    "",
+                    &shown,
+                    f64::from(number),
+                    Steps::new(f64::from(*least), f64::from(*most), 1.0),
+                    move |text| Shown::Draft(edited.clone(), text),
+                    move |number| {
+                        #[expect(clippy::cast_possible_truncation, reason = "within its steps")]
+                        let number = number.round() as i32;
+                        Shown::Both(Rc::from([
+                            set(number.to_variant()),
+                            Shown::Undraft(id.clone()),
+                        ]))
+                    },
+                )
+            }
+            SettingKind::Choice(choices) => {
+                let names: Vec<String> = choices.iter().map(|(_, name)| name.clone()).collect();
+                let chosen = choices
+                    .iter()
+                    .position(|(choice, _)| *choice == text)
+                    .unwrap_or(0);
+                let values: Vec<String> =
+                    choices.iter().map(|(choice, _)| choice.clone()).collect();
+                combo_row(
+                    style,
+                    setting.name.clone(),
+                    "",
+                    &names,
+                    chosen,
+                    ui.is_open(&id),
+                    Shown::Open(id.clone()),
+                    move |at| Shown::Both(Rc::from([Shown::Dismiss, set(values[at].to_variant())])),
+                    Shown::Dismiss,
+                )
+            }
+            SettingKind::Color => {
+                let color = parse_hex(&text);
+                let swatch = empty()
+                    .least(24.0, 24.0)
+                    .radius(6.0)
+                    .fill(color.map_or([0.0; 4], meridian_toolkit::color_of))
+                    .border(1.0, Paint::Current(0.15))
+                    .align(Align::Center, Align::Center);
+                action_row(
+                    style,
+                    setting.name.clone(),
+                    "",
+                    [],
+                    [swatch],
+                    Some(self.told(Message::Color(instance.clone(), key.clone()))),
+                )
+            }
+            SettingKind::File => {
+                let (sender, title) = (self.sender.clone(), setting.name.clone());
+                let pressed = Shown::Choose(Rc::new(move || {
+                    let (sender, title, set) = (sender.clone(), title.clone(), set.clone());
+                    glib::spawn_future_local(async move {
+                        let chosen = chooser::choose(chooser::Asked {
+                            title: &title,
+                            folder: false,
+                            multiple: false,
+                            filters: &[],
+                        })
+                        .await;
+                        match chosen {
+                            Ok(paths) => {
+                                if let Some(path) = paths.first() {
+                                    sender.send(set(path.display().to_string().to_variant()));
+                                }
+                            }
+                            Err(error) => tracing::warn!("no file chosen: {error}"),
+                        }
+                    });
+                }));
+                action_row(style, setting.name.clone(), text, [], [], Some(pressed))
+            }
+            SettingKind::TimeZone => {
+                let described = if text.is_empty() {
+                    gettext("The Local Time")
+                } else {
+                    describe_zone(&text)
+                };
+                let local = (!text.is_empty()).then(|| {
+                    row_button(
+                        "edit-undo-symbolic",
+                        &gettext("The Local Time"),
+                        set("".to_variant()),
+                    )
+                });
+                action_row(
+                    style,
+                    setting.name.clone(),
+                    described,
+                    [],
+                    local,
+                    Some(self.told(Message::Zones(instance.clone(), key.clone()))),
+                )
+            }
+        };
+        row.key(key)
+    }
+}
+
+fn applet_value(panel: &gio::Settings, instance: &str, key: &str) -> Option<Variant> {
+    applet_settings::kept(panel, instance).remove(key)
 }
 
 fn with_subfolders(folders: Vec<PathBuf>) -> Vec<PathBuf> {
@@ -564,726 +1262,128 @@ fn with_subfolders(folders: Vec<PathBuf>) -> Vec<PathBuf> {
         .collect()
 }
 
-fn show_found(show: impl Fn() + 'static) {
-    SHOW_FOUND.with_borrow_mut(|shows| shows.push(Box::new(show)));
-}
-
-fn offered(place: Place) -> Vec<Offered> {
-    let built_ins = meridian_applets::BUILT_INS
-        .iter()
-        .filter(|built_in| built_in.places.contains(&place))
-        .map(|built_in| Offered {
-            id: built_in.id.to_owned(),
-            name: built_in.name(),
-            description: built_in.description(),
-            icon: built_in.icon.to_owned(),
-            once: built_in.once,
-            program: None,
-            settings: applet_settings::built_in(built_in.id),
-        });
-    let programs = FOUND
-        .with_borrow(Clone::clone)
-        .into_iter()
-        .filter(|found| found.manifest.places.contains(&place))
-        .map(|found| Offered {
-            id: found.manifest.id.clone(),
-            name: found.manifest.name.clone(),
-            description: found.manifest.description.clone(),
-            icon: found.manifest.icon.clone(),
-            once: false,
-            settings: found.manifest.settings.clone(),
-            program: Some(found),
-        });
-    built_ins.chain(programs).collect()
-}
-
-fn applet_row(
-    instance: &str,
-    shuffle: Option<&Rc<Shuffle>>,
-    remove: impl Fn() + 'static,
-) -> adw::ActionRow {
-    let kind = meridian_applets::kind(instance);
-    let offered = [Place::Panel, Place::Dock]
-        .into_iter()
-        .flat_map(offered)
-        .find(|offered| offered.id == kind);
-    let row = adw::ActionRow::builder()
-        .use_markup(false)
-        .title(offered.as_ref().map_or(kind, |offered| &offered.name))
-        .subtitle(offered.as_ref().map_or_else(
-            || gettext("Not found"),
-            |offered| offered.description.clone(),
-        ))
-        .build();
-    row.set_widget_name(instance);
-    if let Some(offered) = &offered {
-        row.add_prefix(&gtk::Image::from_icon_name(&offered.icon));
+/// A flat button with an icon, words, or both, `tooltip` saying what it
+/// does unless empty.
+pub fn flat_button(
+    icon_name: Option<&str>,
+    text: Option<String>,
+    tooltip: &str,
+    pressed: Shown,
+) -> View<Shown> {
+    let mut content = Vec::new();
+    if let Some(name) = icon_name {
+        content.push(icon(name, 16.0).align(Align::Center, Align::Center));
     }
-    row.add_prefix(
-        &gtk::Image::builder()
-            .icon_name("list-drag-handle-symbolic")
-            .css_classes(["dim-label"])
-            .build(),
-    );
-    if let Some(offered) = offered.filter(|offered| {
-        !offered.settings.is_empty()
-            || ["window", "show-apps", "minimized"].contains(&offered.id.as_str())
-    }) {
-        let button = row_button("emblem-system-symbolic", &gettext("Applet Settings"));
-        let instance = instance.to_owned();
-        button.connect_clicked(move |button| {
-            settings_dialog(button.upcast_ref(), &instance, &offered);
-        });
-        row.add_suffix(&button);
-    }
-    let button = row_button("list-remove-symbolic", &gettext("Remove"));
-    let gone = instance.to_owned();
-    button.connect_clicked(move |_| {
-        remove();
-        if let Some(panel) = installed_settings(meridian_applets::PANEL_SCHEMA) {
-            applet_settings::forget(&panel, &gone);
-        }
-    });
-    row.add_suffix(&button);
-    if let Some(shuffle) = shuffle {
-        drag_from(&row, instance, shuffle);
-    }
-    row
-}
-
-fn settings_dialog(parent: &gtk::Widget, instance: &str, offered: &Offered) {
-    let Some(panel) = installed_settings(meridian_applets::PANEL_SCHEMA) else {
-        return;
-    };
-    let group = adw::PreferencesGroup::new();
-    match offered.id.as_str() {
-        "window" => window_rows(&group, &panel),
-        "show-apps" | "minimized" => {
-            let Some(dock) = installed_settings(meridian_applets::DOCK_SCHEMA) else {
-                return;
-            };
-            if offered.id == "show-apps" {
-                group.add(&crate::dock::launcher_icon_row(&dock));
-            } else {
-                let hide = adw::SwitchRow::builder()
-                    .title(gettext("Hide Their Apps"))
-                    .subtitle(gettext(
-                        "Apps that cannot open another window go while all their windows are \
-                         minimized",
-                    ))
-                    .build();
-                dock.bind("hide-minimized-apps", &hide, "active").build();
-                group.add(&hide);
-            }
-        }
-        _ => {}
-    }
-    let values = applet_settings::values(&panel, instance, &offered.settings);
-    for (setting, (_, value)) in offered.settings.iter().zip(values) {
-        group.add(&setting_row(&panel, instance, setting, &value));
-    }
-    let page = adw::PreferencesPage::new();
-    page.add(&group);
-    let toolbar = adw::ToolbarView::new();
-    toolbar.add_top_bar(&adw::HeaderBar::new());
-    toolbar.set_content(Some(&page));
-    adw::Dialog::builder()
-        .title(&offered.name)
-        .content_width(420)
-        .child(&toolbar)
-        .build()
-        .present(Some(parent));
-}
-
-fn window_rows(group: &adw::PreferencesGroup, panel: &gio::Settings) {
-    let icon = adw::SwitchRow::builder()
-        .title(gettext("Show the Icon"))
-        .build();
-    panel.bind("window-icon", &icon, "active").build();
-    group.add(&icon);
-    let label = adw::ComboRow::builder()
-        .title(gettext("Name It By"))
-        .model(&gtk::StringList::new(&[
-            &gettext("Its Title"),
-            &gettext("Its App"),
-            &gettext("Nothing"),
-        ]))
-        .build();
-    bind_choices(
-        &label,
-        panel,
-        "window-label",
-        ["title", "app-name", "none"]
-            .map(ToVariant::to_variant)
-            .into(),
-        None,
-    );
-    group.add(&label);
-}
-
-fn setting_row(
-    panel: &gio::Settings,
-    instance: &str,
-    setting: &Setting,
-    value: &glib::Variant,
-) -> gtk::Widget {
-    let keep = {
-        let (panel, instance, key) = (panel.clone(), instance.to_owned(), setting.key.clone());
-        move |value: glib::Variant| applet_settings::set(&panel, &instance, &key, &value)
-    };
-    let text = value.str().unwrap_or_default().to_owned();
-    match &setting.kind {
-        SettingKind::Text => {
-            let row = adw::EntryRow::builder()
-                .title(&setting.name)
-                .text(&text)
-                .show_apply_button(true)
-                .build();
-            row.connect_apply(move |row| keep(row.text().to_variant()));
-            row.upcast()
-        }
-        SettingKind::Switch => {
-            let row = adw::SwitchRow::builder()
-                .title(&setting.name)
-                .active(value.get::<bool>().unwrap_or(false))
-                .build();
-            row.connect_active_notify(move |row| keep(row.is_active().to_variant()));
-            row.upcast()
-        }
-        SettingKind::Number(min, max) => {
-            let row = adw::SpinRow::with_range(f64::from(*min), f64::from(*max), 1.0);
-            row.set_title(&setting.name);
-            row.set_value(f64::from(value.get::<i32>().unwrap_or(*min)));
-            row.connect_value_notify(move |row| {
-                keep((row.value().round() as i32).to_variant());
-            });
-            row.upcast()
-        }
-        SettingKind::Choice(choices) => {
-            let names: Vec<&str> = choices.iter().map(|(_, name)| name.as_str()).collect();
-            let row = adw::ComboRow::builder()
-                .title(&setting.name)
-                .model(&gtk::StringList::new(&names))
-                .build();
-            let selected = choices
-                .iter()
-                .position(|(choice, _)| *choice == text)
-                .unwrap_or(0);
-            row.set_selected(u32::try_from(selected).unwrap_or(0));
-            let values: Vec<String> = choices.iter().map(|(choice, _)| choice.clone()).collect();
-            row.connect_selected_notify(move |row| {
-                if let Some(choice) = values.get(row.selected() as usize) {
-                    keep(choice.to_variant());
-                }
-            });
-            row.upcast()
-        }
-        SettingKind::Color => color_row(&setting.name, &text, keep),
-        SettingKind::File => file_row(&setting.name, &text, keep),
-        SettingKind::TimeZone => zone_row(&setting.name, &text, keep),
-    }
-}
-
-fn color_row(name: &str, text: &str, keep: impl Fn(glib::Variant) + 'static) -> gtk::Widget {
-    let button = gtk::ColorDialogButton::builder()
-        .dialog(&gtk::ColorDialog::builder().with_alpha(false).build())
-        .valign(gtk::Align::Center)
-        .build();
-    if let Ok(color) = gdk::RGBA::parse(text) {
-        button.set_rgba(&color);
-    }
-    button.connect_rgba_notify(move |button| {
-        let rgba = button.rgba();
-        let channel = |value: f32| (value * 255.0).round() as u8;
-        keep(
-            format!(
-                "#{:02x}{:02x}{:02x}",
-                channel(rgba.red()),
-                channel(rgba.green()),
-                channel(rgba.blue())
-            )
-            .to_variant(),
+    if let Some(text) = text {
+        content.push(
+            label(text)
+                .font(meridian_toolkit::HEADING_FONT)
+                .align(Align::Center, Align::Center),
         );
-    });
-    let row = adw::ActionRow::builder()
-        .title(name)
-        .activatable_widget(&button)
-        .build();
-    row.add_suffix(&button);
-    row.upcast()
-}
-
-fn file_row(name: &str, text: &str, keep: impl Fn(glib::Variant) + Clone + 'static) -> gtk::Widget {
-    let row = adw::ActionRow::builder()
-        .use_markup(false)
-        .title(name)
-        .subtitle(text)
-        .activatable(true)
-        .build();
-    row.connect_activated(move |row| {
-        let (keep, row) = (keep.clone(), row.clone());
-        gtk::FileDialog::new().open(
-            row.root().and_downcast_ref::<gtk::Window>(),
-            gio::Cancellable::NONE,
-            move |chosen| {
-                if let Some(path) = chosen.ok().and_then(|file| file.path()) {
-                    let path = path.display().to_string();
-                    row.set_subtitle(&path);
-                    keep(path.to_variant());
-                }
-            },
-        );
-    });
-    row.upcast()
-}
-
-fn zone_row(name: &str, text: &str, keep: impl Fn(glib::Variant) + Clone + 'static) -> gtk::Widget {
-    let describe = |zone: &str| {
-        if zone.is_empty() {
-            gettext("The Local Time")
-        } else {
-            date_time::describe_zone(zone)
-        }
+    }
+    let sides = if content.len() == 1 && icon_name.is_some() {
+        9.0
+    } else {
+        10.0
     };
-    let row = adw::ActionRow::builder()
-        .use_markup(false)
-        .title(name)
-        .subtitle(describe(text))
-        .activatable(true)
-        .build();
-    let local = row_button("edit-undo-symbolic", &gettext("The Local Time"));
-    local.set_visible(!text.is_empty());
-    row.add_suffix(&local);
-    {
-        let (keep, row, local) = (keep.clone(), row.clone(), local.clone());
-        local.clone().connect_clicked(move |_| {
-            keep("".to_variant());
-            row.set_subtitle(&describe(""));
-            local.set_visible(false);
-        });
+    let button = overlay([row(content).spacing(6.0).margin(Sides {
+        left: sides,
+        right: sides,
+        ..Sides::default()
+    })])
+    .least(34.0, 34.0)
+    .radius(8.0)
+    .hovered_fill(Paint::Current(0.07))
+    .pressed_fill(Paint::Current(0.16))
+    .on_press(pressed)
+    .align(Align::Center, Align::Center);
+    if tooltip.is_empty() {
+        button
+    } else {
+        button.tooltip(tooltip)
     }
-    let title = name.to_owned();
-    row.connect_activated(move |row| {
-        let (keep, shown, local) = (keep.clone(), row.clone(), local.clone());
-        date_time::choose_zone(row.upcast_ref(), &title, move |zone| {
-            keep(zone.to_variant());
-            shown.set_subtitle(&describe(zone));
-            local.set_visible(true);
-        });
+}
+
+/// A row choosing the icon of Show Apps in `dock`: one of a few, the
+/// distribution's logo, or an image.
+pub fn launcher_icon_row(style: &Style, dock: &gio::Settings) -> View<Shown> {
+    let mut presets = vec![
+        ("view-app-grid-symbolic".to_owned(), gettext("Grid")),
+        ("view-grid-symbolic".to_owned(), gettext("Squares")),
+        ("open-menu-symbolic".to_owned(), gettext("Menu")),
+    ];
+    if let Some(logo) = glib::os_info("LOGO") {
+        let distribution =
+            glib::os_info("NAME").map_or_else(|| gettext("Distribution"), Into::into);
+        presets.push((
+            logo.into(),
+            gettext_f("{distribution} Logo", &[("distribution", &distribution)]),
+        ));
+    }
+    let shown = dock.string("launcher-icon");
+    let chosen = presets.iter().position(|(name, _)| *name == shown);
+    let toggles = presets.into_iter().map(|(name, tooltip)| {
+        (
+            icon(name.clone(), 16.0),
+            tooltip,
+            Shown::Write(dock.clone(), "launcher-icon", name.to_variant()),
+        )
     });
-    row.upcast()
-}
-
-fn accept_drops(
-    area: &gtk::Widget,
-    groups: &[adw::PreferencesGroup],
-    shuffle: &Rc<Shuffle>,
-    dropped: impl Fn(usize, String, Option<String>) + Clone + 'static,
-) {
-    area.add_css_class("applet-lane");
-    let groups: Rc<[adw::PreferencesGroup]> = groups.into();
-    let over =
-        move |shuffle: &Shuffle, area: &gtk::Widget, y: f64| -> Option<(usize, Option<Slot>)> {
-            let spans: Vec<(f64, f64)> = groups
-                .iter()
-                .map(|group| {
-                    group.compute_bounds(area).map_or((0.0, 0.0), |bounds| {
-                        (
-                            f64::from(bounds.y()),
-                            f64::from(bounds.y() + bounds.height()),
-                        )
-                    })
-                })
-                .collect();
-            let (first, last) = (spans.first()?.0, spans.last()?.1);
-            if y < first || y > last {
-                return None;
-            }
-            let (index, _) = spans.iter().enumerate().min_by(|(_, a), (_, b)| {
-                let away = |(top, bottom): &(f64, f64)| (top - y).max(y - bottom).max(0.0);
-                away(a).total_cmp(&away(b))
-            })?;
-            let group = &groups[index];
-            let point = area.compute_point(group, &gtk::graphene::Point::new(0.0, y as f32))?;
-            Some((
-                index,
-                shuffle.slot_at(group.upcast_ref(), f64::from(point.y())),
-            ))
-        };
-    let over = Rc::new(over);
-    let drop = gtk::DropTarget::new(String::static_type(), gdk::DragAction::MOVE);
-    {
-        let (weak, over) = (Rc::downgrade(shuffle), Rc::clone(&over));
-        drop.connect_motion(move |target, _, y| {
-            if let (Some(shuffle), Some(area)) = (weak.upgrade(), target.widget()) {
-                shuffle.make_way(over(&shuffle, &area, y).and_then(|(_, slot)| slot));
-            }
-            gdk::DragAction::MOVE
-        });
+    // The button shows the image chosen, while it is the one in the dock.
+    let image = if chosen.is_none() && glib::Uri::is_valid(&shown, glib::UriFlags::NONE).is_ok() {
+        gio::File::for_uri(&shown)
+            .path()
+            .map(|path| meridian_toolkit::picture(path).least(16.0, 16.0))
+    } else {
+        None
     }
-    let weak = Rc::downgrade(shuffle);
-    drop.connect_leave(move |_| {
-        if let Some(shuffle) = weak.upgrade() {
-            shuffle.make_way(None);
-        }
-    });
-    let weak = Rc::downgrade(shuffle);
-    drop.connect_drop(move |target, value, _, y| {
-        let (Ok(instance), Some(area), Some(shuffle)) =
-            (value.get::<String>(), target.widget(), weak.upgrade())
-        else {
-            return false;
-        };
-        let Some((index, slot)) = over(&shuffle, &area, y) else {
-            return false;
-        };
-        let before = match slot {
-            Some(Slot::Above(row)) => Some(row.widget_name().to_string()),
-            _ => None,
-        };
-        let dropped = dropped.clone();
-        glib::idle_add_local_once(move || dropped(index, instance, before));
-        true
-    });
-    area.add_controller(drop);
-}
-
-#[derive(Clone, PartialEq)]
-enum Slot {
-    Above(adw::ActionRow),
-    Below(adw::ActionRow),
-}
-
-struct Gap {
-    slot: Slot,
-    open: Sprung,
-}
-
-#[derive(Default)]
-struct Shuffle {
-    rows: RefCell<Vec<adw::ActionRow>>,
-    dragged: RefCell<Option<(adw::ActionRow, i32)>>,
-    gaps: RefCell<Vec<Gap>>,
-}
-
-impl Shuffle {
-    fn take_rows(&self, rows: Vec<adw::ActionRow>) {
-        self.dragged.take();
-        self.gaps.take();
-        self.rows.replace(rows);
-    }
-
-    fn rows_of(&self, group: &gtk::Widget) -> Vec<adw::ActionRow> {
-        let dragged = self.dragged.borrow().as_ref().map(|(row, _)| row.clone());
-        self.rows
-            .borrow()
-            .iter()
-            .filter(|row| row.is_ancestor(group) && Some(*row) != dragged.as_ref())
-            .cloned()
-            .collect()
-    }
-
-    fn begin(self: &Rc<Self>, row: &adw::ActionRow) {
-        let height = row.height();
-        let group = row
-            .ancestor(adw::PreferencesGroup::static_type())
-            .unwrap_or_else(|| row.clone().upcast());
-        let siblings: Vec<adw::ActionRow> = self
-            .rows
-            .borrow()
-            .iter()
-            .filter(|kept| kept.is_ancestor(&group))
-            .cloned()
-            .collect();
-        let at = siblings.iter().position(|kept| kept == row);
-        let home = at.and_then(|at| {
-            siblings
-                .get(at + 1)
-                .map(|next| Slot::Above(next.clone()))
-                .or_else(|| {
-                    at.checked_sub(1)
-                        .map(|previous| Slot::Below(siblings[previous].clone()))
-                })
-        });
-        self.dragged.replace(Some((row.clone(), height)));
-        row.set_visible(false);
-        if let Some(home) = home {
-            self.make_way(Some(home));
-            if let Some(gap) = self.gaps.borrow().last() {
-                gap.open.set(1.0);
-            }
-        }
-    }
-
-    fn end(&self) {
-        for gap in self.gaps.take() {
-            gap.open.set(0.0);
-        }
-        if let Some((row, _)) = self.dragged.take() {
-            row.set_visible(true);
-        }
-    }
-
-    /// Where the row dragged goes dropped at `y` on `group`: above the
-    /// first row whose middle is below, else after the last. Rows are taken
-    /// where they would be without the room opened, so that room opening
-    /// does not move where it is.
-    fn slot_at(&self, group: &gtk::Widget, y: f64) -> Option<Slot> {
-        let rows = self.rows_of(group);
-        let mut apart = 0.0;
-        for row in &rows {
-            apart += f64::from(row.margin_top());
-            let Some(bounds) = row.compute_bounds(group) else {
-                continue;
-            };
-            let middle = f64::from(bounds.y() + bounds.height() / 2.0) - apart;
-            if middle > y {
-                return Some(Slot::Above(row.clone()));
-            }
-        }
-        rows.last().map(|last| Slot::Below(last.clone()))
-    }
-
-    fn make_way(self: &Rc<Self>, slot: Option<Slot>) {
-        let Some(height) = self.dragged.borrow().as_ref().map(|(_, height)| *height) else {
-            return;
-        };
-        for gap in self.gaps.borrow().iter() {
-            if Some(&gap.slot) != slot.as_ref() && gap.open.target() > 0.0 {
-                let (weak, closed) = (Rc::downgrade(self), gap.slot.clone());
-                gap.open.to(0.0, travelling(Spring::SWIFT), move || {
-                    if let Some(shuffle) = weak.upgrade() {
-                        shuffle.gaps.borrow_mut().retain(|gap| gap.slot != closed);
-                    }
-                });
-            }
-        }
-        let Some(slot) = slot else {
-            return;
-        };
-        let open = self
-            .gaps
-            .borrow()
-            .iter()
-            .find(|gap| gap.slot == slot)
-            .map(|gap| gap.open.clone());
-        let open = open.unwrap_or_else(|| {
-            let open = match &slot {
-                Slot::Above(row) => {
-                    let room = row.clone();
-                    Sprung::new(row, 0.0, move |open| {
-                        room.set_margin_top((open * f64::from(height)).round() as i32);
-                    })
-                }
-                Slot::Below(row) => {
-                    let room = row.clone();
-                    Sprung::new(row, 0.0, move |open| {
-                        room.set_margin_bottom((open * f64::from(height)).round() as i32);
-                    })
-                }
-            };
-            self.gaps.borrow_mut().push(Gap {
-                slot,
-                open: open.clone(),
-            });
-            open
-        });
-        open.to(1.0, travelling(Spring::SWIFT), || ());
-    }
-}
-
-fn pick(parent: &gtk::Widget, place: Place, placed: &[String], picked: impl Fn(&str) + 'static) {
-    let (parent, placed) = (parent.clone(), placed.to_vec());
-    glib::spawn_future_local(async move {
-        look_for_programs().await;
-        show_picker(&parent, place, &placed, picked);
-    });
-}
-
-fn show_picker(
-    parent: &gtk::Widget,
-    place: Place,
-    placed: &[String],
-    picked: impl Fn(&str) + 'static,
-) {
-    let list = adw::PreferencesGroup::new();
-    let dialog = adw::Dialog::builder()
-        .title(gettext("Add Applet"))
-        .content_width(420)
-        .build();
-    let picked = Rc::new(picked);
-    let panel = installed_settings(meridian_applets::PANEL_SCHEMA);
-    let enabled = panel.as_ref().map(program::enabled).unwrap_or_default();
-    for offered in offered(place) {
-        let taken = offered.once && placed.contains(&offered.id);
-        let row = adw::ActionRow::builder()
-            .use_markup(false)
-            .title(&offered.name)
-            .subtitle(if taken {
-                gettext("Placed already")
-            } else {
-                offered.description.clone()
+    .unwrap_or_else(|| icon("image-x-generic-symbolic", 16.0));
+    let kept = dock.clone();
+    let choose = Shown::Choose(Rc::new(move || {
+        let kept = kept.clone();
+        glib::spawn_future_local(async move {
+            let chosen = chooser::choose(chooser::Asked {
+                title: &gettext("Choose an Image"),
+                folder: false,
+                multiple: false,
+                filters: &[(
+                    &gettext("Images"),
+                    &[
+                        "*.png", "*.jpg", "*.jpeg", "*.svg", "*.webp", "*.gif", "*.bmp",
+                    ],
+                )],
             })
-            .activatable(true)
-            .sensitive(!taken)
-            .build();
-        row.add_prefix(&gtk::Image::from_icon_name(&offered.icon));
-        let to_enable = offered.program.clone().filter(|found| {
-            enabled
-                .get(&offered.id)
-                .is_none_or(|approved| *approved != (found.source.clone(), found.commit.clone()))
-        });
-        let (picked, dialog, panel, id, parent) = (
-            Rc::clone(&picked),
-            dialog.downgrade(),
-            panel.clone(),
-            offered.id,
-            parent.clone(),
-        );
-        row.connect_activated(move |_| {
-            let Some(dialog) = dialog.upgrade() else {
-                return;
-            };
-            dialog.close();
-            match (&to_enable, &panel) {
-                (Some(found), Some(panel)) => {
-                    let (picked, panel, found, id, parent) = (
-                        Rc::clone(&picked),
-                        panel.clone(),
-                        found.clone(),
-                        id.clone(),
-                        parent.clone(),
-                    );
-                    glib::spawn_future_local(async move {
-                        if !ask_to_enable(&panel, &found, &parent).await {
-                            return;
-                        }
-                        if let Err(error) = check_out(&found).await {
-                            show_error(&parent, &gettext("Could Not Enable the Applet"), &error)
-                                .await;
-                            return;
-                        }
-                        program::set_enabled(&panel, &id, Some((&found.source, &found.commit)));
-                        picked(&id);
-                    });
+            .await;
+            match chosen {
+                Ok(paths) => {
+                    if let Some(path) = paths.first() {
+                        write(
+                            &kept,
+                            "launcher-icon",
+                            &gio::File::for_path(path).uri().to_variant(),
+                        );
+                    }
                 }
-                _ => picked(&id),
+                Err(error) => tracing::warn!("no image chosen: {error}"),
             }
         });
-        list.add(&row);
-    }
-    let page = adw::PreferencesPage::new();
-    page.add(&list);
-    let toolbar = adw::ToolbarView::new();
-    toolbar.add_top_bar(&adw::HeaderBar::new());
-    toolbar.set_content(Some(&page));
-    dialog.set_child(Some(&toolbar));
-    dialog.present(Some(parent));
-}
-
-async fn ask_to_reset(parent: &gtk::Widget) -> bool {
-    let alert = adw::AlertDialog::new(
-        Some(&gettext("Reset the Applets?")),
-        Some(&gettext(
-            "The default applets go back in their places; those added are taken off.",
-        )),
-    );
-    alert.add_response("cancel", &gettext("_Cancel"));
-    alert.add_response("reset", &gettext("_Reset"));
-    alert.set_response_appearance("reset", adw::ResponseAppearance::Destructive);
-    alert.set_close_response("cancel");
-    alert.choose_future(Some(parent)).await == "reset"
-}
-
-async fn ask_to_enable(panel: &gio::Settings, found: &Found, parent: &gtk::Widget) -> bool {
-    let location = sources::sources(panel)
-        .into_iter()
-        .find(|source| source.name == found.source)
-        .map(|source| source.location);
-    let body = match location {
-        Some(location) if !found.commit.is_empty() => gettext_f(
-            "It is a program from {repository}, at commit {commit}, and stays at that commit \
-             until the source is updated. It runs as you, and can reach what you can: enable \
-             only an applet you trust.",
-            &[
-                ("repository", &location),
-                ("commit", sources::Commit::short(&found.commit)),
-            ],
-        ),
-        _ => gettext_f(
-            "It is a program in {folder}. It runs as you, and can reach what you can: enable \
-             only an applet you trust.",
-            &[("folder", &found.manifest.folder.display().to_string())],
-        ),
-    };
-    let alert = adw::AlertDialog::new(
-        Some(&gettext_f(
-            "Run “{applet}”?",
-            &[("applet", &found.manifest.name)],
-        )),
-        Some(&body),
-    );
-    alert.add_response("cancel", &gettext("_Cancel"));
-    alert.add_response("enable", &gettext("_Enable"));
-    alert.set_response_appearance("enable", adw::ResponseAppearance::Suggested);
-    alert.set_close_response("cancel");
-    alert.choose_future(Some(parent)).await == "enable"
-}
-
-async fn check_out(found: &Found) -> Result<(), String> {
-    if found.commit.is_empty() {
-        return Ok(());
-    }
-    sources::check_out(
-        &sources::clone_folder(&found.source),
-        &found.commit,
-        &sources::checkout_folder(&found.source, &found.commit),
+    }));
+    let choose = overlay([image.align(Align::Center, Align::Center)])
+        .least(34.0, 34.0)
+        .radius(8.0)
+        .hovered_fill(Paint::Current(0.07))
+        .pressed_fill(Paint::Current(0.16))
+        .tooltip(gettext("Choose Image…"))
+        .on_press(choose)
+        .align(Align::Center, Align::Center)
+        .key("choose");
+    action_row(
+        style,
+        gettext("Icon"),
+        "",
+        [],
+        [toggle_group(style, toggles, chosen).key("icons"), choose],
+        None,
     )
-    .await
-}
-
-fn drag_from(row: &adw::ActionRow, instance: &str, shuffle: &Rc<Shuffle>) {
-    let source = gtk::DragSource::builder()
-        .actions(gdk::DragAction::MOVE)
-        .build();
-    let taken_at = Rc::new(Cell::new((0.0, 0.0)));
-    {
-        let (taken_at, instance) = (Rc::clone(&taken_at), instance.to_owned());
-        source.connect_prepare(move |_, x, y| {
-            taken_at.set((x, y));
-            Some(gdk::ContentProvider::for_value(&instance.to_value()))
-        });
-    }
-    let (weak, dragging) = (row.downgrade(), Rc::downgrade(shuffle));
-    source.connect_drag_begin(move |_, drag| {
-        let (Some(row), Some(shuffle)) = (weak.upgrade(), dragging.upgrade()) else {
-            return;
-        };
-        let picture =
-            gtk::Picture::for_paintable(&gtk::WidgetPaintable::new(Some(&row)).current_image());
-        picture.set_size_request(row.width(), row.height());
-        // Its own drawing is not clipped to its corners, a child's is.
-        let card = gtk::Box::builder()
-            .overflow(gtk::Overflow::Hidden)
-            .css_classes(["card"])
-            .build();
-        card.append(&picture);
-        if let Ok(icon) = gtk::DragIcon::for_drag(drag).downcast::<gtk::DragIcon>() {
-            icon.set_child(Some(&card));
-        }
-        let (x, y) = taken_at.get();
-        drag.set_hotspot(x as i32, y as i32);
-        shuffle.begin(&row);
-    });
-    let weak = Rc::downgrade(shuffle);
-    source.connect_drag_end(move |_, _, _| {
-        // After a drop, whose rows shown anew come first.
-        let weak = weak.clone();
-        glib::idle_add_local_once(move || {
-            if let Some(shuffle) = weak.upgrade() {
-                shuffle.end();
-            }
-        });
-    });
-    row.add_controller(source);
+    .key("launcher-icon")
 }

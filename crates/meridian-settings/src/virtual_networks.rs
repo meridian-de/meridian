@@ -4,15 +4,20 @@
 //! read-only connection, which asks for no password, each time the page is
 //! shown.
 
-use std::{cell::RefCell, rc::Rc};
+use std::rc::Rc;
 
-use adw::prelude::*;
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
+use meridian_toolkit::{Sender, View, action_row, expander_row, icon, style::Style};
 
-use crate::rows::object;
+use crate::{
+    network::Message as Network,
+    rows::group,
+    window::{Message as Shown, Ui},
+};
 
+/// A network libvirt keeps.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct VirtualNetwork {
+pub struct VirtualNetwork {
     name: String,
     active: bool,
     bridge: String,
@@ -20,39 +25,48 @@ struct VirtualNetwork {
     machines: Vec<String>,
 }
 
-struct Shown {
-    group: adw::PreferencesGroup,
-    list: gtk::ListBox,
-    reading: RefCell<Option<glib::JoinHandle<()>>>,
+#[derive(Clone)]
+pub enum Message {
+    Read(Rc<[VirtualNetwork]>),
 }
 
-pub fn follow(builder: &gtk::Builder, page: &gtk::Widget) {
-    let shown = Rc::new(Shown {
-        group: object(builder, "virtual_group"),
-        list: object(builder, "virtual_networks"),
-        reading: RefCell::default(),
-    });
-    if glib::find_program_in_path("virsh").is_none() {
-        return;
-    }
-    page.connect_map(move |_| {
-        let weak = Rc::downgrade(&shown);
+#[derive(Default)]
+pub struct VirtualNetworks {
+    networks: Rc<[VirtualNetwork]>,
+    reading: Option<glib::JoinHandle<()>>,
+}
+
+impl VirtualNetworks {
+    pub fn read(&mut self, sender: &Sender<Shown>) {
+        if glib::find_program_in_path("virsh").is_none() {
+            return;
+        }
+        let sender = sender.clone();
         let reading = glib::spawn_future_local(async move {
             let networks = read().await;
-            if let Some(shown) = weak.upgrade() {
-                shown.show(&networks);
-            }
+            sender.send(Shown::Network(Network::VirtualNetworks(Message::Read(
+                networks.into(),
+            ))));
         });
-        if let Some(earlier) = shown.reading.replace(Some(reading)) {
+        if let Some(earlier) = self.reading.replace(reading) {
             earlier.abort();
         }
-    });
-}
+    }
 
-impl Shown {
-    fn show(&self, networks: &[VirtualNetwork]) {
-        self.list.remove_all();
-        for network in networks {
+    pub fn update(&mut self, message: &Message) {
+        match message {
+            Message::Read(networks) => {
+                self.reading = None;
+                self.networks = Rc::clone(networks);
+            }
+        }
+    }
+
+    pub fn group(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+        if self.networks.is_empty() {
+            return None;
+        }
+        let rows = self.networks.iter().map(|network| {
             let subtitle = match (&network.address, network.active) {
                 (_, false) => gettext("Not running"),
                 (Some(address), true) => gettext_f(
@@ -70,32 +84,44 @@ impl Shown {
                     &[("network", &subtitle), ("count", &count.to_string())],
                 ),
             };
-            let title = glib::markup_escape_text(&network.name);
-            let subtitle = glib::markup_escape_text(&subtitle);
+            let prefix = icon("network-workgroup-symbolic", 16.0);
             if network.machines.is_empty() {
-                let row = adw::ActionRow::builder()
-                    .title(title)
-                    .subtitle(subtitle)
-                    .build();
-                row.add_prefix(&gtk::Image::from_icon_name("network-workgroup-symbolic"));
-                self.list.append(&row);
-                continue;
+                return action_row(style, network.name.clone(), subtitle, [prefix], [], None)
+                    .key(network.name.clone());
             }
-            let row = adw::ExpanderRow::builder()
-                .title(title)
-                .subtitle(subtitle)
-                .build();
-            row.add_prefix(&gtk::Image::from_icon_name("network-workgroup-symbolic"));
-            for machine in &network.machines {
-                let machine = adw::ActionRow::builder()
-                    .title(glib::markup_escape_text(machine))
-                    .build();
-                machine.add_prefix(&gtk::Image::from_icon_name("computer-symbolic"));
-                row.add_row(&machine);
-            }
-            self.list.append(&row);
-        }
-        self.group.set_visible(!networks.is_empty());
+            let id = format!("virtual-network:{}", network.name);
+            let expanded = ui.is_expanded(&id);
+            expander_row(
+                style,
+                network.name.clone(),
+                subtitle,
+                [prefix],
+                expanded,
+                Shown::Expand(id, !expanded),
+                None,
+                network.machines.iter().map(|machine| {
+                    action_row(
+                        style,
+                        machine.clone(),
+                        "",
+                        [icon("computer-symbolic", 16.0)],
+                        [],
+                        None,
+                    )
+                    .key(machine.clone())
+                }),
+            )
+            .key(network.name.clone())
+        });
+        Some(
+            group(
+                style,
+                gettext("Virtual Networks"),
+                gettext("Kept by libvirt for virtual machines"),
+                rows,
+            )
+            .key("virtual-networks"),
+        )
     }
 }
 

@@ -1,210 +1,331 @@
 //! A sidebar of pages beside the one that is open; on a narrow window the
 //! sidebar and the page take turns.
 
-use adw::prelude::*;
-use meridian_i18n::{gettext, gettext_noop};
-
-use crate::{
-    appearance, autostart, behaviour, bluetooth, control_center, date_time, default_apps, displays,
-    dock, fonts, keyboard, mouse, multitasking, network, notifications, power, privacy,
-    rows::builder, rows::object, screen_time, search, shortcuts, sound, themes, topbar, wifi,
-    window_rules,
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    time::Duration,
 };
 
-struct Page {
-    name: &'static str,
-    title: &'static str,
-    icon: &'static str,
-    build: fn() -> gtk::Widget,
-}
+use glib::Variant;
+use meridian_i18n::{gettext, gettext_noop};
+use meridian_toolkit::{
+    Align, Answer, Axis, ButtonLayout, Component, Display, Keystroke, Keysym, Modifiers, Output,
+    Secret, Sender, Sides, Surface, Timer, View, WindowOptions, WindowState, alert, column, empty,
+    header_bar, icon, label, overlay, row, scroll, secret_entry, shade, sidebar, sidebar_item,
+    sidebar_title, style::Style, toast, window, window_buttons,
+};
 
-const fn page(
-    name: &'static str,
-    title: &'static str,
-    icon: &'static str,
-    build: fn() -> gtk::Widget,
-) -> Page {
-    Page {
-        name,
-        title,
-        icon,
-        build,
+use crate::{
+    appearance, applet_sources, applets, autostart, behaviour, bluetooth, connection_details,
+    control_center, date_time, default_apps, displays, dock, fonts, keyboard, mouse, multitasking,
+    network, notifications, panel, power, privacy, rows::write, screen_time, search, shortcuts,
+    sound, themes, wifi, window_rules,
+};
+
+/// A page of settings, made the first time it is shown.
+pub trait Page {
+    /// Hears every message the window does not take itself, and takes
+    /// those that are its own.
+    fn update(&mut self, _ui: &Ui, _message: &Message) {}
+
+    fn view(&self, ui: &Ui, style: &Style) -> View<Message>;
+
+    /// What it shows over the window, with the window shaded under it.
+    fn dialog(&self, _ui: &Ui, _style: &Style) -> Option<View<Message>> {
+        None
+    }
+
+    /// What is lifted off it and dragged about, where it is on the window.
+    fn lifted(&self, _style: &Style) -> Option<View<Message>> {
+        None
+    }
+
+    /// Hears that it is shown, or no longer is.
+    fn showing(&mut self, _shown: bool) {}
+
+    /// True while grabbing every keystroke (including Escape and compositor
+    /// shortcuts) during shortcut capture.
+    fn keeps_keys(&self) -> bool {
+        false
     }
 }
 
-const SECTIONS: [(&str, &[Page]); 5] = [
+/// A question over the window and every dialog, asked by a page: its
+/// heading and body, lines listed under them as written, a field to type
+/// in with its placeholder, and the answers.
+pub struct Asked {
+    pub heading: String,
+    pub body: String,
+    pub listing: Option<String>,
+    pub field: Option<String>,
+    /// Its field holds a password, shown as dots and wiped as it goes.
+    pub secret: bool,
+    pub answers: Vec<Reply>,
+}
+
+/// An answer to a question, telling what `told` makes of the text typed;
+/// one `needing_text` is pressed only once there is some.
+pub struct Reply {
+    pub label: String,
+    pub look: Answer,
+    pub told: Rc<dyn Fn(&str) -> Message>,
+    pub needing_text: bool,
+}
+
+impl Reply {
+    pub fn new(label: impl Into<String>, look: Answer, told: Message) -> Self {
+        Self {
+            label: label.into(),
+            look,
+            told: Rc::new(move |_| told.clone()),
+            needing_text: false,
+        }
+    }
+
+    /// One pressed only once some text is typed, which it tells.
+    pub fn with_text(
+        label: impl Into<String>,
+        look: Answer,
+        told: impl Fn(&str) -> Message + 'static,
+    ) -> Self {
+        Self {
+            label: label.into(),
+            look,
+            told: Rc::new(told),
+            needing_text: true,
+        }
+    }
+
+    /// One that only closes the question.
+    pub fn close(label: impl Into<String>) -> Self {
+        Self::new(label, Answer::Plain, Message::Refresh)
+    }
+}
+
+impl Asked {
+    pub fn new(heading: impl Into<String>, body: impl Into<String>, answers: Vec<Reply>) -> Self {
+        Self {
+            heading: heading.into(),
+            body: body.into(),
+            listing: None,
+            field: None,
+            secret: false,
+            answers,
+        }
+    }
+
+    /// Tells that what `heading` names failed, and why.
+    pub fn failure(heading: impl Into<String>, error: impl Into<String>) -> Self {
+        Self::new(heading, error, vec![Reply::close(gettext("Close"))])
+    }
+}
+
+const ASKED_FIELD: &str = "asked";
+
+const DIALOG_HEADER: f32 = 47.0;
+const DIALOG_CLEAR: f32 = 20.0;
+const DIALOG_CLEAR_FROM: f32 = 680.0;
+const DIALOG_CLEAR_GROWTH: f32 = 25.0 / 220.0;
+
+const TOAST_FOR: Duration = Duration::from_secs(5);
+
+type Make = fn(&Sender<Message>) -> Box<dyn Page>;
+
+struct Entry {
+    name: &'static str,
+    title: &'static str,
+    icon: &'static str,
+    make: Option<Make>,
+}
+
+const fn entry(
+    name: &'static str,
+    title: &'static str,
+    icon: &'static str,
+    make: Option<Make>,
+) -> Entry {
+    Entry {
+        name,
+        title,
+        icon,
+        make,
+    }
+}
+
+const SECTIONS: [(&str, &[Entry]); 5] = [
     (
         gettext_noop("Devices"),
         &[
-            page(
+            entry(
                 "displays",
                 gettext_noop("Displays"),
                 "video-display-symbolic",
-                displays::page,
+                Some(displays::page),
             ),
-            page(
+            entry(
                 "wifi",
                 gettext_noop("Wi-Fi"),
                 "network-wireless-symbolic",
-                wifi::page,
+                Some(wifi::page),
             ),
-            page(
+            entry(
                 "network",
                 gettext_noop("Network"),
                 "network-wired-symbolic",
-                network::page,
+                Some(network::page),
             ),
-            page(
+            entry(
                 "bluetooth",
                 gettext_noop("Bluetooth"),
                 "bluetooth-active-symbolic",
-                bluetooth::page,
+                Some(bluetooth::page),
             ),
-            page(
+            entry(
                 "sound",
                 gettext_noop("Sound"),
                 "audio-speakers-symbolic",
-                sound::page,
+                Some(sound::page),
             ),
-            page(
+            entry(
                 "power",
                 gettext_noop("Power"),
                 "power-profile-balanced-symbolic",
-                power::page,
+                Some(power::page),
             ),
-            page(
+            entry(
                 "keyboard",
                 gettext_noop("Keyboard"),
                 "input-keyboard-symbolic",
-                keyboard::page,
+                Some(keyboard::page),
             ),
-            page(
+            entry(
                 "shortcuts",
                 gettext_noop("Keyboard Shortcuts"),
                 "preferences-desktop-keyboard-shortcuts-symbolic",
-                shortcuts::page,
+                Some(shortcuts::page),
             ),
-            page(
+            entry(
                 "mouse",
                 gettext_noop("Mouse & Touchpad"),
                 "input-mouse-symbolic",
-                mouse::page,
+                Some(mouse::page),
             ),
         ],
     ),
     (
         gettext_noop("Look"),
         &[
-            page(
+            entry(
                 "appearance",
                 gettext_noop("Appearance"),
                 "preferences-desktop-appearance-symbolic",
-                appearance::page,
+                Some(appearance::page),
             ),
-            page(
+            entry(
                 "themes",
                 gettext_noop("Themes"),
                 "applications-graphics-symbolic",
-                themes::page,
+                Some(themes::page),
             ),
-            page(
+            entry(
                 "fonts",
                 gettext_noop("Fonts"),
                 "preferences-desktop-font-symbolic",
-                fonts::page,
+                Some(fonts::page),
+            ),
+            entry(
+                "panel",
+                gettext_noop("Panel"),
+                "go-top-symbolic",
+                Some(panel::page),
             ),
         ],
     ),
     (
         gettext_noop("Desktop"),
         &[
-            page(
-                "panel",
-                gettext_noop("Panel"),
-                "go-top-symbolic",
-                topbar::page,
-            ),
-            page(
+            entry(
                 "control-center",
                 gettext_noop("Control Center"),
                 "view-grid-symbolic",
-                control_center::page,
+                Some(control_center::page),
             ),
-            page(
+            entry(
                 "dock",
                 gettext_noop("Dock"),
                 "user-bookmarks-symbolic",
-                dock::page,
+                Some(dock::page),
             ),
-            page(
+            entry(
                 "notifications",
                 gettext_noop("Notifications"),
                 "preferences-system-notifications-symbolic",
-                notifications::page,
+                Some(notifications::page),
             ),
-            page(
+            entry(
                 "behaviour",
                 gettext_noop("Behaviour"),
                 "preferences-system-symbolic",
-                behaviour::page,
+                Some(behaviour::page),
             ),
-            page(
+            entry(
                 "multitasking",
                 gettext_noop("Multitasking"),
                 "preferences-desktop-multitasking-symbolic",
-                multitasking::page,
+                Some(multitasking::page),
             ),
-            page(
+            entry(
                 "window-rules",
                 gettext_noop("Window Rules"),
                 "focus-windows-symbolic",
-                window_rules::page,
+                Some(window_rules::page),
             ),
         ],
     ),
     (
         gettext_noop("Apps"),
         &[
-            page(
+            entry(
                 "search",
                 gettext_noop("Search"),
                 "system-search-symbolic",
-                search::page,
+                Some(search::page),
             ),
-            page(
+            entry(
                 "default-apps",
                 gettext_noop("Default Apps"),
                 "application-x-addon-symbolic",
-                default_apps::page,
+                Some(default_apps::page),
             ),
-            page(
+            entry(
                 "autostart",
                 gettext_noop("Autostart"),
                 "system-run-symbolic",
-                autostart::page,
+                Some(autostart::page),
             ),
         ],
     ),
     (
         gettext_noop("System"),
         &[
-            page(
+            entry(
                 "date-time",
                 gettext_noop("Date & Time"),
                 "preferences-system-time-symbolic",
-                date_time::page,
+                Some(date_time::page),
             ),
-            page(
+            entry(
                 "screen-time",
                 gettext_noop("Screen Time"),
                 "screen-time-symbolic",
-                screen_time::page,
+                Some(screen_time::page),
             ),
-            page(
+            entry(
                 "privacy",
                 gettext_noop("Privacy & Security"),
                 "preferences-system-privacy-symbolic",
-                privacy::page,
+                Some(privacy::page),
             ),
         ],
     ),
@@ -213,79 +334,529 @@ const SECTIONS: [(&str, &[Page]); 5] = [
 /// Names pages went by before they were merged into others.
 const FORMER_NAMES: [(&str, &str); 1] = [("passwords", "privacy")];
 
-fn in_order() -> impl Iterator<Item = &'static Page> {
+const NARROW: f32 = 640.0;
+const SIDEBAR_SHARE: f32 = 0.25;
+const SIDEBAR_LEAST: f32 = 180.0;
+const SIDEBAR_MOST: f32 = 280.0;
+
+fn in_order() -> impl Iterator<Item = &'static Entry> {
     SECTIONS.iter().flat_map(|(_, pages)| pages.iter())
 }
 
-pub fn new(application: &adw::Application) -> adw::ApplicationWindow {
-    let builder = builder("window");
-    let window: adw::ApplicationWindow = object(&builder, "window");
-    let split_view: adw::NavigationSplitView = object(&builder, "split_view");
-    let content: adw::NavigationPage = object(&builder, "content_page");
-    let pages: adw::ViewStack = object(&builder, "pages");
-    window.set_application(Some(application));
+/// What is shown for a moment over the pages, which only one at a time
+/// is: a combo row's menu, by the row's id.
+#[derive(Default)]
+pub struct Ui {
+    open: Option<String>,
+    drafts: HashMap<String, String>,
+    held: Option<&'static str>,
+    expanded: HashSet<String>,
+    outputs: Rc<[Output]>,
+    height: f32,
+    display: Option<Display>,
+}
 
-    // Pages are built the first time they are shown, once the window is:
-    // building all of them held its first frame back.
-    let sidebar: adw::Sidebar = object(&builder, "sidebar");
-    for (title, section_pages) in SECTIONS {
-        let section = adw::SidebarSection::new();
-        section.set_title(Some(&gettext(title)));
-        for page in section_pages {
-            let title = gettext(page.title);
-            pages.add_titled_with_icon(&adw::Bin::new(), Some(page.name), &title, page.icon);
-            section.append(
-                adw::SidebarItem::builder()
-                    .title(title)
-                    .icon_name(page.icon)
-                    .build(),
+impl Ui {
+    pub fn is_open(&self, id: &str) -> bool {
+        self.open.as_deref() == Some(id)
+    }
+
+    pub fn is_expanded(&self, id: &str) -> bool {
+        self.expanded.contains(id)
+    }
+
+    pub fn is_held(&self, key: &str) -> bool {
+        self.held == Some(key)
+    }
+
+    /// How tall a dialog's content grows at most, filling the window
+    /// but for room around it.
+    pub fn dialog_room(&self) -> f32 {
+        let clear = DIALOG_CLEAR + (self.height - DIALOG_CLEAR_FROM).max(0.0) * DIALOG_CLEAR_GROWTH;
+        (self.height - DIALOG_HEADER - 2.0 * clear).max(DIALOG_HEADER)
+    }
+
+    /// The connection images are handed to the compositor on.
+    pub fn display(&self) -> Option<&Display> {
+        self.display.as_ref()
+    }
+
+    /// The displays there are.
+    pub fn outputs(&self) -> &[Output] {
+        &self.outputs
+    }
+
+    pub fn draft(&self, id: &str) -> Option<&str> {
+        self.drafts.get(id).map(String::as_str)
+    }
+}
+
+#[derive(Clone)]
+pub enum Message {
+    /// The page of this name, as other apps open it.
+    Show(String),
+    /// Back from the page to the sidebar, on a narrow window.
+    Back,
+    Present,
+    Close,
+    State(WindowState),
+    Sized(f32, f32),
+    /// Something a page shows changed.
+    Refresh,
+    Write(gio::Settings, &'static str, Variant),
+    /// Several keys written as one choice.
+    Writes(Vec<(gio::Settings, &'static str, Variant)>),
+    /// A slider moved, still held or let go.
+    Slide(gio::Settings, &'static str, Variant, bool),
+    Open(String),
+    Dismiss,
+    Draft(String, String),
+    /// What is typed in a question's field that holds a password.
+    AskedSecret(Secret),
+    /// Escape, pressed with nothing else taking it: a dialog closes.
+    Escape,
+    /// A key struck while the page shown keeps every key.
+    Struck(Keystroke),
+    /// The compositor took back the shortcuts the page shown kept, with
+    /// these modifiers held.
+    ShortcutsTakenBack(Modifiers),
+    /// Something done told for a moment, and its going.
+    Toast(String),
+    ToastGone(u64),
+    /// What was typed in a field is read, or dropped.
+    Undraft(String),
+    /// An expander row opened or closed.
+    Expand(String, bool),
+    /// Each of these, in turn.
+    Both(Rc<[Message]>),
+    Ask(Rc<Asked>),
+    /// Opens a chooser of files or of a folder, which tells what it chose.
+    Choose(Rc<dyn Fn()>),
+    Outputs(Rc<[Output]>),
+    Applets(applets::Owner, applets::Message),
+    Sources(applet_sources::Message),
+    Panel(panel::Message),
+    ControlCenter(control_center::Message),
+    WindowRules(window_rules::Message),
+    Themes(themes::Message),
+    Appearance(appearance::Message),
+    Keyboard(keyboard::Message),
+    Shortcuts(shortcuts::Message),
+    Sound(sound::Message),
+    Network(network::Message),
+    Wifi(wifi::Message),
+    Displays(displays::Message),
+    Bluetooth(bluetooth::Message),
+    /// To the details of a saved connection shown.
+    Details(connection_details::Message),
+    /// The question's answer of this place.
+    Answer(usize),
+    Power(power::Message),
+    Behaviour(behaviour::Message),
+    Fonts(fonts::Message),
+    DefaultApps(default_apps::Message),
+    DateTime(date_time::Message),
+    ScreenTime(screen_time::Message),
+    Privacy(privacy::Message),
+    Autostart(autostart::Message),
+}
+
+pub struct Settings {
+    sender: Sender<Message>,
+    held: Option<gio::ApplicationHoldGuard>,
+    pages: Vec<Option<Box<dyn Page>>>,
+    shown: usize,
+    page_shown: bool,
+    ui: Ui,
+    asked: Option<Rc<Asked>>,
+    asked_secret: Secret,
+    toast: Option<(u64, String)>,
+    toasts: u64,
+    toast_timer: Option<Timer>,
+    buttons: ButtonLayout,
+    state: WindowState,
+    width: f32,
+}
+
+impl Settings {
+    pub fn new(sender: Sender<Message>, held: gio::ApplicationHoldGuard, display: Display) -> Self {
+        let mut settings = Self {
+            pages: in_order().map(|_| None).collect(),
+            sender,
+            held: Some(held),
+            shown: 0,
+            page_shown: false,
+            ui: Ui {
+                display: Some(display),
+                ..Ui::default()
+            },
+            asked: None,
+            asked_secret: Secret::default(),
+            toast: None,
+            toasts: 0,
+            toast_timer: None,
+            buttons: ButtonLayout::of_session(),
+            state: WindowState::default(),
+            width: 0.0,
+        };
+        settings.show(0);
+        settings
+    }
+
+    fn show(&mut self, at: usize) {
+        if let Some(page) = self.pages[self.shown].as_mut()
+            && self.shown != at
+        {
+            page.showing(false);
+        }
+        self.shown = at;
+        self.ui.open = None;
+        if self.pages[at].is_none()
+            && let Some(make) = in_order().nth(at).and_then(|entry| entry.make)
+        {
+            self.pages[at] = Some(make(&self.sender));
+        }
+        if let Some(page) = self.pages[at].as_mut() {
+            page.showing(true);
+        }
+    }
+
+    fn narrow(&self) -> bool {
+        self.width > 0.0 && self.width < NARROW
+    }
+
+    fn sidebar(&self, style: &Style, width: f32) -> View<Message> {
+        let mut at = 0;
+        let sections = SECTIONS.iter().map(|(title, entries)| {
+            let items = entries
+                .iter()
+                .map(|entry| {
+                    let item = sidebar_item(
+                        style,
+                        entry.icon,
+                        gettext(entry.title),
+                        at == self.shown && !self.narrow(),
+                        Message::Show(entry.name.to_owned()),
+                    )
+                    .key(entry.name);
+                    at += 1;
+                    item
+                })
+                .collect();
+            (sidebar_title(gettext(*title)).key(*title), items)
+        });
+        let sections: Vec<_> = sections.collect();
+        let start = (!self.buttons.start.is_empty())
+            .then(|| window_buttons(&self.buttons.start, self.state.maximized, &Message::Close));
+        let end = (self.narrow() && !self.buttons.end.is_empty())
+            .then(|| window_buttons(&self.buttons.end, self.state.maximized, &Message::Close));
+        column([
+            header_bar(gettext("Settings"), start, end).key("header"),
+            sidebar(sections).expand(true, true).key("pages"),
+        ])
+        .least(width, 0.0)
+        .expand(false, true)
+        .fill(style.sidebar.background)
+        .foreground(style.sidebar.foreground)
+    }
+
+    fn page(&self, style: &Style) -> View<Message> {
+        let entry = in_order().nth(self.shown).expect("a page shown");
+        let back = self.narrow().then(|| {
+            overlay([icon("go-previous-symbolic", 16.0).align(Align::Center, Align::Center)])
+                .least(34.0, 34.0)
+                .radius(8.0)
+                .hovered_fill(meridian_toolkit::Paint::Current(0.07))
+                .pressed_fill(meridian_toolkit::Paint::Current(0.16))
+                .on_press(Message::Back)
+                .key("back")
+        });
+        let start = if self.narrow() && !self.buttons.start.is_empty() {
+            Some(window_buttons(
+                &self.buttons.start,
+                self.state.maximized,
+                &Message::Close,
+            ))
+        } else {
+            None
+        };
+        let end = (!self.buttons.end.is_empty())
+            .then(|| window_buttons(&self.buttons.end, self.state.maximized, &Message::Close));
+        let content = match &self.pages[self.shown] {
+            Some(page) => page.view(&self.ui, style),
+            None => empty(),
+        };
+        column([
+            header_bar(gettext(entry.title), start.into_iter().chain(back), end).key("header"),
+            content.expand(true, true).key(entry.name),
+        ])
+        .expand(true, true)
+        .fill(style.dialog.background)
+        .foreground(style.dialog.foreground)
+    }
+}
+
+impl Settings {
+    fn question(&self, style: &Style, asked: &Asked) -> View<Message> {
+        let text = self.ui.draft(ASKED_FIELD).unwrap_or_default();
+        let mut extra = Vec::new();
+        if let Some(listing) = &asked.listing {
+            extra.push(
+                scroll(
+                    Axis::Down,
+                    label(listing.clone())
+                        .font("Monospace 9")
+                        .wrap()
+                        .align(Align::Start, Align::Start),
+                )
+                .grows_to(LISTING_HEIGHT)
+                .key("listing"),
             );
         }
-        sidebar.append(section);
-    }
-    let build_shown = |pages: &adw::ViewStack| {
-        let Some(holder) = pages
-            .visible_child()
-            .and_downcast::<adw::Bin>()
-            .filter(|holder| holder.is_mapped() && holder.child().is_none())
-        else {
-            return;
-        };
-        let name = pages.page(&holder).name().unwrap_or_default();
-        if let Some(page) = in_order().find(|page| page.name == name) {
-            holder.set_child(Some(&(page.build)()));
+        if let Some(placeholder) = &asked.field {
+            let submitted = asked.answers.len().checked_sub(1).map(Message::Answer);
+            let field = if asked.secret {
+                secret_entry(&self.asked_secret).on_secret_input(Message::AskedSecret)
+            } else {
+                meridian_toolkit::entry(text)
+                    .on_input(|text| Message::Draft(ASKED_FIELD.to_owned(), text))
+            };
+            let field = field
+                .placeholder(placeholder.clone())
+                .take_focus(ASKED_FIELD)
+                .align(Align::Fill, Align::Center)
+                .margin(Sides {
+                    left: 9.0,
+                    right: 9.0,
+                    ..Sides::default()
+                });
+            let field = match submitted {
+                Some(submitted) => field.on_submit(submitted),
+                None => field,
+            };
+            extra.push(
+                overlay([field])
+                    .least(0.0, 34.0)
+                    .radius(9.0)
+                    .fill(meridian_toolkit::Paint::Current(0.1))
+                    .focus_within()
+                    .key("field"),
+            );
         }
-    };
-    let shown = pages.clone();
-    window.connect_map(move |_| build_shown(&shown));
-    pages.connect_visible_child_notify(build_shown);
-    let show_title = move |pages: &adw::ViewStack| {
-        if let Some(child) = pages.visible_child() {
-            content.set_title(&pages.page(&child).title().unwrap_or_default());
-        }
-    };
-    show_title(&pages);
-    pages.connect_visible_child_notify(show_title);
-    let shown = pages.clone();
-    sidebar.connect_selected_notify(move |sidebar| {
-        if let Some(page) = in_order().nth(sidebar.selected() as usize) {
-            shown.set_visible_child_name(page.name);
-        }
-    });
-    let shown = split_view.clone();
-    sidebar.connect_activated(move |_, _| shown.set_show_content(true));
-    let show_page = gio::SimpleAction::new("show-page", Some(glib::VariantTy::STRING));
-    show_page.connect_activate(move |_, page| {
-        let page = page.and_then(glib::Variant::str).unwrap_or_default();
-        let page = FORMER_NAMES
+        let extra = (!extra.is_empty()).then(|| column(extra).spacing(12.0));
+        let answers = asked
+            .answers
             .iter()
-            .find_map(|&(former, now)| (former == page).then_some(now))
-            .unwrap_or(page);
-        if let Some(index) = in_order().position(|shown| shown.name == page) {
-            sidebar.set_selected(u32::try_from(index).unwrap_or_default());
-            split_view.set_show_content(true);
+            .enumerate()
+            .map(|(at, reply)| (reply.label.clone(), reply.look, Message::Answer(at)))
+            .collect();
+        alert(
+            style,
+            asked.heading.clone(),
+            asked.body.clone(),
+            extra,
+            answers,
+        )
+    }
+}
+
+/// How tall what a question lists is at most before it scrolls.
+const LISTING_HEIGHT: f32 = 240.0;
+
+impl Component for Settings {
+    type Message = Message;
+
+    #[expect(clippy::too_many_lines, reason = "a case for each message")]
+    fn update(&mut self, message: Message) {
+        match message {
+            Message::Show(name) => {
+                let name = FORMER_NAMES
+                    .iter()
+                    .find_map(|&(former, now)| (former == name).then_some(now))
+                    .unwrap_or(&name);
+                if let Some(at) = in_order().position(|entry| entry.name == name) {
+                    self.show(at);
+                    self.page_shown = true;
+                } else {
+                    tracing::warn!("no page {name}");
+                }
+            }
+            Message::Back => self.page_shown = false,
+            Message::Present => {}
+            Message::Close => {
+                if let Some(page) = self.pages[self.shown].as_mut() {
+                    page.showing(false);
+                }
+                self.held = None;
+            }
+            Message::State(state) => self.state = state,
+            Message::Sized(width, height) => {
+                self.width = width;
+                self.ui.height = height;
+            }
+            Message::Write(settings, key, value) => {
+                self.ui.open = None;
+                self.ui.drafts.remove(key);
+                write(&settings, key, &value);
+            }
+            Message::Writes(writes) => {
+                self.ui.open = None;
+                for (settings, key, value) in writes {
+                    write(&settings, key, &value);
+                }
+            }
+            Message::Slide(settings, key, value, held) => {
+                self.ui.held = held.then_some(key);
+                write(&settings, key, &value);
+            }
+            Message::Expand(id, open) => {
+                if open {
+                    self.ui.expanded.insert(id);
+                } else {
+                    self.ui.expanded.remove(&id);
+                }
+            }
+            Message::Both(messages) => {
+                for message in messages.iter() {
+                    self.update(message.clone());
+                }
+            }
+            Message::Draft(id, text) => {
+                self.ui.drafts.insert(id, text);
+            }
+            Message::Toast(text) => {
+                self.toasts += 1;
+                self.toast = Some((self.toasts, text));
+                self.toast_timer = Some(
+                    self.sender
+                        .after(TOAST_FOR, Message::ToastGone(self.toasts)),
+                );
+            }
+            Message::ToastGone(count) => {
+                if self
+                    .toast
+                    .as_ref()
+                    .is_some_and(|(shown, _)| *shown == count)
+                {
+                    self.toast = None;
+                }
+            }
+            Message::Undraft(id) => {
+                self.ui.drafts.remove(&id);
+            }
+            Message::Choose(choose) => choose(),
+            Message::Outputs(outputs) => self.ui.outputs = outputs,
+            Message::Ask(asked) => {
+                self.ui.drafts.remove(ASKED_FIELD);
+                self.asked_secret = Secret::default();
+                self.asked = Some(asked);
+            }
+            Message::AskedSecret(text) => self.asked_secret = text,
+            Message::Answer(at) => {
+                let Some(asked) = self.asked.take() else {
+                    return;
+                };
+                let typed = self.ui.drafts.remove(ASKED_FIELD).unwrap_or_default();
+                let secret = std::mem::take(&mut self.asked_secret);
+                // A password is taken as typed, spaces and all.
+                let text = if asked.secret {
+                    secret.as_str()
+                } else {
+                    typed.trim()
+                };
+                if let Some(reply) = asked.answers.get(at)
+                    && !(reply.needing_text && text.trim().is_empty())
+                {
+                    self.update((reply.told)(text));
+                } else {
+                    self.asked_secret = secret;
+                    self.asked = Some(asked);
+                }
+            }
+            Message::Escape if self.asked.is_some() => {
+                self.asked = None;
+                self.asked_secret = Secret::default();
+            }
+            Message::Open(id) => self.ui.open = Some(id),
+            Message::Dismiss => self.ui.open = None,
+            message => {
+                for page in self.pages.iter_mut().flatten() {
+                    page.update(&self.ui, &message);
+                }
+            }
         }
-    });
-    window.add_action(&show_page);
-    window
+    }
+
+    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+        if self.held.is_none() {
+            return Vec::new();
+        }
+        let width = self.width;
+        let content = if self.narrow() {
+            if self.page_shown {
+                self.page(style)
+            } else {
+                self.sidebar(style, width).expand(true, true)
+            }
+        } else {
+            let sidebar = (width * SIDEBAR_SHARE).clamp(SIDEBAR_LEAST, SIDEBAR_MOST);
+            row([
+                self.sidebar(style, sidebar - 1.0).key("sidebar"),
+                empty().least(1.0, 0.0).fill(style.sidebar.rim).key("line"),
+                self.page(style).key("page"),
+            ])
+        };
+        let mut layers = vec![content.key("content")];
+        if let Some(lifted) = self.pages[self.shown]
+            .as_ref()
+            .and_then(|page| page.lifted(style))
+        {
+            layers.push(lifted);
+        }
+        if let Some(dialog) = self.pages[self.shown]
+            .as_ref()
+            .and_then(|page| page.dialog(&self.ui, style))
+        {
+            layers.push(shade(style, None).key("shade"));
+            layers.push(dialog.key("dialog"));
+        }
+        if let Some(asked) = &self.asked {
+            layers.push(shade(style, None).key("asked shade"));
+            layers.push(self.question(style, asked).key("asked"));
+        }
+        if let Some((count, text)) = &self.toast {
+            layers.push(toast(text.clone(), Message::ToastGone(*count)).key(("toast", *count)));
+        }
+        let keeps_keys = self.pages[self.shown]
+            .as_ref()
+            .is_some_and(|page| page.keeps_keys());
+        let root = overlay(layers)
+            .on_sized(Message::Sized)
+            .on_key(move |keystroke| {
+                if keeps_keys {
+                    Some(Message::Struck(keystroke.clone()))
+                } else {
+                    (keystroke.pressed && keystroke.keysym == Keysym::Escape)
+                        .then_some(Message::Escape)
+                }
+            })
+            .fill(style.dialog.background);
+        let options = WindowOptions {
+            title: gettext("Settings"),
+            app_id: "org.meridian.Settings".to_owned(),
+            size: (960, 680),
+            least: (360, 294),
+            parent: None,
+            modal: false,
+            corners: 0,
+        };
+        let window = window("settings", options, root)
+            .on_close(Message::Close)
+            .on_window_state(Message::State);
+        vec![if keeps_keys {
+            window.keeps_shortcuts(Message::ShortcutsTakenBack)
+        } else {
+            window
+        }]
+    }
 }

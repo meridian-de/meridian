@@ -1514,12 +1514,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "glib-build-tools"
-version = "0.22.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f9871f38b67853c358b8190f77b9f878eb27d933a950f1045b244c4559a9f5f0"
-
-[[package]]
 name = "glib-macros"
 version = "0.22.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2954,21 +2948,23 @@ dependencies = [
 name = "meridian-settings"
 version = "0.1.0"
 dependencies = [
+ "futures-channel",
  "gio",
  "gio-unix",
  "glib",
- "glib-build-tools",
  "glib-unix",
- "gtk4",
- "libadwaita",
+ "glycin",
  "meridian-accent",
  "meridian-applets",
  "meridian-apps",
  "meridian-displays",
  "meridian-i18n",
- "meridian-motion",
+ "meridian-icons",
  "meridian-tailscale",
  "meridian-testing",
+ "meridian-text",
+ "meridian-toolkit",
+ "png",
  "qrcode",
  "quick-xml 0.42.0",
  "serde",

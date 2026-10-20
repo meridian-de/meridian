@@ -1,0 +1,118 @@
+//! Files and folders chosen through the desktop portal's file chooser.
+
+use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
+
+use futures_channel::oneshot;
+use gio::prelude::*;
+use glib::Variant;
+
+const PORTAL: &str = "org.freedesktop.portal.Desktop";
+const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+const FILE_CHOOSER: &str = "org.freedesktop.portal.FileChooser";
+const REQUEST: &str = "org.freedesktop.portal.Request";
+
+/// What is asked for: files or a folder, one or more, and the patterns
+/// files are listed by, each set under its name: globs, or MIME types,
+/// which have a slash.
+pub struct Asked<'a> {
+    pub title: &'a str,
+    pub folder: bool,
+    pub multiple: bool,
+    pub filters: &'a [(&'a str, &'a [&'a str])],
+}
+
+/// Why nothing was chosen, other than the person closing the chooser.
+#[derive(Debug, thiserror::Error)]
+pub enum ChooseError {
+    #[error("the session bus cannot be reached: {0}")]
+    Bus(#[source] glib::Error),
+    #[error("the file chooser cannot be opened: {0}")]
+    Unopened(#[source] glib::Error),
+    #[error("the file chooser went away")]
+    Lost,
+}
+
+/// The paths chosen, none when the chooser was closed without choosing.
+pub async fn choose(asked: Asked<'_>) -> Result<Vec<PathBuf>, ChooseError> {
+    let bus = gio::bus_get_future(gio::BusType::Session)
+        .await
+        .map_err(ChooseError::Bus)?;
+    let token = format!("meridian_settings_{}", glib::random_int());
+    let sender = bus
+        .unique_name()
+        .map(|name| name.trim_start_matches(':').replace('.', "_"))
+        .unwrap_or_default();
+    let request = format!("{PORTAL_PATH}/request/{sender}/{token}");
+    let (told, answer) = oneshot::channel::<(u32, HashMap<String, Variant>)>();
+    let told = Rc::new(RefCell::new(Some(told)));
+    // Listened for before asking, as the answer can come at once.
+    let subscription = bus.subscribe_to_signal(
+        Some(PORTAL),
+        Some(REQUEST),
+        Some("Response"),
+        Some(&request),
+        None,
+        gio::DBusSignalFlags::NO_MATCH_RULE,
+        move |signal| {
+            if let Some(answer) = signal.parameters.get::<(u32, HashMap<String, Variant>)>()
+                && let Some(told) = told.borrow_mut().take()
+            {
+                let _ = told.send(answer);
+            }
+        },
+    );
+    let options = glib::VariantDict::new(None);
+    options.insert("handle_token", &token);
+    options.insert("modal", true);
+    options.insert("directory", asked.folder);
+    options.insert("multiple", asked.multiple);
+    if !asked.filters.is_empty() {
+        let filters: Vec<(String, Vec<(u32, String)>)> = asked
+            .filters
+            .iter()
+            .map(|(name, patterns)| {
+                (
+                    (*name).to_owned(),
+                    patterns
+                        .iter()
+                        .map(|pattern| (u32::from(pattern.contains('/')), (*pattern).to_owned()))
+                        .collect(),
+                )
+            })
+            .collect();
+        options.insert("filters", &filters);
+    }
+    let asked = bus
+        .call_future(
+            Some(PORTAL),
+            PORTAL_PATH,
+            FILE_CHOOSER,
+            "OpenFile",
+            Some(&Variant::tuple_from_iter([
+                "".to_variant(),
+                asked.title.to_variant(),
+                options.end(),
+            ])),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+        )
+        .await;
+    let result = match asked {
+        Ok(_) => answer.await.map_err(|_| ChooseError::Lost),
+        Err(error) => Err(ChooseError::Unopened(error)),
+    };
+    drop(subscription);
+    let (response, results) = result?;
+    if response != 0 {
+        return Ok(Vec::new());
+    }
+    let uris = results
+        .get("uris")
+        .and_then(glib::Variant::get::<Vec<String>>)
+        .unwrap_or_default();
+    Ok(uris
+        .iter()
+        .filter_map(|uri| gio::File::for_uri(uri).path())
+        .collect())
+}

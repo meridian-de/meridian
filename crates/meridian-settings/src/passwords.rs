@@ -10,11 +10,15 @@ use std::{
     time::Duration,
 };
 
-use adw::prelude::*;
+use gio::prelude::*;
 use glib::{Variant, variant::ObjectPath};
 use meridian_i18n::{gettext, gettext_f};
+use meridian_toolkit::{
+    Align, Sender, View, action_row, boxed_list, label, preferences_group,
+    style::{DIM, Style},
+};
 
-use crate::rows::{object, row_button};
+use crate::{privacy::Message, rows::row_button, window::Message as Shown};
 
 const SECRETS: &str = "org.freedesktop.secrets";
 const SERVICE_PATH: &str = "/org/freedesktop/secrets";
@@ -30,49 +34,55 @@ const APP_SECRET: &str = "org.freedesktop.impl.portal.Secret";
 
 type Properties = HashMap<String, Variant>;
 
-struct Keyring {
-    path: String,
-    label: String,
-    locked: bool,
+#[derive(Debug, Clone)]
+pub struct Keyring {
+    pub path: String,
+    pub label: String,
+    pub locked: bool,
 }
 
-struct Saved {
-    path: String,
-    label: String,
-    app: String,
-    modified: u64,
-    app_secret: bool,
+#[derive(Debug, Clone)]
+pub struct Saved {
+    pub path: String,
+    pub label: String,
+    pub app: String,
+    pub modified: u64,
+    /// A sandboxed app's own secret, which the passwords it keeps itself
+    /// are locked with.
+    pub app_secret: bool,
 }
 
-struct SshKey {
-    path: String,
-    name: String,
-    loaded: bool,
+#[derive(Debug, Clone)]
+pub struct SshKey {
+    pub path: String,
+    pub name: String,
+    pub loaded: bool,
 }
 
-struct Passwords {
+/// What the keyrings hold, as last read.
+#[derive(Debug, Clone, Default)]
+pub struct Read {
+    pub keyrings: Vec<Keyring>,
+    /// None while the login keyring is locked or there is none.
+    pub saved: Option<Vec<Saved>>,
+    /// Whether the login keyring is locked, none while there is none.
+    pub login_locked: Option<bool>,
+    pub keys: Vec<SshKey>,
+}
+
+/// Follows the keyrings, telling the page what they hold as it changes.
+pub struct Passwords {
     connection: gio::DBusConnection,
-    keyrings: gtk::ListBox,
-    saved: gtk::ListBox,
-    saved_group: adw::PreferencesGroup,
-    keys: gtk::ListBox,
-    keys_group: adw::PreferencesGroup,
-    /// Counts readings, so that only the latest is shown.
+    sender: Sender<Shown>,
+    /// Counts readings, so that only the latest is told.
     reading: Cell<u64>,
     due: Cell<bool>,
     subscriptions: RefCell<Vec<gio::SignalSubscription>>,
 }
 
-pub fn bind(builder: &gtk::Builder) {
-    let lists: [gtk::ListBox; 3] = [
-        object(builder, "keyrings"),
-        object(builder, "saved"),
-        object(builder, "keys"),
-    ];
-    let groups: [adw::PreferencesGroup; 2] = [
-        object(builder, "saved_group"),
-        object(builder, "keys_group"),
-    ];
+/// Starts following the keyrings once the session bus is there.
+pub fn follow(sender: &Sender<Shown>) {
+    let sender = sender.clone();
     glib::spawn_future_local(async move {
         let connection = match gio::bus_get_future(gio::BusType::Session).await {
             Ok(connection) => connection,
@@ -81,38 +91,43 @@ pub fn bind(builder: &gtk::Builder) {
                 return;
             }
         };
-        let [keyrings, saved, keys] = lists;
-        let [saved_group, keys_group] = groups;
         let passwords = Rc::new(Passwords {
             connection: connection.clone(),
-            keyrings,
-            saved,
-            saved_group,
-            keys,
-            keys_group,
+            sender: sender.clone(),
             reading: Cell::new(0),
             due: Cell::new(false),
             subscriptions: RefCell::default(),
         });
         // Whatever the keyring says changed, and the keyring coming or going.
-        for (sender, interface) in [
+        for (from, interface) in [
             (Some(SECRETS), None),
             (Some("org.freedesktop.DBus"), Some("org.freedesktop.DBus")),
         ] {
-            let changed = Rc::clone(&passwords);
+            let changed = Rc::downgrade(&passwords);
             let subscription = connection.subscribe_to_signal(
-                sender,
+                from,
                 interface,
                 None,
                 None,
                 interface.map(|_| SECRETS),
                 gio::DBusSignalFlags::NONE,
-                move |_| changed.show_soon(),
+                move |_| {
+                    if let Some(changed) = changed.upgrade() {
+                        changed.show_soon();
+                    }
+                },
             );
             passwords.subscriptions.borrow_mut().push(subscription);
         }
         passwords.show();
+        sender.send(Shown::Privacy(Message::Passwords(Rc::clone(&passwords))));
     });
+}
+
+impl std::fmt::Debug for Passwords {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Passwords").finish_non_exhaustive()
+    }
 }
 
 impl Passwords {
@@ -140,42 +155,17 @@ impl Passwords {
             };
             let login_locked = login.map(|login| login.locked);
             let keys = passwords.read_keys().await;
-            if passwords.reading.get() != reading {
-                return;
+            if passwords.reading.get() == reading {
+                passwords
+                    .sender
+                    .send(Shown::Privacy(Message::Keyrings(Rc::new(Read {
+                        keyrings,
+                        saved,
+                        login_locked,
+                        keys,
+                    }))));
             }
-            passwords.keyrings.remove_all();
-            for keyring in &keyrings {
-                passwords.keyrings.append(&passwords.keyring_row(keyring));
-            }
-            passwords.keyrings.set_visible(!keyrings.is_empty());
-            passwords.show_saved(saved.as_deref(), login_locked);
-            passwords.keys.remove_all();
-            for key in &keys {
-                passwords.keys.append(&passwords.key_row(key));
-            }
-            passwords.keys.set_visible(!keys.is_empty());
-            passwords.keys_group.set_visible(!keys.is_empty());
         });
-    }
-
-    fn show_saved(self: &Rc<Self>, saved: Option<&[Saved]>, login_locked: Option<bool>) {
-        self.saved.remove_all();
-        let description = match (saved, login_locked) {
-            (_, None) => gettext("There is no login keyring yet."),
-            (_, Some(true)) | (None, _) => {
-                gettext("The login keyring is locked. Unlock it to see the passwords in it.")
-            }
-            (Some([]), Some(false)) => gettext("No app has saved a password yet."),
-            (Some(_), Some(false)) => gettext(
-                "Passwords that apps saved in the login keyring. Delete one and the app asks for it again.",
-            ),
-        };
-        self.saved_group.set_description(Some(&description));
-        for saved in saved.unwrap_or_default() {
-            self.saved.append(&self.saved_row(saved));
-        }
-        self.saved
-            .set_visible(saved.is_some_and(|saved| !saved.is_empty()));
     }
 
     async fn call(
@@ -268,128 +258,12 @@ impl Passwords {
             .collect()
     }
 
-    fn keyring_row(self: &Rc<Self>, keyring: &Keyring) -> adw::ActionRow {
-        let row = adw::ActionRow::builder()
-            .use_markup(false)
-            .title(&keyring.label)
-            .subtitle(if keyring.locked {
-                gettext("Locked")
-            } else {
-                gettext("Unlocked")
-            })
-            .build();
-        let (icon, tooltip, method) = if keyring.locked {
-            ("changes-allow-symbolic", gettext("Unlock"), "Unlock")
-        } else {
-            ("changes-prevent-symbolic", gettext("Lock"), "Lock")
-        };
-        let toggle = row_button(icon, &tooltip);
-        let (weak, path) = (Rc::downgrade(self), keyring.path.clone());
-        toggle.connect_clicked(move |_| {
-            if let Some(passwords) = weak.upgrade() {
-                passwords.ask(SERVICE, method, (vec![object_path(&path)],).to_variant());
-            }
-        });
-        let change = row_button("document-edit-symbolic", &gettext("Change Password"));
-        let (weak, path) = (Rc::downgrade(self), keyring.path.clone());
-        change.connect_clicked(move |_| {
-            if let Some(passwords) = weak.upgrade() {
-                passwords.ask(SERVICE, "ChangeLock", (object_path(&path),).to_variant());
-            }
-        });
-        row.add_suffix(&toggle);
-        row.add_suffix(&change);
-        row
-    }
-
-    fn saved_row(self: &Rc<Self>, saved: &Saved) -> adw::ActionRow {
-        let date = glib::DateTime::from_unix_local(i64::try_from(saved.modified).unwrap_or(0))
-            .and_then(|date| date.format("%x"))
-            .map(|date| date.to_string())
-            .unwrap_or_default();
-        let subtitle = match (saved.app.is_empty(), date.is_empty()) {
-            (false, false) => format!("{} · {date}", saved.app),
-            (false, true) => saved.app.clone(),
-            (true, _) => date,
-        };
-        let row = adw::ActionRow::builder()
-            .use_markup(false)
-            .title(&saved.label)
-            .subtitle(subtitle)
-            .build();
-        let delete = row_button("user-trash-symbolic", &gettext("Delete"));
-        let (weak, path, label) = (Rc::downgrade(self), saved.path.clone(), saved.label.clone());
-        let warning = if saved.app_secret {
-            gettext_f(
-                "{app} locks the passwords it keeps itself with it. They can no longer be read, \
-                 and {app} starts over without them.",
-                &[("app", &saved.app)],
-            )
-        } else {
-            gettext("The app that saved it will ask for it again.")
-        };
-        delete.connect_clicked(move |button| {
-            let Some(passwords) = weak.upgrade() else {
-                return;
-            };
-            let (path, label, button) = (path.clone(), label.clone(), button.clone());
-            let warning = warning.clone();
-            glib::spawn_future_local(async move {
-                let alert = adw::AlertDialog::new(
-                    Some(&gettext_f("Delete “{label}”?", &[("label", &label)])),
-                    Some(&warning),
-                );
-                alert.add_response("cancel", &gettext("_Cancel"));
-                alert.add_response("delete", &gettext("_Delete"));
-                alert.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
-                alert.set_close_response("cancel");
-                if alert.choose_future(Some(&button)).await == "delete" {
-                    passwords.ask_at(&path, ITEM, "Delete", ().to_variant());
-                }
-            });
-        });
-        row.add_suffix(&delete);
-        row
-    }
-
-    fn key_row(self: &Rc<Self>, key: &SshKey) -> adw::ActionRow {
-        let row = adw::ActionRow::builder()
-            .use_markup(false)
-            .title(&key.name)
-            .subtitle(&key.path)
-            .build();
-        let state = gtk::Label::builder()
-            .label(if key.loaded {
-                gettext("Unlocked")
-            } else {
-                gettext("Locked")
-            })
-            .css_classes(["dim-label"])
-            .build();
-        row.add_suffix(&state);
-        if key.loaded {
-            let lock = row_button("changes-prevent-symbolic", &gettext("Lock"));
-            let (weak, path) = (Rc::downgrade(self), key.path.clone());
-            lock.connect_clicked(move |_| {
-                if let Some(passwords) = weak.upgrade() {
-                    passwords.ask_at(
-                        KEYRING_PATH,
-                        KEYRING,
-                        "LockSshKey",
-                        (path.as_str(),).to_variant(),
-                    );
-                }
-            });
-            row.add_suffix(&lock);
-        }
-        row
-    }
-
-    fn ask(self: &Rc<Self>, interface: &str, method: &str, parameters: Variant) {
+    /// Calls `method` of the service, and runs the prompt it answers with.
+    pub fn ask(self: &Rc<Self>, interface: &str, method: &str, parameters: Variant) {
         self.ask_at(SERVICE_PATH, interface, method, parameters);
     }
 
-    fn ask_at(self: &Rc<Self>, path: &str, interface: &str, method: &str, parameters: Variant) {
+    pub fn ask_at(self: &Rc<Self>, path: &str, interface: &str, method: &str, parameters: Variant) {
         let passwords = Rc::clone(self);
         let (path, interface, method) = (path.to_owned(), interface.to_owned(), method.to_owned());
         glib::spawn_future_local(async move {
@@ -411,12 +285,9 @@ impl Passwords {
                 Err(mut error) => {
                     tracing::warn!("{interface}.{method} at {path}: {error}");
                     gio::DBusError::strip_remote_error(&mut error);
-                    let alert = adw::AlertDialog::new(
-                        Some(&gettext("The Keyring Did Not Do It")),
-                        Some(error.message()),
-                    );
-                    alert.add_response("close", &gettext("_Close"));
-                    alert.choose_future(Some(&passwords.keyrings)).await;
+                    passwords
+                        .sender
+                        .send(Shown::Privacy(Message::Failed(error.message().to_owned())));
                     passwords.show();
                     return;
                 }
@@ -435,6 +306,181 @@ impl Passwords {
             passwords.show();
         });
     }
+
+    pub fn lock(self: &Rc<Self>, keyring: &str, locked: bool) {
+        let method = if locked { "Unlock" } else { "Lock" };
+        self.ask(SERVICE, method, (vec![object_path(keyring)],).to_variant());
+    }
+
+    pub fn change(self: &Rc<Self>, keyring: &str) {
+        self.ask(SERVICE, "ChangeLock", (object_path(keyring),).to_variant());
+    }
+
+    pub fn delete(self: &Rc<Self>, item: &str) {
+        self.ask_at(item, ITEM, "Delete", ().to_variant());
+    }
+
+    pub fn lock_key(self: &Rc<Self>, key: &str) {
+        self.ask_at(KEYRING_PATH, KEYRING, "LockSshKey", (key,).to_variant());
+    }
+}
+
+/// The keyrings, the passwords saved in the login keyring and the ssh
+/// keys, as groups of the page.
+#[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
+pub fn groups(style: &Style, read: &Read) -> Vec<View<Shown>> {
+    let keyrings: Vec<View<Shown>> = read
+        .keyrings
+        .iter()
+        .map(|keyring| {
+            let (icon, tooltip) = if keyring.locked {
+                ("changes-allow-symbolic", gettext("Unlock"))
+            } else {
+                ("changes-prevent-symbolic", gettext("Lock"))
+            };
+            action_row(
+                style,
+                keyring.label.clone(),
+                if keyring.locked {
+                    gettext("Locked")
+                } else {
+                    gettext("Unlocked")
+                },
+                [],
+                [
+                    row_button(
+                        icon,
+                        &tooltip,
+                        Shown::Privacy(Message::Lock(keyring.path.clone(), keyring.locked)),
+                    ),
+                    row_button(
+                        "document-edit-symbolic",
+                        &gettext("Change Password"),
+                        Shown::Privacy(Message::ChangePassword(keyring.path.clone())),
+                    ),
+                ],
+                None,
+            )
+            .key(keyring.path.clone())
+        })
+        .collect();
+    let mut groups = vec![
+        preferences_group(
+            gettext("Keyrings"),
+            gettext(
+                "Each keyring keeps its passwords under a password of its own. The login keyring opens when you log in.",
+            ),
+            None,
+            (!keyrings.is_empty()).then(|| boxed_list(style, false, None, keyrings)),
+        )
+        .key("keyrings"),
+    ];
+    let description = match (&read.saved, read.login_locked) {
+        (_, None) => gettext("There is no login keyring yet."),
+        (_, Some(true)) | (None, _) => {
+            gettext("The login keyring is locked. Unlock it to see the passwords in it.")
+        }
+        (Some(saved), Some(false)) if saved.is_empty() => {
+            gettext("No app has saved a password yet.")
+        }
+        (Some(_), Some(false)) => gettext(
+            "Passwords that apps saved in the login keyring. Delete one and the app asks for it again.",
+        ),
+    };
+    let saved: Vec<View<Shown>> = read
+        .saved
+        .iter()
+        .flatten()
+        .map(|saved| saved_row(style, saved))
+        .collect();
+    groups.push(
+        preferences_group(
+            gettext("Saved Passwords"),
+            description,
+            None,
+            (!saved.is_empty()).then(|| boxed_list(style, false, None, saved)),
+        )
+        .key("saved"),
+    );
+    if !read.keys.is_empty() {
+        let keys = read.keys.iter().map(|key| {
+            let mut suffixes = vec![
+                label(if key.loaded {
+                    gettext("Unlocked")
+                } else {
+                    gettext("Locked")
+                })
+                .opacity(DIM)
+                .align(Align::End, Align::Center),
+            ];
+            if key.loaded {
+                suffixes.push(row_button(
+                    "changes-prevent-symbolic",
+                    &gettext("Lock"),
+                    Shown::Privacy(Message::LockKey(key.path.clone())),
+                ));
+            }
+            action_row(
+                style,
+                key.name.clone(),
+                key.path.clone(),
+                [],
+                suffixes,
+                None,
+            )
+            .key(key.path.clone())
+        });
+        groups.push(
+            preferences_group(
+                gettext("SSH Keys"),
+                gettext(
+                    "The keys in your .ssh folder. Each is unlocked the first time ssh uses it, and stays unlocked until you log out or lock it here.",
+                ),
+                None,
+                [boxed_list(style, false, None, keys)],
+            )
+            .key("keys"),
+        );
+    }
+    groups
+}
+
+fn saved_row(style: &Style, saved: &Saved) -> View<Shown> {
+    let date = glib::DateTime::from_unix_local(i64::try_from(saved.modified).unwrap_or(0))
+        .and_then(|date| date.format("%x"))
+        .map(|date| date.to_string())
+        .unwrap_or_default();
+    let subtitle = match (saved.app.is_empty(), date.is_empty()) {
+        (false, false) => format!("{} · {date}", saved.app),
+        (false, true) => saved.app.clone(),
+        (true, _) => date,
+    };
+    let warning = if saved.app_secret {
+        gettext_f(
+            "{app} locks the passwords it keeps itself with it. They can no longer be read, \
+             and {app} starts over without them.",
+            &[("app", &saved.app)],
+        )
+    } else {
+        gettext("The app that saved it will ask for it again.")
+    };
+    action_row(
+        style,
+        saved.label.clone(),
+        subtitle,
+        [],
+        [row_button(
+            "user-trash-symbolic",
+            &gettext("Delete"),
+            Shown::Privacy(Message::AskDelete {
+                path: saved.path.clone(),
+                label: saved.label.clone(),
+                warning,
+            }),
+        )],
+        None,
+    )
+    .key(saved.path.clone())
 }
 
 fn app_of(attributes: &HashMap<String, String>) -> String {

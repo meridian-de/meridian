@@ -1,12 +1,16 @@
 //! The displays that are on, drawn where they stand to each other, to be
 //! dragged into place. A display let go of moves next to the nearest one.
 
-use adw::{prelude::*, subclass::prelude::*};
-use gtk::{gdk, graphene};
 use meridian_displays::arrangement::Setup;
+use meridian_toolkit::{
+    Align, Drag, DragPhase, Placed, Sides, View, boxed_list, empty, label, overlay, style::Style,
+};
+
+use crate::window::Message as Shown;
 
 const PADDING: f32 = 16.0;
-const HEIGHT: i32 = 200;
+const HEIGHT: f32 = 200.0;
+const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Area {
@@ -41,29 +45,8 @@ struct Fit {
     y: f32,
 }
 
-impl Default for Fit {
-    fn default() -> Self {
-        Self {
-            scale: 1.0,
-            x: 0.0,
-            y: 0.0,
-        }
-    }
-}
-
-impl Fit {
-    fn rect(&self, area: Area) -> graphene::Rect {
-        graphene::Rect::new(
-            self.x + area.x as f32 * self.scale,
-            self.y + area.y as f32 * self.scale,
-            area.width as f32 * self.scale,
-            area.height as f32 * self.scale,
-        )
-    }
-}
-
 #[derive(Clone, Copy)]
-struct Drag {
+struct Dragging {
     index: usize,
     x: i32,
     y: i32,
@@ -71,215 +54,181 @@ struct Drag {
     fit: Fit,
 }
 
-mod imp {
-    use std::cell::{Cell, RefCell};
-
-    use adw::{prelude::*, subclass::prelude::*};
-
-    use super::{Drag, HEIGHT, Setup};
-
-    #[derive(Default)]
-    pub struct Arrangement {
-        pub setups: RefCell<Vec<Setup>>,
-        pub primary: RefCell<Option<String>>,
-        pub(super) dragging: Cell<Option<Drag>>,
-        #[expect(
-            clippy::type_complexity,
-            reason = "a callback set once, read in one place"
-        )]
-        pub moved: RefCell<Option<Box<dyn Fn(Vec<Setup>)>>>,
-    }
-
-    #[glib::object_subclass]
-    impl ObjectSubclass for Arrangement {
-        const NAME: &'static str = "MeridianArrangement";
-        type Type = super::Arrangement;
-        type ParentType = gtk::Widget;
-    }
-
-    impl ObjectImpl for Arrangement {
-        fn constructed(&self) {
-            self.parent_constructed();
-            let widget = self.obj();
-            widget.add_css_class("card");
-            let drag = gtk::GestureDrag::new();
-            drag.connect_drag_begin(glib::clone!(
-                #[weak]
-                widget,
-                move |_, x, y| widget.begin(x, y)
-            ));
-            drag.connect_drag_update(glib::clone!(
-                #[weak]
-                widget,
-                move |_, x, y| widget.drag(x, y)
-            ));
-            drag.connect_drag_end(glib::clone!(
-                #[weak]
-                widget,
-                move |_, _, _| widget.drop()
-            ));
-            widget.add_controller(drag);
-            adw::StyleManager::default().connect_accent_color_notify(glib::clone!(
-                #[weak]
-                widget,
-                move |_| widget.queue_draw()
-            ));
-        }
-    }
-
-    impl WidgetImpl for Arrangement {
-        fn measure(&self, orientation: gtk::Orientation, _: i32) -> (i32, i32, i32, i32) {
-            match orientation {
-                gtk::Orientation::Vertical => (HEIGHT, HEIGHT, -1, -1),
-                _ => (0, 0, -1, -1),
-            }
-        }
-
-        fn snapshot(&self, snapshot: &gtk::Snapshot) {
-            self.obj().draw(snapshot);
-        }
-    }
+#[derive(Clone)]
+pub enum Message {
+    Placed(Placed),
+    /// The display at an index dragged.
+    Dragged(usize, Drag),
 }
 
-glib::wrapper! {
-    pub struct Arrangement(ObjectSubclass<imp::Arrangement>)
-        @extends gtk::Widget,
-        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+#[derive(Default)]
+pub struct Arrangement {
+    setups: Vec<Setup>,
+    primary: Option<String>,
+    size: Option<(f32, f32)>,
+    dragging: Option<Dragging>,
 }
 
 impl Arrangement {
-    /// `moved` has the layout as a display was dragged to, starting at 0,0.
-    pub fn new(moved: impl Fn(Vec<Setup>) + 'static) -> Self {
-        let arrangement: Self = glib::Object::new();
-        arrangement.imp().moved.replace(Some(Box::new(moved)));
-        arrangement
-    }
-
     /// The primary display, if any, is marked as it is in panels.
-    pub fn show(&self, setups: Vec<Setup>, primary: Option<String>) {
-        let imp = self.imp();
-        imp.setups.replace(setups);
-        imp.primary.replace(primary);
-        imp.dragging.set(None);
-        self.queue_draw();
+    pub fn show(&mut self, setups: Vec<Setup>, primary: Option<String>) {
+        self.primary = primary;
+        if self.dragging.is_none() {
+            self.setups = setups;
+        }
     }
 
-    fn fit(&self) -> Fit {
-        let setups = self.imp().setups.borrow();
-        let areas = setups.iter().filter(|setup| setup.enabled).map(Area::of);
-        let bounds = areas.fold(None, |bounds: Option<(i32, i32, i32, i32)>, area| {
-            let (left, top, right, bottom) =
-                bounds.unwrap_or((area.x, area.y, area.x + area.width, area.y + area.height));
-            Some((
-                left.min(area.x),
-                top.min(area.y),
-                right.max(area.x + area.width),
-                bottom.max(area.y + area.height),
-            ))
-        });
-        let Some((left, top, right, bottom)) = bounds else {
-            return Fit::default();
+    /// Takes what it is told; the layout as a display was dragged to,
+    /// starting at 0,0, once one is let go of somewhere else.
+    pub fn update(&mut self, message: &Message) -> Option<Vec<Setup>> {
+        match *message {
+            Message::Placed(placed) => {
+                self.size = Some((placed.width, placed.height));
+                None
+            }
+            Message::Dragged(index, drag) => self.drag(index, drag),
+        }
+    }
+
+    fn drag(&mut self, index: usize, drag: Drag) -> Option<Vec<Setup>> {
+        match drag.phase {
+            DragPhase::Began => {
+                let setup = self.setups.get(index)?;
+                self.dragging = Some(Dragging {
+                    index,
+                    x: setup.x,
+                    y: setup.y,
+                    fit: self.fit()?,
+                });
+                self.moved(drag);
+                None
+            }
+            DragPhase::Moved => {
+                self.moved(drag);
+                None
+            }
+            DragPhase::Ended | DragPhase::Refused => {
+                self.moved(drag);
+                let dragging = self.dragging.take()?;
+                let setups = &mut self.setups;
+                let (x, y) = (setups[dragging.index].x, setups[dragging.index].y);
+                let (x, y) =
+                    place_near(setups, dragging.index, x, y).unwrap_or((dragging.x, dragging.y));
+                setups[dragging.index].x = x;
+                setups[dragging.index].y = y;
+                ((x, y) != (dragging.x, dragging.y)).then(|| normalized(setups))
+            }
+        }
+    }
+
+    fn moved(&mut self, drag: Drag) {
+        let Some(dragging) = self.dragging else {
+            return;
         };
-        let width = self.width() as f32 - 2.0 * PADDING;
-        let height = self.height() as f32 - 2.0 * PADDING;
+        if let Some(setup) = self.setups.get_mut(dragging.index) {
+            setup.x = dragging.x + (drag.dx / dragging.fit.scale).round() as i32;
+            setup.y = dragging.y + (drag.dy / dragging.fit.scale).round() as i32;
+        }
+    }
+
+    fn fit(&self) -> Option<Fit> {
+        let (width, height) = self.size?;
+        let areas = self
+            .setups
+            .iter()
+            .filter(|setup| setup.enabled)
+            .map(Area::of);
+        let (left, top, right, bottom) =
+            areas.fold(None, |bounds: Option<(i32, i32, i32, i32)>, area| {
+                let (left, top, right, bottom) =
+                    bounds.unwrap_or((area.x, area.y, area.x + area.width, area.y + area.height));
+                Some((
+                    left.min(area.x),
+                    top.min(area.y),
+                    right.max(area.x + area.width),
+                    bottom.max(area.y + area.height),
+                ))
+            })?;
+        let width = width - 2.0 * PADDING;
+        let height = height - 2.0 * PADDING;
         let (span_x, span_y) = ((right - left).max(1) as f32, (bottom - top).max(1) as f32);
         let scale = (width / span_x).min(height / span_y);
-        Fit {
+        Some(Fit {
             scale,
             x: PADDING + (width - span_x * scale) / 2.0 - left as f32 * scale,
             y: PADDING + (height - span_y * scale) / 2.0 - top as f32 * scale,
-        }
+        })
     }
 
-    fn draw(&self, snapshot: &gtk::Snapshot) {
-        let imp = self.imp();
-        let dragging = imp.dragging.get();
-        let fit = dragging.map_or_else(|| self.fit(), |drag| drag.fit);
-        let accent = adw::StyleManager::default().accent_color_rgba();
-        let white = gdk::RGBA::WHITE;
-        let setups = imp.setups.borrow();
-        let primary = imp.primary.borrow();
-        let dragged = dragging.map(|drag| drag.index);
+    pub fn view(&self, style: &Style, told: fn(Message) -> Shown) -> View<Shown> {
+        let fit = self
+            .dragging
+            .map(|dragging| dragging.fit)
+            .or_else(|| self.fit());
+        let dragged = self.dragging.map(|dragging| dragging.index);
+        let mut displays = Vec::new();
         // The dragged display goes over the others.
-        let order = (0..setups.len())
+        let order = (0..self.setups.len())
             .filter(|index| Some(*index) != dragged)
             .chain(dragged);
-        for index in order {
-            let setup = &setups[index];
+        for index in order.filter(|_| fit.is_some()) {
+            let (setup, fit) = (&self.setups[index], fit.expect("a fit"));
             if !setup.enabled {
                 continue;
             }
-            let bounds = fit.rect(Area::of(setup)).inset_r(1.0, 1.0);
-            let opacity = if Some(index) == dragged { 0.6 } else { 0.9 };
-            snapshot.append_color(&accent.with_alpha(opacity), &bounds);
-            if primary.as_deref() == Some(setup.head.name.as_str()) {
-                let bar = graphene::Rect::new(
-                    bounds.x(),
-                    bounds.y(),
-                    bounds.width(),
-                    (bounds.height() / 4.0).min(6.0),
+            let area = Area::of(setup);
+            let (x, y) = (
+                fit.x + area.x as f32 * fit.scale,
+                fit.y + area.y as f32 * fit.scale,
+            );
+            let (width, height) = (
+                (area.width as f32 * fit.scale - 2.0).max(0.0),
+                (area.height as f32 * fit.scale - 2.0).max(0.0),
+            );
+            let mut parts = Vec::new();
+            if self.primary.as_deref() == Some(setup.head.name.as_str()) {
+                parts.push(
+                    empty()
+                        .least(0.0, (height / 4.0).min(6.0))
+                        .fill([1.0, 1.0, 1.0, 0.8])
+                        .align(Align::Fill, Align::Start)
+                        .key("primary"),
                 );
-                snapshot.append_color(&white.with_alpha(0.8), &bar);
             }
-            let label = self.create_pango_layout(Some(&setup.head.name));
-            let (width, height) = label.pixel_size();
-            snapshot.save();
-            snapshot.translate(&graphene::Point::new(
-                bounds.x() + (bounds.width() - width as f32) / 2.0,
-                bounds.y() + (bounds.height() - height as f32) / 2.0,
-            ));
-            snapshot.append_layout(&label, &white);
-            snapshot.restore();
+            parts.push(
+                label(setup.head.name.clone())
+                    .ellipsize()
+                    .foreground(WHITE)
+                    .align(Align::Center, Align::Center)
+                    .key("name"),
+            );
+            let opacity = if Some(index) == dragged { 0.6 } else { 0.9 };
+            let mut color = style.accent.background;
+            color[3] *= opacity;
+            displays.push(
+                overlay(parts)
+                    .least(width, height)
+                    .most_across(width)
+                    .clip()
+                    .fill(color)
+                    .on_drag(move |drag| told(Message::Dragged(index, drag)))
+                    .align(Align::Start, Align::Start)
+                    .margin(Sides {
+                        left: x + 1.0,
+                        top: y + 1.0,
+                        ..Sides::default()
+                    })
+                    .key(("display", setup.head.name.clone())),
+            );
         }
-    }
-
-    fn begin(&self, x: f64, y: f64) {
-        let fit = self.fit();
-        let point = graphene::Point::new(x as f32, y as f32);
-        let setups = self.imp().setups.borrow();
-        let grabbed =
-            setups.iter().enumerate().rev().find(|(_, setup)| {
-                setup.enabled && fit.rect(Area::of(setup)).contains_point(&point)
-            });
-        if let Some((index, setup)) = grabbed {
-            self.imp().dragging.set(Some(Drag {
-                index,
-                x: setup.x,
-                y: setup.y,
-                fit,
-            }));
-        }
-    }
-
-    fn drag(&self, x: f64, y: f64) {
-        let Some(drag) = self.imp().dragging.get() else {
-            return;
-        };
-        let scale = f64::from(drag.fit.scale);
-        if let Some(setup) = self.imp().setups.borrow_mut().get_mut(drag.index) {
-            setup.x = drag.x + (x / scale).round() as i32;
-            setup.y = drag.y + (y / scale).round() as i32;
-        }
-        self.queue_draw();
-    }
-
-    fn drop(&self) {
-        let imp = self.imp();
-        let Some(drag) = imp.dragging.take() else {
-            return;
-        };
-        let moved = {
-            let mut setups = imp.setups.borrow_mut();
-            let (x, y) = (setups[drag.index].x, setups[drag.index].y);
-            let (x, y) = place_near(&setups, drag.index, x, y).unwrap_or((drag.x, drag.y));
-            setups[drag.index].x = x;
-            setups[drag.index].y = y;
-            ((x, y) != (drag.x, drag.y)).then(|| normalized(&setups))
-        };
-        self.queue_draw();
-        if let (Some(setups), Some(moved)) = (moved, imp.moved.borrow().as_ref()) {
-            moved(setups);
-        }
+        boxed_list(
+            style,
+            false,
+            None,
+            [overlay(displays)
+                .least(0.0, HEIGHT)
+                .on_placed(move |placed| told(Message::Placed(placed)))],
+        )
     }
 }
 

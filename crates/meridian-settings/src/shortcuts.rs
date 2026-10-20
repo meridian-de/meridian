@@ -1,15 +1,18 @@
 //! The shortcuts meridian takes before the focused window sees the keys.
 
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
+use gio::prelude::*;
+use meridian_i18n::{gettext, gettext_f, gettext_noop};
+use meridian_toolkit::{
+    Align, BoxShadow, Keystroke, Keysym, Modifiers, Paint, Sender, Sides, View, accelerator,
+    action_row, boxed_list, canvas::Point, column, dialog, entry, entry_row, form_dialog, icon,
+    label, overlay, preferences_group, preferences_page, row, style::Style,
 };
 
-use adw::prelude::*;
-use gtk::gdk;
-use meridian_i18n::{gettext, gettext_f, gettext_noop};
-
-use crate::rows::{builder, installed_settings, object, row_button, write};
+use crate::{
+    applets::flat_button,
+    rows::{Pill, installed_settings, pill, row_button, write},
+    window::{Message as Shown, Page, Ui},
+};
 
 struct Action {
     key: &'static str,
@@ -224,15 +227,28 @@ const ACTIONS: [Action; 55] = [
 
 const CUSTOM_SHORTCUTS: &str = "custom-shortcuts";
 const APP_SHORTCUTS: &str = "app-shortcuts";
-const ABOVE_TAB: &str = "Above_Tab";
 
-const MODIFIERS: gdk::ModifierType = gdk::ModifierType::SHIFT_MASK
-    .union(gdk::ModifierType::CONTROL_MASK)
-    .union(gdk::ModifierType::ALT_MASK)
-    .union(gdk::ModifierType::SUPER_MASK);
+const GROUPS: [(&str, &str); 5] = [
+    ("windows", gettext_noop("Windows")),
+    ("workspaces", gettext_noop("Workspaces")),
+    ("typing", gettext_noop("Typing")),
+    ("system", gettext_noop("System")),
+    ("media", gettext_noop("Sound, Media and Brightness")),
+];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Holder {
+const DIALOG_WIDTH: f32 = 420.0;
+const STATUS_ICON: f32 = 96.0;
+const STATUS_TITLE_FONT: &str = "Adwaita Sans ExtraBold 13.75";
+const KEYCAP: f32 = 28.0;
+const KEYCAP_SIDES: f32 = 6.0;
+const KEYCAP_FONT: &str = "Adwaita Sans 10";
+const KEYCAP_RADIUS: f32 = 6.0;
+
+/// What a shortcut can belong to: an action of [`ACTIONS`], the custom
+/// shortcut at an index of custom-shortcuts, or the app's shortcut at an
+/// index of app-shortcuts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holder {
     Action(usize),
     Custom(usize),
     App(usize),
@@ -242,14 +258,6 @@ enum Holder {
 struct CustomShortcut {
     name: String,
     command: String,
-    accelerator: String,
-}
-
-#[derive(Clone, glib::Variant)]
-struct AppShortcut {
-    app_id: String,
-    id: String,
-    description: String,
     accelerator: String,
 }
 
@@ -263,17 +271,15 @@ impl CustomShortcut {
     }
 }
 
-struct Shortcuts {
-    page: gtk::Widget,
-    custom_group: adw::PreferencesGroup,
-    apps_group: adw::PreferencesGroup,
-    keybindings: Option<gio::Settings>,
-    meridian: Option<gio::Settings>,
-    labels: Vec<(usize, adw::ShortcutLabel)>,
-    custom_rows: RefCell<Vec<adw::ActionRow>>,
-    app_rows: RefCell<Vec<adw::ActionRow>>,
+#[derive(Clone, glib::Variant)]
+struct AppShortcut {
+    app_id: String,
+    id: String,
+    description: String,
+    accelerator: String,
 }
 
+#[derive(Clone)]
 struct Taken {
     accelerator: String,
     holder: Holder,
@@ -281,114 +287,60 @@ struct Taken {
 
 struct Recording {
     target: Holder,
-    dialog: adw::Dialog,
-    status: adw::StatusPage,
-    replace: gtk::Button,
-    taken: RefCell<Option<Taken>>,
+    taken: Option<Taken>,
 }
 
-pub fn page() -> gtk::Widget {
-    let builder = builder("shortcuts");
-    let page: gtk::Widget = object(&builder, "page");
-    let keybindings = installed_settings("org.gnome.desktop.wm.keybindings");
-    let meridian = installed_settings("org.meridian.keybindings");
+struct Editing {
+    index: Option<usize>,
+    name: String,
+    command: String,
+}
 
-    let mut rows = Vec::new();
-    let mut labels = Vec::new();
-    for (index, action) in ACTIONS.iter().enumerate() {
-        let group: adw::PreferencesGroup = object(&builder, action.group);
-        let settings = if action.meridian {
-            &meridian
-        } else {
-            &keybindings
-        };
-        if settings.is_none() {
-            group.set_visible(false);
-            continue;
-        }
-        let row = adw::ActionRow::builder()
-            .title(gettext(action.title))
-            .activatable(true)
-            .build();
-        if let Some(subtitle) = action.subtitle {
-            row.set_subtitle(&gettext(subtitle));
-        }
-        let label = shortcut_label("");
-        row.add_suffix(&label);
-        group.add(&row);
-        rows.push((index, row));
-        labels.push((index, label));
-    }
+#[derive(Clone)]
+pub enum Message {
+    Record(Holder),
+    Replace,
+    Reset,
+    CloseRecording,
+    Edit(Option<usize>),
+    Name(String),
+    Command(String),
+    Save,
+    CloseEditing,
+    RemoveCustom(usize),
+    RemoveApp(usize),
+}
 
-    let shortcuts = Rc::new(Shortcuts {
-        page: page.clone(),
-        custom_group: object(&builder, "custom"),
-        apps_group: object(&builder, "apps"),
-        keybindings,
-        meridian,
-        labels,
-        custom_rows: RefCell::default(),
-        app_rows: RefCell::default(),
-    });
-    for (index, row) in rows {
-        let weak = Rc::downgrade(&shortcuts);
-        row.connect_activated(move |_| {
-            if let Some(shortcuts) = weak.upgrade() {
-                shortcuts.choose_shortcut(Holder::Action(index));
-            }
-        });
-    }
-    for (index, _) in &shortcuts.labels {
-        shortcuts.show_shortcut(*index);
-    }
-    if shortcuts.meridian.is_some() {
-        shortcuts.show_custom_shortcuts();
-        shortcuts.show_app_shortcuts();
-    } else {
-        shortcuts.custom_group.set_visible(false);
-    }
-    for (settings, on_meridian) in [(&shortcuts.keybindings, false), (&shortcuts.meridian, true)] {
-        let Some(settings) = settings else {
-            continue;
-        };
-        let weak = Rc::downgrade(&shortcuts);
-        settings.connect_changed(None, move |_, key| {
-            let Some(shortcuts) = weak.upgrade() else {
-                return;
-            };
-            if on_meridian && key == CUSTOM_SHORTCUTS {
-                shortcuts.show_custom_shortcuts();
-                return;
-            }
-            if on_meridian && key == APP_SHORTCUTS {
-                shortcuts.show_app_shortcuts();
-                return;
-            }
-            for (index, _) in &shortcuts.labels {
-                let action = &ACTIONS[*index];
-                if action.meridian == on_meridian && action.key == key {
-                    shortcuts.show_shortcut(*index);
-                }
-            }
-        });
-    }
-    // The button keeps the rest for as long as the page is shown.
-    let keeper = Rc::clone(&shortcuts);
-    object::<gtk::Button>(&builder, "add_custom")
-        .connect_clicked(move |_| keeper.edit_custom_shortcut(None));
-    page
+struct Shortcuts {
+    keybindings: Option<gio::Settings>,
+    meridian: Option<gio::Settings>,
+    recording: Option<Recording>,
+    editing: Option<Editing>,
+}
+
+pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
+    Box::new(Shortcuts {
+        keybindings: installed_settings(sender, "org.gnome.desktop.wm.keybindings"),
+        meridian: installed_settings(sender, "org.meridian.keybindings"),
+        recording: None,
+        editing: None,
+    })
 }
 
 impl Shortcuts {
-    fn settings_of(&self, action: &Action) -> &gio::Settings {
-        let settings = if action.meridian {
-            &self.meridian
+    fn settings_of(&self, action: &Action) -> Option<&gio::Settings> {
+        if action.meridian {
+            self.meridian.as_ref()
         } else {
-            &self.keybindings
-        };
-        settings
-            .as_ref()
-            .expect("actions are only shown with their settings")
+            self.keybindings.as_ref()
+        }
+    }
+
+    fn actions(&self) -> impl Iterator<Item = (usize, &'static Action)> + '_ {
+        ACTIONS
+            .iter()
+            .enumerate()
+            .filter(|(_, action)| self.settings_of(action).is_some())
     }
 
     fn accelerators_of(&self, holder: Holder) -> Vec<String> {
@@ -396,10 +348,14 @@ impl Shortcuts {
             Holder::Action(index) => {
                 let action = &ACTIONS[index];
                 self.settings_of(action)
-                    .strv(action.key)
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect()
+                    .map(|settings| {
+                        settings
+                            .strv(action.key)
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default()
             }
             Holder::Custom(index) => self
                 .custom_shortcuts()
@@ -424,11 +380,9 @@ impl Shortcuts {
         match holder {
             Holder::Action(index) => {
                 let action = &ACTIONS[index];
-                write(
-                    self.settings_of(action),
-                    action.key,
-                    &accelerators.to_variant(),
-                );
+                if let Some(settings) = self.settings_of(action) {
+                    write(settings, action.key, &accelerators.to_variant());
+                }
             }
             Holder::Custom(index) => {
                 let mut shortcuts = self.custom_shortcuts();
@@ -489,110 +443,15 @@ impl Shortcuts {
         }
     }
 
-    fn show_shortcut(&self, index: usize) {
-        if let Some((_, label)) = self.labels.iter().find(|(shown, _)| *shown == index) {
-            label.set_accelerator(&shown(&self.accelerators_of(Holder::Action(index))));
-        }
-    }
-
-    fn show_custom_shortcuts(self: &Rc<Self>) {
-        for row in self.custom_rows.take() {
-            self.custom_group.remove(&row);
-        }
-        let mut rows = Vec::new();
-        for (index, shortcut) in self.custom_shortcuts().into_iter().enumerate() {
-            let row = adw::ActionRow::builder()
-                .use_markup(false)
-                .title(shortcut.title())
-                .activatable(true)
-                .build();
-            if !shortcut.name.is_empty() {
-                row.set_subtitle(&shortcut.command);
-            }
-            row.add_suffix(&shortcut_label(&shown(
-                &self.accelerators_of(Holder::Custom(index)),
-            )));
-            let edit = row_button("document-edit-symbolic", &gettext("Edit"));
-            let remove = row_button("user-trash-symbolic", &gettext("Remove"));
-            row.add_suffix(&edit);
-            row.add_suffix(&remove);
-            let weak = Rc::downgrade(self);
-            row.connect_activated(move |_| {
-                if let Some(shortcuts) = weak.upgrade() {
-                    shortcuts.choose_shortcut(Holder::Custom(index));
-                }
-            });
-            let weak = Rc::downgrade(self);
-            edit.connect_clicked(move |_| {
-                if let Some(shortcuts) = weak.upgrade() {
-                    shortcuts.edit_custom_shortcut(Some(index));
-                }
-            });
-            let weak = Rc::downgrade(self);
-            remove.connect_clicked(move |_| {
-                if let Some(shortcuts) = weak.upgrade() {
-                    let mut kept = shortcuts.custom_shortcuts();
-                    if index < kept.len() {
-                        kept.remove(index);
-                        shortcuts.set_custom_shortcuts(&kept);
-                    }
-                }
-            });
-            self.custom_group.add(&row);
-            rows.push(row);
-        }
-        self.custom_rows.replace(rows);
-    }
-
-    fn show_app_shortcuts(self: &Rc<Self>) {
-        for row in self.app_rows.take() {
-            self.apps_group.remove(&row);
-        }
-        let mut rows = Vec::new();
-        for (index, shortcut) in self.app_shortcuts().into_iter().enumerate() {
-            let row = adw::ActionRow::builder()
-                .use_markup(false)
-                .title(&shortcut.description)
-                .subtitle(app_name(&shortcut.app_id))
-                .activatable(true)
-                .build();
-            row.add_suffix(&shortcut_label(&shown(
-                &self.accelerators_of(Holder::App(index)),
-            )));
-            let remove = row_button("user-trash-symbolic", &gettext("Remove"));
-            row.add_suffix(&remove);
-            let weak = Rc::downgrade(self);
-            row.connect_activated(move |_| {
-                if let Some(shortcuts) = weak.upgrade() {
-                    shortcuts.choose_shortcut(Holder::App(index));
-                }
-            });
-            let weak = Rc::downgrade(self);
-            remove.connect_clicked(move |_| {
-                if let Some(shortcuts) = weak.upgrade() {
-                    let mut kept = shortcuts.app_shortcuts();
-                    if index < kept.len() {
-                        kept.remove(index);
-                        shortcuts.set_app_shortcuts(&kept);
-                    }
-                }
-            });
-            self.apps_group.add(&row);
-            rows.push(row);
-        }
-        self.apps_group.set_visible(!rows.is_empty());
-        self.app_rows.replace(rows);
-    }
-
     fn holder_of(&self, accelerator: &str, except: Holder) -> Option<Holder> {
         let holds = |holder: Holder| {
             holder != except
                 && self
                     .accelerators_of(holder)
                     .iter()
-                    .any(|candidate| same_shortcut(candidate, accelerator))
+                    .any(|candidate| accelerator::same(candidate, accelerator))
         };
-        let actions = self.labels.iter().map(|(index, _)| Holder::Action(*index));
+        let actions = self.actions().map(|(index, _)| Holder::Action(index));
         let custom = (0..self.custom_shortcuts().len()).map(Holder::Custom);
         let apps = (0..self.app_shortcuts().len()).map(Holder::App);
         actions
@@ -605,7 +464,7 @@ impl Shortcuts {
         let kept: Vec<String> = self
             .accelerators_of(holder)
             .into_iter()
-            .filter(|candidate| !same_shortcut(candidate, accelerator))
+            .filter(|candidate| !accelerator::same(candidate, accelerator))
             .collect();
         self.set_accelerators(holder, &kept);
     }
@@ -618,242 +477,468 @@ impl Shortcuts {
             .map(ToString::to_string)
     }
 
-    fn record(&self, recording: &Recording, accelerator: &str) {
-        let Some(holder) = self.holder_of(accelerator, recording.target) else {
-            self.set_accelerators(recording.target, &[accelerator.to_owned()]);
-            recording.dialog.close();
+    fn record(&mut self, accelerator: &str) {
+        let Some(target) = self.recording.as_ref().map(|recording| recording.target) else {
             return;
         };
-        recording
-            .status
-            .set_description(Some(&glib::markup_escape_text(&gettext_f(
-                "{shortcut} is used for {action}. Replace it there, or press another shortcut",
-                &[
-                    ("shortcut", &label_of(accelerator)),
-                    ("action", &self.title_of(holder)),
-                ],
-            ))));
-        recording.replace.set_visible(true);
-        recording.taken.replace(Some(Taken {
-            accelerator: accelerator.to_owned(),
-            holder,
-        }));
+        match self.holder_of(accelerator, target) {
+            None => {
+                self.set_accelerators(target, &[accelerator.to_owned()]);
+                self.recording = None;
+            }
+            Some(holder) => {
+                if let Some(recording) = &mut self.recording {
+                    recording.taken = Some(Taken {
+                        accelerator: accelerator.to_owned(),
+                        holder,
+                    });
+                }
+            }
+        }
     }
 
-    fn choose_shortcut(self: &Rc<Self>, target: Holder) {
-        let builder = builder("set-shortcut");
-        let recording = Rc::new(Recording {
-            target,
-            dialog: object(&builder, "dialog"),
-            status: object(&builder, "status"),
-            replace: object(&builder, "replace"),
-            taken: RefCell::default(),
-        });
-        recording.status.set_title(&self.title_of(target));
-
-        // A custom or an app's shortcut has no default to go back to.
-        let reset: gtk::Button = object(&builder, "reset");
-        let customized = match target {
-            Holder::Action(index) => {
-                let action = &ACTIONS[index];
-                self.settings_of(action).user_value(action.key).is_some()
-            }
-            Holder::Custom(_) | Holder::App(_) => false,
-        };
-        reset.set_sensitive(customized);
-        let (weak, dialog) = (Rc::downgrade(self), recording.dialog.downgrade());
-        reset.connect_clicked(move |_| {
-            if let (Some(shortcuts), Some(dialog), Holder::Action(index)) =
-                (weak.upgrade(), dialog.upgrade(), target)
-            {
-                let action = &ACTIONS[index];
-                shortcuts.settings_of(action).reset(action.key);
-                dialog.close();
-            }
-        });
-        let (weak, owner) = (Rc::downgrade(self), Rc::downgrade(&recording));
-        recording.replace.connect_clicked(move |_| {
-            let (Some(shortcuts), Some(recording)) = (weak.upgrade(), owner.upgrade()) else {
-                return;
-            };
-            let taken = recording.taken.take();
-            if let Some(Taken {
-                accelerator,
-                holder,
-            }) = taken
-            {
-                shortcuts.release(holder, &accelerator);
-                shortcuts.record(&recording, &accelerator);
-            }
-        });
-
-        let keys = gtk::EventControllerKey::new();
-        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let (weak, owner) = (Rc::downgrade(self), Rc::downgrade(&recording));
-        keys.connect_key_pressed(move |controller, keyval, keycode, state| {
-            if let (Some(shortcuts), Some(recording)) = (weak.upgrade(), owner.upgrade()) {
-                shortcuts.pressed(&recording, controller, keyval, keycode, state);
-            }
-            glib::Propagation::Stop
-        });
-        recording.dialog.add_controller(keys);
-
-        // Otherwise meridian would act on the shortcuts it already has instead
-        // of letting them through to be recorded. All but the one that takes
-        // them back, which is known to be pressed when they are taken back
-        // while its modifiers are held.
-        let taken_back = Rc::new(Cell::new(None));
-        let (weak, owner, handler) = (
-            Rc::downgrade(self),
-            Rc::downgrade(&recording),
-            Rc::clone(&taken_back),
-        );
-        recording.dialog.connect_map(move |dialog| {
-            let Some(toplevel) = toplevel_of(dialog) else {
-                return;
-            };
-            toplevel.inhibit_system_shortcuts(None::<&gdk::Event>);
-            let (weak, owner) = (weak.clone(), owner.clone());
-            handler.set(Some(toplevel.connect_shortcuts_inhibited_notify(
-                move |toplevel| {
-                    let (Some(shortcuts), Some(recording)) = (weak.upgrade(), owner.upgrade())
-                    else {
-                        return;
-                    };
-                    // Meridian keeps them until the window is focused again,
-                    // so while this one waits on Replace, any other shortcut
-                    // pressed is meridian's.
-                    if !toplevel.is_shortcuts_inhibited()
-                        && let Some(accelerator) = shortcuts.restore_shortcut()
-                        && modifiers_held(&accelerator)
-                    {
-                        shortcuts.record(&recording, &accelerator);
-                    }
-                },
-            )));
-        });
-        recording.dialog.connect_unmap(move |dialog| {
-            let Some(toplevel) = toplevel_of(dialog) else {
-                return;
-            };
-            if let Some(handler) = taken_back.take() {
-                toplevel.disconnect(handler);
-            }
-            toplevel.restore_system_shortcuts();
-        });
-
-        // The dialog keeps the recording while it is open.
-        let keeper = RefCell::new(Some(Rc::clone(&recording)));
-        recording
-            .dialog
-            .connect_closed(move |_| drop(keeper.take()));
-        recording.dialog.present(Some(&self.page));
-    }
-
-    fn pressed(
-        &self,
-        recording: &Recording,
-        controller: &gtk::EventControllerKey,
-        keyval: gdk::Key,
-        keycode: u32,
-        state: gdk::ModifierType,
-    ) {
-        let modifiers = state & MODIFIERS;
-        let Some(event) = controller
-            .current_event()
-            .and_then(|event| event.downcast::<gdk::KeyEvent>().ok())
-        else {
-            return;
-        };
-        if event.is_modifier() {
+    fn struck(&mut self, keystroke: &Keystroke) {
+        if !keystroke.pressed {
             return;
         }
-        if modifiers.is_empty() && keyval == gdk::Key::Escape {
-            recording.dialog.close();
+        let held = keystroke.modifiers;
+        let bare = held == Modifiers::default();
+        if bare && keystroke.keysym == Keysym::Escape {
+            self.recording = None;
             return;
         }
-        if modifiers.is_empty() && keyval == gdk::Key::BackSpace {
-            self.set_accelerators(recording.target, &[]);
-            recording.dialog.close();
+        if bare && keystroke.keysym == Keysym::BackSpace {
+            if let Some(recording) = self.recording.take() {
+                self.set_accelerators(recording.target, &[]);
+            }
             return;
         }
         // A key that types something would stop typing it.
-        if (modifiers - gdk::ModifierType::SHIFT_MASK).is_empty() && keyval.to_unicode().is_some() {
+        let shifted_at_most = !held.control && !held.alt && !held.logo;
+        if shifted_at_most
+            && keystroke
+                .keysym
+                .key_char()
+                .is_some_and(|typed| !typed.is_control())
+        {
             return;
         }
-        if let Some(accelerator) = accelerator_of(&event, keycode, state) {
-            self.record(recording, &accelerator);
+        if let Some(accelerator) = accelerator::of(keystroke) {
+            self.record(&accelerator);
         }
     }
 
-    fn edit_custom_shortcut(self: &Rc<Self>, index: Option<usize>) {
-        let builder = builder("custom-shortcut");
-        let dialog: adw::Dialog = object(&builder, "dialog");
-        let save: gtk::Button = object(&builder, "save");
-        let name: adw::EntryRow = object(&builder, "name");
-        let command: adw::EntryRow = object(&builder, "command");
+    fn action_row(&self, style: &Style, index: usize, action: &Action) -> View<Shown> {
+        let subtitle = action.subtitle.map(gettext).unwrap_or_default();
+        action_row(
+            style,
+            gettext(action.title),
+            subtitle,
+            [],
+            [keycaps(&self.accelerators_of(Holder::Action(index)))],
+            Some(Shown::Shortcuts(Message::Record(Holder::Action(index)))),
+        )
+        .key(action.key)
+    }
 
-        let button = save.downgrade();
-        command.connect_changed(move |command| {
-            if let Some(button) = button.upgrade() {
-                button.set_sensitive(!command.text().trim().is_empty());
-            }
-        });
-        for entry in [&name, &command] {
-            let button = save.downgrade();
-            entry.connect_entry_activated(move |_| {
-                if let Some(button) = button.upgrade()
-                    && button.is_sensitive()
-                {
-                    button.activate();
-                }
-            });
-        }
-        let shortcuts = self.custom_shortcuts();
-        let editing = index.and_then(|index| shortcuts.get(index).map(|_| index));
-        if let Some(shortcut) = editing.and_then(|index| shortcuts.get(index)) {
-            dialog.set_title(&gettext("Edit Shortcut"));
-            save.set_label(&gettext("Save"));
-            name.set_text(&shortcut.name);
-            command.set_text(&shortcut.command);
-        }
+    fn custom_group(&self, style: &Style) -> View<Shown> {
+        let rows: Vec<View<Shown>> = self
+            .custom_shortcuts()
+            .into_iter()
+            .enumerate()
+            .map(|(index, shortcut)| {
+                let subtitle = if shortcut.name.is_empty() {
+                    String::new()
+                } else {
+                    shortcut.command.clone()
+                };
+                action_row(
+                    style,
+                    shortcut.title(),
+                    subtitle,
+                    [],
+                    [
+                        keycaps(&self.accelerators_of(Holder::Custom(index))),
+                        row_button(
+                            "document-edit-symbolic",
+                            &gettext("Edit"),
+                            Shown::Shortcuts(Message::Edit(Some(index))),
+                        ),
+                        row_button(
+                            "user-trash-symbolic",
+                            &gettext("Remove"),
+                            Shown::Shortcuts(Message::RemoveCustom(index)),
+                        ),
+                    ],
+                    Some(Shown::Shortcuts(Message::Record(Holder::Custom(index)))),
+                )
+                .key(("custom", index))
+            })
+            .collect();
+        let add = flat_button(
+            Some("list-add-symbolic"),
+            None,
+            &gettext("Add Shortcut"),
+            Shown::Shortcuts(Message::Edit(None)),
+        )
+        .key("add");
+        preferences_group(
+            gettext("Custom Shortcuts"),
+            gettext("Run a command of your own"),
+            Some(add),
+            (!rows.is_empty()).then(|| boxed_list(style, false, None, rows)),
+        )
+        .key("custom")
+    }
 
-        let owner = dialog.downgrade();
-        object::<gtk::Button>(&builder, "cancel").connect_clicked(move |_| {
-            if let Some(dialog) = owner.upgrade() {
-                dialog.close();
+    fn apps_group(&self, style: &Style) -> Option<View<Shown>> {
+        let rows: Vec<View<Shown>> = self
+            .app_shortcuts()
+            .into_iter()
+            .enumerate()
+            .map(|(index, shortcut)| {
+                action_row(
+                    style,
+                    shortcut.description.clone(),
+                    app_name(&shortcut.app_id),
+                    [],
+                    [
+                        keycaps(&self.accelerators_of(Holder::App(index))),
+                        row_button(
+                            "user-trash-symbolic",
+                            &gettext("Remove"),
+                            Shown::Shortcuts(Message::RemoveApp(index)),
+                        ),
+                    ],
+                    Some(Shown::Shortcuts(Message::Record(Holder::App(index)))),
+                )
+                .key(("app", index))
+            })
+            .collect();
+        (!rows.is_empty()).then(|| {
+            preferences_group(
+                gettext("Apps"),
+                gettext("Shortcuts apps were allowed to have in every app"),
+                None,
+                [boxed_list(style, false, None, rows)],
+            )
+            .key("apps")
+        })
+    }
+
+    fn recording_dialog(&self, style: &Style, recording: &Recording) -> View<Shown> {
+        // A custom or an app's shortcut has no default to go back to.
+        let customized = match recording.target {
+            Holder::Action(index) => {
+                let action = &ACTIONS[index];
+                self.settings_of(action)
+                    .is_some_and(|settings| settings.user_value(action.key).is_some())
             }
-        });
-        let (weak, owner) = (Rc::downgrade(self), dialog.downgrade());
-        save.connect_clicked(move |_| {
-            let (Some(page), Some(dialog)) = (weak.upgrade(), owner.upgrade()) else {
-                return;
-            };
-            let mut shortcuts = page.custom_shortcuts();
-            let (name, command) = (
-                name.text().trim().to_owned(),
-                command.text().trim().to_owned(),
+            Holder::Custom(_) | Holder::App(_) => false,
+        };
+        let description = match &recording.taken {
+            None => gettext("Press the new shortcut, Esc to cancel, or Backspace to turn it off"),
+            Some(taken) => gettext_f(
+                "{shortcut} is used for {action}. Replace it there, or press another shortcut",
+                &[
+                    ("shortcut", &accelerator::label(&taken.accelerator)),
+                    ("action", &self.title_of(taken.holder)),
+                ],
+            ),
+        };
+        let reset = pill(style, gettext("Reset"), Pill::Plain);
+        let reset = if customized {
+            reset.on_press(Shown::Shortcuts(Message::Reset))
+        } else {
+            reset
+                .sensitive(false)
+                .opacity(meridian_toolkit::style::DISABLED)
+        };
+        let mut buttons = vec![reset.key("reset")];
+        if recording.taken.is_some() {
+            buttons.push(
+                pill(style, gettext("Replace"), Pill::Suggested)
+                    .on_press(Shown::Shortcuts(Message::Replace))
+                    .key("replace"),
             );
-            let added = if let Some(shortcut) = editing.and_then(|index| shortcuts.get_mut(index)) {
-                shortcut.name = name;
-                shortcut.command = command;
-                None
-            } else {
-                shortcuts.push(CustomShortcut {
-                    name,
-                    command,
-                    accelerator: String::new(),
-                });
-                Some(shortcuts.len() - 1)
-            };
-            page.set_custom_shortcuts(&shortcuts);
-            dialog.close();
-            // A new one is no use until it has a shortcut.
-            if let Some(added) = added {
-                page.choose_shortcut(Holder::Custom(added));
-            }
+        }
+        let content = column([
+            icon(
+                "preferences-desktop-keyboard-shortcuts-symbolic",
+                STATUS_ICON,
+            )
+            .opacity(0.5)
+            .align(Align::Center, Align::Center),
+            label(self.title_of(recording.target))
+                .font(STATUS_TITLE_FONT)
+                .wrap()
+                .centred()
+                .margin(Sides {
+                    top: 12.0,
+                    ..Sides::default()
+                })
+                .key("title"),
+            label(description).wrap().centred().key("description"),
+            row(buttons)
+                .spacing(12.0)
+                .align(Align::Center, Align::Center)
+                .margin(Sides {
+                    top: 14.0,
+                    ..Sides::default()
+                })
+                .key("buttons"),
+        ])
+        .spacing(12.0)
+        .margin(Sides {
+            top: 20.0,
+            right: 18.0,
+            bottom: 24.0,
+            left: 18.0,
         });
-        dialog.present(Some(&self.page));
+        dialog(
+            style,
+            "",
+            DIALOG_WIDTH,
+            Shown::Shortcuts(Message::CloseRecording),
+            content,
+        )
+    }
+
+    fn editing_dialog(ui: &Ui, style: &Style, editing: &Editing) -> View<Shown> {
+        let field = |id: &'static str, title: String, text: &str, typed: fn(String) -> Message| {
+            let draft = format!("shortcut:{id}");
+            let focused = ui.draft(&draft).is_some();
+            let field = entry(text)
+                .on_input(move |text| Shown::Shortcuts(typed(text)))
+                .on_submit(Shown::Shortcuts(Message::Save))
+                .on_focus(move |focused| {
+                    if focused {
+                        Shown::Draft(draft.clone(), String::new())
+                    } else {
+                        Shown::Undraft(draft.clone())
+                    }
+                })
+                .align(Align::Fill, Align::Center);
+            let field = if id == "name" {
+                field.take_focus("name")
+            } else {
+                field
+            };
+            entry_row(style, title, focused, text.is_empty(), field, []).key(id)
+        };
+        let (title, confirm) = if editing.index.is_some() {
+            (gettext("Edit Shortcut"), gettext("Save"))
+        } else {
+            (gettext("Add Shortcut"), gettext("Add"))
+        };
+        let content = preferences_page([preferences_group(
+            "",
+            "",
+            None,
+            [boxed_list(
+                style,
+                false,
+                None,
+                [
+                    field("name", gettext("Name"), &editing.name, Message::Name),
+                    field(
+                        "command",
+                        gettext("Command"),
+                        &editing.command,
+                        Message::Command,
+                    ),
+                ],
+            )],
+        )])
+        .grows_to(ui.dialog_room());
+        form_dialog(
+            style,
+            title,
+            DIALOG_WIDTH,
+            (gettext("Cancel"), Shown::Shortcuts(Message::CloseEditing)),
+            (
+                confirm,
+                (!editing.command.trim().is_empty()).then_some(Shown::Shortcuts(Message::Save)),
+            ),
+            content,
+        )
+    }
+}
+
+impl Page for Shortcuts {
+    #[expect(clippy::too_many_lines, reason = "a case for each message")]
+    fn update(&mut self, _: &Ui, message: &Shown) {
+        let message = match message {
+            Shown::Shortcuts(message) => message,
+            Shown::Struck(keystroke) if self.recording.is_some() => {
+                self.struck(keystroke);
+                return;
+            }
+            &Shown::ShortcutsTakenBack(held) => {
+                // Meridian keeps them until the window is focused again, so
+                // while this one waits on Replace, any other shortcut pressed
+                // is meridian's.
+                if self.recording.is_some()
+                    && let Some(restore) = self.restore_shortcut()
+                    && accelerator::modifiers(&restore) == Some(held)
+                {
+                    self.record(&restore);
+                }
+                return;
+            }
+            Shown::Escape if self.editing.is_some() => &Message::CloseEditing,
+            _ => return,
+        };
+        match message {
+            &Message::Record(target) => {
+                self.recording = Some(Recording {
+                    target,
+                    taken: None,
+                });
+            }
+            Message::Replace => {
+                if let Some(Taken {
+                    accelerator,
+                    holder,
+                }) = self
+                    .recording
+                    .as_mut()
+                    .and_then(|recording| recording.taken.take())
+                {
+                    self.release(holder, &accelerator);
+                    self.record(&accelerator);
+                }
+            }
+            Message::Reset => {
+                if let Some(Recording {
+                    target: Holder::Action(index),
+                    ..
+                }) = self.recording.take()
+                {
+                    let action = &ACTIONS[index];
+                    if let Some(settings) = self.settings_of(action) {
+                        settings.reset(action.key);
+                    }
+                }
+            }
+            Message::CloseRecording => self.recording = None,
+            &Message::Edit(index) => {
+                let shortcuts = self.custom_shortcuts();
+                let editing =
+                    index.and_then(|index| shortcuts.get(index).map(|shown| (index, shown)));
+                self.editing = Some(match editing {
+                    Some((index, shortcut)) => Editing {
+                        index: Some(index),
+                        name: shortcut.name.clone(),
+                        command: shortcut.command.clone(),
+                    },
+                    None => Editing {
+                        index: None,
+                        name: String::new(),
+                        command: String::new(),
+                    },
+                });
+            }
+            Message::Name(text) => {
+                if let Some(editing) = &mut self.editing {
+                    editing.name.clone_from(text);
+                }
+            }
+            Message::Command(text) => {
+                if let Some(editing) = &mut self.editing {
+                    editing.command.clone_from(text);
+                }
+            }
+            Message::Save => {
+                let Some(editing) = self
+                    .editing
+                    .take_if(|editing| !editing.command.trim().is_empty())
+                else {
+                    return;
+                };
+                let mut shortcuts = self.custom_shortcuts();
+                let (name, command) = (
+                    editing.name.trim().to_owned(),
+                    editing.command.trim().to_owned(),
+                );
+                let added = if let Some(shortcut) =
+                    editing.index.and_then(|index| shortcuts.get_mut(index))
+                {
+                    shortcut.name = name;
+                    shortcut.command = command;
+                    None
+                } else {
+                    shortcuts.push(CustomShortcut {
+                        name,
+                        command,
+                        accelerator: String::new(),
+                    });
+                    Some(shortcuts.len() - 1)
+                };
+                self.set_custom_shortcuts(&shortcuts);
+                // A new one is no use until it has a shortcut.
+                if let Some(added) = added {
+                    self.recording = Some(Recording {
+                        target: Holder::Custom(added),
+                        taken: None,
+                    });
+                }
+            }
+            Message::CloseEditing => self.editing = None,
+            &Message::RemoveCustom(index) => {
+                let mut kept = self.custom_shortcuts();
+                if index < kept.len() {
+                    kept.remove(index);
+                    self.set_custom_shortcuts(&kept);
+                }
+            }
+            &Message::RemoveApp(index) => {
+                let mut kept = self.app_shortcuts();
+                if index < kept.len() {
+                    kept.remove(index);
+                    self.set_app_shortcuts(&kept);
+                }
+            }
+        }
+    }
+
+    fn view(&self, _: &Ui, style: &Style) -> View<Shown> {
+        let mut groups: Vec<View<Shown>> = GROUPS
+            .iter()
+            .filter_map(|&(id, title)| {
+                let rows: Vec<View<Shown>> = self
+                    .actions()
+                    .filter(|(_, action)| action.group == id)
+                    .map(|(index, action)| self.action_row(style, index, action))
+                    .collect();
+                (!rows.is_empty()).then(|| {
+                    preferences_group(
+                        gettext(title),
+                        "",
+                        None,
+                        [boxed_list(style, false, None, rows)],
+                    )
+                    .key(id)
+                })
+            })
+            .collect();
+        if self.meridian.is_some() {
+            groups.push(self.custom_group(style));
+            groups.extend(self.apps_group(style));
+        }
+        preferences_page(groups)
+    }
+
+    fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+        if let Some(recording) = &self.recording {
+            return Some(self.recording_dialog(style, recording));
+        }
+        let editing = self.editing.as_ref()?;
+        Some(Self::editing_dialog(ui, style, editing))
+    }
+
+    fn keeps_keys(&self) -> bool {
+        self.recording.is_some()
     }
 }
 
@@ -862,70 +947,52 @@ fn app_name(app_id: &str) -> String {
         .map_or_else(|| app_id.to_owned(), |app| app.display_name().to_string())
 }
 
-fn accelerator_of(event: &gdk::KeyEvent, keycode: u32, state: gdk::ModifierType) -> Option<String> {
-    let layout = i32::try_from(event.layout()).ok()?;
-    let (keyval, ..) =
-        event
-            .display()?
-            .translate_key(keycode, gdk::ModifierType::empty(), layout)?;
-    Some(gtk::accelerator_name(keyval, state & MODIFIERS).into())
-}
-
-fn same_shortcut(a: &str, b: &str) -> bool {
-    match (parse(a), parse(b)) {
-        (Some((key_a, modifiers_a)), Some((key_b, modifiers_b))) => {
-            key_a.to_lower() == key_b.to_lower()
-                && modifiers_a & MODIFIERS == modifiers_b & MODIFIERS
-        }
-        _ => false,
-    }
-}
-
-fn label_of(accelerator: &str) -> String {
-    parse(accelerator)
-        .map(|(key, modifiers)| gtk::accelerator_get_label(key, modifiers).into())
-        .unwrap_or_default()
-}
-
-fn modifiers_held(accelerator: &str) -> bool {
-    let keyboard = gdk::Display::default()
-        .and_then(|display| display.default_seat())
-        .and_then(|seat| seat.keyboard());
-    match (keyboard, parse(accelerator)) {
-        (Some(keyboard), Some((_, modifiers))) => {
-            keyboard.modifier_state() & MODIFIERS == modifiers & MODIFIERS
-        }
-        _ => false,
-    }
-}
-
-/// For a shortcut label: the first two GTK can show, which is those it can
-/// parse, leaving out the keypad's copies of other keys so a row keeps room
-/// for its title.
-fn shown(accelerators: &[String]) -> String {
-    accelerators
+/// The keys of the first two shortcuts of `accelerators`, each in a cap,
+/// leaving out the keypad's copies of other keys so a row keeps room for
+/// its title; Disabled for none.
+fn keycaps(accelerators: &[String]) -> View<Shown> {
+    let shown: Vec<Vec<String>> = accelerators
         .iter()
-        .map(|accelerator| accelerator.replace(ABOVE_TAB, "grave"))
-        .filter(|accelerator| {
-            gtk::accelerator_parse(accelerator.as_str())
-                .is_some_and(|(key, _)| !key.name().is_some_and(|name| name.starts_with("KP_")))
-        })
+        .filter(|accelerator| !accelerator::on_keypad(accelerator))
+        .map(|accelerator| accelerator::parts(accelerator))
+        .filter(|parts| !parts.is_empty())
         .take(2)
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn parse(accelerator: &str) -> Option<(gdk::Key, gdk::ModifierType)> {
-    gtk::accelerator_parse(accelerator.replace(ABOVE_TAB, "grave"))
-}
-
-fn shortcut_label(accelerators: &str) -> adw::ShortcutLabel {
-    let label = adw::ShortcutLabel::new(accelerators);
-    label.set_disabled_text(&gettext("Disabled"));
-    label.set_valign(gtk::Align::Center);
-    label
-}
-
-fn toplevel_of(widget: &impl IsA<gtk::Widget>) -> Option<gdk::Toplevel> {
-    widget.native()?.surface().and_downcast()
+        .collect();
+    if shown.is_empty() {
+        return label(gettext("Disabled")).opacity(meridian_toolkit::style::DIM);
+    }
+    let mut parts: Vec<View<Shown>> = Vec::new();
+    for (at, keys) in shown.into_iter().enumerate() {
+        if at > 0 {
+            parts.push(
+                label("/")
+                    .opacity(meridian_toolkit::style::DIM)
+                    .align(Align::Center, Align::Center),
+            );
+        }
+        for key in keys {
+            parts.push(
+                overlay([label(key)
+                    .font(KEYCAP_FONT)
+                    .align(Align::Center, Align::Center)
+                    .margin(Sides {
+                        left: KEYCAP_SIDES,
+                        right: KEYCAP_SIDES,
+                        ..Sides::default()
+                    })])
+                .least(KEYCAP, KEYCAP)
+                .radius(KEYCAP_RADIUS)
+                .fill(Paint::Current(0.1))
+                .box_shadow(BoxShadow {
+                    offset: Point { x: 0.0, y: -2.0 },
+                    blur: 0.0,
+                    spread: 0.0,
+                    color: [0.0, 0.0, 0.0, 0.12],
+                    inset: true,
+                })
+                .align(Align::Center, Align::Center),
+            );
+        }
+    }
+    row(parts).spacing(6.0)
 }

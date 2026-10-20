@@ -6,19 +6,19 @@
 //! find them too.
 
 use std::{
+    io::Cursor,
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
 
-use adw::{prelude::*, subclass::prelude::*};
-use gtk::{gdk, gdk_pixbuf::Pixbuf};
+use gio::prelude::*;
 use serde::Deserialize;
 
 const LISTS: &str = "gnome-background-properties";
 
 /// Thumbnails are made as the cache's x-large ones: 512 pixels at most
 /// either way, enough for a tile on a display at 2x.
-const THUMBNAIL: i32 = 512;
+const THUMBNAIL: u32 = 512;
 const CACHE: &str = "thumbnails/x-large";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -209,12 +209,11 @@ pub fn copy_name(path: &Path) -> PathBuf {
 }
 
 /// The thumbnail of the picture at `uri`, from the cache when it is there
-/// and as new as the picture, and otherwise decoded and put there.
-pub fn thumbnail(uri: &str) -> Result<gdk::Texture, glib::Error> {
+/// and as new as the picture, and otherwise decoded and put there: where
+/// it is kept, or the picture itself when it is in no file.
+pub async fn thumbnail(uri: &str) -> Result<PathBuf, String> {
     let file = gio::File::for_uri(uri);
-    let Some(path) = file.path() else {
-        return gdk::Texture::from_file(&file);
-    };
+    let path = file.path().ok_or_else(|| format!("{uri} is in no file"))?;
     let modified = std::fs::metadata(&path)
         .and_then(|metadata| metadata.modified())
         .ok()
@@ -225,202 +224,133 @@ pub fn thumbnail(uri: &str) -> Result<gdk::Texture, glib::Error> {
         "{}.png",
         glib::compute_checksum_for_string(glib::ChecksumType::Md5, uri).unwrap_or_default()
     ));
-    if let Ok(pixbuf) = Pixbuf::from_file(&cached)
-        && pixbuf.option("tEXt::Thumb::URI").as_deref() == Some(uri)
-        && pixbuf.option("tEXt::Thumb::MTime").as_deref() == Some(&*modified)
-    {
-        return Ok(texture(&pixbuf));
+    let (checked, wanted) = (cached.clone(), (uri.to_owned(), modified.clone()));
+    let kept = gio::spawn_blocking(move || is_thumbnail_of(&checked, &wanted))
+        .await
+        .unwrap_or(false);
+    if kept {
+        return Ok(cached);
     }
-    let (_, width, height) = Pixbuf::file_info(&path).ok_or_else(|| {
-        glib::Error::new(
-            gio::IOErrorEnum::InvalidData,
-            "not a picture gdk-pixbuf reads",
-        )
-    })?;
-    let scale = f64::from(THUMBNAIL) / f64::from(width.max(height).max(1));
-    let pixbuf = if scale < 1.0 {
-        let side = |length: i32| ((f64::from(length) * scale).round() as i32).max(1);
-        Pixbuf::from_file_at_scale(&path, side(width), side(height), true)?
-    } else {
-        Pixbuf::from_file(&path)?
-    };
-    // Photos straight off a camera are often stored sideways.
-    let pixbuf = pixbuf.apply_embedded_orientation().unwrap_or(pixbuf);
-    keep(&pixbuf, &cached, uri, &modified);
-    Ok(texture(&pixbuf))
+    let mut loader = glycin::Loader::new(file);
+    loader.accepted_memory_formats(glycin::MemoryFormatSelection::R8g8b8a8);
+    let frame = loader
+        .load()
+        .await
+        .map_err(|error| error.to_string())?
+        .next_frame()
+        .await
+        .map_err(|error| error.to_string())?;
+    let (width, height, stride) = (frame.width(), frame.height(), frame.stride());
+    let pixels = frame.buf_slice().to_vec();
+    let uri = uri.to_owned();
+    gio::spawn_blocking(move || {
+        let (width, height, pixels) = shrunk(width, height, stride as usize, &pixels);
+        keep(width, height, &pixels, &cached, &uri, &modified)?;
+        Ok(cached)
+    })
+    .await
+    .map_err(|_| "the thumbnail was not made".to_owned())?
 }
 
-fn keep(pixbuf: &Pixbuf, cached: &Path, uri: &str, modified: &str) {
+fn is_thumbnail_of(cached: &Path, (uri, modified): &(String, String)) -> bool {
+    let Ok(file) = std::fs::File::open(cached) else {
+        return false;
+    };
+    let Ok(reader) = png::Decoder::new(std::io::BufReader::new(file)).read_info() else {
+        return false;
+    };
+    let text = |keyword: &str| {
+        reader
+            .info()
+            .uncompressed_latin1_text
+            .iter()
+            .find(|chunk| chunk.keyword == keyword)
+            .map(|chunk| chunk.text.clone())
+    };
+    text("Thumb::URI").as_deref() == Some(uri.as_str())
+        && text("Thumb::MTime").as_deref() == Some(modified.as_str())
+}
+
+fn shrunk(width: u32, height: u32, stride: usize, pixels: &[u8]) -> (u32, u32, Vec<u8>) {
+    let largest = width.max(height).max(1);
+    if largest <= THUMBNAIL {
+        let rows = (0..height as usize)
+            .flat_map(|row| &pixels[row * stride..row * stride + width as usize * 4])
+            .copied()
+            .collect();
+        return (width, height, rows);
+    }
+    let side = |length: u32| (u64::from(length) * u64::from(THUMBNAIL) / u64::from(largest)).max(1);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "at most the thumbnail's size"
+    )]
+    let (shown_width, shown_height) = (side(width) as u32, side(height) as u32);
+    let mut shown = Vec::with_capacity(shown_width as usize * shown_height as usize * 4);
+    for y in 0..shown_height {
+        let rows = (y * height / shown_height)
+            ..((y + 1) * height / shown_height).max(y * height / shown_height + 1);
+        for x in 0..shown_width {
+            let columns = (x * width / shown_width)
+                ..((x + 1) * width / shown_width).max(x * width / shown_width + 1);
+            let mut sum = [0u64; 4];
+            let mut count = 0u64;
+            for row in rows.clone() {
+                for column in columns.clone() {
+                    let at = row as usize * stride + column as usize * 4;
+                    for (channel, value) in sum.iter_mut().zip(&pixels[at..at + 4]) {
+                        *channel += u64::from(*value);
+                    }
+                    count += 1;
+                }
+            }
+            #[expect(clippy::cast_possible_truncation, reason = "a mean of bytes")]
+            shown.extend(sum.map(|channel| (channel / count.max(1)) as u8));
+        }
+    }
+    (shown_width, shown_height, shown)
+}
+
+fn keep(
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    cached: &Path,
+    uri: &str,
+    modified: &str,
+) -> Result<(), String> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
-    let Some(folder) = cached.parent() else {
-        return;
-    };
-    if std::fs::DirBuilder::new()
+    let folder = cached.parent().ok_or("the cache has no folder")?;
+    std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(folder)
-        .is_err()
+        .map_err(|error| error.to_string())?;
+    let mut png = Vec::new();
     {
-        return;
+        let mut encoder = png::Encoder::new(Cursor::new(&mut png), width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        for (keyword, text) in [("Thumb::URI", uri), ("Thumb::MTime", modified)] {
+            encoder
+                .add_text_chunk(keyword.to_owned(), text.to_owned())
+                .map_err(|error| error.to_string())?;
+        }
+        let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
+        writer
+            .write_image_data(pixels)
+            .map_err(|error| error.to_string())?;
     }
     let partial = cached.with_extension(format!("{}.part", std::process::id()));
-    let written = pixbuf.savev(
-        &partial,
-        "png",
-        &[("tEXt::Thumb::URI", uri), ("tEXt::Thumb::MTime", modified)],
-    );
-    if written.is_err()
-        || std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o600)).is_err()
-        || std::fs::rename(&partial, cached).is_err()
-    {
+    let written = std::fs::write(&partial, &png)
+        .and_then(|()| std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o600)))
+        .and_then(|()| std::fs::rename(&partial, cached));
+    if let Err(error) = written {
         let _ = std::fs::remove_file(&partial);
+        return Err(error.to_string());
     }
-}
-
-fn texture(pixbuf: &Pixbuf) -> gdk::Texture {
-    let format = if pixbuf.has_alpha() {
-        gdk::MemoryFormat::R8g8b8a8
-    } else {
-        gdk::MemoryFormat::R8g8b8
-    };
-    gdk::MemoryTexture::new(
-        pixbuf.width(),
-        pixbuf.height(),
-        format,
-        &pixbuf.read_pixel_bytes(),
-        usize::try_from(pixbuf.rowstride()).unwrap_or_default(),
-    )
-    .upcast()
-}
-
-mod imp {
-    use std::cell::{Cell, RefCell};
-
-    use adw::{prelude::*, subclass::prelude::*};
-    use gtk::{gdk, graphene, gsk};
-
-    #[derive(Default)]
-    pub struct Thumb {
-        pub light: RefCell<Option<gdk::Texture>>,
-        pub dark: RefCell<Option<gdk::Texture>>,
-        /// Whether the dark picture is another one, shown beside the light.
-        pub pair: Cell<bool>,
-        /// Shown until there is a picture, or instead of none.
-        pub fill: Cell<Option<gdk::RGBA>>,
-    }
-
-    #[glib::object_subclass]
-    impl ObjectSubclass for Thumb {
-        const NAME: &'static str = "MeridianWallpaperThumb";
-        type Type = super::Thumb;
-        type ParentType = gtk::Widget;
-
-        fn class_init(class: &mut Self::Class) {
-            class.set_css_name("thumbnail");
-        }
-    }
-
-    impl ObjectImpl for Thumb {}
-
-    impl WidgetImpl for Thumb {
-        fn request_mode(&self) -> gtk::SizeRequestMode {
-            gtk::SizeRequestMode::HeightForWidth
-        }
-
-        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
-            if orientation == gtk::Orientation::Horizontal {
-                return (140, 160, -1, -1);
-            }
-            let height = if for_size < 0 {
-                100
-            } else {
-                for_size * 10 / 16
-            };
-            (height, height, -1, -1)
-        }
-
-        fn snapshot(&self, snapshot: &gtk::Snapshot) {
-            let widget = self.obj();
-            let bounds =
-                graphene::Rect::new(0.0, 0.0, widget.width() as f32, widget.height() as f32);
-            if let Some(fill) = self.fill.get() {
-                snapshot.append_color(&fill, &bounds);
-            }
-            if let Some(light) = &*self.light.borrow() {
-                cover(snapshot, light, &bounds);
-            }
-            if !self.pair.get() {
-                return;
-            }
-            if let Some(dark) = &*self.dark.borrow() {
-                // The dark picture in the lower right half, across from the
-                // top right corner to the bottom left.
-                let half = gsk::PathBuilder::new();
-                half.move_to(bounds.width(), 0.0);
-                half.line_to(bounds.width(), bounds.height());
-                half.line_to(0.0, bounds.height());
-                half.close();
-                snapshot.push_fill(&half.to_path(), gsk::FillRule::Winding);
-                cover(snapshot, dark, &bounds);
-                snapshot.pop();
-            }
-        }
-    }
-
-    fn cover(snapshot: &gtk::Snapshot, texture: &gdk::Texture, bounds: &graphene::Rect) {
-        let (width, height) = (texture.width() as f32, texture.height() as f32);
-        let scale = (bounds.width() / width).max(bounds.height() / height);
-        let (drawn_width, drawn_height) = (width * scale, height * scale);
-        snapshot.push_clip(bounds);
-        snapshot.append_scaled_texture(
-            texture,
-            gsk::ScalingFilter::Trilinear,
-            &graphene::Rect::new(
-                (bounds.width() - drawn_width) / 2.0,
-                (bounds.height() - drawn_height) / 2.0,
-                drawn_width,
-                drawn_height,
-            ),
-        );
-        snapshot.pop();
-    }
-}
-
-glib::wrapper! {
-    /// A wallpaper in small: its light picture, and its dark one across the
-    /// lower right half when it has another.
-    pub struct Thumb(ObjectSubclass<imp::Thumb>)
-        @extends gtk::Widget,
-        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
-}
-
-impl Default for Thumb {
-    fn default() -> Self {
-        glib::Object::new()
-    }
-}
-
-impl Thumb {
-    pub fn set_pair(&self, pair: bool) {
-        self.imp().pair.set(pair);
-        self.queue_draw();
-    }
-
-    pub fn set_light(&self, texture: Option<&gdk::Texture>) {
-        self.imp().light.replace(texture.cloned());
-        self.queue_draw();
-    }
-
-    pub fn set_dark(&self, texture: Option<&gdk::Texture>) {
-        self.imp().dark.replace(texture.cloned());
-        self.queue_draw();
-    }
-
-    pub fn set_fill(&self, fill: Option<gdk::RGBA>) {
-        self.imp().fill.set(fill);
-        self.queue_draw();
-    }
+    Ok(())
 }
 
 #[cfg(test)]

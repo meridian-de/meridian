@@ -4,64 +4,268 @@
 
 use std::collections::HashMap;
 
-use adw::prelude::*;
-use meridian_i18n::gettext;
+use gio::prelude::*;
+use meridian_i18n::{gettext, gettext_noop};
+use meridian_toolkit::{
+    Sender, View, action_row, boxed_list, preferences_group, preferences_page, radio, style::Style,
+};
 
-use crate::rows::{bind_choices, builder, describe_seconds, follow, installed_settings, object};
+use crate::{
+    rows::{Choice, choices, describe_seconds, follow, installed_settings, switch},
+    window::{Message as Shown, Page, Ui},
+};
 
 const PROFILES: &str = "org.freedesktop.UPower.PowerProfiles";
 const PROFILES_PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
 const MODES: [(&str, &str, &str); 3] = [
-    ("performance", "performance", "performance_row"),
-    ("balanced", "balanced", "balanced_row"),
-    ("power-saver", "power_saver", "power_saver_row"),
+    (
+        "performance",
+        gettext_noop("Performance"),
+        gettext_noop("Fastest, using the most power"),
+    ),
+    (
+        "balanced",
+        gettext_noop("Balanced"),
+        gettext_noop("Fast when needed, saving power otherwise"),
+    ),
+    (
+        "power-saver",
+        gettext_noop("Power Saver"),
+        gettext_noop("Slower and cooler, for the battery to last"),
+    ),
 ];
 
-pub fn page() -> gtk::Widget {
-    let builder = builder("power");
-    follow_power_mode(&builder);
-    follow_battery(&builder);
-    match installed_settings("org.gnome.desktop.session") {
-        Some(session) => bind_choices(
-            &object(&builder, "blank_delay"),
-            &session,
-            "idle-delay",
-            [60u32, 120, 180, 240, 300, 480, 600, 720, 900, 0]
-                .map(|seconds| seconds.to_variant())
-                .into(),
-            Some(describe_seconds),
-        ),
-        None => object::<gtk::Widget>(&builder, "blank_group").set_visible(false),
-    }
-    match installed_settings("org.meridian.behaviour") {
-        Some(behaviour) => {
-            for (key, row) in [
-                ("idle-suspend-on-battery", "suspend_on_battery"),
-                ("idle-suspend-plugged-in", "suspend_plugged_in"),
-            ] {
-                bind_choices(
-                    &object(&builder, row),
-                    &behaviour,
-                    key,
-                    [300u32, 600, 900, 1200, 1800, 2700, 3600, 0]
-                        .map(|seconds| seconds.to_variant())
-                        .into(),
-                    Some(describe_seconds),
-                );
-            }
-            follow_power_button(&builder, behaviour);
-        }
-        None => object::<gtk::Widget>(&builder, "suspend_group").set_visible(false),
-    }
-    object(&builder, "page")
+#[derive(Clone)]
+pub enum Message {
+    Profiles(gio::DBusProxy),
+    Modes {
+        offered: Vec<String>,
+        active: Option<String>,
+    },
+    Battery(bool),
+    Hibernates(bool),
+    SetMode(&'static str),
 }
 
-fn follow_power_mode(builder: &gtk::Builder) {
-    let group: adw::PreferencesGroup = object(builder, "mode_group");
-    let modes: Vec<(&'static str, gtk::CheckButton, adw::ActionRow)> = MODES
+struct Power {
+    session: Option<gio::Settings>,
+    behaviour: Option<gio::Settings>,
+    interface: Option<gio::Settings>,
+    profiles: Option<gio::DBusProxy>,
+    offered: Vec<String>,
+    active: Option<String>,
+    battery: bool,
+    hibernates: Option<bool>,
+}
+
+pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
+    follow_power_mode(sender);
+    follow_battery(sender);
+    let told = sender.clone();
+    glib::spawn_future_local(async move {
+        told.send(Shown::Power(Message::Hibernates(can_hibernate().await)));
+    });
+    Box::new(Power {
+        session: installed_settings(sender, "org.gnome.desktop.session"),
+        behaviour: installed_settings(sender, "org.meridian.behaviour"),
+        interface: installed_settings(sender, "org.gnome.desktop.interface"),
+        profiles: None,
+        offered: Vec::new(),
+        active: None,
+        battery: false,
+        hibernates: None,
+    })
+}
+
+impl Page for Power {
+    fn update(&mut self, _: &Ui, message: &Shown) {
+        let Shown::Power(message) = message else {
+            return;
+        };
+        match message {
+            Message::Profiles(proxy) => self.profiles = Some(proxy.clone()),
+            Message::Modes { offered, active } => {
+                self.offered.clone_from(offered);
+                self.active.clone_from(active);
+            }
+            &Message::Battery(battery) => self.battery = battery,
+            &Message::Hibernates(hibernates) => self.hibernates = Some(hibernates),
+            &Message::SetMode(mode) => {
+                if self.active.as_deref() != Some(mode)
+                    && let Some(proxy) = &self.profiles
+                {
+                    set_mode(proxy, mode);
+                    self.active = Some(mode.to_owned());
+                }
+            }
+        }
+    }
+
+    #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
+    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+        let mut groups = Vec::new();
+        if !self.offered.is_empty() {
+            let rows = MODES
+                .iter()
+                .filter(|(mode, ..)| self.offered.iter().any(|offered| offered == mode))
+                .map(|&(mode, title, subtitle)| {
+                    action_row(
+                        style,
+                        gettext(title),
+                        gettext(subtitle),
+                        [radio(style, self.active.as_deref() == Some(mode))],
+                        [],
+                        Some(Shown::Power(Message::SetMode(mode))),
+                    )
+                    .key(mode)
+                });
+            groups.push(
+                preferences_group(
+                    gettext("Power Mode"),
+                    "",
+                    None,
+                    [boxed_list(style, false, None, rows)],
+                )
+                .key("mode"),
+            );
+        }
+        if self.battery
+            && let Some(interface) = &self.interface
+        {
+            groups.push(
+                preferences_group(
+                    gettext("Battery"),
+                    "",
+                    None,
+                    [boxed_list(
+                        style,
+                        false,
+                        None,
+                        [switch(
+                            style,
+                            interface,
+                            "show-battery-percentage",
+                            gettext("Show Battery Percentage"),
+                            gettext("Beside the battery in the top bar"),
+                        )],
+                    )],
+                )
+                .key("battery"),
+            );
+        }
+        if let Some(session) = &self.session {
+            let delays = [60u32, 120, 180, 240, 300, 480, 600, 720, 900, 0];
+            groups.push(
+                preferences_group(
+                    gettext("Screen"),
+                    "",
+                    None,
+                    [boxed_list(
+                        style,
+                        false,
+                        None,
+                        [choices(
+                            ui,
+                            style,
+                            session,
+                            "idle-delay",
+                            gettext("Blank Screen Delay"),
+                            gettext("How long without input before the screen turns off"),
+                            seconds(&delays),
+                            Some(describe_seconds),
+                        )],
+                    )],
+                )
+                .key("blank"),
+            );
+        }
+        if let Some(behaviour) = &self.behaviour {
+            let delays = [300u32, 600, 900, 1200, 1800, 2700, 3600, 0];
+            let mut rows = Vec::new();
+            if self.battery {
+                rows.push(choices(
+                    ui,
+                    style,
+                    behaviour,
+                    "idle-suspend-on-battery",
+                    gettext("On Battery"),
+                    "",
+                    seconds(&delays),
+                    Some(describe_seconds),
+                ));
+            }
+            rows.push(choices(
+                ui,
+                style,
+                behaviour,
+                "idle-suspend-plugged-in",
+                gettext("Plugged In"),
+                "",
+                seconds(&delays),
+                Some(describe_seconds),
+            ));
+            groups.push(
+                preferences_group(
+                    gettext("Automatic Suspend"),
+                    gettext("How long without input before the computer suspends"),
+                    None,
+                    [boxed_list(style, false, None, rows)],
+                )
+                .key("suspend"),
+            );
+            if let Some(hibernates) = self.hibernates {
+                let mut actions = vec![
+                    Choice::new("power-off", gettext("Power Off")),
+                    Choice::new("suspend", gettext("Suspend")),
+                ];
+                if hibernates {
+                    actions.push(Choice::new("hibernate", gettext("Hibernate")));
+                }
+                groups.push(
+                    preferences_group(
+                        "",
+                        "",
+                        None,
+                        [boxed_list(
+                            style,
+                            false,
+                            None,
+                            [choices(
+                                ui,
+                                style,
+                                behaviour,
+                                "power-button",
+                                gettext("Power Button"),
+                                gettext("What pressing it does"),
+                                actions,
+                                Some(|_| gettext("Hibernate")),
+                            )],
+                        )],
+                    )
+                    .key("button"),
+                );
+            }
+        }
+        preferences_page(groups)
+    }
+}
+
+fn seconds(delays: &[u32]) -> Vec<Choice> {
+    delays
         .iter()
-        .map(|&(mode, button, row)| (mode, object(builder, button), object(builder, row)))
-        .collect();
+        .map(|&delay| {
+            let label = if delay == 0 {
+                gettext("Never")
+            } else {
+                describe_seconds(&delay.to_variant())
+            };
+            Choice::new(delay, label)
+        })
+        .collect()
+}
+
+fn follow_power_mode(sender: &Sender<Shown>) {
+    let sender = sender.clone();
     glib::spawn_future_local(async move {
         let Ok(proxy) = gio::DBusProxy::for_bus_future(
             gio::BusType::System,
@@ -75,36 +279,25 @@ fn follow_power_mode(builder: &gtk::Builder) {
         else {
             return;
         };
-        for (mode, button, _) in &modes {
-            let (proxy, mode) = (proxy.clone(), *mode);
-            button.connect_toggled(move |button| {
-                if button.is_active() && active_mode(&proxy).as_deref() != Some(mode) {
-                    set_mode(&proxy, mode);
-                }
-            });
-        }
+        sender.send(Shown::Power(Message::Profiles(proxy.clone())));
         follow(&proxy, move |proxy| {
-            let offered: Vec<String> = proxy
-                .cached_property("Profiles")
-                .and_then(|profiles| profiles.get::<Vec<HashMap<String, glib::Variant>>>())
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|profile| profile.get("Profile")?.get())
-                .collect();
-            group.set_visible(proxy.name_owner().is_some() && !offered.is_empty());
-            let active = active_mode(proxy);
-            for (mode, button, row) in &modes {
-                row.set_visible(offered.iter().any(|offered| offered == mode));
-                if active.as_deref() == Some(*mode) && !button.is_active() {
-                    button.set_active(true);
-                }
-            }
+            let offered: Vec<String> = if proxy.name_owner().is_some() {
+                proxy
+                    .cached_property("Profiles")
+                    .and_then(|profiles| profiles.get::<Vec<HashMap<String, glib::Variant>>>())
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|profile| profile.get("Profile")?.get())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let active = proxy
+                .cached_property("ActiveProfile")
+                .and_then(|active| active.get());
+            sender.send(Shown::Power(Message::Modes { offered, active }));
         });
     });
-}
-
-fn active_mode(proxy: &gio::DBusProxy) -> Option<String> {
-    proxy.cached_property("ActiveProfile")?.get()
 }
 
 fn set_mode(proxy: &gio::DBusProxy, mode: &'static str) {
@@ -128,30 +321,6 @@ fn set_mode(proxy: &gio::DBusProxy, mode: &'static str) {
     });
 }
 
-fn follow_power_button(builder: &gtk::Builder, behaviour: gio::Settings) {
-    let group: gtk::Widget = object(builder, "button_group");
-    let row: adw::ComboRow = object(builder, "power_button");
-    glib::spawn_future_local(async move {
-        let mut actions = vec!["power-off", "suspend"];
-        if can_hibernate().await {
-            actions.push("hibernate");
-        } else {
-            row.model()
-                .and_downcast::<gtk::StringList>()
-                .expect("a combo row of strings")
-                .remove(2);
-        }
-        bind_choices(
-            &row,
-            &behaviour,
-            "power-button",
-            actions.iter().map(ToVariant::to_variant).collect(),
-            Some(|_| gettext("Hibernate")),
-        );
-        group.set_visible(true);
-    });
-}
-
 async fn can_hibernate() -> bool {
     let Ok(bus) = gio::bus_get_future(gio::BusType::System).await else {
         return false;
@@ -172,19 +341,8 @@ async fn can_hibernate() -> bool {
     .is_some_and(|(answer,)| answer == "yes" || answer == "challenge")
 }
 
-fn follow_battery(builder: &gtk::Builder) {
-    let group: gtk::Widget = object(builder, "battery_group");
-    match installed_settings("org.gnome.desktop.interface") {
-        Some(interface) => interface
-            .bind(
-                "show-battery-percentage",
-                &object::<adw::SwitchRow>(builder, "battery_percentage"),
-                "active",
-            )
-            .build(),
-        None => group.set_sensitive(false),
-    }
-    let suspend: gtk::Widget = object(builder, "suspend_on_battery");
+fn follow_battery(sender: &Sender<Shown>) {
+    let sender = sender.clone();
     glib::spawn_future_local(async move {
         let Ok(proxy) = gio::DBusProxy::for_bus_future(
             gio::BusType::System,
@@ -203,9 +361,9 @@ fn follow_battery(builder: &gtk::Builder) {
                 .cached_property("IsPresent")
                 .and_then(|present| present.get())
                 .unwrap_or(false);
-            let shown = proxy.name_owner().is_some() && present;
-            group.set_visible(shown);
-            suspend.set_visible(shown);
+            sender.send(Shown::Power(Message::Battery(
+                proxy.name_owner().is_some() && present,
+            )));
         });
     });
 }

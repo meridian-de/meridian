@@ -3,89 +3,96 @@
 //! and while it is on, which style's choice the page shows and changes,
 //! the one in use to begin with.
 
-use std::{cell::Cell, rc::Rc};
+use meridian_i18n::gettext;
+use meridian_toolkit::{View, label, style::Style, switch_row, toggle_group};
 
-use adw::prelude::*;
+use crate::window::Message;
 
-use crate::rows::installed_settings;
-
+#[derive(Default)]
 pub struct DarkChoice {
-    differs: adw::SwitchRow,
-    style: adw::ToggleGroup,
-    interface: Option<gio::Settings>,
-    asked: Cell<bool>,
-    showing: Cell<bool>,
+    asked: bool,
+    shown: Option<bool>,
 }
 
 impl DarkChoice {
-    /// `merge` is called when the switch is turned off, for the style in use
-    /// to give its choice to the other; `changed` whenever what the page
-    /// shows changes.
-    pub fn new(
-        differs: adw::SwitchRow,
-        style: adw::ToggleGroup,
-        merge: impl Fn(bool) + 'static,
-        changed: impl Fn() + 'static,
-    ) -> Rc<Self> {
-        let choice = Rc::new(Self {
-            differs,
-            style,
-            interface: installed_settings("org.gnome.desktop.interface"),
-            asked: Cell::new(false),
-            showing: Cell::new(false),
-        });
-        let changed = Rc::new(changed);
-        let (weak, shown) = (Rc::downgrade(&choice), Rc::clone(&changed));
-        choice.differs.connect_active_notify(move |differs| {
-            let Some(choice) = weak.upgrade() else {
-                return;
-            };
-            if choice.showing.get() {
-                return;
-            }
-            choice.asked.set(differs.is_active());
-            if differs.is_active() {
-                choice.show_style_in_use();
-            } else {
-                merge(choice.dark_in_use());
-            }
-            choice.style.set_visible(differs.is_active());
-            shown();
-        });
-        choice.style.connect_active_name_notify(move |_| changed());
-        choice
+    /// Whether the switch is on, the choices of the styles `differ`ing.
+    pub fn on(&self, differ: bool) -> bool {
+        differ || self.asked
     }
 
     /// Whether the dark style's choice is the one shown and changed, or
-    /// `None` while both styles have one.
-    pub fn editing_dark(&self) -> Option<bool> {
-        self.differs
-            .is_active()
-            .then(|| self.style.active_name().as_deref() == Some("dark"))
+    /// none while both styles have one.
+    pub fn editing_dark(&self, differ: bool) -> Option<bool> {
+        self.on(differ)
+            .then(|| self.shown.unwrap_or_else(dark_in_use))
     }
 
-    /// Shows whether the styles' choices `differ`.
-    pub fn show(&self, differ: bool) {
-        let on = differ || self.asked.get();
-        if on != self.differs.is_active() {
-            self.showing.set(true);
-            self.differs.set_active(on);
-            self.showing.set(false);
-            if on {
-                self.show_style_in_use();
-            }
+    /// Flips the switch; turned off, it gives back whether the dark style
+    /// is in use, for its choice to become the other's.
+    pub fn flip(&mut self, differ: bool) -> Option<bool> {
+        if self.on(differ) {
+            self.asked = false;
+            self.shown = None;
+            Some(dark_in_use())
+        } else {
+            self.asked = true;
+            self.shown = None;
+            None
         }
-        self.style.set_visible(on);
     }
 
-    fn show_style_in_use(&self) {
-        let name = if self.dark_in_use() { "dark" } else { "light" };
-        self.style.set_active_name(Some(name));
+    pub fn show(&mut self, dark: bool) {
+        self.shown = Some(dark);
     }
 
-    fn dark_in_use(&self) -> bool {
-        self.interface
-            .as_ref()
-            .is_some_and(|interface| interface.string("color-scheme") == "prefer-dark")
+    /// The switch, telling `flipped`.
+    pub fn row(&self, style: &Style, differ: bool, flipped: Message) -> View<Message> {
+        switch_row(
+            style,
+            gettext("Different in Dark Style"),
+            "",
+            self.on(differ),
+            flipped,
+        )
     }
+
+    /// Which style's choice is shown, while they differ, each saying what
+    /// it shows in its tooltip: each tells `shown` with whether it is the
+    /// dark one.
+    pub fn styles(
+        &self,
+        style: &Style,
+        differ: bool,
+        [light, night]: [String; 2],
+        shown: fn(bool) -> Message,
+    ) -> Option<View<Message>> {
+        let dark = self.editing_dark(differ)?;
+        Some(toggle_group(
+            style,
+            [
+                (
+                    label(gettext("Light")).font(meridian_toolkit::HEADING_FONT),
+                    light,
+                    shown(false),
+                ),
+                (
+                    label(gettext("Dark")).font(meridian_toolkit::HEADING_FONT),
+                    night,
+                    shown(true),
+                ),
+            ],
+            Some(usize::from(dark)),
+        ))
+    }
+}
+
+fn dark_in_use() -> bool {
+    gio::SettingsSchemaSource::default()
+        .and_then(|source| source.lookup("org.gnome.desktop.interface", true))
+        .is_some_and(|_| {
+            gio::prelude::SettingsExt::string(
+                &gio::Settings::new("org.gnome.desktop.interface"),
+                "color-scheme",
+            ) == "prefer-dark"
+        })
 }

@@ -6,15 +6,25 @@
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
-    rc::Rc,
 };
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::gettext;
+use meridian_toolkit::{
+    Align, Axis, Keysym, Paint, Sender, Sides, View, action_row, boxed_list, column, dialog,
+    gio_icon, icon, label, overlay, preferences_group, preferences_page, row, scroll, search_entry,
+    style::Style, switch,
+};
 
-use crate::rows::{builder, object};
+use crate::{
+    rows::row_button,
+    window::{Message as Shown, Page, Ui},
+};
 
 const GROUP: &str = "Desktop Entry";
+const ADD_WIDTH: f32 = 420.0;
+const ADD_HEIGHT: f32 = 480.0;
+const APP: f32 = 44.0;
 
 struct Entry {
     name: OsString,
@@ -22,26 +32,26 @@ struct Entry {
     system: bool,
 }
 
-struct Autostart {
-    added: gtk::ListBox,
-    system: gtk::ListBox,
-    added_group: adw::PreferencesGroup,
-    system_group: adw::PreferencesGroup,
+#[derive(Clone)]
+pub enum Message {
+    Hide(OsString, Option<PathBuf>, bool),
+    Remove(OsString),
+    Adding,
+    Search(String),
+    Add(gio::AppInfo),
+    Close,
 }
 
-pub fn page() -> gtk::Widget {
-    let builder = builder("autostart");
-    let autostart = Rc::new(Autostart {
-        added: object(&builder, "added"),
-        system: object(&builder, "system"),
-        added_group: object(&builder, "added_group"),
-        system_group: object(&builder, "system_group"),
-    });
-    autostart.show();
-    // The page's button keeps its state, which keeps only the lists.
-    object::<gtk::Button>(&builder, "add")
-        .connect_clicked(move |button| autostart.add_dialog(button));
-    object(&builder, "page")
+struct Autostart {
+    entries: Vec<Entry>,
+    adding: Option<(Vec<gio::AppInfo>, String)>,
+}
+
+pub fn page(_: &Sender<Shown>) -> Box<dyn Page> {
+    Box::new(Autostart {
+        entries: entries(),
+        adding: None,
+    })
 }
 
 fn user_directory() -> PathBuf {
@@ -137,176 +147,194 @@ fn entries() -> Vec<Entry> {
     entries
 }
 
-impl Autostart {
-    fn show(self: &Rc<Self>) {
-        self.added.remove_all();
-        self.system.remove_all();
-        let (mut added, mut system) = (0, 0);
-        for entry in entries() {
-            let row = self.row(&entry);
-            if entry.system {
-                system += 1;
-                self.system.append(&row);
-            } else {
-                added += 1;
-                self.added.append(&row);
-            }
-        }
-        self.added.set_visible(added > 0);
-        self.added_group.set_description(Some(&if added > 0 {
-            gettext("Apps started each time you log in")
-        } else {
-            gettext("Nothing of yours starts at login")
-        }));
-        self.system_group.set_visible(system > 0);
-    }
-
-    fn row(self: &Rc<Self>, entry: &Entry) -> adw::ActionRow {
-        let info = &entry.info;
-        let row = adw::ActionRow::builder()
-            .title(glib::markup_escape_text(&info.display_name()))
-            .build();
-        if let Some(comment) = info.description() {
-            row.set_subtitle(&glib::markup_escape_text(&comment));
-        }
-        let icon = gtk::Image::builder().pixel_size(32).build();
-        match info.icon() {
-            Some(named) => icon.set_from_gicon(&named),
-            None => icon.set_icon_name(Some("application-x-executable")),
-        }
-        row.add_prefix(&icon);
-        if !entry.system {
-            let remove = gtk::Button::builder()
-                .icon_name("user-trash-symbolic")
-                .tooltip_text(gettext("Remove"))
-                .valign(gtk::Align::Center)
-                .css_classes(["flat"])
-                .build();
-            let (weak, name) = (Rc::downgrade(self), entry.name.clone());
-            remove.connect_clicked(move |_| {
-                let path = user_directory().join(&name);
+impl Page for Autostart {
+    fn update(&mut self, _: &Ui, message: &Shown) {
+        let message = match message {
+            Shown::Autostart(message) => message,
+            Shown::Escape => &Message::Close,
+            _ => return,
+        };
+        match message {
+            Message::Hide(name, source, hidden) => set_hidden(name, source.as_deref(), *hidden),
+            Message::Remove(name) => {
+                let path = user_directory().join(name);
                 if let Err(error) = std::fs::remove_file(&path) {
                     tracing::warn!("cannot remove {}: {error}", path.display());
                 }
-                if let Some(autostart) = weak.upgrade() {
-                    autostart.show();
+            }
+            Message::Adding => {
+                let mut apps: Vec<gio::AppInfo> = gio::AppInfo::all()
+                    .into_iter()
+                    .filter(gio::prelude::AppInfoExt::should_show)
+                    .collect();
+                apps.sort_by_cached_key(|app| app.display_name().to_lowercase());
+                self.adding = Some((apps, String::new()));
+            }
+            Message::Search(text) => {
+                if let Some((_, search)) = &mut self.adding {
+                    search.clone_from(text);
                 }
-            });
-            row.add_suffix(&remove);
+            }
+            Message::Add(app) => {
+                start_at_login(app);
+                self.adding = None;
+            }
+            Message::Close => self.adding = None,
         }
-        let switch = gtk::Switch::builder()
-            .active(!info.is_hidden())
-            .valign(gtk::Align::Center)
-            .build();
-        let (name, source) = (entry.name.clone(), info.filename());
-        switch.connect_active_notify(move |switch| {
-            set_hidden(&name, source.as_deref(), !switch.is_active());
-        });
-        row.add_suffix(&switch);
-        row.set_activatable_widget(Some(&switch));
-        row
+        self.entries = entries();
     }
 
-    fn add_dialog(self: &Rc<Self>, parent: &gtk::Button) {
-        let mut apps: Vec<gio::AppInfo> = gio::AppInfo::all()
-            .into_iter()
-            .filter(gio::prelude::AppInfoExt::should_show)
-            .collect();
-        apps.sort_by_cached_key(|app| app.display_name().to_lowercase());
-        let store = gio::ListStore::new::<gio::AppInfo>();
-        store.extend_from_slice(&apps);
-        let search = gtk::SearchEntry::builder()
-            .placeholder_text(gettext("Search apps"))
-            .search_delay(0)
-            .build();
-        let filter = gtk::StringFilter::builder()
-            .expression(gtk::ClosureExpression::new::<String>(
-                &[] as &[gtk::Expression],
-                glib::closure!(|app: gio::AppInfo| app.display_name().to_string()),
-            ))
-            .ignore_case(true)
-            .match_mode(gtk::StringFilterMatchMode::Substring)
-            .build();
-        search.bind_property("text", &filter, "search").build();
-        let found = gtk::FilterListModel::new(Some(store), Some(filter));
-        let factory = gtk::SignalListItemFactory::new();
-        factory.connect_setup(|_, item| {
-            let shown = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-            shown.append(&gtk::Image::builder().pixel_size(32).build());
-            shown.append(&gtk::Label::builder().xalign(0.0).build());
-            item.downcast_ref::<gtk::ListItem>()
-                .expect("a list item")
-                .set_child(Some(&shown));
-        });
-        factory.connect_bind(|_, item| {
-            let item = item.downcast_ref::<gtk::ListItem>().expect("a list item");
-            let (Some(shown), Some(app)) =
-                (item.child(), item.item().and_downcast::<gio::AppInfo>())
-            else {
-                return;
-            };
-            if let Some(icon) = shown.first_child().and_downcast::<gtk::Image>() {
-                match app.icon() {
-                    Some(named) => icon.set_from_gicon(&named),
-                    None => icon.set_icon_name(Some("application-x-executable")),
-                }
-            }
-            if let Some(label) = shown.last_child().and_downcast::<gtk::Label>() {
-                label.set_text(&app.display_name());
-            }
-        });
-        let view = gtk::ListView::builder()
-            .model(&gtk::NoSelection::new(Some(found.clone())))
-            .factory(&factory)
-            .single_click_activate(true)
-            .css_classes(["navigation-sidebar"])
-            .build();
-        let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        for margin in [
-            gtk::Box::set_margin_top,
-            gtk::Box::set_margin_bottom,
-            gtk::Box::set_margin_start,
-            gtk::Box::set_margin_end,
-        ] {
-            margin(&content, 6);
-        }
-        content.append(&search);
-        content.append(
-            &gtk::ScrolledWindow::builder()
-                .hscrollbar_policy(gtk::PolicyType::Never)
-                .vexpand(true)
-                .child(&view)
-                .build(),
-        );
-        let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&adw::HeaderBar::new());
-        toolbar.set_content(Some(&content));
-        let dialog = adw::Dialog::builder()
-            .title(gettext("Add an App"))
-            .content_width(420)
-            .content_height(480)
-            .child(&toolbar)
-            .build();
-        let add = {
-            let (weak, dialog) = (Rc::downgrade(self), dialog.downgrade());
-            move |position: u32| {
-                if let Some(app) = found.item(position).and_downcast::<gio::AppInfo>() {
-                    start_at_login(&app);
-                }
-                if let Some(dialog) = dialog.upgrade() {
-                    dialog.close();
-                }
-                if let Some(autostart) = weak.upgrade() {
-                    autostart.show();
-                }
-            }
+    fn view(&self, _: &Ui, style: &Style) -> View<Shown> {
+        let (added, system): (Vec<&Entry>, Vec<&Entry>) =
+            self.entries.iter().partition(|entry| !entry.system);
+        let add = overlay([row([
+            icon("list-add-symbolic", 16.0).align(Align::Center, Align::Center),
+            label(gettext("Add")).align(Align::Center, Align::Center),
+        ])
+        .spacing(6.0)
+        .margin(Sides {
+            left: 10.0,
+            right: 10.0,
+            ..Sides::default()
+        })])
+        .least(0.0, 34.0)
+        .radius(8.0)
+        .hovered_fill(Paint::Current(0.07))
+        .pressed_fill(Paint::Current(0.16))
+        .tooltip(gettext("Add an App"))
+        .on_press(Shown::Autostart(Message::Adding))
+        .align(Align::Center, Align::Center)
+        .key("add");
+        let description = if added.is_empty() {
+            gettext("Nothing of yours starts at login")
+        } else {
+            gettext("Apps started each time you log in")
         };
-        let first = add.clone();
-        view.connect_activate(move |_, position| add(position));
-        search.connect_activate(move |_| first(0));
-        dialog.set_focus(Some(&search));
-        dialog.present(Some(parent));
+        let rows = |entries: Vec<&Entry>| {
+            (!entries.is_empty()).then(|| {
+                boxed_list(
+                    style,
+                    false,
+                    None,
+                    entries.into_iter().map(|entry| entry_row(style, entry)),
+                )
+            })
+        };
+        let mut groups = vec![
+            preferences_group(gettext("Added by You"), description, Some(add), rows(added))
+                .key("added"),
+        ];
+        if !system.is_empty() {
+            groups.push(
+                preferences_group(
+                    gettext("From Installed Apps"),
+                    gettext(
+                        "What apps and the system start at login, turned off here for you alone",
+                    ),
+                    None,
+                    rows(system),
+                )
+                .key("system"),
+            );
+        }
+        preferences_page(groups)
     }
+
+    fn dialog(&self, _: &Ui, style: &Style) -> Option<View<Shown>> {
+        let (apps, search) = self.adding.as_ref()?;
+        let searched = search.trim().to_lowercase();
+        let found: Vec<&gio::AppInfo> = apps
+            .iter()
+            .filter(|app| {
+                searched.is_empty() || app.display_name().to_lowercase().contains(&searched)
+            })
+            .collect();
+        let first = found.first().map(|&app| app.clone());
+        let list = column(found.into_iter().map(|app| {
+            let icon = app.icon().map_or_else(
+                || icon("application-x-executable", 32.0),
+                |named| gio_icon(&named, 32.0),
+            );
+            overlay([row([
+                icon.align(Align::Center, Align::Center),
+                label(app.display_name().to_string())
+                    .ellipsize()
+                    .align(Align::Start, Align::Center)
+                    .expand(true, false),
+            ])
+            .spacing(12.0)
+            .margin(Sides {
+                left: 12.0,
+                right: 12.0,
+                ..Sides::default()
+            })])
+            .least(0.0, APP)
+            .radius(8.0)
+            .hovered_fill(Paint::Current(0.05))
+            .pressed_fill(Paint::Current(0.1))
+            .on_press(Shown::Autostart(Message::Add(app.clone())))
+            .key(
+                app.id()
+                    .map_or_else(|| app.display_name().to_string(), |id| id.to_string()),
+            )
+        }))
+        .arrows();
+        let content = column([
+            search_entry(search, gettext("Search apps"), |text| {
+                Shown::Autostart(Message::Search(text))
+            })
+            .key("search"),
+            scroll(Axis::Down, list).expand(true, true).key("list"),
+        ])
+        .spacing(6.0)
+        .margin(Sides::all(6.0))
+        .least(0.0, ADD_HEIGHT)
+        .on_key(move |keystroke| {
+            let entered =
+                keystroke.pressed && matches!(keystroke.keysym, Keysym::Return | Keysym::KP_Enter);
+            entered
+                .then(|| first.clone())
+                .flatten()
+                .map(|app| Shown::Autostart(Message::Add(app)))
+        });
+        Some(dialog(
+            style,
+            gettext("Add an App"),
+            ADD_WIDTH,
+            Shown::Autostart(Message::Close),
+            content,
+        ))
+    }
+}
+
+fn entry_row(style: &Style, entry: &Entry) -> View<Shown> {
+    let info = &entry.info;
+    let icon = info.icon().map_or_else(
+        || icon("application-x-executable", 32.0),
+        |named| gio_icon(&named, 32.0),
+    );
+    let mut suffixes = Vec::new();
+    if !entry.system {
+        suffixes.push(row_button(
+            "user-trash-symbolic",
+            &gettext("Remove"),
+            Shown::Autostart(Message::Remove(entry.name.clone())),
+        ));
+    }
+    let shown = !info.is_hidden();
+    let hide = Shown::Autostart(Message::Hide(entry.name.clone(), info.filename(), shown));
+    suffixes.push(switch(style, shown).align(Align::Center, Align::Center));
+    action_row(
+        style,
+        info.display_name().to_string(),
+        info.description()
+            .map(|comment| comment.to_string())
+            .unwrap_or_default(),
+        [icon],
+        suffixes,
+        Some(hide),
+    )
+    .key(entry.name.to_string_lossy().into_owned())
 }
 
 fn set_hidden(name: &OsString, source: Option<&Path>, hidden: bool) {

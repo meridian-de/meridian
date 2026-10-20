@@ -1,126 +1,134 @@
 //! The proxy on the Network page: none, a configuration found at a URL, or
 //! proxies given by hand, in the desktop's proxy settings that apps follow.
 
-use std::rc::Rc;
+use gio::prelude::*;
+use meridian_i18n::gettext;
+use meridian_toolkit::{Sender, View, style::Style};
 
-use adw::prelude::*;
-
-use crate::rows::{bind_choices, installed_settings, object};
+use crate::{
+    network::Message as Network,
+    rows::{Choice, choices, group, installed_settings, text_row, write},
+    window::{Message as Shown, Ui},
+};
 
 const SCHEMA: &str = "org.gnome.system.proxy";
-const MANUAL: [(&str, &str); 3] = [
-    ("http", "proxy_http"),
-    ("https", "proxy_https"),
-    ("socks", "proxy_socks"),
-];
+const MANUAL: [&str; 3] = ["http", "https", "socks"];
 
-struct Proxy {
-    settings: gio::Settings,
-    mode: adw::ComboRow,
-    url: adw::EntryRow,
-    manual: Vec<(gio::Settings, adw::EntryRow)>,
-    ignored: adw::EntryRow,
+/// What is applied, as typed.
+#[derive(Clone)]
+pub enum Message {
+    Url(String),
+    /// The proxy of `MANUAL` at this place.
+    Manual(usize, String),
+    Ignored(String),
 }
 
-pub fn follow(builder: &gtk::Builder) {
-    let group: adw::PreferencesGroup = object(builder, "proxy_group");
-    let Some(settings) = installed_settings(SCHEMA) else {
-        return;
-    };
-    group.set_visible(true);
-    let proxy = Rc::new(Proxy {
-        mode: object(builder, "proxy_mode"),
-        url: object(builder, "proxy_url"),
-        manual: MANUAL
-            .iter()
-            .map(|(child, row)| (settings.child(child), object(builder, row)))
-            .collect(),
-        ignored: object(builder, "proxy_ignored"),
-        settings,
-    });
-    bind_choices(
-        &proxy.mode,
-        &proxy.settings,
-        "mode",
-        ["none", "auto", "manual"]
-            .map(ToVariant::to_variant)
-            .to_vec(),
-        None,
-    );
-    proxy.url.connect_apply({
-        let settings = proxy.settings.clone();
-        move |row| {
-            let _ = settings.set_string("autoconfig-url", row.text().trim());
-        }
-    });
-    for (settings, row) in &proxy.manual {
-        let settings = settings.clone();
-        row.connect_apply(move |row| {
-            let (host, port) = host_and_port(&row.text());
-            let _ = settings.set_string("host", &host);
-            let _ = settings.set_int("port", port);
-        });
-    }
-    proxy.ignored.connect_apply({
-        let settings = proxy.settings.clone();
-        move |row| {
-            let hosts: Vec<String> = row
-                .text()
-                .split(',')
-                .map(str::trim)
-                .filter(|host| !host.is_empty())
-                .map(str::to_owned)
-                .collect();
-            let _ = settings.set_value("ignore-hosts", &hosts.to_variant());
-        }
-    });
-    proxy.show();
-    let weak = Rc::downgrade(&proxy);
-    let changed = move || {
-        if let Some(proxy) = weak.upgrade() {
-            proxy.show();
-        }
-    };
-    for settings in std::iter::once(&proxy.settings).chain(proxy.manual.iter().map(|(s, _)| s)) {
-        let changed = changed.clone();
-        settings.connect_changed(None, move |_, _| changed());
-    }
-    // The settings keep the proxy for as long as the page is there.
-    let held = Rc::clone(&proxy);
-    group.connect_destroy(move |_| {
-        let _ = &held;
-    });
+pub struct Proxy {
+    settings: gio::Settings,
+    manual: Vec<gio::Settings>,
 }
 
 impl Proxy {
-    fn show(&self) {
-        let mode = self.settings.string("mode");
-        self.url.set_visible(mode == "auto");
-        for (_, row) in &self.manual {
-            row.set_visible(mode == "manual");
-        }
-        self.ignored.set_visible(mode == "manual");
-        let shown = |row: &adw::EntryRow, text: &str| {
-            if !row.has_focus() {
-                row.set_text(text);
+    pub fn follow(sender: &Sender<Shown>) -> Option<Self> {
+        let settings = installed_settings(sender, SCHEMA)?;
+        let manual = MANUAL
+            .iter()
+            .map(|child| {
+                let child = settings.child(child);
+                let sender = sender.clone();
+                child.connect_changed(None, move |_, _| sender.send(Shown::Refresh));
+                child
+            })
+            .collect();
+        Some(Self { settings, manual })
+    }
+
+    pub fn update(&self, message: &Message) {
+        match message {
+            Message::Url(url) => write(&self.settings, "autoconfig-url", &url.trim().to_variant()),
+            Message::Manual(at, typed) => {
+                if let Some(settings) = self.manual.get(*at) {
+                    let (host, port) = host_and_port(typed);
+                    write(settings, "host", &host.to_variant());
+                    write(settings, "port", &port.to_variant());
+                }
             }
-        };
-        shown(&self.url, &self.settings.string("autoconfig-url"));
-        for (settings, row) in &self.manual {
-            let host = settings.string("host");
-            let text = match settings.int("port") {
-                _ if host.is_empty() => String::new(),
-                0 => host.to_string(),
-                port => format!("{host}:{port}"),
-            };
-            shown(row, &text);
+            Message::Ignored(typed) => {
+                let hosts: Vec<String> = typed
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|host| !host.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                write(&self.settings, "ignore-hosts", &hosts.to_variant());
+            }
         }
-        let ignored: Vec<String> = self
-            .settings
-            .value("ignore-hosts")
-            .get::<Vec<String>>()
-            .unwrap_or_default();
-        shown(&self.ignored, &ignored.join(", "));
+    }
+
+    pub fn group(&self, ui: &Ui, style: &Style) -> View<Shown> {
+        let told = |message: Message| Shown::Network(Network::Proxy(message));
+        let mut rows = vec![choices(
+            ui,
+            style,
+            &self.settings,
+            "mode",
+            gettext("Mode"),
+            "",
+            vec![
+                Choice::new("none", gettext("Off")),
+                Choice::new("auto", gettext("Automatic")),
+                Choice::new("manual", gettext("Manual")),
+            ],
+            None,
+        )];
+        match self.settings.string("mode").as_str() {
+            "auto" => rows.push(text_row(
+                ui,
+                style,
+                "proxy:url",
+                gettext("Configuration URL"),
+                &self.settings.string("autoconfig-url"),
+                move |typed| told(Message::Url(typed)),
+            )),
+            "manual" => {
+                let titles = [
+                    gettext("HTTP Proxy"),
+                    gettext("HTTPS Proxy"),
+                    gettext("SOCKS Proxy"),
+                ];
+                for (at, (settings, title)) in self.manual.iter().zip(titles).enumerate() {
+                    let host = settings.string("host");
+                    let text = match settings.int("port") {
+                        _ if host.is_empty() => String::new(),
+                        0 => host.to_string(),
+                        port => format!("{host}:{port}"),
+                    };
+                    rows.push(text_row(
+                        ui,
+                        style,
+                        &format!("proxy:{}", MANUAL[at]),
+                        title,
+                        &text,
+                        move |typed| told(Message::Manual(at, typed)),
+                    ));
+                }
+                let ignored: Vec<String> = self
+                    .settings
+                    .value("ignore-hosts")
+                    .get::<Vec<String>>()
+                    .unwrap_or_default();
+                rows.push(text_row(
+                    ui,
+                    style,
+                    "proxy:ignored",
+                    gettext("Not Through the Proxy"),
+                    &ignored.join(", "),
+                    move |typed| told(Message::Ignored(typed)),
+                ));
+            }
+            _ => {}
+        }
+        group(style, gettext("Proxy"), "", rows).key("proxy")
     }
 }
 

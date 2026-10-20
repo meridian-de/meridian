@@ -1,31 +1,81 @@
 //! The system's clock, as timedated keeps it: set from the network or by
 //! hand, and the time zone, chosen from those it lists.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{rc::Rc, time::Duration};
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::gettext;
+use meridian_toolkit::{
+    Align, Axis, Keysym, Paint, Sender, Sides, Steps, Timer, View, action_row, card_button, column,
+    dialog, grid, icon, label, overlay, preferences_group, preferences_page, row, scroll,
+    search_entry, spin_button, style::Style, switch_row,
+};
 
-use crate::rows::{builder, follow, installed_settings, object, write};
+use crate::{
+    rows::{group, installed_settings, row_button, write},
+    window::{Message as Shown, Page, Ui},
+};
 
 const TIMEDATED: &str = "org.freedesktop.timedate1";
 const TIMEDATED_PATH: &str = "/org/freedesktop/timedate1";
-const ZONES_HEIGHT: i32 = 480;
 const WORLD_CLOCKS: &str = "world-clocks";
+const ZONES_WIDTH: f32 = 420.0;
+const ZONES_HEIGHT: f32 = 400.0;
+const ZONE: f32 = 40.0;
+/// A day in the calendar of the dialog setting the time.
+const DAY: f32 = 36.0;
 
-pub fn page() -> gtk::Widget {
-    let builder = builder("date-time");
-    let group: adw::PreferencesGroup = object(&builder, "time_group");
-    let automatic: adw::SwitchRow = object(&builder, "automatic");
-    let now_row: adw::ActionRow = object(&builder, "now_row");
-    let zone_row: adw::ActionRow = object(&builder, "zone_row");
-    let add_clock: gtk::Button = object(&builder, "add_clock");
-    let panel = installed_settings("org.meridian.panel");
-    match &panel {
-        Some(panel) => show_clocks(&object(&builder, "clocks_group"), panel),
-        None => object::<gtk::Widget>(&builder, "clocks_group").set_visible(false),
-    }
-    show_time(&now_row);
+/// What a zone chosen is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum For {
+    TimeZone,
+    Clock,
+}
+
+#[derive(Clone)]
+pub enum Message {
+    Timedated(gio::DBusProxy),
+    Changed,
+    Tick,
+    Automatic(bool),
+    Zones(For),
+    Listed(Rc<[String]>),
+    Search(String),
+    Zone(String),
+    SetTime,
+    Month(i32),
+    Day(i32),
+    Hour(f64),
+    Minute(f64),
+    Set,
+    Close,
+}
+
+enum Open {
+    Zones { purpose: For, search: String },
+    Time(Chosen),
+}
+
+struct Chosen {
+    year: i32,
+    month: i32,
+    day: i32,
+    hour: f64,
+    minute: f64,
+}
+
+struct DateTime {
+    sender: Sender<Shown>,
+    proxy: Option<gio::DBusProxy>,
+    interface: Option<gio::Settings>,
+    panel: Option<gio::Settings>,
+    zones: Option<Rc<[String]>>,
+    open: Option<Open>,
+    _clock: Timer,
+}
+
+pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
+    let told = sender.clone();
     glib::spawn_future_local(async move {
         let Ok(proxy) = gio::DBusProxy::for_bus_future(
             gio::BusType::System,
@@ -39,73 +89,482 @@ pub fn page() -> gtk::Widget {
         else {
             return;
         };
-        automatic.connect_active_notify({
-            let proxy = proxy.clone();
-            move |automatic| {
-                let on = automatic.is_active();
-                if flag(&proxy, "NTP") != on {
-                    call(&proxy, "SetNTP", &(on, true).to_variant());
-                }
+        told.send(Shown::DateTime(Message::Timedated(proxy.clone())));
+        let changed = told.clone();
+        crate::rows::follow(&proxy, move |_| {
+            changed.send(Shown::DateTime(Message::Changed));
+        });
+    });
+    Box::new(DateTime {
+        sender: sender.clone(),
+        proxy: None,
+        interface: installed_settings(sender, "org.gnome.desktop.interface"),
+        panel: installed_settings(sender, "org.meridian.panel"),
+        zones: None,
+        open: None,
+        _clock: sender.every(Duration::from_secs(1), Shown::DateTime(Message::Tick)),
+    })
+}
+
+impl DateTime {
+    fn running(&self) -> Option<&gio::DBusProxy> {
+        self.proxy
+            .as_ref()
+            .filter(|proxy| proxy.name_owner().is_some())
+    }
+
+    fn list_zones(&self) {
+        if self.zones.is_some() {
+            return;
+        }
+        let sender = self.sender.clone();
+        glib::spawn_future_local(async move {
+            if let Some(zones) = time_zones().await {
+                sender.send(Shown::DateTime(Message::Listed(zones)));
             }
         });
-        now_row.connect_activated({
-            let proxy = proxy.clone();
-            move |row| set_time_dialog(row, &proxy)
-        });
-        zone_row.connect_activated({
-            let proxy = proxy.clone();
-            move |row| {
-                let setter = proxy.clone();
-                time_zone_dialog(
-                    row.upcast_ref(),
-                    &proxy,
-                    &gettext("Time Zone"),
-                    move |zone| {
-                        call(&setter, "SetTimezone", &(zone, true).to_variant());
-                    },
+    }
+
+    fn chosen(&mut self, zone: &str) {
+        let Some(Open::Zones { purpose, .. }) = self.open.take() else {
+            return;
+        };
+        match purpose {
+            For::TimeZone => {
+                if let Some(proxy) = &self.proxy {
+                    call(proxy, "SetTimezone", &(zone, true).to_variant());
+                }
+            }
+            For::Clock => {
+                if let Some(panel) = &self.panel {
+                    let mut zones: Vec<String> = panel
+                        .strv(WORLD_CLOCKS)
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect();
+                    if !zones.iter().any(|kept| kept == zone) {
+                        zones.push(zone.to_owned());
+                        write(panel, WORLD_CLOCKS, &zones.to_variant());
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Page for DateTime {
+    fn update(&mut self, _: &Ui, message: &Shown) {
+        let message = match message {
+            Shown::DateTime(message) => message,
+            Shown::Escape => &Message::Close,
+            _ => return,
+        };
+        match message {
+            Message::Timedated(proxy) => self.proxy = Some(proxy.clone()),
+            Message::Changed | Message::Tick => {}
+            &Message::Automatic(on) => {
+                if let Some(proxy) = &self.proxy {
+                    call(proxy, "SetNTP", &(on, true).to_variant());
+                }
+            }
+            &Message::Zones(purpose) => {
+                self.open = Some(Open::Zones {
+                    purpose,
+                    search: String::new(),
+                });
+                self.list_zones();
+            }
+            Message::Listed(zones) => self.zones = Some(Rc::clone(zones)),
+            Message::Search(text) => {
+                if let Some(Open::Zones { search, .. }) = &mut self.open {
+                    search.clone_from(text);
+                }
+            }
+            Message::Zone(zone) => self.chosen(zone),
+            Message::SetTime => {
+                let now = glib::DateTime::now_local().ok();
+                let part = |read: fn(&glib::DateTime) -> i32, otherwise| {
+                    now.as_ref().map_or(otherwise, read)
+                };
+                self.open = Some(Open::Time(Chosen {
+                    year: part(glib::DateTime::year, 2000),
+                    month: part(glib::DateTime::month, 1),
+                    day: part(glib::DateTime::day_of_month, 1),
+                    hour: f64::from(part(glib::DateTime::hour, 0)),
+                    minute: f64::from(part(glib::DateTime::minute, 0)),
+                }));
+            }
+            &Message::Month(by) => {
+                if let Some(Open::Time(chosen)) = &mut self.open {
+                    let months = chosen.year * 12 + chosen.month - 1 + by;
+                    chosen.year = months.div_euclid(12);
+                    chosen.month = months.rem_euclid(12) + 1;
+                    chosen.day = chosen.day.min(days_in(chosen.year, chosen.month));
+                }
+            }
+            &Message::Day(day) => {
+                if let Some(Open::Time(chosen)) = &mut self.open {
+                    chosen.day = day;
+                }
+            }
+            &Message::Hour(hour) => {
+                if let Some(Open::Time(chosen)) = &mut self.open {
+                    chosen.hour = hour;
+                }
+            }
+            &Message::Minute(minute) => {
+                if let Some(Open::Time(chosen)) = &mut self.open {
+                    chosen.minute = minute;
+                }
+            }
+            Message::Set => {
+                if let (Some(Open::Time(chosen)), Some(proxy)) = (self.open.take(), &self.proxy) {
+                    #[expect(clippy::cast_possible_truncation, reason = "an hour and a minute")]
+                    let set = glib::DateTime::from_local(
+                        chosen.year,
+                        chosen.month,
+                        chosen.day,
+                        chosen.hour as i32,
+                        chosen.minute as i32,
+                        0.0,
+                    );
+                    match set {
+                        Ok(set) => call(
+                            proxy,
+                            "SetTime",
+                            &(set.to_unix() * 1_000_000, false, true).to_variant(),
+                        ),
+                        Err(error) => tracing::warn!("no such time: {error}"),
+                    }
+                }
+            }
+            Message::Close => self.open = None,
+        }
+    }
+
+    #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
+    fn view(&self, _: &Ui, style: &Style) -> View<Shown> {
+        let mut groups = Vec::new();
+        if let Some(proxy) = self.running() {
+            let ntp = flag(proxy, "NTP");
+            let mut rows = Vec::new();
+            if flag(proxy, "CanNTP") {
+                rows.push(
+                    switch_row(
+                        style,
+                        gettext("Set Automatically"),
+                        gettext("From time servers on the network"),
+                        ntp,
+                        Shown::DateTime(Message::Automatic(!ntp)),
+                    )
+                    .key("automatic"),
                 );
             }
-        });
-        if let Some(panel) = panel {
-            add_clock.connect_clicked({
-                let proxy = proxy.clone();
-                move |button| {
-                    let panel = panel.clone();
-                    time_zone_dialog(
-                        button.upcast_ref(),
-                        &proxy,
-                        &gettext("Add City"),
-                        move |zone| {
-                            let mut zones: Vec<String> = panel
-                                .strv(WORLD_CLOCKS)
-                                .iter()
-                                .map(ToString::to_string)
-                                .collect();
-                            if !zones.iter().any(|kept| kept == zone) {
-                                zones.push(zone.to_owned());
-                                write(&panel, WORLD_CLOCKS, &zones.to_variant());
-                            }
-                        },
-                    );
-                }
-            });
-        }
-        follow(&proxy, move |proxy| {
-            group.set_visible(proxy.name_owner().is_some());
-            add_clock.set_sensitive(proxy.name_owner().is_some());
-            automatic.set_visible(flag(proxy, "CanNTP"));
-            let ntp = flag(proxy, "NTP");
-            if automatic.is_active() != ntp {
-                automatic.set_active(ntp);
-            }
-            now_row.set_sensitive(!ntp);
+            let next = || icon("go-next-symbolic", 16.0);
+            rows.push(
+                action_row(
+                    style,
+                    gettext("Date & Time"),
+                    now(self.interface.as_ref()),
+                    [],
+                    [next()],
+                    (!ntp).then_some(Shown::DateTime(Message::SetTime)),
+                )
+                .sensitive(!ntp)
+                .opacity(if ntp {
+                    meridian_toolkit::style::DISABLED
+                } else {
+                    1.0
+                })
+                .key("now"),
+            );
             let zone: Option<String> = proxy
                 .cached_property("Timezone")
                 .and_then(|zone| zone.get());
-            zone_row.set_subtitle(&zone.as_deref().map(describe_zone).unwrap_or_default());
-        });
+            rows.push(
+                action_row(
+                    style,
+                    gettext("Time Zone"),
+                    zone.as_deref().map(describe_zone).unwrap_or_default(),
+                    [],
+                    [next()],
+                    Some(Shown::DateTime(Message::Zones(For::TimeZone))),
+                )
+                .key("zone"),
+            );
+            groups.push(group(style, "", "", rows).key("time"));
+        }
+        if let Some(panel) = &self.panel {
+            let clocks: Vec<View<Shown>> = panel
+                .strv(WORLD_CLOCKS)
+                .iter()
+                .map(|zone| {
+                    let kept: Vec<String> = panel
+                        .strv(WORLD_CLOCKS)
+                        .iter()
+                        .filter(|kept| kept.as_str() != zone.as_str())
+                        .map(ToString::to_string)
+                        .collect();
+                    action_row(
+                        style,
+                        describe_zone(zone),
+                        "",
+                        [],
+                        [row_button(
+                            "list-remove-symbolic",
+                            &gettext("Remove"),
+                            Shown::Write(panel.clone(), WORLD_CLOCKS, kept.to_variant()),
+                        )],
+                        None,
+                    )
+                    .key(zone.to_string())
+                })
+                .collect();
+            let running = self.running().is_some();
+            let add = row_button(
+                "list-add-symbolic",
+                &gettext("Add City"),
+                Shown::DateTime(Message::Zones(For::Clock)),
+            )
+            .sensitive(running);
+            let content = (!clocks.is_empty())
+                .then(|| meridian_toolkit::boxed_list(style, false, None, clocks));
+            groups.push(
+                preferences_group(
+                    gettext("World Clocks"),
+                    gettext("Cities whose time the calendar shows under the month"),
+                    Some(add),
+                    content,
+                )
+                .key("clocks"),
+            );
+        }
+        groups.push(
+            preferences_group(
+                "",
+                gettext("How the clock shows the time is on the Panel page."),
+                None,
+                [],
+            )
+            .key("note"),
+        );
+        preferences_page(groups)
+    }
+
+    fn dialog(&self, _: &Ui, style: &Style) -> Option<View<Shown>> {
+        match self.open.as_ref()? {
+            Open::Zones { purpose, search } => {
+                let title = match purpose {
+                    For::TimeZone => gettext("Time Zone"),
+                    For::Clock => gettext("Add City"),
+                };
+                Some(zones_dialog(
+                    style,
+                    title,
+                    self.zones.as_deref(),
+                    search,
+                    |text| Shown::DateTime(Message::Search(text)),
+                    |zone| Shown::DateTime(Message::Zone(zone)),
+                    Shown::DateTime(Message::Close),
+                ))
+            }
+            Open::Time(chosen) => Some(time_dialog(style, chosen)),
+        }
+    }
+}
+
+/// The time zones timedated lists.
+pub async fn time_zones() -> Option<Rc<[String]>> {
+    let connection = gio::bus_get_future(gio::BusType::System).await.ok()?;
+    match connection
+        .call_future(
+            Some(TIMEDATED),
+            TIMEDATED_PATH,
+            TIMEDATED,
+            "ListTimezones",
+            None,
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+        )
+        .await
+    {
+        Ok(zones) => zones.get::<(Vec<String>,)>().map(|(zones,)| zones.into()),
+        Err(error) => {
+            tracing::warn!("timedated did not list the time zones: {error}");
+            None
+        }
+    }
+}
+
+/// A dialog titled `title` listing `zones` with what is `search`ed for in
+/// them, spaces as their underscores, a spinner while they are not read;
+/// a zone pressed, or the first found as Enter is pressed, tells `picked`.
+pub fn zones_dialog(
+    style: &Style,
+    title: String,
+    zones: Option<&[String]>,
+    search: &str,
+    searched: impl Fn(String) -> Shown + 'static,
+    picked: impl Fn(String) -> Shown + 'static,
+    close: Shown,
+) -> View<Shown> {
+    let wanted = search.trim().replace(' ', "_").to_lowercase();
+    let found: Vec<String> = zones
+        .into_iter()
+        .flatten()
+        .filter(|zone| zone.to_lowercase().contains(&wanted))
+        .cloned()
+        .collect();
+    let first = found.first().cloned();
+    let list = if zones.is_some() {
+        scroll(
+            Axis::Down,
+            column(found.into_iter().map(|zone| {
+                overlay([label(zone.replace('_', " "))
+                    .ellipsize()
+                    .align(Align::Start, Align::Center)
+                    .margin(Sides {
+                        left: 12.0,
+                        right: 12.0,
+                        ..Sides::default()
+                    })])
+                .least(0.0, ZONE)
+                .radius(8.0)
+                .hovered_fill(Paint::Current(0.05))
+                .pressed_fill(Paint::Current(0.1))
+                .on_press(picked(zone.clone()))
+                .key(zone)
+            }))
+            .arrows(),
+        )
+    } else {
+        overlay([meridian_toolkit::spinner().align(Align::Center, Align::Center)])
+    };
+    let content = column([
+        search_entry(search, gettext("Search for a city or region"), searched).key("search"),
+        list.expand(true, true).key("list"),
+    ])
+    .spacing(6.0)
+    .margin(Sides::all(6.0))
+    .least(0.0, ZONES_HEIGHT)
+    .on_key(move |keystroke| {
+        let entered =
+            keystroke.pressed && matches!(keystroke.keysym, Keysym::Return | Keysym::KP_Enter);
+        entered.then(|| first.clone()).flatten().map(&picked)
     });
-    object(&builder, "page")
+    dialog(style, title, ZONES_WIDTH, close, content)
+}
+
+fn time_dialog(style: &Style, chosen: &Chosen) -> View<Shown> {
+    let title = glib::DateTime::from_local(chosen.year, chosen.month, 1, 0, 0, 0.0)
+        .ok()
+        .and_then(|first| first.format("%B %Y").ok())
+        .map(|title| title.to_string())
+        .unwrap_or_default();
+    let turn = |name: &str, by: i32| row_button(name, "", Shown::DateTime(Message::Month(by)));
+    let heading = row([
+        turn("go-previous-symbolic", -1),
+        label(title)
+            .font(meridian_toolkit::HEADING_FONT)
+            .align(Align::Center, Align::Center)
+            .expand(true, false),
+        turn("go-next-symbolic", 1),
+    ]);
+    let first = glib::DateTime::from_local(chosen.year, chosen.month, 1, 0, 0, 0.0).ok();
+    // Weeks start on Monday.
+    let lead = first.as_ref().map_or(0, |first| first.day_of_week() - 1);
+    let mut cells = Vec::new();
+    for (at, name) in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        .iter()
+        .enumerate()
+    {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "a week"
+        )]
+        let day = glib::DateTime::from_local(2024, 1, 1 + at as i32, 0, 0, 0.0)
+            .ok()
+            .and_then(|day| day.format("%a").ok())
+            .map_or_else(|| (*name).to_owned(), |day| day.to_string());
+        cells.push(
+            label(day)
+                .opacity(meridian_toolkit::style::DIM)
+                .align(Align::Center, Align::Center)
+                .cell(at, 0, 1, 1)
+                .key(("weekday", at)),
+        );
+    }
+    for day in 1..=days_in(chosen.year, chosen.month) {
+        let at = usize::try_from(lead + day - 1).unwrap_or_default();
+        let picked = day == chosen.day;
+        let cell = overlay([label(day.to_string()).align(Align::Center, Align::Center)])
+            .least(DAY, DAY)
+            .radius(DAY / 2.0)
+            .hovered_fill(Paint::Current(0.07))
+            .pressed_fill(Paint::Current(0.16))
+            .on_press(Shown::DateTime(Message::Day(day)))
+            .cell(at % 7, at / 7 + 1, 1, 1)
+            .key(("day", day));
+        cells.push(if picked {
+            cell.fill(style.accent.background)
+                .foreground(style.accent.foreground)
+        } else {
+            cell
+        });
+    }
+    let time = row([
+        spin_button(
+            &format!("{:02}", chosen.hour),
+            chosen.hour,
+            Steps::new(0.0, 23.0, 1.0).wrapping(),
+            |_| Shown::Refresh,
+            |hour| Shown::DateTime(Message::Hour(hour)),
+        )
+        .key("hour"),
+        label(":").align(Align::Center, Align::Center),
+        spin_button(
+            &format!("{:02}", chosen.minute),
+            chosen.minute,
+            Steps::new(0.0, 59.0, 1.0).wrapping(),
+            |_| Shown::Refresh,
+            |minute| Shown::DateTime(Message::Minute(minute)),
+        )
+        .key("minute"),
+    ])
+    .spacing(6.0)
+    .align(Align::Center, Align::Center);
+    let content = column([
+        heading.key("heading"),
+        grid(cells).key("days"),
+        time.key("time"),
+        card_button(style, gettext("Set"), false)
+            .chosen(style, false)
+            .on_press(Shown::DateTime(Message::Set))
+            .key("set"),
+    ])
+    .spacing(18.0)
+    .margin(Sides::all(18.0));
+    dialog(
+        style,
+        gettext("Date & Time"),
+        0.0,
+        Shown::DateTime(Message::Close),
+        content,
+    )
+}
+
+fn days_in(year: i32, month: i32) -> i32 {
+    let (next_year, next) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    glib::DateTime::from_local(next_year, next, 1, 0, 0, 0.0)
+        .ok()
+        .and_then(|next| next.add_days(-1).ok())
+        .map_or(31, |last| last.day_of_month())
 }
 
 fn flag(proxy: &gio::DBusProxy, name: &str) -> bool {
@@ -127,30 +586,17 @@ fn call(proxy: &gio::DBusProxy, method: &'static str, parameters: &glib::Variant
     });
 }
 
-fn show_time(row: &adw::ActionRow) {
-    let interface = installed_settings("org.gnome.desktop.interface");
-    let show = {
-        let row = row.downgrade();
-        move || {
-            let Some(row) = row.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            let twelve = interface
-                .as_ref()
-                .is_some_and(|interface| interface.string("clock-format") == "12h");
-            let format = if twelve {
-                "%A, %-d %B %Y, %-I:%M %p"
-            } else {
-                "%A, %-d %B %Y, %H:%M"
-            };
-            if let Ok(now) = glib::DateTime::now_local().and_then(|now| now.format(format)) {
-                row.set_subtitle(&now);
-            }
-            glib::ControlFlow::Continue
-        }
+fn now(interface: Option<&gio::Settings>) -> String {
+    let twelve = interface.is_some_and(|interface| interface.string("clock-format") == "12h");
+    let format = if twelve {
+        "%A, %-d %B %Y, %-I:%M %p"
+    } else {
+        "%A, %-d %B %Y, %H:%M"
     };
-    show();
-    glib::timeout_add_seconds_local(1, show);
+    glib::DateTime::now_local()
+        .and_then(|now| now.format(format))
+        .map(|now| now.to_string())
+        .unwrap_or_default()
 }
 
 /// Europe/Kyiv as "Kyiv, Europe (EEST, UTC+03:00)".
@@ -168,255 +614,4 @@ pub fn describe_zone(zone: &str) -> String {
         Some(offset) => format!("{place} ({offset})"),
         None => place,
     }
-}
-
-fn show_clocks(group: &adw::PreferencesGroup, panel: &gio::Settings) {
-    let rows: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::default();
-    let show = {
-        let group = group.clone();
-        move |panel: &gio::Settings| {
-            for row in rows.take() {
-                group.remove(&row);
-            }
-            for zone in &panel.strv(WORLD_CLOCKS) {
-                let zone = zone.to_string();
-                let row = adw::ActionRow::builder()
-                    .use_markup(false)
-                    .title(describe_zone(&zone))
-                    .build();
-                let remove = gtk::Button::builder()
-                    .icon_name("list-remove-symbolic")
-                    .tooltip_text(gettext("Remove"))
-                    .valign(gtk::Align::Center)
-                    .css_classes(["flat"])
-                    .build();
-                let panel = panel.clone();
-                remove.connect_clicked(move |_| {
-                    let kept: Vec<String> = panel
-                        .strv(WORLD_CLOCKS)
-                        .iter()
-                        .filter(|kept| kept.as_str() != zone)
-                        .map(ToString::to_string)
-                        .collect();
-                    write(&panel, WORLD_CLOCKS, &kept.to_variant());
-                });
-                row.add_suffix(&remove);
-                group.add(&row);
-                rows.borrow_mut().push(row);
-            }
-        }
-    };
-    show(panel);
-    panel.connect_changed(Some(WORLD_CLOCKS), move |panel, _| show(panel));
-}
-
-/// Asks for a city in a dialog titled `title` over `parent`, handing its
-/// zone to `choose`.
-pub fn choose_zone(parent: &gtk::Widget, title: &str, choose: impl Fn(&str) + 'static) {
-    let (parent, title) = (parent.clone(), title.to_owned());
-    glib::spawn_future_local(async move {
-        match gio::DBusProxy::for_bus_future(
-            gio::BusType::System,
-            gio::DBusProxyFlags::NONE,
-            None,
-            TIMEDATED,
-            TIMEDATED_PATH,
-            TIMEDATED,
-        )
-        .await
-        {
-            Ok(proxy) => time_zone_dialog(&parent, &proxy, &title, choose),
-            Err(error) => tracing::warn!("no timedated to list the time zones: {error}"),
-        }
-    });
-}
-
-fn time_zone_dialog(
-    parent: &gtk::Widget,
-    proxy: &gio::DBusProxy,
-    title: &str,
-    choose: impl Fn(&str) + 'static,
-) {
-    let proxy = proxy.clone();
-    let parent = parent.clone();
-    let title = title.to_owned();
-    glib::spawn_future_local(async move {
-        let zones: Vec<String> = match proxy
-            .call_future("ListTimezones", None, gio::DBusCallFlags::NONE, -1)
-            .await
-        {
-            Ok(zones) => zones
-                .get::<(Vec<String>,)>()
-                .map(|(zones,)| zones)
-                .unwrap_or_default(),
-            Err(error) => {
-                tracing::warn!("timedated did not list the time zones: {error}");
-                return;
-            }
-        };
-        let names: Vec<&str> = zones.iter().map(String::as_str).collect();
-        let list = gtk::StringList::new(&names);
-        let search = gtk::SearchEntry::builder()
-            .placeholder_text(gettext("Search for a city or region"))
-            .search_delay(0)
-            .build();
-        let filter = gtk::StringFilter::builder()
-            .expression(gtk::PropertyExpression::new(
-                gtk::StringObject::static_type(),
-                None::<&gtk::Expression>,
-                "string",
-            ))
-            .ignore_case(true)
-            .match_mode(gtk::StringFilterMatchMode::Substring)
-            .build();
-        search
-            .bind_property("text", &filter, "search")
-            .transform_to(|_, text: String| Some(text.replace(' ', "_")))
-            .build();
-        let found = gtk::FilterListModel::new(Some(list), Some(filter));
-        let factory = gtk::SignalListItemFactory::new();
-        factory.connect_setup(|_, item| {
-            item.downcast_ref::<gtk::ListItem>()
-                .expect("a list item")
-                .set_child(Some(&gtk::Label::builder().xalign(0.0).build()));
-        });
-        factory.connect_bind(|_, item| {
-            let item = item.downcast_ref::<gtk::ListItem>().expect("a list item");
-            if let (Some(label), Some(zone)) = (
-                item.child().and_downcast::<gtk::Label>(),
-                item.item().and_downcast::<gtk::StringObject>(),
-            ) {
-                label.set_text(&zone.string().replace('_', " "));
-            }
-        });
-        let view = gtk::ListView::builder()
-            .model(&gtk::NoSelection::new(Some(found.clone())))
-            .factory(&factory)
-            .single_click_activate(true)
-            .css_classes(["navigation-sidebar"])
-            .build();
-        let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        content.set_margin_top(6);
-        content.set_margin_bottom(6);
-        content.set_margin_start(6);
-        content.set_margin_end(6);
-        content.append(&search);
-        content.append(
-            &gtk::ScrolledWindow::builder()
-                .hscrollbar_policy(gtk::PolicyType::Never)
-                .vexpand(true)
-                .child(&view)
-                .build(),
-        );
-        let view_toolbar = adw::ToolbarView::new();
-        view_toolbar.add_top_bar(&adw::HeaderBar::new());
-        view_toolbar.set_content(Some(&content));
-        let dialog = adw::Dialog::builder()
-            .title(title)
-            .content_width(420)
-            .content_height(ZONES_HEIGHT)
-            .child(&view_toolbar)
-            .build();
-        let choose = Rc::new(choose);
-        let choose = {
-            let dialog = dialog.downgrade();
-            move |position: u32| {
-                if let Some(zone) = found.item(position).and_downcast::<gtk::StringObject>() {
-                    choose(zone.string().as_str());
-                }
-                if let Some(dialog) = dialog.upgrade() {
-                    dialog.close();
-                }
-            }
-        };
-        let first = choose.clone();
-        view.connect_activate(move |_, position| choose(position));
-        search.connect_activate(move |_| first(0));
-        dialog.set_focus(Some(&search));
-        dialog.present(Some(&parent));
-    });
-}
-
-fn set_time_dialog(parent: &adw::ActionRow, proxy: &gio::DBusProxy) {
-    let now = glib::DateTime::now_local().ok();
-    let calendar = gtk::Calendar::new();
-    let spin = |most: f64, value: i32| {
-        gtk::SpinButton::builder()
-            .adjustment(&gtk::Adjustment::new(
-                f64::from(value),
-                0.0,
-                most,
-                1.0,
-                5.0,
-                0.0,
-            ))
-            .orientation(gtk::Orientation::Vertical)
-            .wrap(true)
-            .numeric(true)
-            .build()
-    };
-    let hour = spin(23.0, now.as_ref().map_or(0, glib::DateTime::hour));
-    let minute = spin(59.0, now.as_ref().map_or(0, glib::DateTime::minute));
-    // Two digits, as a clock shows them.
-    for spin in [&hour, &minute] {
-        spin.connect_output(|spin| {
-            spin.set_text(&format!("{:02}", spin.value_as_int()));
-            glib::Propagation::Stop
-        });
-    }
-    let time = gtk::Box::builder()
-        .spacing(6)
-        .halign(gtk::Align::Center)
-        .build();
-    time.append(&hour);
-    time.append(&gtk::Label::new(Some(":")));
-    time.append(&minute);
-    let set = gtk::Button::builder()
-        .label(gettext("Set"))
-        .css_classes(["suggested-action", "pill"])
-        .halign(gtk::Align::Center)
-        .build();
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 18);
-    for margin in [
-        gtk::Box::set_margin_top,
-        gtk::Box::set_margin_bottom,
-        gtk::Box::set_margin_start,
-        gtk::Box::set_margin_end,
-    ] {
-        margin(&content, 18);
-    }
-    content.append(&calendar);
-    content.append(&time);
-    content.append(&set);
-    let toolbar = adw::ToolbarView::new();
-    toolbar.add_top_bar(&adw::HeaderBar::new());
-    toolbar.set_content(Some(&content));
-    let dialog = adw::Dialog::builder()
-        .title(gettext("Date & Time"))
-        .child(&toolbar)
-        .build();
-    let (proxy, weak) = (proxy.clone(), dialog.downgrade());
-    set.connect_clicked(move |_| {
-        let day = calendar.date();
-        let chosen = glib::DateTime::from_local(
-            day.year(),
-            day.month(),
-            day.day_of_month(),
-            hour.value_as_int(),
-            minute.value_as_int(),
-            0.0,
-        );
-        match chosen {
-            Ok(chosen) => call(
-                &proxy,
-                "SetTime",
-                &(chosen.to_unix() * 1_000_000, false, true).to_variant(),
-            ),
-            Err(error) => tracing::warn!("no such time: {error}"),
-        }
-        if let Some(dialog) = weak.upgrade() {
-            dialog.close();
-        }
-    });
-    dialog.present(Some(parent));
 }

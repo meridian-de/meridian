@@ -2,227 +2,363 @@
 //! hides its name, and those joined before with their details, from
 //! `NetworkManager`.
 
-use std::{cell::Cell, collections::HashMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc};
 
-use adw::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
+use meridian_toolkit::{
+    Align, Answer, Secret, Sender, View, action_row, boxed_list, combo_row, entry, entry_row,
+    form_dialog, icon, preferences_group, preferences_page, row, secret_entry, style::Style,
+    switch,
+};
 
 use crate::{
     bus::object_path,
-    connection_details::{self, InUse},
-    network::{AccessPoint, Known, MANAGER, Nm, PATH, signal_icon},
-    rows::{builder, object},
+    connection_details::{Details, InUse},
+    network::{AccessPoint, Known, MANAGER, Nm, PATH, details_button, signal_icon},
+    rows::{SUFFIX_SPACING, button_row},
+    window::{Asked, Message as Shown, Page, Reply, Ui},
 };
 
-struct Wifi {
-    nm: Rc<Nm>,
-    group: adw::PreferencesGroup,
-    switch: gtk::Switch,
-    networks: gtk::ListBox,
-    known_group: adw::PreferencesGroup,
-    known: gtk::ListBox,
-    other_list: gtk::ListBox,
-    other: adw::ButtonRow,
-    showing: Cell<bool>,
+const DIALOG_WIDTH: f32 = 420.0;
+const SECURITY: &str = "wifi:security";
+const KEY_MANAGEMENT: [Option<&str>; 3] = [None, Some("wpa-psk"), Some("sae")];
+
+#[derive(Clone)]
+pub enum Message {
+    Switch(bool),
+    Join(Rc<AccessPoint>),
+    /// A network joined anew with the password typed for it.
+    JoinWith(Rc<AccessPoint>, Secret),
+    Hidden,
+    HiddenName(String),
+    HiddenSecurity(usize),
+    HiddenPassword(Secret),
+    JoinHidden,
+    CloseHidden,
 }
 
-pub fn page() -> gtk::Widget {
-    let builder = builder("wifi");
-    let wifi = Rc::new_cyclic(|weak: &std::rc::Weak<Wifi>| {
-        let weak = weak.clone();
-        Wifi {
-            nm: Nm::follow(move || {
-                if let Some(wifi) = weak.upgrade() {
-                    wifi.show();
+#[derive(Default)]
+struct Hidden {
+    ssid: String,
+    security: usize,
+    password: Secret,
+}
+
+impl Hidden {
+    fn ready(&self) -> bool {
+        // WPA asks for 8 characters at least.
+        !self.ssid.trim().is_empty()
+            && (self.security == 0 || self.password.as_str().chars().count() >= 8)
+    }
+}
+
+struct Wifi {
+    sender: Sender<Shown>,
+    nm: Rc<Nm>,
+    details: Option<Details>,
+    shown: bool,
+    hidden: Option<Hidden>,
+}
+
+pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
+    Box::new(Wifi {
+        sender: sender.clone(),
+        nm: Nm::follow(sender),
+        details: None,
+        shown: false,
+        hidden: None,
+    })
+}
+
+fn told(message: Message) -> Shown {
+    Shown::Wifi(message)
+}
+
+impl Page for Wifi {
+    fn update(&mut self, ui: &Ui, message: &Shown) {
+        let message = match message {
+            Shown::Wifi(message) => message,
+            Shown::Escape if self.hidden.is_some() => &Message::CloseHidden,
+            _ => {
+                Details::told(
+                    &mut self.details,
+                    self.shown,
+                    &self.nm,
+                    ui,
+                    &self.sender,
+                    message,
+                );
+                return;
+            }
+        };
+        match message {
+            &Message::Switch(on) => self
+                .nm
+                .set(PATH, MANAGER, "WirelessEnabled", on.to_variant()),
+            Message::Join(point) => self.join(point),
+            Message::JoinWith(point, password) => {
+                let device = self.nm.snapshot.borrow().wifi_device.clone();
+                if let Some(device) = device {
+                    self.add_and_activate(&device, point, Some(password));
                 }
-            }),
-            group: object(&builder, "wifi_group"),
-            switch: object(&builder, "wifi_switch"),
-            networks: object(&builder, "networks"),
-            known_group: object(&builder, "known_group"),
-            known: object(&builder, "known"),
-            other_list: object(&builder, "other_list"),
-            other: object(&builder, "other"),
-            showing: Cell::new(false),
+            }
+            Message::Hidden => self.hidden = Some(Hidden::default()),
+            Message::HiddenName(ssid) => {
+                if let Some(hidden) = &mut self.hidden {
+                    hidden.ssid.clone_from(ssid);
+                }
+            }
+            &Message::HiddenSecurity(at) => {
+                if let Some(hidden) = &mut self.hidden {
+                    hidden.security = at;
+                }
+            }
+            Message::HiddenPassword(password) => {
+                if let Some(hidden) = &mut self.hidden {
+                    hidden.password = password.clone();
+                }
+            }
+            Message::JoinHidden => {
+                if let Some(hidden) = self.hidden.take_if(|hidden| hidden.ready()) {
+                    let key_management = KEY_MANAGEMENT.get(hidden.security).copied().flatten();
+                    self.add_hidden(hidden.ssid.trim(), key_management, &hidden.password);
+                }
+            }
+            Message::CloseHidden => self.hidden = None,
         }
-    });
-    // The switch keeps the page's state for as long as the page is there,
-    // which is as long as Settings runs.
-    let held = Rc::clone(&wifi);
-    wifi.switch.connect_active_notify(move |switch| {
-        if !held.showing.get() {
-            held.nm.set(
-                PATH,
-                MANAGER,
-                "WirelessEnabled",
-                switch.is_active().to_variant(),
+    }
+
+    fn view(&self, _: &Ui, style: &Style) -> View<Shown> {
+        let snapshot = self.nm.snapshot.borrow();
+        let present = snapshot.wifi_device.is_some();
+        let shown = present && snapshot.wifi_on;
+        let description = match (present, snapshot.wifi_on) {
+            (false, _) => gettext("No Wi-Fi adapter"),
+            (true, false) => gettext("Wi-Fi is off"),
+            (true, true) => String::new(),
+        };
+        let header = switch(style, snapshot.wifi_on)
+            .sensitive(present)
+            .on_press(told(Message::Switch(!snapshot.wifi_on)))
+            .align(Align::Center, Align::Center)
+            .key("switch");
+        let mut lists = Vec::new();
+        if shown && !snapshot.points.is_empty() {
+            lists.push(
+                boxed_list(
+                    style,
+                    false,
+                    None,
+                    snapshot.points.iter().map(|point| {
+                        self.point_row(style, point, point.path == snapshot.active_point)
+                    }),
+                )
+                .key("networks"),
             );
         }
-    });
-    let weak = Rc::downgrade(&wifi);
-    wifi.other.connect_activated(move |row| {
-        if let Some(wifi) = weak.upgrade() {
-            wifi.join_hidden(row);
+        if shown {
+            lists.push(
+                boxed_list(
+                    style,
+                    false,
+                    None,
+                    [button_row(
+                        style,
+                        None,
+                        gettext("Other Network…"),
+                        told(Message::Hidden),
+                    )],
+                )
+                .key("other"),
+            );
         }
-    });
-    object(&builder, "page")
+        let mut groups = vec![
+            preferences_group(
+                gettext("Wi-Fi"),
+                description,
+                Some(header),
+                [meridian_toolkit::column(lists).spacing(12.0)],
+            )
+            .key("wifi"),
+        ];
+        if !snapshot.known.is_empty() {
+            groups.push(
+                preferences_group(
+                    gettext("Known Networks"),
+                    gettext("Joined again whenever they are in reach"),
+                    None,
+                    [boxed_list(
+                        style,
+                        false,
+                        None,
+                        snapshot.known.iter().map(|known| {
+                            action_row(
+                                style,
+                                known.name.clone(),
+                                "",
+                                [],
+                                [self.details_button(known)],
+                                None,
+                            )
+                            .key(known.path.clone())
+                        }),
+                    )],
+                )
+                .key("known"),
+            );
+        }
+        preferences_page(groups)
+    }
+
+    fn showing(&mut self, shown: bool) {
+        self.shown = shown;
+    }
+
+    fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+        if let Some(hidden) = &self.hidden {
+            return Some(Self::hidden_dialog(ui, style, hidden));
+        }
+        self.details.as_ref()?.view(ui, style)
+    }
 }
 
 impl Wifi {
-    fn show(self: &Rc<Self>) {
-        let snapshot = self.nm.snapshot.borrow();
-        let present = snapshot.wifi_device.is_some();
-        self.showing.set(true);
-        self.switch.set_active(snapshot.wifi_on);
-        self.switch.set_sensitive(present);
-        self.showing.set(false);
-        let off = if present {
-            gettext("Wi-Fi is off")
-        } else {
-            gettext("No Wi-Fi adapter")
-        };
-        self.group
-            .set_description((!present || !snapshot.wifi_on).then_some(off.as_str()));
-        self.networks.remove_all();
-        let shown = present && snapshot.wifi_on;
-        if shown {
-            for point in &snapshot.points {
-                self.networks
-                    .append(&self.point_row(point, point.path == snapshot.active_point));
-            }
-        }
-        self.networks
-            .set_visible(shown && !snapshot.points.is_empty());
-        self.other_list.set_visible(shown);
-        self.known.remove_all();
-        for known in &snapshot.known {
-            self.known.append(&self.known_row(known));
-        }
-        self.known_group.set_visible(!snapshot.known.is_empty());
-    }
-
-    fn point_row(self: &Rc<Self>, point: &AccessPoint, active: bool) -> adw::ActionRow {
-        let row = adw::ActionRow::builder()
-            .title(glib::markup_escape_text(&point.ssid))
-            .activatable(!active)
-            .build();
-        row.add_prefix(&gtk::Image::from_icon_name(signal_icon(point.strength)));
+    fn point_row(&self, style: &Style, point: &AccessPoint, active: bool) -> View<Shown> {
+        let mut suffixes = Vec::new();
         if active {
-            row.set_subtitle(&gettext("Connected"));
-            row.add_suffix(&gtk::Image::from_icon_name("object-select-symbolic"));
+            suffixes.push(icon("object-select-symbolic", 16.0));
         }
         if point.secured {
-            row.add_suffix(&gtk::Image::from_icon_name(
-                "network-wireless-encrypted-symbolic",
-            ));
+            suffixes.push(icon("network-wireless-encrypted-symbolic", 16.0));
         }
         let known = (self.nm.snapshot.borrow().known.iter())
             .find(|known| known.ssid == point.ssid.as_bytes())
             .cloned();
         if let (true, Some(known)) = (active, known) {
-            row.add_suffix(&self.details_button(known));
+            suffixes.push(self.details_button(&known));
         }
-        let (weak, point) = (Rc::downgrade(self), point.clone());
-        row.connect_activated(move |row| {
-            if let Some(wifi) = weak.upgrade() {
-                wifi.join(row, &point);
-            }
-        });
-        row
+        action_row(
+            style,
+            point.ssid.clone(),
+            if active {
+                gettext("Connected")
+            } else {
+                String::new()
+            },
+            [icon(signal_icon(point.strength), 16.0)],
+            [row(suffixes).spacing(SUFFIX_SPACING)],
+            (!active).then(|| told(Message::Join(Rc::new(point.clone())))),
+        )
+        .key(point.path.clone())
     }
 
-    fn known_row(self: &Rc<Self>, known: &Known) -> adw::ActionRow {
-        let row = adw::ActionRow::builder()
-            .title(glib::markup_escape_text(&known.name))
-            .build();
-        row.add_suffix(&self.details_button(known.clone()));
-        row
+    fn details_button(&self, known: &Known) -> View<Shown> {
+        let snapshot = self.nm.snapshot.borrow();
+        let in_use = (snapshot.points.iter())
+            .find(|point| point.path == snapshot.active_point)
+            .filter(|point| point.ssid.as_bytes() == known.ssid)
+            .and_then(|point| {
+                Some(InUse::Wifi {
+                    device: snapshot.wifi_device.clone()?,
+                    point: point.path.clone(),
+                })
+            });
+        details_button(&known.path, &known.name, in_use)
     }
 
-    fn details_button(self: &Rc<Self>, known: Known) -> gtk::Button {
-        let button = gtk::Button::builder()
-            .icon_name("view-more-symbolic")
-            .tooltip_text(gettext("Details"))
-            .valign(gtk::Align::Center)
-            .css_classes(["flat"])
-            .build();
-        let weak = Rc::downgrade(self);
-        button.connect_clicked(move |button| {
-            let Some(wifi) = weak.upgrade() else {
-                return;
-            };
-            let snapshot = wifi.nm.snapshot.borrow();
-            let in_use = (snapshot.points.iter())
-                .find(|point| point.path == snapshot.active_point)
-                .filter(|point| point.ssid.as_bytes() == known.ssid)
-                .and_then(|point| {
-                    Some(InUse::Wifi {
-                        device: snapshot.wifi_device.clone()?,
-                        point: point.path.clone(),
-                    })
-                });
-            drop(snapshot);
-            connection_details::show(&wifi.nm, &known.path, &known.name, in_use, button);
-        });
-        button
-    }
-
-    fn join_hidden(self: &Rc<Self>, parent: &adw::ButtonRow) {
-        let builder = builder("wifi-hidden");
-        let dialog: adw::Dialog = object(&builder, "dialog");
-        let ssid: adw::EntryRow = object(&builder, "ssid");
-        let security: adw::ComboRow = object(&builder, "security");
-        let password: adw::PasswordEntryRow = object(&builder, "password");
-        let join: gtk::Button = object(&builder, "join");
-        let cancel: gtk::Button = object(&builder, "cancel");
-        let ready = {
-            let (ssid, security, password, join) = (
-                ssid.clone(),
-                security.clone(),
-                password.clone(),
-                join.clone(),
+    fn hidden_dialog(ui: &Ui, style: &Style, hidden: &Hidden) -> View<Shown> {
+        let focused = ui.draft("wifi:ssid").is_some();
+        let ssid = entry(&hidden.ssid)
+            .on_input(|text| told(Message::HiddenName(text)))
+            .on_submit(told(Message::JoinHidden))
+            .on_focus(|focus| {
+                if focus {
+                    Shown::Draft("wifi:ssid".to_owned(), String::new())
+                } else {
+                    Shown::Undraft("wifi:ssid".to_owned())
+                }
+            })
+            .take_focus("ssid")
+            .align(Align::Fill, Align::Center);
+        let mut rows = vec![
+            entry_row(
+                style,
+                gettext("Network Name"),
+                focused,
+                hidden.ssid.is_empty(),
+                ssid,
+                [],
+            )
+            .key("ssid"),
+            combo_row(
+                style,
+                gettext("Security"),
+                "",
+                &[
+                    gettext("None"),
+                    gettext("WPA/WPA2 Personal"),
+                    gettext("WPA3 Personal"),
+                ],
+                hidden.security,
+                ui.is_open(SECURITY),
+                Shown::Open(SECURITY.to_owned()),
+                |at| {
+                    Shown::Both(Rc::from([
+                        Shown::Dismiss,
+                        told(Message::HiddenSecurity(at)),
+                    ]))
+                },
+                Shown::Dismiss,
+            )
+            .key("security"),
+        ];
+        if hidden.security != 0 {
+            let focused = ui.draft("wifi:password").is_some();
+            let password = secret_entry(&hidden.password)
+                .on_secret_input(|text| told(Message::HiddenPassword(text)))
+                .on_submit(told(Message::JoinHidden))
+                .on_focus(|focus| {
+                    if focus {
+                        Shown::Draft("wifi:password".to_owned(), String::new())
+                    } else {
+                        Shown::Undraft("wifi:password".to_owned())
+                    }
+                })
+                .align(Align::Fill, Align::Center);
+            rows.push(
+                entry_row(
+                    style,
+                    gettext("Password"),
+                    focused,
+                    hidden.password.is_empty(),
+                    password,
+                    [],
+                )
+                .key("password"),
             );
-            move || {
-                let open = security.selected() == 0;
-                password.set_visible(!open);
-                // WPA asks for 8 characters at least.
-                join.set_sensitive(
-                    !ssid.text().trim().is_empty()
-                        && (open || password.text().chars().count() >= 8),
-                );
-            }
-        };
-        ready();
-        let changed = ready.clone();
-        ssid.connect_changed(move |_| changed());
-        let changed = ready.clone();
-        password.connect_changed(move |_| changed());
-        security.connect_selected_notify(move |_| ready());
-        let closed = dialog.downgrade();
-        cancel.connect_clicked(move |_| {
-            if let Some(dialog) = closed.upgrade() {
-                dialog.close();
-            }
-        });
-        let (weak, closed, named) = (Rc::downgrade(self), dialog.downgrade(), ssid.clone());
-        join.connect_clicked(move |_| {
-            if let Some(wifi) = weak.upgrade() {
-                let key_management = match security.selected() {
-                    0 => None,
-                    1 => Some("wpa-psk"),
-                    _ => Some("sae"),
-                };
-                wifi.add_hidden(named.text().trim(), key_management, &password.text());
-            }
-            if let Some(dialog) = closed.upgrade() {
-                dialog.close();
-            }
-        });
-        dialog.set_focus(Some(&ssid));
-        dialog.present(Some(parent));
+        }
+        let content = preferences_page([preferences_group(
+            "",
+            gettext("A network that does not show its name"),
+            None,
+            [boxed_list(style, false, None, rows)],
+        )])
+        .grows_to(ui.dialog_room());
+        form_dialog(
+            style,
+            gettext("Other Network"),
+            DIALOG_WIDTH,
+            (gettext("Cancel"), told(Message::CloseHidden)),
+            (
+                gettext("Join"),
+                hidden.ready().then(|| told(Message::JoinHidden)),
+            ),
+            content,
+        )
     }
 
-    fn add_hidden(&self, ssid: &str, key_management: Option<&str>, password: &str) {
+    fn add_hidden(&self, ssid: &str, key_management: Option<&str>, password: &Secret) {
         let Some(device) = self.nm.snapshot.borrow().wifi_device.clone() else {
             return;
         };
@@ -238,7 +374,7 @@ impl Wifi {
                 "802-11-wireless-security".to_owned(),
                 HashMap::from([
                     ("key-mgmt".to_owned(), key_management.to_variant()),
-                    ("psk".to_owned(), password.to_variant()),
+                    ("psk".to_owned(), password.as_str().to_variant()),
                 ]),
             );
         }
@@ -250,7 +386,7 @@ impl Wifi {
         );
     }
 
-    fn join(self: &Rc<Self>, row: &adw::ActionRow, point: &AccessPoint) {
+    fn join(&self, point: &AccessPoint) {
         let snapshot = self.nm.snapshot.borrow();
         let Some(device) = snapshot.wifi_device.clone() else {
             return;
@@ -275,51 +411,40 @@ impl Wifi {
                         .to_variant(),
                 ),
             ),
-            None if point.secured => self.ask_password(row, point),
+            None if point.secured => self.ask_password(point),
             None => self.add_and_activate(&device, point, None),
         }
     }
 
-    fn ask_password(self: &Rc<Self>, row: &adw::ActionRow, point: &AccessPoint) {
-        let dialog = adw::AlertDialog::new(
-            Some(&gettext("Wi-Fi Password")),
-            Some(&gettext_f(
-                "“{network}” needs a password to join.",
-                &[("network", &point.ssid)],
-            )),
-        );
-        let entry = gtk::PasswordEntry::builder()
-            .show_peek_icon(true)
-            .hexpand(true)
-            .activates_default(true)
-            .build();
-        dialog.set_extra_child(Some(&entry));
-        dialog.add_responses(&[("cancel", "_Cancel"), ("join", "_Join")]);
-        dialog.set_response_appearance("join", adw::ResponseAppearance::Suggested);
-        dialog.set_default_response(Some("join"));
-        dialog.set_close_response("cancel");
-        let (weak, point, password) = (Rc::downgrade(self), point.clone(), entry.clone());
-        dialog.connect_response(Some("join"), move |_, _| {
-            let Some(wifi) = weak.upgrade() else {
-                return;
-            };
-            let device = wifi.nm.snapshot.borrow().wifi_device.clone();
-            if let Some(device) = device {
-                wifi.add_and_activate(&device, &point, Some(&password.text()));
-            }
-        });
-        dialog.present(Some(row));
-        dialog.set_focus(Some(&entry));
+    fn ask_password(&self, point: &AccessPoint) {
+        let point = Rc::new(point.clone());
+        self.sender.send(Shown::Ask(Rc::new(Asked {
+            field: Some(String::new()),
+            secret: true,
+            ..Asked::new(
+                gettext("Wi-Fi Password"),
+                gettext_f(
+                    "“{network}” needs a password to join.",
+                    &[("network", &point.ssid)],
+                ),
+                vec![
+                    Reply::close(gettext("Cancel")),
+                    Reply::with_text(gettext("Join"), Answer::Suggested, move |password| {
+                        told(Message::JoinWith(Rc::clone(&point), Secret::from(password)))
+                    }),
+                ],
+            )
+        })));
     }
 
-    fn add_and_activate(&self, device: &str, point: &AccessPoint, password: Option<&str>) {
+    fn add_and_activate(&self, device: &str, point: &AccessPoint, password: Option<&Secret>) {
         let mut settings: HashMap<String, HashMap<String, glib::Variant>> = HashMap::new();
         if let Some(password) = password {
             settings.insert(
                 "802-11-wireless-security".to_owned(),
                 HashMap::from([
                     ("key-mgmt".to_owned(), "wpa-psk".to_variant()),
-                    ("psk".to_owned(), password.to_variant()),
+                    ("psk".to_owned(), password.as_str().to_variant()),
                 ]),
             );
         }

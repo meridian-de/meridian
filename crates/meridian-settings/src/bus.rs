@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
-use adw::prelude::*;
+use gio::prelude::*;
 use glib::variant::ObjectPath;
 
 pub type Properties = HashMap<String, glib::Variant>;

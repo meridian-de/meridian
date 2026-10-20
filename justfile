@@ -64,11 +64,10 @@ schemas:
 run *args: schemas
     GSETTINGS_SCHEMA_DIR={{schema_dir}} cargo run --locked -p meridian -- {{args}}
 
-# Formatting, clippy, Blueprint formatting, the schemas and the settings app's desktop entry.
+# Formatting, clippy, the schemas and the settings app's desktop entry.
 check:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
-    blueprint-compiler format crates/meridian-settings/ui/*.blp
     glib-compile-schemas --strict --dry-run data
     mkdir -p {{check_dir}}
     {{paths}} data/org.meridian.Settings.desktop.in > {{check_dir}}/org.meridian.Settings.desktop
@@ -83,14 +82,12 @@ test:
 deny:
     cargo deny check
 
-# Regenerate po/meridian.pot from the sources, Blueprint files, desktop entries and schemas.
+# Regenerate po/meridian.pot from the sources, desktop entries and schemas.
 pot:
     xgettext --force-po --from-code=UTF-8 --package-name=meridian --package-version={{version}} \
         --msgid-bugs-address={{issues}} --add-comments=Translators --sort-by-file \
         --keyword=gettext_f --keyword=ngettext_f:1,2 --keyword=gettext_noop -o po/meridian.pot \
         $(git ls-files 'crates/*/src/*.rs' 'crates/*/src/**/*.rs' | sort)
-    xgettext --join-existing --from-code=UTF-8 --language=C --keyword=_ --keyword=C_:1c,2 \
-        --add-comments=Translators --sort-by-file -o po/meridian.pot crates/meridian-settings/ui/*.blp
     xgettext --join-existing --from-code=UTF-8 --language=Desktop --sort-by-file -o po/meridian.pot \
         data/*.desktop.in data/desktop-menu/*.desktop.in data/item-menu/*.desktop.in
     xgettext --join-existing --from-code=UTF-8 --sort-by-file -o po/meridian.pot data/*.gschema.xml
@@ -147,8 +144,8 @@ install:
     # Display managers list the sessions they can start from wayland-sessions.
     {{translated}} data/meridian.desktop.in | {{paths}} > {{datadir}}/wayland-sessions/meridian.desktop
     {{translated}} data/org.meridian.Settings.desktop.in | {{paths}} > {{datadir}}/applications/org.meridian.Settings.desktop
-    # Settings has Screen Time's icon built in; search shows it too.
-    install -Dm644 crates/meridian-settings/data/icons/screen-time-symbolic.svg {{datadir}}/icons/hicolor/scalable/apps/screen-time-symbolic.svg
+    # Search shows Screen Time's icon as an app's.
+    install -Dm644 data/icons/screen-time-symbolic.svg {{datadir}}/icons/hicolor/scalable/apps/screen-time-symbolic.svg
     # The desktop's own icons, found by name as the compositor draws its
     # components' views.
     for icon in data/icons/*.svg; do install -Dm644 $icon {{datadir}}/icons/hicolor/scalable/actions/$(basename $icon); done

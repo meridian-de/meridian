@@ -3,16 +3,21 @@
 //! Wi-Fi, the private address, written back to it; a Wi-Fi network's
 //! password, and a QR code a phone joins it from; and forgetting it.
 
-use std::{cell::Cell, collections::HashMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc};
 
-use adw::prelude::*;
-use gtk::gdk;
+use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
+use meridian_toolkit::{
+    Align, Image, Sides, View, action_row, boxed_list, column, combo_row, dialog, image, label,
+    preferences_group, preferences_page, style::Style, switch_row,
+};
 
 use crate::{
+    applets::flat_button,
     bus::{self, Properties, get, path_of},
     network::{CONNECTION, Nm, SERVICE},
-    rows::{builder, object},
+    rows::{Pill, button_row, pill, property_row},
+    window::{Message as Shown, Ui},
 };
 
 const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
@@ -23,6 +28,7 @@ const IP4_CONFIG: &str = "org.freedesktop.NetworkManager.IP4Config";
 const IP6_CONFIG: &str = "org.freedesktop.NetworkManager.IP6Config";
 const SECURITY: &str = "802-11-wireless-security";
 const PRIVATE_ADDRESSES: [&str; 3] = ["permanent", "stable", "random"];
+const WIDTH: f32 = 440.0;
 
 type Settings = HashMap<String, HashMap<String, glib::Variant>>;
 
@@ -37,7 +43,8 @@ pub enum InUse {
     Vpn { active: String },
 }
 
-struct Joined {
+/// The connection as it is in use now.
+pub struct Joined {
     addresses: Vec<String>,
     router: String,
     dns: Vec<String>,
@@ -51,225 +58,223 @@ struct Point {
     security: String,
 }
 
-struct Details {
-    nm: Rc<Nm>,
-    path: String,
-    ssid: std::cell::RefCell<String>,
-    dialog: adw::Dialog,
-    joined_group: adw::PreferencesGroup,
-    address: adw::ActionRow,
-    router: adw::ActionRow,
-    dns: adw::ActionRow,
-    speed: adw::ActionRow,
-    signal: adw::ActionRow,
-    band: adw::ActionRow,
-    security: adw::ActionRow,
-    autoconnect: adw::SwitchRow,
-    metered: adw::SwitchRow,
-    private_address: adw::ComboRow,
-    password_group: adw::PreferencesGroup,
-    password: adw::ActionRow,
-    reveal: gtk::Button,
-    share: adw::ButtonRow,
-    forget: gtk::Button,
-    showing: Cell<bool>,
+enum Password {
+    Unasked,
+    Shown(String),
+    Kept,
 }
 
-/// Shows the details of the connection saved at `path`, called `title`,
-/// with how it is used now if it is.
-pub fn show(
-    nm: &Rc<Nm>,
-    path: &str,
-    title: &str,
-    in_use: Option<InUse>,
-    parent: &impl IsA<gtk::Widget>,
-) {
-    let builder = builder("connection-details");
-    let details = Rc::new(Details {
-        nm: Rc::clone(nm),
-        path: path.to_owned(),
-        ssid: std::cell::RefCell::default(),
-        dialog: object(&builder, "dialog"),
-        joined_group: object(&builder, "joined_group"),
-        address: object(&builder, "address"),
-        router: object(&builder, "router"),
-        dns: object(&builder, "dns"),
-        speed: object(&builder, "speed"),
-        signal: object(&builder, "signal"),
-        band: object(&builder, "band"),
-        security: object(&builder, "security"),
-        autoconnect: object(&builder, "autoconnect"),
-        metered: object(&builder, "metered"),
-        private_address: object(&builder, "private_address"),
-        password_group: object(&builder, "password_group"),
-        password: object(&builder, "password"),
-        reveal: object(&builder, "reveal"),
-        share: object(&builder, "share"),
-        forget: object(&builder, "forget"),
-        showing: Cell::new(true),
-    });
-    details.dialog.set_title(title);
-    details.connect();
-    // Kept while the dialog is open, whose controls only point to it.
-    let held = std::cell::RefCell::new(Some(Rc::clone(&details)));
-    details.dialog.connect_closed(move |_| {
-        held.take();
-    });
-    let weak = Rc::downgrade(&details);
-    details.forget.connect_clicked(move |_| {
-        if let Some(details) = weak.upgrade() {
-            details.nm.call(&details.path, CONNECTION, "Delete", None);
-            details.dialog.close();
-        }
-    });
-    // Shown once all of it is read, at the size all of it takes.
-    let (read, parent) = (Rc::clone(&details), parent.clone().upcast::<gtk::Widget>());
-    glib::spawn_future_local(async move {
-        let Some(connection) = read.nm.connection() else {
-            return;
-        };
-        let settings = saved(&connection, &read.path).await;
-        read.show_saved(&settings);
-        if let Some(in_use) = in_use {
-            let joined = joined_now(&connection, &in_use).await;
-            read.show_joined(&joined);
-        }
-        read.dialog.present(Some(&parent));
-    });
+impl From<Option<String>> for Password {
+    fn from(password: Option<String>) -> Self {
+        password.map_or(Self::Kept, Self::Shown)
+    }
+}
+
+/// What the details of the connection saved at a path, by that path, are
+/// told; a page shown opens them and tells them the rest, closing them
+/// once `update` is false.
+#[derive(Clone)]
+pub enum Message {
+    /// The details of the connection saved at a path, called this, in use
+    /// so if it is, opened.
+    Open(String, String, Option<InUse>),
+    Read(String, Rc<Settings>, Option<Rc<Joined>>),
+    Autoconnect(String, bool),
+    Metered(String, bool),
+    PrivateAddress(String, usize),
+    Reveal(String),
+    Password(String, Option<String>),
+    Share(String),
+    Shared(String, Option<String>),
+    CloseShare(String),
+    Forget(String),
+    Close(String),
+}
+
+/// The details of the connection saved at `path`, called `title`, shown
+/// once they are read.
+pub struct Details {
+    nm: Rc<Nm>,
+    path: String,
+    title: String,
+    settings: Option<Settings>,
+    joined: Option<Rc<Joined>>,
+    password: Password,
+    shared: Option<(Image, f32)>,
 }
 
 impl Details {
-    fn connect(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        self.autoconnect.connect_active_notify(move |row| {
-            if let Some(details) = weak.upgrade() {
-                let on = row.is_active();
-                details.edit(move |settings| {
+    /// What a page holding `details` makes of `message`: details opened
+    /// while it is `shown`, told the rest, and closed as they say.
+    pub fn told(
+        details: &mut Option<Self>,
+        shown: bool,
+        nm: &Rc<Nm>,
+        ui: &Ui,
+        sender: &meridian_toolkit::Sender<Shown>,
+        message: &Shown,
+    ) {
+        match message {
+            Shown::Details(Message::Open(path, title, in_use)) if shown => {
+                *details = Some(Self::open(nm, sender, path, title, in_use.clone()));
+            }
+            Shown::Details(message) => {
+                if let Some(open) = details
+                    && !open.update(ui, sender, message)
+                {
+                    *details = None;
+                }
+            }
+            Shown::Escape => {
+                if let Some(open) = details
+                    && !open.escape()
+                {
+                    *details = None;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn open(
+        nm: &Rc<Nm>,
+        sender: &meridian_toolkit::Sender<Shown>,
+        path: &str,
+        title: &str,
+        in_use: Option<InUse>,
+    ) -> Self {
+        if let Some(connection) = nm.connection() {
+            let (sender, path) = (sender.clone(), path.to_owned());
+            glib::spawn_future_local(async move {
+                let settings = saved(&connection, &path).await;
+                let joined = match in_use {
+                    Some(in_use) => Some(Rc::new(joined_now(&connection, &in_use).await)),
+                    None => None,
+                };
+                sender.send(Shown::Details(Message::Read(
+                    path,
+                    Rc::new(settings),
+                    joined,
+                )));
+            });
+        }
+        Self {
+            nm: Rc::clone(nm),
+            path: path.to_owned(),
+            title: title.to_owned(),
+            settings: None,
+            joined: None,
+            password: Password::Unasked,
+            shared: None,
+        }
+    }
+
+    fn value(&self, setting: &str, key: &str) -> Option<glib::Variant> {
+        self.settings.as_ref()?.get(setting)?.get(key).cloned()
+    }
+
+    fn wifi(&self) -> bool {
+        self.value("connection", "type")
+            .and_then(|kind| kind.get::<String>())
+            .as_deref()
+            == Some("802-11-wireless")
+    }
+
+    fn ssid(&self) -> String {
+        self.value("802-11-wireless", "ssid")
+            .and_then(|ssid| ssid.get::<Vec<u8>>())
+            .map(|ssid| String::from_utf8_lossy(&ssid).into_owned())
+            .unwrap_or_default()
+    }
+
+    /// Takes what is told it; false once it is to close.
+    pub fn update(
+        &mut self,
+        ui: &Ui,
+        sender: &meridian_toolkit::Sender<Shown>,
+        message: &Message,
+    ) -> bool {
+        let path = match message {
+            Message::Open(path, ..)
+            | Message::Read(path, ..)
+            | Message::Autoconnect(path, _)
+            | Message::Metered(path, _)
+            | Message::PrivateAddress(path, _)
+            | Message::Reveal(path)
+            | Message::Password(path, _)
+            | Message::Share(path)
+            | Message::Shared(path, _)
+            | Message::CloseShare(path)
+            | Message::Forget(path)
+            | Message::Close(path) => path,
+        };
+        if *path != self.path {
+            return true;
+        }
+        match message {
+            Message::Open(..) => {}
+            Message::Read(_, settings, joined) => {
+                self.settings = Some((**settings).clone());
+                self.joined.clone_from(joined);
+            }
+            &Message::Autoconnect(_, on) => {
+                self.edit(move |settings| {
                     put(settings, "connection", "autoconnect", on.to_variant());
                 });
             }
-        });
-        let weak = Rc::downgrade(self);
-        self.metered.connect_active_notify(move |row| {
-            if let Some(details) = weak.upgrade() {
+            &Message::Metered(_, metered) => {
                 // Metered, or left for NetworkManager to guess.
-                let metered = i32::from(row.is_active());
-                details.edit(move |settings| {
+                let metered = i32::from(metered);
+                self.edit(move |settings| {
                     put(settings, "connection", "metered", metered.to_variant());
                 });
             }
-        });
-        let weak = Rc::downgrade(self);
-        self.private_address.connect_selected_notify(move |row| {
-            if let Some(details) = weak.upgrade()
-                && let Some(chosen) = PRIVATE_ADDRESSES.get(row.selected() as usize)
-            {
-                details.edit(move |settings| {
-                    put(
-                        settings,
-                        "802-11-wireless",
-                        "assigned-mac-address",
-                        chosen.to_variant(),
-                    );
+            &Message::PrivateAddress(_, at) => {
+                if let Some(chosen) = PRIVATE_ADDRESSES.get(at) {
+                    self.edit(move |settings| {
+                        put(
+                            settings,
+                            "802-11-wireless",
+                            "assigned-mac-address",
+                            chosen.to_variant(),
+                        );
+                    });
+                }
+            }
+            Message::Reveal(_) => self.ask_password(sender, false),
+            Message::Password(_, password) => self.password = Password::from(password.clone()),
+            Message::Share(_) => self.ask_password(sender, true),
+            Message::Shared(_, password) => {
+                self.password = Password::from(password.clone());
+                let code = password
+                    .as_ref()
+                    .and_then(|password| qr_code(&join_code(&self.ssid(), password)));
+                self.shared = code.and_then(|(side, pixels)| {
+                    let image = ui
+                        .display()?
+                        .image_from_pixels(side, side, side * 4, &pixels)?;
+                    Some((image, side as f32))
                 });
             }
-        });
-        let weak = Rc::downgrade(self);
-        self.reveal.connect_clicked(move |_| {
-            if let Some(details) = weak.upgrade() {
-                glib::spawn_future_local(async move {
-                    if let Some(password) = details.password().await {
-                        details
-                            .password
-                            .set_subtitle(&glib::markup_escape_text(&password));
-                        details.reveal.set_visible(false);
-                    }
-                });
+            Message::CloseShare(_) => self.shared = None,
+            Message::Forget(_) => {
+                self.nm.call(&self.path, CONNECTION, "Delete", None);
+                return false;
             }
-        });
-        let weak = Rc::downgrade(self);
-        self.share.connect_activated(move |_| {
-            if let Some(details) = weak.upgrade() {
-                glib::spawn_future_local(async move {
-                    if let Some(password) = details.password().await {
-                        share(&details.ssid.borrow(), &password, &details.dialog);
-                    }
-                });
-            }
-        });
+            Message::Close(_) => return false,
+        }
+        true
     }
 
-    fn show_saved(&self, settings: &Settings) {
-        let value = |setting: &str, key: &str| settings.get(setting)?.get(key).cloned();
-        let kind = value("connection", "type").and_then(|kind| kind.get::<String>());
-        let wifi = kind.as_deref() == Some("802-11-wireless");
-        if let Some(ssid) = value("802-11-wireless", "ssid").and_then(|ssid| ssid.get::<Vec<u8>>())
-        {
-            self.ssid
-                .replace(String::from_utf8_lossy(&ssid).into_owned());
-        }
-        self.forget.set_label(&if wifi {
-            gettext("Forget This Network")
-        } else {
-            gettext("Remove This Connection")
-        });
-        self.autoconnect.set_title(&if wifi {
-            gettext("Join Automatically")
-        } else {
-            gettext("Connect Automatically")
-        });
-        self.private_address.set_visible(wifi);
-        self.showing.set(true);
-        self.autoconnect.set_active(
-            value("connection", "autoconnect").is_none_or(|on| on.get().unwrap_or(true)),
-        );
-        self.metered.set_active(
-            value("connection", "metered").and_then(|metered| metered.get::<i32>()) == Some(1),
-        );
-        let address = value("802-11-wireless", "assigned-mac-address")
-            .and_then(|address| address.get::<String>());
-        let chosen = PRIVATE_ADDRESSES
-            .iter()
-            .position(|choice| Some(*choice) == address.as_deref())
-            .unwrap_or(0);
-        self.private_address.set_selected(chosen as u32);
-        self.showing.set(false);
-        let key_management = value(SECURITY, "key-mgmt").and_then(|key| key.get::<String>());
-        self.password_group
-            .set_visible(wifi && matches!(key_management.as_deref(), Some("wpa-psk" | "sae")));
+    /// Escape pressed over it: the QR code closes, or the details do,
+    /// false then.
+    pub fn escape(&mut self) -> bool {
+        self.shared.take().is_some()
     }
 
-    fn show_joined(&self, joined: &Joined) {
-        self.joined_group.set_visible(true);
-        self.address.set_subtitle(&joined.addresses.join("\n"));
-        self.router.set_subtitle(&joined.router);
-        self.dns.set_subtitle(&joined.dns.join("\n"));
-        if let Some(speed) = joined.speed {
-            self.speed
-                .set_subtitle(&gettext_f("{speed} Mb/s", &[("speed", &speed.to_string())]));
-        }
-        if let Some(point) = &joined.point {
-            self.signal.set_subtitle(&format!("{}%", point.strength));
-            self.band.set_subtitle(&band(point.frequency));
-            self.security.set_subtitle(&point.security);
-        }
-        let point = joined.point.is_some();
-        for (row, shown) in [
-            (&self.address, !joined.addresses.is_empty()),
-            (&self.router, !joined.router.is_empty()),
-            (&self.dns, !joined.dns.is_empty()),
-            (&self.speed, joined.speed.is_some_and(|speed| speed > 0)),
-            (&self.signal, point),
-            (&self.band, point),
-            (&self.security, point),
-        ] {
-            row.set_visible(shown);
-        }
-    }
-
-    fn edit(self: &Rc<Self>, change: impl FnOnce(&mut Settings) + 'static) {
-        if self.showing.get() {
-            return;
+    fn edit(&mut self, change: impl Fn(&mut Settings) + 'static) {
+        if let Some(settings) = &mut self.settings {
+            change(settings);
         }
         let Some(connection) = self.nm.connection() else {
             return;
@@ -292,69 +297,231 @@ impl Details {
         });
     }
 
-    async fn password(&self) -> Option<String> {
-        let connection = self.nm.connection()?;
-        let secrets = connection
-            .call_future(
-                Some(SERVICE),
-                &self.path,
-                CONNECTION,
-                "GetSecrets",
-                Some(&(SECURITY,).to_variant()),
-                Some(glib::VariantTy::new("(a{sa{sv}})").expect("a type")),
-                gio::DBusCallFlags::NONE,
-                -1,
-            )
-            .await;
-        let password = match secrets {
-            Ok(reply) => reply
-                .get::<(Settings,)>()
-                .and_then(|(secrets,)| secrets.get(SECURITY)?.get("psk")?.get::<String>()),
-            Err(error) => {
-                tracing::warn!("NetworkManager kept the password: {error}");
-                None
-            }
+    fn ask_password(&self, sender: &meridian_toolkit::Sender<Shown>, share: bool) {
+        let Some(connection) = self.nm.connection() else {
+            return;
         };
-        if password.is_none() {
-            self.password.set_subtitle(&gettext("Not available"));
-        }
-        password
+        let (sender, path) = (sender.clone(), self.path.clone());
+        glib::spawn_future_local(async move {
+            let secrets = connection
+                .call_future(
+                    Some(SERVICE),
+                    &path,
+                    CONNECTION,
+                    "GetSecrets",
+                    Some(&(SECURITY,).to_variant()),
+                    Some(glib::VariantTy::new("(a{sa{sv}})").expect("a type")),
+                    gio::DBusCallFlags::NONE,
+                    -1,
+                )
+                .await;
+            let password = match secrets {
+                Ok(reply) => reply
+                    .get::<(Settings,)>()
+                    .and_then(|(secrets,)| secrets.get(SECURITY)?.get("psk")?.get::<String>()),
+                Err(error) => {
+                    tracing::warn!("NetworkManager kept the password: {error}");
+                    None
+                }
+            };
+            sender.send(Shown::Details(if share {
+                Message::Shared(path, password)
+            } else {
+                Message::Password(path, password)
+            }));
+        });
     }
-}
 
-fn share(ssid: &str, password: &str, parent: &adw::Dialog) {
-    let Some(code) = qr_code(&join_code(ssid, password)) else {
-        return;
-    };
-    let content = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(12)
-        .margin_top(12)
-        .margin_bottom(24)
-        .margin_start(24)
-        .margin_end(24)
-        .build();
-    content.append(
-        &gtk::Picture::builder()
-            .paintable(&code)
-            .can_shrink(false)
-            .halign(gtk::Align::Center)
-            .build(),
-    );
-    content.append(
-        &gtk::Label::builder()
-            .label(gettext("Scan with a phone's camera to join"))
-            .css_classes(["dim-label"])
-            .build(),
-    );
-    let toolbar = adw::ToolbarView::new();
-    toolbar.add_top_bar(&adw::HeaderBar::new());
-    toolbar.set_content(Some(&content));
-    adw::Dialog::builder()
-        .title(ssid)
-        .child(&toolbar)
-        .build()
-        .present(Some(parent));
+    /// The dialog, once the details are read.
+    #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
+    pub fn view(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+        self.settings.as_ref()?;
+        let path = self.path.clone();
+        let told = |message: fn(String) -> Message| Shown::Details(message(path.clone()));
+        if let Some((code, side)) = &self.shared {
+            let content = column([
+                image(code)
+                    .least(*side, *side)
+                    .align(Align::Center, Align::Center),
+                label(gettext("Scan with a phone's camera to join"))
+                    .opacity(meridian_toolkit::style::DIM)
+                    .centred(),
+            ])
+            .spacing(12.0)
+            .margin(Sides {
+                top: 12.0,
+                right: 24.0,
+                bottom: 24.0,
+                left: 24.0,
+            });
+            return Some(dialog(
+                style,
+                self.ssid(),
+                0.0,
+                told(Message::CloseShare),
+                content,
+            ));
+        }
+        let wifi = self.wifi();
+        let mut groups = Vec::new();
+        if let Some(joined) = &self.joined {
+            let property = |title: String, value: String| {
+                (!value.is_empty()).then(|| property_row(title.clone(), value).key(title))
+            };
+            let mut rows: Vec<View<Shown>> = [
+                property(gettext("IP Address"), joined.addresses.join("\n")),
+                property(gettext("Router"), joined.router.clone()),
+                property(gettext("DNS"), joined.dns.join("\n")),
+                joined.speed.filter(|&speed| speed > 0).and_then(|speed| {
+                    property(
+                        gettext("Speed"),
+                        gettext_f("{speed} Mb/s", &[("speed", &speed.to_string())]),
+                    )
+                }),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            if let Some(point) = &joined.point {
+                rows.extend(
+                    [
+                        property(gettext("Signal"), format!("{}%", point.strength)),
+                        property(gettext("Band"), band(point.frequency)),
+                        property(gettext("Security"), point.security.clone()),
+                    ]
+                    .into_iter()
+                    .flatten(),
+                );
+            }
+            if !rows.is_empty() {
+                groups.push(
+                    preferences_group("", "", None, [boxed_list(style, false, None, rows)])
+                        .key("joined"),
+                );
+            }
+        }
+        let autoconnect = self
+            .value("connection", "autoconnect")
+            .is_none_or(|on| on.get().unwrap_or(true));
+        let metered = self
+            .value("connection", "metered")
+            .and_then(|metered| metered.get::<i32>())
+            == Some(1);
+        let mut rows = vec![
+            switch_row(
+                style,
+                if wifi {
+                    gettext("Join Automatically")
+                } else {
+                    gettext("Connect Automatically")
+                },
+                "",
+                autoconnect,
+                Shown::Details(Message::Autoconnect(path.clone(), !autoconnect)),
+            )
+            .key("autoconnect"),
+            switch_row(
+                style,
+                gettext("Metered"),
+                gettext("Apps hold back on large downloads"),
+                metered,
+                Shown::Details(Message::Metered(path.clone(), !metered)),
+            )
+            .key("metered"),
+        ];
+        if wifi {
+            let address = self
+                .value("802-11-wireless", "assigned-mac-address")
+                .and_then(|address| address.get::<String>());
+            let chosen = PRIVATE_ADDRESSES
+                .iter()
+                .position(|choice| Some(*choice) == address.as_deref())
+                .unwrap_or(0);
+            let open_id = format!("private-address:{path}");
+            let picked_path = path.clone();
+            rows.push(
+                combo_row(
+                    style,
+                    gettext("Private Address"),
+                    gettext("What this computer is known as on the network"),
+                    &[gettext("Off"), gettext("Fixed"), gettext("Rotating")],
+                    chosen,
+                    ui.is_open(&open_id),
+                    Shown::Open(open_id),
+                    move |at| {
+                        Shown::Both(Rc::from([
+                            Shown::Dismiss,
+                            Shown::Details(Message::PrivateAddress(picked_path.clone(), at)),
+                        ]))
+                    },
+                    Shown::Dismiss,
+                )
+                .key("private-address"),
+            );
+        }
+        groups.push(
+            preferences_group("", "", None, [boxed_list(style, false, None, rows)]).key("joining"),
+        );
+        let key_management = self
+            .value(SECURITY, "key-mgmt")
+            .and_then(|key| key.get::<String>());
+        if wifi && matches!(key_management.as_deref(), Some("wpa-psk" | "sae")) {
+            let (shown, reveal) = match &self.password {
+                Password::Unasked => (String::new(), true),
+                Password::Shown(password) => (password.clone(), false),
+                Password::Kept => (gettext("Not available"), false),
+            };
+            let mut suffixes = Vec::new();
+            if reveal {
+                suffixes.push(
+                    flat_button(None, Some(gettext("Show")), "", told(Message::Reveal))
+                        .key("reveal"),
+                );
+            }
+            groups.push(
+                preferences_group(
+                    "",
+                    "",
+                    None,
+                    [boxed_list(
+                        style,
+                        false,
+                        None,
+                        [
+                            action_row(style, gettext("Password"), shown, [], suffixes, None)
+                                .key("password"),
+                            button_row(
+                                style,
+                                None,
+                                gettext("Share with a Phone…"),
+                                told(Message::Share),
+                            )
+                            .key("share"),
+                        ],
+                    )],
+                )
+                .key("password"),
+            );
+        }
+        let forget = if wifi {
+            gettext("Forget This Network")
+        } else {
+            gettext("Remove This Connection")
+        };
+        groups.push(
+            pill(style, forget, Pill::Destructive)
+                .on_press(told(Message::Forget))
+                .align(Align::Center, Align::Center)
+                .key("forget"),
+        );
+        Some(dialog(
+            style,
+            self.title.clone(),
+            WIDTH,
+            told(Message::Close),
+            preferences_page(groups).grows_to(ui.dialog_room()),
+        ))
+    }
 }
 
 fn put(settings: &mut Settings, setting: &str, key: &str, value: glib::Variant) {
@@ -475,7 +642,7 @@ fn join_code(ssid: &str, password: &str) -> String {
     format!("WIFI:T:WPA;S:{};P:{};;", escaped(ssid), escaped(password))
 }
 
-fn qr_code(text: &str) -> Option<gdk::MemoryTexture> {
+fn qr_code(text: &str) -> Option<(u32, Vec<u8>)> {
     const SCALE: usize = 5;
     const MARGIN: usize = 4;
     let code = qrcode::QrCode::new(text.as_bytes()).ok()?;
@@ -494,14 +661,7 @@ fn qr_code(text: &str) -> Option<gdk::MemoryTexture> {
             }
         }
     }
-    let side_i32 = i32::try_from(side).ok()?;
-    Some(gdk::MemoryTexture::new(
-        side_i32,
-        side_i32,
-        gdk::MemoryFormat::R8g8b8a8,
-        &glib::Bytes::from_owned(pixels),
-        side * 4,
-    ))
+    Some((u32::try_from(side).ok()?, pixels))
 }
 
 #[cfg(test)]
