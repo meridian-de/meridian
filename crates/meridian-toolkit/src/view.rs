@@ -542,6 +542,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) held_by_fingers: bool,
     pub(crate) secondary: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) middle: Option<M>,
+    pub(crate) wheel: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) drag: Option<Rc<dyn Fn(Drag) -> M>>,
     pub(crate) carries: Option<Carries<M>>,
     pub(crate) carried: Option<Rc<dyn Fn(Carry) -> Option<M>>>,
@@ -570,6 +571,7 @@ impl<M> Default for Handlers<M> {
             held_by_fingers: false,
             secondary: None,
             middle: None,
+            wheel: None,
             drag: None,
             carries: None,
             carried: None,
@@ -1115,6 +1117,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn on_middle_press(mut self, message: M) -> Self {
         self.handlers.middle = Some(message);
+        self
+    }
+
+    /// Has the component told what `turned` makes of the wheel turning
+    /// over it, by whole notches rightward and down: a touchpad's scroll
+    /// counts a notch each time it goes as far as one moves.
+    #[must_use]
+    pub fn on_wheel(mut self, turned: impl Fn(f32, f32) -> M + 'static) -> Self {
+        self.handlers.wheel = Some(Rc::new(turned));
         self
     }
 

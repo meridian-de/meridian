@@ -29,6 +29,8 @@ const DECELERATION: f32 = 4.0;
 /// to the next page instead of snapping back to the nearest.
 const TURNING: f32 = 0.4;
 
+const NOTCH: f32 = 15.0;
+
 /// How far back a finger's way is read for how fast it went as it lifts.
 const RECENT: Duration = Duration::from_millis(100);
 
@@ -66,6 +68,7 @@ pub(crate) struct Fingers {
     presses: Vec<Press>,
     taking: Option<NodeId>,
     wheeled: Option<(NodeId, Vec<(Instant, f32)>)>,
+    notched: (f32, f32),
 }
 
 pub(crate) struct Lift<M> {
@@ -107,6 +110,7 @@ impl Fingers {
             }
             Input::Left => {
                 self.pointer = None;
+                self.notched = (0.0, 0.0);
                 pointed(root, Frame::SURFACE, None, told);
                 self.let_go_of_pages(root, now);
             }
@@ -166,15 +170,7 @@ impl Fingers {
                 }
             }
             Input::Scroll { dx, dy, notches } => {
-                let held = self
-                    .pointer
-                    .and_then(|pointer| wheel(root, pointer, (dx, dy), notches, now));
-                if let Some((id, offset)) = held {
-                    let (_, recent) = self.wheeled.get_or_insert_with(|| (id, Vec::new()));
-                    recent.retain(|(when, _)| now.saturating_duration_since(*when) <= RECENT);
-                    // As a finger moving the other way.
-                    recent.push((now, -offset));
-                }
+                self.scroll(root, (dx, dy), notches, now, told);
             }
             // The focus takes the keyboard, what input methods compose and
             // what is pasted; the views taking it, what is carried.
@@ -228,6 +224,40 @@ impl Fingers {
             CarryPhase::Left => {}
         }
         self.taking.is_some()
+    }
+
+    fn scroll<M>(
+        &mut self,
+        root: &mut Node<M>,
+        (dx, dy): (f32, f32),
+        notches: bool,
+        now: Instant,
+        told: &mut Vec<M>,
+    ) {
+        let Some(pointer) = self.pointer else {
+            return;
+        };
+        if let Some(turned) = turned(root, pointer) {
+            let (dx, dy) = if notches {
+                (dx, dy)
+            } else {
+                self.notched.0 += dx / NOTCH;
+                self.notched.1 += dy / NOTCH;
+                let whole = (self.notched.0.trunc(), self.notched.1.trunc());
+                self.notched = (self.notched.0 - whole.0, self.notched.1 - whole.1);
+                whole
+            };
+            if dx != 0.0 || dy != 0.0 {
+                told.push(turned(dx, dy));
+            }
+            return;
+        }
+        if let Some((id, offset)) = wheel(root, pointer, (dx, dy), notches, now) {
+            let (_, recent) = self.wheeled.get_or_insert_with(|| (id, Vec::new()));
+            recent.retain(|(when, _)| now.saturating_duration_since(*when) <= RECENT);
+            // As a finger moving the other way.
+            recent.push((now, -offset));
+        }
     }
 
     fn let_go_of_pages<M>(&mut self, root: &mut Node<M>, now: Instant) {
@@ -452,6 +482,14 @@ pub(crate) fn middle<M: Clone>(root: &Node<M>, at: (f32, f32)) -> Option<M> {
     })?;
     let (node, _) = find(root, id, Frame::SURFACE)?;
     node.handlers.middle.clone()
+}
+
+fn turned<M>(root: &Node<M>, at: (f32, f32)) -> Option<Rc<dyn Fn(f32, f32) -> M>> {
+    let id = deepest(root, Frame::SURFACE, at, &|node| {
+        node.handlers.wheel.is_some() || matches!(node.shown, Shown::Scroll(_))
+    })?;
+    let (node, _) = find(root, id, Frame::SURFACE)?;
+    node.handlers.wheel.clone()
 }
 
 fn scrollable<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
@@ -851,6 +889,7 @@ mod tests {
         Dragged(Drag),
         Touched(Touch),
         Pointed(Option<(f32, f32)>),
+        Turned(f32, f32),
     }
 
     const FINGER: Finger = Finger::Touch(3);
@@ -926,6 +965,37 @@ mod tests {
             Shown::Scroll(scrolled) => (scrolled.offset, scrolled.glide.is_some()),
             _ => unreachable!("a scroll view"),
         }
+    }
+
+    #[test]
+    fn a_view_taking_the_wheel_is_told_whole_notches_a_touchpad_s_counted_as_far() {
+        let mut surface = Surface::new(row([
+            empty().least(100.0, 100.0).on_wheel(Told::Turned),
+            scroll(Axis::Down, empty().least(100.0, 400.0)),
+        ]));
+        let pointer = |x| Input::Moved {
+            by: Finger::Pointer,
+            x,
+            y: 50.0,
+        };
+        let scrolled = |dy, notches| Input::Scroll {
+            dx: 0.0,
+            dy,
+            notches,
+        };
+        surface.take(&pointer(50.0));
+        assert_eq!(
+            surface.take(&scrolled(-1.0, true)),
+            [Told::Turned(0.0, -1.0)]
+        );
+        assert_eq!(surface.take(&scrolled(10.0, false)), []);
+        assert_eq!(
+            surface.take(&scrolled(25.0, false)),
+            [Told::Turned(0.0, 2.0)]
+        );
+        // A scroll view beside it scrolls as it would anyway.
+        surface.take(&pointer(150.0));
+        assert_eq!(surface.take(&scrolled(1.0, true)), []);
     }
 
     #[test]
