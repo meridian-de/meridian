@@ -59,7 +59,7 @@ const fn defined(program: Program, defines: &'static [&'static str]) -> Program 
     Program { defines, ..program }
 }
 
-const PROGRAMS: [Program; 37] = [
+const PROGRAMS: [Program; 38] = [
     texture("rounded_texture", "rounded_texture.frag"),
     defined(
         texture("rounded_texture_converted", "rounded_texture.frag"),
@@ -86,6 +86,7 @@ const PROGRAMS: [Program; 37] = [
     defined(texture("colr_merge", "colr_merge.frag"), &["CLIPS 4"]),
     texture("masked", "masked.frag"),
     texture("palette", "palette.frag"),
+    texture("blocks", "blocks.frag"),
     texture("halved", "halved.frag"),
     defined(texture("halved_first", "halved.frag"), &["FIRST"]),
     texture("gaussian", "gaussian.frag"),

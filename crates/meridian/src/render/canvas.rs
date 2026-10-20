@@ -31,7 +31,7 @@ use crate::{
     canvas::{Canvas, image_of},
     geometry::{Buffer, Logical, Physical, Point, Rectangle, Scale},
     glass::Contrast,
-    renderer::programs::{box_shadow, masked, palette, symbolic},
+    renderer::programs::{blocks, box_shadow, masked, palette, symbolic},
     scene::{Draw, Element, Id, Input, Sampled},
 };
 
@@ -853,18 +853,24 @@ fn picture(
         transform: crate::geometry::Transform::Normal,
         content: None,
     };
-    let radii = placing.radii(image.radii);
-    let shape = spot.exact(area);
-    let mut element = Element::new(
-        id,
-        geometry,
+    let draw = if image.blocks > 0 {
+        let params = blocks::Params {
+            size: [width as f32, height as f32],
+            origin: [src.loc.x as f32, src.loc.y as f32],
+            block: f32::from(image.blocks),
+        };
+        Draw::effect(&blocks::SHADER, &params, Input::Texture(sampled))
+    } else {
+        let radii = placing.radii(image.radii);
+        let shape = spot.exact(area);
         shaped(
             sampled,
             geometry,
             Some((shape, radii.scaled(spot.scale.x))),
             None,
-        ),
-    );
+        )
+    };
+    let mut element = Element::new(id, geometry, draw);
     element.held = picture.held;
     Some(element)
 }

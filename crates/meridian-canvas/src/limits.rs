@@ -15,6 +15,8 @@ pub const BLUR: f32 = 1.0e3;
 pub const FILTER_FACTOR: f32 = 100.0;
 /// The most frost glass may have.
 pub const FROST: u8 = 6;
+/// The widest an image's blocks may be, in its pixels.
+pub const BLOCKS: u8 = 16;
 /// The largest text, in logical pixels.
 pub const FONT_SIZE: f32 = 4096.0;
 /// The widest stroke, and the largest miter limit.

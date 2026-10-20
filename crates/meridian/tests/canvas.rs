@@ -268,6 +268,7 @@ fn an_image_is_stretched_over_its_rectangle() {
                 image: ImageId(7),
                 source: None,
                 radii: [0.0; 4],
+                blocks: 0,
             }),
         },
         Edit::Root(Some(id(1))),
@@ -277,6 +278,62 @@ fn an_image_is_stretched_over_its_rectangle() {
     assert_eq!(shot.pixel(20, 50), [0, 0xFF, 0]);
     assert_eq!(shot.pixel(180, 50), [0xFF, 0xFF, 0xFF]);
     assert_eq!(shot.pixel(201, 50), BACKGROUND);
+}
+
+#[test]
+fn an_image_in_blocks_shows_each_the_mean_of_its_pixels_from_the_source_s_corner() {
+    let session = Session::start();
+    let mut painted = Painted::at_top_left(session.connect(), (200, 100));
+    // Red and green by turns, two rows of them.
+    let (red, green) = (0xFFFF_0000, 0xFF00_FF00);
+    let _image = painted.image(7, &[red, green, red, green, red, green, red, green], 4);
+    let blocked = |node, x, source| Edit::Node {
+        id: id(node),
+        node: NodeData::Image(Image {
+            rect: rect(x, 0.0, 100.0, 100.0),
+            image: ImageId(7),
+            source: Some(source),
+            radii: [0.0; 4],
+            blocks: 2,
+        }),
+    };
+    painted.edit(&[
+        Edit::Size {
+            width: 200,
+            height: 100,
+        },
+        blocked(1, 0.0, rect(0.0, 0.0, 4.0, 2.0)),
+        // From its second pixel: a block of green and red, then green
+        // alone, the picture ending inside the block.
+        blocked(2, 100.0, rect(1.0, 0.0, 3.0, 2.0)),
+        Edit::Node {
+            id: id(3),
+            node: NodeData::Group(Group::default()),
+        },
+        Edit::Children {
+            group: id(3),
+            children: vec![id(1), id(2)],
+        },
+        Edit::Root(Some(id(3))),
+    ]);
+    session.settle();
+    let shot = session.screenshot();
+    let near = |[r, g, b]: [u8; 3], [er, eg, eb]: [u8; 3]| {
+        r.abs_diff(er) <= 2 && g.abs_diff(eg) <= 2 && b.abs_diff(eb) <= 2
+    };
+    for x in [10, 40, 60, 90] {
+        assert!(
+            near(shot.pixel(x, 50), [128, 128, 0]),
+            "{:?} at {x}",
+            shot.pixel(x, 50)
+        );
+    }
+    assert!(
+        near(shot.pixel(150, 50), [128, 128, 0]),
+        "{:?}",
+        shot.pixel(150, 50)
+    );
+    assert_eq!(shot.pixel(190, 50), [0, 0xFF, 0]);
 }
 
 #[test]
@@ -300,6 +357,7 @@ fn an_image_larger_than_the_gpu_draws_fails_and_the_client_goes_on() {
                 image: ImageId(8),
                 source: None,
                 radii: [0.0; 4],
+                blocks: 0,
             }),
         },
         Edit::Node {
@@ -309,6 +367,7 @@ fn an_image_larger_than_the_gpu_draws_fails_and_the_client_goes_on() {
                 image: ImageId(7),
                 source: None,
                 radii: [0.0; 4],
+                blocks: 0,
             }),
         },
         Edit::Node {

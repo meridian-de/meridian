@@ -121,6 +121,7 @@ fn every_kind() -> Vec<Edit> {
                 height: 64.0,
             }),
             radii: [6.0; 4],
+            blocks: 5,
         }),
         NodeData::Path(Path {
             elements: vec![
@@ -312,6 +313,25 @@ fn values_out_of_their_bounds_are_malformed() {
         let error = decoded(&rectangle_with(index, value)).expect_err(what);
         assert_eq!((error.offset, error.what), (0, what));
     }
+}
+
+#[test]
+fn blocks_wider_than_the_limit_are_malformed() {
+    let image = |blocks| {
+        bytes(&[Edit::Node {
+            id: id(1),
+            node: NodeData::Image(Image {
+                rect: RECT,
+                image: ImageId(1),
+                source: None,
+                radii: [0.0; 4],
+                blocks,
+            }),
+        }])
+    };
+    assert!(decoded(&image(limits::BLOCKS)).is_ok());
+    let error = decoded(&image(limits::BLOCKS + 1)).expect_err("too wide");
+    assert_eq!(error.what, "blocks are too wide");
 }
 
 #[test]

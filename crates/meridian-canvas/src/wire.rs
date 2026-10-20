@@ -287,6 +287,7 @@ impl Writer<'_> {
                     self.rect(source);
                 }
                 self.four(image.radii);
+                self.u8(image.blocks);
             }
             NodeData::Spinner(spinner) => {
                 self.u8(SPINNER);
@@ -506,6 +507,14 @@ impl Reader<'_, '_> {
         })
     }
 
+    fn blocks(&mut self) -> Read<u8> {
+        let blocks = self.u8()?;
+        if blocks > limits::BLOCKS {
+            return Err("blocks are too wide");
+        }
+        Ok(blocks)
+    }
+
     fn radii(&mut self) -> Read<Radii> {
         Ok([
             self.length()?,
@@ -598,6 +607,7 @@ impl Reader<'_, '_> {
                         None
                     },
                     radii: self.radii()?,
+                    blocks: self.blocks()?,
                 }),
             },
             PATH => Edit::Node {

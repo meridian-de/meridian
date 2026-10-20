@@ -61,7 +61,7 @@
 //! | 19 | glass | id, rectangle, radii, opacity, contrast `u8`, frost `u8` |
 //! | 20 | text | id, x, y, font `u32`, size, color, list of glyphs (id `u32`, x, y) |
 //! | 21 | icon | id, rectangle, a count of names, each a string, four colors |
-//! | 22 | image | id, rectangle, image `u32`, source rectangle option, radii |
+//! | 22 | image | id, rectangle, image `u32`, source rectangle option, radii, blocks `u8` |
 //! | 23 | path | id, list of elements, paint |
 //! | 24 | spinner | id, rectangle, color |
 //!
@@ -334,13 +334,16 @@ pub struct Spinner {
 }
 
 /// An image stretched over its rectangle, the part of it given by the
-/// source in its pixels, or all of it.
+/// source in its pixels, or all of it. With blocks, it is drawn in squares
+/// that many of its pixels a side from the source's top left, each the
+/// mean of the pixels in it, which makes what it shows unreadable.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Image {
     pub rect: Rect,
     pub image: ImageId,
     pub source: Option<Rect>,
     pub radii: Radii,
+    pub blocks: u8,
 }
 
 #[derive(Debug, Clone, PartialEq)]

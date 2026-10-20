@@ -654,6 +654,7 @@ impl Drawing<'_> {
                     image,
                     source: Some(covered(size, place)),
                     radii: node.look.radii,
+                    blocks: 0,
                 })
             })
             .into_iter()

@@ -441,6 +441,7 @@ fn shapes() -> Vec<(u32, NodeData)> {
                 image: ImageId(1),
                 source: None,
                 radii: [0.0; 4],
+                blocks: 0,
             }),
         ),
         (
