@@ -4,8 +4,9 @@ A complete Wayland desktop for Linux, written in Rust: a compositor of its own,
 drawing with Vulkan, and every program a session needs around it, from the
 login screen to the panel, the dock, the lock screen, the keyring and the
 settings app, with its own portal backend for screenshots, screen sharing and
-remote desktop. The shell is GTK 4 and libadwaita; X11 apps run through
-Xwayland, which the compositor starts and manages itself.
+remote desktop. The shell, the settings app and the rest are drawn by
+Meridian's own toolkit, through the compositor; X11 apps run through Xwayland,
+which the compositor starts and manages itself.
 
 ## Why another desktop
 
@@ -123,10 +124,10 @@ cursor theme.
 
 ## Building
 
-You need Rust 1.92 or newer, [`just`](https://github.com/casey/just),
-`blueprint-compiler`, gettext and clang, with the development packages for
-GTK 4.22, libadwaita 1.9, gtk4-layer-shell, libinput, libseat, libdrm, GBM,
-libdisplay-info, PipeWire, Opus, PAM, libudev, Wayland and xkbcommon.
+You need Rust 1.92 or newer, [`just`](https://github.com/casey/just), gettext
+and clang, with the development packages for GLib 2.80, libinput, libseat,
+libdrm, GBM, libdisplay-info, PipeWire, Opus, PAM, libudev, Wayland and
+xkbcommon.
 
     just build
     sudo just install

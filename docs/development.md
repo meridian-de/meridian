@@ -21,7 +21,7 @@ which is what the tests use.
 
 ## Checks
 
-    just check               # formatting, clippy -D warnings, Blueprint, schemas, desktop entry, catalogues
+    just check               # formatting, clippy -D warnings, schemas, desktop entry, catalogues
     just test                # every crate's tests
     just deny                # advisories, licences and sources of the dependencies
 
@@ -64,8 +64,8 @@ reorder them:
 
     gettext_f("Quit {app}", &[("app", &name)])
 
-`just pot` regenerates `po/meridian.pot` from the Rust sources, the Blueprint
-files, the desktop entries and the schemas. `just po` brings every catalogue up
+`just pot` regenerates `po/meridian.pot` from the Rust sources, the desktop
+entries and the schemas. `just po` brings every catalogue up
 to date with it. A new language is a line in `po/LINGUAS` and its `<lang>.po`.
 
 The compositor and its command line stay untranslated: they draw no translated

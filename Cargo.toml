@@ -10,7 +10,6 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/sachesi/meridian"
 
 [workspace.dependencies]
-adw = { package = "libadwaita", version = "0.9" }
 ash = "0.38"
 bitflags = "2.13"
 chrono = { version = "0.4", default-features = false }
@@ -19,14 +18,11 @@ drm-ffi = "0.9"
 emojis = "0.9"
 futures-util = { version = "0.3", default-features = false }
 gbm = { version = "0.18", default-features = false, features = ["drm-support"] }
-gdk-wayland = { package = "gdk4-wayland", version = "0.11" }
 gio = "0.22"
 gio-unix = "0.22"
 glib = "0.22"
 glib-unix = "0.22"
 glycin = "3.1"
-gtk = { package = "gtk4", version = "0.11" }
-gtk4-layer-shell = "0.8"
 hound = "3.5"
 icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
 lewton = "0.10"
@@ -41,7 +37,6 @@ meridian-displays = { path = "crates/meridian-displays" }
 meridian-emoji = { path = "crates/meridian-emoji" }
 meridian-dmem = { path = "crates/meridian-dmem" }
 meridian-face = { path = "crates/meridian-face" }
-meridian-glass = { path = "crates/meridian-glass" }
 meridian-glsl = { path = "crates/meridian-glsl" }
 meridian-i18n = { path = "crates/meridian-i18n" }
 meridian-icons = { path = "crates/meridian-icons" }

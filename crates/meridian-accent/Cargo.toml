@@ -11,12 +11,9 @@ publish = false
 [features]
 # The accent as the session's settings hold it.
 gio = ["dep:gio"]
-# A display's styles following it.
-gtk = ["gio", "dep:gtk"]
 
 [dependencies]
 gio = { workspace = true, optional = true }
-gtk = { workspace = true, optional = true, features = ["v4_12"] }
 
 [lints]
 workspace = true

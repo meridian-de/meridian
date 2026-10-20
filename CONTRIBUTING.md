@@ -23,7 +23,7 @@ Before a change goes in:
                                   `meridian` command that talks to a running one
     crates/meridian-shell/        the top bar, dock, control center, app grid, search and
                                   pickers, as layer-shell surfaces
-    crates/meridian-settings/     the settings app; its interface is in ui/*.blp
+    crates/meridian-settings/     the settings app
     crates/meridian-lock/         the lock screen
     crates/meridian-greeter/      the login screen mdm shows
     crates/meridian-face/         what the lock and login screens show alike
@@ -34,7 +34,6 @@ Before a change goes in:
     crates/meridian-dmem/         keeps the focused app's video memory in place
     crates/meridian-displays/     the display layout, shared by the compositor and settings
     crates/meridian-accent/       the accent colour, resolved alike by every part
-    crates/meridian-glass/        glass panes for GTK windows
     crates/meridian-media/        what MPRIS players play
     crates/meridian-motion/       the springs animations run on
     crates/meridian-i18n/         the gettext catalogue and gettext_f/ngettext_f
@@ -46,7 +45,7 @@ Before a change goes in:
 ## Running
 
     just run                 # the compositor's debug build, in a window of this session
-    just check               # fmt, clippy -D warnings, Blueprint, schemas, desktop entry, catalogues
+    just check               # fmt, clippy -D warnings, schemas, desktop entry, catalogues
     just test                # every crate's tests
     just deny                # advisories, licences and sources of the dependencies
 

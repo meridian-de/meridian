@@ -1,6 +1,0 @@
-/* Asked for less motion, what is refused does not shake. */
-@media (prefers-reduced-motion: reduce) {
-    .shakes.refused {
-        animation: none;
-    }
-}

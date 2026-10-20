@@ -48,7 +48,7 @@ const LASTING: Duration = Duration::from_secs(10);
 /// How long the login screen takes to fade to black once told a session
 /// started, on the spring its style has it on, before the session is
 /// shown.
-const FADING: Duration = Duration::from_millis(Spring::SMOOTH.css_millis());
+const FADING: Duration = Duration::from_millis(Spring::SMOOTH.settled_millis());
 
 #[derive(Debug, thiserror::Error)]
 enum ManageError {

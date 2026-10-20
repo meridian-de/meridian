@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
   # Weekly, for advisories published since the last push, and against Rawhide, for what
-  # the next Fedora's GTK, libadwaita and toolchain will break.
+  # the next Fedora's libraries and toolchain will break.
   schedule:
     - cron: "17 5 * * 1"
   workflow_dispatch:
@@ -32,10 +32,10 @@ jobs:
       - name: Install the build dependencies
         run: >
           dnf install -y --setopt=install_weak_deps=False
-          git-core rust cargo rustfmt clippy just blueprint-compiler clang-devel
-          gtk4-devel libadwaita-devel gtk4-layer-shell-devel glib2-devel
+          git-core rust cargo rustfmt clippy just clang-devel glib2-devel
           libinput-devel libseat-devel libdrm-devel mesa-libgbm-devel libdisplay-info-devel
           pipewire-devel pam-devel systemd-devel wayland-devel libxkbcommon-devel
+          cmake fontconfig-devel glslang lcms2-devel libseccomp-devel spirv-tools
           desktop-file-utils gettext
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,10 +51,10 @@ jobs:
       - name: Install the build dependencies
         run: >
           dnf install -y --setopt=install_weak_deps=False
-          git-core gcc rustup blueprint-compiler clang-devel
-          gtk4-devel libadwaita-devel gtk4-layer-shell-devel glib2-devel
+          git-core gcc rustup clang-devel glib2-devel
           libinput-devel libseat-devel libdrm-devel mesa-libgbm-devel libdisplay-info-devel
           pipewire-devel pam-devel systemd-devel wayland-devel libxkbcommon-devel
+          cmake fontconfig-devel glslang lcms2-devel libseccomp-devel spirv-tools
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

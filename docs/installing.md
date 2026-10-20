@@ -7,15 +7,14 @@ releases or packages yet.
 
 - Rust 1.92 or newer, with Cargo
 - [`just`](https://github.com/casey/just)
-- `blueprint-compiler`, for the Settings app's interface
 - gettext (`msgfmt`, `xgettext`), for the translations and desktop entries
 - clang, for the bindings some crates generate
-- the development packages of GTK 4.22, libadwaita 1.9, gtk4-layer-shell,
-  libinput, libseat, libdrm, GBM, libdisplay-info, PipeWire, Opus, PAM,
-  systemd's libudev, Wayland and xkbcommon
+- the development packages of GLib 2.80, libinput, libseat, libdrm, GBM,
+  libdisplay-info, PipeWire, Opus, PAM, systemd's libudev, Wayland and
+  xkbcommon
 
 On Fedora these come from `dnf`; package names follow the libraries above
-(`gtk4-devel`, `libadwaita-devel`, `libinput-devel` and so on).
+(`glib2-devel`, `libinput-devel` and so on).
 
 At run time a few more things are used when they are there:
 

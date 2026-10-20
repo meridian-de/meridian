@@ -8,12 +8,5 @@ description = "The springs everything in Meridian moves on"
 repository.workspace = true
 publish = false
 
-[features]
-# What moves in a GTK program, at the session's pace.
-gtk = ["dep:gtk"]
-
-[dependencies]
-gtk = { workspace = true, optional = true, features = ["v4_22"] }
-
 [lints]
 workspace = true
