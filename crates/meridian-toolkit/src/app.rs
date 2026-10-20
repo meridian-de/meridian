@@ -576,6 +576,30 @@ fn sized<M>(
     sized
 }
 
+fn placement<M>(
+    popover: &mut Popover<M>,
+    anchor: Bounds,
+    typesetter: &mut Typesetter,
+) -> Placement {
+    let width = whole(popover.root.measure(Axis::Across, None, typesetter).1);
+    let height = popover
+        .root
+        .measure(Axis::Down, Some(width as f32), typesetter)
+        .1;
+    let (dx, dy) = popover.options.offset;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "offsets on a surface are well within i32"
+    )]
+    let offset = (dx.round() as i32, dy.round() as i32);
+    Placement {
+        anchor,
+        size: (width, whole(height)),
+        side: popover.side,
+        align: popover.options.align,
+        offset,
+    }
+}
 fn whole(size: f32) -> u32 {
     // Never 0, which asks to be stretched between edges it is not
     // anchored to.
@@ -870,18 +894,7 @@ impl Drawn {
             let Some(popover) = popover(root, anchor) else {
                 continue;
             };
-            let width = whole(popover.root.measure(Axis::Across, None, typesetter).1);
-            let height = popover
-                .root
-                .measure(Axis::Down, Some(width as f32), typesetter)
-                .1;
-            let (dx, dy) = popover.options.offset;
-            let placement = Placement {
-                anchor: rect,
-                size: (width, whole(height)),
-                side: popover.side,
-                offset: (dx.round() as i32, dy.round() as i32),
-            };
+            let placement = placement(popover, rect, typesetter);
             let passive = popover.options.passive;
             let at = self.popups.iter().position(|popup| popup.anchor == anchor);
             let popup = if let Some(at) = at {

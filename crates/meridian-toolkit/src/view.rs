@@ -397,6 +397,7 @@ pub struct Placed {
 
 pub(crate) struct PopoverOptions<M> {
     pub(crate) offset: (f32, f32),
+    pub(crate) align: Align,
     pub(crate) passive: bool,
     pub(crate) placed: Option<Rc<dyn Fn(Placed) -> M>>,
     pub(crate) dismissed: Option<M>,
@@ -406,6 +407,7 @@ impl<M> Default for PopoverOptions<M> {
     fn default() -> Self {
         Self {
             offset: (0.0, 0.0),
+            align: Align::Center,
             passive: false,
             placed: None,
             dismissed: None,
@@ -797,6 +799,14 @@ impl<M> View<M> {
     #[must_use]
     pub fn popover_offset(mut self, x: f32, y: f32) -> Self {
         self.popover_options.offset = (x, y);
+        self
+    }
+
+    /// Lines its popover up with the start or the end of its side, going
+    /// on past it, in place of the middle.
+    #[must_use]
+    pub fn popover_align(mut self, align: Align) -> Self {
+        self.popover_options.align = align;
         self
     }
 

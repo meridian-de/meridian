@@ -31,7 +31,7 @@ use crate::{
     lock::SessionLock,
     protocol::meridian_canvas_v1::{self, MeridianCanvasV1},
     seat::Input,
-    view::Side,
+    view::{Align, Side},
 };
 
 /// The most bytes of edits one request carries, inside Wayland's 4 KiB a
@@ -339,6 +339,7 @@ pub(crate) struct Placement {
     pub(crate) anchor: Bounds,
     pub(crate) size: (u32, u32),
     pub(crate) side: Side,
+    pub(crate) align: Align,
     pub(crate) offset: (i32, i32),
 }
 
@@ -472,11 +473,32 @@ fn positioner(display: &Display, placement: Placement) -> XdgPositioner {
             ConstraintAdjustment::FlipX | ConstraintAdjustment::SlideY,
         ),
     };
+    let (anchor, gravity) = aligned(anchor, gravity, placement.align);
     positioner.set_anchor(anchor);
     positioner.set_gravity(gravity);
     positioner.set_offset(placement.offset.0, placement.offset.1);
     positioner.set_constraint_adjustment(adjustment);
     positioner
+}
+
+fn aligned(
+    anchor: positioner::Anchor,
+    gravity: positioner::Gravity,
+    align: Align,
+) -> (positioner::Anchor, positioner::Gravity) {
+    use positioner::{Anchor as A, Gravity as G};
+    match (anchor, align) {
+        (A::Top, Align::Start) => (A::TopLeft, G::TopRight),
+        (A::Top, Align::End) => (A::TopRight, G::TopLeft),
+        (A::Bottom, Align::Start) => (A::BottomLeft, G::BottomRight),
+        (A::Bottom, Align::End) => (A::BottomRight, G::BottomLeft),
+        (A::Left, Align::Start) => (A::TopLeft, G::BottomLeft),
+        (A::Left, Align::End) => (A::BottomLeft, G::TopLeft),
+        (A::Right, Align::Start) => (A::TopRight, G::BottomRight),
+        (A::Right, Align::End) => (A::BottomRight, G::TopRight),
+        // The middle, or a corner already.
+        _ => (anchor, gravity),
+    }
 }
 
 impl Dispatch<XdgSurface, Shared> for Heard {
