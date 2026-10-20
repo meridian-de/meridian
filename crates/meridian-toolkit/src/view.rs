@@ -212,6 +212,7 @@ pub(crate) struct Look {
     pub(crate) scale: f32,
     pub(crate) spring: Option<Spring>,
     pub(crate) refusals: u32,
+    pub(crate) arrival: Option<(Point, Key)>,
 }
 
 impl Default for Look {
@@ -237,6 +238,7 @@ impl Default for Look {
             scale: 1.0,
             spring: None,
             refusals: 0,
+            arrival: None,
         }
     }
 }
@@ -1306,6 +1308,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn refused(mut self, refusals: u32) -> Self {
         self.look.refusals = refusals;
+        self
+    }
+
+    /// Has it come from `x` and `y` away from where it is drawn each time
+    /// `arrival` is another, there at once and gliding to its place on its
+    /// spring: what is let go of somewhere going into its place from there.
+    #[must_use]
+    pub fn arrives_from(mut self, x: f32, y: f32, arrival: impl Hash) -> Self {
+        self.look.arrival = Some((Point { x, y }, Key::of(arrival)));
         self
     }
 

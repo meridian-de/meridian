@@ -205,6 +205,20 @@ impl Drawing<'_> {
         true
     }
 
+    fn arrive(&mut self, slot: &mut Slot, group: &NodeData, from: Point, spring: Option<Spring>) {
+        let Some(target) = group.channel(Channel::Translation) else {
+            return;
+        };
+        let mut away = group.clone();
+        away.set_channel(
+            Channel::Translation,
+            [target[0] + from.x, target[1] + from.y, 0.0, 0.0],
+        );
+        self.send(slot, away);
+        let spring = spring.unwrap_or(Spring::SWIFT);
+        self.animate(slot, Channel::Translation, target, curve(spring), 0);
+    }
+
     fn shake(&mut self, slot: &mut Slot, target: [f32; 4]) {
         let Some((id, sent)) = slot.as_mut() else {
             return;
@@ -351,6 +365,11 @@ impl Drawing<'_> {
             self.shake(&mut node.sent.group, target);
         }
         node.sent.refusals = look.refusals;
+        if let Some((from, arrival)) = look.arrival
+            && node.sent.arrival.replace(arrival) != Some(arrival)
+        {
+            self.arrive(&mut node.sent.group, &group, from, spring);
+        }
         let group = self.send_moving(&mut node.sent.group, group, spring);
         let mut children = Vec::new();
         self.own(node, &mut children);
@@ -1377,6 +1396,42 @@ mod tests {
                 .all(|animation| animation.channel == Channel::Opacity),
             "{faded:?}"
         );
+    }
+
+    #[test]
+    fn a_view_arrives_from_a_point_each_time_its_arrival_changes() {
+        let tile = |arrival| {
+            empty()
+                .least(10.0, 10.0)
+                .offset(3.0, 4.0)
+                .animate(Spring::SWIFT)
+                .arrives_from(40.0, -20.0, arrival)
+        };
+        let moved_from = |edits: &[Edit], node| {
+            edits.iter().find_map(|edit| match edit {
+                Edit::Node {
+                    id,
+                    node: NodeData::Group(group),
+                } if *id == node => Some((group.translation.x, group.translation.y)),
+                _ => None,
+            })
+        };
+        let gliding = |edits: &[Edit]| {
+            animations(edits)
+                .iter()
+                .filter(|animation| animation.channel == Channel::Translation)
+                .map(|animation| animation.target)
+                .collect::<Vec<_>>()
+        };
+        let mut canvas = Canvas::new(tile(1));
+        let edits = canvas.draw(None);
+        let group = group_of(&canvas.root);
+        assert_eq!(moved_from(&edits, group), Some((43.0, -16.0)));
+        assert_eq!(gliding(&edits), [[3.0, 4.0, 0.0, 0.0]]);
+        assert_eq!(canvas.draw(Some(tile(1))), []);
+        let edits = canvas.draw(Some(tile(2)));
+        assert_eq!(moved_from(&edits, group), Some((43.0, -16.0)));
+        assert_eq!(gliding(&edits), [[3.0, 4.0, 0.0, 0.0]]);
     }
 
     #[test]
