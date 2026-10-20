@@ -7,15 +7,18 @@
     reason = "wayland-scanner's code needs the interfaces in scope, where an expect is never fulfilled"
 )]
 
-use std::{io::Write, os::fd::AsFd};
+use std::{
+    io::Write,
+    os::{fd::AsFd, unix::fs::FileExt},
+};
 
 use meridian_canvas::Edit;
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
-        wl_buffer::WlBuffer, wl_compositor::WlCompositor, wl_registry, wl_shm, wl_shm::WlShm,
-        wl_shm_pool::WlShmPool, wl_surface::WlSurface,
+        wl_buffer::WlBuffer, wl_compositor::WlCompositor, wl_output::WlOutput, wl_registry, wl_shm,
+        wl_shm::WlShm, wl_shm_pool::WlShmPool, wl_surface::WlSurface,
     },
 };
 use wayland_protocols_wlr::layer_shell::v1::client::{
@@ -36,6 +39,7 @@ pub mod protocol {
 }
 
 use protocol::{
+    meridian_canvas_copy_v1::{self, MeridianCanvasCopyV1},
     meridian_canvas_font_v1::{self, MeridianCanvasFontV1},
     meridian_canvas_image_v1::{self, MeridianCanvasImageV1},
     meridian_canvas_manager_v1::MeridianCanvasManagerV1,
@@ -54,6 +58,9 @@ pub struct Told {
     pub settled: Vec<u32>,
     /// Why each font or image that failed did.
     pub failed: Vec<String>,
+    /// The sizes of the images of outputs made.
+    pub ready: Vec<(u32, u32)>,
+    copied: Option<Result<(), String>>,
 }
 
 pub struct Painted {
@@ -65,6 +72,7 @@ pub struct Painted {
     manager: MeridianCanvasManagerV1,
     shm: WlShm,
     layer: ZwlrLayerSurfaceV1,
+    output: WlOutput,
 }
 
 impl Painted {
@@ -77,9 +85,10 @@ impl Painted {
         let compositor: WlCompositor = globals.bind(&handle, 4..=6, ()).expect("wl_compositor");
         let shell: ZwlrLayerShellV1 = globals.bind(&handle, 1..=4, ()).expect("layer shell");
         let manager: MeridianCanvasManagerV1 = globals
-            .bind(&handle, 1..=1, ())
+            .bind(&handle, 1..=2, ())
             .expect("meridian_canvas_manager_v1");
         let shm: WlShm = globals.bind(&handle, 1..=1, ()).expect("wl_shm");
+        let output: WlOutput = globals.bind(&handle, 1..=4, ()).expect("an output");
         let surface = compositor.create_surface(&handle, ());
         let layer = shell.get_layer_surface(
             &surface,
@@ -102,6 +111,7 @@ impl Painted {
             manager,
             shm,
             layer,
+            output,
         };
         while painted.told.configured.is_none() {
             painted.roundtrip();
@@ -149,6 +159,69 @@ impl Painted {
         let image = self.manager.create_image(handle, &buffer, &handle_q, ());
         self.roundtrip();
         image
+    }
+
+    /// An image of what the first output shows, with the pointer when
+    /// `cursor`, made under `handle`, once it is: its size.
+    pub fn picture_output(
+        &mut self,
+        handle: u32,
+        cursor: bool,
+    ) -> (MeridianCanvasImageV1, (u32, u32)) {
+        let image = self.manager.capture_output(
+            handle,
+            &self.output,
+            u32::from(cursor),
+            &self.queue.handle(),
+            (),
+        );
+        let before = self.told.ready.len();
+        while self.told.ready.len() == before && self.told.failed.is_empty() {
+            self.queue
+                .blocking_dispatch(&mut self.told)
+                .expect("the compositor answers");
+        }
+        let size = *self.told.ready.last().expect("the image made");
+        (image, size)
+    }
+
+    /// The canvas drawn at `scale`, in 120ths, into a buffer `size` large
+    /// whose top left is at `at` of it: its argb8888 pixels, or why there
+    /// are none.
+    pub fn copy(
+        &mut self,
+        at: (i32, i32),
+        scale: u32,
+        size: (u32, u32),
+    ) -> Result<Vec<u32>, String> {
+        let (width, height) = size;
+        let bytes = width * height * 4;
+        let file = tempfile::tempfile().expect("a file for the copy");
+        file.set_len(u64::from(bytes)).expect("room for the copy");
+        let handle = self.queue.handle();
+        let pool: WlShmPool = self
+            .shm
+            .create_pool(file.as_fd(), bytes.cast_signed(), &handle, ());
+        let (w, h) = (width.cast_signed(), height.cast_signed());
+        let buffer: WlBuffer =
+            pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &handle, ());
+        pool.destroy();
+        let copy = self.canvas.copy(&buffer, at.0, at.1, scale, &handle, ());
+        self.told.copied = None;
+        while self.told.copied.is_none() {
+            self.queue
+                .blocking_dispatch(&mut self.told)
+                .expect("the compositor answers");
+        }
+        copy.destroy();
+        buffer.destroy();
+        self.told.copied.take().expect("told")?;
+        let mut read = vec![0; bytes as usize];
+        file.read_exact_at(&mut read, 0).expect("the copy read");
+        Ok(read
+            .chunks_exact(4)
+            .map(|pixel| u32::from_le_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]))
+            .collect())
     }
 
     /// A font made from `path`, under `handle`, at `coords`, normalized as
@@ -287,8 +360,28 @@ impl Dispatch<MeridianCanvasImageV1, ()> for Told {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let meridian_canvas_image_v1::Event::Failed { reason } = event;
-        told.failed.push(reason);
+        match event {
+            meridian_canvas_image_v1::Event::Failed { reason } => told.failed.push(reason),
+            meridian_canvas_image_v1::Event::Ready { width, height } => {
+                told.ready.push((width, height));
+            }
+        }
+    }
+}
+
+impl Dispatch<MeridianCanvasCopyV1, ()> for Told {
+    fn event(
+        told: &mut Self,
+        _: &MeridianCanvasCopyV1,
+        event: meridian_canvas_copy_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        told.copied = Some(match event {
+            meridian_canvas_copy_v1::Event::Done => Ok(()),
+            meridian_canvas_copy_v1::Event::Failed { reason } => Err(reason),
+        });
     }
 }
 
@@ -314,6 +407,7 @@ quiet!(
     WlShm,
     WlShmPool,
     WlBuffer,
+    WlOutput,
     ZwlrLayerShellV1,
     MeridianCanvasManagerV1
 );

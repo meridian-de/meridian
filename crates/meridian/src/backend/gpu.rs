@@ -67,6 +67,9 @@ pub enum CaptureInto {
     },
     /// The whole output, drawn into a client's buffer.
     Buffer(BufferCopy),
+    /// The whole output upright, drawn into a texture of its own handed to
+    /// `done`, or why there is none.
+    Texture(Box<dyn FnOnce(Result<Texture, &'static str>)>),
 }
 
 impl Capture {
@@ -75,6 +78,7 @@ impl Capture {
         match self.into {
             CaptureInto::Memory { done, .. } => done(Err(why)),
             CaptureInto::Buffer(copy) => (copy.done)(Err(why)),
+            CaptureInto::Texture(done) => done(Err(why)),
         }
     }
 }
@@ -682,6 +686,17 @@ impl Gpu {
         region: Rectangle<i32, Physical>,
         upright: bool,
     ) -> Option<Image> {
+        let texture = self.output_picture(output, clear, elements, upright)?;
+        renderer::read(&mut self.renderer, &texture, region).ok()
+    }
+
+    fn output_picture(
+        &mut self,
+        output: &Output,
+        clear: [f32; 4],
+        elements: Vec<OutputElement>,
+        upright: bool,
+    ) -> Option<Texture> {
         let transform = output.current_transform();
         let shown = transform.transform_size(output.current_mode()?.size);
         let (size, transform) = if upright {
@@ -699,7 +714,7 @@ impl Gpu {
             clear,
         )
         .ok()?;
-        renderer::read(&mut self.renderer, &texture, region).ok()
+        Some(texture)
     }
 
     /// Hands each picture of `output` waiting for a frame what `painted`
@@ -749,6 +764,10 @@ impl Gpu {
                 CaptureInto::Memory { region, done } => done(
                     self.output_image(output, clear, elements, region, capture.as_shown)
                         .ok_or("the frame could not be read back"),
+                ),
+                CaptureInto::Texture(done) => done(
+                    self.output_picture(output, clear, elements, true)
+                        .ok_or("the output could not be pictured"),
                 ),
                 CaptureInto::Buffer(copy) => {
                     // Drawn as the output shows it at `now`.

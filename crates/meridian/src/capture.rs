@@ -332,7 +332,7 @@ fn monotonic(at: Instant) -> Duration {
     }
 }
 
-fn when_reached(
+pub(crate) fn when_reached(
     end: Option<Ended>,
     handle: &LoopHandle<'static, State>,
     then: impl FnOnce() + 'static,

@@ -4,7 +4,13 @@
 //! the commit is; the renderer draws the tree as the commit left it, with
 //! the animations started on it where they have got to.
 
-use std::{cell::RefCell, collections::HashMap, path::PathBuf, sync::Arc, time::Instant};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Instant,
+};
 
 use meridian_canvas::{
     Animation, Channel, Curve, Decoder, Edit, Effect, FontId, ImageId, Motion, NodeData, NodeId,
@@ -14,10 +20,11 @@ use meridian_vulkan::{Texture, VulkanError};
 use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource,
     backend::ClientId,
-    protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
+    protocol::{wl_buffer::WlBuffer, wl_output::WlOutput, wl_surface::WlSurface},
 };
 
 use crate::{
+    backend::{Capture, CaptureInto, Seen},
     compositor::{
         BufferAssignment, Cacheable, SurfaceAttributes, SurfaceData, add_pre_commit_hook,
         with_states,
@@ -25,8 +32,10 @@ use crate::{
     dispatch::{Binds, Requests},
     extension::{attach, attached},
     fonts::{Asked, Face},
-    geometry::{Logical, Size},
+    geometry::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
+    outputs::Output,
     protocols::canvas::{
+        meridian_canvas_copy_v1::{self, MeridianCanvasCopyV1},
         meridian_canvas_font_v1::{self, MeridianCanvasFontV1},
         meridian_canvas_image_v1::{self, MeridianCanvasImageV1},
         meridian_canvas_manager_v1::{self, MeridianCanvasManagerV1},
@@ -39,7 +48,7 @@ use crate::{
     user_data::ThreadBound,
 };
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, MeridianCanvasManagerV1, _>(VERSION, ManagerGlobal);
@@ -123,6 +132,13 @@ impl std::fmt::Debug for Shared {
 pub struct Resources {
     fonts: HashMap<u32, Option<Arc<Face>>>,
     images: HashMap<u32, Image>,
+    capturing: HashSet<u32>,
+}
+
+impl Resources {
+    fn image_handle_used(&self, handle: u32) -> bool {
+        self.images.contains_key(&handle) || self.capturing.contains(&handle)
+    }
 }
 
 impl Resources {
@@ -535,25 +551,21 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
                 self.open_font(state, &object, handle, asked);
             }
             meridian_canvas_manager_v1::Request::CreateImage { id, handle, buffer } => {
-                let mut resources = self.0.get().borrow_mut();
-                if resources.images.contains_key(&handle) {
+                self.create_image(state, resource, (id, handle), &buffer, data_init);
+            }
+            meridian_canvas_manager_v1::Request::CaptureOutput {
+                id,
+                handle,
+                output,
+                paint_cursors,
+            } => {
+                if self.0.get().borrow().image_handle_used(handle) {
                     resource.post_error(
                         meridian_canvas_manager_v1::Error::HandleInUse,
                         format!("image {handle} exists"),
                     );
                     return;
                 }
-                let image = match picture(state, &buffer) {
-                    Ok(Some(image)) => Ok(image),
-                    Ok(None) => {
-                        resource.post_error(
-                            meridian_canvas_manager_v1::Error::InvalidBuffer,
-                            "the buffer cannot be read as a picture",
-                        );
-                        return;
-                    }
-                    Err(error) => Err(error),
-                };
                 let object = data_init.init(
                     id,
                     ImageObject {
@@ -561,12 +573,7 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
                         resources: Arc::clone(&self.0),
                     },
                 );
-                match image {
-                    Ok(image) => {
-                        resources.images.insert(handle, image);
-                    }
-                    Err(error) => object.failed(error.to_string()),
-                }
+                self.picture_output(state, object, handle, &output, paint_cursors != 0);
             }
             meridian_canvas_manager_v1::Request::Destroy => {}
         }
@@ -574,6 +581,93 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
 }
 
 impl Manager {
+    fn create_image(
+        &self,
+        state: &mut State,
+        resource: &MeridianCanvasManagerV1,
+        (id, handle): (New<MeridianCanvasImageV1>, u32),
+        buffer: &WlBuffer,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        if self.0.get().borrow().image_handle_used(handle) {
+            resource.post_error(
+                meridian_canvas_manager_v1::Error::HandleInUse,
+                format!("image {handle} exists"),
+            );
+            return;
+        }
+        let image = match picture(state, buffer) {
+            Ok(Some(image)) => Ok(image),
+            Ok(None) => {
+                resource.post_error(
+                    meridian_canvas_manager_v1::Error::InvalidBuffer,
+                    "the buffer cannot be read as a picture",
+                );
+                return;
+            }
+            Err(error) => Err(error),
+        };
+        let object = data_init.init(
+            id,
+            ImageObject {
+                handle,
+                resources: Arc::clone(&self.0),
+            },
+        );
+        match image {
+            Ok(image) => {
+                self.0.get().borrow_mut().images.insert(handle, image);
+            }
+            Err(error) => object.failed(error.to_string()),
+        }
+    }
+
+    fn picture_output(
+        &self,
+        state: &mut State,
+        object: MeridianCanvasImageV1,
+        handle: u32,
+        output: &WlOutput,
+        cursor: bool,
+    ) {
+        let Some(output) = Output::from_resource(output)
+            .filter(|output| state.lit(output) && state.backend.showing())
+        else {
+            object.failed("the output shows nothing".to_owned());
+            return;
+        };
+        self.0.get().borrow_mut().capturing.insert(handle);
+        let resources = Arc::clone(&self.0);
+        let made = Box::new(move |made: Result<Texture, &'static str>| {
+            let mut kept = resources.get().borrow_mut();
+            if !kept.capturing.remove(&handle) || !object.is_alive() {
+                return;
+            }
+            match made {
+                Ok(texture) => {
+                    let (width, height) = texture.size();
+                    kept.images.insert(
+                        handle,
+                        Image {
+                            texture,
+                            held: None,
+                        },
+                    );
+                    object.ready(width, height);
+                }
+                Err(why) => object.failed(why.to_owned()),
+            }
+        });
+        state.capture_output(
+            &output,
+            Capture {
+                cursor,
+                as_shown: false,
+                into: CaptureInto::Texture(made),
+            },
+        );
+    }
+
     /// Gives font `handle` the face asked for: at once when it is open,
     /// once read otherwise, or tells why it cannot be read.
     fn open_font(
@@ -664,14 +758,39 @@ struct Object(WlSurface);
 impl Requests<MeridianCanvasV1> for Object {
     fn request(
         &self,
-        _state: &mut State,
+        state: &mut State,
         _client: &Client,
         resource: &MeridianCanvasV1,
         request: meridian_canvas_v1::Request,
         _display: &DisplayHandle,
-        _data_init: &mut DataInit<'_, State>,
+        data_init: &mut DataInit<'_, State>,
     ) {
         match request {
+            meridian_canvas_v1::Request::Copy {
+                id,
+                buffer,
+                x,
+                y,
+                scale,
+            } => {
+                let copy = data_init.init(id, CopyObject);
+                if scale == 0 {
+                    resource.post_error(meridian_canvas_v1::Error::InvalidScale, "a scale of 0");
+                    return;
+                }
+                let size = crate::shm::buffer_of(&buffer)
+                    .map(crate::shm::ShmBuffer::size)
+                    .or_else(|| crate::dmabuf::dmabuf_of(&buffer).map(crate::dmabuf::Dmabuf::size));
+                let Some(size) = size.filter(|size| size.w > 0 && size.h > 0) else {
+                    resource.post_error(
+                        meridian_canvas_v1::Error::InvalidBuffer,
+                        "the buffer is neither in shared memory nor on the GPU",
+                    );
+                    return;
+                };
+                let size = Size::<i32, Physical>::from((size.w, size.h));
+                state.copy_canvas(&self.0, &copy, &buffer, Point::from((x, y)), scale, size);
+            }
             meridian_canvas_v1::Request::Edit { edits } => {
                 let mut too_large = false;
                 pending(&self.0, |pending| {
@@ -696,6 +815,77 @@ impl Requests<MeridianCanvasV1> for Object {
 
     fn destroyed(&self, _state: &mut State, _client: ClientId, _resource: &MeridianCanvasV1) {
         pending(&self.0, |pending| pending.0.push(Step::End));
+    }
+}
+
+#[derive(Debug)]
+struct CopyObject;
+
+impl Requests<MeridianCanvasCopyV1> for CopyObject {
+    fn request(
+        &self,
+        _state: &mut State,
+        _client: &Client,
+        _resource: &MeridianCanvasCopyV1,
+        _request: meridian_canvas_copy_v1::Request,
+        _display: &DisplayHandle,
+        _data_init: &mut DataInit<'_, State>,
+    ) {
+    }
+}
+
+impl State {
+    fn copy_canvas(
+        &mut self,
+        surface: &WlSurface,
+        copy: &MeridianCanvasCopyV1,
+        buffer: &WlBuffer,
+        at: Point<i32, Physical>,
+        scale: u32,
+        size: Size<i32, Physical>,
+    ) {
+        let now = Instant::now();
+        let gpu = self.backend.gpu_mut();
+        let spot = crate::render::canvas::Spot {
+            origin: Point::from((-f64::from(at.x), -f64::from(at.y))),
+            scale: Scale::from(f64::from(scale) / 120.0),
+            alpha: 1.0,
+        };
+        let painting = crate::render::canvas::Painting {
+            now,
+            target: &crate::render::target::Target::SDR,
+            area: Some(Rectangle::from_size(size)),
+            assets: &gpu.assets,
+        };
+        let renderer = &mut gpu.renderer;
+        let elements = surface
+            .is_alive()
+            .then(|| {
+                with_states(surface, |states| {
+                    with_canvas(states, |canvas| {
+                        crate::render::canvas::elements(canvas, renderer, spot, painting)
+                    })
+                })
+            })
+            .flatten();
+        let Some(elements) = elements else {
+            copy.failed("the surface has no canvas".to_owned());
+            return;
+        };
+        let seen = Seen::new(size, Transform::Normal);
+        match gpu.copy(buffer, &seen, elements, [0.0; 4]) {
+            Ok(Some(drawn)) => {
+                let copy = copy.clone();
+                crate::capture::when_reached(drawn.end, &self.loop_handle, move || {
+                    if copy.is_alive() {
+                        copy.done();
+                    }
+                });
+            }
+            // Nothing drawn over a buffer left clear.
+            Ok(None) => copy.done(),
+            Err(why) => copy.failed(why.to_owned()),
+        }
     }
 }
 
@@ -741,11 +931,9 @@ impl Requests<MeridianCanvasImageV1> for ImageObject {
     }
 
     fn destroyed(&self, _state: &mut State, _client: ClientId, _resource: &MeridianCanvasImageV1) {
-        self.resources
-            .get()
-            .borrow_mut()
-            .images
-            .remove(&self.handle);
+        let mut resources = self.resources.get().borrow_mut();
+        resources.images.remove(&self.handle);
+        resources.capturing.remove(&self.handle);
     }
 }
 

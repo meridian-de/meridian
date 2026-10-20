@@ -400,7 +400,8 @@ impl Dispatch<MeridianCanvasImageV1, PathBuf> for Heard {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let meridian_canvas_image_v1::Event::Failed { reason } = event;
-        tracing::warn!("the compositor cannot draw {}: {reason}", path.display());
+        if let meridian_canvas_image_v1::Event::Failed { reason } = event {
+            tracing::warn!("the compositor cannot draw {}: {reason}", path.display());
+        }
     }
 }

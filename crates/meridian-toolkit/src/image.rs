@@ -259,7 +259,9 @@ impl Dispatch<MeridianCanvasImageV1, (u32, u32)> for Heard {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let meridian_canvas_image_v1::Event::Failed { reason } = event;
-        tracing::warn!("the compositor cannot draw an image of {width}x{height}: {reason}");
+        // Images of buffers are ready as they are made.
+        if let meridian_canvas_image_v1::Event::Failed { reason } = event {
+            tracing::warn!("the compositor cannot draw an image of {width}x{height}: {reason}");
+        }
     }
 }

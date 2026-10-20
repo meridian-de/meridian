@@ -337,6 +337,76 @@ fn an_image_in_blocks_shows_each_the_mean_of_its_pixels_from_the_source_s_corner
 }
 
 #[test]
+fn an_output_pictured_is_an_image_drawn_as_any() {
+    let session = Session::start();
+    let output = session.outputs()[0].clone();
+    let mut painted = Painted::at_top_left(session.connect(), (200, 100));
+    let (_image, size) = painted.picture_output(9, false);
+    assert_eq!(
+        size,
+        (output.width.unsigned_abs(), output.height.unsigned_abs())
+    );
+    // Of the background, away from the canvas, which showed nothing.
+    painted.edit(&[
+        Edit::Size {
+            width: 200,
+            height: 100,
+        },
+        Edit::Node {
+            id: id(1),
+            node: NodeData::Image(Image {
+                rect: rect(0.0, 0.0, 200.0, 100.0),
+                image: ImageId(9),
+                source: Some(rect(400.0, 300.0, 200.0, 100.0)),
+                radii: [0.0; 4],
+                blocks: 0,
+            }),
+        },
+        Edit::Root(Some(id(1))),
+    ]);
+    session.settle();
+    assert_eq!(session.screenshot().pixel(100, 50), BACKGROUND);
+}
+
+#[test]
+fn a_canvas_is_copied_at_a_scale_into_a_buffer_from_a_point() {
+    let session = Session::start();
+    let mut painted = Painted::at_top_left(session.connect(), (200, 100));
+    painted.edit(&[
+        Edit::Size {
+            width: 200,
+            height: 100,
+        },
+        Edit::Node {
+            id: id(1),
+            node: filled(rect(0.0, 0.0, 100.0, 100.0), RED),
+        },
+        Edit::Node {
+            id: id(2),
+            node: filled(rect(100.0, 0.0, 100.0, 100.0), BLUE),
+        },
+        Edit::Node {
+            id: id(3),
+            node: NodeData::Group(Group::default()),
+        },
+        Edit::Children {
+            group: id(3),
+            children: vec![id(1), id(2)],
+        },
+        Edit::Root(Some(id(3))),
+    ]);
+    // Twice as large, from 180 across: ten pixels of red, then blue.
+    let pixels = painted.copy((180, 10), 240, (40, 10)).unwrap();
+    assert_eq!(pixels[5], 0xFFFF_0000);
+    assert_eq!(pixels[19], 0xFFFF_0000);
+    assert_eq!(pixels[20], 0xFF00_00FF);
+    assert_eq!(pixels[9 * 40 + 39], 0xFF00_00FF);
+    // Past the canvas, nothing.
+    let past = painted.copy((390, 0), 240, (20, 4)).unwrap();
+    assert_eq!(past[15], 0);
+}
+
+#[test]
 fn an_image_larger_than_the_gpu_draws_fails_and_the_client_goes_on() {
     let session = Session::start();
     let mut painted = Painted::at_top_left(session.connect(), (200, 100));
