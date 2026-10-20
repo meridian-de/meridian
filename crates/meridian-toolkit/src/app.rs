@@ -61,9 +61,12 @@ pub struct Surface<M> {
     shown: Option<M>,
     gone: Option<M>,
     output: Option<OnOutput<M>>,
+    made: Option<OnMade<M>>,
 }
 
 type OnOutput<M> = Rc<dyn Fn(String) -> M>;
+
+type OnMade<M> = Box<dyn Fn(WlSurface) -> M>;
 
 #[derive(Debug, Clone, Copy)]
 struct Fading {
@@ -127,6 +130,15 @@ impl<M> Surface<M> {
         self
     }
 
+    /// Has the component told what `made` makes of its Wayland surface,
+    /// each time one is made for it: for what the compositor is told of
+    /// a surface by protocols of its own.
+    #[must_use]
+    pub fn on_made(mut self, made: impl Fn(WlSurface) -> M + 'static) -> Self {
+        self.made = Some(Box::new(made));
+        self
+    }
+
     /// Has the component told what `went` makes of the name of the
     /// output a layer surface shows on, each time it goes on another.
     #[must_use]
@@ -153,6 +165,7 @@ pub fn layer<M>(key: impl Hash, options: LayerOptions, root: View<M>) -> Surface
         shown: None,
         gone: None,
         output: None,
+        made: None,
     }
 }
 
@@ -169,6 +182,7 @@ pub fn lock_surface<M>(lock: &SessionLock, output: impl Into<String>, root: View
         shown: None,
         gone: None,
         output: None,
+        made: None,
     }
 }
 
@@ -736,6 +750,9 @@ fn describe<M>(
                 }
             }
         };
+        if let Some(made) = &described.made {
+            told.push(made(surface.showing().wl_surface().clone()));
+        }
         shown.push(Shown {
             key: described.key,
             surface,

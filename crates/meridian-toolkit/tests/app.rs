@@ -16,6 +16,7 @@ use meridian_toolkit::{
     overlay, pages, picture, row, scroll, secret_entry, stack,
     style::{self, Scheme, Style},
 };
+use wayland_client::protocol::wl_surface::WlSurface;
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 const YELLOW: [f32; 4] = [1.0, 1.0, 0.0, 1.0];
@@ -1229,18 +1230,28 @@ fn a_picture_read_from_a_file_covers_its_place_cut_round() {
         .unwrap();
 }
 
+#[derive(Debug, Clone)]
+enum Raising {
+    Raise,
+    Made(WlSurface),
+}
+
 struct Layered {
     raised: bool,
+    made: Vec<WlSurface>,
 }
 
 impl Component for Layered {
-    type Message = ();
+    type Message = Raising;
 
-    fn update(&mut self, (): ()) {
-        self.raised = true;
+    fn update(&mut self, raising: Raising) {
+        match raising {
+            Raising::Raise => self.raised = true,
+            Raising::Made(surface) => self.made.push(surface),
+        }
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+    fn view(&self, _: &Style) -> Vec<Surface<Raising>> {
         let square = |key: &str, layer, color| {
             layer_of(
                 key,
@@ -1253,6 +1264,7 @@ impl Component for Layered {
                 },
                 empty().fill(color),
             )
+            .on_made(Raising::Made)
         };
         vec![
             square("red", Layer::Overlay, RED),
@@ -1277,13 +1289,23 @@ fn a_layer_moved_to_another_goes_over_what_is_on_that_one_and_has_its_wayland_su
     context
         .with_thread_default(|| {
             let display = Display::from_socket(compositor.connect()).unwrap();
-            let app = App::new(&display, |_| Layered { raised: false });
+            let app = App::new(&display, |_| Layered {
+                raised: false,
+                made: Vec::new(),
+            });
             let pixel = || compositor.screenshot().pixel(50, 50);
             run_until("red over blue", || pixel() == [0xFF, 0, 0]);
-            assert!(app.wl_surface("blue").is_some());
+            let blue = app.wl_surface("blue").expect("blue's surface");
             assert!(app.wl_surface("green").is_none());
-            app.sender().send(());
+            app.sender().send(Raising::Raise);
             run_until("blue over red", || pixel() == [0, 0, 0xFF]);
+            let made = app.with(|layered| layered.made.clone());
+            assert_eq!(
+                made.len(),
+                2,
+                "each told once, moved without being made again"
+            );
+            assert!(made.contains(&blue));
             let name = display.outputs()[0].name.clone();
             let output = display.output(&name).expect("the output");
             assert_eq!(display.output_name(&output), Some(name));
