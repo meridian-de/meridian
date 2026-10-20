@@ -25,6 +25,12 @@ pub const MITER_LIMIT: f32 = 1.0e3;
 pub const SPRING_RESPONSE: f32 = 10.0;
 /// The longest one leap may take, in seconds.
 pub const LEAP_PERIOD: f32 = 10.0;
+/// The longest a sweep may take to cross or wait at an end, in seconds.
+pub const SWEEP_TIME: f32 = 600.0;
+/// The highest frequency of a wave's sine, in radians a second, and the
+/// furthest its phase may be given.
+pub const WAVE_FREQUENCY: f32 = 1.0e3;
+pub const WAVE_PHASE: f32 = 1.0e3;
 pub const DECAY_RATE: f32 = 1.0e3;
 /// The fastest an animation may start, per second.
 pub const VELOCITY: f32 = 1.0e7;
@@ -45,7 +51,8 @@ pub const PATH_ELEMENTS: usize = 1 << 16;
 pub const DASHES: usize = 32;
 /// The most shadows a group may cast.
 pub const SHADOWS: usize = 4;
-/// The longest an icon's name may be, in bytes.
+/// The longest an icon's name may be, in bytes, and the most names it has.
 pub const ICON_NAME: usize = 255;
+pub const ICON_NAMES: usize = 8;
 /// The most bytes of edits a commit may carry.
 pub const EDIT_BYTES: usize = 16 << 20;

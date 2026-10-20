@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use meridian_motion::{Animated, Leap, Shake, Spring};
+use meridian_motion::{Animated, Leap, Shake, Sine, Spring, Sweep, Wave};
 
 use crate::{Animation, Curve};
 
@@ -25,6 +25,8 @@ enum Part {
     Decay(Decay),
     Shake(Shake),
     Leap(Leap),
+    Sweep(Sweep),
+    Wave(Wave),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -97,6 +99,26 @@ impl Motion {
                     now,
                     pace,
                 )),
+                Curve::Sweep { span, travel, wait } => Part::Sweep(Sweep::new(
+                    from,
+                    to,
+                    f64::from(span[index]),
+                    (f64::from(travel), f64::from(wait)),
+                    now,
+                    pace,
+                )),
+                Curve::Wave { swing, sines } => Part::Wave(Wave::new(
+                    from,
+                    to,
+                    f64::from(swing[index]),
+                    sines.map(|sine| Sine {
+                        frequency: f64::from(sine.frequency),
+                        amplitude: f64::from(sine.amplitude),
+                        phase: f64::from(sine.phase),
+                    }),
+                    now,
+                    pace,
+                )),
             }
         };
         Self {
@@ -147,6 +169,8 @@ impl Motion {
             Part::Decay(decay) => decay.to + decay.away * decay.left(now),
             Part::Shake(shake) => shake.value(now),
             Part::Leap(leap) => leap.value(now),
+            Part::Sweep(sweep) => sweep.value(now),
+            Part::Wave(wave) => wave.value(now),
         })
     }
 
@@ -158,16 +182,21 @@ impl Motion {
             Part::Decay(decay) => -decay.rate * decay.away * decay.left(now),
             Part::Shake(shake) => shake.velocity(now),
             Part::Leap(leap) => leap.velocity(now),
+            Part::Sweep(sweep) => sweep.velocity(now),
+            Part::Wave(wave) => wave.velocity(now),
         })
     }
 
-    /// When every value has come to rest; none while one leaps on.
+    /// When every value has come to rest; none while one leaps, sweeps or
+    /// waves on.
     pub fn ends(&self) -> Option<Instant> {
         let ends = |part: &Part| match part {
             Part::Spring(spring) => Some(spring.ends()),
             Part::Decay(decay) => Some(decay.ends()),
             Part::Shake(shake) => Some(shake.ends()),
             Part::Leap(leap) => leap.ends(),
+            Part::Sweep(sweep) => sweep.ends(),
+            Part::Wave(wave) => wave.ends(),
         };
         self.parts[..self.count]
             .iter()

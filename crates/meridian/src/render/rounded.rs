@@ -106,7 +106,20 @@ pub fn shaped(
     shape: Option<(Rectangle<f64, Physical>, Radii)>,
     conversion: Option<Conversion>,
 ) -> Draw<Texture> {
-    let shape = shape.filter(|(_, radii)| !radii.is_square());
+    faded(sampled, dst, shape, [0.0; 2], conversion)
+}
+
+/// The same, what reaches past the left and right of `shape` faded out
+/// over as many output pixels inside each as `fade` says.
+pub fn faded(
+    sampled: Sampled<Texture>,
+    dst: Rectangle<i32, Physical>,
+    shape: Option<(Rectangle<f64, Physical>, Radii)>,
+    fade: [f32; 2],
+    conversion: Option<Conversion>,
+) -> Draw<Texture> {
+    let fades = fade.iter().any(|&width| width > 0.0);
+    let shape = shape.filter(|(_, radii)| fades || !radii.is_square());
     if shape.is_none() && conversion.is_none() {
         return Draw::Texture(sampled);
     }
@@ -127,6 +140,7 @@ pub fn shaped(
                 to_shape,
                 shape_size,
                 radii,
+                fade,
                 tf: conversion.transfer.0,
                 tf_power: conversion.transfer.1,
                 source_lum: conversion.source,
@@ -141,6 +155,7 @@ pub fn shaped(
                 to_shape,
                 shape_size,
                 radii,
+                fade,
             },
             input,
         ),

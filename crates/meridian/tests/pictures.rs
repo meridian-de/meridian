@@ -360,7 +360,7 @@ fn card() -> Vec<(u32, NodeData)> {
             5,
             NodeData::Icon(Icon {
                 rect: rect(46.0, 84.0, 32.0, 32.0),
-                name: "battery-empty-symbolic".to_owned(),
+                names: vec!["battery-empty-symbolic".to_owned()],
                 palette: [
                     [0.1, 0.1, 0.12, 1.0],
                     [0.2, 0.6, 0.3, 1.0],
@@ -373,7 +373,7 @@ fn card() -> Vec<(u32, NodeData)> {
             6,
             NodeData::Icon(Icon {
                 rect: rect(90.0, 84.0, 32.0, 32.0),
-                name: "folder-documents".to_owned(),
+                names: vec!["folder-documents".to_owned()],
                 palette: [[0.0, 0.0, 0.0, 1.0]; 4],
             }),
         ),
@@ -424,6 +424,7 @@ fn shapes() -> Vec<(u32, NodeData)> {
                 clip: Some(Clip {
                     rect: rect(0.0, 0.0, 160.0, 110.0),
                     radii: [18.0; 4],
+                    fade: 0.0,
                 }),
                 shadows: vec![DropShadow {
                     offset: at(4.0, 6.0),

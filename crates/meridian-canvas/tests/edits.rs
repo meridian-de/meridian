@@ -3,8 +3,8 @@ use std::num::NonZeroU32;
 use meridian_canvas::{
     Animation, Border, Cap, Channel, Clip, Contrast, Curve, Decoder, DropShadow, Edit, Effect,
     FillRule, Filter, FontId, Glass, Glyph, Group, Icon, Image, ImageId, Invalid, Join, NodeData,
-    NodeId, Paint, Path, PathElement, Point, Rect, Rectangle, Shadow, Spinner, Stroke, Text, Tree,
-    limits,
+    NodeId, Paint, Path, PathElement, Point, Rect, Rectangle, Shadow, Sine, Spinner, Stroke, Text,
+    Tree, limits,
 };
 
 fn id(n: u32) -> NodeId {
@@ -60,6 +60,7 @@ fn every_kind() -> Vec<Edit> {
             clip: Some(Clip {
                 rect: RECT,
                 radii: [8.0; 4],
+                fade: 12.0,
             }),
             filter: Some(Filter {
                 blur: 48.0,
@@ -107,7 +108,7 @@ fn every_kind() -> Vec<Edit> {
         }),
         NodeData::Icon(Icon {
             rect: RECT,
-            name: "view-pin-symbolic".to_owned(),
+            names: vec!["view-pin-symbolic".to_owned(), "view-pin".to_owned()],
             palette: [[0.1; 4], [0.2; 4], [0.3; 4], [0.4; 4]],
         }),
         NodeData::Image(Image {
@@ -214,6 +215,45 @@ fn every_kind() -> Vec<Edit> {
         },
         cookie: 0,
     }));
+    edits.push(Edit::Animate(Animation {
+        node: id(1),
+        channel: Channel::Translation,
+        target: [0.0; 4],
+        velocity: None,
+        curve: Curve::Sweep {
+            span: [-40.0, 0.0, 0.0, 0.0],
+            travel: 1.3,
+            wait: 2.0,
+        },
+        cookie: 0,
+    }));
+    edits.push(Edit::Animate(Animation {
+        node: id(2),
+        channel: Channel::Bounds,
+        target: [1.0, 2.0, 4.0, 14.0],
+        velocity: None,
+        curve: Curve::Wave {
+            swing: [0.0, -3.0, 0.0, 6.0],
+            sines: [
+                Sine {
+                    frequency: 7.3,
+                    amplitude: 0.5,
+                    phase: 1.7,
+                },
+                Sine {
+                    frequency: 11.1,
+                    amplitude: 0.3,
+                    phase: 0.9,
+                },
+                Sine {
+                    frequency: 17.9,
+                    amplitude: 0.2,
+                    phase: 2.3,
+                },
+            ],
+        },
+        cookie: 0,
+    }));
     edits.push(Edit::Destroy(id(9)));
     edits
 }
@@ -296,6 +336,50 @@ fn a_leap_out_of_its_bounds_or_without_a_period_is_malformed() {
 }
 
 #[test]
+fn a_sweep_past_its_bounds_or_crossing_in_no_time_is_malformed() {
+    let sweep = |target, span, travel, wait| {
+        bytes(&[Edit::Animate(Animation {
+            node: id(1),
+            channel: Channel::Opacity,
+            target,
+            velocity: None,
+            curve: Curve::Sweep { span, travel, wait },
+            cookie: 0,
+        })])
+    };
+    let (half, quarter) = ([0.5, 0.0, 0.0, 0.0], [0.25, 0.0, 0.0, 0.0]);
+    assert!(decoded(&sweep(half, quarter, 1.0, 0.0)).is_ok());
+    assert!(decoded(&sweep(half, [0.6, 0.0, 0.0, 0.0], 1.0, 0.0)).is_err());
+    assert!(decoded(&sweep(half, quarter, 0.0, 1.0)).is_err());
+    assert!(decoded(&sweep(half, quarter, 1.0, -1.0)).is_err());
+}
+
+#[test]
+fn a_wave_swinging_past_its_bounds_is_malformed() {
+    let sine = |amplitude| Sine {
+        frequency: 3.0,
+        amplitude,
+        phase: 0.0,
+    };
+    let wave = |swing, amplitudes: [f32; 3]| {
+        bytes(&[Edit::Animate(Animation {
+            node: id(1),
+            channel: Channel::Opacity,
+            target: [0.5, 0.0, 0.0, 0.0],
+            velocity: None,
+            curve: Curve::Wave {
+                swing: [swing, 0.0, 0.0, 0.0],
+                sines: amplitudes.map(sine),
+            },
+            cookie: 0,
+        })])
+    };
+    assert!(decoded(&wave(0.5, [0.5, 0.3, 0.2])).is_ok());
+    assert!(decoded(&wave(0.5, [0.5, -0.3, 0.3])).is_err());
+    assert!(decoded(&wave(0.1, [1.5, 0.0, 0.0])).is_err());
+}
+
+#[test]
 fn a_shake_swinging_its_target_out_of_its_bounds_either_way_is_malformed() {
     let shake = |channel, target, swing| {
         bytes(&[Edit::Animate(Animation {
@@ -372,11 +456,12 @@ fn an_icon_name_that_could_leave_the_theme_is_malformed() {
             id: id(1),
             node: NodeData::Icon(Icon {
                 rect: RECT,
-                name: "x".to_owned(),
+                names: vec!["x".to_owned()],
                 palette: [[0.0; 4]; 4],
             }),
         }]);
-        let at = 1 + 4 + 16;
+        // Past the kind, the id, the rectangle and the count of names.
+        let at = 1 + 4 + 16 + 4;
         out.splice(at..at + 5, {
             let mut name_bytes = u32::try_from(name.len())
                 .expect("short")
@@ -387,6 +472,23 @@ fn an_icon_name_that_could_leave_the_theme_is_malformed() {
         });
         assert!(decoded(&out).is_err(), "{name:?}");
     }
+}
+
+#[test]
+fn an_icon_with_no_name_or_too_many_is_malformed() {
+    let named = |count: usize| {
+        bytes(&[Edit::Node {
+            id: id(1),
+            node: NodeData::Icon(Icon {
+                rect: RECT,
+                names: vec!["x".to_owned(); count],
+                palette: [[0.0; 4]; 4],
+            }),
+        }])
+    };
+    assert!(decoded(&named(0)).is_err());
+    assert!(decoded(&named(meridian_canvas::limits::ICON_NAMES)).is_ok());
+    assert!(decoded(&named(meridian_canvas::limits::ICON_NAMES + 1)).is_err());
 }
 
 fn apply(tree: &mut Tree, edits: Vec<Edit>) -> Result<Vec<Effect>, Invalid> {
@@ -611,6 +713,7 @@ fn a_group_s_clip_is_animated_as_its_bounds() {
         clip: Some(Clip {
             rect: RECT,
             radii: [8.0; 4],
+            fade: 0.0,
         }),
         ..Group::default()
     });

@@ -16,7 +16,7 @@ use crate::{
     geometry::{Buffer, Physical, Point, Rectangle, Size, Transform},
     render::{
         OutputElement,
-        rounded::{Radii, shaped},
+        rounded::{Radii, faded},
     },
     renderer::{
         self,
@@ -43,6 +43,9 @@ pub struct Look {
     pub saturation: f32,
     /// Topmost first.
     pub shadows: Vec<Cast>,
+    /// How far in from its clip's left and right what reaches past them
+    /// fades out.
+    pub fade: [f32; 2],
     pub opacity: f32,
 }
 
@@ -520,7 +523,7 @@ fn picture(
             let sampled = sampled(&drawn.texture, &drawn.history, (0.0, 0.0));
             match look.clip {
                 _ if look.colored() => colors(false, sampled),
-                Some(clip) => shaped(sampled, area, Some(clip), None),
+                Some(clip) => faded(sampled, area, Some(clip), look.fade, None),
                 None => Draw::Texture(sampled),
             }
         }
@@ -657,7 +660,7 @@ impl Passes {
                 let cutting = Element::new(
                     Id::new(),
                     whole,
-                    shaped(
+                    faded(
                         Sampled {
                             image: picture.clone(),
                             src: Rectangle::from_size((f64::from(width), f64::from(height)).into()),
@@ -666,6 +669,7 @@ impl Passes {
                         },
                         whole,
                         Some((shape, radii)),
+                        self.look.fade,
                         None,
                     ),
                 );
@@ -737,6 +741,7 @@ mod tests {
             blur: (0.0, 0.0),
             brightness: 1.0,
             saturation: 1.0,
+            fade: [0.0; 2],
             shadows: vec![Cast {
                 offset: (0.0, 0.0),
                 deviation: (deviation, deviation),
@@ -836,6 +841,7 @@ mod tests {
             blur: (2.0, 2.0),
             brightness: 1.0,
             saturation: 1.0,
+            fade: [0.0; 2],
             shadows: Vec::new(),
             opacity: 1.0,
         };

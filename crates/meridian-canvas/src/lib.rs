@@ -25,8 +25,12 @@
 //! and taking about its response to arrive, a decay, which goes to its
 //! target as a fling does, fastest at first and slowing by its rate each
 //! second, a shake, swinging about its target as what is refused shakes
-//! in `meridian-motion`, or a leap, out from its target and back as an
-//! icon leaps while its app starts. The node's value is the target from then on: an edit giving the
+//! in `meridian-motion`, a leap, out from its target and back as an icon
+//! leaps while its app starts, a sweep, going between its target and a
+//! span past it as a line too long for its room slides, or a wave, going
+//! about its target as the sum of its sines, as bars do while something
+//! plays. A sweep and a wave go on until another animation of the channel
+//! takes their place. The node's value is the target from then on: an edit giving the
 //! same value leaves the animation running, an edit giving another sets
 //! the value at once and ends it. An animation sent while another runs on
 //! the same channel starts from where that one shows the value, a spring at
@@ -51,12 +55,12 @@
 //! | 3 | destroy | id |
 //! | 4 | children | group's id, list of ids |
 //! | 5 | animate | id, channel `u8`, target, velocity option, curve, cookie `u32` |
-//! | 16 | group | id, translation x y, scale x y, opacity, clip option (rectangle, radii), filter option (blur, brightness, saturation), list of shadows (x, y, blur, color) |
+//! | 16 | group | id, translation x y, scale x y, opacity, clip option (rectangle, radii, fade), filter option (blur, brightness, saturation), list of shadows (x, y, blur, color) |
 //! | 17 | rectangle | id, rectangle, radii, color, bottom color option, border option (width, color) |
 //! | 18 | shadow | id, rectangle, radii, x, y, blur, spread, color, inset `u8` |
 //! | 19 | glass | id, rectangle, radii, opacity, contrast `u8`, frost `u8` |
 //! | 20 | text | id, x, y, font `u32`, size, color, list of glyphs (id `u32`, x, y) |
-//! | 21 | icon | id, rectangle, name string, four colors |
+//! | 21 | icon | id, rectangle, a count of names, each a string, four colors |
 //! | 22 | image | id, rectangle, image `u32`, source rectangle option, radii |
 //! | 23 | path | id, list of elements, paint |
 //! | 24 | spinner | id, rectangle, color |
@@ -70,7 +74,13 @@
 //! its height, as many `f32` as the channel has, which keeps the target
 //! within its bounds at the top of a leap, its period in seconds and the
 //! leaps it lands after as a `u32`; only a spring takes a velocity.
-//! A cookie of 0 asks for no word of the end.
+//! A curve 4 is a sweep followed by its span, as many `f32` as the channel
+//! has, which keeps the target within its bounds at the far end, then the
+//! seconds it crosses in and waits at each end; 5 is a wave followed by
+//! its swing, as many `f32` as the channel has, then three sines, each its
+//! frequency in radians a second, amplitude and phase in radians, which
+//! keep the target within its bounds swung either way by as much as the
+//! amplitudes add up to. A cookie of 0 asks for no word of the end.
 //!
 //! A path element is a `u8`, 0 move, 1 line, 2 quadratic, 3 cubic or 4
 //! close, followed by its points' coordinates (one, one, two, three or no
@@ -189,11 +199,13 @@ impl Default for Group {
 }
 
 /// A rounded rectangle what is in a group is cut to, in the group's own
-/// coordinates.
+/// coordinates. What reaches past its left or right side fades out over
+/// the last `fade` pixels inside that side.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Clip {
     pub rect: Rect,
     pub radii: Radii,
+    pub fade: f32,
 }
 
 /// What a group's picture is passed through: blurred by a Gaussian whose
@@ -305,7 +317,9 @@ pub struct Glyph {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Icon {
     pub rect: Rect,
-    pub name: String,
+    /// Its names, the first the theme has drawn: as a file's type names
+    /// its own icon, then more generic ones.
+    pub names: Vec<String>,
     pub palette: [Color; 4],
 }
 
@@ -449,4 +463,27 @@ pub enum Curve {
         period: f32,
         leaps: u32,
     },
+    /// Going between the target and `target + span` and back, as a line
+    /// too long for its room slides: waiting `wait` seconds at each end
+    /// and crossing in `travel`, eased in and out. Its first wait is at
+    /// the target, which it comes to from `x` over that wait.
+    Sweep {
+        span: [f32; 4],
+        travel: f32,
+        wait: f32,
+    },
+    /// Going about the target, out to `target + swing` times the sum of
+    /// `sines`, as bars do while something plays. It takes over from `x`
+    /// within its first few tenths of a second.
+    Wave { swing: [f32; 4], sines: [Sine; 3] },
+}
+
+/// One sine of a wave: its frequency in radians a second, how far it goes
+/// either way as a share of the wave's swing, and where it starts, in
+/// radians.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sine {
+    pub frequency: f32,
+    pub amplitude: f32,
+    pub phase: f32,
 }

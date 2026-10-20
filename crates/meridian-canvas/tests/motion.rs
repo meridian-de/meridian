@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use meridian_canvas::{Animation, Channel, Curve, Motion, NodeId};
+use meridian_canvas::{Animation, Channel, Curve, Motion, NodeId, Sine};
 
 fn animation(channel: Channel, target: [f32; 4], curve: Curve) -> Animation {
     Animation {
@@ -133,6 +133,53 @@ fn a_leap_goes_on_until_told_after_how_many_leaps_to_land() {
     assert!(!motion.amend(&other, now), "a leap of another height");
 }
 
+const SINE: Sine = Sine {
+    frequency: 4.0,
+    amplitude: 0.25,
+    phase: 0.5,
+};
+
+#[test]
+fn a_sweep_goes_to_its_far_end_and_back_until_it_is_replaced() {
+    let now = Instant::now();
+    let sweep = animation(
+        Channel::Translation,
+        [0.0, 5.0, 0.0, 0.0],
+        Curve::Sweep {
+            span: [-30.0, 0.0, 0.0, 0.0],
+            travel: 1.0,
+            wait: 0.5,
+        },
+    );
+    let motion = Motion::new(&sweep, [0.0, 5.0, 0.0, 0.0], [0.0; 4], now, 1.0);
+    let at = |millis| motion.value(now + Duration::from_millis(millis));
+    assert_eq!(at(250), [0.0, 5.0, 0.0, 0.0]);
+    assert!((at(1000)[0] + 15.0).abs() < 1e-3, "{:?}", at(1000));
+    assert!((at(1750)[0] + 30.0).abs() < 1e-3, "{:?}", at(1750));
+    assert!(at(3250)[0].abs() < 1e-3, "{:?}", at(3250));
+    assert_eq!(motion.ends(), None);
+    assert!(!motion.done(now + Duration::from_mins(1)));
+}
+
+#[test]
+fn a_wave_goes_about_its_target_as_its_sines_add_up_until_it_is_replaced() {
+    let now = Instant::now();
+    let wave = animation(
+        Channel::Opacity,
+        [0.5, 0.0, 0.0, 0.0],
+        Curve::Wave {
+            swing: [0.4, 0.0, 0.0, 0.0],
+            sines: [SINE; 3],
+        },
+    );
+    let motion = Motion::new(&wave, [0.5, 0.0, 0.0, 0.0], [0.0; 4], now, 1.0);
+    let later = 2.0_f32;
+    let expected = 0.5 + 0.4 * 3.0 * 0.25 * (4.0 * later + 0.5).sin();
+    let value = motion.value(now + Duration::from_secs_f32(later))[0];
+    assert!((value - expected).abs() < 1e-3, "{value} {expected}");
+    assert_eq!(motion.ends(), None);
+}
+
 #[test]
 fn every_value_of_a_channel_moves_and_the_rest_stay_0() {
     let now = Instant::now();
@@ -167,6 +214,15 @@ fn at_an_infinite_pace_it_is_there_at_once() {
             height: [-12.0, 0.0, 0.0, 0.0],
             period: 0.7,
             leaps: 0,
+        },
+        Curve::Sweep {
+            span: [-12.0, 0.0, 0.0, 0.0],
+            travel: 0.7,
+            wait: 1.0,
+        },
+        Curve::Wave {
+            swing: [-12.0, 0.0, 0.0, 0.0],
+            sines: [SINE; 3],
         },
     ] {
         let slide = animation(Channel::Translation, [80.0, 0.0, 0.0, 0.0], curve);

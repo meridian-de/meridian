@@ -7,7 +7,7 @@ use std::num::NonZeroU32;
 use crate::{
     Animation, Border, Cap, Channel, Clip, Color, Contrast, Curve, DropShadow, Edit, FillRule,
     Filter, FontId, Glass, Glyph, Group, Icon, Image, ImageId, Join, NodeData, NodeId, Paint, Path,
-    PathElement, Point, Radii, Rect, Rectangle, Shadow, Spinner, Stroke, Text, limits,
+    PathElement, Point, Radii, Rect, Rectangle, Shadow, Sine, Spinner, Stroke, Text, limits,
 };
 
 const SIZE: u8 = 1;
@@ -157,6 +157,25 @@ impl Writer<'_> {
                 self.f32(period);
                 self.u32(leaps);
             }
+            Curve::Sweep { span, travel, wait } => {
+                self.u8(4);
+                for value in &span[..len] {
+                    self.f32(*value);
+                }
+                self.f32(travel);
+                self.f32(wait);
+            }
+            Curve::Wave { swing, sines } => {
+                self.u8(5);
+                for value in &swing[..len] {
+                    self.f32(*value);
+                }
+                for sine in sines {
+                    self.f32(sine.frequency);
+                    self.f32(sine.amplitude);
+                    self.f32(sine.phase);
+                }
+            }
         }
         self.u32(animation.cookie);
     }
@@ -177,6 +196,7 @@ impl Writer<'_> {
                 if let Some(clip) = &group.clip {
                     self.rect(clip.rect);
                     self.four(clip.radii);
+                    self.f32(clip.fade);
                 }
                 self.bool(group.filter.is_some());
                 if let Some(filter) = &group.filter {
@@ -248,8 +268,11 @@ impl Writer<'_> {
                 self.u8(ICON);
                 self.id(id);
                 self.rect(icon.rect);
-                self.count(icon.name.len());
-                self.0.extend_from_slice(icon.name.as_bytes());
+                self.count(icon.names.len());
+                for name in &icon.names {
+                    self.count(name.len());
+                    self.0.extend_from_slice(name.as_bytes());
+                }
                 for color in icon.palette {
                     self.four(color);
                 }
@@ -620,7 +643,19 @@ impl Reader<'_, '_> {
         } else {
             None
         };
-        let curve = match self.u8()? {
+        let curve = self.curve(channel, &target)?;
+        Ok(Animation {
+            node,
+            channel,
+            target,
+            velocity,
+            curve,
+            cookie: self.u32()?,
+        })
+    }
+
+    fn curve(&mut self, channel: Channel, target: &[f32; 4]) -> Read<Curve> {
+        Ok(match self.u8()? {
             0 => Curve::Spring {
                 response: self.positive(limits::SPRING_RESPONSE, "a response is out of bounds")?,
             },
@@ -655,16 +690,68 @@ impl Reader<'_, '_> {
                     leaps: self.u32()?,
                 }
             }
+            4 => {
+                let mut span = [0.0; 4];
+                for (index, value) in span[..channel.count()].iter_mut().enumerate() {
+                    *value = self.f32()?;
+                    let (low, high, _) = bounds(channel, index);
+                    if !(low..=high).contains(&(target[index] + *value)) {
+                        return Err("a sweep goes out of bounds");
+                    }
+                }
+                Curve::Sweep {
+                    span,
+                    travel: self
+                        .positive(limits::SWEEP_TIME, "a sweep's crossing is out of bounds")?,
+                    wait: self.within(
+                        0.0,
+                        limits::SWEEP_TIME,
+                        "a sweep's wait is out of bounds",
+                    )?,
+                }
+            }
+            5 => {
+                let mut swing = [0.0; 4];
+                for value in &mut swing[..channel.count()] {
+                    *value = self.f32()?;
+                }
+                let sines = self.sines()?;
+                let most: f32 = sines.iter().map(|sine| sine.amplitude.abs()).sum();
+                for (index, value) in swing[..channel.count()].iter().enumerate() {
+                    let (low, high, _) = bounds(channel, index);
+                    let ends = [target[index] - value * most, target[index] + value * most];
+                    if !ends.iter().all(|end| (low..=high).contains(end)) {
+                        return Err("a wave swings out of bounds");
+                    }
+                }
+                Curve::Wave { swing, sines }
+            }
             _ => return Err("no curve has this byte"),
-        };
-        Ok(Animation {
-            node,
-            channel,
-            target,
-            velocity,
-            curve,
-            cookie: self.u32()?,
         })
+    }
+
+    fn sines(&mut self) -> Read<[Sine; 3]> {
+        let mut sines = [Sine {
+            frequency: 0.0,
+            amplitude: 0.0,
+            phase: 0.0,
+        }; 3];
+        for sine in &mut sines {
+            *sine = Sine {
+                frequency: self.within(
+                    0.0,
+                    limits::WAVE_FREQUENCY,
+                    "a sine's frequency is out of bounds",
+                )?,
+                amplitude: self.within(-1.0, 1.0, "a sine's amplitude is out of bounds")?,
+                phase: self.within(
+                    -limits::WAVE_PHASE,
+                    limits::WAVE_PHASE,
+                    "a sine's phase is out of bounds",
+                )?,
+            };
+        }
+        Ok(sines)
     }
 
     fn positive(&mut self, most: f32, what: &'static str) -> Read<f32> {
@@ -683,6 +770,7 @@ impl Reader<'_, '_> {
             Some(Clip {
                 rect: self.rect()?,
                 radii: self.radii()?,
+                fade: self.length()?,
             })
         } else {
             None
@@ -776,24 +864,33 @@ impl Reader<'_, '_> {
 
     fn icon(&mut self) -> Read<Icon> {
         let rect = self.rect()?;
-        let len = self.count(limits::ICON_NAME, 1)?;
-        let end = *self.at + len;
-        let name = std::str::from_utf8(&self.bytes[*self.at..end])
-            .map_err(|_| "an icon's name is not UTF-8")?;
-        // Names are looked up as file names in the icon theme.
-        if name.is_empty()
-            || name.starts_with('.')
-            || !name
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.+".contains(&byte))
-        {
-            return Err("an icon's name is not one an icon theme has");
+        let count = self.count(limits::ICON_NAMES, 5)?;
+        if count == 0 {
+            return Err("an icon has no name");
         }
-        let name = name.to_owned();
-        *self.at = end;
+        let names = (0..count)
+            .map(|_| {
+                let len = self.count(limits::ICON_NAME, 1)?;
+                let end = *self.at + len;
+                let name = std::str::from_utf8(&self.bytes[*self.at..end])
+                    .map_err(|_| "an icon's name is not UTF-8")?;
+                // Names are looked up as file names in the icon theme.
+                if name.is_empty()
+                    || name.starts_with('.')
+                    || !name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"-_.+".contains(&byte))
+                {
+                    return Err("an icon's name is not one an icon theme has");
+                }
+                let name = name.to_owned();
+                *self.at = end;
+                Ok(name)
+            })
+            .collect::<Read<Vec<String>>>()?;
         Ok(Icon {
             rect,
-            name,
+            names,
             palette: [self.color()?, self.color()?, self.color()?, self.color()?],
         })
     }

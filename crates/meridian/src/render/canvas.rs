@@ -111,6 +111,8 @@ impl Placing {
 pub struct GlassPane {
     pub id: Id,
     pub placed: Placed,
+    /// The same in the surface's coordinates, for a picture of it.
+    pub shape: crate::glass::Shape,
     pub contrast: Contrast,
     pub frost: u32,
 }
@@ -283,7 +285,10 @@ impl Building<'_, '_> {
             geometry.size.w.cast_unsigned(),
             geometry.size.h.cast_unsigned(),
         );
-        let found = painting.assets.theme_icons.icon(&icon.name, pixels)?;
+        let found = icon
+            .names
+            .iter()
+            .find_map(|name| painting.assets.theme_icons.icon(name, pixels))?;
         let (width, height) = found.texture.size();
         let sampled = Sampled {
             image: found.texture,
@@ -465,13 +470,16 @@ impl Building<'_, '_> {
         for &child in node.children() {
             self.node(child, placed, depth + 1, &mut inner);
         }
+        let mut fade = [0.0; 2];
         if let Some(clip) = group.clip {
             let cut = self.spot.physical(placed.rect(clip.rect));
+            let width = f64::from(clip.fade) * placed.scale.0 * self.spot.scale.x;
+            fade = faded_sides(&inner, cut, width);
             for element in &mut inner {
                 *element = element.clone().clipped(cut);
             }
         }
-        let look = look(group, placed, self.spot, self.painting);
+        let look = look(group, placed, self.spot, self.painting, fade);
         if look.plain() && !(group.opacity < 1.0 && inner.len() > 1) {
             if group.opacity < 1.0 {
                 for element in &mut inner {
@@ -504,6 +512,23 @@ impl Building<'_, '_> {
             Err(error) => tracing::warn!("cannot draw a canvas group on its own: {error}"),
         }
     }
+}
+
+fn faded_sides(inner: &[OutputElement], cut: Rectangle<i32, Physical>, width: f64) -> [f32; 2] {
+    let Some(extent) = inner
+        .iter()
+        .filter_map(OutputElement::area)
+        .reduce(Rectangle::merge)
+        .filter(|_| width > 0.0)
+    else {
+        return [0.0; 2];
+    };
+    let width = width as f32;
+    let past = |beyond: bool| if beyond { width } else { 0.0 };
+    [
+        past(extent.loc.x < cut.loc.x - 1),
+        past(extent.loc.x + extent.size.w > cut.loc.x + cut.size.w + 1),
+    ]
 }
 
 fn marker(id: Id, at: Point<i32, Physical>) -> OutputElement {
@@ -659,13 +684,26 @@ fn masked_by(
 }
 
 fn pane(id: Id, glass: &Glass, placing: Placing, spot: Spot) -> Option<GlassPane> {
-    let rect = spot.exact(placing.rect(glass.rect));
+    let logical = placing.rect(glass.rect);
+    let rect = spot.exact(logical);
     if rect.size.w <= 0.0 || rect.size.h <= 0.0 || glass.opacity <= 0.0 {
         return None;
     }
-    let radii = placing.radii(glass.radii).scaled(spot.scale.x);
+    let corners = placing.radii(glass.radii);
+    let radii = corners.scaled(spot.scale.x);
     Some(GlassPane {
         id,
+        shape: crate::glass::Shape {
+            rect: logical.to_i32_round(),
+            radii: [
+                corners.top_left,
+                corners.top_right,
+                corners.bottom_right,
+                corners.bottom_left,
+            ]
+            .map(|radius| radius.round() as i32),
+            opacity: glass.opacity,
+        },
         placed: Placed {
             rect,
             radii: [
@@ -685,7 +723,13 @@ fn pane(id: Id, glass: &Glass, placing: Placing, spot: Spot) -> Option<GlassPane
     })
 }
 
-fn look(group: &Group, placed: Placing, spot: Spot, painting: Painting<'_>) -> Look {
+fn look(
+    group: &Group,
+    placed: Placing,
+    spot: Spot,
+    painting: Painting<'_>,
+    fade: [f32; 2],
+) -> Look {
     let pixels = (placed.scale.0 * spot.scale.x, placed.scale.1 * spot.scale.y);
     let filter = group.filter.unwrap_or(Filter {
         blur: 0.0,
@@ -695,7 +739,10 @@ fn look(group: &Group, placed: Placing, spot: Spot, painting: Painting<'_>) -> L
     Look {
         clip: group
             .clip
-            .filter(|clip| clip.radii.iter().any(|&radius| radius > 0.0))
+            .filter(|clip| {
+                clip.radii.iter().any(|&radius| radius > 0.0)
+                    || fade.iter().any(|&width| width > 0.0)
+            })
             .map(|clip| {
                 (
                     spot.exact(placed.rect(clip.rect)),
@@ -725,6 +772,7 @@ fn look(group: &Group, placed: Placing, spot: Spot, painting: Painting<'_>) -> L
                 color: premultiplied(shadow.color, painting),
             })
             .collect(),
+        fade,
         opacity: group.opacity,
     }
 }

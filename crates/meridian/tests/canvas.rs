@@ -172,6 +172,7 @@ fn a_group_moves_scales_and_cuts_what_is_in_it() {
         clip: Some(Clip {
             rect: rect(0.0, 0.0, 20.0, 20.0),
             radii: [0.0; 4],
+            fade: 0.0,
         }),
         ..Group::default()
     };
@@ -503,6 +504,44 @@ fn a_shake_swings_one_way_then_the_other_and_comes_to_rest_where_it_was() {
 }
 
 #[test]
+fn a_sweep_goes_to_its_far_end_and_back_until_another_animation_takes_its_place() {
+    let session = Session::configured(|config| {
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.1;
+    });
+    let mut painted = canvas_of(
+        &session,
+        vec![(2, filled(rect(40.0, 0.0, 20.0, 100.0), RED))],
+        &[2],
+    );
+    let animate = |curve, cookie| {
+        Edit::Animate(Animation {
+            node: id(1),
+            channel: Channel::Translation,
+            target: [0.0; 4],
+            velocity: None,
+            curve,
+            cookie,
+        })
+    };
+    let sweep = Curve::Sweep {
+        span: [-30.0, 0.0, 0.0, 0.0],
+        travel: 0.1,
+        wait: 0.1,
+    };
+    painted.edit(&[animate(sweep, 5)]);
+    let red = |x| session.screenshot().pixel(x, 50) == [0xFF, 0, 0];
+    // At a tenth of the pace each wait and crossing takes a second.
+    wait_until(|| red(15) && !red(35), "at the far end");
+    wait_until(|| red(55) && !red(35), "back");
+    wait_until(|| red(15) && !red(35), "at the far end again");
+    painted.edit(&[animate(Curve::Spring { response: 0.05 }, 6)]);
+    wait_until(|| painted.told().settled.contains(&6), "settled");
+    session.settle();
+    assert!(red(40) && red(59) && !red(39) && !red(60));
+}
+
+#[test]
 fn a_leap_goes_on_until_told_to_land_and_comes_down_where_it_rests() {
     let session = Session::configured(|config| {
         config.desktop.animations.enabled = true;
@@ -666,6 +705,7 @@ fn a_rounded_clip_cuts_the_corners_of_what_is_in_it() {
         clip: Some(Clip {
             rect: rect(40.0, 20.0, 100.0, 50.0),
             radii: [20.0; 4],
+            fade: 0.0,
         }),
         ..Group::default()
     };
@@ -675,6 +715,38 @@ fn a_rounded_clip_cuts_the_corners_of_what_is_in_it() {
     assert_eq!(shot.pixel(138, 68), BACKGROUND);
     assert_eq!(shot.pixel(90, 21), [0xFF, 0, 0]);
     assert_eq!(shot.pixel(52, 32), [0xFF, 0, 0]);
+}
+
+#[test]
+fn a_clip_fades_out_what_reaches_past_a_side_and_leaves_the_others_sharp() {
+    let session = Session::start();
+    let cut = Group {
+        clip: Some(Clip {
+            rect: rect(40.0, 20.0, 100.0, 50.0),
+            radii: [0.0; 4],
+            fade: 20.0,
+        }),
+        ..Group::default()
+    };
+    let _painted = grouped(
+        &session,
+        cut,
+        vec![(4, filled(rect(130.0, 20.0, 80.0, 50.0), RED))],
+    );
+    let shot = session.screenshot();
+    assert_eq!(shot.pixel(41, 40), [0xFF, 0, 0]);
+    assert_eq!(shot.pixel(110, 40), [0xFF, 0, 0]);
+    // Half way into the fade at the right, where the red runs past.
+    let half = shot.pixel(130, 40);
+    assert!(
+        near(half, blend([0xFF, 0, 0], 0.475, BACKGROUND)),
+        "{half:?}"
+    );
+    assert!(near(
+        shot.pixel(139, 40),
+        blend([0xFF, 0, 0], 0.025, BACKGROUND)
+    ));
+    assert_eq!(shot.pixel(141, 40), BACKGROUND);
 }
 
 #[test]
@@ -1439,7 +1511,7 @@ const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
 fn icon(name: &str, palette: [[f32; 4]; 4]) -> NodeData {
     NodeData::Icon(Icon {
         rect: rect(20.0, 20.0, 64.0, 64.0),
-        name: name.to_owned(),
+        names: vec![name.to_owned()],
         palette,
     })
 }
@@ -1511,6 +1583,34 @@ fn a_full_colour_icon_keeps_its_own_colours() {
 }
 
 #[test]
+fn an_icon_draws_the_first_of_its_names_the_theme_has() {
+    let session = Session::start();
+    let _painted = canvas_of(
+        &session,
+        vec![(
+            2,
+            NodeData::Icon(Icon {
+                rect: rect(20.0, 20.0, 64.0, 64.0),
+                names: vec![
+                    "no-such-icon-anywhere".to_owned(),
+                    "window-close-symbolic".to_owned(),
+                    "battery-empty-symbolic".to_owned(),
+                ],
+                palette: [RED, GREEN, GREEN, BLUE],
+            }),
+        )],
+        &[2],
+    );
+    wait_until(
+        || session.screenshot().pixel(52, 52) == [0xFF, 0, 0],
+        "the cross drawn",
+    );
+    let shot = session.screenshot();
+    assert_eq!(shot.pixel(24, 24), BACKGROUND);
+    assert_eq!(shot.pixel(52, 30), BACKGROUND, "not the battery");
+}
+
+#[test]
 fn an_icon_the_theme_lacks_draws_nothing() {
     let session = Session::start();
     let _painted = canvas_of(
@@ -1520,7 +1620,7 @@ fn an_icon_the_theme_lacks_draws_nothing() {
                 2,
                 NodeData::Icon(Icon {
                     rect: rect(100.0, 20.0, 64.0, 64.0),
-                    name: "no-such-icon-anywhere".to_owned(),
+                    names: vec!["no-such-icon-anywhere".to_owned()],
                     palette: [RED; 4],
                 }),
             ),
