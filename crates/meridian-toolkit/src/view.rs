@@ -321,6 +321,7 @@ pub(crate) struct Entry {
     pub(crate) digits: bool,
     pub(crate) font: String,
     pub(crate) color: Option<Color>,
+    pub(crate) centred: bool,
 }
 
 /// What points at a view.
@@ -615,6 +616,7 @@ pub fn entry<M>(text: &str) -> View<M> {
         digits: false,
         font: DEFAULT_FONT.to_owned(),
         color: None,
+        centred: false,
     }))
 }
 
@@ -629,6 +631,7 @@ pub fn secret_entry<M>(text: &Secret) -> View<M> {
         digits: false,
         font: DEFAULT_FONT.to_owned(),
         color: None,
+        centred: false,
     }))
 }
 
@@ -1382,12 +1385,17 @@ impl<M> View<M> {
     }
 
     /// A label wrapped as [`View::wrap`] wraps it, each line centered along
-    /// the widest.
+    /// the widest; a text field's text in the middle of its place while it
+    /// fits there.
     #[must_use]
     pub fn centred(mut self) -> Self {
-        if let Kind::Label(label) = &mut self.kind {
-            label.wrap = true;
-            label.centred = true;
+        match &mut self.kind {
+            Kind::Label(label) => {
+                label.wrap = true;
+                label.centred = true;
+            }
+            Kind::Entry(entry) => entry.centred = true,
+            _ => {}
         }
         self
     }

@@ -99,6 +99,7 @@ pub(crate) struct Field {
     pub(crate) digits: bool,
     pub(crate) font: Font,
     pub(crate) color: Option<Color>,
+    pub(crate) centred: bool,
     anchor: usize,
     caret: usize,
     pub(crate) scroll: f32,
@@ -117,6 +118,7 @@ impl Field {
             digits: false,
             font,
             color: None,
+            centred: false,
             anchor: end,
             caret: end,
             scroll: 0.0,
@@ -284,11 +286,17 @@ impl Field {
     }
 
     /// Moves the line so that the caret shows in `width`, and so that no
-    /// room is left at its end while it is longer than that.
+    /// room is left at its end while it is longer than that; a centered one
+    /// fitting there into the middle.
     pub(crate) fn follow_caret(&mut self, width: f32, typesetter: &mut Typesetter) {
         let caret = self.shown_caret();
+        let centred = self.centred;
         let line = self.line(typesetter);
         let (at, length) = (line.caret(caret), line.set.width);
+        if centred && length <= width {
+            self.scroll = -((width - length) / 2.0).floor();
+            return;
+        }
         let most = (length - width).max(0.0);
         let mut scroll = self.scroll.clamp(0.0, most);
         if at < scroll {
@@ -305,6 +313,11 @@ impl Field {
         if !extend {
             self.anchor = self.caret;
         }
+    }
+
+    pub(crate) fn select_all(&mut self) {
+        self.anchor = 0;
+        self.caret = self.text.0.len();
     }
 
     pub(crate) fn key(&mut self, keystroke: &Keystroke, typesetter: &mut Typesetter) -> Struck {
@@ -326,8 +339,7 @@ impl Field {
             Keysym::Home | Keysym::KP_Home => self.go(0, held.shift),
             Keysym::End | Keysym::KP_End => self.go(self.text.0.len(), held.shift),
             Keysym::a | Keysym::A if held.control => {
-                self.anchor = 0;
-                self.caret = self.text.0.len();
+                self.select_all();
                 Struck::Moved
             }
             Keysym::v | Keysym::V if held.control => Struck::Paste,
@@ -600,6 +612,21 @@ mod tests {
         assert_eq!(field.surrounding(), None);
         field.describe(field.text.clone(), true, false, font);
         assert_eq!(field.shown(), "\u{25CF}".repeat(11));
+    }
+
+    #[test]
+    fn a_centred_line_is_in_the_middle_while_it_fits() {
+        let mut typesetter = Typesetter::default();
+        let mut field = field("short", false);
+        field.centred = true;
+        let width = field.line(&mut typesetter).set.width;
+        field.follow_caret(width + 40.0, &mut typesetter);
+        assert!((field.scroll + 20.0).abs() <= 1.0, "{}", field.scroll);
+        field.follow_caret(width / 2.0, &mut typesetter);
+        assert!(
+            (field.scroll - width / 2.0).abs() < 0.5,
+            "moved to show the caret"
+        );
     }
 
     #[test]

@@ -458,6 +458,7 @@ impl<M> Node<M> {
                 field.placeholder.clone_from(&new.placeholder);
                 field.digits = new.digits;
                 field.color = new.color;
+                field.centred = new.centred;
             }
             (Shown::Scroll(scrolled), Shown::Scroll(new)) => {
                 changed |= scrolled.axis != new.axis || scrolled.grows != new.grows;
@@ -690,6 +691,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
             field.color = entry.color;
             field.revealed = entry.revealed;
             field.digits = entry.digits;
+            field.centred = entry.centred;
             (Shown::Entry(Box::new(field)), Vec::new())
         }
         Kind::Empty => (Shown::Empty, Vec::new()),

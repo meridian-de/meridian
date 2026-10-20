@@ -668,6 +668,14 @@ impl Drawing<'_> {
         let origin = Point { x: left, y: top };
         if field.blank() && !field.placeholder.is_empty() {
             let placeholder = self.typesetter.set(&field.placeholder, &field.font, None);
+            let origin = if field.centred {
+                Point {
+                    x: (left - placeholder.width / 2.0).floor(),
+                    ..origin
+                }
+            } else {
+                origin
+            };
             nodes.extend(self.glyphs(&placeholder, origin, alpha(color, DIMMED)));
         } else {
             let line = field.line(self.typesetter).set.clone();

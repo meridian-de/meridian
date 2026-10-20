@@ -136,10 +136,14 @@ impl Focus {
         match (keysym, keystroke.pressed) {
             (Keysym::Tab | Keysym::ISO_Left_Tab, true) if !held.control && !held.alt => {
                 let back = held.shift || keysym == Keysym::ISO_Left_Tab;
+                let before = self.node;
                 self.step(root, back);
+                self.select_taken(root, before);
             }
             (Keysym::Up | Keysym::Down, true) if !held.control && !held.alt => {
+                let before = self.node;
                 self.arrow(root, keysym == Keysym::Up);
+                self.select_taken(root, before);
             }
             (Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter, true) if !keystroke.repeat => {
                 told.extend(pressing);
@@ -251,6 +255,7 @@ impl Focus {
     }
 
     fn settle<M>(&mut self, root: &mut Node<M>) {
+        let before = self.node;
         let mut asked = None;
         take_asked(root, &mut asked);
         if let Some(id) = asked {
@@ -267,6 +272,15 @@ impl Focus {
         if self.node.is_none() {
             self.node = autofocused(root);
             self.visible = false;
+        }
+        self.select_taken(root, before);
+    }
+
+    fn select_taken<M>(&self, root: &mut Node<M>, before: Option<NodeId>) {
+        if let Some(id) = self.node.filter(|&id| Some(id) != before)
+            && let Some((field, _)) = entry(root, id)
+        {
+            field.select_all();
         }
     }
 
@@ -721,6 +735,26 @@ mod tests {
         root.update(fields(1), &mut Vec::new());
         focus.mark(&mut root);
         assert_eq!(focus.node, id_of(&root.children[0]), "asked once");
+    }
+
+    #[test]
+    fn a_field_the_focus_comes_to_but_by_a_press_has_its_text_selected() {
+        let fields = || column([entry::<Told>("first").autofocus(), entry("second")]);
+        let mut root = drawn(fields(), 100.0, 40.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        focus.mark(&mut root);
+        let selected = |root: &mut Node<Told>, at: usize| {
+            let id = id_of(&root.children[at]).expect("a field");
+            super::entry(root, id).expect("a field").0.selection()
+        };
+        assert_eq!(selected(&mut root, 0), 0..5, "taken as it showed");
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        assert_eq!(selected(&mut root, 1), 0..6, "taken by Tab");
+        let mut typesetter = Typesetter::default();
+        focus.pressed(&mut root, (90.0, 10.0), true, &mut typesetter);
+        focus.mark(&mut root);
+        assert_eq!(selected(&mut root, 0), 5..5, "pressed at its end");
     }
 
     #[test]
