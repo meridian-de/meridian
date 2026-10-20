@@ -16,6 +16,7 @@ use crate::{
 const ROW: f32 = 50.0;
 const ROW_ENDS: f32 = 2.0;
 const ROW_SIDES: f32 = 14.0;
+const ROW_SPACING: f32 = 12.0;
 /// What goes after an entry row's field: icons this large, in a box
 /// this large.
 const SUFFIX_ICON: f32 = 16.0;
@@ -43,6 +44,45 @@ fn line<M>(style: &Style, content: View<M>, pressed: Option<M>) -> View<M> {
     line.hovered_fill(Paint::Current(shades.hover))
         .pressed_fill(Paint::Current(shades.pressed))
         .on_press(pressed)
+}
+
+/// A row with its `title`, and its `subtitle` under it unless that is
+/// empty, `prefixes` before them and `suffixes` after; pressed, it tells
+/// `pressed`. The title and subtitle are what they say, never markup.
+pub fn action_row<M>(
+    style: &Style,
+    title: impl Into<String>,
+    subtitle: impl Into<String>,
+    prefixes: impl IntoIterator<Item = View<M>>,
+    suffixes: impl IntoIterator<Item = View<M>>,
+    pressed: Option<M>,
+) -> View<M> {
+    let subtitle = subtitle.into();
+    let mut titles = vec![label(title).wrap().align(Align::Start, Align::Center)];
+    if !subtitle.is_empty() {
+        titles.push(
+            label(subtitle)
+                .font(SMALL_FONT)
+                .wrap()
+                .opacity(DIM)
+                .align(Align::Start, Align::Center),
+        );
+    }
+    let mut parts: Vec<View<M>> = prefixes
+        .into_iter()
+        .map(|prefix| prefix.align(Align::Center, Align::Center))
+        .collect();
+    parts.push(
+        column(titles)
+            .align(Align::Fill, Align::Center)
+            .expand(true, false),
+    );
+    parts.extend(
+        suffixes
+            .into_iter()
+            .map(|suffix| suffix.align(Align::Center, Align::Center)),
+    );
+    line(style, row(parts).spacing(ROW_SPACING), pressed)
 }
 
 /// A box for what goes after an entry row's field, `content` in its

@@ -29,7 +29,8 @@ mod view;
 pub use app::{App, Component, Sender, Surface, Timer, copy, layer, lock_surface, window};
 pub use avatar::avatar;
 pub use controls::{
-    boxed_list, card_button, card_slider, level, progress, radio, slider, swatch, switch, symbol,
+    boxed_list, card_button, card_slider, check, level, progress, radio, slider, swatch, switch,
+    symbol,
     tier_glass,
 };
 pub use display::{Display, Error};
@@ -41,7 +42,7 @@ pub use meridian_motion::Spring;
 pub use meridian_style as style;
 pub use outputs::Output;
 pub use picture::KeptPicture;
-pub use rows::{combo_row, entry_row, suffix, switch_row};
+pub use rows::{action_row, combo_row, entry_row, suffix, switch_row};
 pub use surface::{
     Anchor, KeyboardInteractivity, Layer, LayerOptions, LayerSurface, WindowOptions, WindowState,
 };

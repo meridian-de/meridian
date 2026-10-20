@@ -117,6 +117,10 @@ pub struct WindowOptions {
     pub parent: Option<String>,
     /// Its parent cannot be used while it is open.
     pub modal: bool,
+    /// How round its corners are, and its shadow, in logical pixels, for
+    /// a window whose view is a card rounded so; 0 for as Meridian rounds
+    /// windows.
+    pub corners: u32,
 }
 
 /// How a window is, as the compositor last told.
@@ -183,6 +187,12 @@ impl Painted {
             &shared.handle,
             Arc::clone(&self.told),
         ));
+    }
+
+    fn round(&self, radius: u32) {
+        if let Some(canvas) = self.canvas.as_ref().filter(|canvas| canvas.version() >= 3) {
+            canvas.round(radius);
+        }
     }
 
     fn told(&self) -> std::sync::MutexGuard<'_, Told> {
@@ -462,7 +472,10 @@ impl WindowSurface {
                 dialog
             });
         drop(heard);
-        painted.show();
+        painted.paint();
+        painted.round(options.corners);
+        painted.surface.commit();
+        display.flush();
         Self {
             toplevel,
             xdg,
@@ -488,6 +501,9 @@ impl WindowSurface {
     pub(crate) fn reconfigure(&self, was: &WindowOptions, now: &WindowOptions, least: (u32, u32)) {
         if was.title != now.title {
             self.toplevel.set_title(now.title.clone());
+        }
+        if was.corners != now.corners {
+            self.painted.round(now.corners);
         }
         let pixels = |length: u32| i32::try_from(length).unwrap_or(i32::MAX);
         self.toplevel.set_min_size(pixels(least.0), pixels(least.1));

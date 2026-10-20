@@ -3606,3 +3606,52 @@ fn a_window_moves_by_its_title_bar_grows_by_its_button_and_closes_when_asked() {
         })
         .unwrap();
 }
+
+struct Rounded;
+
+impl Component for Rounded {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+        let options = WindowOptions {
+            title: "Round".to_owned(),
+            size: (300, 200),
+            corners: 40,
+            ..WindowOptions::default()
+        };
+        vec![window("main", options, empty().fill(GREEN))]
+    }
+}
+
+#[test]
+fn a_window_is_as_round_as_it_says() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let _app = App::new(&display, |_| Rounded);
+            let mut id = None;
+            run_until("the window", || {
+                id = compositor
+                    .windows()
+                    .into_iter()
+                    .find(|window| window.title == "Round")
+                    .map(|window| window.id);
+                id.is_some()
+            });
+            let id = id.unwrap();
+            compositor.move_window(id, 100, 100);
+            run_until("drawn", || {
+                compositor.screenshot().pixel(200, 200) == [0, 0xFF, 0]
+            });
+            let shot = compositor.screenshot();
+            // Inside a corner rounded at Meridian's 15, outside one at 40.
+            assert_ne!(shot.pixel(105, 105), [0, 0xFF, 0]);
+            assert_eq!(shot.pixel(160, 102), [0, 0xFF, 0]);
+        })
+        .unwrap();
+}

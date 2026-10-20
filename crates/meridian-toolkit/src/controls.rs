@@ -13,6 +13,8 @@ use crate::view::{
 const RADIO: f32 = 20.0;
 const RADIO_DOT: f32 = 8.0;
 const RADIO_RING: f32 = 0.15;
+const CHECK_RADIUS: f32 = 6.0;
+const CHECK_TICK: f32 = 14.0;
 const SWATCH_RING: Color = [1.0, 1.0, 1.0, 0.18];
 const LEVEL: f32 = 6.0;
 const LEVEL_TRACK: f32 = 0.15;
@@ -97,6 +99,25 @@ pub fn radio<M>(style: &Style, chosen: bool) -> View<M> {
             .foreground(style.accent.foreground)
     } else {
         disc.border(2.0, Paint::Current(RADIO_RING))
+    }
+}
+
+/// One of a few that may each be chosen: a faint rounded square, or,
+/// checked, one in the accent with a tick in it.
+pub fn check<M>(style: &Style, checked: bool) -> View<M> {
+    let tick = icon("object-select-symbolic", CHECK_TICK)
+        .align(Align::Center, Align::Center)
+        .opacity(if checked { 1.0 } else { 0.0 });
+    let square = overlay([tick])
+        .least(RADIO, RADIO)
+        .align(Align::Center, Align::Center)
+        .radius(CHECK_RADIUS);
+    if checked {
+        square
+            .fill(style.accent.background)
+            .foreground(style.accent.foreground)
+    } else {
+        square.border(2.0, Paint::Current(RADIO_RING))
     }
 }
 

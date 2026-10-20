@@ -185,7 +185,7 @@ impl Display {
                 .bind(&handle, 3..=7, ())
                 .map_err(|_| Error::Missing("xdg_wm_base"))?,
             canvases: globals
-                .bind(&handle, 1..=2, ())
+                .bind(&handle, 1..=3, ())
                 .map_err(|_| Error::Missing("meridian_canvas_manager_v1"))?,
         };
         let mut heard = Heard::default();
