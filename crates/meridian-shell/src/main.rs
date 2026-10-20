@@ -117,6 +117,8 @@ fn main() -> glib::ExitCode {
         .application_id("org.meridian.Shell")
         .build();
     let started: Rc<std::cell::RefCell<Option<Started>>> = Rc::default();
+    let lost = Rc::new(std::cell::Cell::new(false));
+    let losing = Rc::clone(&lost);
     application.connect_activate(move |application| {
         if started.borrow().is_some() {
             return;
@@ -132,6 +134,13 @@ fn main() -> glib::ExitCode {
             tracing::warn!("the shell needs the compositor's globals");
             return;
         };
+        {
+            let (lost, application) = (Rc::clone(&losing), application.clone());
+            display.on_lost(move || {
+                lost.set(true);
+                application.quit();
+            });
+        }
         apps::start_from(&display);
         std::mem::forget(application.hold());
         gtk_loupe::keep_hidden();
@@ -170,7 +179,14 @@ fn main() -> glib::ExitCode {
         application.add_action(&bell);
         meridian_watchdog::ready();
     });
-    application.run()
+    let ran = application.run();
+    // As the other parts, it ends with status 1 once the compositor is
+    // gone, and comes back with the next session.
+    if lost.get() {
+        glib::ExitCode::FAILURE
+    } else {
+        ran
+    }
 }
 
 fn log() {
