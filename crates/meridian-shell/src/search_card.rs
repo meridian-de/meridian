@@ -16,34 +16,59 @@ use std::{
 
 use adw::prelude::*;
 use gtk::gdk;
-use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use meridian_i18n::{gettext, gettext_noop};
+use meridian_toolkit::{
+    Align, Anchor, App, Axis, Component, KeyboardInteractivity, Keysym, Layer, LayerOptions,
+    MenuItem, Output, Paint, Sender, Sides, Spring, Surface, View, column, empty, entry, icon,
+    label, layer, lazy_grid, menu, menu_at, overlay, row, scroll,
+    style::{Style, Tier},
+};
 
 use crate::{
-    Shell, apps, calculator, menu,
-    motion::{self, Spring, Sprung, Unfold},
+    Shell,
+    apps::{self, AppChoice},
+    calculator, motion,
     search::{
         SESSION_ACTIONS, SETTINGS_PAGES, Searchable, Usage, find_apps, finds, remember_started,
     },
     session,
 };
-use meridian_glass::{Corners, Tier};
-use meridian_i18n::{gettext, gettext_noop};
 
-const STYLE: &str = include_str!("search_card.css");
 /// The app action meridian runs on its shortcut, and the bar on a click;
 /// its name among the overlays too.
 pub const ACTION: &str = "search";
-const WIDTH: i32 = 680;
-const TOP: f64 = 0.22;
+const WIDTH: f32 = 680.0;
+const TOP: f32 = 0.22;
 const MAX_APPS: usize = 10;
 const MAX_WINDOWS: usize = 6;
 const MAX_PAGES: usize = 5;
+/// Of the card: how round it is; of its field, how tall, how far from its
+/// sides, the gap after its symbol, and its font.
+const RADIUS: f32 = 28.0;
+const FIELD: f32 = 54.0;
+const FIELD_SIDES: f32 = 20.0;
+const FIELD_SPACING: f32 = 14.0;
+const FIELD_FONT: &str = "Adwaita Sans 14.3";
+const FIELD_SYMBOL: f32 = 16.0;
+const FIELD_SYMBOL_OPACITY: f32 = 0.7;
+const LINE: f32 = 0.1;
+const ROWS_PADDING: f32 = 8.0;
+const ROW: f32 = 44.0;
+const ROW_RADIUS: f32 = 20.0;
+const ROW_SIDES: f32 = 12.0;
+const ROW_SPACING: f32 = 12.0;
 /// How tall the list gets before it scrolls: eight rows and the room
-/// around them, as `search_card.css` has them.
-const LIST_HEIGHT: i32 = 8 * 44 + 16;
-const ICON_SIZE: i32 = 28;
-const SYMBOL_SIZE: i32 = 18;
-const ROW_RADIUS: i32 = 20;
+/// around them.
+const LIST_HEIGHT: f32 = 8.0 * ROW + 2.0 * ROWS_PADDING;
+const ICON: f32 = 28.0;
+const SYMBOL: f32 = 18.0;
+/// The mark of an app that runs sandboxed, right after its name.
+const SANDBOX_MARK: &str = "package-x-generic-symbolic";
+const SANDBOX_MARK_SIZE: f32 = 12.0;
+const SANDBOX_MARK_SPACING: f32 = 6.0;
+const KIND_FONT: &str = "Adwaita Sans 9.17";
+const KIND_OPACITY: f32 = 0.7;
+const NONE_OPACITY: f32 = 0.6;
 
 enum Opens {
     App(gio_unix::DesktopAppInfo),
@@ -60,18 +85,27 @@ struct Hit {
     icon: gio::Icon,
 }
 
+impl Hit {
+    fn symbolic(&self) -> bool {
+        matches!(
+            self.opens,
+            Opens::Sum(_) | Opens::Page(_) | Opens::Action(_)
+        )
+    }
+
+    fn app(&self) -> Option<&gio_unix::DesktopAppInfo> {
+        match &self.opens {
+            Opens::App(app) => Some(app),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Way {
     Closed,
     Alone,
     Overview,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Reach {
-    All,
-    Card(i32, i32, i32, i32),
-    Nothing,
 }
 
 #[derive(Default)]
@@ -113,26 +147,7 @@ impl Reports {
 }
 
 pub struct SearchCard {
-    shell: Rc<Shell>,
-    application: adw::Application,
-    settings: Option<gio::Settings>,
-    window: gtk::Window,
-    card: gtk::Box,
-    entry: gtk::Text,
-    scrolled: gtk::ScrolledWindow,
-    rows: gtk::Box,
-    unfold: Unfold,
-    height: Sprung,
-    way: Cell<Way>,
-    shown: Cell<bool>,
-    reach: Cell<Option<Reach>>,
-    apps: RefCell<Vec<(String, gio_unix::DesktopAppInfo, Searchable)>>,
-    stale: Cell<bool>,
-    hits: RefCell<Vec<Hit>>,
-    widgets: RefCell<Vec<gtk::Widget>>,
-    selected: Cell<usize>,
-    menu_open: Cell<bool>,
-    reports: Rc<Reports>,
+    app: App<Card>,
 }
 
 impl SearchCard {
@@ -140,173 +155,43 @@ impl SearchCard {
     /// overview: `overview-search-begin` with the name of the display,
     /// `overview-search-key` with each key, and `overview-search-end`.
     pub fn install(shell: &Rc<Shell>, application: &adw::Application) -> Rc<Self> {
-        motion::add_timed_style(STYLE);
-        let window = gtk::Window::builder()
-            .application(application)
-            .title(gettext("Search"))
-            .css_classes(["search"])
-            .build();
-        window.init_layer_shell();
-        window.set_namespace(Some("search"));
-        window.set_layer(Layer::Overlay);
-        // All of the display, so that the card grows without its surface
-        // changing size, and a click anywhere but on it closes it.
-        for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
-            window.set_anchor(edge, true);
-        }
-        window.set_exclusive_zone(-1);
-        window.set_keyboard_mode(KeyboardMode::None);
-
-        let entry = gtk::Text::builder()
-            .placeholder_text(gettext("Search"))
-            .hexpand(true)
-            .build();
-        let field = gtk::Box::builder()
-            .spacing(14)
-            .css_classes(["search-field"])
-            .build();
-        field.append(&gtk::Image::from_icon_name("system-search-symbolic"));
-        field.append(&entry);
-        let rows = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .css_classes(["search-rows"])
-            .build();
-        let scrolled = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            // With a scrollbar it would be no shorter than that, and the
-            // card opens over it from no height at all.
-            .vscrollbar_policy(gtk::PolicyType::External)
-            .propagate_natural_height(true)
-            .max_content_height(LIST_HEIGHT)
-            .css_classes(["search-results"])
-            .visible(false)
-            .child(&rows)
-            .build();
-        let inside = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .hexpand(true)
-            .build();
-        inside.append(&field);
-        inside.append(&scrolled);
-        let card = gtk::Box::builder()
-            .css_classes(["search-card"])
-            .overflow(gtk::Overflow::Hidden)
-            .build();
-        card.append(&inside);
-        let stage = gtk::Overlay::new();
-        stage.add_overlay(&card);
-        window.set_child(Some(&stage));
-        let unfold = Unfold::new(&card, &inside);
-        unfold.set(false);
-        shell.glass.make(&card, Corners::Radius(28), Tier::Card);
-
+        let outputs = shell.display.outputs();
         let search = Rc::new(Self {
-            shell: Rc::clone(shell),
-            application: application.clone(),
-            settings: motion::settings_if_installed("org.meridian.dock"),
-            height: grows(&stage),
-            window,
-            card,
-            entry,
-            scrolled,
-            rows,
-            unfold,
-            way: Cell::new(Way::Closed),
-            shown: Cell::new(false),
-            reach: Cell::new(None),
-            apps: RefCell::default(),
-            stale: Cell::new(true),
-            hits: RefCell::default(),
-            widgets: RefCell::default(),
-            selected: Cell::new(0),
-            menu_open: Cell::new(false),
-            reports: Rc::default(),
+            app: App::new(&shell.display, |sender| Card {
+                sender,
+                shell: Rc::clone(shell),
+                application: application.clone(),
+                settings: motion::settings_if_installed("org.meridian.dock"),
+                apps: Vec::new(),
+                stale: true,
+                outputs,
+                reports: Rc::default(),
+                way: Way::Closed,
+                output: None,
+                shown: false,
+                opened: 0,
+                drawn: false,
+                text: String::new(),
+                hits: Rc::default(),
+                listed: false,
+                selected: 0,
+                sight: 0,
+                menu: None,
+            }),
         });
-        search.connect(shell);
-        search.take_actions();
+        let sender = search.app.sender();
+        shell
+            .apps
+            .connect_changed(move || sender.send(Message::Stale));
+        let sender = search.app.sender();
+        shell
+            .display
+            .on_outputs(move |outputs| sender.send(Message::Outputs(outputs.to_vec())));
+        search.take_actions(application);
         search
     }
 
-    fn connect(self: &Rc<Self>, shell: &Rc<Shell>) {
-        let weak = Rc::downgrade(self);
-        shell.apps.connect_changed(move || {
-            if let Some(search) = weak.upgrade() {
-                search.stale.set(true);
-            }
-        });
-        let weak = Rc::downgrade(self);
-        self.entry.connect_changed(move |_| {
-            if let Some(search) = weak.upgrade() {
-                search.find();
-                search.show_found();
-            }
-        });
-
-        let keys = gtk::EventControllerKey::new();
-        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let weak = Rc::downgrade(self);
-        keys.connect_key_pressed(move |_, key, _, _| {
-            let Some(search) = weak.upgrade().filter(|search| !search.menu_open.get()) else {
-                return glib::Propagation::Proceed;
-            };
-            match key {
-                gdk::Key::Escape => search.close(),
-                gdk::Key::Down | gdk::Key::Tab => search.move_by(1),
-                gdk::Key::Up | gdk::Key::ISO_Left_Tab => search.move_by(-1),
-                gdk::Key::Return | gdk::Key::KP_Enter => search.choose(),
-                _ => return glib::Propagation::Proceed,
-            }
-            glib::Propagation::Stop
-        });
-        self.window.add_controller(keys);
-
-        let outside = gtk::GestureClick::builder().button(0).build();
-        let weak = Rc::downgrade(self);
-        outside.connect_pressed(move |_, _, x, y| {
-            let Some(search) = weak.upgrade() else {
-                return;
-            };
-            let inside = search
-                .card
-                .compute_bounds(&search.window)
-                .is_some_and(|card| {
-                    card.contains_point(&gtk::graphene::Point::new(x as f32, y as f32))
-                });
-            if inside {
-                return;
-            }
-            match search.way.get() {
-                // Before its reach is down to the card, which takes a frame,
-                // a click beside it comes here instead of to the overview.
-                Way::Overview => search.key("Escape"),
-                _ => search.close(),
-            }
-        });
-        self.window.add_controller(outside);
-
-        // Looked at after each frame is drawn, which is once its layout is
-        // settled, and asking for no frames of its own.
-        let weak = Rc::downgrade(self);
-        self.window.connect_realize(move |window| {
-            let Some(clock) = window.frame_clock() else {
-                return;
-            };
-            let weak = weak.clone();
-            clock.connect_after_paint(move |_| {
-                if let Some(search) = weak.upgrade() {
-                    search.fit_reach();
-                }
-            });
-        });
-        let weak = Rc::downgrade(self);
-        self.window.connect_unmap(move |_| {
-            if let Some(search) = weak.upgrade() {
-                search.reach.set(None);
-            }
-        });
-    }
-
-    fn take_actions(self: &Rc<Self>) {
+    fn take_actions(self: &Rc<Self>, application: &adw::Application) {
         let toggle = gio::SimpleAction::new(ACTION, None);
         let weak = Rc::downgrade(self);
         toggle.connect_activate(move |_, _| {
@@ -314,198 +199,156 @@ impl SearchCard {
                 search.toggle();
             }
         });
-        self.application.add_action(&toggle);
+        application.add_action(&toggle);
         let begin = gio::SimpleAction::new("overview-search-begin", Some(glib::VariantTy::STRING));
-        let weak = Rc::downgrade(self);
+        let sender = self.app.sender();
         begin.connect_activate(move |_, output| {
-            if let (Some(search), Some(output)) = (
-                weak.upgrade(),
-                output.and_then(glib::Variant::get::<String>),
-            ) {
-                search.begin(&output);
+            if let Some(output) = output.and_then(glib::Variant::get::<String>) {
+                sender.send(Message::Begin(output));
             }
         });
-        self.application.add_action(&begin);
+        application.add_action(&begin);
         let key = gio::SimpleAction::new("overview-search-key", Some(glib::VariantTy::STRING));
-        let weak = Rc::downgrade(self);
+        let sender = self.app.sender();
         key.connect_activate(move |_, key| {
-            if let (Some(search), Some(key)) =
-                (weak.upgrade(), key.and_then(glib::Variant::get::<String>))
-            {
-                search.key(&key);
+            if let Some(key) = key.and_then(glib::Variant::get::<String>) {
+                sender.send(Message::Key(key));
             }
         });
-        self.application.add_action(&key);
+        application.add_action(&key);
         let end = gio::SimpleAction::new("overview-search-end", None);
-        let weak = Rc::downgrade(self);
-        end.connect_activate(move |_, _| {
-            if let Some(search) = weak.upgrade() {
-                search.dismiss();
-            }
-        });
-        self.application.add_action(&end);
-        self.add_app_actions();
+        let sender = self.app.sender();
+        end.connect_activate(move |_, _| sender.send(Message::End));
+        application.add_action(&end);
     }
 
-    fn add_app_actions(self: &Rc<Self>) {
-        let actions = gio::SimpleActionGroup::new();
-        for name in ["open", "new-window", "pin", "unpin"] {
-            let action = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
-            let weak = Rc::downgrade(self);
-            action.connect_activate(move |action, id| {
-                if let (Some(search), Some(id)) =
-                    (weak.upgrade(), id.and_then(glib::Variant::get::<String>))
-                {
-                    search.run_app_action(&action.name(), &id);
-                }
-            });
-            actions.add_action(&action);
-        }
-        let run = gio::SimpleAction::new("run", glib::VariantTy::new("(ss)").ok());
-        let weak = Rc::downgrade(self);
-        run.connect_activate(move |_, chosen| {
-            if let (Some(search), Some((id, action))) = (
-                weak.upgrade(),
-                chosen.and_then(glib::Variant::get::<(String, String)>),
-            ) && let Some(app) = search.app(&id)
-            {
-                let display = WidgetExt::display(&search.window);
-                app.launch_action(&action, Some(&apps::launch_context(&display)));
-                search.started(&app);
-            }
-        });
-        actions.add_action(&run);
-        self.window.insert_action_group("search", Some(&actions));
-    }
-
-    fn run_app_action(&self, action: &str, id: &str) {
-        if let ("pin" | "unpin", Some(settings)) = (action, &self.settings) {
-            apps::pin_to_dock(settings, id, action == "pin");
-        } else if let Some(app) = self.app(id) {
-            apps::launch(
-                &app,
-                action == "new-window",
-                &WidgetExt::display(&self.window),
-            );
-            self.started(&app);
-        }
-    }
-
-    fn started(&self, app: &gio_unix::DesktopAppInfo) {
-        if let Some(settings) = &self.settings {
-            remember_started(settings, app);
-        }
-        self.done();
-    }
-
-    fn app(&self, id: &str) -> Option<gio_unix::DesktopAppInfo> {
-        self.apps
-            .borrow()
-            .iter()
-            .find(|(kept, _, _)| kept == id)
-            .map(|(_, app, _)| app.clone())
-    }
-
-    fn toggle(self: &Rc<Self>) {
-        match (self.way.get(), self.shown.get()) {
-            (Way::Alone, _) => self.close(),
+    fn toggle(&self) {
+        match self.app.with(|card| (card.way, card.shown)) {
+            (Way::Alone, _) => self.app.sender().send(Message::Close),
             (Way::Overview, true) => {}
             _ => {
-                let weak = Rc::downgrade(self);
+                let sender = self.app.sender();
                 glib::spawn_future_local(async move {
                     let connector = session::pointer_output().await.ok();
-                    if let Some(search) = weak.upgrade() {
-                        search.open(connector.as_deref());
-                    }
+                    sender.send(Message::Open(connector));
                 });
             }
         }
     }
+}
 
-    fn open(self: &Rc<Self>, connector: Option<&str>) {
-        if self.shown.get() {
+#[derive(Debug, Clone)]
+enum Message {
+    Open(Option<String>),
+    Close,
+    Begin(String),
+    Key(String),
+    End,
+    Typed(String),
+    Move(isize),
+    Choose,
+    Chose(usize),
+    Menu(usize, f32, f32),
+    AppChose(usize, AppChoice),
+    MenuClosed,
+    Drawn(u64),
+    Stale,
+    Outputs(Vec<Output>),
+}
+
+struct Card {
+    sender: Sender<Message>,
+    shell: Rc<Shell>,
+    application: adw::Application,
+    settings: Option<gio::Settings>,
+    apps: Vec<(String, gio_unix::DesktopAppInfo, Searchable)>,
+    stale: bool,
+    outputs: Vec<Output>,
+    reports: Rc<Reports>,
+    way: Way,
+    output: Option<String>,
+    shown: bool,
+    opened: u64,
+    drawn: bool,
+    text: String,
+    hits: Rc<Vec<Hit>>,
+    /// The rows are on the card: something was typed since it showed.
+    listed: bool,
+    selected: usize,
+    sight: u64,
+    menu: Option<(usize, f32, f32)>,
+}
+
+impl Card {
+    fn open(&mut self, output: Option<String>) {
+        if self.shown {
             return;
         }
-        let weak = Rc::downgrade(self);
-        self.shell.overlays.opening(ACTION, move || {
-            if let Some(search) = weak.upgrade() {
-                search.close();
-            }
-        });
-        self.way.set(Way::Alone);
+        let sender = self.sender.clone();
+        self.shell
+            .overlays
+            .opening(ACTION, move || sender.send(Message::Close));
+        self.way = Way::Alone;
+        self.output = output;
         self.start_over();
-        self.window.set_monitor(monitor_named(connector).as_ref());
-        self.window.set_keyboard_mode(KeyboardMode::Exclusive);
         self.show();
-        self.entry.grab_focus();
     }
 
-    fn close(&self) {
-        if self.way.get() != Way::Alone {
+    fn close(&mut self) {
+        if self.way != Way::Alone {
             return;
         }
         self.shell.overlays.closed(ACTION);
-        self.way.set(Way::Closed);
-        self.window.set_keyboard_mode(KeyboardMode::None);
+        self.way = Way::Closed;
         self.vanish();
     }
 
-    fn begin(self: &Rc<Self>, output: &str) {
-        if self.way.get() == Way::Alone {
+    fn begin(&mut self, output: String) {
+        if self.way == Way::Alone {
             self.shell.overlays.closed(ACTION);
-            self.window.set_keyboard_mode(KeyboardMode::None);
         }
-        self.way.set(Way::Overview);
+        self.way = Way::Overview;
+        self.output = Some(output);
         self.reports.forget();
         self.start_over();
-        self.window
-            .set_monitor(monitor_named(Some(output)).as_ref());
         self.show();
     }
 
-    fn dismiss(&self) {
-        if self.way.get() == Way::Overview {
-            self.way.set(Way::Closed);
+    fn dismiss(&mut self) {
+        if self.way == Way::Overview {
+            self.way = Way::Closed;
             self.vanish();
         }
     }
 
-    fn start_over(self: &Rc<Self>) {
-        if self.stale.replace(false) {
+    fn start_over(&mut self) {
+        if std::mem::take(&mut self.stale) {
             self.list_apps();
         }
-        if self.entry.text().is_empty() {
-            self.find();
-            self.show_found();
-        } else {
-            self.entry.set_text("");
-        }
-        if !self.shown.get() {
-            self.clear();
-            let field = self.card.measure(gtk::Orientation::Vertical, WIDTH).1;
-            self.height.set(f64::from(field));
+        self.text.clear();
+        self.find();
+    }
+
+    fn show(&mut self) {
+        if !self.shown {
+            self.shown = true;
+            self.opened += 1;
+            self.drawn = false;
+            self.listed = false;
+            self.menu = None;
         }
     }
 
-    fn show(&self) {
-        if !self.window.is_visible() {
-            self.window.present();
-        }
-        self.unfold.set(true);
-        self.shown.set(true);
+    fn vanish(&mut self) {
+        self.shown = false;
+        self.menu = None;
     }
 
-    fn vanish(&self) {
-        self.shown.set(false);
-        let window = self.window.clone();
-        self.unfold.to(false, move || window.set_visible(false));
-    }
-
-    fn key(self: &Rc<Self>, key: &str) {
-        if self.way.get() != Way::Overview {
+    fn key(&mut self, key: &str) {
+        if self.way != Way::Overview {
             return;
         }
-        let emptied = !self.shown.get();
+        let emptied = !self.shown;
         match key {
             "Escape" if emptied => {
                 // What the overview would do with it, had it not come here
@@ -518,68 +361,44 @@ impl SearchCard {
                 self.reports.tell("ended");
             }
             _ if emptied && named(key) => {}
-            "Return" => self.choose(),
+            "Return" => self.choose(self.selected),
             "Down" | "Tab" => self.move_by(1),
             "Up" | "ISO_Left_Tab" => self.move_by(-1),
-            "BackSpace" => self.edit(|text| {
+            "BackSpace" => {
+                let mut text = self.text.clone();
                 text.pop();
-            }),
-            typed if typed.chars().count() == 1 => self.edit(|text| text.push_str(typed)),
+                self.edit(text);
+            }
+            typed if typed.chars().count() == 1 => {
+                let text = format!("{}{typed}", self.text);
+                self.edit(text);
+            }
             _ => {}
         }
     }
 
-    fn edit(&self, change: impl FnOnce(&mut String)) {
-        let mut text = self.entry.text().to_string();
-        change(&mut text);
-        self.entry.set_text(&text);
+    fn edit(&mut self, text: String) {
         if text.is_empty() {
+            self.typed(text);
             self.vanish();
             self.reports.tell("emptied");
         } else {
-            if !self.shown.get() {
-                self.show();
-            }
+            self.show();
+            self.typed(text);
             self.reports.tell("filled");
         }
     }
 
-    fn fit_reach(&self) {
-        let Some(surface) = self.window.surface() else {
-            return;
-        };
-        let reach = match (self.way.get(), self.shown.get()) {
-            (Way::Alone, true) => Reach::All,
-            (Way::Overview, true) => {
-                let Some(card) = self.card.compute_bounds(&self.window) else {
-                    return;
-                };
-                Reach::Card(
-                    card.x().floor() as i32,
-                    card.y().floor() as i32,
-                    card.width().ceil() as i32,
-                    card.height().ceil() as i32,
-                )
-            }
-            _ => Reach::Nothing,
-        };
-        if self.reach.replace(Some(reach)) == Some(reach) {
-            return;
+    fn typed(&mut self, text: String) {
+        self.text = text;
+        self.find();
+        if !self.text.trim().is_empty() {
+            self.listed = true;
         }
-        let region = match reach {
-            Reach::All => None,
-            Reach::Card(x, y, width, height) => Some(gtk::cairo::Region::create_rectangle(
-                &gtk::cairo::RectangleInt::new(x, y, width, height),
-            )),
-            Reach::Nothing => Some(gtk::cairo::Region::create()),
-        };
-        surface.set_input_region(region.as_ref());
-        // The region goes out with the next frame drawn.
-        self.window.queue_draw();
     }
 
-    fn list_apps(&self) {
-        *self.apps.borrow_mut() = gio::AppInfo::all()
+    fn list_apps(&mut self) {
+        self.apps = gio::AppInfo::all()
             .into_iter()
             .filter(gio::prelude::AppInfoExt::should_show)
             .filter_map(|app| app.downcast::<gio_unix::DesktopAppInfo>().ok())
@@ -587,74 +406,78 @@ impl SearchCard {
             .collect();
     }
 
-    /// What the field's text finds. What the session can be asked to do
-    /// comes last, so that Enter on a word half typed does not restart.
-    fn find(&self) {
-        let text = self.entry.text().trim().to_lowercase();
+    /// What the field's text finds, the first chosen; emptied, what it
+    /// found stays to fold away. What the session can be asked to do comes
+    /// last, so that Enter on a word half typed does not restart.
+    fn find(&mut self) {
+        let text = self.text.trim().to_lowercase();
+        if text.is_empty() {
+            return;
+        }
         let mut hits = Vec::new();
-        if !text.is_empty() {
-            let settings = self.settings.as_ref();
-            if finds(settings, "launcher-calculator")
-                && let Some(value) = calculator::evaluate(&text)
-            {
-                let result = calculator::written(value);
-                hits.push(Hit {
-                    title: format!("= {result}"),
-                    kind: gettext_noop("Enter copies it"),
-                    icon: symbol("accessories-calculator-symbolic"),
-                    opens: Opens::Sum(result),
-                });
-            }
-            let apps = self.apps.borrow();
-            let found = find_apps(
-                apps.iter()
-                    .map(|(id, _, searchable)| (id.as_str(), searchable)),
-                &text,
-                &Usage::read(settings),
-            );
+        let settings = self.settings.as_ref();
+        if finds(settings, "launcher-calculator")
+            && let Some(value) = calculator::evaluate(&text)
+        {
+            let result = calculator::written(value);
+            hits.push(Hit {
+                title: format!("= {result}"),
+                kind: gettext_noop("Enter copies it"),
+                icon: themed("accessories-calculator-symbolic"),
+                opens: Opens::Sum(result),
+            });
+        }
+        let found = find_apps(
+            self.apps
+                .iter()
+                .map(|(id, _, searchable)| (id.as_str(), searchable)),
+            &text,
+            &Usage::read(settings),
+        );
+        hits.extend(
+            found
+                .into_iter()
+                .take(MAX_APPS)
+                .filter_map(|id| self.apps.iter().find(|(kept, _, _)| kept == id))
+                .map(|(_, app, _)| Hit {
+                    title: gio::prelude::AppInfoExt::name(app).to_string(),
+                    kind: gettext_noop("Application"),
+                    icon: gio::prelude::AppInfoExt::icon(app)
+                        .unwrap_or_else(|| themed("application-x-executable")),
+                    opens: Opens::App(app.clone()),
+                }),
+        );
+        if finds(settings, "launcher-windows") {
+            hits.extend(self.windows_found(&text));
+        }
+        if finds(settings, "launcher-settings") {
             hits.extend(
-                found
-                    .into_iter()
-                    .take(MAX_APPS)
-                    .filter_map(|id| apps.iter().find(|(kept, _, _)| kept == id))
-                    .map(|(_, app, _)| Hit {
-                        title: gio::prelude::AppInfoExt::name(app).to_string(),
-                        kind: gettext_noop("Application"),
-                        icon: gio::prelude::AppInfoExt::icon(app)
-                            .unwrap_or_else(|| symbol("application-x-executable")),
-                        opens: Opens::App(app.clone()),
-                    }),
-            );
-            if finds(settings, "launcher-windows") {
-                hits.extend(self.windows_found(&text));
-            }
-            if finds(settings, "launcher-settings") {
-                hits.extend(
-                    SETTINGS_PAGES
-                        .iter()
-                        .filter(|page| page.matches(&text))
-                        .take(MAX_PAGES)
-                        .map(|page| Hit {
-                            title: gettext(page.title),
-                            kind: gettext_noop("Settings"),
-                            icon: symbol(page.icon),
-                            opens: Opens::Page(page.name),
-                        }),
-                );
-            }
-            hits.extend(
-                SESSION_ACTIONS
+                SETTINGS_PAGES
                     .iter()
-                    .filter(|action| action.matches(&text))
-                    .map(|action| Hit {
-                        title: gettext(action.title),
-                        kind: gettext_noop("Action"),
-                        icon: symbol(action.icon),
-                        opens: Opens::Action(action.name),
+                    .filter(|page| page.matches(&text))
+                    .take(MAX_PAGES)
+                    .map(|page| Hit {
+                        title: gettext(page.title),
+                        kind: gettext_noop("Settings"),
+                        icon: themed(page.icon),
+                        opens: Opens::Page(page.name),
                     }),
             );
         }
-        self.hits.replace(hits);
+        hits.extend(
+            SESSION_ACTIONS
+                .iter()
+                .filter(|action| action.matches(&text))
+                .map(|action| Hit {
+                    title: gettext(action.title),
+                    kind: gettext_noop("Action"),
+                    icon: themed(action.icon),
+                    opens: Opens::Action(action.name),
+                }),
+        );
+        self.hits = Rc::new(hits);
+        self.menu = None;
+        self.select(0);
     }
 
     fn windows_found(&self, text: &str) -> Vec<Hit> {
@@ -673,7 +496,7 @@ impl SearchCard {
                     icon: app
                         .as_ref()
                         .and_then(gio::prelude::AppInfoExt::icon)
-                        .unwrap_or_else(|| symbol("application-x-executable")),
+                        .unwrap_or_else(|| themed("application-x-executable")),
                     title: if window.title.is_empty() {
                         app.map_or(window.app_id, |app| {
                             gio::prelude::AppInfoExt::name(&app).to_string()
@@ -688,207 +511,87 @@ impl SearchCard {
             .collect()
     }
 
-    fn show_found(self: &Rc<Self>) {
-        let filled = !self.entry.text().trim().is_empty();
-        if filled {
-            self.list();
-            self.scrolled.set_visible(true);
-            self.scrolled.vadjustment().set_value(0.0);
-        }
-        let tall = |widget: &gtk::Widget| widget.measure(gtk::Orientation::Vertical, WIDTH).1;
-        let results = if self.scrolled.is_visible() {
-            tall(self.scrolled.upcast_ref())
-        } else {
-            0
-        };
-        let whole = tall(self.card.upcast_ref());
-        let to = if filled { whole } else { whole - results };
-        let weak = Rc::downgrade(self);
-        self.height.to(
-            f64::from(to),
-            motion::travelling(Spring::SWIFT),
-            move || {
-                if let Some(search) = weak.upgrade()
-                    && !filled
-                {
-                    search.clear();
-                }
-            },
-        );
+    fn finding(&self) -> bool {
+        self.listed && !self.text.trim().is_empty()
     }
 
-    fn clear(&self) {
-        while let Some(child) = self.rows.first_child() {
-            self.rows.remove(&child);
-        }
-        self.widgets.borrow_mut().clear();
-        self.scrolled.set_visible(false);
+    fn select(&mut self, index: usize) {
+        self.selected = index;
+        self.sight += 1;
     }
 
-    fn list(self: &Rc<Self>) {
-        while let Some(child) = self.rows.first_child() {
-            self.rows.remove(&child);
-        }
-        let hits = self.hits.borrow();
-        let widgets: Vec<gtk::Widget> = hits
-            .iter()
-            .enumerate()
-            .map(|(index, hit)| {
-                let row = row(hit);
-                self.shell
-                    .glass
-                    .make_while(&row, Corners::Radius(ROW_RADIUS), |row| {
-                        row.has_css_class("selected")
-                    });
-                let click = gtk::GestureClick::new();
-                let weak = Rc::downgrade(self);
-                click.connect_released(move |_, _, _, _| {
-                    if let Some(search) = weak.upgrade() {
-                        search.select(index);
-                        search.choose();
-                    }
-                });
-                row.add_controller(click);
-                if let Opens::App(app) = &hit.opens {
-                    self.offer_menu(&row, index, app);
-                }
-                self.rows.append(&row);
-                row
-            })
-            .collect();
-        if hits.is_empty() {
-            self.rows.append(
-                &gtk::Label::builder()
-                    .label(gettext("Nothing found"))
-                    .css_classes(["search-none"])
-                    .build(),
-            );
-        }
-        drop(hits);
-        self.widgets.replace(widgets);
-        self.select(0);
-    }
-
-    fn offer_menu(
-        self: &Rc<Self>,
-        row: &gtk::Widget,
-        index: usize,
-        app: &gio_unix::DesktopAppInfo,
-    ) {
-        let click = gtk::GestureClick::builder()
-            .button(gdk::BUTTON_SECONDARY)
-            .build();
-        let (weak, app) = (Rc::downgrade(self), app.clone());
-        click.connect_pressed(move |click, _, x, y| {
-            let (Some(search), Some(row), Some(id)) = (
-                weak.upgrade(),
-                click.widget(),
-                gio::prelude::AppInfoExt::id(&app),
-            ) else {
-                return;
-            };
-            click.set_state(gtk::EventSequenceState::Claimed);
-            search.select(index);
-            let pinned = search
-                .settings
-                .as_ref()
-                .map(|settings| apps::pinned(settings).contains(&id.to_string()));
-            let open = gio::MenuItem::new(Some(&gettext("Open")), None);
-            open.set_action_and_target_value(Some("search.open"), Some(&id.to_variant()));
-            let model = apps::app_menu(&app, &id, "search", &[open], pinned, &[]);
-            let popover = gtk::PopoverMenu::from_model(Some(&model));
-            popover.set_parent(&row);
-            popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-            popover.set_position(gtk::PositionType::Bottom);
-            popover.set_halign(gtk::Align::Start);
-            search.show_menu(popover.upcast_ref());
-        });
-        row.add_controller(click);
-    }
-
-    fn show_menu(self: &Rc<Self>, popover: &gtk::Popover) {
-        let weak = Rc::downgrade(self);
-        // Unparented once closed, after the item it chose has run.
-        popover.connect_closed(move |popover| {
-            if let Some(search) = weak.upgrade() {
-                search.menu_open.set(false);
-            }
-            let popover = popover.clone();
-            glib::idle_add_local_once(move || {
-                if popover.parent().is_some() {
-                    popover.unparent();
-                }
-            });
-        });
-        self.menu_open.set(true);
-        menu::dress(&self.shell, popover, menu::Opens::Downward);
-        popover.popup();
-    }
-
-    fn select(&self, index: usize) {
-        self.selected.set(index);
-        for (at, row) in self.widgets.borrow().iter().enumerate() {
-            if at == index {
-                row.add_css_class("selected");
-                self.bring_into_view(row);
-            } else {
-                row.remove_css_class("selected");
-            }
+    fn move_by(&mut self, by: isize) {
+        let count = self.hits.len();
+        if self.finding() && count > 0 {
+            self.select(self.selected.saturating_add_signed(by).min(count - 1));
         }
     }
 
-    fn bring_into_view(&self, row: &gtk::Widget) {
-        let Some(bounds) = row.compute_bounds(&self.rows) else {
+    fn choose(&mut self, index: usize) {
+        if !self.finding() {
+            return;
+        }
+        let Some(hit) = self.hits.get(index) else {
             return;
         };
-        let scroll = self.scrolled.vadjustment();
-        let (top, bottom) = (
-            f64::from(bounds.y()),
-            f64::from(bounds.y() + bounds.height()),
-        );
-        let first = row.prev_sibling().is_none();
-        let last = row.next_sibling().is_none();
-        if first || top < scroll.value() {
-            scroll.set_value(if first { 0.0 } else { top });
-        } else if last || bottom > scroll.value() + scroll.page_size() {
-            let end = if last { scroll.upper() } else { bottom };
-            scroll.set_value(end - scroll.page_size());
-        }
-    }
-
-    fn move_by(&self, by: isize) {
-        let count = self.hits.borrow().len();
-        if count > 0 {
-            self.select(self.selected.get().saturating_add_signed(by).min(count - 1));
-        }
-    }
-
-    fn choose(&self) {
-        let display = WidgetExt::display(&self.window);
-        let hits = self.hits.borrow();
-        let Some(hit) = hits.get(self.selected.get()) else {
-            return;
-        };
-        match &hit.opens {
-            Opens::App(app) => {
-                apps::launch(app, false, &display);
+        let display = gdk::Display::default();
+        match (&hit.opens, &display) {
+            (Opens::App(app), Some(display)) => {
+                apps::launch(app, false, display);
                 if let Some(settings) = &self.settings {
                     remember_started(settings, app);
                 }
             }
-            Opens::Sum(result) => self.shell.wayland.copy(result),
-            Opens::Window(id) => self.shell.wayland.activate(*id),
-            Opens::Page(page) => apps::open_settings_page(page, &display),
-            Opens::Action(action) => {
+            (Opens::Sum(result), _) => self.shell.wayland.copy(result),
+            (Opens::Window(id), _) => self.shell.wayland.activate(*id),
+            (Opens::Page(page), Some(display)) => apps::open_settings_page(page, display),
+            (Opens::Action(action), _) => {
                 gio::prelude::ActionGroupExt::activate_action(&self.application, action, None);
             }
+            (Opens::App(_) | Opens::Page(_), None) => {
+                tracing::warn!("no display to start {} on", hit.title);
+            }
         }
-        drop(hits);
         self.done();
     }
 
-    fn done(&self) {
-        match self.way.get() {
+    fn app_chose(&mut self, index: usize, choice: &AppChoice) {
+        self.menu = None;
+        let Some(app) = self.hits.get(index).and_then(Hit::app).cloned() else {
+            return;
+        };
+        let started = match (choice, gdk::Display::default()) {
+            (AppChoice::Pin(pinned), _) => {
+                if let (Some(settings), Some(id)) =
+                    (&self.settings, gio::prelude::AppInfoExt::id(&app))
+                {
+                    apps::pin_to_dock(settings, &id, *pinned);
+                }
+                false
+            }
+            (AppChoice::NewWindow, Some(display)) => {
+                apps::launch(&app, true, &display);
+                true
+            }
+            (AppChoice::Run(action), Some(display)) => {
+                app.launch_action(action, Some(&apps::launch_context(&display)));
+                true
+            }
+            (_, None) => {
+                tracing::warn!("no display to start {} on", app.name());
+                false
+            }
+        };
+        if started {
+            if let Some(settings) = &self.settings {
+                remember_started(settings, &app);
+            }
+            self.done();
+        }
+    }
+
+    fn done(&mut self) {
+        match self.way {
             Way::Alone => self.close(),
             Way::Overview => {
                 self.dismiss();
@@ -897,87 +600,244 @@ impl SearchCard {
             Way::Closed => {}
         }
     }
-}
 
-/// How tall the card on `stage` is, which lays it out that tall under the
-/// place kept for its top, in the middle: moving, it is only allocated
-/// again, and what is on it is measured once.
-fn grows(stage: &gtk::Overlay) -> Sprung {
-    let tall = Rc::new(Cell::new(0.0_f64));
-    let height = {
-        let (tall, stage) = (Rc::clone(&tall), stage.clone());
-        Sprung::new(&stage.clone(), 0.0, move |height| {
-            tall.set(height);
-            stage.queue_allocate();
-        })
-    };
-    stage.connect_get_child_position(move |stage, card| {
-        let least = card.measure(gtk::Orientation::Vertical, WIDTH).0;
-        let width = WIDTH.min(stage.width());
-        Some(gdk::Rectangle::new(
-            (stage.width() - width) / 2,
-            (f64::from(stage.height()) * TOP).round() as i32,
-            width,
-            (tall.get().round() as i32).max(least),
+    fn display(&self) -> Option<&Output> {
+        self.outputs
+            .iter()
+            .find(|output| Some(&output.name) == self.output.as_ref())
+            .or_else(|| self.outputs.first())
+    }
+
+    fn card(&self, style: &Style, width: f32) -> View<Message> {
+        let field = row([
+            icon("system-search-symbolic", FIELD_SYMBOL)
+                .opacity(FIELD_SYMBOL_OPACITY)
+                .align(Align::Center, Align::Center),
+            entry(&self.text)
+                .font(FIELD_FONT)
+                .placeholder(gettext("Search"))
+                .ringless()
+                .autofocus()
+                .on_input(|text| Message::Typed(text.clone()))
+                .on_key(|keystroke| {
+                    if !keystroke.pressed {
+                        return None;
+                    }
+                    match keystroke.keysym {
+                        Keysym::Escape => Some(Message::Close),
+                        Keysym::Down | Keysym::Tab => Some(Message::Move(1)),
+                        Keysym::Up | Keysym::ISO_Left_Tab => Some(Message::Move(-1)),
+                        Keysym::Return | Keysym::KP_Enter => Some(Message::Choose),
+                        _ => None,
+                    }
+                })
+                .expand(true, false)
+                .align(Align::Fill, Align::Center),
+        ])
+        .spacing(FIELD_SPACING)
+        .least(0.0, FIELD)
+        .margin(Sides {
+            left: FIELD_SIDES,
+            right: FIELD_SIDES,
+            ..Sides::default()
+        });
+        let mut parts = vec![field];
+        if self.listed {
+            let results = self.results(style, width);
+            // Emptied, or before the card is drawn, the rows fold away
+            // under the field, as the card closes over them.
+            parts.push(if self.drawn && self.finding() {
+                results
+            } else {
+                results.cut_down(0.0)
+            });
+        }
+        // Cut to the card inside it, which would cut off its own shadow.
+        let inside = column(parts).radius(RADIUS).clip().animate(Spring::SWIFT);
+        overlay([inside])
+            .least(width, 0.0)
+            .radius(RADIUS)
+            .part(style, Tier::Card)
+            .animate(Spring::SWIFT)
+    }
+
+    fn results(&self, style: &Style, width: f32) -> View<Message> {
+        let list = if self.hits.is_empty() {
+            label(gettext("Nothing found"))
+                .opacity(NONE_OPACITY)
+                .least(0.0, ROW)
+                .align(Align::Center, Align::Center)
+        } else {
+            let (hits, selected, style) = (Rc::clone(&self.hits), self.selected, *style);
+            lazy_grid(
+                1,
+                hits.len(),
+                (width - 2.0 * ROWS_PADDING, ROW),
+                move |at| hit_row(&style, &hits[at], at, at == selected),
+            )
+            .brought_into_sight(selected, selected, self.sight)
+        };
+        column([
+            empty().least(0.0, 1.0).fill(Paint::Current(LINE)),
+            scroll(Axis::Down, overlay([list.margin(Sides::all(ROWS_PADDING))]))
+                .grows_to(LIST_HEIGHT),
+        ])
+    }
+
+    fn menu(&self, style: &Style) -> Option<View<Message>> {
+        let (at, x, y) = self.menu?;
+        let app = self.hits.get(at).and_then(Hit::app)?;
+        let pinned = match (&self.settings, gio::prelude::AppInfoExt::id(app)) {
+            (Some(settings), Some(id)) => Some(apps::pinned(settings).contains(&id.to_string())),
+            _ => None,
+        };
+        let sections = apps::app_menu_items(
+            app,
+            vec![MenuItem::new(gettext("Open"), Message::Chose(at))],
+            pinned,
+            Vec::new(),
+            move |choice| Message::AppChose(at, choice),
+        );
+        Some(menu_at(
+            (x, y),
+            true,
+            menu(style, sections),
+            Message::MenuClosed,
         ))
-    });
-    height
+    }
 }
 
-fn monitor_named(connector: Option<&str>) -> Option<gdk::Monitor> {
-    gdk::Display::default().and_then(|display| {
-        display
-            .monitors()
-            .iter::<gdk::Monitor>()
-            .flatten()
-            .find(|monitor| monitor.connector().as_deref() == connector)
-    })
+impl Component for Card {
+    type Message = Message;
+
+    fn update(&mut self, message: Message) {
+        match message {
+            Message::Open(output) => self.open(output),
+            Message::Close => self.close(),
+            Message::Begin(output) => self.begin(output),
+            Message::Key(key) => self.key(&key),
+            Message::End => self.dismiss(),
+            Message::Typed(text) => self.typed(text),
+            Message::Move(by) => self.move_by(by),
+            Message::Choose => self.choose(self.selected),
+            Message::Chose(index) => self.choose(index),
+            Message::Menu(index, x, y) => {
+                self.select(index);
+                self.menu = Some((index, x, y));
+            }
+            Message::AppChose(index, choice) => self.app_chose(index, &choice),
+            Message::MenuClosed => self.menu = None,
+            Message::Drawn(opened) => self.drawn |= opened == self.opened,
+            Message::Stale => self.stale = true,
+            Message::Outputs(outputs) => self.outputs = outputs,
+        }
+    }
+
+    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+        if !self.shown {
+            return Vec::new();
+        }
+        let overview = self.way == Way::Overview;
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "sizes of displays are well within f32"
+        )]
+        let (width, top) = self.display().map_or((WIDTH, 0.0), |output| {
+            (
+                WIDTH.min(output.width as f32),
+                (output.height as f32 * TOP).round(),
+            )
+        });
+        let card = self.card(style, width);
+        // Over the overview, which a press beside it is for, the card alone
+        // takes the pointer.
+        let card = if overview {
+            card.solid()
+        } else {
+            card.holds_presses()
+        };
+        let mut layers = vec![card.align(Align::Center, Align::Start).margin(Sides {
+            top,
+            ..Sides::default()
+        })];
+        layers.extend(self.menu(style));
+        let root = overlay(layers);
+        let root = if overview {
+            root
+        } else {
+            root.on_press(Message::Close)
+        };
+        vec![
+            // Opened again as it fades out, a card is there at once in
+            // place of the going one.
+            layer(
+                ACTION,
+                LayerOptions {
+                    layer: Layer::Overlay,
+                    anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+                    exclusive_zone: -1,
+                    keyboard: if overview {
+                        KeyboardInteractivity::None
+                    } else {
+                        KeyboardInteractivity::Exclusive
+                    },
+                    output: self.output.clone(),
+                    namespace: "search".to_owned(),
+                    passive: overview,
+                    ..LayerOptions::default()
+                },
+                root,
+            )
+            .fading_out(Spring::SWIFT)
+            .on_shown(Message::Drawn(self.opened)),
+        ]
+    }
 }
 
 fn named(key: &str) -> bool {
     key.chars().count() > 1
 }
 
-fn symbol(name: &str) -> gio::Icon {
+fn themed(name: &str) -> gio::Icon {
     gio::ThemedIcon::new(name).upcast()
 }
 
-fn row(hit: &Hit) -> gtk::Widget {
-    let row = gtk::Box::builder()
-        .spacing(12)
-        .css_classes(["search-row"])
-        .build();
-    // A symbol is drawn smaller than an app's icon, in the same room.
-    let size = match hit.opens {
-        Opens::App(_) | Opens::Window(_) => ICON_SIZE,
-        Opens::Sum(_) | Opens::Page(_) | Opens::Action(_) => SYMBOL_SIZE,
-    };
-    let icon = gtk::Image::builder()
-        .gicon(&hit.icon)
-        .pixel_size(size)
-        .width_request(ICON_SIZE)
-        .build();
-    row.append(&icon);
-    // The name, and right after it the mark of an app that runs sandboxed.
-    let named = gtk::Box::builder().spacing(6).hexpand(true).build();
-    named.append(
-        &gtk::Label::builder()
-            .label(&hit.title)
-            .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .build(),
-    );
-    if let Opens::App(app) = &hit.opens
-        && apps::sandboxed(app)
-    {
-        named.append(&apps::sandbox_mark());
+fn hit_row(style: &Style, hit: &Hit, at: usize, chosen: bool) -> View<Message> {
+    let size = if hit.symbolic() { SYMBOL } else { ICON };
+    let mut named = vec![
+        label(hit.title.clone())
+            .ellipsize()
+            .align(Align::Start, Align::Center),
+    ];
+    if hit.app().is_some_and(apps::sandboxed) {
+        named.push(
+            icon(SANDBOX_MARK, SANDBOX_MARK_SIZE)
+                .opacity(KIND_OPACITY)
+                .align(Align::Center, Align::Center),
+        );
     }
-    row.append(&named);
-    row.append(
-        &gtk::Label::builder()
-            .label(gettext(hit.kind))
-            .css_classes(["search-kind"])
-            .build(),
-    );
-    row.upcast()
+    let content = row([
+        overlay([apps::icon_view(&hit.icon, size).align(Align::Center, Align::Center)])
+            .least(ICON, 0.0),
+        row(named).spacing(SANDBOX_MARK_SPACING).expand(true, false),
+        label(gettext(hit.kind))
+            .font(KIND_FONT)
+            .opacity(KIND_OPACITY)
+            .align(Align::End, Align::Center),
+    ])
+    .spacing(ROW_SPACING)
+    .margin(Sides {
+        left: ROW_SIDES,
+        right: ROW_SIDES,
+        ..Sides::default()
+    });
+    let row = overlay([content])
+        .radius(ROW_RADIUS)
+        .list_item(style, chosen)
+        .on_press(Message::Chose(at));
+    if hit.app().is_some() {
+        row.on_secondary_press(move |x, y| Message::Menu(at, x, y))
+    } else {
+        row
+    }
 }

@@ -10,6 +10,7 @@ use std::{
 
 use gtk::prelude::*;
 use meridian_i18n::gettext;
+use meridian_toolkit::{MenuItem, View, picture};
 
 type Listener = (u64, Rc<dyn Fn()>);
 
@@ -299,6 +300,72 @@ pub fn app_menu(
     }
     keeping.extend_from_slice(last);
     crate::menu::sections(&[lead, &doing, &keeping])
+}
+
+/// What an app's menu does but open it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppChoice {
+    NewWindow,
+    /// One of the actions its desktop entry offers, by name.
+    Run(String),
+    /// Pins it to the dock, or unpins it.
+    Pin(bool),
+}
+
+/// The menu of `app` as [`app_menu`] has it, drawn by Meridian's toolkit:
+/// each of its own items tells what `chose` makes of what it does.
+pub fn app_menu_items<M>(
+    app: &gio_unix::DesktopAppInfo,
+    lead: Vec<MenuItem<M>>,
+    pinned: Option<bool>,
+    last: Vec<MenuItem<M>>,
+    chose: impl Fn(AppChoice) -> M,
+) -> Vec<Vec<MenuItem<M>>> {
+    let mut doing = Vec::new();
+    if opens_more_windows(app) {
+        doing.push(MenuItem::new(
+            gettext("New Window"),
+            chose(AppChoice::NewWindow),
+        ));
+    }
+    for action in app.list_actions() {
+        if action != "new-window" {
+            doing.push(MenuItem::new(
+                app.action_name(&action),
+                chose(AppChoice::Run(action.to_string())),
+            ));
+        }
+    }
+    let mut keeping = Vec::new();
+    match pinned {
+        Some(true) => keeping.push(MenuItem::new(
+            gettext("Unpin from Dock"),
+            chose(AppChoice::Pin(false)),
+        )),
+        Some(false) => keeping.push(MenuItem::new(
+            gettext("Pin to Dock"),
+            chose(AppChoice::Pin(true)),
+        )),
+        None => {}
+    }
+    keeping.extend(last);
+    vec![lead, doing, keeping]
+}
+
+/// `icon` as a view `size` pixels square: the icon theme's by its first
+/// name, or the picture in its file.
+pub fn icon_view<M>(icon: &gio::Icon, size: f32) -> View<M> {
+    if let Some(path) = icon
+        .downcast_ref::<gio::FileIcon>()
+        .and_then(|icon| icon.file().path())
+    {
+        return picture(path).least(size, size);
+    }
+    let name = icon
+        .downcast_ref::<gio::ThemedIcon>()
+        .and_then(|themed| themed.names().first().map(ToString::to_string))
+        .unwrap_or_else(|| "application-x-executable".to_owned());
+    meridian_toolkit::icon(name, size)
 }
 
 const DEFAULT_BROWSER: &str = "default:browser";
