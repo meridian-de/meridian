@@ -15,7 +15,7 @@ use meridian_text::{Set, Typesetter};
 use crate::{
     entry::Field,
     tree::{self, Node, Place, Shown, Touched},
-    view::Look,
+    view::{Align, Look},
 };
 
 pub(crate) trait Fonts {
@@ -396,7 +396,7 @@ impl Drawing<'_> {
                 })
                 .into_iter()
                 .collect(),
-            Shown::Label(text) => self.text(text, place),
+            Shown::Label(text) => self.text(text, place, node.layout.align[0]),
             Shown::Icon(icon) => vec![NodeData::Icon(Icon {
                 rect: Rect {
                     x: ((place.width - icon.size) / 2.0).floor(),
@@ -539,12 +539,20 @@ impl Drawing<'_> {
         }
     }
 
-    fn text(&mut self, text: &tree::Text, place: Place) -> Vec<NodeData> {
+    /// A label's text nodes, its text centered down its place, and across
+    /// it unless the label is `aligned` to one side, where it keeps to that
+    /// side of its place too.
+    fn text(&mut self, text: &tree::Text, place: Place, aligned: Align) -> Vec<NodeData> {
         let Some(set) = text.shown() else {
             return Vec::new();
         };
+        let room = place.width - set.width;
         let origin = Point {
-            x: ((place.width - set.width) / 2.0).floor(),
+            x: match aligned {
+                Align::Start => 0.0,
+                Align::End => room.floor(),
+                Align::Center | Align::Fill => (room / 2.0).floor(),
+            },
             y: ((place.height - set.height) / 2.0).floor(),
         };
         let color = text.label.color.unwrap_or(self.foreground);
@@ -744,8 +752,8 @@ mod tests {
         entry::Secret,
         tree::{Node, Place, Shown},
         view::{
-            BoxShadow, Fill, Glass, Paint, View, column, empty, entry, icon, label, picture, row,
-            secret_entry, spinner, stack,
+            Align, BoxShadow, Fill, Glass, Paint, View, column, empty, entry, icon, label, picture,
+            row, secret_entry, spinner, stack,
         },
     };
 
@@ -850,6 +858,38 @@ mod tests {
         assert_eq!(text.font, FontId(7));
         assert_eq!(text.glyphs.len(), 4);
         assert!(canvas.fonts.0.iter().all(|path| path.is_absolute()));
+    }
+
+    #[test]
+    fn a_label_keeps_its_text_to_the_side_it_is_aligned_to() {
+        let across = |aligned| {
+            let mut canvas = Canvas::new(
+                label("Text")
+                    .least(100.0, 20.0)
+                    .align(aligned, Align::Start),
+            );
+            canvas
+                .draw(None)
+                .iter()
+                .find_map(|edit| match edit {
+                    Edit::Node {
+                        node: NodeData::Text(text),
+                        ..
+                    } => Some(text.origin.x),
+                    _ => None,
+                })
+                .expect("a text node")
+        };
+        let (start, middle, end) = (
+            across(Align::Start),
+            across(Align::Center),
+            across(Align::End),
+        );
+        assert_eq!(start, 0.0);
+        assert!(
+            middle > 0.0 && (end - 2.0 * middle).abs() <= 1.0,
+            "{middle} {end}"
+        );
     }
 
     #[test]
