@@ -287,6 +287,19 @@ impl Typesetter {
         set
     }
 
+    /// `text` in `font` as [`Typesetter::set`] sets it, but for a line
+    /// wider than `width` cut in its middle, its start and its end kept
+    /// about as long either side of an ellipsis, as a file's name keeps its
+    /// extension.
+    pub fn set_cut_in_middle(&mut self, text: &str, font: &Font, width: f32) -> Set {
+        let mut set = Set::default();
+        for line in text.split('\n') {
+            let laid = self.fitted_in_middle(line, font, width);
+            set.add(&laid);
+        }
+        set
+    }
+
     /// `text` in `font`, its lines wrapped to `width` between words, and
     /// inside a word wider than that, each put along the widest as
     /// `justify` says: at most `lines` of them, the last cut short with an
@@ -406,6 +419,47 @@ impl Typesetter {
             }
         }
         cut(self, if fits == 0 { 0 } else { cuts[fits - 1] })
+    }
+
+    fn fitted_in_middle(&mut self, line: &str, font: &Font, width: f32) -> Layout<()> {
+        let whole = self.lay_out(line, font, None);
+        if whole.width() <= width {
+            return whole;
+        }
+        let mut bounds: Vec<usize> = whole
+            .lines()
+            .flat_map(|laid| laid.runs().collect::<Vec<_>>())
+            .flat_map(|run| {
+                run.clusters()
+                    .map(|cluster| cluster.text_range().start)
+                    .collect::<Vec<_>>()
+            })
+            .chain([0, line.len()])
+            .collect();
+        bounds.sort_unstable();
+        bounds.dedup();
+        let clusters = bounds.len() - 1;
+        let cut = |typesetter: &mut Self, kept: usize| {
+            let (start, end) = (bounds[kept.div_ceil(2)], bounds[clusters - kept / 2]);
+            let kept = format!(
+                "{}{ELLIPSIS}{}",
+                line[..start].trim_end(),
+                line[end..].trim_start()
+            );
+            typesetter.lay_out(&kept, font, None)
+        };
+        // The most clusters kept that fit, found by halving: keeping more
+        // is never narrower.
+        let (mut fits, mut over) = (0, clusters - 1);
+        while fits < over {
+            let middle = (fits + over).div_ceil(2);
+            if cut(self, middle).width() <= width {
+                fits = middle;
+            } else {
+                over = middle - 1;
+            }
+        }
+        cut(self, fits)
     }
 
     /// The file a run's font was read from and its index there, for what
@@ -780,6 +834,38 @@ mod tests {
         let none = typesetter.set(text, &sans(), Some(1.0));
         let glyphs: usize = none.runs.iter().map(|run| run.glyphs.len()).sum();
         assert_eq!(glyphs, 1, "the ellipsis alone");
+    }
+
+    #[test]
+    fn a_line_cut_in_its_middle_keeps_its_start_and_its_end() {
+        let mut typesetter = Typesetter::default();
+        let text = "a-file-whose-name-is-much-too-long-for-its-room.pdf";
+        let whole = typesetter.set(text, &sans(), None);
+        let room = whole.width / 2.0;
+        let cut = typesetter.set_cut_in_middle(text, &sans(), room);
+        assert!(cut.width <= room, "{} over {room}", cut.width);
+        assert!(cut.width > room * 0.8, "{} well short of {room}", cut.width);
+        let ids = |set: &Set| -> Vec<u32> {
+            set.runs
+                .iter()
+                .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.id))
+                .collect()
+        };
+        let (cut, whole) = (ids(&cut), ids(&whole));
+        let ellipsis = ids(&typesetter.set(ELLIPSIS, &sans(), None))[0];
+        let at = cut
+            .iter()
+            .position(|&id| id == ellipsis)
+            .expect("an ellipsis");
+        let (start, end) = (&cut[..at], &cut[at + 1..]);
+        assert!(whole.starts_with(start) && whole.ends_with(end));
+        assert!(end.len() >= 4, "the extension kept");
+        assert!(start.len().abs_diff(end.len()) <= 1, "{start:?} {end:?}");
+
+        let fits = typesetter.set_cut_in_middle(text, &sans(), room * 2.0);
+        assert_eq!(ids(&fits), whole, "left whole where it fits");
+        let none = typesetter.set_cut_in_middle(text, &sans(), 1.0);
+        assert_eq!(ids(&none), [ellipsis], "the ellipsis alone");
     }
 
     fn lines_of(set: &Set) -> Vec<f32> {
