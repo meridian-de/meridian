@@ -301,7 +301,7 @@ impl Drawing<'_> {
         let own = children.len();
         self.children(node, drawn, &mut children);
         self.departing(node, own, &mut children);
-        let ring = node.touched.focused.then(|| {
+        let ring = (node.touched.focused && !node.look.ringless).then(|| {
             let (color, width) = self.focus_ring;
             NodeData::Rectangle(Rectangle {
                 rect: whole,
@@ -342,7 +342,9 @@ impl Drawing<'_> {
                 inset: shadow.inset,
             })
         });
-        let glass = look.glass.map(|glass| {
+        let touched = node.touched;
+        let shown = !look.touched_only || touched.hovered || touched.pressed || touched.focused;
+        let glass = look.glass.filter(|_| shown).map(|glass| {
             NodeData::Glass(Glass {
                 rect: whole,
                 radii: look.radii,
@@ -352,7 +354,7 @@ impl Drawing<'_> {
             })
         });
         let background =
-            background(look, node.touched, place, self.foreground).map(NodeData::Rectangle);
+            background(look, touched, shown, place, self.foreground).map(NodeData::Rectangle);
         // An inset shadow goes over the fill, as CSS draws it.
         let inset = look.box_shadow.is_some_and(|shadow| shadow.inset);
         if !inset {
@@ -635,7 +637,14 @@ fn covered((width, height): (u32, u32), place: Place) -> Rect {
     }
 }
 
-fn background(look: &Look, touched: Touched, place: Place, foreground: Color) -> Option<Rectangle> {
+fn background(
+    look: &Look,
+    touched: Touched,
+    rimmed: bool,
+    place: Place,
+    foreground: Color,
+) -> Option<Rectangle> {
+    let border = look.border.filter(|_| rimmed);
     let fill = [
         (touched.pressed, look.pressed),
         (touched.hovered, look.hovered),
@@ -644,7 +653,7 @@ fn background(look: &Look, touched: Touched, place: Place, foreground: Color) ->
     .into_iter()
     .find_map(|(on, fill)| fill.filter(|_| on))
     .or(look.fill);
-    if fill.is_none() && look.border.is_none() {
+    if fill.is_none() && border.is_none() {
         return None;
     }
     let (color, bottom) = fill.map_or(([0.0; 4], None), |fill| fill.over(foreground));
@@ -658,7 +667,7 @@ fn background(look: &Look, touched: Touched, place: Place, foreground: Color) ->
         radii: look.radii,
         color,
         bottom,
-        border: look.border.map(|(width, paint)| Border {
+        border: border.map(|(width, paint)| Border {
             width,
             color: paint.over(foreground),
         }),
@@ -876,6 +885,38 @@ mod tests {
                     if filled.color == [0.2, 0.2, 0.2, 1.0])),
             "{edits:?}"
         );
+    }
+
+    #[test]
+    fn an_item_on_glass_is_set_into_it_only_while_touched_and_shows_the_focus_by_its_fill() {
+        let style = meridian_style::Style::new(meridian_style::Choices {
+            glass: true,
+            ..meridian_style::Choices::default()
+        });
+        let set_in = |edits: &[Edit]| {
+            edits.iter().any(|edit| {
+                matches!(edit,
+                    Edit::Node { node: NodeData::Rectangle(rectangle), .. }
+                        if rectangle.border.is_some() && rectangle.color != [0.0; 4])
+            })
+        };
+        let ringed = |edits: &[Edit]| {
+            edits.iter().any(|edit| {
+                matches!(edit,
+                    Edit::Node { node: NodeData::Rectangle(rectangle), .. }
+                        if rectangle.border.is_some() && rectangle.color == [0.0; 4])
+            })
+        };
+        let item = || empty().least(100.0, 40.0).item_control(&style, true);
+        let mut canvas = Canvas::new(item());
+        assert!(!set_in(&canvas.draw(None)));
+        canvas.root.touched.hovered = true;
+        assert!(set_in(&canvas.draw(None)));
+        let mut canvas = Canvas::new(item());
+        canvas.draw(None);
+        canvas.root.touched.focused = true;
+        let edits = canvas.draw(None);
+        assert!(set_in(&edits) && !ringed(&edits), "{edits:?}");
     }
 
     #[test]

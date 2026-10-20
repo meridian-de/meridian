@@ -137,6 +137,9 @@ impl Focus {
                 let back = held.shift || keysym == Keysym::ISO_Left_Tab;
                 self.step(root, back);
             }
+            (Keysym::Up | Keysym::Down, true) if !held.control && !held.alt => {
+                self.arrow(root, keysym == Keysym::Up);
+            }
             (Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter, true) if !keystroke.repeat => {
                 told.extend(pressing);
             }
@@ -214,6 +217,34 @@ impl Focus {
         self.node = Some(order[next]);
         self.visible = true;
         self.spaced = None;
+    }
+
+    fn arrow<M>(&mut self, root: &Node<M>, back: bool) {
+        let mut path = Vec::new();
+        if let Some(id) = self.node {
+            holding(root, id, &mut path);
+        } else {
+            path.push(root);
+        }
+        let Some(scope) = path.into_iter().rev().find(|node| node.handlers.arrows) else {
+            return;
+        };
+        let mut order = Vec::new();
+        focusable(scope, &mut order);
+        let at = self
+            .node
+            .and_then(|node| order.iter().position(|&id| id == node));
+        let next = match (at, back) {
+            (None, false) => order.first(),
+            (None, true) => order.last(),
+            (Some(at), false) => order.get(at + 1).or(order.last()),
+            (Some(at), true) => order.get(at.saturating_sub(1)),
+        };
+        if let Some(&next) = next {
+            self.node = Some(next);
+            self.visible = true;
+            self.spaced = None;
+        }
     }
 
     fn settle<M>(&mut self, root: &mut Node<M>) {
@@ -478,6 +509,34 @@ mod tests {
             tap(&mut focus, &mut root, Keysym::Return, false),
             [Told::Pressed(1)]
         );
+    }
+
+    #[test]
+    fn up_and_down_move_the_focus_within_what_has_the_arrows_stopping_at_its_ends() {
+        let mut root = drawn(buttons().arrows(), 10.0, 30.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        tap(&mut focus, &mut root, Keysym::Down, false);
+        focus.mark(&mut root);
+        assert_eq!(focused(&root), [true, false, false]);
+        tap(&mut focus, &mut root, Keysym::Down, false);
+        tap(&mut focus, &mut root, Keysym::Down, false);
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Return, false),
+            [Told::Pressed(1)]
+        );
+        tap(&mut focus, &mut root, Keysym::Up, false);
+        tap(&mut focus, &mut root, Keysym::Up, false);
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Return, false),
+            [Told::Pressed(0)]
+        );
+
+        let mut root = drawn(buttons(), 10.0, 30.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        tap(&mut focus, &mut root, Keysym::Down, false);
+        assert!(tap(&mut focus, &mut root, Keysym::Return, false).is_empty());
     }
 
     #[test]

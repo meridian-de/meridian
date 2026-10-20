@@ -186,6 +186,8 @@ pub(crate) struct Look {
     pub(crate) pressed: Option<Fill>,
     pub(crate) focused: Option<Fill>,
     pub(crate) focus_within: bool,
+    pub(crate) ringless: bool,
+    pub(crate) touched_only: bool,
     pub(crate) radii: [f32; 4],
     pub(crate) border: Option<(f32, Paint)>,
     pub(crate) opacity: f32,
@@ -209,6 +211,8 @@ impl Default for Look {
             pressed: None,
             focused: None,
             focus_within: false,
+            ringless: false,
+            touched_only: false,
             radii: [0.0; 4],
             border: None,
             opacity: 1.0,
@@ -431,6 +435,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) submit: Option<M>,
     pub(crate) focusable: Option<bool>,
     pub(crate) autofocus: bool,
+    pub(crate) arrows: bool,
     pub(crate) take_focus: Option<Key>,
     pub(crate) focus: Option<Focused<M>>,
     pub(crate) insensitive: bool,
@@ -448,6 +453,7 @@ impl<M> Default for Handlers<M> {
             submit: None,
             focusable: None,
             autofocus: false,
+            arrows: false,
             take_focus: None,
             focus: None,
             insensitive: false,
@@ -781,6 +787,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn focus_within(mut self) -> Self {
         self.look.focus_within = true;
+        self
+    }
+
+    /// Has Up and Down move the keyboard's focus to the view after or
+    /// before the one with it among those in it that take it, as a menu's
+    /// items, stopping at the first and the last.
+    #[must_use]
+    pub fn arrows(mut self) -> Self {
+        self.handlers.arrows = true;
         self
     }
 

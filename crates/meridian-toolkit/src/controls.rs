@@ -229,6 +229,26 @@ impl<M> View<M> {
             .pressed_fill(Paint::Current(shades.pressed))
     }
 
+    /// A control filled only under the pointer, pressed, or showing the
+    /// focus, which it shows by its fill alone, as a menu's item; one
+    /// `on_glass` is set into the part's glass only then.
+    #[must_use]
+    pub fn item_control(self, style: &Style, on_glass: bool) -> Self {
+        let on_glass = on_glass && style.glass;
+        let shades = style.controls(on_glass);
+        let mut item = self
+            .hovered_fill(Paint::Current(shades.fill))
+            .pressed_fill(Paint::Current(shades.hover))
+            .focused_fill(Paint::Current(shades.fill));
+        item.look.ringless = true;
+        if !on_glass {
+            return item;
+        }
+        let inset = style.inset();
+        item.look.touched_only = true;
+        item.border(1.0, inset.rim)
+    }
+
     /// Selected or active control in the accent color; on glass it tints
     /// the backdrop so glass remains visible.
     #[must_use]

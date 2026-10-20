@@ -1,0 +1,147 @@
+//! Menus: a card of items in sections with a line between each, the items
+//! filled under the pointer and gone through by Up and Down.
+
+use meridian_style::{Style, Tier};
+
+use crate::view::{Align, Paint, Sides, View, column, empty, icon, label, overlay, row};
+
+const RADIUS: f32 = 36.0;
+const PADDING: f32 = 12.0;
+/// How tall an item is inside its padding, and how far its label is from
+/// its ends and from its edges.
+const ITEM: f32 = 32.0;
+const ITEM_ENDS: f32 = 6.0;
+const ITEM_SIDES: f32 = 12.0;
+/// The mark of an item that is on, and the room kept for it before every
+/// label once one item is a toggle.
+const CHECK: f32 = 16.0;
+const SPACING: f32 = 6.0;
+const LINE: f32 = 0.12;
+const LINE_ENDS: f32 = 4.0;
+const LINE_SIDES: f32 = 6.0;
+
+/// An item of a menu, telling its message as it is pressed.
+pub struct MenuItem<M> {
+    label: String,
+    pressed: M,
+    check: Option<bool>,
+}
+
+impl<M> MenuItem<M> {
+    pub fn new(label: impl Into<String>, pressed: M) -> Self {
+        Self {
+            label: label.into(),
+            pressed,
+            check: None,
+        }
+    }
+
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    /// A toggle, marked while `on`.
+    #[must_use]
+    pub fn checked(mut self, on: bool) -> Self {
+        self.check = Some(on);
+        self
+    }
+}
+
+/// A menu of `sections`, those with no items left out, on a card of the
+/// menu's tier; the first item has the focus as it opens, shown once the
+/// keyboard is used.
+pub fn menu<M: Clone + 'static>(
+    style: &Style,
+    sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
+) -> View<M> {
+    let sections: Vec<_> = sections
+        .into_iter()
+        .filter(|items| !items.is_empty())
+        .collect();
+    let indented = sections.iter().flatten().any(|item| item.check.is_some());
+    let mut rows = Vec::new();
+    for (at, items) in sections.into_iter().enumerate() {
+        if at > 0 {
+            rows.push(
+                empty()
+                    .least(0.0, 1.0)
+                    .fill(Paint::Current(LINE))
+                    .margin(Sides {
+                        top: LINE_ENDS,
+                        right: LINE_SIDES,
+                        bottom: LINE_ENDS,
+                        left: LINE_SIDES,
+                    })
+                    .key(("line", at)),
+            );
+        }
+        for item in items {
+            let first = rows.is_empty();
+            let row = item_row(style, item, indented);
+            rows.push(if first { row.autofocus() } else { row });
+        }
+    }
+    overlay([column(rows).arrows().margin(Sides::all(PADDING))])
+        .radius(RADIUS)
+        .part(style, Tier::Menu)
+}
+
+fn item_row<M: Clone + 'static>(style: &Style, item: MenuItem<M>, indented: bool) -> View<M> {
+    let check = indented.then(|| {
+        icon("object-select-symbolic", CHECK)
+            .opacity(if item.check == Some(true) { 1.0 } else { 0.0 })
+            .align(Align::Center, Align::Center)
+    });
+    let key = item.label.clone();
+    overlay([row(check
+        .into_iter()
+        .chain([label(item.label).align(Align::Start, Align::Center)]))
+    .spacing(SPACING)
+    .least(0.0, ITEM)
+    .margin(Sides {
+        top: ITEM_ENDS,
+        right: ITEM_SIDES,
+        bottom: ITEM_ENDS,
+        left: ITEM_SIDES,
+    })])
+    .radius(ITEM / 2.0 + ITEM_ENDS)
+    .item_control(style, true)
+    .on_press(item.pressed)
+    .key(key)
+}
+
+#[cfg(test)]
+#[expect(clippy::float_cmp, reason = "sizes laid out from whole numbers")]
+mod tests {
+    use meridian_style::{Choices, Style};
+
+    use super::{MenuItem, menu};
+    use crate::draw::drawn;
+
+    #[test]
+    fn sections_are_parted_by_lines_and_every_label_makes_room_for_a_check() {
+        let style = Style::new(Choices::default());
+        let node = drawn(
+            menu(
+                &style,
+                [
+                    vec![MenuItem::new("Minimize", 0)],
+                    Vec::new(),
+                    vec![MenuItem::new("Always on Top", 1).checked(true)],
+                ],
+            ),
+            200.0,
+            200.0,
+        );
+        let column = &node.children[0];
+        assert_eq!(column.children.len(), 3, "an item, a line and an item");
+        let item_height = column.children[0].place.height;
+        assert_eq!(item_height, 44.0);
+        assert_eq!(column.children[1].place.height, 1.0);
+        for item in [&column.children[0], &column.children[2]] {
+            let label = &item.children[0].children[1];
+            assert_eq!(label.place.x, 22.0, "the label after the room for a check");
+        }
+    }
+}
