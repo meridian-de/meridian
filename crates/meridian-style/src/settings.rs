@@ -53,7 +53,32 @@ impl Session {
         choices(self.interface.as_ref(), self.appearance.as_ref())
     }
 
-    /// Calls `changed` whenever a key the choices are read from changes.
+    /// The interface font as its description, empty when none is set, and
+    /// how much larger than chosen all text is.
+    pub fn text(&self) -> (String, f64) {
+        let Some(interface) = &self.interface else {
+            return (String::new(), 1.0);
+        };
+        let has_key = |key: &str| {
+            interface
+                .settings_schema()
+                .is_some_and(|schema| schema.has_key(key))
+        };
+        let font = if has_key("font-name") {
+            interface.string("font-name").to_string()
+        } else {
+            String::new()
+        };
+        let scale = if has_key("text-scaling-factor") {
+            interface.double("text-scaling-factor")
+        } else {
+            1.0
+        };
+        (font, scale)
+    }
+
+    /// Calls `changed` whenever a key the choices or the text are read from
+    /// changes.
     pub fn connect_changed(&self, changed: impl Fn() + Clone + 'static) {
         for settings in [&self.interface, &self.appearance].into_iter().flatten() {
             let changed = changed.clone();
@@ -68,6 +93,8 @@ impl Session {
                         | "glass-tint"
                         | "glass-tint-strength"
                         | "shell-dark"
+                        | "font-name"
+                        | "text-scaling-factor"
                 ) {
                     changed();
                 }

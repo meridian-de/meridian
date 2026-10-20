@@ -20,6 +20,12 @@ pub use parley::{FontData, fontique::Blob};
 
 const PIXELS_A_POINT: f32 = 96.0 / 72.0;
 
+/// The family a font is named by to be set in the session's interface
+/// font, and the size in points that font is at by default: a font named
+/// so goes by as much as the session's is larger.
+pub const INTERFACE: &str = "Adwaita Sans";
+const INTERFACE_POINTS: f32 = 11.0;
+
 /// What a line too long for its room ends in.
 const ELLIPSIS: &str = "\u{2026}";
 
@@ -325,6 +331,37 @@ pub struct Typesetter {
     fonts: FontContext,
     layouts: LayoutContext<()>,
     sources: HashMap<u64, Option<(PathBuf, u32)>>,
+    session: SessionFonts,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct SessionFonts {
+    interface: Option<(
+        Vec<FontFamilyName<'static>>,
+        Vec<FontFamilyName<'static>>,
+        f32,
+    )>,
+    scale: f32,
+}
+
+impl SessionFonts {
+    fn of<'a>(&self, font: &'a Font) -> Cow<'a, Font> {
+        let interface = self
+            .interface
+            .as_ref()
+            .filter(|_| font.families == [family(INTERFACE)]);
+        if interface.is_none() && (self.scale - 1.0).abs() <= f32::EPSILON {
+            return Cow::Borrowed(font);
+        }
+        let mut font = font.clone();
+        if let Some((families, stack, ratio)) = interface {
+            font.families.clone_from(families);
+            font.stack.clone_from(stack);
+            font.size *= ratio;
+        }
+        font.size *= self.scale;
+        Cow::Owned(font)
+    }
 }
 
 impl std::fmt::Debug for Typesetter {
@@ -339,6 +376,10 @@ impl Default for Typesetter {
             fonts: FontContext::new(),
             layouts: LayoutContext::new(),
             sources: HashMap::new(),
+            session: SessionFonts {
+                interface: None,
+                scale: 1.0,
+            },
         }
     }
 }
@@ -358,6 +399,32 @@ pub fn families() -> Vec<String> {
 }
 
 impl Typesetter {
+    /// Sets text named in [`INTERFACE`] in `interface`, a description as
+    /// "Cantarell 12", and all text `scale` times as large, as the session
+    /// asks: whether that changed what text is set in.
+    pub fn follow_session(&mut self, interface: &str, scale: f64) -> bool {
+        let chosen = Font::from_description(interface);
+        let default = Font::from_description(&format!("{INTERFACE} {INTERFACE_POINTS}"));
+        let ratio = chosen.size / default.size;
+        #[expect(clippy::cast_possible_truncation, reason = "a scale near 1")]
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale as f32
+        } else {
+            1.0
+        };
+        let session = SessionFonts {
+            interface: (!chosen.families.is_empty()
+                && (chosen.families != default.families || (ratio - 1.0).abs() > f32::EPSILON))
+                .then_some((chosen.families, chosen.stack, ratio)),
+            scale,
+        };
+        if session == self.session {
+            return false;
+        }
+        self.session = session;
+        true
+    }
+
     /// `text` in `font`, a line for each of its lines, none wrapped: a
     /// line wider than `width` is cut at the end and ends in an ellipsis.
     pub fn set(&mut self, text: &str, font: &Font, width: Option<f32>) -> Set {
@@ -617,6 +684,7 @@ impl Typesetter {
     }
 
     fn lay_out(&mut self, line: &str, font: &Font, width: Option<f32>) -> Layout<()> {
+        let font = self.session.of(font);
         let mut builder = self
             .layouts
             .ranged_builder(&mut self.fonts, line, 1.0, true);
@@ -840,6 +908,25 @@ mod tests {
             sources.windows(2).all(|pair| pair[0] == pair[1]),
             "{sources:?}"
         );
+    }
+
+    #[test]
+    fn text_is_set_as_much_larger_as_the_session_asks() {
+        let mut typesetter = Typesetter::default();
+        let interface = Font::from_description("Adwaita Sans 11");
+        let other = Font::from_description("DejaVu Serif 11");
+        let size = |typesetter: &mut Typesetter, font: &Font| {
+            let set = typesetter.set("Mg", font, None);
+            set.runs[0].size
+        };
+        assert!(!typesetter.follow_session("Adwaita Sans 11", 1.0));
+        assert!((size(&mut typesetter, &interface) - interface.size()).abs() < 0.01);
+        assert!(typesetter.follow_session("Adwaita Sans 22", 1.0));
+        assert!((size(&mut typesetter, &interface) - 2.0 * interface.size()).abs() < 0.01);
+        assert!((size(&mut typesetter, &other) - other.size()).abs() < 0.01);
+        assert!(typesetter.follow_session("Adwaita Sans 11", 1.5));
+        assert!((size(&mut typesetter, &other) - 1.5 * other.size()).abs() < 0.01);
+        assert!(!typesetter.follow_session("Adwaita Sans 11", 1.5));
     }
 
     #[test]

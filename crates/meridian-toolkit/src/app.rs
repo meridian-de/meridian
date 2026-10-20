@@ -701,7 +701,8 @@ impl<C: Component + 'static> App<C> {
             Running {
                 display: display.clone(),
                 style: Cell::new(Style::new(component.choices(session.choices()))),
-                restyled: Cell::new(false),
+                // The session's fonts are taken as it first draws.
+                restyled: Cell::new(true),
                 session,
                 scheduled: Cell::new(false),
                 inbox,
@@ -778,6 +779,13 @@ impl<C: Component + 'static> Running<C> {
     fn restyle(&self, state: &mut State<C>) {
         let style = Style::new(state.component.choices(self.session.choices()));
         if self.style.replace(style) != style {
+            state.described = false;
+        }
+        let (interface, scale) = self.session.text();
+        if state.typesetter.follow_session(&interface, scale) {
+            for shown in &mut state.shown {
+                shown.root.retypeset();
+            }
             state.described = false;
         }
     }

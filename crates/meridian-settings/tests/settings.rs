@@ -275,6 +275,23 @@ fn brightness([red, green, blue]: [u8; 3]) -> u32 {
     u32::from(red) + u32::from(green) + u32::from(blue)
 }
 
+#[test]
+fn text_is_set_as_large_as_the_session_scales_it() {
+    let settings = Settings::standard();
+    // The sidebar's titles, dark on its light background.
+    let ink = || {
+        let shot = settings.session.compositor().screenshot();
+        (40..240)
+            .flat_map(|x| (60..260).map(move |y| (x, y)))
+            .filter(|&(x, y)| brightness(shot.pixel(x, y)) < 384)
+            .count()
+    };
+    let before = ink();
+    assert!(before > 100, "no titles in the sidebar");
+    settings.set("org.gnome.desktop.interface", "text-scaling-factor", "1.5");
+    wait_until("the titles larger", || ink() > before * 13 / 10);
+}
+
 mod appearance {
     use super::*;
 

@@ -480,6 +480,24 @@ impl<M> Node<M> {
         }
     }
 
+    pub(crate) fn retypeset(&mut self) {
+        self.measured.clear();
+        match &mut self.shown {
+            Shown::Label(text) => {
+                text.whole = None;
+                text.fitted = None;
+            }
+            Shown::Entry(field) => field.retypeset(),
+            _ => {}
+        }
+        for child in &mut self.children {
+            child.retypeset();
+        }
+        for popover in [&mut self.popover, &mut self.tooltip].into_iter().flatten() {
+            popover.root.retypeset();
+        }
+    }
+
     fn arrived(&mut self) {
         self.focus_asked = self.handlers.take_focus.is_some();
         for child in &mut self.children {

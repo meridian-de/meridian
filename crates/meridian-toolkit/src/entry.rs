@@ -142,6 +142,10 @@ impl Field {
         }
     }
 
+    pub(crate) fn retypeset(&mut self) {
+        self.line = None;
+    }
+
     fn dotted(&self) -> bool {
         self.secret && !self.revealed
     }
