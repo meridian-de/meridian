@@ -8,6 +8,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Ancho
 
 use support::{
     BACKGROUND, BLUE, Session, Solid, assert_color, close_to, frame,
+    heard::Heard,
     solid::{Layered, Running},
 };
 
@@ -367,4 +368,42 @@ fn the_maximize_button_maximizes_and_restores() {
     session.click(x, y);
     session.settle();
     assert!(!session.window(window.id).maximized);
+}
+
+#[test]
+fn a_layer_mapped_under_a_still_pointer_takes_its_next_press() {
+    let session = Session::start();
+    let (window_client, window) = open(&session, red("solid"));
+    let (x, y, _, _) = frame(&window);
+    let under = (x + 150, y + 120);
+    session.request(Request::Pointer(PointerAction::MoveTo {
+        x: f64::from(under.0),
+        y: f64::from(under.1),
+    }));
+    session.settle();
+    let layer = session.open(
+        Solid::new("cover", 0x0000FF)
+            .size(800, 600)
+            .layered(Layered {
+                anchor: Anchor::Top | Anchor::Left,
+                ..Layered::default()
+            }),
+    );
+    session.settle();
+    let mark = window_client.heard().mark();
+    session.request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+    session.request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+    layer.heard().wait_for("the press on the layer", |heard| {
+        matches!(heard, Heard::Pressed { .. })
+    });
+    session.settle();
+    assert!(
+        !window_client
+            .heard()
+            .heard()
+            .iter()
+            .skip(mark)
+            .any(|heard| matches!(heard, Heard::Pressed { .. })),
+        "the window under the layer was pressed"
+    );
 }

@@ -1131,6 +1131,7 @@ impl State {
     pub(crate) fn frame(&mut self) {
         self.next_frame = None;
         self.carry_window();
+        self.repick();
         self.shell.find_covering();
         let now = Instant::now();
         self.last_frame = now;

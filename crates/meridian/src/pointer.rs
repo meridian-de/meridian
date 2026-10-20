@@ -251,6 +251,19 @@ impl State {
         self.take_hold();
     }
 
+    /// Tells clients what the pointer is over, should a surface have come,
+    /// gone or moved under it since it last moved; checked as each frame is
+    /// drawn, which is when what is under it changes on screen.
+    pub(crate) fn repick(&mut self) {
+        if self.seat.pointer.is_grabbed() || self.input_capture.taken() {
+            return;
+        }
+        let under = self.surface_under(self.shell.pointer);
+        if under.as_ref() != self.seat.pointer.focus_hit() {
+            self.repoint(InputTime::now());
+        }
+    }
+
     pub(crate) fn pointer_button(&mut self, button: u32, state: ButtonState, time: InputTime) {
         self.seat_used();
         if self.capture_button(button, state == ButtonState::Pressed, time) {

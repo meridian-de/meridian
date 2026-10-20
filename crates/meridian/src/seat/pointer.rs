@@ -80,6 +80,11 @@ impl Pointer {
         self.focus.as_ref().map(|(surface, _)| surface)
     }
 
+    /// The surface it is over, and where that is.
+    pub fn focus_hit(&self) -> Option<&SurfaceHit> {
+        self.focus.as_ref()
+    }
+
     pub fn last_enter(&self) -> Option<Serial> {
         self.last_enter
     }
