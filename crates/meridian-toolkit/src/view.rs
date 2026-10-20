@@ -1693,9 +1693,9 @@ impl<M> View<M> {
     }
 
     /// Has it take the keyboard's focus from whatever has it as it comes
-    /// onto a surface already shown, and each time `generation` is another
-    /// than it was last described with; described with its surface, it
-    /// only says which it is.
+    /// onto a surface already shown or opens on a popover, and each time
+    /// `generation` is another than it was last described with; described
+    /// with its surface, it only says which it is.
     #[must_use]
     pub fn take_focus(mut self, generation: impl Hash) -> Self {
         self.handlers.take_focus = Some(Key::of(generation));

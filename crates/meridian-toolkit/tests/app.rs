@@ -908,6 +908,104 @@ fn a_menu_opened_from_the_keyboard_holds_it_and_escape_dismisses_it() {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+enum Focusing {
+    Open,
+    Typed(u8, String),
+    Dismissed,
+}
+
+#[derive(Default)]
+struct AskedFocus {
+    open: bool,
+    told: Vec<Focusing>,
+}
+
+impl Component for AskedFocus {
+    type Message = Focusing;
+
+    fn update(&mut self, told: Focusing) {
+        match told {
+            Focusing::Open => self.open = true,
+            Focusing::Dismissed => self.open = false,
+            Focusing::Typed(..) => {}
+        }
+        self.told.push(told);
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<Focusing>> {
+        let mut anchor = empty()
+            .least(100.0, 40.0)
+            .fill(RED)
+            .on_press(Focusing::Open)
+            .autofocus();
+        if self.open {
+            let fields = column([
+                entry("")
+                    .autofocus()
+                    .on_input(|text| Focusing::Typed(0, text))
+                    .least(80.0, 20.0),
+                entry("")
+                    .take_focus("asked")
+                    .on_input(|text| Focusing::Typed(1, text))
+                    .least(80.0, 20.0),
+            ])
+            .fill(GREEN);
+            anchor = anchor
+                .popover(Side::Bottom, fields)
+                .on_popover_dismissed(Focusing::Dismissed);
+        }
+        vec![layer(
+            "asked",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                keyboard: KeyboardInteractivity::Exclusive,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            anchor,
+        )]
+    }
+}
+
+#[test]
+fn a_view_asking_for_the_focus_in_a_popover_takes_it_as_it_opens() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| AskedFocus::default());
+            let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
+            run_until("the view", || shows(50, 20, [0xFF, 0, 0]));
+            compositor.tap("space");
+            run_until("the popover", || {
+                (0..60).any(|y| shows(15, 40 + y, [0, 0xFF, 0]))
+            });
+            compositor.tap("x");
+            run_until("typed", || {
+                app.with(|asked| {
+                    asked
+                        .told
+                        .iter()
+                        .any(|told| matches!(told, Focusing::Typed(..)))
+                })
+            });
+            let typed: Vec<_> = app.with(|asked| {
+                asked
+                    .told
+                    .iter()
+                    .filter(|told| matches!(told, Focusing::Typed(..)))
+                    .cloned()
+                    .collect()
+            });
+            assert_eq!(typed, [Focusing::Typed(1, "x".to_owned())]);
+        })
+        .unwrap();
+}
+
+#[derive(Debug, Clone, PartialEq)]
 enum Opened {
     Menu(u8),
     Dismissed,

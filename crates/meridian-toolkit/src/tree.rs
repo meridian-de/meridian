@@ -293,10 +293,12 @@ pub(crate) struct Popover<M> {
 
 impl<M> Popover<M> {
     fn new(popover: crate::view::Popover<M>, options: PopoverOptions<M>) -> Box<Self> {
+        let mut root = Node::new(*popover.root);
+        root.arrived();
         Box::new(Self {
             side: popover.side,
             options,
-            root: Node::new(*popover.root),
+            root,
             gone: Vec::new(),
         })
     }
