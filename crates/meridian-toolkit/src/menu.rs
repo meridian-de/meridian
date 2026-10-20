@@ -27,6 +27,7 @@ pub struct MenuItem<M> {
     label: String,
     pressed: M,
     check: Option<bool>,
+    widest: Option<f32>,
 }
 
 impl<M> MenuItem<M> {
@@ -35,6 +36,7 @@ impl<M> MenuItem<M> {
             label: label.into(),
             pressed,
             check: None,
+            widest: None,
         }
     }
 
@@ -46,6 +48,14 @@ impl<M> MenuItem<M> {
     #[must_use]
     pub fn checked(mut self, on: bool) -> Self {
         self.check = Some(on);
+        self
+    }
+
+    /// Its label cut short with an ellipsis past `width`, as a long
+    /// window title is.
+    #[must_use]
+    pub fn cut_short(mut self, width: f32) -> Self {
+        self.widest = Some(width);
         self
     }
 }
@@ -128,9 +138,14 @@ fn item_row<M: Clone + 'static>(style: &Style, item: MenuItem<M>, indented: bool
             .align(Align::Center, Align::Center)
     });
     let key = item.label.clone();
+    let text = label(item.label);
+    let text = match item.widest {
+        Some(widest) => text.ellipsize().at_most(widest),
+        None => text,
+    };
     overlay([row(check
         .into_iter()
-        .chain([label(item.label).align(Align::Start, Align::Center)]))
+        .chain([text.align(Align::Start, Align::Center)]))
     .spacing(SPACING)
     .least(0.0, ITEM)
     .margin(Sides {
@@ -150,8 +165,22 @@ fn item_row<M: Clone + 'static>(style: &Style, item: MenuItem<M>, indented: bool
 mod tests {
     use meridian_style::{Choices, Style};
 
-    use super::{MenuItem, menu};
-    use crate::draw::drawn;
+    use super::{ITEM_SIDES, MenuItem, PADDING, menu};
+    use crate::{draw::drawn, view::Align};
+
+    #[test]
+    fn an_item_cut_short_keeps_its_label_to_its_width() {
+        let style = Style::new(Choices::default());
+        let long = "A window whose title goes on and on, much further than a menu is wide";
+        let width = |item: MenuItem<i32>| {
+            let menu = menu(&style, [vec![item]]).align(Align::Start, Align::Start);
+            drawn(menu, 1000.0, 200.0).place.width
+        };
+        let whole = width(MenuItem::new(long, 0));
+        let cut = width(MenuItem::new(long, 0).cut_short(200.0));
+        assert!(whole > 400.0, "{whole}");
+        assert_eq!(cut, 200.0 + 2.0 * (ITEM_SIDES + PADDING));
+    }
 
     #[test]
     fn sections_are_parted_by_lines_and_every_label_makes_room_for_a_check() {
