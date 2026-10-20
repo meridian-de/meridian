@@ -304,6 +304,16 @@ fn contrast(style: &Style) -> Contrast {
     }
 }
 
+/// The glass of a part of `tier`, for one drawn in pieces of its own.
+#[must_use]
+pub fn tier_glass(style: &Style, tier: Tier) -> Glass {
+    Glass {
+        frost: style.glass(tier).frost,
+        contrast: contrast(style),
+        opacity: 1.0,
+    }
+}
+
 impl<M> View<M> {
     /// A part of the desktop of `tier`: glass, tinted and rimmed as the
     /// tier is, where the style has glass, and the plain card otherwise.
@@ -332,14 +342,10 @@ impl<M> View<M> {
         };
         let part = if style.glass {
             let glass = style.glass(tier);
-            self.glass(Glass {
-                frost: glass.frost,
-                contrast: contrast(style),
-                opacity: 1.0,
-            })
-            .fill(glass.fill)
-            .foreground(glass.foreground)
-            .border(1.0, glass.rim)
+            self.glass(tier_glass(style, tier))
+                .fill(glass.fill)
+                .foreground(glass.foreground)
+                .border(1.0, glass.rim)
         } else if tier == Tier::Backdrop {
             self.fill(style.backdrop.background)
                 .foreground(style.card.foreground)
@@ -402,6 +408,26 @@ impl<M> View<M> {
         let shades = style.controls(false);
         self.hovered_fill(Paint::Current(shades.hover))
             .pressed_fill(Paint::Current(shades.pressed))
+    }
+
+    /// A button of a bar: no fill at rest, filled under the pointer and
+    /// pressed, and as pressed while the menu it opens is `open`. One
+    /// `on_glass` is set into the bar's glass while it is filled.
+    #[must_use]
+    pub fn bar_control(self, style: &Style, on_glass: bool, open: bool) -> Self {
+        let shades = style.controls(false);
+        let mut control = self
+            .hovered_fill(Paint::Current(shades.hover))
+            .pressed_fill(Paint::Current(shades.pressed));
+        if open {
+            control = control.fill(Paint::Current(shades.pressed));
+        }
+        control.look.ringless = true;
+        if !(on_glass && style.glass) {
+            return control;
+        }
+        control.look.touched_only = !open;
+        control.inset(style)
     }
 
     /// A control filled only under the pointer, pressed, or showing the

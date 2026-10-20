@@ -28,7 +28,7 @@ mod view;
 pub use app::{App, Component, Sender, Surface, Timer, layer, lock_surface};
 pub use avatar::avatar;
 pub use controls::{
-    boxed_list, card_button, level, progress, radio, slider, swatch, switch, symbol,
+    boxed_list, card_button, level, progress, radio, slider, swatch, switch, symbol, tier_glass,
 };
 pub use display::{Display, Error};
 pub use image::{Dmabuf, Image};
