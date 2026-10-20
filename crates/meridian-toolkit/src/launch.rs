@@ -15,21 +15,8 @@ impl Display {
     /// is known; none when the compositor gives none.
     pub fn activation_token(&self, app_id: Option<&str>) -> Option<String> {
         let (activation, input, focus) = {
+            let newest = self.last_input();
             let heard = self.shared().heard.borrow();
-            let newest = match (heard.pressed.clone(), heard.keys.serial) {
-                // Serials wrap: the later of two is less than half the range on.
-                (Some((seat, pressed)), Some(key)) => {
-                    let later = if key.wrapping_sub(pressed).cast_signed() > 0 {
-                        key
-                    } else {
-                        pressed
-                    };
-                    Some((seat, later))
-                }
-                (Some(pressed), None) => Some(pressed),
-                (None, Some(key)) => heard.seats.first().map(|seat| (seat.clone(), key)),
-                (None, None) => None,
-            };
             (heard.activation.clone()?, newest, heard.keys.focus.clone())
         };
         let mut queue = self.connection().new_event_queue::<Given>();

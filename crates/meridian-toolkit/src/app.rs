@@ -35,7 +35,9 @@ use crate::{
     },
     text_input::TextInput,
     tree::{Node, Place, Popover, Rest},
-    view::{Axis, Finger, Key, Lifting, MakesIcon, Modifiers, Placed, Side, View, WindowControl},
+    view::{
+        Axis, Finger, Key, Keysym, Lifting, MakesIcon, Modifiers, Placed, Side, View, WindowControl,
+    },
 };
 
 /// What a part of the desktop shows, described anew from its state each
@@ -802,8 +804,8 @@ impl<C: Component + 'static> Running<C> {
             };
             let settled = shown.drawn.take(
                 shown.surface.showing(),
-                &mut shown.root,
-                &mut shown.gone,
+                (&mut shown.root, &mut shown.gone),
+                None,
                 &mut heard,
             );
             shown.left |= shown
@@ -1542,8 +1544,8 @@ impl Drawn {
     fn take<M: Clone>(
         &mut self,
         surface: &dyn Showing,
-        root: &mut Node<M>,
-        gone: &mut Vec<Node<M>>,
+        (root, gone): (&mut Node<M>, &mut Vec<Node<M>>),
+        escaped: Option<&M>,
         heard: &mut Heard<'_, M>,
     ) -> Vec<u32> {
         let settled = surface.take_settled();
@@ -1581,6 +1583,13 @@ impl Drawn {
                     input::pressed_within(root, input::Frame::SURFACE, (x, y), heard.told);
                 }
                 self.route(&input, root, heard);
+                if let (Input::Key(keystroke), Some(escaped)) = (&input, escaped)
+                    && keystroke.pressed
+                    && keystroke.keysym == Keysym::Escape
+                    && heard.told.len() == telling
+                {
+                    heard.told.push(escaped.clone());
+                }
                 let mut lifts = Vec::new();
                 if let Some(long) = self
                     .fingers
@@ -1619,9 +1628,14 @@ impl Drawn {
         heard.wakes.extend(held);
         for popup in &mut self.popups {
             if let Some(popover) = popover(root, popup.anchor) {
-                popup
-                    .drawn
-                    .take(&popup.surface, &mut popover.root, &mut popover.gone, heard);
+                // Escape closes a menu, as a press beside it does.
+                let escaped = popover.options.dismissed.clone();
+                popup.drawn.take(
+                    &popup.surface,
+                    (&mut popover.root, &mut popover.gone),
+                    escaped.as_ref(),
+                    heard,
+                );
                 let placed = popup.surface.placed();
                 if placed.is_some() && placed != popup.told {
                     popup.told = placed;
@@ -1776,11 +1790,13 @@ impl Drawn {
                 // A new canvas: what the popover sent before was to another.
                 popover.root.unsend();
                 popover.gone.clear();
+                // A menu opened from the keyboard holds it as one clicked
+                // open does.
                 let grabbing = popover
                     .options
                     .dismissed
                     .as_ref()
-                    .and_then(|_| display.pressed());
+                    .and_then(|_| display.last_input());
                 let surface = PopupSurface::new(display, parent, placement, grabbing);
                 self.popups.push(Popup {
                     anchor,

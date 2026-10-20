@@ -850,6 +850,63 @@ fn a_menu_takes_the_input_and_is_dismissed_by_a_press_outside_it() {
         .unwrap();
 }
 
+#[derive(Default)]
+struct KeyedMenus(Menus);
+
+impl Component for KeyedMenus {
+    type Message = Menu;
+
+    fn update(&mut self, told: Menu) {
+        self.0.update(told);
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<Menu>> {
+        let mut anchor = empty()
+            .least(100.0, 40.0)
+            .fill(RED)
+            .on_press(Menu::Open)
+            .autofocus();
+        if self.0.open {
+            anchor = anchor
+                .popover(Side::Bottom, empty().least(60.0, 30.0).fill(GREEN))
+                .on_popover_dismissed(Menu::Dismissed);
+        }
+        vec![layer(
+            "menus",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                keyboard: KeyboardInteractivity::Exclusive,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            anchor,
+        )]
+    }
+}
+
+#[test]
+fn a_menu_opened_from_the_keyboard_holds_it_and_escape_dismisses_it() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| KeyedMenus::default());
+            let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
+            run_until("the view", || shows(50, 20, [0xFF, 0, 0]));
+            compositor.tap("space");
+            run_until("the menu", || shows(50, 55, [0, 0xFF, 0]));
+            compositor.tap("Escape");
+            run_until("told it was dismissed", || {
+                app.with(|menus| menus.0.told == [Menu::Open, Menu::Dismissed])
+            });
+            run_until("the menu gone", || !shows(50, 55, [0, 0xFF, 0]));
+        })
+        .unwrap();
+}
+
 #[derive(Debug, Clone, PartialEq)]
 enum Opened {
     Menu(u8),

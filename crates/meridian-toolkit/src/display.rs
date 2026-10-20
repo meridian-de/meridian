@@ -305,6 +305,24 @@ impl Display {
         self.0.heard.borrow().pressed.clone()
     }
 
+    pub(crate) fn last_input(&self) -> Option<(WlSeat, u32)> {
+        let heard = self.0.heard.borrow();
+        match (heard.pressed.clone(), heard.keys.serial) {
+            // Serials wrap: the later of two is less than half the range on.
+            (Some((seat, pressed)), Some(key)) => {
+                let later = if key.wrapping_sub(pressed).cast_signed() > 0 {
+                    key
+                } else {
+                    pressed
+                };
+                Some((seat, later))
+            }
+            (Some(pressed), None) => Some(pressed),
+            (None, Some(key)) => heard.seats.first().map(|seat| (seat.clone(), key)),
+            (None, None) => None,
+        }
+    }
+
     /// The output named `name`, to put a surface on.
     pub fn output(&self, name: &str) -> Option<WlOutput> {
         self.0.heard.borrow().outputs.named(name)
