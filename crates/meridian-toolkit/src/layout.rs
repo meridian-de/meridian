@@ -6,7 +6,7 @@ use meridian_text::{Justify, Set, Typesetter};
 use crate::{
     entry::{self, Field},
     tree::{Lazy, Node, Place, Scrolled, Shown, Text},
-    view::{Align, Axis, Cell, Corner, Label},
+    view::{Align, Axis, Cell, Corner, Label, ScrollTo},
 };
 
 const MEASURES: usize = 4;
@@ -454,8 +454,15 @@ fn lay_out_scrolled<M>(
     scrolled.most = length - shown;
     scrolled.offset = scrolled.offset.clamp(0.0, scrolled.most);
     place_scrolled(scrolled, content, whole, length, typesetter);
-    // A lazy grid in it asking for a cell is laid out first to find it.
-    if let Some(target) = content.scroll_target(scrolled.axis) {
+    // A lazy grid in it asking for cells is laid out first to find them.
+    if let Some((start, end, sight)) = content.scroll_target(scrolled.axis) {
+        let target = if !sight || start < scrolled.offset {
+            start
+        } else if end > scrolled.offset + shown {
+            end - shown
+        } else {
+            scrolled.offset
+        };
         scrolled.offset = target.clamp(0.0, scrolled.most);
         scrolled.glide = None;
         place_scrolled(scrolled, content, whole, length, typesetter);
@@ -495,20 +502,33 @@ fn place_scrolled<M>(
 }
 
 impl<M> Node<M> {
-    fn scroll_target(&mut self, axis: Axis) -> Option<f32> {
+    fn scroll_target(&mut self, axis: Axis) -> Option<(f32, f32, bool)> {
         match &mut self.shown {
             Shown::LazyGrid(lazy) => {
-                let (generation, index) = lazy.scroll_to?;
+                let (generation, to) = lazy.scroll_to?;
                 if lazy.scrolled == Some(generation) {
                     return None;
                 }
                 lazy.scrolled = Some(generation);
                 let columns = lazy.laid_columns.max(1);
-                let (line, at) = match axis {
-                    Axis::Across => (index % columns, 0),
-                    Axis::Down => (index / columns, 1),
+                let at = match axis {
+                    Axis::Across => 0,
+                    Axis::Down => 1,
                 };
-                Some(line as f32 * (lazy.cell[at] + lazy.spacing[at]))
+                let line = |index: usize| match axis {
+                    Axis::Across => index % columns,
+                    Axis::Down => index / columns,
+                };
+                let step = lazy.cell[at] + lazy.spacing[at];
+                let (first, last, sight) = match to {
+                    ScrollTo::Start(index) => (index, index, false),
+                    ScrollTo::Sight(first, last) => (first, last, true),
+                };
+                Some((
+                    line(first) as f32 * step,
+                    line(last) as f32 * step + lazy.cell[at],
+                    sight,
+                ))
             }
             // One in a scroll view of its own moves that one.
             Shown::Scroll(_) => None,
@@ -517,7 +537,9 @@ impl<M> Node<M> {
                     Axis::Across => child.place.x,
                     Axis::Down => child.place.y,
                 };
-                child.scroll_target(axis).map(|target| start + target)
+                child
+                    .scroll_target(axis)
+                    .map(|(first, last, sight)| (start + first, start + last, sight))
             }),
         }
     }
@@ -1106,6 +1128,27 @@ mod tests {
         node.update(cells(8, 2), &mut Vec::new());
         node.allocate(place, &mut typesetter);
         assert_eq!(offset(&node), 70.0);
+    }
+
+    #[test]
+    fn a_lazy_grid_brings_cells_into_sight_scrolling_as_little_as_that_takes() {
+        let cells = |first, last, generation: u8| {
+            scroll(
+                Axis::Down,
+                lazy_grid(1, 100, (50.0, 20.0), |_| empty())
+                    .brought_into_sight(first, last, generation),
+            )
+        };
+        let mut node = laid_out(cells(2, 3, 1), 200.0, 100.0);
+        assert_eq!(offset(&node), 0.0, "in sight already");
+        let place = node.place;
+        let mut typesetter = Typesetter::default();
+        node.update(cells(9, 10, 2), &mut Vec::new());
+        node.allocate(place, &mut typesetter);
+        assert_eq!(offset(&node), 120.0, "the last at the bottom");
+        node.update(cells(3, 4, 3), &mut Vec::new());
+        node.allocate(place, &mut typesetter);
+        assert_eq!(offset(&node), 60.0, "the first at the top");
     }
 
     #[test]

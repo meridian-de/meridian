@@ -10,7 +10,9 @@ use meridian_text::{Font, Set};
 
 use crate::{
     entry::Field,
-    view::{Axis, Handlers, Icon, Key, Kind, Label, Layout, Look, PopoverOptions, Side, View},
+    view::{
+        Axis, Handlers, Icon, Key, Kind, Label, Layout, Look, PopoverOptions, ScrollTo, Side, View,
+    },
 };
 
 pub(crate) type Build<M> = Rc<dyn Fn(usize) -> View<M>>;
@@ -157,7 +159,7 @@ pub(crate) struct Lazy<M> {
     pub(crate) columns: usize,
     pub(crate) fit: Option<(usize, usize)>,
     pub(crate) laid_columns: usize,
-    pub(crate) scroll_to: Option<(Key, usize)>,
+    pub(crate) scroll_to: Option<(Key, ScrollTo)>,
     pub(crate) scrolled: Option<Key>,
     pub(crate) count: usize,
     pub(crate) cell: [f32; 2],

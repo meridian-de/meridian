@@ -277,10 +277,16 @@ pub(crate) struct Stack<M> {
     pub(crate) children: Vec<View<M>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScrollTo {
+    Start(usize),
+    Sight(usize, usize),
+}
+
 pub(crate) struct LazyGrid<M> {
     pub(crate) columns: usize,
     pub(crate) fit: Option<(usize, usize)>,
-    pub(crate) scroll_to: Option<(Key, usize)>,
+    pub(crate) scroll_to: Option<(Key, ScrollTo)>,
     pub(crate) count: usize,
     pub(crate) cell: [f32; 2],
     pub(crate) spacing: [f32; 2],
@@ -689,7 +695,17 @@ impl<M> View<M> {
     #[must_use]
     pub fn scrolled_to(mut self, index: usize, generation: impl Hash) -> Self {
         if let Kind::LazyGrid(grid) = &mut self.kind {
-            grid.scroll_to = Some((Key::of(generation), index));
+            grid.scroll_to = Some((Key::of(generation), ScrollTo::Start(index)));
+        }
+        self
+    }
+
+    /// Moves the scroll view a lazy grid is in as little as shows its
+    /// cells from `first` to `last`, each time `generation` is another.
+    #[must_use]
+    pub fn brought_into_sight(mut self, first: usize, last: usize, generation: impl Hash) -> Self {
+        if let Kind::LazyGrid(grid) = &mut self.kind {
+            grid.scroll_to = Some((Key::of(generation), ScrollTo::Sight(first, last)));
         }
         self
     }
