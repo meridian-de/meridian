@@ -264,6 +264,7 @@ pub(crate) struct Node<M> {
     pub(crate) children: Vec<Node<M>>,
     pub(crate) place: Place,
     pub(crate) touched: Touched,
+    pub(crate) focus_asked: bool,
     pub(crate) sent: Sent,
     pub(crate) leaving: Option<u32>,
     pub(crate) departing: Vec<Departing<M>>,
@@ -330,6 +331,7 @@ impl<M> Node<M> {
             children: children.into_iter().map(Self::new).collect(),
             place: Place::default(),
             touched: Touched::default(),
+            focus_asked: false,
             sent: Sent::default(),
             leaving: None,
             departing: Vec::new(),
@@ -348,6 +350,11 @@ impl<M> Node<M> {
         let mut changed = self.layout != view.layout;
         self.layout = view.layout;
         self.look = view.look;
+        if let (Some(was), Some(now)) = (self.handlers.take_focus, view.handlers.take_focus)
+            && was != now
+        {
+            self.focus_asked = true;
+        }
         self.handlers = view.handlers;
         match (&mut self.popover, view.popover) {
             (Some(popover), Some(new)) => {

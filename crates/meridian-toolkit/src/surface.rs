@@ -171,6 +171,7 @@ pub(crate) trait Showing {
     fn pending(&self) -> bool;
     fn take_settled(&self) -> Vec<u32>;
     fn take_input(&self) -> Vec<Input>;
+    fn put_back(&self, input: Vec<Input>);
     fn edit(&self, edits: &[Edit]);
 }
 
@@ -196,6 +197,12 @@ macro_rules! showing {
 
             fn take_input(&self) -> Vec<Input> {
                 std::mem::take(&mut self.painted.told().input)
+            }
+
+            fn put_back(&self, mut input: Vec<Input>) {
+                let mut told = self.painted.told();
+                input.append(&mut told.input);
+                told.input = input;
             }
 
             fn edit(&self, edits: &[Edit]) {

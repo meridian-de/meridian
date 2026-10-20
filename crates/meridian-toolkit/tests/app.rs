@@ -1641,3 +1641,78 @@ fn a_press_puts_the_caret_where_it_lands_and_the_pointer_selects() {
         })
         .unwrap();
 }
+
+#[derive(Debug, Clone)]
+enum Onward {
+    First(String),
+    Second(String),
+    Entered,
+}
+
+#[derive(Default)]
+struct Fields {
+    first: String,
+    second: String,
+    entered: u32,
+}
+
+impl Component for Fields {
+    type Message = Onward;
+
+    fn update(&mut self, onward: Onward) {
+        match onward {
+            Onward::First(text) => self.first = text,
+            Onward::Second(text) => self.second = text,
+            Onward::Entered => self.entered += 1,
+        }
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<Onward>> {
+        vec![layer(
+            "fields",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                keyboard: KeyboardInteractivity::Exclusive,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            column([
+                entry(&self.first)
+                    .autofocus()
+                    .on_input(Onward::First)
+                    .on_submit(Onward::Entered)
+                    .least(200.0, 30.0),
+                entry(&self.second)
+                    .take_focus(self.entered)
+                    .on_input(Onward::Second)
+                    .least(200.0, 30.0),
+            ])
+            .fill(WHITE)
+            .foreground([0.0, 0.0, 0.0, 1.0]),
+        )]
+    }
+}
+
+#[test]
+fn keys_after_one_that_moves_the_focus_go_where_it_went() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Fields::default());
+            run_until("the fields", || {
+                compositor.screenshot().pixel(100, 25) == [0xFF, 0xFF, 0xFF]
+            });
+            compositor.settle();
+            // Sent at once, before the component hears the first.
+            compositor.type_text("ab");
+            compositor.tap("Return");
+            compositor.type_text("cd");
+            run_until("both typed", || app.with(|fields| fields.second == "cd"));
+            assert_eq!(app.with(|fields| fields.first.clone()), "ab");
+        })
+        .unwrap();
+}

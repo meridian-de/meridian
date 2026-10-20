@@ -25,6 +25,7 @@ pub(crate) struct Focus {
     keyboard: bool,
     spaced: Option<NodeId>,
     selecting: Option<NodeId>,
+    within: Vec<NodeId>,
 }
 
 impl Focus {
@@ -215,7 +216,13 @@ impl Focus {
         self.spaced = None;
     }
 
-    fn settle<M>(&mut self, root: &Node<M>) {
+    fn settle<M>(&mut self, root: &mut Node<M>) {
+        let mut asked = None;
+        take_asked(root, &mut asked);
+        if let Some(id) = asked {
+            self.node = Some(id);
+            self.spaced = None;
+        }
         if self.node.is_some_and(|id| {
             let mut path = Vec::new();
             !holding(root, id, &mut path) || path.iter().any(|node| node.handlers.insensitive)
@@ -233,6 +240,53 @@ impl Focus {
         self.settle(root);
         let focused = self.node.filter(|_| self.keyboard);
         mark(root, focused, self.visible, false);
+    }
+
+    pub(crate) fn tell<M>(&mut self, root: &mut Node<M>, told: &mut Vec<M>) -> bool {
+        let was = self.node;
+        self.settle(root);
+        let mut came = Vec::new();
+        let mut within = Vec::new();
+        let mut path = Vec::new();
+        if let Some(id) = self.node.filter(|_| self.keyboard) {
+            holding(root, id, &mut path);
+        }
+        for node in path {
+            if let (Some(focused), Some(id)) = (&node.handlers.focus, id_of(node)) {
+                within.push(id);
+                if !self.within.contains(&id) {
+                    came.push(focused(true));
+                }
+            }
+        }
+        for &id in self.within.iter().filter(|id| !within.contains(id)) {
+            if let Some((node, _)) = find_mut(root, id, (0.0, 0.0)) {
+                told.extend(node.handlers.focus.as_ref().map(|focused| focused(false)));
+            }
+        }
+        told.append(&mut came);
+        self.within = within;
+        self.node != was
+    }
+}
+
+fn take_asked<M>(node: &mut Node<M>, asked: &mut Option<NodeId>) {
+    if node.handlers.insensitive {
+        return;
+    }
+    if node.focus_asked
+        && let Some(id) = id_of(node)
+    {
+        node.focus_asked = false;
+        asked.get_or_insert(id);
+    }
+    let Node {
+        shown, children, ..
+    } = node;
+    for child in children.iter_mut() {
+        if shown.shows(child) {
+            take_asked(child, asked);
+        }
     }
 }
 
@@ -349,6 +403,7 @@ mod tests {
     enum Told {
         Pressed(u8),
         Typed(String),
+        Focused(u8, bool),
     }
 
     fn struck(keysym: Keysym, pressed: bool, shift: bool) -> Keystroke {
@@ -527,5 +582,63 @@ mod tests {
         focus.mark(&mut root);
         assert!(!root.children[0].touched.focused);
         assert!(root.children[1].touched.focused);
+    }
+
+    #[test]
+    fn a_view_takes_the_focus_each_time_it_asks_with_another_generation() {
+        let fields = |generation: u8| {
+            column([
+                entry::<Told>("first").autofocus(),
+                entry("second").take_focus(generation),
+            ])
+        };
+        let mut root = drawn(fields(0), 100.0, 40.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        focus.mark(&mut root);
+        assert_eq!(
+            focus.node,
+            id_of(&root.children[0]),
+            "described the first time, it only says its generation"
+        );
+        root.update(fields(0), &mut Vec::new());
+        focus.mark(&mut root);
+        assert_eq!(focus.node, id_of(&root.children[0]));
+        root.update(fields(1), &mut Vec::new());
+        focus.mark(&mut root);
+        assert_eq!(focus.node, id_of(&root.children[1]));
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        root.update(fields(1), &mut Vec::new());
+        focus.mark(&mut root);
+        assert_eq!(focus.node, id_of(&root.children[0]), "asked once");
+    }
+
+    #[test]
+    fn views_reading_the_focus_are_told_as_it_comes_and_goes() {
+        let view = column([
+            row([entry::<Told>("text").autofocus()]).on_focus(|focused| Told::Focused(0, focused)),
+            empty()
+                .least(10.0, 10.0)
+                .on_press(Told::Pressed(0))
+                .on_focus(|focused| Told::Focused(1, focused)),
+        ]);
+        let mut root = drawn(view, 100.0, 40.0);
+        let mut focus = Focus::default();
+        let mut told = Vec::new();
+        focus.tell(&mut root, &mut told);
+        assert!(told.is_empty(), "not while the surface lacks the keyboard");
+        focus.keyboard(true);
+        focus.tell(&mut root, &mut told);
+        assert_eq!(told, [Told::Focused(0, true)]);
+        told.clear();
+        focus.tell(&mut root, &mut told);
+        assert!(told.is_empty(), "told once");
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        focus.tell(&mut root, &mut told);
+        assert_eq!(told, [Told::Focused(0, false), Told::Focused(1, true)]);
+        told.clear();
+        focus.keyboard(false);
+        focus.tell(&mut root, &mut told);
+        assert_eq!(told, [Told::Focused(1, false)]);
     }
 }

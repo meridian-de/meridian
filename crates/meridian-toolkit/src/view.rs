@@ -416,6 +416,8 @@ pub(crate) type KeyReader<M> = Rc<dyn Fn(&Keystroke) -> Option<M>>;
 
 pub(crate) type Edited<M> = Rc<dyn Fn(&str) -> M>;
 
+pub(crate) type Focused<M> = Rc<dyn Fn(bool) -> M>;
+
 pub(crate) struct Handlers<M> {
     pub(crate) press: Option<M>,
     pub(crate) long_press: Option<M>,
@@ -426,6 +428,8 @@ pub(crate) struct Handlers<M> {
     pub(crate) submit: Option<M>,
     pub(crate) focusable: Option<bool>,
     pub(crate) autofocus: bool,
+    pub(crate) take_focus: Option<Key>,
+    pub(crate) focus: Option<Focused<M>>,
     pub(crate) insensitive: bool,
 }
 
@@ -441,6 +445,8 @@ impl<M> Default for Handlers<M> {
             submit: None,
             focusable: None,
             autofocus: false,
+            take_focus: None,
+            focus: None,
             insensitive: false,
         }
     }
@@ -920,6 +926,25 @@ impl<M> View<M> {
     #[must_use]
     pub fn autofocus(mut self) -> Self {
         self.handlers.autofocus = true;
+        self
+    }
+
+    /// Has it take the keyboard's focus from whatever has it each time
+    /// `generation` is another than it was last described with; the
+    /// first time it is described only says which it is.
+    #[must_use]
+    pub fn take_focus(mut self, generation: impl Hash) -> Self {
+        self.handlers.take_focus = Some(Key::of(generation));
+        self
+    }
+
+    /// Has the component told what `focused` makes of the keyboard's
+    /// focus coming to it or a view in it, with true, and of it leaving,
+    /// with false. The focus is in it only while its surface has the
+    /// keyboard.
+    #[must_use]
+    pub fn on_focus(mut self, focused: impl Fn(bool) -> M + 'static) -> Self {
+        self.handlers.focus = Some(Rc::new(focused));
         self
     }
 

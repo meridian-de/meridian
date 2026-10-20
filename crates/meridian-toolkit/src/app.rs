@@ -364,6 +364,7 @@ impl<C: Component + 'static> Running<C> {
         let mut messages = Vec::new();
         let mut wakes = Vec::new();
         let mut clips = Vec::new();
+        let mut more = false;
         for shown in &mut state.shown {
             let mut heard = Heard {
                 now,
@@ -371,6 +372,7 @@ impl<C: Component + 'static> Running<C> {
                 told: &mut messages,
                 wakes: &mut wakes,
                 clips: &mut clips,
+                more: &mut more,
             };
             shown.drawn.take(
                 shown.surface.showing(),
@@ -407,8 +409,15 @@ impl<C: Component + 'static> Running<C> {
                 &mut state.typesetter,
             );
         }
+        let mut told = Vec::new();
+        let mut moved = false;
         for shown in &mut state.shown {
             shown.draw(&self.display, &mut state.typesetter, &style);
+            moved |= shown.drawn.tell_focus(&mut shown.root, &mut told);
+        }
+        if moved || more || !told.is_empty() {
+            self.inbox.borrow_mut().append(&mut told);
+            schedule(self);
         }
     }
 
@@ -575,6 +584,7 @@ struct Heard<'a, M> {
     told: &'a mut Vec<M>,
     wakes: &'a mut Vec<Instant>,
     clips: &'a mut Vec<Clip>,
+    more: &'a mut bool,
 }
 
 #[derive(Clone, Copy)]
@@ -596,7 +606,9 @@ impl Drawn {
         for cookie in surface.take_settled() {
             root.settle(cookie, gone);
         }
-        for input in surface.take_input() {
+        let mut inputs = surface.take_input().into_iter();
+        while let Some(input) = inputs.next() {
+            let telling = heard.told.len();
             let typesetter = &mut *heard.typesetter;
             match &input {
                 Input::Focused(on) => self.focus.keyboard(*on),
@@ -641,6 +653,14 @@ impl Drawn {
             if let Some(long) = self.fingers.take(root, &input, heard.now, heard.told) {
                 heard.wakes.push(long);
             }
+            // What comes after input the component is told of goes to its
+            // views as they are once it has changed them, as a key typed
+            // after Enter moved the focus.
+            if heard.told.len() > telling && inputs.len() > 0 {
+                surface.put_back(inputs.collect());
+                *heard.more = true;
+                break;
+            }
         }
         self.fingers.tick(root, heard.now, heard.told);
         for popup in &mut self.popups {
@@ -669,6 +689,19 @@ impl Drawn {
                 }
             }
         }
+    }
+
+    /// Tells the views reading the focus on the surface and its popups,
+    /// in `told`, where it went since they were last told: whether it moved
+    /// since it was marked.
+    fn tell_focus<M>(&mut self, root: &mut Node<M>, told: &mut Vec<M>) -> bool {
+        let mut moved = self.focus.tell(root, told);
+        for popup in &mut self.popups {
+            if let Some(popover) = popover(root, popup.anchor) {
+                moved |= popup.drawn.tell_focus(&mut popover.root, told);
+            }
+        }
+        moved
     }
 
     fn draw<M>(
