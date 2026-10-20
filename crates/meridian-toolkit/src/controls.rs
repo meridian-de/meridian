@@ -1,7 +1,7 @@
 //! The desktop's parts and controls in the session's style: what every
 //! component makes its cards and buttons of, so that none paints its own.
 
-use meridian_canvas::{Contrast, Point};
+use meridian_canvas::{Color, Contrast, Point};
 use meridian_motion::Spring;
 use meridian_style::{Card, Shadow, Style, Tier};
 
@@ -12,6 +12,13 @@ use crate::view::{
 const RADIO: f32 = 20.0;
 const RADIO_DOT: f32 = 8.0;
 const RADIO_RING: f32 = 0.15;
+const SWATCH_RING: Color = [1.0, 1.0, 1.0, 0.18];
+
+/// A patch of `color`, ringed faintly so that it shows on a card of much
+/// the same color. Its corners are its own.
+pub fn swatch<M>(color: Color) -> View<M> {
+    empty().fill(color).border(1.0, SWATCH_RING)
+}
 
 /// One choice among others: a faint ring, or, chosen, a disc in the
 /// accent with a dot in it.
