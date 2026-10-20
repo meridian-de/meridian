@@ -1,13 +1,14 @@
 //! What a window shows over what is in it for a moment: a dialog on a
 //! sheet, an alert asking for an answer, and a toast telling of something
-//! done, with the shade dimming the window under the first two.
+//! done, and a choice of colors, with the shade dimming the window under
+//! all but the toast.
 
 use meridian_canvas::Point;
-use meridian_style::{Scheme, Style};
+use meridian_style::{DISABLED, Scheme, Style};
 
 use crate::view::{
-    Align, BoxShadow, HEADING_FONT, Paint, Sides, TITLE_FONT, View, column, empty, icon, label,
-    overlay, row,
+    Align, BoxShadow, HEADING_FONT, Keysym, Paint, Sides, TITLE_FONT, View, column, empty, entry,
+    grid, icon, label, overlay, row,
 };
 
 const SHEET_RADIUS: f32 = 15.0;
@@ -20,18 +21,33 @@ const ANSWER_RADIUS: f32 = 12.0;
 const ANSWER_SPACING: f32 = 12.0;
 const DIALOG_HEADER: f32 = 47.0;
 const CLOSE: f32 = 24.0;
+const FORM_BUTTON: f32 = 34.0;
+const FORM_BUTTON_RADIUS: f32 = 9.0;
 const TOAST: f32 = 40.0;
 const TOAST_BOTTOM: f32 = 24.0;
 const TOAST_SIDES: f32 = 12.0;
 const TOAST_BACKGROUND: [f32; 4] = [80.0 / 255.0, 80.0 / 255.0, 83.0 / 255.0, 1.0];
+const PALETTE: [[u32; 5]; 9] = [
+    [0x99c1f1, 0x62a0ea, 0x3584e4, 0x1c71d8, 0x1a5fb4],
+    [0x8ff0a4, 0x57e389, 0x33d17a, 0x2ec27e, 0x26a269],
+    [0xf9f06b, 0xf8e45c, 0xf6d32d, 0xf5c211, 0xe5a50a],
+    [0xffbe6f, 0xffa348, 0xff7800, 0xe66100, 0xc64600],
+    [0xf66151, 0xed333b, 0xe01b24, 0xc01c28, 0xa51d2d],
+    [0xdc8add, 0xc061cb, 0x9141ac, 0x813d9c, 0x613583],
+    [0xcdab8f, 0xb5835a, 0x986a44, 0x865e3c, 0x63452c],
+    [0xffffff, 0xf6f5f4, 0xdeddda, 0xc0bfbc, 0x9a9996],
+    [0x77767b, 0x5e5c64, 0x3d3846, 0x241f31, 0x000000],
+];
+const SWATCH: f32 = 36.0;
+const SWATCH_SPACING: f32 = 6.0;
 
 /// How an alert's answer looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
     Plain,
-    /// The one most asked for, in the accent.
+    /// The one most asked for, filled with the accent.
     Suggested,
-    /// One that loses something, in red.
+    /// One that loses something, filled with red.
     Destructive,
 }
 
@@ -108,7 +124,76 @@ pub fn dialog<M: Clone>(
     sheet(
         style,
         SHEET_RADIUS,
-        column([header, content.expand(true, true).key("content")]).least(width, 0.0),
+        column([header, content.expand(true, true).key("content")])
+            .least(width, 0.0)
+            .most_across(width),
+    )
+}
+
+/// A dialog titled `title` over `content`, `width` wide, asking for
+/// something to be filled in: `cancel` at the start of its header, telling
+/// its message, and the suggested `confirm` at the end, pressed only while
+/// it has one.
+pub fn form_dialog<M: Clone>(
+    style: &Style,
+    title: impl Into<String>,
+    width: f32,
+    cancel: (String, M),
+    confirm: (String, Option<M>),
+    content: View<M>,
+) -> View<M> {
+    let button = |text: String| {
+        overlay([label(text)
+            .font(HEADING_FONT)
+            .align(Align::Center, Align::Center)
+            .margin(Sides {
+                left: 10.0,
+                right: 10.0,
+                ..Sides::default()
+            })])
+        .least(0.0, FORM_BUTTON)
+        .radius(FORM_BUTTON_RADIUS)
+    };
+    let cancel = button(cancel.0)
+        .fill(Paint::Current(0.1))
+        .hovered_fill(Paint::Current(0.15))
+        .pressed_fill(Paint::Current(0.3))
+        .on_press(cancel.1)
+        .key("cancel");
+    let confirm = match confirm.1 {
+        Some(pressed) => button(confirm.0).chosen(style, false).on_press(pressed),
+        None => button(confirm.0)
+            .chosen(style, false)
+            .sensitive(false)
+            .opacity(DISABLED),
+    }
+    .key("confirm");
+    let header = overlay([
+        label(title)
+            .font(HEADING_FONT)
+            .ellipsize()
+            .align(Align::Center, Align::Center)
+            .margin(Sides {
+                left: 96.0,
+                right: 96.0,
+                ..Sides::default()
+            }),
+        row([cancel, empty().expand(true, false), confirm])
+            .align(Align::Fill, Align::Center)
+            .margin(Sides {
+                left: 6.0,
+                right: 6.0,
+                ..Sides::default()
+            }),
+    ])
+    .least(0.0, DIALOG_HEADER)
+    .key("header");
+    sheet(
+        style,
+        SHEET_RADIUS,
+        column([header, content.expand(true, true).key("content")])
+            .least(width, 0.0)
+            .most_across(width),
     )
 }
 
@@ -124,10 +209,16 @@ pub fn alert<M: Clone>(
     let (heading, body) = (heading.into(), body.into());
     let mut message = Vec::new();
     if !heading.is_empty() {
-        message.push(label(heading).font(TITLE_FONT).centred().key("heading"));
+        message.push(
+            label(heading)
+                .font(TITLE_FONT)
+                .wrap()
+                .centred()
+                .key("heading"),
+        );
     }
     if !body.is_empty() {
-        message.push(label(body).centred().key("body"));
+        message.push(label(body).wrap().centred().key("body"));
     }
     if let Some(extra) = extra {
         message.push(extra.margin(Sides {
@@ -141,7 +232,6 @@ pub fn alert<M: Clone>(
         bottom: 9.0,
         left: ALERT_SIDES,
     });
-    let last = answers.len().saturating_sub(1);
     let answers = row(answers
         .into_iter()
         .enumerate()
@@ -160,11 +250,11 @@ pub fn alert<M: Clone>(
             .key(("answer", at));
             let button = match look {
                 Answer::Plain => button,
-                Answer::Suggested => button.foreground(style.accent.color),
-                Answer::Destructive => button.foreground(style.destructive.color),
+                Answer::Suggested => button.chosen(style, false),
+                Answer::Destructive => button.destructive(style, false),
             };
-            if at == last {
-                button.autofocus()
+            if at == 0 {
+                button.take_focus("answer")
             } else {
                 button
             }
@@ -180,7 +270,9 @@ pub fn alert<M: Clone>(
     sheet(
         style,
         ALERT_RADIUS,
-        column([message.key("message"), answers.key("answers")]).least(ALERT_WIDTH, 0.0),
+        column([message.key("message"), answers.key("answers")])
+            .least(ALERT_WIDTH, 0.0)
+            .most_across(ALERT_WIDTH),
     )
 }
 
@@ -231,4 +323,108 @@ pub fn toast<M: Clone>(text: impl Into<String>, dismissed: M) -> View<M> {
         bottom: TOAST_BOTTOM,
         left: TOAST_SIDES,
     })
+}
+
+/// `color` as `#rrggbb`.
+pub fn hex(color: u32) -> String {
+    format!("#{:06x}", color & 0x00ff_ffff)
+}
+
+/// A color written `#rrggbb` or `rrggbb`.
+pub fn parse_hex(text: &str) -> Option<u32> {
+    let digits = text.trim().trim_start_matches('#');
+    (digits.len() == 6)
+        .then(|| u32::from_str_radix(digits, 16).ok())
+        .flatten()
+}
+
+/// `color`, `0xrrggbb`, as 0..1 RGBA.
+pub fn color_of(color: u32) -> [f32; 4] {
+    let [_, red, green, blue] = color.to_be_bytes();
+    let channel = |value: u8| f32::from(value) / 255.0;
+    [channel(red), channel(green), channel(blue), 1.0]
+}
+
+/// A dialog titled `title` offering the palette's colors and one typed,
+/// `text` as typed so far; the one `chosen` ticked. A color pressed, or
+/// one typed and entered, tells `picked`.
+pub fn color_chooser<M: Clone + 'static>(
+    style: &Style,
+    title: impl Into<String>,
+    chosen: Option<u32>,
+    text: &str,
+    edited: impl Fn(String) -> M + 'static,
+    picked: impl Fn(u32) -> M,
+    close: M,
+) -> View<M> {
+    let swatches = PALETTE.iter().enumerate().flat_map(|(column, shades)| {
+        let picked = &picked;
+        shades.iter().enumerate().map(move |(at, &color)| {
+            let tick = (chosen == Some(color)).then(|| {
+                let light = color_of(color)[..3].iter().sum::<f32>() > 2.0;
+                icon("object-select-symbolic", 16.0)
+                    .foreground(if light {
+                        [0.0, 0.0, 0.0, 0.8]
+                    } else {
+                        [1.0, 1.0, 1.0, 1.0]
+                    })
+                    .align(Align::Center, Align::Center)
+            });
+            overlay(tick)
+                .least(SWATCH, SWATCH)
+                .radius(SWATCH / 2.0)
+                .fill(color_of(color))
+                .border(1.0, Paint::Current(0.15))
+                .tooltip(hex(color))
+                .on_press(picked(color))
+                .cell(column, at, 1, 1)
+                .key(color)
+        })
+    });
+    let typed = parse_hex(text);
+    let field = overlay([entry(text)
+        .placeholder("#rrggbb")
+        .on_input(edited)
+        .align(Align::Fill, Align::Center)
+        .margin(Sides {
+            left: 9.0,
+            right: 9.0,
+            ..Sides::default()
+        })])
+    .least(0.0, 34.0)
+    .radius(9.0)
+    .fill(Paint::Current(0.1))
+    .focus_within()
+    .expand(true, false)
+    .key("field");
+    let preview = empty()
+        .least(34.0, 34.0)
+        .radius(9.0)
+        .fill(typed.map_or([0.0; 4], color_of))
+        .border(1.0, Paint::Current(0.15))
+        .key("preview");
+    let entered = typed.map(&picked);
+    let custom = row([preview, field]).spacing(6.0).on_key(move |keystroke| {
+        (keystroke.pressed && matches!(keystroke.keysym, Keysym::Return | Keysym::KP_Enter))
+            .then(|| entered.clone())
+            .flatten()
+    });
+    let content = column([
+        grid(swatches)
+            .spacing(SWATCH_SPACING)
+            .align(Align::Center, Align::Start)
+            .key("palette"),
+        custom.key("custom"),
+    ])
+    .spacing(18.0)
+    .margin(Sides {
+        top: 6.0,
+        right: 18.0,
+        bottom: 18.0,
+        left: 18.0,
+    });
+    #[expect(clippy::cast_precision_loss, reason = "nine columns")]
+    let columns = PALETTE.len() as f32;
+    let width = columns * SWATCH + (columns - 1.0) * SWATCH_SPACING + 2.0 * 18.0;
+    dialog(style, title, width, close, content)
 }

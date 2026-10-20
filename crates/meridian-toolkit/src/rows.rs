@@ -1,14 +1,15 @@
 //! The rows a boxed list is made of: a field under its title, a switch,
 //! a choice among a few.
 
-use meridian_style::{DIM, DISABLED, Style, Tier};
+use meridian_canvas::Point;
+use meridian_style::{DIM, DISABLED, Scheme, Style, Tier};
 
 use crate::{
     controls::switch,
     entry::WIDTH as FIELD_WIDTH,
     view::{
-        Align, DEFAULT_FONT, Paint, SMALL_FONT, Side, Sides, View, column, empty, entry, icon,
-        label, overlay, row,
+        Align, Axis, BoxShadow, DEFAULT_FONT, Paint, SMALL_FONT, Side, Sides, View, column, empty,
+        entry, gio_icon, icon, label, overlay, row, scroll,
     },
 };
 
@@ -24,8 +25,14 @@ const SUFFIX_ICON: f32 = 16.0;
 const SUFFIX: f32 = 34.0;
 const FLOATED_TOP: f32 = 6.0;
 const FIELD_TOP: f32 = 24.0;
+/// A toggle group: how wide and tall a toggle is at least, how round the
+/// group, and how far its toggles are inside it.
+const TOGGLE: f32 = 34.0;
+const TOGGLE_RADIUS: f32 = 9.0;
+const TOGGLE_PADDING: f32 = 3.0;
 const MENU_RADIUS: f32 = 12.0;
 const MENU_WIDTH: f32 = 120.0;
+const SEARCHED_MENU_WIDTH: f32 = 280.0;
 const MENU_PADDING: f32 = 6.0;
 const MENU_ROW: f32 = 37.0;
 const MENU_ROW_SIDES: f32 = 12.0;
@@ -207,24 +214,154 @@ pub fn combo_row<M: Clone + 'static>(
             .pressed_fill(Paint::Current(style.list_row().pressed))
             .on_press(picked(at));
             // The keys go on from the one chosen, as the menu opens.
-            if at == chosen {
-                item.autofocus()
-            } else {
-                item
-            }
+            if at == chosen { item.autofocus() } else { item }
         }))
-        .arrows()
-        .margin(Sides::all(MENU_PADDING));
-        let card = overlay([menu])
-            .least(MENU_WIDTH, 0.0)
-            .radius(MENU_RADIUS)
-            .part(style, Tier::Menu);
+        .arrows();
         value = value
-            .popover(Side::Bottom, card)
+            .popover(Side::Bottom, popover_card(style, menu))
             .on_popover_dismissed(dismissed);
     }
     let content = row([titles(title.into(), subtitle.into()), value]).spacing(ROW_SPACING);
     line(style, content, Some(opened))
+}
+
+/// `list` on the card of a menu popped over what opened it.
+pub fn popover_card<M>(style: &Style, list: View<M>) -> View<M> {
+    overlay([list.margin(Sides::all(MENU_PADDING))])
+        .least(MENU_WIDTH, 0.0)
+        .radius(MENU_RADIUS)
+        .part(style, Tier::Menu)
+}
+
+/// A menu of `items` to pop over what opened it, each telling its message
+/// as it is pressed.
+pub fn popover_menu<M: 'static>(
+    style: &Style,
+    items: impl IntoIterator<Item = (String, M)>,
+) -> View<M> {
+    let list = column(items.into_iter().map(|(text, pressed)| {
+        overlay([label(text)
+            .align(Align::Start, Align::Center)
+            .margin(Sides {
+                top: 0.0,
+                right: MENU_ROW_SIDES,
+                bottom: 0.0,
+                left: MENU_ROW_SIDES,
+            })])
+        .least(0.0, MENU_ROW)
+        .radius(MENU_ROW_RADIUS)
+        .hovered_fill(Paint::Current(style.row_hover()))
+        .pressed_fill(Paint::Current(style.list_row().pressed))
+        .on_press(pressed)
+    }))
+    .arrows();
+    popover_card(style, list)
+}
+
+/// How tall the list of a combo row with a search is at most.
+const SEARCHED_LIST: f32 = 300.0;
+
+/// A choice in a combo row with a search: its icon, if it has one, and
+/// its name, which the search finds it by.
+pub struct Choice {
+    pub icon: Option<gio::Icon>,
+    pub name: String,
+}
+
+const CHOICE_ICON: f32 = 24.0;
+
+/// A combo row as [`combo_row`] is, each choice with an icon, and a field
+/// over the menu's list that keeps only those named with `search` in it,
+/// typing in it telling `searched`. With one choice or none, it shows that
+/// one and opens nothing.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what the row shows and what it tells"
+)]
+pub fn search_combo_row<M: Clone + 'static>(
+    style: &Style,
+    title: impl Into<String>,
+    choices: &[Choice],
+    chosen: Option<usize>,
+    open: bool,
+    search: &str,
+    opened: M,
+    searched: impl Fn(String) -> M + 'static,
+    picked: impl Fn(usize) -> M,
+    dismissed: M,
+) -> View<M> {
+    let several = choices.len() > 1;
+    let shown = chosen.and_then(|at| choices.get(at));
+    let mut parts: Vec<View<M>> = Vec::new();
+    if let Some(shown) = shown {
+        parts.extend(shown.icon.as_ref().map(|icon| gio_icon(icon, CHOICE_ICON)));
+        parts.push(label(shown.name.clone()).ellipsize());
+    }
+    let mut arrow = icon("pan-down-symbolic", 16.0);
+    if open && several {
+        let wanted = search.trim().to_lowercase();
+        let items = choices.iter().enumerate().filter_map(|(at, choice)| {
+            if !wanted.is_empty() && !choice.name.to_lowercase().contains(&wanted) {
+                return None;
+            }
+            let mut parts: Vec<View<M>> = choice
+                .icon
+                .iter()
+                .map(|icon| gio_icon(icon, CHOICE_ICON))
+                .collect();
+            parts.push(
+                label(choice.name.clone())
+                    .ellipsize()
+                    .align(Align::Start, Align::Center)
+                    .expand(true, false),
+            );
+            parts.push(
+                icon("object-select-symbolic", 16.0).opacity(if Some(at) == chosen {
+                    1.0
+                } else {
+                    0.0
+                }),
+            );
+            Some(
+                overlay([row(parts).spacing(8.0).margin(Sides {
+                    top: 0.0,
+                    right: MENU_ROW_SIDES,
+                    bottom: 0.0,
+                    left: MENU_ROW_SIDES,
+                })])
+                .least(0.0, MENU_ROW)
+                .radius(MENU_ROW_RADIUS)
+                .hovered_fill(Paint::Current(style.row_hover()))
+                .pressed_fill(Paint::Current(style.list_row().pressed))
+                .on_press(picked(at))
+                .key(("choice", at)),
+            )
+        });
+        let list = scroll(Axis::Down, column(items).arrows()).grows_to(SEARCHED_LIST);
+        let menu = column([
+            search_entry(search, "", searched).key("search"),
+            list.key("list"),
+        ])
+        .spacing(MENU_PADDING)
+        .margin(Sides::all(MENU_PADDING));
+        let card = overlay([menu])
+            .least(SEARCHED_MENU_WIDTH, 0.0)
+            .radius(MENU_RADIUS)
+            .part(style, Tier::Menu);
+        arrow = arrow
+            .popover(Side::Bottom, card)
+            .on_popover_dismissed(dismissed);
+    }
+    if several {
+        parts.push(arrow);
+    }
+    let value = row(parts
+        .into_iter()
+        .map(|part| part.align(Align::Center, Align::Center)))
+    .spacing(8.0)
+    .align(Align::End, Align::Center);
+    let content = row([titles(title.into(), String::new()), value]).spacing(ROW_SPACING);
+    line(style, content, several.then_some(opened))
 }
 
 const SPIN_FIELD: f32 = 48.0;
@@ -477,7 +614,8 @@ pub fn expander_row<M: Clone>(
 }
 
 /// A field `text` is searched for in, `placeholder` dimmed in it while it
-/// is empty, a magnifier before it; typed in, it tells `edited`.
+/// is empty, a magnifier before it; it has the focus as it shows, and
+/// typed in, it tells `edited`.
 pub fn search_entry<M: 'static>(
     text: &str,
     placeholder: impl Into<String>,
@@ -490,6 +628,8 @@ pub fn search_entry<M: 'static>(
         entry(text)
             .placeholder(placeholder)
             .on_input(edited)
+            .take_focus("search")
+            .autofocus()
             .expand(true, false)
             .align(Align::Fill, Align::Center)
             .key("field"),
@@ -505,6 +645,51 @@ pub fn search_entry<M: 'static>(
     .radius(SPIN_BUTTON_RADIUS)
     .fill(Paint::Current(0.1))
     .focus_within()
+}
+
+/// A toggle group: a few `toggles` side by side in a faint pill, the
+/// one `chosen` raised on a card; each tells its message as it is pressed.
+pub fn toggle_group<M: Clone>(
+    style: &Style,
+    toggles: impl IntoIterator<Item = (View<M>, String, M)>,
+    chosen: Option<usize>,
+) -> View<M> {
+    let raised = match style.scheme {
+        Scheme::Light => [1.0, 1.0, 1.0, 1.0],
+        Scheme::Dark => [1.0, 1.0, 1.0, 0.2],
+    };
+    row(toggles
+        .into_iter()
+        .enumerate()
+        .map(|(at, (content, tooltip, pressed))| {
+            let toggle = overlay([content.align(Align::Center, Align::Center)])
+                .least(TOGGLE, TOGGLE - 2.0 * TOGGLE_PADDING)
+                .radius(TOGGLE_RADIUS - TOGGLE_PADDING)
+                .on_press(pressed)
+                .key(("toggle", at));
+            let toggle = if tooltip.is_empty() {
+                toggle
+            } else {
+                toggle.tooltip(tooltip)
+            };
+            if chosen == Some(at) {
+                toggle.fill(raised).box_shadow(BoxShadow {
+                    offset: Point { x: 0.0, y: 1.0 },
+                    blur: 3.0,
+                    spread: 1.0,
+                    color: [0.0, 0.0, 0.024, 0.07],
+                    inset: false,
+                })
+            } else {
+                toggle
+                    .hovered_fill(Paint::Current(0.07))
+                    .pressed_fill(Paint::Current(0.16))
+            }
+        }))
+    .margin(Sides::all(TOGGLE_PADDING))
+    .radius(TOGGLE_RADIUS)
+    .fill(Paint::Current(0.1))
+    .align(Align::Center, Align::Center)
 }
 
 #[cfg(test)]

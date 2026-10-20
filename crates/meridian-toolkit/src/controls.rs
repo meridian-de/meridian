@@ -159,6 +159,7 @@ const SLIDER_SIDES: f32 = 12.0;
 const TRACK: f32 = 4.0;
 const KNOB_PAST: f32 = 8.0;
 const HELD_KNOB: f32 = 1.3;
+const LEVEL_LIGHT: Color = [1.0, 1.0, 1.0, 0.55];
 const HOVERED_KNOB: Color = WHITE;
 const WHITE: Color = [1.0, 1.0, 1.0, 1.0];
 
@@ -173,7 +174,43 @@ pub fn slider<M: 'static>(
     held: bool,
     slid: impl Fn(f32, bool) -> M + 'static,
 ) -> View<M> {
-    track_and_knob(style, value, 1.0, style.knob(), held, slid)
+    track_and_knob(style, value, Some(1.0), None, style.knob(), held, slid)
+}
+
+/// Where something is set between two ends, `value` from one to the
+/// other, as [`slider`] is but with its track not filled, as a balance
+/// between left and right is.
+pub fn balance_slider<M: 'static>(
+    style: &Style,
+    value: f32,
+    held: bool,
+    slid: impl Fn(f32, bool) -> M + 'static,
+) -> View<M> {
+    track_and_knob(style, value, None, None, style.knob(), held, slid)
+}
+
+/// A volume's slider, `value` from none to `top`: the track past 1 filled
+/// in the destructive color, louder than normal, and lit over it up to
+/// `level` of `top`, as loud as the sound heard is. The light glides to a
+/// level it changes to. It tells `slid` values from none to `top`.
+pub fn volume_slider<M: 'static>(
+    style: &Style,
+    value: f32,
+    top: f32,
+    level: f32,
+    held: bool,
+    slid: impl Fn(f32, bool) -> M + 'static,
+) -> View<M> {
+    let top = top.max(f32::EPSILON);
+    track_and_knob(
+        style,
+        value / top,
+        Some(1.0 / top),
+        Some(level / top),
+        style.knob(),
+        held,
+        move |share, held| slid(share * top, held),
+    )
 }
 
 /// A slider as the Control Center's are, `value` from none to `top`: its
@@ -191,7 +228,8 @@ pub fn card_slider<M: 'static>(
     track_and_knob(
         style,
         value / top,
-        1.0 / top,
+        Some(1.0 / top),
+        None,
         WHITE,
         held,
         move |share, held| slid(share * top, held),
@@ -201,35 +239,48 @@ pub fn card_slider<M: 'static>(
 fn track_and_knob<M: 'static>(
     style: &Style,
     value: f32,
-    normal: f32,
+    normal: Option<f32>,
+    level: Option<f32>,
     knob: Color,
     held: bool,
     slid: impl Fn(f32, bool) -> M + 'static,
 ) -> View<M> {
     let value = value.clamp(0.0, 1.0);
     let round = TRACK / 2.0;
-    let louder = value > normal;
     let mut filled = Vec::new();
-    if louder {
+    if let Some(normal) = normal {
+        let louder = value > normal;
+        if louder {
+            filled.push(
+                empty()
+                    .share_across(value)
+                    .align(Align::Start, Align::Fill)
+                    .radius(round)
+                    .fill(style.destructive.background),
+            );
+        }
         filled.push(
             empty()
-                .share_across(value)
+                .share_across(value.min(normal))
                 .align(Align::Start, Align::Fill)
-                .radius(round)
-                .fill(style.destructive.background),
+                .radii(if louder {
+                    [round, 0.0, 0.0, round]
+                } else {
+                    [round; 4]
+                })
+                .fill(style.accent.background),
         );
     }
-    filled.push(
-        empty()
-            .share_across(value.min(normal))
-            .align(Align::Start, Align::Fill)
-            .radii(if louder {
-                [round, 0.0, 0.0, round]
-            } else {
-                [round; 4]
-            })
-            .fill(style.accent.background),
-    );
+    if let Some(level) = level {
+        filled.push(
+            empty()
+                .share_across(level.clamp(0.0, 1.0))
+                .align(Align::Start, Align::Fill)
+                .radius(round)
+                .fill(LEVEL_LIGHT)
+                .animate(Spring::QUICK),
+        );
+    }
     let track = overlay(filled)
         .least(0.0, TRACK)
         .radius(round)

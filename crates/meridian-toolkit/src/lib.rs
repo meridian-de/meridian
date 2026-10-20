@@ -32,10 +32,12 @@ mod view;
 pub use app::{App, Component, Sender, Surface, Timer, copy, layer, lock_surface, window};
 pub use avatar::avatar;
 pub use controls::{
-    boxed_list, card_button, card_slider, check, level, progress, radio, slider, swatch, switch,
-    symbol, tier_glass,
+    balance_slider, boxed_list, card_button, card_slider, check, level, progress, radio, slider,
+    swatch, switch, symbol, tier_glass, volume_slider,
 };
-pub use dialog::{Answer, alert, dialog, shade, toast};
+pub use dialog::{
+    Answer, alert, color_chooser, color_of, dialog, form_dialog, hex, parse_hex, shade, toast,
+};
 pub use display::{Display, Error};
 pub use image::{Dmabuf, Image, Pixels};
 pub use lock::{Locking, SessionLock};
@@ -50,8 +52,8 @@ pub use preferences::{
     sidebar, sidebar_item, sidebar_title, window_buttons,
 };
 pub use rows::{
-    Steps, action_row, combo_row, entry_row, expander_row, search_entry, spin_button, spin_row,
-    suffix, switch_row,
+    Choice, Steps, action_row, combo_row, entry_row, expander_row, popover_card, popover_menu,
+    search_combo_row, search_entry, spin_button, spin_row, suffix, switch_row, toggle_group,
 };
 pub use surface::{
     Anchor, KeyboardInteractivity, Layer, LayerOptions, LayerSurface, WindowOptions, WindowState,
