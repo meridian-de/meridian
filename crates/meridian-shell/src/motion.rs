@@ -2,8 +2,10 @@
 //! the speed set in `org.meridian.appearance`: what is timed here instead
 //! is at speed 1.
 
-use adw::prelude::*;
-pub use meridian_motion::{Spring, Sprung, add_timed_style, lingers, reduced, speed, travelling};
+use std::time::Duration;
+
+use gio::prelude::*;
+use meridian_motion::Spring;
 
 /// A schema's settings, or none when it is not installed.
 pub fn settings_if_installed(id: &str) -> Option<gio::Settings> {
@@ -27,165 +29,20 @@ pub fn appearance() -> Option<gio::Settings> {
     APPEARANCE.with(Clone::clone)
 }
 
-/// Whether what moves for its own sake, as bars dancing to a song, may
-/// move on `widget`: animations on, and no less motion asked for.
-pub fn may_move(widget: &impl IsA<gtk::Widget>) -> bool {
-    widget.settings().is_gtk_enable_animations() && !reduced()
+/// How fast meridian's animations run, 1 as they are made.
+pub fn speed() -> f64 {
+    appearance()
+        .filter(|appearance| has_key(appearance, "animation-speed"))
+        .map_or(1.0, |appearance| appearance.double("animation-speed"))
 }
 
-/// Microseconds between two frames of what moves for its own sake: about
-/// thirty a second, which is smooth enough for it and spares the GPU.
-pub const IDLE_FRAME: i64 = 33_333;
+/// How long what goes on `spring` still shows: next to nothing of it is
+/// left once its response is up.
+pub fn lingers(spring: Spring) -> Duration {
+    Duration::from_secs_f64(spring.at_speed(speed()).response)
+}
 
 /// `msec` at the speed of meridian's animations.
 pub fn at_speed(msec: u32) -> u32 {
     (f64::from(msec) / speed().max(0.01)).round() as u32
-}
-
-#[cfg(test)]
-mod tests {
-    use std::{cell::Cell, rc::Rc, time::Duration};
-
-    use meridian_motion::Fade;
-
-    use super::*;
-    use crate::probe::{in_session, show, spin, spin_until};
-
-    #[test]
-    fn a_fade_turned_back_carries_on_from_where_it_was_as_fast_as_it_went() {
-        in_session(|| {
-            let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            let _window = show(&widget);
-            let fade = Fade::new(&widget);
-            let slow = Spring::new(4.0);
-            fade.to(false, slow, || ());
-            spin_until("the fade under way", || widget.opacity() < 0.9);
-            let before = widget.opacity();
-            assert!(before > 0.05 && before < 0.95, "{before}");
-            fade.to(true, slow, || ());
-            let after = widget.opacity();
-            assert!((before - after).abs() < 0.01, "{before} then {after}");
-            spin_until("it going on down a moment", || widget.opacity() < after);
-            spin_until("it coming back", || widget.opacity() > after);
-        });
-    }
-
-    fn ask_for_less_motion(reduced: bool) {
-        gtk::Settings::default()
-            .expect("settings")
-            .set_gtk_interface_reduced_motion(if reduced {
-                gtk::ReducedMotion::Reduce
-            } else {
-                gtk::ReducedMotion::NoPreference
-            });
-    }
-
-    #[test]
-    fn styles_take_the_ask_for_less_motion_as_it_changes() {
-        in_session(|| {
-            add_timed_style(
-                ".probe { min-width: 11px; }
-                 @media (prefers-reduced-motion: reduce) { .probe { min-width: 77px; } }",
-            );
-            let probe = gtk::Box::builder().css_classes(["probe"]).build();
-            let _window = show(&probe);
-            let width = || probe.measure(gtk::Orientation::Horizontal, -1).0;
-            assert_eq!(width(), 11);
-            ask_for_less_motion(true);
-            spin_until("the wider style", || width() == 77);
-            ask_for_less_motion(false);
-            spin_until("the narrower style", || width() == 11);
-        });
-    }
-
-    #[test]
-    fn a_style_moves_on_a_spring_it_names() {
-        in_session(|| {
-            add_timed_style(
-                ".springing { min-width: 0; transition: min-width var(--slow); }
-                 .springing.wide { min-width: 200px; }",
-            );
-            let probe = gtk::Box::builder().css_classes(["springing"]).build();
-            let _window = show(&probe);
-            // Changed in a window's first moments, a style takes no
-            // transition.
-            spin(Duration::from_millis(300));
-            probe.add_css_class("wide");
-            spin(Duration::from_millis(100));
-            let width = probe.measure(gtk::Orientation::Horizontal, -1).0;
-            assert!(width > 0 && width < 200, "at {width}");
-            spin_until("it there", || {
-                probe.measure(gtk::Orientation::Horizontal, -1).0 == 200
-            });
-        });
-    }
-
-    fn sent(widget: &gtk::Box, spring: Spring) -> (Rc<Cell<f64>>, Rc<Cell<bool>>) {
-        let (at, done) = (Rc::new(Cell::new(0.0)), Rc::new(Cell::new(false)));
-        let seen = Rc::clone(&at);
-        let number = Sprung::new(widget, 0.0, move |value| seen.set(value));
-        let arrived = Rc::clone(&done);
-        number.to(1.0, spring, move || arrived.set(true));
-        (at, done)
-    }
-
-    #[test]
-    fn what_travels_is_there_at_once_when_less_motion_is_asked_for() {
-        in_session(|| {
-            let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            let _window = show(&widget);
-            let (_, done) = sent(&widget, travelling(Spring::SWIFT));
-            assert!(!done.get(), "on its way");
-            spin_until("it there", || done.get());
-            ask_for_less_motion(true);
-            let (at, done) = sent(&widget, travelling(Spring::SWIFT));
-            assert!(done.get());
-            assert!((at.get() - 1.0).abs() < 1e-9);
-        });
-    }
-
-    #[test]
-    fn a_number_on_its_way_is_there_when_its_widget_leaves_the_screen() {
-        in_session(|| {
-            let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            let window = show(&widget);
-            let (at, done) = sent(&widget, Spring::new(60.0));
-            spin(Duration::from_millis(100));
-            assert!(!done.get() && at.get() < 0.5, "at {}", at.get());
-            window.set_visible(false);
-            assert!(done.get());
-            assert!((at.get() - 1.0).abs() < 1e-9);
-        });
-    }
-
-    #[test]
-    fn a_number_waits_for_a_frame_slow_to_draw() {
-        in_session(|| {
-            let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            let _window = show(&widget);
-            let (at, done) = sent(&widget, Spring::SWIFT);
-            std::thread::sleep(Duration::from_millis(250));
-            spin_until("its first frame", || at.get() > 0.0);
-            assert!(!done.get() && at.get() < 0.5, "at {}", at.get());
-        });
-    }
-
-    #[test]
-    fn a_slide_keeps_its_child_in_place_when_less_motion_is_asked_for() {
-        in_session(|| {
-            let child = gtk::Label::new(Some("moved"));
-            let slide = crate::slide::Slide::new(&child);
-            let _window = show(&slide);
-            let left = || {
-                child
-                    .compute_bounds(&slide)
-                    .map_or(f32::NAN, |bounds| bounds.x())
-            };
-            slide.set_offset(30.0, 0.0);
-            spin_until("the child moved", || (left() - 30.0).abs() < 0.5);
-            ask_for_less_motion(true);
-            slide.set_offset(30.0, 0.0);
-            spin_until("the child in place", || left().abs() < 0.5);
-        });
-    }
 }

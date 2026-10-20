@@ -17,33 +17,26 @@ mod emoji_picker;
 mod graph;
 mod gtk_loupe;
 mod gtk_theme;
-mod marquee;
 mod monitor;
 mod motion;
 mod notice;
 mod notifications;
 mod now_playing;
 mod overlays;
-mod painted;
 mod pairing;
 mod picker;
 mod power_button;
-#[cfg(test)]
-mod probe;
 mod program;
 mod protocols;
 mod question;
-mod reveal;
 mod room;
 mod schedule;
 mod screenshot;
 mod search;
 mod search_card;
 mod session;
-mod slide;
 mod sounds;
 mod system_monitor;
-mod uncovering;
 mod wayland;
 mod window_menu;
 
@@ -187,7 +180,6 @@ fn main() -> glib::ExitCode {
         std::mem::forget(application.hold());
         gtk_loupe::keep_hidden();
         let style = follow_style();
-        motion::add_timed_style(include_str!("pointer.css"));
         let notifications = notifications::Notifications::new();
         let screenshots = Screenshots::new(&display, &wayland, application);
         let shell = Rc::new(Shell {

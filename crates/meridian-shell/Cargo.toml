@@ -30,7 +30,7 @@ meridian-glass.workspace = true
 meridian-i18n.workspace = true
 meridian-icons.workspace = true
 meridian-media.workspace = true
-meridian-motion = { workspace = true, features = ["gtk"] }
+meridian-motion.workspace = true
 meridian-tailscale.workspace = true
 meridian-toolkit.workspace = true
 meridian-typing.workspace = true
