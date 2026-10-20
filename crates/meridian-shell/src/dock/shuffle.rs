@@ -260,7 +260,7 @@ impl Row {
             return;
         };
         self.hop(key);
-        crate::apps::open_with_on_display(&app, files);
+        crate::apps::open_with(&app, files);
     }
 
     /// Pins the app at the place among the pinned ones that `x`, across the

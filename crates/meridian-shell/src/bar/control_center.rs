@@ -394,7 +394,7 @@ impl Bars {
             Event::Pressed(id) => self.control_pressed(&id),
             Event::Held(page) => {
                 self.menu_closed();
-                apps::open_settings_at(page);
+                apps::open_settings_page(page);
             }
             Event::Slide(slider, value, held) => self.slide(slider, value, held),
             Event::Wheel(slider, notches) => self.wheel(&slider, notches),

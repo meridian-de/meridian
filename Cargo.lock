@@ -2653,7 +2653,9 @@ dependencies = [
 name = "meridian-apps"
 version = "0.1.0"
 dependencies = [
- "gtk4",
+ "gio",
+ "glib",
+ "meridian-icons",
  "tracing",
 ]
 

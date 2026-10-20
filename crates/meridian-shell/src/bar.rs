@@ -679,7 +679,7 @@ impl Bars {
             .focused()
             .and_then(|window| self.shell.apps.for_app_id(&window.app_id))
         {
-            apps::launch_on_display(&app, true);
+            apps::launch(&app, true);
         }
     }
 

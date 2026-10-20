@@ -97,22 +97,20 @@ impl Grid {
         let Some(Tile::App(app)) = self.tile_by_key(key) else {
             return;
         };
-        let display = gtk::gdk::Display::default();
-        match (choice, display) {
-            (AppChoice::Pin(pinned), _) => {
+        match choice {
+            AppChoice::Pin(pinned) => {
                 if let Some(settings) = &self.settings {
                     apps::pin_to_dock(settings, key, *pinned);
                 }
             }
-            (AppChoice::NewWindow, Some(display)) => {
-                apps::launch(&app, true, &display);
+            AppChoice::NewWindow => {
+                apps::launch(&app, true);
                 self.started(&app);
             }
-            (AppChoice::Run(action), Some(display)) => {
-                app.launch_action(action, Some(&apps::launch_context(&display)));
+            AppChoice::Run(action) => {
+                apps::run_action(&app, action);
                 self.started(&app);
             }
-            (_, None) => tracing::warn!("no display to start {key} on"),
         }
     }
 

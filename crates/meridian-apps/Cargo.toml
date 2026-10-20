@@ -9,7 +9,9 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-gtk = { workspace = true, features = ["v4_12"] }
+gio.workspace = true
+glib.workspace = true
+meridian-icons.workspace = true
 tracing.workspace = true
 
 [lints]

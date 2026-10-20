@@ -353,7 +353,7 @@ impl Bars {
             }
             Heard::Refused => {
                 self.menu_closed();
-                apps::open_settings_at("network");
+                apps::open_settings_page("network");
             }
             Heard::Join(path) => self.join(&path),
             Heard::Saved(point, saved) => self.join_saved(point, saved),

@@ -146,7 +146,7 @@ impl Showing {
             notice::Heard::Dismiss(id) => notifications.dismiss(id),
             notice::Heard::Activate(id, action) => notifications.activate(id, &action),
             notice::Heard::OpenLink(id, link) => {
-                apps::open_uri_on_display(&link);
+                apps::open_uri(&link);
                 self.slide_out(id, 1.0);
             }
             notice::Heard::Copy(id, code) => {

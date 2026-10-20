@@ -19,7 +19,6 @@ mod tiles;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use adw::prelude::*;
-use gtk::gdk;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Anchor, App, Axis, Component, KeyboardInteractivity, Keysym, Layer, LayerOptions,
@@ -513,11 +512,7 @@ impl Grid {
     }
 
     fn start(&mut self, app: &gio_unix::DesktopAppInfo) {
-        if let Some(display) = gdk::Display::default() {
-            apps::launch(app, false, &display);
-        } else {
-            tracing::warn!("no display to start {} on", app.name());
-        }
+        apps::launch(app, false);
         self.started(app);
     }
 

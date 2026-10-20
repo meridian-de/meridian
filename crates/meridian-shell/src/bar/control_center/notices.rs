@@ -77,7 +77,7 @@ impl Bars {
                 self.menu_closed();
             }
             notice::Heard::OpenLink(_, link) => {
-                apps::open_uri_on_display(&link);
+                apps::open_uri(&link);
                 self.menu_closed();
             }
             notice::Heard::Copy(id, code) => {

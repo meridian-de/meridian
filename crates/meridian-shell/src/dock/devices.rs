@@ -69,7 +69,7 @@ pub(super) fn watch(sender: &Sender<Message>) -> (gio::VolumeMonitor, Vec<glib::
 impl Row {
     pub(super) fn open_device(&mut self, key: &str) {
         self.hop(key);
-        crate::apps::open_uri_on_display(key.strip_prefix(DEVICE_KEY).unwrap_or(key));
+        crate::apps::open_uri(key.strip_prefix(DEVICE_KEY).unwrap_or(key));
     }
 }
 

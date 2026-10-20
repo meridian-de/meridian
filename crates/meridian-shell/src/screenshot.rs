@@ -495,10 +495,7 @@ impl Screenshots {
             show_in_files(uri.to_string());
             return;
         }
-        let context = gtk::gdk::Display::default().map(|display| apps::launch_context(&display));
-        if let Err(error) = gio::AppInfo::launch_default_for_uri(&uri, context.as_ref()) {
-            tracing::warn!("nothing opens {uri}: {error}");
-        }
+        apps::open_uri(&uri);
     }
 
     fn forget(&self, id: u32) {

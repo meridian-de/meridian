@@ -88,11 +88,8 @@ pub fn allowed(notifications: Option<&gio::Settings>, entry: &str, app: &str) ->
         };
         let _ = settings.set_string("application-id", &id);
         // For Settings to show it after it is removed too.
-        if let (Some(app), Some(display)) = (
-            gio_unix::DesktopAppInfo::new(&id),
-            gtk::gdk::Display::default(),
-        ) {
-            meridian_apps::keep(&id, &app, &display);
+        if let Some(app) = gio_unix::DesktopAppInfo::new(&id) {
+            meridian_apps::keep(&id, &app);
         }
         children.push(name);
         let _ = notifications.set_strv(CHILDREN, children);

@@ -547,7 +547,7 @@ impl Row {
             Kind::Trash => {
                 self.hop(key);
                 self.app_grid.close();
-                apps::open_uri_on_display("trash:///");
+                apps::open_uri("trash:///");
             }
             Kind::Stack => self.open_grid(key),
             Kind::Device => {
@@ -613,7 +613,7 @@ impl Row {
             self.sender
                 .after(LAUNCH_WAIT, Message::WaitedFor(key.to_owned())),
         );
-        apps::launch_on_display(&app, new_window);
+        apps::launch(&app, new_window);
     }
 
     fn hop(&mut self, key: &str) {

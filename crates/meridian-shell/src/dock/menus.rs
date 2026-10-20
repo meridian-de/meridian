@@ -76,7 +76,7 @@ impl Row {
             Choice::App(AppChoice::NewWindow) => self.launch(key, true),
             Choice::App(AppChoice::Run(action)) => {
                 if let Some(app) = self.item(key).and_then(|item| item.app.clone()) {
-                    apps::run_action_on_display(&app, &action);
+                    apps::run_action(&app, &action);
                 }
             }
             Choice::App(AppChoice::Pin(true)) => {
@@ -90,12 +90,12 @@ impl Row {
             Choice::Open => match self.item(key).map(|item| item.kind) {
                 Some(Kind::Device) => self.open_device(key),
                 Some(Kind::Stack) => {
-                    apps::open_uri_on_display(key.strip_prefix(super::STACK_KEY).unwrap_or(key));
+                    apps::open_uri(key.strip_prefix(super::STACK_KEY).unwrap_or(key));
                 }
                 Some(Kind::Trash) => self.pressed(key),
                 _ => {}
             },
-            Choice::OpenFile(uri) => apps::open_uri_on_display(&uri),
+            Choice::OpenFile(uri) => apps::open_uri(&uri),
             Choice::EmptyTrash => trash::empty_trash(&self.shell),
             Choice::Remove => self.remove_folder(key),
             Choice::Eject => devices::eject(key),

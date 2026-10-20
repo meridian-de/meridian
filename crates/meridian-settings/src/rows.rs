@@ -253,9 +253,7 @@ pub fn app_name_and_icon(
     entry: Option<&impl IsA<gio::AppInfo>>,
 ) -> (Option<String>, Option<gio::Icon>) {
     if let Some(entry) = entry {
-        if let Some(display) = gtk::gdk::Display::default() {
-            meridian_apps::keep(id, entry, &display);
-        }
+        meridian_apps::keep(id, entry);
         return (Some(entry.display_name().to_string()), entry.icon());
     }
     let Some(kept) = meridian_apps::kept(id) else {

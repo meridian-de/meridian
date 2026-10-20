@@ -1,14 +1,13 @@
 //! The installed application a window belongs to, found by its app id,
 //! which apps set to their desktop file's name or something close to it.
 
-use gtk::gdk;
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
     rc::Rc,
 };
 
-use gtk::prelude::*;
+use gio::prelude::*;
 use meridian_i18n::gettext;
 use std::path::PathBuf;
 
@@ -70,8 +69,8 @@ impl Apps {
         let found = search(app_id);
         // Settings shows apps by the ids their windows give, after they are
         // removed too.
-        if let (Some(app), Some(display)) = (&found, gdk::Display::default()) {
-            meridian_apps::keep(app_id, app, &display);
+        if let Some(app) = &found {
+            meridian_apps::keep(app_id, app);
         }
         self.found
             .borrow_mut()
@@ -141,14 +140,14 @@ pub fn opens_more_windows(app: &gio_unix::DesktopAppInfo) -> bool {
 /// Opens Settings.
 pub fn open_settings() {
     if let Some(settings) = gio_unix::DesktopAppInfo::new("org.meridian.Settings.desktop") {
-        launch_on_display(&settings, false);
+        launch(&settings, false);
     } else {
         tracing::warn!("meridian-settings is not installed");
     }
 }
 
 /// Opens Settings at one of its pages, by the name its sidebar keeps it by.
-pub fn open_settings_page(page: &str, display: &gdk::Display) {
+pub fn open_settings_page(page: &str) {
     let command = gio_unix::DesktopAppInfo::new("org.meridian.Settings.desktop")
         .and_then(|settings| settings.commandline());
     let Some(command) = command else {
@@ -163,30 +162,41 @@ pub fn open_settings_page(page: &str, display: &gdk::Display) {
         .map(str::to_owned)
         .chain([page.to_owned()])
         .collect();
+    let Some(context) = launch_context(page) else {
+        return;
+    };
     let started = gio::AppInfo::create_from_commandline(
         command.join(" "),
         Some(&gettext("Settings")),
         gio::AppInfoCreateFlags::SUPPORTS_STARTUP_NOTIFICATION,
     )
-    .and_then(|settings| settings.launch(&[], Some(&launch_context(display))));
+    .and_then(|settings| settings.launch(&[], Some(&context)));
     if let Err(error) = started {
         tracing::warn!("could not open Settings at {page}: {error}");
     }
 }
 
-/// Opens Settings at one of its pages, as [`open_settings_page`] does, for
-/// what has no widget.
-pub fn open_settings_at(page: &str) {
-    if let Some(display) = launching_display(page) {
-        open_settings_page(page, &display);
-    }
+thread_local! {
+    static DISPLAY: OnceCell<meridian_toolkit::Display> = const { OnceCell::new() };
 }
 
-/// How the shell starts apps on `display`: each in a systemd scope of its
-/// own under app.slice, so what it uses is its own, apart from the shell's
-/// and every other app's.
-pub fn launch_context(display: &gdk::Display) -> gdk::AppLaunchContext {
-    let context = display.app_launch_context();
+/// Starts apps from `display` from now on.
+pub fn start_from(display: &meridian_toolkit::Display) {
+    DISPLAY.with(|kept| {
+        let _ = kept.set(display.clone());
+    });
+}
+
+/// How the shell starts apps: each in a systemd scope of its own under
+/// app.slice, so what it uses is its own, apart from the shell's and every
+/// other app's. None before there is a display to start `what` from.
+pub fn launch_context(what: &str) -> Option<gio::AppLaunchContext> {
+    let Some(context) =
+        DISPLAY.with(|display| display.get().map(meridian_toolkit::Display::launch_context))
+    else {
+        tracing::warn!("no display to start {what} from");
+        return None;
+    };
     for name in meridian_watchdog::VARIABLES {
         context.unsetenv(name);
     }
@@ -202,7 +212,7 @@ pub fn launch_context(display: &gdk::Display) -> gdk::AppLaunchContext {
             glib::spawn_future_local(put_in_scope(id, pid));
         }
     });
-    context
+    Some(context)
 }
 
 /// Moves the process an app started as into a scope named as systemd's
@@ -482,62 +492,45 @@ pub fn pin_to_dock(settings: &gio::Settings, id: &str, pinned: bool) {
 }
 
 /// Starts `app` on `files`.
-pub fn open_with(app: &gio_unix::DesktopAppInfo, files: &[gio::File], display: &gdk::Display) {
-    if let Err(error) = app.launch(files, Some(&launch_context(display))) {
-        tracing::warn!(
-            "could not open files with {}: {error}",
-            app.id().unwrap_or_default()
-        );
+pub fn open_with(app: &gio_unix::DesktopAppInfo, files: &[gio::File]) {
+    let id = app.id().unwrap_or_default();
+    let Some(context) = launch_context(&id) else {
+        return;
+    };
+    if let Err(error) = app.launch(files, Some(&context)) {
+        tracing::warn!("could not open files with {id}: {error}");
     }
 }
 
-fn launching_display(what: &str) -> Option<gdk::Display> {
-    let display = gdk::Display::default();
-    if display.is_none() {
-        tracing::warn!("no display to start {what} from");
-    }
-    display
-}
-
-/// Opens `uri` as [`open_uri`] does, for what has no widget.
-pub fn open_uri_on_display(uri: &str) {
-    if let Some(display) = launching_display(uri) {
-        let context = launch_context(&display);
-        if let Err(error) = gio::AppInfo::launch_default_for_uri(uri, Some(&context)) {
-            tracing::warn!("nothing opens {uri}: {error}");
-        }
+/// Opens `uri` with what opens it.
+pub fn open_uri(uri: &str) {
+    let Some(context) = launch_context(uri) else {
+        return;
+    };
+    if let Err(error) = gio::AppInfo::launch_default_for_uri(uri, Some(&context)) {
+        tracing::warn!("nothing opens {uri}: {error}");
     }
 }
 
-/// Starts `app` as [`launch`] does, for what has no widget.
-pub fn launch_on_display(app: &gio_unix::DesktopAppInfo, new_window: bool) {
-    if let Some(display) = launching_display(&app.id().unwrap_or_default()) {
-        launch(app, new_window, &display);
-    }
-}
-
-/// Runs the action of `app`'s desktop entry named `action`, for what has
-/// no widget.
-pub fn run_action_on_display(app: &gio_unix::DesktopAppInfo, action: &str) {
-    if let Some(display) = launching_display(&app.id().unwrap_or_default()) {
-        app.launch_action(action, Some(&launch_context(&display)));
-    }
-}
-
-/// Opens `files` with `app` as [`open_with`] does, for what has no widget.
-pub fn open_with_on_display(app: &gio_unix::DesktopAppInfo, files: &[gio::File]) {
-    if let Some(display) = launching_display(&app.id().unwrap_or_default()) {
-        open_with(app, files, &display);
+/// Runs the action of `app`'s desktop entry named `action`.
+pub fn run_action(app: &gio_unix::DesktopAppInfo, action: &str) {
+    if let Some(context) = launch_context(&app.id().unwrap_or_default()) {
+        app.launch_action(action, Some(&context));
     }
 }
 
 /// Starts `app`, or asks it for a new window when `new_window` is set and
-/// it offers one, the way `display` launches apps.
-pub fn launch(app: &gio_unix::DesktopAppInfo, new_window: bool, display: &gdk::Display) {
-    let context = launch_context(display);
+/// it offers one.
+pub fn launch(app: &gio_unix::DesktopAppInfo, new_window: bool) {
     if new_window && offers_new_window(app) {
-        app.launch_action("new-window", Some(&context));
-    } else if let Err(error) = app.launch(&[], Some(&context)) {
-        tracing::warn!("could not start {}: {error}", app.id().unwrap_or_default());
+        run_action(app, "new-window");
+        return;
+    }
+    let id = app.id().unwrap_or_default();
+    let Some(context) = launch_context(&id) else {
+        return;
+    };
+    if let Err(error) = app.launch(&[], Some(&context)) {
+        tracing::warn!("could not start {id}: {error}");
     }
 }

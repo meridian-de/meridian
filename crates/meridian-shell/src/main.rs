@@ -177,6 +177,7 @@ fn main() -> glib::ExitCode {
             tracing::warn!("the shell needs the compositor's globals");
             return;
         };
+        apps::start_from(&display);
         std::mem::forget(application.hold());
         gtk_loupe::keep_hidden();
         let style = follow_style();

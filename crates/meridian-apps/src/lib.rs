@@ -5,11 +5,11 @@
 
 use std::path::{Path, PathBuf};
 
-use gtk::{gdk, gio, glib, prelude::*};
+use gio::prelude::*;
 
 const GROUP: &str = "App";
 /// The size the icon is looked up at, for one of its larger files.
-const ICON_SIZE: i32 = 64;
+const ICON_SIZE: u32 = 64;
 
 /// An app's name and icon, as they were kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,12 +22,12 @@ pub struct Kept {
 /// Keeps the name and icon of `app` under `id`, the id it is listed by,
 /// unless they are kept already, the icon as it is now. The files are
 /// written on a thread of their own.
-pub fn keep(id: &str, app: &impl IsA<gio::AppInfo>, display: &gdk::Display) {
+pub fn keep(id: &str, app: &impl IsA<gio::AppInfo>) {
     let Some(file) = file_name(id) else {
         return;
     };
     let name = app.display_name().to_string();
-    let icon = app.icon().and_then(|icon| icon_file(&icon, display));
+    let icon = app.icon().and_then(|icon| icon_file(&icon));
     if kept(id).is_some_and(|kept| kept.name == name && kept.is_of(icon.as_deref())) {
         return;
     }
@@ -69,22 +69,24 @@ fn file_name(id: &str) -> Option<String> {
     (!id.is_empty() && !id.starts_with('.') && !id.contains('/')).then(|| id.to_owned())
 }
 
-fn icon_file(icon: &gio::Icon, display: &gdk::Display) -> Option<PathBuf> {
+fn icon_file(icon: &gio::Icon) -> Option<PathBuf> {
     if let Some(file) = icon.downcast_ref::<gio::FileIcon>() {
         return file.file().path();
     }
-    let theme = gtk::IconTheme::for_display(display);
-    theme.has_gicon(icon).then_some(())?;
-    theme
-        .lookup_by_gicon(
-            icon,
-            ICON_SIZE,
-            1,
-            gtk::TextDirection::Ltr,
-            gtk::IconLookupFlags::empty(),
+    let names = icon.downcast_ref::<gio::ThemedIcon>()?.names();
+    let theme = meridian_icons::IconTheme::load(&theme_name());
+    names.iter().find_map(|name| theme.find(name, ICON_SIZE, 1))
+}
+
+fn theme_name() -> String {
+    const INTERFACE: &str = "org.gnome.desktop.interface";
+    gio::SettingsSchemaSource::default()
+        .and_then(|schemas| schemas.lookup(INTERFACE, true))
+        .filter(|schema| schema.has_key("icon-theme"))
+        .map_or_else(
+            || "Adwaita".to_owned(),
+            |_| gio::Settings::new(INTERFACE).string("icon-theme").into(),
         )
-        .file()?
-        .path()
 }
 
 fn write(folder: &Path, file: &str, name: &str, icon: Option<&Path>) -> std::io::Result<()> {

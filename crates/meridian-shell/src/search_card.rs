@@ -15,7 +15,6 @@ use std::{
 };
 
 use adw::prelude::*;
-use gtk::gdk;
 use meridian_i18n::{gettext, gettext_noop};
 use meridian_toolkit::{
     Align, Anchor, App, Axis, Component, KeyboardInteractivity, Keysym, Layer, LayerOptions,
@@ -534,22 +533,18 @@ impl Card {
         let Some(hit) = self.hits.get(index) else {
             return;
         };
-        let display = gdk::Display::default();
-        match (&hit.opens, &display) {
-            (Opens::App(app), Some(display)) => {
-                apps::launch(app, false, display);
+        match &hit.opens {
+            Opens::App(app) => {
+                apps::launch(app, false);
                 if let Some(settings) = &self.settings {
                     remember_started(settings, app);
                 }
             }
-            (Opens::Sum(result), _) => self.shell.wayland.copy(result),
-            (Opens::Window(id), _) => self.shell.wayland.activate(*id),
-            (Opens::Page(page), Some(display)) => apps::open_settings_page(page, display),
-            (Opens::Action(action), _) => {
+            Opens::Sum(result) => self.shell.wayland.copy(result),
+            Opens::Window(id) => self.shell.wayland.activate(*id),
+            Opens::Page(page) => apps::open_settings_page(page),
+            Opens::Action(action) => {
                 gio::prelude::ActionGroupExt::activate_action(&self.application, action, None);
-            }
-            (Opens::App(_) | Opens::Page(_), None) => {
-                tracing::warn!("no display to start {} on", hit.title);
             }
         }
         self.done();
@@ -560,8 +555,8 @@ impl Card {
         let Some(app) = self.hits.get(index).and_then(Hit::app).cloned() else {
             return;
         };
-        let started = match (choice, gdk::Display::default()) {
-            (AppChoice::Pin(pinned), _) => {
+        let started = match choice {
+            AppChoice::Pin(pinned) => {
                 if let (Some(settings), Some(id)) =
                     (&self.settings, gio::prelude::AppInfoExt::id(&app))
                 {
@@ -569,17 +564,13 @@ impl Card {
                 }
                 false
             }
-            (AppChoice::NewWindow, Some(display)) => {
-                apps::launch(&app, true, &display);
+            AppChoice::NewWindow => {
+                apps::launch(&app, true);
                 true
             }
-            (AppChoice::Run(action), Some(display)) => {
-                app.launch_action(action, Some(&apps::launch_context(&display)));
+            AppChoice::Run(action) => {
+                apps::run_action(&app, action);
                 true
-            }
-            (_, None) => {
-                tracing::warn!("no display to start {} on", app.name());
-                false
             }
         };
         if started {
