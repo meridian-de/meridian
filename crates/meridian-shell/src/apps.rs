@@ -237,45 +237,6 @@ fn unit_escape(name: &str) -> String {
         .collect()
 }
 
-/// The menu of `app` the dock, Show Apps and Search all give it: `lead`,
-/// then New Window, where the app can have another, with what its desktop
-/// entry offers, then Pin to Dock or Unpin from Dock as `pinned` says, or
-/// neither with no dock to pin to, and `last`. Its own items run the
-/// actions of `group` on `key`: `new-window`, `pin`, `unpin`, and `run`
-/// with the name of the entry's action too.
-pub fn app_menu(
-    app: &gio_unix::DesktopAppInfo,
-    key: &str,
-    group: &str,
-    lead: &[gio::MenuItem],
-    pinned: Option<bool>,
-    last: &[gio::MenuItem],
-) -> gio::Menu {
-    let item = |label: &str, action: &str, target: glib::Variant| {
-        let item = gio::MenuItem::new(Some(label), None);
-        item.set_action_and_target_value(Some(&format!("{group}.{action}")), Some(&target));
-        item
-    };
-    let mut doing = Vec::new();
-    if opens_more_windows(app) {
-        doing.push(item(&gettext("New Window"), "new-window", key.to_variant()));
-    }
-    for action in app.list_actions() {
-        if action != "new-window" {
-            let target = (key, action.as_str()).to_variant();
-            doing.push(item(&app.action_name(&action), "run", target));
-        }
-    }
-    let mut keeping = Vec::new();
-    match pinned {
-        Some(true) => keeping.push(item(&gettext("Unpin from Dock"), "unpin", key.to_variant())),
-        Some(false) => keeping.push(item(&gettext("Pin to Dock"), "pin", key.to_variant())),
-        None => {}
-    }
-    keeping.extend_from_slice(last);
-    crate::menu::sections(&[lead, &doing, &keeping])
-}
-
 /// What an app's menu does but open it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppChoice {
@@ -286,8 +247,11 @@ pub enum AppChoice {
     Pin(bool),
 }
 
-/// The menu of `app` as [`app_menu`] has it, drawn by Meridian's toolkit:
-/// each of its own items tells what `chose` makes of what it does.
+/// The menu of `app` the dock, Show Apps and Search all give it: `lead`,
+/// then New Window, where the app can have another, with what its desktop
+/// entry offers, then Pin to Dock or Unpin from Dock as `pinned` says, or
+/// neither with no dock to pin to, and `last`. Each of its own items tells
+/// what `chose` makes of what it does.
 pub fn app_menu_items<M>(
     app: &gio_unix::DesktopAppInfo,
     lead: Vec<MenuItem<M>>,
@@ -335,11 +299,12 @@ pub fn icon_view<M>(icon: &gio::Icon, size: f32) -> View<M> {
     {
         return picture(path).least(size, size);
     }
-    let name = icon
+    let names: Vec<String> = icon
         .downcast_ref::<gio::ThemedIcon>()
-        .and_then(|themed| themed.names().first().map(ToString::to_string))
-        .unwrap_or_else(|| "application-x-executable".to_owned());
-    meridian_toolkit::icon(name, size)
+        .map(|themed| themed.names().iter().map(ToString::to_string).collect())
+        .filter(|names: &Vec<String>| !names.is_empty())
+        .unwrap_or_else(|| vec!["application-x-executable".to_owned()]);
+    meridian_toolkit::themed_icon(names, size)
 }
 
 const DEFAULT_BROWSER: &str = "default:browser";
@@ -463,6 +428,46 @@ pub fn open_with(app: &gio_unix::DesktopAppInfo, files: &[gio::File], display: &
             "could not open files with {}: {error}",
             app.id().unwrap_or_default()
         );
+    }
+}
+
+fn launching_display(what: &str) -> Option<gdk::Display> {
+    let display = gdk::Display::default();
+    if display.is_none() {
+        tracing::warn!("no display to start {what} from");
+    }
+    display
+}
+
+/// Opens `uri` as [`open_uri`] does, for what has no widget.
+pub fn open_uri_on_display(uri: &str) {
+    if let Some(display) = launching_display(uri) {
+        let context = launch_context(&display);
+        if let Err(error) = gio::AppInfo::launch_default_for_uri(uri, Some(&context)) {
+            tracing::warn!("nothing opens {uri}: {error}");
+        }
+    }
+}
+
+/// Starts `app` as [`launch`] does, for what has no widget.
+pub fn launch_on_display(app: &gio_unix::DesktopAppInfo, new_window: bool) {
+    if let Some(display) = launching_display(&app.id().unwrap_or_default()) {
+        launch(app, new_window, &display);
+    }
+}
+
+/// Runs the action of `app`'s desktop entry named `action`, for what has
+/// no widget.
+pub fn run_action_on_display(app: &gio_unix::DesktopAppInfo, action: &str) {
+    if let Some(display) = launching_display(&app.id().unwrap_or_default()) {
+        app.launch_action(action, Some(&launch_context(&display)));
+    }
+}
+
+/// Opens `files` with `app` as [`open_with`] does, for what has no widget.
+pub fn open_with_on_display(app: &gio_unix::DesktopAppInfo, files: &[gio::File]) {
+    if let Some(display) = launching_display(&app.id().unwrap_or_default()) {
+        open_with(app, files, &display);
     }
 }
 

@@ -7,10 +7,11 @@ use std::{
     cell::RefCell,
     collections::VecDeque,
     hash::{DefaultHasher, Hash, Hasher},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use gtk::{gdk, graphene, gsk, prelude::*};
+use meridian_toolkit::style::Color;
 
 /// What shows where there is no cover.
 pub const NO_COVER: &str = "audio-x-generic-symbolic";
@@ -126,27 +127,76 @@ pub fn color(texture: &gdk::Texture, widget: &impl IsA<gtk::Widget>) -> Option<g
     let mut downloader = gdk::TextureDownloader::new(&small);
     downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
     let (bytes, stride) = downloader.download_bytes();
-    let (mut sum, mut weights) = ([0.0_f32; 3], 0.0_f32);
-    for row in bytes.chunks(stride).take(SAMPLED as usize) {
-        for pixel in row.chunks_exact(4).take(SAMPLED as usize) {
-            let [red, green, blue] =
-                [pixel[0], pixel[1], pixel[2]].map(|channel| f32::from(channel) / 255.0);
-            let (high, low) = (red.max(green).max(blue), red.min(green).min(blue));
-            // Colourful pixels count most, gray ones a little.
-            let weight = 0.1 + (high - low) * high;
-            sum = [
-                sum[0] + red * weight,
-                sum[1] + green * weight,
-                sum[2] + blue * weight,
-            ];
-            weights += weight;
+    let pixels = bytes
+        .chunks(stride)
+        .take(SAMPLED as usize)
+        .flat_map(|row| row.chunks_exact(4).take(SAMPLED as usize))
+        .map(|pixel| [pixel[0], pixel[1], pixel[2]].map(|channel| f32::from(channel) / 255.0));
+    most(pixels).map(|[red, green, blue]| gdk::RGBA::new(red, green, blue, 1.0))
+}
+
+/// The color the picture in the file at `path` has most of, as
+/// [`color`] finds it, read off the main loop; none when it cannot be
+/// read.
+pub async fn color_of_file(path: &Path) -> Option<Color> {
+    let mut loader = glycin::Loader::new(gio::File::for_path(path));
+    loader.accepted_memory_formats(glycin::MemoryFormatSelection::R8g8b8a8);
+    let frame = loader.load().await.ok()?.next_frame().await.ok()?;
+    if frame.memory_format() != glycin::MemoryFormat::R8g8b8a8 {
+        return None;
+    }
+    let (width, height, stride) = (frame.width(), frame.height(), frame.stride());
+    let bytes = frame.buf_slice().to_vec();
+    gio::spawn_blocking(move || {
+        let cells = shrunk(&bytes, (width, height, stride as usize));
+        most(cells.into_iter()).map(|[red, green, blue]| [red, green, blue, 1.0])
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+fn shrunk(bytes: &[u8], (width, height, stride): (u32, u32, usize)) -> Vec<[f32; 3]> {
+    let cells = SAMPLED as usize;
+    let mut sums = vec![([0.0_f32; 3], 0_u32); cells * cells];
+    for (y, row) in bytes.chunks(stride).take(height as usize).enumerate() {
+        let down = y * cells / height.max(1) as usize;
+        for (x, pixel) in row.chunks_exact(4).take(width as usize).enumerate() {
+            let (sum, count) = &mut sums[down * cells + x * cells / width.max(1) as usize];
+            for (channel, &value) in sum.iter_mut().zip(&pixel[..3]) {
+                *channel += f32::from(value) / 255.0;
+            }
+            *count += 1;
         }
     }
-    (weights > 0.0)
-        .then(|| gdk::RGBA::new(sum[0] / weights, sum[1] / weights, sum[2] / weights, 1.0))
+    sums.into_iter()
+        .filter(|(_, count)| *count > 0)
+        .map(|(sum, count)| sum.map(|channel| channel / count as f32))
+        .collect()
+}
+
+fn most(pixels: impl Iterator<Item = [f32; 3]>) -> Option<[f32; 3]> {
+    let (mut sum, mut weights) = ([0.0_f32; 3], 0.0_f32);
+    for [red, green, blue] in pixels {
+        let (high, low) = (red.max(green).max(blue), red.min(green).min(blue));
+        // Colourful pixels count most, gray ones a little.
+        let weight = 0.1 + (high - low) * high;
+        sum = [
+            sum[0] + red * weight,
+            sum[1] + green * weight,
+            sum[2] + blue * weight,
+        ];
+        weights += weight;
+    }
+    (weights > 0.0).then(|| sum.map(|channel| channel / weights))
 }
 
 /// Whether text reads better on `color` dark than light.
 pub fn is_light(color: &gdk::RGBA) -> bool {
-    0.2126 * color.red() + 0.7152 * color.green() + 0.0722 * color.blue() > 0.6
+    reads_dark([color.red(), color.green(), color.blue(), color.alpha()])
+}
+
+/// Whether text reads better on `color`, sRGB, dark than light.
+pub fn reads_dark([red, green, blue, _]: Color) -> bool {
+    0.2126 * red + 0.7152 * green + 0.0722 * blue > 0.6
 }

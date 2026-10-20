@@ -46,7 +46,7 @@ fn pause(msec: u64) {
 
 struct Dock {
     session: Session,
-    _shell: Client,
+    shell: Client,
     width: i32,
     height: i32,
 }
@@ -115,7 +115,7 @@ impl Dock {
         let output = session.compositor().outputs()[0].clone();
         let dock = Self {
             session,
-            _shell: shell,
+            shell,
             width: output.width,
             height: output.height,
         };
@@ -1246,6 +1246,8 @@ fn an_icon_grown_under_the_pointer_bounces_inside_the_dock() {
         "true",
     ));
     let compositor = dock.session.compositor();
+    // Slowed for screenshots, each a good part of a leap, to catch it.
+    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
     dock.gsettings("org.meridian.dock", "magnification-scale", "2.0");
     dock.gsettings("org.meridian.dock", "magnification", "true");
     let (_alpha, window) = dock.open(ALPHA);
@@ -1260,14 +1262,30 @@ fn an_icon_grown_under_the_pointer_bounces_inside_the_dock() {
         .expect("the dock's layer")
         .y;
 
-    // Started again from the dock, the app's icon bounces as it grew.
+    // Started again from the dock, the app's icon bounces as it grew: its
+    // bottom, over the plate, goes up as far as its top does.
+    dock.settle();
+    let bottom = grown.y + grown.height - 1;
+    let backdrop = color_of(dock.screenshot().pixel(5, grown.y));
+    let lowest = |under: i32| {
+        let image = dock.screenshot();
+        (top..=under).rev().find(|&row| {
+            let pixel = image.pixel(x, row);
+            !close_to(pixel, CARD, 12) && !close_to(pixel, backdrop, 12)
+        })
+    };
+    let resting = lowest(bottom).expect("the icon");
     compositor.middle_click(x, y);
-    let mut highest = grown.y;
+    let mut lift = 0;
     let start = Instant::now();
-    while start.elapsed() < Duration::from_millis(700) {
-        highest = highest.min(dock.icon_of(window.id).y);
+    while start.elapsed() < Duration::from_millis(2800) {
+        // Above where the icon rests, clear of the dot, which moves too.
+        if let Some(now) = lowest(resting) {
+            lift = lift.max(resting - now);
+        }
     }
-    assert!(highest < grown.y - 4, "the icon did not bounce");
+    let highest = grown.y - lift;
+    assert!(lift > 4, "the icon did not bounce");
     assert!(highest >= top, "the icon went up to {highest}, past {top}");
 }
 
@@ -1425,19 +1443,44 @@ fn an_icon_dropped_goes_from_the_pointer_into_its_place() {
     compositor.move_window(beta.id, 0, 0);
     let alpha_icon = dock.resting_icon(alpha.id);
     let beta_icon = dock.resting_icon(beta.id);
-    // Let go of over the top of Beta, where Alpha goes down from.
+    let backdrop = color_of(dock.screenshot().pixel(5, beta_icon.y));
+    let rim = {
+        let (left, _) = dock.plate_ends();
+        let image = dock.screenshot();
+        (beta_icon.y - 60..beta_icon.y + beta_icon.height)
+            .find(|&row| !close_to(image.pixel(left + 12, row), backdrop, 12))
+            .expect("the plate")
+    };
+    // How far above the plate's rim something is drawn over Beta's place.
+    let above_rim = || {
+        let image = dock.screenshot();
+        (rim - 60..rim - 1)
+            .find(|&row| {
+                (beta_icon.x..beta_icon.x + beta_icon.width)
+                    .any(|column| !close_to(image.pixel(column, row), backdrop, 12))
+            })
+            .map_or(0, |row| rim - row)
+    };
     compositor.hold_dragged(
-        centre(alpha_icon),
+        (centre(alpha_icon).0, alpha_icon.y + alpha_icon.height - 4),
         (beta_icon.x + beta_icon.width - 4, beta_icon.y + 4),
     );
     compositor.release();
-    let mut above = false;
-    wait_until("Alpha in its place", || {
+    let mut heights = Vec::new();
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(600) {
+        heights.push(above_rim());
+    }
+    wait_until("Alpha in Beta's place", || {
         let now = dock.icon_of(alpha.id);
-        above |= now.y < alpha_icon.y - 8;
         (now.y - alpha_icon.y).abs() <= 1 && (now.x - beta_icon.x).abs() <= 2
     });
-    assert!(above, "Alpha was in its place at once");
+    dock.settle();
+    assert_eq!(above_rim(), 0, "Alpha in its place, under the rim");
+    assert!(
+        heights.iter().any(|&height| height >= 12),
+        "Alpha was in its place at once: {heights:?} above the rim"
+    );
 }
 
 fn drag_apart(magnified: bool) {
@@ -1758,9 +1801,11 @@ fn an_icon_let_go_before_its_drag_starts_stays_in_its_place() {
     // Let go of before the compositor hears of the drag, which it turns
     // down then.
     compositor.hold_dragged((x, y), (x, y));
-    compositor.move_pointer(x + 8, y - 20);
-    compositor.move_pointer(x + 16, y - 60);
-    compositor.release();
+    dock.shell.while_stopped(|| {
+        compositor.move_pointer(x + 8, y - 20);
+        compositor.move_pointer(x + 16, y - 60);
+        compositor.release();
+    });
     pause(1000);
     assert_eq!(dock.resting_icon(alpha.id), icon);
     assert_eq!(
@@ -2168,11 +2213,14 @@ fn a_file_dropped_on_an_app_opens_with_it() {
 
     let (x, y) = stack.icon();
     dock.click((x, y));
+    // The grid opens once the folder is read, over the dock.
+    let grid_top = |image: &Image| {
+        (dock.usable().y..opener_icon.1 - 40).find(|&row| close_to(image.pixel(x, row), CARD, 8))
+    };
+    wait_until("the grid's card", || grid_top(&dock.screenshot()).is_some());
     dock.settle();
     let image = dock.screenshot();
-    let top = (dock.usable().y..dock.height)
-        .find(|&row| close_to(image.pixel(x, row), CARD, 8))
-        .expect("the grid's card");
+    let top = grid_top(&image).expect("the grid's card");
     let mut card_left = x;
     while close_to(image.pixel(card_left - 1, top + 36), CARD, 8) {
         card_left -= 1;
@@ -3990,6 +4038,76 @@ fn an_icon_dragged_in_a_folder_draws_no_outline_around_its_icons() {
 
 #[test]
 fn an_applet_that_is_a_program_hears_a_click_in_the_dock() {
+    let (dock, events) = program_in_dock(r#"{"icon": "emblem-ok-symbolic", "tooltip": "Knock"}"#);
+    let (_, right) = dock.plate_ends();
+    dock.click((right - 30, dock.dock_centre().1));
+    wait_until("the click heard", || {
+        fs::read_to_string(&events)
+            .is_ok_and(|events| events.contains("{\"button\":1,\"event\":\"click\"}"))
+    });
+}
+
+const MENU_FIRST_ITEM: i32 = 34;
+const MENU_ITEM: i32 = 44;
+const MENU_LINE: i32 = 9;
+const CARD_SWITCH: (i32, i32) = (49, 39);
+
+#[test]
+fn a_program_s_menu_opens_its_submenu_in_its_place_and_its_card_tells_what_is_done() {
+    let (dock, events) = program_in_dock(
+        r#"{"icon": "emblem-ok-symbolic", "menu": [{"label": "More", "submenu": [{"id": "inner", "label": "Inner"}]}, {"separator": true}, {"id": "refresh", "label": "Refresh"}], "card": {"widgets": [{"type": "row", "id": "alerts", "title": "Alerts", "switch": false}]}}"#,
+    );
+    let heard = |line: &str| fs::read_to_string(&events).is_ok_and(|events| events.contains(line));
+    let compositor = dock.session.compositor();
+    let (_, right) = dock.plate_ends();
+    let applet = (right - 30, dock.dock_centre().1);
+    // The card's left, top and right.
+    let card = || {
+        let image = dock.screenshot();
+        let on = |x: i32, y: i32| close_to(image.pixel(x, y), CARD, 8);
+        let rows = dock.usable().y..dock.usable_bottom() - 10;
+        let top = rows.clone().find(|&y| on(applet.0, y))?;
+        let across: Vec<i32> = rows
+            .flat_map(|y| (0..dock.width).map(move |x| (x, y)))
+            .filter(|&(x, y)| on(x, y))
+            .map(|(x, _)| x)
+            .collect();
+        Some((*across.iter().min()?, top, *across.iter().max()? + 1))
+    };
+    compositor.right_click(applet.0, applet.1);
+    wait_until("the menu", || card().is_some());
+    dock.settle();
+    let (_, top, _) = card().expect("the menu");
+    let menu = dock.screenshot();
+    dock.click((applet.0, top + MENU_FIRST_ITEM));
+    wait_until("the submenu in its place", || {
+        dock.screenshot().pixels != menu.pixels
+    });
+    dock.settle();
+    let (_, top, _) = card().expect("the submenu");
+    // Under its title and the line after it.
+    dock.click((applet.0, top + MENU_FIRST_ITEM + MENU_ITEM + MENU_LINE));
+    wait_until("the item chosen", || {
+        heard("{\"event\":\"menu\",\"id\":\"inner\"}")
+    });
+    wait_until("the menu closed", || card().is_none());
+    dock.click(applet);
+    wait_until("the card", || heard("{\"event\":\"opened\"}"));
+    dock.settle();
+    let (_, top, right) = card().expect("the card");
+    dock.click((right - CARD_SWITCH.0, top + CARD_SWITCH.1));
+    wait_until("the switch turned on", || {
+        heard("{\"active\":true,\"event\":\"card\",\"id\":\"alerts\"}")
+    });
+    dock.click((dock.width / 2, dock.height / 2));
+    wait_until("the card closed", || heard("{\"event\":\"closed\"}"));
+    let heard = fs::read_to_string(&events).expect("what it heard");
+    let closed: Vec<_> = heard.match_indices("{\"event\":\"closed\"}").collect();
+    assert_eq!(closed.len(), 1, "only the card's closing is told: {heard}");
+    assert!(heard.find("{\"event\":\"opened\"}") < Some(closed[0].0));
+}
+
+fn program_in_dock(shown: &str) -> (Dock, PathBuf) {
     let mut folder = PathBuf::new();
     let dock = Dock::start_running(
         Dock::builder()
@@ -4011,11 +4129,11 @@ fn an_applet_that_is_a_program_hears_a_click_in_the_dock() {
                 "[Applet]\nId=someone/knock\nName=Knock\nExec=run\nPlaces=dock;\n",
             )
             .expect("the manifest");
+            fs::write(folder.join("shown"), format!("{shown}\n")).expect("what it shows");
             let run = folder.join("run");
             fs::write(
                 &run,
-                "#!/bin/sh\necho '{\"icon\": \"emblem-ok-symbolic\", \"tooltip\": \"Knock\"}'\n\
-                 while read -r line; do echo \"$line\" >> events; done\n",
+                "#!/bin/sh\ncat shown\nwhile read -r line; do echo \"$line\" >> events; done\n",
             )
             .expect("the program");
             fs::set_permissions(&run, fs::Permissions::from_mode(0o755)).expect("it runs");
@@ -4026,10 +4144,5 @@ fn an_applet_that_is_a_program_hears_a_click_in_the_dock() {
     wait_until("the applet running", || {
         fs::read_to_string(&events).is_ok_and(|events| !events.is_empty())
     });
-    let (_, right) = dock.plate_ends();
-    dock.click((right - 30, dock.dock_centre().1));
-    wait_until("the click heard", || {
-        fs::read_to_string(&events)
-            .is_ok_and(|events| events.contains("{\"button\":1,\"event\":\"click\"}"))
-    });
+    (dock, events)
 }

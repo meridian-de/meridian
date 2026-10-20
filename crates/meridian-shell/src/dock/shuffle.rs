@@ -1,376 +1,560 @@
-//! Icons making room while an app is dragged along the dock: an icon taken
-//! up gives up its place, and the others move apart where it would drop.
+//! Apps dragged along the dock: an icon taken up gives up its place, the
+//! others move apart where it would drop, and let go it goes from the
+//! pointer into its place. Dragged off the dock, a pinned app is unpinned,
+//! which the drag's icon says. Files dropped on an app open with it, in the
+//! Trash go there, and folders and installed apps' entries join the dock.
 
-use std::{cell::Cell, rc::Rc};
-
-use adw::prelude::*;
-use gtk::gdk;
+use gio::prelude::*;
+use meridian_i18n::gettext;
+use meridian_toolkit::{
+    Align, Carried, Carry, CarryPhase, DragPhase, Dropped, Lifting, Spring, View, overlay,
+    style::Style,
+};
 
 use super::{
-    Arrival, Dock, Landing, Slot,
-    items::{Item, Kind},
-    laid_out_anew,
+    Message, Row,
+    items::{self, Item, Kind},
+    layout::{self, Laid, Slot},
 };
-use crate::motion::{self, Spring, Sprung};
 
-impl Dock {
-    pub(super) fn open_gaps_for_drags(self: &Rc<Self>) {
-        let motion = gtk::DropControllerMotion::new();
-        let weak = Rc::downgrade(self);
-        motion.connect_motion(move |motion, x, _| {
-            if let Some(dock) = weak.upgrade() {
-                let formats = motion.drop().map(|drop| drop.formats());
-                let has = |kind: glib::Type| {
-                    formats
-                        .as_ref()
-                        .is_some_and(|formats| formats.contains_type(kind))
-                };
-                // Files come with their names as text too, which is no app.
-                let files = has(gdk::FileList::static_type());
-                let app = has(String::static_type()) && !files && !names_no_app(motion.drop());
-                let gap = if app && !dock.over_trash(x) {
-                    dock.gap_at(x)
-                } else {
-                    None
-                };
-                // Over its own place, an icon taken up keeps it rather than
-                // giving it up for a gap beside it.
-                let home = dock.at_home(gap.as_ref());
-                dock.keep_place(home);
-                dock.open_gap(gap.filter(|_| !home));
-                dock.mark_drop_target(files.then(|| dock.app_at(x)).flatten().as_deref());
-            }
-        });
-        let weak = Rc::downgrade(self);
-        motion.connect_leave(move |_| {
-            if let Some(dock) = weak.upgrade() {
-                dock.keep_place(false);
-                dock.open_gap(None);
-                dock.mark_drop_target(None);
-            }
-        });
-        self.row.add_controller(motion);
+/// Above an app dragged, the room for "Remove" shown once a drop would
+/// unpin it, and how wide that is at least.
+const REMOVE_ROOM: f32 = 40.0;
+const REMOVE_WIDTH: f32 = 120.0;
+
+pub(super) struct Taken {
+    pub key: String,
+    /// It keeps its place, where the pointer would drop it.
+    pub keeps_place: bool,
+    /// How far from its icon's middle the pointer took it, at rest size.
+    pub grab: (f32, f32),
+    /// It was let go of over the dock with its icon's middle at a point of
+    /// it.
+    pub let_go: Option<(f32, f32)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Gap {
+    Before(String),
+    End,
+}
+
+pub(super) struct Landing {
+    pub key: String,
+    pub from: (f32, f32),
+    pub count: u64,
+}
+
+impl Row {
+    pub(super) fn dragging(&self) -> bool {
+        self.gap.is_some() || self.taken.is_some()
     }
 
-    pub(super) fn mark_drop_target(&self, target: Option<&Item>) {
-        for item in self.all_items() {
-            let marked = target.is_some_and(|target| target.key == item.key);
-            if marked != item.button.has_css_class("drop-target") {
-                if marked {
-                    item.button.add_css_class("drop-target");
+    pub(super) fn room_of(&self, item: &Item) -> (f32, f32) {
+        let room = match &self.taken {
+            Some(taken) if taken.key == item.key && !taken.keeps_place => 0.0,
+            _ => 1.0,
+        };
+        let gap = match &self.gap {
+            Some(Gap::Before(key)) if *key == item.key => 1.0,
+            _ => 0.0,
+        };
+        (room, gap)
+    }
+
+    pub(super) fn lift(&mut self, key: &str, x: f32, y: f32) {
+        if self.taken.is_some() {
+            return;
+        }
+        let laid = self.laid();
+        let rest = self.sizing(self.fit).rest();
+        let half = (self.image_size() * rest).round() / 2.0;
+        let grab = self
+            .row
+            .iter()
+            .zip(&laid.slots)
+            .find(|(item, _)| item.key == key)
+            .map_or((0.0, 0.0), |(item, slot)| {
+                let (middle_x, middle_y) = self.icon_middle_of(item, slot, &laid);
+                let at_rest = rest / slot.scale.max(f32::EPSILON);
+                (
+                    ((x - middle_x) * at_rest).clamp(-half, half),
+                    ((y - middle_y) * at_rest).clamp(-half, half),
+                )
+            });
+        self.zoom_to(false);
+        self.hovered = None;
+        self.lifts += 1;
+        self.taken = Some(Taken {
+            key: key.to_owned(),
+            keeps_place: true,
+            grab,
+            let_go: None,
+        });
+    }
+
+    /// The drag of the icon taken up ended: dropped on the dock it goes
+    /// into its place, and dragged off it a pinned app is unpinned.
+    pub(super) fn put_down(&mut self) {
+        let Some(taken) = self.taken.take() else {
+            return;
+        };
+        self.gap = None;
+        self.drop_target = None;
+        match taken.let_go {
+            Some(at) => self.land(&taken.key, at),
+            None => {
+                if self.item(&taken.key).is_some_and(|item| item.pinned) {
+                    self.unpin(&taken.key);
+                }
+            }
+        }
+        self.hide_soon();
+    }
+
+    pub(super) fn put_back(&mut self) {
+        self.taken = None;
+        self.gap = None;
+        self.drop_target = None;
+        self.hide_soon();
+    }
+
+    fn land(&mut self, key: &str, at: (f32, f32)) {
+        let laid = self.laid();
+        let Some((item, slot)) = self
+            .row
+            .iter()
+            .zip(&laid.slots)
+            .find(|(item, _)| item.key == key)
+        else {
+            return;
+        };
+        let (middle_x, middle_y) = self.icon_middle_of(item, slot, &laid);
+        let count = self.landing.as_ref().map_or(0, |landing| landing.count + 1);
+        self.landing = Some(Landing {
+            key: key.to_owned(),
+            from: (at.0 - middle_x, at.1 - middle_y),
+            count,
+        });
+    }
+
+    fn icon_middle_of(&self, item: &Item, slot: &Slot, laid: &Laid) -> (f32, f32) {
+        let (image, factor) = (self.image_size(), self.factor());
+        let (width, height) = item.size(image, factor);
+        let bottom = Self::height(laid) - super::ROW_BELOW - layout::PLATE_PADDING;
+        let top = bottom - height * slot.scale;
+        (
+            slot.x + width * slot.scale / 2.0,
+            top + items::icon_middle(image, factor) * slot.scale,
+        )
+    }
+
+    pub(super) fn carried_over(&mut self, app: bool, x: f32) {
+        if !self.drag_inside {
+            self.drag_inside = true;
+            if self.visibility != super::hiding::Visibility::Always {
+                self.reveal(true);
+            }
+        }
+        if !app {
+            self.drop_target = self.app_at(x);
+            return;
+        }
+        let carried = self
+            .taken
+            .as_ref()
+            .map(|taken| taken.key.clone())
+            .unwrap_or_default();
+        let gap = if self.over_trash(x) {
+            None
+        } else {
+            self.drop_place(x, &carried).map(|(_, next)| next)
+        };
+        // Over its own slot, a dragged icon holds its place instead of opening
+        // it up for a gap beside it.
+        let home = self.at_home(gap.as_ref());
+        if let Some(taken) = &mut self.taken {
+            taken.keeps_place = home;
+        }
+        let gap = gap.filter(|_| !home);
+        if gap.is_some() {
+            // Icons growing under a pointer the drag has left behind would
+            // bend the row out of shape.
+            self.zoom_to(false);
+        }
+        self.gap = gap;
+    }
+
+    pub(super) fn carried_off(&mut self) {
+        self.drag_inside = false;
+        if let Some(taken) = &mut self.taken {
+            taken.keeps_place = false;
+        }
+        self.gap = None;
+        self.drop_target = None;
+        self.hide_soon();
+    }
+
+    pub(super) fn dropped(&mut self, dropped: Dropped, x: f32, y: f32) {
+        self.drag_inside = false;
+        self.drop_target = None;
+        let on_trash = self.over_item(x, Kind::Trash);
+        match dropped {
+            Dropped::Text(key) => {
+                if gio_unix::DesktopAppInfo::new(&key).is_none() || !self.has_applet("apps") {
+                    self.gap = None;
+                    return;
+                }
+                if let Some(taken) = &mut self.taken {
+                    taken.let_go = Some((x - taken.grab.0, y - taken.grab.1));
+                }
+                if on_trash && self.over_trash(x) {
+                    self.unpin(&key);
                 } else {
-                    item.button.remove_css_class("drop-target");
+                    self.drop_app(&key, x);
+                    self.move_into_gap(&key);
+                }
+                if self.taken.is_none() {
+                    self.gap = None;
+                }
+            }
+            Dropped::Files(uris) => {
+                if on_trash {
+                    super::trash::throw_away(&uris);
+                    return;
+                }
+                let files: Vec<gio::File> =
+                    uris.iter().map(|uri| gio::File::for_uri(uri)).collect();
+                // On an app's icon, the app opens them.
+                if let Some(key) = self.app_at(x) {
+                    self.open_with(&key, &files);
+                    return;
+                }
+                for file in files {
+                    self.file_dropped(&file, x);
                 }
             }
         }
     }
 
-    fn gap_at(&self, x: f64) -> Option<gtk::Widget> {
-        let carried = self
-            .carried
-            .borrow()
-            .as_ref()
-            .and_then(|(widget, _)| self.item_of(widget))
-            .map(|item| item.key.clone())
-            .unwrap_or_default();
-        self.drop_place(x, &carried).and_then(|(_, next)| next)
+    fn file_dropped(&mut self, file: &gio::File, x: f32) {
+        if file.query_file_type(gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE)
+            == gio::FileType::Directory
+        {
+            self.add_folder(file);
+            return;
+        }
+        let Some(id) = file
+            .basename()
+            .map(|name| name.to_string_lossy().into_owned())
+        else {
+            return;
+        };
+        if id.ends_with(".desktop") && gio_unix::DesktopAppInfo::new(&id).is_some() {
+            self.drop_app(&id, x);
+        }
     }
 
-    /// Whether a gap before `gap` is where the icon taken up was: before the
-    /// icon after it, or none, past the pinned apps, for one not pinned.
-    fn at_home(&self, gap: Option<&gtk::Widget>) -> bool {
-        let carried = self.carried.borrow();
-        let Some(item) = carried
-            .as_ref()
-            .filter(|(_, carried)| !carried.coming)
-            .and_then(|(widget, _)| self.item_of(widget))
-        else {
+    fn open_with(&mut self, key: &str, files: &[gio::File]) {
+        let Some(app) = self.item(key).and_then(|item| item.app.clone()) else {
+            return;
+        };
+        self.hop(key);
+        crate::apps::open_with_on_display(&app, files);
+    }
+
+    /// Pins the app at the place among the pinned ones that `x`, across the
+    /// row, falls on; one running and not pinned, let go past them, stays
+    /// so.
+    fn drop_app(&self, id: &str, x: f32) {
+        if !self.has_applet("apps") {
+            return;
+        }
+        let mut ids = self.pinned();
+        ids.retain(|kept| kept != id);
+        if let Some((before, _)) = self.drop_place(x, id) {
+            ids.insert(before.min(ids.len()), id.to_owned());
+        }
+        self.set_pinned(&ids);
+    }
+
+    /// The icon of `key`, taken up and dropped in the gap, is there at once,
+    /// for it to land in its place before the pinned apps come back in
+    /// their order.
+    fn move_into_gap(&mut self, key: &str) {
+        if self.taken.as_ref().is_none_or(|taken| taken.key != key) {
+            return;
+        }
+        let (Some(gap), Some(from)) = (
+            self.gap.clone(),
+            self.row.iter().position(|item| item.key == key),
+        ) else {
+            return;
+        };
+        let item = self.row.remove(from);
+        let to = match gap {
+            Gap::Before(next) => self
+                .row
+                .iter()
+                .position(|item| item.key == next)
+                .unwrap_or(self.row.len()),
+            Gap::End => self.row.len(),
+        };
+        self.row.insert(to, item);
+    }
+
+    fn over_item(&self, x: f32, kind: Kind) -> bool {
+        let laid = self.laid();
+        let (image, factor) = (self.image_size(), self.factor());
+        self.row.iter().zip(&laid.slots).any(|(item, slot)| {
+            let (width, _) = item.size(image, factor);
+            item.kind == kind && (slot.x..slot.x + width * slot.scale).contains(&x)
+        })
+    }
+
+    fn over_trash(&self, x: f32) -> bool {
+        let laid = self.laid();
+        let (image, factor) = (self.image_size(), self.factor());
+        self.row
+            .iter()
+            .zip(&laid.slots)
+            .find(|(item, _)| item.kind == Kind::Trash)
+            .is_some_and(|(item, slot)| {
+                let (width, _) = item.size(image, factor);
+                x > slot.x + width * slot.scale / 2.0
+            })
+    }
+
+    fn app_at(&self, x: f32) -> Option<String> {
+        let laid = self.laid();
+        let (image, factor) = (self.image_size(), self.factor());
+        self.row
+            .iter()
+            .zip(&laid.slots)
+            .find(|(item, slot)| {
+                let (width, _) = item.size(image, factor);
+                item.kind == Kind::App
+                    && item.app.is_some()
+                    && (slot.x..slot.x + width * slot.scale).contains(&x)
+            })
+            .map(|(item, _)| item.key.clone())
+    }
+
+    fn after_apps(&self) -> Gap {
+        let placed = self.applets();
+        let last_app = self
+            .row
+            .iter()
+            .rposition(|item| item.kind == Kind::App && !item.leaving);
+        // Without apps, what follows where they are placed.
+        let start = last_app.map_or_else(
+            || {
+                let before_apps: Vec<&str> = placed
+                    .iter()
+                    .take_while(|instance| *instance != "apps")
+                    .map(String::as_str)
+                    .collect();
+                self.row
+                    .iter()
+                    .position(|item| {
+                        !before_apps
+                            .iter()
+                            .any(|instance| placed_as(item) == *instance)
+                    })
+                    .unwrap_or(self.row.len())
+            },
+            |last| last + 1,
+        );
+        self.row[start.min(self.row.len())..]
+            .iter()
+            .find(|item| !item.leaving)
+            .map_or(Gap::End, |item| Gap::Before(item.key.clone()))
+    }
+
+    /// Where app `id` dropped at `x` goes: after how many of the pinned
+    /// apps, and before which icon. Past the apps, anywhere on the dock, it
+    /// goes after the pinned ones, but for a running app not pinned, which
+    /// keeps its place there and gets none. Icons are taken where they
+    /// would be without the gaps, so that a gap opening does not move where
+    /// it is. Nowhere without the apps on the dock.
+    pub(super) fn drop_place(&self, x: f32, id: &str) -> Option<(usize, Gap)> {
+        if !self.has_applet("apps") {
+            return None;
+        }
+        let laid = self.laid();
+        let after_apps = self.after_apps();
+        let (image, factor) = (self.image_size(), self.factor());
+        let (mut apart, mut before, mut next) = (0.0, 0, None);
+        for (item, slot) in self.row.iter().zip(&laid.slots) {
+            apart += slot.gap;
+            let (width, _) = item.size(image, factor);
+            let centre = slot.x - apart + width * slot.scale / 2.0;
+            if after_apps == Gap::Before(item.key.clone()) {
+                next.get_or_insert_with(|| after_apps.clone());
+                if x > centre {
+                    let unpinned = self
+                        .row
+                        .iter()
+                        .any(|item| item.key == id && item.kind == Kind::App && !item.pinned);
+                    return (!unpinned).then_some((before, next.unwrap_or(Gap::End)));
+                }
+                continue;
+            }
+            if item.kind != Kind::App || item.key == id || item.leaving {
+                continue;
+            }
+            if item.pinned && x > centre {
+                before += 1;
+            } else {
+                next.get_or_insert_with(|| Gap::Before(item.key.clone()));
+            }
+        }
+        Some((before, next.unwrap_or(after_apps)))
+    }
+
+    /// Whether a gap at `gap` is where the icon taken up was: before the
+    /// icon after it, or past the pinned apps, for one not pinned.
+    fn at_home(&self, gap: Option<&Gap>) -> bool {
+        let Some(taken) = &self.taken else {
             return false;
         };
-        if !item.pinned.get() {
+        let Some(at) = self.row.iter().position(|item| item.key == taken.key) else {
+            return false;
+        };
+        if !self.row[at].pinned {
             return gap.is_none();
         }
-        let widget: &gtk::Widget = item.button.upcast_ref();
         let after_apps = self.after_apps();
-        let after = self
-            .row
-            .children()
-            .into_iter()
-            .skip_while(|child| child != widget)
-            .skip(1)
-            .filter(WidgetExt::should_layout)
-            .find(|child| {
-                *child == after_apps
-                    || self
-                        .item_of(child)
-                        .is_some_and(|item| item.kind == Kind::App)
+        let after = self.row[at + 1..]
+            .iter()
+            .filter(|item| !item.leaving)
+            .find_map(|item| {
+                let here = Gap::Before(item.key.clone());
+                (here == after_apps || item.kind == Kind::App).then_some(here)
             });
         gap == Some(&after.unwrap_or(after_apps))
     }
 
-    pub(super) fn after_apps(&self) -> gtk::Widget {
-        let end = self.apps_end.borrow().clone();
-        std::iter::successors(end.and_then(|end| end.next_sibling()), |widget| {
-            widget.next_sibling()
-        })
-        .find(|widget| {
-            widget.should_layout()
-                && self
-                    .arrivals
-                    .borrow()
-                    .get(widget)
-                    .is_none_or(|arrival| arrival.coming)
-                && !self
-                    .item_of(widget)
-                    .is_some_and(|item| item.kind == Kind::App)
-        })
-        .unwrap_or_else(|| self.plate.clone().upcast())
+    pub(super) fn drag_icon(
+        &self,
+        style: &Style,
+        item: &Item,
+        grown: f32,
+    ) -> impl Fn(&Lifting) -> View<Message> + 'static {
+        let (image, factor) = (self.image_size(), self.factor());
+        let rest = self.sizing(self.fit).rest();
+        let size = (image * rest).round();
+        let room = (size * (grown - 1.0)).ceil().max(0.0);
+        let above = REMOVE_ROOM.max(room);
+        let width = (size + 2.0 * room).max(REMOVE_WIDTH);
+        let (face, pinned, style) = (item.face.clone(), item.pinned, *style);
+        let middle = (
+            item.size(image, factor).0 / 2.0,
+            items::icon_middle(image, factor),
+        );
+        let lifted = self.lifts;
+        move |lifting: &Lifting| {
+            // Held where the pointer took it, for it to leave its place
+            // without a jump.
+            let half = size / 2.0;
+            let (dx, dy) = (
+                ((lifting.from.0 - middle.0) * rest).clamp(-half, half),
+                ((lifting.from.1 - middle.1) * rest).clamp(-half, half),
+            );
+            let mut layers = vec![
+                face.view(size)
+                    .arrives_scaled(grown, lifted)
+                    .animate(Spring::QUICK)
+                    .align(Align::Center, Align::Start)
+                    .margin(meridian_toolkit::Sides {
+                        top: above,
+                        ..meridian_toolkit::Sides::default()
+                    }),
+            ];
+            if pinned {
+                layers.push(
+                    items::name_pill(&style, &gettext("Remove"))
+                        .opacity(if lifting.taken { 0.0 } else { 1.0 })
+                        .animate(Spring::QUICK)
+                        .align(Align::Center, Align::Start)
+                        .margin(meridian_toolkit::Sides {
+                            top: above - REMOVE_ROOM,
+                            ..meridian_toolkit::Sides::default()
+                        }),
+                );
+            }
+            overlay(layers)
+                .least(width, above + size + room)
+                .held_by(width / 2.0 + dx, above + half + dy)
+        }
     }
 
-    fn keep_place(&self, kept: bool) {
-        if self.keeps_place.replace(kept) == kept {
-            return;
+    /// `view`, the icon of `item` drawn `scale` times as large as it is
+    /// laid out, carried off by a drag while it is a pinned or running app.
+    pub(super) fn carrying(
+        &self,
+        style: &Style,
+        item: &Item,
+        scale: f32,
+        view: View<Message>,
+    ) -> View<Message> {
+        if item.kind != Kind::App || item.app.is_none() {
+            return view;
         }
-        if let Some((_, carried)) = self
-            .carried
-            .borrow()
-            .as_ref()
-            .filter(|(_, carried)| !carried.coming)
-        {
-            shift(&carried.shown, kept, || ());
-        }
-    }
-
-    /// Where app `id` dropped at `x` goes: after how many of the pinned
-    /// apps, and before which icon, the plate standing for the end of the
-    /// row. Past the apps, anywhere on the dock, it goes after the pinned
-    /// ones, but for a running app not pinned, which keeps its place there
-    /// and gets none. Icons are taken where they would be without the gaps,
-    /// so that a gap opening does not move where it is. Nowhere without the
-    /// apps on the dock.
-    pub(super) fn drop_place(&self, x: f64, id: &str) -> Option<(usize, Option<gtk::Widget>)> {
-        if !self.has_applet("apps") {
-            return None;
-        }
-        let layout = self.lay_out(self.row.width());
-        let after_apps = self.after_apps();
-        let (mut apart, mut before, mut next) = (0.0, 0, None);
-        for slot in &layout.slots {
-            apart += slot.gap;
-            let centre = slot.x - apart + f64::from(slot.width) * slot.scale / 2.0;
-            if slot.widget == after_apps {
-                next.get_or_insert_with(|| slot.widget.clone());
-                if x > centre {
-                    let unpinned = self
-                        .all_items()
-                        .iter()
-                        .any(|item| item.key == id && item.kind == Kind::App && !item.pinned.get());
-                    return (!unpinned).then_some((before, next));
+        let rest = self.sizing(self.fit).rest();
+        let grown = (scale / rest).max(1.0);
+        let key = item.key.clone();
+        let carried = view
+            .carries(item.key.clone(), self.drag_icon(style, item, grown))
+            .on_drag(move |drag| match drag.phase {
+                DragPhase::Began | DragPhase::Moved => {
+                    Message::Lifted(key.clone(), drag.x - drag.dx, drag.y - drag.dy)
                 }
-                continue;
-            }
-            let Some(item) = self.item_of(&slot.widget) else {
-                continue;
-            };
-            if item.kind != Kind::App || item.key == id {
-                continue;
-            }
-            if item.pinned.get() && x > centre {
-                before += 1;
-            } else {
-                next.get_or_insert_with(|| slot.widget.clone());
-            }
-        }
-        Some((before, Some(next.unwrap_or(after_apps))))
-    }
-
-    fn open_gap(self: &Rc<Self>, before: Option<gtk::Widget>) {
-        if *self.gap.borrow() == before {
-            return;
-        }
-        if let Some(closing) = self.gap.replace(before.clone()) {
-            self.move_apart(&closing, false);
-        }
-        if let Some(opening) = before {
-            // Icons growing under a pointer the drag has left behind would
-            // bend the row out of shape.
-            self.zoom_to(false);
-            self.move_apart(&opening, true);
-        }
-    }
-
-    fn move_apart(self: &Rc<Self>, widget: &gtk::Widget, opening: bool) {
-        let shown = {
-            let mut gaps = self.gaps.borrow_mut();
-            let gap = gaps.entry(widget.clone()).or_insert_with(|| Arrival {
-                shown: laid_out_anew(&self.row, widget),
-                coming: opening,
+                DragPhase::Ended => Message::Ended,
+                DragPhase::Refused => Message::PutBack,
             });
-            gap.coming = opening;
-            gap.shown.clone()
-        };
-        let (weak, key) = (Rc::downgrade(self), widget.clone());
-        shift(&shown, opening, move || {
-            if let Some(dock) = weak.upgrade()
-                && !opening
-            {
-                dock.gaps.borrow_mut().remove(&key);
-            }
-        });
-    }
-
-    pub(super) fn gap_before(&self, widget: &gtk::Widget) -> f64 {
-        self.gaps
-            .borrow()
-            .get(widget)
-            .map_or(0.0, |gap| gap.shown.value())
-    }
-
-    pub(super) fn carry(self: &Rc<Self>, widget: &gtk::Widget) {
-        self.zoom_to(false);
-        self.let_go.set(None);
-        widget.set_opacity(0.0);
-        let shown = laid_out_anew(&self.row, widget);
-        shown.set(1.0);
-        self.keeps_place.set(true);
-        self.carried.replace(Some((
-            widget.clone(),
-            Arrival {
-                shown,
-                coming: false,
-            },
-        )));
-    }
-
-    pub(super) fn dragging(&self) -> bool {
-        self.gap.borrow().is_some()
-            || self
-                .carried
-                .borrow()
-                .as_ref()
-                .is_some_and(|(_, carried)| !carried.coming)
-    }
-
-    pub(super) fn left_in_place(&self, widget: &gtk::Widget) -> f64 {
-        self.carried
-            .borrow()
-            .as_ref()
-            .filter(|(carried, _)| carried == widget)
-            .map_or(1.0, |(_, carried)| carried.shown.value())
-    }
-
-    pub(super) fn dropped(self: &Rc<Self>) {
-        let carried = self
-            .carried
-            .borrow_mut()
-            .take_if(|(widget, carried)| !carried.coming && self.item_of(widget).is_some());
-        if let Some((widget, carried)) = carried {
-            carried.shown.stop();
-            self.land(&widget);
-            self.gap.take();
-            for (_, gap) in self.gaps.take() {
-                gap.shown.stop();
-            }
-            self.row.queue_allocate();
+        // Dragged off the dock and let go, a pinned app is unpinned: its
+        // icon fades out where released instead of sliding back.
+        if item.pinned {
+            carried.thrown_away()
         } else {
-            self.open_gap(None);
+            carried
         }
-    }
-
-    pub(super) fn put_back(self: &Rc<Self>) {
-        let Some((widget, carried)) = self.carried.take() else {
-            return;
-        };
-        widget.set_opacity(1.0);
-        if self.item_of(&widget).is_none() {
-            // Gone from the dock: it leaves from where it was left.
-            carried.shown.stop();
-            self.carried.replace(Some((
-                widget,
-                Arrival {
-                    coming: true,
-                    ..carried
-                },
-            )));
-            return;
-        }
-        let shown = carried.shown.clone();
-        self.carried.replace(Some((
-            widget.clone(),
-            Arrival {
-                coming: true,
-                ..carried
-            },
-        )));
-        let weak = Rc::downgrade(self);
-        shift(&shown, true, move || {
-            if let Some(dock) = weak.upgrade() {
-                dock.carried
-                    .borrow_mut()
-                    .take_if(|(back, carried)| *back == widget && carried.coming);
-            }
-        });
-    }
-
-    fn land(self: &Rc<Self>, widget: &gtk::Widget) {
-        widget.set_opacity(1.0);
-        let Some(let_go) = self.let_go.take() else {
-            return;
-        };
-        if let Some(landing) = self.landing.take() {
-            landing.along.stop();
-        }
-        let along = laid_out_anew(&self.row, widget);
-        self.landing.replace(Some(Landing {
-            widget: widget.clone(),
-            let_go,
-            from: Cell::new(None),
-            along: along.clone(),
-        }));
-        let weak = Rc::downgrade(self);
-        shift(&along, true, move || {
-            if let Some(dock) = weak.upgrade() {
-                dock.landing.take();
-            }
-        });
-    }
-
-    pub(super) fn landing_offset(&self, slot: &Slot, y: f64) -> (f64, f64) {
-        let landing = self.landing.borrow();
-        let Some(landing) = landing
-            .as_ref()
-            .filter(|landing| landing.widget == slot.widget)
-        else {
-            return (0.0, 0.0);
-        };
-        let (x, y) = landing.from.get().unwrap_or_else(|| {
-            let (width, height) = (
-                f64::from(slot.width) * slot.scale,
-                f64::from(slot.height) * slot.scale,
-            );
-            let from = (
-                landing.let_go.0 - (slot.x + width / 2.0),
-                landing.let_go.1 - (y + height / 2.0),
-            );
-            landing.from.set(Some(from));
-            from
-        });
-        let left = 1.0 - landing.along.value();
-        (x * left, y * left)
     }
 }
 
-fn shift(shown: &Sprung, up: bool, done: impl FnOnce() + 'static) {
-    shown.to(
-        if up { 1.0 } else { 0.0 },
-        motion::travelling(Spring::SWIFT),
-        done,
-    );
+fn placed_as(item: &Item) -> &str {
+    match item.kind {
+        Kind::Launcher => "show-apps",
+        Kind::Trash => "trash",
+        Kind::App => "apps",
+        Kind::Minimized => "minimized",
+        Kind::Stack => "folders",
+        Kind::Device => "drives",
+        Kind::Line => item.key.strip_prefix(super::LINE_KEY).unwrap_or_default(),
+        Kind::Program | Kind::Applet => item
+            .key
+            .split_once(':')
+            .map_or("", |(_, instance)| instance),
+    }
 }
 
-fn names_no_app(drop: Option<gdk::Drop>) -> bool {
-    drop.and_then(|drop| drop.drag())
-        .and_then(|drag| drag.content().value(String::static_type()).ok())
-        .and_then(|value| value.get::<String>().ok())
-        .is_some_and(|key| gio_unix::DesktopAppInfo::new(&key).is_none())
+pub(super) fn carried(apps: bool, carry: &Carry) -> Option<Message> {
+    let app = match &carry.carried {
+        Carried::Files => false,
+        // Text that is no installed app's id, as a folder of the app grid,
+        // is not pinned, nor anything without the apps there.
+        Carried::Text(Some(key)) => {
+            if gio_unix::DesktopAppInfo::new(key).is_none() || !apps {
+                return None;
+            }
+            true
+        }
+        Carried::Text(None) => apps,
+    };
+    Some(match &carry.phase {
+        CarryPhase::Over => Message::CarriedOver(app, carry.x),
+        CarryPhase::Left => Message::CarriedOff,
+        CarryPhase::Dropped(dropped) => Message::Dropped(dropped.clone(), carry.x, carry.y),
+    })
 }

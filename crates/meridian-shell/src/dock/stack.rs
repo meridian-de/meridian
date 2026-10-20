@@ -2,59 +2,87 @@
 //! corner, and a click shows the newest things in a grid to open or drag
 //! out. It is read away from the dock, again soon after it changes.
 
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{rc::Rc, time::Duration};
 
-use adw::prelude::*;
-use gtk::gdk;
-use meridian_glass::{Corners, Tier};
+use gio::prelude::*;
 use meridian_i18n::gettext;
+use meridian_toolkit::{
+    Align, Axis, HEADING_FONT, SMALL_FONT, Sides, Timer, View, column, grid, label, menu_card,
+    overlay, scroll,
+    style::{DIM, Style},
+};
 
 use super::{
-    Dock, STACK_KEY,
-    items::{BADGE_SIZE, Item, Kind},
+    Message, Row, STACK_KEY,
+    items::{Face, Item},
+    menus::Choice,
 };
-use crate::{apps::open_uri, menu};
+use crate::apps;
 
-const SHOWN_FILES: usize = 24;
-const REREAD_MSEC: u64 = 300;
-const FILE_ICON_SIZE: i32 = 48;
-const GRID_HEIGHT: i32 = 360;
+pub(super) const SHOWN_FILES: usize = 24;
+const REREAD: Duration = Duration::from_millis(300);
+/// A folder's grid: its columns at most, how tall before it scrolls, and
+/// around its title and around what it says while the folder is empty.
+const GRID_COLUMNS: usize = 4;
+const GRID_HEIGHT: f32 = 360.0;
+const TITLE_MARGIN: Sides = Sides {
+    top: 0.0,
+    right: 4.0,
+    bottom: 8.0,
+    left: 4.0,
+};
+const EMPTY_MARGIN: f32 = 12.0;
+const FILE_ICON: f32 = 48.0;
+const NAME_WIDTH: f32 = 70.0;
+const CELL_PADDING: f32 = 6.0;
+const CELL_SPACING: f32 = 4.0;
+const CELL_RADIUS: f32 = 10.0;
+const OPEN_BUTTON: f32 = 34.0;
+const OPEN_ABOVE: f32 = 8.0;
 const ATTRIBUTES: &str = "standard::name,standard::display-name,standard::icon,\
     standard::is-hidden,standard::is-backup,time::modified,thumbnail::path";
 
-/// The folder's own icon and name, and what is newest in it, as last read.
 #[derive(Default)]
-pub struct Read {
+pub(super) struct Read {
     pub icon: Option<gio::Icon>,
     pub name: Option<String>,
     pub newest: Vec<gio::FileInfo>,
 }
 
-pub struct Folder {
+pub(super) struct Folder {
     pub file: gio::File,
-    monitor: RefCell<Option<gio::FileMonitor>>,
-    reread: RefCell<Option<glib::SourceId>>,
-    reading: RefCell<Option<glib::JoinHandle<()>>>,
-    pub read: RefCell<Read>,
+    monitor: Option<gio::FileMonitor>,
+    reread: Option<Timer>,
+    reading: Option<glib::JoinHandle<()>>,
+    pub read: Rc<Read>,
 }
 
 impl Folder {
-    pub fn new(uri: &str) -> Self {
-        Self {
-            file: gio::File::for_uri(uri),
-            monitor: RefCell::default(),
-            reread: RefCell::default(),
-            reading: RefCell::default(),
-            read: RefCell::default(),
-        }
+    pub(super) fn shown(&self) -> (Face, String, Option<Face>) {
+        let read = &self.read;
+        let face = read
+            .icon
+            .clone()
+            .map_or_else(|| Face::Named("folder".to_owned()), Face::Icon);
+        let name = read.name.clone().unwrap_or_else(|| {
+            self.file
+                .basename()
+                .map(|name| name.display().to_string())
+                .unwrap_or_default()
+        });
+        let badge = read
+            .newest
+            .first()
+            .and_then(gio::FileInfo::icon)
+            .map(Face::Icon);
+        (face, name, badge)
     }
+}
 
-    pub fn forget(&self) {
+impl Drop for Folder {
+    fn drop(&mut self) {
         if let Some(monitor) = self.monitor.take() {
             monitor.cancel();
-        }
-        if let Some(source) = self.reread.take() {
-            source.remove();
         }
         if let Some(reading) = self.reading.take() {
             reading.abort();
@@ -98,185 +126,163 @@ async fn read(folder: gio::File, count: usize) -> Read {
     }
 }
 
-impl Dock {
-    pub(super) fn follow_folder(self: &Rc<Self>, item: &Rc<Item>, folder: &Folder) {
-        let monitor = folder
-            .file
+impl Row {
+    pub(super) fn folder_uris(&self) -> Vec<String> {
+        let Some(settings) = &self.settings else {
+            return Vec::new();
+        };
+        let mut uris: Vec<String> = Vec::new();
+        for uri in settings.strv("folders") {
+            if !uris.iter().any(|kept| kept == uri.as_str()) {
+                uris.push(uri.to_string());
+            }
+        }
+        if settings.boolean("show-downloads")
+            && let Some(downloads) = glib::user_special_dir(glib::UserDirectory::Downloads)
+            && let Ok(uri) = glib::filename_to_uri(&downloads, None)
+            && !uris.iter().any(|kept| kept == uri.as_str())
+        {
+            uris.push(uri.to_string());
+        }
+        uris
+    }
+
+    pub(super) fn watch_folder(&mut self, key: &str) {
+        let file = gio::File::for_uri(key.strip_prefix(STACK_KEY).unwrap_or(key));
+        let monitor = file
             .monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
             .ok();
         if let Some(monitor) = &monitor {
-            let (dock, weak_item) = (Rc::downgrade(self), Rc::downgrade(item));
+            let (sender, key) = (self.sender.clone(), key.to_owned());
             monitor.connect_changed(move |_, _, _, _| {
-                let (Some(dock), Some(item)) = (dock.upgrade(), weak_item.upgrade()) else {
-                    return;
-                };
-                let Some(folder) = &item.folder else {
-                    return;
-                };
-                if folder.reread.borrow().is_some() {
-                    return;
-                }
-                let (dock, weak_item) = (Rc::downgrade(&dock), Rc::downgrade(&item));
-                let source =
-                    glib::timeout_add_local_once(Duration::from_millis(REREAD_MSEC), move || {
-                        if let (Some(dock), Some(item)) = (dock.upgrade(), weak_item.upgrade()) {
-                            if let Some(folder) = &item.folder {
-                                folder.reread.replace(None);
-                            }
-                            dock.read_stack(&item);
-                        }
-                    });
-                folder.reread.replace(Some(source));
+                sender.send(Message::FolderChanged(key.clone()));
             });
         }
-        folder.monitor.replace(monitor);
-        self.read_stack(item);
+        self.folders.insert(
+            key.to_owned(),
+            Folder {
+                file,
+                monitor,
+                reread: None,
+                reading: None,
+                read: Rc::default(),
+            },
+        );
+        self.read_folder_now(key);
     }
 
-    fn read_stack(self: &Rc<Self>, item: &Rc<Item>) {
-        let Some(folder) = &item.folder else {
+    pub(super) fn folder_changed(&mut self, key: &str) {
+        let sender = self.sender.clone();
+        if let Some(folder) = self.folders.get_mut(key)
+            && folder.reread.is_none()
+        {
+            folder.reread = Some(sender.after(REREAD, Message::Reread(key.to_owned())));
+        }
+    }
+
+    pub(super) fn read_folder_now(&mut self, key: &str) {
+        let Some(folder) = self.folders.get_mut(key) else {
             return;
         };
+        folder.reread = None;
         if let Some(reading) = folder.reading.take() {
             reading.abort();
         }
-        let (dock, weak_item) = (Rc::downgrade(self), Rc::downgrade(item));
-        let file = folder.file.clone();
-        let reading = glib::spawn_future_local(async move {
+        let (sender, file, key) = (self.sender.clone(), folder.file.clone(), key.to_owned());
+        folder.reading = Some(glib::spawn_future_local(async move {
             let read = read(file, SHOWN_FILES).await;
-            let (Some(dock), Some(item)) = (dock.upgrade(), weak_item.upgrade()) else {
-                return;
-            };
-            if let Some(folder) = &item.folder {
-                folder.read.replace(read);
-                folder.reading.replace(None);
-            }
-            dock.show_stack(&item);
-        });
-        folder.reading.replace(Some(reading));
+            sender.send(Message::FolderRead(key, Rc::new(read)));
+        }));
     }
 
-    pub(super) fn reuse_stacks(
-        self: &Rc<Self>,
-        arrived: &mut Vec<Rc<Item>>,
-    ) -> (Vec<Rc<Item>>, Vec<Rc<Item>>) {
-        let mut shown = self.stacks.take();
-        let mut stacks = Vec::new();
-        for uri in self.stack_uris() {
-            let item = self.reuse(
-                &mut shown,
-                format!("{STACK_KEY}{uri}"),
-                Kind::Stack,
-                arrived,
-            );
-            self.show_stack(&item);
-            stacks.push(item);
-        }
-        (stacks, shown)
-    }
-
-    pub(super) fn show_stack(&self, item: &Item) {
-        let Some(folder) = &item.folder else {
+    pub(super) fn folder_read(&mut self, key: &str, read: Rc<Read>) {
+        let Some(folder) = self.folders.get_mut(key) else {
             return;
         };
-        let read = folder.read.borrow();
-        match &read.icon {
-            Some(icon) => item.image.set_from_gicon(icon),
-            None => item.image.set_icon_name(Some("folder")),
-        }
-        let size = self.image_size();
-        item.image.set_pixel_size(size);
-        let name = read.name.clone().unwrap_or_else(|| {
-            folder
-                .file
-                .basename()
-                .map(|name| name.display().to_string())
-                .unwrap_or_default()
-        });
-        item.set_name(&name);
-        if let Some(badge) = &item.badge {
-            let icon = read.newest.first().and_then(gio::FileInfo::icon);
-            badge.set_visible(icon.is_some());
-            if let Some(icon) = icon {
-                badge.set_from_gicon(&icon);
-                badge.set_pixel_size((f64::from(size) * BADGE_SIZE).round() as i32);
-            }
-        }
+        folder.reading = None;
+        folder.read = read;
+        self.refresh();
     }
 
-    pub(super) fn open_stack(self: &Rc<Self>, item: &Rc<Item>) {
-        let Some(folder) = &item.folder else {
-            return;
-        };
-        let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let title = gtk::Label::builder()
-            .label(item.label_text())
-            .css_classes(["dock-stack-title"])
-            .xalign(0.0)
-            .build();
-        column.append(&title);
-        let read = folder.read.borrow();
-        let mut cells = Vec::new();
-        if read.newest.is_empty() {
-            column.append(
-                &gtk::Label::builder()
-                    .label(gettext("Nothing here"))
-                    .css_classes(["dim-label"])
-                    .margin_top(12)
-                    .margin_bottom(12)
-                    .build(),
-            );
+    pub(super) fn open_grid(&mut self, key: &str) {
+        self.hovered = None;
+        self.menu = Some(key.to_owned());
+        self.grid_open = true;
+    }
+
+    pub(super) fn folder_grid(&self, style: &Style, item: &Item) -> Option<View<Message>> {
+        let folder = self.folders.get(&item.key)?;
+        let title = label(item.name.clone())
+            .font(HEADING_FONT)
+            .align(Align::Start, Align::Center)
+            .margin(TITLE_MARGIN);
+        let newest = &folder.read.newest;
+        let files = if newest.is_empty() {
+            label(gettext("Nothing here"))
+                .opacity(DIM)
+                .align(Align::Center, Align::Center)
+                .margin(Sides {
+                    top: EMPTY_MARGIN,
+                    bottom: EMPTY_MARGIN,
+                    ..Sides::default()
+                })
         } else {
-            let grid = gtk::FlowBox::builder()
-                .selection_mode(gtk::SelectionMode::None)
-                .homogeneous(true)
-                .min_children_per_line(read.newest.len().min(4) as u32)
-                .max_children_per_line(4)
-                .build();
-            for info in &read.newest {
-                let cell = file_cell(&folder.file.child(info.name()), info);
-                grid.append(&cell);
-                cells.push(cell);
-            }
-            column.append(
-                &gtk::ScrolledWindow::builder()
-                    .hscrollbar_policy(gtk::PolicyType::Never)
-                    .propagate_natural_height(true)
-                    .max_content_height(GRID_HEIGHT)
-                    .child(&grid)
-                    .build(),
-            );
-        }
-        drop(read);
-        let open = gtk::Button::builder()
-            .label(gettext("Open Folder"))
-            .css_classes(["flat", "dock-stack-open"])
-            .build();
-        let uri = folder.file.uri();
-        open.connect_clicked(move |open| {
-            open_uri(open, &uri);
-            close_popover(open);
+            let columns = newest.len().min(GRID_COLUMNS);
+            let cells = newest.iter().enumerate().map(|(at, info)| {
+                let uri = folder.file.child(info.name()).uri().to_string();
+                Self::file_cell(style, &item.key, uri, info).cell(at % columns, at / columns, 1, 1)
+            });
+            scroll(Axis::Down, grid(cells).homogeneous()).grows_to(GRID_HEIGHT)
+        };
+        let open = overlay([label(gettext("Open Folder"))
+            .font(HEADING_FONT)
+            .align(Align::Center, Align::Center)])
+        .least(0.0, OPEN_BUTTON)
+        .radius(OPEN_BUTTON / 2.0)
+        .control(style, true)
+        .on_press(Message::Chose(item.key.clone(), Choice::Open))
+        .margin(Sides {
+            top: OPEN_ABOVE,
+            ..Sides::default()
         });
-        column.append(&open);
-        let popover = gtk::Popover::builder()
-            .child(&column)
-            .css_classes(["dock-stack"])
-            .build();
-        self.show_popover(item, &popover);
-        let glass = &self.shell.glass;
-        glass.make(&open, Corners::Pill, Tier::Inset);
-        for cell in &cells {
-            glass.make_while(cell, Corners::Radius(10), meridian_glass::lit);
-        }
-        menu::glass_tooltips(glass, column.upcast_ref());
+        Some(menu_card(style, column([title, files, open])))
     }
 
-    pub(super) fn open_or_remove_stack(&self, key: &str, open: bool) {
+    fn file_cell(style: &Style, key: &str, uri: String, info: &gio::FileInfo) -> View<Message> {
+        let icon = info
+            .attribute_byte_string(gio::FILE_ATTRIBUTE_THUMBNAIL_PATH)
+            .map(|thumbnail| {
+                gio::FileIcon::new(&gio::File::for_path(thumbnail.as_str())).upcast::<gio::Icon>()
+            })
+            .or_else(|| info.icon());
+        let shown = move || {
+            icon.as_ref().map_or_else(
+                || meridian_toolkit::icon("text-x-generic", FILE_ICON),
+                |icon| apps::icon_view(icon, FILE_ICON),
+            )
+        };
+        let name = label(info.display_name().to_string())
+            .font(SMALL_FONT)
+            .ellipsize_in_middle()
+            .at_most(NAME_WIDTH)
+            .align(Align::Center, Align::Center)
+            .least(NAME_WIDTH, 0.0);
+        overlay([column([shown().align(Align::Center, Align::Center), name])
+            .spacing(CELL_SPACING)
+            .margin(Sides::all(CELL_PADDING))])
+        .radius(CELL_RADIUS)
+        .item_control(style, true)
+        .on_press(Message::Chose(
+            key.to_owned(),
+            Choice::OpenFile(uri.clone()),
+        ))
+        .carries_files(vec![uri.clone()], move |_| shown())
+        .on_drag(|drag| Message::FileDragged(drag.phase))
+        .key(uri)
+    }
+
+    pub(super) fn remove_folder(&self, key: &str) {
         let uri = key.strip_prefix(STACK_KEY).unwrap_or(key);
-        if open {
-            open_uri(&self.window, uri);
-            return;
-        }
         let Some(settings) = &self.settings else {
             return;
         };
@@ -294,62 +300,21 @@ impl Dock {
         let kept: Vec<&str> = kept.iter().map(String::as_str).collect();
         let _ = settings.set_strv("folders", kept);
     }
-}
 
-fn file_cell(file: &gio::File, info: &gio::FileInfo) -> gtk::Button {
-    let image = gtk::Image::builder().pixel_size(FILE_ICON_SIZE).build();
-    if let Some(thumbnail) = info.attribute_byte_string(gio::FILE_ATTRIBUTE_THUMBNAIL_PATH) {
-        image.set_from_gicon(&gio::FileIcon::new(&gio::File::for_path(
-            thumbnail.as_str(),
-        )));
-    } else if let Some(icon) = info.icon() {
-        image.set_from_gicon(&icon);
-    }
-    let name = info.display_name();
-    let label = gtk::Label::builder()
-        .label(name.as_str())
-        .ellipsize(gtk::pango::EllipsizeMode::Middle)
-        .width_chars(10)
-        .max_width_chars(10)
-        .css_classes(["caption"])
-        .build();
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    content.append(&image);
-    content.append(&label);
-    let cell = gtk::Button::builder()
-        .child(&content)
-        .tooltip_text(name.as_str())
-        .css_classes(["dock-stack-file"])
-        .build();
-    let uri = file.uri();
-    cell.connect_clicked(move |cell| {
-        open_uri(cell, &uri);
-        close_popover(cell);
-    });
-    let drag = gtk::DragSource::builder()
-        .actions(gdk::DragAction::COPY | gdk::DragAction::MOVE)
-        .build();
-    let file = file.clone();
-    drag.connect_prepare(move |_, _, _| {
-        Some(gdk::ContentProvider::for_value(
-            &gdk::FileList::from_array(std::slice::from_ref(&file)).to_value(),
-        ))
-    });
-    // Out of the way of where it goes, the dock itself too.
-    drag.connect_drag_begin(|drag, _| {
-        if let Some(cell) = drag.widget() {
-            close_popover(&cell);
+    pub(super) fn add_folder(&self, folder: &gio::File) {
+        let Some(settings) = &self.settings else {
+            return;
+        };
+        let uri = folder.uri();
+        let mut folders: Vec<String> = settings
+            .strv("folders")
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        if !folders.iter().any(|kept| *kept == uri) {
+            folders.push(uri.to_string());
+            let folders: Vec<&str> = folders.iter().map(String::as_str).collect();
+            let _ = settings.set_strv("folders", folders);
         }
-    });
-    cell.add_controller(drag);
-    cell
-}
-
-fn close_popover(widget: &impl IsA<gtk::Widget>) {
-    if let Some(popover) = widget
-        .ancestor(gtk::Popover::static_type())
-        .and_downcast::<gtk::Popover>()
-    {
-        popover.popdown();
     }
 }

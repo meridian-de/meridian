@@ -194,12 +194,9 @@ impl AppGrid {
         self.shown_listener.replace(Some(Box::new(listener)));
     }
 
-    /// Opens it on `monitor`, or closes it.
-    pub fn toggle(&self, monitor: Option<&gdk::Monitor>) {
-        let connector = monitor
-            .and_then(gdk::Monitor::connector)
-            .map(|connector| connector.to_string());
-        self.app.sender().send(Message::Toggle(connector));
+    /// Opens it on the display named `output`, or closes it.
+    pub fn toggle(&self, output: Option<String>) {
+        self.app.sender().send(Message::Toggle(output));
     }
 
     pub fn close(&self) {

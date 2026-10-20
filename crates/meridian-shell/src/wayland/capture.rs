@@ -11,10 +11,7 @@ use meridian_capture::{Buffer, CaptureError, Constraints, Picture};
 use wayland_client::{
     Connection, Dispatch, QueueHandle, WEnum, delegate_noop,
     globals::GlobalList,
-    protocol::{
-        wl_output::{Transform, WlOutput},
-        wl_shm::WlShm,
-    },
+    protocol::{wl_output::Transform, wl_shm::WlShm},
 };
 use wayland_protocols::{
     ext::{
@@ -89,21 +86,23 @@ impl Progress {
 }
 
 impl Wayland {
-    /// A picture of what `output` shows now, with the pointer when
-    /// `pointer`; none when the compositor gives no pictures of outputs.
+    /// A picture of what the display plugged in at `connector` shows now,
+    /// with the pointer when `pointer`; none when the compositor gives no
+    /// pictures of outputs, or has no such display.
     pub fn picture_output(
         &self,
-        output: &WlOutput,
+        connector: &str,
         pointer: bool,
     ) -> Option<impl Future<Output = Result<Picture, CaptureError>> + use<>> {
         let capture = self.capture.as_ref()?;
+        let output = self.display.output(connector)?;
         let handle = self.state.borrow().handle.clone();
         let copying = Arc::new(Copying {
             dmabuf: capture.dmabuf.clone(),
             shm: capture.shm.clone(),
             progress: Mutex::default(),
         });
-        let source = capture.sources.create_source(output, &handle, ());
+        let source = capture.sources.create_source(&output, &handle, ());
         let options = if pointer {
             Options::PaintCursors
         } else {

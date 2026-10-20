@@ -1235,7 +1235,7 @@ fn display(screenshots: &Rc<Screenshots>, monitor: gdk::Monitor, frozen: Frozen)
     let area = monitor.geometry();
     let room = (
         top_bar_height(&screenshots.application, &monitor),
-        dock_top(&screenshots.application, &monitor).unwrap_or(area.height()),
+        screenshots.dock_top(&monitor).unwrap_or(area.height()),
     );
     Display {
         room,
@@ -1506,23 +1506,6 @@ fn point_of(at: (f64, f64)) -> (f32, f32) {
 
 fn top_bar_height(application: &adw::Application, monitor: &gdk::Monitor) -> i32 {
     shell_window(application, "panel", monitor).map_or(0, |window| window.height())
-}
-
-fn dock_top(application: &adw::Application, monitor: &gdk::Monitor) -> Option<i32> {
-    let window = shell_window(application, "dock", monitor)?;
-    let mut within = vec![window.clone().upcast::<gtk::Widget>()];
-    let plate = std::iter::from_fn(|| {
-        let widget = within.pop()?;
-        within.extend(std::iter::successors(widget.first_child(), |child| {
-            child.next_sibling()
-        }));
-        Some(widget)
-    })
-    .find(|widget| widget.has_css_class("dock-plate"))?;
-    let bounds = plate.compute_bounds(&window)?;
-    let height = monitor.geometry().height();
-    let top = height - window.height() + bounds.y() as i32;
-    (top < height).then_some(top)
 }
 
 fn shell_window(

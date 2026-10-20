@@ -21,7 +21,7 @@ use std::{
 
 use adw::prelude::*;
 use gtk::{gdk, graphene, gsk};
-use wayland_client::protocol::wl_output::{Transform, WlOutput};
+use wayland_client::protocol::wl_output::Transform;
 
 pub use self::recording::Following;
 use self::{
@@ -91,11 +91,25 @@ pub struct Screenshots {
     starting_recording: Cell<bool>,
     recording_followers: RefCell<Vec<(u64, Follower)>>,
     next_follower: Cell<u64>,
+    dock_reach: RefCell<Option<(String, i32)>>,
 }
 
 type Follower = Rc<dyn Fn(bool)>;
 
 impl Screenshots {
+    /// The dock's plate shows `reach` up from the bottom of the display
+    /// named in it, or not at all.
+    pub fn dock_shows(&self, reach: Option<(String, i32)>) {
+        self.dock_reach.replace(reach);
+    }
+
+    fn dock_top(&self, monitor: &gdk::Monitor) -> Option<i32> {
+        let connector = monitor.connector()?;
+        let reach = self.dock_reach.borrow();
+        let (on, reach) = reach.as_ref()?;
+        (*on == connector).then(|| monitor.geometry().height() - reach)
+    }
+
     pub fn new(
         wayland: &Rc<Wayland>,
         glass: &Rc<Glass>,
@@ -116,6 +130,7 @@ impl Screenshots {
             starting_recording: Cell::new(false),
             recording_followers: RefCell::default(),
             next_follower: Cell::new(0),
+            dock_reach: RefCell::default(),
         });
         let action = gio::SimpleAction::new(ACTION, None);
         let weak = Rc::downgrade(&screenshots);
@@ -163,13 +178,7 @@ impl Screenshots {
                     return;
                 }
             };
-            let picture = match wl_output(&connector) {
-                Ok((_, output)) => wayland.picture_output(&output, true),
-                Err(error) => {
-                    tracing::warn!("no recording: {error}");
-                    return;
-                }
-            };
+            let picture = wayland.picture_output(&connector, true);
             let thumbnail = match picture {
                 Some(picture) => picture.await.ok().map(upright).and_then(|picture| {
                     let whole = graphene::Rect::new(
@@ -632,8 +641,6 @@ enum ShotError {
     Ask(#[from] session::AskError),
     #[error(transparent)]
     Picture(#[from] CaptureError),
-    #[error("no display {0}")]
-    NoDisplay(String),
     #[error("the display has no output")]
     NoOutput,
     #[error("the compositor gives no pictures of displays")]
@@ -689,11 +696,8 @@ async fn freeze(
 }
 
 async fn freeze_one(wayland: &Wayland, monitor: &gdk::Monitor) -> Result<Frozen, ShotError> {
-    let output = monitor
-        .downcast_ref::<gdk_wayland::WaylandMonitor>()
-        .and_then(gdk_wayland::WaylandMonitor::wl_output)
-        .ok_or(ShotError::NoOutput)?;
-    let [bare, pointed] = [false, true].map(|pointer| wayland.picture_output(&output, pointer));
+    let connector = monitor.connector().ok_or(ShotError::NoOutput)?;
+    let [bare, pointed] = [false, true].map(|pointer| wayland.picture_output(&connector, pointer));
     let (Some(bare), Some(pointed)) = (bare, pointed) else {
         return Err(ShotError::NoPictures);
     };
@@ -702,20 +706,6 @@ async fn freeze_one(wayland: &Wayland, monitor: &gdk::Monitor) -> Result<Frozen,
         bare: upright(bare?),
         pointed: upright(pointed?),
     })
-}
-
-fn wl_output(connector: &str) -> Result<(gdk::Monitor, WlOutput), ShotError> {
-    let monitor = gdk::Display::default()
-        .map(|display| display.monitors())
-        .iter()
-        .flat_map(|monitors| monitors.iter::<gdk::Monitor>().flatten())
-        .find(|monitor| monitor.connector().as_deref() == Some(connector))
-        .ok_or_else(|| ShotError::NoDisplay(connector.to_owned()))?;
-    let output = monitor
-        .downcast_ref::<gdk_wayland::WaylandMonitor>()
-        .and_then(gdk_wayland::WaylandMonitor::wl_output)
-        .ok_or(ShotError::NoOutput)?;
-    Ok((monitor, output))
 }
 
 fn upright(picture: Picture) -> gdk::Texture {
@@ -777,9 +767,8 @@ fn thumbnail(picture: &gdk::Texture, cut: graphene::Rect) -> Option<glib::Varian
 
 async fn picture_display(wayland: &Wayland, pointer: bool) -> Result<gdk::Texture, ShotError> {
     let connector = session::pointer_output().await?;
-    let output = wl_output(&connector)?.1;
     let picture = wayland
-        .picture_output(&output, pointer)
+        .picture_output(&connector, pointer)
         .ok_or(ShotError::NoPictures)?;
     Ok(upright(picture.await?))
 }

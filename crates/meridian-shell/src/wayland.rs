@@ -1,36 +1,32 @@
-//! The shell's part of GTK's own connection to the compositor: every window
-//! in the session, where it is and the icon it set, the workspaces, pictures
-//! of GTK's displays, the clipboard, and the idle inhibitors that go on the
-//! shell's own surfaces, which is why it has to be GTK's
-//! connection and not one of its own.
+//! The shell's part of the toolkit's connection to the compositor: every
+//! window in the session, where it is and the icon it set, the workspaces,
+//! pictures of displays, the clipboard, and the idle inhibitor that goes on
+//! a surface the shell always shows, which is why it has to be the
+//! toolkit's connection and not one of its own.
 //!
-//! What the compositor sends for this module goes to a queue of its own. GDK
-//! and Mesa read the socket too, and whichever of them reads also takes this
-//! queue's events off it, so a thread takes part in every read the way
-//! libwayland lets several readers share one socket, and moves them on to the
-//! queue, which wakes the main loop to dispatch them.
+//! What the compositor sends for this module goes to a queue of its own. The
+//! toolkit reads the socket too, and whichever reads also takes this queue's
+//! events off it, so a thread takes part in every read the way libwayland
+//! lets several readers share one socket, and moves them on to the queue,
+//! which wakes the main loop to dispatch them.
 
 mod capture;
 mod clipboard;
 mod typing;
 
-use gtk::gdk;
 use std::{
     cell::RefCell,
     future::Future,
-    os::{
-        fd::{AsRawFd, OwnedFd},
-        unix::fs::FileExt,
-    },
+    os::{fd::OwnedFd, unix::fs::FileExt},
     rc::{Rc, Weak},
     sync::{Arc, Mutex},
     task::{Poll, Waker},
     thread,
 };
 
-use gdk_wayland::prelude::*;
+use meridian_toolkit::{Dmabuf, Image};
 use wayland_client::{
-    Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
+    Connection, Dispatch, EventQueue, QueueHandle, WEnum,
     backend::WaylandError,
     delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
@@ -125,12 +121,13 @@ pub struct Window {
     /// Its identifier in ext-foreign-toplevel-list, to record it by.
     pub identifier: Option<String>,
     /// The icon it set for itself: a name from the icon theme, an image,
-    /// both or neither.
+    /// both or neither; the image's pixels too, for what GTK draws.
     pub icon_name: Option<String>,
-    pub icon_image: Option<gdk::Texture>,
+    pub icon_image: Option<Image>,
+    pub icon_pixels: Option<Rc<Pixels>>,
     /// How it looked when it was last minimized, or how it looks now when
     /// the compositor keeps minimized windows drawing.
-    pub preview: Option<gdk::Texture>,
+    pub preview: Option<Image>,
     /// Asked to be raised without input from the user, and waits to be
     /// focused.
     pub attention: bool,
@@ -144,9 +141,24 @@ struct Toplevel {
     frame_watch: Option<MeridianWindowBoxV1>,
     icon_watch: Option<MeridianWindowIconV1>,
     pending_icon_name: Option<String>,
-    pending_icon_image: Option<gdk::Texture>,
+    pending_icon_image: Option<(Image, Rc<Pixels>)>,
     picture_buffers: Vec<(u32, Arc<PictureBuffer>)>,
     complete: bool,
+}
+
+/// Pixels in `wl_shm`'s ARGB8888, little-endian and premultiplied,
+/// `stride` bytes a row.
+pub struct Pixels {
+    pub width: u32,
+    pub height: u32,
+    pub stride: u32,
+    pub bytes: Vec<u8>,
+}
+
+impl std::fmt::Debug for Pixels {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "Pixels({}x{})", self.width, self.height)
+    }
 }
 
 struct PictureBuffer {
@@ -203,6 +215,7 @@ struct Changes {
 
 struct State {
     handle: QueueHandle<State>,
+    display: meridian_toolkit::Display,
     boxes: Option<MeridianWindowBoxesV1>,
     icons: Option<MeridianWindowIconsV1>,
     toplevels: Vec<Toplevel>,
@@ -216,15 +229,24 @@ struct State {
 
 type Listener = Rc<dyn Fn(Change)>;
 
+#[derive(Default)]
+struct Awake {
+    surface: Option<WlSurface>,
+    wanted: bool,
+    inhibitor: Option<ZwpIdleInhibitorV1>,
+}
+
 /// What [`Wayland::connect_changed`] gives to stop listening with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ListenerId(u64);
 
 pub struct Wayland {
     connection: Connection,
+    display: meridian_toolkit::Display,
     queue: RefCell<EventQueue<State>>,
     state: RefCell<State>,
     seat: Option<WlSeat>,
+    awake: RefCell<Awake>,
     manager: Option<ZwlrForeignToplevelManagerV1>,
     workspace_manager: Option<ExtWorkspaceManagerV1>,
     idle_inhibit: Option<ZwpIdleInhibitManagerV1>,
@@ -236,12 +258,10 @@ pub struct Wayland {
 }
 
 impl Wayland {
-    /// Binds what the shell uses of the compositor on GTK's connection to
-    /// `display`; none when it is not a Wayland display.
-    pub fn new(display: &gdk::Display) -> Option<Rc<Self>> {
-        let display = display.downcast_ref::<gdk_wayland::WaylandDisplay>()?;
-        let backend = display.wl_display()?.backend().upgrade()?;
-        let connection = Connection::from_backend(backend);
+    /// Binds what the shell uses of the compositor on the connection of
+    /// `display`; none when its globals cannot be listed.
+    pub fn new(display: &meridian_toolkit::Display) -> Option<Rc<Self>> {
+        let connection = display.connection().clone();
         let (globals, queue) = registry_queue_init::<State>(&connection)
             .inspect_err(|error| {
                 tracing::warn!("cannot list the compositor's globals: {error}");
@@ -250,6 +270,7 @@ impl Wayland {
         let handle = queue.handle();
         let state = State {
             handle: handle.clone(),
+            display: display.clone(),
             boxes: globals.bind(&handle, 1..=4, ()).ok(),
             icons: globals.bind(&handle, 1..=4, ()).ok(),
             toplevels: Vec::new(),
@@ -260,11 +281,10 @@ impl Wayland {
             copied: None,
             changes: Changes::default(),
         };
-        let seat = display
-            .default_seat()
-            .and_downcast::<gdk_wayland::WaylandSeat>()
-            .and_then(|seat| seat.wl_seat());
+        let seat = display.seat();
         let wayland = Rc::new(Self {
+            display: display.clone(),
+            awake: RefCell::default(),
             manager: globals.bind(&handle, 1..=3, ()).ok(),
             workspace_manager: globals.bind(&handle, 1..=1, ()).ok(),
             idle_inhibit: globals.bind(&handle, 1..=1, ()).ok(),
@@ -368,14 +388,19 @@ impl Wayland {
         self.flush();
     }
 
-    /// The workspaces of the display `output` is, in their order; of the
-    /// first display while it is not known.
-    pub fn workspaces_on(&self, output: Option<&WlOutput>) -> Vec<Workspace> {
+    /// The workspaces of the display plugged in at `connector`, in their
+    /// order; of the first display while it is not known.
+    pub fn workspaces_on(&self, connector: Option<&str>) -> Vec<Workspace> {
+        let output = connector.and_then(|connector| self.display.output(connector));
         let state = self.state.borrow();
         let group = state
             .groups
             .iter()
-            .find(|(_, outputs)| output.is_some_and(|output| outputs.contains(output)))
+            .find(|(_, outputs)| {
+                output
+                    .as_ref()
+                    .is_some_and(|output| outputs.contains(output))
+            })
             .or_else(|| state.groups.first())
             .map(|(group, _)| group);
         let mut workspaces: Vec<Workspace> = state
@@ -396,14 +421,46 @@ impl Wayland {
         }
     }
 
-    /// Keeps the session from going idle while `surface` is shown.
-    pub fn inhibit_idle(&self, surface: &WlSurface) -> Option<ZwpIdleInhibitorV1> {
-        let inhibitor =
-            self.idle_inhibit
-                .as_ref()?
-                .create_inhibitor(surface, &self.state.borrow().handle, ());
+    /// Keeps the session from going idle while `awake`, through an idle
+    /// inhibitor on the surface the shell always shows.
+    pub fn keep_awake(&self, awake: bool) {
+        self.awake.borrow_mut().wanted = awake;
+        self.inhibit_idle();
+    }
+
+    /// Takes `surface` as the one the shell always shows, while it is
+    /// shown, for the idle inhibitor to go on.
+    pub fn always_shows(&self, surface: Option<WlSurface>) {
+        let mut awake = self.awake.borrow_mut();
+        if awake.surface == surface {
+            return;
+        }
+        awake.surface = surface;
+        if let Some(inhibitor) = awake.inhibitor.take() {
+            inhibitor.destroy();
+        }
+        drop(awake);
+        self.inhibit_idle();
+    }
+
+    /// Has an inhibitor on the surface always shown while it is wanted,
+    /// and none otherwise.
+    fn inhibit_idle(&self) {
+        let mut awake = self.awake.borrow_mut();
+        match (&awake.surface, awake.wanted, &self.idle_inhibit) {
+            (Some(surface), true, Some(manager)) if awake.inhibitor.is_none() => {
+                let handle = self.state.borrow().handle.clone();
+                awake.inhibitor = Some(manager.create_inhibitor(surface, &handle, ()));
+            }
+            (_, false, _) => {
+                if let Some(inhibitor) = awake.inhibitor.take() {
+                    inhibitor.destroy();
+                }
+            }
+            _ => {}
+        }
+        drop(awake);
         self.flush();
-        Some(inhibitor)
     }
 
     pub fn can_inhibit_idle(&self) -> bool {
@@ -507,6 +564,9 @@ fn dispatch_as_events_come(wayland: &Rc<Wayland>) {
             let mut state = wayland.state.borrow_mut();
             queue.poll_dispatch_pending(context, &mut state)
         };
+        // What the handlers asked for in answer goes out at once: nothing
+        // else on the connection may write for a while.
+        wayland.flush();
         wayland.announce();
         match polled {
             Poll::Ready(Err(error)) => {
@@ -518,50 +578,49 @@ fn dispatch_as_events_come(wayland: &Rc<Wayland>) {
     }));
 }
 
-#[expect(unsafe_code, reason = "GDK takes the dmabuf by file descriptor")]
-fn live_texture(
-    buffer: Arc<PictureBuffer>,
+fn live_image(
+    display: &meridian_toolkit::Display,
+    buffer: &Arc<PictureBuffer>,
     release: impl FnOnce() + Send + 'static,
-) -> Option<gdk::Texture> {
-    let display = gdk::Display::default()?;
-    let builder = gdk::DmabufTextureBuilder::new()
-        .set_display(&display)
-        .set_width(u32::try_from(buffer.width).ok()?)
-        .set_height(u32::try_from(buffer.height).ok()?)
-        .set_fourcc(buffer.fourcc)
-        .set_modifier(buffer.modifier)
-        .set_n_planes(1)
-        .set_offset(0, buffer.offset)
-        .set_stride(0, buffer.stride);
-    // SAFETY: the descriptor stays open until GDK is done with the texture,
-    // which the release function below holds it for.
-    let builder = unsafe { builder.set_fd(0, buffer.fd.as_raw_fd()) };
-    // SAFETY: GDK calls this once it no longer reads the descriptor, which
-    // is closed only then.
-    unsafe {
-        builder.build_with_release_func(move || {
-            release();
-            drop(buffer);
-        })
-    }
-    .inspect_err(|error| {
-        tracing::warn!("cannot show a live picture: {error}");
+) -> Option<Image> {
+    let plane = Dmabuf {
+        fd: std::os::fd::AsFd::as_fd(&buffer.fd),
+        width: u32::try_from(buffer.width).ok()?,
+        height: u32::try_from(buffer.height).ok()?,
+        fourcc: buffer.fourcc,
+        modifier: buffer.modifier,
+        stride: buffer.stride,
+        offset: buffer.offset,
+    };
+    let kept = Arc::clone(buffer);
+    display.image_from_dmabuf(plane, move || {
+        release();
+        drop(kept);
     })
-    .ok()
 }
 
-fn read_texture(fd: OwnedFd, width: u32, height: u32, stride: u32) -> Option<gdk::Texture> {
+fn read_pixels(fd: OwnedFd, width: u32, height: u32, stride: u32) -> Option<Pixels> {
     let file = std::fs::File::from(fd);
-    let mut pixels = vec![0; stride as usize * height as usize];
-    file.read_exact_at(&mut pixels, 0).ok()?;
-    let texture = gdk::MemoryTexture::new(
-        i32::try_from(width).ok()?,
-        i32::try_from(height).ok()?,
-        gdk::MemoryFormat::B8g8r8a8Premultiplied,
-        &glib::Bytes::from_owned(pixels),
-        stride as usize,
-    );
-    Some(texture.upcast())
+    let mut bytes = vec![0; stride as usize * height as usize];
+    file.read_exact_at(&mut bytes, 0).ok()?;
+    Some(Pixels {
+        width,
+        height,
+        stride,
+        bytes,
+    })
+}
+
+fn read_image(
+    display: &meridian_toolkit::Display,
+    fd: OwnedFd,
+    width: u32,
+    height: u32,
+    stride: u32,
+) -> Option<(Image, Pixels)> {
+    let pixels = read_pixels(fd, width, height, stride)?;
+    let image = display.image_from_pixels(width, height, stride, &pixels.bytes)?;
+    Some((image, pixels))
 }
 
 impl State {
@@ -597,6 +656,7 @@ impl State {
                 identifier: None,
                 icon_name: None,
                 icon_image: None,
+                icon_pixels: None,
                 preview: None,
                 attention: false,
                 parent: None,
@@ -786,6 +846,7 @@ impl Dispatch<MeridianWindowIconV1, u32> for State {
         connection: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        let display = state.display.clone();
         let Some(toplevel) = state.by_id(*id) else {
             return;
         };
@@ -801,7 +862,8 @@ impl Dispatch<MeridianWindowIconV1, u32> for State {
                 height,
                 stride,
             } => {
-                toplevel.pending_icon_image = read_texture(fd, width, height, stride);
+                toplevel.pending_icon_image = read_image(&display, fd, width, height, stride)
+                    .map(|(image, pixels)| (image, Rc::new(pixels)));
                 false
             }
             meridian_window_icon_v1::Event::Preview {
@@ -810,7 +872,8 @@ impl Dispatch<MeridianWindowIconV1, u32> for State {
                 height,
                 stride,
             } => {
-                toplevel.window.preview = read_texture(fd, width, height, stride);
+                toplevel.window.preview =
+                    read_image(&display, fd, width, height, stride).map(|(image, _)| image);
                 state.changes.pictures |= complete;
                 false
             }
@@ -858,8 +921,8 @@ impl Dispatch<MeridianWindowIconV1, u32> for State {
                     watch.release(index);
                     let _ = connection.flush();
                 };
-                if let Some(texture) = live_texture(Arc::clone(buffer), release) {
-                    toplevel.window.preview = Some(texture);
+                if let Some(image) = live_image(&display, buffer, release) {
+                    toplevel.window.preview = Some(image);
                     state.changes.pictures |= complete;
                 }
                 false
@@ -870,7 +933,9 @@ impl Dispatch<MeridianWindowIconV1, u32> for State {
             }
             meridian_window_icon_v1::Event::Done => {
                 toplevel.window.icon_name = toplevel.pending_icon_name.take();
-                toplevel.window.icon_image = toplevel.pending_icon_image.take();
+                let (image, pixels) = toplevel.pending_icon_image.take().unzip();
+                toplevel.window.icon_image = image;
+                toplevel.window.icon_pixels = pixels;
                 toplevel.complete
             }
         };

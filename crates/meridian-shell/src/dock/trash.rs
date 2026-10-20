@@ -3,11 +3,11 @@
 
 use std::{path::PathBuf, rc::Rc};
 
-use adw::prelude::*;
-use gtk::{gdk, graphene};
+use gio::prelude::*;
 use meridian_i18n::gettext;
+use meridian_toolkit::Sender;
 
-use super::{Dock, items::Item};
+use super::Message;
 use crate::{
     Shell,
     question::{Answer, Question, Typed},
@@ -35,75 +35,27 @@ fn delete_inside(directory: &std::path::Path) {
     }
 }
 
-impl Dock {
-    pub(super) fn watch_trash(self: &Rc<Self>, trash: &Rc<Item>) {
-        let monitor = gio::File::for_path(trash_directory("files"))
-            .monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
-            .ok();
-        if let Some(monitor) = &monitor {
-            let dock = Rc::downgrade(self);
-            monitor.connect_changed(move |_, _, _, _| {
-                if let Some(dock) = dock.upgrade() {
-                    dock.show_trash();
-                }
-            });
-        }
-        self.trash_monitor.replace(monitor);
+pub(super) fn watch(sender: &Sender<Message>) -> Option<gio::FileMonitor> {
+    let monitor = gio::File::for_path(trash_directory("files"))
+        .monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+        .ok()?;
+    let sender = sender.clone();
+    monitor.connect_changed(move |_, _, _, _| sender.send(Message::TrashChanged));
+    Some(monitor)
+}
 
-        // Files dropped on it go to the Trash; an app dropped on its far
-        // half leaves the dock, on the half by the apps goes after them.
-        let drop = gtk::DropTarget::new(
-            glib::Type::INVALID,
-            gdk::DragAction::MOVE | gdk::DragAction::COPY,
-        );
-        drop.set_types(&[String::static_type(), gdk::FileList::static_type()]);
-        let dock = Rc::downgrade(self);
-        drop.connect_drop(move |target, value, x, _| {
-            let Some(dock) = dock.upgrade() else {
-                return false;
-            };
-            dock.dropped_here.set(true);
-            if let Ok(key) = value.get::<String>() {
-                let across = target
-                    .widget()
-                    .and_then(|button| {
-                        button.compute_point(&dock.row, &graphene::Point::new(x as f32, 0.0))
-                    })
-                    .map_or(x, |point| f64::from(point.x()));
-                if dock.over_trash(across) {
-                    dock.unpin(&key);
-                } else {
-                    dock.drop_app(&key, across);
-                }
-                return true;
+pub(super) fn full() -> bool {
+    std::fs::read_dir(trash_directory("files")).is_ok_and(|mut entries| entries.next().is_some())
+}
+
+pub(super) fn throw_away(uris: &[String]) {
+    for uri in uris {
+        let file = gio::File::for_uri(uri);
+        glib::spawn_future_local(async move {
+            if let Err(error) = file.trash_future(glib::Priority::DEFAULT).await {
+                tracing::warn!("cannot put {} in the Trash: {error}", file.uri());
             }
-            if let Ok(files) = value.get::<gdk::FileList>() {
-                for file in files.files() {
-                    glib::spawn_future_local(async move {
-                        if let Err(error) = file.trash_future(glib::Priority::DEFAULT).await {
-                            tracing::warn!("cannot put {} in the Trash: {error}", file.uri());
-                        }
-                    });
-                }
-            }
-            true
         });
-        trash.button.add_controller(drop);
-        self.show_trash();
-    }
-
-    pub(super) fn show_trash(&self) {
-        let Some(trash) = self.trash.borrow().clone() else {
-            return;
-        };
-        let full = std::fs::read_dir(trash_directory("files"))
-            .is_ok_and(|mut entries| entries.next().is_some());
-        trash.image.set_icon_name(Some(if full {
-            "user-trash-full"
-        } else {
-            "user-trash"
-        }));
-        trash.image.set_pixel_size(self.image_size());
     }
 }
 

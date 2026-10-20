@@ -12,6 +12,7 @@ use std::{
 };
 
 use meridian_i18n::gettext;
+use meridian_toolkit::style::{Color, Readings};
 
 pub use readings::{Sample, Used};
 
@@ -85,6 +86,18 @@ impl Resource {
                 .filter_map(|sample| self.value(sample))
                 .fold(64.0 * 1024.0, f64::max),
             _ => 1.0,
+        }
+    }
+
+    /// The color it is drawn in, among `readings`.
+    pub fn color(self, readings: &Readings) -> Color {
+        match self {
+            Self::Cpu => readings.cpu,
+            Self::Memory => readings.memory,
+            Self::Gpu => readings.gpu,
+            Self::Vram => readings.vram,
+            Self::Temperature => readings.temperature,
+            Self::Network => readings.network,
         }
     }
 

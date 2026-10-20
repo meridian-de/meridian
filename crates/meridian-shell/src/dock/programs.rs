@@ -1,110 +1,122 @@
 //! The applets in the dock that are programs: an icon each, opening the
 //! menu and the card the program describes.
 
-use std::rc::Rc;
+use std::path::PathBuf;
 
-use adw::prelude::*;
 use meridian_applets::BuiltIn;
+use meridian_toolkit::{View, style::Style};
 
 use super::{
-    Dock, PROGRAM_KEY,
-    items::{Item, Kind},
+    Message, PROGRAM_KEY, Row,
+    items::{Face, Item},
 };
 use crate::{
-    menu::Opens,
-    program::{self, Popups, Program},
+    motion,
+    program::{self, Applet, Event, Popup, Program},
 };
 
-impl Dock {
-    pub(super) fn reuse_programs(
-        self: &Rc<Self>,
-        arrived: &mut Vec<Rc<Item>>,
-    ) -> (Vec<Rc<Item>>, Vec<Rc<Item>>) {
-        let mut shown = self.programs.take();
-        let panel = crate::motion::settings_if_installed(meridian_applets::PANEL_SCHEMA);
-        let mut programs = Vec::new();
-        for instance in self.applets() {
-            let kind = meridian_applets::kind(&instance);
+fn instance_of(key: &str) -> &str {
+    key.strip_prefix(PROGRAM_KEY).unwrap_or(key)
+}
+
+impl Row {
+    pub(super) fn follow_programs(&mut self, placed: &[String]) {
+        let enabled = self.enabled.clone();
+        let panel = motion::settings_if_installed(meridian_applets::PANEL_SCHEMA);
+        let mut running = std::mem::take(&mut self.programs);
+        for instance in placed {
+            let kind = meridian_applets::kind(instance);
             if BuiltIn::find(kind).is_some() {
                 continue;
             }
-            let Some(manifest) = self.program(kind) else {
+            let Some(manifest) = enabled.as_ref().and_then(|enabled| enabled.get(kind)) else {
                 continue;
             };
-            let key = format!("{PROGRAM_KEY}{instance}");
             // One approved at another commit is started again.
-            if let Some(at) = shown.iter().position(|item| {
-                item.key == key
-                    && item
-                        .popups
-                        .borrow()
-                        .as_ref()
-                        .is_some_and(|popups| popups.program().folder() == manifest.folder)
-            }) {
-                programs.push(shown.remove(at));
+            if let Some(applet) = running
+                .remove(instance)
+                .filter(|applet| applet.program().folder() == manifest.folder)
+            {
+                self.programs.insert(instance.clone(), applet);
                 continue;
             }
-            let item = self.make_item(key, Kind::Program);
             let settings = panel.as_ref().map_or_else(
                 || serde_json::json!({}),
                 |panel| {
                     program::settings_json(&meridian_applets::settings::values(
                         panel,
-                        &instance,
+                        instance,
                         &manifest.settings,
                     ))
                 },
             );
-            let program = Program::start(manifest, &instance, "dock", settings);
-            let popups = Popups::new(
-                &self.shell,
-                &program,
-                item.button.upcast_ref(),
-                Opens::Upward,
-            );
-            for popover in popups.popovers() {
-                self.hold_while_open(&item, &popover);
-            }
-            item.popups.replace(Some(popups));
-            let (dock, weak) = (Rc::downgrade(self), Rc::downgrade(&item));
-            program.connect_changed(move || {
-                if let (Some(dock), Some(item)) = (dock.upgrade(), weak.upgrade()) {
-                    dock.show_program(&item);
-                }
+            let program = Program::start(manifest, instance, "dock", settings);
+            let key = format!("{PROGRAM_KEY}{instance}");
+            let applet = Applet::new(program, &self.shell.display, &self.sender, move |event| {
+                Message::Program(key.clone(), event)
             });
-            self.show_program(&item);
-            arrived.push(Rc::clone(&item));
-            programs.push(item);
+            self.programs.insert(instance.clone(), applet);
         }
-        (programs, shown)
     }
 
-    fn program(&self, kind: &str) -> Option<meridian_applets::program::Manifest> {
-        self.enabled.borrow().as_ref()?.get(kind)
+    pub(super) fn runs_program(&self, instance: &str) -> bool {
+        self.programs.contains_key(instance)
     }
 
     pub(super) fn programs_take_settings(&self, panel: &gio::Settings) {
-        for item in self.programs.borrow().iter() {
-            if let Some(popups) = item.popups.borrow().as_ref() {
-                popups.program().take_settings(panel);
-            }
+        for applet in self.programs.values() {
+            applet.program().take_settings(panel);
         }
     }
 
-    fn show_program(&self, item: &Item) {
-        let Some(popups) = item.popups.borrow().clone() else {
+    pub(super) fn program_shown(&self, key: &str) -> Option<(Face, String, bool)> {
+        let program = self.programs.get(instance_of(key))?.program();
+        let icon = program.icon();
+        let face = if icon.starts_with('/') {
+            Face::Picture(PathBuf::from(icon))
+        } else {
+            Face::Named(icon)
+        };
+        Some((face, program.tooltip(), program.state().urgent))
+    }
+
+    pub(super) fn program_heard(&mut self, key: &str, event: Event) {
+        let Some(applet) = self.programs.get_mut(instance_of(key)) else {
             return;
         };
-        popups.show();
-        let (icon, urgent) = popups.icon_and_urgent();
-        program::set_icon(
-            &item.image,
-            Some(icon.as_str()),
-            "application-x-executable",
-            &Rc::downgrade(popups.program()),
-        );
-        item.image.set_pixel_size(self.image_size());
-        item.set_name(&popups.tooltip());
-        super::set_class(&item.dot, "attention", urgent);
+        let changed = matches!(event, Event::Changed);
+        if !applet.update(event) && self.menu.as_deref() == Some(key) {
+            self.menu_closed();
+        }
+        if changed {
+            self.update_item(key);
+        }
+    }
+
+    pub(super) fn press_program(&mut self, key: &str, button: u32) {
+        let Some(applet) = self.programs.get(instance_of(key)) else {
+            return;
+        };
+        if let Some(popup) = applet.press(button) {
+            self.open_popup(key.to_owned(), popup);
+        }
+    }
+
+    fn open_popup(&mut self, key: String, popup: Popup) {
+        if let Some(applet) = self.programs.get_mut(instance_of(&key)) {
+            applet.opened(popup);
+        }
+        self.hovered = None;
+        self.menu = Some(key);
+    }
+
+    pub(super) fn program_closed(&mut self, key: &str) {
+        if let Some(applet) = self.programs.get_mut(instance_of(key)) {
+            applet.closed();
+        }
+    }
+
+    pub(super) fn program_popup(&self, style: &Style, item: &Item) -> Option<View<Message>> {
+        self.programs.get(instance_of(&item.key))?.popup(style)
     }
 }

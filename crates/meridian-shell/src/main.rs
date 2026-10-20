@@ -48,7 +48,6 @@ mod uncovering;
 mod wayland;
 mod window_menu;
 
-use gtk::gdk;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -139,7 +138,7 @@ fn dark_style_hours() -> Option<Rc<Schedule>> {
 }
 
 struct Started {
-    _dock: Rc<Dock>,
+    _dock: Dock,
     _panels: Rc<Panels>,
     _window_menu: Rc<WindowMenu>,
     _clipboard_history: Rc<ClipboardHistory>,
@@ -171,21 +170,17 @@ fn main() -> glib::ExitCode {
             tracing::warn!("the compositor does not support wlr-layer-shell");
             return;
         }
-        // Its roundtrip on GTK's connection comes before the shell's Wayland
-        // reads that connection on a thread of its own: that thread can take
-        // the roundtrip's answer between two of its checks, and leave it
-        // waiting for good.
         let glass = Glass::shared();
-        let Some(wayland) = gdk::Display::default().as_ref().and_then(Wayland::new) else {
-            tracing::warn!("the shell needs a Wayland display");
-            return;
-        };
         let display = match meridian_toolkit::Display::connect() {
             Ok(display) => display,
             Err(error) => {
                 tracing::warn!("the shell cannot show its parts: {error}");
                 return;
             }
+        };
+        let Some(wayland) = Wayland::new(&display) else {
+            tracing::warn!("the shell needs the compositor's globals");
+            return;
         };
         std::mem::forget(application.hold());
         gtk_loupe::keep_hidden();

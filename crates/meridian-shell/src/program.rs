@@ -22,6 +22,10 @@ use crate::{
     motion,
 };
 
+mod applet;
+
+pub use applet::{Applet, Event, Popup, applet_card};
+
 const STYLE: &str = include_str!("program.css");
 /// How long it waits to start the program again after each end in a row.
 const BACKOFF: [Duration; 3] = [
@@ -196,6 +200,36 @@ impl Program {
 
     pub fn state(&self) -> Ref<'_, State> {
         self.state.borrow()
+    }
+
+    /// The icon it shows, an icon name or the path of a picture: a broken
+    /// one once it ended too often.
+    pub fn icon(&self) -> String {
+        let state = self.state();
+        if state.broken.is_some() {
+            return "dialog-error-symbolic".to_owned();
+        }
+        state
+            .icon
+            .clone()
+            .filter(|icon| !icon.is_empty())
+            .unwrap_or_else(|| "application-x-executable".to_owned())
+    }
+
+    /// What it says while the pointer rests on it.
+    pub fn tooltip(&self) -> String {
+        let state = self.state();
+        match &state.broken {
+            Some(error) if error.is_empty() => {
+                gettext_f("{applet} stopped working", &[("applet", self.name())])
+            }
+            Some(error) => gettext_f(
+                "{applet} stopped working: {error}",
+                &[("applet", self.name()), ("error", error)],
+            ),
+            None if state.tooltip.is_empty() => self.name().to_owned(),
+            None => state.tooltip.clone(),
+        }
     }
 
     /// Has `changed` run whenever what it shows changes.
@@ -622,48 +656,9 @@ impl Popups {
             .send(&json!({"event": "scroll", "dx": dx, "dy": dy}));
     }
 
-    pub fn program(&self) -> &Rc<Program> {
-        &self.program
-    }
-
-    /// Its menu and its card.
-    pub fn popovers(&self) -> [gtk::Popover; 2] {
-        [
-            self.menu_popover.clone().upcast(),
-            self.card_popover.clone(),
-        ]
-    }
-
-    /// The icon it shows, a broken one once it ended too often, and
-    /// whether it asks for attention.
-    pub fn icon_and_urgent(&self) -> (String, bool) {
-        let state = self.program.state();
-        let icon = if state.broken.is_some() {
-            "dialog-error-symbolic".to_owned()
-        } else {
-            state
-                .icon
-                .clone()
-                .unwrap_or_else(|| "application-x-executable".to_owned())
-        };
-        (icon, state.urgent)
-    }
-
     /// What it says while the pointer rests on it.
     pub fn tooltip(&self) -> String {
-        let state = self.program.state();
-        match &state.broken {
-            Some(error) if error.is_empty() => gettext_f(
-                "{applet} stopped working",
-                &[("applet", self.program.name())],
-            ),
-            Some(error) => gettext_f(
-                "{applet} stopped working: {error}",
-                &[("applet", self.program.name()), ("error", error)],
-            ),
-            None if state.tooltip.is_empty() => self.program.name().to_owned(),
-            None => state.tooltip.clone(),
-        }
+        self.program.tooltip()
     }
 }
 

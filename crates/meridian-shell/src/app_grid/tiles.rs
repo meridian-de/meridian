@@ -126,7 +126,7 @@ impl Grid {
                 .carries(key.clone(), move |_| tile_icon(&icon_style, &icon_tile))
                 .on_drag(move |drag| match drag.phase {
                     DragPhase::Began | DragPhase::Moved => Message::Lifted(lifted.clone(), board),
-                    DragPhase::Ended => Message::Ended,
+                    DragPhase::Ended | DragPhase::Refused => Message::Ended,
                 });
         }
         if let Some((menu, grabs)) = self.tile_menu(style, &key, board) {

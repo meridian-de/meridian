@@ -1,14 +1,10 @@
 //! Drives plugged in, among the dock's applets before the Trash: each
 //! opens to what is on it, and its menu ejects it.
 
-use std::rc::Rc;
+use gio::prelude::*;
+use meridian_toolkit::Sender;
 
-use adw::prelude::*;
-
-use super::{
-    Dock,
-    items::{Item, Kind},
-};
+use super::{Message, Row, items::Face};
 
 /// Before a mounted drive's root URI, in the key of its icon.
 pub(super) const DEVICE_KEY: &str = "device:";
@@ -37,6 +33,15 @@ fn mount_of(key: &str) -> Option<gio::Mount> {
         .find(|mount| device_key(mount) == key)
 }
 
+pub(super) fn keys() -> Vec<String> {
+    device_mounts().iter().map(device_key).collect()
+}
+
+pub(super) fn shown(key: &str) -> Option<(Face, String)> {
+    let mount = mount_of(key)?;
+    Some((Face::Icon(mount.icon()), mount.name().to_string()))
+}
+
 pub(super) fn ejects(key: &str) -> Option<bool> {
     let mount = mount_of(key)?;
     if mount.can_eject() {
@@ -46,83 +51,50 @@ pub(super) fn ejects(key: &str) -> Option<bool> {
     }
 }
 
-impl Dock {
-    pub(super) fn watch_devices(
-        self: &Rc<Self>,
-    ) -> (gio::VolumeMonitor, Vec<glib::SignalHandlerId>) {
-        let monitor = gio::VolumeMonitor::get();
-        let refresh = |dock: &std::rc::Weak<Self>| {
-            let dock = dock.clone();
-            move |_: &gio::VolumeMonitor, _: &gio::Mount| {
-                if let Some(dock) = dock.upgrade() {
-                    dock.refresh();
-                }
-            }
-        };
-        let dock = Rc::downgrade(self);
-        let handlers = vec![
-            monitor.connect_mount_added(refresh(&dock)),
-            monitor.connect_mount_removed(refresh(&dock)),
-            monitor.connect_mount_changed(refresh(&dock)),
-        ];
-        (monitor, handlers)
-    }
+pub(super) fn watch(sender: &Sender<Message>) -> (gio::VolumeMonitor, Vec<glib::SignalHandlerId>) {
+    let monitor = gio::VolumeMonitor::get();
+    let refresh = || {
+        let sender = sender.clone();
+        move |_: &gio::VolumeMonitor, _: &gio::Mount| sender.send(Message::Refresh)
+    };
+    let handlers = vec![
+        monitor.connect_mount_added(refresh()),
+        monitor.connect_mount_removed(refresh()),
+        monitor.connect_mount_changed(refresh()),
+    ];
+    (monitor, handlers)
+}
 
-    pub(super) fn reuse_devices(
-        self: &Rc<Self>,
-        arrived: &mut Vec<Rc<Item>>,
-    ) -> (Vec<Rc<Item>>, Vec<Rc<Item>>) {
-        let mut shown = self.devices.take();
-        let mut devices = Vec::new();
-        if self.has_applet("drives") {
-            for mount in device_mounts() {
-                let item = self.reuse(&mut shown, device_key(&mount), Kind::Device, arrived);
-                self.show_device(&item, &mount);
-                devices.push(item);
-            }
+impl Row {
+    pub(super) fn open_device(&mut self, key: &str) {
+        self.hop(key);
+        crate::apps::open_uri_on_display(key.strip_prefix(DEVICE_KEY).unwrap_or(key));
+    }
+}
+
+pub(super) fn eject(key: &str) {
+    let Some(mount) = mount_of(key) else {
+        return;
+    };
+    let name = mount.name();
+    let done = move |result: Result<(), glib::Error>| {
+        if let Err(error) = result {
+            tracing::warn!("cannot take {name} out: {error}");
         }
-        (devices, shown)
-    }
-
-    fn show_device(&self, item: &Item, mount: &gio::Mount) {
-        item.image.set_from_gicon(&mount.icon());
-        item.image.set_pixel_size(self.image_size());
-        item.set_name(&mount.name());
-    }
-
-    pub(super) fn open_device(self: &Rc<Self>, item: &Item) {
-        self.hop(item);
-        crate::apps::open_uri(
-            &self.window,
-            item.key.strip_prefix(DEVICE_KEY).unwrap_or(&item.key),
+    };
+    if mount.can_eject() {
+        mount.eject_with_operation(
+            gio::MountUnmountFlags::NONE,
+            gio::MountOperation::NONE,
+            gio::Cancellable::NONE,
+            done,
         );
-    }
-
-    pub(super) fn eject_device(&self, key: &str) {
-        let Some(mount) = mount_of(key) else {
-            return;
-        };
-        let operation = gtk::MountOperation::new(Some(&self.window));
-        let name = mount.name();
-        let done = move |result: Result<(), glib::Error>| {
-            if let Err(error) = result {
-                tracing::warn!("cannot take {name} out: {error}");
-            }
-        };
-        if mount.can_eject() {
-            mount.eject_with_operation(
-                gio::MountUnmountFlags::NONE,
-                Some(&operation),
-                gio::Cancellable::NONE,
-                done,
-            );
-        } else {
-            mount.unmount_with_operation(
-                gio::MountUnmountFlags::NONE,
-                Some(&operation),
-                gio::Cancellable::NONE,
-                done,
-            );
-        }
+    } else {
+        mount.unmount_with_operation(
+            gio::MountUnmountFlags::NONE,
+            gio::MountOperation::NONE,
+            gio::Cancellable::NONE,
+            done,
+        );
     }
 }

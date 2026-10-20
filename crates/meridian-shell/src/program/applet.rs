@@ -1,0 +1,491 @@
+//! A program applet drawn by Meridian's toolkit: the menu and the card the
+//! program describes, in the shell's own look, and what is done with them
+//! told to the program.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use meridian_toolkit::{
+    Align, Display, HEADING_FONT, KeptPicture, MenuItem, Paint, SMALL_FONT, Sender, Sides, Timer,
+    View, column, empty, icon, label, menu, menu_card, overlay, picture, progress, row, slider,
+    style::{DIM, Style},
+    submenu, switch,
+};
+use serde_json::{Value, json};
+
+use super::Program;
+
+/// Around what an applet's card holds, inside the card, and how wide it is
+/// at least.
+const CARD_PADDING: f32 = 14.0;
+const CARD_LEAST: f32 = 260.0;
+const CARD_SPACING: f32 = 8.0;
+const BUTTONS_SPACING: f32 = 8.0;
+const LIST_SPACING: f32 = 2.0;
+const ROW_SPACING: f32 = 12.0;
+const ROW_ICON: f32 = 16.0;
+const BUTTON: f32 = 34.0;
+const BUTTON_PADDING: Sides = Sides {
+    top: 5.0,
+    right: 17.0,
+    bottom: 5.0,
+    left: 17.0,
+};
+const ITEM_PADDING: Sides = Sides {
+    top: 6.0,
+    right: 10.0,
+    bottom: 6.0,
+    left: 10.0,
+};
+const ITEM_RADIUS: f32 = 10.0;
+const LINE: f32 = 0.15;
+/// Hold duration after releasing a slider before showing incoming values
+/// from the program, which can lag behind.
+const SLID_KEPT: Duration = Duration::from_millis(500);
+
+/// What a program applet hears.
+#[derive(Debug, Clone)]
+pub enum Event {
+    /// What the program shows changed.
+    Changed,
+    /// A picture on the card was read, or could not be.
+    Read,
+    /// The submenu shown in the menu's place, by where each item opening
+    /// one on the way to it is in its menu; none for the menu itself.
+    Submenu(Vec<usize>),
+    /// The item of an id chosen from the menu, a check item turned on or
+    /// off.
+    Chose(String, Option<bool>),
+    /// What is done on the card, to the part of an id.
+    Switched(String, bool),
+    Slid(String, f64, bool),
+    Pressed(String),
+    Picked(String, String),
+    /// A slider let go of a while ago shows what the program tells.
+    Settled,
+}
+
+/// What a program applet opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Popup {
+    Card,
+    Menu,
+}
+
+struct Slid {
+    value: f64,
+    held: bool,
+    at: Instant,
+}
+
+/// A program applet as a component shows it, for one whose messages wrap
+/// its events.
+pub struct Applet<M> {
+    program: Rc<Program>,
+    display: Display,
+    sender: Sender<M>,
+    wrap: Rc<dyn Fn(Event) -> M>,
+    open: Option<Popup>,
+    submenu: Vec<usize>,
+    sliding: HashMap<String, Slid>,
+    settling: Option<Timer>,
+    pictures: HashMap<PathBuf, KeptPicture>,
+}
+
+impl<M: Clone + 'static> Applet<M> {
+    pub fn new(
+        program: Rc<Program>,
+        display: &Display,
+        sender: &Sender<M>,
+        wrap: impl Fn(Event) -> M + 'static,
+    ) -> Self {
+        let wrap: Rc<dyn Fn(Event) -> M> = Rc::new(wrap);
+        let (told, changed) = (sender.clone(), Rc::clone(&wrap));
+        program.connect_changed(move || told.send(changed(Event::Changed)));
+        let mut applet = Self {
+            program,
+            display: display.clone(),
+            sender: sender.clone(),
+            wrap,
+            open: None,
+            submenu: Vec::new(),
+            sliding: HashMap::new(),
+            settling: None,
+            pictures: HashMap::new(),
+        };
+        applet.keep_pictures();
+        applet
+    }
+
+    pub fn program(&self) -> &Rc<Program> {
+        &self.program
+    }
+
+    /// A press of `button` on it, 1 the primary, 2 the middle, 3 the
+    /// secondary: what it opens, or none when the program was told of it.
+    pub fn press(&self, button: u32) -> Option<Popup> {
+        let (card, menu) = {
+            let state = self.program.state();
+            (
+                state.card.is_some() && state.broken.is_none(),
+                !state.menu.is_empty(),
+            )
+        };
+        match button {
+            1 if card => Some(Popup::Card),
+            1 | 3 if menu => Some(Popup::Menu),
+            _ => {
+                self.program
+                    .send(&json!({"event": "click", "button": button}));
+                None
+            }
+        }
+    }
+
+    /// `popup` opened; the program follows its card.
+    pub fn opened(&mut self, popup: Popup) {
+        self.open = Some(popup);
+        self.submenu.clear();
+        if popup == Popup::Card {
+            self.program.send(&json!({"event": "opened"}));
+        }
+    }
+
+    pub fn closed(&mut self) {
+        if self.open.take() == Some(Popup::Card) {
+            self.program.send(&json!({"event": "closed"}));
+        }
+        self.submenu.clear();
+        self.sliding.clear();
+        self.settling = None;
+    }
+
+    /// Takes in `event`: false when what is open has nothing left to show,
+    /// or an item chosen from the menu closes it.
+    pub fn update(&mut self, event: Event) -> bool {
+        match event {
+            Event::Changed => self.keep_pictures(),
+            Event::Read | Event::Settled => {
+                self.sliding
+                    .retain(|_, slid| slid.held || slid.at.elapsed() < SLID_KEPT);
+            }
+            Event::Submenu(path) => self.submenu = path,
+            Event::Chose(id, checked) => {
+                let mut told = json!({"event": "menu", "id": id});
+                if let Some(checked) = checked {
+                    told["checked"] = json!(checked);
+                }
+                self.program.send(&told);
+                return false;
+            }
+            Event::Switched(id, active) => self.tell_card(&id, json!({"active": active})),
+            Event::Slid(id, value, held) => self.slid(id, value, held),
+            Event::Pressed(id) => self.tell_card(&id, json!({})),
+            Event::Picked(id, item) => self.tell_card(&id, json!({"item": item})),
+        }
+        let state = self.program.state();
+        match self.open {
+            Some(Popup::Card) => state.card.is_some() && state.broken.is_none(),
+            Some(Popup::Menu) => !state.menu.is_empty(),
+            None => true,
+        }
+    }
+
+    /// What is open, on its card.
+    pub fn popup(&self, style: &Style) -> Option<View<M>> {
+        match self.open? {
+            Popup::Card => Some(applet_card(style, self.card(style)?)),
+            Popup::Menu => Some(self.menu(style)),
+        }
+    }
+
+    fn tell_card(&self, id: &str, mut told: Value) {
+        told["event"] = json!("card");
+        told["id"] = json!(id);
+        self.program.send(&told);
+    }
+
+    fn slid(&mut self, id: String, value: f64, held: bool) {
+        let moved = self
+            .sliding
+            .get(&id)
+            .is_none_or(|slid| (slid.value - value).abs() > f64::EPSILON);
+        if moved {
+            self.tell_card(&id, json!({"value": value}));
+        }
+        if !held {
+            self.settling = Some(self.sender.after(SLID_KEPT, (self.wrap)(Event::Settled)));
+        }
+        self.sliding.insert(
+            id,
+            Slid {
+                value,
+                held,
+                at: Instant::now(),
+            },
+        );
+    }
+
+    fn keep_pictures(&mut self) {
+        let paths: Vec<PathBuf> = self
+            .program
+            .state()
+            .card
+            .iter()
+            .flat_map(parts)
+            .filter(|part| text(part, "type") == "image")
+            .map(|part| PathBuf::from(text(part, "path")))
+            .filter(|path| path.is_absolute())
+            .collect();
+        self.pictures.retain(|path, _| paths.contains(path));
+        for path in paths {
+            if self.pictures.contains_key(&path) {
+                continue;
+            }
+            let (sender, wrap) = (self.sender.clone(), Rc::clone(&self.wrap));
+            let kept = self
+                .display
+                .read_picture(&path, move |_| sender.send(wrap(Event::Read)));
+            self.pictures.insert(path, kept);
+        }
+    }
+
+    fn menu(&self, style: &Style) -> View<M> {
+        let state = self.program.state();
+        let mut items: &[Value] = &state.menu;
+        let mut title = None;
+        let mut path = Vec::new();
+        for &at in &self.submenu {
+            let Some(inner) = items
+                .get(at)
+                .and_then(|item| item.get("submenu"))
+                .and_then(Value::as_array)
+            else {
+                break;
+            };
+            title = Some(text(&items[at], "label").to_owned());
+            items = inner;
+            path.push(at);
+        }
+        let sections = self.sections(items, &path);
+        match title {
+            Some(title) => {
+                let back = (self.wrap)(Event::Submenu(path[..path.len() - 1].to_vec()));
+                submenu(style, title, back, sections)
+            }
+            None => menu(style, sections),
+        }
+    }
+
+    fn sections(&self, items: &[Value], path: &[usize]) -> Vec<Vec<MenuItem<M>>> {
+        let mut sections = vec![Vec::new()];
+        for (at, item) in items.iter().enumerate() {
+            if item.get("separator").and_then(Value::as_bool) == Some(true) {
+                sections.push(Vec::new());
+                continue;
+            }
+            let label = text(item, "label");
+            let entry = if item.get("submenu").is_some_and(Value::is_array) {
+                let mut inner = path.to_vec();
+                inner.push(at);
+                MenuItem::new(label, (self.wrap)(Event::Submenu(inner))).opens_submenu()
+            } else {
+                let id = text(item, "id").to_owned();
+                match item.get("checked").and_then(Value::as_bool) {
+                    Some(checked) => {
+                        MenuItem::new(label, (self.wrap)(Event::Chose(id, Some(!checked))))
+                            .checked(checked)
+                    }
+                    None => MenuItem::new(label, (self.wrap)(Event::Chose(id, None))),
+                }
+            };
+            if let Some(section) = sections.last_mut() {
+                section.push(entry);
+            }
+        }
+        sections
+    }
+
+    fn card(&self, style: &Style) -> Option<View<M>> {
+        let state = self.program.state();
+        let card = state.card.as_ref()?;
+        let mut shown = Vec::new();
+        if let Some(title) = card.get("title").and_then(Value::as_str) {
+            shown.push(
+                label(title)
+                    .font(HEADING_FONT)
+                    .align(Align::Start, Align::Center)
+                    .key("title"),
+            );
+        }
+        for (at, part) in parts(card).enumerate() {
+            shown.push(
+                self.part(style, part)
+                    .key((at, text(part, "type"), text(part, "id"))),
+            );
+        }
+        Some(column(shown).spacing(CARD_SPACING).least(CARD_LEAST, 0.0))
+    }
+
+    fn part(&self, style: &Style, part: &Value) -> View<M> {
+        let id = text(part, "id").to_owned();
+        match text(part, "type") {
+            "row" => self.row(style, part),
+            "slider" => self.slider(style, part),
+            "progress" => progress(style, number(part, "value", 0.0) as f32),
+            "image" => self.image(Path::new(text(part, "path"))),
+            "buttons" => row(part
+                .get("buttons")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|button| self.button(style, text(button, "label"), text(button, "id"))))
+            .spacing(BUTTONS_SPACING)
+            .homogeneous(),
+            "separator" => empty().least(0.0, 1.0).fill(Paint::Current(LINE)),
+            "list" => column(
+                part.get("items")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .map(|item| {
+                        let picked =
+                            (self.wrap)(Event::Picked(id.clone(), text(item, "id").to_owned()));
+                        overlay([
+                            words(text(item, "title"), text(item, "subtitle")).margin(ITEM_PADDING)
+                        ])
+                        .radius(ITEM_RADIUS)
+                        .flat_control(style)
+                        .on_press(picked)
+                    }),
+            )
+            .spacing(LIST_SPACING),
+            _ => {
+                let shown = label(text(part, "text"))
+                    .wrap()
+                    .align(Align::Start, Align::Center);
+                match text(part, "style") {
+                    "title" => shown.font(HEADING_FONT),
+                    "dim" => shown.opacity(DIM),
+                    _ => shown,
+                }
+            }
+        }
+    }
+
+    fn row(&self, style: &Style, part: &Value) -> View<M> {
+        let id = text(part, "id");
+        let mut shown = Vec::new();
+        match text(part, "icon") {
+            "" => {}
+            path if path.starts_with('/') => {
+                shown.push(
+                    picture(path)
+                        .least(ROW_ICON, ROW_ICON)
+                        .align(Align::Center, Align::Center),
+                );
+            }
+            name => shown.push(icon(name, ROW_ICON).align(Align::Center, Align::Center)),
+        }
+        shown.push(words(text(part, "title"), text(part, "subtitle")).expand(true, false));
+        if let Some(active) = part.get("switch").and_then(Value::as_bool) {
+            shown.push(
+                switch(style, active)
+                    .on_press((self.wrap)(Event::Switched(id.to_owned(), !active))),
+            );
+        } else if let Some(pressed) = part.get("button").and_then(Value::as_str) {
+            shown.push(
+                self.button(style, pressed, id)
+                    .align(Align::End, Align::Center),
+            );
+        }
+        row(shown).spacing(ROW_SPACING)
+    }
+
+    fn slider(&self, style: &Style, part: &Value) -> View<M> {
+        let id = text(part, "id").to_owned();
+        let (least, most) = (number(part, "min", 0.0), number(part, "max", 1.0));
+        let step = number(part, "step", 0.01).max(0.0);
+        let span = most - least;
+        let (value, held) = self.sliding.get(&id).map_or_else(
+            || (number(part, "value", 0.0), false),
+            |slid| (slid.value, slid.held),
+        );
+        let share = if span > 0.0 {
+            (value - least) / span
+        } else {
+            0.0
+        };
+        let wrap = Rc::clone(&self.wrap);
+        slider(style, share as f32, held, move |share, held| {
+            let value = least + f64::from(share) * span;
+            let value = if step > 0.0 {
+                (least + ((value - least) / step).round() * step).clamp(least, most)
+            } else {
+                value
+            };
+            wrap(Event::Slid(id.clone(), value, held))
+        })
+    }
+
+    fn image(&self, path: &Path) -> View<M> {
+        let Some((width, height)) = self.display.picture_size(path) else {
+            return empty();
+        };
+        let shown = (width as f32).min(CARD_LEAST);
+        let tall = shown * height as f32 / (width as f32).max(1.0);
+        picture(path)
+            .least(shown, tall)
+            .align(Align::Center, Align::Center)
+    }
+
+    fn button(&self, style: &Style, words: &str, id: &str) -> View<M> {
+        overlay([label(words)
+            .font(HEADING_FONT)
+            .ellipsize()
+            .align(Align::Center, Align::Center)
+            .margin(BUTTON_PADDING)])
+        .least(0.0, BUTTON)
+        .radius(BUTTON / 2.0)
+        .control(style, true)
+        .on_press((self.wrap)(Event::Pressed(id.to_owned())))
+    }
+}
+
+/// `content` on a card as an applet's card is, from a bar or a dock.
+pub fn applet_card<M: 'static>(style: &Style, content: View<M>) -> View<M> {
+    menu_card(style, overlay([content.margin(Sides::all(CARD_PADDING))]))
+}
+
+fn words<M>(title: &str, subtitle: &str) -> View<M> {
+    let mut lines = vec![label(title).wrap().align(Align::Start, Align::Center)];
+    if !subtitle.is_empty() {
+        lines.push(
+            label(subtitle)
+                .font(SMALL_FONT)
+                .wrap()
+                .opacity(DIM)
+                .align(Align::Start, Align::Center),
+        );
+    }
+    column(lines).align(Align::Fill, Align::Center)
+}
+
+fn parts(card: &Value) -> impl Iterator<Item = &Value> {
+    card.get("widgets")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+}
+
+fn text<'a>(part: &'a Value, key: &str) -> &'a str {
+    part.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn number(part: &Value, key: &str, fallback: f64) -> f64 {
+    part.get(key).and_then(Value::as_f64).unwrap_or(fallback)
+}

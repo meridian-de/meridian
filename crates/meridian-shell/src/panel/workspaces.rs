@@ -11,7 +11,6 @@ use std::{
 
 use adw::prelude::*;
 use gtk::{graphene, gsk, subclass::prelude::*};
-use wayland_client::protocol::wl_output::WlOutput;
 
 use crate::{
     motion::{self, Spring, Sprung},
@@ -280,13 +279,12 @@ impl Dots {
 }
 
 fn workspaces_of(wayland: &Wayland, widget: &gtk::Widget) -> Vec<Workspace> {
-    let output: Option<WlOutput> = widget
+    let connector = widget
         .native()
         .and_then(|native| native.surface())
         .and_then(|surface| WidgetExt::display(widget).monitor_at_surface(&surface))
-        .and_downcast::<gdk_wayland::WaylandMonitor>()
-        .and_then(|monitor| monitor.wl_output());
-    wayland.workspaces_on(output.as_ref())
+        .and_then(|monitor| monitor.connector());
+    wayland.workspaces_on(connector.as_deref())
 }
 
 /// Has a scroll over `widget` go to the workspace after the one shown on
@@ -306,7 +304,19 @@ pub fn step_on_scroll(wayland: &Rc<Wayland>, widget: &impl IsA<gtk::Widget>) {
 }
 
 fn step(wayland: &Wayland, widget: &gtk::Widget, by: f64) {
-    let workspaces = workspaces_of(wayland, widget);
+    let connector = widget
+        .native()
+        .and_then(|native| native.surface())
+        .and_then(|surface| WidgetExt::display(widget).monitor_at_surface(&surface))
+        .and_then(|monitor| monitor.connector());
+    #[expect(clippy::cast_possible_truncation, reason = "only its sign counts")]
+    step_on(wayland, connector.as_deref(), by as f32);
+}
+
+/// Goes to the workspace after the one shown on the display named
+/// `connector`, or before it, as `by` is more than nothing or less.
+pub fn step_on(wayland: &Wayland, connector: Option<&str>, by: f32) {
+    let workspaces = wayland.workspaces_on(connector);
     let Some(active) = workspaces.iter().position(|workspace| workspace.active) else {
         return;
     };

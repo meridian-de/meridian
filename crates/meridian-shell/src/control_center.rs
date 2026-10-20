@@ -31,8 +31,6 @@ use std::{
 };
 
 use adw::prelude::*;
-use gdk_wayland::prelude::*;
-use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1;
 
 use self::{
     bluetooth::Bluetooth,
@@ -180,7 +178,6 @@ pub struct ControlCenter {
     notification_settings: Option<gio::Settings>,
     sound_settings: Option<gio::Settings>,
     display_settings: Option<gio::Settings>,
-    inhibitor: RefCell<Option<ZwpIdleInhibitorV1>>,
     /// Set while a slider is moved to follow what it sets, so that it does
     /// not set it again.
     following: Cell<bool>,
@@ -285,7 +282,6 @@ impl ControlCenter {
             notification_settings: motion::settings_if_installed("org.gnome.desktop.notifications"),
             sound_settings: motion::settings_if_installed("org.meridian.sound"),
             display_settings: motion::settings_if_installed("org.meridian.displays"),
-            inhibitor: RefCell::default(),
             following: Cell::new(false),
             key_volume: RefCell::default(),
             key_brightness: RefCell::default(),
@@ -1513,25 +1509,7 @@ impl ControlCenter {
     }
 
     fn set_keep_awake(&self, awake: bool) {
-        if awake == self.inhibitor.borrow().is_some() {
-            return;
-        }
-        if !awake {
-            if let Some(inhibitor) = self.inhibitor.take() {
-                inhibitor.destroy();
-                self.shell.wayland.flush();
-            }
-            return;
-        }
-        let surface = self
-            .bar()
-            .and_then(|bar| bar.surface())
-            .and_downcast::<gdk_wayland::WaylandSurface>()
-            .and_then(|surface| surface.wl_surface());
-        if let Some(surface) = surface {
-            self.inhibitor
-                .replace(self.shell.wayland.inhibit_idle(&surface));
-        }
+        self.shell.wayland.keep_awake(awake);
     }
 
     fn take_screenshot(self: &Rc<Self>) {
@@ -1799,9 +1777,7 @@ impl Drop for ControlCenter {
         for task in self.starting.take() {
             task.abort();
         }
-        if let Some(inhibitor) = self.inhibitor.take() {
-            inhibitor.destroy();
-        }
+        self.shell.wayland.keep_awake(false);
     }
 }
 

@@ -28,7 +28,6 @@ pub fn load_style() {
 /// Which way a menu comes out of what it points at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opens {
-    Upward,
     Downward,
 }
 
@@ -172,19 +171,6 @@ fn tooltip_label(glass: &Weak<Glass>) -> gtk::Label {
         }
     });
     label
-}
-
-/// A menu of `sections`, those with no items left out.
-pub fn sections(sections: &[&[gio::MenuItem]]) -> gio::Menu {
-    let menu = gio::Menu::new();
-    for items in sections.iter().filter(|items| !items.is_empty()) {
-        let section = gio::Menu::new();
-        for item in *items {
-            section.append_item(item);
-        }
-        menu.append_section(None, &section);
-    }
-    menu
 }
 
 /// Keeps the labels in `widget` to `chars`, ending in an ellipsis.

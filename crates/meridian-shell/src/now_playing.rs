@@ -3,6 +3,8 @@
 //! the cover's color; and a card with the cover large, where in the song
 //! it is, the buttons, and the players to choose from.
 
+mod playback;
+
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -25,6 +27,8 @@ use crate::{
     painted::Painted,
     symbol,
 };
+
+pub use playback::{Action, Event, Playback};
 
 const STYLE: &str = include_str!("now_playing.css");
 const CARD_COVER: i32 = 280;
@@ -705,7 +709,6 @@ pub struct NowPlaying {
     following: Cell<u64>,
     cover_url: RefCell<Option<String>>,
     cover_load: RefCell<Option<glib::JoinHandle<()>>>,
-    shown_changed: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 impl NowPlaying {
@@ -728,7 +731,6 @@ impl NowPlaying {
                 following: Cell::new(following),
                 cover_url: RefCell::default(),
                 cover_load: RefCell::default(),
-                shown_changed: RefCell::default(),
             }
         });
         let opened = Rc::downgrade(&card);
@@ -754,11 +756,6 @@ impl NowPlaying {
         now_playing
     }
 
-    /// Has `changed` run whenever the pill shows or hides.
-    pub fn connect_shown(&self, changed: impl Fn() + 'static) {
-        self.shown_changed.replace(Some(Box::new(changed)));
-    }
-
     pub fn set_look(self: &Rc<Self>, look: Look) {
         if self.look.replace(look) != look {
             self.show();
@@ -778,9 +775,6 @@ impl NowPlaying {
         let shown = playing.is_some() || look.always_shown;
         if self.pill.widget.is_visible() != shown {
             self.pill.widget.set_visible(shown);
-            if let Some(changed) = self.shown_changed.borrow().as_ref() {
-                changed();
-            }
         }
         if !shown {
             self.popover.popdown();

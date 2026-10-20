@@ -136,8 +136,8 @@ impl FocusedWindow {
         // The installed app's icon first, as the dock shows it.
         if let Some(icon) = app.as_ref().and_then(gio::prelude::AppInfoExt::icon) {
             self.icon.set_from_gicon(&icon);
-        } else if let Some(image) = &window.icon_image {
-            self.icon.set_paintable(Some(image));
+        } else if let Some(pixels) = &window.icon_pixels {
+            self.icon.set_paintable(texture_of(pixels).as_ref());
         } else {
             self.icon.set_icon_name(Some(
                 window
@@ -354,4 +354,15 @@ impl Clock {
         self.time.set_text(text);
         self.calendar.tick(now);
     }
+}
+
+fn texture_of(pixels: &crate::wayland::Pixels) -> Option<gtk::gdk::Texture> {
+    let texture = gtk::gdk::MemoryTexture::new(
+        i32::try_from(pixels.width).ok()?,
+        i32::try_from(pixels.height).ok()?,
+        gtk::gdk::MemoryFormat::B8g8r8a8Premultiplied,
+        &glib::Bytes::from(&pixels.bytes),
+        pixels.stride as usize,
+    );
+    Some(texture.upcast())
 }

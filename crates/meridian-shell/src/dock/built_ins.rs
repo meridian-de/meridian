@@ -1,186 +1,187 @@
 //! The applets that come with the shell and show more than an icon in the
-//! dock: the System Monitor's graphs, in an icon's place, and the song
-//! playing; each with its card.
+//! dock: the System Monitor's graphs in an icon's place, and Now Playing's
+//! pill, there only while something plays; each with its card.
 
-use std::{cell::RefCell, rc::Rc};
+use std::collections::HashMap;
 
-use adw::prelude::*;
+use meridian_i18n::gettext;
+use meridian_toolkit::{View, empty, style::Style};
 
 use super::{
-    APPLET_KEY, Dock,
+    APPLET_KEY, Message, Row,
     items::{Item, Kind},
 };
 use crate::{
-    menu::Opens,
-    now_playing::{Look, NowPlaying, Size},
-    system_monitor::{self, Card, Choice, Tile},
+    motion,
+    now_playing::{self, Look, Playback, Size},
+    program::applet_card,
+    system_monitor::{self, Choice},
 };
-use meridian_i18n::gettext;
 
-pub(super) const KINDS: [&str; 2] = ["system-monitor", "now-playing"];
-
-/// A built-in applet's part on its item.
-pub struct Hosted {
-    /// What shows in the icon's place.
-    pub content: gtk::Widget,
-    /// Fits it to icons `size` pixels large.
-    pub fit: Box<dyn Fn(i32)>,
-    /// Opened by a click.
-    pub card: gtk::Popover,
-    /// What a middle click does, if anything.
-    pub middle: Option<Box<dyn Fn()>>,
-    /// Takes the applet's settings, as `org.meridian.panel` keeps them.
-    pub take_settings: Box<dyn Fn(&gio::Settings)>,
-    /// What keeps it going, for as long as it is in the dock.
-    pub _kept: Box<dyn std::any::Any>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BuiltIn {
+    Monitor,
+    NowPlaying,
 }
 
-impl Dock {
-    pub(super) fn reuse_built_ins(
-        self: &Rc<Self>,
-        arrived: &mut Vec<Rc<Item>>,
-    ) -> (Vec<Rc<Item>>, Vec<Rc<Item>>) {
-        let mut shown = self.built_ins.take();
-        let mut built_ins = Vec::new();
-        for instance in self.applets() {
-            let kind = meridian_applets::kind(&instance);
-            if !KINDS.contains(&kind) {
-                continue;
-            }
-            let key = format!("{APPLET_KEY}{instance}");
-            let item = if let Some(at) = shown.iter().position(|item| item.key == key) {
-                shown.remove(at)
-            } else {
-                let item = self.make_item(key, Kind::Applet);
-                match kind {
-                    "system-monitor" => self.host_monitor(&item, &instance),
-                    _ => self.host_now_playing(&item, &instance),
-                }
-                if let Some(hosted) = item.hosted.borrow().as_ref() {
-                    self.hold_while_open(&item, &hosted.card);
-                }
-                arrived.push(Rc::clone(&item));
-                item
-            };
-            if let Some(hosted) = item.hosted.borrow().as_ref() {
-                (hosted.fit)(self.image_size());
-            }
-            built_ins.push(item);
-        }
-        (built_ins, shown)
-    }
-
-    pub(super) fn built_in(&self, instance: &str) -> Option<Rc<Item>> {
-        let key = format!("{APPLET_KEY}{instance}");
-        self.built_ins
-            .borrow()
-            .iter()
-            .find(|item| item.key == key)
-            .cloned()
-    }
-
-    pub(super) fn built_ins_take_settings(&self, panel: &gio::Settings) {
-        for item in self.built_ins.borrow().iter() {
-            if let Some(hosted) = item.hosted.borrow().as_ref() {
-                (hosted.take_settings)(panel);
-            }
+impl BuiltIn {
+    pub(super) fn of(instance: &str) -> Option<Self> {
+        match meridian_applets::kind(instance) {
+            "system-monitor" => Some(Self::Monitor),
+            "now-playing" => Some(Self::NowPlaying),
+            _ => None,
         }
     }
+}
 
-    fn host_monitor(self: &Rc<Self>, item: &Rc<Item>, instance: &str) {
-        let panel = crate::motion::settings_if_installed(meridian_applets::PANEL_SCHEMA);
-        let choice = Rc::new(RefCell::new(Choice::for_instance(panel.as_ref(), instance)));
-        let tile = Rc::new(Tile::new());
-        let card = Card::new(&self.shell.monitor);
-        let popover = system_monitor::card_popover(&self.shell, &card, Opens::Upward);
-        popover.set_parent(&item.button);
-        let show = {
-            let (item, tile, card, choice) = (
-                Rc::downgrade(item),
-                Rc::clone(&tile),
-                Rc::clone(&card),
-                Rc::clone(&choice),
+fn instance_of(key: &str) -> &str {
+    key.strip_prefix(APPLET_KEY).unwrap_or(key)
+}
+
+impl Row {
+    pub(super) fn follow_built_ins(&mut self, placed: &[String]) {
+        let panel = motion::settings_if_installed(meridian_applets::PANEL_SCHEMA);
+        let of = |built_in| {
+            placed
+                .iter()
+                .filter(move |instance| BuiltIn::of(instance) == Some(built_in))
+        };
+        self.monitors = of(BuiltIn::Monitor)
+            .map(|instance| {
+                (
+                    instance.clone(),
+                    Choice::for_instance(panel.as_ref(), instance),
+                )
+            })
+            .collect::<HashMap<_, _>>();
+        self.looks = of(BuiltIn::NowPlaying)
+            .map(|instance| {
+                (
+                    instance.clone(),
+                    Look::for_instance(panel.as_ref(), instance),
+                )
+            })
+            .collect();
+        if self.monitors.is_empty() {
+            self.readings = None;
+        } else if self.readings.is_none() {
+            let sender = self.sender.clone();
+            self.readings = Some(
+                self.shell
+                    .monitor
+                    .follow(move || sender.send(Message::Readings)),
             );
-            let monitor = Rc::downgrade(&self.shell.monitor);
-            move || {
-                let (Some(item), Some(monitor)) = (item.upgrade(), monitor.upgrade()) else {
-                    return;
-                };
-                let history = monitor.history();
-                let choice = choice.borrow();
-                tile.show(&choice, &history);
-                item.set_name(&Tile::name(&choice, &history));
-                drop(history);
-                card.show();
-            }
-        };
-        let show = Rc::new(show);
-        let following = {
-            let show = Rc::clone(&show);
-            self.shell.monitor.follow(move || show())
-        };
-        let (instance, chosen) = (instance.to_owned(), Rc::clone(&choice));
-        let fitted = Rc::clone(&tile);
-        item.host(Hosted {
-            content: tile.widget.clone().upcast(),
-            fit: Box::new(move |size| fitted.fit(size)),
-            card: popover,
-            middle: None,
-            take_settings: Box::new(move |panel| {
-                let choice = Choice::for_instance(Some(panel), &instance);
-                if *chosen.borrow() != choice {
-                    chosen.replace(choice);
-                    show();
-                }
-            }),
-            _kept: Box::new((tile, card, following)),
-        });
+        }
+        if self.looks.is_empty() {
+            self.playback = None;
+        } else {
+            let tinted = self.looks.values().any(|look| look.cover_color);
+            let (shell, sender) = (&self.shell, &self.sender);
+            self.playback
+                .get_or_insert_with(|| {
+                    Playback::new(&shell.media, &shell.display, sender, Message::NowPlaying)
+                })
+                .set_tinted(tinted);
+        }
     }
 
-    fn host_now_playing(self: &Rc<Self>, item: &Rc<Item>, instance: &str) {
-        let panel = crate::motion::settings_if_installed(meridian_applets::PANEL_SCHEMA);
-        let now_playing = NowPlaying::new(
-            &self.shell,
-            Size::Dock,
-            Look::for_instance(panel.as_ref(), instance),
-            Opens::Upward,
-        );
-        now_playing.popover.set_parent(&item.button);
-        // The item comes and goes with the pill, and the lines beside it.
-        now_playing
-            .pill
-            .widget
-            .bind_property("visible", &item.button, "visible")
-            .sync_create()
-            .build();
-        let dock = Rc::downgrade(self);
-        now_playing.connect_shown(move || {
-            if let Some(dock) = dock.upgrade() {
-                dock.refresh();
+    pub(super) fn shows_built_in(&self, instance: &str) -> bool {
+        match BuiltIn::of(instance) {
+            Some(BuiltIn::Monitor) => true,
+            Some(BuiltIn::NowPlaying) => self
+                .playback
+                .as_ref()
+                .zip(self.looks.get(instance))
+                .is_some_and(|(playback, look)| playback.shows(*look)),
+            None => false,
+        }
+    }
+
+    pub(super) fn applet_shown(&self, style: &Style, item: &Item, size: f32) -> View<Message> {
+        let instance = instance_of(&item.key);
+        if let Some(choice) = self.monitors.get(instance) {
+            return system_monitor::tile(choice, &self.shell.monitor.history(), size);
+        }
+        match (&self.playback, self.looks.get(instance)) {
+            (Some(playback), Some(look)) => {
+                let key = item.key.clone();
+                playback
+                    .pill(style, *look, Size::Dock, size)
+                    .on_sized(move |width, _| Message::AppletSized(key.clone(), width))
             }
-        });
-        item.set_name(&gettext("Now Playing"));
-        let (fitted, played, set) = (
-            Rc::clone(&now_playing),
-            Rc::downgrade(&now_playing),
-            Rc::downgrade(&now_playing),
-        );
-        let instance = instance.to_owned();
-        item.host(Hosted {
-            content: now_playing.pill.widget.clone().upcast(),
-            fit: Box::new(move |size| fitted.pill.set_height(size)),
-            card: now_playing.popover.clone(),
-            middle: Some(Box::new(move || {
-                if let Some(now_playing) = played.upgrade() {
-                    now_playing.play_pause();
-                }
-            })),
-            take_settings: Box::new(move |panel| {
-                if let Some(now_playing) = set.upgrade() {
-                    now_playing.set_look(Look::for_instance(Some(panel), &instance));
-                }
-            }),
-            _kept: Box::new(()),
-        });
+            _ => empty().least(size, size),
+        }
+    }
+
+    pub(super) fn applet_name(&self, key: &str) -> String {
+        let instance = instance_of(key);
+        if self.looks.contains_key(instance) {
+            return gettext("Now Playing");
+        }
+        self.monitors
+            .get(instance)
+            .map(|choice| system_monitor::tile_name(choice, &self.shell.monitor.history()))
+            .unwrap_or_default()
+    }
+
+    pub(super) fn readings_came(&mut self) {
+        let names: Vec<(usize, String)> = self
+            .row
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.kind == Kind::Applet)
+            .map(|(at, item)| (at, self.applet_name(&item.key)))
+            .collect();
+        for (at, name) in names {
+            self.row[at].name = name;
+        }
+    }
+
+    pub(super) fn now_playing(&mut self, event: now_playing::Event) {
+        let Some(playback) = self.playback.as_mut() else {
+            return;
+        };
+        let shown = |playback: &Playback<Message>, looks: &HashMap<String, Look>| {
+            looks
+                .values()
+                .map(|look| playback.shows(*look))
+                .collect::<Vec<_>>()
+        };
+        let before = shown(playback, &self.looks);
+        playback.update(event);
+        if shown(playback, &self.looks) != before {
+            self.refresh();
+        }
+    }
+
+    pub(super) fn play_pause(&mut self, key: &str) {
+        if self.looks.contains_key(instance_of(key)) {
+            self.now_playing(now_playing::Event::Act(now_playing::Action::PlayPause));
+        }
+    }
+
+    pub(super) fn card_shown(&mut self, key: &str, open: bool) {
+        if !self.looks.contains_key(instance_of(key)) {
+            return;
+        }
+        if let Some(playback) = self.playback.as_mut() {
+            if open {
+                playback.opened();
+            } else {
+                playback.closed();
+            }
+        }
+    }
+
+    pub(super) fn applet_card(&self, style: &Style, item: &Item) -> Option<View<Message>> {
+        let instance = instance_of(&item.key);
+        let card = if self.monitors.contains_key(instance) {
+            system_monitor::card(style, &self.shell.monitor.history())
+        } else if self.looks.contains_key(instance) {
+            self.playback.as_ref()?.card(style)
+        } else {
+            return None;
+        };
+        Some(applet_card(style, card))
     }
 }
