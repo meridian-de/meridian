@@ -112,6 +112,16 @@ impl Client {
         self.process.0.try_wait().expect("its status").is_none()
     }
 
+    /// Runs `during` while it is stopped, so that it hears at once all
+    /// that happened meanwhile.
+    pub fn while_stopped<R>(&self, during: impl FnOnce() -> R) -> R {
+        let pid = rustix::process::Pid::from_child(&self.process.0);
+        rustix::process::kill_process(pid, rustix::process::Signal::STOP).expect("the signal sent");
+        let done = during();
+        rustix::process::kill_process(pid, rustix::process::Signal::CONT).expect("the signal sent");
+        done
+    }
+
     /// Asks it to stop, as the session would.
     pub fn terminate(&mut self) -> ExitStatus {
         rustix::process::kill_process(
