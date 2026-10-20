@@ -46,10 +46,16 @@ impl<M> Node<M> {
         let requested = self.layout.least[index(axis)];
         let least = least.max(requested);
         let most = self.layout.most[index(axis)].map_or(f32::INFINITY, |most| most.max(least));
-        let measure = (
+        let mut measure = (
             least + margin.along(axis),
             natural.max(requested).min(most) + margin.along(axis),
         );
+        if axis == Axis::Down
+            && let Some(cut) = self.layout.cut
+        {
+            let cut = cut + margin.along(axis);
+            measure = (measure.0.min(cut), measure.1.min(cut));
+        }
         if self.measured.len() == MEASURES {
             self.measured.remove(0);
         }
@@ -305,17 +311,27 @@ impl<M> Node<M> {
                 .min(room.width)
         };
         let height = if align_down == Align::Fill {
-            room.height
+            self.layout
+                .cut
+                .map_or(room.height, |cut| room.height.min(cut))
         } else {
             let for_width = width + margin.along(Axis::Across);
             (self.measure(Axis::Down, Some(for_width), typesetter).1 - margin.along(Axis::Down))
                 .min(room.height)
         };
+        let laid = match self.layout.cut {
+            Some(_) => self
+                .measure_content(Axis::Down, Some(width), typesetter)
+                .1
+                .max(self.layout.least[1])
+                .max(height),
+            None => height,
+        };
         self.place = Place {
             x: room.x + offset(align_across, room.width - width),
             y: room.y + offset(align_down, room.height - height),
             width,
-            height,
+            height: laid,
         };
         if let Some((axis, start, end)) = self.window {
             let moved = match axis {
@@ -325,6 +341,7 @@ impl<M> Node<M> {
             self.window = Some((axis, start - moved, end - moved));
         }
         self.allocate_content(typesetter);
+        self.place.height = height;
     }
 
     fn allocate_at(&mut self, corner: Corner, given: Place, typesetter: &mut Typesetter) {
@@ -1238,6 +1255,35 @@ mod tests {
             .map(|child| (child.place.x, child.place.width))
             .collect();
         assert_eq!(placed, [(0.0, 50.0), (100.0, 100.0), (0.0, 200.0)]);
+    }
+
+    #[test]
+    fn a_view_cut_down_takes_no_more_and_lays_out_what_is_in_it_whole() {
+        let node = laid_out(
+            column([
+                empty::<()>().least(0.0, 10.0),
+                column([
+                    empty().least(0.0, 30.0),
+                    scroll(Axis::Down, empty().least(0.0, 100.0)).grows_to(20.0),
+                ])
+                .cut_down(5.0),
+                empty().least(0.0, 10.0),
+            ]),
+            100.0,
+            100.0,
+        );
+        assert_eq!(
+            places(&node),
+            [
+                (0.0, 0.0, 100.0, 10.0),
+                (0.0, 10.0, 100.0, 5.0),
+                (0.0, 15.0, 100.0, 10.0)
+            ]
+        );
+        assert_eq!(
+            places(&node.children[1]),
+            [(0.0, 0.0, 100.0, 30.0), (0.0, 30.0, 100.0, 20.0)]
+        );
     }
 
     #[test]

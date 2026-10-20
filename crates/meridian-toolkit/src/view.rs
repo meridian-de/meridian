@@ -88,6 +88,7 @@ pub(crate) struct Layout {
     pub(crate) expand: [Option<bool>; 2],
     pub(crate) least: [f32; 2],
     pub(crate) most: [Option<f32>; 2],
+    pub(crate) cut: Option<f32>,
     pub(crate) share: Option<f32>,
     pub(crate) cell: Cell,
     /// It keeps a corner at a point of the room it is given, in place of
@@ -798,6 +799,16 @@ impl<M> View<M> {
     #[must_use]
     pub fn most_across(mut self, width: f32) -> Self {
         self.layout.most[0] = Some(width);
+        self
+    }
+
+    /// Takes no more than `height` down in what it is in, its margins
+    /// aside, whatever is in it: that is laid out as though it took all it
+    /// would, past its end, where a view it is in that clips cuts it off;
+    /// a list folding away under the card it is on.
+    #[must_use]
+    pub fn cut_down(mut self, height: f32) -> Self {
+        self.layout.cut = Some(height.max(0.0));
         self
     }
 
