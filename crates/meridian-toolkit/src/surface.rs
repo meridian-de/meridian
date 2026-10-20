@@ -57,6 +57,8 @@ pub struct LayerOptions {
     pub output: Option<String>,
     /// What it is, for the compositor's rules.
     pub namespace: String,
+    /// The pointer and fingers go through it to what is under it.
+    pub passive: bool,
 }
 
 impl Default for LayerOptions {
@@ -70,6 +72,7 @@ impl Default for LayerOptions {
             keyboard: KeyboardInteractivity::None,
             output: None,
             namespace: String::new(),
+            passive: false,
         }
     }
 }
@@ -225,7 +228,7 @@ impl LayerSurface {
     /// The surface, its first commit sent: it has a size once the
     /// compositor configures it.
     pub fn new(display: &Display, options: &LayerOptions) -> Self {
-        let mut painted = Painted::new(display);
+        let painted = Painted::new(display);
         let shared = display.shared();
         let output = options
             .output
@@ -245,8 +248,12 @@ impl LayerSurface {
         let [top, right, bottom, left] = options.margins;
         layer.set_margin(top, right, bottom, left);
         layer.set_keyboard_interactivity(options.keyboard);
-        painted.show();
-        Self { layer, painted }
+        let mut surface = Self { layer, painted };
+        if options.passive {
+            surface.take_input(false);
+        }
+        surface.painted.show();
+        surface
     }
 
     /// The size the compositor gave it, in logical pixels, once it did.
@@ -281,15 +288,26 @@ impl LayerSurface {
         if was.keyboard != now.keyboard {
             self.layer.set_keyboard_interactivity(now.keyboard);
         }
+        if was.passive != now.passive {
+            self.take_input(!now.passive);
+        }
         self.painted.told().uncommitted = true;
     }
 
     pub(crate) fn let_go(&self) {
+        self.take_input(false);
+    }
+
+    fn take_input(&self, takes: bool) {
         let painted = &self.painted;
-        let shared = painted.display.shared();
-        let region = shared.globals.compositor.create_region(&shared.handle, ());
-        painted.surface.set_input_region(Some(&region));
-        region.destroy();
+        if takes {
+            painted.surface.set_input_region(None);
+        } else {
+            let shared = painted.display.shared();
+            let region = shared.globals.compositor.create_region(&shared.handle, ());
+            painted.surface.set_input_region(Some(&region));
+            region.destroy();
+        }
         painted.told().uncommitted = true;
     }
 }

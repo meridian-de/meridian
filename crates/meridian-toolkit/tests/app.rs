@@ -1650,6 +1650,53 @@ fn a_press_puts_the_caret_where_it_lands_and_the_pointer_selects() {
         .unwrap();
 }
 
+struct Over;
+
+impl Component for Over {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+        vec![layer(
+            "over",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                size: (100, 40),
+                namespace: "over".to_owned(),
+                passive: true,
+                ..LayerOptions::default()
+            },
+            empty().fill(GREEN).on_press(()),
+        )]
+    }
+}
+
+#[test]
+fn a_passive_layer_lets_presses_through_to_what_is_under_it() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let counter = App::new(&display, |_| Counter { presses: 0 });
+            run_until("the counter shown", || {
+                compositor.screenshot().pixel(3, 3) == [0xFF, 0, 0]
+            });
+            let _over = App::new(&display, |_| Over);
+            run_until("the square over it", || {
+                compositor.screenshot().pixel(3, 3) == [0, 0xFF, 0]
+            });
+            compositor.click(50, 20);
+            run_until("the counter pressed", || {
+                counter.with(|counter| counter.presses) == 1
+            });
+        })
+        .unwrap();
+}
+
 struct Coming {
     up: bool,
     fades_in: bool,
