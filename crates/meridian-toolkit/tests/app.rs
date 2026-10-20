@@ -10,11 +10,12 @@ use meridian_testing::{
 use meridian_toolkit::{
     Align, Anchor, App, Axis, BoxShadow, Carried, Component, Display, Drag, DragPhase, Image,
     KeyboardInteractivity, Layer, LayerOptions, Locking, Output, Pixels, Placed, Secret, Sender,
-    SessionLock, Side, Spring, Surface, Timer,
+    SessionLock, Side, Spring, Surface, Timer, WindowControl, WindowOptions, WindowState,
     canvas::Point,
     column, copy, empty, entry, grid, image, image_part, label, layer, layer as layer_of,
     lazy_grid, lock_surface, overlay, pages, picture, row, scroll, secret_entry, slider, stack,
     style::{self, Scheme, Style},
+    window,
 };
 use wayland_client::protocol::wl_surface::WlSurface;
 
@@ -3479,4 +3480,129 @@ fn a_program_started_is_handed_a_token_from_the_compositor() {
     wait_until("the program started", || {
         std::fs::read_to_string(&told).is_ok_and(|token| !token.trim().is_empty())
     });
+}
+
+#[derive(Clone)]
+enum Asked {
+    Close,
+    State(WindowState),
+}
+
+struct Windowed {
+    open: bool,
+    states: Vec<WindowState>,
+}
+
+impl Component for Windowed {
+    type Message = Asked;
+
+    fn update(&mut self, asked: Asked) {
+        match asked {
+            Asked::Close => self.open = false,
+            Asked::State(state) => self.states.push(state),
+        }
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<Asked>> {
+        if !self.open {
+            return Vec::new();
+        }
+        let title_bar = overlay([
+            empty().fill(RED).moves_window(),
+            empty()
+                .least(40.0, 40.0)
+                .fill(BLUE)
+                .on_press_window(WindowControl::Maximize)
+                .align(Align::End, Align::Start),
+        ])
+        .least(0.0, 40.0);
+        let options = WindowOptions {
+            title: "Kit".to_owned(),
+            app_id: "org.example.Kit".to_owned(),
+            size: (400, 300),
+            least: (200, 0),
+            ..WindowOptions::default()
+        };
+        vec![
+            window(
+                "main",
+                options,
+                column([title_bar, empty().fill(GREEN).least(0.0, 60.0)]),
+            )
+            .on_close(Asked::Close)
+            .on_window_state(Asked::State),
+        ]
+    }
+}
+
+#[test]
+fn a_window_moves_by_its_title_bar_grows_by_its_button_and_closes_when_asked() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Windowed {
+                open: true,
+                states: Vec::new(),
+            });
+            let mut id = None;
+            run_until("the window", || {
+                id = compositor
+                    .windows()
+                    .into_iter()
+                    .find(|window| window.app_id == "org.example.Kit")
+                    .map(|window| window.id);
+                id.is_some()
+            });
+            let id = id.unwrap();
+            let shown = compositor.window(id);
+            assert_eq!(
+                (shown.title.as_str(), shown.width, shown.height),
+                ("Kit", 400, 300)
+            );
+            compositor.move_window(id, 100, 100);
+            run_until("drawn", || {
+                let at = compositor.window(id);
+                at.x == 100 && compositor.screenshot().pixel(150, 110) == [0xFF, 0, 0]
+            });
+            run_until("told it is active", || {
+                app.with(|windowed| windowed.states.last().is_some_and(|state| state.active))
+            });
+
+            compositor.press(150, 110);
+            display.roundtrip();
+            run_until("pressed", || true);
+            compositor.move_pointer(170, 115);
+            display.roundtrip();
+            run_until("dragging", || true);
+            compositor.move_pointer(250, 160);
+            compositor.release();
+            run_until("moved by its title bar", || {
+                let at = compositor.window(id);
+                (at.x, at.y) == (200, 150)
+            });
+
+            let at = compositor.window(id);
+            compositor.click(at.x + 380, at.y + 20);
+            run_until("as large as it goes", || {
+                compositor.window(id).maximized
+                    && app.with(|windowed| {
+                        windowed.states.last().is_some_and(|state| state.maximized)
+                    })
+            });
+            compositor.click(compositor.window(id).x + 50, compositor.window(id).y + 20);
+            compositor.click(compositor.window(id).x + 50, compositor.window(id).y + 20);
+            run_until("back by a double click", || {
+                !compositor.window(id).maximized
+            });
+
+            compositor.close(id);
+            run_until("closed when asked", || {
+                compositor.windows().iter().all(|window| window.id != id)
+            });
+            assert!(!app.with(|windowed| windowed.open));
+        })
+        .unwrap();
 }

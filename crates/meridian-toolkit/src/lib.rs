@@ -26,7 +26,7 @@ mod text_input;
 mod tree;
 mod view;
 
-pub use app::{App, Component, Sender, Surface, Timer, copy, layer, lock_surface};
+pub use app::{App, Component, Sender, Surface, Timer, copy, layer, lock_surface, window};
 pub use avatar::avatar;
 pub use controls::{
     boxed_list, card_button, card_slider, level, progress, radio, slider, swatch, switch, symbol,
@@ -42,11 +42,13 @@ pub use meridian_style as style;
 pub use outputs::Output;
 pub use picture::KeptPicture;
 pub use rows::{combo_row, entry_row, suffix, switch_row};
-pub use surface::{Anchor, KeyboardInteractivity, Layer, LayerOptions, LayerSurface};
+pub use surface::{
+    Anchor, KeyboardInteractivity, Layer, LayerOptions, LayerSurface, WindowOptions, WindowState,
+};
 pub use view::{
     Align, Axis, BoxShadow, Carried, Carry, CarryPhase, Cursor, DEFAULT_FONT, Drag, DragPhase,
     Dropped, Fill, Finger, Glass, HEADING_FONT, Key, Keystroke, Keysym, Lifting, Modifiers, Paint,
     Phase, Placed, SMALL_FONT, Secret, Segment, Side, Sides, TITLE_FONT, Touch, Trace, View,
-    column, empty, entry, grid, icon, image, image_part, label, lazy_grid, marquee, overlay, pages,
-    path, picture, row, scroll, secret_entry, spinner, stack, themed_icon,
+    WindowControl, column, empty, entry, grid, icon, image, image_part, label, lazy_grid, marquee,
+    overlay, pages, path, picture, row, scroll, secret_entry, spinner, stack, themed_icon,
 };

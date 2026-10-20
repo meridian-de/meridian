@@ -17,7 +17,7 @@ use crate::{
     tree::{Glide, Node, Place, Rest, Scrolled, Shown},
     view::{
         Axis, Carry, CarryPhase, Cursor, Drag, DragPhase, Dropped, Finger, Lifting, MakesIcon,
-        Phase, Touch,
+        Phase, Touch, WindowControl,
     },
 };
 
@@ -30,6 +30,17 @@ pub(crate) const TOOLTIP_WAIT: Duration = Duration::from_millis(500);
 const TOOLTIP_BROWSING: Duration = Duration::from_millis(500);
 
 pub(crate) const NEAR: f32 = 8.0;
+
+/// How soon after a click on what moves a window another makes a double
+/// click, as GTK's double click time.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum WindowAsk {
+    Move,
+    Control(WindowControl),
+    Menu(f32, f32),
+}
 
 /// How fast a flung scroll view slows, per second, as GTK's kinetic
 /// scrolling.
@@ -80,6 +91,8 @@ pub(crate) struct Fingers {
     wheeled: Option<(NodeId, Vec<(Instant, f32)>)>,
     notched: (f32, f32),
     browsing: Option<Instant>,
+    clicked: Option<(Instant, (f32, f32))>,
+    pub(crate) asks: Vec<WindowAsk>,
 }
 
 pub(crate) struct Lift<M> {
@@ -175,7 +188,11 @@ impl Fingers {
                 }
                 for press in self.presses.iter_mut().filter(|press| press.by == by) {
                     press.at = (x, y);
-                    lifts.extend(moved(root, press, now, told));
+                    match moved(root, press, now, told) {
+                        Some(Away::Lift(lift)) => lifts.push(lift),
+                        Some(Away::Window) => self.asks.push(WindowAsk::Move),
+                        None => {}
+                    }
                 }
             }
             Input::Left => {
@@ -235,6 +252,7 @@ impl Fingers {
                     if let Held::Lifted(turned_down) = &press.held {
                         turned_down.set(true);
                     }
+                    self.ask_of_window(root, &press, now);
                     ended(root, &press, false, now, told);
                 }
             }
@@ -263,6 +281,46 @@ impl Fingers {
             | Input::Pasted(_) => {}
         }
         None
+    }
+
+    fn ask_of_window<M>(&mut self, root: &Node<M>, press: &Press, now: Instant) {
+        let Held::Gesture {
+            dragging: false,
+            done: false,
+            ..
+        } = press.held
+        else {
+            return;
+        };
+        let Some((node, frame)) = find(root, press.target, Frame::SURFACE) else {
+            return;
+        };
+        if !frame.covers(node, press.at) {
+            return;
+        }
+        if let Some(control) = node.handlers.window {
+            self.asks.push(WindowAsk::Control(control));
+        } else if node.handlers.moves_window && node.handlers.press.is_none() {
+            let again = self.clicked.take().is_some_and(|(when, (x, y))| {
+                now.saturating_duration_since(when) <= DOUBLE_CLICK
+                    && f32::hypot(press.at.0 - x, press.at.1 - y) <= NEAR
+            });
+            if again {
+                self.asks.push(WindowAsk::Control(WindowControl::Maximize));
+            } else {
+                self.clicked = Some((now, press.at));
+            }
+        }
+    }
+
+    pub(crate) fn secondary_on_window<M>(&mut self, root: &Node<M>, at: (f32, f32)) {
+        let handle = deepest(root, Frame::SURFACE, at, &|node| {
+            node.handlers.moves_window || node.handlers.secondary.is_some()
+        })
+        .and_then(|id| find(root, id, Frame::SURFACE));
+        if handle.is_some_and(|(node, _)| node.handlers.secondary.is_none()) {
+            self.asks.push(WindowAsk::Menu(at.0, at.1));
+        }
     }
 
     pub(crate) fn carried<M>(&mut self, root: &Node<M>, carry: &Carry, told: &mut Vec<M>) -> bool {
@@ -552,8 +610,17 @@ fn dragger<M>(node: &Node<M>, id: NodeId) -> Option<NodeId> {
             .children
             .iter()
             .any(|child| find(child, id, Frame::SURFACE).is_some());
-    id_of(node)
-        .filter(|_| holds && (node.handlers.drag.is_some() || node.handlers.carries.is_some()))
+    id_of(node).filter(|_| {
+        holds
+            && (node.handlers.drag.is_some()
+                || node.handlers.carries.is_some()
+                || node.handlers.moves_window)
+    })
+}
+
+enum Away<M> {
+    Lift(Lift<M>),
+    Window,
 }
 
 fn reading_fingers<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
@@ -824,7 +891,7 @@ fn moved<M>(
     press: &mut Press,
     now: Instant,
     told: &mut Vec<M>,
-) -> Option<Lift<M>> {
+) -> Option<Away<M>> {
     if press.held == Held::Touch {
         touched(root, press, Phase::Moved, told);
         return None;
@@ -873,12 +940,17 @@ fn moved<M>(
     let draggable = if node.handlers.carries.is_some() {
         press.by == Finger::Pointer || *held_long
     } else {
-        node.handlers.drag.is_some()
+        node.handlers.drag.is_some() || node.handlers.moves_window
     };
     if *dragging {
         dragged(node, press, DragPhase::Moved, told);
     } else if far {
         *long = None;
+        if draggable && node.handlers.drag.is_none() && node.handlers.moves_window {
+            // The compositor has the press from here on.
+            press.held = Held::Lifted(Rc::new(Cell::new(false)));
+            return Some(Away::Window);
+        }
         if draggable {
             *dragging = true;
             dragged(node, press, DragPhase::Began, told);
@@ -901,7 +973,7 @@ fn moved<M>(
                     turned_down: Rc::clone(&turned_down),
                 };
                 press.held = Held::Lifted(turned_down);
-                return Some(lift);
+                return Some(Away::Lift(lift));
             }
         } else if let Some((scroll, axis)) = scroller(root, press.target)
             // Only fingers drag what scrolls, but for pages, which the

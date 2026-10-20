@@ -1,6 +1,6 @@
 //! Surfaces that show a canvas: layer surfaces, along the edges of an
-//! output or over everything, popups beside part of them, and the
-//! surfaces of a session lock, one on each output.
+//! output or over everything, windows, popups beside part of them, and
+//! the surfaces of a session lock, one on each output.
 
 use std::{
     cell::RefCell,
@@ -26,10 +26,15 @@ use wayland_client::{
 use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_surface_v1::{
     self, ExtSessionLockSurfaceV1,
 };
-use wayland_protocols::xdg::shell::client::{
-    xdg_popup::{self, XdgPopup},
-    xdg_positioner::{self as positioner, ConstraintAdjustment, XdgPositioner},
-    xdg_surface::{self, XdgSurface},
+use wayland_protocols::xdg::{
+    dialog::v1::client::xdg_dialog_v1::XdgDialogV1,
+    foreign::zv2::client::zxdg_imported_v2::{self, ZxdgImportedV2},
+    shell::client::{
+        xdg_popup::{self, XdgPopup},
+        xdg_positioner::{self as positioner, ConstraintAdjustment, XdgPositioner},
+        xdg_surface::{self, XdgSurface},
+        xdg_toplevel::{self, XdgToplevel},
+    },
 };
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
     self, ZwlrLayerSurfaceV1,
@@ -95,6 +100,34 @@ impl Default for LayerOptions {
     }
 }
 
+/// What a window is and how it opens.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct WindowOptions {
+    pub title: String,
+    /// The name of its desktop entry, without `.desktop`.
+    pub app_id: String,
+    /// In logical pixels, until the compositor or the person sizes it; 0
+    /// along an axis for the room its view takes.
+    pub size: (u32, u32),
+    /// The least it can be made, in logical pixels; 0 along an axis for
+    /// the least its view takes.
+    pub least: (u32, u32),
+    /// The window of another program it is a dialog of, by the handle that
+    /// program exported it with.
+    pub parent: Option<String>,
+    /// Its parent cannot be used while it is open.
+    pub modal: bool,
+}
+
+/// How a window is, as the compositor last told.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WindowState {
+    /// It has the keyboard, or is what was last used.
+    pub active: bool,
+    pub maximized: bool,
+    pub fullscreen: bool,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Told {
     configure: Option<u32>,
@@ -107,6 +140,9 @@ pub(crate) struct Told {
     uncommitted: bool,
     entered: Vec<WlOutput>,
     pub(crate) cursor: Option<Cursor>,
+    window: Option<WindowState>,
+    close_asked: bool,
+    orphaned: bool,
 }
 
 pub(crate) type Shared = Arc<Mutex<Told>>;
@@ -376,6 +412,127 @@ impl LayerSurface {
 impl Drop for LayerSurface {
     fn drop(&mut self) {
         self.layer.destroy();
+    }
+}
+
+pub(crate) struct WindowSurface {
+    toplevel: XdgToplevel,
+    xdg: XdgSurface,
+    dialog: Option<XdgDialogV1>,
+    imported: Option<ZxdgImportedV2>,
+    painted: Painted,
+}
+
+showing!(WindowSurface, xdg);
+
+impl WindowSurface {
+    pub(crate) fn new(display: &Display, options: &WindowOptions, least: (u32, u32)) -> Self {
+        let mut painted = Painted::new(display);
+        let shared = display.shared();
+        let handle = &shared.handle;
+        let xdg = shared.globals.wm_base.get_xdg_surface(
+            &painted.surface,
+            handle,
+            Arc::clone(&painted.told),
+        );
+        let toplevel = xdg.get_toplevel(handle, Arc::clone(&painted.told));
+        toplevel.set_title(options.title.clone());
+        toplevel.set_app_id(options.app_id.clone());
+        let pixels = |length: u32| i32::try_from(length).unwrap_or(i32::MAX);
+        toplevel.set_min_size(pixels(least.0), pixels(least.1));
+        let heard = shared.heard.borrow();
+        let imported =
+            options
+                .parent
+                .as_ref()
+                .zip(heard.importer.as_ref())
+                .map(|(parent, importer)| {
+                    let imported =
+                        importer.import_toplevel(parent.clone(), handle, Arc::clone(&painted.told));
+                    imported.set_parent_of(&painted.surface);
+                    imported
+                });
+        let dialog = heard
+            .dialogs
+            .as_ref()
+            .filter(|_| options.modal)
+            .map(|dialogs| {
+                let dialog = dialogs.get_xdg_dialog(&toplevel, handle, ());
+                dialog.set_modal();
+                dialog
+            });
+        drop(heard);
+        painted.show();
+        Self {
+            toplevel,
+            xdg,
+            dialog,
+            imported,
+            painted,
+        }
+    }
+
+    pub(crate) fn configured(&self) -> Option<(u32, u32)> {
+        self.painted.told().size
+    }
+
+    pub(crate) fn state(&self) -> WindowState {
+        self.painted.told().window.unwrap_or_default()
+    }
+
+    pub(crate) fn take_close_asked(&self) -> bool {
+        let mut told = self.painted.told();
+        std::mem::take(&mut told.close_asked) | std::mem::take(&mut told.orphaned)
+    }
+
+    pub(crate) fn reconfigure(&self, was: &WindowOptions, now: &WindowOptions, least: (u32, u32)) {
+        if was.title != now.title {
+            self.toplevel.set_title(now.title.clone());
+        }
+        let pixels = |length: u32| i32::try_from(length).unwrap_or(i32::MAX);
+        self.toplevel.set_min_size(pixels(least.0), pixels(least.1));
+        self.painted.told().uncommitted = true;
+    }
+
+    pub(crate) fn set_geometry(&self, size: (u32, u32)) {
+        let pixels = |length: u32| i32::try_from(length).unwrap_or(i32::MAX);
+        self.xdg
+            .set_window_geometry(0, 0, pixels(size.0), pixels(size.1));
+    }
+
+    pub(crate) fn start_move(&self, seat: &WlSeat, serial: u32) {
+        self.toplevel._move(seat, serial);
+    }
+
+    pub(crate) fn toggle_maximized(&self) {
+        if self.state().maximized {
+            self.toplevel.unset_maximized();
+        } else {
+            self.toplevel.set_maximized();
+        }
+    }
+
+    pub(crate) fn minimize(&self) {
+        self.toplevel.set_minimized();
+    }
+
+    pub(crate) fn show_menu(&self, seat: &WlSeat, serial: u32, at: (f32, f32)) {
+        #[expect(clippy::cast_possible_truncation, reason = "a point on a window")]
+        self.toplevel
+            .show_window_menu(seat, serial, at.0.round() as i32, at.1.round() as i32);
+    }
+}
+
+impl Drop for WindowSurface {
+    fn drop(&mut self) {
+        if let Some(dialog) = &self.dialog {
+            dialog.destroy();
+        }
+        if let Some(imported) = &self.imported {
+            imported.destroy();
+        }
+        self.toplevel.destroy();
+        self.xdg.destroy();
     }
 }
 
@@ -654,6 +811,7 @@ pub(crate) struct Room {
 #[derive(Clone, Copy)]
 pub(crate) enum Parent<'a> {
     Layer(&'a LayerSurface),
+    Window(&'a WindowSurface),
     Popup(&'a PopupSurface),
 }
 
@@ -687,6 +845,12 @@ impl PopupSurface {
                 layer.layer.get_popup(&popup);
                 popup
             }
+            Parent::Window(window) => xdg.get_popup(
+                Some(&window.xdg),
+                &positioner,
+                handle,
+                Arc::clone(&painted.told),
+            ),
             Parent::Popup(parent) => xdg.get_popup(
                 Some(&parent.xdg),
                 &positioner,
@@ -847,6 +1011,64 @@ impl Dispatch<XdgPopup, Shared> for Heard {
     }
 }
 
+impl Dispatch<XdgToplevel, Shared> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &XdgToplevel,
+        event: xdg_toplevel::Event,
+        told: &Shared,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+        match event {
+            xdg_toplevel::Event::Configure {
+                width,
+                height,
+                states,
+            } => {
+                let side = |side: i32| u32::try_from(side).unwrap_or(0);
+                told.size = Some((side(width), side(height)));
+                let mut state = WindowState::default();
+                for named in states
+                    .chunks_exact(4)
+                    .filter_map(|bytes| bytes.try_into().ok())
+                    .map(u32::from_ne_bytes)
+                    .filter_map(|named| xdg_toplevel::State::try_from(named).ok())
+                {
+                    match named {
+                        xdg_toplevel::State::Activated => state.active = true,
+                        xdg_toplevel::State::Maximized => state.maximized = true,
+                        xdg_toplevel::State::Fullscreen => state.fullscreen = true,
+                        _ => {}
+                    }
+                }
+                told.window = Some(state);
+            }
+            xdg_toplevel::Event::Close => told.close_asked = true,
+            _ => return,
+        }
+        heard.changed = true;
+    }
+}
+
+impl Dispatch<ZxdgImportedV2, Shared> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &ZxdgImportedV2,
+        event: zxdg_imported_v2::Event,
+        told: &Shared,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zxdg_imported_v2::Event::Destroyed = event {
+            told.lock().unwrap_or_else(PoisonError::into_inner).orphaned = true;
+            heard.changed = true;
+        }
+    }
+}
+
+wayland_client::delegate_noop!(Heard: ignore XdgDialogV1);
 wayland_client::delegate_noop!(Heard: ignore XdgPositioner);
 wayland_client::delegate_noop!(Heard: ignore WlRegion);
 

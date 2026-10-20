@@ -34,6 +34,8 @@ use wayland_protocols::{
     wp::text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3,
     xdg::{
         activation::v1::client::xdg_activation_v1::XdgActivationV1,
+        dialog::v1::client::xdg_wm_dialog_v1::XdgWmDialogV1,
+        foreign::zv2::client::zxdg_importer_v2::ZxdgImporterV2,
         shell::client::xdg_wm_base::{self, XdgWmBase},
     },
 };
@@ -147,6 +149,8 @@ pub(crate) struct Heard {
     pub(crate) session_lock: Option<ExtSessionLockManagerV1>,
     pub(crate) cursor_shapes: Option<WpCursorShapeManagerV1>,
     pub(crate) activation: Option<XdgActivationV1>,
+    pub(crate) importer: Option<ZxdgImporterV2>,
+    pub(crate) dialogs: Option<XdgWmDialogV1>,
     pub(crate) pictured: Vec<(ImageId, Option<(u32, u32)>)>,
 }
 
@@ -191,6 +195,8 @@ impl Display {
         heard.session_lock = globals.bind(&handle, 1..=1, ()).ok();
         heard.cursor_shapes = globals.bind(&handle, 1..=1, ()).ok();
         heard.activation = globals.bind(&handle, 1..=1, ()).ok();
+        heard.importer = globals.bind(&handle, 1..=1, ()).ok();
+        heard.dialogs = globals.bind(&handle, 1..=1, ()).ok();
         globals.contents().with_list(|listed| {
             for global in listed {
                 if global.interface == WlSeat::interface().name {
@@ -623,6 +629,8 @@ wayland_client::delegate_noop!(Heard: ignore ZwpTextInputManagerV3);
 wayland_client::delegate_noop!(Heard: ignore WpCursorShapeManagerV1);
 wayland_client::delegate_noop!(Heard: ignore WpCursorShapeDeviceV1);
 wayland_client::delegate_noop!(Heard: ignore XdgActivationV1);
+wayland_client::delegate_noop!(Heard: ignore ZxdgImporterV2);
+wayland_client::delegate_noop!(Heard: ignore XdgWmDialogV1);
 
 impl Dispatch<XdgWmBase, ()> for Heard {
     fn event(

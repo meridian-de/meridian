@@ -23,17 +23,18 @@ use crate::{
     draw::{Drawing, Fade, Ids},
     focus::{Clip, Focus},
     image::Pixels,
-    input::{self, Fingers, Frame, Lift},
+    input::{self, Fingers, Frame, Lift, WindowAsk},
     lock::SessionLock,
     picture,
     seat::Input,
     surface::{
         Anchor, Bounds, CopySurface, IconSurface, KeyboardInteractivity, LayerOptions,
-        LayerSurface, LockSurface, Parent, Placement, PopupSurface, Room, Showing,
+        LayerSurface, LockSurface, Parent, Placement, PopupSurface, Room, Showing, WindowOptions,
+        WindowState, WindowSurface,
     },
     text_input::TextInput,
     tree::{Node, Place, Popover, Rest},
-    view::{Axis, Finger, Key, Lifting, MakesIcon, Placed, Side, View},
+    view::{Axis, Finger, Key, Lifting, MakesIcon, Placed, Side, View, WindowControl},
 };
 
 /// What a part of the desktop shows, described anew from its state each
@@ -65,7 +66,11 @@ pub struct Surface<M> {
     output: Option<OnOutput<M>>,
     made: Option<OnMade<M>>,
     copied: Option<OnCopied<M>>,
+    close: Option<M>,
+    state: Option<OnState<M>>,
 }
+
+type OnState<M> = Rc<dyn Fn(WindowState) -> M>;
 
 type OnCopied<M> = Rc<dyn Fn(Result<Pixels, String>) -> M>;
 
@@ -151,12 +156,30 @@ impl<M> Surface<M> {
         self.output = Some(Rc::new(went));
         self
     }
+
+    /// Has the component told `message` when a window is asked to close,
+    /// by the compositor or as the window it is a dialog of goes: it
+    /// closes once no longer described.
+    #[must_use]
+    pub fn on_close(mut self, message: M) -> Self {
+        self.close = Some(message);
+        self
+    }
+
+    /// Has the component told what `changed` makes of how a window is,
+    /// each time that changes.
+    #[must_use]
+    pub fn on_window_state(mut self, changed: impl Fn(WindowState) -> M + 'static) -> Self {
+        self.state = Some(Rc::new(changed));
+        self
+    }
 }
 
 enum Role {
     Layer(LayerOptions),
     Lock(SessionLock, String),
     Copy((u32, u32), u32),
+    Window(WindowOptions),
 }
 
 /// A layer surface placed as `options` say, known among the component's
@@ -173,6 +196,8 @@ pub fn layer<M>(key: impl Hash, options: LayerOptions, root: View<M>) -> Surface
         output: None,
         made: None,
         copied: None,
+        close: None,
+        state: None,
     }
 }
 
@@ -204,6 +229,27 @@ pub fn copy<M>(
         output: None,
         made: None,
         copied: Some(Rc::new(copied)),
+        close: None,
+        state: None,
+    }
+}
+
+/// A window as `options` say, known among the component's others by
+/// `key`. Meridian frames it, draws its shadow and rounds its corners; its
+/// view draws the rest, a title bar moving it among that.
+pub fn window<M>(key: impl Hash, options: WindowOptions, root: View<M>) -> Surface<M> {
+    Surface {
+        key: Key::of(key),
+        role: Role::Window(options),
+        root,
+        fading: None,
+        shown: None,
+        gone: None,
+        output: None,
+        made: None,
+        copied: None,
+        close: None,
+        state: None,
     }
 }
 
@@ -222,6 +268,8 @@ pub fn lock_surface<M>(lock: &SessionLock, output: impl Into<String>, root: View
         output: None,
         made: None,
         copied: None,
+        close: None,
+        state: None,
     }
 }
 
@@ -445,6 +493,9 @@ struct Shown<M> {
     told_gone: Option<M>,
     told_output: Option<OnOutput<M>>,
     output: Option<String>,
+    told_close: Option<M>,
+    told_state: Option<OnState<M>>,
+    state: Option<WindowState>,
     leaving: Option<u32>,
     fading_out: bool,
     left: bool,
@@ -468,14 +519,58 @@ enum Shell<M> {
         surface: CopySurface,
         copied: Option<OnCopied<M>>,
     },
+    Window {
+        options: WindowOptions,
+        sent: WindowOptions,
+        chosen: Option<(u32, u32)>,
+        surface: WindowSurface,
+    },
 }
 
 impl<M> Shell<M> {
+    fn make(
+        display: &Display,
+        role: Role,
+        copied: Option<OnCopied<M>>,
+        root: &mut Node<M>,
+        typesetter: &mut Typesetter,
+    ) -> Option<Self> {
+        Some(match role {
+            Role::Layer(options) => {
+                let sent = sized(&options, root, typesetter);
+                Shell::Layer {
+                    surface: LayerSurface::new(display, &sent),
+                    options,
+                    sent,
+                }
+            }
+            Role::Lock(lock, output) => {
+                let surface = LockSurface::new(display, &lock, &output)?;
+                Shell::Lock {
+                    lock,
+                    output,
+                    surface,
+                }
+            }
+            Role::Copy(size, scale) => Shell::Copy {
+                surface: CopySurface::new(display, size, scale),
+                copied,
+            },
+            Role::Window(options) => Shell::Window {
+                surface: WindowSurface::new(display, &options, least(&options, root, typesetter)),
+                sent: options.clone(),
+                options,
+                chosen: None,
+            },
+        })
+    }
+
     fn showing(&self) -> &dyn Showing {
         match self {
             Self::Layer { surface, .. } => surface,
             Self::Lock { surface, .. } => surface,
             Self::Copy { surface, .. } => surface,
+            Self::Window { surface, .. } => surface,
         }
     }
 
@@ -483,7 +578,7 @@ impl<M> Shell<M> {
         match self {
             Self::Layer { surface, .. } => surface.closed(),
             Self::Lock { lock, surface, .. } => lock.object().is_none() || surface.closed(),
-            Self::Copy { .. } => false,
+            Self::Copy { .. } | Self::Window { .. } => false,
         }
     }
 
@@ -506,6 +601,11 @@ impl<M> Shell<M> {
             }
             (Self::Copy { surface, .. }, Role::Copy(size, scale)) => {
                 surface.sized() == (*size, *scale)
+            }
+            (Self::Window { options, .. }, Role::Window(described)) => {
+                options.app_id == described.app_id
+                    && options.parent == described.parent
+                    && options.modal == described.modal
             }
             _ => false,
         };
@@ -665,6 +765,8 @@ impl<C: Component + 'static> Running<C> {
             shown.left |= shown
                 .leaving
                 .is_some_and(|cookie| settled.contains(&cookie));
+            shown.ask_window(&self.display);
+            messages.extend(shown.window_told());
         }
         leave(&mut state.shown, &mut messages);
         if let Some(taken) = taking {
@@ -820,29 +922,14 @@ fn describe<M>(
             told.extend(going.told_gone.take());
         }
         let mut root = Node::new(described.root);
-        let surface = match described.role {
-            Role::Layer(options) => {
-                let sent = sized(&options, &mut root, typesetter);
-                Shell::Layer {
-                    surface: LayerSurface::new(display, &sent),
-                    options,
-                    sent,
-                }
-            }
-            Role::Lock(lock, output) => {
-                let Some(surface) = LockSurface::new(display, &lock, &output) else {
-                    continue;
-                };
-                Shell::Lock {
-                    lock,
-                    output,
-                    surface,
-                }
-            }
-            Role::Copy(size, scale) => Shell::Copy {
-                surface: CopySurface::new(display, size, scale),
-                copied: described.copied,
-            },
+        let Some(surface) = Shell::make(
+            display,
+            described.role,
+            described.copied,
+            &mut root,
+            typesetter,
+        ) else {
+            continue;
         };
         if let Some(made) = &described.made {
             told.push(made(surface.showing().wl_surface().clone()));
@@ -859,6 +946,9 @@ fn describe<M>(
             told_gone: described.gone,
             told_output: described.output,
             output: None,
+            told_close: described.close,
+            told_state: described.state,
+            state: None,
             leaving: None,
             fading_out: false,
             left: false,
@@ -918,6 +1008,38 @@ fn sized<M>(
     sized
 }
 
+fn least<M>(
+    options: &WindowOptions,
+    root: &mut Node<M>,
+    typesetter: &mut Typesetter,
+) -> (u32, u32) {
+    let (mut width, mut height) = options.least;
+    if width == 0 {
+        width = whole(root.measure(Axis::Across, None, typesetter).0);
+    }
+    if height == 0 {
+        height = whole(root.measure(Axis::Down, Some(width as f32), typesetter).0);
+    }
+    (width, height)
+}
+
+fn chosen<M>(
+    options: &WindowOptions,
+    least: (u32, u32),
+    root: &mut Node<M>,
+    typesetter: &mut Typesetter,
+) -> (u32, u32) {
+    let (mut width, mut height) = options.size;
+    if width == 0 {
+        width = whole(root.measure(Axis::Across, None, typesetter).1);
+    }
+    width = width.max(least.0);
+    if height == 0 {
+        height = whole(root.measure(Axis::Down, Some(width as f32), typesetter).1);
+    }
+    (width, height.max(least.1))
+}
+
 fn placement<M>(
     popover: &mut Popover<M>,
     anchor: Bounds,
@@ -972,6 +1094,52 @@ impl<M> Shown<M> {
         Some(tell(name))
     }
 
+    fn window_told(&mut self) -> Vec<M>
+    where
+        M: Clone,
+    {
+        let Shell::Window { surface, .. } = &self.surface else {
+            return Vec::new();
+        };
+        let mut told = Vec::new();
+        if surface.take_close_asked() {
+            told.extend(self.told_close.clone());
+        }
+        let state = surface.state();
+        if self.state != Some(state) {
+            self.state = Some(state);
+            told.extend(self.told_state.as_ref().map(|changed| changed(state)));
+        }
+        told
+    }
+
+    fn ask_window(&mut self, display: &Display) {
+        let asks = std::mem::take(&mut self.drawn.fingers.asks);
+        let Shell::Window { surface, .. } = &self.surface else {
+            return;
+        };
+        if asks.is_empty() {
+            return;
+        }
+        for ask in asks {
+            match ask {
+                WindowAsk::Move => {
+                    if let Some((seat, serial)) = display.pressed() {
+                        surface.start_move(&seat, serial);
+                    }
+                }
+                WindowAsk::Control(WindowControl::Maximize) => surface.toggle_maximized(),
+                WindowAsk::Control(WindowControl::Minimize) => surface.minimize(),
+                WindowAsk::Menu(x, y) => {
+                    if let Some((seat, serial)) = display.pressed() {
+                        surface.show_menu(&seat, serial, (x, y));
+                    }
+                }
+            }
+        }
+        display.flush();
+    }
+
     fn copied(&mut self, display: &Display) -> Option<M> {
         let Shell::Copy { surface, copied } = &mut self.surface else {
             return None;
@@ -995,10 +1163,12 @@ impl<M> Shown<M> {
         }
         self.told_gone = described.gone;
         self.told_output = described.output;
-        if let (Shell::Layer { options, .. }, Role::Layer(described)) =
-            (&mut self.surface, described.role)
-        {
-            *options = described;
+        self.told_close = described.close;
+        self.told_state = described.state;
+        match (&mut self.surface, described.role) {
+            (Shell::Layer { options, .. }, Role::Layer(described)) => *options = described,
+            (Shell::Window { options, .. }, Role::Window(described)) => *options = described,
+            _ => {}
         }
     }
 
@@ -1011,11 +1181,8 @@ impl<M> Shown<M> {
         }
     }
 
-    fn draw(&mut self, display: &Display, typesetter: &mut Typesetter, style: &Style) {
-        if self.surface.closed() {
-            return;
-        }
-        let size = match &mut self.surface {
+    fn size(&mut self, typesetter: &mut Typesetter) -> Option<(u32, u32)> {
+        Some(match &mut self.surface {
             Shell::Layer {
                 options,
                 sent,
@@ -1026,9 +1193,7 @@ impl<M> Shown<M> {
                     surface.reconfigure(sent, &sizing);
                     *sent = sizing;
                 }
-                let Some(configured) = surface.size() else {
-                    return;
-                };
+                let configured = surface.size()?;
                 (
                     if sent.size.0 == 0 {
                         configured.0
@@ -1042,16 +1207,52 @@ impl<M> Shown<M> {
                     },
                 )
             }
-            Shell::Lock { surface, .. } => {
-                let Some(size) = Showing::size(surface) else {
-                    return;
-                };
+            Shell::Lock { surface, .. } => Showing::size(surface)?,
+            Shell::Copy { surface, .. } => surface.sized().0,
+            Shell::Window {
+                options,
+                sent,
+                chosen: kept,
+                surface,
+            } => {
+                let least = least(options, &mut self.root, typesetter);
+                if options != sent || self.drawn.size.is_none() {
+                    surface.reconfigure(sent, options, least);
+                    *sent = options.clone();
+                }
+                let configured = surface.configured()?;
+                let picked =
+                    *kept.get_or_insert_with(|| chosen(options, least, &mut self.root, typesetter));
+                let size = (
+                    if configured.0 == 0 {
+                        picked.0
+                    } else {
+                        configured.0
+                    },
+                    if configured.1 == 0 {
+                        picked.1
+                    } else {
+                        configured.1
+                    },
+                );
+                if self.drawn.size != Some(size) {
+                    surface.set_geometry(size);
+                }
                 size
             }
-            Shell::Copy { surface, .. } => surface.sized().0,
+        })
+    }
+
+    fn draw(&mut self, display: &Display, typesetter: &mut Typesetter, style: &Style) {
+        if self.surface.closed() {
+            return;
+        }
+        let Some(size) = self.size(typesetter) else {
+            return;
         };
         let parent = match &self.surface {
             Shell::Layer { surface, .. } => Some(Parent::Layer(surface)),
+            Shell::Window { surface, .. } => Some(Parent::Window(surface)),
             Shell::Lock { .. } | Shell::Copy { .. } => None,
         };
         let solid = match &self.surface {
@@ -1178,6 +1379,7 @@ impl Drawn {
             Input::Left => self.focus.let_go(),
             &Input::Secondary { x, y } => {
                 heard.told.extend(input::secondary(root, x, y));
+                self.fingers.secondary_on_window(root, (x, y));
             }
             // The secondary button closing a menu opens the one under
             // it, as it would have with none open.

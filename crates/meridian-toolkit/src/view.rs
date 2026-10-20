@@ -29,6 +29,15 @@ impl Key {
     }
 }
 
+/// What a press asks of the window a view is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowControl {
+    /// As large as it goes, or back as it was.
+    Maximize,
+    /// Out of sight, until it is brought back.
+    Minimize,
+}
+
 /// What the pointer looks like: the arrow, a hand over what opens, a
 /// caret over text, a cross to choose a point, arrows to move or to resize
 /// by an edge or a corner, and a hand to grab and holding.
@@ -673,6 +682,8 @@ pub(crate) struct Handlers<M> {
     pub(crate) tooltip: Option<String>,
     pub(crate) opens_menu: bool,
     pub(crate) cursor: Option<Cursor>,
+    pub(crate) moves_window: bool,
+    pub(crate) window: Option<WindowControl>,
 }
 
 impl<M> Default for Handlers<M> {
@@ -709,6 +720,8 @@ impl<M> Default for Handlers<M> {
             tooltip: None,
             opens_menu: false,
             cursor: None,
+            moves_window: false,
+            window: None,
         }
     }
 }
@@ -720,6 +733,8 @@ impl<M> Handlers<M> {
             || self.long_press.is_some()
             || self.drag.is_some()
             || self.carries.is_some()
+            || self.moves_window
+            || self.window.is_some()
     }
 }
 
@@ -1269,6 +1284,24 @@ impl<M> View<M> {
     #[must_use]
     pub fn on_press(mut self, message: M) -> Self {
         self.handlers.press = Some(message);
+        self
+    }
+
+    /// Has a drag of it move the window it is in, a double click make the
+    /// window as large as it goes or back, and the pointer's secondary
+    /// button show the window's menu, as a title bar does: on what the
+    /// views in it take no presses of.
+    #[must_use]
+    pub fn moves_window(mut self) -> Self {
+        self.handlers.moves_window = true;
+        self
+    }
+
+    /// Has a press on it, let go of over it, have the compositor do
+    /// `control` to the window it is in.
+    #[must_use]
+    pub fn on_press_window(mut self, control: WindowControl) -> Self {
+        self.handlers.window = Some(control);
         self
     }
 
