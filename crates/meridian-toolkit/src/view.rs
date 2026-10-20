@@ -88,6 +88,15 @@ pub(crate) struct Layout {
     pub(crate) expand: [Option<bool>; 2],
     pub(crate) least: [f32; 2],
     pub(crate) cell: Cell,
+    /// It keeps a corner at a point of the room it is given, in place of
+    /// being aligned in it.
+    pub(crate) corner: Option<Corner>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Corner {
+    pub(crate) at: (f32, f32),
+    pub(crate) edge: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -283,7 +292,7 @@ pub(crate) enum Kind<M> {
     Overlay(Vec<View<M>>),
     Grid(Grid<M>),
     Stack(Stack<M>),
-    Scroll(Axis, Box<View<M>>),
+    Scroll(Axis, Box<View<M>>, Option<f32>),
     LazyGrid(LazyGrid<M>),
     Label(Label),
     Icon(Icon),
@@ -586,7 +595,7 @@ pub fn stack<M>(shown: impl Hash, children: impl IntoIterator<Item = View<M>>) -
 
 /// `content` scrolled along `axis`, cut to the room it is given.
 pub fn scroll<M>(axis: Axis, content: View<M>) -> View<M> {
-    view(Kind::Scroll(axis, Box::new(content)))
+    view(Kind::Scroll(axis, Box::new(content), None))
 }
 
 /// `count` cells `cell` large, `columns` to a row, each made by `build`
@@ -681,6 +690,16 @@ impl<M> View<M> {
     pub fn scrolled_to(mut self, index: usize, generation: impl Hash) -> Self {
         if let Kind::LazyGrid(grid) = &mut self.kind {
             grid.scroll_to = Some((Key::of(generation), index));
+        }
+        self
+    }
+
+    /// A scroll view as long along its axis as its content asks, up to
+    /// `most`, scrolling only past that.
+    #[must_use]
+    pub fn grows_to(mut self, most: f32) -> Self {
+        if let Kind::Scroll(_, _, grows) = &mut self.kind {
+            *grows = Some(most);
         }
         self
     }
@@ -814,6 +833,17 @@ impl<M> View<M> {
     #[must_use]
     pub fn popover_offset(mut self, x: f32, y: f32) -> Self {
         self.popover_options.offset = (x, y);
+        self
+    }
+
+    /// Lays it out with a corner at (`x`, `y`) of the room it is given,
+    /// margins and all: its top left, or on a side where it would not all
+    /// be in the room, the corner on the other, for it to open away from
+    /// that side. Where neither fits it goes as near as it is all in the
+    /// room, `edge` clear of its sides.
+    #[must_use]
+    pub fn corner_at(mut self, x: f32, y: f32, edge: f32) -> Self {
+        self.layout.corner = Some(Corner { at: (x, y), edge });
         self
     }
 

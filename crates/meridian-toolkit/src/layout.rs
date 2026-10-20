@@ -6,7 +6,7 @@ use meridian_text::{Justify, Set, Typesetter};
 use crate::{
     entry::{self, Field},
     tree::{Lazy, Node, Place, Scrolled, Shown, Text},
-    view::{Align, Axis, Cell, Label},
+    view::{Align, Axis, Cell, Corner, Label},
 };
 
 const MEASURES: usize = 4;
@@ -64,15 +64,8 @@ impl<M> Node<M> {
             Shown::Entry(field) => field.measure(axis, typesetter),
             Shown::Icon(icon) => (icon.size, icon.size),
             Shown::Scroll(scrolled) => {
-                // As GTK's scrolled window: along its axis it takes only
-                // what it is given; across, what its content takes.
-                if axis == scrolled.axis {
-                    return (0.0, 0.0);
-                }
-                self.children
-                    .iter_mut()
-                    .map(|child| child.measure(axis, None, typesetter))
-                    .fold((0.0, 0.0), largest)
+                let (along, grows) = (scrolled.axis, scrolled.grows);
+                self.measure_scrolled(axis, along, grows, for_size, typesetter)
             }
             Shown::LazyGrid(lazy) => {
                 let at = index(axis);
@@ -252,7 +245,36 @@ impl<M> Node<M> {
         lines
     }
 
+    fn measure_scrolled(
+        &mut self,
+        axis: Axis,
+        along: Axis,
+        grows: Option<f32>,
+        for_size: Option<f32>,
+        typesetter: &mut Typesetter,
+    ) -> (f32, f32) {
+        if axis == along {
+            let Some(most) = grows else {
+                return (0.0, 0.0);
+            };
+            let natural = self
+                .children
+                .iter_mut()
+                .map(|child| child.measure(axis, for_size, typesetter).1)
+                .fold(0.0, f32::max);
+            return (0.0, natural.min(most));
+        }
+        self.children
+            .iter_mut()
+            .map(|child| child.measure(axis, None, typesetter))
+            .fold((0.0, 0.0), largest)
+    }
+
     pub(crate) fn allocate(&mut self, given: Place, typesetter: &mut Typesetter) {
+        if let Some(corner) = self.layout.corner {
+            self.allocate_at(corner, given, typesetter);
+            return;
+        }
         let margin = self.layout.margin;
         let room = Place {
             x: given.x + margin.left,
@@ -287,6 +309,34 @@ impl<M> Node<M> {
             };
             self.window = Some((axis, start - moved, end - moved));
         }
+        self.allocate_content(typesetter);
+    }
+
+    fn allocate_at(&mut self, corner: Corner, given: Place, typesetter: &mut Typesetter) {
+        let margin = self.layout.margin;
+        let width = self
+            .measure(Axis::Across, None, typesetter)
+            .1
+            .min(given.width);
+        let height = self
+            .measure(Axis::Down, Some(width), typesetter)
+            .1
+            .min(given.height);
+        let Corner { at: (x, y), edge } = corner;
+        let along = |at: f32, size: f32, room: f32| {
+            let backward = at + size > room - edge && at - size >= edge;
+            if backward {
+                at - size
+            } else {
+                at.min(room - size - edge).max(edge)
+            }
+        };
+        self.place = Place {
+            x: given.x + along(x, width, given.width) + margin.left,
+            y: given.y + along(y, height, given.height) + margin.top,
+            width: (width - margin.along(Axis::Across)).max(0.0),
+            height: (height - margin.along(Axis::Down)).max(0.0),
+        };
         self.allocate_content(typesetter);
     }
 
@@ -820,6 +870,47 @@ mod tests {
         assert!(long_natural - long_least > short_lacks + 10.0);
         assert_eq!(placed[0].2, long_least + short_lacks + 10.0);
         assert_eq!(placed[1].2, short_natural);
+    }
+
+    #[test]
+    fn a_view_keeps_its_corner_at_a_point_opening_away_from_a_side_it_would_cross() {
+        let card = |x, y| {
+            overlay([empty()
+                .least(40.0, 20.0)
+                .margin(Sides::all(5.0))
+                .corner_at(x, y, 10.0)])
+        };
+        // Its margins' top left at the point, the card inside them.
+        assert_eq!(
+            places(&laid_out(card(30.0, 30.0), 200.0, 100.0))[0],
+            (35.0, 35.0, 40.0, 20.0)
+        );
+        // Too near the right and the bottom: it opens up and to the left.
+        assert_eq!(
+            places(&laid_out(card(190.0, 95.0), 200.0, 100.0))[0],
+            (145.0, 70.0, 40.0, 20.0)
+        );
+        // Room on neither side: as near as it is all in, clear of the edge.
+        assert_eq!(
+            places(&laid_out(card(40.0, 2.0), 60.0, 100.0))[0],
+            (15.0, 15.0, 40.0, 20.0)
+        );
+    }
+
+    #[test]
+    fn a_scroll_view_grows_with_its_content_up_to_its_most() {
+        let list = |rows: usize| column((0..rows).map(|_| empty().least(10.0, 20.0)));
+        let grown = |rows| {
+            let node = laid_out(
+                column([scroll(Axis::Down, list(rows)).grows_to(70.0)])
+                    .align(Align::Start, Align::Start),
+                50.0,
+                200.0,
+            );
+            node.children[0].place.height
+        };
+        assert_eq!(grown(2), 40.0);
+        assert_eq!(grown(5), 70.0);
     }
 
     #[test]

@@ -116,6 +116,7 @@ pub(crate) struct Scrolled {
     pub(crate) offset: f32,
     pub(crate) most: f32,
     pub(crate) glide: Option<Glide>,
+    pub(crate) grows: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -390,8 +391,9 @@ impl<M> Node<M> {
                 field.color = new.color;
             }
             (Shown::Scroll(scrolled), Shown::Scroll(new)) => {
-                changed |= scrolled.axis != new.axis;
+                changed |= scrolled.axis != new.axis || scrolled.grows != new.grows;
                 scrolled.axis = new.axis;
+                scrolled.grows = new.grows;
             }
             (Shown::LazyGrid(lazy), Shown::LazyGrid(new)) => {
                 changed |= !lazy.lays_out_as(&new);
@@ -543,12 +545,13 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
         Kind::Icon(icon) => (Shown::Icon(icon), Vec::new()),
         Kind::Picture(path) => (Shown::Picture(path), Vec::new()),
         Kind::Spinner => (Shown::Spinner, Vec::new()),
-        Kind::Scroll(axis, content) => (
+        Kind::Scroll(axis, content, grows) => (
             Shown::Scroll(Scrolled {
                 axis,
                 offset: 0.0,
                 most: 0.0,
                 glide: None,
+                grows,
             }),
             vec![*content],
         ),
