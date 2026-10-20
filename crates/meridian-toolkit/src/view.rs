@@ -498,6 +498,8 @@ pub(crate) type Edited<M> = Rc<dyn Fn(&str) -> M>;
 
 pub(crate) type Focused<M> = Rc<dyn Fn(bool) -> M>;
 
+pub(crate) type Pointed<M> = Rc<dyn Fn(Option<(f32, f32)>) -> M>;
+
 pub(crate) struct Handlers<M> {
     pub(crate) press: Option<M>,
     pub(crate) holds_presses: bool,
@@ -509,6 +511,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) carries: Option<Carries<M>>,
     pub(crate) carried: Option<Rc<dyn Fn(Carry) -> Option<M>>>,
     pub(crate) touch: Option<Rc<dyn Fn(Touch) -> Option<M>>>,
+    pub(crate) pointer: Option<Pointed<M>>,
     pub(crate) key: Option<KeyReader<M>>,
     pub(crate) input: Option<Edited<M>>,
     pub(crate) submit: Option<M>,
@@ -535,6 +538,7 @@ impl<M> Default for Handlers<M> {
             carries: None,
             carried: None,
             touch: None,
+            pointer: None,
             key: None,
             input: None,
             submit: None,
@@ -1138,6 +1142,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn on_touch(mut self, touched: impl Fn(Touch) -> Option<M> + 'static) -> Self {
         self.handlers.touch = Some(Rc::new(touched));
+        self
+    }
+
+    /// Has the component told what `pointed` makes of where on the
+    /// surface the pointer is each time it moves over the view, and of none
+    /// once it leaves it.
+    #[must_use]
+    pub fn on_pointer(mut self, pointed: impl Fn(Option<(f32, f32)>) -> M + 'static) -> Self {
+        self.handlers.pointer = Some(Rc::new(pointed));
         self
     }
 

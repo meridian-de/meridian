@@ -91,6 +91,7 @@ impl Fingers {
             Input::Moved { by, x, y } => {
                 if by == Finger::Pointer {
                     self.pointer = Some((x, y));
+                    pointed(root, (0.0, 0.0), self.pointer, told);
                 }
                 for press in self.presses.iter_mut().filter(|press| press.by == by) {
                     press.at = (x, y);
@@ -101,6 +102,7 @@ impl Fingers {
             }
             Input::Left => {
                 self.pointer = None;
+                pointed(root, (0.0, 0.0), None, told);
                 self.let_go_of_pages(root, now);
             }
             Input::ScrollEnded => self.let_go_of_pages(root, now),
@@ -723,6 +725,21 @@ fn ended<M: Clone>(
     }
 }
 
+fn pointed<M>(node: &Node<M>, origin: (f32, f32), pointer: Option<(f32, f32)>, told: &mut Vec<M>) {
+    let place = drawn_at(node);
+    let corner = (origin.0 + place.x, origin.1 + place.y);
+    if let Some(follows) = &node.handlers.pointer {
+        match pointer.filter(|&at| over(node, corner, at)) {
+            Some(at) => told.push(follows(Some(at))),
+            None if node.touched.hovered => told.push(follows(None)),
+            None => {}
+        }
+    }
+    for child in &node.children {
+        pointed(child, corner, pointer, told);
+    }
+}
+
 fn mark<M>(node: &mut Node<M>, origin: (f32, f32), pointer: Option<(f32, f32)>, presses: &[Press]) {
     let place = drawn_at(node);
     let corner = (origin.0 + place.x, origin.1 + place.y);
@@ -767,6 +784,7 @@ mod tests {
         Held,
         Dragged(Drag),
         Touched(Touch),
+        Pointed(Option<(f32, f32)>),
     }
 
     const FINGER: Finger = Finger::Touch(3);
@@ -842,6 +860,31 @@ mod tests {
             Shown::Scroll(scrolled) => (scrolled.offset, scrolled.glide.is_some()),
             _ => unreachable!("a scroll view"),
         }
+    }
+
+    #[test]
+    fn a_view_following_the_pointer_is_told_where_it_is_until_it_leaves() {
+        let pointer = |x, y| Input::Moved {
+            by: Finger::Pointer,
+            x,
+            y,
+        };
+        let mut surface = Surface::new(row([
+            empty().least(50.0, 100.0),
+            empty().least(50.0, 100.0).on_pointer(Told::Pointed),
+        ]));
+        assert_eq!(surface.take(&pointer(20.0, 10.0)), []);
+        assert_eq!(
+            surface.take(&pointer(70.0, 10.0)),
+            [Told::Pointed(Some((70.0, 10.0)))]
+        );
+        surface.fingers.mark(&mut surface.root);
+        assert_eq!(surface.take(&pointer(20.0, 10.0)), [Told::Pointed(None)]);
+        surface.fingers.mark(&mut surface.root);
+        assert_eq!(surface.take(&pointer(30.0, 10.0)), []);
+        surface.take(&pointer(80.0, 50.0));
+        surface.fingers.mark(&mut surface.root);
+        assert_eq!(surface.take(&Input::Left), [Told::Pointed(None)]);
     }
 
     #[test]
