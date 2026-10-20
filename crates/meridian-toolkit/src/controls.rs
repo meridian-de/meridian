@@ -273,6 +273,20 @@ impl<M> View<M> {
             .foreground(style.accent.foreground)
     }
 
+    /// A row of a list on a card: filled under the pointer, and in the
+    /// accent while `chosen`, set into the card's glass then. Being chosen
+    /// is how it shows the focus, so it has no ring.
+    #[must_use]
+    pub fn list_item(self, style: &Style, chosen: bool) -> Self {
+        let mut item = if chosen {
+            self.chosen(style, true).inset(style)
+        } else {
+            self.hovered_fill(Paint::Current(style.row_hover()))
+        };
+        item.look.ringless = true;
+        item
+    }
+
     /// A control that destroys what it is for, in libadwaita's red.
     #[must_use]
     pub fn destructive(self, style: &Style, on_glass: bool) -> Self {

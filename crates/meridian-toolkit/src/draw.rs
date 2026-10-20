@@ -888,7 +888,7 @@ mod tests {
     }
 
     #[test]
-    fn an_item_on_glass_is_set_into_it_only_while_touched_and_shows_the_focus_by_its_fill() {
+    fn items_show_the_focus_by_their_fill_and_one_on_glass_is_set_into_it_only_while_touched() {
         let style = meridian_style::Style::new(meridian_style::Choices {
             glass: true,
             ..meridian_style::Choices::default()
@@ -917,6 +917,11 @@ mod tests {
         canvas.root.touched.focused = true;
         let edits = canvas.draw(None);
         assert!(set_in(&edits) && !ringed(&edits), "{edits:?}");
+        let mut canvas = Canvas::new(empty().least(100.0, 40.0).list_item(&style, false));
+        canvas.draw(None);
+        canvas.root.touched.focused = true;
+        let edits = canvas.draw(None);
+        assert!(!ringed(&edits), "{edits:?}");
     }
 
     #[test]
