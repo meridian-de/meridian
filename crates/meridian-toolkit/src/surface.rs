@@ -306,6 +306,10 @@ impl LayerSurface {
         self.reach(Some(Vec::new()));
     }
 
+    pub(crate) fn take_back(&self, passive: bool) {
+        self.reach(passive.then(Vec::new));
+    }
+
     pub(crate) fn reach_solid(&self, solid: Vec<Bounds>) {
         if self.reach.borrow().as_ref() != Some(&solid) {
             self.reach(Some(solid));

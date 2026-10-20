@@ -2003,6 +2003,62 @@ fn a_fading_surface_fades_in_and_once_taken_away_lets_go_and_fades_out() {
         .unwrap();
 }
 
+fn brought_back_as_it_fades(fades_in: bool) -> (Vec<u8>, u8, u32) {
+    let session = Session::builder()
+        .setting("org/gnome/desktop/interface", "enable-animations", "true")
+        .setting("org/meridian/appearance", "animation-speed", "0.25")
+        .start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let green = || compositor.screenshot().pixel(50, 50)[1];
+            let bare = green();
+            let display = Display::from_socket(compositor.connect()).expect("connected");
+            let app = App::new(&display, |_| Coming {
+                up: true,
+                fades_in,
+                gone: 0,
+            });
+            run_until("shown", || green() == 0);
+            app.sender().send(Comes::Up(false));
+            run_until("fading", || green() > 0x10);
+            app.sender().send(Comes::Up(true));
+            let mut seen = Vec::new();
+            run_until("back", || {
+                seen.push(green());
+                seen.last() == Some(&0)
+            });
+            compositor.settle();
+            let layers = compositor
+                .layers()
+                .into_iter()
+                .filter(|layer| layer.namespace == "coming")
+                .count();
+            assert_eq!(layers, 1, "one square");
+            (seen, bare, app.with(|coming| coming.gone))
+        })
+        .expect("run on its own context")
+}
+
+#[test]
+fn a_surface_fading_in_comes_back_from_where_its_fade_out_got_to() {
+    let (seen, bare, gone) = brought_back_as_it_fades(true);
+    assert!(
+        seen.iter().all(|&green| green < bare.saturating_sub(0x10)),
+        "gone again from {bare}: {seen:?}"
+    );
+    assert!(seen.len() > 1, "back at once: {seen:?}");
+    assert_eq!(gone, 0);
+}
+
+#[test]
+fn a_surface_there_at_once_is_there_at_once_again_in_place_of_its_fading_self() {
+    let (seen, _, gone) = brought_back_as_it_fades(false);
+    assert!(seen.len() <= 2, "faded back: {seen:?}");
+    assert_eq!(gone, 1, "the fading one told gone");
+}
+
 #[test]
 fn a_surface_fading_out_only_is_there_at_once_and_fades_as_it_goes() {
     let session = Session::builder()

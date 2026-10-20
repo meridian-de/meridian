@@ -520,7 +520,7 @@ fn describe<M>(
     typesetter: &mut Typesetter,
     told: &mut Vec<M>,
 ) {
-    let (leaving, staying): (Vec<_>, Vec<_>) = std::mem::take(shown)
+    let (mut leaving, staying): (Vec<_>, Vec<_>) = std::mem::take(shown)
         .into_iter()
         .partition(|shown| shown.leaving.is_some());
     let mut kept: Vec<Option<Shown<M>>> = staying.into_iter().map(Some).collect();
@@ -532,19 +532,24 @@ fn describe<M>(
             })
         });
         if let Some(mut kept) = found.and_then(Option::take) {
-            kept.root.update(described.root, &mut kept.gone);
-            kept.fading = described.fading;
-            if !kept.drawn_once {
-                kept.told_shown = described.shown;
-            }
-            kept.told_gone = described.gone;
-            if let (Shell::Layer { options, .. }, Role::Layer(described)) =
-                (&mut kept.surface, described.role)
-            {
-                *options = described;
-            }
+            kept.update(described);
             shown.push(kept);
             continue;
+        }
+        // One fading out under its key comes back as it fades in, or gives
+        // way at once to one there at once.
+        if let Some(at) = leaving
+            .iter()
+            .position(|going| going.key == described.key && going.surface.keeps(&described.role))
+        {
+            let mut going = leaving.swap_remove(at);
+            if described.fading.is_some_and(|fading| fading.coming) {
+                going.come_back();
+                going.update(described);
+                shown.push(going);
+                continue;
+            }
+            told.extend(going.told_gone.take());
         }
         let mut root = Node::new(described.root);
         let surface = match described.role {
@@ -660,6 +665,29 @@ fn whole(size: f32) -> u32 {
 }
 
 impl<M> Shown<M> {
+    fn update(&mut self, described: Surface<M>) {
+        self.root.update(described.root, &mut self.gone);
+        self.fading = described.fading;
+        if !self.drawn_once {
+            self.told_shown = described.shown;
+        }
+        self.told_gone = described.gone;
+        if let (Shell::Layer { options, .. }, Role::Layer(described)) =
+            (&mut self.surface, described.role)
+        {
+            *options = described;
+        }
+    }
+
+    fn come_back(&mut self) {
+        self.leaving = None;
+        self.fading_out = false;
+        self.left = false;
+        if let Shell::Layer { sent, surface, .. } = &self.surface {
+            surface.take_back(sent.passive);
+        }
+    }
+
     fn draw(&mut self, display: &Display, typesetter: &mut Typesetter, style: &Style) {
         if self.surface.closed() {
             return;
