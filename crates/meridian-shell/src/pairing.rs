@@ -10,7 +10,7 @@ use meridian_i18n::{gettext, gettext_f};
 
 use crate::{
     Shell,
-    question::{Answer, Asked, Question},
+    question::{Answer, Asked, Question, Typed},
 };
 
 const SERVICE: &str = "org.bluez";
@@ -208,24 +208,25 @@ impl Pairing {
 
     fn show(self: &Rc<Self>, request: &Request, name: &str, invocation: gio::DBusMethodInvocation) {
         self.dismiss();
-        let (question, entered) = question(request, name);
+        let question = question(request, name);
         if let Request::Show(_) = request {
             // Shown, not asked: BlueZ goes on at once.
             invocation.return_value(None);
             self.asking
-                .replace(Some((question.ask(&self.shell, || ()), None)));
+                .replace(Some((question.ask(&self.shell.questions, |_| ()), None)));
             return;
         }
         let is_passkey = matches!(request, Request::Passkey);
+        let typed = question.typed != Typed::Nothing;
         let (answered, left) = (Rc::downgrade(self), Rc::downgrade(self));
         let asked = question.ask_or_leave(
-            &self.shell,
-            move || {
+            &self.shell.questions,
+            move |entered| {
                 let Some(invocation) = answered.upgrade().and_then(|pairing| pairing.waiting())
                 else {
                     return;
                 };
-                let text = entered.map(|entry| entry.text().to_string());
+                let text = typed.then(|| entered.as_str().to_owned());
                 match (text, is_passkey) {
                     (Some(text), true) => match text.trim().parse::<u32>() {
                         Ok(passkey) => invocation.return_value(Some(&(passkey,).to_variant())),
@@ -265,13 +266,9 @@ impl Pairing {
     }
 }
 
-fn question(request: &Request, name: &str) -> (Question, Option<gtk::Entry>) {
+fn question(request: &Request, name: &str) -> Question {
     let device = [("device", name)];
-    let entry = gtk::Entry::builder()
-        .hexpand(true)
-        .activates_default(true)
-        .build();
-    let (heading, body, answer, entered) = match request {
+    let (heading, body, answer, typed) = match request {
         Request::PinCode => (
             gettext_f("Pair with “{device}”", &device),
             gettext_f(
@@ -279,18 +276,14 @@ fn question(request: &Request, name: &str) -> (Question, Option<gtk::Entry>) {
                 &device,
             ),
             gettext("_Pair"),
-            Some(entry),
+            Typed::Text,
         ),
-        Request::Passkey => {
-            entry.set_input_purpose(gtk::InputPurpose::Digits);
-            entry.set_max_length(6);
-            (
-                gettext_f("Pair with “{device}”", &device),
-                gettext_f("Type the passkey “{device}” shows.", &device),
-                gettext("_Pair"),
-                Some(entry),
-            )
-        }
+        Request::Passkey => (
+            gettext_f("Pair with “{device}”", &device),
+            gettext_f("Type the passkey “{device}” shows.", &device),
+            gettext("_Pair"),
+            Typed::Digits(6),
+        ),
         Request::Show(code) => (
             gettext_f("Pair with “{device}”", &device),
             gettext_f(
@@ -298,7 +291,7 @@ fn question(request: &Request, name: &str) -> (Question, Option<gtk::Entry>) {
                 &[("code", code), ("device", name)],
             ),
             gettext("_Done"),
-            None,
+            Typed::Nothing,
         ),
         Request::Confirmation(passkey) => (
             gettext_f("Pair with “{device}”", &device),
@@ -307,33 +300,32 @@ fn question(request: &Request, name: &str) -> (Question, Option<gtk::Entry>) {
                 &[("device", name), ("code", &format!("{passkey:06}"))],
             ),
             gettext("_Pair"),
-            None,
+            Typed::Nothing,
         ),
         Request::Authorization => (
             gettext_f("Pair with “{device}”", &device),
             gettext_f("“{device}” asks to pair with this computer.", &device),
             gettext("_Pair"),
-            None,
+            Typed::Nothing,
         ),
         Request::Service => (
             gettext_f("Connect “{device}”", &device),
             gettext_f("“{device}” asks to connect to this computer.", &device),
             gettext("_Allow"),
-            None,
+            Typed::Nothing,
         ),
     };
     // Typing, or reading a code off this screen, Enter answers; a choice
     // to allow is made by clicking.
-    let answer_by_default = entered.is_some() || matches!(request, Request::Show(_));
-    let question = Question {
+    let answer_by_default = typed != Typed::Nothing || matches!(request, Request::Show(_));
+    Question {
         heading,
         body,
         answer,
         kind: Answer::Suggested,
         answer_by_default,
-        extra: entered.clone().map(Cast::upcast),
-    };
-    (question, entered)
+        typed,
+    }
 }
 
 /// Registers the agent with `BlueZ` as the one asked by default, so that a

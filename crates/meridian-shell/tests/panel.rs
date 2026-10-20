@@ -696,6 +696,23 @@ fn restart_asks_first() {
 }
 
 #[test]
+fn a_question_is_answered_by_its_mnemonic_and_left_by_a_click_beside() {
+    let panel = Panel::start();
+    let compositor = panel.session.compositor();
+    let beside = (20, panel.usable_top() + 20);
+    let undimmed = compositor.screenshot().pixel(beside.0, beside.1);
+    panel.ask("restart");
+    compositor.click(beside.0, beside.1);
+    wait_until("the question to go", || {
+        compositor.screenshot().pixel(beside.0, beside.1) == undimmed
+    });
+    assert!(panel.logind.calls_to("Reboot").is_empty());
+    panel.ask("restart");
+    compositor.chord(&["Alt_L", "r"]);
+    panel.wait_called("Reboot");
+}
+
+#[test]
 fn a_question_s_card_has_its_rim() {
     let panel = Panel::start();
     panel.ask("restart");

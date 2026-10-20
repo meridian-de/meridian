@@ -9,25 +9,42 @@ use std::{
     rc::Rc,
 };
 
-use adw::prelude::*;
-use gtk::gdk;
-use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use meridian_i18n::gettext;
+use meridian_toolkit::{
+    Align, Anchor, App, Component, DEFAULT_FONT, Display, KeyboardInteractivity, Keysym, Layer,
+    LayerOptions, Secret, Sender, Sides, Spring, Surface, View, card_button, column, entry, icon,
+    label, layer, overlay, row, secret_entry,
+    style::{Style, Tier},
+};
 
-use crate::{Shell, motion, session};
-use meridian_glass::{Corners, Tier};
+use crate::session;
 
-const STYLE: &str = include_str!("question.css");
-const RADIUS: i32 = 28;
-
-pub fn load_style() {
-    motion::add_timed_style(STYLE);
-}
+const RADIUS: f32 = 28.0;
+const PADDING: f32 = 24.0;
+/// What is on the card is this wide at least, and its text no wider.
+const WIDTH: f32 = 300.0;
+const DIMMED: f32 = 0.3;
+const HEADING_FONT: &str = "Adwaita Sans Bold 13.2";
+const FIELD_HEIGHT: f32 = 36.0;
+const FIELD_SIDES: f32 = 12.0;
+const SPACING: f32 = 12.0;
 
 /// What answering does, which the answer's button shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
     Suggested,
     Destructive,
+}
+
+/// What is typed under a question's body, if anything; the field takes the
+/// focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Typed {
+    Nothing,
+    Text,
+    /// Digits, no more than this many.
+    Digits(usize),
+    Password,
 }
 
 pub struct Question {
@@ -38,17 +55,19 @@ pub struct Question {
     pub kind: Answer,
     /// Whether pressing Enter confirms the dialog.
     pub answer_by_default: bool,
-    /// Under the body, such as an entry for a password; it gets the focus.
-    pub extra: Option<gtk::Widget>,
+    pub typed: Typed,
 }
 
 /// A question asked, which can be taken away before it is answered.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Asked(Rc<Taken>);
 
-#[derive(Default)]
+type Answered = Box<dyn FnOnce(Secret)>;
+
 struct Taken {
-    leave: RefCell<Option<Rc<dyn Fn()>>>,
+    id: u64,
+    sender: Sender<Message>,
+    answered: RefCell<Option<Answered>>,
     left: RefCell<Option<Box<dyn FnOnce()>>>,
     away: Cell<bool>,
 }
@@ -57,221 +76,330 @@ impl Asked {
     /// Takes the question away unanswered, as if it were left.
     pub fn dismiss(&self) {
         self.0.away.set(true);
-        if let Some(leave) = self.0.leave.take() {
-            leave();
+        self.0.sender.send(Message::Leave(self.clone()));
+    }
+}
+
+/// Where the shell's questions are asked.
+pub struct Questions {
+    app: App<Cards>,
+    asked: Cell<u64>,
+}
+
+impl Questions {
+    pub fn new(display: &Display) -> Self {
+        Self {
+            app: App::new(display, |_| Cards::default()),
+            asked: Cell::new(0),
         }
     }
 }
 
 impl Question {
     /// Shows it on the display the pointer is on; `answered` runs once it
-    /// is answered, never when it is left.
-    pub fn ask(self, shell: &Rc<Shell>, answered: impl FnOnce() + 'static) -> Asked {
-        self.ask_or_leave(shell, answered, || ())
+    /// is answered, with what was typed on it, never when it is left.
+    pub fn ask(self, questions: &Questions, answered: impl FnOnce(Secret) + 'static) -> Asked {
+        self.ask_or_leave(questions, answered, || ())
     }
 
     /// As [`Question::ask`]; `left` runs once it is left unanswered or
     /// dismissed.
     pub fn ask_or_leave(
         self,
-        shell: &Rc<Shell>,
-        answered: impl FnOnce() + 'static,
+        questions: &Questions,
+        answered: impl FnOnce(Secret) + 'static,
         left: impl FnOnce() + 'static,
     ) -> Asked {
-        let (shell, asked) = (Rc::clone(shell), Asked::default());
-        asked.0.left.replace(Some(Box::new(left)));
+        let id = questions.asked.get() + 1;
+        questions.asked.set(id);
+        let sender = questions.app.sender();
+        let asked = Asked(Rc::new(Taken {
+            id,
+            sender: sender.clone(),
+            answered: RefCell::new(Some(Box::new(answered))),
+            left: RefCell::new(Some(Box::new(left))),
+            away: Cell::new(false),
+        }));
         let shown = asked.clone();
+        let question = Rc::new(self);
         glib::spawn_future_local(async move {
-            let connector = session::pointer_output().await.ok();
-            self.show(&shell, connector.as_deref(), &shown, answered);
+            let output = session::pointer_output().await.ok();
+            sender.send(Message::Ask(shown, question, output));
         });
         asked
     }
+}
 
-    fn show(
-        self,
-        shell: &Rc<Shell>,
-        connector: Option<&str>,
-        asked: &Asked,
-        answered: impl FnOnce() + 'static,
-    ) {
-        let monitor = gdk::Display::default().and_then(|display| {
-            display
-                .monitors()
-                .iter::<gdk::Monitor>()
-                .flatten()
-                .find(|monitor| monitor.connector().as_deref() == connector)
-        });
-        let layer = gtk::Window::builder()
-            .title(&self.heading)
-            .css_classes(["shell-question"])
-            .build();
-        if let Some(application) = gio::Application::default().and_downcast::<gtk::Application>() {
-            layer.set_application(Some(&application));
-        }
-        layer.init_layer_shell();
-        layer.set_namespace(Some("question"));
-        layer.set_layer(Layer::Overlay);
-        layer.set_monitor(monitor.as_ref());
-        for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
-            layer.set_anchor(edge, true);
-        }
-        layer.set_exclusive_zone(-1);
-        layer.set_keyboard_mode(KeyboardMode::Exclusive);
+#[derive(Clone)]
+enum Message {
+    Ask(Asked, Rc<Question>, Option<String>),
+    Typed(u64, Secret),
+    Revealed(u64),
+    Answer(Asked),
+    Leave(Asked),
+    Kept,
+}
 
-        let (card, inside, cancel, answer) = self.card();
-        layer.set_child(Some(&card));
-        let unfold = Rc::new(motion::Unfold::new(&layer, &inside));
-        unfold.set(false);
-        let leave: Rc<dyn Fn()> = {
-            let (layer, card, unfold) = (layer.downgrade(), card.downgrade(), Rc::clone(&unfold));
-            let taken = Rc::downgrade(&asked.0);
-            Rc::new(move || {
-                let left = taken.upgrade().and_then(|taken| taken.left.take());
-                if let Some(left) = left {
-                    left();
-                }
-                let (Some(layer), Some(card)) = (layer.upgrade(), card.upgrade()) else {
-                    return;
-                };
-                card.set_sensitive(false);
-                unfold.to(false, move || layer.destroy());
-            })
-        };
-        layer.set_default_widget(Some(if self.answer_by_default {
-            &answer
-        } else {
-            &cancel
-        }));
+struct Card {
+    asked: Asked,
+    question: Rc<Question>,
+    output: Option<String>,
+    text: Secret,
+    revealed: bool,
+}
 
-        let answered = Cell::new(Some(answered));
-        let taken = Rc::downgrade(&asked.0);
-        answer.connect_clicked(glib::clone!(
-            #[strong]
-            leave,
-            move |_| {
-                if let Some(taken) = taken.upgrade() {
-                    taken.left.take();
-                }
-                leave();
-                if let Some(answered) = answered.take() {
-                    answered();
-                }
-            }
-        ));
-        cancel.connect_clicked(glib::clone!(
-            #[strong]
-            leave,
-            move |_| leave()
-        ));
-        leave_by_escape_or_beside(&layer, &card, &leave);
+#[derive(Default)]
+struct Cards {
+    shown: Vec<Card>,
+}
 
-        self.glaze(shell, &card, &cancel, &answer);
-        if asked.0.away.get() {
-            leave();
-            return;
-        }
-        asked.0.leave.replace(Some(Rc::clone(&leave)));
-        layer.present();
-        unfold.set(true);
-        match &self.extra {
-            Some(extra) => extra.grab_focus(),
-            None if self.answer_by_default => answer.grab_focus(),
-            None => cancel.grab_focus(),
-        };
+impl Cards {
+    fn card(&mut self, id: u64) -> Option<&mut Card> {
+        self.shown.iter_mut().find(|card| card.asked.0.id == id)
     }
 
-    fn glaze(&self, shell: &Shell, card: &gtk::Box, cancel: &gtk::Button, answer: &gtk::Button) {
-        shell
-            .glass
-            .make(card, Corners::Radius(RADIUS), Tier::Dialog);
-        let entry = self
-            .extra
-            .iter()
-            .filter(|extra| extra.is::<gtk::PasswordEntry>() || extra.is::<gtk::Entry>());
-        for part in entry.chain([cancel.upcast_ref(), answer.upcast_ref()]) {
-            shell.glass.make(part, Corners::Pill, Tier::Inset);
-        }
-    }
-
-    fn card(&self) -> (gtk::Box, gtk::Box, gtk::Button, gtk::Button) {
-        let card = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .css_classes(["shell-menu-card", "question-card"])
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .build();
-        let inside = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        card.append(&inside);
-        inside.append(
-            &gtk::Label::builder()
-                .label(&self.heading)
-                .css_classes(["question-heading"])
-                .wrap(true)
-                .justify(gtk::Justification::Center)
-                .build(),
-        );
-        inside.append(
-            &gtk::Label::builder()
-                .label(&self.body)
-                .css_classes(["question-body"])
-                .wrap(true)
-                .max_width_chars(36)
-                .justify(gtk::Justification::Center)
-                .build(),
-        );
-        if let Some(extra) = &self.extra {
-            inside.append(extra);
-        }
-        let cancel = gtk::Button::with_mnemonic("_Cancel");
-        let answer = gtk::Button::with_mnemonic(&self.answer);
-        answer.add_css_class(match self.kind {
-            Answer::Suggested => "suggested-action",
-            Answer::Destructive => "destructive-action",
-        });
-        let buttons = gtk::Box::builder()
-            .css_classes(["question-buttons"])
-            .homogeneous(true)
-            .spacing(12)
-            .build();
-        buttons.append(&cancel);
-        buttons.append(&answer);
-        inside.append(&buttons);
-        (card, inside, cancel, answer)
+    fn take(&mut self, id: u64) -> Option<Card> {
+        let at = self.shown.iter().position(|card| card.asked.0.id == id)?;
+        Some(self.shown.remove(at))
     }
 }
 
-fn leave_by_escape_or_beside(layer: &gtk::Window, card: &gtk::Box, leave: &Rc<dyn Fn()>) {
-    let leave = Rc::clone(leave);
-    let keys = gtk::EventControllerKey::new();
-    keys.connect_key_pressed(glib::clone!(
-        #[strong]
-        leave,
-        move |_, key, _, _| {
-            if key == gdk::Key::Escape {
-                leave();
-                return glib::Propagation::Stop;
+impl Component for Cards {
+    type Message = Message;
+
+    fn update(&mut self, message: Message) {
+        match message {
+            Message::Ask(asked, question, output) => {
+                if !asked.0.away.get() {
+                    self.shown.push(Card {
+                        asked,
+                        question,
+                        output,
+                        text: Secret::default(),
+                        revealed: false,
+                    });
+                }
             }
-            glib::Propagation::Proceed
+            Message::Typed(id, text) => {
+                if let Some(card) = self.card(id) {
+                    card.text = match card.question.typed {
+                        Typed::Digits(most) if text.as_str().chars().count() > most => {
+                            Secret::from(text.as_str().chars().take(most).collect::<String>())
+                        }
+                        _ => text,
+                    };
+                }
+            }
+            Message::Revealed(id) => {
+                if let Some(card) = self.card(id) {
+                    card.revealed = !card.revealed;
+                }
+            }
+            Message::Answer(asked) => {
+                if let Some(card) = self.take(asked.0.id) {
+                    asked.0.left.take();
+                    let answered = asked.0.answered.take();
+                    if let Some(answered) = answered {
+                        answered(card.text);
+                    }
+                }
+            }
+            // Left before it shows, it is left all the same.
+            Message::Leave(asked) => {
+                self.take(asked.0.id);
+                asked.0.answered.take();
+                let left = asked.0.left.take();
+                if let Some(left) = left {
+                    left();
+                }
+            }
+            Message::Kept => {}
         }
-    ));
-    layer.add_controller(keys);
-    let beside = gtk::GestureClick::builder().button(0).build();
-    beside.connect_released(glib::clone!(
-        #[weak]
-        layer,
-        #[weak]
-        card,
-        #[strong]
-        leave,
-        move |_, _, x, y| {
-            let on_card = card.compute_bounds(&layer).is_some_and(|bounds| {
-                bounds.contains_point(&gtk::graphene::Point::new(x as f32, y as f32))
+    }
+
+    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+        self.shown.iter().map(|card| card.view(style)).collect()
+    }
+}
+
+fn mnemonic(label: &str) -> (String, Option<char>) {
+    let mut shown = String::with_capacity(label.len());
+    let mut key = None;
+    let mut chars = label.chars();
+    while let Some(char) = chars.next() {
+        match char {
+            '_' => match chars.next() {
+                Some('_') => shown.push('_'),
+                Some(next) => {
+                    key.get_or_insert(next.to_lowercase().next().unwrap_or(next));
+                    shown.push(next);
+                }
+                None => {}
+            },
+            char => shown.push(char),
+        }
+    }
+    (shown, key)
+}
+
+impl Card {
+    fn view(&self, style: &Style) -> Surface<Message> {
+        let question = &self.question;
+        let (id, asked) = (self.asked.0.id, &self.asked);
+        let (cancel_text, cancel_key) = mnemonic(&gettext("_Cancel"));
+        let (answer_text, answer_key) = mnemonic(&question.answer);
+        let typing = question.typed != Typed::Nothing;
+        let cancel = card_button(style, cancel_text, true)
+            .on_press(Message::Leave(asked.clone()))
+            .key("cancel");
+        let answer = card_button(style, answer_text, true)
+            .on_press(Message::Answer(asked.clone()))
+            .key("answer");
+        let answer = match question.kind {
+            Answer::Suggested => answer.chosen(style, true),
+            Answer::Destructive => answer.destructive(style, true),
+        };
+        let (cancel, answer) = match (typing, question.answer_by_default) {
+            (false, true) => (cancel, answer.autofocus()),
+            (false, false) => (cancel.autofocus(), answer),
+            (true, _) => (cancel, answer),
+        };
+        let by_default = if question.answer_by_default {
+            Message::Answer(asked.clone())
+        } else {
+            Message::Leave(asked.clone())
+        };
+        let mut content = vec![
+            label(question.heading.clone())
+                .font(HEADING_FONT)
+                .centred()
+                .at_most(WIDTH)
+                .key("heading"),
+            label(question.body.clone())
+                .font(DEFAULT_FONT)
+                .centred()
+                .at_most(WIDTH)
+                .margin(Sides {
+                    top: 8.0,
+                    bottom: 20.0,
+                    ..Sides::default()
+                })
+                .key("body"),
+        ];
+        if typing {
+            content.push(self.field(style, by_default).key("field"));
+        }
+        content.push(
+            row([cancel, answer])
+                .homogeneous()
+                .spacing(SPACING)
+                .key("buttons"),
+        );
+        let card = overlay([column(content)
+            .least(WIDTH, 0.0)
+            .margin(Sides::all(PADDING))])
+        .radius(RADIUS)
+        .part(style, Tier::Dialog)
+        .on_press(Message::Kept)
+        .align(Align::Center, Align::Center);
+        let (leave, answer) = (asked.clone(), asked.clone());
+        let dimmed = overlay([card])
+            .fill([0.0, 0.0, 0.0, DIMMED])
+            .on_press(Message::Leave(asked.clone()))
+            .on_key(move |keystroke| {
+                if !keystroke.pressed {
+                    return None;
+                }
+                if keystroke.keysym == Keysym::Escape {
+                    return Some(Message::Leave(leave.clone()));
+                }
+                if !keystroke.modifiers.alt {
+                    return None;
+                }
+                let typed = keystroke.text.to_lowercase().chars().next();
+                if typed.is_some() && typed == answer_key {
+                    Some(Message::Answer(answer.clone()))
+                } else if typed.is_some() && typed == cancel_key {
+                    Some(Message::Leave(leave.clone()))
+                } else {
+                    None
+                }
             });
-            if !on_card {
-                leave();
-            }
+        layer(
+            id,
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+                exclusive_zone: -1,
+                keyboard: KeyboardInteractivity::Exclusive,
+                output: self.output.clone(),
+                namespace: "question".to_owned(),
+                ..LayerOptions::default()
+            },
+            dimmed,
+        )
+        .fading_out(Spring::SWIFT)
+    }
+
+    fn field(&self, style: &Style, entered: Message) -> View<Message> {
+        let id = self.asked.0.id;
+        let typed = match self.question.typed {
+            Typed::Password => secret_entry(&self.text).revealed(self.revealed),
+            Typed::Digits(_) => entry(self.text.as_str()).digits(),
+            Typed::Text | Typed::Nothing => entry(self.text.as_str()),
         }
-    ));
-    layer.add_controller(beside);
+        .on_secret_input(move |text| Message::Typed(id, text))
+        .on_submit(entered)
+        .autofocus()
+        .align(Align::Fill, Align::Center)
+        .expand(true, false)
+        .key("entry");
+        // It takes no focus, so that the typing stays with the field.
+        let peek = (self.question.typed == Typed::Password).then(|| {
+            icon(
+                if self.revealed {
+                    "view-conceal-symbolic"
+                } else {
+                    "view-reveal-symbolic"
+                },
+                16.0,
+            )
+            .align(Align::Center, Align::Center)
+            .focusable(false)
+            .on_press(Message::Revealed(id))
+            .key("peek")
+        });
+        overlay([row([typed].into_iter().chain(peek))
+            .spacing(6.0)
+            .margin(Sides {
+                top: 0.0,
+                right: FIELD_SIDES,
+                bottom: 0.0,
+                left: FIELD_SIDES,
+            })])
+        .least(0.0, FIELD_HEIGHT)
+        .radius(FIELD_HEIGHT / 2.0)
+        .held_control(style, true, false)
+        .focus_within()
+        .margin(Sides {
+            bottom: 20.0,
+            ..Sides::default()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_mnemonic_is_the_letter_after_the_first_lone_underscore() {
+        assert_eq!(
+            super::mnemonic("_Empty Trash"),
+            ("Empty Trash".to_owned(), Some('e'))
+        );
+        assert_eq!(
+            super::mnemonic("Save __as _It"),
+            ("Save _as It".to_owned(), Some('i'))
+        );
+        assert_eq!(super::mnemonic("Plain"), ("Plain".to_owned(), None));
+    }
 }

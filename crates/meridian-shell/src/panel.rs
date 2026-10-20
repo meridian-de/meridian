@@ -38,7 +38,7 @@ use crate::{
     motion::{self, has_key, settings_if_installed},
     now_playing::Look,
     program::{self, Enabled, PanelButton, Program},
-    question::{Answer, Question},
+    question::{Answer, Question, Typed},
     room, session,
     system_monitor::{Choice, PanelMonitor},
     wayland::{Change, ListenerId, Window},
@@ -493,10 +493,10 @@ impl Panels {
             answer: confirm_label.to_owned(),
             kind: Answer::Destructive,
             answer_by_default: true,
-            extra: None,
+            typed: Typed::Nothing,
         };
         let (panels, action) = (Rc::downgrade(self), action.to_owned());
-        question.ask(&self.shell, move || {
+        question.ask(&self.shell.questions, move |_| {
             if let Some(panels) = panels.upgrade() {
                 panels.run_action(&action, true);
             }

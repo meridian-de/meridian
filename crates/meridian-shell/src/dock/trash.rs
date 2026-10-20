@@ -10,7 +10,7 @@ use meridian_i18n::gettext;
 use super::{Dock, items::Item};
 use crate::{
     Shell,
-    question::{Answer, Question},
+    question::{Answer, Question, Typed},
     sounds,
 };
 
@@ -114,9 +114,9 @@ pub(super) fn empty_trash(shell: &Rc<Shell>) {
         answer: gettext("_Empty Trash"),
         kind: Answer::Destructive,
         answer_by_default: false,
-        extra: None,
+        typed: Typed::Nothing,
     };
-    question.ask(shell, || {
+    question.ask(&shell.questions, |_| {
         sounds::play("trash-empty");
         gio::spawn_blocking(|| {
             for part in ["files", "info"] {

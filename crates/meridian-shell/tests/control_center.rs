@@ -1787,6 +1787,19 @@ fn a_passkey_typed_pairs_the_device() {
 }
 
 #[test]
+fn a_passkey_takes_six_digits_at_most() {
+    let center = Center::start();
+    let before = center.screenshot().pixel(20, 300);
+    let asked = ask_agent(&center, center.bluez().connection(), "RequestPasskey", &[]);
+    wait_asked(&center, before);
+    let compositor = center.session.compositor();
+    compositor.type_text("6543210");
+    compositor.tap("Return");
+    let passkey = asked.join().unwrap().expect("a passkey");
+    assert_eq!(passkey.get::<(u32,)>(), Some((654_321,)));
+}
+
+#[test]
 fn a_passkey_to_compare_left_refuses_the_pairing() {
     let center = Center::start();
     let before = center.screenshot().pixel(20, 300);

@@ -61,6 +61,7 @@ use crate::{
     emoji_picker::EmojiPicker,
     overlays::Overlays,
     panel::Panels,
+    question::Questions,
     schedule::{Keys, Schedule},
     screenshot::Screenshots,
     search_card::SearchCard,
@@ -71,6 +72,9 @@ use meridian_glass::Glass;
 
 /// What the parts of the shell share.
 pub struct Shell {
+    /// Where the parts drawn by Meridian's toolkit are shown.
+    pub display: meridian_toolkit::Display,
+    pub questions: Questions,
     pub wayland: Rc<Wayland>,
     pub glass: Rc<Glass>,
     pub apps: Rc<Apps>,
@@ -175,18 +179,26 @@ fn main() -> glib::ExitCode {
             tracing::warn!("the shell needs a Wayland display");
             return;
         };
+        let display = match meridian_toolkit::Display::connect() {
+            Ok(display) => display,
+            Err(error) => {
+                tracing::warn!("the shell cannot show its parts: {error}");
+                return;
+            }
+        };
         std::mem::forget(application.hold());
         gtk_loupe::keep_hidden();
         let style = follow_style();
         menu::load_style();
         picker::load_style();
         program::load_style();
-        question::load_style();
         motion::add_timed_style(include_str!("pointer.css"));
         symbol::load_style();
         system_monitor::load_style();
         now_playing::load_style();
         let shell = Rc::new(Shell {
+            questions: Questions::new(&display),
+            display,
             screenshots: Screenshots::new(&wayland, &glass, application),
             glass,
             wayland,

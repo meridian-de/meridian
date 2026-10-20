@@ -24,7 +24,7 @@ use meridian_tailscale::Tailnet;
 use super::{ControlCenter, parts::Tile};
 use crate::{
     menu,
-    question::{Answer, Question},
+    question::{Answer, Question, Typed},
     symbol,
 };
 
@@ -782,11 +782,6 @@ impl Network {
         let Some(center) = self.center.upgrade() else {
             return;
         };
-        let entry = gtk::PasswordEntry::builder()
-            .show_peek_icon(true)
-            .hexpand(true)
-            .activates_default(true)
-            .build();
         let question = Question {
             heading: gettext("Wi-Fi Password"),
             body: gettext_f(
@@ -796,12 +791,12 @@ impl Network {
             answer: gettext("_Join"),
             kind: Answer::Suggested,
             answer_by_default: true,
-            extra: Some(entry.clone().upcast()),
+            typed: Typed::Password,
         };
         let weak = Rc::downgrade(self);
-        question.ask(&center.shell, move || {
+        question.ask(&center.shell.questions, move |password| {
             if let Some(network) = weak.upgrade() {
-                network.add_and_activate(&point, Some(&entry.text()));
+                network.add_and_activate(&point, Some(password.as_str()));
             }
         });
     }

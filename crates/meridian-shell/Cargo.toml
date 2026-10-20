@@ -31,6 +31,7 @@ meridian-i18n.workspace = true
 meridian-media.workspace = true
 meridian-motion = { workspace = true, features = ["gtk"] }
 meridian-tailscale.workspace = true
+meridian-toolkit.workspace = true
 meridian-typing.workspace = true
 meridian-watchdog.workspace = true
 png.workspace = true
