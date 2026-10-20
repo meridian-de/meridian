@@ -11,7 +11,8 @@ use std::{
 
 use meridian_toolkit::{
     Align, Display, HEADING_FONT, KeptPicture, MenuItem, Paint, SMALL_FONT, Sender, Sides, Timer,
-    View, column, empty, icon, label, menu, menu_card, overlay, picture, progress, row, slider,
+    View, column, empty, fitted, icon, label, menu, menu_card, overlay, picture, progress, row,
+    slider,
     style::{DIM, Style},
     submenu, switch,
 };
@@ -54,12 +55,7 @@ pub enum Event {
     Changed,
     /// A picture on the card was read, or could not be.
     Read,
-    /// The submenu shown in the menu's place, by where each item opening
-    /// one on the way to it is in its menu; none for the menu itself.
-    Submenu(Vec<usize>),
-    /// The item of an id chosen from the menu, a check item turned on or
-    /// off.
-    Chose(String, Option<bool>),
+    Menu(Picked),
     /// What is done on the card, to the part of an id.
     Switched(String, bool),
     Slid(String, f64, bool),
@@ -67,6 +63,16 @@ pub enum Event {
     Picked(String, String),
     /// A slider let go of a while ago shows what the program tells.
     Settled,
+}
+
+/// What is done with a menu described as a program describes its own.
+#[derive(Debug, Clone)]
+pub enum Picked {
+    /// The submenu shown in the menu's place, by where each item opening
+    /// one on the way to it is in its menu; none for the menu itself.
+    Submenu(Vec<usize>),
+    /// The item of an id chosen, a check item turned on or off.
+    Chose(String, Option<bool>),
 }
 
 /// What a program applet opens.
@@ -173,8 +179,8 @@ impl<M: Clone + 'static> Applet<M> {
                 self.sliding
                     .retain(|_, slid| slid.held || slid.at.elapsed() < SLID_KEPT);
             }
-            Event::Submenu(path) => self.submenu = path,
-            Event::Chose(id, checked) => {
+            Event::Menu(Picked::Submenu(path)) => self.submenu = path,
+            Event::Menu(Picked::Chose(id, checked)) => {
                 let mut told = json!({"event": "menu", "id": id});
                 if let Some(checked) = checked {
                     told["checked"] = json!(checked);
@@ -199,7 +205,16 @@ impl<M: Clone + 'static> Applet<M> {
     pub fn popup(&self, style: &Style) -> Option<View<M>> {
         match self.open? {
             Popup::Card => Some(applet_card(style, self.card(style)?)),
-            Popup::Menu => Some(self.menu(style)),
+            Popup::Menu => {
+                let wrap = Rc::clone(&self.wrap);
+                Some(described_menu(
+                    style,
+                    &self.program.state().menu,
+                    &self.submenu,
+                    None,
+                    &move |picked| wrap(Event::Menu(picked)),
+                ))
+            }
         }
     }
 
@@ -252,62 +267,6 @@ impl<M: Clone + 'static> Applet<M> {
                 .read_picture(&path, move |_| sender.send(wrap(Event::Read)));
             self.pictures.insert(path, kept);
         }
-    }
-
-    fn menu(&self, style: &Style) -> View<M> {
-        let state = self.program.state();
-        let mut items: &[Value] = &state.menu;
-        let mut title = None;
-        let mut path = Vec::new();
-        for &at in &self.submenu {
-            let Some(inner) = items
-                .get(at)
-                .and_then(|item| item.get("submenu"))
-                .and_then(Value::as_array)
-            else {
-                break;
-            };
-            title = Some(text(&items[at], "label").to_owned());
-            items = inner;
-            path.push(at);
-        }
-        let sections = self.sections(items, &path);
-        match title {
-            Some(title) => {
-                let back = (self.wrap)(Event::Submenu(path[..path.len() - 1].to_vec()));
-                submenu(style, title, back, sections)
-            }
-            None => menu(style, sections),
-        }
-    }
-
-    fn sections(&self, items: &[Value], path: &[usize]) -> Vec<Vec<MenuItem<M>>> {
-        let mut sections = vec![Vec::new()];
-        for (at, item) in items.iter().enumerate() {
-            if item.get("separator").and_then(Value::as_bool) == Some(true) {
-                sections.push(Vec::new());
-                continue;
-            }
-            let label = text(item, "label");
-            let entry = if item.get("submenu").is_some_and(Value::is_array) {
-                let mut inner = path.to_vec();
-                inner.push(at);
-                MenuItem::new(label, (self.wrap)(Event::Submenu(inner))).opens_submenu()
-            } else {
-                let id = text(item, "id").to_owned();
-                match item.get("checked").and_then(Value::as_bool) {
-                    Some(checked) => {
-                        MenuItem::new(label, (self.wrap)(Event::Chose(id, Some(!checked))))
-                            .checked(checked)
-                    }
-                    None => MenuItem::new(label, (self.wrap)(Event::Chose(id, None))),
-                }
-            };
-            if let Some(section) = sections.last_mut() {
-                section.push(entry);
-            }
-        }
-        sections
     }
 
     fn card(&self, style: &Style) -> Option<View<M>> {
@@ -454,6 +413,80 @@ impl<M: Clone + 'static> Applet<M> {
         .control(style, true)
         .on_press((self.wrap)(Event::Pressed(id.to_owned())))
     }
+}
+
+/// The menu `items` describe, or the submenu at `shown` in its place, what
+/// is done with them told as `picked` makes it; `width` wide when given.
+pub fn described_menu<M: Clone + 'static>(
+    style: &Style,
+    items: &[Value],
+    shown: &[usize],
+    width: Option<f32>,
+    picked: &dyn Fn(Picked) -> M,
+) -> View<M> {
+    let mut items = items;
+    let mut title = None;
+    let mut path = Vec::new();
+    for &at in shown {
+        let Some(inner) = items
+            .get(at)
+            .and_then(|item| item.get("submenu"))
+            .and_then(Value::as_array)
+        else {
+            break;
+        };
+        title = Some(text(&items[at], "label").to_owned());
+        items = inner;
+        path.push(at);
+    }
+    let mut sections = described_sections(items, &path, picked);
+    if let Some(width) = width {
+        sections = fitted(width, sections);
+    }
+    let shown = match title {
+        Some(title) => {
+            let back = picked(Picked::Submenu(path[..path.len() - 1].to_vec()));
+            submenu(style, title, back, sections)
+        }
+        None => menu(style, sections),
+    };
+    match width {
+        Some(width) => shown.least(width, 0.0),
+        None => shown,
+    }
+}
+
+fn described_sections<M>(
+    items: &[Value],
+    path: &[usize],
+    picked: &dyn Fn(Picked) -> M,
+) -> Vec<Vec<MenuItem<M>>> {
+    let mut sections = vec![Vec::new()];
+    for (at, item) in items.iter().enumerate() {
+        if item.get("separator").and_then(Value::as_bool) == Some(true) {
+            sections.push(Vec::new());
+            continue;
+        }
+        let label = text(item, "label");
+        let entry = if item.get("submenu").is_some_and(Value::is_array) {
+            let mut inner = path.to_vec();
+            inner.push(at);
+            MenuItem::new(label, picked(Picked::Submenu(inner))).opens_submenu()
+        } else {
+            let id = text(item, "id").to_owned();
+            match item.get("checked").and_then(Value::as_bool) {
+                Some(checked) => {
+                    MenuItem::new(label, picked(Picked::Chose(id, Some(!checked)))).checked(checked)
+                }
+                None => MenuItem::new(label, picked(Picked::Chose(id, None))),
+            }
+        };
+        let sensitive = item.get("enabled").and_then(Value::as_bool) != Some(false);
+        if let Some(section) = sections.last_mut() {
+            section.push(entry.sensitive(sensitive));
+        }
+    }
+    sections
 }
 
 /// `content` on a card as an applet's card is, from a bar or a dock.

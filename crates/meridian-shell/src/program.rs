@@ -24,7 +24,7 @@ use crate::{
 
 mod applet;
 
-pub use applet::{Applet, Event, Popup, applet_card};
+pub use applet::{Applet, Event, Picked, Popup, applet_card, described_menu};
 
 const STYLE: &str = include_str!("program.css");
 /// How long it waits to start the program again after each end in a row.

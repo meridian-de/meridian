@@ -116,7 +116,8 @@ what changed. A key left out stays as it was; `null` clears it.
 
 A menu item is `{"id": "refresh", "label": "Refresh"}`, with `"checked": true`
 or `false` for a check item, `{"separator": true}`, or
-`{"label": "More", "submenu": [...]}`.
+`{"label": "More", "submenu": [...]}`. An item with `"enabled": false` shows
+dimmed and cannot be chosen.
 
 A card is `{"title": "...", "widgets": [...]}`, its widgets one under the
 other:
