@@ -510,6 +510,7 @@ mod tests {
     fn press(keysym: Keysym, text: &str, modifiers: Modifiers) -> Keystroke {
         Keystroke {
             keysym,
+            plain: keysym,
             text: text.to_owned(),
             modifiers,
             pressed: true,

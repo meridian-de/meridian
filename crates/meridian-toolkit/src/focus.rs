@@ -499,6 +499,7 @@ mod tests {
     fn struck(keysym: Keysym, pressed: bool, shift: bool) -> Keystroke {
         Keystroke {
             keysym,
+            plain: keysym,
             text: String::new(),
             modifiers: Modifiers {
                 shift,

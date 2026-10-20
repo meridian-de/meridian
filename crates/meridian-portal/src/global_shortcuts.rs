@@ -16,9 +16,9 @@ use gio::prelude::*;
 use gio::{DBusConnection, DBusMethodInvocation};
 use glib::{Variant, VariantDict, variant::ObjectPath};
 use meridian_i18n::{gettext, gettext_f};
+use meridian_toolkit::accelerator;
 
 use crate::{
-    accelerator,
     portal::{self, OBJECT_PATH, Registration, Response},
     protocols::shortcuts::meridian_shortcut_v1::{self, MeridianShortcutV1},
     question::{self, Extra, Question, Text},

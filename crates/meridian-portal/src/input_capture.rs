@@ -16,9 +16,10 @@ use gio::prelude::*;
 use gio::{DBusConnection, DBusMethodInvocation};
 use glib::{Variant, VariantDict, variant::ObjectPath};
 use meridian_i18n::{gettext, gettext_f};
+use meridian_toolkit::accelerator;
 
 use crate::{
-    accelerator, clipboard,
+    clipboard,
     portal::{self, OBJECT_PATH, Registration, Response},
     protocols::input_capture::{
         meridian_input_capture_session_v1::{self, MeridianInputCaptureSessionV1},

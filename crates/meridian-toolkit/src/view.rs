@@ -477,6 +477,9 @@ pub enum Finger {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Keystroke {
     pub keysym: Keysym,
+    /// The key's symbol with no modifier held, in the layout in use: `q`
+    /// for Shift+Q, and `1` for the `!` of Shift+1.
+    pub plain: Keysym,
     /// What it types, empty when it types nothing.
     pub text: String,
     pub modifiers: Modifiers,

@@ -1,6 +1,7 @@
 //! Meridian's own toolkit: parts of the desktop drawn as canvases on their
 //! surfaces, which Meridian renders, animates and composites.
 
+pub mod accelerator;
 mod app;
 mod avatar;
 mod carry;

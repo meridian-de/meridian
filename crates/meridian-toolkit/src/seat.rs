@@ -514,8 +514,16 @@ impl Keys {
     fn keystroke(&self, code: xkb::Keycode, pressed: bool) -> Option<Keystroke> {
         let state = self.state.as_ref()?;
         let text = state.key_get_utf8(code);
+        let keysym = state.key_get_one_sym(code);
+        let plain = state
+            .get_keymap()
+            .key_get_syms_by_level(code, state.key_get_layout(code), 0)
+            .first()
+            .copied()
+            .unwrap_or(keysym);
         Some(Keystroke {
-            keysym: state.key_get_one_sym(code),
+            keysym,
+            plain,
             // Control characters, as Ctrl+A or Return make, type nothing.
             text: if text.chars().any(char::is_control) {
                 String::new()

@@ -38,7 +38,6 @@ tracing-subscriber.workspace = true
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["unstable", "staging"] }
 wayland-scanner.workspace = true
-xkbcommon.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]

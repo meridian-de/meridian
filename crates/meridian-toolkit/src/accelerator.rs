@@ -3,6 +3,10 @@
 
 use xkbcommon::xkb::{self, Keysym};
 
+use crate::view::{Keystroke, Modifiers};
+
+const ABOVE_TAB: &str = "Above_Tab";
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct Held {
     shift: bool,
@@ -28,6 +32,7 @@ fn parse(text: &str) -> Option<(Held, Keysym)> {
     if rest.is_empty() {
         return None;
     }
+    let rest = if rest == ABOVE_TAB { "grave" } else { rest };
     let keysym = xkb::keysym_from_name(rest, xkb::KEYSYM_CASE_INSENSITIVE);
     (keysym != Keysym::NoSymbol).then(|| (held, lower(keysym)))
 }
@@ -63,8 +68,14 @@ pub fn canonical(text: &str) -> Option<String> {
 /// How `text` is shown to a person, such as Ctrl+Alt+M; empty for one
 /// that cannot be read.
 pub fn label(text: &str) -> String {
+    parts(text).join("+")
+}
+
+/// The keys of `text` as they are shown, modifiers first: Ctrl, Alt, M;
+/// none for one that cannot be read.
+pub fn parts(text: &str) -> Vec<String> {
     let Some((held, keysym)) = parse(text) else {
-        return String::new();
+        return Vec::new();
     };
     let mut parts: Vec<String> = [
         (held.shift, "Shift"),
@@ -77,12 +88,59 @@ pub fn label(text: &str) -> String {
     .map(|(_, name)| name.to_owned())
     .collect();
     let key = match keysym.key_char() {
+        // libxkbcommon names these by their older names, Prior and Next.
+        _ if keysym == Keysym::Page_Up => "Page Up".to_owned(),
+        _ if keysym == Keysym::Page_Down => "Page Down".to_owned(),
         Some(' ') => "Space".to_owned(),
         Some(character) if !character.is_control() => character.to_uppercase().collect(),
         _ => xkb::keysym_get_name(keysym).replace('_', " "),
     };
     parts.push(key);
-    parts.join("+")
+    parts
+}
+
+/// Whether `a` and `b` are the same shortcut, however each is written:
+/// `<Super>H` and `<Super>h`, `<Primary>q` and `<Control>q`.
+pub fn same(a: &str, b: &str) -> bool {
+    parse(a).is_some_and(|a| parse(b) == Some(a))
+}
+
+/// The modifiers `text` holds; none for one that cannot be read.
+pub fn modifiers(text: &str) -> Option<Modifiers> {
+    parse(text).map(|(held, _)| Modifiers {
+        shift: held.shift,
+        control: held.control,
+        alt: held.alt,
+        logo: held.super_key,
+    })
+}
+
+/// Whether `text` names a key of the keypad.
+pub fn on_keypad(text: &str) -> bool {
+    parse(text).is_some_and(|(_, keysym)| keysym.is_keypad_key())
+}
+
+/// The accelerator `keystroke` makes, written the one way they are kept:
+/// its modifiers and its key as it is with none held, so Shift+Super+Q is
+/// `<Shift><Super>q`; none for a modifier pressed alone.
+pub fn of(keystroke: &Keystroke) -> Option<String> {
+    if keystroke.keysym.is_modifier_key() || keystroke.plain.is_modifier_key() {
+        return None;
+    }
+    let held = &keystroke.modifiers;
+    let mut written = String::new();
+    for (on, name) in [
+        (held.shift, "<Shift>"),
+        (held.control, "<Control>"),
+        (held.alt, "<Alt>"),
+        (held.logo, "<Super>"),
+    ] {
+        if on {
+            written.push_str(name);
+        }
+    }
+    written.push_str(&xkb::keysym_get_name(lower(keystroke.plain)));
+    Some(written)
 }
 
 #[cfg(test)]
@@ -95,15 +153,26 @@ mod tests {
             canonical("<Alt><ctrl>M").as_deref(),
             Some("<Control><Alt>m")
         );
-        assert_eq!(
-            canonical("<Super><Shift>Page_Up").as_deref(),
-            Some("<Shift><Super>Page_Up")
-        );
+        // Page_Up or Prior, as libxkbcommon names the key.
+        let paged = canonical("<Super><Shift>Page_Up").unwrap();
+        assert!(paged.starts_with("<Shift><Super>"));
+        assert!(same(&paged, "<Shift><Super>Page_Up"));
         assert_eq!(canonical("<Hyper>a"), None);
         assert_eq!(canonical("<Control>"), None);
         assert_eq!(label("<Control><Alt>m"), "Ctrl+Alt+M");
         assert_eq!(label("<Shift>Page_Up"), "Shift+Page Up");
         assert_eq!(label("<Super>space"), "Super+Space");
         assert_eq!(label("nonsense key"), "");
+        assert_eq!(label("<Super>Above_Tab"), "Super+`");
+    }
+
+    #[test]
+    fn a_shortcut_is_the_same_however_it_is_written() {
+        assert!(same("<Super>H", "<Super>h"));
+        assert!(same("<Primary>q", "<Control>q"));
+        assert!(!same("<Super>h", "<Shift><Super>h"));
+        assert!(!same("nonsense key", "nonsense key"));
+        assert!(on_keypad("<Control>KP_Add"));
+        assert!(!on_keypad("<Control>plus"));
     }
 }

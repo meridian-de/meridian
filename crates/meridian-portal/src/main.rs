@@ -1,7 +1,6 @@
 //! xdg-desktop-portal-meridian: the backend xdg-desktop-portal hands the
 //! Meridian session's portal calls to.
 
-mod accelerator;
 mod access;
 mod clipboard;
 mod global_shortcuts;
