@@ -1717,9 +1717,10 @@ fn a_secured_network_asks_for_its_password() {
     let compositor = center.session.compositor();
     center.open_menu();
     center.click_and_settle(NETWORK_PAGE);
-    center.click(choice_under(3, 3));
-    // The screen dims under the question.
+    // The screen dims under the question, which may come before a picture
+    // of the screen is taken.
     let before = center.screenshot().pixel(20, 300);
+    center.click(choice_under(3, 3));
     wait_until("the password to be asked", || {
         center.screenshot().pixel(20, 300) != before
     });
