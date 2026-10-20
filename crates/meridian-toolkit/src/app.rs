@@ -18,6 +18,7 @@ use wayland_client::protocol::wl_surface::WlSurface;
 
 use crate::{
     carry::Lifted,
+    controls,
     display::Display,
     draw::{Drawing, Fade, Ids},
     focus::{Clip, Focus},
@@ -30,8 +31,8 @@ use crate::{
         LockSurface, Parent, Placement, PopupSurface, Room, Showing,
     },
     text_input::TextInput,
-    tree::{Node, Place, Popover},
-    view::{Axis, Finger, Key, Lifting, MakesIcon, Placed, View},
+    tree::{Node, Place, Popover, Rest},
+    view::{Axis, Finger, Key, Lifting, MakesIcon, Placed, Side, View},
 };
 
 /// What a part of the desktop shows, described anew from its state each
@@ -871,7 +872,17 @@ fn placement<M>(
         clippy::cast_possible_truncation,
         reason = "offsets on a surface are well within i32"
     )]
-    let offset = (dx.round() as i32, dy.round() as i32);
+    let (offset, gap) = (
+        (dx.round() as i32, dy.round() as i32),
+        popover.options.gap.round() as i32,
+    );
+    // Kept off on both sides, as the compositor flips it to the other
+    // where it would not fit, but not its offset.
+    let (x, y, w, h) = anchor;
+    let anchor = match popover.side {
+        Side::Top | Side::Bottom => (x, y - gap, w, h + 2 * gap),
+        Side::Left | Side::Right => (x - gap, y, w + 2 * gap, h),
+    };
     Placement {
         anchor,
         size: (width, whole(height)),
@@ -1281,6 +1292,7 @@ impl Drawn {
             self.popups.clear();
             return;
         };
+        tooltips(root, style);
         let mut anchors = Vec::new();
         let frame = Frame {
             x: origin.0,
@@ -1402,16 +1414,41 @@ fn popover<M>(node: &mut Node<M>, anchor: NodeId) -> Option<&mut Popover<M>> {
         .as_ref()
         .is_some_and(|(id, _)| *id == anchor)
     {
-        return node.popover.as_deref_mut();
+        return node.popover.as_deref_mut().or(node.tooltip.as_deref_mut());
     }
     node.children
         .iter_mut()
         .find_map(|child| popover(child, anchor))
 }
 
+fn tooltips<M>(node: &mut Node<M>, style: &Style) {
+    let text = node
+        .handlers
+        .tooltip
+        .as_ref()
+        .filter(|_| node.rest == Some(Rest::Long) && node.popover.is_none());
+    match (text, &mut node.tooltip) {
+        (Some(text), Some(tooltip)) => {
+            tooltip
+                .root
+                .update(controls::tooltip(style, text), &mut tooltip.gone);
+        }
+        (Some(text), tooltip) => {
+            *tooltip = Some(Popover::tooltip(controls::tooltip(style, text)));
+        }
+        (None, tooltip) => *tooltip = None,
+    }
+    for child in &mut node.children {
+        tooltips(child, style);
+    }
+}
+
 fn anchored<M>(node: &Node<M>, parent: Frame, anchors: &mut Vec<(NodeId, Bounds)>) {
     let frame = parent.of(node);
-    if let (Some(_), Some((id, _))) = (&node.popover, &node.sent.group) {
+    if let (true, Some((id, _))) = (
+        node.popover.is_some() || node.tooltip.is_some(),
+        &node.sent.group,
+    ) {
         #[expect(
             clippy::cast_possible_truncation,
             reason = "places on a surface are well within i32"

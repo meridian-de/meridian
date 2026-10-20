@@ -577,6 +577,7 @@ pub struct Placed {
 
 pub(crate) struct PopoverOptions<M> {
     pub(crate) offset: (f32, f32),
+    pub(crate) gap: f32,
     pub(crate) align: Align,
     pub(crate) passive: bool,
     pub(crate) placed: Option<Rc<dyn Fn(Placed) -> M>>,
@@ -587,6 +588,7 @@ impl<M> Default for PopoverOptions<M> {
     fn default() -> Self {
         Self {
             offset: (0.0, 0.0),
+            gap: 0.0,
             align: Align::Center,
             passive: false,
             placed: None,
@@ -629,6 +631,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) turned: Option<Rc<dyn Fn(usize) -> M>>,
     pub(crate) sized: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) insensitive: bool,
+    pub(crate) tooltip: Option<String>,
 }
 
 impl<M> Default for Handlers<M> {
@@ -659,6 +662,7 @@ impl<M> Default for Handlers<M> {
             turned: None,
             sized: None,
             insensitive: false,
+            tooltip: None,
         }
     }
 }
@@ -1127,6 +1131,15 @@ impl<M> View<M> {
             side,
             root: Box::new(content),
         });
+        self
+    }
+
+    /// Names what it does in `text`, on a card under it once the pointer
+    /// has rested on it a moment, for as long as it stays there; pressed,
+    /// it is put away until the pointer comes again.
+    #[must_use]
+    pub fn tooltip(mut self, text: impl Into<String>) -> Self {
+        self.handlers.tooltip = Some(text.into());
         self
     }
 

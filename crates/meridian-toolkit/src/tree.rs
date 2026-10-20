@@ -272,6 +272,15 @@ pub(crate) struct Touched {
     pub(crate) typing: bool,
 }
 
+const TOOLTIP_GAP: f32 = 4.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rest {
+    Since(Instant),
+    Long,
+    Pressed,
+}
+
 pub(crate) struct Popover<M> {
     pub(crate) side: Side,
     pub(crate) options: PopoverOptions<M>,
@@ -286,6 +295,19 @@ impl<M> Popover<M> {
             side: popover.side,
             options,
             root: Node::new(*popover.root),
+            gone: Vec::new(),
+        })
+    }
+
+    pub(crate) fn tooltip(view: View<M>) -> Box<Self> {
+        Box::new(Self {
+            side: Side::Bottom,
+            options: PopoverOptions {
+                gap: TOOLTIP_GAP,
+                passive: true,
+                ..PopoverOptions::default()
+            },
+            root: Node::new(view),
             gone: Vec::new(),
         })
     }
@@ -313,6 +335,8 @@ pub(crate) struct Node<M> {
     pub(crate) leaving: Option<u32>,
     pub(crate) departing: Vec<Departing<M>>,
     pub(crate) popover: Option<Box<Popover<M>>>,
+    pub(crate) tooltip: Option<Box<Popover<M>>>,
+    pub(crate) rest: Option<Rest>,
     pub(crate) window: Option<(Axis, f32, f32)>,
     pub(crate) glide: Option<(Curve, Option<[f32; 4]>, u32)>,
     /// A lazy grid's cells let go of since it was last drawn.
@@ -423,6 +447,8 @@ impl<M> Node<M> {
             popover: view
                 .popover
                 .map(|popover| Popover::new(popover, view.popover_options)),
+            tooltip: None,
+            rest: None,
             window: None,
             glide: None,
             dropped: Vec::new(),
@@ -595,6 +621,10 @@ impl<M> Node<M> {
         if let Some(popover) = &mut self.popover {
             popover.root.unsend();
             popover.gone.clear();
+        }
+        if let Some(tooltip) = &mut self.tooltip {
+            tooltip.root.unsend();
+            tooltip.gone.clear();
         }
         for child in &mut self.children {
             child.unsend();

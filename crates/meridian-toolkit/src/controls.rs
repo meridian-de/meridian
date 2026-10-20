@@ -100,6 +100,23 @@ pub fn radio<M>(style: &Style, chosen: bool) -> View<M> {
     }
 }
 
+const TOOLTIP: f32 = 28.0;
+const TOOLTIP_SIDES: f32 = 10.0;
+
+pub(crate) fn tooltip<M>(style: &Style, text: &str) -> View<M> {
+    overlay([label(text)
+        .margin(Sides {
+            top: 0.0,
+            right: TOOLTIP_SIDES,
+            bottom: 0.0,
+            left: TOOLTIP_SIDES,
+        })
+        .align(Align::Fill, Align::Center)])
+    .least(0.0, TOOLTIP)
+    .radius(TOOLTIP / 2.0)
+    .part(style, Tier::Menu)
+}
+
 const CARD_BUTTON: f32 = 46.0;
 
 /// A button along the bottom of a card, its words bold on a pill filled

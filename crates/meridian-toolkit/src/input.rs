@@ -14,13 +14,19 @@ use meridian_motion::Spring;
 use crate::{
     seat::Input,
     surface::Bounds,
-    tree::{Glide, Node, Place, Scrolled, Shown},
+    tree::{Glide, Node, Place, Rest, Scrolled, Shown},
     view::{
         Axis, Carry, CarryPhase, Drag, DragPhase, Dropped, Finger, Lifting, MakesIcon, Phase, Touch,
     },
 };
 
 pub(crate) const LONG_PRESS: Duration = Duration::from_millis(500);
+
+/// How long the pointer rests on a view before its tooltip shows, and
+/// how soon after one went the next shows at once, the pointer going
+/// along from one view to the next.
+pub(crate) const TOOLTIP_WAIT: Duration = Duration::from_millis(500);
+const TOOLTIP_BROWSING: Duration = Duration::from_millis(500);
 
 pub(crate) const NEAR: f32 = 8.0;
 
@@ -72,6 +78,7 @@ pub(crate) struct Fingers {
     taking: Option<NodeId>,
     wheeled: Option<(NodeId, Vec<(Instant, f32)>)>,
     notched: (f32, f32),
+    browsing: Option<Instant>,
 }
 
 pub(crate) struct Lift<M> {
@@ -93,6 +100,49 @@ fn along(axis: Axis, (x, y): (f32, f32)) -> f32 {
 
 impl Fingers {
     pub(crate) fn take<M: Clone>(
+        &mut self,
+        root: &mut Node<M>,
+        input: &Input,
+        now: Instant,
+        told: &mut Vec<M>,
+        lifts: &mut Vec<Lift<M>>,
+    ) -> Option<Instant> {
+        let long = self.respond(root, input, now, told, lifts);
+        let pressed = match *input {
+            Input::Moved {
+                by: Finger::Pointer,
+                ..
+            }
+            | Input::Left
+            | Input::Up {
+                by: Finger::Pointer,
+            } => false,
+            Input::Down {
+                by: Finger::Pointer,
+                ..
+            } => true,
+            _ => return long,
+        };
+        if left_tooltips(root, Frame::SURFACE, self.pointer) {
+            self.browsing = Some(now + TOOLTIP_BROWSING);
+        }
+        let browsing = self.browsing.is_some_and(|until| now < until);
+        let resting = Resting {
+            pointer: self.pointer,
+            pressed,
+            now,
+            since: if browsing {
+                now.checked_sub(TOOLTIP_WAIT).unwrap_or(now)
+            } else {
+                now
+            },
+        };
+        long.into_iter()
+            .chain(rested(root, Frame::SURFACE, &resting))
+            .min()
+    }
+
+    fn respond<M: Clone>(
         &mut self,
         root: &mut Node<M>,
         input: &Input,
@@ -278,7 +328,7 @@ impl Fingers {
 
     pub(crate) fn tick<M: Clone>(
         &mut self,
-        root: &Node<M>,
+        root: &mut Node<M>,
         now: Instant,
         told: &mut Vec<M>,
     ) -> Option<Instant> {
@@ -310,6 +360,7 @@ impl Fingers {
                 Held::Gesture { long, .. } => long,
                 _ => None,
             })
+            .chain(rested_long(root, now))
             .min()
     }
 
@@ -858,6 +909,62 @@ fn pointed<M>(node: &Node<M>, parent: Frame, pointer: Option<(f32, f32)>, told: 
     }
 }
 
+fn left_tooltips<M>(node: &mut Node<M>, parent: Frame, pointer: Option<(f32, f32)>) -> bool {
+    let frame = parent.of(node);
+    let mut showed = false;
+    if node.handlers.tooltip.is_some() && !pointer.is_some_and(|at| frame.covers(node, at)) {
+        showed = node.tooltip.take().is_some();
+        node.rest = None;
+    }
+    let inner = frame.within(node);
+    for child in &mut node.children {
+        showed |= left_tooltips(child, inner, pointer);
+    }
+    showed
+}
+
+struct Resting {
+    pointer: Option<(f32, f32)>,
+    pressed: bool,
+    now: Instant,
+    since: Instant,
+}
+
+fn rested<M>(node: &mut Node<M>, parent: Frame, resting: &Resting) -> Option<Instant> {
+    let frame = parent.of(node);
+    let mut due = None;
+    if node.handlers.tooltip.is_some() && resting.pointer.is_some_and(|at| frame.covers(node, at)) {
+        if resting.pressed {
+            node.rest = Some(Rest::Pressed);
+        } else if node.rest.is_none() {
+            node.rest = Some(Rest::Since(resting.since));
+            due = Some((resting.since + TOOLTIP_WAIT).max(resting.now));
+        }
+    }
+    let inner = frame.within(node);
+    node.children
+        .iter_mut()
+        .filter_map(|child| rested(child, inner, resting))
+        .chain(due)
+        .min()
+}
+
+fn rested_long<M>(node: &mut Node<M>, now: Instant) -> Option<Instant> {
+    let mut due = None;
+    if let Some(Rest::Since(since)) = node.rest {
+        if since + TOOLTIP_WAIT <= now {
+            node.rest = Some(Rest::Long);
+        } else {
+            due = Some(since + TOOLTIP_WAIT);
+        }
+    }
+    node.children
+        .iter_mut()
+        .filter_map(|child| rested_long(child, now))
+        .chain(due)
+        .min()
+}
+
 fn mark<M>(node: &mut Node<M>, parent: Frame, pointer: Option<(f32, f32)>, presses: &[Press]) {
     let frame = parent.of(node);
     node.touched.hovered = pointer.is_some_and(|at| frame.covers(node, at));
@@ -951,13 +1058,13 @@ mod tests {
         fn wait(&mut self, long: std::time::Duration) -> Vec<Told> {
             self.now += long;
             let mut told = Vec::new();
-            self.fingers.tick(&self.root, self.now, &mut told);
+            self.fingers.tick(&mut self.root, self.now, &mut told);
             told
         }
 
         fn tick(&mut self) -> (Vec<Told>, Option<Instant>) {
             let mut told = Vec::new();
-            let next = self.fingers.tick(&self.root, self.now, &mut told);
+            let next = self.fingers.tick(&mut self.root, self.now, &mut told);
             (told, next)
         }
     }

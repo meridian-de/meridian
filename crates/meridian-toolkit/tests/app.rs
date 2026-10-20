@@ -689,6 +689,94 @@ fn a_passive_popover_lets_presses_through_and_tells_where_it_went() {
         .unwrap();
 }
 
+struct Named;
+
+impl Component for Named {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+        vec![layer(
+            "named",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            row([
+                empty()
+                    .least(100.0, 40.0)
+                    .fill(RED)
+                    .on_press(())
+                    .tooltip("First"),
+                empty()
+                    .least(100.0, 40.0)
+                    .fill(BLUE)
+                    .on_press(())
+                    .tooltip("Second"),
+            ]),
+        )]
+    }
+}
+
+#[test]
+fn a_tooltip_shows_once_the_pointer_rests_and_goes_as_it_is_pressed() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let _app = App::new(&display, |_| Named);
+            run_until("the views", || {
+                compositor.screenshot().pixel(150, 20) == [0, 0, 0xFF]
+            });
+            let bare = compositor.screenshot();
+            let under = |x: i32| {
+                let shot = compositor.screenshot();
+                (x - 10..x + 10)
+                    .flat_map(|x| (46..70).map(move |y| (x, y)))
+                    .any(|(x, y)| shot.pixel(x, y) != bare.pixel(x, y))
+            };
+
+            compositor.move_pointer(50, 20);
+            let rested = Instant::now();
+            run_until("the first tooltip", || under(50));
+            assert!(
+                rested.elapsed() >= Duration::from_millis(400),
+                "shown after {:?}",
+                rested.elapsed()
+            );
+
+            compositor.move_pointer(150, 20);
+            let moved = Instant::now();
+            run_until("the second tooltip", || under(150));
+            assert!(
+                moved.elapsed() < Duration::from_millis(400),
+                "shown after {:?}, as if none showed just before",
+                moved.elapsed()
+            );
+            run_until("the first gone", || !under(50));
+
+            compositor.press(150, 20);
+            run_until("put away as it is pressed", || !under(150));
+            compositor.release();
+            let pressed = Instant::now();
+            run_until("a while after", || {
+                pressed.elapsed() > Duration::from_millis(800)
+            });
+            assert!(!under(150), "back while the pointer stays");
+
+            compositor.move_pointer(150, 300);
+            run_until("left", || !under(150));
+            compositor.move_pointer(150, 20);
+            run_until("back as the pointer comes again", || under(150));
+        })
+        .unwrap();
+}
+
 #[derive(Debug, Clone, PartialEq)]
 enum Menu {
     Open,
