@@ -281,7 +281,7 @@ pub fn frost(
             canvases
                 .iter()
                 .filter(|surface| surface.is_alive())
-                .flat_map(|surface| find_in_canvas(surface, elements)),
+                .flat_map(|surface| find_in_canvas(surface, output, elements)),
         )
         .collect();
     found.sort_by_key(|found| std::cmp::Reverse(found.index));
@@ -430,8 +430,11 @@ fn find(surface: &WlSurface, output: &Output, elements: &[OutputElement]) -> Opt
     .map(|found| Found { walled, ..found })
 }
 
-fn find_in_canvas(surface: &WlSurface, elements: &[OutputElement]) -> Vec<Found> {
+fn find_in_canvas(surface: &WlSurface, output: &Output, elements: &[OutputElement]) -> Vec<Found> {
     let at = |id: Id| elements.iter().position(|element| element.id == id);
+    let walled = map_of(output)
+        .layer_of(surface)
+        .is_some_and(|layer| layer.namespace() == WALLED);
     with_states(surface, |states| {
         with_canvas(states, |canvas| {
             let Some(floor) = at(canvas.floor) else {
@@ -455,7 +458,7 @@ fn find_in_canvas(surface: &WlSurface, elements: &[OutputElement]) -> Vec<Found>
                             ..pane.placed
                         }],
                         room: None,
-                        walled: false,
+                        walled,
                     })
                 })
                 .collect()
