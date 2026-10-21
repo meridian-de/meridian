@@ -1,0 +1,234 @@
+//! One notification as the toolkit draws it, on a banner and in the
+//! Control Center's list alike: its icon, the app and how long ago it
+//! came, its summary and body, the buttons for what it offers and one to
+//! dismiss it. A press on it does what it offers by default; dragged aside
+//! far enough it is thrown away.
+
+use std::rc::Rc;
+
+use gio::prelude::*;
+use meridian_i18n::{gettext, gettext_f};
+use meridian_toolkit::{
+    Align, Drag, Paint, Sides, View, column, icon, label, overlay, picture, row, style::Style,
+};
+
+use crate::control_center::notifications::{Notice, ago};
+
+/// How round one is, and how far in its content is.
+pub const RADIUS: f32 = 24.0;
+const PADDING: Sides = Sides {
+    top: 12.0,
+    right: 10.0,
+    bottom: 12.0,
+    left: 14.0,
+};
+const ICON: f32 = 32.0;
+const SPACING: f32 = 12.0;
+const LINE_SPACING: f32 = 2.0;
+const BUTTON_SPACING: f32 = 6.0;
+const DISMISS: f32 = 24.0;
+const SYMBOL: f32 = 16.0;
+pub const PILL: f32 = 28.0;
+const ACTION: f32 = 32.0;
+const PILL_SIDES: f32 = 12.0;
+const SUMMARY_FONT: &str = "Adwaita Sans Bold 11";
+const BODY_FONT: &str = "Adwaita Sans 11";
+const SMALL_FONT: &str = "Adwaita Sans 9.17";
+const PILL_FONT: &str = "Adwaita Sans 10";
+const SMALL_OPACITY: f32 = 0.7;
+const THROWN: f32 = 1.0 / 3.0;
+
+/// What is done with a notification drawn.
+#[derive(Clone)]
+pub enum Heard {
+    Dismiss(u32),
+    /// What it offers was pressed, by its key; "default" for a press on it.
+    Activate(u32, String),
+    OpenLink(String),
+    Copy(u32, String),
+    Dragged(u32, Drag),
+}
+
+/// How one is drawn besides what it says: whether its code was copied,
+/// how far it is dragged aside, and which way it slides out as it goes.
+#[derive(Clone, Copy, Default)]
+pub struct Shown {
+    pub copied: bool,
+    pub dragged: Option<f32>,
+    pub going: Option<f32>,
+}
+
+/// Whether one `width` wide let go `dx` aside is thrown away.
+pub fn thrown(dx: f32, width: f32) -> bool {
+    dx.abs() > width * THROWN
+}
+
+/// `notice` drawn `width` wide as `shown` says, what is done with it
+/// told through `heard`.
+pub fn view<M: 'static>(
+    style: &Style,
+    notice: &Notice,
+    shown: Shown,
+    width: f32,
+    heard: &Rc<dyn Fn(Heard) -> M>,
+) -> View<M> {
+    let shown_icon = shown_icon(notice);
+    let small = |text: String| label(text).font(SMALL_FONT).opacity(SMALL_OPACITY);
+    let mut lines = vec![
+        row([
+            small(notice.app.clone())
+                .ellipsize()
+                .expand(true, false)
+                .align(Align::Start, Align::Center),
+            small(ago(notice.time)).align(Align::End, Align::Center),
+        ])
+        .spacing(BUTTON_SPACING),
+        label(notice.summary.as_str())
+            .font(SUMMARY_FONT)
+            .wrap()
+            .lines(2)
+            .align(Align::Start, Align::Start),
+    ];
+    if !notice.body.is_empty() {
+        lines.push(
+            label(notice.body.as_str())
+                .font(BODY_FONT)
+                .wrap()
+                .lines(3)
+                .align(Align::Start, Align::Start),
+        );
+    }
+    let buttons = buttons(style, notice, shown.copied, heard);
+    if !buttons.is_empty() {
+        lines.push(
+            row(buttons)
+                .spacing(BUTTON_SPACING)
+                .margin(Sides {
+                    top: BUTTON_SPACING,
+                    ..Sides::default()
+                })
+                .align(Align::Start, Align::Start),
+        );
+    }
+    let dismiss =
+        overlay([icon("window-close-symbolic", SYMBOL).align(Align::Center, Align::Center)])
+            .least(DISMISS, DISMISS)
+            .radius(DISMISS / 2.0)
+            .item_control(style, false)
+            .tooltip(gettext("Dismiss"))
+            .on_press(heard(Heard::Dismiss(notice.id)))
+            .align(Align::End, Align::Start);
+    let id = notice.id;
+    let dragging = Rc::clone(heard);
+    let mut card = overlay([row([
+        overlay([shown_icon])
+            .least(ICON, ICON)
+            .most_across(ICON)
+            .align(Align::Start, Align::Start),
+        column(lines)
+            .spacing(LINE_SPACING)
+            .expand(true, false)
+            .align(Align::Fill, Align::Start),
+        dismiss,
+    ])
+    .spacing(SPACING)
+    .margin(PADDING)])
+    .radius(RADIUS)
+    .fill(Paint::Current(style.controls(style.glass).fill))
+    .inset(style)
+    .on_drag(move |drag| dragging(Heard::Dragged(id, drag)));
+    if notice.default {
+        card = card.on_press(heard(Heard::Activate(id, "default".to_owned())));
+    }
+    if let Some(toward) = shown.going {
+        return card.offset(toward * width, 0.0).opacity(0.0);
+    }
+    match shown.dragged {
+        Some(dx) => card
+            .offset(dx, 0.0)
+            .opacity((1.0 - dx.abs() / (width * THROWN) / 2.0).clamp(0.0, 1.0)),
+        None => card,
+    }
+}
+
+fn buttons<M: 'static>(
+    style: &Style,
+    notice: &Notice,
+    copied: bool,
+    heard: &Rc<dyn Fn(Heard) -> M>,
+) -> Vec<View<M>> {
+    let mut buttons = Vec::new();
+    if let Some(code) = &notice.code {
+        let text = if copied {
+            gettext("Copied")
+        } else {
+            gettext_f("Copy {code}", &[("code", code)])
+        };
+        buttons.push(pill(
+            style,
+            &text,
+            ACTION,
+            heard(Heard::Copy(notice.id, code.clone())),
+        ));
+    }
+    for (link, place) in &notice.links {
+        let text = if notice.links.len() == 1 {
+            gettext("Open Link")
+        } else {
+            gettext_f("Open {place}", &[("place", place)])
+        };
+        buttons.push(
+            pill(style, &text, ACTION, heard(Heard::OpenLink(link.clone()))).tooltip(link.clone()),
+        );
+    }
+    buttons.extend(notice.actions.iter().map(|(key, text)| {
+        pill(
+            style,
+            text,
+            ACTION,
+            heard(Heard::Activate(notice.id, key.clone())),
+        )
+    }));
+    buttons
+}
+
+/// A pill `height` tall of `text` doing `pressed`, cut short where it is
+/// too long.
+pub fn pill<M: 'static>(style: &Style, text: &str, height: f32, pressed: M) -> View<M> {
+    overlay([label(text)
+        .font(PILL_FONT)
+        .ellipsize()
+        .margin(Sides {
+            top: 0.0,
+            right: PILL_SIDES,
+            bottom: 0.0,
+            left: PILL_SIDES,
+        })
+        .align(Align::Center, Align::Center)])
+    .least(0.0, height)
+    .radius(height / 2.0)
+    .control(style, true)
+    .on_press(pressed)
+}
+
+fn shown_icon<M>(notice: &Notice) -> View<M> {
+    match &notice.image {
+        Some(path) => picture(path.clone()),
+        None if notice.icon.starts_with("file://") => {
+            match gio::File::for_uri(&notice.icon).path() {
+                Some(path) => picture(path),
+                None => icon(icon_name(""), ICON),
+            }
+        }
+        None if notice.icon.starts_with('/') => picture(notice.icon.as_str()),
+        None => icon(icon_name(&notice.icon), ICON),
+    }
+}
+
+fn icon_name(name: &str) -> &str {
+    if name.is_empty() {
+        "dialog-information-symbolic"
+    } else {
+        name
+    }
+}

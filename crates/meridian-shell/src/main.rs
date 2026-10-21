@@ -21,6 +21,7 @@ mod marquee;
 mod menu;
 mod monitor;
 mod motion;
+mod notice;
 mod now_playing;
 mod overlays;
 mod painted;
