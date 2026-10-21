@@ -2479,7 +2479,6 @@ version = "0.1.0"
 dependencies = [
  "gio",
  "glib",
- "wayland-backend",
  "wayland-client",
  "wayland-protocols-wlr",
  "wayland-scanner",

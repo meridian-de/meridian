@@ -11,7 +11,6 @@ publish = false
 [dependencies]
 gio.workspace = true
 glib.workspace = true
-wayland-backend = "0.3"
 wayland-client.workspace = true
 wayland-protocols-wlr.workspace = true
 wayland-scanner.workspace = true

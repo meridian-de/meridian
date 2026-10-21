@@ -1,7 +1,7 @@
 use std::{
     fs,
     io::{BufRead, BufReader},
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Stdio},
 };
 
@@ -9,12 +9,11 @@ use gio::{DBusConnection, DBusConnectionFlags};
 
 use crate::Killed;
 
-/// A bus standing in for the session or the system one. Only services a
-/// test puts in its services directory are started on it.
+/// A bus standing in for the session or the system one. It starts no
+/// services: its services directory stays empty.
 #[derive(Debug)]
 pub struct Bus {
     address: String,
-    services: PathBuf,
     _daemon: Killed,
 }
 
@@ -51,7 +50,6 @@ impl Bus {
         assert!(!address.trim().is_empty(), "dbus-daemon did not start");
         Self {
             address: address.trim().to_owned(),
-            services,
             _daemon: Killed(daemon),
         }
     }
@@ -70,16 +68,6 @@ impl Bus {
             gio::Cancellable::NONE,
         )
         .expect("a connection to the test's bus")
-    }
-
-    /// Lets the bus start `command`, a line of `env` assignments and
-    /// arguments, when someone asks for `name`.
-    pub fn add_service(&self, name: &str, command: &str) {
-        fs::write(
-            self.services.join(format!("{name}.service")),
-            format!("[D-BUS Service]\nName={name}\nExec=/usr/bin/env -i {command}\n"),
-        )
-        .expect("the service file written");
     }
 
     /// Whether someone has `name` on this bus.

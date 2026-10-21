@@ -266,18 +266,6 @@ impl Prop {
             .map(|(&value, _)| value)
     }
 
-    /// The name of the entry an enum property is set to.
-    pub fn enum_name(&self) -> Option<&str> {
-        let property::ValueType::Enum(values) = &self.kind else {
-            return None;
-        };
-        values
-            .get_value_from_raw_value(self.value)?
-            .name()
-            .to_str()
-            .ok()
-    }
-
     /// The bounds of a range property.
     pub fn range(&self) -> Option<(u64, u64)> {
         match self.kind {

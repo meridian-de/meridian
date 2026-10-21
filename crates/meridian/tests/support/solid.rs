@@ -139,9 +139,6 @@ pub struct Solid {
     pub max_size: Option<(i32, i32)>,
     /// Sizes it takes by itself, one for each key it hears.
     pub resizing: Vec<(i32, i32)>,
-    /// Keeps to its own size whatever it is asked for, as a dialog shaped
-    /// to what it shows does.
-    pub own_size: bool,
     /// A surface of its own in this color over the window's bottom right
     /// corner, reaching out past it, as some toolkits draw their menus.
     pub overhang: Option<u32>,
@@ -398,7 +395,6 @@ impl Solid {
             min_size: None,
             max_size: None,
             resizing: Vec::new(),
-            own_size: false,
             held_sizes_only: false,
             stays_open: false,
             own_maximize: false,
@@ -655,11 +651,6 @@ impl Solid {
 
     pub fn modal(mut self) -> Self {
         self.modal = true;
-        self
-    }
-
-    pub fn keeping_its_own_size(mut self) -> Self {
-        self.own_size = true;
         self
     }
 
@@ -1640,11 +1631,11 @@ impl Client {
     }
 
     fn sizes(&mut self, index: usize) -> ((i32, i32), (i32, i32)) {
-        let (own_size, lag) = (self.options.own_size, self.options.lag);
+        let lag = self.options.lag;
         let (keeps_size, cell) = (self.options.keeps_size, self.options.cell);
         let window = &mut self.windows[index];
         let asked = match window.configured {
-            Some((width, height)) if width > 0 && height > 0 && !own_size => (width, height),
+            Some((width, height)) if width > 0 && height > 0 => (width, height),
             _ if keeps_size => window.drawn_size.unwrap_or(window.size),
             _ => window.size,
         };

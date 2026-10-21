@@ -1328,12 +1328,6 @@ impl InputMethod {
         self.heard.lock().expect("what was heard").field.clone()
     }
 
-    /// Waits for the text field in use to be as `check` has it.
-    #[track_caller]
-    pub fn wait_field(&self, what: &str, check: impl Fn(Option<&TextField>) -> bool) {
-        wait_until(what, || check(self.field().as_ref()));
-    }
-
     /// Types `text` into the text field in use.
     pub fn type_text(&self, text: &str) {
         self.method.commit_string(text.to_owned());

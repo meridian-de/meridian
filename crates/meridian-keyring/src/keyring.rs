@@ -90,10 +90,7 @@ pub struct Keyring {
 enum State {
     Locked(Header),
     Open(Opened),
-    Broken {
-        label: String,
-        reason: String,
-    },
+    Broken { label: String },
 }
 
 impl Keyring {
@@ -107,10 +104,7 @@ impl Keyring {
             Ok((header, _)) => State::Locked(header),
             Err(reason) => {
                 tracing::warn!("{}: {reason}", file.display());
-                State::Broken {
-                    label: id.clone(),
-                    reason,
-                }
+                State::Broken { label: id.clone() }
             }
         };
         Self {
@@ -428,14 +422,6 @@ impl Keyring {
     /// The header and master key, to check a file written from `encode`.
     pub fn master(&self) -> Option<&Locked> {
         self.opened().map(|opened| &opened.master)
-    }
-
-    /// Why the file did not read, for a broken keyring.
-    pub fn broken_reason(&self) -> Option<&str> {
-        match &self.state {
-            State::Broken { reason, .. } => Some(reason),
-            _ => None,
-        }
     }
 }
 
