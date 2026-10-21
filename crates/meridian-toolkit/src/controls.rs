@@ -138,7 +138,8 @@ const SLIDER_SIDES: f32 = 12.0;
 const TRACK: f32 = 4.0;
 const KNOB_PAST: f32 = 8.0;
 const HELD_KNOB: f32 = 1.3;
-const HOVERED_KNOB: Color = [1.0, 1.0, 1.0, 1.0];
+const HOVERED_KNOB: Color = WHITE;
+const WHITE: Color = [1.0, 1.0, 1.0, 1.0];
 
 /// Where something is set along a slider, `value` from none to all of
 /// it: a faint track filled in the accent up to a knob, which grows while
@@ -151,23 +152,74 @@ pub fn slider<M: 'static>(
     held: bool,
     slid: impl Fn(f32, bool) -> M + 'static,
 ) -> View<M> {
+    track_and_knob(style, value, 1.0, style.knob(), held, slid)
+}
+
+/// A slider as the Control Center's are, `value` from none to `top`: its
+/// knob white in either style, and the track past 1 filled in the
+/// destructive color, as a volume louder than normal is. It tells
+/// `slid` values from none to `top`.
+pub fn card_slider<M: 'static>(
+    style: &Style,
+    value: f32,
+    top: f32,
+    held: bool,
+    slid: impl Fn(f32, bool) -> M + 'static,
+) -> View<M> {
+    let top = top.max(f32::EPSILON);
+    track_and_knob(
+        style,
+        value / top,
+        1.0 / top,
+        WHITE,
+        held,
+        move |share, held| slid(share * top, held),
+    )
+}
+
+fn track_and_knob<M: 'static>(
+    style: &Style,
+    value: f32,
+    normal: f32,
+    knob: Color,
+    held: bool,
+    slid: impl Fn(f32, bool) -> M + 'static,
+) -> View<M> {
     let value = value.clamp(0.0, 1.0);
     let round = TRACK / 2.0;
-    let track = overlay([empty()
-        .share_across(value)
-        .align(Align::Start, Align::Fill)
+    let louder = value > normal;
+    let mut filled = Vec::new();
+    if louder {
+        filled.push(
+            empty()
+                .share_across(value)
+                .align(Align::Start, Align::Fill)
+                .radius(round)
+                .fill(style.destructive.background),
+        );
+    }
+    filled.push(
+        empty()
+            .share_across(value.min(normal))
+            .align(Align::Start, Align::Fill)
+            .radii(if louder {
+                [round, 0.0, 0.0, round]
+            } else {
+                [round; 4]
+            })
+            .fill(style.accent.background),
+    );
+    let track = overlay(filled)
+        .least(0.0, TRACK)
         .radius(round)
-        .fill(style.accent.background)])
-    .least(0.0, TRACK)
-    .radius(round)
-    .fill(Paint::Current(0.15))
-    .hovered_fill(Paint::Current(0.2))
-    .align(Align::Fill, Align::Center)
-    .margin(Sides {
-        left: SLIDER_SIDES,
-        right: SLIDER_SIDES,
-        ..Sides::default()
-    });
+        .fill(Paint::Current(0.15))
+        .hovered_fill(Paint::Current(0.2))
+        .align(Align::Fill, Align::Center)
+        .margin(Sides {
+            left: SLIDER_SIDES,
+            right: SLIDER_SIDES,
+            ..Sides::default()
+        });
     let ring = match style.scheme {
         Scheme::Light => 0.1,
         Scheme::Dark => 0.35,
@@ -175,7 +227,7 @@ pub fn slider<M: 'static>(
     let knob = overlay([empty()
         .least(KNOB, KNOB)
         .radius(KNOB / 2.0)
-        .fill(style.knob())
+        .fill(knob)
         .hovered_fill(HOVERED_KNOB)
         .box_shadow(BoxShadow {
             offset: Point { x: 0.0, y: 2.0 },
@@ -685,6 +737,43 @@ mod tests {
         assert_eq!(louder[1].rect.width, 75.0);
         assert_eq!(louder[2].rect.width, 50.0);
         assert_eq!(louder[2].radii, [3.0, 0.0, 0.0, 3.0]);
+    }
+
+    #[test]
+    fn a_card_slider_fills_red_past_normal_and_has_a_white_knob() {
+        let dark = style(false);
+        let rectangles = |value| {
+            let edits = drawn_edits(
+                super::card_slider(&dark, value, 1.5, false, |_, _| ()),
+                124.0,
+                34.0,
+            );
+            nodes(&edits)
+                .into_iter()
+                .filter_map(|node| match node {
+                    NodeData::Rectangle(rectangle) => Some(*rectangle),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let louder = rectangles(1.2);
+        let red = louder
+            .iter()
+            .find(|rectangle| rectangle.color == dark.destructive.background)
+            .expect("a louder part");
+        assert_eq!(red.rect.width, 80.0);
+        let accent = louder
+            .iter()
+            .find(|rectangle| rectangle.color == dark.accent.background)
+            .expect("a normal part");
+        assert!((accent.rect.width - 100.0 / 1.5).abs() < 1e-3);
+        assert!(louder.iter().any(|rectangle| rectangle.color == [1.0; 4]));
+        let normal = rectangles(0.75);
+        assert!(
+            !normal
+                .iter()
+                .any(|rectangle| rectangle.color == dark.destructive.background)
+        );
     }
 
     #[test]
