@@ -2000,6 +2000,75 @@ fn a_press_moving_off_a_button_drags_what_it_is_on() {
         .unwrap();
 }
 
+#[derive(Default)]
+struct Answering {
+    answering: bool,
+    typed: String,
+}
+
+#[derive(Clone)]
+enum Answer {
+    Asked,
+    Typed(String),
+}
+
+impl Component for Answering {
+    type Message = Answer;
+
+    fn update(&mut self, answer: Answer) {
+        match answer {
+            Answer::Asked => self.answering = true,
+            Answer::Typed(typed) => self.typed = typed,
+        }
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<Answer>> {
+        let mut parts = vec![
+            empty()
+                .least(100.0, 40.0)
+                .fill(GREEN)
+                .on_press(Answer::Asked),
+        ];
+        if self.answering {
+            parts.push(entry(&self.typed).take_focus(0).on_input(Answer::Typed));
+        }
+        vec![layer(
+            "answering",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                keyboard: KeyboardInteractivity::OnDemand,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            column(parts),
+        )]
+    }
+}
+
+#[test]
+fn a_field_coming_onto_a_surface_shown_takes_the_focus_it_asks_for() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Answering::default());
+            run_until("the button", || {
+                compositor.screenshot().pixel(50, 20) == [0, 0xFF, 0]
+            });
+            compositor.click(50, 20);
+            run_until("the field", || app.with(|answering| answering.answering));
+            compositor.settle();
+            compositor.type_text("hi");
+            run_until("typed into it", || {
+                app.with(|answering| answering.typed == "hi")
+            });
+        })
+        .unwrap();
+}
+
 #[test]
 fn tab_moves_the_focus_shown_round_the_buttons_and_return_presses_one() {
     let session = Session::start();

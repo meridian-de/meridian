@@ -478,6 +478,13 @@ impl<M> Node<M> {
         }
     }
 
+    fn arrived(&mut self) {
+        self.focus_asked = self.handlers.take_focus.is_some();
+        for child in &mut self.children {
+            child.arrived();
+        }
+    }
+
     pub(crate) fn update(&mut self, view: View<M>, gone: &mut Vec<Self>) -> bool {
         let (shown, children) = split(view.kind);
         let mut changed = self.layout != view.layout;
@@ -599,7 +606,9 @@ impl<M> Node<M> {
                 node
             } else {
                 changed = true;
-                Self::new(view)
+                let mut node = Self::new(view);
+                node.arrived();
+                node
             };
             self.children.push(child);
         }
