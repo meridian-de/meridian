@@ -2,8 +2,9 @@
 
 mod accent;
 mod app_grid;
-mod banners;
 mod apps;
+mod banners;
+mod bar;
 mod calculator;
 mod clipboard_history;
 mod color;
@@ -11,7 +12,6 @@ mod color_picker;
 mod control_center;
 mod cover;
 mod cursor;
-mod bar;
 mod dock;
 mod emoji_picker;
 mod graph;
@@ -21,6 +21,7 @@ mod marquee;
 mod monitor;
 mod motion;
 mod notice;
+mod notifications;
 mod now_playing;
 mod overlays;
 mod painted;
@@ -83,7 +84,7 @@ pub struct Shell {
     pub media: Rc<meridian_media::Players>,
     /// The notification server, its banners, and the notifications the
     /// Control Center lists.
-    pub notifications: Rc<control_center::notifications::Notifications>,
+    pub notifications: Rc<notifications::Notifications>,
     _style: Option<gio::Settings>,
 }
 
@@ -187,8 +188,7 @@ fn main() -> glib::ExitCode {
         gtk_loupe::keep_hidden();
         let style = follow_style();
         motion::add_timed_style(include_str!("pointer.css"));
-        let notifications =
-            control_center::notifications::Notifications::new();
+        let notifications = notifications::Notifications::new();
         let shell = Rc::new(Shell {
             questions: Questions::new(&display),
             display,

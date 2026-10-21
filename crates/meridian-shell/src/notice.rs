@@ -14,7 +14,7 @@ use meridian_toolkit::{
     style::{Style, Tier},
 };
 
-use crate::control_center::notifications::{Notice, ago};
+use crate::notifications::{Notice, ago};
 
 /// How round one is, and how far in its content is.
 pub const RADIUS: f32 = 24.0;

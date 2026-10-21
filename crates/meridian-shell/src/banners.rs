@@ -12,10 +12,9 @@ use meridian_toolkit::{
 };
 
 use crate::{
-    Shell, apps,
-    control_center::notifications::{Banner, Notice, Notifications, Stay},
-    motion,
+    Shell, apps, motion,
     notice::{self, Shown},
+    notifications::{Banner, Notice, Notifications, Stay},
 };
 
 const STAYS_MSEC: u32 = 5000;

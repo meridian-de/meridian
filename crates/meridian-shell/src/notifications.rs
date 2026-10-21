@@ -20,7 +20,7 @@ use std::{
 
 use gio::prelude::*;
 
-use super::alerts;
+use crate::control_center::alerts;
 use crate::{
     motion::settings_if_installed,
     schedule::{Keys, Schedule},
