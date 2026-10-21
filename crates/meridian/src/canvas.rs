@@ -218,6 +218,11 @@ impl Canvas {
         shown
     }
 
+    /// Whether a node's `channel` is on its way somewhere.
+    pub fn moving(&self, id: NodeId, channel: Channel) -> bool {
+        self.motions.contains_key(&(id, channel))
+    }
+
     /// Whether any node is on its way somewhere, or a spinner shows.
     pub fn animating(&self) -> bool {
         !self.motions.is_empty() || self.spinning

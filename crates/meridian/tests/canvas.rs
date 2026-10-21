@@ -604,6 +604,56 @@ fn an_animation_moves_through_the_way_while_animations_play() {
 }
 
 #[test]
+fn a_group_scaled_on_its_way_shows_what_is_in_it_where_and_as_large_as_it_is() {
+    let session = Session::configured(|config| config.desktop.animations.enabled = true);
+    let at = Group {
+        translation: Point { x: 20.0, y: 20.0 },
+        ..Group::default()
+    };
+    let mut painted = canvas_of(
+        &session,
+        vec![(2, group(at)), (3, filled(rect(0.0, 0.0, 30.0, 30.0), RED))],
+        &[2],
+    );
+    painted.edit(&[Edit::Children {
+        group: id(2),
+        children: vec![id(3)],
+    }]);
+    session.settle();
+    painted.edit(&[Edit::Animate(Animation {
+        node: id(2),
+        channel: Channel::Scale,
+        target: [2.0, 2.0, 0.0, 0.0],
+        velocity: None,
+        curve: Curve::Spring { response: 4.0 },
+        cookie: 1,
+    })]);
+    let red = |x: i32, y: i32, shot: &meridian::control::Image| shot.pixel(x, y) == [0xFF, 0, 0];
+    // Its top left stays where it is, and it grows as a square.
+    let mut seen = None;
+    wait_until(
+        || {
+            let shot = session.screenshot();
+            let side = (0..60).take_while(|by| red(21 + by, 21, &shot)).count();
+            let down = (0..60).take_while(|by| red(21, 21 + by, &shot)).count();
+            let grown = side > 31 && side < 58;
+            if grown {
+                seen = Some((side, down, red(20, 20, &shot), red(19, 30, &shot)));
+            }
+            grown
+        },
+        "the square on its way",
+    );
+    let (side, down, corner, before) = seen.unwrap();
+    assert!(side.abs_diff(down) <= 1, "{side} across, {down} down");
+    assert!(corner && !before, "it starts at (20, 20)");
+    wait_until(|| painted.told().settled == [1], "the scale ended");
+    session.settle();
+    let shot = session.screenshot();
+    assert!(red(79, 79, &shot) && !red(81, 50, &shot));
+}
+
+#[test]
 fn a_shake_swings_one_way_then_the_other_and_comes_to_rest_where_it_was() {
     let session = Session::configured(|config| {
         config.desktop.animations.enabled = true;

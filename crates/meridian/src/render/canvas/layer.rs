@@ -357,13 +357,15 @@ fn grown(rect: Rectangle<i32, Physical>, by: i32) -> Rectangle<i32, Physical> {
 impl Layer {
     /// The group's elements, topmost first, from what is in it, topmost
     /// first: drawn into its picture, and what its look makes of it, over
-    /// only what of the output may show within `bounds`.
+    /// only what of the output may show within `bounds`; in one picture
+    /// drawn whole when `whole`, for it to be scaled.
     pub fn elements(
         &mut self,
         renderer: &mut Renderer,
         inner: Vec<OutputElement>,
         look: &Look,
         bounds: Rectangle<i32, Physical>,
+        whole: bool,
     ) -> Result<Vec<OutputElement>, VulkanError> {
         let Some(area) = area(&inner, look, bounds) else {
             *self = Self {
@@ -405,11 +407,12 @@ impl Layer {
         if let Some(passes) = passes {
             elements.extend(shadows(&self.ids.shadows, passes, drawn, look, area));
         }
-        if look.opacity >= 1.0 {
+        let plain = elements.len() == 1 && matches!(elements[0].draw, Draw::Texture(_));
+        if look.opacity >= 1.0 && (!whole || plain) {
             self.flat = None;
             return Ok(elements);
         }
-        if elements.len() == 1 {
+        if elements.len() == 1 && (!whole || plain) {
             self.flat = None;
             elements[0].alpha = look.opacity;
             return Ok(elements);
@@ -751,7 +754,7 @@ mod tests {
         };
         let whole = Rectangle::from_size(Size::from(SIZE));
         let elements = Layer::default()
-            .elements(&mut gpu.renderer, inner, &look, whole)
+            .elements(&mut gpu.renderer, inner, &look, whole, false)
             .expect("the layer draws");
         let cast = elements.into_iter().nth(1).expect("a shadow");
         let texture = renderer::texture(&mut gpu.renderer, SIZE).expect("a texture");
@@ -849,7 +852,7 @@ mod tests {
         let mut layer = Layer::default();
         let mut drawn = |layer: &mut Layer, x: i32, look: &Look| {
             let elements = layer
-                .elements(&mut gpu.renderer, square(x), look, whole)
+                .elements(&mut gpu.renderer, square(x), look, whole, false)
                 .expect("the layer draws");
             (elements[0].geometry, counts(&elements))
         };

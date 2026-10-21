@@ -8,8 +8,9 @@ mod spinner;
 use std::{cell::RefCell, collections::HashSet, time::Instant};
 
 use meridian_canvas::{
-    Cap, Contrast as CanvasContrast, FillRule, Filter, Glass, Group, Icon, Image, Join, NodeData,
-    NodeId, Paint, Path, PathElement, Rect, Rectangle as Filled, Shadow, Stroke, Text, limits,
+    Cap, Channel, Contrast as CanvasContrast, FillRule, Filter, Glass, Group, Icon, Image, Join,
+    NodeData, NodeId, Paint, Path, PathElement, Rect, Rectangle as Filled, Shadow, Stroke, Text,
+    limits,
 };
 use meridian_vulkan::{Renderer, Texture};
 use tiny_skia_path::{LineCap, LineJoin, PathBuilder, PathSegment, PathStroker, StrokeDash};
@@ -109,6 +110,69 @@ impl Placing {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Resize {
+    times: (f64, f64),
+    by: (f64, f64),
+    logical: (f64, f64),
+}
+
+impl Resize {
+    fn between(from: Placing, to: Placing, spot: Spot) -> Self {
+        let times = (to.scale.0 / from.scale.0, to.scale.1 / from.scale.1);
+        let logical = (
+            to.offset.0 - times.0 * from.offset.0,
+            to.offset.1 - times.1 * from.offset.1,
+        );
+        Self {
+            times,
+            by: (
+                spot.origin.x * (1.0 - times.0) + spot.scale.x * logical.0,
+                spot.origin.y * (1.0 - times.1) + spot.scale.y * logical.1,
+            ),
+            logical,
+        }
+    }
+
+    fn exact(&self, rect: Rectangle<f64, Physical>) -> Rectangle<f64, Physical> {
+        Rectangle::new(
+            (
+                rect.loc.x * self.times.0 + self.by.0,
+                rect.loc.y * self.times.1 + self.by.1,
+            )
+                .into(),
+            (rect.size.w * self.times.0, rect.size.h * self.times.1).into(),
+        )
+    }
+
+    fn physical(&self, rect: Rectangle<i32, Physical>) -> Rectangle<i32, Physical> {
+        let exact = self.exact(rect.to_f64());
+        let loc = exact.loc.to_i32_round();
+        let end = (exact.loc + exact.size).to_i32_round();
+        Rectangle::new(loc, (end - loc).to_size())
+    }
+
+    fn pane(&self, pane: &mut GlassPane) {
+        let least = self.times.0.min(self.times.1);
+        pane.placed.rect = self.exact(pane.placed.rect);
+        pane.placed.radii = pane.placed.radii.map(|radius| radius * least);
+        let rect = pane.shape.rect.to_f64();
+        pane.shape.rect = Rectangle::<f64, Logical>::new(
+            (
+                rect.loc.x * self.times.0 + self.logical.0,
+                rect.loc.y * self.times.1 + self.logical.1,
+            )
+                .into(),
+            (rect.size.w * self.times.0, rect.size.h * self.times.1).into(),
+        )
+        .to_i32_round();
+        pane.shape.radii = pane
+            .shape
+            .radii
+            .map(|radius| (f64::from(radius) * least).round() as i32);
+    }
+}
+
 /// A pane of glass of a canvas, as it was last drawn: its element, which
 /// draws nothing, marks where among an output's elements the blur of what
 /// is behind the canvas goes, under all the canvas draws.
@@ -192,6 +256,7 @@ pub fn elements(
         spot,
         painting,
         bounds,
+        surface,
         spinning: false,
     };
     let whole = Placing {
@@ -245,6 +310,7 @@ struct Building<'a, 'b> {
     spot: Spot,
     painting: Painting<'b>,
     bounds: Rectangle<i32, Physical>,
+    surface: Rectangle<i32, Physical>,
     spinning: bool,
 }
 
@@ -281,6 +347,23 @@ impl Building<'_, '_> {
                 drawn.extend(element);
             }
         }
+    }
+
+    fn resize(&self, id: NodeId, group: &Group, placing: Placing) -> Option<(Placing, Resize)> {
+        if !self.canvas.moving(id, Channel::Scale) {
+            return None;
+        }
+        let NodeData::Group(rest) = &self.canvas.tree.get(id).ok()?.data else {
+            return None;
+        };
+        if rest.scale.x <= 0.0 || rest.scale.y <= 0.0 || rest.scale == group.scale {
+            return None;
+        }
+        let rest = placing.within(rest);
+        Some((
+            rest,
+            Resize::between(rest, placing.within(group), self.spot),
+        ))
     }
 
     fn icon(&self, id: Id, icon: &Icon, placing: Placing) -> Option<OutputElement> {
@@ -473,10 +556,27 @@ impl Building<'_, '_> {
         let Ok(node) = self.canvas.tree.get(id) else {
             return;
         };
-        let placed = placing.within(group);
+        // While it is scaled on its way, what is in it is drawn once at the
+        // scale it goes to, and that picture scaled: text and paths drawn
+        // afresh at each scale would be rasterized again every frame.
+        let resize = self.resize(id, group, placing);
+        // Its picture is kept to the canvas rather than to what shows of it,
+        // which changes with the scale, for it to be drawn only once.
+        let (placed, bounds) = match resize {
+            Some((rest, _)) => (rest, self.surface),
+            None => (placing.within(group), self.bounds),
+        };
+        let shown_bounds = std::mem::replace(&mut self.bounds, bounds);
+        let panes_before = self.glass.len();
         let mut inner = Vec::new();
         for &child in node.children() {
             self.node(child, placed, depth + 1, &mut inner);
+        }
+        self.bounds = shown_bounds;
+        if let Some((_, resize)) = resize {
+            for pane in &mut self.glass[panes_before..] {
+                resize.pane(pane);
+            }
         }
         let mut fade = [0.0; 2];
         if let Some(clip) = group.clip {
@@ -488,7 +588,7 @@ impl Building<'_, '_> {
             }
         }
         let look = look(group, placed, self.spot, self.painting, fade);
-        if look.plain() && !(group.opacity < 1.0 && inner.len() > 1) {
+        if resize.is_none() && look.plain() && !(group.opacity < 1.0 && inner.len() > 1) {
             if group.opacity < 1.0 {
                 for element in &mut inner {
                     element.alpha *= group.opacity;
@@ -506,15 +606,24 @@ impl Building<'_, '_> {
             .partition(|element| self.glass.iter().any(|pane| pane.id == element.id));
         for pane in &mut panes {
             pane.alpha *= group.opacity;
+            if let Some((_, resize)) = resize {
+                pane.geometry = resize.physical(pane.geometry);
+            }
         }
         drawn.append(&mut panes);
         inner.reverse();
         self.rasterize();
         self.layered.insert(id);
         let layer = self.layers.of(id);
-        match layer.elements(self.renderer, inner, &look, self.bounds) {
+        let whole = resize.is_some();
+        match layer.elements(self.renderer, inner, &look, bounds, whole) {
             Ok(mut elements) => {
                 elements.reverse();
+                if let Some((_, resize)) = resize {
+                    for element in &mut elements {
+                        element.geometry = resize.physical(element.geometry);
+                    }
+                }
                 drawn.extend(elements);
             }
             Err(error) => tracing::warn!("cannot draw a canvas group on its own: {error}"),
@@ -558,7 +667,7 @@ fn cut_to(
             .get(index)
             .and_then(|corner| corner.intersection(bounds))
         else {
-            let _ = layer.elements(renderer, Vec::new(), &look, bounds);
+            let _ = layer.elements(renderer, Vec::new(), &look, bounds, false);
             continue;
         };
         let under = inner
@@ -566,7 +675,7 @@ fn cut_to(
             .filter(|element| element.area().is_some_and(|area| area.overlaps(corner)))
             .cloned()
             .collect();
-        match layer.elements(renderer, under, &look, corner) {
+        match layer.elements(renderer, under, &look, corner, false) {
             Ok(elements) => cut.extend(elements),
             Err(error) => tracing::warn!("cannot round a canvas window: {error}"),
         }
