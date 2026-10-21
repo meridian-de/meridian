@@ -8,6 +8,7 @@ use std::{
 
 use gio::prelude::*;
 use meridian_face::look::{DIM, card};
+use meridian_i18n::gettext;
 use meridian_media::{Players, Playing};
 use meridian_toolkit::{
     Align, Display, KeptPicture, Sender, View, column, icon, label, overlay, picture, row,
@@ -158,9 +159,10 @@ impl Media {
                     .align(Align::Start, Align::Center),
             );
         }
-        let button = |name: &str, method: &'static str, can: bool| {
+        let button = |(name, said): (&str, String), method: &'static str, can: bool| {
             overlay([icon(name, 16.0).align(Align::Center, Align::Center)])
                 .least(BUTTON, BUTTON)
+                .accessible_name(said)
                 .radius(BUTTON / 2.0)
                 .flat_control(style)
                 .on_press(wrap(Told::Call(method)))
@@ -170,9 +172,9 @@ impl Media {
                 .align(Align::Start, Align::Center)
         };
         let play_pause = if playing.playing {
-            "media-playback-pause-symbolic"
+            ("media-playback-pause-symbolic", gettext("Pause"))
         } else {
-            "media-playback-start-symbolic"
+            ("media-playback-start-symbolic", gettext("Play"))
         };
         Some(card(
             row([
@@ -181,12 +183,16 @@ impl Media {
                     .expand(true, false)
                     .align(Align::Fill, Align::Center),
                 button(
-                    "media-skip-backward-symbolic",
+                    ("media-skip-backward-symbolic", gettext("Previous")),
                     "Previous",
                     playing.can_go_previous,
                 ),
                 button(play_pause, "PlayPause", playing.can_play_pause),
-                button("media-skip-forward-symbolic", "Next", playing.can_go_next),
+                button(
+                    ("media-skip-forward-symbolic", gettext("Next")),
+                    "Next",
+                    playing.can_go_next,
+                ),
             ])
             .spacing(12.0),
         ))
