@@ -289,15 +289,54 @@ pub fn elements(
     if let Some(shape) = painting.shape.filter(|(_, radii)| !radii.is_square()) {
         drawn = cut_to(canvas, renderer, drawn, shape, bounds);
     }
+    if spot.alpha < 1.0 {
+        drawn = faded(canvas, renderer, drawn, spot.alpha, bounds);
+    } else {
+        canvas.faded = Layer::default();
+    }
     drawn.reverse();
     for element in &mut drawn {
         *element = element.clone().clipped(surface);
-        if spot.alpha < 1.0 {
-            element.alpha *= spot.alpha;
-            element.opaque.clear();
-        }
     }
     drawn
+}
+
+/// `drawn`, bottom first, faded to `alpha` as one picture, for what
+/// overlaps within it not to show through: drawn into it only where it
+/// changed, so a fade costs a picture a frame. The glass shows what is
+/// behind the canvas and fades on its own under the picture.
+fn faded(
+    canvas: &mut Canvas,
+    renderer: &mut Renderer,
+    drawn: Vec<OutputElement>,
+    alpha: f32,
+    bounds: Rectangle<i32, Physical>,
+) -> Vec<OutputElement> {
+    let (mut kept, mut inner): (Vec<_>, Vec<_>) = drawn.into_iter().partition(|element| {
+        element.id == canvas.floor || canvas.glass.iter().any(|pane| pane.id == element.id)
+    });
+    for element in &mut kept {
+        element.alpha *= alpha;
+        element.opaque.clear();
+    }
+    inner.reverse();
+    let look = Look {
+        clip: None,
+        blur: (0.0, 0.0),
+        brightness: 1.0,
+        saturation: 1.0,
+        shadows: Vec::new(),
+        fade: [0.0; 2],
+        opacity: alpha,
+    };
+    match canvas.faded.elements(renderer, inner, &look, bounds, false) {
+        Ok(mut elements) => {
+            elements.reverse();
+            kept.extend(elements);
+        }
+        Err(error) => tracing::warn!("cannot fade a canvas as one picture: {error}"),
+    }
+    kept
 }
 
 struct Building<'a, 'b> {

@@ -878,6 +878,32 @@ fn a_faded_group_fades_as_one_picture() {
 }
 
 #[test]
+fn a_canvas_faded_whole_fades_as_one_picture() {
+    let session = Session::start();
+    let mut painted = canvas_of(
+        &session,
+        vec![
+            (2, filled(rect(0.0, 0.0, 100.0, 100.0), RED)),
+            (3, filled(rect(50.0, 0.0, 100.0, 100.0), BLUE)),
+        ],
+        &[2, 3],
+    );
+    let _faded = painted.fade(0.5);
+    session.settle();
+    let shot = session.screenshot();
+    // Where blue covers red, only blue shows, faded over the background.
+    assert!(
+        near(shot.pixel(75, 50), blend([0, 0, 0xFF], 0.5, BACKGROUND)),
+        "{:?}",
+        shot.pixel(75, 50)
+    );
+    assert!(near(
+        shot.pixel(25, 50),
+        blend([0xFF, 0, 0], 0.5, BACKGROUND)
+    ));
+}
+
+#[test]
 fn a_rounded_clip_cuts_the_corners_of_what_is_in_it() {
     let session = Session::start();
     let cut = Group {

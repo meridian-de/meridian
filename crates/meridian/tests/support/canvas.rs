@@ -15,11 +15,14 @@ use std::{
 use meridian_canvas::Edit;
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle,
-    globals::{GlobalListContents, registry_queue_init},
+    globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer::WlBuffer, wl_compositor::WlCompositor, wl_output::WlOutput, wl_registry, wl_shm,
         wl_shm::WlShm, wl_shm_pool::WlShmPool, wl_surface::WlSurface,
     },
+};
+use wayland_protocols::wp::alpha_modifier::v1::client::{
+    wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1, wp_alpha_modifier_v1::WpAlphaModifierV1,
 };
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
@@ -65,6 +68,7 @@ pub struct Told {
 
 pub struct Painted {
     connection: Connection,
+    globals: GlobalList,
     queue: EventQueue<Told>,
     told: Told,
     pub surface: WlSurface,
@@ -104,6 +108,7 @@ impl Painted {
         surface.commit();
         let mut painted = Self {
             connection,
+            globals,
             queue,
             told: Told::default(),
             surface,
@@ -258,6 +263,21 @@ impl Painted {
         self.roundtrip();
     }
 
+    /// Fades the whole surface to `opacity` over alpha-modifier, as the
+    /// toolkit fades what it shows.
+    pub fn fade(&mut self, opacity: f64) -> WpAlphaModifierSurfaceV1 {
+        let handle = self.queue.handle();
+        let modifier: WpAlphaModifierV1 = self
+            .globals
+            .bind(&handle, 1..=1, ())
+            .expect("wp_alpha_modifier_v1");
+        let faded = modifier.get_surface(&self.surface, &handle, ());
+        faded.set_multiplier((opacity * f64::from(u32::MAX)).round() as u32);
+        self.surface.commit();
+        self.roundtrip();
+        faded
+    }
+
     pub fn destroy_canvas(&mut self) {
         self.canvas.destroy();
         self.surface.commit();
@@ -409,5 +429,7 @@ quiet!(
     WlBuffer,
     WlOutput,
     ZwlrLayerShellV1,
-    MeridianCanvasManagerV1
+    MeridianCanvasManagerV1,
+    WpAlphaModifierV1,
+    WpAlphaModifierSurfaceV1
 );
