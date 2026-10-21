@@ -238,7 +238,8 @@ fn awaits_frame(surface: &WlSurface) -> bool {
                 .get::<SurfaceAttributes>()
                 .current()
                 .frame_callbacks
-                .is_empty();
+                .is_empty()
+                || fifo::raised(states);
         },
         |_, _, ()| true,
     );

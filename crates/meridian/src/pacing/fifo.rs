@@ -71,6 +71,17 @@ pub fn lower(states: &SurfaceData) -> bool {
         .is_some()
 }
 
+/// Whether the barrier a surface's update on screen raised is still up.
+pub fn raised(states: &SurfaceData) -> bool {
+    states
+        .cached_state
+        .get::<Raised>()
+        .current()
+        .0
+        .as_ref()
+        .is_some_and(|barrier| !barrier.is_signaled())
+}
+
 fn hold(_state: &mut State, surface: &WlSurface) {
     let waiting = with_states(surface, |states| {
         let asked = *states.cached_state.get::<Asked>().pending();

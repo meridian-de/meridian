@@ -202,6 +202,24 @@ fn a_window_on_another_workspace_draws_about_once_a_second() {
 }
 
 #[test]
+fn updates_in_fifo_go_on_for_a_window_on_another_workspace() {
+    let session = Session::configured(|config| {
+        config.desktop.workspaces = WorkspaceCount::Fixed(2);
+    });
+    let (client, _) = session.open_window(Solid::new("game", 0x30C060).with_input());
+    session.settle();
+    let window = session.windows()[0].id;
+    session.request(Request::MoveToWorkspace {
+        window,
+        workspace: WorkspaceTarget::Number(2),
+    });
+    session.request(Request::Workspaces(Some(1)));
+    session.settle();
+    let shown = pacing::fifo_commits(&surface(&client), 6);
+    assert_eq!(shown.presented + shown.discarded, 6, "{shown:?}");
+}
+
+#[test]
 fn a_window_under_a_fullscreen_one_draws_about_once_a_second() {
     let session = Session::start();
     let video_client = session.open(Solid::new("video", 0x3060C0).playing().with_input());
