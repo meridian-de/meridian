@@ -20,6 +20,9 @@ use wayland_client::{
         wl_touch::{self, WlTouch},
     },
 };
+use wayland_protocols::wp::input_timestamps::zv1::client::zwp_input_timestamps_v1::{
+    self, ZwpInputTimestampsV1,
+};
 use wayland_protocols::wp::{
     cursor_shape::v1::client::wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
     text_input::zv3::client::{
@@ -102,13 +105,23 @@ fn queue_at(heard: &mut Heard, surface: &WlSurface, input: Input, at: Instant) {
     }
 }
 
-/// When an event the compositor stamped `time` happened: milliseconds of
-/// the monotonic clock, as compositors keep them. Events are only timed
-/// against each other, so a compositor on another clock still has them
-/// the right time apart.
-fn happened(time: u32) -> Instant {
+/// When an event the compositor stamped `time` happened, or `stamped`
+/// to the nanosecond where input-timestamps told it: on the monotonic
+/// clock, as compositors keep it. Events are only timed against each
+/// other, so a compositor on another clock still has them the right time
+/// apart.
+fn happened(time: u32, stamped: Option<Duration>) -> Instant {
     let read = Instant::now();
     let now = clock_gettime(ClockId::Monotonic);
+    if let Some(stamped) = stamped {
+        let now = Duration::new(
+            now.tv_sec.cast_unsigned(),
+            now.tv_nsec.cast_unsigned() as u32,
+        );
+        return read
+            .checked_sub(now.saturating_sub(stamped))
+            .unwrap_or(read);
+    }
     let millis = now.tv_sec.cast_unsigned() * 1000 + now.tv_nsec.cast_unsigned() / 1_000_000;
     let whole = (millis as u32).wrapping_sub(time);
     // From the start of the millisecond it was stamped in.
@@ -162,24 +175,25 @@ impl Dispatch<WlSeat, Mutex<Devices>> for Heard {
                 ..Pointing::default()
             };
             let made = seat.get_pointer(handle, Mutex::new(pointing));
-            if let (Some(shapes), Some(pointing)) =
-                (&heard.cursor_shapes, made.data::<Mutex<Pointing>>())
-            {
-                pointing
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .shape = Some(shapes.get_pointer(&made, handle, ()));
+            if let Some(pointing) = made.data::<Mutex<Pointing>>() {
+                let mut pointing = pointing.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(shapes) = &heard.cursor_shapes {
+                    pointing.shape = Some(shapes.get_pointer(&made, handle, ()));
+                }
+                if let Some(manager) = &heard.input_timestamps {
+                    pointing
+                        .stamps
+                        .ask(|told| manager.get_pointer_timestamps(&made, handle, told));
+                }
             }
             devices.pointer = Some(made);
         } else if !pointer && let Some(gone) = devices.pointer.take() {
-            if let Some(pointing) = gone.data::<Mutex<Pointing>>()
-                && let Some(shape) = pointing
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .shape
-                    .take()
-            {
-                shape.destroy();
+            if let Some(pointing) = gone.data::<Mutex<Pointing>>() {
+                let mut pointing = pointing.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(shape) = pointing.shape.take() {
+                    shape.destroy();
+                }
+                pointing.stamps.destroy();
             }
             gone.release();
         }
@@ -197,9 +211,27 @@ impl Dispatch<WlSeat, Mutex<Devices>> for Heard {
             let touching = Touching {
                 seat: seat.clone(),
                 surfaces: HashMap::new(),
+                stamps: Stamps::default(),
             };
-            devices.touch = Some(seat.get_touch(handle, Mutex::new(touching)));
+            let made = seat.get_touch(handle, Mutex::new(touching));
+            if let (Some(manager), Some(touching)) =
+                (&heard.input_timestamps, made.data::<Mutex<Touching>>())
+            {
+                touching
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .stamps
+                    .ask(|told| manager.get_touch_timestamps(&made, handle, told));
+            }
+            devices.touch = Some(made);
         } else if !touch && let Some(gone) = devices.touch.take() {
+            if let Some(touching) = gone.data::<Mutex<Touching>>() {
+                touching
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .stamps
+                    .destroy();
+            }
             gone.release();
         }
         let keyboard = capabilities.contains(Capability::Keyboard);
@@ -219,7 +251,8 @@ pub(crate) struct Pointing {
     scrolled: (f32, f32),
     notched: (i32, i32),
     stopped: bool,
-    time: Option<u32>,
+    time: Option<(u32, Option<Duration>)>,
+    stamps: Stamps,
     shape: Option<WpCursorShapeDeviceV1>,
     entered: u32,
     shown: Option<Cursor>,
@@ -276,7 +309,7 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                 surface_x,
                 surface_y,
             } => {
-                at = Some(happened(time));
+                at = Some(happened(time, pointing.stamps.take()));
                 pointing.at = (surface_x as f32, surface_y as f32);
                 moved(&pointing)
             }
@@ -290,7 +323,7 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                 axis: WEnum::Value(axis),
                 value,
             } => {
-                pointing.time = Some(time);
+                pointing.time = Some((time, pointing.stamps.take()));
                 match axis {
                     wl_pointer::Axis::HorizontalScroll => pointing.scrolled.0 += value as f32,
                     wl_pointer::Axis::VerticalScroll => pointing.scrolled.1 += value as f32,
@@ -300,7 +333,10 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                 if pointer.version() >= 5 {
                     return;
                 }
-                at = pointing.time.take().map(happened);
+                at = pointing
+                    .time
+                    .take()
+                    .map(|(time, stamped)| happened(time, stamped));
                 match pointing.take_scroll() {
                     Some(input) => input,
                     None => return,
@@ -318,7 +354,7 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                 return;
             }
             wl_pointer::Event::AxisStop { time, .. } => {
-                pointing.time = Some(time);
+                pointing.time = Some((time, pointing.stamps.take()));
                 pointing.stopped = true;
                 return;
             }
@@ -332,7 +368,7 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                 button,
                 state: WEnum::Value(state),
             } => {
-                at = Some(happened(time));
+                at = Some(happened(time, pointing.stamps.take()));
                 if state == ButtonState::Pressed
                     && let Some(seat) = &pointing.seat
                 {
@@ -419,7 +455,10 @@ fn pressed(button: u32, state: ButtonState, (x, y): (f32, f32)) -> Option<Input>
 fn framed(heard: &mut Heard, pointing: &mut Pointing) {
     let scrolled = pointing.take_scroll();
     let stopped = std::mem::take(&mut pointing.stopped);
-    let at = pointing.time.take().map_or_else(Instant::now, happened);
+    let at = pointing
+        .time
+        .take()
+        .map_or_else(Instant::now, |(time, stamped)| happened(time, stamped));
     if let Some(surface) = &pointing.over {
         for input in scrolled
             .into_iter()
@@ -442,6 +481,58 @@ fn moved(pointing: &Pointing) -> Input {
 pub(crate) struct Touching {
     seat: WlSeat,
     surfaces: HashMap<i32, WlSurface>,
+    stamps: Stamps,
+}
+
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Stamps {
+    object: Option<ZwpInputTimestampsV1>,
+    told: std::sync::Arc<Mutex<Option<Duration>>>,
+}
+
+impl Stamps {
+    fn ask(
+        &mut self,
+        ask: impl FnOnce(std::sync::Arc<Mutex<Option<Duration>>>) -> ZwpInputTimestampsV1,
+    ) {
+        self.object = Some(ask(std::sync::Arc::clone(&self.told)));
+    }
+
+    fn take(&self) -> Option<Duration> {
+        self.told
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    fn destroy(&mut self) {
+        if let Some(object) = self.object.take() {
+            object.destroy();
+        }
+    }
+}
+
+impl Dispatch<ZwpInputTimestampsV1, std::sync::Arc<Mutex<Option<Duration>>>> for Heard {
+    fn event(
+        _: &mut Self,
+        _: &ZwpInputTimestampsV1,
+        event: zwp_input_timestamps_v1::Event,
+        told: &std::sync::Arc<Mutex<Option<Duration>>>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let zwp_input_timestamps_v1::Event::Timestamp {
+            tv_sec_hi,
+            tv_sec_lo,
+            tv_nsec,
+        } = event
+        else {
+            return;
+        };
+        let seconds = (u64::from(tv_sec_hi) << 32) | u64::from(tv_sec_lo);
+        *told.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(Duration::new(seconds, tv_nsec));
+    }
 }
 
 impl Dispatch<WlTouch, Mutex<Touching>> for Heard {
@@ -454,7 +545,11 @@ impl Dispatch<WlTouch, Mutex<Touching>> for Heard {
         _: &QueueHandle<Self>,
     ) {
         let mut touching = touching.lock().unwrap_or_else(PoisonError::into_inner);
-        let Touching { seat, surfaces } = &mut *touching;
+        let Touching {
+            seat,
+            surfaces,
+            stamps,
+        } = &mut *touching;
         match event {
             wl_touch::Event::Down {
                 serial,
@@ -467,20 +562,24 @@ impl Dispatch<WlTouch, Mutex<Touching>> for Heard {
                 heard.pressed = Some((seat.clone(), serial));
                 let by = Finger::Touch(id);
                 let (x, y) = (x as f32, y as f32);
-                queue_at(heard, &surface, Input::Down { by, x, y }, happened(time));
+                let at = happened(time, stamps.take());
+                queue_at(heard, &surface, Input::Down { by, x, y }, at);
                 surfaces.insert(id, surface);
             }
             wl_touch::Event::Motion { time, id, x, y } => {
+                let stamped = stamps.take();
                 if let Some(surface) = surfaces.get(&id) {
                     let by = Finger::Touch(id);
                     let (x, y) = (x as f32, y as f32);
-                    queue_at(heard, surface, Input::Moved { by, x, y }, happened(time));
+                    let at = happened(time, stamped);
+                    queue_at(heard, surface, Input::Moved { by, x, y }, at);
                 }
             }
             wl_touch::Event::Up { time, id, .. } => {
+                let stamped = stamps.take();
                 if let Some(surface) = surfaces.remove(&id) {
                     let by = Finger::Touch(id);
-                    queue_at(heard, &surface, Input::Up { by }, happened(time));
+                    queue_at(heard, &surface, Input::Up { by }, happened(time, stamped));
                 }
             }
             wl_touch::Event::Cancel => {
@@ -764,5 +863,27 @@ impl Dispatch<ZwpTextInputV3, Mutex<Composing>> for Heard {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_stamped_in_one_millisecond_are_timed_apart_by_their_nanoseconds() {
+        let now = clock_gettime(ClockId::Monotonic);
+        let now = Duration::new(
+            now.tv_sec.cast_unsigned(),
+            now.tv_nsec.cast_unsigned() as u32,
+        );
+        let first = now.saturating_sub(Duration::from_millis(5));
+        let millis = first.as_millis() as u32;
+        let apart = happened(millis, Some(first + Duration::from_micros(300)))
+            - happened(millis, Some(first));
+        assert!(
+            apart.abs_diff(Duration::from_micros(300)) < Duration::from_micros(100),
+            "{apart:?} apart"
+        );
     }
 }

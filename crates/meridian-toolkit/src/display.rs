@@ -31,6 +31,7 @@ use wayland_protocols::{
         wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
         wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
     },
+    wp::input_timestamps::zv1::client::zwp_input_timestamps_manager_v1::ZwpInputTimestampsManagerV1,
     wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1,
     wp::text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3,
     xdg::{
@@ -152,6 +153,7 @@ pub(crate) struct Heard {
     pub(crate) taking: Taking,
     pub(crate) session_lock: Option<ExtSessionLockManagerV1>,
     pub(crate) cursor_shapes: Option<WpCursorShapeManagerV1>,
+    pub(crate) input_timestamps: Option<ZwpInputTimestampsManagerV1>,
     pub(crate) activation: Option<XdgActivationV1>,
     pub(crate) importer: Option<ZxdgImporterV2>,
     pub(crate) dialogs: Option<XdgWmDialogV1>,
@@ -200,6 +202,7 @@ impl Display {
         heard.clipboard.manager = globals.bind(&handle, 3..=3, ()).ok();
         heard.session_lock = globals.bind(&handle, 1..=1, ()).ok();
         heard.cursor_shapes = globals.bind(&handle, 1..=1, ()).ok();
+        heard.input_timestamps = globals.bind(&handle, 1..=1, ()).ok();
         heard.activation = globals.bind(&handle, 1..=1, ()).ok();
         heard.importer = globals.bind(&handle, 1..=1, ()).ok();
         heard.exporter = globals.bind(&handle, 1..=1, ()).ok();
@@ -657,6 +660,7 @@ wayland_client::delegate_noop!(Heard: ignore ZwlrLayerShellV1);
 wayland_client::delegate_noop!(Heard: ignore MeridianCanvasManagerV1);
 wayland_client::delegate_noop!(Heard: ignore ZwpTextInputManagerV3);
 wayland_client::delegate_noop!(Heard: ignore WpCursorShapeManagerV1);
+wayland_client::delegate_noop!(Heard: ignore ZwpInputTimestampsManagerV1);
 wayland_client::delegate_noop!(Heard: ignore WpCursorShapeDeviceV1);
 wayland_client::delegate_noop!(Heard: ignore XdgActivationV1);
 wayland_client::delegate_noop!(Heard: ignore ZxdgImporterV2);
