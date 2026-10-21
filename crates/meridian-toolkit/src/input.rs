@@ -183,9 +183,9 @@ impl Fingers {
                 } else {
                     let target = pressable(root, (x, y)).or_else(|| scrollable(root, (x, y)))?;
                     let (node, _) = find(root, target, Frame::SURFACE)?;
-                    let handlers = &node.handlers;
-                    let long = (handlers.long_press.is_some() || handlers.carries.is_some())
-                        .then_some(now + LONG_PRESS);
+                    let long = (node.handlers.carries.is_some()
+                        || holder(root, target).is_some())
+                    .then_some(now + LONG_PRESS);
                     let held = Held::Gesture {
                         dragging: false,
                         done: false,
@@ -345,7 +345,8 @@ impl Fingers {
             if long.is_some_and(|long| long <= now) {
                 *long = None;
                 *held_long = true;
-                if let Some((node, _)) = find(root, press.target, Frame::SURFACE)
+                if let Some(holder) = holder(root, press.target)
+                    && let Some((node, _)) = find(root, holder, Frame::SURFACE)
                     && let Some(long_press) = &node.handlers.long_press
                     && (press.by != Finger::Pointer || !node.handlers.held_by_fingers)
                 {
@@ -508,6 +509,19 @@ fn scroller<M>(node: &Node<M>, id: NodeId) -> Option<(NodeId, Axis)> {
         Shown::Scroll(scrolled) if holds => id_of(node).map(|own| (own, scrolled.axis)),
         _ => None,
     }
+}
+
+fn holder<M>(node: &Node<M>, id: NodeId) -> Option<NodeId> {
+    let inner = node.children.iter().find_map(|child| holder(child, id));
+    if inner.is_some() {
+        return inner;
+    }
+    let holds = id_of(node) == Some(id)
+        || node
+            .children
+            .iter()
+            .any(|child| find(child, id, Frame::SURFACE).is_some());
+    id_of(node).filter(|_| holds && node.handlers.long_press.is_some())
 }
 
 fn touchable<M>(node: &Node<M>, parent: Frame, at: (f32, f32)) -> Option<NodeId> {
@@ -1368,6 +1382,17 @@ mod tests {
         assert_eq!(surface.wait(LONG_PRESS / 2), [Told::Held]);
         assert_eq!(surface.wait(LONG_PRESS), []);
         assert_eq!(surface.take(&UP), []);
+    }
+
+    #[test]
+    fn a_press_held_long_on_a_view_is_held_long_on_what_it_is_in() {
+        let mut surface =
+            Surface::new(overlay([empty().on_press(Told::Pressed(1))]).on_long_press(Told::Held));
+        surface.take(&down(10.0, 10.0));
+        assert_eq!(surface.wait(LONG_PRESS), [Told::Held]);
+        assert_eq!(surface.take(&UP), []);
+        surface.take(&down(10.0, 10.0));
+        assert_eq!(surface.take(&UP), [Told::Pressed(1)]);
     }
 
     #[test]
