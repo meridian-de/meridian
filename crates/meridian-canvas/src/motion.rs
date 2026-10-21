@@ -17,6 +17,7 @@ pub struct Motion {
     cookie: u32,
     curve: Curve,
     target: [f32; 4],
+    from: [f32; 4],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -127,6 +128,7 @@ impl Motion {
             cookie: animation.cookie,
             curve: animation.curve,
             target: animation.target,
+            from: value,
         }
     }
 
@@ -209,6 +211,11 @@ impl Motion {
 
     pub fn done(&self, now: Instant) -> bool {
         self.ends().is_some_and(|ends| now >= ends)
+    }
+
+    /// The values it started from.
+    pub fn started_from(&self) -> [f32; 4] {
+        self.from
     }
 
     /// What its end is told by, if anything: 0 for nothing.

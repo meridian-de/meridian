@@ -385,20 +385,34 @@ impl Building<'_, '_> {
         }
     }
 
+    /// Where what is in a group goes at the scale it is seen at rest, and
+    /// from there to where it shows, while its scale is on its way: where it
+    /// comes to rest, or where it started when it fades away as it goes, so
+    /// that it is rasterized at a stable resting size instead of a transient
+    /// intermediate scale, and a picture drawn as it came is
+    /// taken up again as it goes.
     fn resize(&self, id: NodeId, group: &Group, placing: Placing) -> Option<(Placing, Resize)> {
-        if !self.canvas.moving(id, Channel::Scale) {
-            return None;
-        }
+        let [from_x, from_y, ..] = self.canvas.started_from(id, Channel::Scale)?;
         let NodeData::Group(rest) = &self.canvas.tree.get(id).ok()?.data else {
             return None;
         };
-        if rest.scale.x <= 0.0 || rest.scale.y <= 0.0 || rest.scale == group.scale {
+        if rest.scale == group.scale {
             return None;
         }
-        let rest = placing.within(rest);
+        let mut seen = rest.clone();
+        if rest.opacity <= 0.0 {
+            (seen.scale.x, seen.scale.y) = (from_x, from_y);
+            if let Some([x, y, ..]) = self.canvas.started_from(id, Channel::Translation) {
+                (seen.translation.x, seen.translation.y) = (x, y);
+            }
+        }
+        if seen.scale.x <= 0.0 || seen.scale.y <= 0.0 {
+            return None;
+        }
+        let seen = placing.within(&seen);
         Some((
-            rest,
-            Resize::between(rest, placing.within(group), self.spot),
+            seen,
+            Resize::between(seen, placing.within(group), self.spot),
         ))
     }
 

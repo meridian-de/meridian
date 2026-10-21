@@ -229,9 +229,9 @@ impl Canvas {
         shown
     }
 
-    /// Whether a node's `channel` is on its way somewhere.
-    pub fn moving(&self, id: NodeId, channel: Channel) -> bool {
-        self.motions.contains_key(&(id, channel))
+    /// Where a node's `channel` on its way somewhere started from.
+    pub fn started_from(&self, id: NodeId, channel: Channel) -> Option<[f32; 4]> {
+        self.motions.get(&(id, channel)).map(Motion::started_from)
     }
 
     /// Whether any node is on its way somewhere, or a spinner shows.

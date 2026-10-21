@@ -657,6 +657,75 @@ fn a_group_scaled_on_its_way_shows_what_is_in_it_where_and_as_large_as_it_is() {
 }
 
 #[test]
+fn a_group_fading_away_as_it_shrinks_shows_what_is_in_it_where_and_as_large_as_it_is() {
+    let session = Session::configured(|config| config.desktop.animations.enabled = true);
+    let at = Group {
+        translation: Point { x: 20.0, y: 20.0 },
+        ..Group::default()
+    };
+    let mut painted = canvas_of(
+        &session,
+        vec![(2, group(at)), (3, filled(rect(0.0, 0.0, 60.0, 60.0), RED))],
+        &[2],
+    );
+    painted.edit(&[Edit::Children {
+        group: id(2),
+        children: vec![id(3)],
+    }]);
+    session.settle();
+    let away = |channel, target| {
+        Edit::Animate(Animation {
+            node: id(2),
+            channel,
+            target,
+            velocity: None,
+            curve: Curve::Spring { response: 4.0 },
+            cookie: 1,
+        })
+    };
+    // Off the canvas to the left where it comes to rest, but whole where it
+    // starts, which is what is drawn.
+    painted.edit(&[
+        away(Channel::Scale, [0.5, 0.5, 0.0, 0.0]),
+        away(Channel::Translation, [-40.0, 20.0, 0.0, 0.0]),
+        away(Channel::Opacity, [0.0; 4]),
+    ]);
+    let red = |x: i32, y: i32, shot: &meridian::control::Image| {
+        let [r, g, _] = shot.pixel(x, y);
+        i32::from(r) - i32::from(BACKGROUND[0]) > 0x18
+            && i32::from(g) < i32::from(BACKGROUND[1]) - 0x18
+    };
+    let mut seen = None;
+    wait_until(
+        || {
+            let shot = session.screenshot();
+            let row: Vec<i32> = (0..100).filter(|&x| red(x, 30, &shot)).collect();
+            let (Some(&left), Some(&right)) = (row.first(), row.last()) else {
+                return false;
+            };
+            let side = right - left + 1;
+            let down = (0..70).take_while(|by| red(left, 21 + by, &shot)).count();
+            let shrunk = left > 2 && side > 31 && side < 57;
+            if shrunk {
+                seen = Some((side, down, red(left, 20, &shot), red(left, 19, &shot)));
+            }
+            shrunk
+        },
+        "the square on its way",
+    );
+    let (side, down, top, above) = seen.unwrap();
+    let across = usize::try_from(side).unwrap_or(0);
+    assert!(across.abs_diff(down) <= 1, "{side} across, {down} down");
+    assert!(top && !above, "its top stays at 20");
+    wait_until(
+        || painted.told().settled == [1, 1, 1],
+        "the animations ended",
+    );
+    session.settle();
+    assert_eq!(session.screenshot().pixel(30, 30), BACKGROUND);
+}
+
+#[test]
 fn a_shake_swings_one_way_then_the_other_and_comes_to_rest_where_it_was() {
     let session = Session::configured(|config| {
         config.desktop.animations.enabled = true;
