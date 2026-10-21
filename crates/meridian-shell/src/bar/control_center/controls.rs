@@ -189,6 +189,13 @@ pub(super) const CONTROLS: &[Control] = &[
         settings_page: Some("sound"),
     },
     Control {
+        id: "hdr",
+        title: gettext_noop("HDR"),
+        icon: "video-display-symbolic",
+        sizes: BUTTON_SIZES,
+        settings_page: Some("displays"),
+    },
+    Control {
         id: "display",
         title: gettext_noop("Display"),
         icon: "display-brightness-symbolic",
@@ -254,6 +261,10 @@ impl Bars {
             "power-mode" => bus::owned(center.services.profiles.as_ref())
                 .then(|| center.power_modes().1 != "balanced"),
             "do-not-disturb" => self.quiet(),
+            "hdr" => {
+                let capable = self.center.hdr.as_ref()?.capable();
+                (!capable.is_empty()).then(|| capable.iter().any(|head| head.hdr))
+            }
             "microphone" => {
                 (bus::owned(audio) && bus::flag(audio, "Available") && bus::flag(audio, "HasInput"))
                     .then(|| bus::flag(audio, "InputMuted"))
@@ -374,6 +385,15 @@ impl Bars {
                 )
                 .tooltip(tooltip)
             }
+            "hdr" => plain_tile(
+                style,
+                control.icon,
+                &control.title(),
+                size,
+                self.control_on(control.id).unwrap_or(false),
+                control.id,
+            )
+            .on_placed(|placed| Message::Center(Event::OpenerPlaced(Page::Hdr, placed))),
             id => plain_tile(
                 style,
                 control.icon,
@@ -399,6 +419,7 @@ impl Bars {
                 self.shell.wayland.keep_awake(awake);
             }
             "power-mode" => self.center.next_power_mode(),
+            "hdr" => self.hdr_pressed(),
             "do-not-disturb" => {
                 if let Some(quiet) = self.quiet() {
                     self.set_quiet(!quiet);

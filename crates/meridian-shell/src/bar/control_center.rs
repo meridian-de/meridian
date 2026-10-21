@@ -10,6 +10,7 @@
 mod bluetooth;
 mod controls;
 mod editing;
+mod hdr;
 mod media;
 mod network;
 mod parts;
@@ -79,6 +80,7 @@ pub(super) enum Page {
     Gallery,
     Network,
     Bluetooth,
+    Hdr,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +128,8 @@ pub(super) enum Event {
     PutBack(&'static str),
     Network(network::Heard),
     Bluetooth(bluetooth::Heard),
+    HdrSwitch(String),
+    HdrLost,
 }
 
 struct Settings {
@@ -178,6 +182,7 @@ pub(super) struct Center {
     editing: editing::Editing,
     network: network::Network,
     bluetooth: bluetooth::Bluetooth,
+    hdr: Option<hdr::Hdr>,
 }
 
 impl Center {
@@ -280,6 +285,7 @@ impl Center {
             editing: editing::Editing::default(),
             network: network::Network::new(sender),
             bluetooth: bluetooth::Bluetooth::new(sender),
+            hdr: hdr::Hdr::new(sender),
         }
     }
 
@@ -397,6 +403,12 @@ impl Bars {
             Event::PutBack(id) => self.put_back(id),
             Event::Network(heard) => self.network_heard(heard),
             Event::Bluetooth(heard) => self.bluetooth_heard(heard),
+            Event::HdrSwitch(name) => {
+                if let Some(hdr) = &self.center.hdr {
+                    hdr.switch(&name);
+                }
+            }
+            Event::HdrLost => self.center.hdr = None,
         }
     }
 
@@ -578,6 +590,7 @@ impl Bars {
             Page::Gallery => self.gallery_page(style),
             Page::Network => self.network_page(style),
             Page::Bluetooth => self.bluetooth_page(style),
+            Page::Hdr => self.hdr_page(style),
             Page::Outputs => self.devices_page(style, false),
             Page::Inputs => self.devices_page(style, true),
             Page::Power => page(

@@ -44,6 +44,7 @@ pub(in crate::bar) enum Slider {
     Display(String),
     Volume,
     Input,
+    Peak(String),
 }
 
 #[derive(Default)]
@@ -90,7 +91,15 @@ pub(super) fn volume_icon(level: f64, silent: bool) -> &'static str {
 
 impl Bars {
     pub(super) fn display_shows(&self) -> bool {
-        self.brightness().is_some()
+        self.brightness().is_some() || !self.peaks().is_empty()
+    }
+
+    fn peaks(&self) -> Vec<(String, f64)> {
+        self.center
+            .hdr
+            .as_ref()
+            .map(super::hdr::Hdr::peaks)
+            .unwrap_or_default()
     }
 
     fn brightness(&self) -> Option<(f64, Displays)> {
@@ -152,9 +161,6 @@ impl Bars {
     }
 
     pub(super) fn display_view(&self, style: &Style) -> View<Message> {
-        let Some((level, displays)) = self.brightness() else {
-            return slider_card(style, &gettext("Display"), Vec::new());
-        };
         let dim_and_bright = |slider: View<Message>| {
             row([
                 icon("display-brightness-symbolic", DIM_ICON)
@@ -167,35 +173,49 @@ impl Bars {
             ])
             .spacing(ROW_SPACING)
         };
-        let rows = if displays.len() > 1 && !self.same_brightness() {
-            displays
-                .iter()
-                .flat_map(|(name, level, _)| {
-                    let slider = Slider::Display(name.clone());
-                    let value = self.slid(&slider, *level);
-                    [
-                        label(self.display_title(name))
-                            .font(SMALL_FONT)
-                            .opacity(DIM)
-                            .ellipsize()
-                            .align(Align::Start, Align::Center),
-                        dim_and_bright(self.slider(style, slider, value, 1.0)),
-                    ]
-                })
-                .collect()
-        } else {
-            let value = self.slid(&Slider::Brightness, level);
-            vec![dim_and_bright(self.slider(
-                style,
-                Slider::Brightness,
-                value,
-                1.0,
-            ))]
+        let titled = |title: String, slider: Slider, level: f64| {
+            let value = self.slid(&slider, level);
+            [
+                label(title)
+                    .font(SMALL_FONT)
+                    .opacity(DIM)
+                    .ellipsize()
+                    .align(Align::Start, Align::Center),
+                dim_and_bright(self.slider(style, slider, value, 1.0)),
+            ]
         };
+        let mut rows = Vec::new();
+        if let Some((level, displays)) = self.brightness() {
+            if displays.len() > 1 && !self.same_brightness() {
+                rows.extend(displays.iter().flat_map(|(name, level, _)| {
+                    titled(
+                        self.display_title(name),
+                        Slider::Display(name.clone()),
+                        *level,
+                    )
+                }));
+            } else {
+                let value = self.slid(&Slider::Brightness, level);
+                rows.push(dim_and_bright(self.slider(
+                    style,
+                    Slider::Brightness,
+                    value,
+                    1.0,
+                )));
+            }
+        }
+        let peaks = self.peaks();
+        rows.extend(peaks.iter().flat_map(|(name, level)| {
+            titled(
+                self.peak_title(name, peaks.len()),
+                Slider::Peak(name.clone()),
+                *level,
+            )
+        }));
         slider_card(style, &gettext("Display"), rows)
     }
 
-    fn display_title(&self, connector: &str) -> String {
+    pub(super) fn display_title(&self, connector: &str) -> String {
         self.outputs
             .iter()
             .find(|output| output.name == connector && !output.description.is_empty())
@@ -339,6 +359,11 @@ impl Bars {
                 self.top_volume(),
             ),
             Slider::Input => (bus::level(services.audio.as_ref(), "InputVolume"), 1.0),
+            Slider::Peak(name) => {
+                let peaks = self.peaks();
+                let level = peaks.iter().find(|(peaked, _)| peaked == name);
+                (level.map_or(0.0, |(_, level)| *level), 1.0)
+            }
         };
         let value = (current - f64::from(notches) * STEP).clamp(0.0, top.max(current));
         self.set_slider(slider, value);
@@ -363,6 +388,12 @@ impl Bars {
                 "SetInputVolume",
                 (value,).to_variant(),
             ),
+            Slider::Peak(name) => {
+                if let Some(hdr) = &self.center.hdr {
+                    hdr.set_peak(name, value);
+                }
+                return;
+            }
         };
         if let Some(proxy) = proxy {
             bus::call(proxy, method, Some(parameters));
