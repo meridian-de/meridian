@@ -8,6 +8,7 @@
 mod applets;
 mod calendar;
 mod clock;
+mod control_center;
 pub(crate) mod dots;
 pub(crate) mod events;
 mod look;
@@ -28,6 +29,7 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use self::{
     applets::{Choice, Layouts},
     calendar::Calendar,
+    control_center::Center,
     privacy::Privacy,
     tray::Tray,
 };
@@ -40,6 +42,7 @@ use crate::{
 };
 
 const ACTIONS: &[&str] = &[
+    "control-center",
     "new-window",
     "quit-app",
     "settings",
@@ -236,6 +239,7 @@ enum Message {
     Choose(i32),
     EventsRead(Vec<events::Event>),
     Tray(tray::Event),
+    Center(control_center::Event),
     Action(String, bool),
 }
 
@@ -271,6 +275,7 @@ struct Bars {
     programs: HashMap<String, program::Applet<Message>>,
     calendar: Calendar,
     tray: Tray,
+    center: Center,
 }
 
 impl Bars {
@@ -278,6 +283,7 @@ impl Bars {
         sender.send(Message::Settings);
         sender.send(Message::Tick);
         let tray = Tray::new(&sender);
+        let center = Center::new(&sender);
         Self {
             sender,
             shell: Rc::clone(shell),
@@ -304,6 +310,7 @@ impl Bars {
             programs: HashMap::new(),
             calendar: Calendar::default(),
             tray,
+            center,
         }
     }
 
@@ -549,6 +556,7 @@ impl Bars {
             return;
         };
         self.tray.closed();
+        self.center_closed();
         if self.looks.contains_key(&open.instance)
             && let Some(playback) = self.playback.as_mut()
         {
@@ -604,8 +612,9 @@ impl Bars {
 
     /// Restart, Shut Down and Log Out close every window, so they ask
     /// first, then run again confirmed.
-    fn run_action(&self, name: &str, confirmed: bool) {
+    fn run_action(&mut self, name: &str, confirmed: bool) {
         match (name, confirmed) {
+            ("control-center", _) => self.open_center(),
             ("new-window", _) => self.new_window(),
             ("quit-app", _) => self.quit_app(),
             ("settings", _) => apps::open_settings(),
@@ -736,6 +745,7 @@ impl Component for Bars {
             Message::Choose(index) => self.choose(index),
             Message::EventsRead(events) => self.events_read(events),
             Message::Tray(event) => self.tray_heard(event),
+            Message::Center(event) => self.center_heard(event),
             Message::Action(name, confirmed) => self.run_action(&name, confirmed),
         }
     }

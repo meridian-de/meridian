@@ -14,7 +14,7 @@ use meridian_toolkit::{
 use super::{Bars, Message, Spot, dots, look::Look};
 use crate::{apps, now_playing, program, search_card, session, system_monitor};
 
-const FONT: &str = "Adwaita Sans Bold 11 #tnum=1";
+pub(super) const FONT: &str = "Adwaita Sans Bold 11 #tnum=1";
 const BUTTON: f32 = 24.0;
 const BUTTON_MARGIN: Sides = Sides {
     top: 4.0,
@@ -35,7 +35,7 @@ const WINDOW_NAME_WIDEST: f32 = 400.0;
 /// A keyboard layout's short name, two letters wide whatever the
 /// language, so that switching moves nothing beside it.
 const LAYOUT_WIDTH: f32 = 20.0;
-pub(super) const MENU_GAP: f32 = 8.0;
+pub(super) const MENU_GAP: f32 = 12.0;
 const PRIVACY_ICON: f32 = 14.0;
 const PRIVACY_SPACING: f32 = 6.0;
 const PRIVACY_MARGIN: Sides = Sides {
@@ -228,14 +228,13 @@ impl Bars {
                 self.opening(spot, button(pill, NOW_PLAYING_SIDES), card)
             }
             "tray" => self.tray_view(style, on_glass, spot)?,
-            // The Control Center comes with its card.
-            "control-center" => return None,
+            "control-center" => self.center_view(style, on_glass, spot),
             _ => self.program_view(style, on_glass, spot)?,
         };
         Some(shown)
     }
 
-    fn button(
+    pub(super) fn button(
         &self,
         style: &Style,
         on_glass: bool,
@@ -509,7 +508,8 @@ impl Bars {
                 self.show_today();
                 self.open(spot);
             }
-            "window" | "keyboard-layout" | "system-monitor" | "now-playing" | "privacy" => {
+            "window" | "keyboard-layout" | "system-monitor" | "now-playing" | "privacy"
+            | "control-center" => {
                 self.open(spot);
             }
             _ => self.press_program(spot, 1),
