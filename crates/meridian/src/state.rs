@@ -254,6 +254,8 @@ pub struct Shell {
     pub glazed: Vec<WlSurface>,
     /// Surfaces given a canvas, whether or not they still have it.
     pub canvases: Vec<WlSurface>,
+    /// Commits of canvases that show held back until their icons are drawn.
+    pub unready_canvases: Vec<crate::canvas::Unready>,
     pub cursor: Cursor,
     /// A window held against an output's edge, and where it goes dropped.
     pub snapping: Option<Snapping>,
@@ -749,6 +751,7 @@ impl State {
             .insert_source(icons, |(), (), state| {
                 let gpu = state.backend.gpu_mut();
                 gpu.assets.theme_icons.take_up(&mut gpu.renderer);
+                state.show_canvases_drawn();
                 state.queue_frame();
             })
             .map_err(|error| anyhow::anyhow!("watching icons decoded: {}", error.error))?;

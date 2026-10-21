@@ -403,15 +403,15 @@ impl Building<'_, '_> {
     }
 
     fn icon(&self, id: Id, icon: &Icon, placing: Placing) -> Option<OutputElement> {
-        let geometry = self.spot.physical(placing.rect(icon.rect));
+        let rect = placing.rect(icon.rect);
+        let geometry = self.spot.physical(rect);
         if geometry.is_empty() {
             return None;
         }
         let painting = self.painting;
-        let pixels = (
-            geometry.size.w.cast_unsigned(),
-            geometry.size.h.cast_unsigned(),
-        );
+        // Drawn as large as it is, wherever it lies across pixels, so as not
+        // to be drawn again a pixel larger as it moves.
+        let pixels = crate::canvas::icon_pixels(self.spot.exact(rect).size);
         let found = icon
             .names
             .iter()

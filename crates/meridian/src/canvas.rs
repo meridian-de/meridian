@@ -49,6 +49,10 @@ use crate::{
     user_data::ThreadBound,
 };
 
+mod icons;
+
+pub use icons::{Unready, icon_pixels};
+
 const VERSION: u32 = 3;
 
 pub fn create_global(display: &DisplayHandle) {
@@ -600,6 +604,7 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
                 });
                 if first {
                     add_pre_commit_hook(&surface, refuse_buffers);
+                    add_pre_commit_hook(&surface, icons::ask_for_icons);
                     add_destruction_hook(&surface, let_go_of_canvas);
                 }
                 pending(&surface, |edits| {

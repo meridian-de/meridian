@@ -1818,6 +1818,45 @@ fn a_full_colour_icon_keeps_its_own_colours() {
 }
 
 #[test]
+fn a_canvas_shows_first_with_its_icons_drawn() {
+    let session = Session::start();
+    let mut painted = Painted::at_top_left(session.connect(), (200, 100));
+    painted.edit(&[
+        Edit::Size {
+            width: 200,
+            height: 100,
+        },
+        Edit::Node {
+            id: id(1),
+            node: group(Group::default()),
+        },
+        Edit::Node {
+            id: id(2),
+            node: filled(rect(120.0, 20.0, 40.0, 40.0), BLUE),
+        },
+        Edit::Node {
+            id: id(3),
+            node: icon("window-close-symbolic", [RED, GREEN, GREEN, GREEN]),
+        },
+        Edit::Children {
+            group: id(1),
+            children: vec![id(2), id(3)],
+        },
+        Edit::Root(Some(id(1))),
+    ]);
+    // Looked at frame after frame, the first that shows the canvas.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let shot = loop {
+        let shot = session.screenshot();
+        if shot.pixel(140, 40) != BACKGROUND {
+            break shot;
+        }
+        assert!(std::time::Instant::now() < deadline, "never shown");
+    };
+    assert_eq!(shot.pixel(52, 52), [0xFF, 0, 0], "shown before its icon");
+}
+
+#[test]
 fn an_icon_draws_the_first_of_its_names_the_theme_has() {
     let session = Session::start();
     let _painted = canvas_of(

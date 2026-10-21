@@ -1,0 +1,212 @@
+//! The icons of canvases that do not show yet, asked for as their commits
+//! make them, so that they are drawn by the time the canvas shows; and the
+//! commit that shows one held back until all it shows are, as a window's
+//! first frame is held until drawn, so that none pops in after it.
+
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use meridian_canvas::{Decoder, Edit, Icon, NodeData, NodeId, Tree};
+use wayland_server::{Client, Resource, protocol::wl_surface::WlSurface};
+
+use super::{Content, Drawn, Edits, Step, kept};
+use crate::{
+    compositor::{Blocker, BlockerState, SurfaceData, add_blocker, with_states},
+    geometry::{Physical, Size},
+    scales::fractional,
+    state::State,
+};
+
+type Wanted = (Vec<String>, (u32, u32));
+
+/// The pixels an icon `size` large is drawn in.
+pub fn icon_pixels(size: Size<f64, Physical>) -> (u32, u32) {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "an icon is at most some hundreds of pixels across"
+    )]
+    let whole = |length: f64| length.round().max(1.0) as u32;
+    (whole(size.w), whole(size.h))
+}
+
+/// A commit held back until the icons it shows are drawn.
+#[derive(Debug)]
+pub struct Unready {
+    surface: WlSurface,
+    client: Client,
+    icons: Vec<Wanted>,
+    drawn: Arc<AtomicBool>,
+}
+
+struct IconsComing(Arc<AtomicBool>);
+
+impl Blocker for IconsComing {
+    fn state(&self) -> BlockerState {
+        if self.0.load(Ordering::Acquire) {
+            BlockerState::Released
+        } else {
+            BlockerState::Pending
+        }
+    }
+}
+
+struct Asking {
+    made: Vec<Wanted>,
+    shown: Option<Vec<Wanted>>,
+}
+
+fn asking(states: &SurfaceData, likeliest: Option<f64>) -> Option<Asking> {
+    let canvas = kept(states).borrow();
+    if canvas
+        .as_ref()
+        .is_some_and(|canvas| matches!(canvas.content(), Content::Shown(_)))
+    {
+        return None;
+    }
+    let scale = fractional::preferred(states).or(likeliest)?;
+    let wanted = |icon: &Icon| {
+        let size = (
+            f64::from(icon.rect.width) * scale,
+            f64::from(icon.rect.height) * scale,
+        );
+        (icon.names.clone(), icon_pixels(Size::from(size)))
+    };
+    // Each node the commit makes or changes: its icon, or none for one
+    // that is no icon now.
+    let mut made: HashMap<NodeId, Option<Wanted>> = HashMap::new();
+    let (mut fresh, mut ended) = (false, false);
+    let (mut root, mut size) = (None, None);
+    for step in &states.cached_state.get::<Edits>().pending().0 {
+        match step {
+            Step::Start { .. } => {
+                (fresh, ended) = (true, false);
+                made.clear();
+                (root, size) = (Some(None), Some((0, 0)));
+            }
+            Step::End => ended = true,
+            Step::Round(_) => {}
+            Step::Bytes(bytes) => {
+                // One that cannot be read ends the client as it is applied.
+                for edit in Decoder::new(bytes).map_while(Result::ok) {
+                    match edit {
+                        Edit::Root(id) => root = Some(id),
+                        Edit::Size { width, height } => size = Some((width, height)),
+                        Edit::Node {
+                            id,
+                            node: NodeData::Icon(icon),
+                        } => {
+                            made.insert(id, Some(wanted(&icon)));
+                        }
+                        Edit::Node { id, .. } | Edit::Destroy(id) => {
+                            made.insert(id, None);
+                        }
+                        Edit::Children { .. } | Edit::Animate(_) => {}
+                    }
+                }
+            }
+        }
+    }
+    let tree = match canvas.as_ref() {
+        _ if fresh => None,
+        Some(canvas) => Some(&canvas.tree),
+        None => return None,
+    };
+    let root = root.unwrap_or_else(|| tree.and_then(Tree::root));
+    let (width, height) = size.unwrap_or_else(|| tree.map_or((0, 0), Tree::size));
+    let showing = !ended && root.is_some() && width > 0 && height > 0;
+    let shown = showing.then(|| {
+        let mut icons: HashMap<NodeId, Wanted> = tree
+            .map(|tree: &Tree<Drawn>| {
+                tree.nodes()
+                    .filter_map(|(id, node)| match &node.data {
+                        NodeData::Icon(icon) => Some((id, wanted(icon))),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (id, icon) in &made {
+            match icon {
+                Some(icon) => icons.insert(*id, icon.clone()),
+                None => icons.remove(id),
+            };
+        }
+        icons.into_values().collect()
+    });
+    Some(Asking {
+        made: made.into_values().flatten().collect(),
+        shown,
+    })
+}
+
+pub(super) fn ask_for_icons(state: &mut State, surface: &WlSurface) {
+    // Before it shows anywhere, the output with the pointer is the
+    // likeliest.
+    let likeliest = state
+        .output_of(state.shell.pointer)
+        .map(crate::outputs::Output::current_scale);
+    let Some(asking) = with_states(surface, |states| asking(states, likeliest)) else {
+        return;
+    };
+    let theme = &state.shell.desktop.look.icon_theme;
+    let icons = &state.backend.gpu().assets.theme_icons;
+    for (names, pixels) in &asking.made {
+        icons.want(theme, names, *pixels);
+    }
+    let Some(shown) = asking.shown else {
+        return;
+    };
+    let coming: Vec<Wanted> = shown
+        .into_iter()
+        .filter(|(names, pixels)| !icons.want(theme, names, *pixels))
+        .collect();
+    if coming.is_empty() {
+        return;
+    }
+    let Some(client) = surface.client() else {
+        return;
+    };
+    let id = surface.id().protocol_id();
+    state
+        .backend
+        .log_event("held", format_args!("surface={id} icons={}", coming.len()));
+    let drawn = Arc::new(AtomicBool::new(false));
+    add_blocker(surface, IconsComing(Arc::clone(&drawn)));
+    state.shell.unready_canvases.push(Unready {
+        surface: surface.clone(),
+        client,
+        icons: coming,
+        drawn,
+    });
+}
+
+impl State {
+    pub(crate) fn show_canvases_drawn(&mut self) {
+        let theme = &self.shell.desktop.look.icon_theme;
+        let icons = &self.backend.gpu().assets.theme_icons;
+        let mut ready = Vec::new();
+        self.shell.unready_canvases.retain(|unready| {
+            let drawn = !unready.surface.is_alive()
+                || unready
+                    .icons
+                    .iter()
+                    .all(|(names, pixels)| icons.want(theme, names, *pixels));
+            if drawn {
+                unready.drawn.store(true, Ordering::Release);
+                ready.push((unready.surface.id().protocol_id(), unready.client.clone()));
+            }
+            !drawn
+        });
+        for (id, client) in ready {
+            self.backend
+                .log_event("icons", format_args!("surface={id}"));
+            crate::compositor::blocker_cleared(self, &client);
+        }
+    }
+}

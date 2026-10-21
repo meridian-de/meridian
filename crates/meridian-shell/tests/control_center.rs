@@ -17,8 +17,8 @@ use glib::{
     variant::{ObjectPath, ToVariant},
 };
 use meridian_testing::{
-    Call, Client, Image, KeyAction, PLAYER_PATH, Properties, Service, ServiceBuilder, Session,
-    Song, Tailscaled, Window, wait_until,
+    Call, Client, Compositor, Image, KeyAction, PLAYER_PATH, Properties, Service, ServiceBuilder,
+    Session, Song, Tailscaled, Window, wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -687,6 +687,15 @@ const fn choice(row: i32) -> (i32, i32) {
 const fn choice_under(headings: i32, row: i32) -> (i32, i32) {
     let (x, y) = choice(row);
     (x, y + 38 * headings)
+}
+
+fn bar_shown(compositor: &Compositor) {
+    wait_until("the bar", || {
+        compositor
+            .layers()
+            .iter()
+            .any(|layer| layer.namespace == "panel" && layer.height > 0)
+    });
 }
 
 fn close_to(pixel: [u8; 3], color: [u8; 3], tolerance: u8) -> bool {
@@ -3209,7 +3218,7 @@ fn clear_all_closes_the_card_up_to_the_end() {
     });
     let notifier = Notifier::send(&session, false);
     let compositor = session.compositor();
-    wait_until("the bar", || compositor.outputs()[0].usable.y > 0);
+    bar_shown(compositor);
     compositor.click(930, 16);
     let card_bottom = || {
         let image = compositor.screenshot();
@@ -3329,7 +3338,7 @@ fn listed(count: usize, check: impl FnOnce(&Image, i32, i32)) {
         .collect();
     let compositor = session.compositor();
     // Wherever the banners went, the notifications are listed.
-    wait_until("the bar", || compositor.outputs()[0].usable.y > 0);
+    bar_shown(compositor);
     compositor.click(930, 16);
     let x = 760;
     let card_bottom = || {
@@ -3373,7 +3382,7 @@ fn notifications_are_listed_again_once_the_shell_starts_again() {
             .find(|&y| close_to(image.pixel(760, y), MENU_COLOR, 8))
     };
     let open_card = || {
-        wait_until("the bar", || compositor.outputs()[0].usable.y > 0);
+        bar_shown(compositor);
         compositor.click(930, 16);
         wait_until("the card", || card_bottom().is_some());
         compositor.settle();
@@ -3621,7 +3630,7 @@ fn an_app_s_notifications_go_together_until_all_are_asked_for() {
     let _testers: Vec<Notifier> = (0..3).map(|_| Notifier::send(&session, false)).collect();
     let _other = Notifier::send_from(&session, "Other", false);
     let compositor = session.compositor();
-    wait_until("the bar", || compositor.outputs()[0].usable.y > 0);
+    bar_shown(compositor);
     compositor.click(930, 16);
     let card_bottom = || {
         let image = compositor.screenshot();

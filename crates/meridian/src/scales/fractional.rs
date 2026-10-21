@@ -48,6 +48,13 @@ pub fn prefer(states: &SurfaceData, scale: f64) {
     }
 }
 
+/// The scale a surface was last told it is best drawn at.
+pub fn preferred(states: &SurfaceData) -> Option<f64> {
+    let preferred = states.data_map.get::<Preferred>()?;
+    let scale = (*preferred.0.lock().expect("the preferred scale"))?;
+    Some(f64::from(scale) / 120.0)
+}
+
 #[derive(Debug)]
 struct Manager;
 

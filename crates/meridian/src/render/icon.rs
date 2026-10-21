@@ -150,17 +150,7 @@ impl Icons {
     /// lately goes while there is more than the budget.
     pub fn prepare(&self, theme: &str) {
         let kept = &mut *self.0.borrow_mut();
-        if kept.theme != theme {
-            theme.clone_into(&mut kept.theme);
-            kept.loaded.clear();
-            kept.coming.clear();
-            kept.wanted
-                .asked
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .sizes
-                .clear();
-        }
+        kept.follow(theme);
         kept.generation += 1;
         let size = |loaded: &Loaded| {
             loaded.icon.as_ref().map_or(0, |icon| {
@@ -212,6 +202,25 @@ impl Icons {
             })
     }
 
+    /// Whether the first of `names` that `theme` has is drawn `pixels`
+    /// large, or it has none of them; asked for if not.
+    pub fn want(&self, theme: &str, names: &[String], pixels: (u32, u32)) -> bool {
+        let kept = &mut *self.0.borrow_mut();
+        kept.follow(theme);
+        for name in names {
+            match kept.loaded.get(&(name.clone(), pixels)) {
+                Some(Loaded { icon: Some(_), .. }) => return true,
+                Some(Loaded { icon: None, .. }) => {}
+                None => {
+                    kept.ask(name, pixels);
+                    // With no thread to draw it, none comes.
+                    return !kept.drawing;
+                }
+            }
+        }
+        true
+    }
+
     /// Whether icons asked for are still on their way.
     pub fn coming(&self) -> bool {
         !self.0.borrow().coming.is_empty()
@@ -256,6 +265,21 @@ impl Icons {
 }
 
 impl Kept {
+    fn follow(&mut self, theme: &str) {
+        if self.theme == theme {
+            return;
+        }
+        theme.clone_into(&mut self.theme);
+        self.loaded.clear();
+        self.coming.clear();
+        self.wanted
+            .asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .sizes
+            .clear();
+    }
+
     fn ask(&mut self, name: &str, pixels: (u32, u32)) {
         match self.coming.entry(name.to_owned()) {
             Entry::Occupied(coming) if *coming.get() == pixels => return,

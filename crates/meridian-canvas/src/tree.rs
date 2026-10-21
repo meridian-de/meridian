@@ -246,6 +246,10 @@ impl<A> Tree<A> {
         self.nodes.len()
     }
 
+    pub fn nodes(&self) -> impl Iterator<Item = (NodeId, &Node<A>)> {
+        self.nodes.iter().map(|(&id, node)| (id, node))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
