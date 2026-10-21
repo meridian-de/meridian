@@ -16,7 +16,6 @@ use crate::{
     cpu::Encoded,
     gpu::{Called, Commands, Gpu, GpuError, Image, Readable},
     nal::{self, Codec, ParameterSets},
-    record::RATE,
 };
 
 const NO_REFERENCE: u8 = 0xff;
@@ -337,19 +336,24 @@ pub struct VideoEncoder {
 }
 
 impl VideoEncoder {
-    /// An encoder of pictures `picture` large in the best codec the GPU
-    /// encodes.
+    /// An encoder of pictures `picture` large, at most `rate` a second, in
+    /// the best codec the GPU encodes.
     ///
     /// # Errors
     /// When the GPU encodes neither codec at this size.
-    pub fn new(gpu: &Rc<Gpu>, picture: (u32, u32), quality: Quality) -> Result<Self, GpuError> {
+    pub fn new(
+        gpu: &Rc<Gpu>,
+        picture: (u32, u32),
+        quality: Quality,
+        rate: u32,
+    ) -> Result<Self, GpuError> {
         let encoding = gpu.encoding.as_ref().ok_or(GpuError::NoEncoder)?;
         let mut failed = GpuError::NoEncoder;
         for (codec, offered) in [(Codec::H265, encoding.h265), (Codec::H264, encoding.h264)] {
             if !offered {
                 continue;
             }
-            match Self::with_codec(gpu, codec, picture, quality) {
+            match Self::with_codec(gpu, codec, picture, quality, rate) {
                 Ok(encoder) => return Ok(encoder),
                 Err(error) => {
                     tracing::warn!("cannot encode {codec:?} on the GPU: {error}");
@@ -369,6 +373,7 @@ impl VideoEncoder {
         codec: Codec,
         picture: (u32, u32),
         quality: Quality,
+        rate: u32,
     ) -> Result<Self, GpuError> {
         let encoding = gpu.encoding.as_ref().ok_or(GpuError::NoEncoder)?;
         let capabilities = capabilities(gpu, codec)?;
@@ -506,7 +511,7 @@ impl VideoEncoder {
             // SAFETY: the chain is valid for the call.
             unsafe { device.create_query_pool(&info, None) }.called("making the encoder's feedback")
         })?;
-        let level = level(codec, picture, RATE, capabilities.level);
+        let level = level(codec, picture, rate, capabilities.level);
         encoder.parameters = match codec {
             Codec::H265 => encoder.h265_parameters(picture, &capabilities, level)?,
             Codec::H264 => encoder.h264_parameters(picture, &capabilities, level)?,

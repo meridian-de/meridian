@@ -45,6 +45,10 @@ struct Cli {
     area: Option<Area>,
     #[arg(long, value_enum, default_value_t = Quality::Standard)]
     quality: Quality,
+    /// Most frames a second kept; the display's refresh rate keeps every
+    /// frame it shows.
+    #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=240))]
+    rate: u32,
     /// Encode on the CPU even where the GPU could.
     #[arg(long)]
     cpu: bool,
@@ -94,6 +98,7 @@ fn main() -> ExitCode {
         source,
         area: cli.area,
         quality: cli.quality,
+        rate: cli.rate,
         cpu: cli.cpu,
         system_sound: cli.system_sound,
         microphone: cli.microphone,

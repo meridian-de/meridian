@@ -415,6 +415,14 @@ fn frames_are_timed_by_the_refreshes_that_showed_them() {
 }
 
 #[test]
+fn at_the_display_s_own_rate_every_refresh_is_kept() {
+    let changing = Changing::start((960, 640), 144);
+    let durations = changing.durations(&["--output", "HEADLESS-1", "--rate", "144"], 2);
+    let rate = 1000.0 / mean(&durations);
+    assert!((rate - 144.0).abs() < 5.0, "{rate} frames a second");
+}
+
+#[test]
 fn a_recording_stops_at_once_while_the_screen_keeps_changing() {
     // Encoded on the CPU, sixty a second come faster than they are
     // encoded.

@@ -27,8 +27,6 @@ use crate::{
     video::{self, VideoEncoder},
 };
 
-/// Most frames a second.
-pub const RATE: u32 = 60;
 /// A picture decoded on its own comes at least this often, to seek to.
 const KEY_INTERVAL: Duration = Duration::from_secs(2);
 /// After a frame the compositor could not copy, it is asked again after
@@ -62,6 +60,8 @@ pub struct Options {
     pub source: Source,
     pub area: Option<Area>,
     pub quality: Quality,
+    /// Most frames a second kept.
+    pub rate: u32,
     /// Encode on the CPU even where the GPU could.
     pub cpu: bool,
     /// Take in what the default output plays.
@@ -185,7 +185,7 @@ fn told_to_stop() -> bool {
 
 impl Recording {
     fn run(mut self) -> Result<(), RecordError> {
-        let interval = Duration::from_secs(1) / RATE;
+        let interval = Duration::from_secs(1) / self.options.rate;
         let mut next = 0;
         let mut copying = None;
         let mut not_before = Instant::now();
@@ -508,7 +508,7 @@ impl Recording {
             && let Some(largest) = video::largest(gpu)
         {
             let picture = self.picture_for(transform, buffer, largest);
-            match VideoEncoder::new(gpu, picture, self.options.quality) {
+            match VideoEncoder::new(gpu, picture, self.options.quality, self.options.rate) {
                 Ok(encoder) => {
                     tracing::info!("encoding {:?} on the GPU", encoder.codec);
                     return Ok((
@@ -527,7 +527,7 @@ impl Recording {
             }
         }
         let picture = self.picture_for(transform, buffer, cpu::LARGEST);
-        let encoder = Openh264::new(picture, self.options.quality)?;
+        let encoder = Openh264::new(picture, self.options.quality, self.options.rate)?;
         let coded = (
             picture.0.next_multiple_of(16),
             picture.1.next_multiple_of(16),

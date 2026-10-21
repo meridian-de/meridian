@@ -21,7 +21,6 @@ use crate::{
     Quality,
     nal::{self, Codec, ParameterSets},
     place::Place,
-    record::RATE,
 };
 
 /// The largest picture openh264 encodes, either way round.
@@ -82,11 +81,11 @@ impl YUVSource for Picture<'_> {
 }
 
 impl Openh264 {
-    /// An encoder of pictures `size` large, at most `RATE` a second.
+    /// An encoder of pictures `size` large, at most `rate` a second.
     ///
     /// # Errors
     /// When the library is missing or refuses the size.
-    pub fn new(size: (u32, u32), quality: Quality) -> Result<Self, CpuError> {
+    pub fn new(size: (u32, u32), quality: Quality, rate: u32) -> Result<Self, CpuError> {
         // SAFETY: the library is openh264 2.6, whose interface the bindings
         // were made from; Fedora builds it for Cisco to sign, so its hash
         // is none of those the crate knows.
@@ -102,7 +101,7 @@ impl Openh264 {
             .rate_control_mode(RateControlMode::Off)
             .qp(QpRange::new(qp, qp))
             .skip_frames(false)
-            .max_frame_rate(FrameRate::from_hz(RATE as f32))
+            .max_frame_rate(FrameRate::from_hz(rate as f32))
             .complexity(Complexity::Low)
             .intra_frame_period(IntraFramePeriod::from_num_frames(0))
             .num_threads(u16::try_from(threads).unwrap_or(1))
