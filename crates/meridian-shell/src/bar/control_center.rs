@@ -8,6 +8,7 @@
 //! it as it fades in; going back, it shrinks into it as it fades out.
 
 mod controls;
+mod editing;
 mod media;
 mod parts;
 mod sound;
@@ -18,8 +19,8 @@ use adw::prelude::*;
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Keysym, Placed, Sender, Side, Sides, Spring, Timer, View, column, empty, icon, label,
-    overlay, row,
+    Align, Drag, Keysym, Placed, Sender, Side, Sides, Spring, Timer, View, column, empty, icon,
+    label, overlay, row,
     style::{Style, Tier},
     symbol,
 };
@@ -73,6 +74,7 @@ pub(super) enum Page {
     Power,
     Outputs,
     Inputs,
+    Gallery,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +109,17 @@ pub(super) enum Event {
     InputMute,
     Output(String),
     Input(String),
+    Edit,
+    Step(&'static str),
+    Dragged(&'static str, Drag),
+    TakeOff(&'static str),
+    ControlPlaced(&'static str, Placed),
+    GridPlaced(Placed),
+    ResetPlaced(Placed),
+    Reset,
+    Disarm,
+    PressedAt(f32, f32),
+    PutBack(&'static str),
 }
 
 struct Settings {
@@ -156,6 +169,7 @@ pub(super) struct Center {
     key_volume: KeyStep,
     key_brightness: KeyStep,
     osd: Rc<Osd>,
+    editing: editing::Editing,
 }
 
 impl Center {
@@ -255,6 +269,7 @@ impl Center {
             key_volume: KeyStep::default(),
             key_brightness: KeyStep::default(),
             osd: Osd::new(display),
+            editing: editing::Editing::default(),
         }
     }
 
@@ -264,6 +279,7 @@ impl Center {
         self.faded = None;
         self.arrival = None;
         self.held = None;
+        self.editing.end();
     }
 
     fn battery(&self) -> Option<(f64, String)> {
@@ -358,6 +374,17 @@ impl Bars {
             Event::InputMute => self.toggle_mute(true),
             Event::Output(name) => self.choose_device(&name, false),
             Event::Input(name) => self.choose_device(&name, true),
+            Event::Edit => self.edit(),
+            Event::Step(id) => self.step(id),
+            Event::Dragged(id, drag) => self.dragged(id, drag),
+            Event::TakeOff(id) => self.take_off(id),
+            Event::ControlPlaced(id, placed) => self.center.editing.placed(id, placed),
+            Event::GridPlaced(placed) => self.center.editing.grid = Some(placed),
+            Event::ResetPlaced(placed) => self.center.editing.reset = Some(placed),
+            Event::Reset => self.reset_pressed(),
+            Event::Disarm => self.center.editing.armed = None,
+            Event::PressedAt(x, y) => self.pressed_at(x, y),
+            Event::PutBack(id) => self.put_back(id),
         }
     }
 
@@ -489,6 +516,7 @@ impl Bars {
             .part(style, Tier::Card)
             .animate(GLIDE)
             .holds_presses()
+            .on_press_within(|x, y| Message::Center(Event::PressedAt(x, y)))
             .margin(CARD_MARGIN)
             .align(Align::Fill, Align::Start);
         overlay([card])
@@ -534,6 +562,7 @@ impl Bars {
                 parts.extend(self.controls_view(style));
                 column(parts).spacing(SPACING)
             }
+            Page::Gallery => self.gallery_page(style),
             Page::Outputs => self.devices_page(style, false),
             Page::Inputs => self.devices_page(style, true),
             Page::Power => page(
@@ -581,6 +610,7 @@ impl Bars {
             );
         }
         top.push(empty().expand(true, false));
+        top.extend(self.edit_button(style));
         top.push(circle(
             style,
             "emblem-system-symbolic",

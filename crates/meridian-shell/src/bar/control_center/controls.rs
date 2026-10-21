@@ -70,7 +70,7 @@ pub(super) struct Control {
     pub(super) id: &'static str,
     title: &'static str,
     pub(super) icon: &'static str,
-    sizes: &'static [Size],
+    pub(super) sizes: &'static [Size],
     settings_page: Option<&'static str>,
 }
 
@@ -243,19 +243,18 @@ impl Bars {
         }
     }
 
-    fn shown_controls(&self) -> Vec<(&'static Control, Size)> {
-        self.center
-            .layout()
-            .into_iter()
+    pub(super) fn shown_in(&self, layout: &[(String, Size)]) -> Vec<(&'static Control, Size)> {
+        layout
+            .iter()
             .filter_map(|(id, size)| {
-                let control = CONTROLS.iter().find(|control| control.id == id)?;
+                let control = CONTROLS.iter().find(|control| control.id == *id)?;
                 self.control_view_shows(control.id)
-                    .then(|| (control, control.size_for(size)))
+                    .then(|| (control, control.size_for(*size)))
             })
             .collect()
     }
 
-    fn control_view_shows(&self, id: &str) -> bool {
+    pub(super) fn control_view_shows(&self, id: &str) -> bool {
         match id {
             "media" => true,
             "display" => self.display_shows(),
@@ -265,17 +264,19 @@ impl Bars {
     }
 
     pub(super) fn controls_view(&self, style: &Style) -> Option<View<Message>> {
-        let shown = self.shown_controls();
+        let shown = self.shown_in(&self.layout_shown());
+        let pills = self.edit_pills(style);
         if shown.is_empty() {
-            return None;
+            return pills;
         }
         let sizes: Vec<Size> = shown.iter().map(|&(_, size)| size).collect();
-        let mut cells: Vec<View<Message>> = shown
+        let (mut cells, dragged): (Vec<_>, Vec<_>) = shown
             .iter()
             .zip(layout::pack(&sizes))
             .map(|(&(control, size), cell)| {
-                let mut view = self.control_view(style, control, size);
-                if let Some(page) = control.settings_page {
+                let mut view =
+                    self.laid_out(style, control, self.control_view(style, control, size));
+                if let Some(page) = control.settings_page.filter(|_| !self.center.editing.on) {
                     view = view
                         .on_long_press(Message::Center(Event::Held(page)))
                         .on_secondary_press(move |_, _| Message::Center(Event::Held(page)));
@@ -286,24 +287,31 @@ impl Bars {
                 } else {
                     Align::Fill
                 };
-                view.align(across, Align::Fill)
+                let view = view
+                    .align(across, Align::Fill)
                     .cell(
                         whole(cell.column),
                         whole(cell.row),
                         whole(cell.width),
                         whole(cell.height),
                     )
-                    .key(control.id)
+                    .key(control.id);
+                (view, self.dragging(control.id))
             })
-            .collect();
+            .partition(|(_, dragging)| !dragging);
+        // The one dragged over the others.
+        cells.extend(dragged);
+        let mut cells: Vec<View<Message>> = cells.into_iter().map(|(view, _)| view).collect();
         // Every column there, however few controls are, for each to be a
         // quarter of the card.
         cells.extend((0..COLUMNS).map(|column| empty().cell(whole(column), 0, 1, 1)));
-        Some(
-            grid(cells)
-                .grid_spacing(SPACING, SPACING)
-                .grid_homogeneous(true, false),
-        )
+        let grid = grid(cells)
+            .grid_spacing(SPACING, SPACING)
+            .grid_homogeneous(true, false)
+            .on_placed(|placed| Message::Center(Event::GridPlaced(placed)));
+        let mut parts = vec![grid];
+        parts.extend(pills);
+        Some(column(parts))
     }
 
     fn control_view(&self, style: &Style, control: &Control, size: Size) -> View<Message> {
