@@ -46,12 +46,6 @@ impl Backdrop {
         })
     }
 
-    /// Forgets what it drew, for other glass to take it over.
-    pub fn reset(&mut self) {
-        self.damage.reset();
-        self.drawn = false;
-    }
-
     /// Draws what changed of what is `below` the glass, and blurs it again
     /// if anything did.
     pub fn update(

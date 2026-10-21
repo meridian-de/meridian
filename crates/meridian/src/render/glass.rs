@@ -108,12 +108,11 @@ impl Panes {
         needed: Rectangle<i32, Physical>,
         blur: (u32, f32),
     ) -> Option<Backdrop> {
-        let (mut backdrop, _) = self.spare.take_if(|(spare, _)| {
+        let (backdrop, _) = self.spare.take_if(|(spare, _)| {
             (spare.halvings, spare.spread) == blur
                 && spare.area.contains_rect(needed)
                 && pixels(spare.area) <= 2 * pixels(needed)
         })?;
-        backdrop.reset();
         Some(backdrop)
     }
 }

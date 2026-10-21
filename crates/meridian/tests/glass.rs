@@ -5,7 +5,7 @@
 
 mod support;
 
-use meridian::control::WindowInfo;
+use meridian::control::{Switch, WindowInfo};
 use meridian::geometry::Size;
 use wayland_client::protocol::wl_surface::WlSurface;
 
@@ -267,6 +267,31 @@ fn the_blur_follows_what_moves_behind() {
         || behind.session.screenshot().pixel(450, 250)[0] > 0xA0,
         "the glass letting go of the blue that moved away",
     );
+}
+
+#[test]
+fn glass_that_comes_again_shows_what_is_behind_now() {
+    let behind = Behind::start();
+    let (glass, window) = behind.session.open_window(
+        Solid::new("glass", 0)
+            .tint(0)
+            .glass(30)
+            .decorations(Decorations::Client)
+            .size(300, 200),
+    );
+    behind.session.move_window(window.id, 300, 150);
+    behind.session.settle();
+    behind.session.minimize(window.id, Switch::On);
+    behind.session.settle();
+    behind.session.move_window(behind.blue.id, 500, 0);
+    behind.session.minimize(window.id, Switch::Off);
+    behind.session.settle();
+    // The plain background, light gray, shows where blue was.
+    wait_until(
+        || behind.session.screenshot().pixel(450, 250)[0] > 0xA0,
+        "the glass showing what is behind it now",
+    );
+    drop(glass);
 }
 
 #[test]
