@@ -90,6 +90,7 @@ impl Snapshot {
                 area: None,
                 assets,
                 shape: None,
+                stretch: Scale::from(1.0),
             },
         );
         Ok(Self {

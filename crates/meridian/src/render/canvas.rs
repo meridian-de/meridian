@@ -54,6 +54,9 @@ pub struct Painting<'a> {
     pub assets: &'a Assets,
     /// The rounded shape of the window it is drawn in, which it is cut to.
     pub shape: Option<(Rectangle<f64, Physical>, Radii)>,
+    /// How much larger than at its own scale it is drawn, as a window is in
+    /// the overview.
+    pub stretch: Scale<f64>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -235,16 +238,45 @@ pub fn elements(
         return Vec::new();
     };
     canvas.drawn = Some(painting.now);
-    let (width, height) = canvas.tree.size();
-    let surface = spot.physical(Rectangle::from_size(
-        (f64::from(width), f64::from(height)).into(),
-    ));
+    let surface = spot.physical(whole(canvas));
     let Some(bounds) = painting
         .area
         .map_or(Some(surface), |area| area.intersection(surface))
     else {
         return Vec::new();
     };
+    let mut drawn = if painting.stretch == Scale::from(1.0) {
+        built(canvas, renderer, root, spot, painting, (bounds, surface))
+    } else {
+        stretched(canvas, renderer, root, spot, painting)
+    };
+    if let Some(shape) = painting.shape.filter(|(_, radii)| !radii.is_square()) {
+        drawn = cut_to(canvas, renderer, drawn, shape, bounds);
+    }
+    if spot.alpha < 1.0 {
+        canvas.faded_used = Some(painting.now);
+        drawn = faded(canvas, renderer, drawn, spot.alpha, bounds);
+    }
+    drawn.reverse();
+    for element in &mut drawn {
+        *element = element.clone().clipped(surface);
+    }
+    drawn
+}
+
+fn whole(canvas: &Canvas) -> Rectangle<f64, Logical> {
+    let (width, height) = canvas.tree.size();
+    Rectangle::from_size((f64::from(width), f64::from(height)).into())
+}
+
+fn built(
+    canvas: &mut Canvas,
+    renderer: &mut Renderer,
+    root: NodeId,
+    spot: Spot,
+    painting: Painting<'_>,
+    (bounds, surface): (Rectangle<i32, Physical>, Rectangle<i32, Physical>),
+) -> Vec<OutputElement> {
     let mut layers = std::mem::take(&mut canvas.layers);
     let mut shapes = std::mem::take(&mut canvas.shapes);
     let mut building = Building {
@@ -285,18 +317,70 @@ pub fn elements(
     }
     canvas.glass = glass;
     canvas.spinning = spinning;
-    if let Some(shape) = painting.shape.filter(|(_, radii)| !radii.is_square()) {
-        drawn = cut_to(canvas, renderer, drawn, shape, bounds);
-    }
-    if spot.alpha < 1.0 {
-        canvas.faded_used = Some(painting.now);
-        drawn = faded(canvas, renderer, drawn, spot.alpha, bounds);
-    }
-    drawn.reverse();
-    for element in &mut drawn {
-        *element = element.clone().clipped(surface);
-    }
     drawn
+}
+
+fn stretched(
+    canvas: &mut Canvas,
+    renderer: &mut Renderer,
+    root: NodeId,
+    spot: Spot,
+    painting: Painting<'_>,
+) -> Vec<OutputElement> {
+    let stretch = painting.stretch;
+    // Drawn from the picture's own top left, for the picture to stay as it
+    // is while it moves.
+    let own = Spot {
+        origin: Point::default(),
+        scale: Scale::from((spot.scale.x / stretch.x, spot.scale.y / stretch.y)),
+        alpha: 1.0,
+    };
+    let unstretched = Painting {
+        area: None,
+        shape: None,
+        stretch: Scale::from(1.0),
+        ..painting
+    };
+    let all = own.physical(whole(canvas));
+    let drawn = built(canvas, renderer, root, own, unstretched, (all, all));
+    let (mut kept, mut inner): (Vec<_>, Vec<_>) = drawn.into_iter().partition(|element| {
+        element.id == canvas.floor || canvas.glass.iter().any(|pane| pane.id == element.id)
+    });
+    let resize = Resize {
+        times: (stretch.x, stretch.y),
+        by: (spot.origin.x, spot.origin.y),
+        logical: (0.0, 0.0),
+    };
+    let least = stretch.x.min(stretch.y);
+    for pane in &mut canvas.glass {
+        pane.placed.rect = resize.exact(pane.placed.rect);
+        pane.placed.radii = pane.placed.radii.map(|radius| radius * least);
+    }
+    for element in &mut kept {
+        element.geometry = resize.physical(element.geometry);
+    }
+    inner.reverse();
+    let look = Look {
+        clip: None,
+        blur: (0.0, 0.0),
+        brightness: 1.0,
+        saturation: 1.0,
+        shadows: Vec::new(),
+        fade: [0.0; 2],
+        opacity: 1.0,
+    };
+    canvas.stretched_used = Some(painting.now);
+    match canvas.stretched.elements(renderer, inner, &look, all, true) {
+        Ok(mut elements) => {
+            elements.reverse();
+            for element in &mut elements {
+                element.geometry = resize.physical(element.geometry);
+            }
+            kept.extend(elements);
+        }
+        Err(error) => tracing::warn!("cannot draw a canvas stretched as one picture: {error}"),
+    }
+    kept
 }
 
 /// `drawn`, bottom first, faded to `alpha` as one picture, for what
@@ -1274,6 +1358,7 @@ mod tests {
             area: None,
             assets: &Assets::default(),
             shape: None,
+            stretch: Scale::from(1.0),
         };
         let element = cast(scene::Id::new(), shadow, whole, spot, painting).expect("a shadow");
         let texture = renderer::texture(&mut gpu.renderer, "test", SIZE).expect("a texture");

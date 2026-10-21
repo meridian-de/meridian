@@ -462,6 +462,7 @@ impl Gpu {
                 area: None,
                 assets: &self.assets,
                 shape: None,
+                stretch: Scale::from(1.0),
             },
         )
     }

@@ -204,6 +204,10 @@ pub struct Canvas {
     /// and when it last did.
     pub faded: crate::render::canvas::Layer,
     pub faded_used: Option<Instant>,
+    /// All it draws but its glass in one picture at its own scale, while it
+    /// is drawn stretched, and when it last was.
+    pub stretched: crate::render::canvas::Layer,
+    pub stretched_used: Option<Instant>,
     /// When it was last drawn, while it keeps pictures from then.
     pub drawn: Option<Instant>,
 }
@@ -377,6 +381,8 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
                     shaped: Default::default(),
                     faded: crate::render::canvas::Layer::default(),
                     faded_used: None,
+                    stretched: crate::render::canvas::Layer::default(),
+                    stretched_used: None,
                     drawn: None,
                 });
             }
@@ -484,7 +490,7 @@ pub const PICTURES_KEPT_FOR: Duration = Duration::from_secs(10);
 
 impl Canvas {
     fn pictures_until(&self) -> Option<Instant> {
-        [self.drawn, self.faded_used]
+        [self.drawn, self.faded_used, self.stretched_used]
             .into_iter()
             .flatten()
             .map(|used| used + PICTURES_KEPT_FOR)
@@ -505,6 +511,10 @@ impl Canvas {
         if self.drawn.is_none() || gone(self.faded_used) {
             self.faded = crate::render::canvas::Layer::default();
             self.faded_used = None;
+        }
+        if self.drawn.is_none() || gone(self.stretched_used) {
+            self.stretched = crate::render::canvas::Layer::default();
+            self.stretched_used = None;
         }
         self.layers.let_go(now, PICTURES_KEPT_FOR);
     }
@@ -963,6 +973,7 @@ impl State {
             area: Some(Rectangle::from_size(size)),
             assets: &gpu.assets,
             shape: None,
+            stretch: Scale::from(1.0),
         };
         let renderer = &mut gpu.renderer;
         let elements = surface

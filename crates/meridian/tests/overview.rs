@@ -2444,6 +2444,95 @@ fn the_layers_under_the_windows_shrink_with_the_card_as_it_opens() {
 }
 
 #[test]
+fn a_canvas_shrinking_with_the_card_is_drawn_at_its_own_size_and_not_again() {
+    use meridian_canvas::{Edit, Group, Icon, NodeData, NodeId, Rect};
+    let folder = tempfile::tempdir().unwrap();
+    let log = folder.path().join("pacing");
+    let session = Session::configured(|config| {
+        config.pacing_log = Some(log.clone());
+        config.desktop.workspaces = WorkspaceCount::Fixed(1);
+        config.desktop.animations = Animations {
+            enabled: true,
+            speed: 0.3,
+            ..Animations::default()
+        };
+    });
+    let (width, height) = session.size;
+    let id = |n| NodeId(std::num::NonZeroU32::new(n).unwrap());
+    let mut painted = support::canvas::Painted::on(
+        session.connect(),
+        (width.cast_unsigned(), height.cast_unsigned()),
+        Layer::Bottom,
+    );
+    painted.edit(&[
+        Edit::Size {
+            width: width.cast_unsigned(),
+            height: height.cast_unsigned(),
+        },
+        Edit::Node {
+            id: id(1),
+            node: NodeData::Group(Group::default()),
+        },
+        Edit::Node {
+            id: id(2),
+            node: NodeData::Icon(Icon {
+                rect: Rect {
+                    x: 40.0,
+                    y: 40.0,
+                    width: 64.0,
+                    height: 64.0,
+                },
+                names: vec!["folder-documents".to_owned()],
+                palette: [[1.0; 4]; 4],
+            }),
+        },
+        Edit::Children {
+            group: id(1),
+            children: vec![id(2)],
+        },
+        Edit::Root(Some(id(1))),
+    ]);
+    let taken = || {
+        std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .filter(|line| line.starts_with("taken ") && !line.contains(" icons=0 "))
+            .count()
+    };
+    wait_until(|| taken() > 0, "the icon taken up");
+    session.settle();
+    let before = taken();
+    let overview = Overview {
+        session,
+        _clients: Vec::new(),
+        windows: Vec::new(),
+    };
+    overview.open();
+    wait_until(
+        || {
+            let shot = overview.session.screenshot();
+            let (left, _, right, _) = card_of(&shot);
+            right - left < width * 9 / 10
+        },
+        "the card shrunk",
+    );
+    overview.session.settle();
+    assert_eq!(taken(), before, "the icon taken up again at another size");
+    let shot = overview.session.screenshot();
+    let (left, top, right, _) = card_of(&shot);
+    let scale = f64::from(right - left) / f64::from(width);
+    let inside = |at: f64, from: i32| from + (at * scale).round() as i32;
+    let shows = |x: f64, y: f64| {
+        !close_to(
+            shot.pixel(inside(x, left), inside(y, top)),
+            support::BACKGROUND,
+        )
+    };
+    assert!(shows(72.0, 72.0), "the icon not in the card where it is");
+    assert!(!shows(36.0, 72.0) && !shows(108.0, 72.0), "the icon larger");
+}
+
+#[test]
 fn the_pointer_moved_off_the_card_it_rides_with_stays_where_it_is_put() {
     let overview = with_blue_next_door(|config| {
         config.desktop.animations = Animations {

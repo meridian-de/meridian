@@ -747,6 +747,7 @@ impl<'a> Painter<'a> {
             area: self.place.area,
             assets: self.assets,
             shape,
+            stretch,
         };
         scene::surface_elements(self.renderer, surface, at, scale, alpha, painting)
     }

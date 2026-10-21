@@ -83,6 +83,15 @@ impl Painted {
     /// A layer surface on top of everything, `size` large, at the output's
     /// top left, configured and ready to be drawn.
     pub fn at_top_left(stream: std::os::unix::net::UnixStream, size: (u32, u32)) -> Self {
+        Self::on(stream, size, zwlr_layer_shell_v1::Layer::Overlay)
+    }
+
+    /// The same on `layer`.
+    pub fn on(
+        stream: std::os::unix::net::UnixStream,
+        size: (u32, u32),
+        layer: zwlr_layer_shell_v1::Layer,
+    ) -> Self {
         let connection = Connection::from_socket(stream).expect("a connection");
         let (globals, queue) = registry_queue_init::<Told>(&connection).expect("the registry");
         let handle = queue.handle();
@@ -94,14 +103,8 @@ impl Painted {
         let shm: WlShm = globals.bind(&handle, 1..=1, ()).expect("wl_shm");
         let output: WlOutput = globals.bind(&handle, 1..=4, ()).expect("an output");
         let surface = compositor.create_surface(&handle, ());
-        let layer = shell.get_layer_surface(
-            &surface,
-            None,
-            zwlr_layer_shell_v1::Layer::Overlay,
-            "canvas".to_owned(),
-            &handle,
-            (),
-        );
+        let layer =
+            shell.get_layer_surface(&surface, None, layer, "canvas".to_owned(), &handle, ());
         layer.set_size(size.0, size.1);
         layer.set_anchor(Anchor::Top | Anchor::Left);
         let canvas = manager.get_canvas(&surface, &handle, ());
