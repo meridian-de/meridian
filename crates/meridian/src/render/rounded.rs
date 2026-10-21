@@ -178,9 +178,10 @@ fn to_shape<T: Image>(
 }
 
 /// A client surface's element cut to a rounded `shape`, in output pixels,
-/// its colors converted as `conversion` says. Unless it is drawn `in_place`,
-/// where its client put it, what the client says is opaque no longer lines
-/// up with it; and what the corners cut away is not opaque either.
+/// its colors converted as `conversion` says: what the corners cut away is
+/// not opaque. Unless it is drawn `in_place`, where its client put it, the
+/// shape need not lie on whole pixels, and the corners take in every pixel
+/// they may reach into.
 pub fn rounded_surface(
     mut element: OutputElement,
     shape: Rectangle<f64, Physical>,
@@ -188,10 +189,25 @@ pub fn rounded_surface(
     in_place: bool,
     conversion: Option<Conversion>,
 ) -> OutputElement {
-    if !in_place {
-        element.opaque.clear();
-    } else if !radii.is_square() {
-        let corners = radii.corners(shape.to_i32_round());
+    if !radii.is_square() {
+        let corners = if in_place {
+            radii.corners(shape.to_i32_round())
+        } else {
+            let (left, top) = (shape.loc.x.floor(), shape.loc.y.floor());
+            let right = (shape.loc.x + shape.size.w).ceil();
+            let bottom = (shape.loc.y + shape.size.h).ceil();
+            let grown = |radius: f64| if radius > 0.0 { radius + 1.0 } else { 0.0 };
+            Radii {
+                top_left: grown(radii.top_left),
+                top_right: grown(radii.top_right),
+                bottom_right: grown(radii.bottom_right),
+                bottom_left: grown(radii.bottom_left),
+            }
+            .corners(Rectangle::new(
+                (left as i32, top as i32).into(),
+                ((right - left) as i32, (bottom - top) as i32).into(),
+            ))
+        };
         element.opaque =
             Rectangle::subtract_rects_many(std::mem::take(&mut element.opaque), corners);
     }
@@ -401,5 +417,21 @@ mod tests {
                 Rectangle::new((0, 65).into(), (15, 15).into()),
             ]
         );
+    }
+
+    #[test]
+    fn a_surface_moved_is_opaque_but_where_its_corners_may_reach() {
+        let geometry = Rectangle::from_size((100, 80).into());
+        let mut element = OutputElement::new(Id::new(), geometry, Draw::Solid([1.0; 4]));
+        element.opaque = vec![geometry];
+        let shape = Rectangle::new((0.5, 0.5).into(), (99.0, 79.0).into());
+        let element = rounded_surface(element, shape, Radii::all(10.0), false, None);
+        let area: i32 = element
+            .opaque
+            .iter()
+            .map(|rect| rect.size.w * rect.size.h)
+            .sum();
+        assert_eq!(area, 100 * 80 - 4 * 11 * 11);
+        assert!(!element.opaque.iter().any(|rect| rect.contains((10, 10))));
     }
 }

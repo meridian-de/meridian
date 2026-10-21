@@ -2444,6 +2444,71 @@ fn the_layers_under_the_windows_shrink_with_the_card_as_it_opens() {
 }
 
 #[test]
+fn a_toolkit_window_spread_stays_round_at_its_corners() {
+    use meridian_canvas::{Edit, Group, NodeData, NodeId, Rect, Rectangle};
+    let session = Session::configured(|config| {
+        config.desktop.workspaces = WorkspaceCount::Fixed(1);
+        config.desktop.animations.enabled = false;
+    });
+    let id = |n| NodeId(std::num::NonZeroU32::new(n).unwrap());
+    let mut painted = support::canvas::Painted::window(session.connect(), "toolkit", 24);
+    painted.edit(&[
+        Edit::Size {
+            width: 600,
+            height: 400,
+        },
+        Edit::Node {
+            id: id(1),
+            node: NodeData::Group(Group::default()),
+        },
+        Edit::Node {
+            id: id(2),
+            node: NodeData::Rectangle(Rectangle {
+                rect: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 600.0,
+                    height: 400.0,
+                },
+                radii: [0.0; 4],
+                color: [1.0, 0.0, 0.0, 1.0],
+                bottom: None,
+                border: None,
+            }),
+        },
+        Edit::Children {
+            group: id(1),
+            children: vec![id(2)],
+        },
+        Edit::Root(Some(id(1))),
+    ]);
+    let window = session.wait_window("toolkit");
+    // Focused, and so selected, it would be drawn lifted off its place.
+    let (other, _) = session.open_window(Solid::new("other", 0x30_60C0).size(300, 200));
+    let overview = Overview {
+        session,
+        _clients: vec![other],
+        windows: Vec::new(),
+    };
+    overview.open();
+    let place = overview.place(window.id);
+    assert!(place.width < 600, "not spread smaller: {place:?}");
+    let shot = overview.session.screenshot();
+    let red = |x: i32, y: i32| shot.pixel(x, y) == [0xFF, 0, 0];
+    let (right, bottom) = (place.x + place.width - 1, place.y + place.height - 1);
+    assert!(red(place.x + place.width / 2, place.y + place.height / 2));
+    assert!(red(place.x + place.width / 2, place.y + 1), "its top edge");
+    for (x, y) in [
+        (place.x, place.y),
+        (right, place.y),
+        (place.x, bottom),
+        (right, bottom),
+    ] {
+        assert!(!red(x, y), "square at ({x}, {y})");
+    }
+}
+
+#[test]
 fn a_canvas_shrinking_with_the_card_is_drawn_at_its_own_size_and_not_again() {
     use meridian_canvas::{Edit, Group, Icon, NodeData, NodeId, Rect};
     let folder = tempfile::tempdir().unwrap();

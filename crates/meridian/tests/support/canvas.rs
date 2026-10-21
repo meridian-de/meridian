@@ -24,6 +24,7 @@ use wayland_client::{
 use wayland_protocols::wp::alpha_modifier::v1::client::{
     wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1, wp_alpha_modifier_v1::WpAlphaModifierV1,
 };
+use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
     zwlr_layer_surface_v1::{self, Anchor, ZwlrLayerSurfaceV1},
@@ -75,8 +76,13 @@ pub struct Painted {
     canvas: MeridianCanvasV1,
     manager: MeridianCanvasManagerV1,
     shm: WlShm,
-    layer: ZwlrLayerSurfaceV1,
+    role: Role,
     output: WlOutput,
+}
+
+enum Role {
+    Layer(ZwlrLayerSurfaceV1),
+    Window(xdg_surface::XdgSurface, xdg_toplevel::XdgToplevel),
 }
 
 impl Painted {
@@ -92,21 +98,46 @@ impl Painted {
         size: (u32, u32),
         layer: zwlr_layer_shell_v1::Layer,
     ) -> Self {
+        Self::shown(stream, |globals, handle, surface| {
+            let shell: ZwlrLayerShellV1 = globals.bind(handle, 1..=4, ()).expect("layer shell");
+            let layer =
+                shell.get_layer_surface(surface, None, layer, "canvas".to_owned(), handle, ());
+            layer.set_size(size.0, size.1);
+            layer.set_anchor(Anchor::Top | Anchor::Left);
+            Role::Layer(layer)
+        })
+    }
+
+    /// A window of `app_id`, its canvas as round at its corners as
+    /// `radius` says, as the toolkit's windows are.
+    pub fn window(stream: std::os::unix::net::UnixStream, app_id: &str, radius: u32) -> Self {
+        let painted = Self::shown(stream, |globals, handle, surface| {
+            let wm_base: xdg_wm_base::XdgWmBase =
+                globals.bind(handle, 1..=6, ()).expect("xdg_wm_base");
+            let xdg = wm_base.get_xdg_surface(surface, handle, ());
+            let toplevel = xdg.get_toplevel(handle, ());
+            toplevel.set_app_id(app_id.to_owned());
+            Role::Window(xdg, toplevel)
+        });
+        painted.canvas.round(radius);
+        painted
+    }
+
+    fn shown(
+        stream: std::os::unix::net::UnixStream,
+        role: impl FnOnce(&GlobalList, &QueueHandle<Told>, &WlSurface) -> Role,
+    ) -> Self {
         let connection = Connection::from_socket(stream).expect("a connection");
         let (globals, queue) = registry_queue_init::<Told>(&connection).expect("the registry");
         let handle = queue.handle();
         let compositor: WlCompositor = globals.bind(&handle, 4..=6, ()).expect("wl_compositor");
-        let shell: ZwlrLayerShellV1 = globals.bind(&handle, 1..=4, ()).expect("layer shell");
         let manager: MeridianCanvasManagerV1 = globals
-            .bind(&handle, 1..=2, ())
+            .bind(&handle, 1..=3, ())
             .expect("meridian_canvas_manager_v1");
         let shm: WlShm = globals.bind(&handle, 1..=1, ()).expect("wl_shm");
         let output: WlOutput = globals.bind(&handle, 1..=4, ()).expect("an output");
         let surface = compositor.create_surface(&handle, ());
-        let layer =
-            shell.get_layer_surface(&surface, None, layer, "canvas".to_owned(), &handle, ());
-        layer.set_size(size.0, size.1);
-        layer.set_anchor(Anchor::Top | Anchor::Left);
+        let role = role(&globals, &handle, &surface);
         let canvas = manager.get_canvas(&surface, &handle, ());
         surface.commit();
         let mut painted = Self {
@@ -118,14 +149,17 @@ impl Painted {
             canvas,
             manager,
             shm,
-            layer,
+            role,
             output,
         };
         while painted.told.configured.is_none() {
             painted.roundtrip();
         }
         let serial = painted.told.configured.expect("configured");
-        painted.layer.ack_configure(serial);
+        match &painted.role {
+            Role::Layer(layer) => layer.ack_configure(serial),
+            Role::Window(xdg, _) => xdg.ack_configure(serial),
+        }
         painted
     }
 
@@ -261,7 +295,10 @@ impl Painted {
     /// Moves the surface `left` and `top` from the top left corner, off
     /// the output where they are below 0.
     pub fn moved(&mut self, left: i32, top: i32) {
-        self.layer.set_margin(top, 0, 0, left);
+        let Role::Layer(layer) = &self.role else {
+            panic!("only a layer surface is moved");
+        };
+        layer.set_margin(top, 0, 0, left);
         self.surface.commit();
         self.roundtrip();
     }
@@ -284,7 +321,13 @@ impl Painted {
     /// Takes the surface away, its layer and canvas first, the client
     /// staying connected.
     pub fn destroy_surface(&mut self) {
-        self.layer.destroy();
+        match &self.role {
+            Role::Layer(layer) => layer.destroy(),
+            Role::Window(xdg, toplevel) => {
+                toplevel.destroy();
+                xdg.destroy();
+            }
+        }
         self.canvas.destroy();
         self.surface.destroy();
         self.roundtrip();
@@ -348,6 +391,41 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for Told {
         _: &QueueHandle<Self>,
     ) {
         if let zwlr_layer_surface_v1::Event::Configure { serial, .. } = event {
+            told.configured = Some(serial);
+        }
+    }
+}
+
+impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Told {
+    fn event(
+        _: &mut Self,
+        wm_base: &xdg_wm_base::XdgWmBase,
+        event: xdg_wm_base::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            wm_base.pong(serial);
+        }
+    }
+}
+
+impl Dispatch<xdg_surface::XdgSurface, ()> for Told {
+    fn event(
+        told: &mut Self,
+        xdg: &xdg_surface::XdgSurface,
+        event: xdg_surface::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            // Configured again later, as a window is, it takes what it is
+            // told at once.
+            if told.configured.is_some() {
+                xdg.ack_configure(serial);
+            }
             told.configured = Some(serial);
         }
     }
@@ -441,6 +519,7 @@ quiet!(
     WlBuffer,
     WlOutput,
     ZwlrLayerShellV1,
+    xdg_toplevel::XdgToplevel,
     MeridianCanvasManagerV1,
     WpAlphaModifierV1,
     WpAlphaModifierSurfaceV1

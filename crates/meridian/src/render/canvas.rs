@@ -245,15 +245,19 @@ pub fn elements(
     else {
         return Vec::new();
     };
-    let mut drawn = if painting.stretch == Scale::from(1.0) {
-        built(canvas, renderer, root, spot, painting, (bounds, surface))
-    } else {
+    let stretching = painting.stretch != Scale::from(1.0);
+    let mut drawn = if stretching {
         stretched(canvas, renderer, root, spot, painting)
+    } else {
+        built(canvas, renderer, root, spot, painting, (bounds, surface))
     };
-    if let Some(shape) = painting.shape.filter(|(_, radii)| !radii.is_square()) {
+    // One picture stretched, it is cut as a buffer is, not drawn again.
+    if let Some(shape) = painting.shape.filter(|(_, radii)| !radii.is_square())
+        && !stretching
+    {
         drawn = cut_to(canvas, renderer, drawn, shape, bounds);
     }
-    if spot.alpha < 1.0 {
+    if spot.alpha < 1.0 && !stretching {
         canvas.faded_used = Some(painting.now);
         drawn = faded(canvas, renderer, drawn, spot.alpha, bounds);
     }
@@ -358,7 +362,18 @@ fn stretched(
     }
     for element in &mut kept {
         element.geometry = resize.physical(element.geometry);
+        element.alpha *= spot.alpha;
+        if spot.alpha < 1.0 {
+            element.opaque.clear();
+        }
     }
+    let margin = crate::scene::texel_margin((stretch.x, stretch.y));
+    let opaque: Vec<_> = inner
+        .iter()
+        .flat_map(|element| element.opaque.iter())
+        .filter(|_| spot.alpha >= 1.0)
+        .filter_map(|&rect| crate::scene::opaque_within(resize.exact(rect.to_f64()), margin))
+        .collect();
     inner.reverse();
     let look = Look {
         clip: None,
@@ -375,6 +390,11 @@ fn stretched(
             elements.reverse();
             for element in &mut elements {
                 element.geometry = resize.physical(element.geometry);
+                element.alpha *= spot.alpha;
+                element.opaque = opaque
+                    .iter()
+                    .filter_map(|rect| rect.intersection(element.geometry))
+                    .collect();
             }
             kept.extend(elements);
         }

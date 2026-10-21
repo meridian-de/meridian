@@ -358,6 +358,37 @@ impl<T: Image> Element<T> {
     }
 }
 
+/// The whole pixels within `rect`, at least `margin` in from its sides
+/// across and down: where what is opaque over `rect` is, wherever on a pixel
+/// its edges fall.
+pub fn opaque_within(
+    rect: Rectangle<f64, Physical>,
+    margin: (f64, f64),
+) -> Option<Rectangle<i32, Physical>> {
+    let (left, top) = (
+        (rect.loc.x + margin.0).ceil(),
+        (rect.loc.y + margin.1).ceil(),
+    );
+    let right = (rect.loc.x + rect.size.w - margin.0).floor();
+    let bottom = (rect.loc.y + rect.size.h - margin.1).floor();
+    (right > left && bottom > top).then(|| {
+        Rectangle::new(
+            (left as i32, top as i32).into(),
+            ((right - left) as i32, (bottom - top) as i32).into(),
+        )
+    })
+}
+
+/// How far in from the edges of what is opaque a picture drawn `stretch`
+/// times as large as its texels may not be, as the linear filter mixes each
+/// texel with those beside it: half a texel, less half a pixel.
+pub fn texel_margin(stretch: (f64, f64)) -> (f64, f64) {
+    (
+        ((stretch.0 - 1.0) / 2.0).max(0.0),
+        ((stretch.1 - 1.0) / 2.0).max(0.0),
+    )
+}
+
 /// Where a rectangle of a texture's pixels lands in output pixels, drawn
 /// over `geometry`: through the inverse of the very matrix the texture is
 /// sampled with, so damage and drawing cannot disagree; grown by a texel
@@ -474,5 +505,17 @@ pub(crate) mod tests {
             buffer_to_output(&sampled, rect(5, 5, 100, 50), changed),
             Some(rect(15, 15, 10, 10))
         );
+    }
+
+    #[test]
+    fn only_whole_pixels_are_opaque_and_none_a_texel_stretched_mixes_in() {
+        let exact = Rectangle::new(Point::from((10.4, 20.6)), Size::from((50.2, 30.0)));
+        assert_eq!(opaque_within(exact, (0.0, 0.0)), Some(rect(11, 21, 49, 29)));
+        assert_eq!(texel_margin((0.5, 1.0)), (0.0, 0.0));
+        assert_eq!(
+            opaque_within(exact, texel_margin((3.0, 1.0))),
+            Some(rect(12, 21, 47, 29))
+        );
+        assert_eq!(opaque_within(exact, (30.0, 0.0)), None);
     }
 }

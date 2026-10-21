@@ -788,17 +788,21 @@ fn element_of(
     let mut element = Element::new(state.id, geometry, draw);
     element.alpha = alpha;
     if alpha >= 1.0 {
+        let margin = match &element.draw {
+            Draw::Texture(sampled) => {
+                let texels = state.transform.transform_size(sampled.src.size);
+                let shown = view.dst.to_f64().to_physical(scale);
+                super::texel_margin((shown.w / texels.w, shown.h / texels.h))
+            }
+            _ => (0.0, 0.0),
+        };
         element.opaque = state
             .opaque
             .iter()
-            .map(|rect| {
-                let loc = rect.loc.to_f64().to_physical(scale) + location;
-                let end = (rect.loc + rect.size.to_point())
-                    .to_f64()
-                    .to_physical(scale)
-                    + location;
-                let (loc, end) = (loc.to_i32_round(), end.to_i32_round());
-                Rectangle::new(loc, (end - loc).to_size())
+            .filter_map(|rect| {
+                let rect = rect.to_f64();
+                let loc = rect.loc.to_physical(scale) + location;
+                super::opaque_within(Rectangle::new(loc, rect.size.to_physical(scale)), margin)
             })
             .filter_map(|rect| rect.intersection(geometry))
             .collect();
