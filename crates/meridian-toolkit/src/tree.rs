@@ -262,6 +262,7 @@ pub(crate) struct Sent {
     pub(crate) wave: Option<Wave>,
     pub(crate) slide: Option<Slide>,
     pub(crate) arrival: Option<Key>,
+    pub(crate) sunk: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

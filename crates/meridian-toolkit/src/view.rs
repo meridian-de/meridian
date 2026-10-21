@@ -213,6 +213,7 @@ pub(crate) struct Look {
     pub(crate) clip: bool,
     pub(crate) filter: Option<Filter>,
     pub(crate) pressed_filter: Option<Filter>,
+    pub(crate) sinks: bool,
     pub(crate) offset: Point,
     pub(crate) scale: f32,
     pub(crate) spring: Option<Spring>,
@@ -244,6 +245,7 @@ impl Default for Look {
             clip: false,
             filter: None,
             pressed_filter: None,
+            sinks: false,
             offset: Point::default(),
             scale: 1.0,
             spring: None,
@@ -1664,6 +1666,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn filter(mut self, filter: Filter) -> Self {
         self.look.filter = Some(filter);
+        self
+    }
+
+    /// Draws it a little smaller while it is pressed, shrinking and
+    /// growing back on [`Spring::QUICK`], as a control with room around it
+    /// does: a tile or a round button.
+    #[must_use]
+    pub fn sinks(mut self) -> Self {
+        self.look.sinks = true;
         self
     }
 

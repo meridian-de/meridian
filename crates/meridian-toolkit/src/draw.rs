@@ -78,7 +78,12 @@ fn curve(spring: Spring) -> Curve {
 
 fn group_of<M>(node: &Node<M>, whole: Rect) -> NodeData {
     let look = &node.look;
-    let (translation, scale) = posed(look, node.place, 1.0);
+    let sunk = if look.sinks && node.touched.pressed {
+        SUNK
+    } else {
+        1.0
+    };
+    let (translation, scale) = posed(look, node.place, sunk);
     let opacity = if node.handlers.insensitive {
         look.opacity * INSENSITIVE
     } else {
@@ -132,6 +137,9 @@ type Slot = Option<(NodeId, NodeData)>;
 const CARET: f32 = 1.0;
 
 const DIMMED: f32 = 0.55;
+
+const SUNK: f32 = 0.95;
+const SUNK_CHANNELS: [Channel; 2] = [Channel::Translation, Channel::Scale];
 
 const INSENSITIVE: f32 = 0.5;
 
@@ -436,7 +444,20 @@ impl Drawing<'_> {
             .as_ref()
             .and_then(|(_, sent)| sent.channel(Channel::Translation))
             != translation;
-        let group = self.send_moving(&mut node.sent.group, group, spring);
+        // Only sinking and coming back up glide, not moving elsewhere.
+        let sunk = look.sinks && node.touched.pressed;
+        let sinking = spring.is_none() && drawn && node.sent.sunk != sunk;
+        node.sent.sunk = sunk;
+        let group = if sinking {
+            self.send_gliding(
+                &mut node.sent.group,
+                group,
+                Some(Spring::QUICK),
+                &SUNK_CHANNELS,
+            )
+        } else {
+            self.send_moving(&mut node.sent.group, group, spring)
+        };
         if let Some(target) = translation {
             self.go_on(node, target, moved);
         }
@@ -1008,8 +1029,8 @@ mod tests {
         entry::Secret,
         tree::{Node, Place, Shown},
         view::{
-            Align, BoxShadow, Fill, Glass, Paint, Segment, Trace, View, column, empty, entry, icon,
-            label, marquee, path, picture, row, secret_entry, spinner, stack,
+            Align, BoxShadow, Fill, Glass, Paint, Segment, Sides, Trace, View, column, empty,
+            entry, icon, label, marquee, overlay, path, picture, row, secret_entry, spinner, stack,
         },
     };
 
@@ -1573,6 +1594,44 @@ mod tests {
         canvas.root.touched.pressed = true;
         let edits = canvas.draw(Some(empty().least(10.0, 10.0).pressed_filter(darker)));
         assert_eq!(filter(&canvas, &edits), Some(Some(darker)));
+    }
+
+    #[test]
+    fn a_view_that_sinks_glides_smaller_while_pressed_and_moves_elsewhere_at_once() {
+        let button = |x: f32| {
+            overlay([empty()
+                .least(20.0, 20.0)
+                .sinks()
+                .margin(Sides {
+                    left: x,
+                    ..Sides::default()
+                })
+                .align(Align::Start, Align::Start)])
+        };
+        let mut canvas = Canvas::new(button(0.0));
+        canvas.draw(None);
+        canvas.root.children[0].touched.pressed = true;
+        let edits = canvas.draw(Some(button(0.0)));
+        let sunk = animations(&edits);
+        assert!(
+            sunk.iter().any(|animation| animation.channel == Channel::Scale
+                && animation.target[0] == 0.95),
+            "{edits:?}"
+        );
+        // A tenth of the width shrunk away, half of it on each side.
+        assert!(
+            sunk.iter()
+                .any(|animation| animation.channel == Channel::Translation
+                    && (animation.target[0] - 0.5).abs() < 1e-4),
+            "{edits:?}"
+        );
+        canvas.root.children[0].touched.pressed = false;
+        assert!(
+            !animations(&canvas.draw(Some(button(0.0)))).is_empty(),
+            "back up"
+        );
+        let edits = canvas.draw(Some(button(30.0)));
+        assert_eq!(animations(&edits), [], "moved at once");
     }
 
     #[test]
