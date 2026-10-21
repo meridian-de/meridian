@@ -582,13 +582,21 @@ fn outputs_are_listed_and_a_surface_goes_on_the_one_named() {
     context
         .with_thread_default(|| {
             let display = Display::from_socket(compositor.connect()).unwrap();
-            let mut listed = display.outputs();
+            let mut listed: Vec<Output> = display
+                .outputs()
+                .into_iter()
+                .map(|output| Output {
+                    description: String::new(),
+                    ..output
+                })
+                .collect();
             listed.sort_by(|one, other| one.name.cmp(&other.name));
             let mut expected: Vec<Output> = compositor
                 .outputs()
                 .into_iter()
                 .map(|output| Output {
                     name: output.name,
+                    description: String::new(),
                     x: output.x,
                     y: output.y,
                     width: output.width,

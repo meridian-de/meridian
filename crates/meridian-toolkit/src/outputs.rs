@@ -25,6 +25,8 @@ pub(crate) const VERSIONS: std::ops::RangeInclusive<u32> = 4..=4;
 pub struct Output {
     /// Its connector's, as `eDP-1`.
     pub name: String,
+    /// What it is, as the display tells, or nothing.
+    pub description: String,
     pub x: i32,
     pub y: i32,
     pub width: i32,
@@ -37,6 +39,7 @@ pub struct Output {
 #[derive(Debug, Default)]
 pub(crate) struct Told {
     name: Option<String>,
+    description: String,
     position: (i32, i32),
     size: Option<(i32, i32)>,
     pub(crate) current: Option<Output>,
@@ -147,6 +150,7 @@ impl Dispatch<WlOutput, Mutex<Told>> for Heard {
         let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
         match event {
             wl_output::Event::Name { name } => told.name = Some(name),
+            wl_output::Event::Description { description } => told.description = description,
             wl_output::Event::Done => {
                 let (Some(name), Some((width, height))) = (told.name.clone(), told.size) else {
                     return;
@@ -154,6 +158,7 @@ impl Dispatch<WlOutput, Mutex<Told>> for Heard {
                 let (x, y) = told.position;
                 let now = Some(Output {
                     name,
+                    description: told.description.clone(),
                     x,
                     y,
                     width,
