@@ -144,12 +144,12 @@ impl Bars {
             |content: View<Message>, sides: f32| self.button(style, on_glass, spot, content, sides);
         let symbol = |name: &str| icon(name, ICON);
         let shown = match placement.kind() {
-            "search" => {
-                button(symbol("system-search-symbolic"), ICON_SIDES).tooltip(gettext("Search"))
-            }
-            "clipboard" => {
-                button(symbol("edit-paste-symbolic"), PROGRAM_SIDES).tooltip(gettext("Clipboard"))
-            }
+            "search" => button(symbol("system-search-symbolic"), ICON_SIDES)
+                .opens_menu()
+                .tooltip(gettext("Search")),
+            "clipboard" => button(symbol("edit-paste-symbolic"), PROGRAM_SIDES)
+                .opens_menu()
+                .tooltip(gettext("Clipboard")),
             "workspaces" => {
                 if !self.shell.wayland.has_workspaces() {
                     return None;
