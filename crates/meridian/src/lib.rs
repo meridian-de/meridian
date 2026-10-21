@@ -54,6 +54,7 @@ mod picking;
 mod picture_in_picture;
 mod pointer;
 mod presentation;
+mod pressure;
 mod priority;
 mod protocols;
 mod realtime;

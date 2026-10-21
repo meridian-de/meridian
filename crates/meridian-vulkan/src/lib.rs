@@ -6,6 +6,7 @@ mod commands;
 mod device;
 mod format;
 mod frame;
+mod heap;
 mod image;
 mod pipeline;
 mod pixels;

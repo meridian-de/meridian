@@ -17,6 +17,7 @@ use crate::{
     Access, Called, Commands, Device, Dmabuf, FOURCCS, Format, Host, Image, Imported, Mapped, Pass,
     Pixels, Row, Semaphore, Shader, Timeline, Views, VulkanError, color_range, export_sync_file,
     format_of,
+    heap::Heap,
     image::{Released, Spares, features_for, makes},
     import_sync_file, importable, modifiers,
     pipeline::{Pipelines, Standard},
@@ -599,7 +600,7 @@ pub struct Renderer {
     gpu_time: Duration,
     timing_passes: bool,
     passes: Vec<(Pass, Duration)>,
-    spares: Arc<Spares<Image>>,
+    heap: Arc<Heap>,
     staging: Arc<Spares<Mapped>>,
     released: Arc<Released>,
     timeline: Arc<Timeline>,
@@ -632,7 +633,7 @@ impl Renderer {
             gpu_time: Duration::ZERO,
             timing_passes: false,
             passes: Vec::new(),
-            spares: Arc::default(),
+            heap: Arc::new(Heap::new(device)),
             staging: Arc::default(),
             released: Arc::default(),
             timeline: Timeline::new(device)?,
@@ -731,11 +732,7 @@ impl Renderer {
             | vk::ImageUsageFlags::COLOR_ATTACHMENT
             | vk::ImageUsageFlags::TRANSFER_SRC
             | vk::ImageUsageFlags::TRANSFER_DST;
-        let mut image = match self.spares.take(|image| image.fits(fourcc, size, usage)) {
-            Some(image) => image,
-            None => Image::new(&self.device, fourcc, size, usage)?,
-        };
-        image.spares = Some(Arc::clone(&self.spares));
+        let image = Image::new(&self.device, fourcc, size, usage, &self.heap)?;
         Ok(Texture(Arc::new(TextureInner {
             storage: Storage::Own(image),
             y_inverted: false,
@@ -840,7 +837,13 @@ impl Renderer {
         if !staged.whole {
             return Err(VulkanError::Misuse("a texture made of part of an image"));
         }
-        let image = Image::new(&self.device, staged.fourcc, staged.size, MEMORY_USAGE)?;
+        let image = Image::new(
+            &self.device,
+            staged.fourcc,
+            staged.size,
+            MEMORY_USAGE,
+            &self.heap,
+        )?;
         let texture = Texture(Arc::new(TextureInner {
             storage: Storage::Own(image),
             y_inverted,
@@ -1304,6 +1307,7 @@ impl Renderer {
             u32::from_le_bytes(*b"AB24"),
             (region.width, region.height),
             vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::TRANSFER_SRC,
+            &self.heap,
         )?;
         let into = |old, new, src_access, dst_access| {
             vk::ImageMemoryBarrier2::default()
@@ -1379,17 +1383,22 @@ impl Renderer {
         self.runs.iter().any(|run| run.commands.ticket().is_some())
     }
 
-    /// When the first image or buffer kept for reuse is let go of, for one
-    /// kept while nothing is drawn not to stay for good.
+    /// When the first buffer kept for reuse is let go of, for one kept
+    /// while nothing is drawn not to stay for good.
     pub fn spares_until(&self) -> Option<Instant> {
-        self.spares.until().into_iter().chain(self.staging.until()).min()
+        self.staging.until()
     }
 
-    /// Destroys the images and buffers kept for reuse longer than they are
-    /// kept for.
+    /// Destroys the buffers kept for reuse longer than they are kept for.
     pub fn let_go_of_spares(&self, now: Instant) {
-        self.spares.let_go(now);
         self.staging.let_go(now);
+    }
+
+    /// Destroys the buffers kept for reuse and the memory no image is in,
+    /// for memory that runs short.
+    pub fn let_go_of_all_spares(&self) {
+        self.heap.let_go_of_empty();
+        self.staging.let_go_of_all();
     }
 
     /// Lets go of what ended runs used.

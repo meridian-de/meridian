@@ -786,6 +786,7 @@ impl State {
                 TimeoutAction::ToDuration(night_light::EVERY)
             })
             .map_err(|error| anyhow::anyhow!("starting night light: {error}"))?;
+        state.watch_memory_pressure();
         if config.fade_in {
             state.draw_curtain();
         }

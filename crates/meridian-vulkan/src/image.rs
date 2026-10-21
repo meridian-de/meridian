@@ -15,7 +15,12 @@ use std::{
 
 use ash::vk;
 
-use crate::{Called, Device, Format, VulkanError, commands::Timeline, format_of};
+use crate::{
+    Called, Device, Format, VulkanError,
+    commands::Timeline,
+    format_of,
+    heap::{Bound, Heap},
+};
 
 /// One plane of a dmabuf, as its exporter describes it.
 #[derive(Debug, Clone, Copy)]
@@ -115,24 +120,25 @@ impl Layout {
 pub struct Image {
     device: Arc<Device>,
     pub image: vk::Image,
-    memory: vk::DeviceMemory,
+    memory: Option<Bound>,
     pub views: Views,
     pub format: Format,
     pub size: (u32, u32),
     /// The layout the last command recorded on it left it in.
     pub layout: Layout,
-    usage: vk::ImageUsageFlags,
-    pub(crate) spares: Option<Arc<Spares<Self>>>,
 }
 
 impl Image {
+    /// One bound into `heap`.
+    ///
     /// # Errors
     /// When Meridian does not draw `fourcc`, or the GPU cannot make it.
-    pub fn new(
+    pub(crate) fn new(
         device: &Arc<Device>,
         fourcc: u32,
         (width, height): (u32, u32),
         usage: vk::ImageUsageFlags,
+        heap: &Arc<Heap>,
     ) -> Result<Self, VulkanError> {
         let format = format_of(fourcc).ok_or(VulkanError::Format(fourcc))?;
         // An image larger than the format allows, or empty, is no error
@@ -170,13 +176,15 @@ impl Image {
         let raw = &device.device;
         // SAFETY: the info is valid for the call.
         let image = unsafe { raw.create_image(&info, None) }.called("making an image")?;
-        // SAFETY: the image was just made.
-        let requirements = unsafe { raw.get_image_memory_requirements(image) };
-        let memory = match device.allocate(
-            requirements,
-            vk::MemoryPropertyFlags::DEVICE_LOCAL,
-            "an image",
-        ) {
+        let mut dedicated = vk::MemoryDedicatedRequirements::default();
+        let mut requirements = vk::MemoryRequirements2::default().push_next(&mut dedicated);
+        let info = vk::ImageMemoryRequirementsInfo2::default().image(image);
+        // SAFETY: the image was just made, and the chain is valid for the
+        // call.
+        unsafe { raw.get_image_memory_requirements2(&info, &mut requirements) };
+        let requirements = requirements.memory_requirements;
+        let own = (dedicated.requires_dedicated_allocation == vk::TRUE).then_some(image);
+        let memory = match heap.bind(requirements, own) {
             Ok(memory) => memory,
             Err(error) => {
                 // SAFETY: the image is not used.
@@ -184,68 +192,45 @@ impl Image {
                 return Err(error);
             }
         };
+        let (bound, offset) = (memory.memory, memory.offset);
         let mut made = Self {
             device: Arc::clone(device),
             image,
-            memory,
+            memory: Some(memory),
             views: Views::default(),
             format,
             size: (width, height),
             layout: Layout::default(),
-            usage,
-            spares: None,
         };
-        // SAFETY: the memory was allocated for this image.
-        unsafe { raw.bind_image_memory(image, memory, 0) }.called("making an image")?;
+        // SAFETY: the range is of a type, size and alignment the image takes,
+        // and no other image is bound to it.
+        unsafe { raw.bind_image_memory(image, bound, offset) }.called("making an image")?;
         made.views = views(raw, image, format, usage, "making an image")?;
         Ok(made)
     }
 }
 
-impl Image {
-    pub(crate) fn fits(&self, fourcc: u32, size: (u32, u32), usage: vk::ImageUsageFlags) -> bool {
-        (self.format.fourcc, self.size, self.usage) == (fourcc, size, usage)
-    }
-}
-
 impl Drop for Image {
     fn drop(&mut self) {
-        if let Some(spares) = self.spares.take() {
-            spares.keep(Self {
-                device: Arc::clone(&self.device),
-                image: std::mem::take(&mut self.image),
-                memory: std::mem::take(&mut self.memory),
-                views: std::mem::take(&mut self.views),
-                format: self.format,
-                size: self.size,
-                layout: Layout::default(),
-                usage: self.usage,
-                spares: None,
-            });
-            return;
-        }
         let device = &self.device.device;
         // SAFETY: whoever drops it waited for the GPU to be done with it.
         unsafe {
             self.views.destroy(device);
             device.destroy_image(self.image, None);
-            device.free_memory(self.memory, None);
         }
+        // Given back only once the image bound into it is gone.
+        drop(self.memory.take());
     }
 }
 
-const SPARE_FOR: Duration = Duration::from_secs(1);
+/// How long a buffer let go of is kept for the next one asked for alike,
+/// unless memory runs short first.
+const SPARE_FOR: Duration = Duration::from_secs(30);
 /// The most bytes kept in each set of spares, the oldest let go of first.
 const MOST_SPARE_BYTES: usize = 64 << 20;
 
 pub(crate) trait Spare {
     fn bytes(&self) -> usize;
-}
-
-impl Spare for Image {
-    fn bytes(&self) -> usize {
-        self.size.0 as usize * self.size.1 as usize * self.format.bytes_per_pixel()
-    }
 }
 
 impl Spare for Mapped {
@@ -254,10 +239,9 @@ impl Spare for Mapped {
     }
 }
 
-/// Images and buffers let go of, kept a while so that one made and dropped
-/// frame after frame, as a moving pane's blur or the staging for a
-/// surface's every commit is, is not made anew each time. Each comes back
-/// once the last run using it ended; an image in no known layout.
+/// Buffers let go of, kept a while so that one made and dropped frame after
+/// frame, as the staging for a surface's every commit is, is not made anew
+/// each time. Each comes back once the last run using it ended.
 pub(crate) struct Spares<T>(Mutex<Vec<(T, Instant)>>);
 
 impl<T> Default for Spares<T> {
@@ -277,8 +261,13 @@ impl<T: Spare> Spares<T> {
 
     pub(crate) fn take(&self, fits: impl Fn(&T) -> bool) -> Option<T> {
         let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let at = kept.iter().rposition(|(spare, _)| fits(spare))?;
-        Some(kept.swap_remove(at).0)
+        let (at, _) = kept
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, (spare, _))| fits(spare))
+            .min_by_key(|(_, (spare, _))| spare.bytes())?;
+        Some(kept.remove(at).0)
     }
 
     pub(crate) fn until(&self) -> Option<Instant> {
@@ -295,6 +284,13 @@ impl<T: Spare> Spares<T> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|&(_, since)| now.saturating_duration_since(since) < SPARE_FOR);
+    }
+
+    pub(crate) fn let_go_of_all(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
 }
 
@@ -1012,6 +1008,19 @@ mod tests {
         assert!(spares.take(|_| true).is_some());
         spares.keep(Kept(10));
         spares.let_go(until + SPARE_FOR);
+        assert_eq!(spares.until(), None);
+    }
+
+    #[test]
+    fn the_smallest_spare_that_fits_is_taken_and_all_go_when_memory_runs_short() {
+        let spares = Spares::default();
+        for bytes in [30, 10, 20, 10] {
+            spares.keep(Kept(bytes));
+        }
+        let taken = spares.take(|kept| kept.0 >= 15).expect("one fits");
+        assert_eq!(taken.0, 20);
+        assert!(spares.take(|kept| kept.0 > 30).is_none());
+        spares.let_go_of_all();
         assert_eq!(spares.until(), None);
     }
 

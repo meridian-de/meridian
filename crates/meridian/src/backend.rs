@@ -83,6 +83,19 @@ impl Backend {
         self.gpu().renderer.let_go_of_spares(now);
     }
 
+    /// Lets go of all that is kept for reuse, for memory that runs short.
+    pub fn let_go_of_all_kept(&mut self) {
+        let panes: Vec<&mut crate::render::glass::Panes> = match self {
+            Self::Headless(headless) => headless.panes_mut().collect(),
+            Self::Nested(nested) => nested.panes_mut().collect(),
+            Self::Tty(tty) => tty.panes_mut().collect(),
+        };
+        for panes in panes {
+            panes.let_go_of_spare_at_once();
+        }
+        self.gpu().renderer.let_go_of_all_spares();
+    }
+
     pub fn gpu_mut(&mut self) -> &mut Gpu {
         match self {
             Self::Headless(headless) => &mut headless.gpu,

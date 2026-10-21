@@ -61,6 +61,10 @@ impl Panes {
             .take_if(|(_, since)| now.saturating_duration_since(*since) >= SPARE_FOR);
     }
 
+    pub fn let_go_of_spare_at_once(&mut self) {
+        self.spare = None;
+    }
+
     fn keep(&mut self, backdrop: Backdrop, now: Instant) {
         if self
             .spare

@@ -1,0 +1,276 @@
+//! Memory of the GPU's own for its images, in blocks images are bound into
+//! at offsets. Memory the kernel hands out it clears first, which on a
+//! tablet takes a millisecond for each two megabytes and holds back what the
+//! GPU is handed meanwhile, even from another thread: an image bound into a
+//! block already made costs microseconds. A block is freed once nothing is
+//! bound into it, except the last empty one of its memory type, which waits
+//! for the next image.
+
+#![expect(unsafe_code, reason = "Vulkan is called through raw function pointers")]
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use ash::vk;
+
+use crate::{Device, VulkanError};
+
+/// The least a block is made, for small images to share one. A block is
+/// never made larger than the image it is made for needs: the kernel clears
+/// all of it at once, and room made ahead of need is cleared before it is
+/// needed, if it ever is (a 64 MB block took 27 ms on the tablet).
+const SMALLEST_BLOCK: u64 = 4 << 20;
+
+pub(crate) struct Heap {
+    device: Arc<Device>,
+    blocks: Mutex<Blocks>,
+}
+
+#[derive(Default)]
+struct Blocks {
+    blocks: Vec<Block>,
+    made: u64,
+}
+
+struct Block {
+    id: u64,
+    memory: vk::DeviceMemory,
+    size: u64,
+    kind: u32,
+    dedicated: bool,
+    free: Ranges,
+}
+
+pub(crate) struct Bound {
+    heap: Arc<Heap>,
+    block: u64,
+    pub(crate) memory: vk::DeviceMemory,
+    pub(crate) offset: u64,
+    pub(crate) size: u64,
+}
+
+impl Heap {
+    pub(crate) fn new(device: &Arc<Device>) -> Self {
+        Self {
+            device: Arc::clone(device),
+            blocks: Mutex::default(),
+        }
+    }
+
+    /// Room for an image that has `requirements`, in memory of its own when
+    /// it is `dedicated`.
+    ///
+    /// # Errors
+    /// When the GPU has no such memory, or no more of it.
+    pub(crate) fn bind(
+        self: &Arc<Self>,
+        requirements: vk::MemoryRequirements,
+        dedicated: Option<vk::Image>,
+    ) -> Result<Bound, VulkanError> {
+        let flags = vk::MemoryPropertyFlags::DEVICE_LOCAL;
+        let kind = self
+            .device
+            .memory_type(requirements.memory_type_bits, flags)
+            .ok_or(VulkanError::NoMemory("an image"))?;
+        let mut blocks = self.blocks.lock().unwrap_or_else(PoisonError::into_inner);
+        let (size, align) = (requirements.size, requirements.alignment.max(1));
+        let found = dedicated.is_none().then(|| {
+            blocks
+                .blocks
+                .iter_mut()
+                .filter(|block| block.kind == kind && !block.dedicated)
+                .filter_map(|block| Some((block.free.fit(size, align)?, block)))
+                .min_by_key(|((_, room), _)| *room)
+        });
+        if let Some(Some(((offset, _), block))) = found {
+            block.free.take(offset, size);
+            return Ok(self.bound(block, offset, size));
+        }
+        let made = match dedicated {
+            Some(_) => size,
+            None => size.max(SMALLEST_BLOCK),
+        };
+        let mut info = vk::MemoryAllocateInfo::default()
+            .allocation_size(made)
+            .memory_type_index(kind);
+        let mut own =
+            dedicated.map(|image| vk::MemoryDedicatedAllocateInfo::default().image(image));
+        if let Some(own) = &mut own {
+            info = info.push_next(own);
+        }
+        // SAFETY: the info is valid for the call.
+        let memory = unsafe { self.device.device.allocate_memory(&info, None) }
+            .map_err(|_| VulkanError::NoMemory("an image"))?;
+        blocks.made += 1;
+        let mut block = Block {
+            id: blocks.made,
+            memory,
+            size: made,
+            kind,
+            dedicated: dedicated.is_some(),
+            free: Ranges::new(made),
+        };
+        block.free.take(0, size);
+        let bound = self.bound(&block, 0, size);
+        blocks.blocks.push(block);
+        Ok(bound)
+    }
+
+    fn bound(self: &Arc<Self>, block: &Block, offset: u64, size: u64) -> Bound {
+        Bound {
+            heap: Arc::clone(self),
+            block: block.id,
+            memory: block.memory,
+            offset,
+            size,
+        }
+    }
+
+    pub(crate) fn let_go_of_empty(&self) {
+        let mut blocks = self.blocks.lock().unwrap_or_else(PoisonError::into_inner);
+        let device = &self.device.device;
+        blocks.blocks.retain(|block| {
+            let empty = block.free.whole(block.size);
+            if empty {
+                // SAFETY: nothing is bound into it any more.
+                unsafe { device.free_memory(block.memory, None) };
+            }
+            !empty
+        });
+    }
+
+    fn give_back(&self, bound: &Bound) {
+        let mut blocks = self.blocks.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(at) = blocks
+            .blocks
+            .iter()
+            .position(|block| block.id == bound.block)
+        else {
+            return;
+        };
+        let block = &mut blocks.blocks[at];
+        block.free.give(bound.offset, bound.size);
+        if !block.free.whole(block.size) {
+            return;
+        }
+        let kind = block.kind;
+        // Of the empty blocks of its kind, the largest stays.
+        let kept = blocks
+            .blocks
+            .iter()
+            .filter(|block| block.kind == kind && !block.dedicated && block.free.whole(block.size))
+            .max_by_key(|block| (block.size, block.id))
+            .map(|block| block.id);
+        let device = &self.device.device;
+        blocks.blocks.retain(|block| {
+            let gone = block.kind == kind && block.free.whole(block.size) && Some(block.id) != kept;
+            if gone {
+                // SAFETY: nothing is bound into it any more.
+                unsafe { device.free_memory(block.memory, None) };
+            }
+            !gone
+        });
+    }
+}
+
+impl Drop for Heap {
+    fn drop(&mut self) {
+        let blocks = self
+            .blocks
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        for block in &blocks.blocks {
+            // SAFETY: every image bound into it went before the heap did,
+            // each holding the heap.
+            unsafe { self.device.device.free_memory(block.memory, None) };
+        }
+    }
+}
+
+impl Drop for Bound {
+    fn drop(&mut self) {
+        self.heap.give_back(self);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Ranges(Vec<(u64, u64)>);
+
+impl Ranges {
+    fn new(size: u64) -> Self {
+        Self(vec![(0, size)])
+    }
+
+    /// Where `size` bytes aligned to `align` go in the free range that
+    /// leaves the least room over, and how large that range is.
+    fn fit(&self, size: u64, align: u64) -> Option<(u64, u64)> {
+        self.0
+            .iter()
+            .filter_map(|&(start, end)| {
+                let at = start.next_multiple_of(align);
+                (at.checked_add(size)? <= end).then_some((at, end - start))
+            })
+            .min_by_key(|&(_, room)| room)
+    }
+
+    fn take(&mut self, at: u64, size: u64) {
+        let Some(index) = self
+            .0
+            .iter()
+            .position(|&(start, end)| start <= at && at + size <= end)
+        else {
+            return;
+        };
+        let (start, end) = self.0.remove(index);
+        let rest = [(start, at), (at + size, end)];
+        for (offset, piece) in rest.into_iter().filter(|(s, e)| s < e).enumerate() {
+            self.0.insert(index + offset, piece);
+        }
+    }
+
+    fn give(&mut self, at: u64, size: u64) {
+        let index = self.0.partition_point(|&(start, _)| start < at);
+        self.0.insert(index, (at, at + size));
+        if index + 1 < self.0.len() && self.0[index].1 == self.0[index + 1].0 {
+            self.0[index].1 = self.0.remove(index + 1).1;
+        }
+        if index > 0 && self.0[index - 1].1 == self.0[index].0 {
+            self.0[index - 1].1 = self.0.remove(index).1;
+        }
+    }
+
+    fn whole(&self, size: u64) -> bool {
+        self.0 == [(0, size)]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Ranges;
+
+    #[test]
+    fn what_is_taken_is_aligned_and_given_back_joins_its_neighbours() {
+        let mut free = Ranges::new(100);
+        let (first, _) = free.fit(10, 1).unwrap();
+        free.take(first, 10);
+        let (second, _) = free.fit(20, 16).unwrap();
+        assert_eq!((first, second), (0, 16));
+        free.take(second, 20);
+        assert_eq!(free.0, [(10, 16), (36, 100)]);
+        free.give(first, 10);
+        assert_eq!(free.0, [(0, 16), (36, 100)]);
+        free.give(second, 20);
+        assert!(free.whole(100));
+    }
+
+    #[test]
+    fn the_tightest_range_is_chosen_and_too_large_fits_none() {
+        let mut free = Ranges::new(100);
+        free.take(10, 20);
+        free.take(40, 50);
+        // Free now: 0..10, 30..40, 90..100.
+        assert_eq!(free.fit(8, 1), Some((0, 10)));
+        free.take(30, 2);
+        assert_eq!(free.fit(8, 1), Some((32, 8)));
+        assert_eq!(free.fit(11, 1), None);
+    }
+}
