@@ -108,6 +108,15 @@ impl Fingers {
         lifts: &mut Vec<Lift<M>>,
     ) -> Option<Instant> {
         let long = self.respond(root, input, now, told, lifts);
+        long.into_iter().chain(self.rest(root, input, now)).min()
+    }
+
+    pub(crate) fn rest<M>(
+        &mut self,
+        root: &mut Node<M>,
+        input: &Input,
+        now: Instant,
+    ) -> Option<Instant> {
         let pressed = match *input {
             Input::Moved {
                 by: Finger::Pointer,
@@ -121,7 +130,7 @@ impl Fingers {
                 by: Finger::Pointer,
                 ..
             } => true,
-            _ => return long,
+            _ => return None,
         };
         if left_tooltips(root, Frame::SURFACE, self.pointer) {
             self.browsing = Some(now + TOOLTIP_BROWSING);
@@ -137,9 +146,7 @@ impl Fingers {
                 now
             },
         };
-        long.into_iter()
-            .chain(rested(root, Frame::SURFACE, &resting))
-            .min()
+        rested(root, Frame::SURFACE, &resting)
     }
 
     fn respond<M: Clone>(

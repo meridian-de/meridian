@@ -964,7 +964,8 @@ impl Component for BarMenus {
                 .least(100.0, 40.0)
                 .fill(RED)
                 .on_press(Opened::Menu(which))
-                .opens_menu();
+                .opens_menu()
+                .tooltip("Menu");
             if self.open == Some(which) {
                 view.popover(Side::Bottom, empty().least(60.0, 30.0).fill(GREEN))
                     .on_popover_dismissed(Opened::Dismissed)
@@ -1028,6 +1029,49 @@ fn a_click_closing_a_menu_opens_another_s_and_only_closes_on_its_own_or_elsewher
                     Opened::Dismissed,
                 ]
             );
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_click_closing_a_view_s_menu_puts_its_tooltip_away_until_the_pointer_comes_again() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| BarMenus::default());
+            run_until("the views", || {
+                compositor.screenshot().pixel(250, 20) == [0, 0, 0xFF]
+            });
+            let bare = compositor.screenshot();
+            let under = || {
+                let shot = compositor.screenshot();
+                (40..60)
+                    .flat_map(|x| (46..70).map(move |y| (x, y)))
+                    .any(|(x, y)| shot.pixel(x, y) != bare.pixel(x, y))
+            };
+            // Opened by the click closing the other's.
+            compositor.click(150, 20);
+            run_until("the other menu", || {
+                compositor.screenshot().pixel(150, 55) == [0, 0xFF, 0]
+            });
+            compositor.click(50, 20);
+            run_until("the menu", under);
+            let opened = Instant::now();
+            run_until("long enough for a tooltip", || {
+                opened.elapsed() > Duration::from_millis(800)
+            });
+            compositor.click(50, 20);
+            run_until("the menu closed", || {
+                app.with(|menus| menus.open.is_none()) && !under()
+            });
+            let closed = Instant::now();
+            run_until("a while after", || {
+                closed.elapsed() > Duration::from_millis(800)
+            });
+            assert!(!under(), "the tooltip came while the pointer stayed");
         })
         .unwrap();
 }

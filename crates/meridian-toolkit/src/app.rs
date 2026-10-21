@@ -1182,6 +1182,9 @@ impl Drawn {
                     .extend(lifts.into_iter().map(|lift| (lift, origin.clone())));
             } else {
                 self.closed_by_press = true;
+                heard
+                    .wakes
+                    .extend(self.fingers.rest(root, &input, heard.now));
                 if let Input::Down {
                     by: Finger::Pointer,
                     x,
