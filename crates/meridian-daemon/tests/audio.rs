@@ -294,6 +294,23 @@ impl Session {
         self.processes.push(Killed(child));
     }
 
+    fn filter(&mut self, name: &str, target: &str) {
+        let mut command = self.command("pw-loopback");
+        command
+            .args(["--capture-props"])
+            .arg(format!("node.name={name} target.object={target}"));
+        let child = command.spawn().expect("pw-loopback runs");
+        self.processes.push(Killed(child));
+    }
+
+    fn running(&self, name: &str) -> bool {
+        self.command("pw-cli")
+            .args(["info", name])
+            .stdout(Stdio::piped())
+            .output()
+            .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("\"running\""))
+    }
+
     fn watch(&mut self, app: &str, source: &str) {
         self.record(app, source);
         wait_until("the app linked", || {
@@ -743,6 +760,26 @@ fn apps_recording_sound_are_named_until_they_stop() {
 }
 
 #[test]
+fn a_filter_taking_the_microphone_is_not_an_app_recording() {
+    let mut session = Session::with_sound();
+    session.filter("filter.capture", "microphone");
+    wait_until("the filter running", || session.running("filter.capture"));
+    session.record("Recorder", "microphone");
+    wait_until("the app recording", || {
+        session.privacy("Recording") == vec!["Recorder"].to_variant()
+    });
+    let streams: Vec<(u32, String, String, String, f64, bool, String)> =
+        session.get("RecordingStreams").get().unwrap();
+    assert_eq!(
+        streams
+            .iter()
+            .map(|stream| stream.1.as_str())
+            .collect::<Vec<_>>(),
+        ["Recorder"]
+    );
+}
+
+#[test]
 fn a_camera_in_use_is_filming() {
     let mut session = Session::with_sound();
     session.add_video_source("camera", "device.api=v4l2");
@@ -821,6 +858,16 @@ fn a_quiet_sound_waits_for_an_app_and_another_sound_but_not_for_itself() {
     session.call("PlayIfQuiet", &("meridian-test",).to_variant());
     thread::sleep(Duration::from_millis(500));
     assert_eq!(session.sound_ids().len(), 2, "played over another sound");
+}
+
+#[test]
+fn a_quiet_sound_does_not_wait_for_a_filter() {
+    let mut session = Session::with_sound();
+    session.add_sound("meridian-test", 3);
+    session.filter("filter.capture", "microphone");
+    wait_until("the filter running", || session.running("filter.capture"));
+    session.call("PlayIfQuiet", &("meridian-test",).to_variant());
+    wait_until("the sound playing", || session.sound_ids().len() == 1);
 }
 
 #[test]

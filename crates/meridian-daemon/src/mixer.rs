@@ -194,11 +194,9 @@ impl Mixer {
 
     /// Whether an app is playing sound, the desktop's own sounds aside.
     pub fn playing(&self) -> bool {
-        self.graph
-            .borrow()
-            .nodes
-            .values()
-            .any(|node| node.running && node.facts.media_class == PLAYING && !own(node))
+        self.graph.borrow().nodes.values().any(|node| {
+            node.running && node.facts.media_class == PLAYING && !own(node) && !node.facts.filter
+        })
     }
 
     /// Sets the default output's volume and whether it is muted.
@@ -510,6 +508,7 @@ struct NodeFacts {
     client: Option<u32>,
     device_api: Option<String>,
     monitor: bool,
+    filter: bool,
 }
 
 struct NodeEntry {
@@ -704,6 +703,9 @@ impl Graph {
 
     fn stream_class(&self, id: u32) -> Option<&'static str> {
         let node = self.nodes.get(&id)?;
+        if node.facts.filter {
+            return None;
+        }
         match node.facts.media_class.as_str() {
             PLAYING if !own(node) => Some(PLAYING),
             RECORDING if !node.facts.monitor => Some(RECORDING),
@@ -825,9 +827,11 @@ impl Graph {
 
     fn watched(&self) -> Watched {
         let running = || self.nodes.values().filter(|node| node.running);
-        let mut recording: Vec<String> = running()
-            .filter(|node| node.facts.media_class == RECORDING && !node.facts.monitor)
-            .filter_map(|node| node.facts.app.clone().or_else(|| node.facts.name.clone()))
+        let mut recording: Vec<String> = self
+            .nodes
+            .iter()
+            .filter(|&(&id, node)| node.running && self.stream_class(id) == Some(RECORDING))
+            .filter_map(|(_, node)| node.facts.app.clone().or_else(|| node.facts.name.clone()))
             .collect();
         recording.sort();
         recording.dedup();
@@ -1061,6 +1065,7 @@ fn follow_node(proxy: &Node, id: u32, graph: Weak<RefCell<Graph>>) -> NodeListen
                 client: prop(props, "client.id").and_then(|id| id.parse().ok()),
                 device_api: prop(props, "device.api").map(str::to_owned),
                 monitor: set("stream.monitor") || set("stream.capture.sink"),
+                filter: prop(props, "node.link-group").is_some(),
             };
             node.facts = facts;
             graph.changed.post();
