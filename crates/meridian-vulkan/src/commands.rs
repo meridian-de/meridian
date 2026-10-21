@@ -232,7 +232,15 @@ pub struct Commands {
     kept: RefCell<Vec<Box<dyn Any>>>,
     timer: Option<vk::QueryPool>,
     timed: Cell<bool>,
-    marks: RefCell<Vec<(u32, u32)>>,
+    marks: RefCell<Vec<Pass>>,
+}
+
+/// A pass marked in a run: the size of what it drew into, and the shader
+/// that drew it, or what else it did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pass {
+    pub size: (u32, u32),
+    pub what: &'static str,
 }
 
 /// The most passes of a run timed apart; those after are counted with the
@@ -240,12 +248,11 @@ pub struct Commands {
 const MARKS: u32 = 62;
 const END: u32 = MARKS + 1;
 
-/// How long the GPU took over a run, and over each pass marked in it, by the
-/// size of what it drew into.
+/// How long the GPU took over a run, and over each pass marked in it.
 #[derive(Debug, Default)]
 pub struct Took {
     pub run: Duration,
-    pub passes: Vec<((u32, u32), Duration)>,
+    pub passes: Vec<(Pass, Duration)>,
 }
 
 impl Commands {
@@ -334,9 +341,9 @@ impl Commands {
         Ok(self.buffer)
     }
 
-    /// Marks the end of a pass drawing into a texture `size` large, for its
-    /// time to be told apart from the rest of the run's.
-    pub fn mark(&self, size: (u32, u32)) {
+    /// Marks the end of `pass`, for its time to be told apart from the rest
+    /// of the run's.
+    pub fn mark(&self, pass: Pass) {
         let Some(timer) = self.timer else {
             return;
         };
@@ -356,7 +363,7 @@ impl Commands {
                 at,
             );
         }
-        marks.push(size);
+        marks.push(pass);
     }
 
     /// Keeps `value` alive until the run being recorded ends.
@@ -441,7 +448,7 @@ impl Commands {
             passes: marks
                 .iter()
                 .zip(ticks.windows(2))
-                .map(|(&size, pair)| (size, between(pair[0], pair[1])))
+                .map(|(&pass, pair)| (pass, between(pair[0], pair[1])))
                 .collect(),
         })
     }

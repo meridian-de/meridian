@@ -1,7 +1,13 @@
 //! What a frame showed, kept to tell what the next one changes: whether
 //! only the pointer moved, and for the pacing log what changed and how.
 
-use crate::render::{OutputElement, Painted};
+use meridian_vulkan::Texture;
+
+use crate::{
+    geometry::{Physical, Rectangle},
+    render::{OutputElement, Painted},
+    scene::Drawn,
+};
 
 #[derive(Default)]
 pub(super) struct Picture {
@@ -95,6 +101,30 @@ pub(super) fn drew(elements: &[OutputElement]) -> String {
         })
         .collect();
     shown.join(",")
+}
+
+pub(super) fn areas(drawn: &Drawn<'_, Texture>) -> String {
+    let pixels = |rects: &[Rectangle<i32, Physical>]| -> i64 {
+        rects
+            .iter()
+            .map(|rect| i64::from(rect.size.w) * i64::from(rect.size.h))
+            .sum()
+    };
+    let mut kinds: Vec<(&str, i64)> = vec![("clear", pixels(&drawn.clear))];
+    for (element, rects) in &drawn.draws {
+        let kind = element.kind();
+        match kinds.iter_mut().find(|(seen, _)| *seen == kind) {
+            Some((_, sum)) => *sum += pixels(rects),
+            None => kinds.push((kind, pixels(rects))),
+        }
+    }
+    kinds.retain(|&(_, sum)| sum > 0);
+    kinds.sort_by_key(|&(_, sum)| std::cmp::Reverse(sum));
+    kinds
+        .iter()
+        .map(|(kind, sum)| format!("{kind}:{}", sum / 1000))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 #[cfg(test)]

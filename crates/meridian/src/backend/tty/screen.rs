@@ -246,6 +246,9 @@ pub(super) struct Screen {
     pub flip: Flip,
     /// When the frame queued last was handed to the GPU, if it was drawn.
     pub submitted: Option<Instant>,
+    /// How many pixels of it each kind of element drew, while the pacing
+    /// log is kept.
+    pub areas: Option<String>,
     /// Why what changed waits for a later frame, while it does.
     pub hold: Option<&'static str>,
     /// The queued frame carries a new frame of the covering window.
@@ -320,6 +323,7 @@ impl Screen {
             queued_at: now,
             flip: Flip::new(now),
             submitted: None,
+            areas: None,
             hold: None,
             queued_game: false,
             picture: Picture::default(),
@@ -569,6 +573,7 @@ impl Screen {
         device: &Device,
         elements: Vec<OutputElement>,
         clear: [f32; 4],
+        logging: bool,
     ) -> bool {
         let signal_changed = self.committed.as_ref() != Some(&self.wanted);
         let cursor_changed = self.cursor.is_some() && self.committed_cursor != self.wanted_cursor;
@@ -591,6 +596,7 @@ impl Screen {
         let drawn = self.damage.frame(elements, size, age, clear);
         let changed = !drawn.is_empty();
         self.submitted = None;
+        self.areas = logging.then(|| super::picture::areas(&drawn));
         if !changed && !signal_changed && !cursor_changed && !overlays_changed && !from_client {
             return false;
         }

@@ -1119,9 +1119,11 @@ impl State {
             self.backend.log_event(
                 "gpu",
                 format_args!(
-                    "took={:.3} passes={}",
+                    "took={:.3} shaders={} passes={}",
                     gpu.as_secs_f64() * 1000.0,
-                    passes_by_size(&passes)
+                    passes_by(&passes, |pass| Some(pass.what.to_owned())),
+                    passes_by(&passes, |pass| (pass.what != meridian_vulkan::UPLOADS)
+                        .then(|| format!("{}x{}", pass.size.0, pass.size.1)))
                 ),
             );
         }
@@ -1455,28 +1457,26 @@ fn new_seat(input: &Input) -> anyhow::Result<Seat> {
     })
 }
 
-fn passes_by_size(passes: &[((u32, u32), Duration)]) -> String {
-    let mut sizes: Vec<((u32, u32), Duration, usize)> = Vec::new();
-    for &(size, took) in passes {
-        match sizes.iter_mut().find(|(seen, ..)| *seen == size) {
+fn passes_by(
+    passes: &[(meridian_vulkan::Pass, Duration)],
+    key: impl Fn(&meridian_vulkan::Pass) -> Option<String>,
+) -> String {
+    let mut sums: Vec<(String, Duration, usize)> = Vec::new();
+    for (pass, took) in passes {
+        let Some(key) = key(pass) else {
+            continue;
+        };
+        match sums.iter_mut().find(|(seen, ..)| *seen == key) {
             Some((_, total, count)) => {
-                *total += took;
+                *total += *took;
                 *count += 1;
             }
-            None => sizes.push((size, took, 1)),
+            None => sums.push((key, *took, 1)),
         }
     }
-    sizes.sort_by_key(|&((width, height), ..)| {
-        std::cmp::Reverse(u64::from(width) * u64::from(height))
-    });
-    sizes
-        .iter()
-        .map(|((width, height), took, count)| {
-            format!(
-                "{width}x{height}:{:.2}/{count}",
-                took.as_secs_f64() * 1000.0
-            )
-        })
+    sums.sort_by_key(|&(_, took, _)| std::cmp::Reverse(took));
+    sums.iter()
+        .map(|(key, took, count)| format!("{key}:{:.2}/{count}", took.as_secs_f64() * 1000.0))
         .collect::<Vec<_>>()
         .join(",")
 }

@@ -13,7 +13,7 @@ mod renderer;
 mod shader;
 mod sync;
 
-pub use commands::{Commands, Semaphore, Timeline};
+pub use commands::{Commands, Pass, Semaphore, Timeline};
 pub use device::{Device, Queue};
 pub use format::{FOURCCS, Format, format_of};
 pub use frame::{Affine, Frame};
@@ -24,7 +24,7 @@ pub use pipeline::Standard;
 pub use pixels::{Pixels, Row};
 pub use renderer::{
     DmabufFormat, Ended, Fenced, Filter, Readback, Region, Renderer, Staged, Stager, Texture,
-    wait_for,
+    UPLOADS, wait_for,
 };
 pub use shader::{Params, Shader, put, put_mat3};
 pub use sync::{Access, export_sync_file, import_sync_file, signalled_at};

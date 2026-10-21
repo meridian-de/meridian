@@ -734,7 +734,7 @@ impl Tty {
                         !shell.desktop.overlay_planes_off,
                     );
                     placed = Some(Instant::now());
-                    screen.queue(&mut self.gpu, &self.device, elements, clear)
+                    screen.queue(&mut self.gpu, &self.device, elements, clear, logging)
                 })
             } {
                 screen.flip = Flip {
@@ -749,6 +749,7 @@ impl Tty {
                     held: screen.hold.take(),
                     direct,
                     torn: direct && screen.torn,
+                    areas: screen.areas.take(),
                     drew,
                     committed,
                     changes: logging.then(|| picture.changes(&screen.picture)),

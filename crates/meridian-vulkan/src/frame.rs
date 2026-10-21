@@ -9,7 +9,7 @@ use std::{any::Any, os::fd::OwnedFd};
 use ash::vk;
 
 use crate::{
-    Ended, Params, Shader, VulkanError,
+    Ended, Params, Pass, Shader, VulkanError,
     pipeline::{Fragment, PARAMS, Standard, TEXTURE},
     renderer::{Fenced, Region, Renderer, Texture, Use, after, before, push_standard},
 };
@@ -346,7 +346,20 @@ impl Frame<'_> {
             .chain(after(&target, Use::Target))
             .collect();
         renderer.barriers(buffer, &releases);
-        renderer.mark_pass(&recording, target.size());
+        let what = match draws.first() {
+            Some(first) if draws.iter().all(|draw| draw.fragment == first.fragment) => {
+                first.fragment.name()
+            }
+            Some(_) => "scene",
+            None => "clear",
+        };
+        renderer.mark_pass(
+            &recording,
+            Pass {
+                size: target.size(),
+                what,
+            },
+        );
         recording.keep(sampled);
         recording.keep(target);
         recording.keep(kept);

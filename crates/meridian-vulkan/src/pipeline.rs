@@ -85,6 +85,16 @@ pub enum Fragment {
     Effect(&'static str),
 }
 
+impl Fragment {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Texture => "texture",
+            Self::Solid => "solid",
+            Self::Effect(name) => name,
+        }
+    }
+}
+
 type Key = (Fragment, vk::Format, bool);
 
 #[derive(Clone)]

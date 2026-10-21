@@ -14,7 +14,7 @@ use std::{
 use ash::{khr, vk};
 
 use crate::{
-    Access, Called, Commands, Device, Dmabuf, FOURCCS, Format, Host, Image, Imported, Mapped,
+    Access, Called, Commands, Device, Dmabuf, FOURCCS, Format, Host, Image, Imported, Mapped, Pass,
     Pixels, Row, Semaphore, Shader, Timeline, Views, VulkanError, color_range, export_sync_file,
     format_of,
     image::{Released, Spares, features_for, makes},
@@ -570,6 +570,10 @@ pub fn wait_for(sync_file: BorrowedFd<'_>, timeout: Option<Duration>) -> Result<
 
 const MOST_RUNS: usize = 16;
 
+/// What the copies of textures uploaded at the start of a run are marked
+/// as, while passes are timed.
+pub const UPLOADS: &str = "uploads";
+
 /// A format and modifier a dmabuf may have, and how many planes it has
 /// in them: one for each of the format's, and those the modifier adds, as
 /// for compression.
@@ -594,7 +598,7 @@ pub struct Renderer {
     implicit_sync: bool,
     gpu_time: Duration,
     timing_passes: bool,
-    passes: Vec<((u32, u32), Duration)>,
+    passes: Vec<(Pass, Duration)>,
     spares: Arc<Spares<Image>>,
     staging: Arc<Spares<Mapped>>,
     released: Arc<Released>,
@@ -945,14 +949,14 @@ impl Renderer {
     }
 
     /// How long the frames of the runs that ended since this was last asked
-    /// took, by the size of what each drew into, while they are timed.
-    pub fn take_gpu_passes(&mut self) -> Vec<((u32, u32), Duration)> {
+    /// took, and the uploads before them, while they are timed.
+    pub fn take_gpu_passes(&mut self) -> Vec<(Pass, Duration)> {
         std::mem::take(&mut self.passes)
     }
 
-    pub(crate) fn mark_pass(&self, recording: &Recording, size: (u32, u32)) {
+    pub(crate) fn mark_pass(&self, recording: &Recording, pass: Pass) {
         if self.timing_passes {
-            self.runs[recording.run].commands.mark(size);
+            self.runs[recording.run].commands.mark(pass);
         }
     }
 
@@ -1042,6 +1046,13 @@ impl Renderer {
             }
         }
         if !uploads.is_empty() {
+            self.mark_pass(
+                recording,
+                Pass {
+                    size: (0, 0),
+                    what: UPLOADS,
+                },
+            );
             recording.keep(uploads);
         }
     }
