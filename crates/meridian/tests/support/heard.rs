@@ -133,6 +133,18 @@ pub enum Heard {
     },
     /// A touchpad gesture over its window, over pointer-gestures.
     Gesture(Gesturing),
+    /// When the next timed event of a device of its happened, to the
+    /// nanosecond, over input-timestamps: "pointer", "keyboard" or "touch".
+    Stamped {
+        device: &'static str,
+        at: std::time::Duration,
+    },
+    /// The milliseconds a timed event of such a device came with, while
+    /// it hears input-timestamps.
+    Timed {
+        device: &'static str,
+        millis: u32,
+    },
     /// How the pointer moved, over relative-pointer.
     Relative {
         dx: f64,

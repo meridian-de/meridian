@@ -10,7 +10,7 @@ use wayland_server::{
     },
 };
 
-use super::{events::InputTime, serials};
+use super::{events::InputTime, serials, timestamps::Stamps};
 use crate::{
     dispatch::Requests,
     geometry::{Logical, Point},
@@ -99,6 +99,7 @@ impl State {
         let at = (location - *origin).upscale(crate::compositor::client_scale_of(surface));
         let touch = &mut self.seat.touch;
         for wl_touch in touch.touches_of(surface) {
+            stamp(wl_touch, time);
             wl_touch.down(
                 serial.into(),
                 time.millis(),
@@ -184,6 +185,7 @@ impl State {
         let at = (location - *origin).upscale(crate::compositor::client_scale_of(surface));
         let touch = &mut self.seat.touch;
         for wl_touch in touch.touches_of(surface) {
+            stamp(wl_touch, time);
             wl_touch.motion(time.millis(), slot.cast_signed(), at.x, at.y);
         }
         touch.unframed(surface);
@@ -235,6 +237,7 @@ impl State {
         let serial = Serial::next();
         let touch = &mut self.seat.touch;
         for wl_touch in touch.touches_of(surface) {
+            stamp(wl_touch, time);
             wl_touch.up(serial.into(), time.millis(), slot.cast_signed());
         }
         serials::note(surface, serial);
@@ -340,8 +343,16 @@ impl State {
     }
 }
 
-#[derive(Debug)]
-pub(super) struct TouchData;
+fn stamp(wl_touch: &WlTouch, time: InputTime) {
+    if let Some(data) = wl_touch.data::<TouchData>() {
+        data.stamps.stamp(time);
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct TouchData {
+    pub(super) stamps: Stamps,
+}
 
 impl Requests<WlTouch> for TouchData {
     fn request(

@@ -13,6 +13,7 @@ pub mod relative_pointer;
 pub mod serials;
 pub mod shortcuts_inhibit;
 pub mod tablet;
+pub mod timestamps;
 pub mod touch;
 pub mod virtual_keyboard;
 pub mod warp;
@@ -151,7 +152,7 @@ impl Requests<WlSeat> for SeatData {
                 state.keyboard_bound(keyboard);
             }
             wl_seat::Request::GetTouch { id } => {
-                let touch = data_init.init(id, TouchData);
+                let touch = data_init.init(id, TouchData::default());
                 state.touch_bound(touch);
             }
             _ => {}

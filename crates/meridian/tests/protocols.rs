@@ -7,7 +7,7 @@ use std::{
 };
 
 use meridian::{
-    control::{Fake, PointerAction, Request, Sandbox as Identity, TouchAction},
+    control::{Fake, KeyAction, PointerAction, Request, Sandbox as Identity, TouchAction},
     settings::Animations,
 };
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -843,4 +843,68 @@ fn the_icon_of_a_drag_thrown_away_fades_where_it_is_let_go() {
     assert!(!close_to(fading, BACKGROUND), "{fading:02x?}");
     session.settle();
     assert_eq!(middle(), BACKGROUND);
+}
+
+#[test]
+fn timed_input_comes_with_its_time_to_the_nanosecond() {
+    let session = Session::start();
+    session.request(Request::Fake(Fake::Touchscreen(true)));
+    let (client, window) = session.open_window(
+        Solid::new("stamped", 0x3060C0)
+            .with_input()
+            .hearing_input_timestamps(),
+    );
+    session.focus(window.id);
+    session.settle();
+    let mark = client.heard().mark();
+    let (x, y) = (window.x + window.width / 2, window.y + window.height / 2);
+    session.click(x, y);
+    session.key("a", KeyAction::Press);
+    session.key("a", KeyAction::Release);
+    let (x, y) = (f64::from(x), f64::from(y));
+    session.request(Request::Touch(TouchAction::Down { finger: 0, x, y }));
+    session.request(Request::Touch(TouchAction::Move {
+        finger: 0,
+        x: x + 10.0,
+        y,
+    }));
+    session.request(Request::Touch(TouchAction::Up { finger: 0 }));
+    let mut fingers = 0;
+    client
+        .heard()
+        .wait_since(mark, "the finger lifted", |heard| {
+            fingers += usize::from(matches!(
+                heard,
+                Heard::Timed {
+                    device: "touch",
+                    ..
+                }
+            ));
+            fingers == 3
+        });
+    let mut stamped = std::collections::HashMap::new();
+    let mut timed = std::collections::HashMap::new();
+    for heard in client.heard().heard().split_off(mark) {
+        match heard {
+            Heard::Stamped { device, at } => {
+                stamped.insert(device, at);
+            }
+            Heard::Timed { device, millis } => {
+                let at = stamped
+                    .remove(device)
+                    .unwrap_or_else(|| panic!("a {device} event at {millis} ms came with no time"));
+                #[expect(clippy::cast_possible_truncation, reason = "wrapping as the event's")]
+                let at_millis = at.as_millis() as u32;
+                assert_eq!(at_millis, millis, "a {device} event at {at:?}");
+                *timed.entry(device).or_insert(0) += 1;
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        timed.get("pointer").is_some_and(|&count| count >= 2),
+        "{timed:?}"
+    );
+    assert_eq!(timed.get("keyboard"), Some(&2), "{timed:?}");
+    assert_eq!(timed.get("touch"), Some(&3), "{timed:?}");
 }

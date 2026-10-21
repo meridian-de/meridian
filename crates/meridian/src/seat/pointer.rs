@@ -17,6 +17,7 @@ use super::{
     events::{AxisFrame, AxisSource, ButtonState, InputTime},
     menus::Menus,
     serials,
+    timestamps::Stamps,
 };
 use crate::{
     compositor::{Role, get_role, give_role},
@@ -129,6 +130,13 @@ impl Pointer {
 #[derive(Debug, Default)]
 pub(super) struct PointerData {
     detents: Mutex<(i32, i32)>,
+    pub(super) stamps: Stamps,
+}
+
+fn stamp(wl_pointer: &WlPointer, time: InputTime) {
+    if let Some(data) = wl_pointer.data::<PointerData>() {
+        data.stamps.stamp(time);
+    }
 }
 
 impl State {
@@ -361,6 +369,7 @@ impl State {
             (Some((surface, origin)), Some((old, _))) if surface == old => {
                 let at = (location - origin).upscale(scale);
                 for wl_pointer in pointer.pointers_of(&surface) {
+                    stamp(wl_pointer, time);
                     wl_pointer.motion(time.millis(), at.x, at.y);
                 }
                 pointer.focus = Some((surface, origin));
@@ -396,6 +405,7 @@ impl State {
         let pointer = &self.seat.pointer;
         if let Some((surface, _)) = &pointer.focus {
             for wl_pointer in pointer.pointers_of(surface) {
+                stamp(wl_pointer, time);
                 wl_pointer.button(serial.into(), time.millis(), button, state.into());
             }
             serials::note(surface, serial);
@@ -520,10 +530,12 @@ fn send_axis(wl_pointer: &WlPointer, frame: &AxisFrame, scale: f64) {
             }
         }
         if frame.stop.0 {
+            data.stamps.stamp(frame.time);
             wl_pointer.axis_stop(time, wl_pointer::Axis::HorizontalScroll);
             detents.0 = 0;
         }
         if frame.stop.1 {
+            data.stamps.stamp(frame.time);
             wl_pointer.axis_stop(time, wl_pointer::Axis::VerticalScroll);
             detents.1 = 0;
         }
@@ -546,6 +558,7 @@ fn send_axis(wl_pointer: &WlPointer, frame: &AxisFrame, scale: f64) {
         if version >= 9 {
             wl_pointer.axis_relative_direction(axis, direction.into());
         }
+        stamp(wl_pointer, frame.time);
         wl_pointer.axis(time, axis, amount * scale);
     }
 }

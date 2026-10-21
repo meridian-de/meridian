@@ -604,6 +604,7 @@ impl State {
         crate::seat::create_global(&dh);
         crate::seat::constraints::create_global(&dh);
         crate::seat::relative_pointer::create_global(&dh);
+        crate::seat::timestamps::create_global(&dh);
         crate::seat::warp::create_global(&dh);
         text_input::create_globals(&dh);
         crate::seat::shortcuts_inhibit::create_global(&dh);

@@ -40,6 +40,9 @@ use wayland_protocols::wp::fractional_scale::v1::client::{
 use wayland_protocols::wp::idle_inhibit::zv1::client::{
     zwp_idle_inhibit_manager_v1, zwp_idle_inhibitor_v1,
 };
+use wayland_protocols::wp::input_timestamps::zv1::client::{
+    zwp_input_timestamps_manager_v1, zwp_input_timestamps_v1,
+};
 use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::{
     zwp_keyboard_shortcuts_inhibit_manager_v1, zwp_keyboard_shortcuts_inhibitor_v1,
 };
@@ -177,6 +180,9 @@ pub struct Solid {
     pub pen_cursor: Option<wp_cursor_shape_device_v1::Shape>,
     /// Tells the test how the pointer moves, over relative-pointer.
     pub relative: bool,
+    /// Tells the test when its pointer's, keyboard's and touch's timed
+    /// events happened, over input-timestamps, and the time each came with.
+    pub stamped: bool,
     /// Tells the test of touchpad gestures, over pointer-gestures.
     pub gestures: bool,
     /// Has a text field in use while it has the keyboard, and tells the
@@ -410,6 +416,7 @@ impl Solid {
             pen: false,
             pen_cursor: None,
             relative: false,
+            stamped: false,
             gestures: false,
             text_field: false,
             old_text_field: false,
@@ -718,6 +725,11 @@ impl Solid {
         self.hearing_pen()
     }
 
+    pub fn hearing_input_timestamps(mut self) -> Self {
+        self.stamped = true;
+        self
+    }
+
     pub fn hearing_relative_motion(mut self) -> Self {
         self.relative = true;
         self.hearing_pointer()
@@ -917,6 +929,7 @@ struct Client {
     constraints: Option<zwp_pointer_constraints_v1::ZwpPointerConstraintsV1>,
     warper: Option<wp_pointer_warp_v1::WpPointerWarpV1>,
     relative_pointers: Option<zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1>,
+    timestamps: Option<zwp_input_timestamps_manager_v1::ZwpInputTimestampsManagerV1>,
     gestures: Option<zwp_pointer_gestures_v1::ZwpPointerGesturesV1>,
     text_inputs: Option<zwp_text_input_manager_v3::ZwpTextInputManagerV3>,
     old_text_inputs: Option<zwp_text_input_manager_v1::ZwpTextInputManagerV1>,
@@ -980,6 +993,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         constraints: globals.bind(&handle, 1..=1, ()).ok(),
         warper: globals.bind(&handle, 1..=1, ()).ok(),
         relative_pointers: globals.bind(&handle, 1..=1, ()).ok(),
+        timestamps: globals.bind(&handle, 1..=1, ()).ok(),
         gestures: globals.bind(&handle, 1..=3, ()).ok(),
         text_inputs: globals.bind(&handle, 1..=1, ()).ok(),
         old_text_inputs: globals.bind(&handle, 1..=1, ()).ok(),
@@ -2202,7 +2216,15 @@ impl Dispatch<wl_seat::WlSeat, ()> for Client {
             return;
         };
         if capabilities.contains(wl_seat::Capability::Keyboard) && client.keyboard.is_none() {
-            client.keyboard = Some(seat.get_keyboard(handle, ()));
+            let keyboard = seat.get_keyboard(handle, ());
+            if client.options.stamped {
+                client
+                    .timestamps
+                    .as_ref()
+                    .expect("zwp_input_timestamps_manager_v1")
+                    .get_keyboard_timestamps(&keyboard, handle, "keyboard");
+            }
+            client.keyboard = Some(keyboard);
             if client.options.old_text_field {
                 client.old_text_input = Some(
                     client
@@ -2221,6 +2243,13 @@ impl Dispatch<wl_seat::WlSeat, ()> for Client {
         }
         if capabilities.contains(wl_seat::Capability::Pointer) && client.pointer.is_none() {
             let pointer = seat.get_pointer(handle, ());
+            if client.options.stamped {
+                client
+                    .timestamps
+                    .as_ref()
+                    .expect("zwp_input_timestamps_manager_v1")
+                    .get_pointer_timestamps(&pointer, handle, "pointer");
+            }
             if client.options.relative {
                 client
                     .relative_pointers
@@ -2237,7 +2266,15 @@ impl Dispatch<wl_seat::WlSeat, ()> for Client {
         }
         if capabilities.contains(wl_seat::Capability::Touch) && !client.options.touchless {
             if client.touch.is_none() {
-                client.touch = Some(seat.get_touch(handle, ()));
+                let touch = seat.get_touch(handle, ());
+                if client.options.stamped {
+                    client
+                        .timestamps
+                        .as_ref()
+                        .expect("zwp_input_timestamps_manager_v1")
+                        .get_touch_timestamps(&touch, handle, "touch");
+                }
+                client.touch = Some(touch);
             }
         } else if let Some(touch) = client.touch.take() {
             touch.release();
@@ -2286,7 +2323,15 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
                 client.hear(Heard::Focus(true));
             }
             wl_keyboard::Event::Leave { .. } => client.hear(Heard::Focus(false)),
-            wl_keyboard::Event::Key { key, state, .. } => {
+            wl_keyboard::Event::Key {
+                key, state, time, ..
+            } => {
+                if client.options.stamped {
+                    client.hear(Heard::Timed {
+                        device: "keyboard",
+                        millis: time,
+                    });
+                }
                 let pressed = state == WEnum::Value(wl_keyboard::KeyState::Pressed);
                 client.hear(Heard::Key { code: key, pressed });
                 if pressed && client.options.own_maximize {
@@ -2356,6 +2401,17 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Client {
                 connection.display().sync(handle, Warped);
             }
         }
+        if client.options.stamped
+            && let wl_pointer::Event::Motion { time, .. }
+            | wl_pointer::Event::Button { time, .. }
+            | wl_pointer::Event::Axis { time, .. }
+            | wl_pointer::Event::AxisStop { time, .. } = event
+        {
+            client.hear(Heard::Timed {
+                device: "pointer",
+                millis: time,
+            });
+        }
         if client.options.pointer
             && let Some(pointing) = pointing(&event)
         {
@@ -2386,6 +2442,16 @@ impl Dispatch<wl_touch::WlTouch, ()> for Client {
         _: &Connection,
         handle: &QueueHandle<Self>,
     ) {
+        if client.options.stamped
+            && let wl_touch::Event::Down { time, .. }
+            | wl_touch::Event::Motion { time, .. }
+            | wl_touch::Event::Up { time, .. } = event
+        {
+            client.hear(Heard::Timed {
+                device: "touch",
+                millis: time,
+            });
+        }
         if let wl_touch::Event::Down { serial, .. } = event {
             client.hear(Heard::Touched { serial });
             if client.options.moving_once_dragged {
@@ -2624,6 +2690,31 @@ impl Dispatch<zwp_confined_pointer_v1::ZwpConfinedPointerV1, ()> for Client {
     }
 }
 
+impl Dispatch<zwp_input_timestamps_v1::ZwpInputTimestampsV1, &'static str> for Client {
+    fn event(
+        client: &mut Self,
+        _: &zwp_input_timestamps_v1::ZwpInputTimestampsV1,
+        event: zwp_input_timestamps_v1::Event,
+        device: &&'static str,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let zwp_input_timestamps_v1::Event::Timestamp {
+            tv_sec_hi,
+            tv_sec_lo,
+            tv_nsec,
+        } = event
+        else {
+            return;
+        };
+        let seconds = (u64::from(tv_sec_hi) << 32) | u64::from(tv_sec_lo);
+        client.hear(Heard::Stamped {
+            device,
+            at: std::time::Duration::new(seconds, tv_nsec),
+        });
+    }
+}
+
 impl Dispatch<zwp_relative_pointer_v1::ZwpRelativePointerV1, ()> for Client {
     fn event(
         client: &mut Self,
@@ -2755,6 +2846,7 @@ ignore_events!(
     zwp_pointer_constraints_v1::ZwpPointerConstraintsV1,
     wp_pointer_warp_v1::WpPointerWarpV1,
     zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
+    zwp_input_timestamps_manager_v1::ZwpInputTimestampsManagerV1,
     wp_color_manager_v1::WpColorManagerV1,
     wp_color_management_surface_v1::WpColorManagementSurfaceV1,
     wp_image_description_creator_params_v1::WpImageDescriptionCreatorParamsV1,

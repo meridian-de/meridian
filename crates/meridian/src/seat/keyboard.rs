@@ -27,6 +27,7 @@ pub use xkbcommon::xkb::{self, Keycode, Keysym};
 use super::{
     events::{InputTime, KeyState},
     serials,
+    timestamps::Stamps,
 };
 use crate::{dispatch::Requests, serial::Serial, state::State};
 
@@ -598,6 +599,7 @@ impl State {
                 }
                 if let Some(focus) = &keyboard.focus {
                     for wl_keyboard in keyboard.ready_keyboards_of(focus) {
+                        stamp(wl_keyboard, time);
                         wl_keyboard.key(
                             serial.into(),
                             time.millis(),
@@ -855,6 +857,7 @@ impl State {
             wl_keyboard::KeyState::Released
         };
         for wl_keyboard in keyboard.ready_keyboards_of(focus) {
+            stamp(wl_keyboard, InputTime::from_millis(time));
             wl_keyboard.key(serial.into(), time, code, state);
         }
         serials::note(focus, serial);
@@ -904,11 +907,17 @@ impl State {
             .map(|typed| typed.held.clone())
             .unwrap_or_default();
         if typing && let Some(focus) = &keyboard.focus {
-            let time = InputTime::now().millis();
+            let time = InputTime::now();
             for code in held {
                 let serial = Serial::next();
                 for wl_keyboard in keyboard.ready_keyboards_of(focus) {
-                    wl_keyboard.key(serial.into(), time, code, wl_keyboard::KeyState::Released);
+                    stamp(wl_keyboard, time);
+                    wl_keyboard.key(
+                        serial.into(),
+                        time.millis(),
+                        code,
+                        wl_keyboard::KeyState::Released,
+                    );
                 }
                 serials::note(focus, serial);
             }
@@ -941,6 +950,13 @@ impl State {
 #[derive(Debug, Default)]
 pub(super) struct KeyboardData {
     keymap: AtomicU64,
+    pub(super) stamps: Stamps,
+}
+
+fn stamp(wl_keyboard: &WlKeyboard, time: InputTime) {
+    if let Some(data) = wl_keyboard.data::<KeyboardData>() {
+        data.stamps.stamp(time);
+    }
 }
 
 impl Requests<WlKeyboard> for KeyboardData {
