@@ -27,8 +27,8 @@ use wayland_server::{
 use crate::{
     backend::{Capture, CaptureInto, Seen},
     compositor::{
-        BufferAssignment, Cacheable, SurfaceAttributes, SurfaceData, add_pre_commit_hook,
-        with_states,
+        BufferAssignment, Cacheable, SurfaceAttributes, SurfaceData, add_destruction_hook,
+        add_pre_commit_hook, with_states,
     },
     dispatch::{Binds, Requests},
     extension::{attach, attached},
@@ -405,6 +405,13 @@ fn tell_started(object: &MeridianCanvasV1, now: Instant) {
     object.started((seconds >> 32) as u32, seconds as u32, rest);
 }
 
+/// Lets go of a surface's canvas and its pictures as the surface goes.
+/// The canvas object it holds holds the surface, so they would otherwise
+/// keep each other.
+fn let_go_of_canvas(_state: &mut State, surface: &WlSurface) {
+    with_states(surface, |states| *kept(states).borrow_mut() = None);
+}
+
 /// Calls `f` with a surface's canvas, from its states, if it has one.
 pub fn with_canvas<T>(states: &SurfaceData, f: impl FnOnce(&mut Canvas) -> T) -> Option<T> {
     let kept = states.data_map.get::<Kept>()?;
@@ -593,6 +600,7 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
                 });
                 if first {
                     add_pre_commit_hook(&surface, refuse_buffers);
+                    add_destruction_hook(&surface, let_go_of_canvas);
                 }
                 pending(&surface, |edits| {
                     edits.0.push(Step::Start {

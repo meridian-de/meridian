@@ -278,6 +278,15 @@ impl Painted {
         faded
     }
 
+    /// Takes the surface away, its layer and canvas first, the client
+    /// staying connected.
+    pub fn destroy_surface(&mut self) {
+        self.layer.destroy();
+        self.canvas.destroy();
+        self.surface.destroy();
+        self.roundtrip();
+    }
+
     pub fn destroy_canvas(&mut self) {
         self.canvas.destroy();
         self.surface.commit();

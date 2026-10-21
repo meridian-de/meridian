@@ -7,7 +7,10 @@ mod support;
 
 use std::num::NonZeroU32;
 
-use meridian::geometry::Size;
+use meridian::{
+    control::{Request, Response},
+    geometry::Size,
+};
 use meridian_canvas::{
     Animation, Border, Cap, Channel, Clip, Contrast, Curve, DropShadow, Edit, FillRule, Filter,
     FontId, Glass, Glyph, Group, Icon, Image, ImageId, Join, NodeData, NodeId, Paint, Path,
@@ -901,6 +904,33 @@ fn a_canvas_faded_whole_fades_as_one_picture() {
         shot.pixel(25, 50),
         blend([0xFF, 0, 0], 0.5, BACKGROUND)
     ));
+}
+
+#[test]
+fn the_pictures_of_a_canvas_go_with_its_surface() {
+    let session = Session::start();
+    let mut painted = canvas_of(
+        &session,
+        vec![
+            (2, filled(rect(0.0, 0.0, 100.0, 100.0), RED)),
+            (3, filled(rect(50.0, 0.0, 100.0, 100.0), BLUE)),
+        ],
+        &[2, 3],
+    );
+    let _faded = painted.fade(0.5);
+    session.settle();
+    let pictures = || match session.request(Request::GpuMemory) {
+        Response::GpuMemory { held, .. } => held
+            .iter()
+            .filter(|holding| holding.what.starts_with("group"))
+            .map(|holding| holding.textures)
+            .sum::<usize>(),
+        other => panic!("{other:?}"),
+    };
+    assert!(pictures() > 0, "faded whole, it is drawn as one picture");
+    painted.destroy_surface();
+    session.settle();
+    assert_eq!(pictures(), 0);
 }
 
 #[test]
