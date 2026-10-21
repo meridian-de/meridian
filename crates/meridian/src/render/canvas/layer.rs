@@ -1,10 +1,11 @@
 //! Groups drawn on their own first: what is in one drawn into a texture,
-//! kept from frame to frame and drawn again only where it changes, then
+//! or into tiles where the group is only cut to its clip, kept from frame
+//! to frame and drawn again only where it changes, then
 //! cut to the group's rounded clip, blurred and colored by its filter,
 //! casting its shadows, and faded as one picture.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, hash_map::Entry},
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -32,6 +33,7 @@ const MOST_DEVIATION: f64 = 8.0;
 
 /// Deviations past which a blur leaves less than a byte of alpha.
 const REACH: f64 = 4.0;
+const TILE: i32 = 512;
 
 /// What a group does to its picture, in output pixels.
 #[derive(Debug, Clone, PartialEq)]
@@ -62,6 +64,12 @@ impl Look {
     /// Whether it does nothing to the picture but fade it.
     pub fn plain(&self) -> bool {
         self.clip.is_none() && !self.blurred() && !self.colored() && self.shadows.is_empty()
+    }
+
+    /// Whether it only cuts and fades what is in it, which its picture's
+    /// tiles can each do as they are drawn.
+    pub fn cut_only(&self) -> bool {
+        self.clip.is_some() && !self.blurred() && !self.colored() && self.shadows.is_empty()
     }
 
     fn blurred(&self) -> bool {
@@ -157,6 +165,13 @@ pub struct Layer {
     drawn: Option<Drawn>,
     passes: Option<Passes>,
     flat: Option<Flat>,
+    tiles: HashMap<(i32, i32), Tile>,
+}
+
+#[derive(Debug)]
+struct Tile {
+    id: Id,
+    drawn: Drawn,
 }
 
 #[derive(Debug, Default)]
@@ -386,6 +401,7 @@ impl Layer {
         bounds: Rectangle<i32, Physical>,
         whole: bool,
     ) -> Result<Vec<OutputElement>, VulkanError> {
+        self.tiles.clear();
         let Some(area) = area(&inner, look, bounds) else {
             *self = Self {
                 ids: std::mem::take(&mut self.ids),
@@ -437,6 +453,86 @@ impl Layer {
             return Ok(elements);
         }
         self.flatten(renderer, elements, look.opacity, changed)
+    }
+
+    /// The group's elements, topmost first, from what is in it, topmost
+    /// first, for a group its look only cuts and fades: its picture in
+    /// tiles over its clip, those that show within `bounds` drawn where
+    /// they changed and cut to them. Those near enough to come into sight
+    /// again are kept.
+    pub fn tiled(
+        &mut self,
+        renderer: &mut Renderer,
+        inner: &[OutputElement],
+        look: &Look,
+        bounds: Rectangle<i32, Physical>,
+    ) -> Result<Vec<OutputElement>, VulkanError> {
+        self.drawn = None;
+        self.passes = None;
+        self.flat = None;
+        let Some((shape, _)) = look.clip else {
+            self.tiles.clear();
+            return Ok(Vec::new());
+        };
+        let clip = shape.to_i32_up();
+        let near = grown(bounds, TILE);
+        self.tiles
+            .retain(|&at, _| tile(clip, at).is_some_and(|rect| rect.overlaps(near)));
+        let Some(seen) = clip.intersection(bounds) else {
+            return Ok(Vec::new());
+        };
+        let first = (
+            (seen.loc.x - clip.loc.x) / TILE,
+            (seen.loc.y - clip.loc.y) / TILE,
+        );
+        let last = (
+            (seen.loc.x + seen.size.w - 1 - clip.loc.x) / TILE,
+            (seen.loc.y + seen.size.h - 1 - clip.loc.y) / TILE,
+        );
+        let mut elements = Vec::new();
+        for down in first.1..=last.1 {
+            for across in first.0..=last.0 {
+                let Some(rect) = tile(clip, (across, down)) else {
+                    continue;
+                };
+                let offset = Point::from((-rect.loc.x, -rect.loc.y));
+                let within: Vec<_> = inner
+                    .iter()
+                    .filter(|element| element.area().is_some_and(|area| area.overlaps(rect)))
+                    .map(|element| element.clone().moved(offset))
+                    .collect();
+                if within.is_empty() {
+                    self.tiles.remove(&(across, down));
+                    continue;
+                }
+                let tile = match self.tiles.entry((across, down)) {
+                    Entry::Occupied(kept) if kept.get().drawn.size() == rect.size => {
+                        kept.into_mut()
+                    }
+                    Entry::Occupied(mut unfit) => {
+                        unfit.insert(Tile {
+                            id: Id::new(),
+                            drawn: Drawn::new(renderer, rect.size)?,
+                        });
+                        unfit.into_mut()
+                    }
+                    Entry::Vacant(vacant) => vacant.insert(Tile {
+                        id: Id::new(),
+                        drawn: Drawn::new(renderer, rect.size)?,
+                    }),
+                };
+                tile.drawn.update(renderer, within)?;
+                let sampled = sampled(&tile.drawn.texture, &tile.drawn.history, (0.0, 0.0));
+                let mut element = Element::new(
+                    tile.id,
+                    rect,
+                    faded(sampled, rect, look.clip, look.fade, None),
+                );
+                element.alpha = look.opacity;
+                elements.push(element.clipped(bounds));
+            }
+        }
+        Ok(elements)
     }
 
     fn flatten(
@@ -492,6 +588,14 @@ impl Layer {
         element.alpha = opacity;
         Ok(vec![element])
     }
+}
+
+fn tile(
+    clip: Rectangle<i32, Physical>,
+    (across, down): (i32, i32),
+) -> Option<Rectangle<i32, Physical>> {
+    let loc = (clip.loc.x + across * TILE, clip.loc.y + down * TILE);
+    Rectangle::new(loc.into(), (TILE, TILE).into()).intersection(clip)
 }
 
 fn picture(
@@ -888,5 +992,65 @@ mod tests {
         };
         let (_, after) = drawn(&mut layer, 140, &wider);
         assert_ne!(after, before);
+    }
+
+    #[test]
+    fn a_rounded_group_scrolled_past_the_edge_draws_only_what_comes_into_sight() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let ids: Vec<Id> = (0..30).map(|_| Id::new()).collect();
+        // A rounded column of rows 2000 pixels tall, most of it below.
+        let column = |top: i32| {
+            let rows: Vec<OutputElement> = ids
+                .iter()
+                .enumerate()
+                .map(|(row, &id)| {
+                    let shade = row as f32 / 30.0;
+                    Element::new(
+                        id,
+                        Rectangle::new(
+                            (20, top + i32::try_from(row).unwrap() * 66).into(),
+                            (280, 60).into(),
+                        ),
+                        Draw::Solid([shade, 0.0, 1.0 - shade, 1.0]),
+                    )
+                })
+                .collect();
+            let shape = Rectangle::new((20.0, f64::from(top)).into(), (280.0, 1980.0).into());
+            let look = Look {
+                clip: Some((shape, Radii::all(12.0))),
+                blur: (0.0, 0.0),
+                brightness: 1.0,
+                saturation: 1.0,
+                fade: [0.0; 2],
+                shadows: Vec::new(),
+                opacity: 1.0,
+            };
+            (rows, look)
+        };
+        let whole = Rectangle::from_size(Size::from(SIZE));
+        let mut layer = Layer::default();
+        let mut pictures = Vec::new();
+        for step in 0..12 {
+            let (rows, look) = column(100 - step * 8);
+            let elements = layer
+                .tiled(&mut gpu.renderer, &rows, &look, whole)
+                .expect("the layer draws");
+            pictures.push(counts(&elements));
+        }
+        // Moved by whole pixels, what was drawn is shown from where it was
+        // drawn; a picture is drawn only where more of the column shows.
+        let drawn_again: usize = pictures
+            .windows(2)
+            .map(|pair| {
+                pair[1]
+                    .iter()
+                    .filter(|seen| !pair[0].contains(seen))
+                    .count()
+            })
+            .sum();
+        assert!(
+            drawn_again <= 1,
+            "{drawn_again} pictures drawn again in 11 steps"
+        );
     }
 }

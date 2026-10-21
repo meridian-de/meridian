@@ -1022,6 +1022,143 @@ fn a_rounded_clip_cuts_the_corners_of_what_is_in_it() {
 }
 
 #[test]
+fn a_rounded_group_running_past_the_canvas_shows_what_is_in_it_where_it_is_moved() {
+    let session = Session::start();
+    // Rows 50 high, red and blue in turn, down a rounded group of 1200.
+    let rows: Vec<(u32, NodeData)> = (0..24)
+        .map(|row| {
+            let color = if row % 2 == 0 { RED } else { BLUE };
+            (
+                10 + row,
+                filled(rect(20.0, row as f32 * 50.0, 160.0, 50.0), color),
+            )
+        })
+        .collect();
+    let at = |y: f32| Group {
+        translation: Point { x: 0.0, y },
+        clip: Some(Clip {
+            rect: rect(20.0, 0.0, 160.0, 1200.0),
+            radii: [10.0; 4],
+            fade: 0.0,
+        }),
+        ..Group::default()
+    };
+    let mut painted = canvas_of(&session, vec![(2, group(at(10.0)))], &[2]);
+    let mut edits: Vec<Edit> = rows
+        .into_iter()
+        .map(|(n, node)| Edit::Node { id: id(n), node })
+        .collect();
+    edits.push(Edit::Children {
+        group: id(2),
+        children: (10..34).map(id).collect(),
+    });
+    painted.edit(&edits);
+    session.settle();
+    for y in [-20.0, -620.0, -625.0] {
+        painted.edit(&[Edit::Node {
+            id: id(2),
+            node: group(at(y)),
+        }]);
+        session.settle();
+    }
+    // At -625 the group's top is far above; row 12, red, starts at -25.
+    let shot = session.screenshot();
+    assert_eq!(shot.pixel(100, 10), [0xFF, 0, 0]);
+    assert_eq!(shot.pixel(100, 40), [0, 0, 0xFF]);
+    assert_eq!(shot.pixel(100, 80), [0xFF, 0, 0]);
+    painted.edit(&[Edit::Node {
+        id: id(2),
+        node: group(at(30.0)),
+    }]);
+    session.settle();
+    let shot = session.screenshot();
+    assert_eq!(shot.pixel(21, 31), BACKGROUND, "the top left corner is cut");
+    assert_eq!(shot.pixel(100, 50), [0xFF, 0, 0]);
+    assert_eq!(shot.pixel(100, 90), [0, 0, 0xFF]);
+}
+
+#[test]
+fn a_rounded_group_moved_by_parts_of_a_pixel_is_not_drawn_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let log = folder.path().join("pacing");
+    let session = Session::configured(|config| config.pacing_log = Some(log.clone()));
+    let at = |y: f32| Group {
+        translation: Point { x: 0.0, y },
+        clip: Some(Clip {
+            rect: rect(20.0, 0.0, 150.0, 60.0),
+            radii: [10.0; 4],
+            fade: 0.0,
+        }),
+        ..Group::default()
+    };
+    let rows = [(3, 0.0, RED), (4, 20.0, BLUE), (5, 40.0, RED)]
+        .map(|(n, y, color)| (n, filled(rect(20.0, y, 150.0, 20.0), color)));
+    let mut nodes = vec![(2, group(at(10.0)))];
+    nodes.extend(rows);
+    let mut painted = canvas_of(&session, nodes, &[2]);
+    painted.edit(&[Edit::Children {
+        group: id(2),
+        children: vec![id(3), id(4), id(5)],
+    }]);
+    session.settle();
+    let drawn = || {
+        std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .filter(|line| line.starts_with("gpu "))
+            .flat_map(|line| line.split(" passes=").nth(1).unwrap_or("").split(','))
+            .filter(|pass| pass.starts_with("150x"))
+            .count()
+    };
+    let before = drawn();
+    assert!(before > 0, "the group is pictured");
+    for y in [10.3, 10.6, 10.9, 11.2, 11.5, 11.8] {
+        painted.edit(&[Edit::Node {
+            id: id(2),
+            node: group(at(y)),
+        }]);
+        session.settle();
+    }
+    assert_eq!(drawn(), before, "moved, its picture is drawn again");
+}
+
+#[test]
+fn a_rounded_window_shows_all_it_draws_near_its_corners_and_cuts_only_them() {
+    let session = Session::start();
+    let mut painted = Painted::window(session.connect(), "rounded", 24);
+    painted.edit(&[
+        Edit::Size {
+            width: 600,
+            height: 400,
+        },
+        Edit::Node {
+            id: id(1),
+            node: group(Group::default()),
+        },
+        Edit::Node {
+            id: id(2),
+            node: filled(rect(0.0, 0.0, 600.0, 400.0), RED),
+        },
+        Edit::Node {
+            id: id(3),
+            node: filled(rect(60.0, 60.0, 40.0, 40.0), BLUE),
+        },
+        Edit::Children {
+            group: id(1),
+            children: vec![id(2), id(3)],
+        },
+        Edit::Root(Some(id(1))),
+    ]);
+    let window = session.wait_window("rounded");
+    session.settle();
+    let shot = session.screenshot();
+    let (x, y) = (window.x, window.y);
+    assert_eq!(shot.pixel(x + 80, y + 80), [0, 0, 0xFF]);
+    assert_eq!(shot.pixel(x + 300, y + 200), [0xFF, 0, 0]);
+    assert_ne!(shot.pixel(x, y), [0xFF, 0, 0], "the corner is cut");
+}
+
+#[test]
 fn a_clip_fades_out_what_reaches_past_a_side_and_leaves_the_others_sharp() {
     let session = Session::start();
     let cut = Group {

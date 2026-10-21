@@ -218,6 +218,17 @@ impl Spot {
         )
     }
 
+    fn snapped(&self, placing: Placing) -> Placing {
+        let whole = |offset: f64, scale: f64| (offset * scale).round() / scale;
+        Placing {
+            offset: (
+                whole(placing.offset.0, self.scale.x),
+                whole(placing.offset.1, self.scale.y),
+            ),
+            scale: placing.scale,
+        }
+    }
+
     fn physical(&self, rect: Rectangle<f64, Logical>) -> Rectangle<i32, Physical> {
         let exact = self.exact(rect);
         let loc = exact.loc.to_i32_round();
@@ -718,7 +729,7 @@ impl Building<'_, '_> {
         // which changes with the scale, for it to be drawn only once.
         let (placed, bounds) = match resize {
             Some((rest, _)) => (rest, self.surface),
-            None => (placing.within(group), self.bounds),
+            None => (self.spot.snapped(placing.within(group)), self.bounds),
         };
         let shown_bounds = std::mem::replace(&mut self.bounds, bounds);
         let panes_before = self.glass.len();
@@ -769,7 +780,12 @@ impl Building<'_, '_> {
         self.rasterize();
         let layer = self.layers.of(id, self.painting.now);
         let whole = resize.is_some();
-        match layer.elements(self.renderer, inner, &look, bounds, whole) {
+        let elements = if whole || !look.cut_only() {
+            layer.elements(self.renderer, inner, &look, bounds, whole)
+        } else {
+            layer.tiled(self.renderer, &inner, &look, bounds)
+        };
+        match elements {
             Ok(mut elements) => {
                 elements.reverse();
                 if let Some((_, resize)) = resize {
