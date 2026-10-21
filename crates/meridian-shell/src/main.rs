@@ -2,6 +2,7 @@
 
 mod accent;
 mod app_grid;
+mod banners;
 mod apps;
 mod calculator;
 mod clipboard_history;
@@ -16,9 +17,7 @@ mod emoji_picker;
 mod graph;
 mod gtk_loupe;
 mod gtk_theme;
-mod hover;
 mod marquee;
-mod menu;
 mod monitor;
 mod motion;
 mod notice;
@@ -141,6 +140,7 @@ fn dark_style_hours() -> Option<Rc<Schedule>> {
 struct Started {
     _dock: Dock,
     _bar: bar::Bar,
+    _banners: banners::Banners,
     _window_menu: Rc<WindowMenu>,
     _clipboard_history: Rc<ClipboardHistory>,
     _color_picker: Rc<ColorPicker>,
@@ -186,10 +186,9 @@ fn main() -> glib::ExitCode {
         std::mem::forget(application.hold());
         gtk_loupe::keep_hidden();
         let style = follow_style();
-        menu::load_style();
         motion::add_timed_style(include_str!("pointer.css"));
         let notifications =
-            control_center::notifications::Notifications::new(application, &glass, &wayland);
+            control_center::notifications::Notifications::new();
         let shell = Rc::new(Shell {
             questions: Questions::new(&display),
             display,
@@ -206,6 +205,7 @@ fn main() -> glib::ExitCode {
         started.replace(Some(Started {
             _dock: Dock::install(&shell, application),
             _bar: bar::Bar::install(&shell, application),
+            _banners: banners::Banners::install(&shell),
             _window_menu: WindowMenu::new(&shell, application),
             _clipboard_history: ClipboardHistory::new(&shell, application),
             _color_picker: ColorPicker::new(&shell, application),

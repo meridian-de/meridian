@@ -76,7 +76,7 @@ impl Bars {
                 notifications.activate(id, &action);
                 self.menu_closed();
             }
-            notice::Heard::OpenLink(link) => {
+            notice::Heard::OpenLink(_, link) => {
                 apps::open_uri_on_display(&link);
                 self.menu_closed();
             }
@@ -84,6 +84,8 @@ impl Bars {
                 self.shell.wayland.copy(&code);
                 self.center.notices.copied = Some(id);
             }
+            // Answered in place only on a banner.
+            notice::Heard::Reply(_) | notice::Heard::Answered(..) | notice::Heard::Send(_) => {}
             notice::Heard::Dragged(id, drag) => match drag.phase {
                 DragPhase::Began | DragPhase::Moved => {
                     self.center.notices.dragged = Some((id, drag.dx));
@@ -125,6 +127,7 @@ impl Bars {
                         .filter(|(dragged, _)| *dragged == notice.id)
                         .map(|(_, dx)| dx),
                     going: notices.going.get(&notice.id).map(|(toward, _)| *toward),
+                    ..Shown::default()
                 };
                 notice::view(style, notice, shown, super::CARD_WIDTH, &row_heard)
                     .key(notice.id)

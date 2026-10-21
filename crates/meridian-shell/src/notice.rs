@@ -2,14 +2,16 @@
 //! Control Center's list alike: its icon, the app and how long ago it
 //! came, its summary and body, the buttons for what it offers and one to
 //! dismiss it. A press on it does what it offers by default; dragged aside
-//! far enough it is thrown away.
+//! far enough it is thrown away. A banner answers one in place where it
+//! can be.
 
 use std::rc::Rc;
 
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Drag, Paint, Sides, View, column, icon, label, overlay, picture, row, style::Style,
+    Align, Drag, Paint, Sides, View, column, entry, icon, label, overlay, picture, row,
+    style::{Style, Tier},
 };
 
 use crate::control_center::notifications::{Notice, ago};
@@ -44,18 +46,27 @@ pub enum Heard {
     Dismiss(u32),
     /// What it offers was pressed, by its key; "default" for a press on it.
     Activate(u32, String),
-    OpenLink(String),
+    OpenLink(u32, String),
     Copy(u32, String),
     Dragged(u32, Drag),
+    /// Its field for an answer in place asked for.
+    Reply(u32),
+    /// What its field for an answer holds, as it is edited.
+    Answered(u32, String),
+    /// That answer sent.
+    Send(u32),
 }
 
 /// How one is drawn besides what it says: whether its code was copied,
-/// how far it is dragged aside, and which way it slides out as it goes.
+/// how far it is dragged aside, which way it slides out as it goes,
+/// whether it is a banner, and its answer in place while it is answered.
 #[derive(Clone, Copy, Default)]
-pub struct Shown {
+pub struct Shown<'a> {
     pub copied: bool,
     pub dragged: Option<f32>,
     pub going: Option<f32>,
+    pub banner: bool,
+    pub answer: Option<&'a str>,
 }
 
 /// Whether one `width` wide let go `dx` aside is thrown away.
@@ -68,7 +79,7 @@ pub fn thrown(dx: f32, width: f32) -> bool {
 pub fn view<M: 'static>(
     style: &Style,
     notice: &Notice,
-    shown: Shown,
+    shown: Shown<'_>,
     width: f32,
     heard: &Rc<dyn Fn(Heard) -> M>,
 ) -> View<M> {
@@ -98,7 +109,7 @@ pub fn view<M: 'static>(
                 .align(Align::Start, Align::Start),
         );
     }
-    let buttons = buttons(style, notice, shown.copied, heard);
+    let buttons = buttons(style, notice, shown, heard);
     if !buttons.is_empty() {
         lines.push(
             row(buttons)
@@ -109,6 +120,11 @@ pub fn view<M: 'static>(
                 })
                 .align(Align::Start, Align::Start),
         );
+    }
+    if let (true, Some(answer), Some((_, placeholder))) =
+        (shown.banner, shown.answer, &notice.reply)
+    {
+        lines.push(answer_field(style, notice.id, answer, placeholder, heard));
     }
     let dismiss =
         overlay([icon("window-close-symbolic", SYMBOL).align(Align::Center, Align::Center)])
@@ -133,9 +149,13 @@ pub fn view<M: 'static>(
     ])
     .spacing(SPACING)
     .margin(PADDING)])
-    .radius(RADIUS)
-    .fill(Paint::Current(style.controls(style.glass).fill))
-    .inset(style)
+    .radius(RADIUS);
+    card = if shown.banner {
+        card.part(style, Tier::Card)
+    } else {
+        card.fill(Paint::Current(style.controls(style.glass).fill))
+            .inset(style)
+    }
     .on_drag(move |drag| dragging(Heard::Dragged(id, drag)));
     if notice.default {
         card = card.on_press(heard(Heard::Activate(id, "default".to_owned())));
@@ -154,12 +174,12 @@ pub fn view<M: 'static>(
 fn buttons<M: 'static>(
     style: &Style,
     notice: &Notice,
-    copied: bool,
+    shown: Shown<'_>,
     heard: &Rc<dyn Fn(Heard) -> M>,
 ) -> Vec<View<M>> {
     let mut buttons = Vec::new();
     if let Some(code) = &notice.code {
-        let text = if copied {
+        let text = if shown.copied {
             gettext("Copied")
         } else {
             gettext_f("Copy {code}", &[("code", code)])
@@ -178,7 +198,13 @@ fn buttons<M: 'static>(
             gettext_f("Open {place}", &[("place", place)])
         };
         buttons.push(
-            pill(style, &text, ACTION, heard(Heard::OpenLink(link.clone()))).tooltip(link.clone()),
+            pill(
+                style,
+                &text,
+                ACTION,
+                heard(Heard::OpenLink(notice.id, link.clone())),
+            )
+            .tooltip(link.clone()),
         );
     }
     buttons.extend(notice.actions.iter().map(|(key, text)| {
@@ -189,7 +215,35 @@ fn buttons<M: 'static>(
             heard(Heard::Activate(notice.id, key.clone())),
         )
     }));
+    if let (true, Some((text, _))) = (shown.banner, &notice.reply) {
+        buttons.push(pill(style, text, ACTION, heard(Heard::Reply(notice.id))));
+    }
     buttons
+}
+
+fn answer_field<M: 'static>(
+    style: &Style,
+    id: u32,
+    answer: &str,
+    placeholder: &str,
+    heard: &Rc<dyn Fn(Heard) -> M>,
+) -> View<M> {
+    let editing = Rc::clone(heard);
+    row([
+        entry(answer)
+            .placeholder(placeholder)
+            .take_focus(id)
+            .on_input(move |text| editing(Heard::Answered(id, text)))
+            .on_submit(heard(Heard::Send(id)))
+            .expand(true, false)
+            .align(Align::Fill, Align::Center),
+        pill(style, &gettext("Send"), ACTION, heard(Heard::Send(id))),
+    ])
+    .spacing(BUTTON_SPACING)
+    .margin(Sides {
+        top: BUTTON_SPACING,
+        ..Sides::default()
+    })
 }
 
 /// A pill `height` tall of `text` doing `pressed`, cut short where it is

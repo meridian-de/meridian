@@ -182,14 +182,6 @@ pub fn open_settings_at(page: &str) {
     }
 }
 
-/// Opens `uri`, a file, a folder or a web page, with what opens it.
-pub fn open_uri(widget: &impl IsA<gtk::Widget>, uri: &str) {
-    let context = launch_context(&widget.display());
-    if let Err(error) = gio::AppInfo::launch_default_for_uri(uri, Some(&context)) {
-        tracing::warn!("nothing opens {uri}: {error}");
-    }
-}
-
 /// How the shell starts apps on `display`: each in a systemd scope of its
 /// own under app.slice, so what it uses is its own, apart from the shell's
 /// and every other app's.
