@@ -420,7 +420,7 @@ impl Bars {
         }
     }
 
-    pub(super) fn center_open(&self) -> bool {
+    pub(in crate::bar) fn center_open(&self) -> bool {
         self.open
             .as_ref()
             .is_some_and(|open| meridian_applets::kind(&open.instance) == "control-center")

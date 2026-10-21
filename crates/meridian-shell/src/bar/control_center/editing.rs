@@ -18,7 +18,7 @@ use meridian_toolkit::{
 
 use super::{
     Event, Page,
-    controls::{CONTROLS, Control},
+    controls::Control,
     parts::{SYMBOL, choice, circle, page},
 };
 use crate::{
@@ -49,7 +49,7 @@ pub(super) struct Editing {
     pub(super) on: bool,
     moving: Option<Moving>,
     pub(super) armed: Option<Timer>,
-    frames: HashMap<&'static str, Placed>,
+    frames: HashMap<String, Placed>,
     pub(super) grid: Option<Placed>,
     pub(super) reset: Option<Placed>,
 }
@@ -61,13 +61,13 @@ impl Editing {
         self.armed = None;
     }
 
-    pub(super) fn placed(&mut self, id: &'static str, placed: Placed) {
+    pub(super) fn placed(&mut self, id: String, placed: Placed) {
         self.frames.insert(id, placed);
     }
 }
 
 struct Moving {
-    id: &'static str,
+    id: String,
     from: Placed,
     at: (f32, f32),
     layout: Vec<(String, Size)>,
@@ -99,14 +99,15 @@ impl Bars {
         view: View<Message>,
     ) -> View<Message> {
         let center = &self.center;
-        let id = control.id;
+        let id = control.id.as_ref();
         let editable = center.settings.layout.is_some();
         let mut layers = vec![view.animate(MOVE)];
         if center.editing.on {
+            let dragged = id.to_owned();
             layers.push(
                 empty()
-                    .on_press(Message::Center(Event::Step(id)))
-                    .on_drag(move |drag| Message::Center(Event::Dragged(id, drag))),
+                    .on_press(Message::Center(Event::Step(id.to_owned())))
+                    .on_drag(move |drag| Message::Center(Event::Dragged(dragged.clone(), drag))),
             );
         }
         // Kept there faded while the controls are not laid out, for the
@@ -115,8 +116,10 @@ impl Bars {
         if editable {
             layers.push(badge(style, id, center.editing.on).key("badge"));
         }
-        let laid_out = overlay(layers)
-            .on_placed(move |placed| Message::Center(Event::ControlPlaced(id, placed)));
+        let placed_id = id.to_owned();
+        let laid_out = overlay(layers).on_placed(move |placed| {
+            Message::Center(Event::ControlPlaced(placed_id.clone(), placed))
+        });
         match (&center.editing.moving, center.editing.grid) {
             (Some(moving), Some(grid)) if moving.id == id => {
                 laid_out.drawn_at(moving.at.0 - grid.x, moving.at.1 - grid.y)
@@ -207,19 +210,19 @@ impl Bars {
 
     pub(super) fn gallery_page(&self, style: &Style) -> View<Message> {
         let layout = self.center.layout();
-        let left_out = CONTROLS
-            .iter()
+        let left_out = self
+            .controls()
             .filter(|control| {
-                self.control_view_shows(control.id)
-                    && !layout.iter().any(|(id, _)| id == control.id)
+                self.control_view_shows(&control.id)
+                    && !layout.iter().any(|(id, _)| *id == control.id)
             })
             .map(|control| {
                 choice(
                     style,
-                    Some(control.icon),
+                    Some(&control.icon),
                     &control.title(),
                     false,
-                    Message::Center(Event::PutBack(control.id)),
+                    Message::Center(Event::PutBack(control.id.clone().into_owned())),
                 )
             })
             .collect();
@@ -242,7 +245,7 @@ impl Bars {
     }
 
     pub(super) fn step(&self, id: &str) {
-        let Some(control) = CONTROLS.iter().find(|control| control.id == id) else {
+        let Some(control) = self.control(id) else {
             return;
         };
         let mut layout = self.center.layout();
@@ -257,7 +260,7 @@ impl Bars {
         self.center.keep(&layout);
     }
 
-    pub(super) fn dragged(&mut self, id: &'static str, drag: Drag) {
+    pub(super) fn dragged(&mut self, id: &str, drag: Drag) {
         match drag.phase {
             DragPhase::Began | DragPhase::Moved => {
                 let center = &mut self.center;
@@ -266,7 +269,7 @@ impl Bars {
                         return;
                     };
                     center.editing.moving = Some(Moving {
-                        id,
+                        id: id.to_owned(),
                         from,
                         at: (from.x, from.y),
                         layout: center.layout(),
@@ -319,7 +322,7 @@ impl Bars {
                 self.center
                     .editing
                     .frames
-                    .get(control.id)
+                    .get(control.id.as_ref())
                     .map_or(0.0, |frame| f64::from(frame.height))
             })
             .collect();
@@ -333,10 +336,11 @@ impl Bars {
         if to == from {
             return;
         }
-        let others: Vec<&str> = shown
+        let others: Vec<String> = shown
             .iter()
-            .map(|(control, _)| control.id)
+            .map(|(control, _)| control.id.as_ref())
             .filter(|other| *other != id)
+            .map(str::to_owned)
             .collect();
         let Some(moving) = self.center.editing.moving.as_mut() else {
             return;
@@ -371,7 +375,7 @@ impl Bars {
     }
 
     pub(super) fn put_back(&mut self, id: &str) {
-        if let Some(control) = CONTROLS.iter().find(|control| control.id == id) {
+        if let Some(control) = self.control(id) {
             let mut layout = self.center.layout();
             layout.push((id.to_owned(), control.sizes[0]));
             self.center.keep(&layout);
@@ -411,7 +415,7 @@ impl super::Center {
     }
 }
 
-fn badge(style: &Style, id: &'static str, shown: bool) -> View<Message> {
+fn badge(style: &Style, id: &str, shown: bool) -> View<Message> {
     let badge =
         overlay([symbol("list-remove-symbolic", SYMBOL).align(Align::Center, Align::Center)])
             .least(BADGE, BADGE)
@@ -419,7 +423,7 @@ fn badge(style: &Style, id: &'static str, shown: bool) -> View<Message> {
             .fill(Paint::Current(style.controls(style.glass).hover))
             .inset(style)
             .tooltip(gettext("Remove"))
-            .on_press(Message::Center(Event::TakeOff(id)))
+            .on_press(Message::Center(Event::TakeOff(id.to_owned())))
             .sensitive(shown);
     let badge = if shown {
         badge

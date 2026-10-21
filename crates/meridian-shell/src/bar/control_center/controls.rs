@@ -5,13 +5,15 @@
 //! long or clicked with the secondary button, a control opens its page of
 //! Settings.
 
+use std::borrow::Cow;
+
 use adw::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
     Align, Paint, Sides, View, column, empty, grid, label, overlay, row, style::Style, symbol,
 };
 
-use super::{Event, Page, parts::SYMBOL};
+use super::{Event, Page, custom::Made, parts::SYMBOL};
 use crate::{
     bar::{Bars, Message},
     control_center::{
@@ -32,6 +34,7 @@ const DEFAULT_LAYOUT: &[(&str, Size)] = &[
     ("display", Size::Wide),
     ("sound", Size::Wide),
 ];
+const MADE_PREFIX: &str = "custom:";
 const BUTTON_SIZES: &[Size] = &[Size::Small, Size::Medium];
 const TILE_SIZES: &[Size] = &[Size::Medium, Size::Small];
 const SPACING: f32 = 12.0;
@@ -75,16 +78,32 @@ const PROFILES: &[(&str, &str, &str)] = &[
 const POWER_MODE_ICON: &str = "power-profile-balanced-symbolic";
 
 pub(super) struct Control {
-    pub(super) id: &'static str,
-    title: &'static str,
-    pub(super) icon: &'static str,
+    pub(super) id: Cow<'static, str>,
+    title: Cow<'static, str>,
+    pub(super) icon: Cow<'static, str>,
     pub(super) sizes: &'static [Size],
     settings_page: Option<&'static str>,
+    pub(super) made: Option<Made>,
 }
 
 impl Control {
+    pub(super) fn made(id: &str, title: String, icon: String, made: Made) -> Self {
+        Self {
+            id: Cow::Owned(format!("{MADE_PREFIX}{id}")),
+            title: Cow::Owned(title),
+            icon: Cow::Owned(icon),
+            sizes: BUTTON_SIZES,
+            settings_page: Some("control-center"),
+            made: Some(made),
+        }
+    }
+
     pub(super) fn title(&self) -> String {
-        gettext(self.title)
+        if self.made.is_some() {
+            self.title.clone().into_owned()
+        } else {
+            gettext(self.title.as_ref())
+        }
     }
 
     fn size_for(&self, kept: Size) -> Size {
@@ -98,116 +117,132 @@ impl Control {
 
 pub(super) const CONTROLS: &[Control] = &[
     Control {
-        id: "media",
-        title: gettext_noop("Media"),
-        icon: "audio-x-generic-symbolic",
+        id: Cow::Borrowed("media"),
+        title: Cow::Borrowed(gettext_noop("Media")),
+        icon: Cow::Borrowed("audio-x-generic-symbolic"),
         sizes: &[Size::Large, Size::Wide],
         settings_page: None,
+        made: None,
     },
     Control {
-        id: "network",
-        title: gettext_noop("Wi-Fi"),
-        icon: "network-wireless-symbolic",
+        id: Cow::Borrowed("network"),
+        title: Cow::Borrowed(gettext_noop("Wi-Fi")),
+        icon: Cow::Borrowed("network-wireless-symbolic"),
         sizes: TILE_SIZES,
         settings_page: Some("wifi"),
+        made: None,
     },
     Control {
-        id: "bluetooth",
-        title: gettext_noop("Bluetooth"),
-        icon: "bluetooth-active-symbolic",
+        id: Cow::Borrowed("bluetooth"),
+        title: Cow::Borrowed(gettext_noop("Bluetooth")),
+        icon: Cow::Borrowed("bluetooth-active-symbolic"),
         sizes: TILE_SIZES,
         settings_page: Some("bluetooth"),
+        made: None,
     },
     Control {
-        id: "dark-style",
-        title: gettext_noop("Dark Style"),
-        icon: "weather-clear-night-symbolic",
+        id: Cow::Borrowed("dark-style"),
+        title: Cow::Borrowed(gettext_noop("Dark Style")),
+        icon: Cow::Borrowed("weather-clear-night-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("appearance"),
+        made: None,
     },
     Control {
-        id: "keep-awake",
-        title: gettext_noop("Keep the Screen On"),
-        icon: "preferences-desktop-screensaver-symbolic",
+        id: Cow::Borrowed("keep-awake"),
+        title: Cow::Borrowed(gettext_noop("Keep the Screen On")),
+        icon: Cow::Borrowed("preferences-desktop-screensaver-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("power"),
+        made: None,
     },
     Control {
-        id: "power-mode",
-        title: gettext_noop("Power Mode"),
-        icon: POWER_MODE_ICON,
+        id: Cow::Borrowed("power-mode"),
+        title: Cow::Borrowed(gettext_noop("Power Mode")),
+        icon: Cow::Borrowed(POWER_MODE_ICON),
         sizes: BUTTON_SIZES,
         settings_page: Some("power"),
+        made: None,
     },
     Control {
-        id: "do-not-disturb",
-        title: gettext_noop("Do Not Disturb"),
-        icon: "notifications-disabled-symbolic",
+        id: Cow::Borrowed("do-not-disturb"),
+        title: Cow::Borrowed(gettext_noop("Do Not Disturb")),
+        icon: Cow::Borrowed("notifications-disabled-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("notifications"),
+        made: None,
     },
     Control {
-        id: "night-light",
-        title: gettext_noop("Night Light"),
-        icon: "night-light-symbolic",
+        id: Cow::Borrowed("night-light"),
+        title: Cow::Borrowed(gettext_noop("Night Light")),
+        icon: Cow::Borrowed("night-light-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("displays"),
+        made: None,
     },
     Control {
-        id: "glass",
-        title: gettext_noop("Glass"),
-        icon: "weather-fog-symbolic",
+        id: Cow::Borrowed("glass"),
+        title: Cow::Borrowed(gettext_noop("Glass")),
+        icon: Cow::Borrowed("weather-fog-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("appearance"),
+        made: None,
     },
     Control {
-        id: "animations",
-        title: gettext_noop("Animations"),
-        icon: "view-reveal-symbolic",
+        id: Cow::Borrowed("animations"),
+        title: Cow::Borrowed(gettext_noop("Animations")),
+        icon: Cow::Borrowed("view-reveal-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("appearance"),
+        made: None,
     },
     Control {
-        id: "performance-overlay",
-        title: gettext_noop("Performance Overlay"),
-        icon: "system-run-symbolic",
+        id: Cow::Borrowed("performance-overlay"),
+        title: Cow::Borrowed(gettext_noop("Performance Overlay")),
+        icon: Cow::Borrowed("system-run-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("behaviour"),
+        made: None,
     },
     Control {
-        id: "rotation-lock",
-        title: gettext_noop("Rotation Lock"),
-        icon: "rotation-locked-symbolic",
+        id: Cow::Borrowed("rotation-lock"),
+        title: Cow::Borrowed(gettext_noop("Rotation Lock")),
+        icon: Cow::Borrowed("rotation-locked-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("behaviour"),
+        made: None,
     },
     Control {
-        id: "microphone",
-        title: gettext_noop("Mute Microphone"),
-        icon: "microphone-disabled-symbolic",
+        id: Cow::Borrowed("microphone"),
+        title: Cow::Borrowed(gettext_noop("Mute Microphone")),
+        icon: Cow::Borrowed("microphone-disabled-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("sound"),
+        made: None,
     },
     Control {
-        id: "hdr",
-        title: gettext_noop("HDR"),
-        icon: "video-display-symbolic",
+        id: Cow::Borrowed("hdr"),
+        title: Cow::Borrowed(gettext_noop("HDR")),
+        icon: Cow::Borrowed("video-display-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("displays"),
+        made: None,
     },
     Control {
-        id: "display",
-        title: gettext_noop("Display"),
-        icon: "display-brightness-symbolic",
+        id: Cow::Borrowed("display"),
+        title: Cow::Borrowed(gettext_noop("Display")),
+        icon: Cow::Borrowed("display-brightness-symbolic"),
         sizes: &[Size::Wide],
         settings_page: Some("displays"),
+        made: None,
     },
     Control {
-        id: "sound",
-        title: gettext_noop("Sound"),
-        icon: "audio-volume-high-symbolic",
+        id: Cow::Borrowed("sound"),
+        title: Cow::Borrowed(gettext_noop("Sound")),
+        icon: Cow::Borrowed("audio-volume-high-symbolic"),
         sizes: &[Size::Wide],
         settings_page: Some("sound"),
+        made: None,
     },
 ];
 
@@ -276,20 +311,29 @@ impl Bars {
         }
     }
 
-    pub(super) fn shown_in(&self, layout: &[(String, Size)]) -> Vec<(&'static Control, Size)> {
+    pub(super) fn shown_in(&self, layout: &[(String, Size)]) -> Vec<(&Control, Size)> {
         layout
             .iter()
             .filter_map(|(id, size)| {
-                let control = CONTROLS.iter().find(|control| control.id == *id)?;
-                self.control_view_shows(control.id)
+                let control = self.control(id)?;
+                self.control_view_shows(&control.id)
                     .then(|| (control, control.size_for(*size)))
             })
             .collect()
     }
 
+    pub(super) fn controls(&self) -> impl Iterator<Item = &Control> {
+        CONTROLS.iter().chain(self.center.custom.controls())
+    }
+
+    pub(super) fn control(&self, id: &str) -> Option<&Control> {
+        self.controls().find(|control| control.id == id)
+    }
+
     pub(super) fn control_view_shows(&self, id: &str) -> bool {
         match id {
             "media" => true,
+            made if made.starts_with(MADE_PREFIX) => true,
             "network" => self.center.network.shows(),
             "bluetooth" => self.center.bluetooth.shows(),
             "display" => self.display_shows(),
@@ -333,8 +377,8 @@ impl Bars {
                         whole(cell.width),
                         whole(cell.height),
                     )
-                    .key(control.id);
-                (view, self.dragging(control.id))
+                    .key(control.id.as_ref());
+                (view, self.dragging(&control.id))
             })
             .partition(|(_, dragging)| !dragging);
         // The one dragged over the others.
@@ -353,14 +397,15 @@ impl Bars {
     }
 
     fn settings_page(&self, control: &Control) -> Option<&'static str> {
-        match control.id {
+        match control.id.as_ref() {
             "network" => Some(self.center.network.settings_page()),
             _ => control.settings_page,
         }
     }
 
     fn control_view(&self, style: &Style, control: &Control, size: Size) -> View<Message> {
-        match control.id {
+        let id = control.id.as_ref();
+        match id {
             "media" => self.media_view(style, size == Size::Wide),
             "network" => self.network_view(style, size),
             "bluetooth" => self.bluetooth_view(style, size),
@@ -371,36 +416,44 @@ impl Bars {
                 let (mode, icon) = PROFILES
                     .iter()
                     .find(|(name, _, _)| *name == active)
-                    .map_or((control.title, POWER_MODE_ICON), |&(_, mode, icon)| {
-                        (mode, icon)
-                    });
-                let tooltip = gettext_f("Power Mode: {mode}", &[("mode", &gettext(mode))]);
+                    .map_or_else(
+                        || (control.title(), POWER_MODE_ICON),
+                        |&(_, mode, icon)| (gettext(mode), icon),
+                    );
+                let tooltip = gettext_f("Power Mode: {mode}", &[("mode", &mode)]);
                 plain_tile(
                     style,
-                    icon,
-                    &control.title(),
+                    (icon, &control.title(), None),
                     size,
                     active != "balanced",
-                    control.id,
+                    id,
                 )
                 .tooltip(tooltip)
             }
+            _ if control.made.is_some() => {
+                let told = self.center.custom.told(id);
+                plain_tile(
+                    style,
+                    (&control.icon, &control.title(), Some(&told.line)),
+                    size,
+                    told.on,
+                    id,
+                )
+            }
             "hdr" => plain_tile(
                 style,
-                control.icon,
-                &control.title(),
-                size,
-                self.control_on(control.id).unwrap_or(false),
-                control.id,
-            )
-            .on_placed(|placed| Message::Center(Event::OpenerPlaced(Page::Hdr, placed))),
-            id => plain_tile(
-                style,
-                control.icon,
-                &control.title(),
+                (&control.icon, &control.title(), None),
                 size,
                 self.control_on(id).unwrap_or(false),
-                control.id,
+                id,
+            )
+            .on_placed(|placed| Message::Center(Event::OpenerPlaced(Page::Hdr, placed))),
+            _ => plain_tile(
+                style,
+                (&control.icon, &control.title(), None),
+                size,
+                self.control_on(id).unwrap_or(false),
+                id,
             ),
         }
     }
@@ -420,6 +473,7 @@ impl Bars {
             }
             "power-mode" => self.center.next_power_mode(),
             "hdr" => self.hdr_pressed(),
+            made if made.starts_with(MADE_PREFIX) => self.made_pressed(made),
             "do-not-disturb" => {
                 if let Some(quiet) = self.quiet() {
                     self.set_quiet(!quiet);
@@ -486,13 +540,12 @@ impl super::Center {
 
 fn plain_tile(
     style: &Style,
-    icon: &str,
-    title: &str,
+    (icon, title, subtitle): (&str, &str, Option<&str>),
     size: Size,
     on: bool,
-    id: &'static str,
+    id: &str,
 ) -> View<Message> {
-    let pressed = Message::Center(Event::Pressed(id));
+    let pressed = Message::Center(Event::Pressed(id.to_owned()));
     if size == Size::Small {
         let small = overlay([symbol(icon, SYMBOL).align(Align::Center, Align::Center)])
             .least(TILE, TILE)
@@ -515,7 +568,7 @@ fn plain_tile(
             .fill(Paint::Current(style.controls(style.glass).fill))
             .inset(style)
     };
-    overlay([row([round, titled(title, None)])
+    overlay([row([round, titled(title, subtitle)])
         .spacing(TILE_SPACING)
         .margin(TILE_SIDES)])
     .least(0.0, TILE)

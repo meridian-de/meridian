@@ -9,6 +9,7 @@
 
 mod bluetooth;
 mod controls;
+mod custom;
 mod editing;
 mod hdr;
 mod media;
@@ -107,7 +108,7 @@ pub(super) enum Event {
     Run(&'static str),
     Close,
     Raise,
-    Pressed(&'static str),
+    Pressed(String),
     Held(&'static str),
     Slide(Slider, f64, bool),
     Wheel(Slider, f32),
@@ -116,20 +117,21 @@ pub(super) enum Event {
     Output(String),
     Input(String),
     Edit,
-    Step(&'static str),
-    Dragged(&'static str, Drag),
-    TakeOff(&'static str),
-    ControlPlaced(&'static str, Placed),
+    Step(String),
+    Dragged(String, Drag),
+    TakeOff(String),
+    ControlPlaced(String, Placed),
     GridPlaced(Placed),
     ResetPlaced(Placed),
     Reset,
     Disarm,
     PressedAt(f32, f32),
-    PutBack(&'static str),
+    PutBack(String),
     Network(network::Heard),
     Bluetooth(bluetooth::Heard),
     HdrSwitch(String),
     HdrLost,
+    Custom(custom::Heard),
 }
 
 struct Settings {
@@ -183,63 +185,12 @@ pub(super) struct Center {
     network: network::Network,
     bluetooth: bluetooth::Bluetooth,
     hdr: Option<hdr::Hdr>,
+    custom: custom::Custom,
 }
 
 impl Center {
     pub(super) fn new(sender: &Sender<Message>, display: &meridian_toolkit::Display) -> Self {
-        let wanted = [
-            (
-                Service::Audio,
-                gio::BusType::Session,
-                "org.meridian.Daemon",
-                "/org/meridian/Audio",
-                "org.meridian.Audio",
-                true,
-            ),
-            (
-                Service::Privacy,
-                gio::BusType::Session,
-                "org.meridian.Daemon",
-                "/org/meridian/Privacy",
-                "org.meridian.Privacy",
-                true,
-            ),
-            (
-                Service::Backlight,
-                gio::BusType::Session,
-                "org.meridian.Daemon",
-                "/org/meridian/Brightness",
-                "org.meridian.Brightness",
-                true,
-            ),
-            (
-                Service::Power,
-                gio::BusType::System,
-                "org.freedesktop.UPower",
-                "/org/freedesktop/UPower/devices/DisplayDevice",
-                "org.freedesktop.UPower.Device",
-                false,
-            ),
-            (
-                Service::Profiles,
-                gio::BusType::System,
-                "org.freedesktop.UPower.PowerProfiles",
-                "/org/freedesktop/UPower/PowerProfiles",
-                "org.freedesktop.UPower.PowerProfiles",
-                true,
-            ),
-        ];
-        let connecting = wanted
-            .into_iter()
-            .map(|(service, bus_type, name, path, interface, start)| {
-                let sender = sender.clone();
-                glib::spawn_future_local(async move {
-                    if let Some(proxy) = bus::proxy(bus_type, name, path, interface, start).await {
-                        sender.send(Message::Center(Event::Connected(service, proxy)));
-                    }
-                })
-            })
-            .collect();
+        let connecting = connect(sender);
         let settings = Settings {
             sound: motion::settings_if_installed("org.meridian.sound"),
             displays: motion::settings_if_installed("org.meridian.displays"),
@@ -286,6 +237,7 @@ impl Center {
             network: network::Network::new(sender),
             bluetooth: bluetooth::Bluetooth::new(sender),
             hdr: hdr::Hdr::new(sender),
+            custom: custom::Custom::new(sender),
         }
     }
 
@@ -330,6 +282,62 @@ impl Drop for Center {
             followed.disconnect(handler);
         }
     }
+}
+
+fn connect(sender: &Sender<Message>) -> Vec<glib::JoinHandle<()>> {
+    let wanted = [
+        (
+            Service::Audio,
+            gio::BusType::Session,
+            "org.meridian.Daemon",
+            "/org/meridian/Audio",
+            "org.meridian.Audio",
+            true,
+        ),
+        (
+            Service::Privacy,
+            gio::BusType::Session,
+            "org.meridian.Daemon",
+            "/org/meridian/Privacy",
+            "org.meridian.Privacy",
+            true,
+        ),
+        (
+            Service::Backlight,
+            gio::BusType::Session,
+            "org.meridian.Daemon",
+            "/org/meridian/Brightness",
+            "org.meridian.Brightness",
+            true,
+        ),
+        (
+            Service::Power,
+            gio::BusType::System,
+            "org.freedesktop.UPower",
+            "/org/freedesktop/UPower/devices/DisplayDevice",
+            "org.freedesktop.UPower.Device",
+            false,
+        ),
+        (
+            Service::Profiles,
+            gio::BusType::System,
+            "org.freedesktop.UPower.PowerProfiles",
+            "/org/freedesktop/UPower/PowerProfiles",
+            "org.freedesktop.UPower.PowerProfiles",
+            true,
+        ),
+    ];
+    wanted
+        .into_iter()
+        .map(|(service, bus_type, name, path, interface, start)| {
+            let sender = sender.clone();
+            glib::spawn_future_local(async move {
+                if let Some(proxy) = bus::proxy(bus_type, name, path, interface, start).await {
+                    sender.send(Message::Center(Event::Connected(service, proxy)));
+                }
+            })
+        })
+        .collect()
 }
 
 fn percent(level: f64) -> String {
@@ -379,7 +387,7 @@ impl Bars {
             }
             Event::Close => self.menu_closed(),
             Event::Raise => self.media_raised(),
-            Event::Pressed(id) => self.control_pressed(id),
+            Event::Pressed(id) => self.control_pressed(&id),
             Event::Held(page) => {
                 self.menu_closed();
                 apps::open_settings_at(page);
@@ -391,16 +399,16 @@ impl Bars {
             Event::Output(name) => self.choose_device(&name, false),
             Event::Input(name) => self.choose_device(&name, true),
             Event::Edit => self.edit(),
-            Event::Step(id) => self.step(id),
-            Event::Dragged(id, drag) => self.dragged(id, drag),
-            Event::TakeOff(id) => self.take_off(id),
+            Event::Step(id) => self.step(&id),
+            Event::Dragged(id, drag) => self.dragged(&id, drag),
+            Event::TakeOff(id) => self.take_off(&id),
             Event::ControlPlaced(id, placed) => self.center.editing.placed(id, placed),
             Event::GridPlaced(placed) => self.center.editing.grid = Some(placed),
             Event::ResetPlaced(placed) => self.center.editing.reset = Some(placed),
             Event::Reset => self.reset_pressed(),
             Event::Disarm => self.center.editing.armed = None,
             Event::PressedAt(x, y) => self.pressed_at(x, y),
-            Event::PutBack(id) => self.put_back(id),
+            Event::PutBack(id) => self.put_back(&id),
             Event::Network(heard) => self.network_heard(heard),
             Event::Bluetooth(heard) => self.bluetooth_heard(heard),
             Event::HdrSwitch(name) => {
@@ -409,6 +417,7 @@ impl Bars {
                 }
             }
             Event::HdrLost => self.center.hdr = None,
+            Event::Custom(heard) => self.custom_heard(heard),
         }
     }
 

@@ -578,6 +578,9 @@ impl Bars {
             self.playback.opened();
         }
         self.open = Some(spot);
+        if self.center_open() {
+            self.check_made();
+        }
     }
 
     fn now_playing(&mut self, event: now_playing::Event) {
