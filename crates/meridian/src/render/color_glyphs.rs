@@ -930,7 +930,7 @@ impl<'a> Batch<'a> {
         if self.glyphs.is_empty() {
             return Ok(());
         }
-        let clip_texture = renderer::texture_of(
+        let clip_texture = renderer::picture_of(
             renderer,
             "colour glyph clips",
             DrmFourcc::R8,
@@ -939,7 +939,7 @@ impl<'a> Batch<'a> {
         rasterize(renderer, rasterizer, &clip_texture, &self.clips)?;
         let mut below: Option<Texture> = None;
         for level in self.levels.iter().rev() {
-            let texture = renderer::texture_of(
+            let texture = renderer::picture_of(
                 renderer,
                 "colour glyph layer",
                 DrmFourcc::Abgr8888,

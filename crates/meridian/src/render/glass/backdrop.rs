@@ -39,7 +39,7 @@ impl Backdrop {
             halvings,
             spread,
             damage: Tracker::default(),
-            behind: renderer::texture(renderer, "glass backdrop", (area.size.w, area.size.h))?,
+            behind: renderer::picture(renderer, "glass backdrop", (area.size.w, area.size.h))?,
             drawn: false,
             chain: Chain::new(renderer, area.size, halvings, spread, true)?,
             history: Rc::new(History::default()),

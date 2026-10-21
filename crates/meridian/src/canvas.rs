@@ -479,7 +479,7 @@ impl State {
 
 /// How long a picture a canvas was drawn through is kept once it is not,
 /// for what draws through it again soon, as a card opened again, to take
-/// it up rather than memory the kernel clears.
+/// it up from cache without redrawing the whole group.
 pub const PICTURES_KEPT_FOR: Duration = Duration::from_secs(10);
 
 impl Canvas {

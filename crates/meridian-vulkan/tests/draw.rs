@@ -135,6 +135,43 @@ fn a_texture_made_after_one_alike_was_let_go_draws_as_a_new_one() {
 }
 
 #[test]
+fn the_memory_of_pictures_gone_is_kept_and_of_textures_one_block() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    // 8 and 12 MB, each larger than a block is made for small images.
+    let sizes = [(2048, 1024), (2048, 1536)];
+    let both: u64 = 20 << 20;
+    let textures: Vec<Texture> = sizes
+        .iter()
+        .map(|&size| {
+            renderer
+                .create_texture(ABGR, size, "test")
+                .expect("a texture")
+        })
+        .collect();
+    drop(textures);
+    let (_, after_textures) = renderer.gpu_memory();
+    assert!(after_textures < both, "{after_textures} kept of textures");
+    let pictures: Vec<Texture> = sizes
+        .iter()
+        .map(|&size| {
+            renderer
+                .create_picture(ABGR, size, "test")
+                .expect("a picture")
+        })
+        .collect();
+    drop(pictures);
+    let (_, after_pictures) = renderer.gpu_memory();
+    assert!(
+        after_pictures - after_textures >= both,
+        "{} kept of pictures",
+        after_pictures - after_textures
+    );
+    renderer.let_go_of_all_spares();
+    assert_eq!(renderer.gpu_memory().1, 0);
+}
+
+#[test]
 fn an_upload_after_a_larger_one_ended_writes_only_its_own_pixels() {
     let gpu = gpu();
     let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");

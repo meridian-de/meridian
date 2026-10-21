@@ -174,7 +174,7 @@ fn draw(
     size: Size<i32, Physical>,
     elements: Vec<OutputElement>,
 ) -> Result<Texture, VulkanError> {
-    let texture = renderer::texture(renderer, "snapshot", (size.w, size.h))?;
+    let texture = renderer::picture(renderer, "snapshot", (size.w, size.h))?;
     scene::draw_into(renderer, &texture, elements, size, Transform::Normal, CLEAR)?;
     Ok(texture)
 }
