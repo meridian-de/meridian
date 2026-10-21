@@ -550,7 +550,7 @@ impl<'a> Painter<'a> {
         id: Id,
         frame: Rectangle<f64, Logical>,
         texture: &Texture,
-        radius: f64,
+        (radius, opaque): (f64, bool),
         alpha: f32,
     ) {
         let shape = self.place.physical_rect(frame);
@@ -562,6 +562,9 @@ impl<'a> Painter<'a> {
             shaped(whole(texture), dst, Some((shape, radii)), self.target.sdr),
         );
         element.alpha = alpha;
+        if opaque && alpha >= 1.0 {
+            element.opaque = within_corners(shape, radii.top_left);
+        }
         self.elements.push(element);
     }
 
@@ -1291,7 +1294,7 @@ impl<'a> Painter<'a> {
                     backing.cards[card.index],
                     card.frame,
                     &backing.texture,
-                    card.radius,
+                    (card.radius, true),
                     card.alpha * overview.cover(self.now) as f32,
                 );
             }
@@ -1319,6 +1322,12 @@ impl<'a> Painter<'a> {
         ));
         if let Some((id, texture)) = frosted {
             self.texture(id, output_area(output).to_f64(), &texture, alpha);
+            // The wallpaper blurred is opaque, and what is under it hidden.
+            if alpha >= 1.0
+                && let Some(element) = self.elements.last_mut()
+            {
+                element.opaque = vec![element.geometry];
+            }
         }
     }
 
@@ -1403,7 +1412,13 @@ impl<'a> Painter<'a> {
                 shown,
             );
             if let Some(texture) = &thumbnail.texture {
-                self.rounded_texture(thumbnail.element, thumbnail.frame, texture, radius, shown);
+                self.rounded_texture(
+                    thumbnail.element,
+                    thumbnail.frame,
+                    texture,
+                    (radius, false),
+                    shown,
+                );
             }
             let Some(ring) = ringed
                 .iter()
@@ -1811,6 +1826,28 @@ fn conversions(root: &WlSurface, target: &Target) -> Vec<(Id, Conversion)> {
         |_, _, ()| true,
     );
     found
+}
+
+fn within_corners(shape: Rectangle<f64, Physical>, radius: f64) -> Vec<Rectangle<i32, Physical>> {
+    let (left, top) = (shape.loc.x.ceil() + 1.0, shape.loc.y.ceil() + 1.0);
+    let right = (shape.loc.x + shape.size.w).floor() - 1.0;
+    let bottom = (shape.loc.y + shape.size.h).floor() - 1.0;
+    let round = radius.max(0.0).ceil();
+    let rect = |left: f64, top: f64, right: f64, bottom: f64| {
+        (right > left && bottom > top).then(|| {
+            Rectangle::new(
+                (left as i32, top as i32).into(),
+                ((right - left) as i32, (bottom - top) as i32).into(),
+            )
+        })
+    };
+    [
+        rect(left + round, top, right - round, bottom),
+        rect(left, top + round, right, bottom - round),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn covers_most(surface: Rectangle<i32, Physical>, content: Rectangle<i32, Physical>) -> bool {
