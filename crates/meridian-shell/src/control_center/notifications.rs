@@ -13,7 +13,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     time::Duration,
 };
@@ -89,7 +89,6 @@ struct Notification {
     summary: String,
     body: String,
     icon: String,
-    image: Option<gdk::Texture>,
     png: Option<glib::Bytes>,
     picture: Option<PathBuf>,
     actions: Vec<(String, String)>,
@@ -504,7 +503,6 @@ impl Notifications {
             summary,
             body,
             icon: text("image-path", "image_path"),
-            image: None,
             png: None,
             actions: actions
                 .chunks_exact(2)
@@ -533,15 +531,10 @@ impl Notifications {
             return Some(id);
         }
         notification.fill_from_entry(&entry);
-        notification.image = hints
+        notification.png = hints
             .lookup_value("image-data", None)
             .or_else(|| hints.lookup_value("image_data", None))
-            .and_then(|image| texture_of(&image));
-        notification.png = notification
-            .image
-            .as_ref()
-            .filter(|_| !notification.transient)
-            .map(gdk::Texture::save_to_png_bytes);
+            .and_then(|image| png_of(&image));
 
         self.take_in(&mut notification, replaces);
         self.keep();
@@ -639,9 +632,6 @@ impl Notifications {
                     summary,
                     body,
                     icon,
-                    image: png
-                        .as_ref()
-                        .and_then(|png| gdk::Texture::from_bytes(png).ok()),
                     png,
                     actions: Vec::new(),
                     critical: false,
@@ -916,7 +906,7 @@ impl Notifications {
             .spacing(12)
             .css_classes(["notification"])
             .build();
-        card.append(&icon_of(&notification.icon, notification.image.as_ref()));
+        card.append(&icon_of(&notification.icon, notification.picture.as_deref()));
         let (markup, links) = markup_of(&notification.body);
         let (text, body) = text_of(notification, &markup);
         let opened = self.opened(notification.id);
@@ -1586,8 +1576,8 @@ fn link_addresses(text: &str, out: &mut String, links: &mut Vec<String>) {
     out.push_str(rest);
 }
 
-fn texture_of(image: &glib::Variant) -> Option<gdk::Texture> {
-    let (width, height, stride, alpha, bits, channels, pixels): (
+fn png_of(image: &glib::Variant) -> Option<glib::Bytes> {
+    let (width, height, stride, alpha, bits, given, pixels): (
         i32,
         i32,
         i32,
@@ -1596,24 +1586,39 @@ fn texture_of(image: &glib::Variant) -> Option<gdk::Texture> {
         i32,
         Vec<u8>,
     ) = image.get()?;
-    let rows = usize::try_from(stride).ok()? * usize::try_from(height).ok()?;
-    if bits != 8 || channels != if alpha { 4 } else { 3 } || width <= 0 || pixels.len() < rows {
+    let (width, height, stride) = (
+        u32::try_from(width).ok().filter(|&width| width > 0)?,
+        u32::try_from(height).ok().filter(|&height| height > 0)?,
+        usize::try_from(stride).ok()?,
+    );
+    let channels: u8 = if alpha { 4 } else { 3 };
+    let rows = usize::try_from(height).ok()?;
+    let row = usize::try_from(width).ok()? * usize::from(channels);
+    if bits != 8
+        || given != i32::from(channels)
+        || stride < row
+        || pixels.len() < stride * (rows - 1) + row
+    {
         return None;
     }
-    Some(
-        gdk::MemoryTexture::new(
-            width,
-            height,
-            if alpha {
-                gdk::MemoryFormat::R8g8b8a8
-            } else {
-                gdk::MemoryFormat::R8g8b8
-            },
-            &glib::Bytes::from_owned(pixels),
-            usize::try_from(stride).ok()?,
-        )
-        .upcast(),
-    )
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, width, height);
+    encoder.set_color(if alpha {
+        png::ColorType::Rgba
+    } else {
+        png::ColorType::Rgb
+    });
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().ok()?;
+    let packed: Vec<u8> = pixels
+        .chunks(stride)
+        .take(rows)
+        .flat_map(|line| &line[..row])
+        .copied()
+        .collect();
+    writer.write_image_data(&packed).ok()?;
+    writer.finish().ok()?;
+    Some(glib::Bytes::from_owned(png))
 }
 
 pub fn ago(time: i64) -> String {
@@ -1630,9 +1635,9 @@ pub fn ago(time: i64) -> String {
     }
 }
 
-fn icon_of(icon: &str, image: Option<&gdk::Texture>) -> gtk::Image {
-    let widget = if let Some(image) = image {
-        gtk::Image::from_paintable(Some(image))
+fn icon_of(icon: &str, picture: Option<&Path>) -> gtk::Image {
+    let widget = if let Some(picture) = picture {
+        gtk::Image::from_file(picture)
     } else if icon.starts_with("file://") || icon.starts_with('/') {
         let file = if icon.starts_with('/') {
             gio::File::for_path(icon)
@@ -1664,7 +1669,6 @@ mod tests {
             summary: String::new(),
             body: String::new(),
             icon: String::new(),
-            image: None,
             png: None,
             actions: Vec::new(),
             critical: false,
@@ -1675,6 +1679,23 @@ mod tests {
             time: 0,
             picture: None,
         }
+    }
+
+    #[test]
+    fn an_image_sent_with_padded_rows_is_kept_as_its_pixels() {
+        // Two pixels a row, red then blue, rows padded to eight bytes.
+        let pixels: Vec<u8> = [[255, 0, 0, 0, 0, 255, 9, 9]; 2].concat();
+        let image = (2_i32, 2_i32, 8_i32, false, 8_i32, 3_i32, pixels).to_variant();
+        let png = png_of(&image).expect("an image");
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png.to_vec()))
+            .read_info()
+            .expect("a PNG");
+        let mut decoded = vec![0; reader.output_buffer_size().expect("a size")];
+        let info = reader.next_frame(&mut decoded).expect("a frame");
+        assert_eq!((info.width, info.height), (2, 2));
+        assert_eq!(&decoded[..info.buffer_size()], [[255, 0, 0, 0, 0, 255]; 2].concat());
+        let short = (2_i32, 2_i32, 8_i32, false, 8_i32, 3_i32, vec![0_u8; 10]).to_variant();
+        assert!(png_of(&short).is_none(), "a short image is refused");
     }
 
     #[test]
