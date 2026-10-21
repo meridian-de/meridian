@@ -92,6 +92,24 @@ pub enum Action {
     Raise,
 }
 
+/// What became of the song the player shown plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Song {
+    /// Another one plays, or it plays again after a pause.
+    Plays,
+    /// Its cover came, or changed.
+    Covered,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Heard {
+    player: String,
+    title: String,
+    artist: String,
+    art_url: String,
+    playing: bool,
+}
+
 struct Cover {
     url: String,
     path: PathBuf,
@@ -108,6 +126,7 @@ pub struct Playback<M> {
     wrap: fn(Event) -> M,
     following: u64,
     playing: Option<Playing>,
+    heard: Option<Heard>,
     listed: Vec<Listed>,
     /// Whether a look shown has the cover's color, so that it is found.
     tinted: bool,
@@ -143,6 +162,7 @@ impl<M: Clone + 'static> Playback<M> {
             wrap,
             following,
             playing: None,
+            heard: None,
             listed: Vec::new(),
             tinted: false,
             cover_url: String::new(),
@@ -160,6 +180,11 @@ impl<M: Clone + 'static> Playback<M> {
         };
         playback.changed();
         playback
+    }
+
+    /// What the player shown plays, while there is one.
+    pub fn playing(&self) -> Option<&Playing> {
+        self.playing.as_ref()
     }
 
     /// Whether something plays to show, or `look` shows Now Playing anyway.
@@ -188,9 +213,11 @@ impl<M: Clone + 'static> Playback<M> {
         }
     }
 
-    pub fn update(&mut self, event: Event) {
+    /// Takes what was heard, and tells what became of the song shown once
+    /// the players changed.
+    pub fn update(&mut self, event: Event) -> Option<Song> {
         match event {
-            Event::Changed => self.changed(),
+            Event::Changed => return self.changed(),
             Event::Fetched(url, fetched) if url == self.cover_url => self.fetched(url, fetched),
             Event::Colored(url, color) => {
                 if let Some(cover) = self.cover.as_mut().filter(|cover| cover.url == url) {
@@ -216,6 +243,7 @@ impl<M: Clone + 'static> Playback<M> {
             Event::Act(action) => self.act(action),
             Event::Fetched(..) | Event::Position(None) => {}
         }
+        None
     }
 
     /// The card opened: where the player is is asked now and again, and
@@ -234,8 +262,9 @@ impl<M: Clone + 'static> Playback<M> {
         self.seeking = None;
     }
 
-    fn changed(&mut self) {
+    fn changed(&mut self) -> Option<Song> {
         let playing = self.players.shown();
+        let went_on = playing.as_ref().and_then(|playing| self.went_on(playing));
         let playing_now = playing.as_ref().is_some_and(|playing| playing.playing);
         if playing_now != self.playing_now {
             // Where it stopped, or from where it goes on.
@@ -257,6 +286,31 @@ impl<M: Clone + 'static> Playback<M> {
             .map(|playing| playing.art_url.clone())
             .unwrap_or_default();
         self.playing = playing;
+        self.follow_cover(url);
+        went_on
+    }
+
+    fn went_on(&mut self, playing: &Playing) -> Option<Song> {
+        let before = self.heard.replace(Heard {
+            player: playing.player.clone(),
+            title: playing.title.clone(),
+            artist: playing.artist.clone(),
+            art_url: playing.art_url.clone(),
+            playing: playing.playing,
+        });
+        let now = self.heard.as_ref()?;
+        let before = before.filter(|before| before.player == now.player)?;
+        let other = (&before.title, &before.artist) != (&now.title, &now.artist);
+        if now.playing && (other || !before.playing) {
+            Some(Song::Plays)
+        } else if !other && before.art_url != now.art_url {
+            Some(Song::Covered)
+        } else {
+            None
+        }
+    }
+
+    fn follow_cover(&mut self, url: String) {
         if url == self.cover_url {
             return;
         }
@@ -366,7 +420,9 @@ impl<M: Clone + 'static> Playback<M> {
         (self.wrap)(Event::Act(action))
     }
 
-    fn cover_view(&self, style: &Style, size: f32, radius: f32, blank: f32) -> View<M> {
+    /// The cover `size` across, as round as `radius`, or the icon for none
+    /// `blank` across.
+    pub fn cover_view(&self, style: &Style, size: f32, radius: f32, blank: f32) -> View<M> {
         let shown = match &self.cover {
             Some(cover) => picture(cover.path.clone()),
             None => icon(cover::NO_COVER, blank).align(Align::Center, Align::Center),

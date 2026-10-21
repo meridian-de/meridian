@@ -28,7 +28,7 @@ use crate::{
     symbol,
 };
 
-pub use playback::{Action, Event, Playback};
+pub use playback::{Action, Event, Playback, Song};
 
 const STYLE: &str = include_str!("now_playing.css");
 const CARD_COVER: i32 = 280;

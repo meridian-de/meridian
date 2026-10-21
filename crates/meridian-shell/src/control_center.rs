@@ -38,10 +38,9 @@ use self::{
     edit_buttons::EditButtons,
     grid::{Grid, Item},
     layout::Size,
-    media::{Media, Song},
+    media::Media,
     network::Network,
     notifications::Notifications,
-    osd::Osd,
     parts::{
         Page, Tile, circle_button, connect_held, plain_tile, set_class, slider,
         slider_button, slider_card, with_louder_part,
@@ -165,7 +164,6 @@ pub struct ControlCenter {
     after_close: RefCell<Option<Box<dyn FnOnce()>>>,
     starting: RefCell<Vec<glib::JoinHandle<()>>>,
     media: RefCell<Option<Rc<Media>>>,
-    osd: RefCell<Option<Rc<Osd>>>,
     notifications: RefCell<Option<Rc<Notifications>>>,
     network: RefCell<Option<Rc<Network>>>,
     bluetooth: RefCell<Option<Rc<Bluetooth>>>,
@@ -265,7 +263,6 @@ impl ControlCenter {
             after_close: RefCell::default(),
             starting: RefCell::default(),
             media: RefCell::default(),
-            osd: RefCell::default(),
             notifications: RefCell::default(),
             network: RefCell::default(),
             bluetooth: RefCell::default(),
@@ -280,24 +277,10 @@ impl ControlCenter {
     fn start(self: &Rc<Self>) {
         self.follow_popover();
         self.follow_settings();
-        let weak = Rc::downgrade(self);
         self.media.replace(Some(Media::new(
             &self.shell.media,
             &self.media_tile,
             self.closer(),
-            move |playing, song| {
-                let Some(center) = weak.upgrade() else {
-                    return;
-                };
-                match song {
-                    Song::Plays => center.show_song(playing),
-                    Song::Covered => {
-                        if let Some(osd) = center.osd.borrow().as_ref() {
-                            osd.show_cover_of(playing);
-                        }
-                    }
-                }
-            },
         )));
         let weak = Rc::downgrade(self);
         self.add_item(
@@ -316,7 +299,6 @@ impl ControlCenter {
             ),
             None,
         );
-        self.osd.replace(Some(Osd::new(&self.shell.display)));
         self.notifications.replace(Some(Notifications::new(
             &self.application,
             &self.shell.glass,
@@ -1513,26 +1495,6 @@ impl ControlCenter {
         });
     }
 
-    fn show_song(&self, playing: &meridian_media::Playing) {
-        if self.popover.is_visible() {
-            return;
-        }
-        let in_front = self
-            .shell
-            .wayland
-            .windows()
-            .into_iter()
-            .find(|window| window.activated && !window.minimized);
-        if in_front.is_some_and(|window| {
-            window.fullscreen || same_app(&window.app_id, &playing.desktop_entry)
-        }) {
-            return;
-        }
-        if let Some(osd) = self.osd.borrow().as_ref() {
-            osd.show_song(playing);
-        }
-    }
-
     fn top_volume(&self) -> f64 {
         if self
             .sound_settings
@@ -1544,18 +1506,6 @@ impl ControlCenter {
             1.0
         }
     }
-
-}
-
-fn same_app(app_id: &str, entry: &str) -> bool {
-    let name = |id: &str| {
-        id.trim_end_matches(".desktop")
-            .rsplit('.')
-            .next()
-            .unwrap_or_default()
-            .to_lowercase()
-    };
-    !entry.is_empty() && name(app_id) == name(entry)
 }
 
 fn display_title(connector: &str) -> String {
@@ -1652,17 +1602,4 @@ fn card_parts() -> (gtk::Box, Uncovering, gtk::Stack, motion::Unfold) {
     let uncovering = Uncovering::new(&pages);
     let unfold = motion::Unfold::new(&card, &pages);
     (card, uncovering, pages, unfold)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::same_app;
-
-    #[test]
-    fn a_window_and_a_desktop_entry_name_one_app_by_their_last_part() {
-        assert!(same_app("org.mozilla.firefox", "firefox"));
-        assert!(same_app("Spotify", "spotify.desktop"));
-        assert!(!same_app("firefox", ""));
-        assert!(!same_app("org.gnome.Music", "org.gnome.Totem"));
-    }
 }

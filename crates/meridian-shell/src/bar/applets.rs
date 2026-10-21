@@ -219,10 +219,10 @@ impl Bars {
             }
             "now-playing" => {
                 let look = *self.looks.get(&placement.instance)?;
-                let playback = self
-                    .playback
-                    .as_ref()
-                    .filter(|playback| playback.shows(look))?;
+                let playback = &self.playback;
+                if !playback.shows(look) {
+                    return None;
+                }
                 let pill = playback.pill(style, look, now_playing::Size::Bar, PILL_HEIGHT);
                 let card = program::applet_card(style, playback.card(style));
                 self.opening(spot, button(pill, NOW_PLAYING_SIDES), card)

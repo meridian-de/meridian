@@ -290,7 +290,7 @@ struct Bars {
     monitors: HashMap<String, system_monitor::Choice>,
     readings: Option<monitor::Following>,
     looks: HashMap<String, now_playing::Look>,
-    playback: Option<now_playing::Playback<Message>>,
+    playback: now_playing::Playback<Message>,
     programs: HashMap<String, program::Applet<Message>>,
     calendar: Calendar,
     tray: Tray,
@@ -303,6 +303,8 @@ impl Bars {
         sender.send(Message::Tick);
         let tray = Tray::new(&sender);
         let center = Center::new(&sender, &shell.display);
+        let playback =
+            now_playing::Playback::new(&shell.media, &shell.display, &sender, Message::NowPlaying);
         Self {
             sender,
             shell: Rc::clone(shell),
@@ -325,7 +327,7 @@ impl Bars {
             monitors: HashMap::new(),
             readings: None,
             looks: HashMap::new(),
-            playback: None,
+            playback,
             programs: HashMap::new(),
             calendar: Calendar::default(),
             tray,
@@ -440,22 +442,8 @@ impl Bars {
                     .follow(move || sender.send(Message::Readings)),
             );
         }
-        if self.looks.is_empty() {
-            self.playback = None;
-        } else {
-            let tinted = self.looks.values().any(|look| look.cover_color);
-            let (shell, sender) = (&self.shell, &self.sender);
-            self.playback
-                .get_or_insert_with(|| {
-                    now_playing::Playback::new(
-                        &shell.media,
-                        &shell.display,
-                        sender,
-                        Message::NowPlaying,
-                    )
-                })
-                .set_tinted(tinted);
-        }
+        self.playback
+            .set_tinted(self.looks.values().any(|look| look.cover_color));
     }
 
     fn follow_programs(&mut self, placed: &[String]) {
@@ -576,10 +564,8 @@ impl Bars {
         };
         self.tray.closed();
         self.center_closed();
-        if self.looks.contains_key(&open.instance)
-            && let Some(playback) = self.playback.as_mut()
-        {
-            playback.closed();
+        if self.looks.contains_key(&open.instance) {
+            self.playback.closed();
         }
         if let Some(applet) = self.programs.get_mut(&open.instance) {
             applet.closed();
@@ -588,17 +574,15 @@ impl Bars {
 
     fn open(&mut self, spot: Spot) {
         self.menu_closed();
-        if self.looks.contains_key(&spot.instance)
-            && let Some(playback) = self.playback.as_mut()
-        {
-            playback.opened();
+        if self.looks.contains_key(&spot.instance) {
+            self.playback.opened();
         }
         self.open = Some(spot);
     }
 
     fn now_playing(&mut self, event: now_playing::Event) {
-        if let Some(playback) = self.playback.as_mut() {
-            playback.update(event);
+        if let Some(song) = self.playback.update(event) {
+            self.song_went_on(song);
         }
         if self
             .open
@@ -610,9 +594,7 @@ impl Bars {
     }
 
     fn shows_playing(&self) -> bool {
-        self.playback
-            .as_ref()
-            .is_some_and(|playback| self.looks.values().any(|look| playback.shows(*look)))
+        self.looks.values().any(|look| self.playback.shows(*look))
     }
 
     fn program_heard(&mut self, instance: &str, event: program::Event) {

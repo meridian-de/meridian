@@ -13,25 +13,6 @@ use crate::symbol;
 
 const COVER_SIZE: i32 = 36;
 
-/// What became of the song the player shown plays.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Song {
-    /// Another one plays, or it plays again after a pause.
-    Plays,
-    /// Its cover came, or changed.
-    Covered,
-}
-
-type Told = Box<dyn Fn(&Playing, Song)>;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Shown {
-    player: String,
-    title: String,
-    artist: String,
-    art_url: String,
-    playing: bool,
-}
 /// The glyph in the middle of the cover's place while there is none.
 const NO_COVER_SIZE: i32 = 18;
 
@@ -111,20 +92,12 @@ pub struct Media {
     following: std::cell::Cell<u64>,
     cover_url: RefCell<String>,
     cover_load: RefCell<Option<glib::JoinHandle<()>>>,
-    song: RefCell<Option<Shown>>,
-    went_on: Told,
 }
 
 impl Media {
     /// Fills `tile`; `raised` runs once a click on it has brought the
-    /// player's window up, and `went_on` once the player shown plays
-    /// another song, plays again after a pause, or its song's cover comes.
-    pub fn new(
-        players: &Rc<Players>,
-        tile: &gtk::Box,
-        raised: impl Fn() + 'static,
-        went_on: impl Fn(&Playing, Song) + 'static,
-    ) -> Rc<Self> {
+    /// player's window up.
+    pub fn new(players: &Rc<Players>, tile: &gtk::Box, raised: impl Fn() + 'static) -> Rc<Self> {
         let about = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(4)
@@ -178,8 +151,6 @@ impl Media {
                 following: std::cell::Cell::new(following),
                 cover_url: RefCell::default(),
                 cover_load: RefCell::default(),
-                song: RefCell::default(),
-                went_on: Box::new(went_on),
             }
         });
         // A click on what is playing brings its player up.
@@ -233,9 +204,6 @@ impl Media {
 
     fn show(&self) {
         let playing = self.players.shown();
-        if let Some(playing) = &playing {
-            self.follow_song(playing);
-        }
         self.title.set_text(
             &playing
                 .as_ref()
@@ -253,26 +221,6 @@ impl Media {
                 .unwrap_or_default(),
         );
         self.transport.show(&playing.unwrap_or_default());
-    }
-
-    fn follow_song(&self, playing: &Playing) {
-        let now = Shown {
-            player: playing.player.clone(),
-            title: playing.title.clone(),
-            artist: playing.artist.clone(),
-            art_url: playing.art_url.clone(),
-            playing: playing.playing,
-        };
-        let before = self.song.replace(Some(now.clone()));
-        let Some(before) = before.filter(|before| before.player == now.player) else {
-            return;
-        };
-        let other = (&before.title, &before.artist) != (&now.title, &now.artist);
-        if now.playing && (other || !before.playing) {
-            (self.went_on)(playing, Song::Plays);
-        } else if !other && before.art_url != now.art_url {
-            (self.went_on)(playing, Song::Covered);
-        }
     }
 
     fn show_cover(&self, url: String) {

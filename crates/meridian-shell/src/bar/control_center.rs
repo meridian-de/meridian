@@ -8,6 +8,7 @@
 //! it as it fades in; going back, it shrinks into it as it fades out.
 
 mod controls;
+mod media;
 mod parts;
 mod sound;
 
@@ -97,6 +98,7 @@ pub(super) enum Event {
     Shoot(String),
     Run(&'static str),
     Close,
+    Raise,
     Pressed(&'static str),
     Held(&'static str),
     Slide(Slider, f64, bool),
@@ -344,6 +346,7 @@ impl Bars {
                 self.run_action(action, false);
             }
             Event::Close => self.menu_closed(),
+            Event::Raise => self.media_raised(),
             Event::Pressed(id) => self.control_pressed(id),
             Event::Held(page) => {
                 self.menu_closed();

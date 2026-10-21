@@ -90,6 +90,13 @@ impl Control {
 
 pub(super) const CONTROLS: &[Control] = &[
     Control {
+        id: "media",
+        title: gettext_noop("Media"),
+        icon: "audio-x-generic-symbolic",
+        sizes: &[Size::Large, Size::Wide],
+        settings_page: None,
+    },
+    Control {
         id: "dark-style",
         title: gettext_noop("Dark Style"),
         icon: "weather-clear-night-symbolic",
@@ -250,6 +257,7 @@ impl Bars {
 
     fn control_view_shows(&self, id: &str) -> bool {
         match id {
+            "media" => true,
             "display" => self.display_shows(),
             "sound" => self.center.volume().is_some(),
             _ => self.control_on(id).is_some(),
@@ -300,6 +308,7 @@ impl Bars {
 
     fn control_view(&self, style: &Style, control: &Control, size: Size) -> View<Message> {
         match control.id {
+            "media" => self.media_view(style, size == Size::Wide),
             "display" => self.display_view(style),
             "sound" => self.sound_view(style),
             "power-mode" => {
