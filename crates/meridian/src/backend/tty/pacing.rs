@@ -10,6 +10,9 @@ use std::time::{Duration, Instant};
 /// was done, and missed 2-3% of the time with 1-2 ms.
 const DRAW_MARGIN: Duration = Duration::from_millis(2);
 const LEAST_LEAD: Duration = Duration::from_millis(3);
+/// How long after a refresh its flip is surely heard: on the tablet's msm
+/// within 0.3 ms.
+const FLIP_HEARD: Duration = Duration::from_millis(1);
 
 pub(super) fn shown_at(
     now: Instant,
@@ -64,8 +67,9 @@ pub(super) fn sequence_at(last: u64, refreshed: Instant, at: Instant, period: Du
 
 pub(super) fn lead(draw: Option<Duration>, period: Duration) -> Duration {
     // Under a period, for the frame before to be shown by the time drawing
-    // starts, with room for its flip to be heard.
-    let most = period * 3 / 4;
+    // starts, with room for its flip to be heard; a quarter of a period at
+    // the fastest refresh rates.
+    let most = period.saturating_sub(FLIP_HEARD).max(period * 3 / 4);
     draw.map_or(most, |draw| {
         (draw * 3 / 2 + DRAW_MARGIN).max(LEAST_LEAD).min(most)
     })
@@ -190,17 +194,17 @@ mod tests {
         let sixty = Duration::from_micros(16_667);
         assert_eq!(lead(Some(Duration::ZERO), sixty), LEAST_LEAD);
         assert_eq!(lead(Some(2 * MS), sixty), 5 * MS);
-        assert_eq!(lead(Some(10 * MS), sixty), sixty * 3 / 4);
+        assert_eq!(lead(Some(10 * MS), sixty), sixty - FLIP_HEARD);
         // At 144 Hz a frame drawn under load, the GPU's part with it, still
         // fits.
         assert_eq!(lead(Some(2 * MS), PERIOD), 5 * MS);
-        assert_eq!(lead(Some(4 * MS), PERIOD), PERIOD * 3 / 4);
+        assert_eq!(lead(Some(4 * MS), PERIOD), PERIOD - FLIP_HEARD);
         // Above 250 Hz three quarters of a period is less than the least
-        // lead.
+        // lead, and more than all but the time a flip is heard in.
         let fast = Duration::from_micros(2_778);
         assert_eq!(lead(Some(Duration::ZERO), fast), fast * 3 / 4);
         // After a rest the most.
-        assert_eq!(lead(None, sixty), sixty * 3 / 4);
+        assert_eq!(lead(None, sixty), sixty - FLIP_HEARD);
     }
 
     #[test]
