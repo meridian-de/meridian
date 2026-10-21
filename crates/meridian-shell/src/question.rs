@@ -369,6 +369,8 @@ impl Card {
                 16.0,
             )
             .align(Align::Center, Align::Center)
+            .accessible_name(gettext("Show Text"))
+            .toggled(self.revealed)
             .focusable(false)
             .on_press(Message::Revealed(id))
             .key("peek")
