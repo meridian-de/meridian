@@ -54,6 +54,7 @@ impl Keys {
         let mut modes = tool(
             style,
             "input-keyboard-symbolic",
+            gettext("Keyboard Mode"),
             Message::Tool(Tool::Modes),
             self.modes_open,
         );
@@ -67,24 +68,28 @@ impl Keys {
             tool(
                 style,
                 "zoom-fit-best-symbolic",
+                gettext("Resize"),
                 Message::Resize(Resize::Start),
                 false,
             ),
             tool(
                 style,
                 "face-smile-symbolic",
+                gettext("Emoji"),
                 Message::Tool(Tool::Emoji),
                 false,
             ),
             tool(
                 style,
                 "edit-paste-symbolic",
+                gettext("Clipboard History"),
                 Message::Tool(Tool::Clipboard),
                 false,
             ),
             tool(
                 style,
                 "utilities-terminal-symbolic",
+                gettext("Extra Keys"),
                 Message::Tool(Tool::ExtraKeys),
                 self.extras.keys,
             ),
@@ -92,10 +97,17 @@ impl Keys {
             tool(
                 style,
                 "view-pin-symbolic",
+                gettext("Keep Up"),
                 Message::Tool(Tool::Pin),
                 self.kept.pinned(),
             ),
-            tool(style, "go-down-symbolic", Message::Tool(Tool::Hide), false),
+            tool(
+                style,
+                "go-down-symbolic",
+                gettext("Hide"),
+                Message::Tool(Tool::Hide),
+                false,
+            ),
         ])
         .spacing(TOOL_SPACING)
         .key(false);
@@ -163,10 +175,17 @@ impl Keys {
             tool(
                 style,
                 "view-fullscreen-symbolic",
+                gettext("Full Width"),
                 Message::Mode(Mode::Docked),
                 false,
             ),
-            tool(style, swap, Message::SwapSides, false),
+            tool(
+                style,
+                swap,
+                gettext("Other Side"),
+                Message::SwapSides,
+                false,
+            ),
         ])
         .spacing(12.0)
         .align(Align::Center, Align::Center)

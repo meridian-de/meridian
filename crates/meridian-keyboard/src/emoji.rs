@@ -5,6 +5,7 @@
 use std::rc::Rc;
 
 use meridian_emoji::Group;
+use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Sides, View, column, grid, icon, label, lazy_grid, overlay, row, scroll,
     style::Style,
@@ -19,7 +20,7 @@ const COLUMNS: (usize, usize) = (6, 32);
 pub struct EmojiPage {
     groups: Option<Vec<Group>>,
     list: Rc<Vec<String>>,
-    starts: Vec<(&'static str, usize)>,
+    starts: Vec<(&'static str, String, usize)>,
     scrolled: (usize, u64),
 }
 
@@ -42,11 +43,11 @@ impl EmojiPage {
         let mut starts = Vec::new();
         let mut list = Vec::new();
         if !recent.is_empty() {
-            starts.push(("emoji-recent-symbolic", 0));
+            starts.push(("emoji-recent-symbolic", gettext("Recent"), 0));
             list.extend(recent);
         }
         for group in groups.iter() {
-            starts.push((group.icon, list.len()));
+            starts.push((group.icon, gettext(&group.name), list.len()));
             list.extend(group.emoji.iter().map(|emoji| emoji.text.clone()));
         }
         self.list = Rc::new(list);
@@ -77,8 +78,9 @@ impl EmojiPage {
         })
         .fit_columns(COLUMNS.0, COLUMNS.1)
         .scrolled_to(self.scrolled.0, self.scrolled.1);
-        let groups = row(self.starts.iter().map(|&(name, start)| {
+        let groups = row(self.starts.iter().map(|&(name, ref title, start)| {
             overlay([icon(name, 16.0).align(Align::Center, Align::Center)])
+                .accessible_name(title.clone())
                 .margin(Sides::all(crate::keys::KEY_MARGIN))
                 .radius(crate::keys::KEY_RADIUS)
                 .control(style, true)

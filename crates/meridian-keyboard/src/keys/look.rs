@@ -131,13 +131,14 @@ fn function(text: &str) -> View<Message> {
     label(text).font(font(15))
 }
 
-/// A round button of the toolbar showing `name`, telling `message`, in the
-/// accent while it is `on`.
-pub fn tool(style: &Style, name: &str, message: Message, on: bool) -> View<Message> {
+/// A round button of the toolbar showing `name`, its tooltip what it
+/// does as `said`, telling `message`, in the accent while it is `on`.
+pub fn tool(style: &Style, name: &str, said: String, message: Message, on: bool) -> View<Message> {
     let button = overlay([icon(name, ICON).align(Align::Center, Align::Center)])
         .least(TOOL_WIDTH, 32.0)
         .radius(TOOL_RADIUS)
         .flat_control(style)
+        .tooltip(said)
         .on_press(message);
     if on {
         button.foreground(style.accent.color)
