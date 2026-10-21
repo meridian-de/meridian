@@ -234,6 +234,7 @@ pub fn elements(
     let Some(root) = canvas.tree.root() else {
         return Vec::new();
     };
+    canvas.drawn = Some(painting.now);
     let (width, height) = canvas.tree.size();
     let surface = spot.physical(Rectangle::from_size(
         (f64::from(width), f64::from(height)).into(),

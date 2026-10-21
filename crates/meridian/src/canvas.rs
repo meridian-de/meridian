@@ -9,6 +9,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
     sync::Arc,
+    time::Duration,
     time::Instant,
 };
 
@@ -197,6 +198,8 @@ pub struct Canvas {
     pub shaped: [crate::render::canvas::Layer; 4],
     /// All it draws but its glass in one picture, while it fades as one.
     pub faded: crate::render::canvas::Layer,
+    /// When it was last drawn, while it keeps pictures from then.
+    pub drawn: Option<Instant>,
 }
 
 /// What Meridian keeps with each node to draw it from frame to frame.
@@ -367,6 +370,7 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
                     round: None,
                     shaped: Default::default(),
                     faded: crate::render::canvas::Layer::default(),
+                    drawn: None,
                 });
             }
             Step::Bytes(bytes) => {
@@ -459,7 +463,46 @@ impl State {
     }
 }
 
+const PICTURES_KEPT_FOR: Duration = Duration::from_secs(10);
+
+impl Canvas {
+    fn forget_pictures(&mut self) {
+        self.layers = crate::render::canvas::Layers::default();
+        self.shapes = crate::render::canvas::Shapes::default();
+        self.shaped = Default::default();
+        self.faded = crate::render::canvas::Layer::default();
+        self.drawn = None;
+    }
+}
+
 impl crate::state::Shell {
+    /// When the first canvas not drawn lately lets go of its pictures.
+    pub fn canvas_pictures_until(&self) -> Option<Instant> {
+        self.canvases
+            .iter()
+            .filter(|surface| surface.is_alive())
+            .filter_map(|surface| {
+                with_states(surface, |states| with_canvas(states, |canvas| canvas.drawn)).flatten()
+            })
+            .map(|drawn| drawn + PICTURES_KEPT_FOR)
+            .min()
+    }
+
+    /// Has the canvases not drawn for a while let go of their pictures.
+    pub fn let_go_of_canvas_pictures(&self, now: Instant) {
+        for surface in self.canvases.iter().filter(|surface| surface.is_alive()) {
+            with_states(surface, |states| {
+                with_canvas(states, |canvas| {
+                    if canvas.drawn.is_some_and(|drawn| {
+                        now.saturating_duration_since(drawn) >= PICTURES_KEPT_FOR
+                    }) {
+                        canvas.forget_pictures();
+                    }
+                })
+            });
+        }
+    }
+
     /// Whether a node on any canvas is on its way somewhere.
     pub fn canvases_animating(&self) -> bool {
         self.canvases.iter().any(|surface| {

@@ -50,6 +50,17 @@ pub struct Panes {
 }
 
 impl Panes {
+    /// When the backdrop of glass gone is let go of, if one is kept.
+    pub fn spare_until(&self) -> Option<Instant> {
+        self.spare.as_ref().map(|(_, since)| *since + SPARE_FOR)
+    }
+
+    /// Lets go of the backdrop of glass gone once it was kept its while.
+    pub fn let_go_of_spare(&mut self, now: Instant) {
+        self.spare
+            .take_if(|(_, since)| now.saturating_duration_since(*since) >= SPARE_FOR);
+    }
+
     fn keep(&mut self, backdrop: Backdrop, now: Instant) {
         if self
             .spare
@@ -297,9 +308,7 @@ pub fn frost(
             panes.keep(glazed.backdrop, now);
         }
     }
-    panes
-        .spare
-        .take_if(|(_, since)| now.saturating_duration_since(*since) > SPARE_FOR);
+    panes.let_go_of_spare(now);
 
     let mut found = VecDeque::from(found);
     while let Some(next) = found.pop_front() {

@@ -162,6 +162,15 @@ enum Said {
 }
 
 impl Nested {
+    /// What each display keeps of the glass on it.
+    pub fn panes(&self) -> impl Iterator<Item = &crate::render::glass::Panes> {
+        self.screens.iter().map(|screen| &screen.panes)
+    }
+
+    pub fn panes_mut(&mut self) -> impl Iterator<Item = &mut crate::render::glass::Panes> {
+        self.screens.iter_mut().map(|screen| &mut screen.panes)
+    }
+
     /// Connects to the host compositor and draws with the first GPU, the
     /// host's events handled on `handle`.
     pub fn new(handle: &LoopHandle<'static, State>) -> anyhow::Result<Self> {

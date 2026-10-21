@@ -47,6 +47,15 @@ struct Screen {
 }
 
 impl Headless {
+    /// What each display keeps of the glass on it.
+    pub fn panes(&self) -> impl Iterator<Item = &crate::render::glass::Panes> {
+        self.outputs.iter().map(|screen| &screen.panes)
+    }
+
+    pub fn panes_mut(&mut self) -> impl Iterator<Item = &mut crate::render::glass::Panes> {
+        self.outputs.iter_mut().map(|screen| &mut screen.panes)
+    }
+
     /// The render node, for clients' timelines of explicit sync to be
     /// imported on.
     pub fn syncobj_device(&self) -> Option<OwnedFd> {

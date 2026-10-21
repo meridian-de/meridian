@@ -1047,10 +1047,15 @@ impl State {
                 self.frame_due(now).unwrap_or(now + self.refresh())
             }
         });
-        let deadline = match (due, most.map(|most| now + most)) {
-            (Some(due), Some(most)) => Some(due.min(most)),
-            (due, most) => due.or(most),
-        };
+        let kept = [
+            self.backend.kept_until(),
+            self.shell.canvas_pictures_until(),
+        ];
+        let deadline = [due, most.map(|most| now + most)]
+            .into_iter()
+            .chain(kept)
+            .flatten()
+            .min();
         event_loop
             .dispatch(
                 deadline.map(|deadline| deadline.saturating_duration_since(now)),
@@ -1058,6 +1063,8 @@ impl State {
             )
             .context("running the event loop")?;
         let now = Instant::now();
+        self.backend.let_go_of_kept(now);
+        self.shell.let_go_of_canvas_pictures(now);
         if deadline.is_none_or(|deadline| now < deadline) {
             self.queue_frame();
         }

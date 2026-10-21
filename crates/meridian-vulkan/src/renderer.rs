@@ -1003,9 +1003,7 @@ impl Renderer {
             }
             None => oldest.unwrap_or(0),
         };
-        let now = Instant::now();
-        self.spares.let_go(now);
-        self.staging.let_go(now);
+        self.let_go_of_spares(Instant::now());
         // A run reused before its time was taken is counted all the same.
         self.runs[run].commands.wait(None)?;
         self.count_gpu_time(run);
@@ -1379,6 +1377,19 @@ impl Renderer {
     /// alive is let go of at the first cleanup after it does.
     pub fn running(&self) -> bool {
         self.runs.iter().any(|run| run.commands.ticket().is_some())
+    }
+
+    /// When the first image or buffer kept for reuse is let go of, for one
+    /// kept while nothing is drawn not to stay for good.
+    pub fn spares_until(&self) -> Option<Instant> {
+        self.spares.until().into_iter().chain(self.staging.until()).min()
+    }
+
+    /// Destroys the images and buffers kept for reuse longer than they are
+    /// kept for.
+    pub fn let_go_of_spares(&self, now: Instant) {
+        self.spares.let_go(now);
+        self.staging.let_go(now);
     }
 
     /// Lets go of what ended runs used.

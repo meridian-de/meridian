@@ -55,6 +55,34 @@ impl Backend {
         }
     }
 
+    /// When the first of what is kept for reuse, the GPU's spares and the
+    /// backdrops of glass gone, is let go of.
+    pub fn kept_until(&self) -> Option<Instant> {
+        let panes: Vec<&crate::render::glass::Panes> = match self {
+            Self::Headless(headless) => headless.panes().collect(),
+            Self::Nested(nested) => nested.panes().collect(),
+            Self::Tty(tty) => tty.panes().collect(),
+        };
+        panes
+            .into_iter()
+            .filter_map(crate::render::glass::Panes::spare_until)
+            .chain(self.gpu().renderer.spares_until())
+            .min()
+    }
+
+    /// Lets go of what was kept for reuse its while, drawn or not.
+    pub fn let_go_of_kept(&mut self, now: Instant) {
+        let panes: Vec<&mut crate::render::glass::Panes> = match self {
+            Self::Headless(headless) => headless.panes_mut().collect(),
+            Self::Nested(nested) => nested.panes_mut().collect(),
+            Self::Tty(tty) => tty.panes_mut().collect(),
+        };
+        for panes in panes {
+            panes.let_go_of_spare(now);
+        }
+        self.gpu().renderer.let_go_of_spares(now);
+    }
+
     pub fn gpu_mut(&mut self) -> &mut Gpu {
         match self {
             Self::Headless(headless) => &mut headless.gpu,

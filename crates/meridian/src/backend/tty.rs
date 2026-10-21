@@ -106,6 +106,15 @@ pub struct Tty {
 }
 
 impl Tty {
+    /// What each display keeps of the glass on it.
+    pub fn panes(&self) -> impl Iterator<Item = &crate::render::glass::Panes> {
+        self.screens.iter().map(|screen| &screen.panes)
+    }
+
+    pub fn panes_mut(&mut self) -> impl Iterator<Item = &mut crate::render::glass::Panes> {
+        self.screens.iter_mut().map(|screen| &mut screen.panes)
+    }
+
     /// Takes the seat, drives the displays of the GPU they hang off and
     /// draws with it, and reads the seat's input devices, their events
     /// handled on `handle`.

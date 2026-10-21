@@ -281,6 +281,15 @@ impl<T: Spare> Spares<T> {
         Some(kept.swap_remove(at).0)
     }
 
+    pub(crate) fn until(&self) -> Option<Instant> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|&(_, since)| since + SPARE_FOR)
+            .min()
+    }
+
     pub(crate) fn let_go(&self, now: Instant) {
         self.0
             .lock()
@@ -982,6 +991,29 @@ impl Drop for Mapped {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Kept(usize);
+
+    impl Spare for Kept {
+        fn bytes(&self) -> usize {
+            self.0
+        }
+    }
+
+    #[test]
+    fn spares_are_let_go_of_a_while_after_they_were_kept() {
+        let spares = Spares::default();
+        assert_eq!(spares.until(), None);
+        let before = Instant::now();
+        spares.keep(Kept(10));
+        let until = spares.until().expect("one kept");
+        assert!(until >= before + SPARE_FOR);
+        spares.let_go(until.checked_sub(Duration::from_millis(1)).unwrap());
+        assert!(spares.take(|_| true).is_some());
+        spares.keep(Kept(10));
+        spares.let_go(until + SPARE_FOR);
+        assert_eq!(spares.until(), None);
+    }
 
     #[test]
     fn a_frame_frees_one_dmabuf_let_go_of_and_the_rest_past_the_most_waiting() {
