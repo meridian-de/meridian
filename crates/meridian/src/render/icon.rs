@@ -1,6 +1,7 @@
-//! Icons canvases draw from the session's icon theme, each found and drawn
-//! into pixels at the size it shows at, on as many threads as there are
-//! cores. A symbolic
+//! Icons canvases draw from the session's icon theme, each found, read and
+//! worked out at the size it shows at on as many threads as there are
+//! cores, and drawn on the GPU; one the GPU cannot draw, or a picture, is
+//! drawn into pixels there instead. A symbolic
 //! icon is drawn with its foreground black and its success, warning and
 //! error parts pure red, green and blue: drawing is linear in color, so
 //! the GPU takes each part's share of a pixel back out and paints it in
@@ -24,6 +25,13 @@ use resvg::{
 use tracing::warn;
 
 use meridian_icons::IconTheme;
+
+use super::{
+    color_glyphs::{self, Job, Painted},
+    raster::Rasterizer,
+    svg,
+};
+use crate::geometry::Point;
 
 const NICE: i32 = 10;
 
@@ -66,7 +74,12 @@ type Key = (String, (u32, u32));
 struct Drawn {
     theme: String,
     key: Key,
-    pixels: Option<(Pixmap, bool)>,
+    pixels: Option<(Picture, bool)>,
+}
+
+enum Picture {
+    Painted(Painted),
+    Pixels(Pixmap),
 }
 
 #[derive(Default)]
@@ -236,35 +249,74 @@ impl Icons {
         self.0.borrow().taken
     }
 
-    /// Takes the icons drawn since onto the GPU.
-    pub fn take_up(&self, renderer: &mut Renderer) {
+    /// Takes the icons made ready since onto the GPU, drawing those worked
+    /// out for it: how many were taken up, and how many of them drawn.
+    pub fn take_up(&self, renderer: &mut Renderer, rasterizer: &mut Rasterizer) -> (usize, usize) {
         let kept = &mut *self.0.borrow_mut();
+        let mut taken = 0;
+        let mut painting = Vec::new();
         while let Ok(drawn) = kept.drawn.try_recv() {
             if drawn.theme != kept.theme {
                 continue;
             }
             kept.taken += 1;
+            taken += 1;
             let (name, pixels) = &drawn.key;
             if kept.coming.get(name) == Some(pixels) {
                 kept.coming.remove(name);
             }
-            let icon = drawn.pixels.and_then(|(pixmap, symbolic)| {
-                let (width, height) = (pixmap.width(), pixmap.height());
-                renderer
-                    .import_memory(
-                        pixmap.data(),
-                        DrmFourcc::Abgr8888 as u32,
-                        (width, height),
-                        width as usize * 4,
-                        false,
-                    )
-                    .inspect_err(|error| warn!("icon {name}: {error}"))
-                    .ok()
-                    .map(|texture| Icon { texture, symbolic })
-            });
+            let icon = match drawn.pixels {
+                Some((Picture::Pixels(pixmap), symbolic)) => {
+                    let (width, height) = (pixmap.width(), pixmap.height());
+                    renderer
+                        .import_memory(
+                            pixmap.data(),
+                            DrmFourcc::Abgr8888 as u32,
+                            (width, height),
+                            width as usize * 4,
+                            false,
+                        )
+                        .inspect_err(|error| warn!("icon {name}: {error}"))
+                        .ok()
+                        .map(|texture| Icon { texture, symbolic })
+                }
+                Some((Picture::Painted(painted), symbolic)) => {
+                    let size = painted.bounds.size;
+                    match crate::renderer::texture(renderer, "icon", (size.w, size.h)) {
+                        Ok(texture) => {
+                            painting.push((painted, texture.clone()));
+                            Some(Icon { texture, symbolic })
+                        }
+                        Err(error) => {
+                            warn!("icon {name}: {error}");
+                            None
+                        }
+                    }
+                }
+                None => None,
+            };
             let used = kept.generation;
             kept.loaded.insert(drawn.key, Loaded { icon, used });
         }
+        let jobs: Vec<Job<'_>> = painting
+            .iter()
+            .map(|(painted, texture)| Job {
+                painted,
+                target: texture,
+                at: Point::from((0, 0)),
+            })
+            .collect();
+        if let Err(error) = color_glyphs::draw(renderer, rasterizer, &jobs) {
+            warn!("icons cannot be drawn: {error}");
+            for loaded in kept.loaded.values_mut() {
+                loaded.icon.take_if(|icon| {
+                    painting
+                        .iter()
+                        .any(|(_, texture)| texture.same(&icon.texture))
+                });
+            }
+        }
+        (taken, painting.len())
     }
 }
 
@@ -378,7 +430,7 @@ fn draw_wanted(wanted: &Wanted, sender: &mpsc::Sender<Drawn>, wake: Option<&Ping
     }
 }
 
-fn drawn(file: &Path, (width, height): (u32, u32), symbolic: bool) -> Result<Pixmap, String> {
+fn drawn(file: &Path, (width, height): (u32, u32), symbolic: bool) -> Result<Picture, String> {
     let data = std::fs::read(file).map_err(|error| error.to_string())?;
     let mut pixmap = Pixmap::new(width, height).ok_or("no pixels to draw it in")?;
     if file.extension().is_some_and(|extension| extension == "svg") {
@@ -392,11 +444,14 @@ fn drawn(file: &Path, (width, height): (u32, u32), symbolic: bool) -> Result<Pix
             ..usvg::Options::default()
         };
         let tree = usvg::Tree::from_data(&data, &options).map_err(|error| error.to_string())?;
+        if let Ok(painted) = svg::painted(&tree, (width, height)) {
+            return Ok(Picture::Painted(painted));
+        }
         let size = tree.size();
         let scale =
             Transform::from_scale(width as f32 / size.width(), height as f32 / size.height());
         resvg::render(&tree, scale, &mut pixmap.as_mut());
-        return Ok(pixmap);
+        return Ok(Picture::Pixels(pixmap));
     }
     let image = Pixmap::decode_png(&data).map_err(|error| error.to_string())?;
     pixmap.draw_pixmap(
@@ -419,7 +474,7 @@ fn drawn(file: &Path, (width, height): (u32, u32), symbolic: bool) -> Result<Pix
             pixel[..3].fill(0);
         }
     }
-    Ok(pixmap)
+    Ok(Picture::Pixels(pixmap))
 }
 
 #[cfg(test)]
@@ -443,6 +498,26 @@ mod tests {
         file
     }
 
+    fn pixels(picture: Picture) -> Vec<u8> {
+        let painted = match picture {
+            Picture::Pixels(pixmap) => return pixmap.data().to_vec(),
+            Picture::Painted(painted) => painted,
+        };
+        let mut gpu = crate::backend::gpu::Gpu::any().expect("a GPU");
+        let size = painted.bounds.size;
+        let target = crate::renderer::texture(&mut gpu.renderer, "test", (size.w, size.h))
+            .expect("a texture");
+        let job = Job {
+            painted: &painted,
+            target: &target,
+            at: Point::from((0, 0)),
+        };
+        color_glyphs::draw(&mut gpu.renderer, &mut Rasterizer::default(), &[job]).expect("drawn");
+        crate::renderer::read(&mut gpu.renderer, &target, painted.bounds)
+            .expect("read back")
+            .pixels
+    }
+
     #[test]
     fn each_part_of_a_symbolic_icon_is_drawn_in_its_own_colour() {
         let file = svg(concat!(
@@ -454,11 +529,11 @@ mod tests {
             r##"<path d="M0 12h16" fill="none" stroke="#2e3436" stroke-width="2"/>"##,
             r##"<path d="M0 14h8v2h-8z" fill="none" stroke="none"/>"##,
         ));
-        let pixmap = drawn(&file, (16, 16), true).expect("drawn");
+        let pixels = pixels(drawn(&file, (16, 16), true).expect("drawn"));
         std::fs::remove_file(&file).expect("the icon removed");
         let pixel = |x: u32, y: u32| {
             let at = (y * 16 + x) as usize * 4;
-            <[u8; 4]>::try_from(&pixmap.data()[at..at + 4]).expect("a pixel")
+            <[u8; 4]>::try_from(&pixels[at..at + 4]).expect("a pixel")
         };
         assert_eq!(pixel(2, 4), [0, 0, 0, 255], "foreground, over its styles");
         assert_eq!(
@@ -479,12 +554,12 @@ mod tests {
             r##"<rect width="16" height="8" fill="#ff0000"/><image y="8" width="16" height="8" href="{}"/>"##,
             outside.display()
         ));
-        let pixmap = drawn(&file, (32, 32), false).expect("drawn");
+        let pixels = pixels(drawn(&file, (32, 32), false).expect("drawn"));
         std::fs::remove_file(&file).expect("the icon removed");
         std::fs::remove_file(&outside).expect("the other removed");
-        assert_eq!(&pixmap.data()[..4], [255, 0, 0, 255]);
+        assert_eq!(&pixels[..4], [255, 0, 0, 255]);
         let below = (24 * 32 + 16) * 4;
-        assert_eq!(&pixmap.data()[below..below + 4], [0, 0, 0, 0]);
+        assert_eq!(&pixels[below..below + 4], [0, 0, 0, 0]);
     }
 
     #[test]

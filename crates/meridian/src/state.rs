@@ -749,8 +749,17 @@ impl State {
         state
             .loop_handle
             .insert_source(icons, |(), (), state| {
+                let started = Instant::now();
                 let gpu = state.backend.gpu_mut();
-                gpu.assets.theme_icons.take_up(&mut gpu.renderer);
+                let (taken, painted) = gpu
+                    .assets
+                    .theme_icons
+                    .take_up(&mut gpu.renderer, &mut gpu.assets.raster.borrow_mut());
+                let ms = started.elapsed().as_secs_f64() * 1000.0;
+                state.backend.log_event(
+                    "taken",
+                    format_args!("icons={taken} painted={painted} ms={ms:.2}"),
+                );
                 state.show_canvases_drawn();
                 state.queue_frame();
             })

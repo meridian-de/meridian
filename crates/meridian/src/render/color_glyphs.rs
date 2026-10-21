@@ -79,12 +79,13 @@ pub struct Brush {
     pub inverse: Affine,
 }
 
-/// A clip: an outline in the glyph's pixels, from its top left, and the
-/// pixels it reaches.
+/// A clip: an outline in the glyph's pixels, from its top left, the
+/// pixels it reaches, and which of them it covers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Clip {
     pub lines: Vec<[f32; 4]>,
     pub extent: Rectangle<i32, Physical>,
+    pub rule: Rule,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -92,11 +93,13 @@ pub enum Item {
     /// What the clips all cover, painted with the brush over what is there.
     Fill { clips: Vec<usize>, brush: Brush },
     /// What is in it, drawn on its own, merged down over what is there by
-    /// the mode, as far as the clips cover.
+    /// the mode, as far as the clips cover; `opacity` of it, merged over
+    /// what is there.
     Layer {
         mode: CompositeMode,
         clips: Vec<usize>,
         items: Vec<Item>,
+        opacity: f32,
     },
 }
 
@@ -184,6 +187,7 @@ pub fn paint(face: &Face, glyph: u32, drawing: Drawing) -> Option<Painted> {
     let clips = clips
         .into_iter()
         .map(|clip| Clip {
+            rule: clip.rule,
             lines: clip
                 .lines
                 .into_iter()
@@ -298,7 +302,11 @@ impl Painter<'_> {
     fn clip(&mut self, outline: Outline) {
         let lines = outline.lines();
         let extent = extent(&lines).unwrap_or_default();
-        self.clips.push(Clip { lines, extent });
+        self.clips.push(Clip {
+            lines,
+            extent,
+            rule: Rule::NonZero,
+        });
         self.clip_stack.push(self.clips.len() - 1);
     }
 
@@ -480,6 +488,7 @@ impl ColorPainter for Painter<'_> {
             mode: frame.mode,
             clips,
             items: frame.items,
+            opacity: 1.0,
         });
         self.layer().items.push(item);
     }
@@ -495,6 +504,7 @@ fn cut(clips: &[usize], item: impl FnOnce(Vec<usize>) -> Item) -> Item {
             mode: CompositeMode::SrcOver,
             clips: outer[at..].to_vec(),
             items: vec![made],
+            opacity: 1.0,
         };
         outer = &outer[..at];
     }
@@ -614,6 +624,7 @@ enum Paints {
 struct Op {
     geometry: Rectangle<i32, Physical>,
     paints: Paints,
+    alpha: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -621,6 +632,7 @@ struct Pending {
     lines: Vec<[f32; 4]>,
     size: Size<i32, Physical>,
     at: Point<i32, Physical>,
+    rule: Rule,
 }
 
 #[derive(Debug, Clone)]
@@ -717,12 +729,14 @@ impl<'a> Batch<'a> {
                 mode,
                 clips,
                 items: inner,
+                opacity,
             } = &items[at]
             else {
                 unreachable!("found as a layer");
             };
             let below = items.get(..at).filter(|below| !below.is_empty());
-            self.layer(painted, (*mode, clips, inner), below, place, fill_clips)?;
+            let layer = (*mode, clips.as_slice(), inner.as_slice(), *opacity);
+            self.layer(painted, layer, below, place, fill_clips)?;
             at + 1
         } else {
             0
@@ -732,13 +746,24 @@ impl<'a> Batch<'a> {
                 Item::Fill { clips, brush } => {
                     self.fill(painted, clips, brush, place, fill_clips)?;
                 }
-                // A layer merged down over what is there with nothing to
-                // cut it is drawn over it as well in place.
-                Item::Layer { clips, items, .. } if clips.is_empty() => {
+                // A layer merged down over what is there whole, with nothing
+                // to cut it, is drawn over it as well in place.
+                Item::Layer {
+                    clips,
+                    items,
+                    opacity,
+                    ..
+                } if clips.is_empty() && *opacity >= 1.0 => {
                     self.items(painted, items, place, fill_clips)?;
                 }
-                Item::Layer { mode, clips, items } => {
-                    self.layer(painted, (*mode, clips, items), None, place, fill_clips)?;
+                Item::Layer {
+                    mode,
+                    clips,
+                    items,
+                    opacity,
+                } => {
+                    let layer = (*mode, clips.as_slice(), items.as_slice(), *opacity);
+                    self.layer(painted, layer, None, place, fill_clips)?;
                 }
             }
         }
@@ -748,11 +773,28 @@ impl<'a> Batch<'a> {
     fn layer(
         &mut self,
         painted: &Painted,
-        (mode, clips, items): (CompositeMode, &[usize], &[Item]),
+        (mode, clips, items, opacity): (CompositeMode, &[usize], &[Item], f32),
         below: Option<&[Item]>,
         place: Place,
         fill_clips: &mut [Option<Rasterized>],
     ) -> Result<(), Full> {
+        if opacity < 1.0 && mode != CompositeMode::SrcOver {
+            // Faded on its own first: the merge's alpha would fade what is
+            // under it as well.
+            let faded = [Item::Layer {
+                mode: CompositeMode::SrcOver,
+                clips: Vec::new(),
+                items: items.to_vec(),
+                opacity,
+            }];
+            return self.layer(
+                painted,
+                (mode, clips, &faded, 1.0),
+                below,
+                place,
+                fill_clips,
+            );
+        }
         let level = place.level + 1;
         let source = self.room(level, painted.bounds.size)?;
         self.items(painted, items, Place { level, at: source }, fill_clips)?;
@@ -787,6 +829,7 @@ impl<'a> Batch<'a> {
                 lines: moved(&painted.clips[clip].lines, region.loc),
                 size: region.size,
                 at,
+                rule: painted.clips[clip].rule,
             });
             params.clip_places[slot] = [
                 at.x as f32,
@@ -814,7 +857,7 @@ impl<'a> Batch<'a> {
         };
         params.area = [area.size.w as f32, area.size.h as f32];
         params.origin = [area.loc.x as f32, area.loc.y as f32];
-        self.op(place, area, Paints::Merge(params));
+        self.op(place, area, Paints::Merge(params), opacity);
         Ok(())
     }
 
@@ -844,6 +887,7 @@ impl<'a> Batch<'a> {
                     lines: moved(&painted.clips[clip].lines, region.loc),
                     size: region.size,
                     at,
+                    rule: painted.clips[clip].rule,
                 });
                 let rasterized = Rasterized { at, region };
                 fill_clips[clip] = Some(rasterized);
@@ -893,7 +937,7 @@ impl<'a> Batch<'a> {
             params.offsets[at / 4][at % 4] = *offset;
             params.colors[at] = *color;
         }
-        self.op(place, area, Paints::Fill(Box::new(params)));
+        self.op(place, area, Paints::Fill(Box::new(params)), 1.0);
         Ok(())
     }
 
@@ -911,12 +955,16 @@ impl<'a> Batch<'a> {
         Ok(at)
     }
 
-    fn op(&mut self, place: Place, area: Rectangle<i32, Physical>, paints: Paints) {
+    fn op(&mut self, place: Place, area: Rectangle<i32, Physical>, paints: Paints, alpha: f32) {
         let geometry = Rectangle::new(
             (place.at.x + area.loc.x, place.at.y + area.loc.y).into(),
             area.size,
         );
-        let op = Op { geometry, paints };
+        let op = Op {
+            geometry,
+            paints,
+            alpha,
+        };
         if place.level == 0 {
             if let Some(glyph) = self.glyphs.last_mut() {
                 glyph.ops.push(op);
@@ -1029,7 +1077,7 @@ fn rasterize(
             let shape = Shape {
                 lines: &clip.lines,
                 size: clip.size,
-                rule: Rule::NonZero,
+                rule: clip.rule,
             };
             (shape, clip.at)
         })
@@ -1064,7 +1112,9 @@ fn elements(ops: &[Op], clips: &Texture, below: Option<&Texture>) -> Vec<Element
                     Draw::effect(&colr_merge::SHADER, &params, Input::Texture(whole(below)))
                 }
             };
-            Some(Element::new(Id::new(), op.geometry, draw))
+            let mut element = Element::new(Id::new(), op.geometry, draw);
+            element.alpha = op.alpha;
+            Some(element)
         })
         .collect()
 }
@@ -1197,7 +1247,11 @@ mod tests {
         outline.line_to(x0, y1);
         let lines = outline.lines();
         let extent = extent(&lines).expect("lines");
-        Clip { lines, extent }
+        Clip {
+            lines,
+            extent,
+            rule: Rule::NonZero,
+        }
     }
 
     fn solid(color: [f32; 4]) -> Brush {
@@ -1360,8 +1414,10 @@ mod tests {
                         mode,
                         clips: vec![1],
                         items: vec![fill(vec![0], solid(source))],
+                        opacity: 1.0,
                     },
                 ],
+                opacity: 1.0,
             }];
             drawn(whole(), items)
         };

@@ -12,6 +12,7 @@ pub mod shadow;
 pub mod shelves;
 pub mod snapshot;
 pub mod strikes;
+pub mod svg;
 pub mod target;
 pub mod text;
 pub mod titlebar;
