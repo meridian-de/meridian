@@ -284,6 +284,8 @@ struct Running<C: Component> {
     display: Display,
     session: Session,
     style: Cell<Style>,
+    /// Whether the session's choices changed since the style was made.
+    restyled: Cell<bool>,
     scheduled: Cell<bool>,
     inbox: Rc<RefCell<Vec<C::Message>>>,
     sender: Sender<C::Message>,
@@ -507,6 +509,7 @@ impl<C: Component + 'static> App<C> {
             Running {
                 display: display.clone(),
                 style: Cell::new(Style::new(component.choices(session.choices()))),
+                restyled: Cell::new(false),
                 session,
                 scheduled: Cell::new(false),
                 inbox,
@@ -527,9 +530,12 @@ impl<C: Component + 'static> App<C> {
             }
         });
         let weak = Rc::downgrade(&running);
+        // A component can change a choice as it is updated, which the
+        // session tells of at once, so the style is made again as it draws.
         running.session.connect_changed(move || {
             if let Some(running) = weak.upgrade() {
-                running.restyle();
+                running.restyled.set(true);
+                schedule(&running);
             }
         });
         schedule(&running);
@@ -576,12 +582,10 @@ fn schedule<C: Component + 'static>(running: &Rc<Running<C>>) {
 }
 
 impl<C: Component + 'static> Running<C> {
-    fn restyle(self: &Rc<Self>) {
-        let choices = self.session.choices();
-        let style = Style::new(self.state.borrow().component.choices(choices));
+    fn restyle(&self, state: &mut State<C>) {
+        let style = Style::new(state.component.choices(self.session.choices()));
         if self.style.replace(style) != style {
-            self.state.borrow_mut().described = false;
-            schedule(self);
+            state.described = false;
         }
     }
 
@@ -636,6 +640,9 @@ impl<C: Component + 'static> Running<C> {
                 state.component.update(message);
             }
             state.described = false;
+        }
+        if self.restyled.take() {
+            self.restyle(state);
         }
         let style = self.style.get();
         let mut told = Vec::new();
