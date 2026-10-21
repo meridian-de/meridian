@@ -215,6 +215,7 @@ pub(crate) struct Look {
     pub(crate) pressed_filter: Option<Filter>,
     pub(crate) sinks: bool,
     pub(crate) offset: Point,
+    pub(crate) drawn_at: Option<Point>,
     pub(crate) scale: f32,
     pub(crate) spring: Option<Spring>,
     pub(crate) recolor: Option<Spring>,
@@ -247,6 +248,7 @@ impl Default for Look {
             pressed_filter: None,
             sinks: false,
             offset: Point::default(),
+            drawn_at: None,
             scale: 1.0,
             spring: None,
             recolor: None,
@@ -610,6 +612,7 @@ pub(crate) type Pointed<M> = Rc<dyn Fn(Option<(f32, f32)>) -> M>;
 pub(crate) struct Handlers<M> {
     pub(crate) press: Option<M>,
     pub(crate) holds_presses: bool,
+    pub(crate) press_within: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) solid: bool,
     pub(crate) long_press: Option<M>,
     pub(crate) held_by_fingers: bool,
@@ -643,6 +646,7 @@ impl<M> Default for Handlers<M> {
         Self {
             press: None,
             holds_presses: false,
+            press_within: None,
             solid: false,
             long_press: None,
             held_by_fingers: false,
@@ -1227,6 +1231,16 @@ impl<M> View<M> {
     }
 
     /// Has the component told what `pressed` makes of the point on its
+    /// surface where each press on it lands, by any button or finger,
+    /// beside what in it takes the press: a card that lets go of
+    /// something once anything else on it is pressed.
+    #[must_use]
+    pub fn on_press_within(mut self, pressed: impl Fn(f32, f32) -> M + 'static) -> Self {
+        self.handlers.press_within = Some(Rc::new(pressed));
+        self
+    }
+
+    /// Has the component told what `pressed` makes of the point on its
     /// surface where the pointer's secondary button goes down on it: a
     /// menu opening there.
     #[must_use]
@@ -1590,6 +1604,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn offset(mut self, x: f32, y: f32) -> Self {
         self.look.offset = Point { x, y };
+        self
+    }
+
+    /// Draws its corner `x` across and `y` down from the corner of what it
+    /// is in, wherever it is laid out there, taking the room it took
+    /// there: a view dragged about among others moving out of its way.
+    #[must_use]
+    pub fn drawn_at(mut self, x: f32, y: f32) -> Self {
+        self.look.drawn_at = Some(Point { x, y });
         self
     }
 

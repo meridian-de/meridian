@@ -115,10 +115,14 @@ fn group_of<M>(node: &Node<M>, whole: Rect) -> NodeData {
 fn posed(look: &Look, place: Place, zoom: f32) -> (Point, Point) {
     let scale = look.scale * zoom;
     let grown = 1.0 - scale;
+    let corner = look.drawn_at.unwrap_or(Point {
+        x: place.x,
+        y: place.y,
+    });
     (
         Point {
-            x: place.x + look.offset.x + grown * place.width / 2.0,
-            y: place.y + look.offset.y + grown * place.height / 2.0,
+            x: corner.x + look.offset.x + grown * place.width / 2.0,
+            y: corner.y + look.offset.y + grown * place.height / 2.0,
         },
         Point { x: scale, y: scale },
     )
@@ -1632,6 +1636,43 @@ mod tests {
         );
         let edits = canvas.draw(Some(button(30.0)));
         assert_eq!(animations(&edits), [], "moved at once");
+    }
+
+    #[test]
+    fn a_view_drawn_at_a_point_stays_there_laid_out_elsewhere_and_glides_back_from_there() {
+        let tile = |left: f32, at: Option<(f32, f32)>| {
+            let tile = empty()
+                .least(20.0, 20.0)
+                .margin(Sides {
+                    left,
+                    ..Sides::default()
+                })
+                .align(Align::Start, Align::Start);
+            overlay([match at {
+                Some((x, y)) => tile.drawn_at(x, y),
+                None => tile.animate(Spring::QUICK),
+            }])
+        };
+        let translation = |canvas: &Canvas| {
+            canvas.root.children[0]
+                .sent
+                .group
+                .as_ref()
+                .and_then(|(_, group)| group.channel(Channel::Translation))
+        };
+        let mut canvas = Canvas::new(tile(0.0, Some((30.0, 40.0))));
+        canvas.draw(None);
+        assert_eq!(translation(&canvas), Some([30.0, 40.0, 0.0, 0.0]));
+        canvas.draw(Some(tile(50.0, Some((35.0, 40.0)))));
+        assert_eq!(translation(&canvas), Some([35.0, 40.0, 0.0, 0.0]));
+        let edits = canvas.draw(Some(tile(50.0, None)));
+        assert!(
+            animations(&edits)
+                .iter()
+                .any(|animation| animation.channel == Channel::Translation
+                    && animation.target == [50.0, 0.0, 0.0, 0.0]),
+            "{edits:?}"
+        );
     }
 
     #[test]

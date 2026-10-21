@@ -1162,6 +1162,12 @@ impl Drawn {
                 Vec::new()
             };
             if closed.is_empty() {
+                if let Input::Down { x, y, .. }
+                | Input::Secondary { x, y }
+                | Input::Middle { x, y } = input
+                {
+                    input::pressed_within(root, input::Frame::SURFACE, (x, y), heard.told);
+                }
                 self.route(&input, root, heard);
                 let mut lifts = Vec::new();
                 if let Some(long) = self

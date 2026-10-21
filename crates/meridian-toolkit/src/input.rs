@@ -370,9 +370,13 @@ impl Fingers {
 }
 
 pub(crate) fn drawn_at<M>(node: &Node<M>) -> Place {
+    let (x, y) = node
+        .look
+        .drawn_at
+        .map_or((node.place.x, node.place.y), |at| (at.x, at.y));
     Place {
-        x: node.place.x + node.look.offset.x,
-        y: node.place.y + node.look.offset.y,
+        x: x + node.look.offset.x,
+        y: y + node.look.offset.y,
         ..node.place
     }
 }
@@ -520,6 +524,20 @@ fn touchable<M>(node: &Node<M>, parent: Frame, at: (f32, f32)) -> Option<NodeId>
         .filter(|child| node.shown.shows(child))
         .rev()
         .find_map(|child| touchable(child, inner, at))
+}
+
+pub(crate) fn pressed_within<M>(node: &Node<M>, parent: Frame, at: (f32, f32), told: &mut Vec<M>) {
+    let frame = parent.of(node);
+    if !frame.covers(node, at) || node.handlers.insensitive {
+        return;
+    }
+    if let Some(pressed) = &node.handlers.press_within {
+        told.push(pressed(at.0, at.1));
+    }
+    let inner = frame.within(node);
+    for child in node.children.iter().filter(|child| node.shown.shows(child)) {
+        pressed_within(child, inner, at, told);
+    }
 }
 
 fn pressable<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
@@ -1289,6 +1307,30 @@ mod tests {
         surface.take(&down(50.0, 50.0));
         assert_eq!(surface.take(&UP), []);
         surface.take(&down(150.0, 50.0));
+        assert_eq!(surface.take(&UP), [Told::Pressed(1)]);
+    }
+
+    #[test]
+    fn a_view_told_of_presses_within_hears_each_beside_what_takes_it() {
+        let mut surface = Surface::new(
+            row([
+                empty().least(100.0, 100.0).on_press(Told::Pressed(1)),
+                empty().least(100.0, 100.0),
+            ])
+            .on_press_within(|x, y| Told::Pointed(Some((x, y)))),
+        );
+        let mut told = Vec::new();
+        for at in [(50.0, 50.0), (150.0, 20.0), (250.0, 20.0)] {
+            super::pressed_within(&surface.root, super::Frame::SURFACE, at, &mut told);
+        }
+        assert_eq!(
+            told,
+            [
+                Told::Pointed(Some((50.0, 50.0))),
+                Told::Pointed(Some((150.0, 20.0)))
+            ]
+        );
+        surface.take(&down(50.0, 50.0));
         assert_eq!(surface.take(&UP), [Told::Pressed(1)]);
     }
 
