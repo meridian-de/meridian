@@ -910,7 +910,8 @@ mod tests {
     use crate::{
         tree::{Node, Place},
         view::{
-            Align, Axis, Sides, column, empty, grid, label, lazy_grid, overlay, row, scroll, stack,
+            Align, Axis, Placed, Sides, column, empty, grid, label, lazy_grid, overlay, row,
+            scroll, stack,
         },
     };
 
@@ -1313,6 +1314,39 @@ mod tests {
         node.allocate(place, &mut Typesetter::default());
         node.tell_laid_out(&mut told);
         assert_eq!(told, [(30.0, 10.0), (50.0, 10.0)]);
+    }
+
+    #[test]
+    fn a_view_tells_where_it_is_laid_out_on_its_surface_each_time_it_moves() {
+        let boxed = |top: f32| {
+            column([
+                empty().least(0.0, top),
+                overlay([empty()
+                    .least(20.0, 10.0)
+                    .align(Align::Start, Align::Start)
+                    .on_placed(|placed| placed)])
+                .margin(Sides {
+                    left: 5.0,
+                    ..Sides::default()
+                }),
+            ])
+        };
+        let mut node = laid_out(boxed(30.0), 200.0, 100.0);
+        let mut told = Vec::new();
+        node.tell_laid_out(&mut told);
+        node.tell_laid_out(&mut told);
+        let at = |x, y| Placed {
+            x,
+            y,
+            width: 20.0,
+            height: 10.0,
+        };
+        assert_eq!(told, [at(5.0, 30.0)]);
+        let place = node.place;
+        node.update(boxed(40.0), &mut Vec::new());
+        node.allocate(place, &mut Typesetter::default());
+        node.tell_laid_out(&mut told);
+        assert_eq!(told, [at(5.0, 30.0), at(5.0, 40.0)]);
     }
 
     #[test]

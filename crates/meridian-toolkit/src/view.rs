@@ -565,8 +565,8 @@ pub(crate) struct Popover<M> {
     pub(crate) root: Box<View<M>>,
 }
 
-/// Where a popover went: its top left from its view's, and its size, in
-/// logical pixels.
+/// Where a popover went, its top left from its view's, or where a view is
+/// laid out on its surface; and its size, in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Placed {
     pub x: f32,
@@ -630,6 +630,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) scrolled: Option<Rc<dyn Fn(f32) -> M>>,
     pub(crate) turned: Option<Rc<dyn Fn(usize) -> M>>,
     pub(crate) sized: Option<Rc<dyn Fn(f32, f32) -> M>>,
+    pub(crate) placed: Option<Rc<dyn Fn(Placed) -> M>>,
     pub(crate) insensitive: bool,
     pub(crate) tooltip: Option<String>,
     pub(crate) opens_menu: bool,
@@ -662,6 +663,7 @@ impl<M> Default for Handlers<M> {
             scrolled: None,
             turned: None,
             sized: None,
+            placed: None,
             insensitive: false,
             tooltip: None,
             opens_menu: false,
@@ -1489,6 +1491,16 @@ impl<M> View<M> {
         self
     }
 
+    /// Has the component told what `placed` makes of where it is laid out
+    /// on its surface, as it shows and each time that changes: where what
+    /// opened something is, for it to come out of there. Where it is laid
+    /// out, not where it is drawn moved or scaled.
+    #[must_use]
+    pub fn on_placed(mut self, placed: impl Fn(Placed) -> M + 'static) -> Self {
+        self.handlers.placed = Some(Rc::new(placed));
+        self
+    }
+
     #[must_use]
     pub fn radius(mut self, radius: f32) -> Self {
         self.look.radii = [radius; 4];
@@ -1626,18 +1638,25 @@ impl<M> View<M> {
     /// Has it come from `x` and `y` away from where it is drawn each time
     /// `arrival` is another, there at once and gliding to its place on its
     /// spring: what is let go of somewhere going into its place from there.
+    /// It comes at the scale [`View::arrives_scaled`] gives it too.
     #[must_use]
     pub fn arrives_from(mut self, x: f32, y: f32, arrival: impl Hash) -> Self {
-        self.look.arrival = Some((Point { x, y }, 1.0, Key::of(arrival)));
+        let scale = self.look.arrival.map_or(1.0, |(_, scale, _)| scale);
+        self.look.arrival = Some((Point { x, y }, scale, Key::of(arrival)));
         self
     }
 
     /// Has it come from `scale` times its size about its middle each time
     /// `arrival` is another, there at once and shrinking or growing to its
-    /// size on its spring.
+    /// size on its spring; from where [`View::arrives_from`] says too, as
+    /// a page grows out of what opened it.
     #[must_use]
     pub fn arrives_scaled(mut self, scale: f32, arrival: impl Hash) -> Self {
-        self.look.arrival = Some((Point::default(), scale, Key::of(arrival)));
+        let from = self
+            .look
+            .arrival
+            .map_or_else(Point::default, |(from, _, _)| from);
+        self.look.arrival = Some((from, scale, Key::of(arrival)));
         self
     }
 

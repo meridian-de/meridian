@@ -11,8 +11,8 @@ use meridian_text::{Font, Set};
 use crate::{
     entry::Field,
     view::{
-        Axis, Handlers, Icon, Key, Kind, Label, Layout, Leap, Look, Path, Pictured, PopoverOptions,
-        ScrollTo, Side, Slide, View, Wave,
+        Axis, Handlers, Icon, Key, Kind, Label, Layout, Leap, Look, Path, Pictured, Placed,
+        PopoverOptions, ScrollTo, Side, Slide, View, Wave,
     },
 };
 
@@ -346,6 +346,7 @@ pub(crate) struct Node<M> {
     /// room it takes.
     pub(crate) measured: Vec<(Axis, Option<f32>, (f32, f32))>,
     pub(crate) told_size: Option<(f32, f32)>,
+    pub(crate) told_place: Option<Placed>,
     pub(crate) slide: Option<Slide>,
 }
 
@@ -395,6 +396,22 @@ impl<M> Node<M> {
     }
 
     pub(crate) fn tell_laid_out(&mut self, told: &mut Vec<M>) {
+        self.tell_laid_out_in(told, (0.0, 0.0));
+    }
+
+    fn tell_laid_out_in(&mut self, told: &mut Vec<M>, origin: (f32, f32)) {
+        let place = Placed {
+            x: origin.0 + self.place.x,
+            y: origin.1 + self.place.y,
+            width: self.place.width,
+            height: self.place.height,
+        };
+        if let Some(placed) = &self.handlers.placed
+            && self.told_place != Some(place)
+        {
+            self.told_place = Some(place);
+            told.push(placed(place));
+        }
         let size = (self.place.width, self.place.height);
         if let Some(sized) = &self.handlers.sized
             && self.told_size != Some(size)
@@ -421,7 +438,7 @@ impl<M> Node<M> {
             told.push(turned(paged.page));
         }
         for child in &mut self.children {
-            child.tell_laid_out(told);
+            child.tell_laid_out_in(told, (place.x, place.y));
         }
         if let Some(popover) = &mut self.popover {
             popover.root.tell_laid_out(told);
@@ -454,6 +471,7 @@ impl<M> Node<M> {
             dropped: Vec::new(),
             measured: Vec::new(),
             told_size: None,
+            told_place: None,
             slide: None,
         }
     }
