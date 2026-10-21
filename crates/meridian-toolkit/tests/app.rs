@@ -3030,6 +3030,96 @@ fn a_fading_surface_fades_in_and_once_taken_away_lets_go_and_fades_out() {
         .unwrap();
 }
 
+struct Kept {
+    up: bool,
+    gone: u32,
+}
+
+impl Component for Kept {
+    type Message = Comes;
+
+    fn update(&mut self, message: Comes) {
+        match message {
+            Comes::Up(up) => self.up = up,
+            Comes::Gone => self.gone += 1,
+        }
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<Comes>> {
+        vec![
+            layer(
+                "kept",
+                LayerOptions {
+                    layer: Layer::Overlay,
+                    anchor: Anchor::Top | Anchor::Left,
+                    size: (100, 100),
+                    keyboard: KeyboardInteractivity::Exclusive,
+                    namespace: "kept".to_owned(),
+                    ..LayerOptions::default()
+                },
+                empty().fill(RED),
+            )
+            .fading(Spring::SWIFT)
+            .hidden(!self.up)
+            .on_gone(Comes::Gone),
+        ]
+    }
+}
+
+#[test]
+fn a_hidden_surface_is_kept_showing_nothing_and_fades_each_time_it_shows_and_hides() {
+    let session = Session::builder()
+        .setting("org/gnome/desktop/interface", "enable-animations", "true")
+        .setting("org/meridian/appearance", "animation-speed", "0.25")
+        .start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let green = || compositor.screenshot().pixel(50, 50)[1];
+            let bare = green();
+            let between = |seen: &[u8]| {
+                seen.iter()
+                    .any(|&green| green > 0x10 && green < bare.saturating_sub(0x10))
+            };
+            let layer = || {
+                compositor
+                    .layers()
+                    .into_iter()
+                    .find(|layer| layer.namespace == "kept")
+            };
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Kept { up: false, gone: 0 });
+            run_until("made", || layer().is_some());
+            compositor.settle();
+            assert_eq!(green(), bare, "shown while hidden");
+            assert_eq!(layer().map(|layer| layer.keyboard).as_deref(), Some("none"));
+            for time in 1..=2 {
+                app.sender().send(Comes::Up(true));
+                let mut seen = Vec::new();
+                run_until("faded in", || {
+                    seen.push(green());
+                    seen.last() == Some(&0)
+                });
+                assert!(between(&seen), "in at once from {bare}: {seen:?}");
+                assert_eq!(
+                    layer().map(|layer| layer.keyboard).as_deref(),
+                    Some("exclusive")
+                );
+                app.sender().send(Comes::Up(false));
+                seen.clear();
+                run_until("faded out", || {
+                    seen.push(green());
+                    seen.last() == Some(&bare)
+                });
+                assert!(between(&seen), "gone at once to {bare}: {seen:?}");
+                run_until("told it is gone", || app.with(|kept| kept.gone) == time);
+                assert_eq!(layer().map(|layer| layer.keyboard).as_deref(), Some("none"));
+            }
+        })
+        .unwrap();
+}
+
 fn brought_back_as_it_fades(fades_in: bool) -> (Vec<u8>, u8, u32) {
     let session = Session::builder()
         .setting("org/gnome/desktop/interface", "enable-animations", "true")

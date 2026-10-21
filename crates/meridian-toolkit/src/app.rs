@@ -72,6 +72,7 @@ pub struct Surface<M> {
     close: Option<M>,
     state: Option<OnState<M>>,
     shortcuts: Option<OnTakenBack<M>>,
+    hidden: bool,
 }
 
 type OnState<M> = Rc<dyn Fn(WindowState) -> M>;
@@ -126,6 +127,16 @@ impl<M> Surface<M> {
             coming: false,
             zoom: None,
         });
+        self
+    }
+
+    /// Kept while `hidden`, showing nothing and taking no input, with its
+    /// view drawn and what it shows asked for all the same: shown again,
+    /// it is there complete at once. As it hides, a fading one fades out,
+    /// and is told gone once out; it fades in again as it shows.
+    #[must_use]
+    pub fn hidden(mut self, hidden: bool) -> Self {
+        self.hidden = hidden;
         self
     }
 
@@ -215,6 +226,7 @@ pub fn layer<M>(key: impl Hash, options: LayerOptions, root: View<M>) -> Surface
         close: None,
         state: None,
         shortcuts: None,
+        hidden: false,
     }
 }
 
@@ -249,6 +261,7 @@ pub fn copy<M>(
         close: None,
         state: None,
         shortcuts: None,
+        hidden: false,
     }
 }
 
@@ -269,6 +282,7 @@ pub fn window<M>(key: impl Hash, options: WindowOptions, root: View<M>) -> Surfa
         close: None,
         state: None,
         shortcuts: None,
+        hidden: false,
     }
 }
 
@@ -290,6 +304,7 @@ pub fn lock_surface<M>(lock: &SessionLock, output: impl Into<String>, root: View
         close: None,
         state: None,
         shortcuts: None,
+        hidden: false,
     }
 }
 
@@ -491,6 +506,7 @@ impl<M> Carrying<M> {
                 height: height as f32,
             },
             solid: None,
+            shows: true,
         };
         self.drawn.draw(
             on,
@@ -525,6 +541,7 @@ struct Shown<M> {
     leaving: Option<u32>,
     fading_out: bool,
     left: bool,
+    hidden: bool,
     // Before the surface, for the popups open from it.
     drawn: Drawn,
     surface: Shell<M>,
@@ -560,12 +577,20 @@ impl<M> Shell<M> {
         copied: Option<OnCopied<M>>,
         root: &mut Node<M>,
         typesetter: &mut Typesetter,
+        hidden: bool,
     ) -> Option<Self> {
         Some(match role {
-            Role::Layer(options) => {
+            Role::Layer(mut options) => {
+                if hidden {
+                    options.keyboard = KeyboardInteractivity::None;
+                }
                 let sent = sized(&options, root, typesetter);
+                let surface = LayerSurface::new(display, &sent);
+                if hidden {
+                    surface.let_go();
+                }
                 Shell::Layer {
-                    surface: LayerSurface::new(display, &sent),
+                    surface,
                     options,
                     sent,
                 }
@@ -877,16 +902,16 @@ impl<C: Component + 'static> Running<C> {
                 told.extend(shown.told_shown.take());
             }
             told.extend(shown.copied(&self.display));
-            if shown.leaving.is_none() {
+            if shown.leaving.is_none() && !shown.hidden {
                 moved |= shown.drawn.tell_focus(&mut shown.root, &mut told);
                 shown.root.tell_laid_out(&mut told);
                 told.extend(shown.went_on(&self.display));
                 shown.tell_access();
             }
         }
-        leave(&mut state.shown, &mut told);
+        let hid = leave(&mut state.shown, &mut told);
         self.display.show_cursors();
-        if moved || more || !told.is_empty() {
+        if moved || more || hid || !told.is_empty() {
             self.inbox.borrow_mut().append(&mut told);
             schedule(self);
         }
@@ -980,7 +1005,7 @@ fn describe<M>(
     }
     let (mut leaving, staying): (Vec<_>, Vec<_>) = std::mem::take(shown)
         .into_iter()
-        .partition(|shown| shown.leaving.is_some());
+        .partition(|shown| shown.leaving.is_some() && !shown.hidden);
     let mut kept: Vec<Option<Shown<M>>> = staying.into_iter().map(Some).collect();
     let mut made = false;
     for described in surfaces {
@@ -991,7 +1016,9 @@ fn describe<M>(
             })
         });
         if let Some(mut kept) = found.and_then(Option::take) {
+            let hidden = described.hidden;
             kept.update(described);
+            kept.hide(hidden, told);
             shown.push(kept);
             continue;
         }
@@ -1017,6 +1044,7 @@ fn describe<M>(
             described.copied,
             &mut root,
             typesetter,
+            described.hidden,
         ) else {
             continue;
         };
@@ -1048,11 +1076,14 @@ fn describe<M>(
             leaving: None,
             fading_out: false,
             left: false,
+            hidden: described.hidden,
             drawn: Drawn::default(),
         });
     }
     for mut going in kept.into_iter().flatten() {
         let drawn = going.drawn.root.is_some() && !going.surface.closed();
+        // Hidden, it was told gone as it hid, or never showed.
+        let hidden = std::mem::take(&mut going.hidden);
         if going.fading.is_some()
             && drawn
             && let Shell::Layer {
@@ -1063,7 +1094,7 @@ fn describe<M>(
             surface.let_go();
             going.leaving = Some(going.drawn.ids.cookie());
             shown.push(going);
-        } else {
+        } else if !hidden {
             told.extend(going.told_gone);
         }
     }
@@ -1076,7 +1107,15 @@ fn describe<M>(
     }
 }
 
-fn leave<M>(shown: &mut Vec<Shown<M>>, told: &mut Vec<M>) {
+fn leave<M>(shown: &mut Vec<Shown<M>>, told: &mut Vec<M>) -> bool {
+    let mut hid = false;
+    for hiding in shown.iter_mut().filter(|shown| shown.left && shown.hidden) {
+        hiding.leaving = None;
+        hiding.fading_out = false;
+        hiding.left = false;
+        told.extend(hiding.told_gone.take());
+        hid = true;
+    }
     let (left, staying) = std::mem::take(shown)
         .into_iter()
         .partition(|shown| shown.left);
@@ -1085,6 +1124,7 @@ fn leave<M>(shown: &mut Vec<Shown<M>>, told: &mut Vec<M>) {
         left.into_iter()
             .filter_map(|shown: Shown<M>| shown.told_gone),
     );
+    hid
 }
 
 fn sized<M>(
@@ -1299,9 +1339,33 @@ impl<M> Shown<M> {
         self.told_state = described.state;
         self.told_shortcuts = described.shortcuts;
         match (&mut self.surface, described.role) {
-            (Shell::Layer { options, .. }, Role::Layer(described)) => *options = described,
+            (Shell::Layer { options, .. }, Role::Layer(mut layer)) => {
+                if described.hidden {
+                    layer.keyboard = KeyboardInteractivity::None;
+                }
+                *options = layer;
+            }
             (Shell::Window { options, .. }, Role::Window(described)) => *options = described,
             _ => {}
+        }
+    }
+
+    fn hide(&mut self, hidden: bool, told: &mut Vec<M>) {
+        if std::mem::replace(&mut self.hidden, hidden) == hidden {
+            return;
+        }
+        if !hidden {
+            self.come_back();
+            return;
+        }
+        if let Shell::Layer { surface, .. } = &self.surface {
+            surface.let_go();
+        }
+        let drawn = self.drawn.root.is_some() && !self.surface.closed();
+        if self.fading.is_some() && drawn {
+            self.leaving = Some(self.drawn.ids.cookie());
+        } else if drawn {
+            told.extend(self.told_gone.take());
         }
     }
 
@@ -1383,13 +1447,17 @@ impl<M> Shown<M> {
         let Some(size) = self.size(typesetter) else {
             return;
         };
+        let shows = !self.hidden || self.leaving.is_some();
         let parent = match &self.surface {
+            _ if !shows => None,
             Shell::Layer { surface, .. } => Some(Parent::Layer(surface)),
             Shell::Window { surface, .. } => Some(Parent::Window(surface)),
             Shell::Lock { .. } | Shell::Copy { .. } => None,
         };
         let solid = match &self.surface {
-            Shell::Layer { sent, surface, .. } if sent.passive && self.leaving.is_none() => {
+            Shell::Layer { sent, surface, .. }
+                if sent.passive && self.leaving.is_none() && !self.hidden =>
+            {
                 Some(surface)
             }
             _ => None,
@@ -1405,9 +1473,11 @@ impl<M> Shown<M> {
                 height: size.1 as f32,
             },
             solid,
+            shows,
         };
         let fade = match (self.fading, self.leaving) {
             (Some(fading), Some(cookie)) => Some(Fade::Out(fading.spring, cookie, fading.zoom)),
+            (Some(fading), None) if self.hidden => Some(Fade::Gone(fading.zoom)),
             (Some(fading), None) => fading
                 .coming
                 .then_some(Fade::In(fading.spring, fading.zoom)),
@@ -1465,6 +1535,7 @@ struct On<'a> {
     size: (u32, u32),
     content: Place,
     solid: Option<&'a LayerSurface>,
+    shows: bool,
 }
 
 impl Drawn {
@@ -1739,9 +1810,10 @@ impl Drawn {
                 drawing.forget(node);
             }
             let (drawn, faded) = drawing.node(root, fade);
-            if self.root != Some(drawn) {
-                edits.push(Edit::Root(Some(drawn)));
-                self.root = Some(drawn);
+            let drawn = on.shows.then_some(drawn);
+            if self.root != drawn {
+                edits.push(Edit::Root(drawn));
+                self.root = drawn;
             }
             self.pictures.drawn(display, asking);
             faded
@@ -1854,6 +1926,7 @@ impl Drawn {
                     height: size.1 as f32,
                 },
                 solid: None,
+                shows: true,
             };
             popup.drawn.draw(
                 on,

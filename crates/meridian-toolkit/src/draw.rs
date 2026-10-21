@@ -148,6 +148,7 @@ fn posed(look: &Look, place: Place, zoom: f32) -> (Point, Point) {
 pub(crate) enum Fade {
     In(Spring, Option<f32>),
     Out(Spring, u32, Option<f32>),
+    Gone(Option<f32>),
 }
 
 type Slot = Option<(NodeId, NodeData)>;
@@ -390,6 +391,14 @@ impl Drawing<'_> {
                 }
                 self.fade(slot, 0.0, spring, cookie)
             }
+            Fade::Gone(_) => {
+                group.set_channel(Channel::Opacity, [0.0; 4]);
+                if let Some((translation, scale)) = zoomed {
+                    group.set_channel(Channel::Translation, translation);
+                    group.set_channel(Channel::Scale, scale);
+                }
+                false
+            }
         }
     }
 
@@ -432,7 +441,7 @@ impl Drawing<'_> {
         };
         let mut group = group_of(node, whole);
         let zoomed = match fade {
-            Some(Fade::In(_, zoom) | Fade::Out(_, _, zoom)) => {
+            Some(Fade::In(_, zoom) | Fade::Out(_, _, zoom) | Fade::Gone(zoom)) => {
                 zoom.map(|zoom| posed(look, place, zoom))
             }
             None => None,
