@@ -178,14 +178,13 @@ impl Fingers {
                 }
                 self.presses.retain(|press| press.by != by);
                 stop_glides(root, Frame::SURFACE, (x, y), now);
-                let (target, held) = if let Some(target) = touchable(root, Frame::SURFACE, (x, y)) {
+                let (target, held) = if let Some(target) = reading_fingers(root, (x, y)) {
                     (target, Held::Touch)
                 } else {
                     let target = pressable(root, (x, y)).or_else(|| scrollable(root, (x, y)))?;
                     let (node, _) = find(root, target, Frame::SURFACE)?;
-                    let long = (node.handlers.carries.is_some()
-                        || holder(root, target).is_some())
-                    .then_some(now + LONG_PRESS);
+                    let long = (node.handlers.carries.is_some() || holder(root, target).is_some())
+                        .then_some(now + LONG_PRESS);
                     let held = Held::Gesture {
                         dragging: false,
                         done: false,
@@ -522,6 +521,16 @@ fn holder<M>(node: &Node<M>, id: NodeId) -> Option<NodeId> {
             .iter()
             .any(|child| find(child, id, Frame::SURFACE).is_some());
     id_of(node).filter(|_| holds && node.handlers.long_press.is_some())
+}
+
+fn reading_fingers<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
+    let touched = touchable(root, Frame::SURFACE, at)?;
+    let topmost = deepest(root, Frame::SURFACE, at, &|node| {
+        node.handlers.gestures() || node.handlers.touch.is_some()
+    })?;
+    find(root, touched, Frame::SURFACE)
+        .is_some_and(|(node, frame)| find(node, topmost, frame).is_some())
+        .then_some(touched)
 }
 
 fn touchable<M>(node: &Node<M>, parent: Frame, at: (f32, f32)) -> Option<NodeId> {
@@ -1463,6 +1472,31 @@ mod tests {
             [drag(DragPhase::Moved, 20.0, 30.0)]
         );
         assert_eq!(surface.take(&UP), [drag(DragPhase::Ended, 20.0, 30.0)]);
+    }
+
+    #[test]
+    fn a_view_taking_presses_drawn_over_one_reading_fingers_takes_them() {
+        let read = empty().on_touch(|touch| Some(Told::Touched(touch)));
+        let mut surface = Surface::new(overlay([
+            overlay([read]).on_press(Told::Pressed(2)),
+            empty()
+                .least(50.0, 50.0)
+                .align(Align::Start, Align::Start)
+                .on_press(Told::Pressed(1)),
+        ]));
+        surface.take(&down(10.0, 10.0));
+        assert_eq!(surface.take(&UP), [Told::Pressed(1)]);
+        let touched = surface.take(&down(80.0, 80.0));
+        assert!(
+            matches!(
+                touched[..],
+                [Told::Touched(Touch {
+                    phase: Phase::Down,
+                    ..
+                })]
+            ),
+            "{touched:?}"
+        );
     }
 
     #[test]
