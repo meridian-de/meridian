@@ -17,11 +17,11 @@ mod custom;
 mod edit_buttons;
 mod grid;
 mod hdr;
-mod layout;
+pub(crate) mod layout;
 pub mod media;
 mod network;
 mod notifications;
-mod osd;
+pub(crate) mod osd;
 pub mod parts;
 
 use std::{
@@ -43,7 +43,7 @@ use self::{
     notifications::Notifications,
     osd::Osd,
     parts::{
-        Page, STEP, Tile, circle_button, connect_held, plain_tile, set_class, slider,
+        Page, Tile, circle_button, connect_held, plain_tile, set_class, slider,
         slider_button, slider_card, with_louder_part,
     },
 };
@@ -59,19 +59,6 @@ use meridian_glass::{Corners, Glass, Tier};
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 
 const STYLE: &str = include_str!("control_center/control_center.css");
-const KEY_ACTIONS: &[&str] = &[
-    "volume-up",
-    "volume-down",
-    "volume-mute",
-    "mic-mute",
-    "brightness-up",
-    "brightness-down",
-    "play-pause",
-    "next-track",
-    "previous-track",
-];
-const BRIGHTNESS_OSD: &str = "brightness-osd";
-const KEY_HOLD_USEC: i64 = 1_000_000;
 const MENU_FADE: Spring = Spring::SWIFT;
 const PAGE_FOLDED: f64 = 0.9;
 
@@ -119,13 +106,6 @@ struct Services {
     backlight: Option<gio::DBusProxy>,
     power: Option<gio::DBusProxy>,
     profiles: Option<gio::DBusProxy>,
-}
-
-#[derive(Default)]
-struct KeyStep {
-    level: f64,
-    at: i64,
-    known: Vec<f64>,
 }
 
 pub struct ControlCenter {
@@ -181,8 +161,6 @@ pub struct ControlCenter {
     /// Set while a slider is moved to follow what it sets, so that it does
     /// not set it again.
     following: Cell<bool>,
-    key_volume: RefCell<KeyStep>,
-    key_brightness: RefCell<KeyStep>,
     unfold: motion::Unfold,
     after_close: RefCell<Option<Box<dyn FnOnce()>>>,
     starting: RefCell<Vec<glib::JoinHandle<()>>>,
@@ -283,8 +261,6 @@ impl ControlCenter {
             sound_settings: motion::settings_if_installed("org.meridian.sound"),
             display_settings: motion::settings_if_installed("org.meridian.displays"),
             following: Cell::new(false),
-            key_volume: RefCell::default(),
-            key_brightness: RefCell::default(),
             unfold,
             after_close: RefCell::default(),
             starting: RefCell::default(),
@@ -304,7 +280,6 @@ impl ControlCenter {
     fn start(self: &Rc<Self>) {
         self.follow_popover();
         self.follow_settings();
-        self.add_key_actions();
         let weak = Rc::downgrade(self);
         self.media.replace(Some(Media::new(
             &self.shell.media,
@@ -1538,29 +1513,6 @@ impl ControlCenter {
         });
     }
 
-    fn add_key_actions(self: &Rc<Self>) {
-        for &name in KEY_ACTIONS {
-            let action = gio::SimpleAction::new(name, None);
-            let weak = Rc::downgrade(self);
-            action.connect_activate(move |action, _| {
-                if let Some(center) = weak.upgrade() {
-                    center.run_key(&action.name());
-                }
-            });
-            self.application.add_action(&action);
-        }
-        let action = gio::SimpleAction::new(BRIGHTNESS_OSD, Some(glib::VariantTy::DOUBLE));
-        let weak = Rc::downgrade(self);
-        action.connect_activate(move |_, level| {
-            if let (Some(center), Some(level)) =
-                (weak.upgrade(), level.and_then(glib::Variant::get::<f64>))
-            {
-                center.show_level("display-brightness-symbolic", level.clamp(0.0, 1.0), 1.0);
-            }
-        });
-        self.application.add_action(&action);
-    }
-
     fn show_song(&self, playing: &meridian_media::Playing) {
         if self.popover.is_visible() {
             return;
@@ -1581,74 +1533,6 @@ impl ControlCenter {
         }
     }
 
-    fn show_osd(&self, icon: &str, level: Option<(f64, f64)>) {
-        if let Some(osd) = self.osd.borrow().as_ref() {
-            osd.show(icon, level);
-        }
-    }
-
-    fn show_level(&self, icon: &str, level: f64, top: f64) {
-        if !self.popover.is_visible() {
-            self.show_osd(icon, Some((level, top)));
-        }
-    }
-
-    fn run_key(&self, action: &str) {
-        let media = self.media.borrow().clone();
-        match action {
-            "volume-up" => self.step_volume(self.key_volume_step()),
-            "volume-down" => self.step_volume(-self.key_volume_step()),
-            "volume-mute" => self.toggle_mute(),
-            "mic-mute" => self.toggle_input_mute(),
-            "brightness-up" => self.step_brightness(STEP),
-            "brightness-down" => self.step_brightness(-STEP),
-            "play-pause" => media.iter().for_each(|media| media.play_pause()),
-            "next-track" => media.iter().for_each(|media| media.next()),
-            "previous-track" => media.iter().for_each(|media| media.previous()),
-            _ => {}
-        }
-    }
-
-    fn toggle_mute(&self) {
-        let services = self.services.borrow();
-        let Some(audio) = services
-            .audio
-            .as_ref()
-            .filter(|audio| bus::owned(Some(audio)))
-        else {
-            return;
-        };
-        let muted = !bus::flag(Some(audio), "Muted");
-        bus::call(audio, "SetMuted", Some((muted,).to_variant()));
-        let level = bus::level(Some(audio), "Volume");
-        self.show_level(
-            volume_icon(level, muted || level <= 0.0),
-            if muted { 0.0 } else { level },
-            self.top_volume().max(level),
-        );
-    }
-
-    fn toggle_input_mute(&self) {
-        let services = self.services.borrow();
-        let Some(audio) = services
-            .audio
-            .as_ref()
-            .filter(|audio| bus::owned(Some(audio)) && bus::flag(Some(audio), "HasInput"))
-        else {
-            return;
-        };
-        let muted = !bus::flag(Some(audio), "InputMuted");
-        bus::call(audio, "SetInputMuted", Some((muted,).to_variant()));
-        self.show_osd(
-            if muted {
-                "microphone-disabled-symbolic"
-            } else {
-                "audio-input-microphone-symbolic"
-            },
-            None,
-        );
-    }
-
     fn top_volume(&self) -> f64 {
         if self
             .sound_settings
@@ -1661,80 +1545,6 @@ impl ControlCenter {
         }
     }
 
-    fn key_volume_step(&self) -> f64 {
-        self.sound_settings.as_ref().map_or(STEP, |settings| {
-            f64::from(settings.int("volume-step")) / 100.0
-        })
-    }
-
-    fn stepped(last: &RefCell<KeyStep>, now: i64, current: f64, step: f64, most: f64) -> f64 {
-        let mut last = last.borrow_mut();
-        let catching_up = now - last.at < KEY_HOLD_USEC
-            && last
-                .known
-                .iter()
-                .any(|known| (known - current).abs() < 1e-3);
-        let from = if catching_up {
-            last.level
-        } else {
-            last.known = vec![current];
-            current
-        };
-        let level = (from + step).clamp(0.0, most.max(from));
-        last.level = level;
-        last.at = now;
-        last.known.push(level);
-        level
-    }
-
-    fn step_volume(&self, step: f64) {
-        let services = self.services.borrow();
-        let Some(audio) = services
-            .audio
-            .as_ref()
-            .filter(|audio| bus::owned(Some(audio)) && bus::flag(Some(audio), "Available"))
-        else {
-            return;
-        };
-        let level = Self::stepped(
-            &self.key_volume,
-            glib::monotonic_time(),
-            bus::level(Some(audio), "Volume"),
-            step,
-            self.top_volume(),
-        );
-        bus::call(audio, "SetVolume", Some((level,).to_variant()));
-        // After the volume set, so that it is heard at the new volume.
-        bus::call(
-            audio,
-            "PlayIfQuiet",
-            Some(("audio-volume-change",).to_variant()),
-        );
-        self.show_level(
-            volume_icon(level, level <= 0.0),
-            level,
-            self.top_volume().max(level),
-        );
-    }
-
-    fn step_brightness(&self, step: f64) {
-        let services = self.services.borrow();
-        let Some(backlight) = services.backlight.as_ref().filter(|backlight| {
-            bus::owned(Some(backlight)) && bus::flag(Some(backlight), "Available")
-        }) else {
-            return;
-        };
-        let level = Self::stepped(
-            &self.key_brightness,
-            glib::monotonic_time(),
-            bus::level(Some(backlight), "Brightness"),
-            step,
-            1.0,
-        )
-        .min(1.0);
-        bus::call(backlight, "SetBrightness", Some((level,).to_variant()));
-        self.show_level("display-brightness-symbolic", level, 1.0);
-    }
 }
 
 fn same_app(app_id: &str, entry: &str) -> bool {
@@ -1760,9 +1570,6 @@ fn display_title(connector: &str) -> String {
 
 impl Drop for ControlCenter {
     fn drop(&mut self) {
-        for name in KEY_ACTIONS.iter().chain([&BRIGHTNESS_OSD]) {
-            self.application.remove_action(name);
-        }
         for task in self.starting.take() {
             task.abort();
         }
@@ -1849,9 +1656,7 @@ fn card_parts() -> (gtk::Box, Uncovering, gtk::Stack, motion::Unfold) {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-
-    use super::{ControlCenter, KeyStep, same_app};
+    use super::same_app;
 
     #[test]
     fn a_window_and_a_desktop_entry_name_one_app_by_their_last_part() {
@@ -1859,33 +1664,5 @@ mod tests {
         assert!(same_app("Spotify", "spotify.desktop"));
         assert!(!same_app("firefox", ""));
         assert!(!same_app("org.gnome.Music", "org.gnome.Totem"));
-    }
-
-    #[test]
-    fn a_held_key_steps_on_from_what_it_set() {
-        let last = RefCell::new(KeyStep::default());
-        assert!((ControlCenter::stepped(&last, 10_000_000, 0.5, 0.05, 1.0) - 0.55).abs() < 1e-9);
-        // The service has not caught up yet.
-        assert!((ControlCenter::stepped(&last, 10_100_000, 0.5, 0.05, 1.0) - 0.6).abs() < 1e-9);
-        // Let go for long, it starts from what the service says.
-        assert!((ControlCenter::stepped(&last, 20_000_000, 0.3, 0.05, 1.0) - 0.35).abs() < 1e-9);
-    }
-
-    #[test]
-    fn a_key_steps_on_from_a_level_set_elsewhere_meanwhile() {
-        let last = RefCell::new(KeyStep::default());
-        assert!((ControlCenter::stepped(&last, 10_000_000, 0.1, -0.05, 1.0) - 0.05).abs() < 1e-9);
-        // Caught up with the key, then turned up with the slider, all
-        // within the moment a held key would take.
-        assert!((ControlCenter::stepped(&last, 10_100_000, 0.8, -0.05, 1.0) - 0.75).abs() < 1e-9);
-    }
-
-    #[test]
-    fn keys_go_no_louder_than_normal_unless_it_already_is() {
-        let last = RefCell::new(KeyStep::default());
-        assert!((ControlCenter::stepped(&last, 10_000_000, 0.98, 0.05, 1.0) - 1.0).abs() < 1e-9);
-        let last = RefCell::new(KeyStep::default());
-        assert!((ControlCenter::stepped(&last, 10_000_000, 1.2, 0.05, 1.0) - 1.2).abs() < 1e-9);
-        assert!((ControlCenter::stepped(&last, 30_000_000, 0.02, -0.05, 1.0)).abs() < 1e-9);
     }
 }

@@ -7,9 +7,13 @@
 //! the card takes the page's height, and the page grows out of what opened
 //! it as it fades in; going back, it shrinks into it as it fades out.
 
+mod controls;
 mod parts;
+mod sound;
 
-use std::collections::HashMap;
+use std::{collections::HashMap, rc::Rc};
+
+use adw::prelude::*;
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
@@ -19,16 +23,23 @@ use meridian_toolkit::{
     symbol,
 };
 
-use self::parts::{choice, circle, page, pill};
+use self::{
+    parts::{choice, circle, page, pill},
+    sound::{KeyStep, Slider, volume_icon},
+};
 use super::{
     Bars, Message, Spot,
     applets::{FONT, ICON, MENU_GAP},
 };
-use crate::{control_center::bus, motion};
+use crate::{
+    apps,
+    control_center::{bus, osd::Osd},
+    motion,
+};
 
 /// The card: how far it keeps from the bar and the display's sides and
 /// bottom, which leaves its shadow room, how far in its content is, how
-/// wide that is at least, and how round it is.
+/// wide that is, and how round it is.
 const CARD_MARGIN: Sides = Sides {
     top: 8.0,
     right: 12.0,
@@ -59,6 +70,8 @@ const CARD_FADE: Spring = Spring::SWIFT;
 pub(super) enum Page {
     Card,
     Power,
+    Outputs,
+    Inputs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +97,22 @@ pub(super) enum Event {
     Shoot(String),
     Run(&'static str),
     Close,
+    Pressed(&'static str),
+    Held(&'static str),
+    Slide(Slider, f64, bool),
+    Wheel(Slider, f32),
+    Mute,
+    InputMute,
+    Output(String),
+    Input(String),
+}
+
+struct Settings {
+    sound: Option<gio::Settings>,
+    displays: Option<gio::Settings>,
+    layout: Option<gio::Settings>,
+    behaviour: Option<gio::Settings>,
+    appearance: Option<gio::Settings>,
 }
 
 #[derive(Default)]
@@ -119,10 +148,16 @@ pub(super) struct Center {
     buttons: HashMap<String, Placed>,
     shooting: Option<Timer>,
     connecting: Vec<glib::JoinHandle<()>>,
+    settings: Settings,
+    followed: Vec<(gio::Settings, glib::SignalHandlerId)>,
+    held: Option<(Slider, f64)>,
+    key_volume: KeyStep,
+    key_brightness: KeyStep,
+    osd: Rc<Osd>,
 }
 
 impl Center {
-    pub(super) fn new(sender: &Sender<Message>) -> Self {
+    pub(super) fn new(sender: &Sender<Message>, display: &meridian_toolkit::Display) -> Self {
         let wanted = [
             (
                 Service::Audio,
@@ -176,6 +211,30 @@ impl Center {
                 })
             })
             .collect();
+        let settings = Settings {
+            sound: motion::settings_if_installed("org.meridian.sound"),
+            displays: motion::settings_if_installed("org.meridian.displays"),
+            layout: motion::settings_if_installed("org.meridian.control-center"),
+            behaviour: motion::settings_if_installed("org.meridian.behaviour"),
+            appearance: motion::appearance(),
+        };
+        let followed = [
+            &settings.sound,
+            &settings.displays,
+            &settings.layout,
+            &settings.behaviour,
+            &settings.appearance,
+        ]
+        .into_iter()
+        .flatten()
+        .map(|followed| {
+            let sender = sender.clone();
+            let handler = followed.connect_changed(None, move |_, _| {
+                sender.send(Message::Center(Event::Changed));
+            });
+            (followed.clone(), handler)
+        })
+        .collect();
         Self {
             services: Services::default(),
             page: Page::Card,
@@ -188,6 +247,12 @@ impl Center {
             buttons: HashMap::new(),
             shooting: None,
             connecting,
+            settings,
+            followed,
+            held: None,
+            key_volume: KeyStep::default(),
+            key_brightness: KeyStep::default(),
+            osd: Osd::new(display),
         }
     }
 
@@ -196,6 +261,7 @@ impl Center {
         self.leaving = None;
         self.faded = None;
         self.arrival = None;
+        self.held = None;
     }
 
     fn battery(&self) -> Option<(f64, String)> {
@@ -226,20 +292,9 @@ impl Drop for Center {
         for connecting in self.connecting.drain(..) {
             connecting.abort();
         }
-    }
-}
-
-fn volume_icon(level: f64, silent: bool) -> &'static str {
-    if silent {
-        "audio-volume-muted-symbolic"
-    } else if level < 0.34 {
-        "audio-volume-low-symbolic"
-    } else if level < 0.67 {
-        "audio-volume-medium-symbolic"
-    } else if level <= 1.0 {
-        "audio-volume-high-symbolic"
-    } else {
-        "audio-volume-overamplified-symbolic"
+        for (followed, handler) in self.followed.drain(..) {
+            followed.disconnect(handler);
+        }
     }
 }
 
@@ -289,6 +344,17 @@ impl Bars {
                 self.run_action(action, false);
             }
             Event::Close => self.menu_closed(),
+            Event::Pressed(id) => self.control_pressed(id),
+            Event::Held(page) => {
+                self.menu_closed();
+                apps::open_settings_at(page);
+            }
+            Event::Slide(slider, value, held) => self.slide(slider, value, held),
+            Event::Wheel(slider, notches) => self.wheel(&slider, notches),
+            Event::Mute => self.toggle_mute(false),
+            Event::InputMute => self.toggle_mute(true),
+            Event::Output(name) => self.choose_device(&name, false),
+            Event::Input(name) => self.choose_device(&name, true),
         }
     }
 
@@ -411,8 +477,11 @@ impl Bars {
             .radius(CARD_RADIUS)
             .clip()
             .animate(GLIDE);
+        // As wide as it is whatever is on it, which is cut short.
+        let width = CARD_WIDTH + 2.0 * CARD_PADDING;
         let card = overlay([inside])
-            .least(CARD_WIDTH + 2.0 * CARD_PADDING, 0.0)
+            .least(width, 0.0)
+            .most_across(width)
             .radius(CARD_RADIUS)
             .part(style, Tier::Card)
             .animate(GLIDE)
@@ -457,7 +526,13 @@ impl Bars {
 
     fn page_view(&self, style: &Style, shown: Page) -> View<Message> {
         match shown {
-            Page::Card => column([self.top_row(style)]).spacing(SPACING),
+            Page::Card => {
+                let mut parts = vec![self.top_row(style)];
+                parts.extend(self.controls_view(style));
+                column(parts).spacing(SPACING)
+            }
+            Page::Outputs => self.devices_page(style, false),
+            Page::Inputs => self.devices_page(style, true),
             Page::Power => page(
                 style,
                 &gettext("Power"),

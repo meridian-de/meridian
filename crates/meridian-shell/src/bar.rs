@@ -51,7 +51,17 @@ const ACTIONS: &[&str] = &[
     "restart",
     "power-off",
     "log-out",
+    "volume-up",
+    "volume-down",
+    "volume-mute",
+    "mic-mute",
+    "brightness-up",
+    "brightness-down",
+    "play-pause",
+    "next-track",
+    "previous-track",
 ];
+const BRIGHTNESS_OSD: &str = "brightness-osd";
 
 pub struct Bar {
     app: App<Bars>,
@@ -98,7 +108,7 @@ impl Drop for Bar {
         for heard in self.listeners.meridian.drain(..) {
             heard.abort();
         }
-        for name in ACTIONS {
+        for name in ACTIONS.iter().chain([&BRIGHTNESS_OSD]) {
             self.application.remove_action(name);
         }
         self.app.with(|bars| bars.shell.wayland.keep_awake(false));
@@ -114,6 +124,14 @@ fn add_actions(application: &adw::Application, sender: &Sender<Message>) {
         });
         application.add_action(&action);
     }
+    let action = gio::SimpleAction::new(BRIGHTNESS_OSD, Some(glib::VariantTy::DOUBLE));
+    let told = sender.clone();
+    action.connect_activate(move |_, level| {
+        if let Some(level) = level.and_then(glib::Variant::get::<f64>) {
+            told.send(Message::BrightnessShown(level.clamp(0.0, 1.0)));
+        }
+    });
+    application.add_action(&action);
 }
 
 fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
@@ -241,6 +259,7 @@ enum Message {
     Tray(tray::Event),
     Center(control_center::Event),
     Action(String, bool),
+    BrightnessShown(f64),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -283,7 +302,7 @@ impl Bars {
         sender.send(Message::Settings);
         sender.send(Message::Tick);
         let tray = Tray::new(&sender);
-        let center = Center::new(&sender);
+        let center = Center::new(&sender, &shell.display);
         Self {
             sender,
             shell: Rc::clone(shell),
@@ -629,7 +648,7 @@ impl Bars {
                 self.confirm(name, &gettext("Shut Down?"), &gettext("_Shut Down"));
             }
             ("log-out", false) => self.confirm(name, &gettext("Log Out?"), &gettext("_Log Out")),
-            _ => {}
+            (key, _) => self.run_key(key),
         }
     }
 
@@ -747,6 +766,9 @@ impl Component for Bars {
             Message::Tray(event) => self.tray_heard(event),
             Message::Center(event) => self.center_heard(event),
             Message::Action(name, confirmed) => self.run_action(&name, confirmed),
+            Message::BrightnessShown(level) => {
+                self.show_level("display-brightness-symbolic", level, 1.0);
+            }
         }
     }
 

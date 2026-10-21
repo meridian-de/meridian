@@ -174,6 +174,14 @@ pub fn open_settings_page(page: &str, display: &gdk::Display) {
     }
 }
 
+/// Opens Settings at one of its pages, as [`open_settings_page`] does, for
+/// what has no widget.
+pub fn open_settings_at(page: &str) {
+    if let Some(display) = launching_display(page) {
+        open_settings_page(page, &display);
+    }
+}
+
 /// Opens `uri`, a file, a folder or a web page, with what opens it.
 pub fn open_uri(widget: &impl IsA<gtk::Widget>, uri: &str) {
     let context = launch_context(&widget.display());
