@@ -530,6 +530,20 @@ fn holder<M>(node: &Node<M>, id: NodeId) -> Option<NodeId> {
     id_of(node).filter(|_| holds && node.handlers.long_press.is_some())
 }
 
+fn dragger<M>(node: &Node<M>, id: NodeId) -> Option<NodeId> {
+    let inner = node.children.iter().find_map(|child| dragger(child, id));
+    if inner.is_some() {
+        return inner;
+    }
+    let holds = id_of(node) == Some(id)
+        || node
+            .children
+            .iter()
+            .any(|child| find(child, id, Frame::SURFACE).is_some());
+    id_of(node)
+        .filter(|_| holds && (node.handlers.drag.is_some() || node.handlers.carries.is_some()))
+}
+
 fn reading_fingers<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
     let touched = touchable(root, Frame::SURFACE, at)?;
     let topmost = deepest(root, Frame::SURFACE, at, &|node| {
@@ -792,6 +806,18 @@ fn moved<M>(
         return None;
     }
     let far = f32::hypot(press.at.0 - press.from.0, press.at.1 - press.from.1) > NEAR;
+    if far
+        && matches!(
+            press.held,
+            Held::Gesture {
+                dragging: false,
+                ..
+            }
+        )
+        && let Some(outer) = dragger(root, press.target)
+    {
+        press.target = outer;
+    }
     let (node, frame) = find(root, press.target, Frame::SURFACE)?;
     let Held::Gesture {
         dragging,

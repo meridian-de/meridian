@@ -1937,6 +1937,69 @@ impl Component for Keyed {
     }
 }
 
+#[derive(Default)]
+struct Thrown {
+    dragged: f32,
+    pressed: bool,
+}
+
+#[derive(Clone)]
+enum Throw {
+    Dragged(f32),
+    Pressed,
+}
+
+impl Component for Thrown {
+    type Message = Throw;
+
+    fn update(&mut self, throw: Throw) {
+        match throw {
+            Throw::Dragged(dx) => self.dragged = dx,
+            Throw::Pressed => self.pressed = true,
+        }
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<Throw>> {
+        let button = empty()
+            .least(60.0, 40.0)
+            .fill(GREEN)
+            .on_press(Throw::Pressed);
+        vec![layer(
+            "thrown",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            overlay([button.margin(meridian_toolkit::Sides::all(20.0))])
+                .fill(RED)
+                .on_drag(|drag| Throw::Dragged(drag.dx)),
+        )]
+    }
+}
+
+#[test]
+fn a_press_moving_off_a_button_drags_what_it_is_on() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Thrown::default());
+            run_until("the button", || {
+                compositor.screenshot().pixel(50, 40) == [0, 0xFF, 0]
+            });
+            compositor.drag((50, 40), (150, 40));
+            run_until("the card dragged", || {
+                app.with(|thrown| thrown.dragged > 50.0)
+            });
+            assert!(!app.with(|thrown| thrown.pressed), "the button pressed");
+        })
+        .unwrap();
+}
+
 #[test]
 fn tab_moves_the_focus_shown_round_the_buttons_and_return_presses_one() {
     let session = Session::start();
