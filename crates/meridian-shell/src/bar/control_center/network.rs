@@ -1,0 +1,1196 @@
+//! The network on the card and the bar, from `NetworkManager` over D-Bus:
+//! one tile, for a link other than Wi-Fi (a cable, a phone's over USB or
+//! Bluetooth, a mobile modem) while it is the one in use or there is no
+//! Wi-Fi device, and for Wi-Fi otherwise, whose page has, in sections,
+//! every such link, the VPNs set up, Tailscale and its exit nodes, and
+//! Wi-Fi with the networks in reach to join, switched on and off there
+//! while the tile is for a link; and an icon for the connection in use,
+//! with another while the traffic leaves through a VPN or an exit node.
+//! What `NetworkManager` says is read in the background, once for any
+//! number of changes close together.
+
+use std::{collections::HashMap, rc::Rc, time::Duration};
+
+use adw::prelude::*;
+use glib::variant::ObjectPath;
+use meridian_i18n::{gettext, gettext_f};
+use meridian_tailscale::Tailnet;
+use meridian_toolkit::{Align, Sender, Timer, View, style::Style, switch, symbol};
+
+use super::{
+    Event, Page,
+    controls::{Switchable, switch_tile},
+    parts::{choice, heading, page},
+};
+use crate::{
+    apps,
+    bar::{Bars, Message, applets::ICON},
+    control_center::layout::Size,
+    question::{Answer, Question, Typed},
+};
+
+const SERVICE: &str = "org.freedesktop.NetworkManager";
+const PATH: &str = "/org/freedesktop/NetworkManager";
+const MANAGER: &str = "org.freedesktop.NetworkManager";
+const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
+const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
+const BLUETOOTH: &str = "org.freedesktop.NetworkManager.Device.Bluetooth";
+const ACCESS_POINT: &str = "org.freedesktop.NetworkManager.AccessPoint";
+const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
+const SETTINGS_PATH: &str = "/org/freedesktop/NetworkManager/Settings";
+const SETTINGS: &str = "org.freedesktop.NetworkManager.Settings";
+const CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Connection";
+const ETHERNET: u32 = 1;
+const WIFI: u32 = 2;
+const BLUETOOTH_DEVICE: u32 = 5;
+const MODEM: u32 = 8;
+const UNAVAILABLE: u32 = 20;
+const PREPARING: u32 = 40;
+const ACTIVATED: u32 = 100;
+const DEACTIVATING: u32 = 110;
+const WIRED_TYPES: [&str; 5] = ["802-3-ethernet", "bond", "bridge", "vlan", "pppoe"];
+const VPN_TYPES: [&str; 2] = ["vpn", "wireguard"];
+const CONNECTION_ACTIVATING: u32 = 1;
+const CONNECTION_ACTIVATED: u32 = 2;
+const SETTLE_MSEC: u64 = 100;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::bar) struct AccessPoint {
+    path: String,
+    ssid: String,
+    strength: u8,
+    secured: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Link {
+    path: String,
+    kind: LinkKind,
+    state: u32,
+    connection: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum LinkKind {
+    Ethernet,
+    UsbEthernet,
+    Bluetooth(String),
+    Mobile,
+}
+
+impl Link {
+    fn wired(&self) -> bool {
+        matches!(self.kind, LinkKind::Ethernet | LinkKind::UsbEthernet)
+    }
+
+    fn on(&self) -> bool {
+        self.state == ACTIVATED
+    }
+
+    fn coming_up(&self) -> bool {
+        coming_up(self.state)
+    }
+
+    fn title(&self) -> String {
+        match &self.kind {
+            LinkKind::Ethernet => gettext("Wired"),
+            LinkKind::UsbEthernet => gettext("USB Ethernet"),
+            LinkKind::Bluetooth(name) => name.clone(),
+            LinkKind::Mobile => gettext("Mobile Broadband"),
+        }
+    }
+
+    fn icon(&self) -> &'static str {
+        match self.kind {
+            LinkKind::Ethernet | LinkKind::UsbEthernet => "network-wired-symbolic",
+            LinkKind::Bluetooth(_) => "bluetooth-active-symbolic",
+            LinkKind::Mobile => "network-cellular-connected-symbolic",
+        }
+    }
+
+    fn status(&self) -> String {
+        match (self.state, &self.connection) {
+            (ACTIVATED, Some(connection)) => connection.clone(),
+            (ACTIVATED, None) => gettext("Connected"),
+            _ if self.coming_up() => gettext("Connecting"),
+            (DEACTIVATING, _) => gettext("Disconnecting"),
+            (..=UNAVAILABLE, _) if self.kind == LinkKind::Ethernet => gettext("Cable Unplugged"),
+            (..=UNAVAILABLE, _) => gettext("Unavailable"),
+            _ => gettext("Disconnected"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Vpn {
+    path: String,
+    name: String,
+    active: Option<(String, u32)>,
+}
+
+impl Vpn {
+    fn up(&self) -> bool {
+        matches!(self.active, Some((_, CONNECTION_ACTIVATED)))
+    }
+}
+
+fn coming_up(state: u32) -> bool {
+    (PREPARING..ACTIVATED).contains(&state)
+}
+
+fn rank(state: u32) -> u8 {
+    match state {
+        ACTIVATED => 3,
+        _ if coming_up(state) => 2,
+        _ if state > UNAVAILABLE => 1,
+        _ => 0,
+    }
+}
+
+fn chosen(links: &[Link]) -> Option<&Link> {
+    links.iter().rev().max_by_key(|link| rank(link.state))
+}
+
+#[derive(Debug, Clone, Default)]
+pub(in crate::bar) struct Snapshot {
+    running: bool,
+    links: Vec<Link>,
+    wifi_device: Option<String>,
+    wifi_on: bool,
+    wifi_coming_up: bool,
+    primary: String,
+    points: Vec<AccessPoint>,
+    active_point: String,
+    vpns: Vec<Vpn>,
+    tunnel_up: bool,
+    tailnet: Option<Tailnet>,
+}
+
+type Properties = HashMap<String, glib::Variant>;
+#[derive(Clone)]
+pub(in crate::bar) enum Heard {
+    Connected(gio::DBusConnection),
+    Running(bool),
+    Changed,
+    Settled,
+    Read(Box<Snapshot>),
+    Switch,
+    WifiSwitch,
+    Link(String),
+    Vpn(String),
+    VpnAsked(String, Option<String>),
+    Tailscale,
+    ExitNode(Option<String>),
+    Refused,
+    Join(String),
+    Saved(AccessPoint, Option<String>),
+    Open,
+}
+
+pub(super) struct Network {
+    connection: Option<gio::DBusConnection>,
+    snapshot: Snapshot,
+    switched: Option<bool>,
+    vpn_asked: Option<bool>,
+    settling: Option<Timer>,
+    reading: Option<glib::JoinHandle<()>>,
+    starting: glib::JoinHandle<()>,
+    #[expect(
+        dead_code,
+        reason = "held for its drop, which stops following Tailscale"
+    )]
+    tailscale: Rc<meridian_tailscale::Watch>,
+    subscriptions: Vec<gio::SignalSubscription>,
+    unwatch: Option<Box<dyn FnOnce()>>,
+}
+
+fn heard(heard: Heard) -> Message {
+    Message::Center(Event::Network(heard))
+}
+
+impl Network {
+    pub(super) fn new(sender: &Sender<Message>) -> Self {
+        let reached = sender.clone();
+        let starting = glib::spawn_future_local(async move {
+            if let Ok(connection) = gio::bus_get_future(gio::BusType::System).await {
+                reached.send(heard(Heard::Connected(connection)));
+            }
+        });
+        let changed = sender.clone();
+        Self {
+            connection: None,
+            snapshot: Snapshot::default(),
+            switched: None,
+            vpn_asked: None,
+            settling: None,
+            reading: None,
+            starting,
+            tailscale: meridian_tailscale::Watch::start(move || {
+                changed.send(heard(Heard::Changed));
+            }),
+            subscriptions: Vec::new(),
+            unwatch: None,
+        }
+    }
+
+    pub(super) fn shows(&self) -> bool {
+        self.snapshot.wifi_device.is_some() || !self.snapshot.links.is_empty()
+    }
+
+    pub(super) fn settings_page(&self) -> &'static str {
+        if link_shown(&self.snapshot).is_some() {
+            "network"
+        } else {
+            "wifi"
+        }
+    }
+
+    fn on(&self) -> bool {
+        self.switched
+            .unwrap_or_else(|| link_shown(&self.snapshot).map_or(self.snapshot.wifi_on, Link::on))
+    }
+
+    fn active_point(&self) -> Option<&AccessPoint> {
+        let snapshot = &self.snapshot;
+        (snapshot.points.iter()).find(|point| point.path == snapshot.active_point)
+    }
+
+    fn call(&self, path: &str, interface: &str, method: &str, parameters: Option<glib::Variant>) {
+        if let Some(connection) = &self.connection {
+            call(connection, path, interface, method, parameters);
+        }
+    }
+
+    fn set_link_on(&self, link: &Link, on: bool) {
+        if on {
+            self.call(
+                PATH,
+                MANAGER,
+                "ActivateConnection",
+                Some((object_path("/"), object_path(&link.path), object_path("/")).to_variant()),
+            );
+        } else {
+            self.call(&link.path, DEVICE, "Disconnect", None);
+        }
+    }
+
+    fn set_wifi_on(&self, on: bool) {
+        self.call(
+            PATH,
+            "org.freedesktop.DBus.Properties",
+            "Set",
+            Some((MANAGER, "WirelessEnabled", on.to_variant()).to_variant()),
+        );
+    }
+}
+
+impl Drop for Network {
+    fn drop(&mut self) {
+        self.starting.abort();
+        if let Some(reading) = self.reading.take() {
+            reading.abort();
+        }
+        if let Some(unwatch) = self.unwatch.take() {
+            unwatch();
+        }
+    }
+}
+
+impl Bars {
+    pub(super) fn network_heard(&mut self, event: Heard) {
+        match event {
+            Heard::Connected(connection) => self.network_connected(connection),
+            Heard::Running(running) => {
+                self.center.network.snapshot.running = running;
+                self.network_changed();
+            }
+            Heard::Changed => self.network_changed(),
+            Heard::Settled => {
+                self.center.network.settling = None;
+                self.read_network();
+            }
+            Heard::Read(snapshot) => {
+                let network = &mut self.center.network;
+                network.reading = None;
+                network.switched = None;
+                network.snapshot = *snapshot;
+            }
+            Heard::Switch => {
+                let network = &mut self.center.network;
+                let on = !network.on();
+                network.switched = Some(on);
+                match link_shown(&network.snapshot) {
+                    Some(link) => network.set_link_on(link, on),
+                    None => network.set_wifi_on(on),
+                }
+            }
+            Heard::WifiSwitch => {
+                let network = &self.center.network;
+                network.set_wifi_on(!network.snapshot.wifi_on);
+            }
+            Heard::Link(path) => {
+                let network = &self.center.network;
+                if let Some(link) = (network.snapshot.links.iter()).find(|link| link.path == path) {
+                    network.set_link_on(link, !link.on());
+                }
+            }
+            Heard::Vpn(path) => self.switch_vpn(&path),
+            Heard::VpnAsked(path, active) => self.vpn_answered(&path, active),
+            Heard::Tailscale => {
+                if let Some(tailnet) = &self.center.network.snapshot.tailnet {
+                    let running = tailnet.running();
+                    self.switch_tailnet(tailnet.operator, async move {
+                        meridian_tailscale::set_running(!running).await
+                    });
+                }
+            }
+            Heard::ExitNode(id) => {
+                if let Some(tailnet) = &self.center.network.snapshot.tailnet {
+                    self.switch_tailnet(tailnet.operator, async move {
+                        meridian_tailscale::use_exit_node(id.as_deref()).await
+                    });
+                }
+            }
+            Heard::Refused => {
+                self.menu_closed();
+                apps::open_settings_at("network");
+            }
+            Heard::Join(path) => self.join(&path),
+            Heard::Saved(point, saved) => self.join_saved(point, saved),
+            Heard::Open => {
+                if let Some(device) = &self.center.network.snapshot.wifi_device {
+                    self.center.network.call(
+                        device,
+                        WIRELESS,
+                        "RequestScan",
+                        Some((HashMap::<String, glib::Variant>::new(),).to_variant()),
+                    );
+                }
+                self.turn_to(Page::Network, false);
+            }
+        }
+    }
+
+    fn network_connected(&mut self, connection: gio::DBusConnection) {
+        let network = &mut self.center.network;
+        network.subscriptions = [
+            "PropertiesChanged",
+            "DeviceAdded",
+            "DeviceRemoved",
+            "AccessPointAdded",
+            "AccessPointRemoved",
+            "StateChanged",
+            "NewConnection",
+            "ConnectionRemoved",
+            "Updated",
+        ]
+        .into_iter()
+        .map(|member| {
+            let sender = self.sender.clone();
+            connection.subscribe_to_signal(
+                Some(SERVICE),
+                None,
+                Some(member),
+                None,
+                None,
+                gio::DBusSignalFlags::NONE,
+                move |_| sender.send(heard(Heard::Changed)),
+            )
+        })
+        .collect();
+        let (appeared, vanished) = (self.sender.clone(), self.sender.clone());
+        let watch = gio::bus_watch_name_on_connection(
+            &connection,
+            SERVICE,
+            gio::BusNameWatcherFlags::NONE,
+            move |_, _, _| appeared.send(heard(Heard::Running(true))),
+            move |_, _| vanished.send(heard(Heard::Running(false))),
+        );
+        network.unwatch = Some(Box::new(move || gio::bus_unwatch_name(watch)));
+        network.connection = Some(connection);
+    }
+
+    fn network_changed(&mut self) {
+        let network = &mut self.center.network;
+        if network.settling.is_none() {
+            network.settling = Some(
+                self.sender
+                    .after(Duration::from_millis(SETTLE_MSEC), heard(Heard::Settled)),
+            );
+        }
+    }
+
+    fn read_network(&mut self) {
+        let network = &mut self.center.network;
+        let Some(connection) = network.connection.clone() else {
+            return;
+        };
+        let running = network.snapshot.running;
+        // A later read replaces one still going.
+        if let Some(reading) = network.reading.take() {
+            reading.abort();
+        }
+        let sender = self.sender.clone();
+        network.reading = Some(glib::spawn_future_local(async move {
+            let snapshot = if running {
+                snapshot(&connection).await
+            } else {
+                Snapshot::default()
+            };
+            let tailnet = meridian_tailscale::read().await;
+            sender.send(heard(Heard::Read(Box::new(Snapshot {
+                running,
+                tailnet,
+                ..snapshot
+            }))));
+        }));
+    }
+
+    /// Asks `tailscaled` for `switched` as the operator, and opens the page
+    /// of Settings that tells how to become it otherwise, or once refused.
+    fn switch_tailnet(
+        &self,
+        operator: bool,
+        switched: impl Future<Output = Result<(), meridian_tailscale::Error>> + 'static,
+    ) {
+        if !operator {
+            self.sender.send(heard(Heard::Refused));
+            return;
+        }
+        let sender = self.sender.clone();
+        glib::spawn_future_local(async move {
+            if let Err(error) = switched.await {
+                tracing::warn!("{error}");
+                if matches!(
+                    error,
+                    meridian_tailscale::Error::Refused { status: 403, .. }
+                ) {
+                    sender.send(heard(Heard::Refused));
+                }
+            }
+        });
+    }
+
+    fn switch_vpn(&mut self, path: &str) {
+        let network = &mut self.center.network;
+        let Some(vpn) = (network.snapshot.vpns.iter()).find(|vpn| vpn.path == path) else {
+            return;
+        };
+        if let Some((active, _)) = &vpn.active {
+            network.call(
+                PATH,
+                MANAGER,
+                "DeactivateConnection",
+                Some((object_path(active),).to_variant()),
+            );
+            return;
+        }
+        if network.vpn_asked.is_some() {
+            network.vpn_asked = Some(true);
+            return;
+        }
+        let Some(connection) = network.connection.clone() else {
+            return;
+        };
+        network.vpn_asked = Some(false);
+        let (sender, path) = (self.sender.clone(), path.to_owned());
+        let parameters = (object_path(&path), object_path("/"), object_path("/")).to_variant();
+        glib::spawn_future_local(async move {
+            let reply = connection
+                .call_future(
+                    Some(SERVICE),
+                    PATH,
+                    MANAGER,
+                    "ActivateConnection",
+                    Some(&parameters),
+                    None,
+                    gio::DBusCallFlags::NONE,
+                    -1,
+                )
+                .await;
+            let active = match reply {
+                Ok(reply) => reply
+                    .get::<(ObjectPath,)>()
+                    .map(|(active,)| active.to_string()),
+                Err(error) => {
+                    tracing::warn!("NetworkManager refused: {error}");
+                    None
+                }
+            };
+            sender.send(heard(Heard::VpnAsked(path, active)));
+        });
+    }
+
+    fn vpn_answered(&mut self, path: &str, active: Option<String>) {
+        let network = &mut self.center.network;
+        let turned_off = network.vpn_asked.take() == Some(true);
+        let Some(active) = active else {
+            return;
+        };
+        if turned_off {
+            network.call(
+                PATH,
+                MANAGER,
+                "DeactivateConnection",
+                Some((object_path(&active),).to_variant()),
+            );
+        } else if let Some(vpn) =
+            (network.snapshot.vpns.iter_mut()).find(|vpn| vpn.path == path && vpn.active.is_none())
+        {
+            vpn.active = Some((active, CONNECTION_ACTIVATING));
+        }
+    }
+
+    fn join(&self, path: &str) {
+        let network = &self.center.network;
+        let point = (network.snapshot.points.iter()).find(|point| point.path == path);
+        let (Some(connection), Some(point)) = (network.connection.clone(), point.cloned()) else {
+            return;
+        };
+        let sender = self.sender.clone();
+        glib::spawn_future_local(async move {
+            let saved = saved_connection(&connection, &point.ssid).await;
+            sender.send(heard(Heard::Saved(point, saved)));
+        });
+    }
+
+    /// Joins `point` on the connection `saved` for it, or on one made for
+    /// it, asking for its password first once the card is gone, which
+    /// would otherwise take the focus back.
+    fn join_saved(&mut self, point: AccessPoint, saved: Option<String>) {
+        let network = &self.center.network;
+        let (Some(connection), Some(device)) = (
+            network.connection.clone(),
+            network.snapshot.wifi_device.clone(),
+        ) else {
+            return;
+        };
+        if let Some(saved) = saved {
+            call(
+                &connection,
+                PATH,
+                MANAGER,
+                "ActivateConnection",
+                Some(
+                    (
+                        object_path(&saved),
+                        object_path(&device),
+                        object_path(&point.path),
+                    )
+                        .to_variant(),
+                ),
+            );
+        } else if point.secured {
+            self.menu_closed();
+            let question = Question {
+                heading: gettext("Wi-Fi Password"),
+                body: gettext_f(
+                    "“{network}” needs a password to join.",
+                    &[("network", &point.ssid)],
+                ),
+                answer: gettext("_Join"),
+                kind: Answer::Suggested,
+                answer_by_default: true,
+                typed: Typed::Password,
+            };
+            question.ask(&self.shell.questions, move |password| {
+                add_and_activate(&connection, &device, &point, Some(password.as_str()));
+            });
+        } else {
+            add_and_activate(&connection, &device, &point, None);
+        }
+    }
+
+    pub(super) fn network_view(&self, style: &Style, size: Size) -> View<Message> {
+        let network = &self.center.network;
+        let snapshot = &network.snapshot;
+        let link_shown = link_shown(snapshot);
+        let subtitle = if let Some(link) = link_shown {
+            link.status()
+        } else if !snapshot.wifi_on {
+            gettext("Off")
+        } else {
+            network
+                .active_point()
+                .map_or_else(|| gettext("Not Connected"), |point| point.ssid.clone())
+        };
+        let subtitle = if snapshot.tunnel_up {
+            format!("{subtitle} · VPN")
+        } else if snapshot.tailnet.as_ref().is_some_and(Tailnet::exiting) {
+            format!("{subtitle} · Tailscale")
+        } else {
+            subtitle
+        };
+        let icon = if let Some(link) = link_shown {
+            link.icon()
+        } else if snapshot.wifi_on {
+            "network-wireless-symbolic"
+        } else {
+            "network-wireless-disabled-symbolic"
+        };
+        switch_tile(
+            style,
+            &Switchable {
+                icon,
+                title: link_shown.map_or_else(|| gettext("Wi-Fi"), Link::title),
+                subtitle,
+                on: network.on(),
+                waiting: link_shown.map_or(snapshot.wifi_coming_up, Link::coming_up),
+            },
+            size,
+            heard(Heard::Switch),
+            heard(Heard::Open),
+            Page::Network,
+        )
+    }
+
+    pub(super) fn network_page(&self, style: &Style) -> View<Message> {
+        let network = &self.center.network;
+        let snapshot = &network.snapshot;
+        let mut list = Vec::new();
+        let (wired, mobile): (Vec<&Link>, Vec<&Link>) =
+            snapshot.links.iter().partition(|link| link.wired());
+        for (title, links) in [(gettext("Wired"), wired), (gettext("Mobile"), mobile)] {
+            if links.is_empty() {
+                continue;
+            }
+            list.push(heading(&title, None));
+            list.extend(links.into_iter().map(|link| {
+                let text = if link.on() {
+                    link.status()
+                } else {
+                    link.title()
+                };
+                choice(
+                    style,
+                    Some(link.icon()),
+                    &text,
+                    link.on(),
+                    heard(Heard::Link(link.path.clone())),
+                )
+            }));
+        }
+        self.vpn_choices(style, &mut list);
+        if snapshot.wifi_device.is_some() {
+            let switch = link_shown(snapshot).is_some().then(|| {
+                switch(style, snapshot.wifi_on)
+                    .tooltip(gettext("Wi-Fi"))
+                    .on_press(heard(Heard::WifiSwitch))
+                    .align(Align::End, Align::Center)
+            });
+            list.push(heading(&gettext("Wi-Fi"), switch));
+            if snapshot.wifi_on {
+                list.extend(snapshot.points.iter().map(|point| {
+                    choice(
+                        style,
+                        Some(signal_icon(point.strength)),
+                        &point.ssid,
+                        point.path == snapshot.active_point,
+                        heard(Heard::Join(point.path.clone())),
+                    )
+                }));
+            }
+        }
+        page(
+            style,
+            &gettext("Network"),
+            Some(
+                switch(style, network.on())
+                    .on_press(heard(Heard::Switch))
+                    .align(Align::End, Align::Center),
+            ),
+            Message::Center(Event::Back),
+            list,
+        )
+    }
+
+    fn vpn_choices(&self, style: &Style, list: &mut Vec<View<Message>>) {
+        let snapshot = &self.center.network.snapshot;
+        if !snapshot.vpns.is_empty() || snapshot.tailnet.is_some() {
+            list.push(heading(&gettext("VPN"), None));
+        }
+        list.extend(snapshot.vpns.iter().map(|vpn| {
+            choice(
+                style,
+                Some("network-vpn-symbolic"),
+                &vpn.name,
+                vpn.active.is_some(),
+                heard(Heard::Vpn(vpn.path.clone())),
+            )
+        }));
+        let Some(tailnet) = &snapshot.tailnet else {
+            return;
+        };
+        let running = tailnet.running();
+        list.push(choice(
+            style,
+            Some("network-mesh-symbolic"),
+            "Tailscale",
+            running,
+            heard(Heard::Tailscale),
+        ));
+        if !running {
+            return;
+        }
+        let offered: Vec<_> = tailnet
+            .exit_nodes
+            .iter()
+            .filter(|node| node.online || tailnet.exit_node.as_ref() == Some(&node.id))
+            .collect();
+        if offered.is_empty() {
+            return;
+        }
+        list.push(heading(&gettext("Exit Node"), None));
+        let choices = std::iter::once((None, gettext("None"))).chain(
+            offered
+                .iter()
+                .map(|node| (Some(node.id.clone()), node.name.clone())),
+        );
+        list.extend(choices.map(|(id, name)| {
+            let chosen = tailnet.exit_node == id;
+            choice(style, None, &name, chosen, heard(Heard::ExitNode(id)))
+        }));
+    }
+
+    pub(super) fn network_indicators(&self) -> Vec<View<Message>> {
+        let network = &self.center.network;
+        let snapshot = &network.snapshot;
+        let active = network.active_point();
+        let wifi_in_use = snapshot.primary == "802-11-wireless";
+        let mut indicators = Vec::new();
+        let shown = primary_icon(&snapshot.primary).or_else(|| {
+            if let (true, Some(active)) = (wifi_in_use, active) {
+                Some(signal_icon(active.strength))
+            } else if snapshot.wifi_on && snapshot.wifi_device.is_some() {
+                Some("network-wireless-offline-symbolic")
+            } else if !snapshot.links.is_empty() {
+                Some("network-wired-disconnected-symbolic")
+            } else {
+                None
+            }
+        });
+        if let Some(shown) = shown {
+            let up = primary_icon(&snapshot.primary).is_some() || (wifi_in_use && active.is_some());
+            let coming_up = snapshot.wifi_coming_up || snapshot.links.iter().any(Link::coming_up);
+            indicators.push(
+                symbol(shown, ICON)
+                    .pulses(!up && coming_up)
+                    .align(Align::Center, Align::Center),
+            );
+        }
+        let through = if snapshot.tunnel_up {
+            Some("network-vpn-symbolic")
+        } else if snapshot.tailnet.as_ref().is_some_and(Tailnet::exiting) {
+            Some("network-mesh-symbolic")
+        } else {
+            None
+        };
+        indicators.extend(
+            through.map(|through| symbol(through, ICON).align(Align::Center, Align::Center)),
+        );
+        indicators
+    }
+}
+
+fn call(
+    connection: &gio::DBusConnection,
+    path: &str,
+    interface: &str,
+    method: &str,
+    parameters: Option<glib::Variant>,
+) {
+    let connection = connection.clone();
+    let (path, interface, method) = (path.to_owned(), interface.to_owned(), method.to_owned());
+    glib::spawn_future_local(async move {
+        if let Err(error) = connection
+            .call_future(
+                Some(SERVICE),
+                &path,
+                &interface,
+                &method,
+                parameters.as_ref(),
+                None,
+                gio::DBusCallFlags::NONE,
+                -1,
+            )
+            .await
+        {
+            tracing::warn!("NetworkManager refused: {error}");
+        }
+    });
+}
+
+fn add_and_activate(
+    connection: &gio::DBusConnection,
+    device: &str,
+    point: &AccessPoint,
+    password: Option<&str>,
+) {
+    let mut settings: HashMap<String, HashMap<String, glib::Variant>> = HashMap::new();
+    if let Some(password) = password {
+        settings.insert(
+            "802-11-wireless-security".to_owned(),
+            HashMap::from([
+                ("key-mgmt".to_owned(), "wpa-psk".to_variant()),
+                ("psk".to_owned(), password.to_variant()),
+            ]),
+        );
+    }
+    call(
+        connection,
+        PATH,
+        MANAGER,
+        "AddAndActivateConnection",
+        Some((settings, object_path(device), object_path(&point.path)).to_variant()),
+    );
+}
+
+fn object_path(path: &str) -> ObjectPath {
+    ObjectPath::try_from(path.to_owned()).unwrap_or_else(|_| {
+        ObjectPath::try_from("/".to_owned()).expect("the root is an object path")
+    })
+}
+
+fn link_shown(snapshot: &Snapshot) -> Option<&Link> {
+    let link = chosen(&snapshot.links)?;
+    let in_use = link.on() && snapshot.primary != "802-11-wireless";
+    (in_use || snapshot.wifi_device.is_none()).then_some(link)
+}
+
+fn primary_icon(primary: &str) -> Option<&'static str> {
+    match primary {
+        wired if WIRED_TYPES.contains(&wired) => Some("network-wired-symbolic"),
+        "bluetooth" => Some("bluetooth-active-symbolic"),
+        "gsm" | "cdma" => Some("network-cellular-connected-symbolic"),
+        "vpn" | "wireguard" => Some("network-vpn-symbolic"),
+        _ => None,
+    }
+}
+
+fn signal_icon(strength: u8) -> &'static str {
+    match strength {
+        81.. => "network-wireless-signal-excellent-symbolic",
+        56..=80 => "network-wireless-signal-good-symbolic",
+        31..=55 => "network-wireless-signal-ok-symbolic",
+        6..=30 => "network-wireless-signal-weak-symbolic",
+        _ => "network-wireless-signal-none-symbolic",
+    }
+}
+
+async fn properties(connection: &gio::DBusConnection, path: &str, interface: &str) -> Properties {
+    connection
+        .call_future(
+            Some(SERVICE),
+            path,
+            "org.freedesktop.DBus.Properties",
+            "GetAll",
+            Some(&(interface,).to_variant()),
+            Some(glib::VariantTy::new("(a{sv})").expect("a type")),
+            gio::DBusCallFlags::NONE,
+            -1,
+        )
+        .await
+        .ok()
+        .and_then(|reply| reply.get::<(Properties,)>())
+        .map(|(properties,)| properties)
+        .unwrap_or_default()
+}
+
+fn get<T: glib::variant::FromVariant>(properties: &Properties, key: &str) -> Option<T> {
+    properties.get(key)?.get()
+}
+
+fn path_of(properties: &Properties, key: &str) -> String {
+    get::<ObjectPath>(properties, key)
+        .map_or_else(|| "/".to_owned(), |path| path.as_str().to_owned())
+}
+
+fn paths_of(properties: &Properties, key: &str) -> Vec<String> {
+    get::<Vec<ObjectPath>>(properties, key)
+        .unwrap_or_default()
+        .iter()
+        .map(|path| path.as_str().to_owned())
+        .collect()
+}
+
+async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
+    let manager = properties(connection, PATH, MANAGER).await;
+    let mut snapshot = Snapshot {
+        wifi_on: get(&manager, "WirelessEnabled").unwrap_or(false),
+        primary: get(&manager, "PrimaryConnectionType").unwrap_or_default(),
+        ..Snapshot::default()
+    };
+    // Of more than one Wi-Fi device, the one in use, else one that can be.
+    let mut wifi: Option<(String, u32)> = None;
+    for path in paths_of(&manager, "Devices") {
+        let device = properties(connection, &path, DEVICE).await;
+        if !get(&device, "Managed").unwrap_or(false) {
+            continue;
+        }
+        let state: u32 = get(&device, "State").unwrap_or(0);
+        let kind = match get::<u32>(&device, "DeviceType").unwrap_or(0) {
+            WIFI => {
+                if wifi
+                    .as_ref()
+                    .is_none_or(|&(_, best)| rank(state) > rank(best))
+                {
+                    wifi = Some((path, state));
+                }
+                continue;
+            }
+            ETHERNET if get::<String>(&device, "Udi").is_some_and(|udi| udi.contains("/usb")) => {
+                LinkKind::UsbEthernet
+            }
+            ETHERNET => LinkKind::Ethernet,
+            BLUETOOTH_DEVICE => {
+                let bluetooth = properties(connection, &path, BLUETOOTH).await;
+                LinkKind::Bluetooth(
+                    get::<String>(&bluetooth, "Name")
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| gettext("Bluetooth Tethering")),
+                )
+            }
+            MODEM => LinkKind::Mobile,
+            _ => continue,
+        };
+        let connection = if state == ACTIVATED {
+            let active =
+                properties(connection, &path_of(&device, "ActiveConnection"), ACTIVE).await;
+            get(&active, "Id")
+        } else {
+            None
+        };
+        snapshot.links.push(Link {
+            path,
+            kind,
+            state,
+            connection,
+        });
+    }
+    let mut points = Vec::new();
+    if let Some((path, state)) = wifi {
+        snapshot.wifi_coming_up = coming_up(state);
+        let wireless = properties(connection, &path, WIRELESS).await;
+        snapshot.active_point = path_of(&wireless, "ActiveAccessPoint");
+        for point_path in paths_of(&wireless, "AccessPoints") {
+            let point = properties(connection, &point_path, ACCESS_POINT).await;
+            let Some(ssid) = get::<Vec<u8>>(&point, "Ssid") else {
+                continue;
+            };
+            let flag = |key: &str| get::<u32>(&point, key).unwrap_or(0);
+            points.push(AccessPoint {
+                path: point_path,
+                ssid: String::from_utf8_lossy(&ssid).into_owned(),
+                strength: get(&point, "Strength").unwrap_or(0),
+                secured: flag("Flags") & 1 != 0 || flag("WpaFlags") != 0 || flag("RsnFlags") != 0,
+            });
+        }
+        snapshot.wifi_device = Some(path);
+    }
+    points.sort_by(|a, b| {
+        let active = |point: &AccessPoint| point.path == snapshot.active_point;
+        active(b).cmp(&active(a)).then(b.strength.cmp(&a.strength))
+    });
+    for point in points {
+        if !point.ssid.is_empty() && !snapshot.points.iter().any(|seen| seen.ssid == point.ssid) {
+            snapshot.points.push(point);
+        }
+    }
+    (snapshot.vpns, snapshot.tunnel_up) =
+        vpns(connection, &paths_of(&manager, "ActiveConnections")).await;
+    snapshot
+}
+
+async fn vpns(connection: &gio::DBusConnection, actives: &[String]) -> (Vec<Vpn>, bool) {
+    let mut up = HashMap::new();
+    let mut tunnel_up = false;
+    for active in actives {
+        let properties = properties(connection, active, ACTIVE).await;
+        let kind: String = get(&properties, "Type").unwrap_or_default();
+        tunnel_up |= get::<u32>(&properties, "State") == Some(CONNECTION_ACTIVATED)
+            && (get(&properties, "Vpn").unwrap_or(false) || VPN_TYPES.contains(&kind.as_str()));
+        up.insert(
+            path_of(&properties, "Connection"),
+            (
+                active.clone(),
+                get::<u32>(&properties, "State").unwrap_or(0),
+            ),
+        );
+    }
+    let mut vpns: Vec<Vpn> = saved_connections(connection)
+        .await
+        .into_iter()
+        .filter_map(|(path, settings)| {
+            let about = settings.get("connection")?;
+            let kind: String = get(about, "type")?;
+            VPN_TYPES.contains(&kind.as_str()).then(|| Vpn {
+                name: get(about, "id").unwrap_or_else(|| "VPN".to_owned()),
+                active: up.remove(&path),
+                path,
+            })
+        })
+        .collect();
+    vpns.sort_by(|a, b| a.name.cmp(&b.name));
+    tunnel_up |= vpns.iter().any(Vpn::up);
+    (vpns, tunnel_up)
+}
+
+async fn saved_connections(
+    connection: &gio::DBusConnection,
+) -> Vec<(String, HashMap<String, Properties>)> {
+    let Some((paths,)) = connection
+        .call_future(
+            Some(SERVICE),
+            SETTINGS_PATH,
+            SETTINGS,
+            "ListConnections",
+            None,
+            Some(glib::VariantTy::new("(ao)").expect("a type")),
+            gio::DBusCallFlags::NONE,
+            -1,
+        )
+        .await
+        .ok()
+        .and_then(|reply| reply.get::<(Vec<ObjectPath>,)>())
+    else {
+        return Vec::new();
+    };
+    let mut saved = Vec::new();
+    for path in paths {
+        let Ok(reply) = connection
+            .call_future(
+                Some(SERVICE),
+                path.as_str(),
+                CONNECTION,
+                "GetSettings",
+                None,
+                Some(glib::VariantTy::new("(a{sa{sv}})").expect("a type")),
+                gio::DBusCallFlags::NONE,
+                -1,
+            )
+            .await
+        else {
+            continue;
+        };
+        if let Some((settings,)) = reply.get::<(HashMap<String, Properties>,)>() {
+            saved.push((path.as_str().to_owned(), settings));
+        }
+    }
+    saved
+}
+
+async fn saved_connection(connection: &gio::DBusConnection, ssid: &str) -> Option<String> {
+    saved_connections(connection)
+        .await
+        .into_iter()
+        .find(|(_, settings)| {
+            settings
+                .get("802-11-wireless")
+                .and_then(|wireless| get::<Vec<u8>>(wireless, "ssid"))
+                .as_deref()
+                == Some(ssid.as_bytes())
+        })
+        .map(|(path, _)| path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link(path: &str, kind: LinkKind, state: u32) -> Link {
+        Link {
+            path: path.to_owned(),
+            kind,
+            state,
+            connection: (state == ACTIVATED).then(|| format!("{path} connection")),
+        }
+    }
+
+    #[test]
+    fn a_phone_on_usb_is_shown_past_a_port_with_no_cable() {
+        let links = [
+            link("port", LinkKind::Ethernet, UNAVAILABLE),
+            link("phone", LinkKind::UsbEthernet, ACTIVATED),
+        ];
+        assert_eq!(chosen(&links).map(|link| link.path.as_str()), Some("phone"));
+        let snapshot = Snapshot {
+            links: links.into(),
+            wifi_device: Some("wifi".to_owned()),
+            primary: "802-3-ethernet".to_owned(),
+            ..Snapshot::default()
+        };
+        let shown = link_shown(&snapshot).expect("a link for the tile");
+        assert_eq!(
+            (shown.title(), shown.status()),
+            ("USB Ethernet".to_owned(), "phone connection".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_link_coming_up_goes_before_one_that_only_could() {
+        let links = [
+            link("first", LinkKind::Ethernet, 30),
+            link("second", LinkKind::Mobile, 70),
+        ];
+        assert_eq!(
+            chosen(&links).map(|link| link.path.as_str()),
+            Some("second")
+        );
+        let links = [
+            link("first", LinkKind::Ethernet, 30),
+            link("second", LinkKind::Ethernet, 30),
+        ];
+        assert_eq!(chosen(&links).map(|link| link.path.as_str()), Some("first"));
+    }
+
+    #[test]
+    fn wifi_keeps_the_tile_while_it_is_what_is_used() {
+        let snapshot = Snapshot {
+            links: vec![link(
+                "phone",
+                LinkKind::Bluetooth("Phone".to_owned()),
+                ACTIVATED,
+            )],
+            wifi_device: Some("wifi".to_owned()),
+            primary: "802-11-wireless".to_owned(),
+            ..Snapshot::default()
+        };
+        assert!(link_shown(&snapshot).is_none());
+        let snapshot = Snapshot {
+            primary: "bluetooth".to_owned(),
+            ..snapshot
+        };
+        assert_eq!(
+            link_shown(&snapshot).map(Link::title).as_deref(),
+            Some("Phone")
+        );
+    }
+
+    #[test]
+    fn the_icon_follows_what_the_connection_in_use_goes_over() {
+        assert_eq!(primary_icon("bridge"), Some("network-wired-symbolic"));
+        assert_eq!(primary_icon("bluetooth"), Some("bluetooth-active-symbolic"));
+        assert_eq!(
+            primary_icon("gsm"),
+            Some("network-cellular-connected-symbolic")
+        );
+        assert_eq!(primary_icon("wireguard"), Some("network-vpn-symbolic"));
+        assert_eq!(primary_icon("802-11-wireless"), None);
+    }
+
+    #[test]
+    fn a_port_with_no_cable_says_so() {
+        assert_eq!(
+            link("port", LinkKind::Ethernet, UNAVAILABLE).status(),
+            "Cable Unplugged"
+        );
+        assert_eq!(
+            link("modem", LinkKind::Mobile, UNAVAILABLE).status(),
+            "Unavailable"
+        );
+        assert_eq!(
+            link("port", LinkKind::Ethernet, 30).status(),
+            "Disconnected"
+        );
+    }
+}

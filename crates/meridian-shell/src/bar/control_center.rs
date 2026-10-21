@@ -10,6 +10,7 @@
 mod controls;
 mod editing;
 mod media;
+mod network;
 mod parts;
 mod sound;
 
@@ -75,6 +76,7 @@ pub(super) enum Page {
     Outputs,
     Inputs,
     Gallery,
+    Network,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,6 +122,7 @@ pub(super) enum Event {
     Disarm,
     PressedAt(f32, f32),
     PutBack(&'static str),
+    Network(network::Heard),
 }
 
 struct Settings {
@@ -170,6 +173,7 @@ pub(super) struct Center {
     key_brightness: KeyStep,
     osd: Rc<Osd>,
     editing: editing::Editing,
+    network: network::Network,
 }
 
 impl Center {
@@ -270,6 +274,7 @@ impl Center {
             key_brightness: KeyStep::default(),
             osd: Osd::new(display),
             editing: editing::Editing::default(),
+            network: network::Network::new(sender),
         }
     }
 
@@ -385,6 +390,7 @@ impl Bars {
             Event::Disarm => self.center.editing.armed = None,
             Event::PressedAt(x, y) => self.pressed_at(x, y),
             Event::PutBack(id) => self.put_back(id),
+            Event::Network(heard) => self.network_heard(heard),
         }
     }
 
@@ -445,7 +451,7 @@ impl Bars {
 
     pub(super) fn center_view(&self, style: &Style, on_glass: bool, spot: &Spot) -> View<Message> {
         let center = &self.center;
-        let mut indicators = Vec::new();
+        let mut indicators = self.network_indicators();
         if let Some((level, silent)) = center.volume() {
             indicators
                 .push(symbol(volume_icon(level, silent), ICON).align(Align::Center, Align::Center));
@@ -563,6 +569,7 @@ impl Bars {
                 column(parts).spacing(SPACING)
             }
             Page::Gallery => self.gallery_page(style),
+            Page::Network => self.network_page(style),
             Page::Outputs => self.devices_page(style, false),
             Page::Inputs => self.devices_page(style, true),
             Page::Power => page(

@@ -13,6 +13,15 @@ const PAGE_SPACING: f32 = 8.0;
 const HEADING_SPACING: f32 = 12.0;
 /// The most a page's list grows to before it scrolls.
 const LIST_HEIGHT: f32 = 420.0;
+const HEADING: f32 = 26.0;
+const HEADING_PADDING: Sides = Sides {
+    top: 10.0,
+    right: 12.0,
+    bottom: 2.0,
+    left: 12.0,
+};
+const HEADING_FONT: &str = "Adwaita Sans Bold 10";
+const HEADING_OPACITY: f32 = 0.6;
 const CHOICE: f32 = 40.0;
 const CHOICE_SIDES: f32 = 12.0;
 const CHOICE_SPACING: f32 = 10.0;
@@ -59,6 +68,19 @@ pub(super) fn page<M: Clone + 'static>(
         scroll(Axis::Down, column(list)).grows_to(LIST_HEIGHT),
     ])
     .spacing(PAGE_SPACING)
+}
+
+pub(super) fn heading<M: 'static>(text: &str, end: Option<View<M>>) -> View<M> {
+    let mut parts = vec![
+        label(text)
+            .font(HEADING_FONT)
+            .opacity(HEADING_OPACITY)
+            .ellipsize()
+            .expand(true, false)
+            .align(Align::Start, Align::Center),
+    ];
+    parts.extend(end);
+    row(parts).least(0.0, HEADING).margin(HEADING_PADDING)
 }
 
 pub(super) fn choice<M: Clone + 'static>(

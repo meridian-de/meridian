@@ -11,7 +11,7 @@ use meridian_toolkit::{
     Align, Paint, Sides, View, column, empty, grid, label, overlay, row, style::Style, symbol,
 };
 
-use super::{Event, parts::SYMBOL};
+use super::{Event, Page, parts::SYMBOL};
 use crate::{
     bar::{Bars, Message},
     control_center::{
@@ -33,9 +33,11 @@ const DEFAULT_LAYOUT: &[(&str, Size)] = &[
     ("sound", Size::Wide),
 ];
 const BUTTON_SIZES: &[Size] = &[Size::Small, Size::Medium];
+const TILE_SIZES: &[Size] = &[Size::Medium, Size::Small];
 const SPACING: f32 = 12.0;
 const TILE: f32 = 60.0;
 const TILE_ICON: f32 = 40.0;
+const TILE_ICON_INSET: f32 = (TILE - TILE_ICON) / 2.0;
 const TILE_SIDES: Sides = Sides {
     top: 0.0,
     right: 14.0,
@@ -43,6 +45,12 @@ const TILE_SIDES: Sides = Sides {
     left: 10.0,
 };
 const TILE_SPACING: f32 = 10.0;
+const OPENER_SIDES: Sides = Sides {
+    top: 0.0,
+    right: 14.0,
+    bottom: 0.0,
+    left: 8.0,
+};
 const TITLE_FONT: &str = "Adwaita Sans Bold 11";
 const SUBTITLE_FONT: &str = "Adwaita Sans 9.17";
 const SUBTITLE_OPACITY: f32 = 0.7;
@@ -95,6 +103,13 @@ pub(super) const CONTROLS: &[Control] = &[
         icon: "audio-x-generic-symbolic",
         sizes: &[Size::Large, Size::Wide],
         settings_page: None,
+    },
+    Control {
+        id: "network",
+        title: gettext_noop("Wi-Fi"),
+        icon: "network-wireless-symbolic",
+        sizes: TILE_SIZES,
+        settings_page: Some("wifi"),
     },
     Control {
         id: "dark-style",
@@ -257,6 +272,7 @@ impl Bars {
     pub(super) fn control_view_shows(&self, id: &str) -> bool {
         match id {
             "media" => true,
+            "network" => self.center.network.shows(),
             "display" => self.display_shows(),
             "sound" => self.center.volume().is_some(),
             _ => self.control_on(id).is_some(),
@@ -276,7 +292,10 @@ impl Bars {
             .map(|(&(control, size), cell)| {
                 let mut view =
                     self.laid_out(style, control, self.control_view(style, control, size));
-                if let Some(page) = control.settings_page.filter(|_| !self.center.editing.on) {
+                if let Some(page) = self
+                    .settings_page(control)
+                    .filter(|_| !self.center.editing.on)
+                {
                     view = view
                         .on_long_press(Message::Center(Event::Held(page)))
                         .on_secondary_press(move |_, _| Message::Center(Event::Held(page)));
@@ -314,9 +333,17 @@ impl Bars {
         Some(column(parts))
     }
 
+    fn settings_page(&self, control: &Control) -> Option<&'static str> {
+        match control.id {
+            "network" => Some(self.center.network.settings_page()),
+            _ => control.settings_page,
+        }
+    }
+
     fn control_view(&self, style: &Style, control: &Control, size: Size) -> View<Message> {
         match control.id {
             "media" => self.media_view(style, size == Size::Wide),
+            "network" => self.network_view(style, size),
             "display" => self.display_view(style),
             "sound" => self.sound_view(style),
             "power-mode" => {
@@ -467,6 +494,58 @@ fn plain_tile(
     .sinks()
     .tooltip(title.to_owned())
     .on_press(pressed)
+}
+
+pub(super) struct Switchable<'a> {
+    pub(super) icon: &'a str,
+    pub(super) title: String,
+    pub(super) subtitle: String,
+    pub(super) on: bool,
+    pub(super) waiting: bool,
+}
+
+pub(super) fn switch_tile(
+    style: &Style,
+    shown: &Switchable,
+    size: Size,
+    switched: Message,
+    opened: Message,
+    page: Page,
+) -> View<Message> {
+    let small = size == Size::Small;
+    let round = overlay([symbol(shown.icon, SYMBOL)
+        .pulses(shown.waiting)
+        .align(Align::Center, Align::Center)])
+    .least(TILE_ICON, TILE_ICON)
+    .radius(TILE_ICON / 2.0);
+    let round = if shown.on {
+        round.chosen(style, true).inset(style)
+    } else {
+        round.control(style, true)
+    };
+    let round = round
+        .sinks()
+        .tooltip(shown.title.clone())
+        .on_press(switched)
+        .margin(Sides {
+            top: TILE_ICON_INSET,
+            right: if small { TILE_ICON_INSET } else { 0.0 },
+            bottom: TILE_ICON_INSET,
+            left: TILE_ICON_INSET,
+        })
+        .align(Align::Start, Align::Center);
+    let tile = if small {
+        overlay([round]).least(TILE, TILE)
+    } else {
+        overlay([row([
+            round,
+            titled(&shown.title, Some(&shown.subtitle)).margin(OPENER_SIDES),
+        ])])
+        .least(0.0, TILE)
+        .on_press(opened)
+        .on_placed(move |placed| Message::Center(Event::OpenerPlaced(page, placed)))
+    };
+    tile.radius(TILE / 2.0).control(style, true)
 }
 
 pub(super) fn titled(title: &str, subtitle: Option<&str>) -> View<Message> {
