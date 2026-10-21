@@ -395,6 +395,27 @@ fn a_tap_on_the_top_edge_still_reaches_the_window_there() {
 }
 
 #[test]
+fn a_finger_beside_a_window_resizes_it_from_further_than_the_pointer() {
+    let probe = Probe::start();
+    let id = probe.session.windows()[0].id;
+    let before = probe.session.window(id);
+    let (right, middle) = (
+        f64::from(before.x + before.width),
+        f64::from(before.y + before.height / 2),
+    );
+    probe.down(1, (right + 18.0, middle));
+    probe.slide(&HashMap::from([(1, (right + 18.0, middle))]), (60.0, 0.0));
+    probe.up(1);
+    probe.session.settle();
+    let after = probe.session.window(id);
+    assert_eq!(
+        (after.x, after.width),
+        (before.x, before.width + 60),
+        "{after:?}"
+    );
+}
+
+#[test]
 fn the_sides_are_the_window_s() {
     let probe = Probe::start();
     let id = probe.session.windows()[0].id;

@@ -1883,7 +1883,10 @@ pub fn surface_under(window: &Window, point: Point<f64, Logical>) -> Option<Surf
     {
         return None;
     }
-    tree_under(window.wl_surface(), within, geometry.loc, true)
+    // What its rounding cuts away is not the client's, but its popups may
+    // reach over it.
+    let rounded_away = window.frame().to_f64().contains(point) && !window.holds(point);
+    tree_under(window.wl_surface(), within, geometry.loc, !rounded_away)
         .map(|(surface, location)| (surface, origin + location.to_f64()))
 }
 

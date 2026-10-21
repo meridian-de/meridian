@@ -68,6 +68,8 @@ impl State {
         };
         match &finger {
             Finger::Pointer => {
+                // Its press is known as a finger's, which reaches further.
+                self.touches.insert(id, Finger::Pointer);
                 self.pointer_moved(at, time);
                 self.pointer_button(BTN_LEFT, ButtonState::Pressed, time);
             }
@@ -239,7 +241,10 @@ impl State {
         if self.overview_active() {
             return self.pointer_finger();
         }
-        if self.resize_target_at(at).is_some() {
+        if self
+            .resize_target_at(at, crate::pointer::FINGER_BORDER)
+            .is_some()
+        {
             return self.pointer_finger();
         }
         match self.window_under(at) {

@@ -698,6 +698,37 @@ impl Window {
             .unwrap_or(CORNER_RADIUS)
     }
 
+    /// Whether `point` of the layout is on the window as it shows at rest:
+    /// within its frame, and inside the corners Meridian rounds.
+    pub fn holds(&self, point: Point<f64, Logical>) -> bool {
+        let frame = self.frame().to_f64();
+        if !frame.contains(point) {
+            return false;
+        }
+        if self.square() || !self.gets_shadow() {
+            return true;
+        }
+        // As the shader does, a corner takes no more than half the shorter
+        // side.
+        let radius = f64::from(self.corner_radius()).min(frame.size.w.min(frame.size.h) / 2.0);
+        let middle = |at: f64, start: f64, length: f64| {
+            if at < start + radius {
+                Some(start + radius)
+            } else if at > start + length - radius {
+                Some(start + length - radius)
+            } else {
+                None
+            }
+        };
+        let (Some(x), Some(y)) = (
+            middle(point.x, frame.loc.x, frame.size.w),
+            middle(point.y, frame.loc.y, frame.size.h),
+        ) else {
+            return true;
+        };
+        (point.x - x).hypot(point.y - y) <= radius
+    }
+
     /// Square, without a shadow: fullscreen or covering an output, or
     /// fitted to one without room around it.
     pub fn square(&self) -> bool {

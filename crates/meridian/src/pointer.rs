@@ -32,6 +32,7 @@ pub const BTN_LEFT: u32 = 0x110;
 pub const BTN_RIGHT: u32 = 0x111;
 pub const BTN_MIDDLE: u32 = 0x112;
 const BORDER: i32 = 10;
+pub(crate) const FINGER_BORDER: i32 = 24;
 const CORNER: i32 = 24;
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// How far a window filling its output is dragged before it lets go.
@@ -461,7 +462,7 @@ impl State {
             return false;
         }
         if button == BTN_LEFT
-            && let Some((id, edges)) = self.resize_target_at(point)
+            && let Some((id, edges)) = self.resize_target_at(point, self.press_reach())
         {
             self.focus(Some(id));
             self.start_resize(id, edges, serial, point);
@@ -533,14 +534,26 @@ impl State {
         true
     }
 
+    fn press_reach(&self) -> i32 {
+        let finger = self
+            .touches
+            .values()
+            .any(|finger| matches!(finger, crate::touch::Finger::Pointer));
+        if finger { FINGER_BORDER } else { BORDER }
+    }
+
     fn edge_under(&self, point: Point<f64, Logical>, on_surface: bool) -> Option<Edges> {
         if on_surface || self.locked() || self.overview_active() {
             return None;
         }
-        self.resize_target_at(point).map(|(_, edges)| edges)
+        self.resize_target_at(point, BORDER).map(|(_, edges)| edges)
     }
 
-    pub(crate) fn resize_target_at(&self, point: Point<f64, Logical>) -> Option<(WindowId, Edges)> {
+    pub(crate) fn resize_target_at(
+        &self,
+        point: Point<f64, Logical>,
+        reach: i32,
+    ) -> Option<(WindowId, Edges)> {
         for window in self
             .shell
             .windows
@@ -550,15 +563,13 @@ impl State {
         {
             let frame = window.frame();
             let outer = Rectangle::new(
-                frame.loc - Point::from((BORDER, BORDER)),
-                frame.size + (2 * BORDER, 2 * BORDER).into(),
+                frame.loc - Point::from((reach, reach)),
+                frame.size + (2 * reach, 2 * reach).into(),
             );
             if !outer.to_f64().contains(point) {
                 continue;
             }
-            if frame.to_f64().contains(point)
-                || window.fills()
-                || self.shell.modal_child(window.id).is_some()
+            if window.holds(point) || window.fills() || self.shell.modal_child(window.id).is_some()
             {
                 return None;
             }

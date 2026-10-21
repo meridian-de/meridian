@@ -8,7 +8,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Ancho
 
 use support::{
     BACKGROUND, BLUE, Session, Solid, assert_color, close_to, frame,
-    heard::Heard,
+    heard::{Heard, Pointing},
     solid::{Layered, Running},
 };
 
@@ -79,6 +79,47 @@ fn dragging_the_bottom_right_corner_resizes() {
     assert_eq!(
         frame(&session.window(window.id)),
         (x, y, width + 60, height + 40)
+    );
+}
+
+#[test]
+fn dragging_from_inside_a_rounded_corner_resizes() {
+    let session = Session::start();
+    let (_client, window) = open(&session, red("solid"));
+    let (x, y, width, height) = frame(&window);
+    // Within the frame, where its rounded corner shows what is behind.
+    session.drag(
+        (x + width - 2, y + height - 2),
+        (x + width + 58, y + height + 38),
+    );
+    session.settle();
+    assert_eq!(
+        frame(&session.window(window.id)),
+        (x, y, width + 60, height + 40)
+    );
+}
+
+#[test]
+fn what_a_rounded_corner_cuts_away_is_not_the_window_s_to_hear() {
+    let session = Session::start();
+    let (client, window) = open(&session, red("solid").hearing_pointer());
+    let (x, y, width, height) = frame(&window);
+    let to = |x: i32, y: i32| {
+        session.request(Request::Pointer(PointerAction::MoveTo {
+            x: f64::from(x),
+            y: f64::from(y),
+        }));
+        session.settle();
+    };
+    to(x + width - 30, y + height - 30);
+    let mark = client.heard().mark();
+    to(x + width - 2, y + height - 2);
+    let heard = client.heard().heard().split_off(mark);
+    assert!(
+        !heard
+            .iter()
+            .any(|heard| matches!(heard, Heard::Pointer(Pointing::Motion(..)))),
+        "{heard:?}"
     );
 }
 
