@@ -117,38 +117,42 @@ impl AppGrid {
         let shown_listener = Rc::default();
         let folders = folders::settings();
         let grid = Rc::new(Self {
-            app: App::new(&shell.display, |sender| Grid {
-                sender,
-                shell: Rc::clone(shell),
-                settings: settings.cloned(),
-                folders: folders.clone(),
-                shown_listener: Rc::clone(&shown_listener),
-                outputs: shell.display.outputs(),
-                output: None,
-                open: false,
-                vanishing: None,
-                apps: Vec::new(),
-                stale: true,
-                size: (0, 0),
-                pages: Vec::new(),
-                shown_folders: Vec::new(),
-                page: 0,
-                text: String::new(),
-                found: Vec::new(),
-                folder: None,
-                in_folder: Vec::new(),
-                folder_room: (1, 1),
-                folder_page: 0,
-                folder_shown: false,
-                chosen: None,
-                menu: None,
-                lifted: None,
-                carried: None,
-                onto_found: None,
-                turning: None,
-                opening: None,
-                landing: None,
-                renaming: None,
+            app: App::new(&shell.display, |sender| {
+                let mut grid = Grid {
+                    sender,
+                    shell: Rc::clone(shell),
+                    settings: settings.cloned(),
+                    folders: folders.clone(),
+                    shown_listener: Rc::clone(&shown_listener),
+                    outputs: shell.display.outputs(),
+                    output: None,
+                    open: false,
+                    vanishing: None,
+                    apps: Vec::new(),
+                    stale: true,
+                    size: (0, 0),
+                    pages: Vec::new(),
+                    shown_folders: Vec::new(),
+                    page: 0,
+                    text: String::new(),
+                    found: Vec::new(),
+                    folder: None,
+                    in_folder: Vec::new(),
+                    folder_room: (1, 1),
+                    folder_page: 0,
+                    folder_shown: false,
+                    chosen: None,
+                    menu: None,
+                    lifted: None,
+                    carried: None,
+                    onto_found: None,
+                    turning: None,
+                    opening: None,
+                    landing: None,
+                    renaming: None,
+                };
+                grid.lay_out();
+                grid
             }),
             shown_listener,
         });
@@ -201,12 +205,19 @@ impl AppGrid {
     pub fn close(&self) {
         self.app.sender().send(Message::Close);
     }
+
+    /// Kept hidden on the display named, as the dock goes on it, to open
+    /// there as it was made.
+    pub fn go_on(&self, output: String) {
+        self.app.sender().send(Message::GoOn(output));
+    }
 }
 
 #[derive(Debug, Clone)]
 enum Message {
     Toggle(Option<String>),
     Close,
+    GoOn(String),
     Vanish,
     Gone,
     Stale,
@@ -293,7 +304,9 @@ impl Grid {
         self.shell
             .overlays
             .opening(OVERLAY, move || sender.send(Message::Close));
-        self.output = output;
+        if output.is_some() {
+            self.output = output;
+        }
         self.lay_out();
         self.open = true;
         self.tell_shown(true);
@@ -337,6 +350,24 @@ impl Grid {
         self.vanishing = None;
         self.open = false;
         self.folder_shown = false;
+    }
+
+    fn gone(&mut self) {
+        self.tell_shown(false);
+        self.lay_out_hidden();
+    }
+
+    fn go_on(&mut self, output: String) {
+        if !self.open {
+            self.output = Some(output);
+            self.lay_out_hidden();
+        }
+    }
+
+    fn lay_out_hidden(&mut self) {
+        if !self.open {
+            self.lay_out();
+        }
     }
 
     fn tell_shown(&self, shown: bool) {
@@ -587,8 +618,9 @@ impl Component for Grid {
         match message {
             Message::Toggle(output) => self.toggle(output),
             Message::Close => self.close(),
+            Message::GoOn(output) => self.go_on(output),
             Message::Vanish => self.vanish(),
-            Message::Gone => self.tell_shown(false),
+            Message::Gone => self.gone(),
             Message::Stale => self.stale = true,
             Message::Pinned => {
                 if self.open {
@@ -597,7 +629,10 @@ impl Component for Grid {
                     self.stale = true;
                 }
             }
-            Message::Outputs(outputs) => self.outputs = outputs,
+            Message::Outputs(outputs) => {
+                self.outputs = outputs;
+                self.lay_out_hidden();
+            }
             Message::Typed(text) => self.typed(text),
             Message::Key(keysym) => self.key(keysym),
             Message::Turned(page) => {
@@ -676,10 +711,9 @@ impl Component for Grid {
         }
     }
 
+    /// Kept hidden while closed, so that its icons are drawn before it
+    /// opens and it is not made again each time.
     fn view(&self, style: &Style) -> Vec<Surface<Message>> {
-        if !self.open {
-            return Vec::new();
-        }
         let options = |namespace: &str, held: bool| LayerOptions {
             layer: Layer::Overlay,
             anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
@@ -701,6 +735,7 @@ impl Component for Grid {
                 self.pages_root(style),
             )
             .zooming(Spring::SWIFT, ZOOMED)
+            .hidden(!self.open)
             .on_gone(Message::Gone),
         ];
         if self.folder_described() {

@@ -833,7 +833,10 @@ impl Component for Row {
             Message::FolderChanged(key) => self.folder_changed(&key),
             Message::Reread(key) => self.read_folder_now(&key),
             Message::Outputs(outputs) => self.outputs = outputs,
-            Message::OnOutput(output) => self.output = Some(output),
+            Message::OnOutput(output) => {
+                self.app_grid.go_on(output.clone());
+                self.output = Some(output);
+            }
             Message::Made(surface) => {
                 self.surface = Some(surface);
                 self.sent.clear();
