@@ -7,7 +7,8 @@
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, sync::Arc, time::Instant};
 
 use meridian_canvas::{
-    Channel, Decoder, Edit, Effect, FontId, ImageId, Motion, NodeData, NodeId, Tree, limits,
+    Animation, Channel, Curve, Decoder, Edit, Effect, FontId, ImageId, Motion, NodeData, NodeId,
+    Tree, limits,
 };
 use meridian_vulkan::{Texture, VulkanError};
 use wayland_server::{
@@ -258,17 +259,7 @@ impl Canvas {
                     self.motions.get(&key).map_or((from, [0.0; 4]), |running| {
                         (running.value(now), running.velocity(now))
                     });
-                // Asked for less motion, what moves gets there at once, and
-                // only fades and colors change on their way.
-                let moves = matches!(
-                    animation.channel,
-                    Channel::Translation | Channel::Scale | Channel::Bounds
-                );
-                let pace = if animations.reduced && moves {
-                    f64::INFINITY
-                } else {
-                    animations.pace()
-                };
+                let pace = pace(&animation, animations);
                 self.motions
                     .insert(key, Motion::new(&animation, value, velocity, now, pace));
                 true
@@ -296,6 +287,21 @@ impl Canvas {
         } else {
             Content::Hidden
         }
+    }
+}
+
+fn pace(animation: &Animation, animations: Animations) -> f64 {
+    let moves = matches!(
+        animation.channel,
+        Channel::Translation | Channel::Scale | Channel::Bounds
+    ) || matches!(
+        animation.curve,
+        Curve::Leap { .. } | Curve::Sweep { .. } | Curve::Wave { .. }
+    );
+    if animations.reduced && moves {
+        f64::INFINITY
+    } else {
+        animations.pace()
     }
 }
 
@@ -746,4 +752,42 @@ impl Requests<MeridianCanvasImageV1> for ImageObject {
 /// Keeps an image's texture alive with what draws it.
 pub fn image_of(canvas: &Canvas, id: ImageId) -> Option<Image> {
     canvas.resources.get().borrow().image(id).cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use meridian_canvas::{Animation, Channel, Curve, NodeId};
+
+    use super::pace;
+    use crate::settings::Animations;
+
+    #[test]
+    fn asked_for_less_motion_a_fade_plays_and_a_pulse_or_a_move_rests() {
+        let animation = |channel, curve| Animation {
+            node: NodeId(std::num::NonZeroU32::MIN),
+            channel,
+            target: [1.0, 0.0, 0.0, 0.0],
+            velocity: None,
+            curve,
+            cookie: 0,
+        };
+        let fade = animation(Channel::Opacity, Curve::Spring { response: 0.3 });
+        let pulse = animation(
+            Channel::Opacity,
+            Curve::Sweep {
+                span: [-0.7, 0.0, 0.0, 0.0],
+                travel: 0.7,
+                wait: 0.0,
+            },
+        );
+        let slide = animation(Channel::Translation, Curve::Spring { response: 0.3 });
+        let reduced = Animations {
+            reduced: true,
+            ..Animations::default()
+        };
+        assert!(pace(&fade, reduced).is_finite());
+        assert!(pace(&pulse, reduced).is_infinite());
+        assert!(pace(&slide, reduced).is_infinite());
+        assert!(pace(&pulse, Animations::default()).is_finite());
+    }
 }

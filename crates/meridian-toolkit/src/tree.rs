@@ -263,6 +263,7 @@ pub(crate) struct Sent {
     pub(crate) slide: Option<Slide>,
     pub(crate) arrival: Option<Key>,
     pub(crate) sunk: bool,
+    pub(crate) pulse: Option<[f32; 4]>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

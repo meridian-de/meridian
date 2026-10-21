@@ -145,6 +145,9 @@ const DIMMED: f32 = 0.55;
 const SUNK: f32 = 0.95;
 const SUNK_CHANNELS: [Channel; 2] = [Channel::Translation, Channel::Scale];
 
+const PULSE_DIMS: f32 = 0.7;
+const PULSE_SECONDS: f32 = 1.4;
+
 const INSENSITIVE: f32 = 0.5;
 
 pub(crate) struct Drawing<'a> {
@@ -442,6 +445,7 @@ impl Drawing<'_> {
             self.arrive(&mut node.sent.group, &group, from, grown, spring);
         }
         let translation = group.channel(Channel::Translation);
+        let opacity = group.channel(Channel::Opacity);
         let moved = node
             .sent
             .group
@@ -465,6 +469,7 @@ impl Drawing<'_> {
         if let Some(target) = translation {
             self.go_on(node, target, moved);
         }
+        self.pulse(node, opacity);
         node.sent.leap = node.look.leap;
         node.sent.slide = node.slide;
         let mut children = Vec::new();
@@ -511,6 +516,26 @@ impl Drawing<'_> {
                 None => curve(Spring::QUICK),
             };
             self.go_along(slot, Channel::Translation, target, along);
+        }
+    }
+
+    fn pulse<M>(&mut self, node: &mut Node<M>, opacity: Option<[f32; 4]>) {
+        let about = opacity.filter(|_| node.look.pulse);
+        if node.sent.pulse == about {
+            return;
+        }
+        let was = std::mem::replace(&mut node.sent.pulse, about);
+        let along = match about {
+            Some(target) => Curve::Sweep {
+                span: [-PULSE_DIMS * target[0], 0.0, 0.0, 0.0],
+                travel: PULSE_SECONDS / 2.0,
+                wait: 0.0,
+            },
+            None if was.is_some() => curve(Spring::QUICK),
+            None => return,
+        };
+        if let Some(target) = opacity {
+            self.go_along(&mut node.sent.group, Channel::Opacity, target, along);
         }
     }
 
@@ -1671,6 +1696,38 @@ mod tests {
                 .iter()
                 .any(|animation| animation.channel == Channel::Translation
                     && animation.target == [50.0, 0.0, 0.0, 0.0]),
+            "{edits:?}"
+        );
+    }
+
+    #[test]
+    fn a_pulsing_view_fades_down_and_up_on_and_on_and_back_once_it_stops() {
+        let symbol = |pulsing| empty().least(10.0, 10.0).opacity(0.5).pulses(pulsing);
+        let mut canvas = Canvas::new(symbol(true));
+        let edits = animations(&canvas.draw(None));
+        assert!(
+            matches!(
+                &edits[..],
+                [Animation {
+                    channel: Channel::Opacity,
+                    target: [0.5, 0.0, 0.0, 0.0],
+                    curve: Curve::Sweep { span, .. },
+                    ..
+                }] if (span[0] + 0.35).abs() < 1e-6
+            ),
+            "{edits:?}"
+        );
+        assert_eq!(canvas.draw(Some(symbol(true))), []);
+        let edits = animations(&canvas.draw(Some(symbol(false))));
+        assert!(
+            matches!(
+                &edits[..],
+                [Animation {
+                    channel: Channel::Opacity,
+                    curve: Curve::Spring { .. },
+                    ..
+                }]
+            ),
             "{edits:?}"
         );
     }

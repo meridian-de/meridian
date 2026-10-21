@@ -222,6 +222,7 @@ pub(crate) struct Look {
     pub(crate) refusals: u32,
     pub(crate) leap: Option<Leap>,
     pub(crate) wave: Option<Wave>,
+    pub(crate) pulse: bool,
     pub(crate) arrival: Option<(Point, f32, Key)>,
     pub(crate) held: Option<Point>,
 }
@@ -255,6 +256,7 @@ impl Default for Look {
             refusals: 0,
             leap: None,
             wave: None,
+            pulse: false,
             arrival: None,
             held: None,
         }
@@ -1657,6 +1659,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn waving(mut self, swing: f32, sines: [Sine; 3]) -> Self {
         self.look.wave = Some(Wave { swing, sines });
+        self
+    }
+
+    /// Has it fade down and back up again and again while `pulsing`, drawn
+    /// by the compositor, as what stands for something on its way does;
+    /// it rests when less motion is asked for.
+    #[must_use]
+    pub fn pulses(mut self, pulsing: bool) -> Self {
+        self.look.pulse = pulsing;
         self
     }
 
