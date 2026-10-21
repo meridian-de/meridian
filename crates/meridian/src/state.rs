@@ -105,6 +105,7 @@ pub struct State {
     last_frame: Instant,
     next_frame: Option<Instant>,
     pub(crate) hidden_told: Instant,
+    pub(crate) timed: Vec<crate::pacing::Timed>,
     early_frame: bool,
     pub backend: Backend,
     pub shell: Shell,
@@ -664,6 +665,7 @@ impl State {
             last_frame: Instant::now(),
             next_frame: Some(Instant::now()),
             hidden_told: Instant::now(),
+            timed: Vec::new(),
             early_frame: false,
             shell: Shell {
                 screen_time: ScreenTime::load(config.screen_time.clone()),
@@ -1184,6 +1186,7 @@ impl State {
                 windows,
                 clients: clients.load(Ordering::Relaxed),
             });
+        let timing = self.release_timed_updates(now);
         let started = Instant::now();
         self.backend.gpu_mut().cleanup();
         let changed = self.backend.render(&mut self.shell, now);
@@ -1233,7 +1236,7 @@ impl State {
             self.frame_at(next);
         }
         self.tell_buffer_preferences();
-        if self.release_due_updates(&taking) {
+        if self.release_due_updates(&taking) || timing {
             self.queue_frame();
         }
         // Before the toplevels, so a dock has the picture of a window

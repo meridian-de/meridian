@@ -35,6 +35,9 @@ pub struct Shown {
     pub discarded: usize,
     /// When the last of them was shown or dropped.
     pub last: Option<Instant>,
+    /// When each shown was, on the presentation clock, and the refresh
+    /// told with it.
+    pub times: Vec<(Duration, Duration)>,
 }
 
 /// Commits `count` updates to `surface`, each waiting for the one before
@@ -79,6 +82,34 @@ pub fn timed_commit(surface: &WlSurface, after: Duration) -> Shown {
     let shown = wait_shown(&mut queue, 1);
     timer.destroy();
     shown
+}
+
+/// Commits updates to `surface` one at a time, each not to be shown
+/// before the time `after` it from when it is committed, each after the
+/// one before is shown: the time each was due.
+pub fn timed_commits(surface: &WlSurface, after: &[Duration]) -> (Shown, Vec<Duration>) {
+    let _turn = Turns::of(surface).hold();
+    let (globals, mut queue) = beside::<Shown>(surface);
+    let handle = queue.handle();
+    let manager: WpCommitTimingManagerV1 = globals
+        .bind(&handle, 1..=1, ())
+        .expect("wp_commit_timing_manager_v1");
+    let presentation: WpPresentation = globals.bind(&handle, 1..=1, ()).expect("wp_presentation");
+    let timer = manager.get_timer(surface, &handle, ());
+    let mut shown = Shown::default();
+    let mut due = Vec::new();
+    for (count, after) in (1..).zip(after) {
+        let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+        let at = Duration::new(now.tv_sec as u64, now.tv_nsec as u32) + *after;
+        let seconds = at.as_secs();
+        timer.set_timestamp((seconds >> 32) as u32, seconds as u32, at.subsec_nanos());
+        presentation.feedback(surface, &handle, ());
+        surface.commit();
+        due.push(at);
+        wait_until_shown(&mut queue, &mut shown, count);
+    }
+    timer.destroy();
+    (shown, due)
 }
 
 /// Commits an update to `surface` not to be shown before `after` from
@@ -196,6 +227,11 @@ pub fn fifo_outliving_surface(beside_of: &WlSurface, set_after: bool) -> Option<
 
 fn wait_shown(queue: &mut wayland_client::EventQueue<Shown>, count: usize) -> Shown {
     let mut shown = Shown::default();
+    wait_until_shown(queue, &mut shown, count);
+    shown
+}
+
+fn wait_until_shown(queue: &mut EventQueue<Shown>, shown: &mut Shown, count: usize) {
     let deadline = Instant::now() + PATIENCE;
     queue.flush().expect("the updates sent");
     while shown.presented + shown.discarded < count {
@@ -203,7 +239,7 @@ fn wait_shown(queue: &mut wayland_client::EventQueue<Shown>, count: usize) -> Sh
             Instant::now() < deadline,
             "only {shown:?} of {count} updates were told of"
         );
-        queue.dispatch_pending(&mut shown).expect("the feedback");
+        queue.dispatch_pending(shown).expect("the feedback");
         if let Some(guard) = queue.prepare_read() {
             let fd = guard.connection_fd();
             let mut fds = [PollFd::new(&fd, PollFlags::IN)];
@@ -215,9 +251,8 @@ fn wait_shown(queue: &mut wayland_client::EventQueue<Shown>, count: usize) -> Sh
                 let _ = guard.read();
             }
         }
-        queue.dispatch_pending(&mut shown).expect("the feedback");
+        queue.dispatch_pending(shown).expect("the feedback");
     }
-    shown
 }
 
 impl Dispatch<WpPresentationFeedback, ()> for Shown {
@@ -230,7 +265,20 @@ impl Dispatch<WpPresentationFeedback, ()> for Shown {
         _: &QueueHandle<Self>,
     ) {
         match event {
-            wp_presentation_feedback::Event::Presented { .. } => shown.presented += 1,
+            wp_presentation_feedback::Event::Presented {
+                tv_sec_hi,
+                tv_sec_lo,
+                tv_nsec,
+                refresh,
+                ..
+            } => {
+                let seconds = (u64::from(tv_sec_hi) << 32) | u64::from(tv_sec_lo);
+                shown.times.push((
+                    Duration::new(seconds, tv_nsec),
+                    Duration::from_nanos(refresh.into()),
+                ));
+                shown.presented += 1;
+            }
             wp_presentation_feedback::Event::Discarded => shown.discarded += 1,
             _ => return,
         }

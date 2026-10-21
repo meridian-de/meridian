@@ -2,14 +2,13 @@
 //! is shown (fifo), as games presenting in FIFO mode ask, or until a time
 //! (commit-timing), as video players and Vulkan's FIFO mode ask. Fifo
 //! updates are let through as each frame is drawn, for windows not shown
-//! too, whose apps would otherwise stall; timed ones on a timer of their
-//! own, so they never wait for a frame to come. Windows out of sight are
-//! let to draw too, only about once a second, as is every surface while
-//! the session's terminal is switched away.
+//! too, whose apps would otherwise stall; timed ones as the first frame
+//! shown no sooner than their time is drawn. Windows out of sight are let
+//! to draw too, only about once a second, as is every surface while the
+//! session's terminal is switched away.
 
 use std::time::{Duration, Instant};
 
-use calloop::timer::{TimeoutAction, Timer};
 use wayland_server::{Client, Resource, protocol::wl_surface::WlSurface};
 
 use crate::{
@@ -29,6 +28,12 @@ pub(crate) mod commit_timing;
 pub(crate) mod fifo;
 
 const HIDDEN_PACE: Duration = Duration::from_secs(1);
+
+pub(crate) struct Timed {
+    surface: WlSurface,
+    due: Duration,
+    barrier: Barrier,
+}
 
 impl State {
     pub(crate) fn release_due_updates(&mut self, taking: &[Output]) -> bool {
@@ -70,50 +75,60 @@ impl State {
 
     pub(crate) fn time_commits(surface: &WlSurface) {
         add_pre_commit_hook(surface, |state, surface| {
-            let Some(timestamp) = with_states(surface, commit_timing::take_timestamp) else {
+            let Some(due) = with_states(surface, commit_timing::take_timestamp) else {
                 return;
             };
-            let lead = if state.shown_at_once(surface) {
-                Duration::ZERO
-            } else {
-                state.refresh()
-            };
-            let left = due_in(timestamp, clock::now(), lead);
-            let Some(left) = left else {
-                return;
-            };
-            let Some(client) = surface.client() else {
+            let Some(left) = due.checked_sub(clock::now()).filter(|left| !left.is_zero()) else {
                 return;
             };
             let barrier = Barrier::new(false);
-            let signalled = barrier.clone();
-            let id = surface.id().protocol_id();
-            let waiting =
-                state
-                    .loop_handle
-                    .insert_source(Timer::from_duration(left), move |_, (), state| {
-                        state.backend.log_event("due", format_args!("surface={id}"));
-                        signalled.signal();
-                        crate::compositor::blocker_cleared(state, &client);
-                        TimeoutAction::Drop
-                    });
-            if waiting.is_ok() {
-                add_blocker(surface, barrier);
-            }
+            add_blocker(surface, barrier.clone());
+            state.timed.push(Timed {
+                surface: surface.clone(),
+                due,
+                barrier,
+            });
+            state.frame_at(Instant::now() + left.saturating_sub(state.refresh() * 2));
         });
     }
 
-    fn shown_at_once(&self, surface: &WlSurface) -> bool {
-        let mut root = surface.clone();
-        while let Some(parent) = get_parent(&root) {
-            root = parent;
+    pub(crate) fn release_timed_updates(&mut self, now: Instant) -> bool {
+        if self.timed.is_empty() {
+            return false;
         }
-        self.shell
-            .windows
-            .iter()
-            .find(|window| window.wl_surface() == &root)
-            .and_then(|window| self.home_of(window))
-            .is_some_and(|output| self.follows_refresh(&output))
+        let roots = self.client_roots();
+        let first = self.shell.outputs.first().cloned();
+        let (clock, instant) = (clock::now(), Instant::now());
+        let mut released: Vec<Client> = Vec::new();
+        for timed in std::mem::take(&mut self.timed) {
+            let root = root_of(&timed.surface);
+            let output = roots
+                .iter()
+                .find(|(seen, _)| *seen == root)
+                .and_then(|(_, output)| output.clone())
+                .or_else(|| first.clone());
+            let shown = output
+                .and_then(|output| self.backend.next_refresh(&output, now))
+                .map_or(now, |(at, _, _)| at);
+            let shown = clock + shown.saturating_duration_since(instant);
+            // One whose surface is gone goes, not to hold up those after it.
+            if shown < timed.due && timed.surface.is_alive() {
+                self.timed.push(timed);
+                continue;
+            }
+            timed.barrier.signal();
+            let id = timed.surface.id().protocol_id();
+            self.backend.log_event("due", format_args!("surface={id}"));
+            if let Some(client) = timed.surface.client()
+                && !released.iter().any(|seen| seen.id() == client.id())
+            {
+                released.push(client);
+            }
+        }
+        for client in released {
+            crate::compositor::blocker_cleared(self, &client);
+        }
+        !self.timed.is_empty()
     }
 
     pub(crate) fn tell_hidden(&mut self, hidden: &[WindowId]) -> Option<Instant> {
@@ -230,26 +245,10 @@ fn awaits_frame(surface: &WlSurface) -> bool {
     waits
 }
 
-fn due_in(timestamp: Duration, now: Duration, lead: Duration) -> Option<Duration> {
-    Some(timestamp.checked_sub(now)?.checked_sub(lead)?).filter(|left| !left.is_zero())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const MS: Duration = Duration::from_millis(1);
-
-    #[test]
-    fn a_commit_timed_in_the_past_goes_at_once() {
-        assert_eq!(due_in(10 * MS, 15 * MS, Duration::ZERO), None);
-        assert_eq!(due_in(15 * MS, 15 * MS, Duration::ZERO), None);
+fn root_of(surface: &WlSurface) -> WlSurface {
+    let mut root = surface.clone();
+    while let Some(parent) = get_parent(&root) {
+        root = parent;
     }
-
-    #[test]
-    fn a_commit_timed_later_waits_until_its_time_less_the_lead() {
-        assert_eq!(due_in(25 * MS, 15 * MS, Duration::ZERO), Some(10 * MS));
-        assert_eq!(due_in(25 * MS, 15 * MS, 7 * MS), Some(3 * MS));
-        assert_eq!(due_in(20 * MS, 15 * MS, 7 * MS), None);
-    }
+    root
 }

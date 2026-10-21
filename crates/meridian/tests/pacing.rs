@@ -56,6 +56,30 @@ fn an_update_timed_for_later_is_shown_no_sooner() {
 }
 
 #[test]
+fn a_timed_update_is_shown_at_the_first_refresh_from_its_time() {
+    let session = Session::start();
+    let (client, _) = session.open_window(Solid::new("video", 0x3060C0).with_input());
+    session.settle();
+    let after: Vec<Duration> = (0..24)
+        .map(|step| Duration::from_millis(40) + Duration::from_micros(700) * step)
+        .collect();
+    let (shown, due) = pacing::timed_commits(&surface(&client), &after);
+    assert_eq!(shown.presented, after.len(), "{shown:?}");
+    for (&due, &(at, refresh)) in due.iter().zip(&shown.times) {
+        assert!(
+            at >= due,
+            "shown {:?} before its time",
+            due.saturating_sub(at)
+        );
+        assert!(
+            at < due + refresh + Duration::from_millis(2),
+            "shown {:?} after its time, a refresh being {refresh:?}",
+            at.saturating_sub(due)
+        );
+    }
+}
+
+#[test]
 fn an_update_waits_for_the_one_before_it_held_back() {
     let session = Session::start();
     let (client, _) = session.open_window(Solid::new("player", 0x3060C0).with_input());
