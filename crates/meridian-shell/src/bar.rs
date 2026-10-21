@@ -303,6 +303,10 @@ impl Bars {
         sender.send(Message::Tick);
         let tray = Tray::new(&sender);
         let center = Center::new(&sender, &shell.display);
+        let changed = sender.clone();
+        shell
+            .notifications
+            .follow(move || changed.send(Message::Center(control_center::Event::Changed)));
         let playback =
             now_playing::Playback::new(&shell.media, &shell.display, &sender, Message::NowPlaying);
         Self {
@@ -580,6 +584,8 @@ impl Bars {
         self.open = Some(spot);
         if self.center_open() {
             self.check_made();
+            // Out of the card's way while it is open.
+            self.shell.notifications.hide_banners(true);
         }
     }
 

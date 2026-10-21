@@ -14,6 +14,7 @@ mod editing;
 mod hdr;
 mod media;
 mod network;
+mod notices;
 mod parts;
 mod sound;
 
@@ -132,6 +133,7 @@ pub(super) enum Event {
     HdrSwitch(String),
     HdrLost,
     Custom(custom::Heard),
+    Notices(notices::Heard),
 }
 
 struct Settings {
@@ -186,6 +188,7 @@ pub(super) struct Center {
     bluetooth: bluetooth::Bluetooth,
     hdr: Option<hdr::Hdr>,
     custom: custom::Custom,
+    notices: notices::Notices,
 }
 
 impl Center {
@@ -238,6 +241,7 @@ impl Center {
             bluetooth: bluetooth::Bluetooth::new(sender),
             hdr: hdr::Hdr::new(sender),
             custom: custom::Custom::new(sender),
+            notices: notices::Notices::default(),
         }
     }
 
@@ -418,6 +422,7 @@ impl Bars {
             }
             Event::HdrLost => self.center.hdr = None,
             Event::Custom(heard) => self.custom_heard(heard),
+            Event::Notices(heard) => self.notices_heard(heard),
         }
     }
 
@@ -474,6 +479,7 @@ impl Bars {
 
     pub(super) fn center_closed(&mut self) {
         self.center.reset();
+        self.shell.notifications.hide_banners(false);
     }
 
     pub(super) fn center_view(&self, style: &Style, on_glass: bool, spot: &Spot) -> View<Message> {
@@ -594,6 +600,7 @@ impl Bars {
             Page::Card => {
                 let mut parts = vec![self.top_row(style)];
                 parts.extend(self.controls_view(style));
+                parts.extend(self.notices_view(style));
                 column(parts).spacing(SPACING)
             }
             Page::Gallery => self.gallery_page(style),

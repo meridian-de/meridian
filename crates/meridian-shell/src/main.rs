@@ -84,6 +84,9 @@ pub struct Shell {
     pub monitor: Rc<monitor::Monitor>,
     /// What MPRIS players play, for all that shows it.
     pub media: Rc<meridian_media::Players>,
+    /// The notification server, its banners, and the notifications the
+    /// Control Center lists.
+    pub notifications: Rc<control_center::notifications::Notifications>,
     _style: Option<gio::Settings>,
 }
 
@@ -140,7 +143,6 @@ fn dark_style_hours() -> Option<Rc<Schedule>> {
 struct Started {
     _dock: Dock,
     _bar: bar::Bar,
-    _control_center: Rc<control_center::ControlCenter>,
     _window_menu: Rc<WindowMenu>,
     _clipboard_history: Rc<ClipboardHistory>,
     _color_picker: Rc<ColorPicker>,
@@ -192,6 +194,8 @@ fn main() -> glib::ExitCode {
         symbol::load_style();
         system_monitor::load_style();
         now_playing::load_style();
+        let notifications =
+            control_center::notifications::Notifications::new(application, &glass, &wayland);
         let shell = Rc::new(Shell {
             questions: Questions::new(&display),
             display,
@@ -202,12 +206,12 @@ fn main() -> glib::ExitCode {
             overlays: Overlays::default(),
             monitor: monitor::Monitor::new(),
             media: meridian_media::Players::watch(|| ()),
+            notifications,
             _style: style,
         });
         started.replace(Some(Started {
             _dock: Dock::install(&shell, application),
             _bar: bar::Bar::install(&shell, application),
-            _control_center: control_center::ControlCenter::new(&shell, application),
             _window_menu: WindowMenu::new(&shell, application),
             _clipboard_history: ClipboardHistory::new(&shell, application),
             _color_picker: ColorPicker::new(&shell, application),

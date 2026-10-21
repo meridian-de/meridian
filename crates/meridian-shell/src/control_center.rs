@@ -20,7 +20,7 @@ mod hdr;
 pub(crate) mod layout;
 pub mod media;
 mod network;
-mod notifications;
+pub mod notifications;
 pub(crate) mod osd;
 pub mod parts;
 
@@ -40,7 +40,6 @@ use self::{
     layout::Size,
     media::Media,
     network::Network,
-    notifications::Notifications,
     parts::{
         Page, Tile, circle_button, connect_held, plain_tile, set_class, slider,
         slider_button, slider_card, with_louder_part,
@@ -164,7 +163,6 @@ pub struct ControlCenter {
     after_close: RefCell<Option<Box<dyn FnOnce()>>>,
     starting: RefCell<Vec<glib::JoinHandle<()>>>,
     media: RefCell<Option<Rc<Media>>>,
-    notifications: RefCell<Option<Rc<Notifications>>>,
     network: RefCell<Option<Rc<Network>>>,
     bluetooth: RefCell<Option<Rc<Bluetooth>>>,
     custom: RefCell<Option<Rc<Custom>>>,
@@ -263,7 +261,6 @@ impl ControlCenter {
             after_close: RefCell::default(),
             starting: RefCell::default(),
             media: RefCell::default(),
-            notifications: RefCell::default(),
             network: RefCell::default(),
             bluetooth: RefCell::default(),
             custom: RefCell::default(),
@@ -299,13 +296,6 @@ impl ControlCenter {
             ),
             None,
         );
-        self.notifications.replace(Some(Notifications::new(
-            &self.application,
-            &self.shell.glass,
-            &self.shell.wayland,
-            &self.notification_section,
-            self.closer(),
-        )));
         self.network.replace(Some(Network::new(self)));
         self.bluetooth.replace(Some(Bluetooth::new(self)));
         self.custom.replace(Some(Custom::new(self)));
@@ -1082,10 +1072,7 @@ impl ControlCenter {
                     .frame
                     .set_size_request(-1, monitor.geometry().height() - bar.height());
             }
-            if let Some(notifications) = center.notifications.borrow().as_ref() {
-                notifications.refresh_times();
-                notifications.hide_banners(true);
-            }
+            center.shell.notifications.hide_banners(true);
             if let Some(custom) = center.custom.borrow().as_ref() {
                 custom.check_all();
             }
@@ -1101,9 +1088,7 @@ impl ControlCenter {
             center.unfold.stop();
             center.show_card(false);
             center.edit.set_active(false);
-            if let Some(notifications) = center.notifications.borrow().as_ref() {
-                notifications.hide_banners(false);
-            }
+            center.shell.notifications.hide_banners(false);
             let then = center.after_close.take();
             if let Some(then) = then {
                 then();
