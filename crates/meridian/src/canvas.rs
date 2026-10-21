@@ -196,8 +196,10 @@ pub struct Canvas {
     /// the window's rounded shape; or all it draws as the first, when the
     /// shape does not lie on whole pixels.
     pub shaped: [crate::render::canvas::Layer; 4],
-    /// All it draws but its glass in one picture, while it fades as one.
+    /// All it draws but its glass in one picture, while it fades as one,
+    /// and when it last did.
     pub faded: crate::render::canvas::Layer,
+    pub faded_used: Option<Instant>,
     /// When it was last drawn, while it keeps pictures from then.
     pub drawn: Option<Instant>,
 }
@@ -370,6 +372,7 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
                     round: None,
                     shaped: Default::default(),
                     faded: crate::render::canvas::Layer::default(),
+                    faded_used: None,
                     drawn: None,
                 });
             }
@@ -463,42 +466,59 @@ impl State {
     }
 }
 
-const PICTURES_KEPT_FOR: Duration = Duration::from_secs(10);
+/// How long a picture a canvas was drawn through is kept once it is not,
+/// for what draws through it again soon, as a card opened again, to take
+/// it up rather than memory the kernel clears.
+pub const PICTURES_KEPT_FOR: Duration = Duration::from_secs(10);
 
 impl Canvas {
-    fn forget_pictures(&mut self) {
-        self.layers = crate::render::canvas::Layers::default();
-        self.shapes = crate::render::canvas::Shapes::default();
-        self.shaped = Default::default();
-        self.faded = crate::render::canvas::Layer::default();
-        self.drawn = None;
+    fn pictures_until(&self) -> Option<Instant> {
+        [self.drawn, self.faded_used]
+            .into_iter()
+            .flatten()
+            .map(|used| used + PICTURES_KEPT_FOR)
+            .chain(self.layers.until(PICTURES_KEPT_FOR))
+            .min()
+    }
+
+    fn let_go_of_pictures(&mut self, now: Instant) {
+        let gone = |used: Option<Instant>| {
+            used.is_some_and(|used| now.saturating_duration_since(used) >= PICTURES_KEPT_FOR)
+        };
+        if gone(self.drawn) {
+            self.layers = crate::render::canvas::Layers::default();
+            self.shapes = crate::render::canvas::Shapes::default();
+            self.shaped = Default::default();
+            self.drawn = None;
+        }
+        if self.drawn.is_none() || gone(self.faded_used) {
+            self.faded = crate::render::canvas::Layer::default();
+            self.faded_used = None;
+        }
+        self.layers.let_go(now, PICTURES_KEPT_FOR);
     }
 }
 
 impl crate::state::Shell {
-    /// When the first canvas not drawn lately lets go of its pictures.
+    /// When the first canvas lets go of a picture not drawn through lately.
     pub fn canvas_pictures_until(&self) -> Option<Instant> {
         self.canvases
             .iter()
             .filter(|surface| surface.is_alive())
             .filter_map(|surface| {
-                with_states(surface, |states| with_canvas(states, |canvas| canvas.drawn)).flatten()
+                with_states(surface, |states| {
+                    with_canvas(states, |canvas| canvas.pictures_until())
+                })
+                .flatten()
             })
-            .map(|drawn| drawn + PICTURES_KEPT_FOR)
             .min()
     }
 
-    /// Has the canvases not drawn for a while let go of their pictures.
+    /// Has the canvases let go of the pictures not drawn through lately.
     pub fn let_go_of_canvas_pictures(&self, now: Instant) {
         for surface in self.canvases.iter().filter(|surface| surface.is_alive()) {
             with_states(surface, |states| {
-                with_canvas(states, |canvas| {
-                    if canvas.drawn.is_some_and(|drawn| {
-                        now.saturating_duration_since(drawn) >= PICTURES_KEPT_FOR
-                    }) {
-                        canvas.forget_pictures();
-                    }
-                })
+                with_canvas(states, |canvas| canvas.let_go_of_pictures(now))
             });
         }
     }

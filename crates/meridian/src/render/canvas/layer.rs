@@ -4,8 +4,9 @@
 //! casting its shadows, and faded as one picture.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     rc::Rc,
+    time::{Duration, Instant},
 };
 
 use meridian_canvas::NodeId;
@@ -121,18 +122,31 @@ impl Cast {
     }
 }
 
-/// The pictures of a canvas' groups, by node.
+/// The pictures of a canvas' groups, by node, and when each was last
+/// drawn through.
 #[derive(Debug, Default)]
-pub struct Layers(HashMap<NodeId, Layer>);
+pub struct Layers(HashMap<NodeId, (Layer, Instant)>);
 
 impl Layers {
-    pub fn of(&mut self, id: NodeId) -> &mut Layer {
-        self.0.entry(id).or_default()
+    /// The picture of the group `id`, drawn through `now`.
+    pub fn of(&mut self, id: NodeId, now: Instant) -> &mut Layer {
+        let (layer, used) = self.0.entry(id).or_insert_with(|| (Layer::default(), now));
+        *used = now;
+        layer
     }
 
-    /// Forgets the pictures of all but the groups `layered`.
-    pub fn keep(&mut self, layered: &HashSet<NodeId>) {
-        self.0.retain(|id, _| layered.contains(id));
+    /// When the first picture not drawn through since is let go of, kept
+    /// `kept_for` after it last was.
+    pub fn until(&self, kept_for: Duration) -> Option<Instant> {
+        self.0.values().map(|&(_, used)| used + kept_for).min()
+    }
+
+    /// Lets go of the pictures not drawn through for `kept_for`, of
+    /// groups that may draw through them again soon, as a card opened
+    /// again does.
+    pub fn let_go(&mut self, now: Instant, kept_for: Duration) {
+        self.0
+            .retain(|_, &mut (_, used)| now.saturating_duration_since(used) < kept_for);
     }
 }
 

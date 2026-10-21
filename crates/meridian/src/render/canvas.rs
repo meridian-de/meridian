@@ -5,7 +5,7 @@ mod layer;
 mod shapes;
 mod spinner;
 
-use std::{cell::RefCell, collections::HashSet, time::Instant};
+use std::{cell::RefCell, time::Instant};
 
 use meridian_canvas::{
     Cap, Channel, Contrast as CanvasContrast, FillRule, Filter, Glass, Group, Icon, Image, Join,
@@ -251,7 +251,6 @@ pub fn elements(
         canvas,
         layers: &mut layers,
         shapes: &mut shapes,
-        layered: HashSet::new(),
         glass: Vec::new(),
         renderer,
         spot,
@@ -267,10 +266,9 @@ pub fn elements(
     let mut drawn = Vec::new();
     building.node(root, whole, 1, &mut drawn);
     building.rasterize();
-    let layered = std::mem::take(&mut building.layered);
     let glass = std::mem::take(&mut building.glass);
     let spinning = building.spinning;
-    layers.keep(&layered);
+    layers.let_go(painting.now, crate::canvas::PICTURES_KEPT_FOR);
     canvas.layers = layers;
     shapes.keep_drawn();
     canvas.shapes = shapes;
@@ -291,9 +289,8 @@ pub fn elements(
         drawn = cut_to(canvas, renderer, drawn, shape, bounds);
     }
     if spot.alpha < 1.0 {
+        canvas.faded_used = Some(painting.now);
         drawn = faded(canvas, renderer, drawn, spot.alpha, bounds);
-    } else {
-        canvas.faded = Layer::default();
     }
     drawn.reverse();
     for element in &mut drawn {
@@ -344,7 +341,6 @@ struct Building<'a, 'b> {
     canvas: &'a Canvas,
     layers: &'a mut Layers,
     shapes: &'a mut Shapes,
-    layered: HashSet<NodeId>,
     glass: Vec<GlassPane>,
     renderer: &'a mut Renderer,
     spot: Spot,
@@ -653,8 +649,7 @@ impl Building<'_, '_> {
         drawn.append(&mut panes);
         inner.reverse();
         self.rasterize();
-        self.layered.insert(id);
-        let layer = self.layers.of(id);
+        let layer = self.layers.of(id, self.painting.now);
         let whole = resize.is_some();
         match layer.elements(self.renderer, inner, &look, bounds, whole) {
             Ok(mut elements) => {
