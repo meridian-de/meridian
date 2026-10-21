@@ -4,7 +4,9 @@
 //! that every frame stretches to its own size. Nothing is drawn under the
 //! frame, so a translucent one shows no dark slab.
 
-use std::{cell::RefCell, collections::HashMap};
+use std::cell::RefCell;
+
+use foldhash::HashMap;
 
 use meridian_kms::drm::buffer::DrmFourcc;
 use meridian_vulkan::{Renderer, Texture, VulkanError};

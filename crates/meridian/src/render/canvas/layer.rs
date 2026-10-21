@@ -5,11 +5,12 @@
 //! casting its shadows, and faded as one picture.
 
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    collections::hash_map::Entry,
     rc::Rc,
     time::{Duration, Instant},
 };
 
+use foldhash::HashMap;
 use meridian_canvas::NodeId;
 use meridian_kms::drm::buffer::DrmFourcc;
 use meridian_vulkan::{Renderer, Texture, VulkanError};

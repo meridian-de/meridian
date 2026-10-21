@@ -2359,6 +2359,7 @@ dependencies = [
  "clap_complete_nushell",
  "cursor-icon",
  "drm-ffi",
+ "foldhash",
  "gbm",
  "gio",
  "gio-unix",
@@ -2438,6 +2439,7 @@ dependencies = [
 name = "meridian-canvas"
 version = "0.1.0"
 dependencies = [
+ "foldhash",
  "meridian-motion",
  "thiserror",
 ]

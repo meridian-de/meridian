@@ -4,7 +4,9 @@
 //! Color glyphs, as emoji are, are drawn once each into pages of color
 //! beside them, and drawn from there as pictures.
 
-use std::{cell::RefCell, collections::HashMap, sync::Arc};
+use std::{cell::RefCell, sync::Arc};
+
+use foldhash::HashMap;
 
 use meridian_kms::drm::buffer::DrmFourcc;
 use meridian_vulkan::{Renderer, Texture, VulkanError};

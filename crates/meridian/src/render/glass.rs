@@ -8,9 +8,11 @@ mod chain;
 mod pane;
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     time::{Duration, Instant},
 };
+
+use foldhash::HashMap;
 
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 use wayland_server::{Resource, protocol::wl_surface::WlSurface};

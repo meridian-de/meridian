@@ -9,11 +9,13 @@
 
 use std::{
     cell::RefCell,
-    collections::{HashMap, hash_map::Entry},
+    collections::hash_map::Entry,
     path::Path,
     sync::{Arc, Condvar, Mutex, PoisonError, mpsc},
     thread,
 };
+
+use foldhash::{HashMap, HashMapExt};
 
 use calloop::ping::Ping;
 use meridian_kms::drm::buffer::DrmFourcc;

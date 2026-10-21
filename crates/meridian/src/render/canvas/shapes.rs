@@ -5,7 +5,7 @@
 //! so moving it by whole pixels, or drawing it on another output at the
 //! same scale, draws what is kept.
 
-use std::collections::{HashMap, HashSet};
+use foldhash::{HashMap, HashSet};
 
 use meridian_canvas::{NodeId, Paint, PathElement};
 use meridian_kms::drm::buffer::DrmFourcc;

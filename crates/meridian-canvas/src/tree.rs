@@ -1,7 +1,9 @@
 //! A canvas' nodes as its edits leave them, kept whole: every node in at
 //! most one group, no group in itself, every id it is given one it holds.
 
-use std::collections::{HashMap, HashSet, hash_map::Entry};
+use std::collections::hash_map::Entry;
+
+use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
 
 use crate::{Animation, Channel, Edit, NodeData, NodeId, limits};
 

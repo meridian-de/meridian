@@ -433,6 +433,14 @@ pub enum Channel {
 }
 
 impl Channel {
+    pub const ALL: [Self; 5] = [
+        Self::Translation,
+        Self::Scale,
+        Self::Opacity,
+        Self::Bounds,
+        Self::Color,
+    ];
+
     /// How many values it has.
     pub const fn count(self) -> usize {
         match self {

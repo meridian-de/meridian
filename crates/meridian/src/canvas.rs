@@ -4,15 +4,9 @@
 //! the commit is; the renderer draws the tree as the commit left it, with
 //! the animations started on it where they have got to.
 
-use std::{
-    cell::RefCell,
-    collections::{HashMap, HashSet},
-    path::PathBuf,
-    sync::Arc,
-    time::Duration,
-    time::Instant,
-};
+use std::{borrow::Cow, cell::RefCell, path::PathBuf, sync::Arc, time::Duration, time::Instant};
 
+use foldhash::{HashMap, HashMapExt, HashSet};
 use meridian_canvas::{
     Animation, Channel, Curve, Decoder, Edit, Effect, FontId, ImageId, Motion, NodeData, NodeId,
     Tree, limits,
@@ -223,11 +217,14 @@ pub struct Drawn {
 
 impl Canvas {
     /// A node's values as shown at `now`, its animations where they are.
-    pub fn shown(&self, id: NodeId, data: &NodeData, now: Instant) -> NodeData {
-        let mut shown = data.clone();
-        for ((node, channel), motion) in &self.motions {
-            if *node == id {
-                shown.set_channel(*channel, motion.value(now));
+    pub fn shown<'a>(&self, id: NodeId, data: &'a NodeData, now: Instant) -> Cow<'a, NodeData> {
+        let mut shown = Cow::Borrowed(data);
+        if self.motions.is_empty() {
+            return shown;
+        }
+        for channel in Channel::ALL {
+            if let Some(motion) = self.motions.get(&(id, channel)) {
+                shown.to_mut().set_channel(channel, motion.value(now));
             }
         }
         shown

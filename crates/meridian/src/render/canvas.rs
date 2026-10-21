@@ -473,27 +473,27 @@ impl Building<'_, '_> {
         };
         let ids = node.attached.ids;
         let (spot, painting) = (self.spot, self.painting);
-        match self.canvas.shown(id, &node.data, painting.now) {
-            NodeData::Group(group) => self.group(id, &group, placing, depth, drawn),
-            NodeData::Rectangle(filled) => rectangle(drawn, ids, &filled, placing, spot, painting),
+        match &*self.canvas.shown(id, &node.data, painting.now) {
+            NodeData::Group(group) => self.group(id, group, placing, depth, drawn),
+            NodeData::Rectangle(filled) => rectangle(drawn, ids, filled, placing, spot, painting),
             NodeData::Image(image) => {
-                drawn.extend(picture(self.canvas, ids[0], &image, placing, spot));
+                drawn.extend(picture(self.canvas, ids[0], image, placing, spot));
             }
             NodeData::Shadow(shadow) => {
-                drawn.extend(cast(ids[0], &shadow, placing, spot, painting));
+                drawn.extend(cast(ids[0], shadow, placing, spot, painting));
             }
             NodeData::Glass(glass) => {
-                if let Some(pane) = pane(ids[0], &glass, placing, spot) {
+                if let Some(pane) = pane(ids[0], glass, placing, spot) {
                     drawn.push(marker(pane.id, pane.placed.rect.loc.to_i32_round()));
                     self.glass.push(pane);
                 }
             }
-            NodeData::Text(text) => self.text(id, &node.attached.runs, &text, placing, drawn),
-            NodeData::Path(path) => self.path(id, ids[0], &path, placing, drawn),
-            NodeData::Icon(icon) => drawn.extend(self.icon(ids[0], &icon, placing)),
+            NodeData::Text(text) => self.text(id, &node.attached.runs, text, placing, drawn),
+            NodeData::Path(path) => self.path(id, ids[0], path, placing, drawn),
+            NodeData::Icon(icon) => drawn.extend(self.icon(ids[0], icon, placing)),
             NodeData::Spinner(spinning) => {
                 let started = canvas.spinners.get(&id).copied().unwrap_or(painting.now);
-                let element = spinner::element(ids[0], &spinning, started, placing, spot, painting);
+                let element = spinner::element(ids[0], spinning, started, placing, spot, painting);
                 self.spinning |= element.is_some();
                 drawn.extend(element);
             }

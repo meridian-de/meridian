@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+foldhash.workspace = true
 meridian-motion.workspace = true
 thiserror.workspace = true
 
