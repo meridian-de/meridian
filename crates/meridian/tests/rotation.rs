@@ -14,13 +14,17 @@ const INTROSPECTION: &str = r#"<node><interface name="net.hadess.SensorProxy">
 </interface></node>"#;
 
 fn sensors(session: &Session) -> Service {
+    sensors_found(session, true, "normal")
+}
+
+fn sensors_found(session: &Session, found: bool, orientation: &str) -> Service {
     Service::builder(SENSORS)
         .object_with_properties(
             SENSORS_PATH,
             INTROSPECTION,
             &[
-                ("HasAccelerometer", true.to_variant()),
-                ("AccelerometerOrientation", "normal".to_variant()),
+                ("HasAccelerometer", found.to_variant()),
+                ("AccelerometerOrientation", orientation.to_variant()),
             ],
             |_, _| Ok(None),
         )
@@ -64,6 +68,20 @@ fn the_display_turns_with_the_device() {
     wait_until("the display standing again", || {
         size(&session) == (640, 960)
     });
+}
+
+#[test]
+fn an_accelerometer_found_after_the_sensors_came_turns_the_display() {
+    let session = Session::builder().system_bus().start();
+    let sensors = sensors_found(&session, false, "undefined");
+    wait_until("the accelerometer claimed", || {
+        !sensors.calls_to("ClaimAccelerometer").is_empty()
+    });
+    sensors
+        .properties(SENSORS_PATH)
+        .set("HasAccelerometer", true.to_variant());
+    turn(&sensors, "left-up");
+    wait_until("the display standing", || size(&session) == (640, 960));
 }
 
 #[test]

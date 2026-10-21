@@ -188,6 +188,10 @@ fn follow(
     }
 }
 
+/// Claims the accelerometer, telling `sender` its orientation now and as
+/// it changes while the subscription it returns is kept. iio-sensor-proxy
+/// owns its name before it opens its sensors, and tells only those that
+/// claimed one when it has, so it is claimed before it says it has one.
 fn claim(
     bus: &gio::DBusConnection,
     sender: &channel::Sender<Option<Orientation>>,
@@ -207,10 +211,6 @@ fn claim(
         .ok()
         .and_then(|reply| reply.child_value(0).as_variant())
     };
-    if property("HasAccelerometer").is_none_or(|has| has.get() != Some(true)) {
-        debug!("no accelerometer to turn the display with");
-        return None;
-    }
     let claimed = bus.call_sync(
         Some(SENSORS),
         SENSORS_PATH,
