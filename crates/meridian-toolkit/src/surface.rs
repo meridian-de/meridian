@@ -8,6 +8,7 @@ use std::{
     io,
     os::{fd::AsFd, unix::fs::FileExt},
     sync::{Arc, Mutex, PoisonError},
+    time::Instant,
 };
 
 use meridian_canvas::Edit;
@@ -140,7 +141,7 @@ pub(crate) struct Told {
     configure: Option<u32>,
     size: Option<(u32, u32)>,
     closed: bool,
-    pub(crate) input: Vec<Input>,
+    pub(crate) input: Vec<(Input, Instant)>,
     settled: Vec<u32>,
     placed: Option<Bounds>,
     /// Its role's state was set since it last committed.
@@ -244,8 +245,8 @@ pub(crate) trait Showing {
     /// role's state set since it last committed.
     fn pending(&self) -> bool;
     fn take_settled(&self) -> Vec<u32>;
-    fn take_input(&self) -> Vec<Input>;
-    fn put_back(&self, input: Vec<Input>);
+    fn take_input(&self) -> Vec<(Input, Instant)>;
+    fn put_back(&self, input: Vec<(Input, Instant)>);
     fn edit(&self, edits: &[Edit]);
     fn wl_surface(&self) -> &WlSurface;
     fn want_cursor(&self, cursor: Option<Cursor>);
@@ -271,11 +272,11 @@ macro_rules! showing {
                 std::mem::take(&mut self.painted.told().settled)
             }
 
-            fn take_input(&self) -> Vec<Input> {
+            fn take_input(&self) -> Vec<(Input, Instant)> {
                 std::mem::take(&mut self.painted.told().input)
             }
 
-            fn put_back(&self, mut input: Vec<Input>) {
+            fn put_back(&self, mut input: Vec<(Input, Instant)>) {
                 let mut told = self.painted.told();
                 input.append(&mut told.input);
                 told.input = input;
@@ -666,11 +667,11 @@ impl Showing for IconSurface {
         std::mem::take(&mut self.painted.told().settled)
     }
 
-    fn take_input(&self) -> Vec<Input> {
+    fn take_input(&self) -> Vec<(Input, Instant)> {
         Vec::new()
     }
 
-    fn put_back(&self, _: Vec<Input>) {}
+    fn put_back(&self, _: Vec<(Input, Instant)>) {}
 
     fn edit(&self, edits: &[Edit]) {
         self.painted.edit(edits, |_| {});
@@ -832,11 +833,11 @@ impl Showing for CopySurface {
         std::mem::take(&mut self.painted.told().settled)
     }
 
-    fn take_input(&self) -> Vec<Input> {
+    fn take_input(&self) -> Vec<(Input, Instant)> {
         Vec::new()
     }
 
-    fn put_back(&self, _: Vec<Input>) {}
+    fn put_back(&self, _: Vec<(Input, Instant)>) {}
 
     fn edit(&self, edits: &[Edit]) {
         self.painted.edit(edits, |_| {});

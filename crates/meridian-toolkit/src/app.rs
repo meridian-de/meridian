@@ -1641,7 +1641,7 @@ impl Drawn {
             }
         }
         let mut inputs = surface.take_input().into_iter();
-        while let Some(input) = inputs.next() {
+        while let Some((input, at)) = inputs.next() {
             let telling = heard.told.len();
             // A press beside a menu open from the surface closes it, and
             // does nothing else.
@@ -1672,7 +1672,7 @@ impl Drawn {
                 let mut lifts = Vec::new();
                 if let Some(long) = self
                     .fingers
-                    .take(root, &input, heard.now, heard.told, &mut lifts)
+                    .take(root, &input, at, heard.now, heard.told, &mut lifts)
                 {
                     heard.wakes.push(long);
                 }

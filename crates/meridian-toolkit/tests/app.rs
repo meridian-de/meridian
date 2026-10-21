@@ -5,7 +5,8 @@ use std::{
 };
 
 use meridian_testing::{
-    ContentPurpose, Copier, Fake, InputMethod, KeyAction, Keys, Paster, Session, wait_until,
+    ContentPurpose, Copier, Fake, InputMethod, KeyAction, Keys, Paster, Session, TouchAction,
+    wait_until,
 };
 use meridian_toolkit::{
     Align, Anchor, App, Axis, BoxShadow, Carried, Component, Display, Drag, DragPhase, Image,
@@ -249,6 +250,72 @@ fn rows_scroll_by_the_wheel_and_fingers() {
                 shows(3, [0xFF, 0, 0]) && shows(20, [0, 0, 0xFF])
             });
             assert_eq!(app.with(|rows| rows.pressed), Some(1));
+        })
+        .unwrap();
+}
+
+struct Shades;
+
+impl Component for Shades {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+        vec![layer(
+            "shades",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                size: (100, 100),
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            scroll(
+                meridian_toolkit::Axis::Down,
+                lazy_grid(1, 100, (100.0, 20.0), |at| {
+                    empty().fill([at as f32 / 99.0, 0.0, 0.0, 1.0])
+                }),
+            ),
+        )]
+    }
+}
+
+#[test]
+fn rows_flung_glide_on_as_fast_as_the_finger_went_however_late_it_is_read() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let _app = App::new(&display, |_| Shades);
+            let top = || {
+                let red = compositor.screenshot().pixel(50, 3)[0];
+                (f32::from(red) * 99.0 / 255.0).round() as u32
+            };
+            run_until("the first row", || top() == 0);
+
+            // The finger takes the rows 10 pixels down and moves them 40
+            // more in 40 milliseconds, all read at once after it lifts:
+            // 1000 pixels a second, which glide on 250 more. Left where
+            // the finger lifted, the third row would be at the top.
+            compositor.touch(TouchAction::Down {
+                finger: 0,
+                x: 50.0,
+                y: 90.0,
+            });
+            for step in 1..=5 {
+                std::thread::sleep(Duration::from_millis(10));
+                compositor.touch(TouchAction::Move {
+                    finger: 0,
+                    x: 50.0,
+                    y: f64::from(90 - 10 * step),
+                });
+            }
+            compositor.touch(TouchAction::Up { finger: 0 });
+            run_until("flung on", || top() >= 10);
         })
         .unwrap();
 }

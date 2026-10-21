@@ -23,7 +23,7 @@ meridian-motion.workspace = true
 meridian-style = { workspace = true, features = ["gio"] }
 meridian-text.workspace = true
 png.workspace = true
-rustix = { workspace = true, features = ["event", "fs", "pipe"] }
+rustix = { workspace = true, features = ["event", "fs", "pipe", "time"] }
 thiserror.workspace = true
 tracing.workspace = true
 wayland-client.workspace = true

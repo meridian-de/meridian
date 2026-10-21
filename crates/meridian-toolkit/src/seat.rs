@@ -6,9 +6,10 @@ use std::{
     collections::HashMap,
     os::{fd::OwnedFd, unix::fs::FileExt},
     sync::{Mutex, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
+use rustix::time::{ClockId, clock_gettime};
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum,
     protocol::{
@@ -88,13 +89,32 @@ pub(crate) enum Input {
 }
 
 pub(crate) fn queue(heard: &mut Heard, surface: &WlSurface, input: Input) {
+    queue_at(heard, surface, input, Instant::now());
+}
+
+fn queue_at(heard: &mut Heard, surface: &WlSurface, input: Input, at: Instant) {
     if let Some(told) = surface.data::<Shared>() {
         told.lock()
             .unwrap_or_else(PoisonError::into_inner)
             .input
-            .push(input);
+            .push((input, at));
         heard.changed = true;
     }
+}
+
+/// When an event the compositor stamped `time` happened: milliseconds of
+/// the monotonic clock, as compositors keep them. Events are only timed
+/// against each other, so a compositor on another clock still has them
+/// the right time apart.
+fn happened(time: u32) -> Instant {
+    let read = Instant::now();
+    let now = clock_gettime(ClockId::Monotonic);
+    let millis = now.tv_sec.cast_unsigned() * 1000 + now.tv_nsec.cast_unsigned() / 1_000_000;
+    let whole = (millis as u32).wrapping_sub(time);
+    // From the start of the millisecond it was stamped in.
+    let ago = Duration::from_millis(whole.into())
+        + Duration::from_nanos(now.tv_nsec.cast_unsigned() % 1_000_000);
+    read.checked_sub(ago).unwrap_or(read)
 }
 
 #[derive(Debug, Default)]
@@ -199,6 +219,7 @@ pub(crate) struct Pointing {
     scrolled: (f32, f32),
     notched: (i32, i32),
     stopped: bool,
+    time: Option<u32>,
     shape: Option<WpCursorShapeDeviceV1>,
     entered: u32,
     shown: Option<Cursor>,
@@ -236,6 +257,7 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
         _: &QueueHandle<Self>,
     ) {
         let mut pointing = pointing.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut at = None;
         let input = match event {
             wl_pointer::Event::Enter {
                 serial,
@@ -250,10 +272,11 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                 moved(&pointing)
             }
             wl_pointer::Event::Motion {
+                time,
                 surface_x,
                 surface_y,
-                ..
             } => {
+                at = Some(happened(time));
                 pointing.at = (surface_x as f32, surface_y as f32);
                 moved(&pointing)
             }
@@ -263,10 +286,11 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                 return;
             }
             wl_pointer::Event::Axis {
+                time,
                 axis: WEnum::Value(axis),
                 value,
-                ..
             } => {
+                pointing.time = Some(time);
                 match axis {
                     wl_pointer::Axis::HorizontalScroll => pointing.scrolled.0 += value as f32,
                     wl_pointer::Axis::VerticalScroll => pointing.scrolled.1 += value as f32,
@@ -276,6 +300,7 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                 if pointer.version() >= 5 {
                     return;
                 }
+                at = pointing.time.take().map(happened);
                 match pointing.take_scroll() {
                     Some(input) => input,
                     None => return,
@@ -292,7 +317,8 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                 }
                 return;
             }
-            wl_pointer::Event::AxisStop { .. } => {
+            wl_pointer::Event::AxisStop { time, .. } => {
+                pointing.time = Some(time);
                 pointing.stopped = true;
                 return;
             }
@@ -302,10 +328,11 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
             }
             wl_pointer::Event::Button {
                 serial,
+                time,
                 button,
                 state: WEnum::Value(state),
-                ..
             } => {
+                at = Some(happened(time));
                 if state == ButtonState::Pressed
                     && let Some(seat) = &pointing.seat
                 {
@@ -319,7 +346,7 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
             _ => return,
         };
         if let Some(surface) = &pointing.over {
-            queue(heard, surface, input);
+            queue_at(heard, surface, input, at.unwrap_or_else(Instant::now));
         }
     }
 }
@@ -392,12 +419,13 @@ fn pressed(button: u32, state: ButtonState, (x, y): (f32, f32)) -> Option<Input>
 fn framed(heard: &mut Heard, pointing: &mut Pointing) {
     let scrolled = pointing.take_scroll();
     let stopped = std::mem::take(&mut pointing.stopped);
+    let at = pointing.time.take().map_or_else(Instant::now, happened);
     if let Some(surface) = &pointing.over {
         for input in scrolled
             .into_iter()
             .chain(stopped.then_some(Input::ScrollEnded))
         {
-            queue(heard, surface, input);
+            queue_at(heard, surface, input, at);
         }
     }
 }
@@ -430,29 +458,29 @@ impl Dispatch<WlTouch, Mutex<Touching>> for Heard {
         match event {
             wl_touch::Event::Down {
                 serial,
+                time,
                 surface,
                 id,
                 x,
                 y,
-                ..
             } => {
                 heard.pressed = Some((seat.clone(), serial));
                 let by = Finger::Touch(id);
                 let (x, y) = (x as f32, y as f32);
-                queue(heard, &surface, Input::Down { by, x, y });
+                queue_at(heard, &surface, Input::Down { by, x, y }, happened(time));
                 surfaces.insert(id, surface);
             }
-            wl_touch::Event::Motion { id, x, y, .. } => {
+            wl_touch::Event::Motion { time, id, x, y } => {
                 if let Some(surface) = surfaces.get(&id) {
                     let by = Finger::Touch(id);
                     let (x, y) = (x as f32, y as f32);
-                    queue(heard, surface, Input::Moved { by, x, y });
+                    queue_at(heard, surface, Input::Moved { by, x, y }, happened(time));
                 }
             }
-            wl_touch::Event::Up { id, .. } => {
+            wl_touch::Event::Up { time, id, .. } => {
                 if let Some(surface) = surfaces.remove(&id) {
                     let by = Finger::Touch(id);
-                    queue(heard, &surface, Input::Up { by });
+                    queue_at(heard, &surface, Input::Up { by }, happened(time));
                 }
             }
             wl_touch::Event::Cancel => {

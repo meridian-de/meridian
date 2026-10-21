@@ -126,11 +126,12 @@ impl Fingers {
         &mut self,
         root: &mut Node<M>,
         input: &Input,
+        at: Instant,
         now: Instant,
         told: &mut Vec<M>,
         lifts: &mut Vec<Lift<M>>,
     ) -> Option<Instant> {
-        let long = self.respond(root, input, now, told, lifts);
+        let long = self.respond(root, input, at, now, told, lifts);
         long.into_iter().chain(self.rest(root, input, now)).min()
     }
 
@@ -176,6 +177,7 @@ impl Fingers {
         &mut self,
         root: &mut Node<M>,
         input: &Input,
+        at: Instant,
         now: Instant,
         told: &mut Vec<M>,
         lifts: &mut Vec<Lift<M>>,
@@ -188,7 +190,7 @@ impl Fingers {
                 }
                 for press in self.presses.iter_mut().filter(|press| press.by == by) {
                     press.at = (x, y);
-                    match moved(root, press, now, told) {
+                    match moved(root, press, at, now, told) {
                         Some(Away::Lift(lift)) => lifts.push(lift),
                         Some(Away::Window) => self.asks.push(WindowAsk::Move),
                         None => {}
@@ -203,9 +205,9 @@ impl Fingers {
                 self.pointer = None;
                 self.notched = (0.0, 0.0);
                 pointed(root, Frame::SURFACE, None, told);
-                self.let_go_of_pages(root, now);
+                self.let_go_of_pages(root, at, now);
             }
-            Input::ScrollEnded => self.let_go_of_pages(root, now),
+            Input::ScrollEnded => self.let_go_of_pages(root, at, now),
             Input::Down { by, x, y } => {
                 if by == Finger::Pointer {
                     self.pointer = Some((x, y));
@@ -247,13 +249,13 @@ impl Fingers {
                 return long;
             }
             Input::Up { by } => {
-                if let Some(at) = self.presses.iter().position(|press| press.by == by) {
-                    let press = self.presses.remove(at);
+                if let Some(index) = self.presses.iter().position(|press| press.by == by) {
+                    let press = self.presses.remove(index);
                     if let Held::Lifted(turned_down) = &press.held {
                         turned_down.set(true);
                     }
                     self.ask_of_window(root, &press, now);
-                    ended(root, &press, false, now, told);
+                    ended(root, &press, false, at, now, told);
                 }
             }
             Input::Cancelled => {
@@ -262,11 +264,11 @@ impl Fingers {
                     .partition(|press| press.by != Finger::Pointer);
                 self.presses = kept;
                 for press in cancelled {
-                    ended(root, &press, true, now, told);
+                    ended(root, &press, true, at, now, told);
                 }
             }
             Input::Scroll { dx, dy, notches } => {
-                self.scroll(root, (dx, dy), notches, now, told);
+                self.scroll(root, (dx, dy), notches, at, now, told);
             }
             // The focus takes the keyboard, what input methods compose and
             // what is pasted; the views taking it, what is carried.
@@ -367,6 +369,7 @@ impl Fingers {
         root: &mut Node<M>,
         (dx, dy): (f32, f32),
         notches: bool,
+        at: Instant,
         now: Instant,
         told: &mut Vec<M>,
     ) {
@@ -390,15 +393,15 @@ impl Fingers {
         }
         if let Some((id, offset)) = wheel(root, pointer, (dx, dy), notches, now) {
             let (_, recent) = self.wheeled.get_or_insert_with(|| (id, Vec::new()));
-            recent.retain(|(when, _)| now.saturating_duration_since(*when) <= RECENT);
+            recent.retain(|(when, _)| at.saturating_duration_since(*when) <= RECENT);
             // As a finger moving the other way.
-            recent.push((now, -offset));
+            recent.push((at, -offset));
         }
     }
 
-    fn let_go_of_pages<M>(&mut self, root: &mut Node<M>, now: Instant) {
+    fn let_go_of_pages<M>(&mut self, root: &mut Node<M>, at: Instant, now: Instant) {
         if let Some((id, recent)) = self.wheeled.take() {
-            rest(root, id, speed(&recent, now), now);
+            rest(root, id, speed(&recent, at), now);
         }
     }
 
@@ -889,6 +892,7 @@ fn dragged<M>(node: &Node<M>, press: &Press, phase: DragPhase, told: &mut Vec<M>
 fn moved<M>(
     root: &mut Node<M>,
     press: &mut Press,
+    at: Instant,
     now: Instant,
     told: &mut Vec<M>,
 ) -> Option<Away<M>> {
@@ -904,11 +908,11 @@ fn moved<M>(
         recent,
     } = &mut press.held
     {
-        let at = along(*axis, press.at);
-        recent.retain(|(when, _)| now.saturating_duration_since(*when) <= RECENT);
-        recent.push((now, at));
+        let along = along(*axis, press.at);
+        recent.retain(|(when, _)| at.saturating_duration_since(*when) <= RECENT);
+        recent.push((at, along));
         if let Some(scrolled) = scrolled(root, *scroll) {
-            scrolled.offset = (*offset - (at - *took)).clamp(0.0, scrolled.most);
+            scrolled.offset = (*offset - (along - *took)).clamp(0.0, scrolled.most);
         }
         return None;
     }
@@ -992,7 +996,7 @@ fn moved<M>(
                 axis,
                 took,
                 offset,
-                recent: vec![(now, took)],
+                recent: vec![(at, took)],
             };
         }
     }
@@ -1058,11 +1062,12 @@ fn ended<M: Clone>(
     root: &mut Node<M>,
     press: &Press,
     cancelled: bool,
+    at: Instant,
     now: Instant,
     told: &mut Vec<M>,
 ) {
     if let Held::Scroll { scroll, recent, .. } = &press.held {
-        let speed = if cancelled { 0.0 } else { speed(recent, now) };
+        let speed = if cancelled { 0.0 } else { speed(recent, at) };
         if scrolled(root, *scroll).is_some_and(|scrolled| scrolled.paged.is_some()) {
             rest(root, *scroll, speed, now);
         } else if speed != 0.0 {
@@ -1245,8 +1250,14 @@ mod tests {
 
         fn lifting(&mut self, input: &Input) -> (Vec<Told>, Vec<String>) {
             let (mut told, mut lifts) = (Vec::new(), Vec::new());
-            self.fingers
-                .take(&mut self.root, input, self.now, &mut told, &mut lifts);
+            self.fingers.take(
+                &mut self.root,
+                input,
+                self.now,
+                self.now,
+                &mut told,
+                &mut lifts,
+            );
             let texts = lifts.into_iter().filter_map(|lift| match lift.carried {
                 crate::view::Dropped::Text(text) => Some(text),
                 crate::view::Dropped::Files(_) => None,
@@ -1599,6 +1610,7 @@ mod tests {
                 &mut surface.root,
                 &down(10.0, 10.0),
                 surface.now,
+                surface.now,
                 &mut told,
                 &mut Vec::new(),
             )
@@ -1947,6 +1959,7 @@ mod tests {
                     x: 80.0,
                     y: 50.0,
                 },
+                surface.now,
                 surface.now,
                 &mut told,
                 &mut lifts,
