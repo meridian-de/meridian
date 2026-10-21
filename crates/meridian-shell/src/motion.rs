@@ -3,9 +3,7 @@
 //! is at speed 1.
 
 use adw::prelude::*;
-pub use meridian_motion::{
-    Fade, Spring, Sprung, add_timed_style, lingers, reduced, speed, travelling,
-};
+pub use meridian_motion::{Spring, Sprung, add_timed_style, lingers, reduced, speed, travelling};
 
 /// A schema's settings, or none when it is not installed.
 pub fn settings_if_installed(id: &str) -> Option<gio::Settings> {
@@ -44,60 +42,11 @@ pub fn at_speed(msec: u32) -> u32 {
     (f64::from(msec) / speed().max(0.01)).round() as u32
 }
 
-/// How the shell's cards come and go: there at once, the card, with its
-/// glass and shadow and what is on it, fades out as one. One value from 0,
-/// gone, to 1, shown; turning back half way goes back the way it came.
-pub struct Unfold {
-    shown: Sprung,
-}
-
-impl Unfold {
-    pub fn new(plate: &impl IsA<gtk::Widget>, content: &impl IsA<gtk::Widget>) -> Self {
-        let (card, content) = (
-            plate.clone().upcast::<gtk::Widget>(),
-            content.clone().upcast::<gtk::Widget>(),
-        );
-        Self {
-            shown: Sprung::new(plate, 1.0, move |shown| pose(&card, &content, shown)),
-        }
-    }
-
-    /// Puts it at once where it is before it comes, or once it has.
-    pub fn set(&self, shown: bool) {
-        self.shown.set(if shown { 1.0 } else { 0.0 });
-    }
-
-    /// Comes in, or goes, from where it is, then runs `done`.
-    pub fn to(&self, shown: bool, done: impl FnOnce() + 'static) {
-        self.on(shown, Spring::SWIFT, done);
-    }
-
-    fn on(&self, shown: bool, spring: Spring, done: impl FnOnce() + 'static) {
-        self.shown.to(if shown { 1.0 } else { 0.0 }, spring, done);
-    }
-
-    /// Stops where it is.
-    pub fn stop(&self) {
-        self.shown.stop();
-    }
-}
-
-fn pose(plate: &gtk::Widget, content: &gtk::Widget, shown: f64) {
-    let shown = shown.clamp(0.0, 1.0);
-    // Asked for less motion, the card is there or not, where it comes to
-    // rest, and only what is on it fades: its glass is not faded into.
-    let (plate_in, content_in) = if reduced() {
-        (f64::from(u8::from(shown > 0.0)), shown)
-    } else {
-        (shown, 1.0)
-    };
-    plate.set_opacity(plate_in);
-    content.set_opacity(content_in);
-}
-
 #[cfg(test)]
 mod tests {
     use std::{cell::Cell, rc::Rc, time::Duration};
+
+    use meridian_motion::Fade;
 
     use super::*;
     use crate::probe::{in_session, show, spin, spin_until};
@@ -121,56 +70,6 @@ mod tests {
         });
     }
 
-    fn card() -> (gtk::Box, gtk::Box, Unfold) {
-        let (plate, content) = (
-            gtk::Box::new(gtk::Orientation::Vertical, 0),
-            gtk::Box::new(gtk::Orientation::Vertical, 0),
-        );
-        plate.append(&content);
-        let unfold = Unfold::new(&plate, &content);
-        (plate, content, unfold)
-    }
-
-    #[test]
-    fn a_fold_is_done_when_it_ends_and_not_when_turned_back() {
-        in_session(|| {
-            let (plate, _content, unfold) = card();
-            let _window = show(&plate);
-            let done = Rc::new(Cell::new(0));
-            let counted = || {
-                let done = Rc::clone(&done);
-                move || done.set(done.get() + 1)
-            };
-            unfold.on(false, Spring::new(60.0), counted());
-            spin(Duration::from_millis(100));
-            assert_eq!(done.get(), 0, "still folding");
-            let back = Rc::new(Cell::new(false));
-            let turned = Rc::clone(&back);
-            unfold.on(true, Spring::QUICK, move || turned.set(true));
-            spin_until("it back in", || back.get());
-            assert_eq!(done.get(), 0, "turned back before it ended");
-            unfold.to(false, counted());
-            spin_until("it folded", || done.get() == 1);
-            assert!(plate.opacity() <= 0.0);
-        });
-    }
-
-    #[test]
-    fn a_fold_is_done_at_once_without_animations() {
-        in_session(|| {
-            let (plate, _content, unfold) = card();
-            let _window = show(&plate);
-            let done = Rc::new(Cell::new(false));
-            gtk::Settings::default()
-                .unwrap()
-                .set_gtk_enable_animations(false);
-            let folded = Rc::clone(&done);
-            unfold.to(false, move || folded.set(true));
-            assert!(done.get());
-            assert!(plate.opacity() <= 0.0);
-        });
-    }
-
     fn ask_for_less_motion(reduced: bool) {
         gtk::Settings::default()
             .expect("settings")
@@ -179,26 +78,6 @@ mod tests {
             } else {
                 gtk::ReducedMotion::NoPreference
             });
-    }
-
-    fn unfolding() -> f64 {
-        let (plate, _content, unfold) = card();
-        let _window = show(&plate);
-        unfold.set(false);
-        unfold.on(true, Spring::new(30.0), || ());
-        spin_until("the card coming in", || plate.opacity() > 0.0);
-        plate.opacity()
-    }
-
-    #[test]
-    fn a_card_unfolding_fades_in_unless_less_motion_is_asked_for() {
-        in_session(|| {
-            let shows = unfolding();
-            assert!(shows < 1.0, "showing {shows}");
-            ask_for_less_motion(true);
-            let shows = unfolding();
-            assert!((shows - 1.0).abs() < 1e-9, "showing {shows}");
-        });
     }
 
     #[test]

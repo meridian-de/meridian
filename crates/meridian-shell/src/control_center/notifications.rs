@@ -1247,7 +1247,7 @@ fn text_of(notification: &Notification, markup: &str) -> (gtk::Box, gtk::Label) 
         .xalign(0.0)
         .hexpand(true)
         .build();
-    super::parts::shorten(&app);
+    shorten(&app);
     top.append(&app);
     let when = gtk::Label::builder()
         .label(ago(notification.time))
@@ -1269,10 +1269,17 @@ fn text_of(notification: &Notification, markup: &str) -> (gtk::Box, gtk::Label) 
         label.set_xalign(0.0);
         label.set_wrap(true);
         label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-        super::parts::shorten(label);
+        shorten(label);
         text.append(label);
     }
     (text, body)
+}
+
+/// A label asks for no more than a character, so a long name is cut short
+/// instead of widening the banner.
+fn shorten(label: &gtk::Label) {
+    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    label.set_max_width_chars(1);
 }
 
 fn action_button(label: &str) -> gtk::Button {

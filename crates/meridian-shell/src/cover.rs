@@ -1,49 +1,19 @@
-//! Covers of what plays, read from where a player says off the main loop,
-//! the last few kept for every place that shows them; and the color a
-//! cover has most of, found on the GPU. For Meridian's toolkit, which reads
-//! pictures from files, a cover from afar is fetched into a file first.
+//! Covers of what plays, as files the toolkit reads pictures from: one
+//! from afar is fetched into a file off the main loop, the last few kept;
+//! and the color a cover has most of.
 
 use std::{
-    cell::RefCell,
-    collections::VecDeque,
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
 };
 
-use gtk::{gdk, graphene, gsk, prelude::*};
+use gtk::prelude::*;
 use meridian_toolkit::style::Color;
 
 /// What shows where there is no cover.
 pub const NO_COVER: &str = "audio-x-generic-symbolic";
 const KEPT: usize = 8;
 const SAMPLED: u32 = 6;
-
-thread_local! {
-    static COVERS: RefCell<VecDeque<(String, gdk::Texture)>> = RefCell::default();
-}
-
-/// The cover at `url`, a URI; none when it cannot be read.
-pub async fn read(url: &str) -> Option<gdk::Texture> {
-    if url.is_empty() {
-        return None;
-    }
-    if let Some(texture) = kept(url) {
-        return Some(texture);
-    }
-    let (bytes, _) = gio::File::for_uri(url).load_bytes_future().await.ok()?;
-    let texture = gio::spawn_blocking(move || gdk::Texture::from_bytes(&bytes).ok())
-        .await
-        .ok()
-        .flatten()?;
-    COVERS.with_borrow_mut(|covers| {
-        covers.retain(|(kept, _)| kept != url);
-        if covers.len() == KEPT {
-            covers.pop_front();
-        }
-        covers.push_back((url.to_owned(), texture.clone()));
-    });
-    Some(texture)
-}
 
 /// The cover at `url`, a URI, as a file: its own where it is one, else
 /// fetched into the session's runtime directory, the last few kept there;
@@ -89,50 +59,6 @@ fn forget_older(fetched: &std::path::Path) -> std::io::Result<()> {
         std::fs::remove_file(older)?;
     }
     Ok(())
-}
-
-/// The cover at `url`, when it was read already.
-pub fn kept(url: &str) -> Option<gdk::Texture> {
-    COVERS.with_borrow(|covers| {
-        covers
-            .iter()
-            .find(|(kept, _)| kept == url)
-            .map(|(_, texture)| texture.clone())
-    })
-}
-
-/// Shows `texture` in `image`, `size` pixels across, or the icon for no
-/// cover, `blank` pixels across.
-pub fn show(image: &gtk::Image, texture: Option<&gdk::Texture>, size: i32, blank: i32) {
-    if let Some(texture) = texture {
-        image.set_paintable(Some(texture));
-        image.set_pixel_size(size);
-    } else {
-        image.set_icon_name(Some(NO_COVER));
-        image.set_pixel_size(blank);
-    }
-}
-
-/// The color `texture` has most of, its brightest and most colored
-/// pixels counting most, drawn small by the renderer of `widget`.
-pub fn color(texture: &gdk::Texture, widget: &impl IsA<gtk::Widget>) -> Option<gdk::RGBA> {
-    let renderer = widget.native()?.renderer()?;
-    let size = SAMPLED as f32;
-    let node = gsk::TextureScaleNode::new(
-        texture,
-        &graphene::Rect::new(0.0, 0.0, size, size),
-        gsk::ScalingFilter::Trilinear,
-    );
-    let small = renderer.render_texture(&node, Some(&graphene::Rect::new(0.0, 0.0, size, size)));
-    let mut downloader = gdk::TextureDownloader::new(&small);
-    downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
-    let (bytes, stride) = downloader.download_bytes();
-    let pixels = bytes
-        .chunks(stride)
-        .take(SAMPLED as usize)
-        .flat_map(|row| row.chunks_exact(4).take(SAMPLED as usize))
-        .map(|pixel| [pixel[0], pixel[1], pixel[2]].map(|channel| f32::from(channel) / 255.0));
-    most(pixels).map(|[red, green, blue]| gdk::RGBA::new(red, green, blue, 1.0))
 }
 
 /// The color the picture in the file at `path` has most of, as
@@ -189,11 +115,6 @@ fn most(pixels: impl Iterator<Item = [f32; 3]>) -> Option<[f32; 3]> {
         weights += weight;
     }
     (weights > 0.0).then(|| sum.map(|channel| channel / weights))
-}
-
-/// Whether text reads better on `color` dark than light.
-pub fn is_light(color: &gdk::RGBA) -> bool {
-    reads_dark([color.red(), color.green(), color.blue(), color.alpha()])
 }
 
 /// Whether text reads better on `color`, sRGB, dark than light.

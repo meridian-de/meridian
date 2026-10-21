@@ -1,15 +1,9 @@
-//! The System Monitor applet, on the panel and in the dock: the readings its
+//! The System Monitor applet, on the bar and in the dock: the readings its
 //! settings switch on, as numbers or small graphs, and a card with a graph
 //! of every reading there is.
 
-use std::{
-    cell::{Cell, RefCell},
-    collections::VecDeque,
-    fmt::Write,
-    rc::Rc,
-};
+use std::{collections::VecDeque, fmt::Write};
 
-use adw::prelude::*;
 use glib::Variant;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
@@ -18,16 +12,11 @@ use meridian_toolkit::{
 };
 
 use crate::{
-    Shell,
-    graph::{self, Graph},
-    menu::{self, Opens},
-    monitor::{self, Following, HISTORY, Monitor, Resource, Sample},
-    painted::Painted,
+    graph,
+    monitor::{self, HISTORY, Resource, Sample},
 };
 
-const STYLE: &str = include_str!("system_monitor.css");
-const SMALL_GRAPH: (i32, i32) = (32, 14);
-const CARD_GRAPH: (i32, i32) = (170, 40);
+const SMALL_GRAPH: (f32, f32) = (32.0, 14.0);
 const READOUT_ICON: f32 = 16.0;
 const READOUT_SPACING: f32 = 10.0;
 const READOUT_PART_SPACING: f32 = 4.0;
@@ -57,10 +46,6 @@ const TILE_BESIDE: f32 = 0.08;
 const TILE_ABOVE: f32 = 0.12;
 const TILE_SPACING: f32 = 2.0;
 const TILE_ROUNDING: f32 = 0.22;
-
-pub fn load_style() {
-    crate::motion::add_timed_style(STYLE);
-}
 
 /// What one System Monitor shows, as its settings say.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,109 +108,6 @@ fn series(resource: Resource, history: &std::collections::VecDeque<Sample>) -> (
     (values, resource.ceiling(history.iter()))
 }
 
-struct Part {
-    resource: Resource,
-    widget: gtk::Box,
-    value: gtk::Label,
-    graph: Option<Graph>,
-}
-
-/// The readings switched on, in a row: each a number, or a small graph.
-pub struct Readout {
-    pub widget: gtk::Box,
-    icon: gtk::Image,
-    parts: RefCell<Vec<Part>>,
-    choice: RefCell<Option<Choice>>,
-}
-
-impl Readout {
-    pub fn new() -> Self {
-        let widget = gtk::Box::builder()
-            .spacing(10)
-            .css_classes(["monitor-readout"])
-            .build();
-        let icon = gtk::Image::from_icon_name("system-monitor-symbolic");
-        widget.append(&icon);
-        Self {
-            widget,
-            icon,
-            parts: RefCell::default(),
-            choice: RefCell::default(),
-        }
-    }
-
-    pub fn show(&self, choice: &Choice, history: &std::collections::VecDeque<Sample>) {
-        if self.choice.borrow().as_ref() != Some(choice) {
-            self.build(choice);
-        }
-        let latest = history.back();
-        let mut any = false;
-        for part in self.parts.borrow().iter() {
-            let reading = latest.filter(|sample| part.resource.value(sample).is_some());
-            part.widget.set_visible(reading.is_some());
-            let Some(sample) = reading else {
-                continue;
-            };
-            any = true;
-            match &part.graph {
-                Some(graph) => {
-                    let (values, ceiling) = series(part.resource, history);
-                    graph.show(values, ceiling, HISTORY);
-                    part.widget
-                        .set_tooltip_text(part.resource.text(sample).as_deref());
-                }
-                None => part.value.set_text(&panel_text(part.resource, sample)),
-            }
-        }
-        self.icon.set_visible(!any);
-    }
-
-    fn build(&self, choice: &Choice) {
-        for part in self.parts.take() {
-            self.widget.remove(&part.widget);
-        }
-        let parts = choice
-            .resources
-            .iter()
-            .map(|resource| {
-                let widget = gtk::Box::builder()
-                    .spacing(4)
-                    .css_classes(["monitor-part", resource.key()])
-                    .visible(false)
-                    .build();
-                if let Some(name) = short_name(*resource).filter(|_| choice.labels) {
-                    widget.append(
-                        &gtk::Label::builder()
-                            .label(name)
-                            .css_classes(["monitor-name"])
-                            .build(),
-                    );
-                }
-                let value = gtk::Label::builder().css_classes(["monitor-value"]).build();
-                let graph = choice.graphs.then(|| {
-                    let graph = Graph::new(&[resource.key()]);
-                    graph.widget.set_size_request(SMALL_GRAPH.0, SMALL_GRAPH.1);
-                    graph.widget.set_valign(gtk::Align::Center);
-                    graph
-                });
-                match &graph {
-                    Some(graph) => widget.append(&graph.widget),
-                    None => widget.append(&value),
-                }
-                self.widget.append(&widget);
-                Part {
-                    resource: *resource,
-                    widget,
-                    value,
-                    graph,
-                }
-            })
-            .collect();
-        self.parts.replace(parts);
-        self.choice.replace(Some(choice.clone()));
-    }
-}
-
 fn panel_text(resource: Resource, sample: &Sample) -> String {
     match (resource, sample.received, sample.sent) {
         (Resource::Network, Some(down), Some(up)) => {
@@ -283,277 +165,6 @@ fn detail(resource: Resource, sample: &Sample) -> String {
     }
 }
 
-struct Section {
-    resource: Resource,
-    widget: gtk::Box,
-    value: gtk::Label,
-    detail: gtk::Label,
-    graph: Graph,
-}
-
-/// Every reading there is, each with its graph, and the cores.
-pub struct Card {
-    pub content: gtk::Box,
-    monitor: Rc<Monitor>,
-    grid: gtk::Grid,
-    sections: Vec<Section>,
-    laid_out: RefCell<Vec<Resource>>,
-    cores: Painted,
-    shares: Rc<RefCell<Vec<f64>>>,
-    open: Cell<bool>,
-}
-
-impl Card {
-    pub fn new(monitor: &Rc<Monitor>) -> Rc<Self> {
-        let content = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(14)
-            .css_classes(["applet-card-content", "monitor-card"])
-            .build();
-        let shares: Rc<RefCell<Vec<f64>>> = Rc::default();
-        let drawn = Rc::clone(&shares);
-        let cores = Painted::new(move |widget, snapshot, width, height| {
-            draw_cores(&drawn.borrow(), &widget.color(), snapshot, width, height);
-        });
-        cores.add_css_class("monitor-cores");
-        cores.add_css_class(Resource::Cpu.key());
-        cores.set_size_request(-1, 14);
-        let grid = gtk::Grid::builder()
-            .column_spacing(18)
-            .row_spacing(16)
-            .column_homogeneous(true)
-            .build();
-        content.append(&grid);
-        let sections = ON_CARD
-            .into_iter()
-            .map(|resource| {
-                let widget = gtk::Box::builder()
-                    .orientation(gtk::Orientation::Vertical)
-                    .spacing(4)
-                    .visible(false)
-                    .build();
-                let heading = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                heading.append(
-                    &gtk::Label::builder()
-                        .label(resource.name())
-                        .xalign(0.0)
-                        .hexpand(true)
-                        .ellipsize(gtk::pango::EllipsizeMode::End)
-                        .css_classes(["monitor-heading"])
-                        .build(),
-                );
-                let value = gtk::Label::builder()
-                    .css_classes(["monitor-value", "monitor-heading"])
-                    .build();
-                heading.append(&value);
-                widget.append(&heading);
-                let detail = gtk::Label::builder()
-                    .xalign(0.0)
-                    .ellipsize(gtk::pango::EllipsizeMode::End)
-                    .css_classes(["monitor-detail"])
-                    .build();
-                widget.append(&detail);
-                let graph = Graph::new(&[resource.key()]);
-                graph.widget.set_size_request(CARD_GRAPH.0, CARD_GRAPH.1);
-                widget.append(&graph.widget);
-                if resource == Resource::Cpu {
-                    widget.append(&cores);
-                }
-                Section {
-                    resource,
-                    widget,
-                    value,
-                    detail,
-                    graph,
-                }
-            })
-            .collect();
-        Rc::new(Self {
-            content,
-            monitor: Rc::clone(monitor),
-            grid,
-            sections,
-            laid_out: RefCell::default(),
-            cores,
-            shares,
-            open: Cell::new(false),
-        })
-    }
-
-    pub fn opened(&self) {
-        self.open.set(true);
-        self.show();
-    }
-
-    pub fn closed(&self) {
-        self.open.set(false);
-    }
-
-    /// Shows the latest readings, while it is open.
-    pub fn show(&self) {
-        if !self.open.get() {
-            return;
-        }
-        let history = self.monitor.history();
-        let Some(latest) = history.back() else {
-            return;
-        };
-        self.lay_out(latest);
-        for section in &self.sections {
-            let Some(text) = section.resource.text(latest) else {
-                continue;
-            };
-            section.value.set_text(&text);
-            let detail = detail(section.resource, latest);
-            section.detail.set_text(&detail);
-            let (values, ceiling) = series(section.resource, &history);
-            section.graph.show(values, ceiling, HISTORY);
-        }
-        self.shares.replace(latest.cores.clone());
-        self.cores.set_visible(latest.cores.len() > 1);
-        self.cores.queue_draw();
-    }
-
-    fn lay_out(&self, latest: &Sample) {
-        let there: Vec<Resource> = ON_CARD
-            .into_iter()
-            .filter(|resource| resource.value(latest).is_some())
-            .collect();
-        if *self.laid_out.borrow() == there {
-            return;
-        }
-        for section in &self.sections {
-            if section.widget.parent().is_some() {
-                self.grid.remove(&section.widget);
-            }
-        }
-        let mut place = 0;
-        for section in &self.sections {
-            if !there.contains(&section.resource) {
-                continue;
-            }
-            // The last of an odd number takes the whole row.
-            let across = if place + 1 == there.len() && place % 2 == 0 {
-                2
-            } else {
-                1
-            };
-            section.widget.set_visible(true);
-            let (column, row) = (place % 2, place / 2);
-            self.grid.attach(
-                &section.widget,
-                i32::try_from(column).unwrap_or(0),
-                i32::try_from(row).unwrap_or(0),
-                across,
-                1,
-            );
-            place += 1;
-        }
-        self.laid_out.replace(there);
-    }
-}
-
-fn draw_cores(
-    shares: &[f64],
-    color: &gtk::gdk::RGBA,
-    snapshot: &gtk::Snapshot,
-    width: f32,
-    height: f32,
-) {
-    if shares.is_empty() {
-        return;
-    }
-    let gap = 2.0;
-    let bar = ((width - gap * (shares.len() - 1) as f32) / shares.len() as f32).max(1.0);
-    let track = graph::tinted(color, 0.18);
-    for (index, share) in shares.iter().enumerate() {
-        let x = index as f32 * (bar + gap);
-        let whole = gtk::graphene::Rect::new(x, 0.0, bar, height);
-        let corner = gtk::graphene::Size::new(2.0, 2.0);
-        snapshot.push_rounded_clip(&gtk::gsk::RoundedRect::new(
-            whole, corner, corner, corner, corner,
-        ));
-        snapshot.append_color(&track, &whole);
-        let filled = height * share.clamp(0.0, 1.0) as f32;
-        snapshot.append_color(
-            color,
-            &gtk::graphene::Rect::new(x, height - filled, bar, filled),
-        );
-        snapshot.pop();
-    }
-}
-
-/// A popover holding `card`, which follows the readings while it is open.
-pub fn card_popover(shell: &Rc<Shell>, card: &Rc<Card>, opens: Opens) -> gtk::Popover {
-    let popover = menu::applet_card(shell, &card.content, opens);
-    let shown = Rc::downgrade(card);
-    popover.connect_show(move |_| {
-        if let Some(card) = shown.upgrade() {
-            card.opened();
-        }
-    });
-    let closed = Rc::downgrade(card);
-    popover.connect_closed(move |_| {
-        if let Some(card) = closed.upgrade() {
-            card.closed();
-        }
-    });
-    popover
-}
-
-/// The System Monitor on the panel: its readout, opening its card.
-pub struct PanelMonitor {
-    pub button: gtk::MenuButton,
-    readout: Readout,
-    card: Rc<Card>,
-    choice: RefCell<Choice>,
-    following: RefCell<Option<Following>>,
-}
-
-impl PanelMonitor {
-    pub fn new(shell: &Rc<Shell>, choice: Choice) -> Rc<Self> {
-        let readout = Readout::new();
-        let card = Card::new(&shell.monitor);
-        let popover = card_popover(shell, &card, Opens::Downward);
-        let button = gtk::MenuButton::builder()
-            .has_frame(false)
-            .child(&readout.widget)
-            .popover(&popover)
-            .tooltip_text(gettext("System Monitor"))
-            .css_classes(["panel-monitor"])
-            .build();
-        let applet = Rc::new(Self {
-            button,
-            readout,
-            card,
-            choice: RefCell::new(choice),
-            following: RefCell::default(),
-        });
-        let weak = Rc::downgrade(&applet);
-        applet.following.replace(Some(shell.monitor.follow(move || {
-            if let Some(applet) = weak.upgrade() {
-                applet.show();
-            }
-        })));
-        applet
-    }
-
-    /// Shows what `choice` says from now on.
-    pub fn choose(&self, choice: Choice) {
-        if *self.choice.borrow() != choice {
-            self.choice.replace(choice);
-            self.show();
-        }
-    }
-
-    fn show(&self) {
-        let history = self.card.monitor.history();
-        self.readout.show(&self.choice.borrow(), &history);
-        drop(history);
-        self.card.show();
-    }
-}
-
 /// The readings `choice` switches on, in a row on a bar, each a number in
 /// `font` or a small graph, short names before them where it asks for
 /// them; its icon until there is a reading.
@@ -582,8 +193,7 @@ pub fn readout<M: 'static>(
             }
             part.push(if choice.graphs {
                 let (values, ceiling) = series(resource, history);
-                #[expect(clippy::cast_precision_loss, reason = "a small graph")]
-                let (width, height) = (SMALL_GRAPH.0 as f32, SMALL_GRAPH.1 as f32);
+                let (width, height) = SMALL_GRAPH;
                 graph::view(
                     &values,
                     ceiling,

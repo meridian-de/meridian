@@ -45,11 +45,6 @@ impl Size {
             .into_iter()
             .find(|size| size.name() == name)
     }
-
-    /// How wide it is on a grid `width` across.
-    pub fn across(self, width: f64) -> f64 {
-        spanned(self.span().0, column_width(width))
-    }
 }
 
 fn column_width(width: f64) -> f64 {

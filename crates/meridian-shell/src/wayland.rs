@@ -121,10 +121,9 @@ pub struct Window {
     /// Its identifier in ext-foreign-toplevel-list, to record it by.
     pub identifier: Option<String>,
     /// The icon it set for itself: a name from the icon theme, an image,
-    /// both or neither; the image's pixels too, for what GTK draws.
+    /// both or neither.
     pub icon_name: Option<String>,
     pub icon_image: Option<Image>,
-    pub icon_pixels: Option<Rc<Pixels>>,
     /// How it looked when it was last minimized, or how it looks now when
     /// the compositor keeps minimized windows drawing.
     pub preview: Option<Image>,
@@ -141,24 +140,9 @@ struct Toplevel {
     frame_watch: Option<MeridianWindowBoxV1>,
     icon_watch: Option<MeridianWindowIconV1>,
     pending_icon_name: Option<String>,
-    pending_icon_image: Option<(Image, Rc<Pixels>)>,
+    pending_icon_image: Option<Image>,
     picture_buffers: Vec<(u32, Arc<PictureBuffer>)>,
     complete: bool,
-}
-
-/// Pixels in `wl_shm`'s ARGB8888, little-endian and premultiplied,
-/// `stride` bytes a row.
-pub struct Pixels {
-    pub width: u32,
-    pub height: u32,
-    pub stride: u32,
-    pub bytes: Vec<u8>,
-}
-
-impl std::fmt::Debug for Pixels {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "Pixels({}x{})", self.width, self.height)
-    }
 }
 
 struct PictureBuffer {
@@ -604,28 +588,17 @@ fn live_image(
     })
 }
 
-fn read_pixels(fd: OwnedFd, width: u32, height: u32, stride: u32) -> Option<Pixels> {
-    let file = std::fs::File::from(fd);
-    let mut bytes = vec![0; stride as usize * height as usize];
-    file.read_exact_at(&mut bytes, 0).ok()?;
-    Some(Pixels {
-        width,
-        height,
-        stride,
-        bytes,
-    })
-}
-
 fn read_image(
     display: &meridian_toolkit::Display,
     fd: OwnedFd,
     width: u32,
     height: u32,
     stride: u32,
-) -> Option<(Image, Pixels)> {
-    let pixels = read_pixels(fd, width, height, stride)?;
-    let image = display.image_from_pixels(width, height, stride, &pixels.bytes)?;
-    Some((image, pixels))
+) -> Option<Image> {
+    let file = std::fs::File::from(fd);
+    let mut bytes = vec![0; stride as usize * height as usize];
+    file.read_exact_at(&mut bytes, 0).ok()?;
+    display.image_from_pixels(width, height, stride, &bytes)
 }
 
 impl State {
@@ -661,7 +634,6 @@ impl State {
                 identifier: None,
                 icon_name: None,
                 icon_image: None,
-                icon_pixels: None,
                 preview: None,
                 attention: false,
                 parent: None,
@@ -867,8 +839,7 @@ impl Dispatch<MeridianWindowIconV1, u32> for State {
                 height,
                 stride,
             } => {
-                toplevel.pending_icon_image = read_image(&display, fd, width, height, stride)
-                    .map(|(image, pixels)| (image, Rc::new(pixels)));
+                toplevel.pending_icon_image = read_image(&display, fd, width, height, stride);
                 false
             }
             meridian_window_icon_v1::Event::Preview {
@@ -877,8 +848,7 @@ impl Dispatch<MeridianWindowIconV1, u32> for State {
                 height,
                 stride,
             } => {
-                toplevel.window.preview =
-                    read_image(&display, fd, width, height, stride).map(|(image, _)| image);
+                toplevel.window.preview = read_image(&display, fd, width, height, stride);
                 state.changes.pictures |= complete;
                 false
             }
@@ -938,9 +908,7 @@ impl Dispatch<MeridianWindowIconV1, u32> for State {
             }
             meridian_window_icon_v1::Event::Done => {
                 toplevel.window.icon_name = toplevel.pending_icon_name.take();
-                let (image, pixels) = toplevel.pending_icon_image.take().unzip();
-                toplevel.window.icon_image = image;
-                toplevel.window.icon_pixels = pixels;
+                toplevel.window.icon_image = toplevel.pending_icon_image.take();
                 toplevel.complete
             }
         };

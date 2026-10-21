@@ -25,7 +25,6 @@ mod now_playing;
 mod overlays;
 mod painted;
 mod pairing;
-mod panel;
 mod picker;
 mod power_button;
 #[cfg(test)]
@@ -42,8 +41,6 @@ mod search_card;
 mod session;
 mod slide;
 mod sounds;
-mod swatch;
-mod symbol;
 mod system_monitor;
 mod uncovering;
 mod wayland;
@@ -189,11 +186,7 @@ fn main() -> glib::ExitCode {
         gtk_loupe::keep_hidden();
         let style = follow_style();
         menu::load_style();
-        program::load_style();
         motion::add_timed_style(include_str!("pointer.css"));
-        symbol::load_style();
-        system_monitor::load_style();
-        now_playing::load_style();
         let notifications =
             control_center::notifications::Notifications::new(application, &glass, &wayland);
         let shell = Rc::new(Shell {
