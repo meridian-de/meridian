@@ -104,6 +104,7 @@ pub fn parse(
         ("layer", []) => single(Request::Layers),
         ("priority", []) => single(Request::Priority),
         ("performance", []) => single(Request::Performance),
+        ("gpu-memory", []) => single(Request::GpuMemory),
         ("color", []) => single(Request::PickColor),
         ("quit", []) => single(Request::Quit),
         ("keyboard-layout", arguments) => keyboard_layout(arguments),
@@ -558,6 +559,19 @@ pub fn encode(response: &Response) -> Value {
                 }
             })
         }
+        Response::GpuMemory { held, spare } => {
+            let held: Vec<Value> = held
+                .iter()
+                .map(|holding| {
+                    json!({
+                        "what": holding.what,
+                        "textures": holding.textures,
+                        "bytes": holding.bytes,
+                    })
+                })
+                .collect();
+            json!({ "ok": true, "gpu_memory": { "held": held, "spare_bytes": spare } })
+        }
         Response::KeyboardLayouts {
             names,
             short,
@@ -674,6 +688,23 @@ mod tests {
         assert!(told["performance"]["gpu_ms"].is_null());
         assert_eq!(told["performance"]["input_ms"][0], 12.0);
         assert_eq!(told["performance"]["late"], 2);
+    }
+
+    #[test]
+    fn gpu_memory_is_told_by_what_holds_it() {
+        assert_eq!(requests("gpu-memory"), [Request::GpuMemory]);
+        let told = encode(&Response::GpuMemory {
+            held: vec![meridian_vulkan::Holding {
+                what: "group picture",
+                textures: 2,
+                bytes: 40 << 20,
+            }],
+            spare: 1 << 20,
+        });
+        assert_eq!(told["gpu_memory"]["held"][0]["what"], "group picture");
+        assert_eq!(told["gpu_memory"]["held"][0]["textures"], 2);
+        assert_eq!(told["gpu_memory"]["held"][0]["bytes"], 40 << 20);
+        assert_eq!(told["gpu_memory"]["spare_bytes"], 1 << 20);
     }
 
     #[test]

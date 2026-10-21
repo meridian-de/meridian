@@ -149,7 +149,7 @@ fn pixels_around(
         .iter()
         .map(|element| element.clone().moved(offset))
         .collect();
-    let texture = renderer::texture(renderer, (around.size.w, around.size.h))?;
+    let texture = renderer::texture(renderer, "loupe", (around.size.w, around.size.h))?;
     scene::draw_into(
         renderer,
         &texture,

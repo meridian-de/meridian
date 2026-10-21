@@ -460,9 +460,13 @@ mod tests {
             ("now", 3),
             ("too", 3),
         ] {
-            let texture =
-                crate::renderer::texture_of(&mut gpu.renderer, DrmFourcc::Abgr8888, (side, side))
-                    .expect("a texture");
+            let texture = crate::renderer::texture_of(
+                &mut gpu.renderer,
+                "test",
+                DrmFourcc::Abgr8888,
+                (side, side),
+            )
+            .expect("a texture");
             icons.0.borrow_mut().loaded.insert(
                 (name.to_owned(), (8, 8)),
                 Loaded {
@@ -501,9 +505,13 @@ mod tests {
         let icons = Icons::default();
         icons.prepare("Adwaita");
         for name in ["one", "two", "three", "four", "five"] {
-            let texture =
-                crate::renderer::texture_of(&mut gpu.renderer, DrmFourcc::Abgr8888, (1448, 1448))
-                    .expect("a texture");
+            let texture = crate::renderer::texture_of(
+                &mut gpu.renderer,
+                "test",
+                DrmFourcc::Abgr8888,
+                (1448, 1448),
+            )
+            .expect("a texture");
             icons.0.borrow_mut().loaded.insert(
                 (name.to_owned(), (8, 8)),
                 Loaded {

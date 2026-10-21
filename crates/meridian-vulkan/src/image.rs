@@ -210,6 +210,12 @@ impl Image {
     }
 }
 
+impl Image {
+    pub(crate) fn bytes(&self) -> u64 {
+        self.memory.as_ref().map_or(0, |memory| memory.size)
+    }
+}
+
 impl Drop for Image {
     fn drop(&mut self) {
         let device = &self.device.device;
@@ -284,6 +290,15 @@ impl<T: Spare> Spares<T> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|&(_, since)| now.saturating_duration_since(since) < SPARE_FOR);
+    }
+
+    pub(crate) fn bytes(&self) -> u64 {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(spare, _)| spare.bytes() as u64)
+            .sum()
     }
 
     pub(crate) fn let_go_of_all(&self) {

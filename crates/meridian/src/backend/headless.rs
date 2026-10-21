@@ -275,7 +275,7 @@ struct Images {
 impl Images {
     fn new(gpu: &mut Gpu, size: Size<i32, Physical>) -> anyhow::Result<Self> {
         let textures = (0..IMAGES)
-            .map(|_| renderer::texture(&mut gpu.renderer, (size.w, size.h)))
+            .map(|_| renderer::texture(&mut gpu.renderer, "output images", (size.w, size.h)))
             .collect::<Result<_, _>>()
             .context("making an output's images")?;
         Ok(Self {

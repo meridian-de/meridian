@@ -932,6 +932,7 @@ impl<'a> Batch<'a> {
         }
         let clip_texture = renderer::texture_of(
             renderer,
+            "colour glyph clips",
             DrmFourcc::R8,
             (self.width, self.clip_shelves.bottom()),
         )?;
@@ -940,6 +941,7 @@ impl<'a> Batch<'a> {
         for level in self.levels.iter().rev() {
             let texture = renderer::texture_of(
                 renderer,
+                "colour glyph layer",
                 DrmFourcc::Abgr8888,
                 (self.width, level.shelves.bottom()),
             )?;
@@ -1219,7 +1221,7 @@ mod tests {
             foreground: false,
         };
         let mut gpu = gpu();
-        let target = renderer::texture(&mut gpu.renderer, (16, 16)).expect("a texture");
+        let target = renderer::texture(&mut gpu.renderer, "test", (16, 16)).expect("a texture");
         draw(
             &mut gpu.renderer,
             &mut Rasterizer::default(),
@@ -1419,7 +1421,8 @@ mod tests {
         let painted = paint(&face, glyph(&face, '😀'), AT_64).expect("painted");
         let size = painted.bounds.size;
         let mut gpu = gpu();
-        let target = renderer::texture(&mut gpu.renderer, (size.w, size.h)).expect("a texture");
+        let target =
+            renderer::texture(&mut gpu.renderer, "test", (size.w, size.h)).expect("a texture");
         draw(
             &mut gpu.renderer,
             &mut Rasterizer::default(),

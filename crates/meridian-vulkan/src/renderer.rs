@@ -18,6 +18,7 @@ use crate::{
     Pixels, Row, Semaphore, Shader, Timeline, Views, VulkanError, color_range, export_sync_file,
     format_of,
     heap::Heap,
+    held::{Counted, Held, Holding},
     image::{Released, Spares, features_for, makes},
     import_sync_file, importable, modifiers,
     pipeline::{Pipelines, Standard},
@@ -87,6 +88,7 @@ enum Storage {
 struct TextureInner {
     storage: Storage,
     y_inverted: bool,
+    _counted: Counted,
 }
 
 /// An image the GPU draws from or into: its own, or a dmabuf shared with a
@@ -601,6 +603,7 @@ pub struct Renderer {
     timing_passes: bool,
     passes: Vec<(Pass, Duration)>,
     heap: Arc<Heap>,
+    held: Arc<Held>,
     staging: Arc<Spares<Mapped>>,
     released: Arc<Released>,
     timeline: Arc<Timeline>,
@@ -634,6 +637,7 @@ impl Renderer {
             timing_passes: false,
             passes: Vec::new(),
             heap: Arc::new(Heap::new(device)),
+            held: Arc::default(),
             staging: Arc::default(),
             released: Arc::default(),
             timeline: Timeline::new(device)?,
@@ -727,6 +731,7 @@ impl Renderer {
         &mut self,
         fourcc: u32,
         size: (u32, u32),
+        what: &'static str,
     ) -> Result<Texture, VulkanError> {
         let usage = vk::ImageUsageFlags::SAMPLED
             | vk::ImageUsageFlags::COLOR_ATTACHMENT
@@ -734,6 +739,7 @@ impl Renderer {
             | vk::ImageUsageFlags::TRANSFER_DST;
         let image = Image::new(&self.device, fourcc, size, usage, &self.heap)?;
         Ok(Texture(Arc::new(TextureInner {
+            _counted: self.held.count(what, image.bytes()),
             storage: Storage::Own(image),
             y_inverted: false,
         })))
@@ -777,7 +783,16 @@ impl Renderer {
             })?);
         }
         image.files = files;
+        let bytes = u64::from(image.size.0)
+            * u64::from(image.size.1)
+            * image.format.bytes_per_pixel() as u64;
+        let what = if target {
+            "drawn into, shared"
+        } else {
+            "shared by clients"
+        };
         Ok(Texture(Arc::new(TextureInner {
+            _counted: self.held.count(what, bytes),
             storage: Storage::Shared { image },
             y_inverted,
         })))
@@ -845,6 +860,7 @@ impl Renderer {
             &self.heap,
         )?;
         let texture = Texture(Arc::new(TextureInner {
+            _counted: self.held.count("uploaded", image.bytes()),
             storage: Storage::Own(image),
             y_inverted,
         }));
@@ -1387,6 +1403,15 @@ impl Renderer {
     /// while nothing is drawn not to stay for good.
     pub fn spares_until(&self) -> Option<Instant> {
         self.staging.until()
+    }
+
+    /// What the textures alive hold, by what each is for, most first; and
+    /// how many bytes are kept for reuse.
+    pub fn gpu_memory(&self) -> (Vec<Holding>, u64) {
+        (
+            self.held.holdings(),
+            self.heap.unused() + self.staging.bytes(),
+        )
     }
 
     /// Destroys the buffers kept for reuse longer than they are kept for.

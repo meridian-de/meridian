@@ -51,6 +51,8 @@ pub enum Request {
     /// How frames came over the last second, as the performance overlay
     /// shows it.
     Performance,
+    /// What the compositor's GPU memory holds, by what it is for.
+    GpuMemory,
     /// A key, found by its keysym in the keymap, with Shift when it is on the
     /// shifted level.
     Key {
@@ -340,6 +342,12 @@ pub enum Response {
         vram: Prioritized,
     },
     Performance(FrameNumbers),
+    /// The textures alive, by what each is for, most bytes first, and the
+    /// bytes kept for reuse.
+    GpuMemory {
+        held: Vec<meridian_vulkan::Holding>,
+        spare: u64,
+    },
     /// How many workspaces there are, and the number of the one shown.
     Workspaces {
         count: usize,

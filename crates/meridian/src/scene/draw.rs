@@ -413,7 +413,7 @@ mod tests {
             .register(&rounded_rect::SHADER)
             .expect("the shader is taken");
         let target = renderer
-            .create_texture(ABGR, (SIZE.0 as u32, SIZE.1 as u32))
+            .create_texture(ABGR, (SIZE.0 as u32, SIZE.1 as u32), "test")
             .expect("a target");
         Gpu {
             device,

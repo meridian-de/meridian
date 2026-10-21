@@ -181,8 +181,12 @@ impl Shapes {
         }
         // A frame not yet drawn may still read the coverage it had, so it
         // gets a texture of its own.
-        let texture =
-            crate::renderer::texture_of(renderer, DrmFourcc::R8, (shown.size.w, shown.size.h))?;
+        let texture = crate::renderer::texture_of(
+            renderer,
+            "shape coverage",
+            DrmFourcc::R8,
+            (shown.size.w, shown.size.h),
+        )?;
         let mask = Mask {
             lines: &lines,
             size: shown.size,

@@ -275,7 +275,12 @@ impl Rasterizer {
                 return Ok(scratch.clone());
             }
         }
-        let scratch = renderer::texture_of(renderer, DrmFourcc::Abgr16161616f, (size.w, size.h))?;
+        let scratch = renderer::texture_of(
+            renderer,
+            "raster scratch",
+            DrmFourcc::Abgr16161616f,
+            (size.w, size.h),
+        )?;
         self.scratch = Some(scratch.clone());
         Ok(scratch)
     }
@@ -427,9 +432,13 @@ mod tests {
 
     fn rasterized(outline: Outline, size: (i32, i32), rule: Rule) -> Vec<u8> {
         let mut gpu = Gpu::any().expect("a GPU");
-        let target =
-            renderer::texture_of(&mut gpu.renderer, DrmFourcc::R8, (size.0 + 10, size.1 + 10))
-                .expect("a texture");
+        let target = renderer::texture_of(
+            &mut gpu.renderer,
+            "test",
+            DrmFourcc::R8,
+            (size.0 + 10, size.1 + 10),
+        )
+        .expect("a texture");
         let lines = outline.lines();
         let shape = Shape {
             lines: &lines,

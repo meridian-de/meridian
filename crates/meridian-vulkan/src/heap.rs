@@ -125,6 +125,11 @@ impl Heap {
         }
     }
 
+    pub(crate) fn unused(&self) -> u64 {
+        let blocks = self.blocks.lock().unwrap_or_else(PoisonError::into_inner);
+        blocks.blocks.iter().map(|block| block.free.total()).sum()
+    }
+
     pub(crate) fn let_go_of_empty(&self) {
         let mut blocks = self.blocks.lock().unwrap_or_else(PoisonError::into_inner);
         let device = &self.device.device;
@@ -241,6 +246,10 @@ impl Ranges {
     fn whole(&self, size: u64) -> bool {
         self.0 == [(0, size)]
     }
+
+    fn total(&self) -> u64 {
+        self.0.iter().map(|(start, end)| end - start).sum()
+    }
 }
 
 #[cfg(test)]
@@ -272,5 +281,6 @@ mod tests {
         free.take(30, 2);
         assert_eq!(free.fit(8, 1), Some((32, 8)));
         assert_eq!(free.fit(11, 1), None);
+        assert_eq!(free.total(), 28);
     }
 }

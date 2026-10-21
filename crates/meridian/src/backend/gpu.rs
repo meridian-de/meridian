@@ -250,7 +250,8 @@ impl Gpu {
         id: WindowId,
         size: Size<i32, Logical>,
     ) -> Option<Image> {
-        let texture = renderer::texture(&mut self.renderer, (size.w, size.h)).ok()?;
+        let texture =
+            renderer::texture(&mut self.renderer, "window picture", (size.w, size.h)).ok()?;
         self.draw_picture(shell, id, size, &texture)?;
         renderer::read(
             &mut self.renderer,
@@ -316,13 +317,18 @@ impl Gpu {
         self.draw_picture(shell, id, size, &target)
     }
 
-    fn sized(&mut self, texture: &mut Option<Texture>, size: (i32, i32)) -> Option<Texture> {
+    fn sized(
+        &mut self,
+        texture: &mut Option<Texture>,
+        size: (i32, i32),
+        what: &'static str,
+    ) -> Option<Texture> {
         let wanted = (size.0.max(1).cast_unsigned(), size.1.max(1).cast_unsigned());
         if texture
             .as_ref()
             .is_none_or(|texture| texture.size() != wanted)
         {
-            *texture = renderer::texture(&mut self.renderer, size)
+            *texture = renderer::texture(&mut self.renderer, what, size)
                 .inspect_err(|error| tracing::warn!("no texture for a picture: {error}"))
                 .ok();
         }
@@ -338,7 +344,7 @@ impl Gpu {
         size: Size<i32, Logical>,
         texture: &mut Option<Texture>,
     ) -> bool {
-        self.sized(texture, (size.w, size.h))
+        self.sized(texture, (size.w, size.h), "window picture")
             .is_some_and(|texture| self.draw_picture(shell, id, size, &texture).is_some())
     }
 
@@ -354,7 +360,7 @@ impl Gpu {
         size: Size<i32, Physical>,
         texture: &mut Option<Texture>,
     ) -> bool {
-        let Some(texture) = self.sized(texture, (size.w, size.h)) else {
+        let Some(texture) = self.sized(texture, (size.w, size.h), "workspace picture") else {
             return false;
         };
         snapshot::workspace(
@@ -495,8 +501,12 @@ impl Gpu {
             Some(end)
         } else {
             let buffer_size = seen.transform.transform_size(seen.size);
-            let texture = renderer::texture(&mut self.renderer, (buffer_size.w, buffer_size.h))
-                .map_err(|_| "no memory to draw the frame in")?;
+            let texture = renderer::texture(
+                &mut self.renderer,
+                "frame for a client buffer",
+                (buffer_size.w, buffer_size.h),
+            )
+            .map_err(|_| "no memory to draw the frame in")?;
             scene::draw_into(
                 &mut self.renderer,
                 &texture,
@@ -660,9 +670,14 @@ impl Gpu {
         } else {
             DrmFourcc::Abgr16161616f
         };
-        let texture = renderer::texture_of(&mut self.renderer, fourcc, (size.w, size.h))
-            .inspect_err(|error| tracing::warn!("no texture for a picture of an output: {error}"))
-            .ok()?;
+        let texture = renderer::texture_of(
+            &mut self.renderer,
+            "output picture",
+            fourcc,
+            (size.w, size.h),
+        )
+        .inspect_err(|error| tracing::warn!("no texture for a picture of an output: {error}"))
+        .ok()?;
         scene::draw_into(
             &mut self.renderer,
             &texture,
@@ -705,7 +720,8 @@ impl Gpu {
         } else {
             (output.current_mode()?.size, transform)
         };
-        let texture = renderer::texture(&mut self.renderer, (size.w, size.h)).ok()?;
+        let texture =
+            renderer::texture(&mut self.renderer, "output picture", (size.w, size.h)).ok()?;
         scene::draw_into(
             &mut self.renderer,
             &texture,

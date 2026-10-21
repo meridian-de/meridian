@@ -557,7 +557,11 @@ pub fn frosted(renderer: &mut Renderer, picture: &Texture) -> Result<Texture, Vu
     let blurred = chain.blurred().clone();
     let (width, height) = blurred.size();
     let half = Size::<f64, Physical>::from((f64::from(width), f64::from(height)));
-    let encoded = renderer::texture(renderer, (width.cast_signed(), height.cast_signed()))?;
+    let encoded = renderer::texture(
+        renderer,
+        "frosted wallpaper",
+        (width.cast_signed(), height.cast_signed()),
+    )?;
     scene::pass(
         renderer,
         &glass::SHADER,

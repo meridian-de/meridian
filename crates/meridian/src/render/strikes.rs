@@ -125,7 +125,11 @@ impl Strike {
         let mut picture = if self.premultiplied {
             uploaded
         } else {
-            let texture = renderer::texture(renderer, (width.cast_signed(), height.cast_signed()))?;
+            let texture = renderer::texture(
+                renderer,
+                "glyph strike",
+                (width.cast_signed(), height.cast_signed()),
+            )?;
             scene::pass(
                 renderer,
                 &premultiply::SHADER,
@@ -142,7 +146,11 @@ impl Strike {
         );
         while width >= 2 * shown.0 && height >= 2 * shown.1 {
             (width, height) = (width.div_ceil(2), height.div_ceil(2));
-            let half = renderer::texture(renderer, (width.cast_signed(), height.cast_signed()))?;
+            let half = renderer::texture(
+                renderer,
+                "glyph strike",
+                (width.cast_signed(), height.cast_signed()),
+            )?;
             scene::pass(renderer, &halved::SHADER, &(), Some(&picture), &half)?;
             picture = half;
         }
@@ -283,7 +291,8 @@ pub(super) mod tests {
             let face = face(name);
             let strike = strike(&face, square(&face), at(16.0)).expect(name);
             let size = strike.bounds.size;
-            let target = renderer::texture(&mut gpu.renderer, (size.w, size.h)).expect("a texture");
+            let target =
+                renderer::texture(&mut gpu.renderer, "test", (size.w, size.h)).expect("a texture");
             draw(
                 &mut gpu.renderer,
                 &[Job {

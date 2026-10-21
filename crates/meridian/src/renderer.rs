@@ -83,29 +83,32 @@ pub fn import_dmabuf(
     )
 }
 
-/// A texture of the GPU's own, `size` large, in 8-bit RGBA.
+/// A texture of the GPU's own for `what`, `size` large, in 8-bit RGBA.
 ///
 /// # Errors
 /// When the GPU has no memory for it.
 pub fn texture(
     renderer: &mut Renderer,
+    what: &'static str,
     (width, height): (i32, i32),
 ) -> Result<Texture, VulkanError> {
-    texture_of(renderer, DrmFourcc::Abgr8888, (width, height))
+    texture_of(renderer, what, DrmFourcc::Abgr8888, (width, height))
 }
 
-/// A texture of the GPU's own, `size` large, in `fourcc`.
+/// A texture of the GPU's own for `what`, `size` large, in `fourcc`.
 ///
 /// # Errors
 /// When the GPU has no memory for it.
 pub fn texture_of(
     renderer: &mut Renderer,
+    what: &'static str,
     fourcc: DrmFourcc,
     (width, height): (i32, i32),
 ) -> Result<Texture, VulkanError> {
     renderer.create_texture(
         fourcc as u32,
         (width.max(1).cast_unsigned(), height.max(1).cast_unsigned()),
+        what,
     )
 }
 

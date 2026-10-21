@@ -45,7 +45,7 @@ impl Uploaded {
             width.max(0) as usize * 4,
             false,
         )?;
-        let texture = renderer::texture(renderer, (width, height))?;
+        let texture = renderer::texture(renderer, "wallpaper", (width, height))?;
         scene::pass(
             renderer,
             &premultiply::SHADER,
@@ -247,7 +247,7 @@ fn paint(
         .as_ref()
         .map(|picture| uploaded.texture(renderer, picture))
         .transpose()?;
-    let canvas = renderer::texture(renderer, (size.w, size.h))?;
+    let canvas = renderer::texture(renderer, "wallpaper", (size.w, size.h))?;
     let whole = Rectangle::from_size(size);
     let opaque = |[r, g, b, _]: [f32; 4]| [r, g, b, 1.0];
     // Topmost first.

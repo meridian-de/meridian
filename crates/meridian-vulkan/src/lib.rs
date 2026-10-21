@@ -7,6 +7,7 @@ mod device;
 mod format;
 mod frame;
 mod heap;
+mod held;
 mod image;
 mod pipeline;
 mod pixels;
@@ -18,6 +19,7 @@ pub use commands::{Commands, Pass, Semaphore, Timeline};
 pub use device::{Device, Queue};
 pub use format::{FOURCCS, Format, format_of};
 pub use frame::{Affine, Frame};
+pub use held::Holding;
 pub use image::{
     Dmabuf, Host, Image, Imported, Mapped, Plane, Views, color_range, importable, modifiers,
 };

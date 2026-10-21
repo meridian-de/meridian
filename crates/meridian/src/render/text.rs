@@ -547,7 +547,12 @@ impl Atlas {
         } else {
             DrmFourcc::R8
         };
-        let texture = crate::renderer::texture_of(renderer, format, (page_size.w, page_size.h))?;
+        let texture = crate::renderer::texture_of(
+            renderer,
+            "glyph page",
+            format,
+            (page_size.w, page_size.h),
+        )?;
         self.pages_made += 1;
         let mut page = Page {
             id: self.pages_made,
@@ -828,8 +833,8 @@ mod tests {
     #[test]
     fn a_glyph_is_drawn_from_where_it_is_in_its_page() {
         let mut gpu = Gpu::any().expect("a GPU");
-        let page =
-            renderer::texture_of(&mut gpu.renderer, DrmFourcc::R8, (PAGE, PAGE)).expect("a page");
+        let page = renderer::texture_of(&mut gpu.renderer, "test", DrmFourcc::R8, (PAGE, PAGE))
+            .expect("a page");
         // Nothing at the page's top left, all covered at (40, 40).
         let mut square = Outline::default();
         square.move_to(0.0, 0.0);
@@ -859,7 +864,7 @@ mod tests {
             color: false,
         };
         let element = drawn(&[glyph], [0.0, 0.0, 1.0, 1.0], &mut Vec::new()).remove(0);
-        let texture = renderer::texture(&mut gpu.renderer, (64, 64)).expect("a texture");
+        let texture = renderer::texture(&mut gpu.renderer, "test", (64, 64)).expect("a texture");
         scene::draw_into(
             &mut gpu.renderer,
             &texture,

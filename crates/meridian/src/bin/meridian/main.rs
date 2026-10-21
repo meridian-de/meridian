@@ -106,6 +106,9 @@ enum Command {
     /// The frames of the last second that changed the picture: how many,
     /// how long the CPU and the GPU took over them, and how many were late.
     Performance(Plain),
+    /// What the compositor's GPU memory holds, by what it is for, and how
+    /// much it keeps for reuse.
+    GpuMemory(Plain),
     /// Goes on printing what happens, a line each.
     Event(EventCommand),
     /// Runs what a shortcut can, or lists what there is.
@@ -593,6 +596,7 @@ fn main() -> ExitCode {
         | Command::Overview(OverviewCommand { client, .. })
         | Command::Priority(Plain { client })
         | Command::Performance(Plain { client })
+        | Command::GpuMemory(Plain { client })
         | Command::Input(InputCommand { client, .. })
         | Command::Action(ActionCommand { client, .. })
         | Command::Shortcut(Plain { client })

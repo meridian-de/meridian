@@ -41,6 +41,11 @@ impl State {
         Response::Performance(self.shell.performance.numbers(Instant::now()))
     }
 
+    fn gpu_memory_request(&self) -> Response {
+        let (held, spare) = self.backend.gpu().renderer.gpu_memory();
+        Response::GpuMemory { held, spare }
+    }
+
     fn wait_idle(&mut self, timeout: Duration, reply: Reply) {
         let now = Instant::now();
         self.waits.idle.push((now, now + timeout, reply));
@@ -132,6 +137,7 @@ impl State {
             Request::Touch(action) => self.inject_touch(action),
             Request::Priority => self.priority_request(),
             Request::Performance => self.performance_request(),
+            Request::GpuMemory => self.gpu_memory_request(),
             Request::Key { keysym, action } => self.inject_key(&keysym, action),
             Request::Type(text) => self.type_request(&text),
             Request::Screenshot(shot) => return self.screenshot(shot, reply),

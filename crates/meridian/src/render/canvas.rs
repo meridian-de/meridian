@@ -1262,7 +1262,7 @@ mod tests {
             shape: None,
         };
         let element = cast(scene::Id::new(), shadow, whole, spot, painting).expect("a shadow");
-        let texture = renderer::texture(&mut gpu.renderer, SIZE).expect("a texture");
+        let texture = renderer::texture(&mut gpu.renderer, "test", SIZE).expect("a texture");
         scene::draw_into(
             &mut gpu.renderer,
             &texture,
