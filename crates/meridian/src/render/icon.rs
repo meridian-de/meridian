@@ -1,5 +1,6 @@
 //! Icons canvases draw from the session's icon theme, each found and drawn
-//! into pixels on a thread of its own at the size it shows at. A symbolic
+//! into pixels at the size it shows at, on as many threads as there are
+//! cores. A symbolic
 //! icon is drawn with its foreground black and its success, warning and
 //! error parts pure red, green and blue: drawing is linear in color, so
 //! the GPU takes each part's share of a pixel back out and paints it in
@@ -23,6 +24,8 @@ use resvg::{
 use tracing::warn;
 
 use meridian_icons::IconTheme;
+
+const NICE: i32 = 10;
 
 /// The most bytes of icons kept on the GPU while none of them was drawn in
 /// the last two frames.
@@ -70,6 +73,7 @@ struct Drawn {
 struct Wanted {
     asked: Mutex<Asked>,
     changed: Condvar,
+    themes: Mutex<HashMap<String, Arc<IconTheme>>>,
 }
 
 #[derive(Default)]
@@ -300,25 +304,33 @@ impl Kept {
         if self.drawing {
             return;
         }
-        let wanted = Arc::clone(&self.wanted);
-        let sender = self.sender.clone();
-        let wake = self.wake.clone();
-        match thread::Builder::new()
-            .name("icons".to_owned())
-            .spawn(move || draw_wanted(&wanted, &sender, wake.as_ref()))
-        {
-            Ok(_) => self.drawing = true,
-            Err(error) => {
-                warn!("icons cannot be drawn: {error}");
-                // Asked for again, so that the next ask tries again.
-                self.coming.clear();
+        let threads = thread::available_parallelism().map_or(1, std::num::NonZero::get);
+        for _ in 0..threads {
+            let wanted = Arc::clone(&self.wanted);
+            let sender = self.sender.clone();
+            let wake = self.wake.clone();
+            match thread::Builder::new()
+                .name("icons".to_owned())
+                .spawn(move || draw_wanted(&wanted, &sender, wake.as_ref()))
+            {
+                Ok(_) => self.drawing = true,
+                Err(error) => warn!("an icon thread cannot be started: {error}"),
             }
+        }
+        if !self.drawing {
+            // Asked for again, so that the next ask tries again.
+            self.coming.clear();
         }
     }
 }
 
 fn draw_wanted(wanted: &Wanted, sender: &mpsc::Sender<Drawn>, wake: Option<&Ping>) {
-    let mut themes: HashMap<String, IconTheme> = HashMap::new();
+    // Below what is on screen, which a burst of icons on every core would
+    // otherwise hold up, though never left without a share, as a canvas
+    // may wait to show until they are drawn.
+    if let Err(error) = rustix::process::setpriority_process(None, NICE) {
+        warn!("an icon thread keeps its priority: {error}");
+    }
     loop {
         let ((theme, name), pixels) = {
             let mut asked = wanted.asked.lock().unwrap_or_else(PoisonError::into_inner);
@@ -337,10 +349,15 @@ fn draw_wanted(wanted: &Wanted, sender: &mpsc::Sender<Drawn>, wake: Option<&Ping
                     .unwrap_or_else(PoisonError::into_inner);
             }
         };
-        let found = themes
-            .entry(theme.clone())
-            .or_insert_with(|| IconTheme::load(&theme))
-            .find(&name, pixels.0.max(pixels.1), 1);
+        let icons = Arc::clone(
+            wanted
+                .themes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(theme.clone())
+                .or_insert_with(|| Arc::new(IconTheme::load(&theme))),
+        );
+        let found = icons.find(&name, pixels.0.max(pixels.1), 1);
         let symbolic = name.ends_with("-symbolic");
         let drawn = Drawn {
             pixels: found.and_then(|file| {
