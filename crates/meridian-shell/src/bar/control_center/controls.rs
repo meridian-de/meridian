@@ -112,6 +112,13 @@ pub(super) const CONTROLS: &[Control] = &[
         settings_page: Some("wifi"),
     },
     Control {
+        id: "bluetooth",
+        title: gettext_noop("Bluetooth"),
+        icon: "bluetooth-active-symbolic",
+        sizes: TILE_SIZES,
+        settings_page: Some("bluetooth"),
+    },
+    Control {
         id: "dark-style",
         title: gettext_noop("Dark Style"),
         icon: "weather-clear-night-symbolic",
@@ -273,6 +280,7 @@ impl Bars {
         match id {
             "media" => true,
             "network" => self.center.network.shows(),
+            "bluetooth" => self.center.bluetooth.shows(),
             "display" => self.display_shows(),
             "sound" => self.center.volume().is_some(),
             _ => self.control_on(id).is_some(),
@@ -344,6 +352,7 @@ impl Bars {
         match control.id {
             "media" => self.media_view(style, size == Size::Wide),
             "network" => self.network_view(style, size),
+            "bluetooth" => self.bluetooth_view(style, size),
             "display" => self.display_view(style),
             "sound" => self.sound_view(style),
             "power-mode" => {

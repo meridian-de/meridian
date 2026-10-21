@@ -1244,11 +1244,12 @@ fn the_card_takes_a_page_s_height_as_the_one_shown_goes() {
         ("org/meridian/appearance", "animation-speed", "0.25"),
     ]);
     center.open_menu();
-    // Down the card's right side, above the dock.
+    // Down the card's right side, above the dock, its tiles fading out
+    // taken for it too.
     let bottom = |image: &Image| {
         (MENU.1..560)
             .rev()
-            .find(|&y| close_to(image.pixel(900, y), MENU_COLOR, 8))
+            .find(|&y| close_to(image.pixel(900, y), MENU_COLOR, 24))
     };
     let before = bottom(&center.screenshot()).expect("the card");
     center.click(NETWORK_PAGE);

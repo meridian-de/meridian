@@ -7,6 +7,7 @@
 //! the card takes the page's height, and the page grows out of what opened
 //! it as it fades in; going back, it shrinks into it as it fades out.
 
+mod bluetooth;
 mod controls;
 mod editing;
 mod media;
@@ -77,6 +78,7 @@ pub(super) enum Page {
     Inputs,
     Gallery,
     Network,
+    Bluetooth,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,6 +125,7 @@ pub(super) enum Event {
     PressedAt(f32, f32),
     PutBack(&'static str),
     Network(network::Heard),
+    Bluetooth(bluetooth::Heard),
 }
 
 struct Settings {
@@ -174,6 +177,7 @@ pub(super) struct Center {
     osd: Rc<Osd>,
     editing: editing::Editing,
     network: network::Network,
+    bluetooth: bluetooth::Bluetooth,
 }
 
 impl Center {
@@ -275,6 +279,7 @@ impl Center {
             osd: Osd::new(display),
             editing: editing::Editing::default(),
             network: network::Network::new(sender),
+            bluetooth: bluetooth::Bluetooth::new(sender),
         }
     }
 
@@ -391,6 +396,7 @@ impl Bars {
             Event::PressedAt(x, y) => self.pressed_at(x, y),
             Event::PutBack(id) => self.put_back(id),
             Event::Network(heard) => self.network_heard(heard),
+            Event::Bluetooth(heard) => self.bluetooth_heard(heard),
         }
     }
 
@@ -452,6 +458,7 @@ impl Bars {
     pub(super) fn center_view(&self, style: &Style, on_glass: bool, spot: &Spot) -> View<Message> {
         let center = &self.center;
         let mut indicators = self.network_indicators();
+        indicators.extend(self.bluetooth_indicator());
         if let Some((level, silent)) = center.volume() {
             indicators
                 .push(symbol(volume_icon(level, silent), ICON).align(Align::Center, Align::Center));
@@ -570,6 +577,7 @@ impl Bars {
             }
             Page::Gallery => self.gallery_page(style),
             Page::Network => self.network_page(style),
+            Page::Bluetooth => self.bluetooth_page(style),
             Page::Outputs => self.devices_page(style, false),
             Page::Inputs => self.devices_page(style, true),
             Page::Power => page(
