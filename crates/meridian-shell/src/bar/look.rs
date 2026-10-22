@@ -17,7 +17,9 @@ use meridian_toolkit::{
 use super::{Bars, Message};
 use crate::room;
 
-const HEIGHT: f32 = 32.0;
+/// How tall a bar is, or a floating one's islands, at least and at most,
+/// as `height` in `org.meridian.panel` sets it.
+const HEIGHTS: (i32, i32) = (32, 64);
 const FLOATING_PADDING: f32 = 4.0;
 const SHADOW_ROOM: f32 = 10.0;
 const ATTACHED_RADIUS: f32 = 12.0;
@@ -52,11 +54,11 @@ impl Look {
         !matches!(self, Self::Solid(_))
     }
 
-    pub(super) fn height(self) -> f32 {
+    pub(super) fn height(self, height: f32) -> f32 {
         if self.floats() {
-            HEIGHT + 2.0 * FLOATING_PADDING
+            height + 2.0 * FLOATING_PADDING
         } else {
-            HEIGHT
+            height
         }
     }
 }
@@ -72,6 +74,20 @@ impl Bars {
             "floating-bar" => Look::FloatingBar,
             "attached" => Look::Attached,
             _ => Look::Scheme,
+        }
+    }
+
+    pub(super) fn height(&self) -> f32 {
+        let height = self
+            .settings
+            .as_ref()
+            .filter(|settings| crate::motion::has_key(settings, "height"))
+            .map_or(HEIGHTS.0, |settings| {
+                settings.int("height").clamp(HEIGHTS.0, HEIGHTS.1)
+            });
+        #[expect(clippy::cast_precision_loss, reason = "the height of a bar")]
+        {
+            height as f32
         }
     }
 
@@ -93,7 +109,7 @@ impl Bars {
 
     pub(super) fn strip(&self, style: &Style, output: &Output) -> Surface<Message> {
         let look = self.look();
-        let height = look.height();
+        let height = look.height(self.height());
         let clear = if look.floats() {
             #[expect(clippy::cast_possible_truncation, reason = "a few pixels")]
             room::given_to_tiles(FLOATING_PADDING as i32)
@@ -160,10 +176,11 @@ impl Bars {
             )
         };
         let side = self.side(look, output);
+        let height = self.height();
         match look {
             Look::Scheme => {
                 let lanes = laid(None).margin(sides(SCHEME_SIDES));
-                let bar = overlay([lanes]).least(0.0, HEIGHT);
+                let bar = overlay([lanes]).least(0.0, height);
                 if style.glass {
                     bar.part(style, Tier::Bar).radius(0.0)
                 } else {
@@ -174,19 +191,19 @@ impl Bars {
                 .solid()
             }
             Look::Solid(color) => overlay([laid(None).margin(sides(SCHEME_SIDES))])
-                .least(0.0, HEIGHT)
+                .least(0.0, height)
                 .fill(color)
                 .foreground(text_on(color))
                 .solid(),
             Look::Floating => {
                 let island = |lane: View<Message>| {
                     let island = overlay([lane.margin(sides(ISLAND_SIDES))])
-                        .least(0.0, HEIGHT)
-                        .radius(HEIGHT / 2.0);
+                        .least(0.0, height)
+                        .radius(height / 2.0);
                     plain_or_glass(style, island)
                 };
                 overlay([laid(Some(&island))])
-                    .least(0.0, HEIGHT)
+                    .least(0.0, height)
                     .margin(Sides {
                         top: FLOATING_PADDING,
                         right: side,
@@ -198,8 +215,8 @@ impl Bars {
             }
             Look::FloatingBar => {
                 let bar = overlay([laid(None).margin(sides(ISLAND_SIDES))])
-                    .least(0.0, HEIGHT)
-                    .radius(HEIGHT / 2.0);
+                    .least(0.0, height)
+                    .radius(height / 2.0);
                 overlay([plain_or_glass(style, bar).solid()]).margin(Sides {
                     top: FLOATING_PADDING,
                     right: side,
@@ -207,12 +224,12 @@ impl Bars {
                     left: side,
                 })
             }
-            Look::Attached => attached(style, side, laid(None)),
+            Look::Attached => attached(style, side, height, laid(None)),
         }
     }
 }
 
-fn attached(style: &Style, side: f32, lanes: View<Message>) -> View<Message> {
+fn attached(style: &Style, side: f32, height: f32, lanes: View<Message>) -> View<Message> {
     let flare = side.min(ATTACHED_RADIUS);
     let radii = [0.0, 0.0, ATTACHED_RADIUS, ATTACHED_RADIUS];
     let (fill, foreground) = if style.glass {
@@ -241,7 +258,7 @@ fn attached(style: &Style, side: f32, lanes: View<Message>) -> View<Message> {
         );
     }
     body.push(lanes.margin(sides(ATTACHED_SIDES)));
-    let body = overlay(body).least(0.0, HEIGHT).expand(true, false).solid();
+    let body = overlay(body).least(0.0, height).expand(true, false).solid();
     row([
         flare_view(flare, fill, true),
         body,

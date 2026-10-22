@@ -2442,8 +2442,16 @@ fn the_panel_style() {
 }
 
 #[test]
+fn the_panel_height() {
+    const HEIGHT_END: (i32, i32) = (850, 192);
+    let settings = Settings::standard().at(Page::Panel);
+    settings.click(HEIGHT_END.0, HEIGHT_END.1);
+    settings.wait_value("org.meridian.panel", "height", "64");
+}
+
+#[test]
 fn the_panel_width() {
-    const WIDTH_START: (i32, i32) = (677, 191);
+    const WIDTH_START: (i32, i32) = (677, 246);
     let settings = Settings::start(Session::builder().size(1600, 900).setting(
         "org/meridian/panel",
         "style",
@@ -2460,11 +2468,11 @@ mod panel_applets {
     const PANEL: &str = "org.meridian.panel";
     const PANEL_PATH: &str = "org/meridian/panel";
     // In a window 1500 high.
-    const REMOVE_SEARCH: (i32, i32) = (845, 672);
-    const SEARCH_HANDLE: (i32, i32) = (343, 672);
-    const ADD_TO_CENTER: (i32, i32) = (859, 850);
+    const REMOVE_SEARCH: (i32, i32) = (845, 727);
+    const SEARCH_HANDLE: (i32, i32) = (343, 727);
+    const ADD_TO_CENTER: (i32, i32) = (859, 905);
     // Once Search has left the left lane, which closes up after it.
-    const ABOVE_TRAY: (i32, i32) = (343, 1000);
+    const ABOVE_TRAY: (i32, i32) = (343, 1055);
     // In the list of applets to add.
     const PICK_CLOCK: (i32, i32) = (480, 553);
     const PICK_TRAY: (i32, i32) = (480, 663);
@@ -2489,7 +2497,7 @@ mod panel_applets {
 
     #[test]
     fn resetting_them() {
-        const RESET_APPLETS: (i32, i32) = (802, 547);
+        const RESET_APPLETS: (i32, i32) = (802, 602);
         const RESET: (i32, i32) = (563, 800);
         let settings = settings();
         settings.click(REMOVE_SEARCH.0, REMOVE_SEARCH.1);
@@ -2524,9 +2532,9 @@ mod panel_applets {
     #[test]
     fn a_display_with_applets_of_its_own() {
         // In a window 1500 high, on the first of two displays.
-        const DISPLAY: i32 = 632;
-        const OWN_LAYOUT: i32 = 687;
-        const REMOVE_SEARCH: (i32, i32) = (845, 805);
+        const DISPLAY: i32 = 687;
+        const OWN_LAYOUT: i32 = 742;
+        const REMOVE_SEARCH: (i32, i32) = (845, 860);
         let settings = Settings::start(Session::builder().size(1600, 1500).outputs(2))
             .tall(1500)
             .at(Page::Panel);
@@ -2662,7 +2670,7 @@ mod panel_applets {
 
     #[test]
     fn a_repository_updated_once_its_commits_are_approved() {
-        const UPDATE: (i32, i32) = (803, 1318);
+        const UPDATE: (i32, i32) = (803, 1373);
         const APPROVE: (i32, i32) = (563, 815);
         let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
             let commit = with_repository(session);
@@ -2697,8 +2705,8 @@ mod panel_applets {
 
     #[test]
     fn adding_a_repository() {
-        const ADD_SOURCE: (i32, i32) = (859, 1257);
-        const ADD_REPOSITORY: (i32, i32) = (860, 1308);
+        const ADD_SOURCE: (i32, i32) = (859, 1312);
+        const ADD_REPOSITORY: (i32, i32) = (860, 1363);
         let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
             let origin = session.directory().join("origin");
             std::fs::create_dir_all(&origin).expect("the repository");
@@ -2731,7 +2739,7 @@ mod panel_applets {
 
     #[test]
     fn the_focused_window_shown_without_its_icon() {
-        const WINDOW_SETTINGS: (i32, i32) = (803, 783);
+        const WINDOW_SETTINGS: (i32, i32) = (803, 838);
         // In its settings.
         const SHOW_ICON: (i32, i32) = (640, 745);
         let settings = settings();
@@ -2742,7 +2750,7 @@ mod panel_applets {
 
     #[test]
     fn a_program_set_as_its_manifest_says() {
-        const WEATHER_SETTINGS: (i32, i32) = (803, 672);
+        const WEATHER_SETTINGS: (i32, i32) = (803, 727);
         // In its settings, after its city and its units.
         const ALERTS: (i32, i32) = (640, 828);
         let settings = Settings::prepared(
@@ -2812,7 +2820,7 @@ mod panel_applets {
         .tall(1500)
         .at(Page::Panel);
         let compositor = settings.session.compositor();
-        let not_found = band(&compositor.screenshot(), 650, 45);
+        let not_found = band(&compositor.screenshot(), 705, 45);
         settings.open(Page::Mouse);
         let folder = settings
             .session
@@ -2826,7 +2834,7 @@ mod panel_applets {
         .expect("the manifest");
         settings.open(Page::Panel);
         wait_until("the row naming the weather", || {
-            band(&compositor.screenshot(), 650, 45) != not_found
+            band(&compositor.screenshot(), 705, 45) != not_found
         });
     }
 
@@ -2853,7 +2861,7 @@ mod panel_applets {
         .tall(1500)
         .at(Page::Panel);
         let compositor = settings.session.compositor();
-        let not_found = band(&compositor.screenshot(), 650, 45);
+        let not_found = band(&compositor.screenshot(), 705, 45);
         let folder = settings
             .session
             .directory()
@@ -2865,7 +2873,7 @@ mod panel_applets {
         )
         .expect("the manifest");
         wait_until("the row naming the weather", || {
-            band(&compositor.screenshot(), 650, 45) != not_found
+            band(&compositor.screenshot(), 705, 45) != not_found
         });
     }
 
@@ -2874,10 +2882,10 @@ mod panel_applets {
         let settings = settings();
         let compositor = settings.session.compositor();
         // Workspaces, under Search.
-        let workspaces = band(&compositor.screenshot(), 705, 45);
+        let workspaces = band(&compositor.screenshot(), 760, 45);
         compositor.hold_dragged(SEARCH_HANDLE, ABOVE_TRAY);
         wait_until("Workspaces where Search was", || {
-            band(&compositor.screenshot(), 650, 45) == workspaces
+            band(&compositor.screenshot(), 705, 45) == workspaces
         });
         compositor.release();
     }
@@ -2887,10 +2895,10 @@ mod panel_applets {
         let settings = settings();
         let compositor = settings.session.compositor();
         let before = layout(&settings);
-        let search = band(&compositor.screenshot(), 650, 45);
+        let search = band(&compositor.screenshot(), 705, 45);
         compositor.drag(SEARCH_HANDLE, (1250, 400));
         wait_until("Search back in its place", || {
-            band(&compositor.screenshot(), 650, 45) == search
+            band(&compositor.screenshot(), 705, 45) == search
         });
         assert_eq!(layout(&settings), before);
     }
@@ -2899,7 +2907,7 @@ mod panel_applets {
     fn dragging_one_on_a_scrolled_page() {
         let settings = settings();
         let compositor = settings.session.compositor();
-        let search = band(&compositor.screenshot(), 650, 45);
+        let search = band(&compositor.screenshot(), 705, 45);
         let width = compositor.window(settings.window).width;
         compositor.resize_window(settings.window, width, 1100);
         compositor.settle();
@@ -2911,7 +2919,7 @@ mod panel_applets {
             top = (0..600).find(|&y| band(&image, y, 45) == search);
             top.is_some()
         });
-        let up = 650 - top.expect("Search's row");
+        let up = 705 - top.expect("Search's row");
         compositor.drag(
             (SEARCH_HANDLE.0, SEARCH_HANDLE.1 - up),
             (ABOVE_TRAY.0, ABOVE_TRAY.1 - up),
@@ -2948,23 +2956,23 @@ mod clock {
     #[test]
     fn am_pm() {
         let settings = settings();
-        settings.pick(254, &["End"]);
+        settings.pick(309, &["End"]);
         settings.wait_value(INTERFACE, "clock-format", "'12h'");
     }
 
     #[test]
     fn no_date() {
         let settings = settings();
-        settings.click(SWITCH_X, 309);
+        settings.click(SWITCH_X, 364);
         settings.wait_value(INTERFACE, "clock-show-date", "false");
     }
 
     #[test]
     fn the_weekday_and_seconds() {
         let settings = settings();
-        settings.click(SWITCH_X, 364);
-        settings.wait_value(INTERFACE, "clock-show-weekday", "true");
         settings.click(SWITCH_X, 419);
+        settings.wait_value(INTERFACE, "clock-show-weekday", "true");
+        settings.click(SWITCH_X, 474);
         settings.wait_value(INTERFACE, "clock-show-seconds", "true");
     }
 }

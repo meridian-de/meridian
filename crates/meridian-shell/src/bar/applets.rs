@@ -15,7 +15,7 @@ use super::{Bars, Message, Spot, dots, look::Look};
 use crate::{apps, now_playing, program, search_card, session, system_monitor};
 
 pub(super) const FONT: &str = "Adwaita Sans Bold 11 #tnum=1";
-const BUTTON: f32 = 24.0;
+/// The room around a button of the bar, which is as tall as the rest.
 const BUTTON_MARGIN: Sides = Sides {
     top: 4.0,
     right: 1.0,
@@ -157,7 +157,7 @@ impl Bars {
                 let workspaces = self.shell.wayland.workspaces_on(Some(&spot.output));
                 let output = spot.output.clone();
                 let resting = spot.output.clone();
-                let dots = dots::view(style, &workspaces, BUTTON, |name| {
+                let dots = dots::view(style, &workspaces, self.button_height(), |name| {
                     Message::Rested(resting.clone(), name.to_owned())
                 });
                 button(dots, SIDES)
@@ -254,9 +254,14 @@ impl Bars {
             content,
             sides,
             self.open.as_ref() == Some(spot),
+            self.button_height(),
         )
         .on_press(Message::Pressed(spot.output.clone(), spot.instance.clone()))
         .on_middle_press(Message::Middle(spot.output.clone(), spot.instance.clone()))
+    }
+
+    pub(super) fn button_height(&self) -> f32 {
+        self.height() - BUTTON_MARGIN.top - BUTTON_MARGIN.bottom
     }
 
     fn opening(&self, spot: &Spot, button: View<Message>, card: View<Message>) -> View<Message> {
@@ -563,6 +568,7 @@ pub(super) fn bar_button(
     content: View<Message>,
     sides: f32,
     open: bool,
+    tall: f32,
 ) -> View<Message> {
     overlay([content
         .margin(Sides {
@@ -572,8 +578,8 @@ pub(super) fn bar_button(
             left: sides,
         })
         .align(Align::Center, Align::Center)])
-    .least(0.0, BUTTON)
-    .radius(BUTTON / 2.0)
+    .least(0.0, tall)
+    .radius(tall / 2.0)
     .bar_control(style, on_glass, open)
     .focusable(false)
     .margin(BUTTON_MARGIN)

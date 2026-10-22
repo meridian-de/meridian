@@ -1542,6 +1542,18 @@ fn a_finger_held_on_a_tray_icon_opens_its_menu() {
 }
 
 #[test]
+fn the_bar_is_as_tall_as_set_and_its_buttons_with_it() {
+    let panel = Panel::start_with(&[("org/meridian/panel", "height", "56")]);
+    wait_until("the bar 56 high", || panel.usable_top() == 56);
+    let compositor = panel.session.compositor();
+    let width = compositor.outputs()[0].width;
+    let clock = (width / 2, 50);
+    assert_eq!(panel.menu_top(clock.0), None);
+    compositor.click(clock.0, clock.1);
+    wait_until("the calendar open", || panel.menu_top(clock.0).is_some());
+}
+
+#[test]
 fn a_tray_menu_opens_its_submenus() {
     let panel = Panel::start();
     let app = tray_app_with_menu(

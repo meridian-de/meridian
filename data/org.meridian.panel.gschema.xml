@@ -24,6 +24,12 @@
       <summary>How wide a floating or attached bar is</summary>
       <description>In percent of the display, the bar centred. At 100 its sides line up with tiled windows, as far from the display's sides as the room kept around tiles. The other styles always span the display.</description>
     </key>
+    <key name="height" type="i">
+      <range min="32" max="64"/>
+      <default>32</default>
+      <summary>How tall the bar is</summary>
+      <description>In pixels; a floating bar's islands as tall. Its icons and text stay their size, and its buttons grow with it, for fingers to hit.</description>
+    </key>
     <key name="layouts" type="a{sa(ss)}">
       <default>{'': [('start', 'search'), ('start', 'workspaces'), ('start', 'window'), ('center', 'clock'), ('center', 'privacy'), ('end', 'tray'), ('end', 'keyboard-layout'), ('end', 'control-center')]}</default>
       <summary>The applets on the bar of each display</summary>

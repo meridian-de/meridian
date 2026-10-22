@@ -399,7 +399,7 @@ impl Bars {
         }
         self.placed = placed;
         #[expect(clippy::cast_possible_truncation, reason = "the height of a bar")]
-        let height = self.look().height() as i32;
+        let height = self.look().height(self.height()) as i32;
         self.shell.screenshots.bars_show(
             self.outputs
                 .iter()

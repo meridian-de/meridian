@@ -117,6 +117,14 @@ impl Page for Panel {
                     .key("solid-color"),
                 );
             }
+            rows.push(scale(
+                ui,
+                style,
+                panel,
+                "height",
+                gettext("Height"),
+                (32.0, 64.0),
+            ));
             if !["scheme", "solid"].contains(&shown.as_str()) {
                 rows.push(scale(
                     ui,

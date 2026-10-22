@@ -64,6 +64,7 @@ const CHEVRON_ITEM: &str = "chevron";
 const LOOKED_UP: u32 = 32;
 const SIDES: f32 = 6.0;
 const BEHIND_SPACING: f32 = 2.0;
+const BEHIND_BUTTON: f32 = 24.0;
 
 type Pixmap = (i32, i32, Vec<u8>);
 
@@ -623,6 +624,7 @@ impl Bars {
                 icon("pan-down-symbolic", ICON).align(Align::Center, Align::Center),
                 SIDES,
                 showing,
+                self.button_height(),
             )
             .on_press(Message::Tray(Event::Chevron(spot.clone())))
             .opens_menu()
@@ -671,7 +673,12 @@ impl Bars {
         let pressed = |button| Message::Tray(Event::Pressed(spot.clone(), key.clone(), button));
         let secondary = pressed(3);
         let scrolled = key.clone();
-        let mut button = bar_button(style, on_glass, face, SIDES, menu.is_some())
+        let tall = if behind {
+            BEHIND_BUTTON
+        } else {
+            self.button_height()
+        };
+        let mut button = bar_button(style, on_glass, face, SIDES, menu.is_some(), tall)
             .on_press(pressed(1))
             .on_middle_press(pressed(2))
             .on_finger_held(pressed(3))
