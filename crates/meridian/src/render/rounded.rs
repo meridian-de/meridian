@@ -106,16 +106,16 @@ pub fn shaped(
     shape: Option<(Rectangle<f64, Physical>, Radii)>,
     conversion: Option<Conversion>,
 ) -> Draw<Texture> {
-    faded(sampled, dst, shape, [0.0; 2], conversion)
+    faded(sampled, dst, shape, [0.0; 4], conversion)
 }
 
-/// The same, what reaches past the left and right of `shape` faded out
-/// over as many output pixels inside each as `fade` says.
+/// The same, what reaches past the left, right, top and bottom of `shape`
+/// faded out over as many output pixels inside each as `fade` says.
 pub fn faded(
     sampled: Sampled<Texture>,
     dst: Rectangle<i32, Physical>,
     shape: Option<(Rectangle<f64, Physical>, Radii)>,
-    fade: [f32; 2],
+    fade: [f32; 4],
     conversion: Option<Conversion>,
 ) -> Draw<Texture> {
     let fades = fade.iter().any(|&width| width > 0.0);

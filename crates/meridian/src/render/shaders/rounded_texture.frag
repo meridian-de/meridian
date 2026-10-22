@@ -4,9 +4,9 @@
 uniform mat3 to_shape;
 uniform vec2 shape_size;
 uniform vec4 radii;
-// How far in from the shape's left and right what reaches past them fades
-// out, in pixels; 0 for not at all.
-uniform vec2 fade;
+// How far in from the shape's left, right, top and bottom what reaches past
+// them fades out, in pixels; 0 for not at all.
+uniform vec4 fade;
 
 //_COVERAGE_
 
@@ -32,8 +32,10 @@ void main() {
     // menu, is drawn whole past it.
     bool inside = all(greaterThanEqual(p, vec2(0.0))) && all(lessThanEqual(p, shape_size));
     color = color * (inside ? coverage(p, shape_size, radii) : 1.0);
-    vec2 ramp = clamp(vec2(p.x, shape_size.x - p.x) / max(fade, vec2(1e-6)), 0.0, 1.0);
-    color = color * mix(1.0, ramp.x, step(1e-6, fade.x)) * mix(1.0, ramp.y, step(1e-6, fade.y));
+    vec4 ramp = clamp(
+        vec4(p.x, shape_size.x - p.x, p.y, shape_size.y - p.y) / max(fade, vec4(1e-6)), 0.0, 1.0);
+    vec4 faded = mix(vec4(1.0), ramp, step(vec4(1e-6), fade));
+    color = color * (faded.x * faded.y * faded.z * faded.w);
     color = color * alpha;
 
     gl_FragColor = debug_tinted(color);

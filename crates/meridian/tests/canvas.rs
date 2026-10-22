@@ -175,7 +175,7 @@ fn a_group_moves_scales_and_cuts_what_is_in_it() {
         clip: Some(Clip {
             rect: rect(0.0, 0.0, 20.0, 20.0),
             radii: [0.0; 4],
-            fade: 0.0,
+            fade: Point::default(),
         }),
         ..Group::default()
     };
@@ -1009,7 +1009,7 @@ fn a_rounded_clip_cuts_the_corners_of_what_is_in_it() {
         clip: Some(Clip {
             rect: rect(40.0, 20.0, 100.0, 50.0),
             radii: [20.0; 4],
-            fade: 0.0,
+            fade: Point::default(),
         }),
         ..Group::default()
     };
@@ -1039,7 +1039,7 @@ fn a_rounded_group_running_past_the_canvas_shows_what_is_in_it_where_it_is_moved
         clip: Some(Clip {
             rect: rect(20.0, 0.0, 160.0, 1200.0),
             radii: [10.0; 4],
-            fade: 0.0,
+            fade: Point::default(),
         }),
         ..Group::default()
     };
@@ -1087,7 +1087,7 @@ fn a_rounded_group_moved_by_parts_of_a_pixel_is_not_drawn_again() {
         clip: Some(Clip {
             rect: rect(20.0, 0.0, 150.0, 60.0),
             radii: [10.0; 4],
-            fade: 0.0,
+            fade: Point::default(),
         }),
         ..Group::default()
     };
@@ -1165,7 +1165,7 @@ fn a_clip_fades_out_what_reaches_past_a_side_and_leaves_the_others_sharp() {
         clip: Some(Clip {
             rect: rect(40.0, 20.0, 100.0, 50.0),
             radii: [0.0; 4],
-            fade: 20.0,
+            fade: Point { x: 20.0, y: 0.0 },
         }),
         ..Group::default()
     };
@@ -1188,6 +1188,42 @@ fn a_clip_fades_out_what_reaches_past_a_side_and_leaves_the_others_sharp() {
         blend([0xFF, 0, 0], 0.025, BACKGROUND)
     ));
     assert_eq!(shot.pixel(141, 40), BACKGROUND);
+}
+
+#[test]
+fn a_clip_fades_its_ends_as_far_as_a_group_cut_in_it_goes_on_past_them() {
+    let session = Session::start();
+    let cut = Group {
+        clip: Some(Clip {
+            rect: rect(40.0, 20.0, 100.0, 50.0),
+            radii: [0.0; 4],
+            fade: Point { x: 0.0, y: 20.0 },
+        }),
+        ..Group::default()
+    };
+    // Nothing drawn of it past the ends, as a scroll view's content made
+    // only where it shows: 10 pixels on past the top, 40 past the bottom.
+    let content = group(Group {
+        clip: Some(Clip {
+            rect: rect(40.0, 10.0, 100.0, 100.0),
+            radii: [0.0; 4],
+            fade: Point::default(),
+        }),
+        ..Group::default()
+    });
+    let _painted = grouped(&session, cut, vec![(4, content)]);
+    let shot = session.screenshot();
+    // A pixel over is not counted: the top fades over 9 pixels, the bottom
+    // over all 20.
+    let top = shot.pixel(90, 24);
+    assert!(near(top, blend([0xFF, 0, 0], 0.5, BACKGROUND)), "{top:?}");
+    let bottom = shot.pixel(90, 60);
+    assert!(
+        near(bottom, blend([0xFF, 0, 0], 0.475, BACKGROUND)),
+        "{bottom:?}"
+    );
+    assert_eq!(shot.pixel(90, 45), [0xFF, 0, 0]);
+    assert_eq!(shot.pixel(41, 45), [0xFF, 0, 0], "the sides stay sharp");
 }
 
 #[test]

@@ -436,7 +436,7 @@ fn shapes() -> Vec<(u32, NodeData)> {
                 clip: Some(Clip {
                     rect: rect(0.0, 0.0, 160.0, 110.0),
                     radii: [18.0; 4],
-                    fade: 0.0,
+                    fade: Point::default(),
                 }),
                 shadows: vec![DropShadow {
                     offset: at(4.0, 6.0),

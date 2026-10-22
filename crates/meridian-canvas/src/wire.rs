@@ -340,7 +340,8 @@ impl Writer<'_> {
                 if let Some(clip) = &group.clip {
                     self.rect(clip.rect);
                     self.radii(clip.radii);
-                    self.length(clip.fade);
+                    self.length(clip.fade.x);
+                    self.length(clip.fade.y);
                 }
                 self.bool(group.filter.is_some());
                 if let Some(filter) = &group.filter {
@@ -958,7 +959,10 @@ impl Reader<'_, '_> {
             Some(Clip {
                 rect: self.rect()?,
                 radii: self.radii()?,
-                fade: self.length()?,
+                fade: Point {
+                    x: self.length()?,
+                    y: self.length()?,
+                },
             })
         } else {
             None

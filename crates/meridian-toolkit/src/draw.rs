@@ -70,6 +70,7 @@ impl Ids {
 /// How far in from a marquee's ends the line running past them fades out,
 /// and how long it waits at each end of its slide, in seconds.
 const MARQUEE_FADE: f32 = 12.0;
+const SCROLL_FADE: f32 = 16.0;
 const SLIDE_WAIT: f32 = 2.0;
 
 const CHANNELS: [Channel; 5] = [
@@ -108,7 +109,10 @@ fn group_of<M>(node: &Node<M>, whole: Rect) -> NodeData {
         scale,
         filter: filter(look, node.touched),
         opacity,
+        // A scroll view's content is cut to its own room too, for the
+        // scroll view to fade its ends by how far the content goes on.
         clip: (look.clip
+            || node.window.is_some()
             || matches!(
                 node.shown,
                 Shown::Scroll(_) | Shown::Entry(_) | Shown::Marquee(_)
@@ -116,10 +120,23 @@ fn group_of<M>(node: &Node<M>, whole: Rect) -> NodeData {
         .then_some(Clip {
             rect: whole,
             radii: look.radii,
-            fade: if matches!(node.shown, Shown::Marquee(_)) {
-                MARQUEE_FADE
-            } else {
-                0.0
+            fade: match &node.shown {
+                Shown::Marquee(_) => Point {
+                    x: MARQUEE_FADE,
+                    y: 0.0,
+                },
+                // Pages come and go whole.
+                Shown::Scroll(scrolled) if scrolled.paged.is_none() => match scrolled.axis {
+                    Axis::Across => Point {
+                        x: SCROLL_FADE,
+                        y: 0.0,
+                    },
+                    Axis::Down => Point {
+                        x: 0.0,
+                        y: SCROLL_FADE,
+                    },
+                },
+                _ => Point::default(),
             },
         }),
         shadows: look.drop_shadows.clone(),
@@ -1926,7 +1943,7 @@ mod tests {
                 edit,
                 Edit::Node { id, node: NodeData::Group(group) }
                     if *id == cut && group.clip.is_some_and(|clip| {
-                        clip.rect.width == 120.0 && clip.fade == 12.0
+                        clip.rect.width == 120.0 && clip.fade == Point { x: 12.0, y: 0.0 }
                     })
             )),
             "{edits:?}"

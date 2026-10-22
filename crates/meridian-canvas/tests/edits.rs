@@ -60,7 +60,7 @@ fn every_kind() -> Vec<Edit> {
             clip: Some(Clip {
                 rect: RECT,
                 radii: [8.0; 4],
-                fade: 12.0,
+                fade: Point { x: 12.0, y: 16.0 },
             }),
             filter: Some(Filter {
                 blur: 48.0,
@@ -329,7 +329,7 @@ fn past_their_limits() -> Vec<Edit> {
             clip: Some(Clip {
                 rect,
                 radii: [-1.0; 4],
-                fade: nan,
+                fade: Point { x: nan, y: -1.0 },
             }),
             filter: Some(Filter {
                 blur: 1.0e9,
@@ -975,7 +975,7 @@ fn a_group_s_clip_is_animated_as_its_bounds() {
         clip: Some(Clip {
             rect: RECT,
             radii: [8.0; 4],
-            fade: 0.0,
+            fade: Point::default(),
         }),
         ..Group::default()
     });

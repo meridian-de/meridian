@@ -47,9 +47,9 @@ pub struct Look {
     pub saturation: f32,
     /// Topmost first.
     pub shadows: Vec<Cast>,
-    /// How far in from its clip's left and right what reaches past them
-    /// fades out.
-    pub fade: [f32; 2],
+    /// How far in from its clip's left, right, top and bottom what reaches
+    /// past them fades out.
+    pub fade: [f32; 4],
     pub opacity: f32,
 }
 
@@ -868,7 +868,7 @@ mod tests {
             blur: (0.0, 0.0),
             brightness: 1.0,
             saturation: 1.0,
-            fade: [0.0; 2],
+            fade: [0.0; 4],
             shadows: vec![Cast {
                 offset: (0.0, 0.0),
                 deviation: (deviation, deviation),
@@ -968,7 +968,7 @@ mod tests {
             blur: (2.0, 2.0),
             brightness: 1.0,
             saturation: 1.0,
-            fade: [0.0; 2],
+            fade: [0.0; 4],
             shadows: Vec::new(),
             opacity: 1.0,
         };
@@ -1022,7 +1022,7 @@ mod tests {
                 blur: (0.0, 0.0),
                 brightness: 1.0,
                 saturation: 1.0,
-                fade: [0.0; 2],
+                fade: [0.0; 4],
                 shadows: Vec::new(),
                 opacity: 1.0,
             };

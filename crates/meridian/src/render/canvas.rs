@@ -305,6 +305,7 @@ fn built(
         bounds,
         surface,
         spinning: false,
+        cuts: Vec::new(),
     };
     let whole = Placing {
         offset: (0.0, 0.0),
@@ -392,7 +393,7 @@ fn stretched(
         brightness: 1.0,
         saturation: 1.0,
         shadows: Vec::new(),
-        fade: [0.0; 2],
+        fade: [0.0; 4],
         opacity: 1.0,
     };
     canvas.stretched_used = Some(painting.now);
@@ -439,7 +440,7 @@ fn faded(
         brightness: 1.0,
         saturation: 1.0,
         shadows: Vec::new(),
-        fade: [0.0; 2],
+        fade: [0.0; 4],
         opacity: alpha,
     };
     match canvas.faded.elements(renderer, inner, &look, bounds, false) {
@@ -463,6 +464,7 @@ struct Building<'a, 'b> {
     bounds: Rectangle<i32, Physical>,
     surface: Rectangle<i32, Physical>,
     spinning: bool,
+    cuts: Vec<Rectangle<i32, Physical>>,
 }
 
 impl Building<'_, '_> {
@@ -733,7 +735,7 @@ impl Building<'_, '_> {
         let panes_before = self.glass.len();
         // What is in it goes straight into `drawn`, so that an element is
         // not copied again at every group above it.
-        let first = drawn.len();
+        let (first, cuts) = (drawn.len(), self.cuts.len());
         for &child in node.children() {
             self.node(child, placed, depth + 1, drawn);
         }
@@ -743,15 +745,22 @@ impl Building<'_, '_> {
                 resize.pane(pane);
             }
         }
-        let mut fade = [0.0; 2];
-        if let Some(clip) = group.clip {
-            let cut = self.spot.physical(placed.rect(clip.rect));
-            let width = f64::from(clip.fade) * placed.scale.0 * self.spot.scale.x;
-            fade = faded_sides(&drawn[first..], cut, width);
+        let mut fade = [0.0; 4];
+        let cut = group
+            .clip
+            .map(|clip| (clip, self.spot.physical(placed.rect(clip.rect))));
+        if let Some((clip, cut)) = cut {
+            let widths = (
+                f64::from(clip.fade.x) * placed.scale.0 * self.spot.scale.x,
+                f64::from(clip.fade.y) * placed.scale.1 * self.spot.scale.y,
+            );
+            fade = faded_sides(&drawn[first..], &self.cuts[cuts..], cut, widths);
             for element in &mut drawn[first..] {
                 element.clip_to(cut);
             }
         }
+        self.cuts.truncate(cuts);
+        self.cuts.extend(cut.map(|(_, cut)| cut));
         let look = look(group, placed, self.spot, self.painting, fade);
         if resize.is_none() && look.plain() && !(group.opacity < 1.0 && drawn.len() - first > 1) {
             if group.opacity < 1.0 {
@@ -815,7 +824,7 @@ fn cut_to(
         brightness: 1.0,
         saturation: 1.0,
         shadows: Vec::new(),
-        fade: [0.0; 2],
+        fade: [0.0; 4],
         opacity: 1.0,
     };
     inner.reverse();
@@ -864,20 +873,31 @@ fn cut_to(
     kept
 }
 
-fn faded_sides(inner: &[OutputElement], cut: Rectangle<i32, Physical>, width: f64) -> [f32; 2] {
+fn faded_sides(
+    inner: &[OutputElement],
+    cuts: &[Rectangle<i32, Physical>],
+    cut: Rectangle<i32, Physical>,
+    (across, down): (f64, f64),
+) -> [f32; 4] {
     let Some(extent) = inner
         .iter()
         .filter_map(OutputElement::area)
+        .chain(cuts.iter().copied())
         .reduce(Rectangle::merge)
-        .filter(|_| width > 0.0)
+        .filter(|_| across > 0.0 || down > 0.0)
     else {
-        return [0.0; 2];
+        return [0.0; 4];
     };
-    let width = width as f32;
-    let past = |beyond: bool| if beyond { width } else { 0.0 };
+    // A pixel over is rounding, not something running on past the side.
+    let past = |beyond: i32, width: f64| (f64::from(beyond - 1)).clamp(0.0, width) as f32;
     [
-        past(extent.loc.x < cut.loc.x - 1),
-        past(extent.loc.x + extent.size.w > cut.loc.x + cut.size.w + 1),
+        past(cut.loc.x - extent.loc.x, across),
+        past(
+            extent.loc.x + extent.size.w - cut.loc.x - cut.size.w,
+            across,
+        ),
+        past(cut.loc.y - extent.loc.y, down),
+        past(extent.loc.y + extent.size.h - cut.loc.y - cut.size.h, down),
     ]
 }
 
@@ -1078,7 +1098,7 @@ fn look(
     placed: Placing,
     spot: Spot,
     painting: Painting<'_>,
-    fade: [f32; 2],
+    fade: [f32; 4],
 ) -> Look {
     let pixels = (placed.scale.0 * spot.scale.x, placed.scale.1 * spot.scale.y);
     let filter = group.filter.unwrap_or(Filter {

@@ -55,7 +55,7 @@
 //! | 3 | destroy | id |
 //! | 4 | children | group's id, list of ids |
 //! | 5 | animate | id, channel `u8`, target, velocity option, curve, cookie `u32` |
-//! | 16 | group | id, translation x y, scale x y, opacity, clip option (rectangle, radii, fade), filter option (blur, brightness, saturation), list of shadows (x, y, blur, color) |
+//! | 16 | group | id, translation x y, scale x y, opacity, clip option (rectangle, radii, fade across, fade down), filter option (blur, brightness, saturation), list of shadows (x, y, blur, color) |
 //! | 17 | rectangle | id, rectangle, radii, color, bottom color option, border option (width, color) |
 //! | 18 | shadow | id, rectangle, radii, x, y, blur, spread, color, inset `u8` |
 //! | 19 | glass | id, rectangle, radii, opacity, contrast `u8`, frost `u8` |
@@ -199,13 +199,14 @@ impl Default for Group {
 }
 
 /// A rounded rectangle what is in a group is cut to, in the group's own
-/// coordinates. What reaches past its left or right side fades out over
-/// the last `fade` pixels inside that side.
+/// coordinates. What reaches past its left or right side fades out inside
+/// that side over as many pixels as it reaches past, `fade.x` at most, and
+/// past its top or bottom over `fade.y` at most.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Clip {
     pub rect: Rect,
     pub radii: Radii,
-    pub fade: f32,
+    pub fade: Point,
 }
 
 /// What a group's picture is passed through: blurred by a Gaussian whose

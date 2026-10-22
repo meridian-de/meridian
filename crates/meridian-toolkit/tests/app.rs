@@ -232,11 +232,12 @@ fn rows_scroll_by_the_wheel_and_fingers() {
             });
 
             // A notch moves a 100 pixel view 100^(2/3), 22 pixels whole:
-            // the second row is at the top.
+            // the second row is at the top, ending 18 pixels down. Above
+            // 16 pixels down it fades out.
             compositor.move_pointer(50, 50);
             compositor.scroll(0.0, 1.0);
             run_until("wheeled", || {
-                shows(3, [0, 0, 0xFF]) && shows(20, [0xFF, 0, 0])
+                shows(17, [0, 0, 0xFF]) && shows(18, [0xFF, 0, 0])
             });
             compositor.tap_touch(50, 3);
             run_until("the second row tapped", || {
@@ -244,12 +245,62 @@ fn rows_scroll_by_the_wheel_and_fingers() {
             });
 
             // The finger takes the rows after 8 pixels, and moves them 64
-            // more: the fifth row ends 14 pixels down.
+            // more: the fifth row ends 14 pixels down, the sixth 34.
             compositor.touch_drag(&[((50, 90), (50, 10))], true);
             run_until("dragged", || {
-                shows(3, [0xFF, 0, 0]) && shows(20, [0, 0, 0xFF])
+                shows(33, [0, 0, 0xFF]) && shows(34, [0xFF, 0, 0])
             });
             assert_eq!(app.with(|rows| rows.pressed), Some(1));
+        })
+        .unwrap();
+}
+
+struct Reds;
+
+impl Component for Reds {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+        vec![layer(
+            "reds",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                size: (100, 100),
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            scroll(
+                meridian_toolkit::Axis::Down,
+                lazy_grid(1, 100, (100.0, 20.0), |_| empty().fill(RED)),
+            ),
+        )]
+    }
+}
+
+#[test]
+fn a_list_fades_out_at_an_end_it_goes_on_past() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let _app = App::new(&display, |_| Reds);
+            // Over the light background, the less of the red shows the more
+            // green there is.
+            let faded = |y| compositor.screenshot().pixel(50, y)[1];
+            run_until(
+                "the list, sharp at the top and fading at the bottom",
+                || faded(50) == 0 && faded(3) == 0 && faded(97) > 0x80,
+            );
+            // 22 pixels on, the first row is no longer made, and the list
+            // still fades at the top for all it goes on past it.
+            compositor.move_pointer(50, 50);
+            compositor.scroll(0.0, 1.0);
+            run_until("fading at the top", || faded(3) > 0x80 && faded(50) == 0);
         })
         .unwrap();
 }
