@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-22 19:11+0300\n"
+"POT-Creation-Date: 2026-10-22 21:34+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -66,7 +66,7 @@ msgstr ""
 
 #: crates/meridian-applets/src/lib.rs:338
 #: crates/meridian-settings/src/window.rs:256
-#: crates/meridian-shell/src/bar/control_center.rs:582
+#: crates/meridian-shell/src/bar/control_center.rs:624
 msgid "Control Center"
 msgstr ""
 
@@ -328,24 +328,24 @@ msgstr ""
 msgid "Symbols"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:100
-#: crates/meridian-settings/src/power.rs:221
-#: crates/meridian-shell/src/bar/control_center.rs:687
+#: crates/meridian-face/src/lib.rs:101
+#: crates/meridian-settings/src/power.rs:311
+#: crates/meridian-shell/src/bar/control_center.rs:729
 #: crates/meridian-shell/src/search.rs:190
 msgid "Suspend"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:101 crates/meridian-shell/src/search.rs:196
+#: crates/meridian-face/src/lib.rs:102 crates/meridian-shell/src/search.rs:196
 msgid "Restart"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:102
-#: crates/meridian-settings/src/power.rs:220
+#: crates/meridian-face/src/lib.rs:103
+#: crates/meridian-settings/src/power.rs:310
 #: crates/meridian-shell/src/search.rs:202
 msgid "Power Off"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:280
+#: crates/meridian-face/src/lib.rs:281
 #: crates/meridian-polkit-agent/src/authentication.rs:313
 #: crates/meridian-polkit-agent/src/authentication.rs:406
 #: crates/meridian-polkit-agent/src/prompt.rs:234
@@ -356,38 +356,38 @@ msgstr ""
 msgid "Password"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:587
+#: crates/meridian-face/src/lib.rs:588
 msgid "Caps Lock is on"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:641
+#: crates/meridian-face/src/lib.rs:642
 msgid "Use Password"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:643
+#: crates/meridian-face/src/lib.rs:644
 msgid "Use PIN"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:699
+#: crates/meridian-face/src/lib.rs:700
 #: crates/meridian-settings/src/passwords.rs:479
 #: crates/meridian-settings/src/privacy.rs:321
 msgid "Delete"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:730
+#: crates/meridian-face/src/lib.rs:731
 #: crates/meridian-settings/src/users.rs:587
 #: crates/meridian-settings/src/users.rs:622
 #: crates/meridian-settings/src/users.rs:1091
 msgid "PIN"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:777
+#: crates/meridian-face/src/lib.rs:778
 #: crates/meridian-polkit-agent/src/overlay.rs:291
 #: crates/meridian-shell/src/question.rs:382
 msgid "Show Text"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:1034
+#: crates/meridian-face/src/lib.rs:1035
 msgid "Not allowed while locked"
 msgstr ""
 
@@ -1581,7 +1581,7 @@ msgid "High"
 msgstr ""
 
 #: crates/meridian-settings/src/behaviour.rs:265
-#: crates/meridian-settings/src/power.rs:24
+#: crates/meridian-settings/src/power.rs:26
 #: crates/meridian-shell/src/bar/control_center/controls.rs:83
 msgid "Performance"
 msgstr ""
@@ -1706,7 +1706,7 @@ msgid "Address"
 msgstr ""
 
 #: crates/meridian-settings/src/bluetooth.rs:299
-#: crates/meridian-settings/src/power.rs:139
+#: crates/meridian-settings/src/power.rs:196
 msgid "Battery"
 msgstr ""
 
@@ -2601,7 +2601,7 @@ msgid "Device Default"
 msgstr ""
 
 #: crates/meridian-settings/src/mouse.rs:181
-#: crates/meridian-settings/src/power.rs:274
+#: crates/meridian-settings/src/power.rs:485
 #: crates/meridian-settings/src/window_rules.rs:783
 msgid "Never"
 msgstr ""
@@ -2889,93 +2889,208 @@ msgstr ""
 msgid "SSH key passphrase"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:25
+#: crates/meridian-settings/src/power.rs:27
 msgid "Fastest, using the most power"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:29
+#: crates/meridian-settings/src/power.rs:31
 #: crates/meridian-shell/src/bar/control_center/controls.rs:78
 msgid "Balanced"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:30
+#: crates/meridian-settings/src/power.rs:32
 msgid "Fast when needed, saving power otherwise"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:34
+#: crates/meridian-settings/src/power.rs:36
 #: crates/meridian-shell/src/bar/control_center/controls.rs:73
 msgid "Power Saver"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:35
+#: crates/meridian-settings/src/power.rs:37
 msgid "Slower and cooler, for the battery to last"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:126
+#: crates/meridian-settings/src/power.rs:48
+msgid "Charging"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:49
+#: crates/meridian-settings/src/power.rs:53
+msgid "Discharging"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:50
+msgid "Empty"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:51
+msgid "Fully Charged"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:52
+msgid "Not Charging"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:185
 #: crates/meridian-shell/src/bar/control_center/controls.rs:177
 msgid "Power Mode"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:150
-msgid "Show Battery Percentage"
+#: crates/meridian-settings/src/power.rs:206
+msgid "Low Battery"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:151
-msgid "Beside the battery in the top bar"
+#: crates/meridian-settings/src/power.rs:207
+msgid "While the computer runs on its battery"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:162
+#: crates/meridian-settings/src/power.rs:219
+msgid "Low At"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:220
+msgid "A notification warns of it"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:228
+msgid "Power Saver When Low"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:229
+msgid "Until the computer is plugged in"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:236
+msgid "Critical At"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:237
+msgid "A notification warns again"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:252
 #: crates/meridian-shell/src/screenshot/bars.rs:137
 msgid "Screen"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:174
+#: crates/meridian-settings/src/power.rs:264
 msgid "Blank Screen Delay"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:175
+#: crates/meridian-settings/src/power.rs:265
 msgid "How long without input before the screen turns off"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:193
+#: crates/meridian-settings/src/power.rs:283
 msgid "On Battery"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:204
+#: crates/meridian-settings/src/power.rs:294
 msgid "Plugged In"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:211
+#: crates/meridian-settings/src/power.rs:301
 msgid "Automatic Suspend"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:212
+#: crates/meridian-settings/src/power.rs:302
 msgid "How long without input before the computer suspends"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:224
-#: crates/meridian-settings/src/power.rs:244
+#: crates/meridian-settings/src/power.rs:314
+#: crates/meridian-settings/src/power.rs:334
 msgid "Hibernate"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:226
+#: crates/meridian-settings/src/power.rs:316
 msgid "Turn Off the Screen"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:241
+#: crates/meridian-settings/src/power.rs:331
 msgid "Power Button"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:242
+#: crates/meridian-settings/src/power.rs:332
 msgid "What pressing it does"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:253
+#: crates/meridian-settings/src/power.rs:343
 msgid "Lock the Screen"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:254
+#: crates/meridian-settings/src/power.rs:344
 msgid "As the power button turns it off"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:362
+msgid "Charge"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:367
+msgid "Health"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:369
+#, rust-format
+msgid "{percent} of what it held new"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:378
+msgid "Charge Cycles"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:386
+msgid "Limit Charging"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:388
+#, rust-format
+msgid ""
+"Stops at {end} and starts again below {start}, for the battery to last longer"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:406
+msgid "Show Battery Percentage"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:407
+msgid "In the top bar"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:417
+msgid "Percentage"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:420
+msgid "Beside the Battery"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:421
+msgid "Inside the Battery"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:440
+#, rust-format
+msgid "{time} to full"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:444
+#, rust-format
+msgid "{time} left"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:459
+#: crates/meridian-settings/src/screen_time.rs:370
+#, rust-format
+msgid "{hours} h {minutes} min"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:463
+#: crates/meridian-settings/src/screen_time.rs:367
+#: crates/meridian-shell/src/notifications.rs:1289
+#, rust-format
+msgid "{minutes} min"
 msgstr ""
 
 #: crates/meridian-settings/src/privacy.rs:33
@@ -3157,21 +3272,10 @@ msgstr ""
 msgid "Under a minute"
 msgstr ""
 
-#: crates/meridian-settings/src/screen_time.rs:367
-#: crates/meridian-shell/src/notifications.rs:1289
-#, rust-format
-msgid "{minutes} min"
-msgstr ""
-
 #: crates/meridian-settings/src/screen_time.rs:368
 #: crates/meridian-shell/src/notifications.rs:1290
 #, rust-format
 msgid "{hours} h"
-msgstr ""
-
-#: crates/meridian-settings/src/screen_time.rs:370
-#, rust-format
-msgid "{hours} h {minutes} min"
 msgstr ""
 
 #: crates/meridian-settings/src/search.rs:27
@@ -3198,7 +3302,7 @@ msgstr ""
 #: crates/meridian-settings/src/window.rs:584
 #: crates/meridian-settings/src/window.rs:881
 #: crates/meridian-shell/src/apps.rs:173
-#: crates/meridian-shell/src/bar/control_center.rs:732
+#: crates/meridian-shell/src/bar/control_center.rs:777
 #: crates/meridian-shell/src/search_card.rs:522
 #: data/org.meridian.Settings.desktop.in:3
 msgid "Settings"
@@ -3337,7 +3441,7 @@ msgid "Open Home Folder"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:173
-#: crates/meridian-shell/src/bar/control_center.rs:738
+#: crates/meridian-shell/src/bar/control_center.rs:783
 #: crates/meridian-shell/src/search.rs:184
 msgid "Lock Screen"
 msgstr ""
@@ -3367,7 +3471,7 @@ msgid "Show the Apps"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:191
-#: crates/meridian-shell/src/bar/control_center.rs:713
+#: crates/meridian-shell/src/bar/control_center.rs:755
 msgid "Take a Screenshot"
 msgstr ""
 
@@ -4041,7 +4145,8 @@ msgid "Displays"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:198
-#: crates/meridian-shell/src/bar/control_center.rs:683
+#: crates/meridian-shell/src/bar/control_center.rs:725
+#: crates/meridian-shell/src/low_battery.rs:202
 #: crates/meridian-shell/src/search.rs:58
 msgid "Power"
 msgstr ""
@@ -4364,31 +4469,31 @@ msgstr ""
 msgid "Pin to Dock"
 msgstr ""
 
-#: crates/meridian-shell/src/bar.rs:696
+#: crates/meridian-shell/src/bar.rs:702
 msgid "Restart?"
 msgstr ""
 
-#: crates/meridian-shell/src/bar.rs:696
+#: crates/meridian-shell/src/bar.rs:702
 msgid "_Restart"
 msgstr ""
 
-#: crates/meridian-shell/src/bar.rs:698
+#: crates/meridian-shell/src/bar.rs:704
 msgid "Shut Down?"
 msgstr ""
 
-#: crates/meridian-shell/src/bar.rs:698
+#: crates/meridian-shell/src/bar.rs:704
 msgid "_Shut Down"
 msgstr ""
 
-#: crates/meridian-shell/src/bar.rs:700
+#: crates/meridian-shell/src/bar.rs:706
 msgid "Log Out?"
 msgstr ""
 
-#: crates/meridian-shell/src/bar.rs:700
+#: crates/meridian-shell/src/bar.rs:706
 msgid "_Log Out"
 msgstr ""
 
-#: crates/meridian-shell/src/bar.rs:708
+#: crates/meridian-shell/src/bar.rs:714
 msgid "Open windows close, and whatever is unsaved in them is lost."
 msgstr ""
 
@@ -4452,19 +4557,19 @@ msgstr ""
 msgid "Tomorrow"
 msgstr ""
 
-#: crates/meridian-shell/src/bar/control_center.rs:688
+#: crates/meridian-shell/src/bar/control_center.rs:730
 msgid "Restart…"
 msgstr ""
 
-#: crates/meridian-shell/src/bar/control_center.rs:689
+#: crates/meridian-shell/src/bar/control_center.rs:731
 msgid "Power Off…"
 msgstr ""
 
-#: crates/meridian-shell/src/bar/control_center.rs:690
+#: crates/meridian-shell/src/bar/control_center.rs:732
 msgid "Log Out…"
 msgstr ""
 
-#: crates/meridian-shell/src/bar/control_center.rs:745
+#: crates/meridian-shell/src/bar/control_center.rs:790
 msgid "Power Off or Log Out"
 msgstr ""
 
@@ -4626,6 +4731,24 @@ msgstr ""
 
 #: crates/meridian-shell/src/emoji_picker.rs:441
 msgid "Search Emoji"
+msgstr ""
+
+#: crates/meridian-shell/src/low_battery.rs:178
+msgid "Battery Nearly Empty"
+msgstr ""
+
+#: crates/meridian-shell/src/low_battery.rs:180
+#, rust-format
+msgid "{left} left. Plug the computer in, or it will soon turn off."
+msgstr ""
+
+#: crates/meridian-shell/src/low_battery.rs:189
+msgid "Battery Low"
+msgstr ""
+
+#: crates/meridian-shell/src/low_battery.rs:190
+#, rust-format
+msgid "{left} left."
 msgstr ""
 
 #: crates/meridian-shell/src/notice.rs:145
@@ -5464,42 +5587,73 @@ msgid ""
 "battery; 0 never. Windows that keep the session awake hold it off."
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:198
-msgid "What the power button does"
+#: data/org.meridian.behaviour.gschema.xml:193
+msgid "Low battery level"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:194
+msgid ""
+"The percentage at or below which, on battery, a notification warns of it, "
+"and Power Saver turns on where low-battery-power-saver says."
 msgstr ""
 
 #: data/org.meridian.behaviour.gschema.xml:199
+msgid "Critical battery level"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:200
+msgid ""
+"The percentage at or below which, on battery, a notification warns again, "
+"that the computer is about to run out."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:204
+msgid "Power Saver on a low battery"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:205
+msgid ""
+"Power Saver turns on as the battery gets to low-battery-level on battery, "
+"and the power mode before it comes back once the computer is plugged in, "
+"unless another was picked meanwhile."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:215
+msgid "What the power button does"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:216
 msgid ""
 "Powers the computer off, suspends it, hibernates it where the system can, or "
 "turns the displays off and, pressed again, on. While the shell runs it takes "
 "the button over from logind, whose own setting applies otherwise."
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:203
+#: data/org.meridian.behaviour.gschema.xml:220
 msgid "Lock as the power button turns the screen off"
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:204
+#: data/org.meridian.behaviour.gschema.xml:221
 msgid ""
 "Where the power button turns the displays off, the screen locks too, so that "
 "turning them on again asks for the password."
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:208
+#: data/org.meridian.behaviour.gschema.xml:225
 msgid "Lock when switching away"
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:209
+#: data/org.meridian.behaviour.gschema.xml:226
 msgid ""
 "The screen locks as the login screen or another virtual terminal is switched "
 "to, so that switching back asks for the password."
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:213
+#: data/org.meridian.behaviour.gschema.xml:230
 msgid "Clipboard history"
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:214
+#: data/org.meridian.behaviour.gschema.xml:231
 msgid ""
 "The shell keeps the text copied since login, in memory only, to be put back "
 "on the clipboard from its history. Turned off, it reads nothing copied and "
@@ -6276,21 +6430,31 @@ msgid ""
 "Its title, the name of its app, or nothing. Clicking it opens the app's menu."
 msgstr ""
 
-#: data/org.meridian.panel.gschema.xml:63
+#: data/org.meridian.panel.gschema.xml:67
+msgid "Where the battery's percentage is written"
+msgstr ""
+
+#: data/org.meridian.panel.gschema.xml:68
+msgid ""
+"Beside the battery or inside it, where the interface's show-battery-"
+"percentage shows it."
+msgstr ""
+
+#: data/org.meridian.panel.gschema.xml:72
 msgid "Tray icons kept behind the chevron"
 msgstr ""
 
-#: data/org.meridian.panel.gschema.xml:64
+#: data/org.meridian.panel.gschema.xml:73
 msgid ""
 "The ids the apps give their icons. Icons an app says are passive go there "
 "too."
 msgstr ""
 
-#: data/org.meridian.panel.gschema.xml:68
+#: data/org.meridian.panel.gschema.xml:77
 msgid "Cities whose time the calendar shows"
 msgstr ""
 
-#: data/org.meridian.panel.gschema.xml:69
+#: data/org.meridian.panel.gschema.xml:78
 msgid ""
 "Time zone names such as \"Asia/Tokyo\", each a row under the month with the "
 "city's time."
