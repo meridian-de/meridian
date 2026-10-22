@@ -1348,6 +1348,7 @@ impl State {
                 // started away from the front could not set it.
                 self.restore_ten_bit();
                 self.restore_hdr();
+                self.claim_accelerometer_again();
                 self.queue_frame();
             }
         }

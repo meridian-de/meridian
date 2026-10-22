@@ -327,6 +327,12 @@ impl State {
         }
     }
 
+    pub(crate) fn claim_accelerometer_again(&self) {
+        if let Some(follower) = &self.rotation.follower {
+            follower.invoke(|| with_follower(|_| {}));
+        }
+    }
+
     pub(crate) fn reconsider_rotation(&mut self) {
         let held = self.shell.desktop.behaviour.rotation_locked;
         self.claim_accelerometer(!held);
