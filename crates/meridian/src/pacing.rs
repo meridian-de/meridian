@@ -19,7 +19,7 @@ use crate::{
     },
     layers::map_of,
     outputs::Output,
-    presentation::Presented,
+    presentation::{self, Presented},
     state::State,
     window::WindowId,
 };
@@ -239,6 +239,7 @@ fn awaits_frame(surface: &WlSurface) -> bool {
                 .current()
                 .frame_callbacks
                 .is_empty()
+                || presentation::asked(states)
                 || fifo::raised(states);
         },
         |_, _, ()| true,

@@ -136,6 +136,17 @@ pub fn timed_then_untimed(surface: &WlSurface, after: Duration) -> Shown {
     shown
 }
 
+/// Commits an update to `surface` asking to hear of it.
+pub fn commit_asking(surface: &WlSurface) -> Shown {
+    let _turn = Turns::of(surface).hold();
+    let (globals, mut queue) = beside::<Shown>(surface);
+    let handle = queue.handle();
+    let presentation: WpPresentation = globals.bind(&handle, 1..=1, ()).expect("wp_presentation");
+    presentation.feedback(surface, &handle, ());
+    surface.commit();
+    wait_shown(&mut queue, 1)
+}
+
 /// Commits an update to `surface` asking to hear of it, and at once
 /// another that does not ask, so the first is never shown.
 pub fn superseded_commit(surface: &WlSurface) -> Shown {

@@ -13,7 +13,9 @@ use wayland_server::{
 
 use crate::{
     clock,
-    compositor::{Cacheable, TraversalAction, with_states, with_surface_tree_downward},
+    compositor::{
+        Cacheable, SurfaceData, TraversalAction, with_states, with_surface_tree_downward,
+    },
     dispatch::{Binds, Requests},
     outputs::{Output, WeakOutput},
     state::State,
@@ -56,6 +58,15 @@ impl Drop for Feedbacks {
             feedback.discarded();
         }
     }
+}
+
+pub(crate) fn asked(states: &SurfaceData) -> bool {
+    !states
+        .cached_state
+        .get::<Feedbacks>()
+        .current()
+        .0
+        .is_empty()
 }
 
 /// What the surfaces drawn into a frame for an output asked to hear of
