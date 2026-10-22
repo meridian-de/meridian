@@ -23,7 +23,6 @@ use support::{
     Session, Solid,
     canvas::Painted,
     displays,
-    glass::meridian_glass_v1::Contrast,
     solid::{ColorSpace, Decorations, Running},
 };
 
@@ -148,7 +147,9 @@ fn windows(session: &Session) -> Vec<Running> {
     vec![framed, own, gpu]
 }
 
-fn glass(session: &Session) -> Vec<Running> {
+type Panes = (Vec<Running>, Vec<Painted>);
+
+fn glass(session: &Session) -> Panes {
     let mut clients = Vec::new();
     for (name, color, x) in [("red", 0xE0_2020, 0), ("blue", 0x20_40E0, 400)] {
         let (client, window) = session.open_window(
@@ -159,23 +160,34 @@ fn glass(session: &Session) -> Vec<Running> {
         session.move_window(window.id, x, 0);
         clients.push(client);
     }
+    let mut panes = Vec::new();
     for (contrast, x, y) in [
-        (Contrast::None, 60, 40),
-        (Contrast::Dark, 300, 160),
-        (Contrast::Light, 460, 300),
+        (GlassContrast::None, 60.0, 40.0),
+        (GlassContrast::Dark, 300.0, 160.0),
+        (GlassContrast::Light, 460.0, 300.0),
     ] {
-        let (client, window) = session.open_window(
-            Solid::new("glass", 0)
-                .tint(0)
-                .glass(30)
-                .contrast(contrast)
-                .decorations(Decorations::Client)
-                .size(300, 160),
-        );
-        session.move_window(window.id, x, y);
-        clients.push(client);
+        let mut painted = Painted::at_top_left(session.connect(), (800, 500));
+        let id = NodeId(NonZeroU32::new(1).expect("a node"));
+        painted.edit(&[
+            Edit::Size {
+                width: 800,
+                height: 500,
+            },
+            Edit::Node {
+                id,
+                node: NodeData::Glass(Glass {
+                    rect: rect(x, y, 300.0, 160.0),
+                    radii: [30.0; 4],
+                    opacity: 1.0,
+                    contrast,
+                    frost: 4,
+                }),
+            },
+            Edit::Root(Some(id)),
+        ]);
+        panes.push(painted);
     }
-    clients
+    (clients, panes)
 }
 
 fn overview(session: &Session) -> Vec<Running> {

@@ -5,13 +5,17 @@
 
 mod support;
 
+use std::num::NonZeroU32;
+
 use meridian::control::{Switch, WindowInfo};
 use meridian::geometry::Size;
+use meridian_canvas::{Contrast, Edit, Glass, NodeData, NodeId, Rect};
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use support::{
-    Heard, Session, Solid, blur, close_to,
-    glass::meridian_glass_v1::Contrast,
+    Heard, Session, Solid, blur,
+    canvas::Painted,
+    close_to,
     solid::{Decorations, Running},
     wait_until,
 };
@@ -32,6 +36,37 @@ fn luminance(color: [u8; 3]) -> f64 {
 fn mixed(color: [u8; 3]) -> bool {
     let red = rgb(RED);
     color[0] > 0x40 && color[2] > 0x60 && color.iter().zip(red).any(|(&a, b)| a.abs_diff(b) > 20)
+}
+
+fn pane(painted: &mut Painted, at: (f32, f32), radii: [f32; 4], contrast: Contrast) {
+    let id = NodeId(NonZeroU32::new(1).unwrap());
+    let size = if at == (0.0, 0.0) {
+        (300, 200)
+    } else {
+        (800, 500)
+    };
+    painted.edit(&[
+        Edit::Size {
+            width: size.0,
+            height: size.1,
+        },
+        Edit::Node {
+            id,
+            node: NodeData::Glass(Glass {
+                rect: Rect {
+                    x: at.0,
+                    y: at.1,
+                    width: 300.0,
+                    height: 200.0,
+                },
+                radii,
+                opacity: 1.0,
+                contrast,
+                frost: 4,
+            }),
+        },
+        Edit::Root(Some(id)),
+    ]);
 }
 
 struct Behind {
@@ -63,18 +98,15 @@ impl Behind {
         }
     }
 
-    fn glass_at(&self, x: i32, contrast: Contrast) -> Running {
-        let (client, window) = self.session.open_window(
-            Solid::new("glass", 0)
-                .tint(0)
-                .glass(30)
-                .contrast(contrast)
-                .decorations(Decorations::Client)
-                .size(300, 200),
-        );
-        self.session.move_window(window.id, x, 150);
+    fn glass_at(&self, x: i32, contrast: Contrast) -> Painted {
+        self.glass_rounded(x, [30.0; 4], contrast)
+    }
+
+    fn glass_rounded(&self, x: i32, radii: [f32; 4], contrast: Contrast) -> Painted {
+        let mut painted = Painted::at_top_left(self.session.connect(), (800, 500));
+        pane(&mut painted, (x as f32, 150.0), radii, contrast);
         self.session.settle();
-        client
+        painted
     }
 }
 
@@ -153,28 +185,6 @@ fn a_blur_reaches_no_further_than_its_surface() {
 }
 
 #[test]
-fn a_surface_blurred_behind_may_have_glass_too_but_once_and_stays_blurred_without() {
-    let behind = Behind::start();
-    let (_client, surface) = behind.terminal_at(300);
-    let mut blurred = blur::blur_behind(&surface, (0, 0, 300, 200));
-    let error = blurred.add_glass();
-    assert!(error.is_none(), "{error:?}");
-    blurred.drop_glass();
-    behind.session.settle();
-    let shot = behind.session.screenshot();
-    for x in [398, 403] {
-        let color = shot.pixel(x, 250);
-        assert!(mixed(color), "unblurred with the glass: {color:02x?}");
-    }
-    assert!(blurred.add_glass().is_none(), "glass given again refused");
-    let error = blurred.add_glass().expect("a second glass refused");
-    assert_eq!(
-        (error.object_interface.as_str(), error.code),
-        ("meridian_glass_manager_v1", 0)
-    );
-}
-
-#[test]
 fn a_surface_has_one_background_effect_at_a_time() {
     let behind = Behind::start();
     let (_client, surface) = behind.terminal_at(300);
@@ -235,15 +245,7 @@ fn the_corners_are_round() {
 #[test]
 fn a_flared_corner_reaches_past_the_side_along_its_edge() {
     let behind = Behind::start();
-    let (_glass, window) = behind.session.open_window(
-        Solid::new("glass", 0)
-            .tint(0)
-            .glass_corners([-30, -30, 30, 30])
-            .decorations(Decorations::Client)
-            .size(300, 200),
-    );
-    behind.session.move_window(window.id, 410, 150);
-    behind.session.settle();
+    let _glass = behind.glass_rounded(410, [-30.0, -30.0, 30.0, 30.0], Contrast::None);
     let shot = behind.session.screenshot();
     let flare = shot.pixel(398, 151);
     assert!(
@@ -272,13 +274,14 @@ fn the_blur_follows_what_moves_behind() {
 #[test]
 fn glass_that_comes_again_shows_what_is_behind_now() {
     let behind = Behind::start();
-    let (glass, window) = behind.session.open_window(
-        Solid::new("glass", 0)
-            .tint(0)
-            .glass(30)
-            .decorations(Decorations::Client)
-            .size(300, 200),
-    );
+    let mut glass = Painted::window(behind.session.connect(), "glass", 0);
+    pane(&mut glass, (0.0, 0.0), [30.0; 4], Contrast::None);
+    let window = behind
+        .session
+        .windows()
+        .into_iter()
+        .find(|window| window.app_id == "glass")
+        .unwrap();
     behind.session.move_window(window.id, 300, 150);
     behind.session.settle();
     behind.session.minimize(window.id, Switch::On);
@@ -345,15 +348,8 @@ fn light_glass_keeps_the_color_of_what_is_behind() {
             .size(800, 500),
     );
     session.move_window(window.id, 0, 0);
-    let (_glass, pane) = session.open_window(
-        Solid::new("glass", 0)
-            .tint(0)
-            .glass(30)
-            .contrast(Contrast::Light)
-            .decorations(Decorations::Client)
-            .size(300, 200),
-    );
-    session.move_window(pane.id, 250, 150);
+    let mut glass = Painted::at_top_left(session.connect(), (800, 500));
+    pane(&mut glass, (250.0, 150.0), [30.0; 4], Contrast::Light);
     session.settle();
     let color = session.screenshot().pixel(400, 250);
     assert!(
@@ -397,14 +393,8 @@ fn black_meeting_white_blurs_to_the_light_between_them() {
         session.move_window(window.id, x, 0);
         clients.push(client);
     }
-    let (_glass, window) = session.open_window(
-        Solid::new("glass", 0)
-            .tint(0)
-            .glass(30)
-            .decorations(Decorations::Client)
-            .size(300, 200),
-    );
-    session.move_window(window.id, 300, 150);
+    let mut glass = Painted::at_top_left(session.connect(), (800, 500));
+    pane(&mut glass, (300.0, 150.0), [30.0; 4], Contrast::None);
     session.settle();
     // Half the light, encoded, is well above half the value.
     let middle = session.screenshot().pixel(400, 250);

@@ -42,9 +42,6 @@ tinted, with a thin rim. Under Shell on the Appearance page:
 - **Tint with Accent**, off by default, with a strength. The tint stays slight
   even at full strength, and rims and text stay neutral.
 
-Apps can draw the same glass as the shell over Meridian's glass protocol; the
-colours they need are installed in `/usr/share/meridian/glass.css`.
-
 ## Windows
 
 The Windows group sets which buttons titlebars show and on which side. By

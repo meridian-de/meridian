@@ -149,8 +149,6 @@ install:
     # The desktop's own icons, found by name as the compositor draws its
     # components' views.
     for icon in data/icons/*.svg; do install -Dm644 $icon {{datadir}}/icons/hicolor/scalable/actions/$(basename $icon); done
-    # Glass' colours, for apps that draw glass here as the shell does.
-    install -Dm644 data/glass.css {{datadir}}/meridian/glass.css
     # Spiral's menu of a picture offers to set it as the wallpaper.
     mkdir -p {{datadir}}/spiral/item-menu
     {{translated}} data/item-menu/meridian-wallpaper.desktop.in | {{paths}} > {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
@@ -186,7 +184,6 @@ uninstall:
     rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop {{datadir}}/applications/meridian-mimeapps.list
     rm -f {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
     rm -f {{datadir}}/icons/hicolor/scalable/apps/screen-time-symbolic.svg
-    rm -f {{datadir}}/meridian/glass.css
     rm -f {{userunitdir}}/meridian-session.target {{userunitdir}}/meridian-.service.d/part.conf
     for part in meridian-shell meridian-lock meridian-polkit-agent meridian-keyboard meridian-daemon meridian-portal; do rm -f {{userunitdir}}/$part.service; done
     rm -f {{userunitdir}}/meridian-keyring.service

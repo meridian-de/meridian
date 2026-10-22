@@ -90,7 +90,6 @@ use xkbcommon::xkb;
 
 pub use super::heard::Running;
 use super::{
-    glass::{meridian_glass_manager_v1, meridian_glass_v1},
     heard::{Gesturing, Heard, Penning, Pointing, Shell, Touching},
     turns::Turns,
 };
@@ -236,8 +235,6 @@ pub struct Solid {
     /// What it is drawn with in place of its color, 0xAARRGGBB,
     /// premultiplied.
     pub tint: Option<u32>,
-    /// All of it glass.
-    pub glass: Option<Pane>,
     /// Drawn into buffers on the GPU, handed over as dmabufs.
     pub dmabuf: bool,
     /// Its dmabufs handed over with points of a timeline of its own, which
@@ -314,40 +311,6 @@ pub const SQUARE: i32 = 8;
 
 /// Where the text cursor of its text field is on its window.
 pub const TEXT_CURSOR: (i32, i32, i32, i32) = (40, 30, 2, 18);
-
-/// Glass across all of a window.
-#[derive(Debug, Clone, Copy)]
-pub struct Pane {
-    /// Top left, top right, bottom right, bottom left.
-    pub radii: [i32; 4],
-    pub contrast: meridian_glass_v1::Contrast,
-}
-
-impl Pane {
-    fn send(
-        &self,
-        glass: &meridian_glass_v1::MeridianGlassV1,
-        (x, y, width, height): (i32, i32, i32, i32),
-    ) {
-        glass.clear();
-        let [top_left, top_right, bottom_right, bottom_left] = self.radii;
-        if self.radii.iter().all(|&radius| radius == top_left) {
-            glass.add(x, y, width, height, top_left, 1.0);
-        } else {
-            glass.add_corners(
-                x,
-                y,
-                width,
-                height,
-                top_left,
-                top_right,
-                bottom_right,
-                bottom_left,
-                1.0,
-            );
-        }
-    }
-}
 
 /// Where a layer surface goes, and what it takes.
 #[derive(Debug, Clone, Copy)]
@@ -438,7 +401,6 @@ impl Solid {
             icon_color: None,
             icon_memory_reused: false,
             tint: None,
-            glass: None,
             dmabuf: false,
             explicit_sync: false,
             single_pixel: false,
@@ -550,25 +512,6 @@ impl Solid {
 
     pub fn tint(mut self, argb: u32) -> Self {
         self.tint = Some(argb);
-        self
-    }
-
-    pub fn glass(self, radius: i32) -> Self {
-        self.glass_corners([radius; 4])
-    }
-
-    /// Glass rounded corner by corner, a negative radius flaring out.
-    pub fn glass_corners(mut self, radii: [i32; 4]) -> Self {
-        self.glass = Some(Pane {
-            radii,
-            contrast: meridian_glass_v1::Contrast::None,
-        });
-        self
-    }
-
-    pub fn contrast(mut self, contrast: meridian_glass_v1::Contrast) -> Self {
-        let pane = self.glass.as_mut().expect("glass to set the contrast of");
-        pane.contrast = contrast;
         self
     }
 
@@ -855,7 +798,6 @@ pub fn relayer(client: &Running, change: impl FnOnce(&zwlr_layer_surface_v1::Zwl
 struct Window {
     surface: wl_surface::WlSurface,
     role: Role,
-    glass: Option<meridian_glass_v1::MeridianGlassV1>,
     objects: Vec<BufferObject<()>>,
     viewport: Option<wp_viewport::WpViewport>,
     color: u32,
@@ -911,7 +853,6 @@ struct Client {
     tags: Option<xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1>,
     icon_memory: Option<File>,
     awaiting_frame: Vec<usize>,
-    glass: Option<meridian_glass_manager_v1::MeridianGlassManagerV1>,
     dmabufs: Option<(zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, GbmDevice<File>)>,
     explicit: Option<Explicit>,
     single_pixel: Option<(
@@ -976,7 +917,6 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         tags: globals.bind(&handle, 1..=1, ()).ok(),
         icon_memory: None,
         awaiting_frame: Vec::new(),
-        glass: globals.bind(&handle, 1..=2, ()).ok(),
         dmabufs: None,
         explicit: None,
         single_pixel: None,
@@ -1186,11 +1126,6 @@ impl Client {
             let inhibitor = inhibitors.create_inhibitor(&surface, handle, ());
             self.hear(Heard::HoldingIdle(inhibitor));
         }
-        let glass = if child {
-            None
-        } else {
-            self.glass_for(&surface, handle)
-        };
         surface.commit();
         self.hear(Heard::Opened {
             surface: surface.clone(),
@@ -1198,7 +1133,6 @@ impl Client {
         });
         self.windows.push(Window {
             surface,
-            glass,
             objects: Vec::new(),
             viewport: None,
             role: Role::Toplevel {
@@ -1287,7 +1221,6 @@ impl Client {
         let margin = layered.margin;
         layer.set_margin(margin, margin, margin, margin);
         layer.set_keyboard_interactivity(layered.keyboard);
-        let glass = self.glass_for(&surface, handle);
         surface.commit();
         self.hear(Heard::Opened {
             surface: surface.clone(),
@@ -1295,7 +1228,6 @@ impl Client {
         });
         self.windows.push(Window {
             surface,
-            glass,
             objects: Vec::new(),
             viewport: None,
             role: Role::Layer(layer),
@@ -1367,7 +1299,6 @@ impl Client {
         surface.commit();
         self.windows.push(Window {
             surface,
-            glass: None,
             objects: Vec::new(),
             viewport: None,
             role: Role::Popup { xdg, popup },
@@ -1486,18 +1417,6 @@ impl Client {
                 }
             }
         }
-    }
-
-    fn glass_for(
-        &self,
-        surface: &wl_surface::WlSurface,
-        handle: &QueueHandle<Self>,
-    ) -> Option<meridian_glass_v1::MeridianGlassV1> {
-        let pane = self.options.glass?;
-        let manager = self.glass.as_ref().expect("meridian_glass_manager_v1");
-        let glass = manager.get_glass(surface, handle, ());
-        glass.set_contrast(pane.contrast);
-        Some(glass)
     }
 
     fn buffer(
@@ -1671,7 +1590,7 @@ impl Client {
     fn draw(&mut self, index: usize, handle: &QueueHandle<Self>) {
         let margin = self.options.margin;
         let rounded = self.options.decorations == Decorations::Rounded;
-        let (tint, pane) = (self.options.tint, self.options.glass);
+        let tint = self.options.tint;
         let shadow = self.options.shadow;
         let (geometry, (width, height)) = self.sizes(index);
         let window = &mut self.windows[index];
@@ -1737,9 +1656,6 @@ impl Client {
             window.surface.set_opaque_region(Some(&opaque));
         }
         opaque.destroy();
-        if let (Some(glass), Some(pane)) = (&window.glass, pane) {
-            pane.send(glass, (margin, margin, width, height));
-        }
         if let Some(explicit) = &mut self.explicit {
             explicit.points(&window.surface, handle);
         }
@@ -2872,8 +2788,6 @@ ignore_events!(
     xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1,
     xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1,
     xdg_toplevel_icon_v1::XdgToplevelIconV1,
-    meridian_glass_manager_v1::MeridianGlassManagerV1,
-    meridian_glass_v1::MeridianGlassV1,
     zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
     zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1,
     wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1,

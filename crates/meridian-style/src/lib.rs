@@ -1,7 +1,7 @@
 //! Meridian's look as typed values, one set for each style: the cards,
-//! controls, shadows and glass of data/glass.css, and the colors of
-//! libadwaita's that parts are drawn in, in the session's accent. The
-//! compositor and every component take theirs from here.
+//! controls, shadows and glass, and the colors of libadwaita's that parts
+//! are drawn in, in the session's accent. The compositor and every
+//! component take theirs from here.
 //!
 //! Colors are sRGB with straight alpha, each channel from 0 to 1, as the
 //! canvas takes them.

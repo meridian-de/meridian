@@ -58,7 +58,6 @@ const PRIVILEGED: &[&str] = &[
     "ext_workspace_manager_v1",
     "meridian_window_boxes_v1",
     "meridian_window_icons_v1",
-    "meridian_glass_manager_v1",
     "meridian_canvas_manager_v1",
     "meridian_hdr_manager_v1",
     "zxdg_importer_v2",

@@ -14,13 +14,7 @@ use wayland_protocols::ext::background_effect::v1::client::{
     ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1,
 };
 
-use super::{
-    glass::{
-        meridian_glass_manager_v1::MeridianGlassManagerV1, meridian_glass_v1::MeridianGlassV1,
-    },
-    handoff::beside,
-    turns::Turns,
-};
+use super::{handoff::beside, turns::Turns};
 
 /// A surface's background effect.
 pub struct Blurred {
@@ -28,7 +22,6 @@ pub struct Blurred {
     effect: ExtBackgroundEffectSurfaceV1,
     globals: GlobalList,
     queue: EventQueue<Blurring>,
-    glass: Vec<MeridianGlassV1>,
 }
 
 fn ended(queue: &mut EventQueue<Blurring>) -> Option<ProtocolError> {
@@ -62,7 +55,6 @@ pub fn blur_behind(surface: &WlSurface, (x, y, width, height): (i32, i32, i32, i
         effect,
         globals,
         queue,
-        glass: Vec::new(),
     }
 }
 
@@ -74,31 +66,6 @@ impl Blurred {
         let handle = self.queue.handle();
         manager(&self.globals, &handle).get_background_effect(&self.surface, &handle, ());
         ended(&mut self.queue)
-    }
-
-    /// Gives the surface glass too: the error that ends the client for it,
-    /// if any.
-    pub fn add_glass(&mut self) -> Option<ProtocolError> {
-        let _turn = Turns::of(&self.surface).hold();
-        let handle = self.queue.handle();
-        let glass: MeridianGlassManagerV1 = self
-            .globals
-            .bind(&handle, 1..=2, ())
-            .expect("meridian_glass_manager_v1");
-        self.glass.push(glass.get_glass(&self.surface, &handle, ()));
-        ended(&mut self.queue)
-    }
-
-    /// Destroys the glass given, and commits the surface.
-    pub fn drop_glass(&mut self) {
-        let _turn = Turns::of(&self.surface).hold();
-        for glass in self.glass.drain(..) {
-            glass.destroy();
-        }
-        self.surface.commit();
-        self.queue
-            .roundtrip(&mut Blurring)
-            .expect("the glass destroyed");
     }
 
     /// Destroys the effect, and commits the surface.
@@ -160,6 +127,4 @@ ignore_events!(
     WlSurface,
     ExtBackgroundEffectManagerV1,
     ExtBackgroundEffectSurfaceV1,
-    MeridianGlassManagerV1,
-    MeridianGlassV1,
 );

@@ -41,7 +41,7 @@ use crate::{
     curtain::Curtain,
     eis::Eis,
     geometry::{Logical, Point},
-    glass::{self, Glass},
+    glass::Glass,
     global_shortcuts::GlobalShortcuts,
     hdr::{self, Hdr},
     idle::Idle,
@@ -597,7 +597,6 @@ impl State {
             .map_err(|error| anyhow::anyhow!("listening for wallpapers: {error}"))?;
 
         crate::selection::create_globals(&dh);
-        glass::create_global(&dh);
         crate::canvas::create_global(&dh);
         hdr::create_global(&dh);
         crate::color::management::create_global(&dh);

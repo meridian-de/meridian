@@ -107,7 +107,6 @@ parts! {
     content: crate::content_type::Content,
     fifo: crate::pacing::fifo::Asked,
     fifo_barrier: crate::pacing::fifo::Raised,
-    glass: crate::glass::Glass,
     icon: crate::toplevels::icon::IconState,
     layer: crate::layers::shell::Asked,
     presentation: crate::presentation::Feedbacks,

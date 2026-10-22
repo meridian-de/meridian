@@ -95,7 +95,6 @@ any client or compositor can implement them:
 
 | Protocol | For |
 | --- | --- |
-| `meridian_glass_v1` | Glass behind a shell's surfaces, with corners that can each round or flare |
 | `meridian_window_boxes_v1` | Where windows are, for the shell |
 | `meridian_window_icons_v1` | The icons windows set for themselves |
 | `meridian_shortcuts_v1` | Keys taken from the session for the global shortcuts portal |
