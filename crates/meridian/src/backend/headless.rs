@@ -226,7 +226,7 @@ impl Headless {
                 transform.transform_size(Size::from((width.cast_signed(), height.cast_signed())));
             let clear = shell.desktop.look.wallpaper.primary;
             screen.drawn = false;
-            let drawn = screen.damage.frame(elements, size, age, clear);
+            let drawn = screen.damage.changed_frame(elements, size, age, clear);
             if drawn.is_empty() {
                 screen.drawn = true;
             } else {

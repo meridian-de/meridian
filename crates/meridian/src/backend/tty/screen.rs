@@ -593,7 +593,13 @@ impl Screen {
         let (width, height) = target.size();
         let size =
             transform.transform_size(Size::from((width.cast_signed(), height.cast_signed())));
-        let drawn = self.damage.frame(elements, size, age, clear);
+        // A buffer flipped to as it is has to hold the last frame whole;
+        // else one behind is left so until something changes.
+        let drawn = if from_client || self.modeset() {
+            self.damage.frame(elements, size, age, clear)
+        } else {
+            self.damage.changed_frame(elements, size, age, clear)
+        };
         let changed = !drawn.is_empty();
         self.submitted = None;
         self.areas = logging.then(|| super::picture::areas(&drawn));

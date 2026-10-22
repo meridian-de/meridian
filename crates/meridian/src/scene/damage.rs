@@ -137,6 +137,30 @@ impl<T: Image> Tracker<T> {
         age: usize,
         clear: [f32; 4],
     ) -> Drawn<'_, T> {
+        self.plan(elements, size, age, clear, true)
+    }
+
+    /// The same, but nothing to draw when nothing changed since the last
+    /// frame, however far behind that buffer is: for a display showing
+    /// the last frame already.
+    pub fn changed_frame(
+        &mut self,
+        elements: Vec<Element<T>>,
+        size: Size<i32, Physical>,
+        age: usize,
+        clear: [f32; 4],
+    ) -> Drawn<'_, T> {
+        self.plan(elements, size, age, clear, false)
+    }
+
+    fn plan(
+        &mut self,
+        elements: Vec<Element<T>>,
+        size: Size<i32, Physical>,
+        age: usize,
+        clear: [f32; 4],
+        catch_up: bool,
+    ) -> Drawn<'_, T> {
         let output = Rect::from_size(size);
         let (mut damage, opaque, shown) = self.compared(&elements, output);
         let clear_bits = clear.map(f32::to_bits);
@@ -144,7 +168,9 @@ impl<T: Image> Tracker<T> {
             damage = vec![output];
         }
         damage.retain_mut(|rect| rect.intersection(output).map(|on| *rect = on).is_some());
-        let total = if age == 0 || self.frames.len() + 1 < age {
+        let total = if damage.is_empty() && !catch_up {
+            Vec::new()
+        } else if age == 0 || self.frames.len() + 1 < age {
             vec![output]
         } else {
             let older = self.frames.iter().take(age - 1).flatten().copied();
@@ -526,6 +552,26 @@ mod tests {
         assert_eq!(
             frame(&mut tracker, &[solid(b, rect(70, 70, 10, 10), 1.0), under]),
             vec![rect(70, 70, 10, 10)]
+        );
+    }
+
+    #[test]
+    fn a_frame_changing_nothing_leaves_an_old_buffer_behind_until_one_does() {
+        let mut tracker = Tracker::default();
+        let id = Id::new();
+        frame(&mut tracker, &[solid(id, rect(0, 0, 10, 10), 1.0)]);
+        let moved = [solid(id, rect(20, 0, 10, 10), 1.0)];
+        frame(&mut tracker, &moved);
+        let same = tracker.changed_frame(moved.to_vec(), Size::from(SIZE), 2, CLEAR);
+        assert_eq!(same.damage, [], "drawn though nothing changed");
+        let again = [solid(id, rect(40, 0, 10, 10), 1.0)];
+        let mut damage = tracker
+            .changed_frame(again.to_vec(), Size::from(SIZE), 2, CLEAR)
+            .damage;
+        damage.sort_by_key(|rect| rect.loc.x);
+        assert_eq!(
+            damage,
+            vec![rect(0, 0, 10, 10), rect(20, 0, 10, 10), rect(40, 0, 10, 10)]
         );
     }
 
