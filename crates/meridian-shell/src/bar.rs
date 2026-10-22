@@ -174,8 +174,11 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         Some(calendar::WEEK_NUMBERS),
         Message::Weeks,
     );
-    // Only the room kept around tiles.
+    // Only the room kept around tiles, and the battery's levels.
     for key in room::KEYS {
+        watch(room::behaviour(), Some(key), Message::Room);
+    }
+    for key in ["low-battery-level", "critical-battery-level"] {
         watch(room::behaviour(), Some(key), Message::Room);
     }
     let enabled = panel.as_ref().map(|panel| {
@@ -276,6 +279,7 @@ struct Bars {
     settings: Option<gio::Settings>,
     interface: Option<gio::Settings>,
     notifications: Option<gio::Settings>,
+    behaviour: Option<gio::Settings>,
     enabled: Option<Rc<Enabled>>,
     outputs: Vec<Output>,
     placed: HashMap<String, Vec<Placement>>,
@@ -317,6 +321,7 @@ impl Bars {
             settings: motion::settings_if_installed(meridian_applets::PANEL_SCHEMA),
             interface: motion::settings_if_installed("org.gnome.desktop.interface"),
             notifications: motion::settings_if_installed("org.gnome.desktop.notifications"),
+            behaviour: room::behaviour(),
             enabled: None,
             outputs: shell.display.outputs(),
             placed: HashMap::new(),

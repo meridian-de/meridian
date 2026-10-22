@@ -58,6 +58,15 @@
       <summary>What names the focused window</summary>
       <description>Its title, the name of its app, or nothing. Clicking it opens the app's menu.</description>
     </key>
+    <key name="battery-percentage-place" type="s">
+      <choices>
+        <choice value="beside"/>
+        <choice value="inside"/>
+      </choices>
+      <default>'beside'</default>
+      <summary>Where the battery's percentage is written</summary>
+      <description>Beside the battery or inside it, where the interface's show-battery-percentage shows it.</description>
+    </key>
     <key name="hidden-tray-items" type="as">
       <default>[]</default>
       <summary>Tray icons kept behind the chevron</summary>

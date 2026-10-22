@@ -3570,6 +3570,35 @@ fn a_mode_picked_while_saving_power_is_kept_once_it_charges() {
     assert_eq!(mode(), "performance");
 }
 
+fn bar_pixels(center: &Center, hue: fn([u8; 3]) -> bool) -> usize {
+    let image = center.screenshot();
+    (700..960)
+        .flat_map(|x| (0..30).map(move |y| (x, y)))
+        .filter(|&(x, y)| hue(image.pixel(x, y)))
+        .count()
+}
+
+fn reddish([r, g, b]: [u8; 3]) -> bool {
+    r > g.saturating_add(80) && r > b.saturating_add(60)
+}
+
+fn greenish([r, g, b]: [u8; 3]) -> bool {
+    g > r.saturating_add(60) && g > b.saturating_add(20)
+}
+
+#[test]
+fn the_battery_on_the_bar_is_red_nearly_empty_and_green_charging() {
+    let center = Center::start();
+    let battery = center.battery.properties(BATTERY_PATH);
+    let_services_be_read();
+    assert_eq!(bar_pixels(&center, reddish), 0);
+    battery.set("Percentage", 4.0.to_variant());
+    wait_until("a red battery", || bar_pixels(&center, reddish) > 4);
+    battery.set("State", 1u32.to_variant());
+    wait_until("a green battery", || bar_pixels(&center, greenish) > 4);
+    assert_eq!(bar_pixels(&center, reddish), 0);
+}
+
 #[test]
 fn the_network_is_heard_lost_and_found() {
     let center = Center::start();

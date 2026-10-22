@@ -24,8 +24,8 @@ use gio::prelude::*;
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Drag, Keysym, Placed, Sender, Side, Sides, Spring, Timer, View, column, empty, icon,
-    label, overlay, row,
+    Align, Charge, Drag, Keysym, Placed, Sender, Side, Sides, Spring, Timer, Tint, View, battery,
+    column, empty, icon, label, overlay, row,
     style::{Style, Tier},
     symbol,
 };
@@ -254,16 +254,16 @@ impl Center {
         self.editing.end();
     }
 
-    fn battery(&self) -> Option<(f64, String)> {
+    fn battery(&self) -> Option<(f64, u32)> {
         let power = self.services.power.as_ref();
         let percentage: f64 = bus::cached(power, "Percentage")?;
-        bus::flag(power, "IsPresent").then(|| {
-            let icon: Option<String> = bus::cached(power, "IconName");
-            (
-                percentage,
-                icon.unwrap_or_else(|| "battery-symbolic".to_owned()),
-            )
-        })
+        bus::flag(power, "IsPresent")
+            .then(|| (percentage, bus::cached(power, "State").unwrap_or_default()))
+    }
+
+    fn saving(&self) -> bool {
+        bus::cached::<String>(self.services.profiles.as_ref(), "ActiveProfile").as_deref()
+            == Some("power-saver")
     }
 
     fn volume(&self) -> Option<(f64, bool)> {
@@ -348,7 +348,38 @@ fn percent(level: f64) -> String {
     format!("{} %", level.round())
 }
 
+const PERCENTAGE_PLACE: &str = "battery-percentage-place";
+/// `UPower`'s states of a battery: charging, then full, and kept from
+/// charging while plugged in, as by a limit to its charge.
+const CHARGING: u32 = 1;
+const FULLY_CHARGED: u32 = 4;
+const PENDING_CHARGE: u32 = 5;
+
 impl Bars {
+    fn charge(&self, written: bool) -> Option<(f64, Charge)> {
+        let (percentage, state) = self.center.battery()?;
+        let level = |key: &str, fallback: u32| {
+            self.behaviour
+                .as_ref()
+                .filter(|behaviour| motion::has_key(behaviour, key))
+                .map_or(fallback, |behaviour| behaviour.uint(key))
+        };
+        let tint = Tint::of(
+            percentage,
+            matches!(state, CHARGING | FULLY_CHARGED | PENDING_CHARGE),
+            self.center.saving(),
+            f64::from(level("low-battery-level", 20)),
+            f64::from(level("critical-battery-level", 5)),
+        );
+        let charge = Charge {
+            level: (percentage / 100.0) as f32,
+            charging: state == CHARGING,
+            tint,
+            written,
+        };
+        Some((percentage, charge))
+    }
+
     pub(super) fn center_heard(&mut self, event: Event) {
         match event {
             Event::Connected(service, proxy) => {
@@ -490,16 +521,22 @@ impl Bars {
             indicators
                 .push(symbol(volume_icon(level, silent), ICON).align(Align::Center, Align::Center));
         }
-        if let Some((level, name)) = center.battery() {
-            let mut battery = vec![symbol(&name, ICON).align(Align::Center, Align::Center)];
-            if self.clock_flag("show-battery-percentage", true) {
-                battery.push(
+        let written = self.clock_flag("show-battery-percentage", false);
+        let inside = written
+            && self.settings.as_ref().is_some_and(|panel| {
+                motion::has_key(panel, PERCENTAGE_PLACE)
+                    && panel.string(PERCENTAGE_PLACE) == "inside"
+            });
+        if let Some((level, charge)) = self.charge(inside) {
+            let mut shown = vec![battery(style, &charge, ICON).align(Align::Center, Align::Center)];
+            if written && !inside {
+                shown.push(
                     label(percent(level))
                         .font(FONT)
                         .align(Align::Start, Align::Center),
                 );
             }
-            indicators.push(row(battery).spacing(BATTERY_SPACING));
+            indicators.push(row(shown).spacing(BATTERY_SPACING));
         }
         indicators.push(icon("system-shutdown-symbolic", ICON).align(Align::Center, Align::Center));
         let output = spot.output.clone();
@@ -642,13 +679,16 @@ impl Bars {
             gettext("Take a Screenshot"),
             Message::Center(Event::Screenshot),
         )];
-        if let Some((level, _)) = self.center.battery() {
+        if let Some((level, charge)) = self.charge(false) {
             top.push(
                 pill(
                     style,
-                    label(percent(level))
-                        .font(BATTERY_FONT)
-                        .margin(BATTERY_PADDING),
+                    row([
+                        battery(style, &charge, ICON).align(Align::Center, Align::Center),
+                        label(percent(level)).font(BATTERY_FONT),
+                    ])
+                    .spacing(BATTERY_SPACING)
+                    .margin(BATTERY_PADDING),
                 )
                 .align(Align::Start, Align::Center),
             );

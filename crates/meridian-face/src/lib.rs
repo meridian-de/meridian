@@ -18,6 +18,7 @@ use meridian_control::{Follower, Keys, Layouts};
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Display, Keysym, Output, Paint, Secret, Sender, Sides, Spring, Timer, View, avatar,
+    battery,
     canvas::{DropShadow, Point},
     column, empty, grid, icon, label, overlay, radio, row, secret_entry, spinner, stack,
     style::Style,
@@ -844,7 +845,7 @@ impl Face {
         if let Some(level) = &self.battery {
             buttons.push(
                 row([
-                    icon(&level.icon, ICON).align(Align::Center, Align::Center),
+                    battery(style, &level.charge, ICON).align(Align::Center, Align::Center),
                     label(format!("{} %", level.percentage.round()))
                         .font(BATTERY_FONT)
                         .align(Align::Start, Align::Center),

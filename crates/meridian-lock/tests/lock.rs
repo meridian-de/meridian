@@ -1421,7 +1421,7 @@ const DISPLAY_DEVICE_PATH: &str = "/org/freedesktop/UPower/devices/DisplayDevice
 const DEVICE_XML: &str = r#"<node><interface name="org.freedesktop.UPower.Device">
   <property name="IsPresent" type="b" access="read"/>
   <property name="Percentage" type="d" access="read"/>
-  <property name="IconName" type="s" access="read"/>
+  <property name="State" type="u" access="read"/>
 </interface></node>"#;
 
 fn shows_battery(locking: &Setup) -> bool {
@@ -1449,7 +1449,8 @@ fn the_battery_shows_in_the_corner_where_there_is_one() {
             &[
                 ("IsPresent", true.to_variant()),
                 ("Percentage", 80.0.to_variant()),
-                ("IconName", "battery-good-symbolic".to_variant()),
+                // Discharging.
+                ("State", 2u32.to_variant()),
             ],
             |_, _| Ok(None),
         )
