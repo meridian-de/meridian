@@ -662,6 +662,7 @@ pub(crate) type Rested<M> = Rc<dyn Fn(&Carried) -> Option<M>>;
 
 pub(crate) struct Handlers<M> {
     pub(crate) press: Option<M>,
+    pub(crate) finger_press: Option<M>,
     pub(crate) link: Option<Rc<dyn Fn(usize) -> M>>,
     pub(crate) holds_presses: bool,
     pub(crate) press_within: Option<Rc<dyn Fn(f32, f32) -> M>>,
@@ -703,6 +704,7 @@ impl<M> Default for Handlers<M> {
     fn default() -> Self {
         Self {
             press: None,
+            finger_press: None,
             link: None,
             holds_presses: false,
             press_within: None,
@@ -1337,6 +1339,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn on_press(mut self, message: M) -> Self {
         self.handlers.press = Some(message);
+        self
+    }
+
+    /// Has the component told `message` in place of what [`View::on_press`]
+    /// says for touch presses instead of pointer presses: for actions only
+    /// for touch, as the on-screen keys.
+    #[must_use]
+    pub fn on_finger_press(mut self, message: M) -> Self {
+        self.handlers.finger_press = Some(message);
         self
     }
 

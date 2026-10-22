@@ -1166,9 +1166,14 @@ fn ended<M: Clone>(
         }
         Held::Gesture { dragging: true, .. } => dragged(node, press, DragPhase::Ended, told),
         Held::Gesture { done: false, .. } if !cancelled && frame.covers(node, press.at) => {
+            let by_finger = node
+                .handlers
+                .finger_press
+                .as_ref()
+                .filter(|_| matches!(press.by, Finger::Touch(_)));
             match (&node.handlers.link, link_under(node, frame, press.at)) {
                 (Some(pressed), Some(link)) => told.push(pressed(link)),
-                _ => told.extend(node.handlers.press.clone()),
+                _ => told.extend(by_finger.or(node.handlers.press.as_ref()).cloned()),
             }
         }
         Held::Gesture { .. } | Held::Lifted(_) | Held::Scroll { .. } => {}
@@ -1811,6 +1816,24 @@ mod tests {
         surface.take(&moved(30.0, 10.0));
         assert_eq!(surface.wait(LONG_PRESS), []);
         assert_eq!(surface.take(&UP), [Told::Pressed(1)]);
+    }
+
+    #[test]
+    fn a_finger_pressing_a_view_tells_its_finger_press_and_the_pointer_its_press() {
+        let mut surface = Surface::new(
+            empty()
+                .on_press(Told::Pressed(1))
+                .on_finger_press(Told::Pressed(2)),
+        );
+        surface.take(&down(10.0, 10.0));
+        assert_eq!(surface.take(&UP), [Told::Pressed(2)]);
+        let by = Finger::Pointer;
+        surface.take(&Input::Down {
+            by,
+            x: 10.0,
+            y: 10.0,
+        });
+        assert_eq!(surface.take(&Input::Up { by }), [Told::Pressed(1)]);
     }
 
     #[test]
