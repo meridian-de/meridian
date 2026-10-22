@@ -58,9 +58,16 @@ impl Focus {
         selects: bool,
         typesetter: &mut Typesetter,
     ) -> bool {
-        let Some(id) = deepest(root, Frame::SURFACE, (x, y), &|node| node.focusable()) else {
+        let at = (x, y);
+        let Some(id) = deepest(root, Frame::SURFACE, at, &|node| node.focusable()) else {
             return false;
         };
+        let declined = deepest(root, Frame::SURFACE, at, &|node| {
+            node.focusable() || node.handlers.focusable == Some(false)
+        });
+        if declined != Some(id) {
+            return false;
+        }
         self.node = Some(id);
         self.visible = false;
         let Some((field, place)) = entry(root, id) else {
@@ -722,6 +729,27 @@ mod tests {
         assert_eq!(moved(Keysym::Down, 5), 20.0, "the fifth at the bottom");
         assert_eq!(moved(Keysym::Up, 1), 20.0, "the fourth in sight already");
         assert_eq!(moved(Keysym::Up, 3), 0.0, "the first at the top");
+    }
+
+    #[test]
+    fn a_view_kept_from_the_focus_pressed_leaves_it_where_it_was() {
+        let view = column([
+            empty().least(10.0, 10.0).on_press(Told::Pressed(0)),
+            empty()
+                .least(10.0, 10.0)
+                .on_press(Told::Pressed(1))
+                .focusable(false),
+        ])
+        .on_press(Told::Pressed(2));
+        let mut root = drawn(view, 10.0, 20.0);
+        let mut focus = Focus::default();
+        let mut typesetter = Typesetter::default();
+        focus.pressed(&mut root, (5.0, 5.0), false, &mut typesetter);
+        focus.pressed(&mut root, (5.0, 15.0), false, &mut typesetter);
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Return, false),
+            [Told::Pressed(0)]
+        );
     }
 
     #[test]
