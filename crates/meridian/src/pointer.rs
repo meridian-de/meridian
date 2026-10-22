@@ -535,10 +535,12 @@ impl State {
     }
 
     fn press_reach(&self) -> i32 {
-        let finger = self
-            .touches
-            .values()
-            .any(|finger| matches!(finger, crate::touch::Finger::Pointer));
+        let finger = self.touches.values().any(|finger| {
+            matches!(
+                finger,
+                crate::touch::Finger::Pointer | crate::touch::Finger::Untouched(_)
+            )
+        });
         if finger { FINGER_BORDER } else { BORDER }
     }
 

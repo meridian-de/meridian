@@ -231,19 +231,92 @@ fn a_finger_on_meridian_s_titlebar_moves_the_window() {
     assert_eq!((after.x - before.x, after.y - before.y), (120, 60));
 }
 
+fn touchless() -> Probe {
+    Probe::with(Session::start(), Solid::new("probe", COLOR).touchless())
+}
+
+fn pointing(heard: Vec<Heard>) -> Vec<Pointing> {
+    heard
+        .into_iter()
+        .filter_map(|heard| match heard {
+            Heard::Pointer(pointing) => Some(pointing),
+            _ => None,
+        })
+        .collect()
+}
+
+fn buttons(pointing: &[Pointing]) -> Vec<bool> {
+    pointing
+        .iter()
+        .filter_map(|pointing| match pointing {
+            Pointing::Button { pressed, .. } => Some(*pressed),
+            _ => None,
+        })
+        .collect()
+}
+
+fn scrolled(pointing: &[Pointing]) -> f64 {
+    pointing
+        .iter()
+        .filter_map(|pointing| match pointing {
+            Pointing::Axis {
+                vertical: true,
+                value,
+            } => Some(*value),
+            _ => None,
+        })
+        .sum()
+}
+
 #[test]
-fn an_app_taking_no_touch_hears_a_finger_as_the_pointer() {
-    let probe = Probe::with(Session::start(), Solid::new("probe", COLOR).touchless());
+fn a_tap_on_an_app_taking_no_touch_clicks() {
+    let probe = touchless();
     let mark = probe.client.heard().mark();
     probe.down(1, probe.at(20, 30));
     probe.up(1);
-    let heard = probe.heard_since(mark);
+    let heard = pointing(probe.heard_since(mark));
+    assert_eq!(buttons(&heard), [true, false], "{heard:?}");
+    assert!(scrolled(&heard).abs() < f64::EPSILON, "{heard:?}");
+}
+
+#[test]
+fn a_finger_dragged_on_an_app_taking_no_touch_scrolls_it() {
+    let probe = touchless();
+    let mark = probe.client.heard().mark();
+    let from = probe.at(200, 250);
+    probe.down(1, from);
+    probe.slide(&HashMap::from([(1, from)]), (0.0, -100.0));
+    probe.up(1);
+    let heard = pointing(probe.heard_since(mark));
+    assert!(buttons(&heard).is_empty(), "a button: {heard:?}");
     assert!(
-        heard.iter().any(|heard| matches!(
-            heard,
-            Heard::Pointer(Pointing::Button { pressed: true, .. })
-        )),
-        "no press: {heard:?}"
+        (scrolled(&heard) - 100.0).abs() < 1.0,
+        "scrolled {}: {heard:?}",
+        scrolled(&heard)
+    );
+    assert!(
+        heard.contains(&Pointing::AxisStop { vertical: true }),
+        "not told the finger lifted: {heard:?}"
+    );
+}
+
+#[test]
+fn a_finger_held_still_on_an_app_taking_no_touch_drags_with_the_button() {
+    let probe = touchless();
+    let mark = probe.client.heard().mark();
+    let from = probe.at(100, 100);
+    probe.down(1, from);
+    std::thread::sleep(Duration::from_millis(700));
+    probe.slide(&HashMap::from([(1, from)]), (80.0, 0.0));
+    probe.up(1);
+    let heard = pointing(probe.heard_since(mark));
+    assert_eq!(buttons(&heard), [true, false], "{heard:?}");
+    assert!(scrolled(&heard).abs() < f64::EPSILON, "{heard:?}");
+    assert!(
+        heard
+            .iter()
+            .any(|pointing| matches!(pointing, Pointing::Motion(x, _) if *x > 170.0)),
+        "the pointer did not follow: {heard:?}"
     );
 }
 
