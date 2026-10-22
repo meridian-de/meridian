@@ -141,6 +141,9 @@ pub struct State {
     /// turns them dark.
     pub darken_at_release: Option<Keycode>,
     pub waking: crate::waking::Waking,
+    /// Whether the memory of the glass across each output was made ahead
+    /// of need, once the session first had nothing to draw.
+    pub pictures_warm: bool,
     pub super_tap: SuperTap,
     pub shell_actions: ShellActions,
     pub control: Option<ControlSocket>,
@@ -699,6 +702,7 @@ impl State {
             taken_keys: HashSet::new(),
             darken_at_release: None,
             waking: crate::waking::Waking::default(),
+            pictures_warm: false,
             super_tap: SuperTap::Up,
             shell_actions: ShellActions::new(&config.environment),
             control: None,
@@ -1087,8 +1091,29 @@ impl State {
         if self.next_frame.is_some_and(|due| due <= now) && self.backend.takes_frame() {
             self.frame();
         }
+        self.warm_pictures();
         self.flush();
         Ok(())
+    }
+
+    fn warm_pictures(&mut self) {
+        if self.pictures_warm
+            || self.session.is_none()
+            || self.next_frame.is_some()
+            || self.keeps_moving()
+        {
+            return;
+        }
+        self.pictures_warm = true;
+        let renderer = &mut self.backend.gpu_mut().renderer;
+        for output in &self.shell.outputs {
+            if let Err(error) = crate::render::glass::warm(renderer, output) {
+                tracing::warn!(
+                    "the memory of glass across {} is not kept ahead: {error}",
+                    output.name()
+                );
+            }
+        }
     }
 
     pub(crate) fn capture_output(&mut self, output: &Output, capture: crate::backend::Capture) {

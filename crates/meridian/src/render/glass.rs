@@ -28,7 +28,7 @@ use crate::{
     canvas::with_canvas,
     compositor::with_states,
     geometry::{Logical, Physical, Point, Rectangle, Scale, Size},
-    glass::{CardGlass, Contrast, Glass, glass_of},
+    glass::{CardGlass, Contrast, Glass, MOST_FROST, glass_of},
     layers::map_of,
     outputs::Output,
     renderer::{self, programs::glass},
@@ -249,6 +249,24 @@ const WALLED: &str = "app-grid";
 
 fn reach(halvings: u32) -> i32 {
     2 << halvings
+}
+
+/// Makes and lets go of what the most frosted glass across all of
+/// `output` is drawn through, and a picture as large. The memory they took,
+/// which the kernel clears as it first hands it out, stays kept for the
+/// pictures after them, so the first overview or app grid to open does not
+/// wait on it.
+///
+/// # Errors
+/// When the GPU has no memory for them.
+pub fn warm(renderer: &mut Renderer, output: &Output) -> Result<(), VulkanError> {
+    let Some(size) = output.current_mode().map(|mode| mode.size) else {
+        return Ok(());
+    };
+    let whole = Rectangle::from_size(output.current_transform().transform_size(size));
+    Backdrop::new(renderer, whole, thinned(MOST_FROST, 0.0))?;
+    renderer::picture(renderer, "group picture", (whole.size.w, whole.size.h))?;
+    Ok(())
 }
 
 /// How many times what is behind glass of `frost` is halved, and how far
