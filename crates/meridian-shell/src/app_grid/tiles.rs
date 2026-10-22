@@ -5,11 +5,14 @@
 
 use std::collections::HashMap;
 
+use gio::prelude::*;
+use meridian_i18n::gettext;
+
 use meridian_toolkit::{
     Align, Carried, CarryPhase, DragPhase, Dropped, HEADING_FONT, Keysym, Paint, Side, Sides,
     Spring, View,
     canvas::{DropShadow, Point},
-    entry, grid, label, overlay,
+    entry, grid, icon, label, overlay, row,
     style::{Style, Tier},
 };
 
@@ -45,6 +48,9 @@ const TITLE_PADDING: Sides = Sides {
 };
 const TITLE_RADIUS: f32 = 10.0;
 const TITLE_FIELD_WIDTH: f32 = 170.0;
+const KEYS_WIDTH: f32 = 40.0;
+const KEYS_ICON: f32 = 16.0;
+const KEYS_SPACING: f32 = 6.0;
 
 impl Grid {
     pub(super) fn page_view(
@@ -175,12 +181,36 @@ impl Grid {
                     (keystroke.pressed && keystroke.keysym == Keysym::Escape)
                         .then_some(Message::RenameEnded(false))
                 });
-            return overlay([field.margin(TITLE_PADDING)])
+            let field = overlay([field.margin(TITLE_PADDING)])
                 .least(TITLE_FIELD_WIDTH, 0.0)
                 .radius(TITLE_RADIUS)
                 .fill(Paint::Current(shades.fill))
                 .inset(style)
                 .key("field");
+            if !self.offers_keys() {
+                return field;
+            }
+            // Kept from the focus, which stays in the field.
+            let keys = overlay([
+                icon("input-keyboard-symbolic", KEYS_ICON).align(Align::Center, Align::Center)
+            ])
+            .least(KEYS_WIDTH, 0.0)
+            .expand(false, true)
+            .radius(TITLE_RADIUS)
+            .fill(Paint::Current(shades.fill))
+            .pressed_fill(Paint::Current(shades.pressed))
+            .inset(style);
+            let keys = if self.keyboard.1 {
+                keys.chosen(style, true)
+            } else {
+                keys
+            };
+            let keys = keys
+                .focusable(false)
+                .on_press(Message::Keys)
+                .tooltip(gettext("On-Screen Keyboard"))
+                .key("keys");
+            return row([field, keys]).spacing(KEYS_SPACING);
         }
         let name = self
             .folder
@@ -194,8 +224,17 @@ impl Grid {
         .least(TITLE_FIELD_WIDTH, 0.0)
         .radius(TITLE_RADIUS)
         .hovered_fill(Paint::Current(shades.fill))
-        .on_press(Message::Rename)
+        .on_press(Message::Rename(false))
+        .on_finger_press(Message::Rename(true))
         .key("name")
+    }
+
+    fn offers_keys(&self) -> bool {
+        let opens_by_itself = self.behaviour.as_ref().is_none_or(|behaviour| {
+            !crate::motion::has_key(behaviour, "on-screen-keyboard-opens")
+                || behaviour.boolean("on-screen-keyboard-opens")
+        });
+        self.renamed_by_finger && self.keyboard.0 && !opens_by_itself
     }
 
     pub(super) fn size_of(&self, board: Board) -> (usize, usize) {

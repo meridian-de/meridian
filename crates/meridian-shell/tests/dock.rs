@@ -14,7 +14,7 @@ use std::{
 
 use glib::prelude::*;
 use meridian_testing::{
-    Client, Fake, Image, KeyAction, OutputInfo, Rect, Service, Session, SessionBuilder, Song,
+    Client, Fake, Image, KeyAction, Keys, OutputInfo, Rect, Service, Session, SessionBuilder, Song,
     TouchAction, Window, WindowId, WindowInfo, wait_until,
 };
 
@@ -3370,6 +3370,48 @@ fn a_folder_is_renamed_from_its_title() {
     let compositor = dock.session.compositor();
     compositor.click(748, 521);
     dock.settle();
+    compositor.chord(&["Control_L", "a"]);
+    compositor.type_text("Work");
+    compositor.key("Return", KeyAction::Tap);
+    wait_until("the folder renamed", || {
+        folder_key(&dock, "Tools", "name") == "'Work'"
+    });
+}
+
+const KEYS_BUTTON: (i32, i32) = (892, 514);
+
+#[test]
+fn a_folder_renamed_by_a_finger_brings_up_the_keys_from_beside_its_name() {
+    let dock = Dock::start_with(in_a_folder(tall()).setting(
+        "org/meridian/behaviour",
+        "on-screen-keyboard-opens",
+        "false",
+    ));
+    let compositor = dock.session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    let _keys = Keys::open(compositor, 200, 0x30_A040);
+    open_grid(&dock);
+    dock.click(TOOLS);
+    wait_until("the folder open", || folder_open(&dock));
+    dock.settle();
+    let card = dock.screenshot().pixel(KEYS_BUTTON.0, KEYS_BUTTON.1);
+    compositor.click(748, 521);
+    dock.settle();
+    assert_eq!(
+        dock.screenshot().pixel(KEYS_BUTTON.0, KEYS_BUTTON.1),
+        card,
+        "a button for the pointer"
+    );
+    compositor.key("Escape", KeyAction::Tap);
+    dock.settle();
+    compositor.tap_touch(748, 521);
+    wait_until("the button beside the name", || {
+        dock.screenshot().pixel(KEYS_BUTTON.0, KEYS_BUTTON.1) != card
+    });
+    dock.settle();
+    compositor.tap_touch(KEYS_BUTTON.0, KEYS_BUTTON.1);
+    wait_until("the keys up", || compositor.on_screen_keyboard(None));
+    // The name kept the focus.
     compositor.chord(&["Control_L", "a"]);
     compositor.type_text("Work");
     compositor.key("Return", KeyAction::Tap);

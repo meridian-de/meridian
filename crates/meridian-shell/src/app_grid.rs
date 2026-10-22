@@ -108,6 +108,13 @@ impl Tile {
 pub struct AppGrid {
     app: App<Grid>,
     shown_listener: Rc<RefCell<Option<ShownListener>>>,
+    keyboard: glib::JoinHandle<()>,
+}
+
+impl Drop for AppGrid {
+    fn drop(&mut self) {
+        self.keyboard.abort();
+    }
 }
 
 impl AppGrid {
@@ -116,45 +123,60 @@ impl AppGrid {
     pub fn new(shell: &Rc<Shell>, settings: Option<&gio::Settings>) -> Rc<Self> {
         let shown_listener = Rc::default();
         let folders = folders::settings();
+        let app = App::new(&shell.display, |sender| {
+            let mut grid = Grid {
+                sender,
+                shell: Rc::clone(shell),
+                settings: settings.cloned(),
+                folders: folders.clone(),
+                shown_listener: Rc::clone(&shown_listener),
+                outputs: shell.display.outputs(),
+                output: None,
+                open: false,
+                vanishing: None,
+                apps: Vec::new(),
+                stale: true,
+                size: (0, 0),
+                pages: Vec::new(),
+                shown_folders: Vec::new(),
+                page: 0,
+                text: String::new(),
+                found: Vec::new(),
+                folder: None,
+                in_folder: Vec::new(),
+                folder_room: (1, 1),
+                folder_page: 0,
+                folder_shown: false,
+                chosen: None,
+                menu: None,
+                lifted: None,
+                carried: None,
+                onto_found: None,
+                turning: None,
+                opening: None,
+                landing: None,
+                renaming: None,
+                renamed_by_finger: false,
+                keyboard: (false, false),
+                behaviour: crate::room::behaviour(),
+            };
+            grid.lay_out();
+            grid
+        });
+        let told = app.sender();
+        let keyboard =
+            crate::session::follow_meridian(&["--state", "on-screen-keyboard"], move |event| {
+                if event["event"] == "on-screen-keyboard" {
+                    told.send(Message::Keyboard(
+                        event["available"] == true,
+                        event["shown"] == true,
+                    ));
+                }
+            });
         let grid = Rc::new(Self {
-            app: App::new(&shell.display, |sender| {
-                let mut grid = Grid {
-                    sender,
-                    shell: Rc::clone(shell),
-                    settings: settings.cloned(),
-                    folders: folders.clone(),
-                    shown_listener: Rc::clone(&shown_listener),
-                    outputs: shell.display.outputs(),
-                    output: None,
-                    open: false,
-                    vanishing: None,
-                    apps: Vec::new(),
-                    stale: true,
-                    size: (0, 0),
-                    pages: Vec::new(),
-                    shown_folders: Vec::new(),
-                    page: 0,
-                    text: String::new(),
-                    found: Vec::new(),
-                    folder: None,
-                    in_folder: Vec::new(),
-                    folder_room: (1, 1),
-                    folder_page: 0,
-                    folder_shown: false,
-                    chosen: None,
-                    menu: None,
-                    lifted: None,
-                    carried: None,
-                    onto_found: None,
-                    turning: None,
-                    opening: None,
-                    landing: None,
-                    renaming: None,
-                };
-                grid.lay_out();
-                grid
-            }),
+            app,
             shown_listener,
+            keyboard,
         });
         grid.follow(shell, settings, folders.as_ref());
         grid
@@ -237,10 +259,12 @@ enum Message {
     AppChose(String, AppChoice),
     TakeOut(String),
     SortByName,
-    Rename,
+    Rename(bool),
     Renamed(String),
     RenameEnded(bool),
     TitleFocused(bool),
+    Keyboard(bool, bool),
+    Keys,
     Lifted(String, Option<Board>),
     Ended,
     Over(Board, f32, f32),
@@ -287,6 +311,9 @@ struct Grid {
     opening: Option<(String, Timer)>,
     landing: Option<drags::Landing>,
     renaming: Option<String>,
+    renamed_by_finger: bool,
+    keyboard: (bool, bool),
+    behaviour: Option<gio::Settings>,
 }
 
 impl Grid {
@@ -668,10 +695,16 @@ impl Component for Grid {
             Message::AppChose(key, choice) => self.app_chose(&key, &choice),
             Message::TakeOut(key) => self.take_out(&key),
             Message::SortByName => self.sort_by_name(),
-            Message::Rename => {
+            Message::Rename(by_finger) => {
                 if let Some(folder) = &self.folder {
                     self.renaming = Some(folder.name.clone());
+                    self.renamed_by_finger = by_finger;
                 }
+            }
+            Message::Keyboard(available, shown) => self.keyboard = (available, shown),
+            Message::Keys => {
+                let switch = if self.keyboard.1 { "off" } else { "on" };
+                crate::session::tell_meridian(&format!("on-screen-keyboard {switch}"));
             }
             Message::Renamed(text) => {
                 if self.renaming.is_some() {
