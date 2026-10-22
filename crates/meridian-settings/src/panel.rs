@@ -8,7 +8,7 @@ use meridian_applets::Lane;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Paint, Sender, View, action_row, boxed_list, color_chooser, color_of, empty, hex,
-    parse_hex, preferences_group, style::Style,
+    parse_hex, preferences_group, preferences_page, style::Style,
 };
 
 use crate::{
@@ -213,7 +213,7 @@ impl Page for Panel {
         if let Some(sources) = &self.sources {
             groups.push(sources.group(ui, style));
         }
-        self.applets.page(groups)
+        preferences_page(groups)
     }
 
     fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {

@@ -79,7 +79,6 @@ pub enum Message {
     Dragged(Drag),
     Row(String, Placed),
     Group(usize, Placed),
-    Scrolled(f32),
 }
 
 enum Open {
@@ -114,7 +113,6 @@ struct Dragging {
     taken: f32,
     middle: f32,
     x: f32,
-    top: f32,
     place: Placed,
     groups: Vec<(f32, f32, f32, f32, Vec<f32>)>,
 }
@@ -136,7 +134,6 @@ pub struct Applets {
     display: usize,
     rows: HashMap<String, Placed>,
     groups: Vec<Placed>,
-    scrolled: f32,
     dragging: Option<Dragging>,
 }
 
@@ -164,7 +161,6 @@ impl Applets {
             display: 0,
             rows: HashMap::new(),
             groups: Vec::new(),
-            scrolled: 0.0,
             dragging: None,
         }
     }
@@ -418,7 +414,7 @@ impl Applets {
     }
 
     fn begin_drag(&mut self, ui: &Ui, drag: &Drag) {
-        let (x, y) = (drag.x - drag.dx, drag.y - drag.dy + self.scrolled);
+        let (x, y) = (drag.x - drag.dx, drag.y - drag.dy);
         let Some(instance) = self
             .rows
             .iter()
@@ -482,7 +478,6 @@ impl Applets {
             taken: middle,
             middle: middle + drag.dy,
             x: drag.x,
-            top: place.y - self.scrolled,
             place,
             groups,
         });
@@ -671,7 +666,6 @@ impl Applets {
                 }
                 self.groups[*group] = *placed;
             }
-            Message::Scrolled(offset) => self.scrolled = *offset,
         }
     }
 
@@ -810,7 +804,7 @@ impl Applets {
                 .align(Align::Start, Align::Start)
                 .drawn_at(
                     dragging.place.x,
-                    dragging.top + dragging.middle - dragging.taken,
+                    dragging.place.y + dragging.middle - dragging.taken,
                 )
                 .key("lifted"),
         )
@@ -870,13 +864,6 @@ impl Applets {
             .spacing(GROUPS_SPACING)
             .on_drag(move |drag| Shown::Applets(owner, Message::Dragged(drag)))
             .key("applets-area")
-    }
-
-    /// The page's scroll, followed for drags.
-    pub fn page(&self, groups: Vec<View<Shown>>) -> View<Shown> {
-        let owner = self.owner;
-        preferences_page(groups)
-            .on_scrolled(move |offset| Shown::Applets(owner, Message::Scrolled(offset)))
     }
 
     /// The display row and whether it has applets of its own, while there

@@ -2896,6 +2896,32 @@ mod panel_applets {
     }
 
     #[test]
+    fn dragging_one_on_a_scrolled_page() {
+        let settings = settings();
+        let compositor = settings.session.compositor();
+        let search = band(&compositor.screenshot(), 650, 45);
+        let width = compositor.window(settings.window).width;
+        compositor.resize_window(settings.window, width, 1100);
+        compositor.settle();
+        compositor.move_pointer(600, 800);
+        compositor.scroll(0.0, 3.0);
+        let mut top = None;
+        wait_until("the page scrolled", || {
+            let image = compositor.screenshot();
+            top = (0..600).find(|&y| band(&image, y, 45) == search);
+            top.is_some()
+        });
+        let up = 650 - top.expect("Search's row");
+        compositor.drag(
+            (SEARCH_HANDLE.0, SEARCH_HANDLE.1 - up),
+            (ABOVE_TRAY.0, ABOVE_TRAY.1 - up),
+        );
+        wait_until("Search to go before the tray", || {
+            layout(&settings).contains("('center', 'privacy'), ('end', 'search'), ('end', 'tray')")
+        });
+    }
+
+    #[test]
     fn dragging_one_to_another_lane() {
         let settings = settings();
         settings
