@@ -129,62 +129,46 @@ impl View {
         )
     }
 
-    /// How far the card of the workspace at `index` is from the middle one,
-    /// across.
-    pub fn slot(&self, index: usize, now: Instant) -> f64 {
-        (index as f64 - self.offset_at(now)) * self.pitch(now)
-    }
-
-    /// How far a card at `slot` is moved further out while the overview
-    /// opens, from the output's side it lies on: the width of what shows of
-    /// it, so that it is out of sight as it begins.
-    fn coming(&self, slot: f64, progress: f64, now: Instant) -> f64 {
-        let area = output_area(&self.output).to_f64();
+    fn opened(&self, progress: f64, reduced: bool, now: Instant) -> Rectangle<f64, Logical> {
         let card = self.card(now);
-        let room = if slot > 0.0 {
-            area.loc.x + area.size.w - (card.loc.x + card.size.w + CARD_GAP)
-        } else {
-            -(card.loc.x - CARD_GAP - area.loc.x)
-        };
-        room * (1.0 - progress)
+        if reduced {
+            return card;
+        }
+        let area = output_area(&self.output).to_f64();
+        let mix = |from: f64, to: f64| from + (to - from) * progress;
+        Rectangle::new(
+            (mix(area.loc.x, card.loc.x), mix(area.loc.y, card.loc.y)).into(),
+            (mix(area.size.w, card.size.w), mix(area.size.h, card.size.h)).into(),
+        )
     }
 
-    /// How far across the layout of a workspace's windows, spread as though
-    /// it were in the middle, is moved to where its card is.
+    /// How far across the card of `workspace` is from the middle one, the
+    /// row `progress` of the way from the desktop, its workspaces side by
+    /// side as they slide, to the overview, so that every card grows out
+    /// of where its workspace is, and shrinks back there, whichever is the
+    /// one shown.
     pub fn shift(&self, workspace: WorkspaceId, progress: f64, reduced: bool, now: Instant) -> f64 {
         let Some(index) = self.index(workspace) else {
             return 0.0;
         };
-        let slot = self.slot(index, now);
-        if reduced || workspace == self.active {
-            slot
+        let pitch = if reduced {
+            self.pitch(now)
         } else {
-            slot + self.coming(slot, progress, now)
-        }
+            self.opened(progress, false, now).size.w + CARD_GAP * progress
+        };
+        (index as f64 - self.offset_at(now)) * pitch
     }
 
     /// The cards the output shows.
     pub fn cards(&self, progress: f64, reduced: bool, now: Instant) -> Vec<CardShown> {
         let area = output_area(&self.output).to_f64();
-        let card = self.card(now);
+        let card = self.opened(progress, reduced, now);
         self.ids
             .iter()
             .enumerate()
             .filter_map(|(index, &workspace)| {
-                let across = self.shift(workspace, progress, reduced, now);
                 let mut frame = card;
-                frame.loc.x += across;
-                if workspace == self.active && !reduced {
-                    let mix = |from: f64, to: f64| from + (to - from) * progress;
-                    frame = Rectangle::new(
-                        (mix(area.loc.x, frame.loc.x), mix(area.loc.y, frame.loc.y)).into(),
-                        (
-                            mix(area.size.w, frame.size.w),
-                            mix(area.size.h, frame.size.h),
-                        )
-                            .into(),
-                    );
-                }
+                frame.loc.x += self.shift(workspace, progress, reduced, now);
                 frame.overlaps(area).then_some(CardShown {
                     index,
                     workspace,
@@ -198,5 +182,65 @@ impl View {
                 })
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        geometry::Transform,
+        outputs::{Mode, PhysicalProperties, Subpixel},
+        workspaces::Workspaces,
+    };
+
+    fn output() -> Output {
+        let output = Output::new(
+            "ROW-1".to_owned(),
+            PhysicalProperties {
+                size: (0, 0).into(),
+                subpixel: Subpixel::Unknown,
+                make: String::new(),
+                model: String::new(),
+                serial_number: String::new(),
+            },
+        );
+        let mode = Mode {
+            size: (1000, 600).into(),
+            refresh: 60_000,
+        };
+        output.change_current_state(Some(mode), Some(Transform::Normal), None, None);
+        output
+    }
+
+    #[test]
+    fn every_card_shrinks_back_into_its_workspace_as_the_overview_closes() {
+        let mut workspaces = Workspaces::default();
+        workspaces.grow_to("", 2);
+        let ids = workspaces.rows()[0].ids().to_vec();
+        let card = Rectangle::new((150.0, 100.0).into(), (700.0, 420.0).into());
+        // Switched to the second as the overview closes: the row is half
+        // way there.
+        let mut view = View::new(output(), ids.clone(), ids[1], card);
+        view.offset = Animated::at(0.5);
+        let now = Instant::now();
+        let cards = view.cards(0.0, false, now);
+        let frames: Vec<_> = cards.iter().map(|card| card.frame).collect();
+        assert_eq!(
+            frames,
+            [
+                Rectangle::new((-500.0, 0.0).into(), (1000.0, 600.0).into()),
+                Rectangle::new((500.0, 0.0).into(), (1000.0, 600.0).into()),
+            ],
+            "closed, the workspaces are side by side as they slide"
+        );
+        let cards = view.cards(0.25, false, now);
+        let (left, right) = (cards[0].frame, cards[1].frame);
+        assert_eq!(
+            left.size, right.size,
+            "the card left grows as the one shown"
+        );
+        assert!((left.size.w - 925.0).abs() < 1e-9, "{left:?}");
+        assert!((right.loc.x - left.loc.x - (925.0 + CARD_GAP * 0.25)).abs() < 1e-9);
     }
 }

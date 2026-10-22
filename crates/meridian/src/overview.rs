@@ -247,24 +247,22 @@ impl Overview {
     fn place_pose(&self, place: &Place, now: Instant, here: Pose, carried: bool) -> Pose {
         let progress = self.progress(now);
         let view = &self.views[place.view];
-        let shown = carried || place.workspace == view.active;
         let across = if carried {
             0.0
         } else {
             view.shift(place.workspace, progress, self.reduced, now)
         };
-        let mut placed = place.motion.pose(now, here);
-        placed.frame.loc.x += across;
-        if self.reduced {
+        let placed = place.motion.pose(now, here);
+        let mut pose = if self.reduced {
             Pose {
                 alpha: placed.alpha * progress as f32,
                 ..placed
             }
-        } else if shown {
-            here.toward(placed, progress, progress)
         } else {
-            placed
-        }
+            here.toward(placed, progress, progress)
+        };
+        pose.frame.loc.x += across;
+        pose
     }
 
     /// How far the overview is open at `now`, from 0 as the desktop is to 1
