@@ -5,12 +5,13 @@
     <value nick="floating" value="1"/>
     <value nick="split" value="2"/>
     <value nick="one-handed" value="3"/>
+    <value nick="centred" value="4"/>
   </enum>
   <schema id="org.meridian.keyboard" path="/org/meridian/keyboard/">
     <key name="mode-landscape" enum="org.meridian.keyboard.Mode">
       <default>'docked'</default>
       <summary>The on-screen keyboard's mode in landscape</summary>
-      <description>Along the bottom of the display, floating where it was dragged, split in two halves for the thumbs, or narrowed to one side for one hand.</description>
+      <description>Along the bottom of the display, its keys across it or a block in its middle, floating where it was dragged, split in two halves for the thumbs, or narrowed to one side for one hand.</description>
     </key>
     <key name="mode-portrait" enum="org.meridian.keyboard.Mode">
       <default>'docked'</default>
@@ -21,13 +22,23 @@
       <range min="0.7" max="1.5"/>
       <default>1</default>
       <summary>How tall the keys are along the bottom in landscape</summary>
-      <description>Docked, split or one-handed, of the height that suits the display.</description>
+      <description>Docked, centred, split or one-handed, of the height that suits the display.</description>
     </key>
     <key name="height-portrait" type="d">
       <range min="0.7" max="1.5"/>
       <default>1</default>
       <summary>How tall the keys are along the bottom in portrait</summary>
-      <description>Docked, split or one-handed, of the height that suits the display.</description>
+      <description>Docked, centred, split or one-handed, of the height that suits the display.</description>
+    </key>
+    <key name="centred-width-landscape" type="i">
+      <default>-1</default>
+      <summary>How wide the centred keys are in landscape</summary>
+      <description>In pixels, the keys in the middle of the bottom of the display; -1 where they have not been resized.</description>
+    </key>
+    <key name="centred-width-portrait" type="i">
+      <default>-1</default>
+      <summary>How wide the centred keys are in portrait</summary>
+      <description>As in landscape.</description>
     </key>
     <key name="floating-landscape" type="(iiii)">
       <default>(-1, -1, -1, -1)</default>

@@ -1,10 +1,11 @@
 //! Where the plate goes and how large it is: along the bottom of the display
-//! the keyboard is on, whole, split or narrowed to one side, or floating
-//! where it was dragged; each as tall as it was last resized to, for
-//! landscape and portrait apart. Resized, a frame with handles goes round
-//! it: a finger dragging it along the bottom makes the keys taller or
-//! shorter; floating, near an edge or a corner it makes them larger or
-//! smaller there, and further in it moves them.
+//! the keyboard is on, whole, its keys a block in the middle, split or
+//! narrowed to one side, or floating where it was dragged; each as tall as
+//! it was last resized to, for landscape and portrait apart. Resized, a
+//! frame with handles goes round it: a finger dragging it along the bottom
+//! makes the keys taller or shorter, and near a side of the centered ones
+//! wider or narrower; floating, near an edge or a corner it makes them
+//! larger or smaller there, and further in it moves them.
 
 use meridian_toolkit::{
     Align, Anchor, Finger, KeyboardInteractivity, Layer, LayerOptions, Output, Paint, Phase, Sides,
@@ -39,6 +40,7 @@ const FLOATING_WIDTH: i32 = 380;
 const FLOATING_ROW: i32 = 44;
 const FLOATING_ABOVE: i32 = 96;
 const NARROWEST: i32 = TOOLBAR_WIDTH as i32;
+const CENTRED_WIDTH: i32 = 720;
 const ROW_LOWEST: i32 = 32;
 const ROW_TALLEST: i32 = 72;
 const HEIGHT_LEAST: f64 = 0.7;
@@ -46,7 +48,8 @@ const HEIGHT_MOST: f64 = 1.5;
 /// The one-handed keys: this much of the display's width, at most this.
 const ONE_HANDED: f64 = 0.78;
 const ONE_HANDED_WIDEST: i32 = 480;
-/// How far in from an edge of the frame a finger takes that edge, floating.
+/// How far in from an edge of the frame a finger takes that edge, floating
+/// or at the sides of the centered keys.
 const EDGE_REACH: f32 = 48.0;
 const BUILT_IN: [&str; 3] = ["eDP", "LVDS", "DSI"];
 
@@ -89,6 +92,7 @@ pub struct Dragging {
     edges: Option<Edges>,
     floating: (i32, i32, i32, i32),
     height: f64,
+    centred: i32,
     from: (f32, f32),
     touched: Option<Frame>,
 }
@@ -114,6 +118,7 @@ impl Keys {
         };
         self.orientation = orientation;
         self.height = self.kept.height(orientation);
+        self.centred = self.kept.centred_width(orientation);
         self.one_handed_side = self.kept.side();
         self.floating = self.kept.floating(orientation);
         self.apply_mode(self.kept.mode(orientation));
@@ -160,6 +165,17 @@ impl Keys {
         let left = floating.left.unwrap_or((display.width - width) / 2);
         let bottom = floating.bottom.unwrap_or(FLOATING_ABOVE);
         (left, bottom, width, row)
+    }
+
+    pub(super) fn centred_now(&self, display: &Output) -> i32 {
+        self.centred
+            .unwrap_or(CENTRED_WIDTH)
+            .clamp(NARROWEST, self.widest_centred(display))
+    }
+
+    fn widest_centred(&self, display: &Output) -> i32 {
+        let sides = 2 * self.kept.docked_gap() + (PADDING.left + PADDING.right) as i32;
+        (display.width - sides).max(NARROWEST)
     }
 
     fn move_floating(&mut self, dx: i32, dy: i32) {
@@ -233,7 +249,13 @@ impl Keys {
         if floating {
             content.push(handle());
         }
-        let plate = column([column(content).margin(PADDING)]);
+        let mut content = column(content);
+        if self.mode == Mode::Centred {
+            content = content
+                .least(self.centred_now(display) as f32, 0.0)
+                .align(Align::Center, Align::Fill);
+        }
+        let plate = column([content.margin(PADDING)]);
         if floating {
             return plate
                 .part(style, Tier::Card)
@@ -255,11 +277,13 @@ impl Keys {
     }
 
     /// The frame round the keys while they are resized, and its handles:
-    /// at its corners and sides floating, at its top edge otherwise. They
-    /// only show where it is taken: a finger anywhere on it drags it.
+    /// at its corners and sides floating, at its top edge and, centered, its
+    /// sides otherwise. They only show where it is taken: a finger anywhere
+    /// on it drags it.
     pub(super) fn frame_view(&self, style: &Style) -> View<Message> {
         let accent = style.accent.background;
         let floating = self.mode == Mode::Floating;
+        let centred = self.mode == Mode::Centred;
         let ends = [Align::Start, Align::Center, Align::End];
         let mut grips = Vec::new();
         for across in ends {
@@ -270,8 +294,11 @@ impl Keys {
                     (_, Align::Center) => (6.0, 48.0),
                     _ => (14.0, 14.0),
                 };
-                // Only the top's along the bottom of the display.
-                if !floating && (across, down) != (Align::Center, Align::Start) {
+                // Only the top's along the bottom of the display, and the
+                // sides' of the centered keys.
+                let top = (across, down) == (Align::Center, Align::Start);
+                let at_side = across != Align::Center && down == Align::Center;
+                if !(floating || top || centred && at_side) {
                     continue;
                 }
                 grips.push(
@@ -296,7 +323,13 @@ impl Keys {
         let Some(display) = self.output().cloned() else {
             return;
         };
-        let at = (touch.x, touch.y);
+        let mut at = (touch.x, touch.y);
+        // A finger is told where it is on the frame, which stays in the
+        // middle of the display as the centered keys widen: where it is on
+        // the surface instead, or each step would widen them further.
+        if self.mode == Mode::Centred {
+            at.0 += (display.width as f32 - touch.width) / 2.0;
+        }
         match touch.phase {
             Phase::Down => {
                 if self.dragging.is_some() {
@@ -304,7 +337,7 @@ impl Keys {
                 }
                 let edges = match grip {
                     Grip::Handle => None,
-                    Grip::Frame => self.edges_at(at, (touch.width, touch.height)),
+                    Grip::Frame => self.edges_at((touch.x, touch.y), (touch.width, touch.height)),
                 };
                 let drawn = self.drawn.get();
                 self.dragging = Some(Dragging {
@@ -312,6 +345,7 @@ impl Keys {
                     edges,
                     floating: self.floating_now(&display),
                     height: self.height,
+                    centred: self.centred_now(&display),
                     from: on_display(&display, at, drawn),
                     touched: matches!(touch.finger, Finger::Touch(_)).then_some(drawn),
                 });
@@ -349,19 +383,23 @@ impl Keys {
     }
 
     fn edges_at(&self, (x, y): (f32, f32), (width, height): (f32, f32)) -> Option<Edges> {
-        if self.mode != Mode::Floating {
-            return Some(Edges {
-                top: true,
-                ..Edges::default()
-            });
-        }
-        let edges = Edges {
+        let near = Edges {
             left: x < EDGE_REACH,
             right: x > width - EDGE_REACH,
             top: y < EDGE_REACH,
             bottom: y > height - EDGE_REACH,
         };
-        (edges.left || edges.right || edges.top || edges.bottom).then_some(edges)
+        match self.mode {
+            Mode::Floating => (near.left || near.right || near.top || near.bottom).then_some(near),
+            Mode::Centred if near.left || near.right => Some(Edges {
+                bottom: false,
+                ..near
+            }),
+            _ => Some(Edges {
+                top: true,
+                ..Edges::default()
+            }),
+        }
     }
 
     /// Moves or resizes the plate as far as the handle dragged has gone,
@@ -370,10 +408,11 @@ impl Keys {
         let Some(dragging) = &self.dragging else {
             return;
         };
-        let (edges, start, height, from) = (
+        let (edges, start, height, centred, from) = (
             dragging.edges,
             dragging.floating,
             dragging.height,
+            dragging.centred,
             dragging.from,
         );
         let (dx, dy) = (to.0 - from.0, to.1 - from.1);
@@ -390,9 +429,21 @@ impl Keys {
             return;
         };
         if self.mode != Mode::Floating {
-            let tall = suited_row(display) * height * f64::from(rows);
-            let scale = height * (tall - f64::from(dy)) / tall;
-            self.height = scale.clamp(HEIGHT_LEAST, HEIGHT_MOST);
+            if edges.top {
+                let tall = suited_row(display) * height * f64::from(rows);
+                let scale = height * (tall - f64::from(dy)) / tall;
+                self.height = scale.clamp(HEIGHT_LEAST, HEIGHT_MOST);
+            }
+            // Kept in the middle, the keys grow at both sides as one is
+            // dragged.
+            let grown = 2 * dx.round() as i32;
+            let widest = self.widest_centred(display);
+            if edges.right {
+                self.centred = Some((centred + grown).clamp(NARROWEST, widest));
+            }
+            if edges.left {
+                self.centred = Some((centred - grown).clamp(NARROWEST, widest));
+            }
             return;
         }
         let (dx, dy) = (dx.round() as i32, dy.round() as i32);
@@ -435,12 +486,14 @@ impl Keys {
                     };
                 } else {
                     self.height = 1.0;
+                    self.centred = None;
                 }
             }
             Resize::Done => {
                 // Kept while still resizing, or the first kept would set the
                 // plate out again as the rest was.
                 self.kept.set_height(self.orientation, self.height);
+                self.kept.set_centred_width(self.orientation, self.centred);
                 self.kept.set_floating(self.orientation, self.floating);
                 self.resizing = false;
             }

@@ -7,8 +7,9 @@
 //!
 //! A swipe left across the keys deletes a word, one down sends them down,
 //! and a finger slid along the space bar moves the text cursor. The
-//! toolbar's menu sets the plate out docked, floating where its handle drags
-//! it, split in two for the thumbs or narrowed to one side; its resize
+//! toolbar's menu sets the plate out docked, its keys across it or in its
+//! middle, floating where its handle drags it, split in two for the thumbs
+//! or narrowed to one side; its resize
 //! button frames the plate with handles to make it larger or smaller.
 
 mod look;
@@ -137,6 +138,7 @@ pub struct Keys {
     mode: Mode,
     one_handed_side: Side,
     height: f64,
+    centred: Option<i32>,
     floating: Floating,
     resizing: bool,
     dragging: Option<Dragging>,
@@ -184,6 +186,7 @@ impl Keys {
             orientation: Orientation::Landscape,
             mode: Mode::Docked,
             height: 1.0,
+            centred: None,
             floating: Floating::default(),
             resizing: false,
             dragging: None,
@@ -587,6 +590,7 @@ impl Keys {
         let rows = self.extras.rows() as f32;
         let (width, expand) = match self.mode {
             Mode::Floating => (self.floating_now(display).2 as f32, true),
+            Mode::Centred => (self.centred_now(display) as f32, true),
             Mode::OneHanded => (place::one_handed_width(display) as f32, false),
             Mode::Docked | Mode::Split => (0.0, true),
         };

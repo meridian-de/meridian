@@ -39,7 +39,7 @@ const RESIZE: i32 = 1;
 const EMOJI: i32 = 2;
 const CLIPBOARD: i32 = 3;
 const EXTRA_KEYS: i32 = 4;
-const FIRST_MODE: i32 = -118;
+const FIRST_MODE: i32 = -150;
 const MODE: i32 = 32;
 const FIRST_OF_E: i32 = 200;
 const FIRST_OF_S: i32 = 75;
@@ -51,10 +51,12 @@ const FLOATING_MARGIN: (i32, i32, i32) = (12, 12, 20);
 const HANDLE: i32 = 20;
 const ONE_HANDED: i32 = 480;
 const NARROWEST: i32 = 314;
+const CENTRED: i32 = 720;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Docked,
+    Centred,
     Floating,
     Split,
     OneHanded,
@@ -64,9 +66,10 @@ impl Mode {
     fn item(self) -> i32 {
         match self {
             Self::Docked => 0,
-            Self::Floating => 1,
-            Self::Split => 2,
-            Self::OneHanded => 3,
+            Self::Centred => 1,
+            Self::Floating => 2,
+            Self::Split => 3,
+            Self::OneHanded => 4,
         }
     }
 }
@@ -76,6 +79,7 @@ struct Keyboard {
     keys: RefCell<Client>,
     grid: Cell<(f64, f64)>,
     docked_gap: Cell<i32>,
+    centred: Cell<Option<i32>>,
 }
 
 impl Keyboard {
@@ -93,6 +97,7 @@ impl Keyboard {
             keys,
             grid: Cell::new(LETTERS),
             docked_gap: Cell::new(DOCKED_GAP),
+            centred: Cell::new(None),
         };
         keyboard.wait_for_surface();
         keyboard
@@ -145,6 +150,18 @@ impl Keyboard {
     }
 
     fn plate(&self) -> (i32, i32, i32, i32) {
+        let (left, top, right, bottom) = self.whole_plate();
+        match self.centred.get() {
+            Some(width) => {
+                let middle = i32::midpoint(left, right);
+                let half = width / 2 + SIDE;
+                (middle - half, top, middle + half, bottom)
+            }
+            None => (left, top, right, bottom),
+        }
+    }
+
+    fn whole_plate(&self) -> (i32, i32, i32, i32) {
         let surface = self.surface().expect("the keyboard's surface");
         let (left, top) = (surface.x, surface.y);
         let (right, bottom) = (left + surface.width, top + surface.height);
@@ -955,4 +972,43 @@ fn the_pages_leave_the_floating_keys_their_size_and_they_resize_after_them() {
     std::thread::sleep(Duration::from_millis(300));
     assert!(keyboard.width() < before);
     pages_shown();
+}
+
+#[test]
+fn centred_the_keys_keep_to_the_middle_and_widen_at_both_sides() {
+    let keyboard = Keyboard::start();
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    let docked_q = keyboard.at(Q);
+    keyboard.choose(Mode::Centred);
+    keyboard.centred.set(Some(CENTRED));
+    assert_eq!(keyboard.width(), keyboard.display_width());
+    keyboard.tap_at(docked_q);
+    keyboard.tap_in(Mode::Centred, Q);
+    editor.wait_typed("q");
+    assert_eq!(keyboard.setting("mode-landscape"), "'centred'");
+
+    let height = keyboard.height();
+    keyboard.tap_at(keyboard.tool(RESIZE));
+    std::thread::sleep(Duration::from_millis(300));
+    let (x, y, width, keys_height) = keyboard.keys(Mode::Centred);
+    let side = (x + width - 10, y + keys_height / 2);
+    keyboard.swipe(&[(side, (side.0 + 50, side.1))]);
+    std::thread::sleep(Duration::from_millis(300));
+    keyboard.session.compositor().settle();
+    assert_eq!(keyboard.height(), height, "taller by a side");
+    keyboard.centred.set(Some(CENTRED + 100));
+    let middle = (x + width / 2, y + keys_height / 2);
+    keyboard.swipe(&[(middle, (middle.0, middle.1 - 40))]);
+    wait_until("the keys as much taller as the finger went", || {
+        (keyboard.height() - height - 40).abs() <= 4
+    });
+    keyboard.tap_at(keyboard.last_tool());
+    wait_until("the width kept", || {
+        keyboard.setting("centred-width-landscape") == (CENTRED + 100).to_string()
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    keyboard.session.compositor().settle();
+    keyboard.tap_in(Mode::Centred, W);
+    editor.wait_typed("qw");
 }

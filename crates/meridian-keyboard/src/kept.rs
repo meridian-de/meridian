@@ -1,6 +1,6 @@
 //! What the keyboard keeps of how it was set out: its mode, how tall its
-//! keys are along the bottom and where the floating one is, apart for
-//! landscape and portrait, the side the one-handed one keeps to and the
+//! keys are along the bottom, how wide the centered ones are and where the
+//! floating one is, apart for landscape and portrait, the side the one-handed one keeps to and the
 //! rows it adds; the room windows keep from the display's sides, which the
 //! keys along the bottom keep too, and whether the keys are pinned up.
 
@@ -17,6 +17,8 @@ const BEHAVIOUR: &str = "org.meridian.behaviour";
 pub enum Mode {
     /// Along the bottom of the display.
     Docked,
+    /// Along the bottom, the keys a block in its middle.
+    Centred,
     Floating,
     /// Along the bottom, in two halves.
     Split,
@@ -25,11 +27,18 @@ pub enum Mode {
 }
 
 impl Mode {
-    pub const ALL: [Self; 4] = [Self::Docked, Self::Floating, Self::Split, Self::OneHanded];
+    pub const ALL: [Self; 5] = [
+        Self::Docked,
+        Self::Centred,
+        Self::Floating,
+        Self::Split,
+        Self::OneHanded,
+    ];
 
     fn nick(self) -> &'static str {
         match self {
             Self::Docked => "docked",
+            Self::Centred => "centred",
             Self::Floating => "floating",
             Self::Split => "split",
             Self::OneHanded => "one-handed",
@@ -148,6 +157,21 @@ impl Kept {
 
     pub fn set_height(&self, orientation: Orientation, height: f64) {
         self.write(&orientation.key("height"), &height.to_variant());
+    }
+
+    /// How wide the centered keys are, none until resized.
+    pub fn centred_width(&self, orientation: Orientation) -> Option<i32> {
+        self.settings
+            .as_ref()
+            .map(|settings| settings.int(&orientation.key("centred-width")))
+            .filter(|width| *width >= 0)
+    }
+
+    pub fn set_centred_width(&self, orientation: Orientation, width: Option<i32>) {
+        self.write(
+            &orientation.key("centred-width"),
+            &width.unwrap_or(-1).to_variant(),
+        );
     }
 
     pub fn floating(&self, orientation: Orientation) -> Floating {
