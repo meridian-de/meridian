@@ -13,10 +13,11 @@ use crate::{disk::Disk, state::State, window::Window};
 
 /// The key a day's time in all is kept under, beside its apps' ids.
 pub const TOTAL: &str = "total";
-/// How often the time counted is written down while nothing else changes.
-pub const SAVE_EVERY: Duration = Duration::from_mins(1);
+/// How often the time counted is written down while it counts: each time
+/// is a file synced to disk, which costs more than the few bytes in it.
+pub const SAVE_EVERY: Duration = Duration::from_mins(10);
 /// How long after it was last written down it is written down again as
-/// the app in front changes.
+/// it stops counting.
 const SAVE_AGAIN: Duration = Duration::from_secs(1);
 const KEPT_DAYS: i32 = 28;
 
@@ -130,7 +131,8 @@ fn read(file: &Path) -> BTreeMap<String, BTreeMap<String, f64>> {
 
 impl State {
     /// Counts the time since it last did, as things were, and on from now
-    /// as they are, once the app in front changed or it stopped or started.
+    /// as they are, once the app in front changed or it stopped or started;
+    /// writes it down once it stops.
     pub(crate) fn count_screen_time(&mut self) {
         self.screen_time_as_now(false);
     }
@@ -161,7 +163,7 @@ impl State {
         };
         let counted = screen_time.counting.is_some();
         screen_time.count(now, &day, counting, front);
-        if counted {
+        if counted && (always || !counting) {
             screen_time.save(now, &today, &mut self.shell.disk);
         }
     }
