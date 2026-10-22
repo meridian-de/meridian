@@ -10,7 +10,7 @@ use std::time::Instant;
 use crate::{
     animation::{Animated, Spring},
     outputs::{Output, carried},
-    seat::events::InputTime,
+    seat::{events::InputTime, pointer::PointerGrab},
     settings::{WorkspaceCount, WorkspaceTarget},
     shell::output_area,
     state::State,
@@ -256,6 +256,9 @@ pub struct Workspaces {
     next: u64,
     scratchpad: Option<String>,
     scratchpad_leaving: Option<(String, Animated)>,
+    /// The window a pointer or a finger moves, taken along to the workspace
+    /// switched to: drawn in place while the row slides under it.
+    pub carried: Option<WindowId>,
 }
 
 impl Default for Workspaces {
@@ -275,6 +278,7 @@ impl Default for Workspaces {
             next: 1,
             scratchpad: None,
             scratchpad_leaving: None,
+            carried: None,
         }
     }
 }
@@ -368,7 +372,7 @@ impl Workspaces {
     /// is, or in place on every one when it is sticky. A workspace slides
     /// across its own display only.
     pub fn window_offset(&self, window: &Window, output: &Output, now: Instant) -> Option<f64> {
-        if window.sticky {
+        if window.sticky || self.carried == Some(window.id) {
             return Some(0.0);
         }
         if window.workspace == SCRATCHPAD {
@@ -383,7 +387,7 @@ impl Workspaces {
     /// How opaque a window is drawn at `now`, as its workspace fades in or
     /// out.
     pub fn window_opacity(&self, window: &Window, now: Instant) -> f32 {
-        if window.sticky {
+        if window.sticky || self.carried == Some(window.id) {
             return 1.0;
         }
         if window.workspace == SCRATCHPAD {
@@ -418,6 +422,9 @@ impl Workspaces {
                 .travel
                 .take_if(|travel| travel.settle.is_some_and(|settle| settle.done(now)))
                 .is_some();
+        }
+        if !self.sliding() {
+            self.carried = None;
         }
         finished
     }
@@ -581,7 +588,12 @@ impl State {
     pub(crate) fn switch_to_workspace(&mut self, id: WorkspaceId) {
         self.show_workspace(id);
         let output = self.shell.workspaces.output_of(id).map(str::to_owned);
-        self.focus(output.and_then(|output| self.front_on(&output)));
+        let carried = self.shell.workspaces.carried.filter(|&carried| {
+            self.shell
+                .window(carried)
+                .is_some_and(|window| window.workspace == id)
+        });
+        self.focus(carried.or_else(|| output.and_then(|output| self.front_on(&output))));
     }
 
     fn show_workspace(&mut self, id: WorkspaceId) {
@@ -605,9 +617,29 @@ impl State {
     }
 
     pub(crate) fn activate_workspace(&mut self, id: WorkspaceId, going: Option<Going>) {
+        self.shell.workspaces.carried = self.carry_held_window(id);
         self.shell.workspaces.activate(id, going);
         self.tidy_workspaces();
         self.repoint(InputTime::now());
+    }
+
+    fn carry_held_window(&mut self, to: WorkspaceId) -> Option<WindowId> {
+        let held = self
+            .seat
+            .pointer
+            .grab()
+            .and_then(|grab| match grab {
+                PointerGrab::Move(grab) => Some(grab.window),
+                _ => None,
+            })
+            .or_else(|| self.seat.touch.moved_window())?;
+        let window = self.shell.window(held)?;
+        if window.sticky || window.workspace == SCRATCHPAD || window.workspace == to {
+            return None;
+        }
+        self.row_of_window(held)?.index_of(to)?;
+        self.send_to_workspace(held, to);
+        Some(held)
     }
 
     pub(crate) fn show_workspace_of(&mut self, id: WindowId) {

@@ -288,6 +288,50 @@ fn a_window_past_the_edge_stays_on_its_workspace_as_it_slides_away() {
 }
 
 #[test]
+fn a_window_held_goes_along_to_the_workspace_switched_to() {
+    const BTN_LEFT: u32 = 0x110;
+    let session = Session::configured(|config| {
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.25;
+    });
+    let (_stays, stays) = open(&session, "stays", BLUE);
+    session.move_window(stays.id, 0, stays.y);
+    let (_first, first) = open(&session, "first", RED);
+    session.move_window(first.id, 400, first.y);
+    session.settle();
+    let (stays, first) = (session.window(stays.id), session.window(first.id));
+    let (x, y) = first.center();
+    let to = |x: i32, y: i32| {
+        Request::Pointer(PointerAction::MoveTo {
+            x: f64::from(x),
+            y: f64::from(y),
+        })
+    };
+    session.key("Super_L", KeyAction::Press);
+    session.request(to(x, y));
+    session.request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+    session.request(to(x + 20, y + 10));
+    session.key("Page_Down", KeyAction::Tap);
+    for _ in 0..20 {
+        let shot = session.screenshot();
+        assert!(
+            close_to(shot.pixel(x + 20, y + 10), rgb(RED)),
+            "the window slid away from under the pointer"
+        );
+    }
+    session.request(to(x + 40, y + 20));
+    session.request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+    session.key("Super_L", KeyAction::Release);
+    session.settle();
+    assert_eq!(workspaces(&session, None).1, 2);
+    let carried = session.window(first.id);
+    assert_eq!((carried.x, carried.y), (first.x + 40, first.y + 20));
+    assert!(carried.focused);
+    assert!(shows(&session, &carried, rgb(RED)));
+    assert!(shows(&session, &stays, BACKGROUND), "left on the first");
+}
+
+#[test]
 fn with_reduced_motion_workspaces_fade_over_in_place() {
     let session = Session::configured(|config| {
         config.desktop.animations.enabled = true;

@@ -19,6 +19,7 @@ use crate::{
     selection::drag::DragGrab,
     serial::Serial,
     state::State,
+    window::WindowId,
 };
 
 /// The first finger down while no other was, for as long as a finger is
@@ -59,6 +60,14 @@ impl Touch {
 
     pub fn grab(&self) -> Option<&DragGrab> {
         self.grab.as_ref()
+    }
+
+    /// The window a finger moves, if one does.
+    pub fn moved_window(&self) -> Option<WindowId> {
+        match &self.window {
+            Some((_, FingerGrab::Move(grab))) => Some(grab.window),
+            _ => None,
+        }
     }
 
     /// Whether the client of `surface` hears touch at all.
