@@ -187,6 +187,23 @@
       <summary>Suspend when idle while plugged in</summary>
       <description>In seconds without input, while the computer is plugged in or has no battery; 0 never. Windows that keep the session awake hold it off.</description>
     </key>
+    <key name="low-battery-level" type="u">
+      <range min="5" max="50"/>
+      <default>20</default>
+      <summary>Low battery level</summary>
+      <description>The percentage at or below which, on battery, a notification warns of it, and Power Saver turns on where low-battery-power-saver says.</description>
+    </key>
+    <key name="critical-battery-level" type="u">
+      <range min="1" max="20"/>
+      <default>5</default>
+      <summary>Critical battery level</summary>
+      <description>The percentage at or below which, on battery, a notification warns again, that the computer is about to run out.</description>
+    </key>
+    <key name="low-battery-power-saver" type="b">
+      <default>true</default>
+      <summary>Power Saver on a low battery</summary>
+      <description>Power Saver turns on as the battery gets to low-battery-level on battery, and the power mode before it comes back once the computer is plugged in, unless another was picked meanwhile.</description>
+    </key>
     <key name="power-button" type="s">
       <choices>
         <choice value="power-off"/>

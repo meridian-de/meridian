@@ -72,8 +72,7 @@ const BATTERY_PATH: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
 const BATTERY_XML: &str = r#"<node><interface name="org.freedesktop.UPower.Device">
   <property name="IsPresent" type="b" access="read"/>
   <property name="Percentage" type="d" access="read"/>
-  <property name="IconName" type="s" access="read"/>
-  <property name="WarningLevel" type="u" access="read"/>
+  <property name="State" type="u" access="read"/>
 </interface></node>"#;
 const UPOWER_PATH: &str = "/org/freedesktop/UPower";
 const UPOWER_XML: &str = r#"<node><interface name="org.freedesktop.UPower">
@@ -824,8 +823,8 @@ impl Center {
                 &[
                     ("IsPresent", true.to_variant()),
                     ("Percentage", 83.0.to_variant()),
-                    ("IconName", "battery-good-symbolic".to_variant()),
-                    ("WarningLevel", 1u32.to_variant()),
+                    // Discharging.
+                    ("State", 2u32.to_variant()),
                 ],
             )
             .properties(
@@ -3530,14 +3529,45 @@ fn the_charger_is_heard_plugged_and_pulled() {
 }
 
 #[test]
-fn the_battery_is_heard_getting_low_then_critical() {
+fn a_battery_running_low_is_told_of_and_saves_power_until_it_charges() {
     let center = Center::start();
     let battery = center.battery.properties(BATTERY_PATH);
+    let profiles = center.profiles.properties(PROFILES_PATH);
+    let mode = || {
+        profiles
+            .get("ActiveProfile")
+            .and_then(|mode| mode.get::<String>())
+            .unwrap_or_default()
+    };
     let_services_be_read();
-    battery.set("WarningLevel", 3u32.to_variant());
+    battery.set("Percentage", 19.0.to_variant());
     center.wait_sound("Play", "battery-low");
-    battery.set("WarningLevel", 4u32.to_variant());
+    wait_until("Power Saver", || mode() == "power-saver");
+    battery.set("Percentage", 4.0.to_variant());
     center.wait_sound("Play", "battery-caution");
+    // Charging.
+    battery.set("State", 1u32.to_variant());
+    wait_until("the mode before", || mode() == "balanced");
+}
+
+#[test]
+fn a_mode_picked_while_saving_power_is_kept_once_it_charges() {
+    let center = Center::start();
+    let battery = center.battery.properties(BATTERY_PATH);
+    let profiles = center.profiles.properties(PROFILES_PATH);
+    let mode = || {
+        profiles
+            .get("ActiveProfile")
+            .and_then(|mode| mode.get::<String>())
+            .unwrap_or_default()
+    };
+    let_services_be_read();
+    battery.set("Percentage", 15.0.to_variant());
+    wait_until("Power Saver", || mode() == "power-saver");
+    profiles.set("ActiveProfile", "performance".to_variant());
+    battery.set("State", 1u32.to_variant());
+    let_services_be_read();
+    assert_eq!(mode(), "performance");
 }
 
 #[test]

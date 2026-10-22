@@ -1,6 +1,7 @@
 //! The desktop's sounds, which meridian-daemon plays as asked; and the
-//! charger, the battery, the network and drives, followed for the sounds
-//! of their coming and going.
+//! charger, the network and drives, followed for the sounds of their
+//! coming and going. The battery running low is told of with its sound by
+//! `low_battery`.
 
 use std::{
     cell::{Cell, RefCell},
@@ -17,9 +18,6 @@ const AUDIO_PATH: &str = "/org/meridian/Audio";
 const AUDIO: &str = "org.meridian.Audio";
 const UPOWER: &str = "org.freedesktop.UPower";
 const NETWORK_MANAGER: &str = "org.freedesktop.NetworkManager";
-
-const WARNING_LOW: u32 = 3;
-const WARNING_CRITICAL: u32 = 4;
 
 const NM_ASLEEP: u32 = 10;
 const NM_DISCONNECTED: u32 = 20;
@@ -85,25 +83,11 @@ fn network_sound(before: Option<Network>, now: Network) -> Option<&'static str> 
     }
 }
 
-fn battery_sound(before: u32, now: u32) -> Option<&'static str> {
-    if now <= before {
-        None
-    } else if now >= WARNING_CRITICAL {
-        Some("battery-caution")
-    } else if now == WARNING_LOW {
-        Some("battery-low")
-    } else {
-        None
-    }
-}
-
 type Heard = fn(&Changes, Option<&gio::DBusProxy>);
 
-/// The charger, the battery, the network and drives, followed until
-/// dropped.
+/// The charger, the network and drives, followed until dropped.
 pub struct Changes {
     on_battery: Cell<Option<bool>>,
-    warning: Cell<Option<u32>>,
     network: Cell<Option<Network>>,
     proxies: RefCell<Vec<gio::DBusProxy>>,
     drives: (gio::VolumeMonitor, Vec<glib::SignalHandlerId>),
@@ -128,20 +112,13 @@ impl Changes {
         ];
         let changes = Rc::new(Self {
             on_battery: Cell::default(),
-            warning: Cell::default(),
             network: Cell::default(),
             proxies: RefCell::default(),
             drives: (monitor, handlers),
             starting: RefCell::default(),
         });
-        let wanted: [(&str, &str, &str, Heard); 3] = [
+        let wanted: [(&str, &str, &str, Heard); 2] = [
             (UPOWER, "/org/freedesktop/UPower", UPOWER, Self::charger),
-            (
-                UPOWER,
-                "/org/freedesktop/UPower/devices/DisplayDevice",
-                "org.freedesktop.UPower.Device",
-                Self::battery,
-            ),
             (
                 NETWORK_MANAGER,
                 "/org/freedesktop/NetworkManager",
@@ -184,18 +161,6 @@ impl Changes {
             play(if now { "power-unplug" } else { "power-plug" });
         }
         self.on_battery.set(now);
-    }
-
-    fn battery(&self, battery: Option<&gio::DBusProxy>) {
-        let now = bus::owned(battery)
-            .then(|| bus::cached::<u32>(battery, "WarningLevel"))
-            .flatten();
-        if let (Some(before), Some(now)) = (self.warning.get(), now)
-            && let Some(sound) = battery_sound(before, now)
-        {
-            play(sound);
-        }
-        self.warning.set(now);
     }
 
     fn network(&self, manager: Option<&gio::DBusProxy>) {
@@ -252,15 +217,5 @@ mod tests {
         assert!(sounds(&[70, 30, 10, 40, 70]).is_empty());
         assert!(sounds(&[70, 40, 70]).is_empty());
         assert!(sounds(&[20]).is_empty());
-    }
-
-    #[test]
-    fn the_battery_is_heard_as_it_gets_low_and_critical_only() {
-        assert_eq!(battery_sound(1, 3), Some("battery-low"));
-        assert_eq!(battery_sound(3, 4), Some("battery-caution"));
-        assert_eq!(battery_sound(1, 5), Some("battery-caution"));
-        assert_eq!(battery_sound(4, 3), None);
-        assert_eq!(battery_sound(3, 3), None);
-        assert_eq!(battery_sound(1, 2), None);
     }
 }
