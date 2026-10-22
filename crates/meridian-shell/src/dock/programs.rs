@@ -100,8 +100,7 @@ impl Row {
         if let Some(applet) = self.programs.get_mut(instance_of(&key)) {
             applet.opened(popup);
         }
-        self.hovered = None;
-        self.menu = Some(key);
+        self.hold_for(key);
     }
 
     pub(super) fn program_closed(&mut self, key: &str) {

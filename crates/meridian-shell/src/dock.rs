@@ -721,8 +721,8 @@ impl Row {
                 self.reveal(true);
             }
         }
-        // An open menu holds the icons where they were, so that it stays
-        // by its own, and none grows while one is dragged.
+        // An open menu holds the icons at rest, so that it stays by its
+        // own, and none grows while one is dragged.
         if self.menu.is_none() && !self.dragging() {
             self.pointer = Some(x - self.display_width() / 2.0);
             self.zoom_to(true);

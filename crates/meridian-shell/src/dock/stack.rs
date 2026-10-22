@@ -201,8 +201,7 @@ impl Row {
     }
 
     pub(super) fn open_grid(&mut self, key: &str) {
-        self.hovered = None;
-        self.menu = Some(key.to_owned());
+        self.hold_for(key.to_owned());
         self.grid_open = true;
     }
 

@@ -43,10 +43,15 @@ impl Row {
             Kind::Minimized if item.windows.is_empty() => return,
             _ => {}
         }
-        self.hovered = None;
         self.card_shown(&key, true);
-        self.menu = Some(key);
+        self.hold_for(key);
         self.grid_open = false;
+    }
+
+    pub(super) fn hold_for(&mut self, key: String) {
+        self.hovered = None;
+        self.menu = Some(key);
+        self.zoom_to(false);
     }
 
     pub(super) fn menu_closed(&mut self) {

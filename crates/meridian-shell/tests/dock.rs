@@ -1239,6 +1239,26 @@ fn icons_grow_under_the_pointer_over_the_windows_not_into_their_room() {
 }
 
 #[test]
+fn icons_grown_go_back_to_rest_as_a_menu_opens() {
+    let dock = Dock::start();
+    let (_alpha, window) = dock.open(ALPHA);
+    dock.gsettings("org.meridian.dock", "magnification", "true");
+    dock.gsettings("org.meridian.dock", "magnification-scale", "2.0");
+    dock.move_pointer(dock.width - 1, 0);
+    dock.settle();
+    let rest = dock.resting_icon(window.id);
+    let (x, y) = centre(rest);
+    dock.move_pointer(x, y);
+    wait_until("the icon to grow", || {
+        dock.icon_of(window.id).height > rest.height
+    });
+    dock.session.compositor().right_click(x, y);
+    wait_until("the icon back at rest under its menu", || {
+        dock.icon_of(window.id) == rest
+    });
+}
+
+#[test]
 fn an_icon_grown_under_the_pointer_bounces_inside_the_dock() {
     let dock = Dock::start_with(Dock::builder().setting(
         "org/gnome/desktop/interface",
