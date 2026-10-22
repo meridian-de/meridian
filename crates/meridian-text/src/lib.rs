@@ -496,7 +496,9 @@ impl Typesetter {
             let kept = left.saturating_sub(1);
             set.add_lines(laid.lines().take(kept), at);
             if let Some(last) = laid.get(kept) {
+                // An empty paragraph's line reaches a byte past it.
                 let range = last.text_range();
+                let range = range.start.min(paragraph.len())..range.end.min(paragraph.len());
                 let (cut, cut_kept) =
                     self.fitted(paragraph[range.clone()].trim_end(), font, width, true);
                 set.add(&cut, cut_kept, at + range.start);
@@ -1223,6 +1225,8 @@ mod tests {
         );
         let all = typesetter.wrapped("one one", &sans(), width, Some(2), Justify::Start);
         assert_ne!(ends(&all), Some(ellipsis), "nothing left over");
+        let blank = typesetter.wrapped("one\n\none", &sans(), width, Some(2), Justify::Start);
+        assert_eq!(lines_of(&blank).len(), 2, "cut on the blank line");
     }
 
     #[test]
