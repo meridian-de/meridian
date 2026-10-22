@@ -674,6 +674,7 @@ impl Bars {
         let mut button = bar_button(style, on_glass, face, SIDES, menu.is_some())
             .on_press(pressed(1))
             .on_middle_press(pressed(2))
+            .on_finger_held(pressed(3))
             .on_secondary_press(move |_, _| secondary.clone())
             .on_wheel(move |_, dy| {
                 // A notch is 120, as the wheel counts.

@@ -13,7 +13,7 @@ use std::{
 use glib::variant::{Handle, ToVariant};
 use meridian_testing::{
     Client, Fake, Image, Input, KeyAction, Keys, LayerInfo, OutputInfo, Reply, Service, Session,
-    SessionBuilder, Song, Switch, Window, WindowId, wait_until,
+    SessionBuilder, Song, Switch, TouchAction, Window, WindowId, wait_until,
 };
 use meridian_toolkit::{
     Anchor, App, Component, Display, Layer, LayerOptions, Surface, empty, layer, style::Style,
@@ -1503,6 +1503,42 @@ fn tray_icons_show_in_the_bar_with_their_menus_on_a_card() {
         })
     });
     wait_until("the menu to close", || panel.card_top(x).is_none());
+}
+
+#[test]
+fn a_finger_held_on_a_tray_icon_opens_its_menu() {
+    let panel = Panel::start();
+    let app = tray_app(&panel, &["Open"]);
+    let compositor = panel.session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    let bar = 0..panel.usable_top();
+    let mut icon = None;
+    wait_until("the icon in the bar", || {
+        icon = panel.red_icon(bar.clone());
+        icon.is_some()
+    });
+    let (x, y) = icon.expect("the icon");
+    compositor.tap_touch(x, y);
+    wait_until("the app to hear the tap", || {
+        !app.calls_to("Activate").is_empty()
+    });
+    compositor.touch(TouchAction::Down {
+        finger: 0,
+        x: f64::from(x),
+        y: f64::from(y),
+    });
+    wait_until("the menu to open", || panel.card_top(x).is_some());
+    compositor.touch(TouchAction::Up { finger: 0 });
+    compositor.settle();
+    assert!(
+        panel.card_top(x).is_some(),
+        "the menu closed as the finger lifted"
+    );
+    assert_eq!(
+        app.calls_to("Activate").len(),
+        1,
+        "the hold was taken for a tap"
+    );
 }
 
 #[test]
