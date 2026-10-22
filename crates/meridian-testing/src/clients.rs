@@ -234,21 +234,32 @@ pub struct Window {
 impl Window {
     /// Opens it, titled `title`, and waits until the compositor has it.
     pub fn open(compositor: &Compositor, title: &str) -> Self {
-        Self::open_framed(compositor, title, false, false)
+        Self::open_framed(compositor, title, false, None)
     }
 
     /// Opens it in a titlebar of the compositor's.
     pub fn open_decorated(compositor: &Compositor, title: &str) -> Self {
-        Self::open_framed(compositor, title, true, false)
+        Self::open_framed(compositor, title, true, None)
     }
 
     /// Opens it with a text field, which it takes into use as it gets the
     /// keyboard, for an input method to type into.
     pub fn open_with_text_field(compositor: &Compositor, title: &str) -> Self {
-        Self::open_framed(compositor, title, false, true)
+        Self::open_framed(compositor, title, false, Some(ContentPurpose::Normal))
     }
 
-    fn open_framed(compositor: &Compositor, title: &str, decorated: bool, field: bool) -> Self {
+    /// As [`Window::open_with_text_field`], the field a terminal's, as
+    /// terminals mark theirs.
+    pub fn open_with_terminal_field(compositor: &Compositor, title: &str) -> Self {
+        Self::open_framed(compositor, title, false, Some(ContentPurpose::Terminal))
+    }
+
+    fn open_framed(
+        compositor: &Compositor,
+        title: &str,
+        decorated: bool,
+        field: Option<ContentPurpose>,
+    ) -> Self {
         let (connection, stream, globals, queue) = connect::<WindowClient>(compositor);
         let handle = queue.handle();
         let shm: WlShm = globals.bind(&handle, 1..=1, ()).expect("wl_shm");
@@ -280,7 +291,7 @@ impl Window {
             .expect("xdg_system_bell_v1");
         let input = Arc::default();
         let typed = Arc::default();
-        let text_inputs = field.then(|| {
+        let text_inputs = field.map(|_| {
             globals
                 .bind::<ZwpTextInputManagerV3, _, _>(&handle, 1..=1, ())
                 .expect("zwp_text_input_manager_v3")
@@ -298,6 +309,7 @@ impl Window {
             keymap: None,
             modifiers: [0; 4],
             text_inputs,
+            purpose: field.unwrap_or(ContentPurpose::Normal),
             committing: None,
             keyboard: None,
             pointer: None,
@@ -478,6 +490,7 @@ struct WindowClient {
     keymap: Option<String>,
     modifiers: [u32; 4],
     text_inputs: Option<ZwpTextInputManagerV3>,
+    purpose: ContentPurpose,
     committing: Option<String>,
     keyboard: Option<WlKeyboard>,
     pointer: Option<WlPointer>,
@@ -866,10 +879,7 @@ impl Dispatch<ZwpTextInputV3, ()> for WindowClient {
         match event {
             zwp_text_input_v3::Event::Enter { .. } => {
                 text_input.enable();
-                text_input.set_content_type(
-                    zwp_text_input_v3::ContentHint::None,
-                    zwp_text_input_v3::ContentPurpose::Normal,
-                );
+                text_input.set_content_type(zwp_text_input_v3::ContentHint::None, client.purpose);
                 text_input.commit();
             }
             zwp_text_input_v3::Event::CommitString { text } => client.committing = text,

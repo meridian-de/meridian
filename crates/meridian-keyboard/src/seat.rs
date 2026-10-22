@@ -55,6 +55,8 @@ pub enum Purpose {
     Text,
     /// Numbers, a phone number or a PIN.
     Digits,
+    /// A terminal's, which the keys for commands come up for.
+    Terminal,
 }
 
 #[derive(Default)]
@@ -340,6 +342,7 @@ impl Dispatch<ZwpInputMethodV2, ()> for Heard {
                         | ContentPurpose::Phone
                         | ContentPurpose::Pin,
                     ) => Purpose::Digits,
+                    WEnum::Value(ContentPurpose::Terminal) => Purpose::Terminal,
                     _ => Purpose::Text,
                 };
             }

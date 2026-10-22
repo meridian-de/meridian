@@ -44,7 +44,7 @@ impl Keys {
             Tool::Modes => self.modes_open = !self.modes_open,
             Tool::Emoji => self.turn_to(Shown::Emoji),
             Tool::Clipboard => self.turn_to(Shown::Clipboard),
-            Tool::ExtraKeys => self.kept.set_extra_keys(!self.extras.keys),
+            Tool::ExtraKeys => self.kept.set_extra_keys(!self.kept.extras().keys),
             Tool::Pin => self.kept.set_pinned(!self.kept.pinned()),
             Tool::Hide => meridian_control::tell("on-screen-keyboard off"),
         }

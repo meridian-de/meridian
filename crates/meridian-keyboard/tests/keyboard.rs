@@ -23,7 +23,7 @@ const CONTROLS: (usize, f64) = (3, 8.0);
 const F5: (usize, f64) = (0, 14.5);
 const CONTROL_SHIFT: (usize, f64) = (2, 2.0);
 const LEFT: (usize, f64) = (2, 18.0);
-const EXTRA_CONTROL: (usize, f64) = (0, 12.5);
+const EXTRA_CONTROL: (usize, f64) = (0, 10.0);
 const LETTERS: (f64, f64) = (40.0, 4.0);
 const CONTROL_KEYS: (f64, f64) = (38.0, 4.0);
 /// Between the plate's edges and the keys: its padding, and above them the
@@ -846,6 +846,24 @@ fn the_extra_keys_go_as_they_came_and_the_keys_are_as_tall_again() {
             .surface()
             .is_some_and(|surface| surface.height == before.height)
     });
+}
+
+#[test]
+fn a_terminal_s_field_has_the_extra_keys_and_the_slash() {
+    let keyboard = Keyboard::start();
+    let compositor = keyboard.session.compositor();
+    let _editor = Window::open_with_text_field(compositor, "editor");
+    keyboard.bring_up();
+    let height = keyboard.height();
+    let terminal = Window::open_with_terminal_field(compositor, "terminal");
+    keyboard.bring_up();
+    wait_until("the keys taller by a row", || keyboard.height() > height);
+    assert_eq!(keyboard.setting("extra-keys"), "false");
+    let (widest, rows) = LETTERS;
+    keyboard.grid.set((widest, rows + 1.0));
+    keyboard.tap((0, 18.0));
+    keyboard.tap((4, 12.0));
+    terminal.wait_typed("~/");
 }
 
 #[test]

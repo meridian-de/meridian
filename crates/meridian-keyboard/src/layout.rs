@@ -172,9 +172,10 @@ impl Key {
             "z" => &["ž", "ź", "ż"],
             "е" => &["ё"],
             "ь" => &["ъ"],
-            "." => &["…", "!", "?"],
+            "." => &["!", "?", "*", ">"],
             "," => &[";", ":", "'", "\""],
-            "-" => &["–", "—", "_"],
+            "/" => &["~", "\\", "|"],
+            "-" => &["_", "+", "="],
             "$" => &["€", "£", "¥", "¢", "₽"],
             "0" => &["°"],
             _ => &[],
@@ -304,17 +305,20 @@ fn symbols() -> Vec<Vec<Key>> {
 }
 
 fn extra_keys() -> Vec<Key> {
-    let wide = |action| Key::new(action, LETTER * 5 / 4);
     let key = |action| Key::new(action, LETTER);
+    // Narrower, so that the row is no wider than the letters.
+    let arrow = |control| Key::new(Action::Control(control), LETTER * 3 / 4);
     vec![
-        wide(Action::Control(Control::Escape)),
-        wide(Action::Control(Control::Tab)),
-        wide(Action::Modifier(Modifier::Control)),
-        wide(Action::Modifier(Modifier::Alt)),
-        key(Action::Control(Control::Left)),
-        key(Action::Control(Control::Down)),
-        key(Action::Control(Control::Up)),
-        key(Action::Control(Control::Right)),
+        key(Action::Control(Control::Escape)),
+        key(Action::Control(Control::Tab)),
+        key(Action::Modifier(Modifier::Control)),
+        key(Action::Modifier(Modifier::Alt)),
+        Key::symbol("~"),
+        Key::symbol("|"),
+        arrow(Control::Left),
+        arrow(Control::Down),
+        arrow(Control::Up),
+        arrow(Control::Right),
         key(Action::Page(Page::Controls)),
     ]
 }
@@ -364,7 +368,9 @@ fn bottom_row(page: Page, layouts: bool) -> Vec<Key> {
             }
             row.extend([
                 Key::symbol(","),
+                Key::symbol("/"),
                 space,
+                Key::symbol("-"),
                 Key::symbol("."),
                 wide(Action::Enter),
             ]);
@@ -445,6 +451,27 @@ mod tests {
             .map(|(_, shifted)| shifted.as_str())
             .collect();
         assert_eq!(shifted, "QWERTYUIOP");
+    }
+
+    #[test]
+    fn the_letters_have_a_slash_and_a_dash_and_the_row_over_them_is_no_wider() {
+        let letters = letters(&keymap("us"), 0);
+        let extras = Extras {
+            keys: true,
+            digits: false,
+        };
+        let rows = page(Page::Letters, &letters, 1, extras);
+        let typed = |key: &Key| match &key.action {
+            Action::Text { plain, .. } => plain.clone(),
+            _ => String::new(),
+        };
+        let bottom: Vec<String> = rows[rows.len() - 1].iter().map(typed).collect();
+        assert_eq!(bottom, ["", ",", "/", "", "-", ".", ""]);
+        assert_eq!(width(&rows[0]), width(&rows[1]));
+        let slash = &rows[rows.len() - 1][2];
+        assert_eq!(slash.offers(), ["~", "\\", "|"]);
+        let over: Vec<String> = rows[0].iter().map(typed).collect();
+        assert_eq!(over[4..6], ["~", "|"]);
     }
 
     #[test]

@@ -226,7 +226,7 @@ impl Keys {
         if field.active && !self.active {
             self.page = match field.purpose {
                 Purpose::Digits => Page::Numbers,
-                Purpose::Text => Page::Letters,
+                Purpose::Text | Purpose::Terminal => Page::Letters,
             };
             self.shown = Shown::Keys;
         }
@@ -262,7 +262,12 @@ impl Keys {
     fn show_page(&mut self) {
         let (group, layouts, short) = self.group();
         let letters = self.seat.letters(group);
-        self.extras = self.kept.extras();
+        let field = self.seat.field();
+        let kept = self.kept.extras();
+        self.extras = Extras {
+            keys: kept.keys || field.active && field.purpose == Purpose::Terminal,
+            ..kept
+        };
         let rows = layout::page(self.page, &letters, layouts, self.extras);
         let built = (rows, short, self.mode == Mode::Split);
         if self.built.as_ref() != Some(&built) {
