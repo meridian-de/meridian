@@ -274,7 +274,7 @@ pub fn elements(
     }
     drawn.reverse();
     for element in &mut drawn {
-        *element = element.clone().clipped(surface);
+        element.clip_to(surface);
     }
     drawn
 }
