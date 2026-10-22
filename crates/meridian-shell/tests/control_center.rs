@@ -732,6 +732,10 @@ fn own_icons(session: &Session, icons: &[(&str, &str)]) {
     .expect("GTK's settings");
 }
 
+/// Tall enough for the card with every control there and notifications
+/// under it.
+const SIZE: (i32, i32) = (960, 760);
+
 struct Center {
     session: Session,
     daemon: Service,
@@ -751,23 +755,27 @@ impl Center {
     }
 
     fn start_with(settings: &[(&str, &str, &str)]) -> Self {
-        Self::started(settings, &[], false, None, None)
+        Self::started(settings, &[], false, None, None, SIZE)
     }
 
     fn start_on(chassis: &str) -> Self {
-        Self::started(&[], &[], false, None, Some(chassis))
+        Self::started(&[], &[], false, None, Some(chassis), SIZE)
+    }
+
+    fn start_sized(width: i32, height: i32, settings: &[(&str, &str, &str)]) -> Self {
+        Self::started(settings, &[], false, None, None, (width, height))
     }
 
     fn start_without(missing: &[&str]) -> Self {
-        Self::started(&[], missing, false, None, None)
+        Self::started(&[], missing, false, None, None, SIZE)
     }
 
     fn start_with_vpn() -> Self {
-        Self::started(&[], &[], true, None, None)
+        Self::started(&[], &[], true, None, None, SIZE)
     }
 
     fn start_with_icons(icons: &[(&str, &str)]) -> Self {
-        Self::started(&[], &[], false, Some(icons), None)
+        Self::started(&[], &[], false, Some(icons), None, SIZE)
     }
 
     fn started(
@@ -776,6 +784,7 @@ impl Center {
         vpn: bool,
         icons: Option<&[(&str, &str)]>,
         chassis: Option<&str>,
+        (width, height): (i32, i32),
     ) -> Self {
         let wanted = |name: &str| !missing.contains(&name);
         let session = settings
@@ -783,9 +792,7 @@ impl Center {
             .fold(
                 Session::builder()
                     .system_bus()
-                    // Tall enough for the card with every control there and
-                    // notifications under it.
-                    .size(960, 760)
+                    .size(width, height)
                     // The clock as wide whatever the day, so the rest stays
                     // put.
                     .setting("org/gnome/desktop/interface", "clock-show-date", "false")
@@ -4431,4 +4438,23 @@ fn a_notification_thrown_up_from_the_shelf_is_dismissed() {
     let compositor = center.session.compositor();
     compositor.drag(FIRST_NOTE, (FIRST_NOTE.0, FIRST_NOTE.1 - 200));
     notifier.wait_heard(DISMISSED);
+}
+
+#[test]
+fn a_narrow_display_has_the_shelf_across_it_stacked() {
+    let center = Center::start_sized(
+        600,
+        900,
+        &[("org/meridian/control-center", "style", "'shelf'")],
+    );
+    center.click((570, 16));
+    wait_until("the shelf to open", || center.shows(SHELF, MENU_COLOR));
+    center.session.compositor().settle();
+    let image = center.screenshot();
+    // The player's red cover, under the switches at the shelf's start.
+    let cover = (0..600)
+        .flat_map(|x| (0..900).map(move |y| (x, y)))
+        .find(|&(x, y)| close_to(image.pixel(x, y), [255, 0, 0], 8))
+        .expect("the cover");
+    assert!(cover.0 < 100 && cover.1 > 300, "the cover at {cover:?}");
 }
