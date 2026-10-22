@@ -99,6 +99,7 @@ mod user_data;
 mod viewporter;
 mod virtual_pointer;
 mod vram;
+mod waking;
 mod wallpaper;
 mod window;
 mod window_menu;

@@ -140,6 +140,7 @@ pub struct State {
     /// The power button pressed while the displays were lit: its release
     /// turns them dark.
     pub darken_at_release: Option<Keycode>,
+    pub waking: crate::waking::Waking,
     pub super_tap: SuperTap,
     pub shell_actions: ShellActions,
     pub control: Option<ControlSocket>,
@@ -697,6 +698,7 @@ impl State {
             sets_depth: config.sets_depth,
             taken_keys: HashSet::new(),
             darken_at_release: None,
+            waking: crate::waking::Waking::default(),
             super_tap: SuperTap::Up,
             shell_actions: ShellActions::new(&config.environment),
             control: None,
@@ -1075,6 +1077,7 @@ impl State {
                 self,
             )
             .context("running the event loop")?;
+        self.waking.look();
         let now = Instant::now();
         self.backend.let_go_of_kept(now);
         self.shell.let_go_of_canvas_pictures(now);

@@ -2,12 +2,7 @@
 //! runs, logind leaves the button alone and the shell does what
 //! `org.meridian.behaviour` asks.
 
-use std::{
-    cell::{Cell, RefCell},
-    os::fd::OwnedFd,
-    rc::Rc,
-    time::Duration,
-};
+use std::{cell::RefCell, os::fd::OwnedFd, rc::Rc};
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
@@ -17,15 +12,9 @@ use crate::{motion, session};
 const ACTION: &str = "power-button";
 const KEY: &str = "power-button";
 
-/// How long after waking a press is still the one that woke the machine,
-/// read once the session runs again.
-const WAKING: Duration = Duration::from_secs(2);
-
 pub struct PowerButton {
     behaviour: Option<gio::Settings>,
     held: RefCell<Option<OwnedFd>>,
-    sleeping: Rc<Cell<bool>>,
-    sleep: RefCell<Option<gio::SignalSubscription>>,
 }
 
 impl PowerButton {
@@ -34,8 +23,6 @@ impl PowerButton {
             behaviour: motion::settings_if_installed("org.meridian.behaviour")
                 .filter(|behaviour| motion::has_key(behaviour, KEY)),
             held: RefCell::default(),
-            sleeping: Rc::default(),
-            sleep: RefCell::default(),
         });
         let action = gio::SimpleAction::new(ACTION, None);
         let weak = Rc::downgrade(&button);
@@ -45,29 +32,6 @@ impl PowerButton {
             }
         });
         application.add_action(&action);
-        let (weak, sleeping) = (Rc::downgrade(&button), Rc::clone(&button.sleeping));
-        glib::spawn_future_local(async move {
-            let followed = session::follow_sleep(move |going| {
-                if going {
-                    sleeping.set(true);
-                } else {
-                    let sleeping = Rc::clone(&sleeping);
-                    glib::timeout_add_local_once(WAKING, move || sleeping.set(false));
-                }
-            })
-            .await;
-            match (followed, weak.upgrade()) {
-                (Ok(subscription), Some(button)) => {
-                    button.sleep.replace(Some(subscription));
-                }
-                (Err(error), _) => {
-                    tracing::warn!(
-                        "the power button may put the machine back to sleep as it wakes: {error}"
-                    );
-                }
-                (Ok(_), None) => {}
-            }
-        });
         let weak = Rc::downgrade(&button);
         glib::spawn_future_local(async move {
             let held = session::inhibit(
@@ -89,10 +53,6 @@ impl PowerButton {
     }
 
     fn pressed(&self) {
-        if self.sleeping.get() {
-            tracing::debug!("the press that woke the machine is not taken");
-            return;
-        }
         let chosen = self
             .behaviour
             .as_ref()

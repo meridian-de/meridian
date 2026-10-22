@@ -44,27 +44,6 @@ pub fn call_logind(method: &'static str) {
     });
 }
 
-/// Has `told` hear when the machine is about to sleep, with true, and once
-/// it woke, with false, for as long as the subscription is kept.
-pub async fn follow_sleep(
-    told: impl Fn(bool) + 'static,
-) -> Result<gio::SignalSubscription, glib::Error> {
-    let bus = gio::bus_get_future(gio::BusType::System).await?;
-    Ok(bus.subscribe_to_signal(
-        Some(LOGIND),
-        Some(LOGIND_MANAGER),
-        Some("PrepareForSleep"),
-        Some(LOGIND_PATH),
-        None,
-        gio::DBusSignalFlags::NONE,
-        move |signal| {
-            if let Some((sleeping,)) = signal.parameters.get::<(bool,)>() {
-                told(sleeping);
-            }
-        },
-    ))
-}
-
 /// Keeps logind from doing `what` itself, `why`, until the file it hands
 /// back is closed.
 pub async fn inhibit(what: &str, why: &str) -> Result<OwnedFd, glib::Error> {

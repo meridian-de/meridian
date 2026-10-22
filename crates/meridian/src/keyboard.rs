@@ -120,6 +120,11 @@ impl State {
             Some(Taken::Quit) => self.stop(),
             Some(Taken::SwitchVt(vt)) => self.backend.change_vt(vt),
             Some(Taken::Shortcut(Action::Shell(ShellAction::PowerButton), _))
+                if self.waking.woke_by(time) =>
+            {
+                tracing::debug!("the press that woke the machine is not taken");
+            }
+            Some(Taken::Shortcut(Action::Shell(ShellAction::PowerButton), _))
                 if self.shell.desktop.behaviour.power_button_darkens =>
             {
                 // A press while dark lights them, as any input does.
