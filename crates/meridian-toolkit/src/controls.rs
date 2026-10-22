@@ -9,8 +9,8 @@ use meridian_style::{Card, Scheme, Shadow, Style, Tier};
 
 use crate::access::Role;
 use crate::view::{
-    Align, BoxShadow, Glass, HEADING_FONT, Paint, Phase, Sides, View, column, empty, icon, label,
-    overlay, stack,
+    Align, BoxShadow, Glass, HEADING_FONT, Paint, Phase, Segment, Sides, Trace, View, column,
+    empty, icon, label, overlay, path, row, stack,
 };
 
 const RADIO: f32 = 20.0;
@@ -21,6 +21,13 @@ const CHECK_TICK: f32 = 14.0;
 const SWATCH_RING: Color = [1.0, 1.0, 1.0, 0.18];
 const LEVEL: f32 = 6.0;
 const LEVEL_TRACK: f32 = 0.15;
+const BATTERY_BODY: (f32, f32) = (1.45, 0.72);
+const BATTERY_WRITTEN_ACROSS: f32 = 2.0;
+const BATTERY_NUB: (f32, f32) = (0.1, 0.3);
+const BATTERY_INSET: f32 = 2.0;
+const BATTERY_OUTLINE: f32 = 0.5;
+const BATTERY_UNDER_WRITING: f32 = 0.45;
+const BATTERY_FONT: &str = "Adwaita Sans Bold 8";
 /// How tall a progress bar is, how wide at least, and how much of the
 /// color drawn on it its track is.
 const PROGRESS: f32 = 8.0;
@@ -70,6 +77,118 @@ pub fn level<M>(style: &Style, level: f32, top: f32) -> View<M> {
         .least(0.0, LEVEL)
         .radius(round)
         .fill(Paint::Current(LEVEL_TRACK))
+}
+
+/// What a battery's icon shows of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Charge {
+    /// How full it is, from 0 to 1.
+    pub level: f32,
+    /// Charging, which a bolt after it shows.
+    pub charging: bool,
+    pub tint: Tint,
+    /// Its percentage written inside it.
+    pub written: bool,
+}
+
+/// What colors a battery: green on its charger, amber saving power or
+/// low, red nearly empty; otherwise the color around it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tint {
+    Plain,
+    Plugged,
+    Low,
+    Critical,
+}
+
+impl Tint {
+    /// The tint of a battery `percentage` full, on its charger or not and
+    /// with Power Saver on or not, at the percentages it is `low` and
+    /// `critical` at.
+    pub fn of(percentage: f64, plugged: bool, saving: bool, low: f64, critical: f64) -> Self {
+        if plugged {
+            Self::Plugged
+        } else if percentage <= critical {
+            Self::Critical
+        } else if saving || percentage <= low {
+            Self::Low
+        } else {
+            Self::Plain
+        }
+    }
+}
+
+/// A battery lying on its side, `height` pixels tall at most: an outline
+/// with a nub at its right end, filled from the left as far as it is
+/// charged, in the color its tint gives it or that around it; its
+/// percentage written in it when asked, the fill faint under it; and a bolt
+/// after it while it charges.
+pub fn battery<M>(style: &Style, charge: &Charge, height: f32) -> View<M> {
+    let tinted = match charge.tint {
+        Tint::Plain => None,
+        Tint::Plugged => Some(style.success.color),
+        Tint::Low => Some(style.warning.color),
+        Tint::Critical => Some(style.error.color),
+    };
+    let paint = |share: f32| {
+        tinted.map_or(Paint::Current(share), |color| {
+            Paint::Color(meridian_style::alpha(color, share))
+        })
+    };
+    let across = if charge.written {
+        BATTERY_WRITTEN_ACROSS
+    } else {
+        BATTERY_BODY.0
+    } * height;
+    let down = BATTERY_BODY.1 * height;
+    let round = down / 4.0;
+    let level = charge.level.clamp(0.0, 1.0);
+    let fill = empty()
+        .share_across(level)
+        .radius((round - BATTERY_INSET / 2.0).max(1.0))
+        .fill(paint(if charge.written {
+            BATTERY_UNDER_WRITING
+        } else {
+            1.0
+        }))
+        .animate(Spring::QUICK);
+    let mut inside = vec![overlay([fill]).margin(Sides::all(BATTERY_INSET))];
+    if charge.written {
+        inside.push(
+            label(format!("{}", (level * 100.0).round()))
+                .font(BATTERY_FONT)
+                .align(Align::Center, Align::Center),
+        );
+    }
+    let body = overlay(inside)
+        .least(across, down)
+        .radius(round)
+        .border(1.0, Paint::Current(BATTERY_OUTLINE));
+    let nub = empty()
+        .least(BATTERY_NUB.0 * height, BATTERY_NUB.1 * height)
+        .radii([0.0, round, round, 0.0])
+        .fill(Paint::Current(BATTERY_OUTLINE))
+        .align(Align::Start, Align::Center);
+    let mut parts = vec![body.align(Align::Start, Align::Center), nub];
+    if charge.charging {
+        parts.push(
+            path(
+                vec![
+                    Segment::Move(0.62, 0.0),
+                    Segment::Line(0.08, 0.58),
+                    Segment::Line(0.46, 0.58),
+                    Segment::Line(0.34, 1.0),
+                    Segment::Line(0.92, 0.4),
+                    Segment::Line(0.54, 0.4),
+                    Segment::Close,
+                ],
+                Trace::Fill(paint(1.0)),
+            )
+            .least(down * 0.6, down)
+            .align(Align::Start, Align::Center),
+        );
+    }
+    row(parts).spacing(1.0)
 }
 
 /// How far something has got, `fraction` of the way: a faint pill filled
@@ -693,6 +812,69 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    fn rectangles(edits: &[Edit]) -> Vec<meridian_canvas::Rectangle> {
+        nodes(edits)
+            .into_iter()
+            .filter_map(|node| match node {
+                NodeData::Rectangle(rectangle) => Some(*rectangle),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_battery_is_filled_as_far_as_it_is_charged_in_the_colour_of_its_tint() {
+        let style = style(false);
+        let charge = |level, tint, written| super::Charge {
+            level,
+            charging: false,
+            tint,
+            written,
+        };
+        let height = 20.0;
+        let inner = |across: f32| across * height - 2.0 * super::BATTERY_INSET;
+        let edits = drawn_edits(
+            super::battery::<()>(&style, &charge(0.3, super::Tint::Critical, false), height),
+            100.0,
+            height,
+        );
+        let fill = rectangles(&edits)
+            .into_iter()
+            .find(|rectangle| rectangle.color == style.error.color)
+            .expect("a fill in red");
+        let plain = inner(super::BATTERY_BODY.0);
+        assert!((fill.rect.width - 0.3 * plain).abs() < 0.01, "{fill:?}");
+
+        let edits = drawn_edits(
+            super::battery::<()>(&style, &charge(0.8, super::Tint::Plugged, true), height),
+            100.0,
+            height,
+        );
+        let faint = meridian_style::alpha(style.success.color, super::BATTERY_UNDER_WRITING);
+        let fill = rectangles(&edits)
+            .into_iter()
+            .find(|rectangle| rectangle.color == faint)
+            .expect("a faint green fill under the percentage");
+        let written = inner(super::BATTERY_WRITTEN_ACROSS);
+        assert!((fill.rect.width - 0.8 * written).abs() < 0.01, "{fill:?}");
+        assert!(
+            nodes(&edits)
+                .iter()
+                .any(|node| matches!(node, NodeData::Text(_)))
+        );
+    }
+
+    #[test]
+    fn a_battery_on_its_charger_is_green_and_otherwise_red_nearly_empty_and_amber_low() {
+        use super::Tint;
+        assert_eq!(Tint::of(3.0, true, true, 20.0, 5.0), Tint::Plugged);
+        assert_eq!(Tint::of(5.0, false, false, 20.0, 5.0), Tint::Critical);
+        assert_eq!(Tint::of(4.0, false, true, 20.0, 5.0), Tint::Critical);
+        assert_eq!(Tint::of(20.0, false, false, 20.0, 5.0), Tint::Low);
+        assert_eq!(Tint::of(70.0, false, true, 20.0, 5.0), Tint::Low);
+        assert_eq!(Tint::of(21.0, false, false, 20.0, 5.0), Tint::Plain);
     }
 
     #[test]

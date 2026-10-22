@@ -35,8 +35,8 @@ pub use access::Role;
 pub use app::{App, Component, Sender, Surface, Timer, copy, layer, lock_surface, window};
 pub use avatar::avatar;
 pub use controls::{
-    balance_slider, boxed_list, card_button, card_slider, check, level, progress, radio, slider,
-    swatch, switch, symbol, tier_glass, volume_slider,
+    Charge, Tint, balance_slider, battery, boxed_list, card_button, card_slider, check, level,
+    progress, radio, slider, swatch, switch, symbol, tier_glass, volume_slider,
 };
 pub use dialog::{
     Answer, alert, color_chooser, color_of, dialog, form_dialog, hex, parse_hex, shade, toast,
