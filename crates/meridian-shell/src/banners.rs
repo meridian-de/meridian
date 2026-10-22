@@ -237,6 +237,7 @@ impl Component for Showing {
                 going: shown.going.as_ref().map(|(toward, _)| *toward),
                 banner: true,
                 answer: shown.answer.as_deref(),
+                ..Shown::default()
             };
             notice::view(style, &shown.notice, drawn, WIDTH, &heard)
                 .least(WIDTH, 0.0)

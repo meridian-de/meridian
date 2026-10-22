@@ -261,6 +261,7 @@ impl Center {
         self.arrival = None;
         self.held = None;
         self.shelf_page = 0;
+        self.notices.fold();
         self.editing.end();
     }
 

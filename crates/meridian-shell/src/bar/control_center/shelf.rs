@@ -81,17 +81,17 @@ impl Bars {
             ])
         };
         let across = if narrow { room } else { WIDTH };
-        let drawer = overlay([column([self.top_row(style, true), body])
-            .spacing(SPACING)
-            .margin(PADDING)])
-        .least(across, 0.0)
-        .most_across(across)
-        .radius(RADIUS)
-        .part(style, Tier::Card)
-        .animate(GLIDE)
-        .holds_presses()
-        .margin(CARD_MARGIN)
-        .align(Align::Center, Align::Start);
+        let mut parts = vec![self.top_row(style, true), body];
+        parts.extend(self.shelf_notices(style));
+        let drawer = overlay([column(parts).spacing(SPACING).margin(PADDING)])
+            .least(across, 0.0)
+            .most_across(across)
+            .radius(RADIUS)
+            .part(style, Tier::Card)
+            .animate(GLIDE)
+            .holds_presses()
+            .margin(CARD_MARGIN)
+            .align(Align::Center, Align::Start);
         overlay([drawer])
             .least(width, (height - under).max(0.0))
             .focusable(false)

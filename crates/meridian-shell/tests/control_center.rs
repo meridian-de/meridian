@@ -4393,3 +4393,42 @@ fn the_shelf_turns_to_the_switches_past_eight() {
         "back on the first page after a switch"
     );
 }
+
+/// On the shelf's row of notifications: inside the first card and the
+/// second, clear of their buttons, and the second card once the first's
+/// stack is spread, after the way back.
+const FIRST_NOTE: (i32, i32) = (250, 430);
+const SECOND_SPREAD: (i32, i32) = (600, 430);
+
+fn quiet_shelf() -> Center {
+    Center::start_with(&[
+        ("org/meridian/control-center", "style", "'shelf'"),
+        ("org/gnome/desktop/notifications", "show-banners", "false"),
+    ])
+}
+
+#[test]
+fn a_stack_on_the_shelf_spreads_along_its_row() {
+    let center = quiet_shelf();
+    let _mail = Notifier::send_from(&center.session, "Mail", false);
+    let chats: Vec<Notifier> = ["One", "Two", "Three"]
+        .iter()
+        .map(|body| Notifier::send_saying(&center.session, "Chat", body, false))
+        .collect();
+    center.open_shelf();
+    // A press on the stack spreads it rather than doing what its newest
+    // offers.
+    center.click_and_settle(FIRST_NOTE);
+    center.click(SECOND_SPREAD);
+    chats[1].wait_heard("Invoked default");
+}
+
+#[test]
+fn a_notification_thrown_up_from_the_shelf_is_dismissed() {
+    let center = quiet_shelf();
+    let notifier = Notifier::send(&center.session, false);
+    center.open_shelf();
+    let compositor = center.session.compositor();
+    compositor.drag(FIRST_NOTE, (FIRST_NOTE.0, FIRST_NOTE.1 - 200));
+    notifier.wait_heard(DISMISSED);
+}

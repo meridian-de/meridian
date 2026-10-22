@@ -10,7 +10,7 @@ use std::rc::Rc;
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Drag, Paint, Sides, View, column, entry, icon, label, overlay, picture, row,
+    Align, Axis, Drag, Paint, Sides, View, column, entry, icon, label, overlay, picture, row,
     style::{Style, Tier},
 };
 
@@ -59,7 +59,10 @@ pub enum Heard {
 
 /// How one is drawn besides what it says: whether its code was copied,
 /// how far it is dragged aside, which way it slides out as it goes,
-/// whether it is a banner, and its answer in place while it is answered.
+/// whether it is a banner, and its answer in place while it is answered;
+/// whether it is dragged and thrown upward, as in a row, rather than
+/// aside, and whether it stands for more of its app's, which a press on
+/// it shows rather than doing what it offers.
 #[derive(Clone, Copy, Default)]
 pub struct Shown<'a> {
     pub copied: bool,
@@ -67,6 +70,8 @@ pub struct Shown<'a> {
     pub going: Option<f32>,
     pub banner: bool,
     pub answer: Option<&'a str>,
+    pub upward: bool,
+    pub stacked: bool,
 }
 
 /// Whether one `width` wide let go `dx` aside is thrown away.
@@ -161,18 +166,33 @@ pub fn view<M: 'static>(
     } else {
         card.fill(Paint::Current(style.controls(style.glass).fill))
             .inset(style)
-    }
-    .on_drag(move |drag| dragging(Heard::Dragged(id, drag)));
-    if notice.default {
+    };
+    let dragged = move |drag| dragging(Heard::Dragged(id, drag));
+    card = if shown.upward {
+        card.on_drag_along(Axis::Down, dragged)
+    } else {
+        card.on_drag(dragged)
+    };
+    if notice.default && !shown.stacked {
         card = card.on_press(heard(Heard::Activate(id, "default".to_owned())));
     }
+    moved(card, shown, width)
+}
+
+fn moved<M>(card: View<M>, shown: Shown<'_>, width: f32) -> View<M> {
+    let along = |by: f32| {
+        if shown.upward { (0.0, by) } else { (by, 0.0) }
+    };
     if let Some(toward) = shown.going {
-        return card.offset(toward * width, 0.0).opacity(0.0);
+        let (x, y) = along(toward * width);
+        return card.offset(x, y).opacity(0.0);
     }
     match shown.dragged {
-        Some(dx) => card
-            .offset(dx, 0.0)
-            .opacity((1.0 - dx.abs() / (width * THROWN) / 2.0).clamp(0.0, 1.0)),
+        Some(by) => {
+            let (x, y) = along(by);
+            card.offset(x, y)
+                .opacity((1.0 - by.abs() / (width * THROWN) / 2.0).clamp(0.0, 1.0))
+        }
         None => card,
     }
 }
