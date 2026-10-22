@@ -1,16 +1,17 @@
 //! What the lock screen and the login screen show alike on each monitor:
 //! the time and the date at the top; at the bottom the person, the password
-//! with the keyboard layout beside it and the line under it; and in the
-//! corner the battery, the desktop to start where there is a choice, the
-//! on-screen keys and the power. All of it rises above the on-screen keys
-//! while they are docked on its monitor. Lock surfaces have nothing a
+//! with the keyboard layout beside it and the line under it, or the PIN
+//! with a number pad under it on a touchscreen; and in the corner the
+//! battery, the desktop to start where there is a choice, the on-screen
+//! keys and the power. All of it rises above the on-screen keys while they
+//! are docked on its monitor. Lock surfaces have nothing a
 //! popover could be put on, so the menus open on the screen itself, each
 //! on the monitor it was opened on.
 
 mod battery;
 pub mod look;
 
-use std::{path::PathBuf, rc::Rc, time::Duration};
+use std::{collections::HashMap, path::PathBuf, rc::Rc, time::Duration};
 
 use gio::prelude::*;
 use meridian_control::{Follower, Keys, Layouts};
@@ -18,7 +19,7 @@ use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Display, Keysym, Output, Paint, Secret, Sender, Sides, Spring, Timer, View, avatar,
     canvas::{DropShadow, Point},
-    column, empty, icon, label, overlay, radio, row, secret_entry, spinner, stack,
+    column, empty, grid, icon, label, overlay, radio, row, secret_entry, spinner, stack,
     style::Style,
 };
 
@@ -46,6 +47,11 @@ const MENU_GAP: f32 = 8.0;
 /// How far the corner keeps from the monitor's edges.
 const CORNER_MARGIN: f32 = 24.0;
 const ROUND: f32 = 34.0;
+const DIGIT: f32 = 64.0;
+const DIGIT_GAP: f32 = 12.0;
+const DIGIT_FONT: &str = "Adwaita Sans Light 26";
+const PIN_DOT: f32 = 10.0;
+const SWITCH: f32 = 32.0;
 const ICON: f32 = 16.0;
 const CLOCK_FONT: &str = "Adwaita Sans Light 96px #tnum=1";
 const DATE_FONT: &str = "Adwaita Sans Medium 20px";
@@ -123,8 +129,15 @@ pub enum Line {
 pub enum Said {
     Tick,
     Typed(Secret),
-    /// Enter in the password.
+    /// Enter in the password, or the PIN's last digit.
     Submitted,
+    /// A digit pressed on the number pad.
+    Digit(char),
+    /// The number pad's key that takes the last digit back.
+    Erase,
+    /// The link from the PIN to the password, or back.
+    SwitchEntry,
+    Touchscreen(bool),
     Reveal,
     /// A menu's button pressed on the output of that name.
     Toggle {
@@ -148,6 +161,13 @@ pub enum Said {
     Layouts(Layouts),
     OnScreenKeys(Keys),
     Battery(Option<Level>),
+    /// How tall the top and the prompt are laid out on the output of that
+    /// name.
+    Sized {
+        output: String,
+        top: bool,
+        height: f32,
+    },
 }
 
 /// What a program puts on the face besides what is always on it.
@@ -199,10 +219,17 @@ pub struct Face {
     caps_lock: bool,
     /// The password takes nothing for now.
     pub waiting: bool,
+    /// How many digits the PIN has, while it is asked for in place of the
+    /// password.
+    pub pin: Option<usize>,
+    /// A PIN may be asked for: a link under the line switches.
+    pub pin_offered: bool,
+    touchscreen: bool,
     menu: Option<(String, Menu)>,
     layouts: Layouts,
     keys: Keys,
     battery: Option<Level>,
+    heights: HashMap<String, [f32; 2]>,
     /// The desktops to start, and the one picked.
     pub desktops: Vec<String>,
     pub desktop: usize,
@@ -227,6 +254,8 @@ impl Face {
         let interface = settings_if_installed("org.gnome.desktop.interface");
         let keyboard = Rc::clone(&tell);
         let battery = Rc::clone(&tell);
+        let touch = Rc::clone(&tell);
+        display.on_touchscreen(move |there| touch(Said::Touchscreen(there)));
         Self {
             power,
             time: time_and_date(interface.as_ref()).unwrap_or_default(),
@@ -243,10 +272,14 @@ impl Face {
             hint: String::new(),
             caps_lock: display.caps_lock(),
             waiting: false,
+            pin: None,
+            pin_offered: false,
+            touchscreen: display.touchscreen(),
             menu: None,
             layouts: Layouts::default(),
             keys: Keys::default(),
             battery: None,
+            heights: HashMap::new(),
             desktops: Vec::new(),
             desktop: 0,
             _clock: sender.every(Duration::from_secs(1), wrap(Said::Tick)),
@@ -266,8 +299,9 @@ impl Face {
     }
 
     /// Takes what the face said or was told; hands back what is for the
-    /// program: the password submitted, the name pressed, Escape with no
-    /// menu to close.
+    /// program: the password submitted, or the PIN once all its digits are
+    /// in, the name pressed, the switch between them, Escape with no menu
+    /// to close.
     pub fn update(&mut self, said: Said) -> Option<Said> {
         match said {
             Said::Tick => {
@@ -276,6 +310,26 @@ impl Face {
                 }
             }
             Said::Typed(text) => self.password = text,
+            Said::Digit(digit) => {
+                let length = self.pin?;
+                let typed = self.password.as_str();
+                if self.waiting || typed.len() >= length {
+                    return None;
+                }
+                // As long as the PIN from the start, so that no copy of it
+                // is left behind growing.
+                let mut digits = String::with_capacity(length);
+                digits.push_str(typed);
+                digits.push(digit);
+                self.password = Secret::from(digits);
+                return (self.password.as_str().len() == length).then_some(Said::Submitted);
+            }
+            Said::Erase => {
+                let typed = self.password.as_str();
+                let kept = typed.char_indices().last().map_or(0, |(at, _)| at);
+                self.password = Secret::from(&typed[..kept]);
+            }
+            Said::Touchscreen(there) => self.touchscreen = there,
             Said::Reveal => self.revealed = !self.revealed,
             Said::Toggle { output, menu } => {
                 let open = self.menu.as_ref() == Some(&(output.clone(), menu));
@@ -306,9 +360,22 @@ impl Face {
             Said::Layouts(layouts) => self.layouts = layouts,
             Said::OnScreenKeys(keys) => self.keys = keys,
             Said::Battery(level) => self.battery = level,
-            Said::Submitted | Said::Person => return Some(said),
+            Said::Sized {
+                output,
+                top,
+                height,
+            } => self.heights.entry(output).or_default()[usize::from(!top)] = height,
+            Said::Submitted | Said::Person | Said::SwitchEntry => return Some(said),
         }
         None
+    }
+
+    /// Asks for the PIN of `length` digits in place of the password, or the
+    /// password again; what was typed is let go either way.
+    pub fn ask_pin(&mut self, length: Option<usize>) {
+        self.pin = length;
+        self.password = Secret::default();
+        self.revealed = false;
     }
 
     /// Shakes the password: what it held was refused.
@@ -347,13 +414,35 @@ impl Face {
         };
         let mut layers = vec![empty().fill(BACKDROP).key(Part::Backdrop)];
         layers.extend(parts.backdrop.map(|backdrop| backdrop.key(Part::Picture)));
-        // The prompt keeps to the foot, and goes below the top where there
-        // is not room for both.
+        // The prompt keeps to the foot, and the top fades away where there
+        // is not room for both: above the on-screen keys, or over a number
+        // pad.
+        let room = output.height as f32 - TOP_MARGIN - BOTTOM_MARGIN - lift;
+        let crowded = self
+            .heights
+            .get(&output.name)
+            .is_some_and(|[top, prompt]| top + prompt > room);
+        let sized = |top: bool| {
+            let output = output.name.clone();
+            move |_, height| {
+                wrap(Said::Sized {
+                    output: output.clone(),
+                    top,
+                    height,
+                })
+            }
+        };
         layers.push(
-            column([
-                self.top(parts.cards).align(Align::Center, Align::Start),
-                empty().expand(false, true),
-                bottom.align(Align::Center, Align::End),
+            overlay([
+                self.top(parts.cards)
+                    .on_sized(sized(true))
+                    .opacity(if crowded { 0.0 } else { 1.0 })
+                    .animate(Spring::SMOOTH)
+                    .sensitive(!crowded)
+                    .align(Align::Center, Align::Start),
+                bottom
+                    .on_sized(sized(false))
+                    .align(Align::Center, Align::End),
             ])
             .margin(Sides {
                 top: TOP_MARGIN,
@@ -442,8 +531,11 @@ impl Face {
         } else {
             name
         };
-        let password = self.password_field(wrap);
-        let typing = if self.layouts.names.len() > 1 {
+        let password = match self.pin {
+            Some(length) => self.pin_field(length, wrap),
+            None => self.password_field(wrap),
+        };
+        let typing = if self.layouts.names.len() > 1 && self.pin.is_none() {
             let shown = self.layouts.active.saturating_sub(1);
             let short = self.layouts.short.get(shown).map_or("", String::as_str);
             let checked = white(0.18);
@@ -475,7 +567,7 @@ impl Face {
         } else {
             password
         };
-        let hint = if self.caps_lock {
+        let hint = if self.caps_lock && self.pin.is_none() {
             gettext("Caps Lock is on")
         } else {
             self.hint.clone()
@@ -506,13 +598,130 @@ impl Face {
             top: SPACING,
             ..Sides::default()
         });
-        column([
+        let mut prompt = vec![
             avatar(AVATAR, &self.name, self.picture.as_deref()),
             name,
             typing.align(Align::Center, Align::Start),
             line,
-        ])
-        .spacing(SPACING)
+        ];
+        if self.pin.is_some() && self.touchscreen {
+            prompt.push(self.number_pad(wrap));
+        }
+        prompt.extend(self.switch_entry(style, wrap));
+        column(prompt).spacing(SPACING)
+    }
+
+    fn switch_entry<M: Clone + 'static>(
+        &self,
+        style: &Style,
+        wrap: fn(Said) -> M,
+    ) -> Option<View<M>> {
+        if !self.pin_offered {
+            return None;
+        }
+        let text = if self.pin.is_some() {
+            gettext("Use Password")
+        } else {
+            gettext("Use PIN")
+        };
+        Some(
+            overlay([label(text)
+                .opacity(DIM)
+                .align(Align::Center, Align::Center)
+                .margin(Sides {
+                    right: 12.0,
+                    left: 12.0,
+                    ..Sides::default()
+                })])
+            .least(0.0, SWITCH)
+            .radius(SWITCH / 2.0)
+            .flat_control(style)
+            .on_press(wrap(Said::SwitchEntry))
+            .focusable(false)
+            .align(Align::Center, Align::Start),
+        )
+    }
+
+    fn number_pad<M: Clone + 'static>(&self, wrap: fn(Said) -> M) -> View<M> {
+        let key = |view: View<M>, pressed: Said, name: String| {
+            overlay([view.align(Align::Center, Align::Center)])
+                .least(DIGIT, DIGIT)
+                .radius(DIGIT / 2.0)
+                .fill(white(0.1))
+                .hovered_fill(white(0.18))
+                .pressed_fill(white(0.26))
+                .accessible_name(name)
+                .on_press(wrap(pressed))
+                .focusable(false)
+                .sensitive(!self.waiting)
+        };
+        let mut keys: Vec<View<M>> = ('1'..='9')
+            .chain(['0'])
+            .enumerate()
+            .map(|(place, digit)| {
+                let (column, row) = if digit == '0' {
+                    (1, 3)
+                } else {
+                    (place % 3, place / 3)
+                };
+                key(
+                    label(digit.to_string()).font(DIGIT_FONT),
+                    Said::Digit(digit),
+                    digit.to_string(),
+                )
+                .cell(column, row, 1, 1)
+            })
+            .collect();
+        keys.push(
+            key(
+                icon("edit-clear-symbolic", ICON * 1.5),
+                Said::Erase,
+                gettext("Delete"),
+            )
+            .cell(2, 3, 1, 1),
+        );
+        grid(keys)
+            .grid_spacing(DIGIT_GAP, DIGIT_GAP)
+            .align(Align::Center, Align::Start)
+            .margin(Sides {
+                top: SPACING,
+                bottom: SPACING,
+                ..Sides::default()
+            })
+    }
+
+    /// A dot for each of the PIN's digits in the password's pill, those
+    /// typed lit. It takes the digits and Backspace from the keyboard
+    /// directly instead of using a text field, so no input method or
+    /// on-screen keys come up for it.
+    fn pin_field<M: Clone + 'static>(&self, length: usize, wrap: fn(Said) -> M) -> View<M> {
+        let typed = self.password.as_str().len();
+        let dots = (0..length).map(|place| {
+            empty()
+                .least(PIN_DOT, PIN_DOT)
+                .radius(PIN_DOT / 2.0)
+                .fill(if place < typed { WHITE } else { white(0.3) })
+        });
+        self.pill(
+            row(dots)
+                .spacing(PIN_DOT)
+                .align(Align::Center, Align::Center),
+        )
+        .accessible_name(gettext("PIN"))
+        .autofocus()
+        .on_key(move |struck| {
+            if !struck.pressed {
+                return None;
+            }
+            if struck.keysym == Keysym::BackSpace {
+                return Some(wrap(Said::Erase));
+            }
+            let mut chars = struck.text.chars();
+            match (chars.next(), chars.next()) {
+                (Some(digit), None) if digit.is_ascii_digit() => Some(wrap(Said::Digit(digit))),
+                _ => None,
+            }
+        })
     }
 
     fn password_field<M: Clone + 'static>(&self, wrap: fn(Said) -> M) -> View<M> {
@@ -527,14 +736,14 @@ impl Face {
                 .expand(true, false)
                 .align(Align::Fill, Align::Center),
         ];
-        if self.secret && self.caps_lock && !self.waiting {
+        if self.secret && self.caps_lock && !self.waiting && self.pin.is_none() {
             inside.push(
                 icon("caps-lock-symbolic", ICON)
                     .opacity(CAPS_LOCK)
                     .align(Align::Center, Align::Center),
             );
         }
-        if self.secret {
+        if self.secret && self.pin.is_none() {
             let peek = if revealed {
                 "view-conceal-symbolic"
             } else {
@@ -550,23 +759,24 @@ impl Face {
                     .align(Align::Center, Align::Center),
             );
         }
+        self.pill(row(inside).spacing(SPACING).margin(Sides {
+            right: ENTRY_SIDE,
+            left: ENTRY_SIDE,
+            ..Sides::default()
+        }))
+    }
+
+    fn pill<M: Clone + 'static>(&self, inside: View<M>) -> View<M> {
         let radius = ENTRY[1] / 2.0;
-        overlay([
-            look::highlight(radius, 0.2),
-            row(inside).spacing(SPACING).margin(Sides {
-                right: ENTRY_SIDE,
-                left: ENTRY_SIDE,
-                ..Sides::default()
-            }),
-        ])
-        .least(ENTRY[0], ENTRY[1])
-        .radius(radius)
-        .fill(white(0.14))
-        .focused_fill(white(0.2))
-        .focus_within()
-        .box_shadow(look::shadow(4.0, 16.0, 0.18))
-        .refused(self.refusals)
-        .sensitive(!self.waiting)
+        overlay([look::highlight(radius, 0.2), inside])
+            .least(ENTRY[0], ENTRY[1])
+            .radius(radius)
+            .fill(white(0.14))
+            .focused_fill(white(0.2))
+            .focus_within()
+            .box_shadow(look::shadow(4.0, 16.0, 0.18))
+            .refused(self.refusals)
+            .sensitive(!self.waiting)
     }
 
     fn layouts_menu<M: Clone + 'static>(
@@ -594,7 +804,17 @@ impl Face {
             .align(Align::Center, Align::End)
             .margin(Sides {
                 left: 2.0 * middle,
-                bottom: BOTTOM_MARGIN + lift + LINE + 2.0 * SPACING + ENTRY[1] + MENU_GAP,
+                bottom: BOTTOM_MARGIN
+                    + lift
+                    + LINE
+                    + 2.0 * SPACING
+                    + ENTRY[1]
+                    + MENU_GAP
+                    + if self.pin_offered {
+                        SWITCH + SPACING
+                    } else {
+                        0.0
+                    },
                 ..Sides::default()
             })
     }

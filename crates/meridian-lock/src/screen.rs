@@ -1,13 +1,15 @@
 //! The lock itself: the face the login screen has too on every monitor,
 //! over the wallpaper, frosted, with what is playing and the notifications
 //! waiting under the time. Every monitor shares the password, so whichever
-//! the compositor gives the keyboard to takes the typing.
+//! the compositor gives the keyboard to takes the typing. Where the person
+//! has a PIN, mdm keeping it, the lock asks for that first.
 
 use std::{path::PathBuf, rc::Rc, time::Duration};
 
 use gio::prelude::*;
+use meridian_dm::pin;
 use meridian_face::{Face, Line, Parts, Power, Said};
-use meridian_i18n::gettext;
+use meridian_i18n::{gettext, ngettext_f};
 use meridian_toolkit::{
     Component, Display, KeptPicture, Locking, Output, Secret, Sender, SessionLock, Spring, Surface,
     Timer, View,
@@ -62,6 +64,12 @@ pub enum Message {
     Face(Said),
     /// What PAM made of the password typed for the lock of this count.
     Checked(u32, Rc<pam::Verdict>),
+    /// The PIN the person has for the lock of this count: how many digits,
+    /// and how many tries are left.
+    Pin(u32, u8, u8),
+    /// What mdm made of the PIN typed for the lock of this count, none when
+    /// it could not be asked.
+    PinChecked(u32, Option<pin::Reply>),
     Fingers(Fingers),
     Media(media::Told),
     Waiting(Vec<App>),
@@ -95,6 +103,7 @@ pub struct Screen {
     locked: bool,
     face: Option<Face>,
     checking: bool,
+    pin: Option<(u8, u8)>,
     generation: u32,
     reader: Option<Rc<Reader>>,
     media: Option<Media>,
@@ -139,6 +148,7 @@ impl Screen {
             locked: false,
             face: None,
             checking: false,
+            pin: None,
             generation: 0,
             reader: None,
             media: None,
@@ -181,10 +191,23 @@ impl Screen {
         self.active = true;
         self.generation = self.generation.wrapping_add(1);
         self.checking = false;
+        self.pin = None;
         let mut face = Face::new(Power::Suspend, &self.display, &self.sender, Message::Face);
         face.name.clone_from(&self.name);
         face.picture = Some(PathBuf::from(ICONS).join(&self.user)).filter(|path| path.is_file());
         self.face = Some(face);
+        let (sender, generation) = (self.sender.clone(), self.generation);
+        glib::spawn_future_local(async move {
+            let state = gio::spawn_blocking(|| pin::ask(&pin::Request::State)).await;
+            match state {
+                Ok(Ok(pin::Reply::State {
+                    length: Some(length),
+                    left,
+                })) => sender.send(Message::Pin(generation, length, left)),
+                Ok(Err(error)) => tracing::debug!("no PIN to ask for: {error}"),
+                _ => {}
+            }
+        });
         self.media = Some(Media::follow(&self.display, &self.sender, Message::Media));
         self.waiting = Some(Waiting::follow(&self.sender, Message::Waiting));
         // Waits briefly so the wallpaper appears on the first frame instead of the backdrop,
@@ -336,7 +359,16 @@ impl Screen {
             return;
         };
         match face.update(said) {
+            Some(Said::Submitted) if face.pin.is_some() => self.submit_pin(),
             Some(Said::Submitted) => self.submit(),
+            Some(Said::SwitchEntry) if !self.checking => {
+                let length = match face.pin {
+                    Some(_) => None,
+                    None => self.pin.map(|(length, _)| usize::from(length)),
+                };
+                face.ask_pin(length);
+                face.line = Line::Hint;
+            }
             Some(Said::Escape { pressed: true, .. }) if !self.checking => {
                 self.blank_on_release = face.password.is_empty();
                 face.password = Secret::default();
@@ -364,15 +396,111 @@ impl Screen {
         let generation = self.generation;
         let user = self.user.clone();
         let sender = self.sender.clone();
+        // The password lets the PIN be tried again after wrong ones.
+        let reset = self.pin.is_some_and(|(_, left)| left < pin::TRIES);
         glib::spawn_future_local(async move {
-            let verdict = gio::spawn_blocking(move || pam::authenticate(SERVICE, &user, &password))
-                .await
-                .unwrap_or_else(|_| pam::Verdict {
-                    accepted: false,
-                    message: Some(gettext("the password could not be checked")),
-                });
+            let verdict = gio::spawn_blocking(move || {
+                let verdict = pam::authenticate(SERVICE, &user, &password);
+                if verdict.accepted && reset {
+                    let reset = pin::Request::Reset { password };
+                    if let Err(error) = pin::ask(&reset) {
+                        tracing::warn!("the PIN's tries are not counted again: {error}");
+                    }
+                }
+                verdict
+            })
+            .await
+            .unwrap_or_else(|_| pam::Verdict {
+                accepted: false,
+                message: Some(gettext("the password could not be checked")),
+            });
             sender.send(Message::Checked(generation, Rc::new(verdict)));
         });
+    }
+
+    fn submit_pin(&mut self) {
+        let Some(face) = &mut self.face else {
+            return;
+        };
+        if self.checking || face.password.is_empty() {
+            return;
+        }
+        let typed = Zeroizing::new(std::mem::take(&mut face.password).as_str().to_owned());
+        self.checking = true;
+        face.waiting = true;
+        face.line = Line::Busy;
+        let (sender, generation) = (self.sender.clone(), self.generation);
+        glib::spawn_future_local(async move {
+            let reply = gio::spawn_blocking(move || pin::ask(&pin::Request::Check { pin: typed }))
+                .await
+                .ok()
+                .and_then(|reply| {
+                    reply
+                        .inspect_err(|error| {
+                            tracing::warn!("the PIN could not be checked: {error}");
+                        })
+                        .ok()
+                });
+            sender.send(Message::PinChecked(generation, reply));
+        });
+    }
+
+    fn pin_known(&mut self, generation: u32, length: u8, left: u8) {
+        if generation != self.generation || !self.active {
+            return;
+        }
+        self.pin = Some((length, left));
+        let Some(face) = &mut self.face else {
+            return;
+        };
+        face.pin_offered = left > 0;
+        // Not while a password typed already is checked, nor over what is
+        // being typed.
+        if left > 0 && !self.checking && face.password.is_empty() && face.pin.is_none() {
+            face.ask_pin(Some(usize::from(length)));
+        }
+    }
+
+    fn pin_checked(&mut self, generation: u32, reply: Option<&pin::Reply>) {
+        if generation != self.generation || !self.active {
+            return;
+        }
+        if reply == Some(&pin::Reply::Right) {
+            self.unlock();
+            return;
+        }
+        self.checking = false;
+        let Some(face) = &mut self.face else {
+            return;
+        };
+        face.waiting = false;
+        face.refuse();
+        match reply {
+            Some(&pin::Reply::Wrong { left }) => {
+                if let Some((_, known)) = &mut self.pin {
+                    *known = left;
+                }
+                face.line = Line::Status(ngettext_f(
+                    "Wrong PIN, {left} try left",
+                    "Wrong PIN, {left} tries left",
+                    u32::from(left),
+                    &[("left", &left.to_string())],
+                ));
+            }
+            Some(pin::Reply::Spent) => {
+                if let Some((_, known)) = &mut self.pin {
+                    *known = 0;
+                }
+                face.pin_offered = false;
+                face.ask_pin(None);
+                face.line = Line::Status(gettext("Too many wrong PINs: enter the password"));
+            }
+            _ => {
+                face.pin_offered = false;
+                face.ask_pin(None);
+                face.line = Line::Status(gettext("The PIN cannot be checked: enter the password"));
+            }
+        }
     }
 
     fn checked(&mut self, generation: u32, verdict: &pam::Verdict) {
@@ -447,6 +575,8 @@ impl Component for Screen {
             Message::Outputs(outputs) => self.outputs = outputs,
             Message::Face(said) => self.said(said),
             Message::Checked(generation, verdict) => self.checked(generation, &verdict),
+            Message::Pin(generation, length, left) => self.pin_known(generation, length, left),
+            Message::PinChecked(generation, reply) => self.pin_checked(generation, reply.as_ref()),
             Message::Fingers(fingers) => self.fingers(fingers),
             Message::Media(told) => {
                 if let Some(media) = &mut self.media {

@@ -14,6 +14,7 @@ glib.workspace = true
 glib-unix.workspace = true
 libc.workspace = true
 libpam-sys.workspace = true
+meridian-dm = { path = "../meridian-dm" }
 meridian-face.workspace = true
 meridian-i18n.workspace = true
 meridian-media.workspace = true
@@ -29,7 +30,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 meridian-testing.workspace = true
-rustix = { workspace = true, features = ["event", "pipe"] }
+rustix = { workspace = true, features = ["event", "pipe", "process"] }
 
 [lints]
 workspace = true

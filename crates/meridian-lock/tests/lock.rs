@@ -1,5 +1,6 @@
 //! meridian-lock against PAM through `pam_wrapper`, whose `pam_matrix` knows
-//! one password for the user running the tests, and a stand-in for logind.
+//! one password for the user running the tests, a stand-in for logind, and
+//! mdm's PIN service run in the test.
 
 #![expect(
     clippy::unwrap_used,
@@ -17,9 +18,10 @@ use std::{
 };
 
 use glib::{prelude::*, variant::Handle};
+use meridian_dm::pin::{self, Pins};
 use meridian_testing::{
-    Client, Image, KeyAction, Locker, Locking, Reply, Service, Session, SessionBuilder, Window,
-    wait_until,
+    Client, Fake, Image, KeyAction, Locker, Locking, Reply, Service, Session, SessionBuilder,
+    Window, wait_until,
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
@@ -152,6 +154,41 @@ impl Setup {
         self.session.program(command)
     }
 
+    fn with_pin(&mut self, pin: &str) -> Pins {
+        let socket = self.session.directory().join("pin");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let pins = Pins::new(self.session.directory().join("pins"));
+        let user = glib::user_name().to_string_lossy().into_owned();
+        let uid = rustix::process::getuid().as_raw();
+        let right = |_: &str, password: &str| password == PASSWORD;
+        let set = pin::Request::Set {
+            password: PASSWORD.to_owned().into(),
+            pin: pin.to_owned().into(),
+        };
+        assert_eq!(pins.answer(uid, &user, set, right), pin::Reply::Done);
+        let served = pins.clone();
+        thread::spawn(move || {
+            pin::serve(
+                &listener,
+                &served,
+                move |asking| (asking == uid).then(|| user.clone()),
+                right,
+            );
+        });
+        self.pam
+            .push((pin::SOCKET_VARIABLE, socket.display().to_string()));
+        pins
+    }
+
+    fn pin_tries_left(pins: &Pins) -> u8 {
+        let user = glib::user_name().to_string_lossy().into_owned();
+        let uid = rustix::process::getuid().as_raw();
+        match pins.answer(uid, &user, pin::Request::State, |_, _| false) {
+            pin::Reply::State { left, .. } => left,
+            other => panic!("{other:?}"),
+        }
+    }
+
     fn screen(&self) -> Screen {
         let (width, _) = size(&self.session);
         let Some(shot) = self.session.compositor().try_screenshot() else {
@@ -252,6 +289,102 @@ fn the_right_password_ends_the_lock_and_a_wrong_one_does_not() {
     locking.wait_screen(Screen::Desktop);
     locking.session.compositor().type_text("d");
     victim.wait_key(KEY_D);
+}
+
+#[test]
+fn a_pin_unlocks_as_its_last_digit_is_typed() {
+    let Some(mut locking) = Setup::start(Session::builder()) else {
+        return;
+    };
+    let _pins = locking.with_pin("4711");
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    locking.session.compositor().settle();
+    thread::sleep(Duration::from_millis(500));
+    locking.session.compositor().type_text("4711");
+    exits_with(&mut lock, 0);
+    locking.wait_screen(Screen::Desktop);
+}
+
+#[test]
+fn after_five_wrong_pins_the_password_unlocks_and_lets_the_pin_be_tried_again() {
+    let Some(mut locking) = Setup::start(Session::builder()) else {
+        return;
+    };
+    let pins = locking.with_pin("4711");
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    locking.session.compositor().settle();
+    thread::sleep(Duration::from_millis(500));
+    for tried in 1..=pin::TRIES {
+        locking.session.compositor().type_text("0000");
+        wait_until("the wrong PIN counted", || {
+            Setup::pin_tries_left(&pins) == pin::TRIES - tried
+        });
+        thread::sleep(Duration::from_millis(300));
+    }
+    // Asked for the password now, so the PIN typed is a wrong password.
+    locking.session.compositor().type_text("4711");
+    thread::sleep(Duration::from_millis(800));
+    assert!(lock.running(), "the PIN unlocked after five wrong ones");
+    locking.session.compositor().tap("Return");
+    thread::sleep(Duration::from_millis(1500));
+    assert!(lock.running());
+    locking.enter(PASSWORD);
+    exits_with(&mut lock, 0);
+    wait_until("the PIN's tries counted again", || {
+        Setup::pin_tries_left(&pins) == pin::TRIES
+    });
+}
+
+#[test]
+fn on_a_touchscreen_the_number_pad_types_the_pin() {
+    let Some(mut locking) = Setup::start(Session::builder().size(1440, 900)) else {
+        return;
+    };
+    locking.session.compositor().fake(Fake::Touchscreen(true));
+    let _pins = locking.with_pin("4711");
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    locking.session.compositor().settle();
+    thread::sleep(Duration::from_millis(500));
+    // The keys' middles on the pad under the PIN, 1 at the top left.
+    let key = |digit: i32| (644 + (digit - 1) % 3 * 76, 540 + (digit - 1) / 3 * 76);
+    for digit in [4, 7, 1, 1] {
+        let (x, y) = key(digit);
+        locking.session.compositor().tap_touch(x, y);
+        thread::sleep(Duration::from_millis(100));
+    }
+    exits_with(&mut lock, 0);
+}
+
+#[test]
+fn where_the_number_pad_leaves_no_room_the_clock_gives_way() {
+    let Some(mut locking) = Setup::start(Session::builder().size(960, 640)) else {
+        return;
+    };
+    // The hours and the minutes either side of where the avatar comes up.
+    let clock = |shot: &Image| {
+        (100..160).any(|y| {
+            (340..420)
+                .chain(540..620)
+                .any(|x| shot.pixel(x, y).iter().all(|&channel| channel > 200))
+        })
+    };
+    let _pins = locking.with_pin("4711");
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    locking.session.compositor().settle();
+    assert!(
+        clock(&locking.session.compositor().screenshot()),
+        "no clock over the PIN typed on keys"
+    );
+    locking.session.compositor().fake(Fake::Touchscreen(true));
+    wait_until("the clock gone for the pad", || {
+        !clock(&locking.session.compositor().screenshot())
+    });
+    locking.session.compositor().type_text("4711");
+    exits_with(&mut lock, 0);
 }
 
 fn lit(locking: &Setup, y: i32) -> Option<(i32, i32)> {

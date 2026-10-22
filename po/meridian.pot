@@ -328,41 +328,65 @@ msgstr ""
 msgid "Symbols"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:92 crates/meridian-settings/src/power.rs:221
+#: crates/meridian-face/src/lib.rs:100
+#: crates/meridian-settings/src/power.rs:221
 #: crates/meridian-shell/src/bar/control_center.rs:687
 #: crates/meridian-shell/src/search.rs:190
 msgid "Suspend"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:93 crates/meridian-shell/src/search.rs:196
+#: crates/meridian-face/src/lib.rs:101 crates/meridian-shell/src/search.rs:196
 msgid "Restart"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:94 crates/meridian-settings/src/power.rs:220
+#: crates/meridian-face/src/lib.rs:102
+#: crates/meridian-settings/src/power.rs:220
 #: crates/meridian-shell/src/search.rs:202
 msgid "Power Off"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:248
+#: crates/meridian-face/src/lib.rs:280
 #: crates/meridian-polkit-agent/src/authentication.rs:313
 #: crates/meridian-polkit-agent/src/authentication.rs:406
 #: crates/meridian-polkit-agent/src/prompt.rs:234
 #: crates/meridian-settings/src/connection_details.rs:505
+#: crates/meridian-settings/src/users.rs:287
 #: crates/meridian-settings/src/wifi.rs:339
 msgid "Password"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:492
+#: crates/meridian-face/src/lib.rs:587
 msgid "Caps Lock is on"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:561
+#: crates/meridian-face/src/lib.rs:641
+msgid "Use Password"
+msgstr ""
+
+#: crates/meridian-face/src/lib.rs:643
+msgid "Use PIN"
+msgstr ""
+
+#: crates/meridian-face/src/lib.rs:699
+#: crates/meridian-settings/src/passwords.rs:479
+#: crates/meridian-settings/src/privacy.rs:321
+msgid "Delete"
+msgstr ""
+
+#: crates/meridian-face/src/lib.rs:730
+#: crates/meridian-settings/src/users.rs:201
+#: crates/meridian-settings/src/users.rs:236
+#: crates/meridian-settings/src/users.rs:417
+msgid "PIN"
+msgstr ""
+
+#: crates/meridian-face/src/lib.rs:777
 #: crates/meridian-polkit-agent/src/overlay.rs:291
 #: crates/meridian-shell/src/question.rs:382
 msgid "Show Text"
 msgstr ""
 
-#: crates/meridian-face/src/lib.rs:806
+#: crates/meridian-face/src/lib.rs:1034
 msgid "Not allowed while locked"
 msgstr ""
 
@@ -679,19 +703,34 @@ msgstr ""
 msgid "the password is not one PAM can take"
 msgstr ""
 
-#: crates/meridian-lock/src/screen.rs:393
+#: crates/meridian-lock/src/screen.rs:438
 msgid "the password could not be checked"
 msgstr ""
 
-#: crates/meridian-lock/src/screen.rs:414
+#: crates/meridian-lock/src/screen.rs:508
+#, rust-format
+msgid "Wrong PIN, {left} try left"
+msgid_plural "Wrong PIN, {left} tries left"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/meridian-lock/src/screen.rs:520
+msgid "Too many wrong PINs: enter the password"
+msgstr ""
+
+#: crates/meridian-lock/src/screen.rs:525
+msgid "The PIN cannot be checked: enter the password"
+msgstr ""
+
+#: crates/meridian-lock/src/screen.rs:545
 msgid "Wrong password"
 msgstr ""
 
-#: crates/meridian-lock/src/screen.rs:429
+#: crates/meridian-lock/src/screen.rs:560
 msgid "Or touch the fingerprint reader"
 msgstr ""
 
-#: crates/meridian-lock/src/screen.rs:430
+#: crates/meridian-lock/src/screen.rs:561
 msgid "Or swipe a finger on the reader"
 msgstr ""
 
