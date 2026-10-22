@@ -16,6 +16,7 @@ use crate::{
     grabs::FingerGrab,
     layers::layer_location,
     outputs::Output,
+    scene,
     seat::events::InputTime,
     serial::Serial,
     shell::output_area,
@@ -219,9 +220,17 @@ impl State {
     }
 
     pub(crate) fn popup_committed(&mut self, surface: &WlSurface) {
-        let Some(popup) = popup_of(surface).filter(|popup| !popup.configured()) else {
+        let Some(popup) = popup_of(surface) else {
             return;
         };
+        if popup.configured() {
+            if let Some(root) = popup.root().filter(|_| scene::is_mapped(surface)) {
+                self.shell
+                    .leaving
+                    .retain(|leaving| leaving.menu_of.as_ref() != Some(&root));
+            }
+            return;
+        }
         if popup.dismissed() {
             return;
         }

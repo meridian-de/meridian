@@ -122,6 +122,7 @@ impl State {
                 motion,
                 glass,
                 over: None,
+                menu_of: None,
             });
         }
     }

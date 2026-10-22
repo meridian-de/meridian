@@ -1257,6 +1257,51 @@ fn a_click_closing_a_menu_opens_another_s_and_only_closes_on_its_own_or_elsewher
 }
 
 #[test]
+fn the_pointer_coming_onto_another_view_with_a_menu_open_goes_on_to_its_menu() {
+    // With the menus' fade, for the first not to be seen fading.
+    let session = Session::builder()
+        .setting("org/gnome/desktop/interface", "enable-animations", "true")
+        .start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| BarMenus::default());
+            let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
+            let told = || app.with(|menus| menus.told.clone());
+            run_until("the views", || shows(250, 20, [0, 0, 0xFF]));
+            let bare = compositor.screenshot().pixel(50, 55);
+            compositor.move_pointer(150, 20);
+            compositor.move_pointer(50, 20);
+            compositor.click(50, 20);
+            run_until("the first menu", || shows(50, 55, [0, 0xFF, 0]));
+            compositor.move_pointer(150, 20);
+            let mut shot = compositor.screenshot();
+            run_until("the second menu in its place", || {
+                shot = compositor.screenshot();
+                shot.pixel(150, 55) == [0, 0xFF, 0]
+            });
+            assert_eq!(
+                shot.pixel(50, 55),
+                bare,
+                "the first menu still fading as the second shows"
+            );
+            compositor.move_pointer(250, 20);
+            let moved = Instant::now();
+            run_until("a while for what may follow", || {
+                moved.elapsed() > Duration::from_millis(300)
+            });
+            assert_eq!(
+                told(),
+                [Opened::Menu(1), Opened::Dismissed, Opened::Menu(2)],
+                "only a view that opens a menu takes the open one's place"
+            );
+        })
+        .unwrap();
+}
+
+#[test]
 fn a_click_closing_a_view_s_menu_puts_its_tooltip_away_until_the_pointer_comes_again() {
     let session = Session::start();
     let compositor = session.compositor();

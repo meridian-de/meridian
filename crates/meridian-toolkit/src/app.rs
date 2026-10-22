@@ -684,7 +684,7 @@ struct Drawn {
     pictures: picture::Shown,
     popups: Vec<Popup>,
     closed_by_press: bool,
-    reopening: Option<((f32, f32), Vec<NodeId>)>,
+    hovered_open: Option<NodeId>,
     sent: bool,
 }
 
@@ -1593,9 +1593,6 @@ impl Drawn {
                 by: Finger::Pointer,
             } => {
                 self.closed_by_press = false;
-                if let Some((at, closed)) = self.reopening.take() {
-                    heard.told.extend(input::reopened(root, at, &closed));
-                }
                 self.focus.let_go();
             }
             Input::Left => self.focus.let_go(),
@@ -1618,6 +1615,60 @@ impl Drawn {
             }
             _ => {}
         }
+    }
+
+    fn menu_bar<M: Clone>(
+        &mut self,
+        root: &mut Node<M>,
+        input: &Input,
+        told: &mut Vec<M>,
+    ) -> Option<Vec<NodeId>> {
+        // A press beside a menu open from the surface closes it, and
+        // does nothing else.
+        let pressed = matches!(
+            input,
+            Input::Down { .. } | Input::Secondary { .. } | Input::Middle { .. }
+        );
+        let open: Vec<NodeId> = self
+            .popups
+            .iter()
+            .filter(|popup| !popup.dismissed)
+            .map(|popup| popup.anchor)
+            .collect();
+        // The press that follows the pointer onto a view whose menu it
+        // opened, as a click there, leaves that menu open.
+        let hovered = if pressed {
+            self.hovered_open.take()
+        } else {
+            None
+        };
+        if let (Some(hovered), Input::Down { x, y, .. }) = (hovered, input)
+            && open.contains(&hovered)
+            && input::drawn_as(root, (*x, *y)) == Some(hovered)
+        {
+            self.closed_by_press = true;
+            return None;
+        }
+        let closed = if pressed {
+            self.dismiss(root, told)
+        } else {
+            Vec::new()
+        };
+        // As on a menu bar, the pointer coming onto another view that
+        // opens a menu while one is open goes on to that one's.
+        if let Input::Moved {
+            by: Finger::Pointer,
+            x,
+            y,
+        } = *input
+            && !open.is_empty()
+            && let Some((drawn_as, next)) = input::other_menu(root, (x, y), &open)
+        {
+            self.dismiss(root, told);
+            told.push(next);
+            self.hovered_open = drawn_as;
+        }
+        Some(closed)
     }
 
     fn take<M: Clone>(
@@ -1643,16 +1694,8 @@ impl Drawn {
         let mut inputs = surface.take_input().into_iter();
         while let Some((input, at)) = inputs.next() {
             let telling = heard.told.len();
-            // A press beside a menu open from the surface closes it, and
-            // does nothing else.
-            let pressed = matches!(
-                input,
-                Input::Down { .. } | Input::Secondary { .. } | Input::Middle { .. }
-            );
-            let closed = if pressed {
-                self.dismiss(root, heard.told)
-            } else {
-                Vec::new()
+            let Some(closed) = self.menu_bar(root, &input, heard.told) else {
+                continue;
             };
             if closed.is_empty() {
                 if let Input::Down { x, y, .. }
@@ -1685,13 +1728,18 @@ impl Drawn {
                 heard
                     .wakes
                     .extend(self.fingers.rest(root, &input, heard.now));
+                // A press on another view that opens a menu goes on to that
+                // one's at once, as on a menu bar; one on the view whose
+                // menu it closed only closes it.
                 if let Input::Down {
                     by: Finger::Pointer,
                     x,
                     y,
                 } = input
                 {
-                    self.reopening = Some(((x, y), closed));
+                    heard.told.extend(
+                        input::other_menu(root, (x, y), &closed).map(|(_, pressed)| pressed),
+                    );
                 }
             }
             // What comes after input the component is told of goes to its

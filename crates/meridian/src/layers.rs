@@ -301,6 +301,7 @@ impl State {
                 motion,
                 glass,
                 over,
+                menu_of: Some(root),
             });
         }
     }

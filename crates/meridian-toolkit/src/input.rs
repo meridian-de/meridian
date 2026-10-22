@@ -709,14 +709,24 @@ pub(crate) fn secondary<M>(root: &Node<M>, x: f32, y: f32) -> Option<M> {
         .map(|pressed| pressed(x, y))
 }
 
-pub(crate) fn reopened<M: Clone>(root: &Node<M>, at: (f32, f32), closed: &[NodeId]) -> Option<M> {
+pub(crate) fn other_menu<M: Clone>(
+    root: &Node<M>,
+    at: (f32, f32),
+    open: &[NodeId],
+) -> Option<(Option<NodeId>, M)> {
     let id = pressable(root, at)?;
     let (node, _) = find(root, id, Frame::SURFACE)?;
     let drawn_as = node.sent.group.as_ref().map(|(group, _)| *group);
-    if !node.handlers.opens_menu || drawn_as.is_some_and(|group| closed.contains(&group)) {
+    if !node.handlers.opens_menu || drawn_as.is_some_and(|group| open.contains(&group)) {
         return None;
     }
-    node.handlers.press.clone()
+    Some((drawn_as, node.handlers.press.clone()?))
+}
+
+pub(crate) fn drawn_as<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
+    let id = pressable(root, at)?;
+    let (node, _) = find(root, id, Frame::SURFACE)?;
+    node.sent.group.as_ref().map(|(group, _)| *group)
 }
 
 pub(crate) fn middle<M: Clone>(root: &Node<M>, at: (f32, f32)) -> Option<M> {

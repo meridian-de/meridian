@@ -313,6 +313,9 @@ pub struct Leaving {
     /// The window it was a menu of, which it stays right over; over
     /// everything otherwise.
     pub over: Option<WindowId>,
+    /// The surface it was a menu from: another menu from there showing
+    /// takes its place at once, as a menu bar's do.
+    pub menu_of: Option<WlSurface>,
 }
 
 /// A window that is gone, as it showed last.
