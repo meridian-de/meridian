@@ -46,6 +46,12 @@ const ORIENTATIONS: [(u32, &str); 4] = [
     (3, gettext_noop("Portrait Left")),
     (2, gettext_noop("Landscape (Flipped)")),
 ];
+const PORTRAIT_ORIENTATIONS: [(u32, &str); 4] = [
+    (0, gettext_noop("Portrait")),
+    (1, gettext_noop("Landscape Right")),
+    (3, gettext_noop("Landscape Left")),
+    (2, gettext_noop("Portrait (Flipped)")),
+];
 const VARIABLE_REFRESH_RATE: &str = "variable-refresh-rate";
 const FULL_RATE_POINTER: &str = "full-rate-pointer";
 const OVERLAY_PLANES: &str = "overlay-planes";
@@ -428,7 +434,7 @@ impl Displays {
             sizes.dedup();
             let labels: Vec<String> = sizes
                 .iter()
-                .map(|(width, height)| format!("{width} × {height}"))
+                .map(|&(width, height)| size_label(width, height, head.transform))
                 .collect();
             let chosen = sizes
                 .iter()
@@ -606,7 +612,7 @@ impl Displays {
                 chosen,
                 Rc::new(move |at| picked(Change::Scale(scales[at]))),
             ));
-            let (mut transforms, mut labels): (Vec<u32>, Vec<String>) = ORIENTATIONS
+            let (mut transforms, mut labels): (Vec<u32>, Vec<String>) = orientations(head)
                 .iter()
                 .map(|(transform, label)| (*transform, gettext(*label)))
                 .unzip();
@@ -926,4 +932,72 @@ fn night_light_group(ui: &Ui, style: &Style, settings: &gio::Settings) -> View<S
         .key(NIGHT_LIGHT_TEMPERATURE),
     );
     group(style, gettext("Night Light"), "", rows).key("night-light")
+}
+
+fn orientations(head: &Head) -> &'static [(u32, &'static str); 4] {
+    let native = head
+        .modes
+        .iter()
+        .find(|mode| mode.preferred)
+        .or(head.current.as_ref());
+    if native.is_some_and(|mode| mode.height > mode.width) {
+        &PORTRAIT_ORIENTATIONS
+    } else {
+        &ORIENTATIONS
+    }
+}
+
+fn size_label(width: i32, height: i32, transform: u32) -> String {
+    let (width, height) = if transform % 2 == 1 {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    format!("{width} × {height}")
+}
+
+#[cfg(test)]
+mod tests {
+    use meridian_displays::arrangement::Mode;
+
+    use super::*;
+
+    fn panel(width: i32, height: i32, transform: u32) -> Head {
+        let mode = Mode {
+            width,
+            height,
+            refresh: 60_000,
+            preferred: true,
+        };
+        Head {
+            modes: vec![mode],
+            current: Some(mode),
+            transform,
+            ..Head::default()
+        }
+    }
+
+    fn named(head: &Head) -> &'static str {
+        orientations(head)
+            .iter()
+            .find(|(transform, _)| *transform == head.transform)
+            .map(|(_, name)| *name)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_portrait_panel_turned_a_quarter_is_in_landscape() {
+        let tablet = panel(1800, 2880, 3);
+        assert_eq!(named(&tablet), "Landscape Left");
+        assert_eq!(size_label(1800, 2880, tablet.transform), "2880 × 1800");
+        assert_eq!(named(&panel(1800, 2880, 0)), "Portrait");
+    }
+
+    #[test]
+    fn a_landscape_monitor_turned_a_quarter_is_in_portrait() {
+        let monitor = panel(2560, 1440, 1);
+        assert_eq!(named(&monitor), "Portrait Right");
+        assert_eq!(size_label(2560, 1440, monitor.transform), "1440 × 2560");
+        assert_eq!(size_label(2560, 1440, 0), "2560 × 1440");
+    }
 }
