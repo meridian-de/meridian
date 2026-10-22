@@ -758,6 +758,19 @@ impl State {
         }
     }
 
+    pub(crate) fn captured_outputs(&self) -> Vec<(Output, bool)> {
+        self.captures
+            .sessions
+            .iter()
+            .filter_map(|session| match (&session.kind, &session.target) {
+                (Kind::Picture { cursor }, Target::Output(output)) => {
+                    Some((output.upgrade()?, *cursor))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     pub(crate) fn captured(&self, id: WindowId) -> bool {
         self.captures.sessions.iter().any(|session| {
             matches!(session.kind, Kind::Picture { .. })

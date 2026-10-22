@@ -147,6 +147,15 @@ impl Texture {
         }
     }
 
+    /// Whether it can be drawn from: a dmabuf drawn into whose modifier
+    /// does not let it be sampled cannot.
+    pub fn drawable_from(&self) -> bool {
+        match &self.0.storage {
+            Storage::Own(_) => true,
+            Storage::Shared { image, .. } => image.usage.contains(vk::ImageUsageFlags::SAMPLED),
+        }
+    }
+
     /// Whether both are the same image.
     pub fn same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
@@ -784,18 +793,27 @@ impl Renderer {
         y_inverted: bool,
         target: bool,
     ) -> Result<Texture, VulkanError> {
-        let main = if target {
-            vk::ImageUsageFlags::COLOR_ATTACHMENT
+        // Read back, and a target drawn from as well, if the modifier
+        // allows; else only what it is for.
+        let wanted = [
+            vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_SRC,
+            vk::ImageUsageFlags::SAMPLED,
+            vk::ImageUsageFlags::TRANSFER_SRC,
+            vk::ImageUsageFlags::empty(),
+        ];
+        let usages = if target {
+            wanted.map(|usage| usage | vk::ImageUsageFlags::COLOR_ATTACHMENT)
         } else {
-            vk::ImageUsageFlags::SAMPLED
+            wanted.map(|usage| usage | vk::ImageUsageFlags::SAMPLED)
         };
-        // Read back if the modifier allows, else only what it is for.
-        let mut image = Imported::new(
-            &self.device,
-            dmabuf,
-            main | vk::ImageUsageFlags::TRANSFER_SRC,
-        )
-        .or_else(|_| Imported::new(&self.device, dmabuf, main))?;
+        let mut made = Imported::new(&self.device, dmabuf, usages[0]);
+        for &usage in &usages[1..] {
+            if made.is_ok() {
+                break;
+            }
+            made = Imported::new(&self.device, dmabuf, usage);
+        }
+        let mut image = made?;
         image.released = Some(Arc::clone(&self.released));
         let mut files: Vec<OwnedFd> = Vec::new();
         let mut seen = Vec::new();

@@ -9,7 +9,7 @@ use tracing::info;
 
 use super::{
     flip_log::FlipLog,
-    gpu::{Capture, Gpu},
+    gpu::{Capture, Frames, Gpu, captured_on},
 };
 use crate::{
     geometry::{Physical, Rectangle, Size, Transform},
@@ -43,6 +43,8 @@ struct Screen {
     damage: Tracker<Texture>,
     drawn: bool,
     captures: Vec<Capture>,
+    captured: Option<bool>,
+    frames: Frames,
     panes: Panes,
 }
 
@@ -125,6 +127,8 @@ impl Headless {
             images,
             drawn: false,
             captures: Vec::new(),
+            captured: None,
+            frames: Frames::default(),
             panes: Panes::default(),
         });
         Ok(output)
@@ -151,6 +155,7 @@ impl Headless {
             .ok_or_else(|| anyhow!("{} is gone", output.name()))?;
         screen.images = Images::new(&mut self.gpu, mode.size)?;
         screen.drawn = false;
+        screen.frames.forget();
         Ok(())
     }
 
@@ -168,14 +173,35 @@ impl Headless {
         renderer::read(&mut self.gpu.renderer, texture, whole).context("reading the image back")
     }
 
-    pub fn capture(&mut self, output: &Output, capture: Capture) {
-        match self
+    /// Hands a picture the output's last frame if that shows what it asks
+    /// for, else keeps it for the next frame: whether that has to be drawn
+    /// for it.
+    pub fn capture(&mut self, output: &Output, capture: Capture, shell: &Shell) -> bool {
+        let Some(screen) = self
             .outputs
             .iter_mut()
             .find(|screen| &screen.output == output)
-        {
-            Some(screen) => screen.captures.push(capture),
-            None => capture.fail("the output is gone"),
+        else {
+            capture.fail("the output is gone");
+            return false;
+        };
+        let mut captures = vec![capture];
+        self.gpu.hand_out_drawn(
+            &mut captures,
+            &screen.frames,
+            &Target::SDR,
+            shell.blacks_out(output),
+        );
+        let left = !captures.is_empty();
+        screen.captures.append(&mut captures);
+        left
+    }
+
+    /// Takes in which outputs pictures are taken of frame after frame, and
+    /// whether with the cursor.
+    pub fn captured(&mut self, captured: &[(Output, bool)]) {
+        for screen in &mut self.outputs {
+            screen.captured = captured_on(captured, &screen.output);
         }
     }
 
@@ -204,7 +230,8 @@ impl Headless {
             }
             // Only memory, the output shows the cursor only where a picture
             // of it asks for it.
-            let cursor = screen.captures.iter().any(|capture| capture.cursor);
+            let cursor = screen.captured == Some(true)
+                || screen.captures.iter().any(|capture| capture.cursor);
             let mut painted = self.gpu.output_elements(
                 &screen.output,
                 &Target::SDR,
@@ -243,15 +270,34 @@ impl Headless {
                         screen.images.drawn(index);
                         screen.drawn = true;
                         changed.push(screen.output.clone());
+                        let cursor = match (cursor, painted.cursor.is_empty()) {
+                            (true, true) => None,
+                            (cursor, _) => Some(cursor),
+                        };
+                        screen.frames.drawn(
+                            &target,
+                            now,
+                            screen.damage.last_damage(),
+                            cursor,
+                            transform,
+                        );
                     }
                     Err(error) => {
                         tracing::warn!("{} could not be drawn: {error}", screen.output.name());
                         screen.damage.reset();
                         screen.images.forget();
+                        screen.frames.forget();
                     }
                 }
             }
             if screen.drawn {
+                let blacked = shell.blacks_out(&screen.output);
+                self.gpu.hand_out_drawn(
+                    &mut screen.captures,
+                    &screen.frames,
+                    &Target::SDR,
+                    blacked,
+                );
                 self.gpu.hand_out(
                     &mut screen.captures,
                     &screen.output,
@@ -259,6 +305,7 @@ impl Headless {
                     shell,
                     now,
                     &painted,
+                    screen.frames.newest(),
                 );
             }
         }

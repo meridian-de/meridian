@@ -2,13 +2,13 @@ mod support;
 
 use std::{thread, time::Duration};
 
-use wayland_client::protocol::wl_shm;
+use wayland_client::protocol::{wl_output::Transform, wl_shm};
 
 use meridian::geometry::Size;
 use meridian::{
     WindowId,
     config::BackendKind,
-    control::{Image, Request, Switch},
+    control::{Image, Request, Shot, Switch},
     settings::WindowRule,
 };
 
@@ -16,7 +16,7 @@ use support::{
     BACKGROUND, Session, Solid,
     capture::{Capture, Captured, Misuse, Source, misuse},
     close_to,
-    displays::set_power,
+    displays::{self, set_power},
     locker::Locker,
     screencopy::{screencopy, screencopy_in},
     solid::Running,
@@ -81,6 +81,68 @@ fn an_output_frame_waits_for_something_to_change() {
             *heard == Captured::Ready(shot.id())
         });
     assert!(close_to(shot.image().pixel(450, 400), RED));
+}
+
+/// What a frame of an output says changed: what the output drew anew
+/// since the session's last frame, not all of it.
+#[test]
+fn an_output_frame_tells_what_changed_since_the_last() {
+    let (session, right, _client) = screens();
+    let red = session.windows()[0].id;
+    let capture = Capture::new(session.connect(), &Source::Output(&right));
+    capture.take();
+    session.move_window(red, WIDTH + 300, 300);
+    session.settle();
+    let shot = capture.take();
+    let damage: Vec<[i32; 4]> = capture
+        .heard()
+        .heard()
+        .into_iter()
+        .filter_map(|heard| match heard {
+            Captured::Damage(frame, rect) if frame == shot.id() => Some(rect),
+            _ => None,
+        })
+        .collect();
+    let covers = |x: i32, y: i32| {
+        damage.iter().any(|&[left, top, width, height]| {
+            (left..left + width).contains(&x) && (top..top + height).contains(&y)
+        })
+    };
+    assert!(
+        covers(250, 200),
+        "where the window was is not damaged: {damage:?}"
+    );
+    assert!(
+        covers(450, 400),
+        "where the window is is not damaged: {damage:?}"
+    );
+    assert!(!covers(10, 10), "all of the output is damaged: {damage:?}");
+}
+
+#[test]
+fn a_turned_output_is_captured_as_it_is_drawn() {
+    let session = Session::start();
+    let ask = displays::Ask {
+        transform: Some(Transform::_90),
+        scale: Some(2.0),
+        ..displays::Ask::default()
+    };
+    displays::configure(session.connect(), "HEADLESS-1", &ask, false);
+    let (_client, window) = session.open_window(Solid::new("red", 0xCC0000).size(150, 100));
+    session.move_window(window.id, 40, 60);
+    session.settle();
+    let capture = Capture::new(session.connect(), &Source::Output("HEADLESS-1"));
+    let image = capture.take().image();
+    let drawn = session.shot(Shot::Drawn("HEADLESS-1".to_owned()));
+    assert_eq!((image.width, image.height), (drawn.width, drawn.height));
+    let differ = image
+        .pixels
+        .chunks_exact(4)
+        .zip(drawn.pixels.chunks_exact(4))
+        .filter(|(captured, drawn)| captured[..3] != drawn[..3])
+        .count();
+    assert_eq!(differ, 0, "pixels unlike those drawn");
+    assert!(share(&image, RED) > 0, "the window is not in the frame");
 }
 
 fn windows() -> (Session, [(Running, WindowId); 2]) {

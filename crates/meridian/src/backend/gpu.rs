@@ -2,10 +2,11 @@
 //! pictures of windows and the pixels of client buffers.
 
 use std::{
-    cell::RefCell,
-    collections::HashMap,
+    cell::{Cell, RefCell},
+    collections::{HashMap, VecDeque},
     fs::{File, OpenOptions},
     rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
     time::Instant,
 };
 
@@ -99,6 +100,8 @@ pub struct Seen {
     pub tracker: RefCell<Tracker<Texture>>,
     pub size: Size<i32, Physical>,
     pub transform: Transform,
+    /// The output's frame it was last handed, by number.
+    pub frame: Cell<Option<u64>>,
 }
 
 impl Seen {
@@ -107,7 +110,98 @@ impl Seen {
             tracker: RefCell::new(Tracker::default()),
             size,
             transform,
+            frame: Cell::new(None),
         }
+    }
+}
+
+/// The frames a capture can fall behind by and still be told only what
+/// changed since.
+const KEPT_FRAMES: usize = 8;
+
+/// What an output showed frame after frame, so that captures are handed
+/// the frame it drew without redrawing it.
+#[derive(Debug, Default)]
+pub struct Frames {
+    newest: Option<u64>,
+    drawn: Option<DrawnFrame>,
+    changes: VecDeque<(u64, Changed)>,
+}
+
+type Changed = Option<Vec<Rectangle<i32, Physical>>>;
+
+#[derive(Debug)]
+struct DrawnFrame {
+    number: u64,
+    image: Texture,
+    shown: Instant,
+    cursor: Option<bool>,
+    transform: Transform,
+}
+
+impl Frames {
+    /// A number no frame of any output had.
+    pub fn number() -> u64 {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Takes in a frame drawn whole into `image`, to be shown at `shown`,
+    /// turned by `transform`, that changed `changed` of the output, or all
+    /// of it.
+    pub fn drawn(
+        &mut self,
+        image: &Texture,
+        shown: Instant,
+        changed: Option<&[Rectangle<i32, Physical>]>,
+        cursor: Option<bool>,
+        transform: Transform,
+    ) {
+        let number = self.shown(changed);
+        self.drawn = image.drawable_from().then(|| DrawnFrame {
+            number,
+            image: image.clone(),
+            shown,
+            cursor,
+            transform,
+        });
+    }
+
+    /// Takes in a frame not drawn whole into one of the output's images,
+    /// as a client's buffer shown as it is, changing `changed` or all of
+    /// the output; the number it was given.
+    pub fn shown(&mut self, changed: Option<&[Rectangle<i32, Physical>]>) -> u64 {
+        let number = Self::number();
+        self.newest = Some(number);
+        self.drawn = None;
+        self.changes
+            .push_front((number, changed.map(<[_]>::to_vec)));
+        self.changes.truncate(KEPT_FRAMES);
+        number
+    }
+
+    /// The number of the frame it shows.
+    pub fn newest(&self) -> Option<u64> {
+        self.newest
+    }
+
+    /// Forgets every frame, as for an image that failed to draw.
+    pub fn forget(&mut self) {
+        *self = Self::default();
+    }
+
+    fn changed_since(&self, since: u64) -> Changed {
+        let at = self
+            .changes
+            .iter()
+            .position(|(number, _)| *number == since)?;
+        self.changes
+            .iter()
+            .take(at)
+            .try_fold(Vec::new(), |mut all, (_, changed)| {
+                all.extend_from_slice(changed.as_deref()?);
+                Some(all)
+            })
     }
 }
 
@@ -485,8 +579,22 @@ impl Gpu {
         if damage.is_empty() {
             return Ok(None);
         }
-        // Drawn whole: the client may hand over any of its buffers.
-        let end = if let Some(dmabuf) = dmabuf_of(buffer) {
+        let end = self.draw_whole(buffer, seen, elements, clear)?;
+        Ok(Some(Drawn {
+            damage,
+            end,
+            shown: Instant::now(),
+        }))
+    }
+
+    fn draw_whole(
+        &mut self,
+        buffer: &WlBuffer,
+        seen: &Seen,
+        elements: Vec<OutputElement>,
+        clear: [f32; 4],
+    ) -> Result<Option<Ended>, &'static str> {
+        if let Some(dmabuf) = dmabuf_of(buffer) {
             let target = self
                 .target(&dmabuf.clone())
                 .map_err(|_| "the buffer cannot be drawn into")?;
@@ -499,40 +607,117 @@ impl Gpu {
                 clear,
             )
             .map_err(|_| "the frame could not be drawn")?;
-            Some(end)
-        } else {
-            let buffer_size = seen.transform.transform_size(seen.size);
-            let texture = renderer::texture(
-                &mut self.renderer,
-                "frame for a client buffer",
-                (buffer_size.w, buffer_size.h),
-            )
-            .map_err(|_| "no memory to draw the frame in")?;
-            scene::draw_into(
-                &mut self.renderer,
-                &texture,
-                elements,
-                seen.size,
-                seen.transform,
-                clear,
-            )
-            .map_err(|_| "the frame could not be drawn")?;
-            let image = renderer::read(
-                &mut self.renderer,
-                &texture,
-                Rectangle::from_size(buffer_size),
-            )
-            .map_err(|_| "the frame could not be read back")?;
-            if !write_into(buffer, &image) {
-                return Err("the buffer is too small for the frame");
-            }
-            None
+            return Ok(Some(end));
+        }
+        let buffer_size = seen.transform.transform_size(seen.size);
+        let texture = renderer::texture(
+            &mut self.renderer,
+            "frame for a client buffer",
+            (buffer_size.w, buffer_size.h),
+        )
+        .map_err(|_| "no memory to draw the frame in")?;
+        scene::draw_into(
+            &mut self.renderer,
+            &texture,
+            elements,
+            seen.size,
+            seen.transform,
+            clear,
+        )
+        .map_err(|_| "the frame could not be drawn")?;
+        let image = renderer::read(
+            &mut self.renderer,
+            &texture,
+            Rectangle::from_size(buffer_size),
+        )
+        .map_err(|_| "the frame could not be read back")?;
+        if !write_into(buffer, &image) {
+            return Err("the buffer is too small for the frame");
+        }
+        Ok(None)
+    }
+
+    /// Hands the pictures of an output waiting in `captures` the frame it
+    /// drew last, copied, where that frame shows what they ask for: not
+    /// for Meridian's own use, in `target`'s colors, with the cursor
+    /// only if they want it, and nothing `blacked` out. Those handed that
+    /// frame already hear there is nothing new. Leaves those that have to
+    /// be drawn.
+    pub fn hand_out_drawn(
+        &mut self,
+        captures: &mut Vec<Capture>,
+        frames: &Frames,
+        target: &Target,
+        blacked: bool,
+    ) {
+        let Some(newest) = frames.newest else {
+            return;
         };
-        Ok(Some(Drawn {
-            damage,
-            end,
-            shown: Instant::now(),
-        }))
+        let mut left = Vec::new();
+        for capture in captures.drain(..) {
+            let (cursor, as_shown) = (capture.cursor, capture.as_shown);
+            let copy = match capture.into {
+                CaptureInto::Buffer(copy) => copy,
+                into => {
+                    left.push(Capture {
+                        cursor,
+                        as_shown,
+                        into,
+                    });
+                    continue;
+                }
+            };
+            if copy.seen.frame.get() == Some(newest) {
+                (copy.done)(Ok(None));
+                continue;
+            }
+            let drawn = frames.drawn.as_ref().filter(|drawn| {
+                drawn.number == newest
+                    && !as_shown
+                    && !blacked
+                    && *target == Target::SDR
+                    && drawn.cursor.is_none_or(|drawn| drawn == cursor)
+                    && drawn.transform == copy.seen.transform
+                    && image_size(&drawn.image, drawn.transform) == copy.seen.size
+            });
+            let Some(drawn) = drawn else {
+                left.push(Capture {
+                    cursor,
+                    as_shown,
+                    into: CaptureInto::Buffer(copy),
+                });
+                continue;
+            };
+            let whole = Rectangle::from_size(copy.seen.size);
+            let damage = copy
+                .seen
+                .frame
+                .get()
+                .and_then(|since| frames.changed_since(since))
+                .unwrap_or_else(|| vec![whole]);
+            let mut element = OutputElement::new(
+                scene::Id::new(),
+                whole,
+                scene::Draw::Texture(scene::Sampled {
+                    transform: drawn.transform,
+                    ..render::whole(&drawn.image)
+                }),
+            );
+            element.opaque = vec![whole];
+            // Told what changed by the frames, its elements are not
+            // compared with the next it is drawn from.
+            *copy.seen.tracker.borrow_mut() = Tracker::default();
+            copy.seen.frame.set(Some(drawn.number));
+            let end = self.draw_whole(&copy.buffer, &copy.seen, vec![element], [0.0; 4]);
+            (copy.done)(end.map(|end| {
+                Some(Drawn {
+                    damage,
+                    end,
+                    shown: drawn.shown,
+                })
+            }));
+        }
+        *captures = left;
     }
 
     /// What an output shows at `now` drawn in `target`, glass panes
@@ -736,8 +921,13 @@ impl Gpu {
     }
 
     /// Hands each picture of `output` waiting for a frame what `painted`
-    /// shows, or the same without the cursor. Pictures are SDR: of an
-    /// output drawn in another `target`, they are drawn again.
+    /// shows, or the same without the cursor, as the output's frame
+    /// `frame`. Pictures are SDR: of an output drawn in another `target`,
+    /// they are drawn again.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the output, what it shows and how, and the frame it is"
+    )]
     pub fn hand_out(
         &mut self,
         captures: &mut Vec<Capture>,
@@ -746,6 +936,7 @@ impl Gpu {
         shell: &mut Shell,
         now: Instant,
         painted: &Painted,
+        frame: Option<u64>,
     ) {
         if captures.is_empty() {
             return;
@@ -788,6 +979,7 @@ impl Gpu {
                         .ok_or("the output could not be pictured"),
                 ),
                 CaptureInto::Buffer(copy) => {
+                    copy.seen.frame.set(frame);
                     // Drawn as the output shows it at `now`.
                     let drawn = self
                         .copy(&copy.buffer, &copy.seen, elements, clear)
@@ -802,6 +994,21 @@ impl Gpu {
             }
         }
     }
+}
+
+/// Whether pictures are taken of `output` frame after frame, as
+/// `captured` lists, and with the cursor.
+pub fn captured_on(captured: &[(Output, bool)], output: &Output) -> Option<bool> {
+    captured
+        .iter()
+        .filter(|(captured, _)| captured == output)
+        .map(|&(_, cursor)| cursor)
+        .reduce(|any, cursor| any || cursor)
+}
+
+fn image_size(image: &Texture, transform: Transform) -> Size<i32, Physical> {
+    let (width, height) = image.size();
+    transform.transform_size(Size::from((width.cast_signed(), height.cast_signed())))
 }
 
 fn largest_scale(shell: &Shell) -> f64 {

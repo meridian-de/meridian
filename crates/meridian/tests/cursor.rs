@@ -7,7 +7,9 @@ use std::time::Duration;
 use meridian::control::{Fake, Image, KeyAction, PenAction, PointerAction, Request, TouchAction};
 
 use support::{
-    BACKGROUND, BLUE, RED, Session, Solid, close_to,
+    BACKGROUND, BLUE, RED, Session, Solid,
+    capture::{Capture, Source},
+    close_to,
     screencopy::screencopy,
     solid::{Decorations, PointerImage, Running},
     wait_until,
@@ -333,4 +335,32 @@ fn a_theme_s_cursor_keeps_its_colours() {
         "the theme's cursor",
     );
     assert!(close_to(seen, RED), "red is shown as {seen:?}");
+}
+
+#[test]
+fn frames_of_an_output_show_the_cursor_only_where_asked_for() {
+    let session = Session::start();
+    let (_client, (x, y)) = pointed(&session, None);
+    let window = session.windows()[0].id;
+    let name = session.outputs()[0].name.clone();
+    let with = Capture::with_cursor(session.connect(), &Source::Output(&name));
+    let without = Capture::new(session.connect(), &Source::Output(&name));
+    for step in 0..3 {
+        let at = (x + step * 4, y);
+        point_at(&session, at);
+        session.settle();
+        let shown = with.take().image();
+        assert!(
+            count(&drawn(&shown, at, BLUE)) > 0,
+            "no cursor in frame {step}"
+        );
+    }
+    // Moved with the pointer, the window changes what shows without it.
+    let window_at = session.window(window);
+    session.move_window(window, window_at.x + 2, window_at.y);
+    let at = (x + 10, y);
+    point_at(&session, at);
+    session.settle();
+    let bare = without.take().image();
+    assert_eq!(count(&drawn(&bare, at, BLUE)), 0, "a cursor in the frame");
 }

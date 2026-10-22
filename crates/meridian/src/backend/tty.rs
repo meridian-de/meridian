@@ -47,13 +47,13 @@ use self::{
     overlay::Overlay,
     pacing::{deadline, lead, sequence_at, shown_at},
     picture::{Picture, drew},
-    screen::{Screen, ScreenHdr},
+    screen::{Drawing, Screen, ScreenHdr},
     session::{Change, Session},
 };
 use super::{
     Backend,
     flip_log::{Flip, FlipLog},
-    gpu::{Capture, Gpu},
+    gpu::{Capture, Gpu, captured_on},
     signal,
 };
 use crate::{
@@ -587,10 +587,32 @@ impl Tty {
         }
     }
 
-    pub fn capture(&mut self, output: &Output, capture: Capture) {
-        match self.screen_mut(output) {
-            Some(screen) => screen.captures.push(capture),
-            None => capture.fail("the output is gone"),
+    /// Hands a picture the display's last frame if that shows what it asks
+    /// for, else keeps it for the next frame: whether that has to be drawn
+    /// for it.
+    pub fn capture(&mut self, output: &Output, capture: Capture, shell: &Shell) -> bool {
+        let blacked = shell.blacks_out(output);
+        let Some(screen) = self
+            .screens
+            .iter_mut()
+            .find(|screen| screen.output == *output)
+        else {
+            capture.fail("the output is gone");
+            return false;
+        };
+        let mut captures = vec![capture];
+        self.gpu
+            .hand_out_drawn(&mut captures, &screen.frames, &screen.target, blacked);
+        let left = !captures.is_empty();
+        screen.captures.append(&mut captures);
+        left
+    }
+
+    /// Takes in which displays pictures are taken of frame after frame,
+    /// and whether with the cursor.
+    pub fn captured(&mut self, captured: &[(Output, bool)]) {
+        for screen in &mut self.screens {
+            screen.captured = captured_on(captured, &screen.output);
         }
     }
 
@@ -718,7 +740,9 @@ impl Tty {
                     self.log = None;
                 }
             } else if free && !unchanged && {
-                let elements = if screen.place_cursor(&mut self.gpu, &painted) {
+                let on_plane = screen.place_cursor(&mut self.gpu, &painted);
+                let cursor = (!painted.cursor.is_empty()).then_some(!on_plane);
+                let elements = if on_plane {
                     painted.without_cursor()
                 } else if screen.captures.is_empty() {
                     std::mem::take(&mut painted.elements)
@@ -735,15 +759,28 @@ impl Tty {
                     None => None,
                 };
                 direct = shown.is_some();
+                if shown == Some(true) {
+                    screen.frames.shown(None);
+                }
                 shown.unwrap_or_else(|| {
                     let mut elements = elements;
+                    // Pictures taken of the display are handed its frames,
+                    // which then have to hold all it shows.
                     screen.assign_overlays(
                         &self.device,
                         &mut elements,
-                        !shell.desktop.overlay_planes_off,
+                        !shell.desktop.overlay_planes_off && screen.captured.is_none(),
                     );
                     placed = Some(Instant::now());
-                    screen.queue(&mut self.gpu, &self.device, elements, clear, logging)
+                    let drawing = Drawing { at, cursor };
+                    screen.queue(
+                        &mut self.gpu,
+                        &self.device,
+                        elements,
+                        clear,
+                        logging,
+                        drawing,
+                    )
                 })
             } {
                 screen.flip = Flip {
@@ -775,6 +812,12 @@ impl Tty {
             if free {
                 screen.drawn_for = Some(at);
             }
+            self.gpu.hand_out_drawn(
+                &mut screen.captures,
+                &screen.frames,
+                &screen.target,
+                shell.blacks_out(&screen.output),
+            );
             self.gpu.hand_out(
                 &mut screen.captures,
                 &screen.output,
@@ -782,6 +825,7 @@ impl Tty {
                 shell,
                 at,
                 &painted,
+                screen.frames.newest(),
             );
         }
         changed

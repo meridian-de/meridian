@@ -108,6 +108,11 @@ impl<T> Tracker<T> {
         &self.last
     }
 
+    /// What changed in the last frame drawn, against the one before.
+    pub fn last_damage(&self) -> Option<&[Rect]> {
+        self.frames.front().map(Vec::as_slice)
+    }
+
     /// Lets go of what the elements of the last frame hold for the GPU,
     /// once their frame was drawn and holds it itself: a client's buffer
     /// kept here would stay its client's to wait for while nothing is drawn,

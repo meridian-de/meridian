@@ -375,6 +375,7 @@ impl Nested {
                 shell,
                 now,
                 &painted,
+                None,
             );
         }
         self.flush();

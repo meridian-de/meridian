@@ -1096,8 +1096,9 @@ impl State {
     }
 
     pub(crate) fn capture_output(&mut self, output: &Output, capture: crate::backend::Capture) {
-        self.backend.capture(output, capture);
-        self.queue_frame();
+        if self.backend.capture(output, capture, &self.shell) {
+            self.queue_frame();
+        }
     }
 
     pub(crate) fn queue_frame(&mut self) {
@@ -1194,6 +1195,8 @@ impl State {
         let timing = self.release_timed_updates(now);
         let started = Instant::now();
         self.backend.gpu_mut().cleanup();
+        let captured = self.captured_outputs();
+        self.backend.captured(&captured);
         let changed = self.backend.render(&mut self.shell, now);
         if let Err(error) = self.backend.gpu_mut().renderer.flush() {
             tracing::warn!("the GPU did not take the frame's work: {error}");

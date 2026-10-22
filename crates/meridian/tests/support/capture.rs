@@ -58,6 +58,8 @@ pub enum Captured {
     /// The size buffers take now.
     Size(i32, i32),
     Ready(ObjectId),
+    /// What changed since the last frame, in the frame's buffer.
+    Damage(ObjectId, [i32; 4]),
     Failed(ObjectId, String),
     Stopped,
 }
@@ -113,6 +115,15 @@ impl Drop for Shot {
 
 impl Capture {
     pub fn new(stream: UnixStream, source: &Source) -> Self {
+        Self::with_options(stream, source, Options::empty())
+    }
+
+    /// A session whose frames show the cursor.
+    pub fn with_cursor(stream: UnixStream, source: &Source) -> Self {
+        Self::with_options(stream, source, Options::PaintCursors)
+    }
+
+    fn with_options(stream: UnixStream, source: &Source, options: Options) -> Self {
         let connection =
             Connection::from_socket(stream.try_clone().unwrap()).expect("a connection");
         let (globals, mut queue) =
@@ -124,7 +135,7 @@ impl Capture {
             .expect("ext_image_copy_capture_manager_v1");
         let mut capturing = Capturing::default();
         let captured_source = capture_source(&globals, &mut queue, &mut capturing, source);
-        let session = manager.create_session(&captured_source, Options::empty(), &handle, ());
+        let session = manager.create_session(&captured_source, options, &handle, ());
         let size = Arc::new(Mutex::new(None));
         capturing.size = Some(Arc::clone(&size));
         while size.lock().unwrap().is_none() {
@@ -419,6 +430,12 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for Capturing {
             ext_image_copy_capture_frame_v1::Event::Ready => {
                 capturing.hear(Captured::Ready(frame.id()));
             }
+            ext_image_copy_capture_frame_v1::Event::Damage {
+                x,
+                y,
+                width,
+                height,
+            } => capturing.hear(Captured::Damage(frame.id(), [x, y, width, height])),
             ext_image_copy_capture_frame_v1::Event::Failed { reason } => {
                 let reason = match reason {
                     WEnum::Value(reason) => format!("{reason:?}"),

@@ -19,7 +19,7 @@ use tracing::warn;
 use super::{
     super::{
         flip_log::Flip,
-        gpu::{Capture, Gpu},
+        gpu::{Capture, Frames, Gpu},
         rhythm::Rhythm,
         signal::{HdrInfo, OutputMetadata},
     },
@@ -175,6 +175,14 @@ enum CursorShown {
     At(usize, Point<i32, Physical>),
 }
 
+/// A frame drawn: when it is shown, and whether the cursor is drawn in it,
+/// none when there is none to draw.
+#[derive(Debug, Clone, Copy)]
+pub struct Drawing {
+    pub at: Instant,
+    pub cursor: Option<bool>,
+}
+
 pub(super) struct CursorPlane {
     pub plane: Plane,
     swapchain: Swapchain,
@@ -237,6 +245,10 @@ pub(super) struct Screen {
     pub hdr: Option<ScreenHdr>,
     pub target: Target,
     pub captures: Vec<Capture>,
+    /// Whether pictures of it are taken frame after frame, and with the
+    /// cursor: then its frames are drawn whole, for them to be handed out.
+    pub captured: Option<bool>,
+    pub frames: Frames,
     pub panes: Panes,
     /// The window covering the display in front as the last frame was
     /// queued, and how many frames it had drawn.
@@ -318,6 +330,8 @@ impl Screen {
             hdr: None,
             target: Target::SDR,
             captures: Vec::new(),
+            captured: None,
+            frames: Frames::default(),
             panes: Panes::default(),
             game: None,
             queued_at: now,
@@ -380,6 +394,7 @@ impl Screen {
     /// What its buffers hold is drawn again in full.
     pub fn forget_contents(&mut self) {
         self.damage.reset();
+        self.frames.forget();
         if let Some(swapchain) = &mut self.swapchain {
             swapchain.forget_contents();
         }
@@ -539,6 +554,7 @@ impl Screen {
                 }
                 self.retired = self.swapchain.replace(swapchain).or(self.retired.take());
                 self.targets = targets;
+                self.frames.forget();
                 self.damage.reset();
                 self.proven = false;
                 return Ok(());
@@ -564,6 +580,27 @@ impl Screen {
         )
     }
 
+    /// Keeps the frame just queued for pictures of the output; where
+    /// overlays show on planes of their own it is not all the display
+    /// shows, so only what changed is counted.
+    fn keep_frame(
+        &mut self,
+        target: &Texture,
+        drawing: Drawing,
+        from_client: bool,
+        transform: Transform,
+    ) {
+        // Shown again in place of a client's buffer, the frame changed all
+        // of the display.
+        let changed = self.damage.last_damage().filter(|_| !from_client);
+        if self.overlays.iter().any(|overlay| overlay.wanted.is_some()) {
+            self.frames.shown(changed);
+        } else {
+            self.frames
+                .drawn(target, drawing.at, changed, drawing.cursor, transform);
+        }
+    }
+
     /// Draws what changed into a free buffer and queues it, with what
     /// changed of the signal and of the cursor on its plane; whether what
     /// the display shows changes.
@@ -574,6 +611,7 @@ impl Screen {
         elements: Vec<OutputElement>,
         clear: [f32; 4],
         logging: bool,
+        drawing: Drawing,
     ) -> bool {
         let signal_changed = self.committed.as_ref() != Some(&self.wanted);
         let cursor_changed = self.cursor.is_some() && self.committed_cursor != self.wanted_cursor;
@@ -651,6 +689,9 @@ impl Screen {
                     // last counted for it.
                     Primary::Slot(slot) => swapchain.queue_kept(slot),
                     Primary::Kept | Primary::Client(_) => {}
+                }
+                if changed || from_client {
+                    self.keep_frame(&target, drawing, from_client, transform);
                 }
                 self.torn = false;
                 self.proven = true;
@@ -1143,12 +1184,14 @@ impl Screen {
     }
 
     /// Puts the cursor `painted` shows on its plane where it can go there:
-    /// in SDR, on a display not turned, fitting the plane's buffers.
+    /// in SDR, on a display not turned, fitting the plane's buffers, and
+    /// not while pictures taken of the display want it in them.
     /// Whether it did, for the rest to be drawn without it.
     pub fn place_cursor(&mut self, gpu: &mut Gpu, painted: &Painted) -> bool {
         self.wanted_cursor = CursorShown::Off;
         let shown = &painted.elements[painted.cursor.clone()];
         if shown.is_empty()
+            || self.captured == Some(true)
             || self.target != Target::SDR
             || self.output.current_transform() != Transform::Normal
         {

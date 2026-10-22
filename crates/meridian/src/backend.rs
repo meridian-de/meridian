@@ -141,11 +141,27 @@ impl Backend {
         }
     }
 
-    pub fn capture(&mut self, output: &Output, capture: Capture) {
+    /// Hands a picture of an output the frame it shows if that shows
+    /// what the picture asks for, else keeps it for the next frame:
+    /// whether that has to be drawn for it.
+    pub fn capture(&mut self, output: &Output, capture: Capture, shell: &Shell) -> bool {
         match self {
-            Self::Headless(headless) => headless.capture(output, capture),
-            Self::Nested(nested) => nested.capture(output, capture),
-            Self::Tty(tty) => tty.capture(output, capture),
+            Self::Headless(headless) => headless.capture(output, capture, shell),
+            Self::Nested(nested) => {
+                nested.capture(output, capture);
+                true
+            }
+            Self::Tty(tty) => tty.capture(output, capture, shell),
+        }
+    }
+
+    /// Takes in which outputs pictures are taken of frame after frame, and
+    /// whether with the cursor.
+    pub fn captured(&mut self, captured: &[(Output, bool)]) {
+        match self {
+            Self::Headless(headless) => headless.captured(captured),
+            Self::Nested(_) => {}
+            Self::Tty(tty) => tty.captured(captured),
         }
     }
 
