@@ -6,7 +6,7 @@ uniform float margin;
 uniform float frame;
 uniform float radius;
 // Each blurred copy of the frame's shape: how far it is grown, the standard
-// deviation of its blur, and how dark it is.
+// deviation of its blur, unused here, and how dark it is.
 uniform vec3 first;
 uniform vec3 second;
 // How dark a sharp line one pixel wide around the frame is.
@@ -26,7 +26,7 @@ uniform float tucked;
 // what is behind between the two.
 void main() {
     vec2 p = v_coords * image;
-    vec2 blurs = blurred(p, vec2(0.0, 1.0), vec2(first.y, second.y), image);
+    vec2 blurs = blurred(p, vec2(0.0, 1.0), image);
     float kept = (1.0 - first.z * blurs.x) * (1.0 - second.z * blurs.y);
     float window = coverage(p - vec2(margin + tucked), vec2(frame - 2.0 * tucked), vec4(max(radius - tucked, 0.0)));
     float line = coverage(p - vec2(margin - 1.0), vec2(frame + 2.0), vec4(radius + 1.0)) - window;

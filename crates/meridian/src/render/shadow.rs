@@ -212,14 +212,16 @@ impl Baked {
             (side, side),
         )?;
         let baked = renderer::texture(renderer, "shadow", (side, side))?;
+        let (weights, reach) = weights([first[1], second[1]]);
         scene::pass(renderer, &shadow_shape::SHADER, &placed, None, &shape)?;
         scene::pass(
             renderer,
             &shadow_blur::SHADER,
             &shadow_blur::Params {
                 image: side as f32,
-                deviation: [first[1], second[1]],
                 axis: [1.0, 0.0],
+                weights,
+                reach,
             },
             Some(&shape),
             &across,
@@ -233,6 +235,8 @@ impl Baked {
             second,
             outline: look.outline as f32,
             tucked: (look.tucked * scale) as f32,
+            weights,
+            reach,
         };
         scene::pass(renderer, &shadow::SHADER, &composed, Some(&across), &baked)?;
         Ok(baked)
@@ -298,6 +302,45 @@ impl Baked {
         .map(|(source, dest)| Slice { source, dest })
         .collect()
     }
+}
+
+/// Each pixel's share of the Gaussian of each of two `deviations`, by how
+/// many pixels it is from the one blurred, as the bake's blurs take them:
+/// what of it lies between the pixel's edges, and none past three
+/// deviations. Two distances to each four, the even one first; and how far
+/// the wider reaches. Identical across pixels, so precomputed once here.
+fn weights<const N: usize>(deviations: [f32; 2]) -> ([[f32; 4]; N], f32) {
+    let most = 2 * N - 1;
+    let reaches = deviations.map(|deviation| (3.0 * deviation).ceil().min(most as f32) as usize);
+    let share = |layer: usize, away: usize| {
+        if away > reaches[layer] {
+            return 0.0;
+        }
+        let across = f64::from(deviations[layer]) * std::f64::consts::SQRT_2;
+        let away = away as f64;
+        (0.5 * (erfc(-(away + 0.5) / across) - erfc(-(away - 0.5) / across))) as f32
+    };
+    let mut weights = [[0.0; 4]; N];
+    for (pair, four) in weights.iter_mut().enumerate() {
+        let (even, odd) = (2 * pair, 2 * pair + 1);
+        *four = [share(0, even), share(1, even), share(0, odd), share(1, odd)];
+    }
+    (weights, reaches[0].max(reaches[1]) as f32)
+}
+
+fn erfc(x: f64) -> f64 {
+    let z = x.abs();
+    let t = 1.0 / (1.0 + 0.5 * z);
+    let polynomial = -1.265_512_23
+        + t * (1.000_023_68
+            + t * (0.374_091_96
+                + t * (0.096_784_18
+                    + t * (-0.186_288_06
+                        + t * (0.278_868_07
+                            + t * (-1.135_203_98
+                                + t * (1.488_515_87 + t * (-0.822_152_23 + t * 0.170_872_77))))))));
+    let value = t * (-z * z + polynomial).exp();
+    if x >= 0.0 { value } else { 2.0 - value }
 }
 
 fn rect<Kind>(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Kind> {
@@ -497,6 +540,33 @@ mod tests {
         let above = at(&shadow, middle, margin - 6);
         let below = at(&shadow, middle, side - margin + 5);
         assert!(below > above + 10, "below {below}, above {above}");
+    }
+
+    #[test]
+    fn a_cards_shadow_below_it_is_its_shape_blurred_by_a_gaussian() {
+        for scale in 1..=MOST_BAKED_SCALE {
+            let shadow = baked(CARD, scale);
+            let (side, margin) = (shadow.1, shadow.0.margin * scale);
+            let look = CARD.look();
+            let layer = &look.layers[0];
+            let deviation = layer.deviation * f64::from(scale);
+            let reach = (3.0 * deviation).ceil() + 0.5;
+            let below = |z: f64| 0.5 * erfc(-z / (deviation * std::f64::consts::SQRT_2));
+            // Its middle column is farther in from the sides than the blur
+            // reaches, and so is its top from the rows under it.
+            let across = below(reach) - below(-reach);
+            let bottom = f64::from(side - margin) + look.drop * f64::from(scale);
+            for y in side - margin..side {
+                let centre = f64::from(y) + 0.5;
+                let down = below((bottom - centre).max(-reach)) - below(-reach);
+                let expected = (255.0 * layer.alpha * across * down).round() as i32;
+                let seen = i32::from(at(&shadow, side / 2, y));
+                assert!(
+                    (seen - expected).abs() <= 1,
+                    "at {scale}, row {y}: {seen}, expected {expected}"
+                );
+            }
+        }
     }
 
     #[test]

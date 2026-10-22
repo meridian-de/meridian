@@ -10,6 +10,8 @@ use meridian_glsl::{Stage, Ty, Uniform};
 /// three deviations of the widest look, at the largest scale it is baked
 /// at.
 const MOST_REACH: i32 = 72;
+/// The blur's weights go four to a vec4, two layers at two distances.
+const WEIGHTS: i32 = MOST_REACH / 2 + 1;
 
 const PIECES: [(&str, &str); 9] = [
     ("//_SAMPLED_", "sampled.glsl"),
@@ -123,6 +125,7 @@ fn spliced(file: &str) -> String {
             source.replace(mark, &read(piece))
         })
         .replace("MOST_REACH_VALUE", &MOST_REACH.to_string())
+        .replace("WEIGHTS_VALUE", &WEIGHTS.to_string())
 }
 
 fn defining<'a>(defines: impl IntoIterator<Item = &'a str>) -> String {
