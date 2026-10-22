@@ -26,6 +26,7 @@ use crate::{
 };
 
 fn main() -> glib::ExitCode {
+    meridian_malloc::share_arenas();
     log();
     // Passwords are typed here, for polkit and for the keyring.
     meridian_keyring::sys::harden();

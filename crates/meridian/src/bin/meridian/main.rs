@@ -535,6 +535,7 @@ fn parse_size(text: &str) -> Result<Size<i32, Physical>, SizeError> {
 }
 
 fn main() -> ExitCode {
+    meridian_malloc::share_arenas();
     CompleteEnv::with_factory(Cli::command)
         .completer("meridian")
         .complete();

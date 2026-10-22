@@ -12,6 +12,7 @@ use meridian_keyring::{
 };
 
 fn main() -> ExitCode {
+    meridian_malloc::share_arenas();
     if let Some(socket) = std::env::var_os(askpass::VARIABLE) {
         let prompt = std::env::args().nth(1).unwrap_or_default();
         let kind = std::env::var("SSH_ASKPASS_PROMPT").unwrap_or_default();

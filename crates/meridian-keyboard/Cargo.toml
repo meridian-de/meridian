@@ -15,6 +15,7 @@ glib-unix.workspace = true
 meridian-control.workspace = true
 meridian-emoji.workspace = true
 meridian-i18n.workspace = true
+meridian-malloc.workspace = true
 meridian-toolkit.workspace = true
 meridian-typing.workspace = true
 meridian-watchdog.workspace = true

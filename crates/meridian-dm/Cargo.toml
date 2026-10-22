@@ -17,6 +17,7 @@ argon2 = { version = "0.6", default-features = false, features = ["alloc", "zero
 getrandom = "0.4"
 libc.workspace = true
 libpam-sys.workspace = true
+meridian-malloc.workspace = true
 meridian-motion.workspace = true
 serde.workspace = true
 serde_json.workspace = true

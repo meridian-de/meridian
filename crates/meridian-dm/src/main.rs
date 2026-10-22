@@ -93,6 +93,7 @@ enum ShowError {
 }
 
 fn main() -> ExitCode {
+    meridian_malloc::share_arenas();
     log();
     let arguments: Vec<String> = env::args().skip(1).collect();
     if arguments

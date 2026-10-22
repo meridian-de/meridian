@@ -39,6 +39,7 @@ const PERSON_AVATAR: f32 = 48.0;
 /// Runs the login screen until a session starts from it; failure when mdm
 /// cannot be reached or the compositor refuses the lock.
 fn main() -> glib::ExitCode {
+    meridian_malloc::share_arenas();
     log();
     meridian_i18n::init();
     let application = gio::Application::builder()

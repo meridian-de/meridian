@@ -2377,6 +2377,7 @@ dependencies = [
  "meridian-glsl",
  "meridian-icons",
  "meridian-kms",
+ "meridian-malloc",
  "meridian-motion",
  "meridian-style",
  "meridian-testing",
@@ -2465,6 +2466,7 @@ dependencies = [
  "hound",
  "lewton",
  "meridian-displays",
+ "meridian-malloc",
  "meridian-testing",
  "meridian-watchdog",
  "pipewire",
@@ -2494,6 +2496,7 @@ dependencies = [
  "getrandom",
  "libc",
  "libpam-sys",
+ "meridian-malloc",
  "meridian-motion",
  "serde",
  "serde_json",
@@ -2550,6 +2553,7 @@ dependencies = [
  "meridian-dm",
  "meridian-face",
  "meridian-i18n",
+ "meridian-malloc",
  "meridian-testing",
  "meridian-toolkit",
  "serde_json",
@@ -2584,6 +2588,7 @@ dependencies = [
  "meridian-control",
  "meridian-emoji",
  "meridian-i18n",
+ "meridian-malloc",
  "meridian-testing",
  "meridian-toolkit",
  "meridian-typing",
@@ -2614,6 +2619,7 @@ dependencies = [
  "hkdf",
  "hmac",
  "meridian-i18n",
+ "meridian-malloc",
  "meridian-testing",
  "meridian-watchdog",
  "rustix 1.1.5",
@@ -2665,6 +2671,7 @@ dependencies = [
  "meridian-dm",
  "meridian-face",
  "meridian-i18n",
+ "meridian-malloc",
  "meridian-media",
  "meridian-testing",
  "meridian-toolkit",
@@ -2677,6 +2684,13 @@ dependencies = [
  "wayland-protocols",
  "wayland-protocols-wlr",
  "zeroize",
+]
+
+[[package]]
+name = "meridian-malloc"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -2701,6 +2715,7 @@ dependencies = [
  "glib-unix",
  "meridian-i18n",
  "meridian-keyring",
+ "meridian-malloc",
  "meridian-testing",
  "meridian-toolkit",
  "meridian-watchdog",
@@ -2727,6 +2742,7 @@ dependencies = [
  "libc",
  "meridian-accent",
  "meridian-i18n",
+ "meridian-malloc",
  "meridian-testing",
  "meridian-toolkit",
  "meridian-watchdog",
@@ -2783,6 +2799,7 @@ dependencies = [
  "meridian-dm",
  "meridian-i18n",
  "meridian-icons",
+ "meridian-malloc",
  "meridian-tailscale",
  "meridian-testing",
  "meridian-text",
@@ -2818,6 +2835,7 @@ dependencies = [
  "meridian-emoji",
  "meridian-i18n",
  "meridian-icons",
+ "meridian-malloc",
  "meridian-media",
  "meridian-motion",
  "meridian-tailscale",

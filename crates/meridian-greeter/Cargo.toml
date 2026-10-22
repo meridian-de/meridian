@@ -14,6 +14,7 @@ glib.workspace = true
 meridian-dm = { path = "../meridian-dm" }
 meridian-face.workspace = true
 meridian-i18n.workspace = true
+meridian-malloc.workspace = true
 meridian-toolkit.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

@@ -45,6 +45,7 @@ meridian-glsl = { path = "crates/meridian-glsl" }
 meridian-i18n = { path = "crates/meridian-i18n" }
 meridian-icons = { path = "crates/meridian-icons" }
 meridian-kms = { path = "crates/meridian-kms" }
+meridian-malloc = { path = "crates/meridian-malloc" }
 meridian-media = { path = "crates/meridian-media" }
 meridian-motion = { path = "crates/meridian-motion" }
 meridian-style = { path = "crates/meridian-style" }

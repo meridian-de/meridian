@@ -21,6 +21,7 @@ use crate::{audio::Audio, brightness::Brightness};
 const NAME: &str = "org.meridian.Daemon";
 
 fn main() -> glib::ExitCode {
+    meridian_malloc::share_arenas();
     log();
     pipewire::init();
     let main_loop = glib::MainLoop::new(None, false);

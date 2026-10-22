@@ -35,6 +35,7 @@ meridian-displays.workspace = true
 meridian-dmem.workspace = true
 meridian-icons.workspace = true
 meridian-kms.workspace = true
+meridian-malloc.workspace = true
 meridian-motion.workspace = true
 meridian-style.workspace = true
 meridian-text.workspace = true

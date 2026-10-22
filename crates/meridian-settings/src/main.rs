@@ -51,6 +51,7 @@ use meridian_toolkit::{App, Display, Sender};
 use crate::window::{Message, Settings};
 
 fn main() -> glib::ExitCode {
+    meridian_malloc::share_arenas();
     log();
     meridian_i18n::init();
     let application = gio::Application::builder()

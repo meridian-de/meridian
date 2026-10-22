@@ -111,6 +111,7 @@ struct Started {
 }
 
 fn main() -> glib::ExitCode {
+    meridian_malloc::share_arenas();
     log();
     meridian_i18n::init();
     let application = gio::Application::builder()

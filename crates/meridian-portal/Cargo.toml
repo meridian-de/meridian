@@ -26,6 +26,7 @@ glib-unix.workspace = true
 libc.workspace = true
 meridian-accent = { workspace = true, features = ["gio"] }
 meridian-i18n.workspace = true
+meridian-malloc.workspace = true
 meridian-toolkit.workspace = true
 meridian-watchdog.workspace = true
 pipewire = { workspace = true, features = ["v1_2_0"] }

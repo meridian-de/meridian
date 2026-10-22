@@ -35,6 +35,7 @@ use std::{
 use crate::{portal::Portal, wayland::Wayland};
 
 fn main() -> glib::ExitCode {
+    meridian_malloc::share_arenas();
     log();
     meridian_i18n::init();
 

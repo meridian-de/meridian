@@ -10,6 +10,7 @@ mod layout;
 mod seat;
 
 fn main() -> glib::ExitCode {
+    meridian_malloc::share_arenas();
     log();
     meridian_i18n::init();
     let Some(seat) = seat::Seat::connect() else {
