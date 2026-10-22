@@ -113,6 +113,14 @@ impl Pending {
             .flatten()
     }
 
+    /// When the frame drawn for it was done, if it carries one and it is.
+    pub fn drawn(&self) -> Option<Instant> {
+        self.fences
+            .iter()
+            .find(|(name, _)| *name == "frame")
+            .and_then(|(_, fence)| vulkan::signalled_at(fence.as_fd()))
+    }
+
     /// The fences it waits on that have not signaled.
     pub fn unsignalled(&self) -> Vec<&'static str> {
         self.fences

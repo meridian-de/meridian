@@ -45,7 +45,7 @@ use self::{
     console::Console,
     lease::{Leases, Lendable},
     overlay::Overlay,
-    pacing::{deadline, lead, sequence_at, shown_at},
+    pacing::{Wake, deadline, lead, sequence_at, shown_at},
     picture::{Picture, drew},
     screen::{Drawing, Screen, ScreenHdr},
     session::{Change, Session},
@@ -101,6 +101,7 @@ pub struct Tty {
     sdr_white: f64,
     held: Option<Instant>,
     log: Option<FlipLog>,
+    wake: Wake,
     leases: Leases,
     failed: Sender<Failed>,
 }
@@ -203,6 +204,7 @@ impl Tty {
             sdr_white: SDR_WHITE,
             held: None,
             log,
+            wake: Wake::default(),
             leases: Leases::new(display, &path),
             failed,
         })
@@ -523,12 +525,14 @@ impl Tty {
 
     /// When the next frame is to be drawn: at the earliest deadline of the
     /// lit displays free to take one, else of those waiting to show one.
-    /// `draw` is the longest a frame took to draw lately, if one was drawn.
+    /// `draw` is the longest a frame took to draw lately, if one was drawn;
+    /// what the GPU is expected to wait after its rest is added to it.
     pub fn frame_due(&self, now: Instant, draw: Option<Duration>) -> Option<Instant> {
         if !self.session.is_active() {
             return None;
         }
         let lit = || self.screens.iter().filter(|screen| !screen.dark);
+        let wait = self.wake.expected(now);
         let due = |screen: &Screen| {
             let period = refresh_period(&screen.output).unwrap_or(FRAME);
             deadline(
@@ -536,7 +540,7 @@ impl Tty {
                 screen.refreshed,
                 screen.drawn_for,
                 period,
-                lead(draw, period),
+                lead(draw, wait, period),
                 screen.following(),
                 screen.queued,
             )
@@ -546,6 +550,11 @@ impl Tty {
             .map(due)
             .min()
             .or_else(|| lit().map(due).min())
+    }
+
+    /// What the GPU itself took over the frames it finished lately.
+    pub fn gpu_took(&mut self, took: Duration) {
+        self.wake.gpu_took(took);
     }
 
     /// When a display holding what changed for a game's next frame shows it
@@ -783,6 +792,9 @@ impl Tty {
                     )
                 })
             } {
+                if screen.submitted.is_some() {
+                    self.wake.handed();
+                }
                 screen.flip = Flip {
                     frame: now,
                     started,
@@ -1396,6 +1408,12 @@ impl State {
         {
             if tty.log.is_some() {
                 screen.flip.fenced = screen.pending.as_ref().and_then(screen::Pending::fenced);
+            }
+            if let (Some(submitted), Some(drawn)) = (
+                screen.flip.submitted,
+                screen.pending.as_ref().and_then(screen::Pending::drawn),
+            ) {
+                tty.wake.shown(submitted, drawn);
             }
             screen.shown();
             let now = Instant::now();

@@ -37,7 +37,7 @@ pub(super) fn deadline(
     refreshed: Instant,
     drawn: Option<Instant>,
     period: Duration,
-    lead: Duration,
+    lead: Lead,
     variable: bool,
     queued: bool,
 ) -> Instant {
@@ -50,11 +50,11 @@ pub(super) fn deadline(
         refresh += period;
     }
     refresh = refresh.max(next);
-    if refresh.saturating_duration_since(now) < lead / 2 {
+    if refresh.saturating_duration_since(now) < lead.least {
         refresh += period;
     }
     refresh
-        .checked_sub(lead)
+        .checked_sub(lead.ahead)
         .map_or(now, |deadline| deadline.max(now))
 }
 
@@ -65,14 +65,104 @@ pub(super) fn sequence_at(last: u64, refreshed: Instant, at: Instant, period: Du
     last + u64::try_from(periods).unwrap_or(u64::MAX).max(1)
 }
 
-pub(super) fn lead(draw: Option<Duration>, period: Duration) -> Duration {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Lead {
+    pub ahead: Duration,
+    pub least: Duration,
+}
+
+pub(super) fn lead(draw: Option<Duration>, wait: Duration, period: Duration) -> Lead {
     // Under a period, for the frame before to be shown by the time drawing
     // starts, with room for its flip to be heard; a quarter of a period at
     // the fastest refresh rates.
     let most = period.saturating_sub(FLIP_HEARD).max(period * 3 / 4);
-    draw.map_or(most, |draw| {
-        (draw * 3 / 2 + DRAW_MARGIN).max(LEAST_LEAD).min(most)
-    })
+    let ahead = |draw: Duration| (draw * 3 / 2 + DRAW_MARGIN).max(LEAST_LEAD).min(most);
+    match draw {
+        Some(draw) => {
+            let ahead_waiting = (ahead(draw) + wait).min(most);
+            Lead {
+                ahead: ahead_waiting,
+                least: (ahead(draw) / 2 + wait).min(ahead_waiting),
+            }
+        }
+        None => Lead {
+            ahead: most,
+            least: most / 2,
+        },
+    }
+}
+
+/// Rests told apart: under 1 ms, 1-2, 2-4 and on, doubling, the last for
+/// 256 ms and over.
+const RESTS: usize = 10;
+/// The waits kept for each, the longest of them expected.
+const KEPT: usize = 4;
+
+/// How long the GPU waits before it runs a frame handed to it, by how long
+/// it rested before: one that powered down wakes first (5.7 ms on the
+/// tablet's Adreno after 50 ms), and drawing has to start early enough for
+/// that too. Learned from the frames shown, each rest on its own, so that
+/// the rare frames after a rest are not forgotten among the many in a row.
+#[derive(Debug, Default)]
+pub(super) struct Wake {
+    rested_since: Option<Instant>,
+    busy: bool,
+    unpaired: Option<(Duration, Duration)>,
+    waits: [[Option<Duration>; KEPT]; RESTS],
+    next: [usize; RESTS],
+}
+
+impl Wake {
+    /// A frame was handed to the GPU.
+    pub fn handed(&mut self) {
+        self.busy = true;
+    }
+
+    /// A frame handed to the GPU at `submitted` was done at `fenced`.
+    pub fn shown(&mut self, submitted: Instant, fenced: Instant) {
+        self.unpaired = self.rested_since.map(|since| {
+            (
+                submitted.saturating_duration_since(since),
+                fenced.saturating_duration_since(submitted.max(since)),
+            )
+        });
+        self.rested_since = Some(self.rested_since.map_or(fenced, |since| since.max(fenced)));
+        self.busy = false;
+    }
+
+    /// What the GPU itself took over the frame last shown: the rest of its
+    /// time to the fence it waited.
+    pub fn gpu_took(&mut self, took: Duration) {
+        let Some((rest, handed)) = self.unpaired.take() else {
+            return;
+        };
+        let at = rested(rest);
+        self.waits[at][self.next[at]] = Some(handed.saturating_sub(took));
+        self.next[at] = (self.next[at] + 1) % KEPT;
+    }
+
+    /// How long a frame handed over now is expected to wait: the longest
+    /// lately after a rest as long, or the nearest shorter one known; with
+    /// a frame still on the GPU, as after the shortest rest known.
+    pub fn expected(&self, now: Instant) -> Duration {
+        let Some(since) = self.rested_since else {
+            return Duration::ZERO;
+        };
+        let longest = |at: usize| self.waits[at].iter().flatten().max().copied();
+        let found = if self.busy {
+            (0..RESTS).find_map(longest)
+        } else {
+            let at = rested(now.saturating_duration_since(since));
+            (0..=at).rev().find_map(longest)
+        };
+        found.unwrap_or_default()
+    }
+}
+
+fn rested(rest: Duration) -> usize {
+    let ms = rest.as_millis();
+    let at = u128::BITS - ms.leading_zeros();
+    usize::try_from(at).map_or(RESTS - 1, |at| at.min(RESTS - 1))
 }
 
 #[cfg(test)]
@@ -114,7 +204,10 @@ mod tests {
             refreshed,
             None,
             PERIOD,
-            2 * MS,
+            Lead {
+                ahead: 2 * MS,
+                least: 2 * MS / 2,
+            },
             false,
             false,
         );
@@ -125,7 +218,18 @@ mod tests {
     fn after_a_rest_the_deadline_is_on_the_grid() {
         let refreshed = Instant::now();
         let now = refreshed + PERIOD * 10 + MS;
-        let due = deadline(now, refreshed, None, PERIOD, 2 * MS, false, false);
+        let due = deadline(
+            now,
+            refreshed,
+            None,
+            PERIOD,
+            Lead {
+                ahead: 2 * MS,
+                least: 2 * MS / 2,
+            },
+            false,
+            false,
+        );
         assert_eq!(due + 2 * MS, refreshed + PERIOD * 11);
     }
 
@@ -134,7 +238,18 @@ mod tests {
         let refreshed = Instant::now();
         let now = refreshed + 5 * MS;
         assert_eq!(
-            deadline(now, refreshed, None, PERIOD, 3 * MS, false, false),
+            deadline(
+                now,
+                refreshed,
+                None,
+                PERIOD,
+                Lead {
+                    ahead: 3 * MS,
+                    least: 3 * MS / 2
+                },
+                false,
+                false
+            ),
             now
         );
     }
@@ -143,7 +258,18 @@ mod tests {
     fn with_under_half_the_lead_left_the_deadline_is_for_the_refresh_after() {
         let refreshed = Instant::now();
         let now = refreshed + 6 * MS;
-        let due = deadline(now, refreshed, None, PERIOD, 3 * MS, false, false);
+        let due = deadline(
+            now,
+            refreshed,
+            None,
+            PERIOD,
+            Lead {
+                ahead: 3 * MS,
+                least: 3 * MS / 2,
+            },
+            false,
+            false,
+        );
         assert_eq!(due + 3 * MS, refreshed + PERIOD * 2);
     }
 
@@ -151,7 +277,18 @@ mod tests {
     fn with_a_frame_waiting_the_deadline_is_for_the_refresh_after() {
         let refreshed = Instant::now();
         let now = refreshed + MS;
-        let due = deadline(now, refreshed, None, PERIOD, 2 * MS, false, true);
+        let due = deadline(
+            now,
+            refreshed,
+            None,
+            PERIOD,
+            Lead {
+                ahead: 2 * MS,
+                least: 2 * MS / 2,
+            },
+            false,
+            true,
+        );
         assert_eq!(due + 2 * MS, refreshed + PERIOD * 2);
     }
 
@@ -160,11 +297,35 @@ mod tests {
         let refreshed = Instant::now();
         let now = refreshed + MS;
         assert_eq!(
-            deadline(now, refreshed, None, PERIOD, 2 * MS, true, false),
+            deadline(
+                now,
+                refreshed,
+                None,
+                PERIOD,
+                Lead {
+                    ahead: 2 * MS,
+                    least: 2 * MS / 2
+                },
+                true,
+                false
+            ),
             now
         );
         // The loop sleeps until the frame waiting is shown.
-        assert!(deadline(now, refreshed, None, PERIOD, 2 * MS, true, true) > now);
+        assert!(
+            deadline(
+                now,
+                refreshed,
+                None,
+                PERIOD,
+                Lead {
+                    ahead: 2 * MS,
+                    least: MS
+                },
+                true,
+                true
+            ) > now
+        );
     }
 
     #[test]
@@ -173,7 +334,18 @@ mod tests {
         let drawn = Some(refreshed + PERIOD);
         // Drawn at the deadline, changing nothing, with the lead not over.
         let now = refreshed + 5 * MS;
-        let due = deadline(now, refreshed, drawn, PERIOD, 2 * MS, false, false);
+        let due = deadline(
+            now,
+            refreshed,
+            drawn,
+            PERIOD,
+            Lead {
+                ahead: 2 * MS,
+                least: 2 * MS / 2,
+            },
+            false,
+            false,
+        );
         assert_eq!(due + 2 * MS, refreshed + PERIOD * 2);
     }
 
@@ -182,29 +354,111 @@ mod tests {
         let refreshed = Instant::now();
         let drawn = refreshed + PERIOD * 3;
         let now = drawn + MS;
-        let due = deadline(now, refreshed, Some(drawn), PERIOD, 2 * MS, true, false);
+        let due = deadline(
+            now,
+            refreshed,
+            Some(drawn),
+            PERIOD,
+            Lead {
+                ahead: 2 * MS,
+                least: 2 * MS / 2,
+            },
+            true,
+            false,
+        );
         assert_eq!(due, drawn + PERIOD);
         let later = drawn + PERIOD * 2;
-        let due = deadline(later, refreshed, Some(drawn), PERIOD, 2 * MS, true, false);
+        let due = deadline(
+            later,
+            refreshed,
+            Some(drawn),
+            PERIOD,
+            Lead {
+                ahead: 2 * MS,
+                least: 2 * MS / 2,
+            },
+            true,
+            false,
+        );
         assert_eq!(due, later);
+    }
+
+    #[test]
+    fn a_frame_needing_more_than_is_left_is_drawn_for_the_refresh_after() {
+        let refreshed = Instant::now();
+        // Half the lead is left, but the frame needs more.
+        let now = refreshed + PERIOD.saturating_sub(4 * MS);
+        let due = deadline(
+            now,
+            refreshed,
+            None,
+            PERIOD,
+            Lead {
+                ahead: 6 * MS,
+                least: 5 * MS,
+            },
+            false,
+            false,
+        );
+        assert_eq!(due + 6 * MS, refreshed + PERIOD * 2);
+        let due = deadline(
+            now,
+            refreshed,
+            None,
+            PERIOD,
+            Lead {
+                ahead: 6 * MS,
+                least: 3 * MS,
+            },
+            false,
+            false,
+        );
+        assert_eq!(due, now, "what it needs is left");
+    }
+
+    #[test]
+    fn a_gpu_waking_up_takes_its_wait_from_the_lead_whole() {
+        let sixty = Duration::from_micros(16_667);
+        let warm = lead(Some(2 * MS), Duration::ZERO, sixty);
+        assert_eq!((warm.ahead, warm.least), (5 * MS, 5 * MS / 2));
+        let waking = lead(Some(2 * MS), 4 * MS, sixty);
+        assert_eq!(waking.ahead, 9 * MS);
+        assert_eq!(waking.least, 5 * MS / 2 + 4 * MS);
+        let after_a_rest = lead(None, 4 * MS, sixty);
+        assert_eq!(after_a_rest.ahead, sixty.saturating_sub(FLIP_HEARD));
     }
 
     #[test]
     fn the_lead_is_a_draw_and_a_half_and_a_margin_within_bounds() {
         let sixty = Duration::from_micros(16_667);
-        assert_eq!(lead(Some(Duration::ZERO), sixty), LEAST_LEAD);
-        assert_eq!(lead(Some(2 * MS), sixty), 5 * MS);
-        assert_eq!(lead(Some(10 * MS), sixty), sixty - FLIP_HEARD);
+        assert_eq!(
+            lead(Some(Duration::ZERO), Duration::ZERO, sixty).ahead,
+            LEAST_LEAD
+        );
+        assert_eq!(lead(Some(2 * MS), Duration::ZERO, sixty).ahead, 5 * MS);
+        assert_eq!(
+            lead(Some(10 * MS), Duration::ZERO, sixty).ahead,
+            sixty.saturating_sub(FLIP_HEARD)
+        );
         // At 144 Hz a frame drawn under load, the GPU's part with it, still
         // fits.
-        assert_eq!(lead(Some(2 * MS), PERIOD), 5 * MS);
-        assert_eq!(lead(Some(4 * MS), PERIOD), PERIOD - FLIP_HEARD);
+        assert_eq!(lead(Some(2 * MS), Duration::ZERO, PERIOD).ahead, 5 * MS);
+        assert_eq!(
+            lead(Some(4 * MS), Duration::ZERO, PERIOD).ahead,
+            PERIOD.saturating_sub(FLIP_HEARD)
+        );
         // Above 250 Hz three quarters of a period is less than the least
         // lead, and more than all but the time a flip is heard in.
         let fast = Duration::from_micros(2_778);
-        assert_eq!(lead(Some(Duration::ZERO), fast), fast * 3 / 4);
+        assert_eq!(
+            lead(Some(Duration::ZERO), Duration::ZERO, fast).ahead,
+            fast * 3 / 4
+        );
         // After a rest the most.
-        assert_eq!(lead(None, sixty), sixty - FLIP_HEARD);
+        assert_eq!(
+            lead(None, Duration::ZERO, sixty).ahead,
+            sixty.saturating_sub(FLIP_HEARD)
+        );
     }
 
     #[test]
@@ -228,5 +482,83 @@ mod tests {
             shown_at(refreshed + 2 * MS, refreshed, PERIOD, true),
             refreshed + PERIOD
         );
+    }
+
+    /// A frame handed over `rest` after the last, done `handed` later, of
+    /// which the GPU itself took 1 ms.
+    fn shown_after(wake: &mut Wake, at: &mut Instant, rest: Duration, handed: Duration) {
+        *at += rest;
+        wake.shown(*at, *at + handed);
+        wake.gpu_took(MS);
+        *at += handed;
+    }
+
+    #[test]
+    fn after_a_rest_the_gpu_is_expected_to_wait_as_it_did_after_one_before() {
+        let mut wake = Wake::default();
+        let mut at = Instant::now();
+        shown_after(&mut wake, &mut at, MS, 2 * MS);
+        for _ in 0..20 {
+            shown_after(&mut wake, &mut at, MS, 2 * MS);
+        }
+        shown_after(&mut wake, &mut at, 300 * MS, 7 * MS);
+        for _ in 0..100 {
+            shown_after(&mut wake, &mut at, MS, 2 * MS);
+        }
+        assert_eq!(
+            wake.expected(at + MS),
+            MS,
+            "busy, it waits what it did busy"
+        );
+        assert_eq!(
+            wake.expected(at + 300 * MS),
+            6 * MS,
+            "the wait after the last rest as long, not forgotten among frames in a row"
+        );
+        assert_eq!(
+            wake.expected(at + 2000 * MS),
+            6 * MS,
+            "longer rests are counted with the longest"
+        );
+    }
+
+    #[test]
+    fn with_a_frame_still_on_the_gpu_it_is_not_resting() {
+        let mut wake = Wake::default();
+        let mut at = Instant::now();
+        shown_after(&mut wake, &mut at, MS, 2 * MS);
+        shown_after(&mut wake, &mut at, MS, 2 * MS);
+        shown_after(&mut wake, &mut at, 300 * MS, 7 * MS);
+        wake.handed();
+        assert_eq!(wake.expected(at + 300 * MS), MS);
+    }
+
+    #[test]
+    fn a_frame_handed_over_behind_one_waking_up_does_not_learn_its_wait() {
+        let mut wake = Wake::default();
+        let mut at = Instant::now();
+        shown_after(&mut wake, &mut at, MS, 2 * MS);
+        // Handed over 300 ms after the last, this one waits 6 ms, and the
+        // next is handed over 2 ms into it.
+        let woken = at + 300 * MS;
+        wake.shown(woken, woken + 7 * MS);
+        wake.gpu_took(MS);
+        wake.shown(woken + 2 * MS, woken + 9 * MS);
+        wake.gpu_took(MS);
+        wake.handed();
+        assert_eq!(wake.expected(woken + 9 * MS), MS);
+    }
+
+    #[test]
+    fn a_rest_not_seen_yet_is_expected_to_wait_as_the_nearest_shorter_one() {
+        let mut wake = Wake::default();
+        let mut at = Instant::now();
+        assert_eq!(wake.expected(at), Duration::ZERO, "nothing shown yet");
+        // The first frame shown has no rest before it to be learned from.
+        shown_after(&mut wake, &mut at, MS, 2 * MS);
+        shown_after(&mut wake, &mut at, MS, 2 * MS);
+        shown_after(&mut wake, &mut at, 20 * MS, 3 * MS);
+        assert_eq!(wake.expected(at + 100 * MS), 2 * MS);
+        assert_eq!(wake.expected(at + 4 * MS), MS);
     }
 }

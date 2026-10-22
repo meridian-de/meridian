@@ -1134,6 +1134,7 @@ impl State {
         let gpu = renderer.take_gpu_time();
         let passes = renderer.take_gpu_passes();
         if let Some(gpu) = gpu.filter(|gpu| !gpu.is_zero()) {
+            self.backend.gpu_took(gpu);
             self.backend.log_event(
                 "gpu",
                 format_args!(

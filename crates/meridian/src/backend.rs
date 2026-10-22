@@ -251,6 +251,13 @@ impl Backend {
         }
     }
 
+    /// What the GPU itself took over the frames it finished lately.
+    pub fn gpu_took(&mut self, took: Duration) {
+        if let Self::Tty(tty) = self {
+            tty.gpu_took(took);
+        }
+    }
+
     /// The buffers a window covering an output is best handed over in, and
     /// those for every other surface, where they differ.
     pub fn dmabuf_feedback(&self, output: &Output) -> Option<(&Feedback, &Feedback)> {
