@@ -16,7 +16,7 @@ use std::{
 
 use crate::{
     animation::{Animated, Kind, Motion, Pose, Spring},
-    geometry::{Logical, Point, Rectangle},
+    geometry::{Logical, Point, Rectangle, Size},
     gestures::{Hold, rubber, snap},
     layers::usable_area,
     outputs::Output,
@@ -184,6 +184,7 @@ impl WorkspaceThumbnail {
 struct Place {
     id: WindowId,
     frame: Rectangle<i32, Logical>,
+    laid_from: Size<i32, Logical>,
     group: std::ops::Range<usize>,
     row: usize,
     workspace: WorkspaceId,
@@ -821,8 +822,16 @@ impl State {
                 .iter()
                 .zip(&overview.views)
                 .all(|((output, row), view)| {
-                    view.output == **output && view.ids == row.ids() && view.active == row.active()
-                });
+                    view.output == **output
+                        && view.area == output_area(output)
+                        && view.ids == row.ids()
+                        && view.active == row.active()
+                })
+            && overview.places.iter().all(|place| {
+                self.shell
+                    .window(place.id)
+                    .is_none_or(|window| window.frame().size == place.laid_from)
+            });
         if current {
             return;
         }
@@ -1567,6 +1576,7 @@ impl State {
             overview.places.push(Place {
                 id,
                 frame,
+                laid_from: window.frame().size,
                 group,
                 row,
                 workspace,

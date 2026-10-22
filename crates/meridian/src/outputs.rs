@@ -519,6 +519,7 @@ impl State {
         for output in self.shell.outputs.clone() {
             self.layers_changed(&output);
         }
+        self.overview_sync();
     }
 }
 

@@ -2,7 +2,7 @@
 //! on the session's own system bus tells it.
 
 use glib::prelude::*;
-use meridian_testing::{Service, Session, wait_until};
+use meridian_testing::{Service, Session, Window, wait_until};
 
 const SENSORS: &str = "net.hadess.SensorProxy";
 const SENSORS_PATH: &str = "/net/hadess/SensorProxy";
@@ -118,4 +118,62 @@ fn held_once_turned_the_display_stays_turned_and_follows_again_once_let_go() {
     wait_until("the display lying as the device is", || {
         size(&session) == (960, 640)
     });
+}
+
+#[test]
+fn the_overview_open_as_the_display_turns_is_laid_out_on_it_again() {
+    use meridian::control::{Request, Response, Switch};
+    let session = Session::builder().system_bus().start();
+    let sensors = sensors(&session);
+    let compositor = session.compositor();
+    let _windows = [
+        Window::open(compositor, "one"),
+        Window::open(compositor, "two"),
+    ];
+    wait_until("both windows", || compositor.windows().len() == 2);
+    compositor.request(Request::Overview(Some(Switch::On)));
+    turn(&sensors, "left-up");
+    wait_until("the display standing", || size(&session) == (640, 960));
+    wait_until(
+        "each window laid out on the display standing",
+        || match compositor.request(Request::Overview(None)) {
+            Response::Overview { places, .. } => {
+                places.len() == 2
+                    && places
+                        .iter()
+                        .all(|place| place.x >= 0 && place.x + place.width <= 640)
+            }
+            other => panic!("overview: {other:?}"),
+        },
+    );
+}
+
+#[test]
+fn a_window_in_the_overview_takes_the_shape_its_turned_display_gives_it() {
+    use meridian::control::{Request, Response, Switch};
+    let session = Session::builder().system_bus().start();
+    let sensors = sensors(&session);
+    let compositor = session.compositor();
+    let _window = Window::open(compositor, "one");
+    let id = compositor.wait_window("one").id;
+    compositor.maximize(id, true);
+    wait_until("the window lying wide", || {
+        let window = compositor.window(id);
+        window.maximized && window.width > window.height
+    });
+    compositor.request(Request::Overview(Some(Switch::On)));
+    turn(&sensors, "left-up");
+    wait_until("the window standing", || {
+        let window = compositor.window(id);
+        window.height > window.width
+    });
+    wait_until(
+        "its place in the overview standing too",
+        || match compositor.request(Request::Overview(None)) {
+            Response::Overview { places, .. } => {
+                places.len() == 1 && places[0].height > places[0].width
+            }
+            other => panic!("overview: {other:?}"),
+        },
+    );
 }

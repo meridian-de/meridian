@@ -225,6 +225,7 @@ impl State {
         }
         self.keep_resize_anchor(id);
         self.keep_opened(id);
+        self.overview_sync();
         let has_buffer = scene::is_mapped(root);
         match (was_mapped, has_buffer) {
             (false, true) => self.map(id),

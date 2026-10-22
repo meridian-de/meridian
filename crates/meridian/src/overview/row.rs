@@ -17,6 +17,9 @@ use super::layout::{CARD_GAP, CARD_RADIUS};
 #[derive(Debug)]
 pub(super) struct View {
     pub output: Output,
+    /// Where the output was as the row was laid out: turned, or given
+    /// another mode or scale, it is laid out again.
+    pub area: Rectangle<i32, Logical>,
     pub ids: Vec<WorkspaceId>,
     /// The workspace the output shows.
     pub active: WorkspaceId,
@@ -49,6 +52,7 @@ impl View {
     ) -> Self {
         let index = ids.iter().position(|&id| id == active).unwrap_or_default();
         Self {
+            area: output_area(&output),
             output,
             ids,
             active,
