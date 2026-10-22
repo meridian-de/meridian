@@ -27,6 +27,7 @@ use crate::{
     shell::output_area,
     state::{Leaving, Shell, State},
     window::Window,
+    xdg::popups_of,
 };
 
 pub use self::{
@@ -104,6 +105,13 @@ pub fn layer_geometry(layer: &LayerSurface) -> Option<Rectangle<i32, Logical>> {
     Some(Rectangle::new(placed.loc + offset, drawn))
 }
 
+/// Whether a surface on the top layer of an output has a menu open.
+pub fn top_menu_open(output: &Output) -> bool {
+    stacked(&map_of(output), Layer::Top)
+        .iter()
+        .any(|surface| !popups_of(surface.wl_surface()).is_empty())
+}
+
 /// Whether a surface has something to show.
 pub fn has_buffer(surface: &WlSurface) -> bool {
     scene::is_mapped(surface)
@@ -118,9 +126,10 @@ pub fn layer_location(output: &Output, layer: &LayerSurface) -> Option<Point<i32
 impl Shell {
     /// The layers shown over the windows on an output, topmost first: a
     /// fullscreen window in front covers all but the overlay, unless the
-    /// overview is over it.
+    /// overview is over it or a menu of the top layer is open, as the
+    /// Control Center pulled down over it, which brings the bar with it.
     pub fn layers_above(&self, output: &Output) -> &'static [Layer] {
-        if self.fullscreen_in_front(output) && self.overview.is_none()
+        if self.fullscreen_in_front(output) && self.overview.is_none() && !top_menu_open(output)
             || self.scratchpad_over(output)
         {
             &ABOVE[..1]
@@ -204,7 +213,9 @@ impl Shell {
     /// window in front, which covers the desktop, nor in the overview, which
     /// takes the desktop into its cards.
     pub fn desktop_shows(&self, output: &Output) -> bool {
-        self.overview.is_none() && self.layers_above(output).len() == ABOVE.len()
+        self.overview.is_none()
+            && !self.fullscreen_in_front(output)
+            && !self.scratchpad_over(output)
     }
 
     /// Whether the layer surfaces of `namespace` on `output` are out of

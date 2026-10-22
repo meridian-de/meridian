@@ -475,6 +475,7 @@ fn the_overview_over_a_fullscreen_window_shows_the_bar() {
             anchor: Anchor::Top | Anchor::Left | Anchor::Right,
             zone: 32,
             popup: true,
+            menu: true,
             ..Layered::default()
         },
     );
@@ -492,6 +493,41 @@ fn the_overview_over_a_fullscreen_window_shows_the_bar() {
         .wait_for("the bar's popup", |heard| *heard == Heard::PopupShown);
     session.click(480, 400);
     session.request(Request::Overview(Some(Switch::Off)));
+    session.settle();
+    assert!(!on_bar(), "the bar left over the fullscreen window");
+}
+
+#[test]
+fn the_bar_s_menu_over_a_fullscreen_window_brings_the_bar() {
+    const PANEL: [u8; 3] = [0x30, 0x60, 0xC0];
+    let session = Session::configured(|config| config.desktop.animations.enabled = false);
+    let panel = layer(
+        &session,
+        "panel",
+        32,
+        Layered {
+            anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+            zone: 32,
+            popup: true,
+            menu: true,
+            ..Layered::default()
+        },
+    );
+    let (_client, window) = window(&session, "game");
+    session.fullscreen(window, Switch::On);
+    session.settle();
+    let on_bar = || close_to(session.screenshot().pixel(480, 16), PANEL);
+    // Opened where the bar can be reached, then left open over the window.
+    session.request(Request::Overview(Some(Switch::On)));
+    session.settle();
+    session.click(18, 16);
+    panel
+        .heard()
+        .wait_for("the bar's popup", |heard| *heard == Heard::PopupShown);
+    session.request(Request::Overview(Some(Switch::Off)));
+    session.settle();
+    assert!(on_bar(), "the bar hidden under its own menu");
+    session.click(480, 400);
     session.settle();
     assert!(!on_bar(), "the bar left over the fullscreen window");
 }

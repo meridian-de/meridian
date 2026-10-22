@@ -38,7 +38,7 @@ use crate::{
     curtain::Curtain,
     geometry::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     glass::CardGlass,
-    layers::{BELOW, Layer, LayerSurface, layer_geometry, map_of, stacked},
+    layers::{BELOW, Layer, LayerSurface, layer_geometry, map_of, stacked, top_menu_open},
     lock::Locked,
     on_screen_keyboard,
     outputs::Output,
@@ -1474,8 +1474,10 @@ impl<'a> Painter<'a> {
     }
 
     fn layers(&mut self, output: &Output, layers: &[Layer], shell: &Shell) {
+        // Over a fullscreen window the top layer shows faded in with the
+        // overview, or whole while a menu of it is open.
+        let covered = shell.fullscreen_in_front(output) && !top_menu_open(output);
         let map = map_of(output);
-        let covered = shell.fullscreen_in_front(output);
         for &layer in layers {
             for surface in &stacked(&map, layer) {
                 let alpha = if covered && layer == Layer::Top {
