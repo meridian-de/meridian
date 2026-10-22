@@ -1,6 +1,8 @@
 //! Touchscreen gestures. A finger landing on the bottom edge is held back
 //! from what is under it until it is known whether it swipes up: up, it
-//! brings the dock out a few moments, the dock rising with it. Three
+//! brings the dock out a few moments, the dock rising with it. One down
+//! from the top edge opens the Control Center, or over a fullscreen window,
+//! which hides the bar, brings the bar in first, coming down with it. Three
 //! fingers or more are the touchpad's three-finger swipe and pinch: the
 //! overview up and down, the workspaces across, the window in use into
 //! fullscreen spread apart and out of it pinched. Anything else reaches what
@@ -13,11 +15,13 @@ use glib::prelude::*;
 use tracing::warn;
 
 use crate::{
+    bar_reveal::bar_height,
     control::Event,
     geometry::{Logical, Point, Rectangle},
     gestures::Gesture,
     layers::{Layer, layer_geometry, map_of, stacked},
     on_screen_keyboard,
+    outputs::Output,
     seat::events::InputTime,
     shell::output_area,
     state::State,
@@ -38,10 +42,21 @@ fn on_bottom(area: Rectangle<f64, Logical>, at: Point<f64, Logical>) -> bool {
     (0.0..BAND).contains(&(area.loc.y + area.size.h - at.y))
 }
 
+fn on_top(area: Rectangle<f64, Logical>, at: Point<f64, Logical>) -> bool {
+    (0.0..BAND).contains(&(at.y - area.loc.y))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Edge {
+    Bottom,
+    Top,
+}
+
 #[derive(Debug)]
 pub(crate) enum TouchGesture {
     Resting {
         finger: u32,
+        edge: Edge,
         start: Point<f64, Logical>,
         at: Point<f64, Logical>,
         down: Instant,
@@ -51,6 +66,15 @@ pub(crate) enum TouchGesture {
         finger: u32,
         start: Point<f64, Logical>,
         dock: bool,
+    },
+    Lowering {
+        finger: u32,
+        start: Point<f64, Logical>,
+        output: Output,
+        height: f64,
+    },
+    Spent {
+        finger: u32,
     },
     Fingers {
         middle: Point<f64, Logical>,
@@ -70,7 +94,10 @@ pub(crate) enum Doing {
 impl TouchGesture {
     fn holds(&self, id: u32, places: &HashMap<u32, Point<f64, Logical>>) -> bool {
         match self {
-            Self::Resting { finger, .. } | Self::Rising { finger, .. } => *finger == id,
+            Self::Resting { finger, .. }
+            | Self::Rising { finger, .. }
+            | Self::Lowering { finger, .. }
+            | Self::Spent { finger } => *finger == id,
             Self::Fingers { .. } => places.contains_key(&id),
         }
     }
@@ -130,7 +157,11 @@ impl State {
                 fingers.recount(&self.finger_places);
                 return true;
             }
-            Some(TouchGesture::Rising { .. }) => return true,
+            Some(
+                TouchGesture::Rising { .. }
+                | TouchGesture::Lowering { .. }
+                | TouchGesture::Spent { .. },
+            ) => return true,
             Some(TouchGesture::Resting { .. }) => self.release_resting(),
             None => {}
         }
@@ -139,12 +170,20 @@ impl State {
             self.touch_gesture = Some(TouchGesture::fingers(&self.finger_places));
             return true;
         }
-        if self.finger_places.len() > 1 || !self.bottom_swipes_at(at) {
+        if self.finger_places.len() > 1 {
             return false;
         }
+        let edge = if self.bottom_swipes_at(at) {
+            Edge::Bottom
+        } else if self.top_swipes_at(at) {
+            Edge::Top
+        } else {
+            return false;
+        };
         let down = Instant::now();
         self.touch_gesture = Some(TouchGesture::Resting {
             finger: id,
+            edge,
             start: at,
             at,
             down,
@@ -188,6 +227,14 @@ impl State {
                 .filter_map(layer_geometry)
                 .any(|area| area.to_f64().contains(within));
         !covered && !keys && on_bottom(output_area(&output).to_f64(), at)
+    }
+
+    fn top_swipes_at(&self, at: Point<f64, Logical>) -> bool {
+        if self.locked() || self.overview_active() {
+            return false;
+        }
+        self.output_at(at)
+            .is_some_and(|output| on_top(output_area(&output).to_f64(), at))
     }
 
     fn release_resting(&mut self) {
@@ -247,31 +294,67 @@ impl State {
             }
             Some(TouchGesture::Resting {
                 finger,
+                edge,
                 start,
                 at: last,
                 ..
             }) => {
                 *last = at;
-                let (finger, start) = (*finger, *start);
-                let (rise, along) = (start.y - at.y, at.x - start.x);
-                if rise >= DECIDING && rise > along.abs() {
-                    self.touch_gesture = Some(TouchGesture::Rising {
-                        finger,
-                        start,
-                        dock: false,
+                let (finger, edge, start) = (*finger, *edge, *start);
+                let along = at.x - start.x;
+                // How far it went away from its edge.
+                let went = match edge {
+                    Edge::Bottom => start.y - at.y,
+                    Edge::Top => at.y - start.y,
+                };
+                if went >= DECIDING && went > along.abs() {
+                    self.touch_gesture = Some(match edge {
+                        Edge::Bottom => TouchGesture::Rising {
+                            finger,
+                            start,
+                            dock: false,
+                        },
+                        Edge::Top => self.swiped_down(finger, start),
                     });
-                    self.dock_rises(start, at);
-                } else if along.abs() >= DECIDING || rise <= -DECIDING {
+                    self.edge_followed(start, at);
+                } else if along.abs() >= DECIDING || went <= -DECIDING {
                     self.release_resting();
                 }
             }
-            Some(TouchGesture::Rising { start, .. }) => {
+            Some(TouchGesture::Rising { start, .. } | TouchGesture::Lowering { start, .. }) => {
                 let start = *start;
-                self.dock_rises(start, at);
+                self.edge_followed(start, at);
             }
-            None => {}
+            Some(TouchGesture::Spent { .. }) | None => {}
         }
         true
+    }
+
+    fn swiped_down(&mut self, finger: u32, start: Point<f64, Logical>) -> TouchGesture {
+        if let Some(output) = self
+            .output_at(start)
+            .filter(|output| self.bar_covered(output))
+        {
+            let height = f64::from(bar_height(&output));
+            TouchGesture::Lowering {
+                finger,
+                start,
+                output,
+                height,
+            }
+        } else {
+            self.shell_actions.activate("control-center");
+            TouchGesture::Spent { finger }
+        }
+    }
+
+    fn edge_followed(&mut self, start: Point<f64, Logical>, at: Point<f64, Logical>) {
+        if let Some(TouchGesture::Lowering { output, height, .. }) = &self.touch_gesture {
+            let (output, down) = (output.clone(), (at.y - start.y) / height.max(1.0));
+            self.lower_bar(&output, down);
+        } else {
+            self.dock_rises(start, at);
+        }
     }
 
     fn dock_rises(&mut self, start: Point<f64, Logical>, at: Point<f64, Logical>) {
@@ -358,7 +441,8 @@ impl State {
             Some(TouchGesture::Rising { dock: false, .. }) => {
                 self.shell_actions.activate("reveal-dock");
             }
-            Some(TouchGesture::Rising { dock: true, .. }) | None => {}
+            Some(TouchGesture::Lowering { .. }) => self.let_go_of_bar(),
+            Some(TouchGesture::Rising { dock: true, .. } | TouchGesture::Spent { .. }) | None => {}
         }
         true
     }
@@ -378,6 +462,7 @@ impl State {
             Some(TouchGesture::Rising { dock: false, .. }) => {
                 self.shell_actions.activate("reveal-dock");
             }
+            Some(TouchGesture::Lowering { .. }) => self.let_go_of_bar(),
             _ => {}
         }
         true
@@ -395,6 +480,14 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finger_is_on_the_top_edge_within_its_band() {
+        let area = Rectangle::new((0.0, 100.0).into(), (800.0, 600.0).into());
+        assert!(on_top(area, (400.0, 105.0).into()));
+        assert!(!on_top(area, (400.0, 140.0).into()));
+        assert!(!on_top(area, (400.0, 95.0).into()));
+    }
 
     #[test]
     fn a_finger_is_on_the_bottom_edge_within_its_band() {

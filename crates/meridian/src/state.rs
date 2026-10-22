@@ -274,6 +274,8 @@ pub struct Shell {
     pub switcher: Option<Switcher>,
     pub switcher_leaving: Option<Switcher>,
     pub on_screen_keyboard: crate::on_screen_keyboard::OnScreenKeyboard,
+    /// The bar brought in over a fullscreen window, while it shows.
+    pub bar_reveal: Option<crate::bar_reveal::BarReveal>,
     pub text_loupe: crate::text_loupe::TextLoupe,
     /// The arrow a finger going back from a side draws.
     /// The outputs as they were before the look changed, fading away.
@@ -394,6 +396,7 @@ impl Shell {
                 .flatten()
                 .any(|layouts| layouts.animating(Instant::now()))
             || self.on_screen_keyboard.animating(Instant::now())
+            || self.bar_moving(Instant::now())
             || self.text_loupe.animating(Instant::now())
             || self.canvases_animating()
             || self.theme_fade.is_some()

@@ -5,6 +5,7 @@ mod alpha_modifier;
 mod animation;
 mod backend;
 mod background_effect;
+mod bar_reveal;
 mod bell;
 mod blackout;
 mod buffers;

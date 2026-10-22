@@ -126,12 +126,14 @@ pub fn layer_location(output: &Output, layer: &LayerSurface) -> Option<Point<i32
 impl Shell {
     /// The layers shown over the windows on an output, topmost first: a
     /// fullscreen window in front covers all but the overlay, unless the
-    /// overview is over it or a menu of the top layer is open, as the
-    /// Control Center pulled down over it, which brings the bar with it.
+    /// overview is over it, the bar is brought in over it, or a menu of the
+    /// top layer is open, as the Control Center, which brings the bar with
+    /// it.
     pub fn layers_above(&self, output: &Output) -> &'static [Layer] {
-        if self.fullscreen_in_front(output) && self.overview.is_none() && !top_menu_open(output)
-            || self.scratchpad_over(output)
-        {
+        let uncovered = self.overview.is_some()
+            || top_menu_open(output)
+            || self.bar_lowered(output, Instant::now()).is_some();
+        if self.fullscreen_in_front(output) && !uncovered || self.scratchpad_over(output) {
             &ABOVE[..1]
         } else {
             &ABOVE

@@ -11,9 +11,10 @@ use meridian::{
 use support::{
     Heard, Session, Solid, close_to,
     heard::{Pointing, Touching},
-    solid::Running,
+    solid::{Layered, Running},
     wait_until,
 };
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
 
 const WIDTH: i32 = 400;
 const HEIGHT: i32 = 300;
@@ -578,7 +579,7 @@ impl WithShell {
             .collect()
     }
 
-    fn risen(&self) -> Option<f64> {
+    fn last_told(&self, told: &str) -> Option<f64> {
         self.shell
             .calls_to("Activate")
             .iter()
@@ -587,7 +588,7 @@ impl WithShell {
                 let (action, parameters, _) =
                     call.parameters
                         .get::<(String, Vec<glib::Variant>, HashMap<String, glib::Variant>)>()?;
-                (action == "dock-risen").then(|| parameters.first()?.get::<f64>())?
+                (action == told).then(|| parameters.first()?.get::<f64>())?
             })
     }
 
@@ -606,7 +607,10 @@ fn a_short_finger_up_from_the_bottom_raises_the_dock_and_lets_it_out_once_lifted
     let probe = &with.probe;
     rise(probe, 60.0);
     wait_until(
-        || with.risen().is_some_and(|rise| (rise - 60.0).abs() < 1.0),
+        || {
+            with.last_told("dock-risen")
+                .is_some_and(|rise| (rise - 60.0).abs() < 1.0)
+        },
         "the dock risen with the finger",
     );
     assert!(
@@ -615,6 +619,81 @@ fn a_short_finger_up_from_the_bottom_raises_the_dock_and_lets_it_out_once_lifted
     );
     probe.up(1);
     with.wait_told("reveal-dock");
+}
+
+fn swipe_down(probe: &Probe) {
+    probe.down(1, (480.0, 2.0));
+    probe.slide(&HashMap::from([(1, (480.0, 2.0))]), (0.0, 150.0));
+    probe.up(1);
+}
+
+fn opened_control_center(with: &WithShell) -> bool {
+    with.told().iter().any(|told| told == "control-center")
+}
+
+#[test]
+fn a_finger_down_from_the_top_opens_the_control_center() {
+    let with = WithShell::start();
+    swipe_down(&with.probe);
+    with.wait_told("control-center");
+}
+
+const BAR: u32 = 0x202020;
+
+#[test]
+fn over_a_fullscreen_window_a_finger_from_the_top_brings_the_bar_in_first() {
+    let with = WithShell::start();
+    let session = &with.probe.session;
+    let _bar = session.open(Solid::new("bar", BAR).size(300, 32).layered(Layered {
+        anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+        zone: 32,
+        ..Layered::default()
+    }));
+    session.fullscreen(session.windows()[0].id, Switch::On);
+    let bar_shown = || {
+        session.settle();
+        let [_, red, green, blue] = BAR.to_be_bytes();
+        close_to(session.screenshot().pixel(480, 16), [red, green, blue])
+    };
+    wait_until(|| !bar_shown(), "the bar under the fullscreen window");
+    swipe_down(&with.probe);
+    wait_until(bar_shown, "the bar brought in");
+    assert!(
+        !opened_control_center(&with),
+        "the Control Center opened with the bar hidden"
+    );
+    swipe_down(&with.probe);
+    with.wait_told("control-center");
+    // Let alone, it goes back up.
+    wait_until(|| !bar_shown(), "the bar gone back up");
+}
+
+#[test]
+fn the_bar_brought_in_stays_while_its_menu_is_open() {
+    let probe = Probe::start();
+    let session = &probe.session;
+    let bar = session.open(Solid::new("bar", BAR).size(300, 32).layered(Layered {
+        anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+        zone: 32,
+        popup: true,
+        menu: true,
+        ..Layered::default()
+    }));
+    session.fullscreen(session.windows()[0].id, Switch::On);
+    let bar_shown = || {
+        session.settle();
+        let [_, red, green, blue] = BAR.to_be_bytes();
+        close_to(session.screenshot().pixel(480, 16), [red, green, blue])
+    };
+    swipe_down(&probe);
+    wait_until(bar_shown, "the bar brought in");
+    session.click(18, 16);
+    bar.heard()
+        .wait_for("the bar's menu", |heard| *heard == Heard::PopupShown);
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(bar_shown(), "the bar gone up from under its menu");
+    session.click(480, 400);
+    wait_until(|| !bar_shown(), "the bar gone back up after its menu");
 }
 
 #[test]

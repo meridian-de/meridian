@@ -193,6 +193,11 @@ impl State {
         }
         self.play_menus_closing(popup.wl_surface());
         self.menu_destroyed(popup);
+        // A bar brought in waits for its menu to close before it goes, which
+        // it has once the popup is gone from its parent.
+        if self.shell.bar_reveal.is_some() {
+            self.loop_handle.insert_idle(State::raise_bar);
+        }
     }
 
     pub(crate) fn dismiss_popup(&mut self, popup: &Popup) {

@@ -1475,17 +1475,27 @@ impl<'a> Painter<'a> {
 
     fn layers(&mut self, output: &Output, layers: &[Layer], shell: &Shell) {
         // Over a fullscreen window the top layer shows faded in with the
-        // overview, or whole while a menu of it is open.
+        // overview, as far down as the bar is brought in, or whole while a
+        // menu of it is open.
         let covered = shell.fullscreen_in_front(output) && !top_menu_open(output);
+        let lowered = shell.bar_lowered(output, self.now).filter(|_| covered);
         let map = map_of(output);
         for &layer in layers {
             for surface in &stacked(&map, layer) {
-                let alpha = if covered && layer == Layer::Top {
-                    shell.layer_uncovered(surface.namespace(), output, self.now)
-                } else {
-                    shell.layer_shown(surface.namespace(), output, self.now)
+                let namespace = surface.namespace();
+                let (alpha, raised) = match lowered {
+                    Some(down) if layer == Layer::Top => {
+                        let bottom = layer_geometry(surface)
+                            .map_or(0, |geometry| geometry.loc.y + geometry.size.h);
+                        let raised = ((1.0 - down) * f64::from(bottom)).round() as i32;
+                        (shell.layer_shown(namespace, output, self.now), raised)
+                    }
+                    _ if covered && layer == Layer::Top => {
+                        (shell.layer_uncovered(namespace, output, self.now), 0)
+                    }
+                    _ => (shell.layer_shown(namespace, output, self.now), 0),
                 };
-                self.layer_surface(surface, layer, alpha);
+                self.layer_surface(surface, layer, alpha, raised);
             }
         }
     }
@@ -1500,11 +1510,11 @@ impl<'a> Painter<'a> {
             .filter(|surface| on_screen_keyboard::over_lock(surface))
         {
             let alpha = shell.layer_shown(surface.namespace(), output, self.now);
-            self.layer_surface(surface, Layer::Overlay, alpha);
+            self.layer_surface(surface, Layer::Overlay, alpha, 0);
         }
     }
 
-    fn layer_surface(&mut self, surface: &LayerSurface, layer: Layer, alpha: f32) {
+    fn layer_surface(&mut self, surface: &LayerSurface, layer: Layer, alpha: f32, raised: i32) {
         let Some(geometry) = layer_geometry(surface).filter(|_| alpha > 0.0) else {
             return;
         };
@@ -1518,7 +1528,7 @@ impl<'a> Painter<'a> {
             ));
             return;
         }
-        let origin = geometry.loc;
+        let origin = geometry.loc - Point::from((0, raised));
         let scale = self.place.scale;
         let physical = |at: Point<i32, Logical>| at.to_physical_precise_round(scale).to_f64();
         if !BELOW.contains(&layer) {
