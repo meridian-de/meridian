@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-21 03:39+0300\n"
+"POT-Creation-Date: 2026-10-22 10:32+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -22,7 +22,7 @@ msgstr ""
 #: crates/meridian-settings/src/search.rs:26
 #: crates/meridian-settings/src/shortcuts.rs:190
 #: crates/meridian-settings/src/window.rs:297
-#: crates/meridian-shell/src/app_grid.rs:866
+#: crates/meridian-shell/src/app_grid.rs:902
 #: crates/meridian-shell/src/bar/applets.rs:168
 #: crates/meridian-shell/src/search.rs:136
 #: crates/meridian-shell/src/search_card.rs:680
@@ -274,7 +274,7 @@ msgstr ""
 
 #: crates/meridian-applets/src/settings.rs:142
 #: crates/meridian-settings/src/window.rs:180
-#: crates/meridian-shell/src/bar/control_center/network.rs:759
+#: crates/meridian-shell/src/bar/control_center/network.rs:788
 #: crates/meridian-shell/src/monitor.rs:63
 #: crates/meridian-shell/src/search.rs:40
 msgid "Network"
@@ -1029,7 +1029,7 @@ msgstr ""
 #: crates/meridian-settings/src/fonts.rs:208
 #: crates/meridian-settings/src/tailscale.rs:146
 #: crates/meridian-settings/src/wifi.rs:306
-#: crates/meridian-shell/src/bar/control_center/network.rs:811
+#: crates/meridian-shell/src/bar/control_center/network.rs:840
 msgid "None"
 msgstr ""
 
@@ -1688,7 +1688,7 @@ msgid "Connected · Battery {level}%"
 msgstr ""
 
 #: crates/meridian-settings/src/bluetooth.rs:433
-#: crates/meridian-shell/src/bar/control_center/network.rs:676
+#: crates/meridian-shell/src/bar/control_center/network.rs:705
 msgid "Not Connected"
 msgstr ""
 
@@ -1767,7 +1767,7 @@ msgstr ""
 #: crates/meridian-settings/src/notifications.rs:210
 #: crates/meridian-settings/src/proxy.rs:79
 #: crates/meridian-shell/src/bar/control_center/bluetooth.rs:205
-#: crates/meridian-shell/src/bar/control_center/network.rs:672
+#: crates/meridian-shell/src/bar/control_center/network.rs:701
 msgid "Off"
 msgstr ""
 
@@ -2536,7 +2536,7 @@ msgid "Device Default"
 msgstr ""
 
 #: crates/meridian-settings/src/mouse.rs:181
-#: crates/meridian-settings/src/power.rs:261
+#: crates/meridian-settings/src/power.rs:274
 #: crates/meridian-settings/src/window_rules.rs:783
 msgid "Never"
 msgstr ""
@@ -2571,7 +2571,7 @@ msgstr ""
 
 #: crates/meridian-settings/src/network.rs:79
 #: crates/meridian-shell/src/bar/control_center/network.rs:106
-#: crates/meridian-shell/src/bar/control_center/network.rs:716
+#: crates/meridian-shell/src/bar/control_center/network.rs:745
 msgid "Wired"
 msgstr ""
 
@@ -2619,7 +2619,7 @@ msgid "A WireGuard or OpenVPN configuration"
 msgstr ""
 
 #: crates/meridian-settings/src/network.rs:308
-#: crates/meridian-shell/src/bar/control_center/network.rs:777
+#: crates/meridian-shell/src/bar/control_center/network.rs:806
 msgid "VPN"
 msgstr ""
 
@@ -2628,7 +2628,7 @@ msgid "The VPN Was Not Imported"
 msgstr ""
 
 #: crates/meridian-settings/src/network.rs:493
-#: crates/meridian-shell/src/bar/control_center/network.rs:1025
+#: crates/meridian-shell/src/bar/control_center/network.rs:1101
 msgid "Bluetooth Tethering"
 msgstr ""
 
@@ -2893,16 +2893,28 @@ msgid "How long without input before the computer suspends"
 msgstr ""
 
 #: crates/meridian-settings/src/power.rs:224
-#: crates/meridian-settings/src/power.rs:243
+#: crates/meridian-settings/src/power.rs:244
 msgid "Hibernate"
 msgstr ""
 
-#: crates/meridian-settings/src/power.rs:240
-msgid "Power Button"
+#: crates/meridian-settings/src/power.rs:226
+msgid "Turn Off the Screen"
 msgstr ""
 
 #: crates/meridian-settings/src/power.rs:241
+msgid "Power Button"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:242
 msgid "What pressing it does"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:253
+msgid "Lock the Screen"
+msgstr ""
+
+#: crates/meridian-settings/src/power.rs:254
+msgid "As the power button turns it off"
 msgstr ""
 
 #: crates/meridian-settings/src/privacy.rs:33
@@ -3576,7 +3588,7 @@ msgid "{device} (Offline)"
 msgstr ""
 
 #: crates/meridian-settings/src/tailscale.rs:162
-#: crates/meridian-shell/src/bar/control_center/network.rs:810
+#: crates/meridian-shell/src/bar/control_center/network.rs:839
 msgid "Exit Node"
 msgstr ""
 
@@ -3671,9 +3683,9 @@ msgstr ""
 #: crates/meridian-settings/src/wifi.rs:182
 #: crates/meridian-settings/src/window.rs:174
 #: crates/meridian-shell/src/bar/control_center/controls.rs:145
-#: crates/meridian-shell/src/bar/control_center/network.rs:696
-#: crates/meridian-shell/src/bar/control_center/network.rs:740
-#: crates/meridian-shell/src/bar/control_center/network.rs:744
+#: crates/meridian-shell/src/bar/control_center/network.rs:725
+#: crates/meridian-shell/src/bar/control_center/network.rs:769
+#: crates/meridian-shell/src/bar/control_center/network.rs:773
 #: crates/meridian-shell/src/search.rs:34
 msgid "Wi-Fi"
 msgstr ""
@@ -3712,12 +3724,12 @@ msgid "Join"
 msgstr ""
 
 #: crates/meridian-settings/src/wifi.rs:434
-#: crates/meridian-shell/src/bar/control_center/network.rs:645
+#: crates/meridian-shell/src/bar/control_center/network.rs:674
 msgid "Wi-Fi Password"
 msgstr ""
 
 #: crates/meridian-settings/src/wifi.rs:436
-#: crates/meridian-shell/src/bar/control_center/network.rs:647
+#: crates/meridian-shell/src/bar/control_center/network.rs:676
 #, rust-format
 msgid "“{network}” needs a password to join."
 msgstr ""
@@ -4208,11 +4220,11 @@ msgstr ""
 msgid "Not Playing"
 msgstr ""
 
-#: crates/meridian-shell/src/bar/control_center/network.rs:650
+#: crates/meridian-shell/src/bar/control_center/network.rs:679
 msgid "_Join"
 msgstr ""
 
-#: crates/meridian-shell/src/bar/control_center/network.rs:716
+#: crates/meridian-shell/src/bar/control_center/network.rs:745
 msgid "Mobile"
 msgstr ""
 
@@ -5175,32 +5187,42 @@ msgid ""
 "battery; 0 never. Windows that keep the session awake hold it off."
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:207
+#: data/org.meridian.behaviour.gschema.xml:208
 msgid "What the power button does"
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:208
+#: data/org.meridian.behaviour.gschema.xml:209
 msgid ""
-"Powers the computer off, suspends it, or hibernates it where the system can. "
-"While the shell runs it takes the button over from logind, whose own setting "
-"applies otherwise."
-msgstr ""
-
-#: data/org.meridian.behaviour.gschema.xml:212
-msgid "Lock when switching away"
+"Powers the computer off, suspends it, hibernates it where the system can, or "
+"turns the displays off and, pressed again, on. While the shell runs it takes "
+"the button over from logind, whose own setting applies otherwise."
 msgstr ""
 
 #: data/org.meridian.behaviour.gschema.xml:213
+msgid "Lock as the power button turns the screen off"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:214
+msgid ""
+"Where the power button turns the displays off, the screen locks too, so that "
+"turning them on again asks for the password."
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:218
+msgid "Lock when switching away"
+msgstr ""
+
+#: data/org.meridian.behaviour.gschema.xml:219
 msgid ""
 "The screen locks as the login screen or another virtual terminal is switched "
 "to, so that switching back asks for the password."
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:217
+#: data/org.meridian.behaviour.gschema.xml:223
 msgid "Clipboard history"
 msgstr ""
 
-#: data/org.meridian.behaviour.gschema.xml:218
+#: data/org.meridian.behaviour.gschema.xml:224
 msgid ""
 "The shell keeps the text copied since login, in memory only, to be put back "
 "on the clipboard from its history. Turned off, it reads nothing copied and "

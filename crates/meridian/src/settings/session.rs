@@ -127,7 +127,7 @@ struct Store {
     behaviour: Option<gio::Settings>,
 }
 
-const BEHAVIOUR_KEYS: [&str; 22] = [
+const BEHAVIOUR_KEYS: [&str; 24] = [
     "resize-with-right-button",
     "edge-tiling",
     "cascade-windows",
@@ -150,6 +150,8 @@ const BEHAVIOUR_KEYS: [&str; 22] = [
     "on-screen-keyboard-pinned",
     "pointer-hides-while-typing",
     "pointer-hides-when-still",
+    "power-button",
+    "power-button-locks",
 ];
 
 impl Store {
@@ -414,6 +416,9 @@ impl Store {
                 behaviour.boolean("overview-shows-desktop-icons");
             desktop.behaviour.num_lock_at_start = behaviour.boolean("num-lock-at-start");
             desktop.behaviour.rotation_locked = behaviour.boolean("rotation-locked");
+            desktop.behaviour.power_button_darkens =
+                behaviour.string("power-button") == "screen-off";
+            desktop.behaviour.power_button_locks = behaviour.boolean("power-button-locks");
             desktop.behaviour.on_screen_keyboard_opens =
                 behaviour.boolean("on-screen-keyboard-opens");
             desktop.behaviour.on_screen_keyboard_pinned =

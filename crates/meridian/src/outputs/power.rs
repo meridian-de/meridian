@@ -55,6 +55,13 @@ impl State {
         }
     }
 
+    pub(crate) fn darken_outputs(&mut self) {
+        for output in self.shell.outputs.clone() {
+            self.set_lit(&output, false);
+        }
+        self.queue_frame();
+    }
+
     pub(crate) fn power_gone(&mut self, output: &Output) {
         self.power.controls.retain(|(control, controlled)| {
             let gone = controlled == output;

@@ -138,6 +138,9 @@ pub struct State {
     pub sets_depth: bool,
     /// Keys whose press a shortcut took, so their release is kept too.
     pub taken_keys: HashSet<Keycode>,
+    /// The power button pressed while the displays were lit: its release
+    /// turns them dark.
+    pub darken_at_release: Option<Keycode>,
     pub super_tap: SuperTap,
     pub shell_actions: ShellActions,
     pub control: Option<ControlSocket>,
@@ -693,6 +696,7 @@ impl State {
             shortcuts: config.shortcuts,
             sets_depth: config.sets_depth,
             taken_keys: HashSet::new(),
+            darken_at_release: None,
             super_tap: SuperTap::Up,
             shell_actions: ShellActions::new(&config.environment),
             control: None,

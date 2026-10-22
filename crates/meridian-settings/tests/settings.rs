@@ -3140,6 +3140,7 @@ mod power {
   <method name="CanHibernate"><arg type="s" direction="out"/></method>
 </interface></node>"#;
     const POWER_BUTTON: i32 = 348;
+    const LOCKS: i32 = 403;
 
     fn with_logind(can: &'static str, services: &mut Vec<Service>) -> Settings {
         let settings =
@@ -3162,15 +3163,26 @@ mod power {
         let mut services = Vec::new();
         let settings = with_logind("yes", &mut services);
         assert_eq!(settings.get(BEHAVIOUR, "power-button"), "'power-off'");
-        settings.pick(POWER_BUTTON, &["End"]);
+        settings.pick(POWER_BUTTON, &["End", "Up"]);
         settings.wait_value(BEHAVIOUR, "power-button", "'hibernate'");
+    }
+
+    #[test]
+    fn the_power_button_can_turn_the_screen_off_and_lock_it() {
+        let mut services = Vec::new();
+        let settings = with_logind("yes", &mut services);
+        settings.pick(POWER_BUTTON, &["End"]);
+        settings.wait_value(BEHAVIOUR, "power-button", "'screen-off'");
+        assert_eq!(settings.get(BEHAVIOUR, "power-button-locks"), "true");
+        settings.click(ROW_X, LOCKS);
+        settings.wait_value(BEHAVIOUR, "power-button-locks", "false");
     }
 
     #[test]
     fn the_power_button_suspends_where_the_system_cannot_hibernate() {
         let mut services = Vec::new();
         let settings = with_logind("na", &mut services);
-        settings.pick(POWER_BUTTON, &["End"]);
+        settings.pick(POWER_BUTTON, &["End", "Up"]);
         settings.wait_value(BEHAVIOUR, "power-button", "'suspend'");
     }
 }

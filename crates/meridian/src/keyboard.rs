@@ -81,6 +81,7 @@ impl State {
         time: InputTime,
         origin: KeyOrigin,
     ) {
+        let dark = !self.shell.unlit.is_empty();
         self.seat_used();
         if let Some(repeat) = self.shell_actions.repeat.take() {
             self.loop_handle.remove(repeat);
@@ -118,6 +119,12 @@ impl State {
         match taken {
             Some(Taken::Quit) => self.stop(),
             Some(Taken::SwitchVt(vt)) => self.backend.change_vt(vt),
+            Some(Taken::Shortcut(Action::Shell(ShellAction::PowerButton), _))
+                if self.shell.desktop.behaviour.power_button_darkens =>
+            {
+                // A press while dark lights them, as any input does.
+                self.darken_at_release = (!dark).then_some(code);
+            }
             Some(Taken::Shortcut(action, held)) => {
                 if let Action::Shell(action) = action
                     && action.repeats()
@@ -135,7 +142,15 @@ impl State {
             Some(Taken::Switcher(keysym)) => self.switcher_key(keysym),
             Some(Taken::Captured) => self.capture_key(code.raw() - 8, true, time),
             Some(Taken::GiveInputBack) => self.give_input_back(None),
-            Some(Taken::Release) => self.capture_key(code.raw() - 8, false, time),
+            Some(Taken::Release) => {
+                if self.darken_at_release.take_if(|key| *key == code).is_some() {
+                    if self.shell.desktop.behaviour.power_button_locks && !self.locked() {
+                        self.run_action(Action::LockScreen, Modifiers::default());
+                    }
+                    self.darken_outputs();
+                }
+                self.capture_key(code.raw() - 8, false, time);
+            }
             None => {}
         }
         self.switcher_modifiers(&self.seat.keyboard.modifier_state());

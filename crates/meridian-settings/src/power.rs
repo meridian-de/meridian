@@ -221,6 +221,7 @@ impl Page for Power {
                 if hibernates {
                     actions.push(Choice::new("hibernate", gettext("Hibernate")));
                 }
+                actions.push(Choice::new("screen-off", gettext("Turn Off the Screen")));
                 groups.push(
                     preferences_group(
                         "",
@@ -239,7 +240,19 @@ impl Page for Power {
                                 gettext("What pressing it does"),
                                 actions,
                                 Some(|_| gettext("Hibernate")),
-                            )],
+                            )]
+                            .into_iter()
+                            .chain(
+                                (behaviour.string("power-button") == "screen-off").then(|| {
+                                    switch(
+                                        style,
+                                        behaviour,
+                                        "power-button-locks",
+                                        gettext("Lock the Screen"),
+                                        gettext("As the power button turns it off"),
+                                    )
+                                }),
+                            ),
                         )],
                     )
                     .key("button"),
