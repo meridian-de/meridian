@@ -681,15 +681,16 @@ impl Row {
     }
 
     /// Goes over the app grid while it is open, shown whether or not it
-    /// hides otherwise, for the apps to be started from and dragged onto.
+    /// hides otherwise, for the apps to be started from and dragged onto,
+    /// and goes as it closes.
     fn show_over_app_grid(&mut self, shown: bool) {
         if std::mem::replace(&mut self.over_app_grid, shown) == shown {
             return;
         }
         if shown {
             self.reveal(true);
-        } else if self.visibility != Visibility::Always {
-            self.keep_clear();
+        } else {
+            self.hide_now();
         }
     }
 
@@ -780,8 +781,8 @@ impl Row {
         self.in_overview = open;
         if open {
             self.reveal(true);
-        } else if self.visibility != Visibility::Always {
-            self.keep_clear();
+        } else {
+            self.hide_now();
         }
     }
 

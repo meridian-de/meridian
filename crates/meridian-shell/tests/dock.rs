@@ -913,6 +913,31 @@ fn a_hidden_dock_comes_out_for_the_overview() {
 }
 
 #[test]
+fn a_dock_out_of_a_maximized_window_s_way_goes_with_the_overview() {
+    let dock = Dock::start();
+    let compositor = dock.session.compositor();
+    let (_alpha, window) = dock.open(ALPHA);
+    compositor.maximize(window.id, true);
+    dock.gsettings("org.meridian.dock", "visibility", "dodge");
+    dock.move_pointer(dock.width / 2, dock.height / 2);
+    let hidden = || dock.icon_of(window.id).y >= dock.height;
+    wait_until("the dock to hide", hidden);
+
+    compositor.tap("Super_L");
+    wait_until("the dock to come out", || !hidden());
+    compositor.tap("Super_L");
+    let closed = Instant::now();
+    wait_until("the dock to hide again", hidden);
+    // As the overview goes, not after the dock's delay for windows moving
+    // over it.
+    assert!(
+        closed.elapsed() < Duration::from_millis(300),
+        "the dock stayed out {:?} after the overview closed",
+        closed.elapsed()
+    );
+}
+
+#[test]
 fn a_hidden_dock_rises_with_a_finger_up_from_the_bottom() {
     let dock = Dock::start();
     let compositor = dock.session.compositor();
