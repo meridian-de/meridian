@@ -2997,11 +2997,32 @@ mod power {
     const BATTERY_PATH: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
     const BATTERY_XML: &str = r#"<node><interface name="org.freedesktop.UPower.Device">
   <property name="IsPresent" type="b" access="read"/>
+  <property name="Percentage" type="d" access="read"/>
+  <property name="State" type="u" access="read"/>
+  <property name="TimeToEmpty" type="x" access="read"/>
+  <property name="TimeToFull" type="x" access="read"/>
+</interface></node>"#;
+    const UPOWER_PATH: &str = "/org/freedesktop/UPower";
+    const UPOWER_XML: &str = r#"<node><interface name="org.freedesktop.UPower">
+  <method name="EnumerateDevices"><arg type="ao" direction="out"/></method>
+</interface></node>"#;
+    const CELL_PATH: &str = "/org/freedesktop/UPower/devices/battery_BAT0";
+    const CELL_XML: &str = r#"<node><interface name="org.freedesktop.UPower.Device">
+  <method name="EnableChargeThreshold"><arg type="b" direction="in"/></method>
+  <property name="Type" type="u" access="read"/>
+  <property name="PowerSupply" type="b" access="read"/>
+  <property name="Capacity" type="d" access="read"/>
+  <property name="ChargeCycles" type="i" access="read"/>
+  <property name="ChargeThresholdSupported" type="b" access="read"/>
+  <property name="ChargeThresholdEnabled" type="b" access="read"/>
+  <property name="ChargeStartThreshold" type="u" access="read"/>
+  <property name="ChargeEndThreshold" type="u" access="read"/>
 </interface></node>"#;
 
     fn with_services(services: &mut Vec<Service>) -> Settings {
-        let settings =
-            Settings::prepared(Session::builder().size(1600, 900).system_bus(), |session| {
+        let settings = Settings::prepared(
+            Session::builder().size(1600, 1400).system_bus(),
+            |session| {
                 let bus = session.system_bus().address();
                 let profiles = ["power-saver", "balanced", "performance"]
                     .iter()
@@ -3024,12 +3045,47 @@ mod power {
                         .properties(
                             BATTERY_PATH,
                             BATTERY_XML,
-                            &[("IsPresent", true.to_variant())],
+                            &[
+                                ("IsPresent", true.to_variant()),
+                                ("Percentage", 77.0.to_variant()),
+                                // Discharging, three hours and twenty
+                                // minutes left.
+                                ("State", 2u32.to_variant()),
+                                ("TimeToEmpty", 12_000i64.to_variant()),
+                                ("TimeToFull", 0i64.to_variant()),
+                            ],
+                        )
+                        .object(UPOWER_PATH, UPOWER_XML, |_| {
+                            let paths = vec![
+                                glib::variant::ObjectPath::try_from(CELL_PATH).expect("a path"),
+                            ];
+                            Ok(Some((paths,).to_variant()))
+                        })
+                        .object_with_properties(
+                            CELL_PATH,
+                            CELL_XML,
+                            &[
+                                ("Type", 2u32.to_variant()),
+                                ("PowerSupply", true.to_variant()),
+                                ("Capacity", 96.0.to_variant()),
+                                ("ChargeCycles", 145i32.to_variant()),
+                                ("ChargeThresholdSupported", true.to_variant()),
+                                ("ChargeThresholdEnabled", false.to_variant()),
+                                ("ChargeStartThreshold", 75u32.to_variant()),
+                                ("ChargeEndThreshold", 80u32.to_variant()),
+                            ],
+                            |call, properties| {
+                                if let Some((on,)) = call.parameters.get::<(bool,)>() {
+                                    properties.set("ChargeThresholdEnabled", on.to_variant());
+                                }
+                                Ok(None)
+                            },
                         )
                         .start(bus),
                 );
-            })
-            .tall(900);
+            },
+        )
+        .tall(1400);
         settings.open(Page::Power);
         settings
     }
@@ -3037,8 +3093,13 @@ mod power {
     const PERFORMANCE: i32 = 136;
     const BALANCED: i32 = 191;
     const POWER_SAVER: i32 = 246;
-    const BATTERY_PERCENTAGE: i32 = 364;
-    const SUSPEND_ON_BATTERY: i32 = 616;
+    const LIMIT_CHARGING: i32 = 522;
+    const BATTERY_PERCENTAGE: i32 = 577;
+    const PERCENTAGE_PLACE: i32 = 632;
+    const LOW_AT: i32 = 708;
+    const POWER_SAVER_WHEN_LOW: i32 = 764;
+    const CRITICAL_AT: i32 = 818;
+    const SUSPEND_ON_BATTERY: i32 = 1068;
     const CHECK_X: i32 = 342;
     const CHECKED: [u8; 3] = [0x35, 0x84, 0xE4];
 
@@ -3072,7 +3133,7 @@ mod power {
     }
 
     #[test]
-    fn the_battery_percentage_in_the_top_bar() {
+    fn the_battery_percentage_in_the_top_bar_inside_the_battery() {
         let mut services = Vec::new();
         let settings = with_services(&mut services);
         settings.click(SWITCH_X, BATTERY_PERCENTAGE);
@@ -3081,6 +3142,38 @@ mod power {
             "show-battery-percentage",
             "true",
         );
+        settings.pick(PERCENTAGE_PLACE, &["End"]);
+        settings.wait_value("org.meridian.panel", "battery-percentage-place", "'inside'");
+    }
+
+    #[test]
+    fn the_limit_to_the_battery_s_charge() {
+        let mut services = Vec::new();
+        let settings = with_services(&mut services);
+        let enabled = || {
+            services[1]
+                .properties(CELL_PATH)
+                .get("ChargeThresholdEnabled")
+                .and_then(|on| on.get::<bool>())
+        };
+        assert_eq!(enabled(), Some(false));
+        settings.click(SWITCH_X, LIMIT_CHARGING);
+        wait_until("the limit on", || enabled() == Some(true));
+        settings.click(SWITCH_X, LIMIT_CHARGING);
+        wait_until("the limit off", || enabled() == Some(false));
+    }
+
+    #[test]
+    fn the_battery_s_low_and_critical_levels() {
+        let mut services = Vec::new();
+        let settings = with_services(&mut services);
+        assert_eq!(settings.get(BEHAVIOUR, "low-battery-level"), "uint32 20");
+        settings.pick(LOW_AT, &["Home"]);
+        settings.wait_value(BEHAVIOUR, "low-battery-level", "uint32 10");
+        settings.click(SWITCH_X, POWER_SAVER_WHEN_LOW);
+        settings.wait_value(BEHAVIOUR, "low-battery-power-saver", "false");
+        settings.pick(CRITICAL_AT, &["End"]);
+        settings.wait_value(BEHAVIOUR, "critical-battery-level", "uint32 10");
     }
 
     #[test]
