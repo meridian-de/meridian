@@ -234,17 +234,17 @@ const SECTIONS: [(&str, &[Entry]); 5] = [
                 "preferences-desktop-font-symbolic",
                 Some(fonts::page),
             ),
+        ],
+    ),
+    (
+        gettext_noop("Desktop"),
+        &[
             entry(
                 "panel",
                 gettext_noop("Panel"),
                 "go-top-symbolic",
                 Some(panel::page),
             ),
-        ],
-    ),
-    (
-        gettext_noop("Desktop"),
-        &[
             entry(
                 "control-center",
                 gettext_noop("Control Center"),
