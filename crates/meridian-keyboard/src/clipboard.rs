@@ -118,12 +118,13 @@ impl ClipboardPage {
         .radius(KEY_RADIUS)
         .control(style, true)
         .on_press(Message::ClearClipboard);
-        // Its ends as wide as the keys they are.
+        // Its ends as wide as the keys they are, of the 40 the letters are
+        // laid out in.
         let bar = grid([
-            first.cell(0, 0, 3, 1),
-            clear.cell(3, 0, 6, 1),
-            empty().cell(9, 0, 14, 1),
-            last.cell(23, 0, 3, 1),
+            first.cell(0, 0, 6, 1),
+            clear.cell(6, 0, 9, 1),
+            empty().cell(15, 0, 19, 1),
+            last.cell(34, 0, 6, 1),
         ])
         .grid_homogeneous(true, true)
         .least(0.0, row_height);

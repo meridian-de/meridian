@@ -38,7 +38,7 @@ const HANDLE: f32 = 20.0;
 const FLOATING_WIDTH: i32 = 380;
 const FLOATING_ROW: i32 = 44;
 const FLOATING_ABOVE: i32 = 96;
-const FLOATING_NARROWEST: i32 = 240;
+const NARROWEST: i32 = TOOLBAR_WIDTH as i32;
 const ROW_LOWEST: i32 = 32;
 const ROW_TALLEST: i32 = 72;
 const HEIGHT_LEAST: f64 = 0.7;
@@ -148,11 +148,11 @@ impl Keys {
 
     pub(super) fn floating_now(&self, display: &Output) -> (i32, i32, i32, i32) {
         let floating = self.floating;
-        let widest = (display.width - 2 * CARD_RADIUS as i32).max(FLOATING_NARROWEST);
+        let widest = (display.width - 2 * CARD_RADIUS as i32).max(NARROWEST);
         let width = floating
             .width
             .unwrap_or(FLOATING_WIDTH)
-            .clamp(FLOATING_NARROWEST, widest);
+            .clamp(NARROWEST, widest);
         let row = floating
             .row
             .unwrap_or(FLOATING_ROW)
@@ -396,13 +396,13 @@ impl Keys {
             return;
         }
         let (dx, dy) = (dx.round() as i32, dy.round() as i32);
-        let widest = (display.width - 2 * CARD_RADIUS as i32).max(FLOATING_NARROWEST);
+        let widest = (display.width - 2 * CARD_RADIUS as i32).max(NARROWEST);
         let mut floating = (left, bottom, width, row);
         if edges.right {
-            floating.2 = (width + dx).clamp(FLOATING_NARROWEST, widest);
+            floating.2 = (width + dx).clamp(NARROWEST, widest);
         }
         if edges.left {
-            floating.2 = (width - dx).clamp(FLOATING_NARROWEST, widest);
+            floating.2 = (width - dx).clamp(NARROWEST, widest);
             floating.0 = left + width - floating.2;
         }
         if edges.top {

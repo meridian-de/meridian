@@ -50,6 +50,7 @@ const DOCKED_GAP: i32 = 8;
 const FLOATING_MARGIN: (i32, i32, i32) = (12, 12, 20);
 const HANDLE: i32 = 20;
 const ONE_HANDED: i32 = 480;
+const NARROWEST: i32 = 314;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -907,4 +908,51 @@ fn the_pin_keeps_the_keys_up_and_lets_them_go() {
     wait_until("the keys pinned", pinned);
     keyboard.tap_at((x - TOOL, y));
     wait_until("the keys let go", || !pinned());
+}
+
+#[test]
+fn the_pages_leave_the_floating_keys_their_size_and_they_resize_after_them() {
+    let keyboard = Keyboard::start_with(Session::builder().setting(
+        "org/meridian/keyboard",
+        "mode-landscape",
+        "'floating'",
+    ));
+    keyboard.bring_up();
+    let pages_shown = || {
+        let size = (keyboard.width(), keyboard.height());
+        for page in [EMOJI, CLIPBOARD] {
+            keyboard.tap_at(keyboard.tool(page));
+            std::thread::sleep(Duration::from_millis(300));
+            keyboard.session.compositor().settle();
+            assert_eq!(
+                (keyboard.width(), keyboard.height()),
+                size,
+                "on page {page}"
+            );
+            keyboard.tap_at(keyboard.tool(page));
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    };
+    pages_shown();
+    let before = keyboard.width();
+    keyboard.tap_at(keyboard.tool(RESIZE));
+    std::thread::sleep(Duration::from_millis(300));
+    let (x, y, width, height) = keyboard.keys(Mode::Floating);
+    let corner = (x + width - 20, y + height - 20);
+    // Past the narrowest the toolbar lets them be.
+    keyboard.swipe(&[(corner, (corner.0 - 200, corner.1))]);
+    wait_until("the keys at their narrowest", || {
+        keyboard.width() == NARROWEST + 2 * SIDE + FLOATING_MARGIN.0 + FLOATING_MARGIN.1
+    });
+    // Out again from the narrowest, at once.
+    let (x, y, width, height) = keyboard.keys(Mode::Floating);
+    let corner = (x + width - 20, y + height - 20);
+    keyboard.swipe(&[(corner, (corner.0 + 30, corner.1))]);
+    wait_until("the keys as much wider as the finger went", || {
+        (keyboard.width() - NARROWEST - 2 * SIDE - 24 - 30).abs() <= 4
+    });
+    keyboard.tap_at(keyboard.last_tool());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(keyboard.width() < before);
+    pages_shown();
 }
