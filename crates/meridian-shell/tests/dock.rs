@@ -3596,6 +3596,31 @@ fn a_folder_is_dragged_among_the_icons_as_they_are() {
 }
 
 #[test]
+fn an_icon_carried_shows_once() {
+    let dock = Dock::start_installed(tall(), &[ALPHA, BETA, "00delta", "00gamma"], |session| {
+        session.command(SHELL)
+    });
+    open_grid(&dock);
+    let compositor = dock.session.compositor();
+    // Places whose icon is the backdrop beside the grid, in their row.
+    let empty_places = || {
+        let image = compositor.screenshot();
+        (0..4)
+            .flat_map(|row| (0..8).map(move |column| tile(column, row)))
+            .filter(|&(x, y)| unlike(&image, (x - 20, y - 30), (20, y - 30), 40) == 0)
+            .count()
+    };
+    let before = empty_places();
+    // Below the last row, clear of every place.
+    let (x, _) = tile(4, 0);
+    compositor.hold_dragged(tile(0, 0), (x - 60, 1000));
+    wait_until("the place it would go left empty", || {
+        empty_places() == before + 1
+    });
+    compositor.release();
+}
+
+#[test]
 fn an_icon_let_go_on_the_middle_of_another_makes_a_folder_where_that_was() {
     let dock = two_pages_kept("['00page05.desktop', '00page03.desktop', '00page07.desktop']");
     open_grid(&dock);

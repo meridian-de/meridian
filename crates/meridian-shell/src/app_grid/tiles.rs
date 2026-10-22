@@ -69,8 +69,8 @@ impl Grid {
             };
             let (x, y) = cell(at, columns);
             let (x, y) = (corner.0 + x, corner.1 + y);
-            let faded = self
-                .tile_view(style, tile, Some(board))
+            // In a view of its own, so as not to show one carried.
+            let faded = overlay([self.tile_view(style, tile, Some(board))])
                 .opacity(if shown { 1.0 } else { 0.0 })
                 .animate(Spring::QUICK);
             let moving = overlay([faded])
