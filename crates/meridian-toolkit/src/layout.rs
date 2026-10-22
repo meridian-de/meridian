@@ -84,6 +84,7 @@ impl<M> Node<M> {
         measure
     }
 
+    #[expect(clippy::too_many_lines, reason = "a measure for each kind of view")]
     fn measure_content(
         &mut self,
         axis: Axis,
@@ -128,6 +129,7 @@ impl<M> Node<M> {
                 .iter_mut()
                 .map(|child| child.measure(axis, for_size, typesetter))
                 .fold((0.0, 0.0), largest),
+            Shown::Centred => self.measure_centred(axis, for_size, typesetter),
             &mut Shown::Boxed {
                 axis: along,
                 spacing,
@@ -193,6 +195,52 @@ impl<M> Node<M> {
                     lines.natural.iter().sum::<f32>() + gaps,
                 )
             }
+        }
+    }
+
+    fn measure_centred(
+        &mut self,
+        axis: Axis,
+        for_size: Option<f32>,
+        typesetter: &mut Typesetter,
+    ) -> (f32, f32) {
+        let measures: Vec<(f32, f32)> = self
+            .children
+            .iter_mut()
+            .map(|child| {
+                child.measure(
+                    axis,
+                    (axis == Axis::Across).then_some(for_size).flatten(),
+                    typesetter,
+                )
+            })
+            .collect();
+        if axis == Axis::Down {
+            return measures.into_iter().fold((0.0, 0.0), largest);
+        }
+        let least = measures.iter().map(|measure| measure.0).sum();
+        let [start, middle, end] =
+            [0, 1, 2].map(|at| measures.get(at).map_or(0.0, |measure| measure.1));
+        (least, 2.0 * start.max(end) + middle)
+    }
+
+    fn allocate_centred(&mut self, whole: Place, typesetter: &mut Typesetter) {
+        let measures: Vec<(f32, f32)> = self
+            .children
+            .iter_mut()
+            .map(|child| child.measure(Axis::Across, Some(whole.height), typesetter))
+            .collect();
+        for (child, (start, end)) in self
+            .children
+            .iter_mut()
+            .zip(centred(whole.width, &measures))
+        {
+            let place = Place {
+                x: start,
+                width: end - start,
+                ..whole
+            };
+            child.allocate(place, typesetter);
         }
     }
 
@@ -457,6 +505,7 @@ impl<M> Node<M> {
                     child.allocate(whole, typesetter);
                 }
             }
+            Shown::Centred => self.allocate_centred(whole, typesetter),
             &mut Shown::Boxed {
                 axis: along,
                 spacing,
@@ -775,6 +824,30 @@ fn share(free: f32, measures: &[(f32, f32)], expand: &[bool]) -> Vec<f32> {
     sizes
 }
 
+/// Where a start, a middle and an end measured as `measures` start and
+/// end across `room`: the middle in the middle unless that crowds an end,
+/// each end given the room up to it.
+fn centred(room: f32, measures: &[(f32, f32)]) -> Vec<(f32, f32)> {
+    let [start, middle, end] = [0, 1, 2].map(|at| measures.get(at).copied().unwrap_or_default());
+    let middle_width = middle.1.min((room - start.0 - end.0).max(middle.0));
+    let sides = (room - middle_width).max(0.0);
+    let middle_at = if start.1 + end.1 <= sides {
+        ((room - middle_width) / 2.0).clamp(start.1, room - end.1 - middle_width)
+    } else {
+        share(sides, &[start, end], &[false, false])[0]
+    }
+    .round();
+    let middle_end = (middle_at + middle_width).round();
+    vec![
+        (0.0, middle_at),
+        (middle_at, middle_end),
+        (middle_end, room.max(middle_end)),
+    ]
+    .into_iter()
+    .take(measures.len())
+    .collect()
+}
+
 /// Where each of `sizes` starts and ends, `spacing` between them, rounded
 /// as they add up so that they meet on whole pixels with nothing lost
 /// between them.
@@ -974,8 +1047,8 @@ mod tests {
     use crate::{
         tree::{Node, Place},
         view::{
-            Align, Axis, Placed, Sides, column, empty, grid, label, lazy_grid, overlay, row,
-            scroll, stack,
+            Align, Axis, Placed, Sides, centred_row, column, empty, grid, label, lazy_grid,
+            overlay, row, scroll, stack,
         },
     };
 
@@ -1020,6 +1093,44 @@ mod tests {
         assert_eq!(page(300.0), (0.0, 0.0, 300.0, 10.0));
         assert_eq!(page(720.0), (70.0, 0.0, 579.0, 10.0));
         assert_eq!(page(1400.0), (400.0, 0.0, 600.0, 10.0));
+    }
+
+    #[test]
+    fn the_middle_of_a_centred_row_moves_aside_for_an_end_it_would_cover() {
+        let bar = |start: f32, end: f32, width: f32| {
+            let node = laid_out(
+                centred_row(
+                    empty::<()>()
+                        .least(start, 10.0)
+                        .align(Align::Start, Align::Center),
+                    empty()
+                        .least(50.0, 10.0)
+                        .align(Align::Center, Align::Center),
+                    empty().least(end, 10.0).align(Align::End, Align::Center),
+                ),
+                width,
+                10.0,
+            );
+            places(&node)
+                .iter()
+                .map(|&(x, _, width, _)| (x, width))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            bar(100.0, 100.0, 600.0),
+            [(0.0, 100.0), (275.0, 50.0), (500.0, 100.0)],
+            "in the middle"
+        );
+        assert_eq!(
+            bar(100.0, 300.0, 600.0),
+            [(0.0, 100.0), (250.0, 50.0), (300.0, 300.0)],
+            "beside the end"
+        );
+        assert_eq!(
+            bar(300.0, 100.0, 600.0),
+            [(0.0, 300.0), (300.0, 50.0), (500.0, 100.0)],
+            "beside the start"
+        );
     }
 
     #[test]

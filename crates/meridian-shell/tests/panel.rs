@@ -2386,6 +2386,38 @@ fn an_applet_that_is_a_program_writing_without_end_takes_no_memory_for_it() {
 }
 
 #[test]
+fn the_clock_moves_aside_for_the_readings_it_would_cover() {
+    let panel = Panel::start_in(
+        Panel::builder()
+            .size(500, 900)
+            .setting("org/gnome/desktop/interface", "clock-show-date", "true")
+            .setting(
+                "org/meridian/panel",
+                "layouts",
+                "{'': [('center', 'clock')]}",
+            ),
+    );
+    let leftmost = || {
+        let image = panel.screenshot();
+        let middle = panel.usable_top() / 2;
+        (0..500).find(|&x| (middle - 6..middle + 6).any(|y| Panel::lit(&image, x, y)))
+    };
+    wait_until("the clock", || leftmost().is_some());
+    let alone = leftmost().expect("the clock");
+    let mut command = panel.session.command("gsettings");
+    command.args([
+        "set",
+        "org.meridian.panel",
+        "layouts",
+        "{'': [('center', 'clock'), ('end', 'system-monitor')]}",
+    ]);
+    assert!(command.status().expect("gsettings runs").success());
+    wait_until("the clock moved aside", || {
+        leftmost().is_some_and(|left| left < alone - 20)
+    });
+}
+
+#[test]
 fn the_system_monitor_shows_its_readings_and_its_card() {
     let panel = Panel::start_with(&[(
         "org/meridian/panel",

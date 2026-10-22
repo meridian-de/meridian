@@ -409,6 +409,7 @@ pub(crate) struct LazyGrid<M> {
 pub(crate) enum Kind<M> {
     Boxed(Boxed<M>),
     Overlay(Vec<View<M>>),
+    Centred(Vec<View<M>>),
     Grid(Grid<M>),
     Stack(Stack<M>),
     Scroll(Axis, Box<View<M>>, Option<f32>, Option<usize>),
@@ -803,6 +804,14 @@ pub fn row<M>(children: impl IntoIterator<Item = View<M>>) -> View<M> {
 /// `children` one under the other.
 pub fn column<M>(children: impl IntoIterator<Item = View<M>>) -> View<M> {
     boxed(Axis::Down, children)
+}
+
+/// `start` and `end` at either end and `middle` between them, in the
+/// middle while that leaves them their room, moved aside where it would
+/// not; short of room for all three, the ends give it up first, down to
+/// the least they take.
+pub fn centred_row<M>(start: View<M>, middle: View<M>, end: View<M>) -> View<M> {
+    view(Kind::Centred(vec![start, middle, end]))
 }
 
 /// `children` over each other, the last on top.

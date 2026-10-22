@@ -33,6 +33,7 @@ pub(crate) enum Shown<M> {
         homogeneous: bool,
     },
     Overlay,
+    Centred,
     Grid {
         spacing: [f32; 2],
         homogeneous: [bool; 2],
@@ -100,6 +101,7 @@ impl<M> Shown<M> {
             (Self::Marquee(widest), Self::Marquee(other)) => widest.to_bits() == other.to_bits(),
             (Self::LazyGrid(lazy), Self::LazyGrid(other)) => lazy.lays_out_as(other),
             (Self::Overlay, Self::Overlay)
+            | (Self::Centred, Self::Centred)
             | (Self::Stack { .. }, Self::Stack { .. })
             | (Self::Entry(_), Self::Entry(_))
             | (Self::Picture(_), Self::Picture(_))
@@ -370,6 +372,7 @@ fn sort<M>(kind: &Kind<M>) -> u8 {
         Kind::Spinner => 11,
         Kind::Path(_) => 12,
         Kind::Marquee(..) => 13,
+        Kind::Centred(_) => 14,
     }
 }
 
@@ -390,6 +393,7 @@ impl<M> Node<M> {
             Shown::Spinner => 11,
             Shown::Path(_) => 12,
             Shown::Marquee(_) => 13,
+            Shown::Centred => 14,
         }
     }
 
@@ -717,6 +721,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
             boxed.children,
         ),
         Kind::Overlay(children) => (Shown::Overlay, children),
+        Kind::Centred(children) => (Shown::Centred, children),
         Kind::Grid(grid) => (
             Shown::Grid {
                 spacing: grid.spacing,

@@ -9,7 +9,7 @@ use meridian_toolkit::{
     Align, Anchor, BoxShadow, KeyboardInteractivity, Layer, LayerOptions, Output, Paint, Segment,
     Sides, Surface, Trace, View,
     canvas::{Color, Point},
-    empty, layer, overlay, path, row,
+    centred_row, empty, layer, overlay, path, row,
     style::{Style, Tier},
     tier_glass,
 };
@@ -145,7 +145,7 @@ impl Bars {
         let window = style.dialog;
         let laid = |islands: Option<&dyn Fn(View<Message>) -> View<Message>>| {
             let place = |lane: Option<View<Message>>, across: Align| {
-                lane.map(|lane| {
+                lane.map_or_else(empty, |lane| {
                     let lane = match islands {
                         Some(island) => island(lane),
                         None => lane,
@@ -153,14 +153,10 @@ impl Bars {
                     lane.align(across, Align::Center)
                 })
             };
-            overlay(
-                [
-                    place(start, Align::Start),
-                    place(center, Align::Center),
-                    place(end, Align::End),
-                ]
-                .into_iter()
-                .flatten(),
+            centred_row(
+                place(start, Align::Start),
+                place(center, Align::Center),
+                place(end, Align::End),
             )
         };
         let side = self.side(look, output);

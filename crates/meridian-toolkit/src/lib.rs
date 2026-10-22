@@ -66,6 +66,6 @@ pub use view::{
     Align, Axis, BoxShadow, Carried, Carry, CarryPhase, Cursor, DEFAULT_FONT, Drag, DragPhase,
     Dropped, Fill, Finger, Glass, HEADING_FONT, Key, Keystroke, Keysym, Lifting, Modifiers, Paint,
     Phase, Placed, SMALL_FONT, Secret, Segment, Side, Sides, TITLE_FONT, Touch, Trace, View,
-    WindowControl, column, empty, entry, gio_icon, grid, icon, image, image_part, label, lazy_grid,
+    WindowControl, centred_row, column, empty, entry, gio_icon, grid, icon, image, image_part, label, lazy_grid,
     marquee, overlay, pages, path, picture, row, scroll, secret_entry, spinner, stack, themed_icon,
 };
