@@ -73,6 +73,8 @@ const BATTERY_XML: &str = r#"<node><interface name="org.freedesktop.UPower.Devic
   <property name="IsPresent" type="b" access="read"/>
   <property name="Percentage" type="d" access="read"/>
   <property name="State" type="u" access="read"/>
+  <property name="TimeToEmpty" type="x" access="read"/>
+  <property name="TimeToFull" type="x" access="read"/>
 </interface></node>"#;
 const UPOWER_PATH: &str = "/org/freedesktop/UPower";
 const UPOWER_XML: &str = r#"<node><interface name="org.freedesktop.UPower">
@@ -825,6 +827,8 @@ impl Center {
                     ("Percentage", 83.0.to_variant()),
                     // Discharging.
                     ("State", 2u32.to_variant()),
+                    ("TimeToEmpty", 0i64.to_variant()),
+                    ("TimeToFull", 0i64.to_variant()),
                 ],
             )
             .properties(
@@ -3597,6 +3601,38 @@ fn the_battery_on_the_bar_is_red_nearly_empty_and_green_charging() {
     battery.set("State", 1u32.to_variant());
     wait_until("a green battery", || bar_pixels(&center, greenish) > 4);
     assert_eq!(bar_pixels(&center, reddish), 0);
+}
+
+fn pill_text(center: &Center) -> usize {
+    let image = center.screenshot();
+    (605..760)
+        .flat_map(|x| (64..84).map(move |y| (x, y)))
+        .filter(|&(x, y)| image.pixel(x, y).iter().all(|&channel| channel > 0xC0))
+        .count()
+}
+
+#[test]
+fn the_card_tells_how_long_the_battery_has_left_while_it_is_known() {
+    let center = Center::start();
+    let battery = center.battery.properties(BATTERY_PATH);
+    let_services_be_read();
+    center.open_menu();
+    let beside = center.screenshot().pixel(520, 300);
+    let percentage = pill_text(&center);
+    battery.set("TimeToEmpty", 9000i64.to_variant());
+    wait_until("the time left", || pill_text(&center) > percentage + 20);
+    assert_eq!(
+        center.screenshot().pixel(520, 300),
+        beside,
+        "the card grew wider"
+    );
+    // Charging, it tells the time to full, and nothing while unknown.
+    battery.set("State", 1u32.to_variant());
+    wait_until("no time told", || pill_text(&center) < percentage + 20);
+    center.session.compositor().settle();
+    let charging = pill_text(&center);
+    battery.set("TimeToFull", 1800i64.to_variant());
+    wait_until("the time to full", || pill_text(&center) > charging + 20);
 }
 
 #[test]

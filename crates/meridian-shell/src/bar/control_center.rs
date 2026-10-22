@@ -261,6 +261,19 @@ impl Center {
             .then(|| (percentage, bus::cached(power, "State").unwrap_or_default()))
     }
 
+    fn time_left(&self) -> Option<String> {
+        let power = self.services.power.as_ref();
+        let (_, state) = self.battery()?;
+        let seconds: i64 = match state {
+            CHARGING => bus::cached(power, "TimeToFull"),
+            DISCHARGING | PENDING_DISCHARGE => bus::cached(power, "TimeToEmpty"),
+            _ => None,
+        }
+        .filter(|&seconds| seconds > 0)?;
+        let minutes = (seconds + 30) / 60;
+        Some(format!("{}:{:02}", minutes / 60, minutes % 60))
+    }
+
     fn saving(&self) -> bool {
         bus::cached::<String>(self.services.profiles.as_ref(), "ActiveProfile").as_deref()
             == Some("power-saver")
@@ -349,11 +362,14 @@ fn percent(level: f64) -> String {
 }
 
 const PERCENTAGE_PLACE: &str = "battery-percentage-place";
-/// `UPower`'s states of a battery: charging, then full, and kept from
-/// charging while plugged in, as by a limit to its charge.
+/// `UPower`'s states of a battery: charging, running the computer, full,
+/// kept from charging while plugged in, as by a limit to its charge, and
+/// about to run the computer.
 const CHARGING: u32 = 1;
+const DISCHARGING: u32 = 2;
 const FULLY_CHARGED: u32 = 4;
 const PENDING_CHARGE: u32 = 5;
+const PENDING_DISCHARGE: u32 = 6;
 
 impl Bars {
     fn charge(&self, written: bool) -> Option<(f64, Charge)> {
@@ -685,7 +701,13 @@ impl Bars {
                     style,
                     row([
                         battery(style, &charge, ICON).align(Align::Center, Align::Center),
-                        label(percent(level)).font(BATTERY_FONT),
+                        label(
+                            std::iter::once(percent(level))
+                                .chain(self.center.time_left())
+                                .collect::<Vec<_>>()
+                                .join(" · "),
+                        )
+                        .font(BATTERY_FONT),
                     ])
                     .spacing(BATTERY_SPACING)
                     .margin(BATTERY_PADDING),
