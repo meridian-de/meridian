@@ -5087,8 +5087,9 @@ mod control_center {
     use super::*;
 
     const SCHEMA: &str = "org.meridian.control-center";
-    const ADD: (i32, i32) = (859, 163);
-    const FIRST_TILE: i32 = 234;
+    const STYLE: i32 = 97;
+    const ADD: (i32, i32) = (859, 239);
+    const FIRST_TILE: i32 = 307;
     const EDIT_X: i32 = 803;
     const REMOVE_X: i32 = 845;
     const LAMP: &str =
@@ -5110,6 +5111,13 @@ mod control_center {
                 ),
         )
         .at(Page::ControlCenter)
+    }
+
+    #[test]
+    fn the_shelf_is_picked_by_hand() {
+        let settings = with_lamp();
+        settings.pick(STYLE, &["End"]);
+        settings.wait_value(SCHEMA, "style", "'shelf'");
     }
 
     #[test]
