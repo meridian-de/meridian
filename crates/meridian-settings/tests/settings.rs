@@ -5037,7 +5037,7 @@ mod users {
     use super::*;
 
     const PASSWORD: &str = "kept secret";
-    const SET_UP: i32 = 268;
+    const SET_UP: i32 = 318;
     const REMOVE_X: i32 = 845;
 
     fn with_pins() -> (Settings, Pins) {
@@ -5079,6 +5079,264 @@ mod users {
             compositor.type_text(pin);
         }
         settings.keys(&["Return"]);
+    }
+
+    const ACCOUNTS: &str = "org.freedesktop.Accounts";
+    const ACCOUNTS_PATH: &str = "/org/freedesktop/Accounts";
+    const ACCOUNTS_XML: &str = r#"<node><interface name="org.freedesktop.Accounts">
+  <method name="FindUserByName"><arg type="s" direction="in"/><arg type="o" direction="out"/></method>
+  <method name="ListCachedUsers"><arg type="ao" direction="out"/></method>
+  <method name="CreateUser">
+    <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="i" direction="in"/>
+    <arg type="o" direction="out"/>
+  </method>
+  <method name="DeleteUser"><arg type="x" direction="in"/><arg type="b" direction="in"/></method>
+</interface></node>"#;
+    const USER_XML: &str = r#"<node><interface name="org.freedesktop.Accounts.User">
+  <method name="SetRealName"><arg type="s" direction="in"/></method>
+  <method name="SetIconFile"><arg type="s" direction="in"/></method>
+  <method name="SetAccountType"><arg type="i" direction="in"/></method>
+  <method name="SetPassword"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
+  <property name="UserName" type="s" access="read"/>
+  <property name="RealName" type="s" access="read"/>
+  <property name="AccountType" type="i" access="read"/>
+  <property name="IconFile" type="s" access="read"/>
+  <property name="Uid" type="t" access="read"/>
+  <property name="SystemAccount" type="b" access="read"/>
+</interface></node>"#;
+    const OWN_PATH: &str = "/org/freedesktop/Accounts/User1000";
+    const OTHER_PATH: &str = "/org/freedesktop/Accounts/User1001";
+    const MADE_PATH: &str = "/org/freedesktop/Accounts/User1002";
+    const PASSWD: &str = r#"#!/bin/sh
+printf 'Current password: '
+read -r current
+if [ "$current" != "kept secret" ]; then
+  printf '\npasswd: Authentication token manipulation error\npasswd: password unchanged\n'
+  exit 10
+fi
+printf '\nNew password: '
+read -r new
+case ${#new} in [0-7])
+  printf '\nBAD PASSWORD: The password is shorter than 8 characters\npasswd: password unchanged\n'
+  exit 1;;
+esac
+printf '\nRetype new password: '
+read -r again
+[ "$new" = "$again" ] || exit 1
+printf '%s' "$new" > "$0.changed"
+printf '\npasswd: all authentication tokens updated successfully.\n'
+"#;
+
+    fn user(
+        login: &str,
+        name: &str,
+        administrator: bool,
+        uid: u64,
+    ) -> Vec<(&'static str, glib::Variant)> {
+        use glib::prelude::*;
+
+        vec![
+            ("UserName", login.to_variant()),
+            ("RealName", name.to_variant()),
+            ("AccountType", i32::from(administrator).to_variant()),
+            ("IconFile", String::new().to_variant()),
+            ("Uid", uid.to_variant()),
+            ("SystemAccount", false.to_variant()),
+        ]
+    }
+
+    fn with_accounts(administrator: bool) -> (Settings, Service, std::path::PathBuf) {
+        use glib::prelude::*;
+
+        let session = Session::builder().size(1600, 900).system_bus().start();
+        let own = glib::user_name().to_string_lossy().into_owned();
+        let other = |method: &str| {
+            Err((
+                "org.freedesktop.DBus.Error.UnknownMethod".to_owned(),
+                format!("no method {method}"),
+            ))
+        };
+        let path = |path: &str| glib::variant::ObjectPath::try_from(path.to_owned()).unwrap();
+        let found = own.clone();
+        let accounts = Service::builder(ACCOUNTS)
+            .object(ACCOUNTS_PATH, ACCOUNTS_XML, move |call| {
+                match call.method.as_str() {
+                    "FindUserByName" => {
+                        let (login,) = call.parameters.get::<(String,)>().unwrap();
+                        match login.as_str() {
+                            login if login == found => Ok(Some((path(OWN_PATH),).to_variant())),
+                            "grace" => Ok(Some((path(OTHER_PATH),).to_variant())),
+                            _ => Err((
+                                "org.freedesktop.Accounts.Error.Failed".to_owned(),
+                                "no such user".to_owned(),
+                            )),
+                        }
+                    }
+                    "ListCachedUsers" => {
+                        Ok(Some((vec![path(OWN_PATH), path(OTHER_PATH)],).to_variant()))
+                    }
+                    "CreateUser" => Ok(Some((path(MADE_PATH),).to_variant())),
+                    "DeleteUser" => Ok(None),
+                    method => other(method),
+                }
+            })
+            .object_with_properties(
+                OWN_PATH,
+                USER_XML,
+                &user(&own, "Ada Lovelace", administrator, 1000),
+                |call, properties| {
+                    if call.method == "SetRealName" {
+                        let (name,) = call.parameters.get::<(String,)>().unwrap();
+                        properties.set("RealName", name.to_variant());
+                    }
+                    Ok(None)
+                },
+            )
+            .object_with_properties(
+                OTHER_PATH,
+                USER_XML,
+                &user("grace", "Grace Hopper", false, 1001),
+                |call, properties| {
+                    if call.method == "SetAccountType" {
+                        let (kind,) = call.parameters.get::<(i32,)>().unwrap();
+                        properties.set("AccountType", kind.to_variant());
+                    }
+                    Ok(None)
+                },
+            )
+            .object_with_properties(
+                MADE_PATH,
+                USER_XML,
+                &user("made", "", false, 1002),
+                |_, _| Ok(None),
+            )
+            .start(session.system_bus().address());
+        let passwd = session.directory().join("passwd");
+        std::fs::write(&passwd, PASSWD).unwrap();
+        std::fs::set_permissions(&passwd, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let environment = [("MERIDIAN_PASSWD", passwd.display().to_string())];
+        let settings = Settings::launched(session, &environment).tall(900);
+        settings.open(Page::Users);
+        wait_until("the accounts read", || {
+            !accounts.calls_to("ListCachedUsers").is_empty()
+        });
+        settings.wait_still();
+        (settings, accounts, passwd.with_extension("changed"))
+    }
+
+    const NAME_Y: i32 = 201;
+    const PASSWORD_Y: i32 = 245;
+    const GRACE_Y: i32 = 494;
+    const ADMINISTRATOR_X: i32 = 793;
+    const ADD_Y: i32 = 546;
+    const KEEP_FILES: (i32, i32) = (479, 498);
+    const FULL_NAME_Y: i32 = 377;
+    const NEW_PASSWORD_Y: i32 = 542;
+    const NEW_AGAIN_Y: i32 = 597;
+    const MADE_ADMINISTRATOR: (i32, i32) = (639, 488);
+
+    fn heard(accounts: &Service, method: &str) -> Vec<meridian_testing::Call> {
+        accounts.calls_to(method)
+    }
+
+    #[test]
+    fn your_name_is_changed_through_the_account_service() {
+        let (settings, accounts, _) = with_accounts(false);
+        settings.click(ROW_X, NAME_Y);
+        settings.session.compositor().chord(&["Control_L", "a"]);
+        settings.session.compositor().type_text("Ada King");
+        settings.keys(&["Return"]);
+        wait_until("the name changed", || {
+            heard(&accounts, "SetRealName").iter().any(|call| {
+                call.path == OWN_PATH
+                    && call.parameters.get::<(String,)>() == Some(("Ada King".to_owned(),))
+            })
+        });
+    }
+
+    #[test]
+    fn the_password_is_changed_through_passwd_once_the_current_one_is_right() {
+        let (settings, _accounts, changed) = with_accounts(false);
+        settings.click_to_open(ROW_X, PASSWORD_Y);
+        let compositor = settings.session.compositor();
+        compositor.type_text("not it");
+        for typed in ["a new secret", "a new secret"] {
+            settings.keys(&["Tab"]);
+            compositor.type_text(typed);
+        }
+        settings.keys(&["Return"]);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(!changed.exists(), "changed with the wrong password");
+        // The new password typed stays; the current one is asked again.
+        compositor.type_text("kept secret");
+        settings.keys(&["Return"]);
+        wait_until("the password changed", || {
+            std::fs::read_to_string(&changed).is_ok_and(|new| new == "a new secret")
+        });
+    }
+
+    #[test]
+    fn a_standard_account_sees_no_other_accounts() {
+        let (settings, accounts, _) = with_accounts(false);
+        let compositor = settings.session.compositor();
+        let before = compositor.screenshot();
+        settings.click(ADMINISTRATOR_X, GRACE_Y);
+        settings.click(ROW_X, ADD_Y);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        compositor.settle();
+        assert!(compositor.screenshot() == before, "something opened");
+        assert!(heard(&accounts, "SetAccountType").is_empty());
+    }
+
+    #[test]
+    fn an_administrator_makes_another_account_an_administrator_and_removes_it() {
+        let (settings, accounts, _) = with_accounts(true);
+        settings.click(ADMINISTRATOR_X, GRACE_Y);
+        wait_until("Grace made an administrator", || {
+            heard(&accounts, "SetAccountType").iter().any(|call| {
+                call.path == OTHER_PATH && call.parameters.get::<(i32,)>() == Some((1,))
+            })
+        });
+        settings.click_to_open(845, GRACE_Y);
+        settings.click(KEEP_FILES.0, KEEP_FILES.1);
+        wait_until("Grace removed, her files kept", || {
+            heard(&accounts, "DeleteUser")
+                .iter()
+                .any(|call| call.parameters.get::<(i64, bool)>() == Some((1001, false)))
+        });
+    }
+
+    #[test]
+    fn an_administrator_adds_an_account_with_its_password_hashed() {
+        let (settings, accounts, _) = with_accounts(true);
+        settings.click_to_open(ROW_X, ADD_Y);
+        let compositor = settings.session.compositor();
+        settings.click(ROW_X, FULL_NAME_Y);
+        compositor.type_text("Katherine Johnson");
+        settings.click(MADE_ADMINISTRATOR.0, MADE_ADMINISTRATOR.1);
+        for y in [NEW_PASSWORD_Y, NEW_AGAIN_Y] {
+            settings.click(ROW_X, y);
+            compositor.type_text("a new secret");
+        }
+        settings.keys(&["Return"]);
+        wait_until("the account made", || {
+            heard(&accounts, "CreateUser").iter().any(|call| {
+                call.parameters.get::<(String, String, i32)>()
+                    == Some(("katherine".to_owned(), "Katherine Johnson".to_owned(), 1))
+            })
+        });
+        wait_until("its password set", || {
+            heard(&accounts, "SetPassword").iter().any(|call| {
+                call.path == MADE_PATH
+                    && call
+                        .parameters
+                        .get::<(String, String)>()
+                        .is_some_and(|(hashed, _)| {
+                            hashed.starts_with('$') && !hashed.contains("secret")
+                        })
+            })
+        });
     }
 
     #[test]

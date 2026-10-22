@@ -244,7 +244,7 @@ pub async fn thumbnail(uri: &str) -> Result<PathBuf, String> {
     let pixels = frame.buf_slice().to_vec();
     let uri = uri.to_owned();
     gio::spawn_blocking(move || {
-        let (width, height, pixels) = shrunk(width, height, stride as usize, &pixels);
+        let (width, height, pixels) = shrunk(width, height, stride as usize, &pixels, THUMBNAIL);
         keep(width, height, &pixels, &cached, &uri, &modified)?;
         Ok(cached)
     })
@@ -271,20 +271,25 @@ fn is_thumbnail_of(cached: &Path, (uri, modified): &(String, String)) -> bool {
         && text("Thumb::MTime").as_deref() == Some(modified.as_str())
 }
 
-fn shrunk(width: u32, height: u32, stride: usize, pixels: &[u8]) -> (u32, u32, Vec<u8>) {
+/// RGBA pixels `width` by `height`, rows `stride` bytes apart, shrunk to
+/// fit in `most` each way, each pixel the mean of those it covers.
+pub fn shrunk(
+    width: u32,
+    height: u32,
+    stride: usize,
+    pixels: &[u8],
+    most: u32,
+) -> (u32, u32, Vec<u8>) {
     let largest = width.max(height).max(1);
-    if largest <= THUMBNAIL {
+    if largest <= most {
         let rows = (0..height as usize)
             .flat_map(|row| &pixels[row * stride..row * stride + width as usize * 4])
             .copied()
             .collect();
         return (width, height, rows);
     }
-    let side = |length: u32| (u64::from(length) * u64::from(THUMBNAIL) / u64::from(largest)).max(1);
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "at most the thumbnail's size"
-    )]
+    let side = |length: u32| (u64::from(length) * u64::from(most) / u64::from(largest)).max(1);
+    #[expect(clippy::cast_possible_truncation, reason = "at most `most`")]
     let (shown_width, shown_height) = (side(width) as u32, side(height) as u32);
     let mut shown = Vec::with_capacity(shown_width as usize * shown_height as usize * 4);
     for y in 0..shown_height {
