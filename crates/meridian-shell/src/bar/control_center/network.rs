@@ -160,6 +160,7 @@ pub(in crate::bar) struct Snapshot {
     wifi_coming_up: bool,
     primary: String,
     points: Vec<AccessPoint>,
+    in_reach: Vec<AccessPoint>,
     active_point: String,
     vpns: Vec<Vpn>,
     tunnel_up: bool,
@@ -172,6 +173,7 @@ pub(in crate::bar) enum Heard {
     Connected(gio::DBusConnection),
     Running(bool),
     Changed,
+    Strength(String, u8),
     Settled,
     Read(Box<Snapshot>),
     Switch,
@@ -305,6 +307,17 @@ impl Bars {
                 self.network_changed();
             }
             Heard::Changed => self.network_changed(),
+            Heard::Strength(path, strength) => {
+                let snapshot = &mut self.center.network.snapshot;
+                if let Some(point) = snapshot
+                    .in_reach
+                    .iter_mut()
+                    .find(|point| point.path == path)
+                {
+                    point.strength = strength;
+                    snapshot.points = strongest(&snapshot.in_reach, &snapshot.active_point);
+                }
+            }
             Heard::Settled => {
                 self.center.network.settling = None;
                 self.read_network();
@@ -394,7 +407,19 @@ impl Bars {
                 None,
                 None,
                 gio::DBusSignalFlags::NONE,
-                move |_| sender.send(heard(Heard::Changed)),
+                move |signal| {
+                    let told = match member {
+                        "PropertiesChanged" => properties_changed(
+                            signal.object_path,
+                            signal.interface_name,
+                            signal.parameters,
+                        ),
+                        _ => Some(Heard::Changed),
+                    };
+                    if let Some(told) = told {
+                        sender.send(heard(told));
+                    }
+                },
             )
         })
         .collect();
@@ -913,6 +938,45 @@ fn paths_of(properties: &Properties, key: &str) -> Vec<String> {
         .collect()
 }
 
+fn strongest(in_reach: &[AccessPoint], active: &str) -> Vec<AccessPoint> {
+    let mut sorted: Vec<&AccessPoint> = in_reach.iter().collect();
+    sorted.sort_by(|a, b| {
+        let active = |point: &AccessPoint| point.path == active;
+        active(b).cmp(&active(a)).then(b.strength.cmp(&a.strength))
+    });
+    let mut points: Vec<AccessPoint> = Vec::new();
+    for point in sorted {
+        if !point.ssid.is_empty() && !points.iter().any(|seen| seen.ssid == point.ssid) {
+            points.push(point.clone());
+        }
+    }
+    points
+}
+
+fn properties_changed(path: &str, interface: &str, parameters: &glib::Variant) -> Option<Heard> {
+    let (interface, changed) = match parameters.get::<(String, Properties, Vec<String>)>() {
+        Some((interface, changed, invalidated)) if invalidated.is_empty() => (interface, changed),
+        Some(_) => return Some(Heard::Changed),
+        None => (interface.to_owned(), parameters.get::<(Properties,)>()?.0),
+    };
+    if interface == WIRELESS
+        && !changed
+            .keys()
+            .any(|key| key == "AccessPoints" || key == "ActiveAccessPoint")
+    {
+        return None;
+    }
+    if interface != ACCESS_POINT
+        || changed
+            .keys()
+            .any(|key| key != "Strength" && key != "LastSeen")
+    {
+        return Some(Heard::Changed);
+    }
+    let strength = get::<u8>(&changed, "Strength")?;
+    Some(Heard::Strength(path.to_owned(), strength))
+}
+
 async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
     let manager = properties(connection, PATH, MANAGER).await;
     let mut snapshot = Snapshot {
@@ -967,7 +1031,6 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
             connection,
         });
     }
-    let mut points = Vec::new();
     if let Some((path, state)) = wifi {
         snapshot.wifi_coming_up = coming_up(state);
         let wireless = properties(connection, &path, WIRELESS).await;
@@ -978,7 +1041,7 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
                 continue;
             };
             let flag = |key: &str| get::<u32>(&point, key).unwrap_or(0);
-            points.push(AccessPoint {
+            snapshot.in_reach.push(AccessPoint {
                 path: point_path,
                 ssid: String::from_utf8_lossy(&ssid).into_owned(),
                 strength: get(&point, "Strength").unwrap_or(0),
@@ -987,15 +1050,7 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
         }
         snapshot.wifi_device = Some(path);
     }
-    points.sort_by(|a, b| {
-        let active = |point: &AccessPoint| point.path == snapshot.active_point;
-        active(b).cmp(&active(a)).then(b.strength.cmp(&a.strength))
-    });
-    for point in points {
-        if !point.ssid.is_empty() && !snapshot.points.iter().any(|seen| seen.ssid == point.ssid) {
-            snapshot.points.push(point);
-        }
-    }
+    snapshot.points = strongest(&snapshot.in_reach, &snapshot.active_point);
     (snapshot.vpns, snapshot.tunnel_up) =
         vpns(connection, &paths_of(&manager, "ActiveConnections")).await;
     snapshot

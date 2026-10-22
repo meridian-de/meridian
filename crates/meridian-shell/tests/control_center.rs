@@ -3552,6 +3552,32 @@ fn the_network_is_heard_lost_and_found() {
 }
 
 #[test]
+fn a_network_growing_stronger_or_faster_is_not_read_again() {
+    let center = Center::start();
+    let network = center.network();
+    wait_until("the network read", || {
+        !network.calls_to("ListConnections").is_empty()
+    });
+    let_services_be_read();
+    let read = network.calls_to("ListConnections").len();
+    network.properties(HOME).set("Strength", 30u8.to_variant());
+    network.properties(CAFE).set("Strength", 90u8.to_variant());
+    network
+        .properties_of(WIFI, "org.freedesktop.NetworkManager.Device.Wireless")
+        .set("Bitrate", 866_700u32.to_variant());
+    let_services_be_read();
+    assert_eq!(
+        network.calls_to("ListConnections").len(),
+        read,
+        "read again for a strength or a bitrate"
+    );
+    network.properties(WIFI).set("State", 50u32.to_variant());
+    wait_until("the network read again", || {
+        network.calls_to("ListConnections").len() > read
+    });
+}
+
+#[test]
 fn an_app_that_sent_one_is_listed_for_its_settings() {
     let center = Center::start();
     let _notifier = Notifier::send(&center.session, false);
