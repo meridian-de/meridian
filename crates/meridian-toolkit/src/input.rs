@@ -803,17 +803,38 @@ pub(crate) fn deepest<M>(
     at: (f32, f32),
     wanted: &dyn Fn(&Node<M>) -> bool,
 ) -> Option<NodeId> {
+    match hit(node, parent, at, wanted) {
+        Hit::Found(id) => Some(id),
+        Hit::Blocked | Hit::Missed => None,
+    }
+}
+
+enum Hit {
+    Found(NodeId),
+    Blocked,
+    Missed,
+}
+
+fn hit<M>(node: &Node<M>, parent: Frame, at: (f32, f32), wanted: &dyn Fn(&Node<M>) -> bool) -> Hit {
     let frame = parent.of(node);
     if !frame.covers(node, at) || node.handlers.insensitive {
-        return None;
+        return Hit::Missed;
     }
     let inner = frame.within(node);
-    node.children
+    let under = node
+        .children
         .iter()
         .filter(|child| node.shown.shows(child))
         .rev()
-        .find_map(|child| deepest(child, inner, at, wanted))
-        .or_else(|| id_of(node).filter(|_| wanted(node)))
+        .map(|child| hit(child, inner, at, wanted))
+        .find(|hit| !matches!(hit, Hit::Missed))
+        .unwrap_or(Hit::Missed);
+    match (under, id_of(node).filter(|_| wanted(node))) {
+        (Hit::Found(id), _) | (_, Some(id)) => Hit::Found(id),
+        (Hit::Blocked, None) => Hit::Blocked,
+        (Hit::Missed, None) if node.handlers.solid => Hit::Blocked,
+        (Hit::Missed, None) => Hit::Missed,
+    }
 }
 
 fn stop_glides<M>(node: &mut Node<M>, parent: Frame, at: (f32, f32), now: Instant) {
@@ -1396,6 +1417,26 @@ mod tests {
             Some(Cursor::Move),
             "as where it was pressed"
         );
+    }
+
+    #[test]
+    fn a_press_on_a_solid_view_goes_to_nothing_drawn_under_it() {
+        let mut surface = Surface::new(overlay([
+            empty().expand(true, true).on_press(Told::Pressed(1)),
+            overlay([empty()
+                .least(20.0, 20.0)
+                .on_press(Told::Pressed(2))
+                .align(Align::Start, Align::Start)])
+            .least(100.0, 100.0)
+            .solid()
+            .align(Align::Start, Align::Start),
+        ]));
+        surface.take(&down(10.0, 10.0));
+        assert_eq!(surface.take(&UP), [Told::Pressed(2)], "what is in it");
+        surface.take(&down(50.0, 50.0));
+        assert_eq!(surface.take(&UP), [], "what is under it");
+        surface.take(&down(150.0, 50.0));
+        assert_eq!(surface.take(&UP), [Told::Pressed(1)], "beside it");
     }
 
     #[test]
