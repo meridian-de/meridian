@@ -2,11 +2,11 @@
 //! service: the login screen on the first virtual terminal, as the
 //! meridian-greeter user in a compositor of its own; the session of whoever
 //! logs in on the first terminal free, shown once its compositor has taken
-//! it. The login screen ends once the session is in front, so as not to
-//! hold memory while no one sees it, and comes up again as its terminal is
-//! gone to or as a session in front ends. The displays go from one
-//! compositor to the next without the console showing in between, at the
-//! mode they were in.
+//! it. The login screen ends once the session is in front or its terminal
+//! is left, so as not to hold memory while no one sees it, and comes up
+//! again as its terminal is gone to or as a session in front ends. The
+//! displays go from one compositor to the next without the console showing
+//! in between, at the mode they were in.
 
 use std::{
     env, fs, io,
@@ -177,64 +177,75 @@ fn manage() -> Result<(), ManageError> {
             miss(&mut missed, &running, "the login screen does not come up")?;
             continue;
         };
-        let mut logged_in = false;
-        loop {
-            let started = greeter::serve(&stream, &offer(), || Returning {
-                login: WorkerLogin::new(
-                    &program,
-                    Seat {
-                        service: "meridian-login".to_owned(),
-                        class: "user".to_owned(),
-                        vt: Some(vt::free().unwrap_or_else(|error| {
-                            tracing::warn!("no free terminal found, so tty{SESSION_VT}: {error}");
-                            SESSION_VT
-                        })),
-                    },
-                )
-                .with_login_screen_on(GREETER_VT),
-                user: None,
-                running: Arc::clone(&running),
-            });
-            match started {
-                Ok(Some(Opened::Started(session, user))) => {
-                    match show(session, user, &running, &wanted) {
-                        Ok(()) => {
-                            logged_in = true;
-                            break;
-                        }
-                        Err(error) => {
-                            tracing::error!("{error}");
-                            // The login screen, told the session started,
-                            // asks for a login again.
-                            let text = error.to_string();
-                            let _ = protocol::send(&mut &stream, &Reply::Failed { text });
-                        }
-                    }
-                }
-                Ok(Some(Opened::Back)) => {
-                    logged_in = true;
-                    break;
-                }
-                Ok(None) => break,
-                Err(error) => {
-                    tracing::warn!("lost the login screen: {error}");
-                    break;
-                }
-            }
-        }
+        // Not kept while no one sees it: it ends as its terminal is left,
+        // and comes up again as it is gone back to.
+        let stream = Arc::new(stream);
+        let starting = Arc::new(AtomicBool::new(false));
+        let left = vt::end_when_left(GREETER_VT, &stream, &starting);
+        let logged_in = serve(&stream, &starting, &program, &running, &wanted);
         // Told the session it started is in front, the login screen ends as
         // mdm goes.
         drop(stream);
         let _ = login_screen.wait();
         // One that ends on its own at once would otherwise come up again and
         // again, taking the display back and forth from the console.
-        if logged_in || began.elapsed() >= LASTING {
+        let left = left.load(Ordering::Acquire);
+        if logged_in || left || began.elapsed() >= LASTING {
             missed = 0;
         } else {
             miss(&mut missed, &running, "the login screen keeps ending")?;
         }
-        if !logged_in {
+        if !logged_in && !left {
             wanted.store(true, Ordering::Release);
+        }
+    }
+}
+
+fn serve(
+    stream: &UnixStream,
+    starting: &AtomicBool,
+    program: &Path,
+    running: &Running,
+    wanted: &Arc<AtomicBool>,
+) -> bool {
+    loop {
+        let started = greeter::serve(stream, &offer(), || Returning {
+            login: WorkerLogin::new(
+                program,
+                Seat {
+                    service: "meridian-login".to_owned(),
+                    class: "user".to_owned(),
+                    vt: Some(vt::free().unwrap_or_else(|error| {
+                        tracing::warn!("no free terminal found, so tty{SESSION_VT}: {error}");
+                        SESSION_VT
+                    })),
+                },
+            )
+            .with_login_screen_on(GREETER_VT),
+            user: None,
+            running: Arc::clone(running),
+        });
+        match started {
+            Ok(Some(Opened::Started(session, user))) => {
+                starting.store(true, Ordering::Release);
+                match show(session, user, running, wanted) {
+                    Ok(()) => return true,
+                    Err(error) => {
+                        tracing::error!("{error}");
+                        // The login screen, told the session started,
+                        // asks for a login again.
+                        let text = error.to_string();
+                        let _ = protocol::send(&mut &*stream, &Reply::Failed { text });
+                        starting.store(false, Ordering::Release);
+                    }
+                }
+            }
+            Ok(Some(Opened::Back)) => return true,
+            Ok(None) => return false,
+            Err(error) => {
+                tracing::warn!("lost the login screen: {error}");
+                return false;
+            }
         }
     }
 }

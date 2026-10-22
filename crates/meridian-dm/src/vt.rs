@@ -5,7 +5,15 @@
 use std::{
     fs::{File, OpenOptions},
     io,
-    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    net::Shutdown,
+    os::{
+        fd::AsRawFd,
+        unix::{fs::OpenOptionsExt, net::UnixStream},
+    },
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -21,6 +29,9 @@ const VT_WAITACTIVE: libc::c_ulong = 0x5607;
 /// How long a compositor has to take its terminal before it is shown
 /// anyway.
 const TAKING: Duration = Duration::from_secs(10);
+/// How long the login screen's watch waits on the console at a time, and so
+/// how long it may outlive the stream it watches.
+const WATCHING: Duration = Duration::from_secs(1);
 
 fn open(vt: u32) -> io::Result<File> {
     OpenOptions::new()
@@ -131,4 +142,109 @@ pub fn hand_over(vt: u32, ready: Instant, mut gone: impl FnMut() -> bool) -> io:
         thread::sleep(Duration::from_millis(20));
     }
     activate(vt)
+}
+
+/// Shuts `stream` down once another terminal than `vt` is in front while
+/// `starting` is false, which ends the login screen on the other end of it;
+/// the flag handed back tells that it was. It watches for as long as the
+/// stream is kept.
+pub fn end_when_left(
+    vt: u32,
+    stream: &Arc<UnixStream>,
+    starting: &Arc<AtomicBool>,
+) -> Arc<AtomicBool> {
+    watch_leaving(vt, stream, starting, active, || wait_for_switch(WATCHING))
+}
+
+fn watch_leaving(
+    vt: u32,
+    stream: &Arc<UnixStream>,
+    starting: &Arc<AtomicBool>,
+    active: impl Fn() -> io::Result<u32> + Send + 'static,
+    wait: impl Fn() + Send + 'static,
+) -> Arc<AtomicBool> {
+    let left = Arc::new(AtomicBool::new(false));
+    let (stream, starting, told) = (
+        Arc::downgrade(stream),
+        Arc::clone(starting),
+        Arc::clone(&left),
+    );
+    thread::spawn(move || {
+        loop {
+            wait();
+            let Some(stream) = stream.upgrade() else {
+                return;
+            };
+            if !starting.load(Ordering::Acquire) && active().is_ok_and(|active| active != vt) {
+                told.store(true, Ordering::Release);
+                let _ = stream.shutdown(Shutdown::Both);
+                return;
+            }
+        }
+    });
+    left
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{io::Read, sync::atomic::AtomicU32};
+
+    use super::*;
+
+    fn login_screen() -> (Arc<UnixStream>, UnixStream) {
+        let (kept, other) = UnixStream::pair().unwrap();
+        (Arc::new(kept), other)
+    }
+
+    fn ended(mut other: &UnixStream) -> bool {
+        other
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        matches!(other.read(&mut [0; 1]), Ok(0))
+    }
+
+    #[test]
+    fn the_login_screen_ends_once_another_terminal_is_in_front() {
+        let (kept, other) = login_screen();
+        let front = Arc::new(AtomicU32::new(1));
+        let read = Arc::clone(&front);
+        let starting = Arc::new(AtomicBool::new(false));
+        let left = watch_leaving(
+            1,
+            &kept,
+            &starting,
+            move || Ok(read.load(Ordering::Acquire)),
+            || thread::sleep(Duration::from_millis(10)),
+        );
+        thread::sleep(Duration::from_millis(100));
+        assert!(!left.load(Ordering::Acquire), "ended in front");
+        front.store(2, Ordering::Release);
+        assert!(ended(&other));
+        assert!(left.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn a_session_it_started_coming_to_the_front_does_not_end_it() {
+        let (kept, other) = login_screen();
+        let starting = Arc::new(AtomicBool::new(true));
+        let left = watch_leaving(
+            1,
+            &kept,
+            &starting,
+            || Ok(2),
+            || thread::sleep(Duration::from_millis(10)),
+        );
+        thread::sleep(Duration::from_millis(100));
+        assert!(!left.load(Ordering::Acquire));
+        other.set_nonblocking(true).unwrap();
+        assert_eq!(
+            (&other).read(&mut [0; 1]).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock,
+            "the stream was shut"
+        );
+        // Started no session after all, the login screen goes as it is left.
+        starting.store(false, Ordering::Release);
+        other.set_nonblocking(false).unwrap();
+        assert!(ended(&other));
+    }
 }
