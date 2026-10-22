@@ -127,7 +127,7 @@ struct Store {
     behaviour: Option<gio::Settings>,
 }
 
-const BEHAVIOUR_KEYS: [&str; 24] = [
+const BEHAVIOUR_KEYS: [&str; 23] = [
     "resize-with-right-button",
     "edge-tiling",
     "cascade-windows",
@@ -139,7 +139,6 @@ const BEHAVIOUR_KEYS: [&str; 24] = [
     "hot-corner",
     "overview-hides-top-bar",
     "overview-hides-dock",
-    "overview-shows-desktop-icons",
     "performance-overlay",
     "cpu-for-focused-app",
     "vram-for-focused-app",
@@ -411,9 +410,6 @@ impl Store {
             desktop.behaviour.performance_overlay = behaviour.boolean("performance-overlay");
             desktop.behaviour.cpu_for_focused_app = behaviour.boolean("cpu-for-focused-app");
             desktop.behaviour.vram_for_focused_app = behaviour.boolean("vram-for-focused-app");
-            desktop.behaviour.desktop_icons = behaviour.boolean("desktop-icons");
-            desktop.behaviour.overview_shows_desktop_icons =
-                behaviour.boolean("overview-shows-desktop-icons");
             desktop.behaviour.num_lock_at_start = behaviour.boolean("num-lock-at-start");
             desktop.behaviour.rotation_locked = behaviour.boolean("rotation-locked");
             desktop.behaviour.power_button_darkens =

@@ -64,12 +64,6 @@ pub struct Config {
     /// Meridian, run again to start what Meridian runs, before the loop's
     /// realtime priority limits the process; with none, Meridian starts it.
     pub spawner: Option<PathBuf>,
-    /// Run the desktop's icons as the settings say. The login screen's
-    /// compositor runs none, its lock surface covering the desktop.
-    pub desktop_icons: bool,
-    /// What runs the desktop's icons, when not spiral-desktop found on
-    /// `PATH`.
-    pub desktop_icons_program: Option<PathBuf>,
     /// The terminal of the login screen the session was started from, gone
     /// to as the session ends, for the displays to go straight to it.
     pub login_vt: Option<i32>,
@@ -101,8 +95,6 @@ impl Default for Config {
             realtime: false,
             spawner: None,
             login_vt: None,
-            desktop_icons: true,
-            desktop_icons_program: None,
             fade_in: false,
             sounds: false,
             x11: false,

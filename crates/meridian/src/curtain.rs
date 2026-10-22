@@ -82,13 +82,10 @@ impl State {
             return;
         }
         let wallpaper = self.shell.picture_uri.is_none() || self.shell.picture.is_some();
-        // The desktop's icons are no sign of the shell: shown before its panels, they
-        // would be seen moving out of their way.
         let desktop = self.shell.outputs.iter().any(|output| {
-            map_of(output).layers().any(|layer| {
-                layer.namespace() != crate::desktop_icons::NAMESPACE
-                    && scene::is_mapped(layer.wl_surface())
-            })
+            map_of(output)
+                .layers()
+                .any(|layer| scene::is_mapped(layer.wl_surface()))
         });
         // A lock hides the wallpaper and the layers alike.
         let locked = self

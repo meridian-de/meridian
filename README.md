@@ -108,7 +108,7 @@ setup.
 
 | App | |
 | --- | --- |
-| [Spiral](https://github.com/sachesi/spiral) | The file manager. It draws the desktop's icons, and is the file chooser other apps open and save in |
+| [Spiral](https://github.com/sachesi/spiral) | The file manager, and the file chooser other apps open and save in |
 | [Caret](https://github.com/sachesi/caret) | A terminal that draws its text on the GPU |
 | [Blink](https://github.com/sachesi/blink) | A Markdown editor, with source, rendered text or both side by side |
 | [Locus](https://github.com/sachesi/locus) | A system monitor, with graphs of the processor, memory, network, disks and graphics cards |

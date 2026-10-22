@@ -39,7 +39,6 @@ use crate::{
     control::{ControlSocket, Reply, Subscriber},
     cursor::Cursor,
     curtain::Curtain,
-    desktop_icons::DesktopIcons,
     eis::Eis,
     geometry::{Logical, Point},
     glass::{self, Glass},
@@ -176,7 +175,6 @@ pub struct State {
     pub priority: Option<Priority>,
     /// Starts what Meridian runs, once the loop runs at realtime priority.
     pub spawner: Option<Spawner>,
-    pub desktop_icons: DesktopIcons,
     /// Where pictures are handed back once loaded.
     pub pictures: channel::Sender<(String, Option<Arc<Picture>>)>,
     /// Where large buffers in memory are read as they are committed; none
@@ -718,10 +716,6 @@ impl State {
             devices: Vec::new(),
             pen: Pen::default(),
             spawner: None,
-            desktop_icons: DesktopIcons::new(
-                config.desktop_icons,
-                config.desktop_icons_program.clone(),
-            ),
             priority: config.cgroups.clone().map(|places| {
                 let bus = session::bus_address(&config.environment, gio::BusType::Session);
                 Priority::start(places, bus)
@@ -887,9 +881,6 @@ impl State {
         }
         if previous.behaviour.rotation_locked != self.shell.desktop.behaviour.rotation_locked {
             self.reconsider_rotation();
-        }
-        if previous.behaviour.desktop_icons != self.shell.desktop.behaviour.desktop_icons {
-            self.follow_desktop_icons();
         }
         if previous.behaviour.screen_time && !self.shell.desktop.behaviour.screen_time {
             self.shell.screen_time.forget(&mut self.shell.disk);

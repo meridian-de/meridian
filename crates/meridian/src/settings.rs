@@ -120,10 +120,6 @@ pub struct Behaviour {
     /// The focused app keeps most of the graphics memory, where the system
     /// lets it.
     pub vram_for_focused_app: bool,
-    /// The desktop's icons run, where a program for them is installed.
-    pub desktop_icons: bool,
-    /// The desktop's icons stay in the overview's cards.
-    pub overview_shows_desktop_icons: bool,
     /// Num Lock is locked as the session starts.
     pub num_lock_at_start: bool,
     /// The built-in display keeps its orientation as the device turns.
@@ -163,8 +159,6 @@ impl Default for Behaviour {
             performance_overlay: false,
             cpu_for_focused_app: true,
             vram_for_focused_app: true,
-            desktop_icons: false,
-            overview_shows_desktop_icons: true,
             num_lock_at_start: true,
             rotation_locked: false,
             on_screen_keyboard_opens: true,

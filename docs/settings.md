@@ -59,9 +59,9 @@ below, as in `meridian-settings window-rules`. Search finds the pages too.
   schedule, notifications on the lock screen, and what each app may do.
 - **Behaviour** (`behaviour`): how windows answer the pointer (edge tiling,
   snap layouts, cascading, the Super button bindings, tile gaps), terminal
-  swallowing, the hot corner and what the overview shows, desktop icons, Num
-  Lock at start, the performance overlay, putting the focused app first, and
-  where and how screenshots and recordings are saved.
+  swallowing, the hot corner and what the overview shows, Num Lock at start,
+  the performance overlay, putting the focused app first, and where and how
+  screenshots and recordings are saved.
 - **Multitasking** (`multitasking`): workspaces as many as are used, or a
   fixed number.
 - **Window Rules** (`window-rules`): see [windows](windows.md#window-rules).

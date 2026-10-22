@@ -89,7 +89,7 @@ pot:
         --keyword=gettext_f --keyword=ngettext_f:1,2 --keyword=gettext_noop -o po/meridian.pot \
         $(git ls-files 'crates/*/src/*.rs' 'crates/*/src/**/*.rs' | sort)
     xgettext --join-existing --from-code=UTF-8 --language=Desktop --sort-by-file -o po/meridian.pot \
-        data/*.desktop.in data/desktop-menu/*.desktop.in data/item-menu/*.desktop.in
+        data/*.desktop.in data/item-menu/*.desktop.in
     xgettext --join-existing --from-code=UTF-8 --sort-by-file -o po/meridian.pot data/*.gschema.xml
 
 # Merge the template into every po/<lang>.po listed in po/LINGUAS.
@@ -151,10 +151,7 @@ install:
     for icon in data/icons/*.svg; do install -Dm644 $icon {{datadir}}/icons/hicolor/scalable/actions/$(basename $icon); done
     # Glass' colours, for apps that draw glass here as the shell does.
     install -Dm644 data/glass.css {{datadir}}/meridian/glass.css
-    # Spiral's desktop menu offers these two beside its own entries.
-    mkdir -p {{datadir}}/spiral/desktop-menu
-    for entry in meridian-background meridian-displays; do {{translated}} data/desktop-menu/$entry.desktop.in | {{paths}} > {{datadir}}/spiral/desktop-menu/$entry.desktop; done
-    # And its menu of a picture offers to set it as the wallpaper.
+    # Spiral's menu of a picture offers to set it as the wallpaper.
     mkdir -p {{datadir}}/spiral/item-menu
     {{translated}} data/item-menu/meridian-wallpaper.desktop.in | {{paths}} > {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
     # The top bar's sound, the volume keys and the desktop's sounds go through
@@ -187,7 +184,6 @@ uninstall:
     rm -f {{sysusersdir}}/meridian-dm.conf {{tmpfilesdir}}/meridian-dm.conf {{systemunitdir}}/meridian-dm.service {{systemunitdir}}/meridian-dmem.service
     rm -f {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules {{sysconfdir}}/modules-load.d/meridian-i2c.conf
     rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop {{datadir}}/applications/meridian-mimeapps.list
-    rm -f {{datadir}}/spiral/desktop-menu/meridian-background.desktop {{datadir}}/spiral/desktop-menu/meridian-displays.desktop
     rm -f {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
     rm -f {{datadir}}/icons/hicolor/scalable/apps/screen-time-symbolic.svg
     rm -f {{datadir}}/meridian/glass.css

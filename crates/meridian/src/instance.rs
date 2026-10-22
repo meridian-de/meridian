@@ -59,7 +59,6 @@ impl Instance {
                                 .with_context(|| format!("listening on {}", path.display()))?,
                         );
                     }
-                    state.desktop_icons_ready();
                     let (sender, receiver) = channel::channel();
                     event_loop
                         .handle()
@@ -90,7 +89,6 @@ impl Instance {
                         let _ = started.send(Ok((sender, x11)));
                         let ran = state.run(&mut event_loop);
                         state.remember_window_sizes();
-                        state.stop_desktop_icons();
                         let errors = state.backend.gpu().renderer.device().validation_errors();
                         ran.and_then(|()| {
                             if errors == 0 {

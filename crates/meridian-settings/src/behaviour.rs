@@ -1,15 +1,11 @@
 //! How windows answer the pointer, what the overview shows, whether frame
-//! rates show, whether CPU and VRAM are prioritized for the focused app,
-//! whether the desktop shows icons, in the overview too, and whether Num Lock
-//! is on as the session starts, which meridian reads, and where and how the
+//! rates show, whether CPU and VRAM are prioritized for the focused app, and
+//! whether Num Lock is on as the session starts, which meridian reads, and where and how the
 //! shell saves screenshots and recordings.
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
-use meridian_toolkit::{
-    Sender, Steps, View, action_row, preferences_page,
-    style::{DISABLED, Style},
-};
+use meridian_toolkit::{Sender, Steps, View, action_row, preferences_page, style::Style};
 use serde::Deserialize;
 
 use crate::{
@@ -50,7 +46,6 @@ pub enum Message {
 
 struct Behaviour {
     behaviour: Option<gio::Settings>,
-    desktop_icons: bool,
     cpu: bool,
     vram: bool,
 }
@@ -68,7 +63,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     });
     Box::new(Behaviour {
         behaviour: installed_settings(sender, "org.meridian.behaviour"),
-        desktop_icons: glib::find_program_in_path("spiral-desktop").is_some(),
         cpu: false,
         vram: false,
     })
@@ -269,31 +263,6 @@ impl Page for Behaviour {
             ));
         }
         groups.push(group(style, gettext("Performance"), "", performance).key("performance"));
-        if self.desktop_icons {
-            let icons = behaviour.boolean("desktop-icons");
-            groups.push(
-                group(
-                    style,
-                    gettext("Desktop"),
-                    "",
-                    [
-                        switch(
-                            "desktop-icons",
-                            "Icons on the Desktop",
-                            "The files of the Desktop folder, and the trash, on the wallpaper",
-                        ),
-                        switch(
-                            "overview-shows-desktop-icons",
-                            "Icons in the Overview",
-                            "The desktop's icons stay on the workspaces while the overview is open",
-                        )
-                        .sensitive(icons)
-                        .opacity(if icons { 1.0 } else { DISABLED }),
-                    ],
-                )
-                .key("desktop"),
-            );
-        }
         groups.push(
             group(
                 style,

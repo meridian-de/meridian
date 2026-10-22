@@ -1639,14 +1639,12 @@ impl State {
 
 impl Shell {
     /// Whether the overview hides a layer surface of `namespace` while it
-    /// is open: the shell's top bar or dock, or the desktop's icons, when the
-    /// settings have it so.
+    /// is open: the shell's top bar or dock, when the settings have it so.
     pub fn overview_hides(&self, namespace: &str) -> bool {
         let behaviour = self.desktop.behaviour;
         match namespace {
             "panel" => behaviour.overview_hides_top_bar,
             "dock" => behaviour.overview_hides_dock,
-            crate::desktop_icons::NAMESPACE => !behaviour.overview_shows_desktop_icons,
             _ => false,
         }
     }

@@ -2391,22 +2391,6 @@ fn the_layers_under_the_windows_are_in_the_card_scaled_to_it_and_cut_to_its_shap
 }
 
 #[test]
-fn the_desktops_icons_stay_in_the_card_unless_the_settings_leave_them_out() {
-    let strip = |shown: bool| {
-        let overview = empty(|config| {
-            config.desktop.workspaces = WorkspaceCount::Fixed(1);
-            config.desktop.behaviour.overview_shows_desktop_icons = shown;
-        });
-        let _strip = named_left_strip(&overview, "spiral-desktop", Layer::Bottom);
-        overview.open();
-        let shot = overview.session.screenshot();
-        strip_along(&shot, overview.session.size.1 / 2, 0)
-    };
-    assert!(strip(true).is_some(), "the icons left out of the card");
-    assert_eq!(strip(false), None, "the icons in the card");
-}
-
-#[test]
 fn the_layers_under_the_windows_are_in_the_cards_at_the_sides_too() {
     let overview = with_blue_next_door(|_| {});
     let _strip = left_strip(&overview, Layer::Bottom);

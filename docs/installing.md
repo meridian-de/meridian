@@ -26,9 +26,8 @@ At run time a few more things are used when they are there:
   installed.
 - **The Meridian sound theme**, packaged on its own. Without it the
   freedesktop sound theme plays.
-- **Spiral**, the file manager, which also draws the desktop's icons and
-  answers the file chooser portal. Without it, the GTK file chooser is used
-  and the desktop has no icons.
+- **Spiral**, the file manager, which also answers the file chooser portal.
+  Without it, the GTK file chooser is used.
 - **evolution-data-server**, for events in the calendar.
 - **NetworkManager**, **BlueZ**, **UPower**, **power-profiles-daemon**,
   **WirePlumber** and **logind**, behind the Control Center and Settings.

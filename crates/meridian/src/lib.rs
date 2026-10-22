@@ -19,7 +19,6 @@ pub mod control;
 mod cpu;
 mod cursor;
 mod curtain;
-mod desktop_icons;
 mod dialogs;
 mod disk;
 mod dispatch;
@@ -158,7 +157,6 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
         Some(command) => state.spawn(command),
         None => {}
     }
-    state.desktop_icons_ready();
     let ran = state.run(&mut event_loop);
     let goodbye =
         (state.sounds && ran.is_ok()).then(|| sounds::play(&state.environment, "desktop-logout"));
@@ -166,7 +164,6 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
         state.go_under_curtain(&mut event_loop);
         state.leave_for(vt, &mut event_loop);
     }
-    state.stop_desktop_icons();
     state.keep_screen_time();
     state.remember_window_sizes();
     if let Some(session) = state.session.take() {
