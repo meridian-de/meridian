@@ -63,15 +63,20 @@ impl Keys {
                 .popover(PopoverSide::Top, self.modes_menu(style))
                 .on_popover_dismissed(Message::ModesDismissed);
         }
-        let tools = row([
-            modes,
-            tool(
-                style,
-                "zoom-fit-best-symbolic",
-                gettext("Resize"),
-                Message::Resize(Resize::Start),
-                false,
-            ),
+        // The login screen's keep along the bottom at the size that suits.
+        let shaped = (!self.login_screen).then(|| {
+            [
+                modes,
+                tool(
+                    style,
+                    "zoom-fit-best-symbolic",
+                    gettext("Resize"),
+                    Message::Resize(Resize::Start),
+                    false,
+                ),
+            ]
+        });
+        let tools = row(shaped.into_iter().flatten().chain([
             tool(
                 style,
                 "face-smile-symbolic",
@@ -108,7 +113,7 @@ impl Keys {
                 Message::Tool(Tool::Hide),
                 false,
             ),
-        ])
+        ]))
         .spacing(TOOL_SPACING)
         .key(false);
         let resizing = row([

@@ -1,6 +1,7 @@
 //! meridian-keyboard: the on-screen keyboard. Meridian shows it when a text
 //! field wants it and fades it out again; it types into the field through the
-//! input method, and as keys where there is none.
+//! input method, and as keys where there is none. With `--login-screen` it
+//! is the login screen's: dark and along the bottom, as the screen is.
 
 mod clipboard;
 mod emoji;
@@ -23,8 +24,10 @@ fn main() -> glib::ExitCode {
             return glib::ExitCode::FAILURE;
         }
     };
-    let _keys =
-        meridian_toolkit::App::new(&display, |sender| keys::Keys::new(&display, seat, sender));
+    let login_screen = std::env::args().any(|argument| argument == "--login-screen");
+    let _keys = meridian_toolkit::App::new(&display, |sender| {
+        keys::Keys::new(&display, seat, sender, login_screen)
+    });
     meridian_watchdog::ready();
     display.run();
     glib::ExitCode::FAILURE

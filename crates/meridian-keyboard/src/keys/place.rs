@@ -117,11 +117,20 @@ impl Keys {
             return;
         };
         self.orientation = orientation;
-        self.height = self.kept.height(orientation);
+        self.height = if self.login_screen {
+            1.0
+        } else {
+            self.kept.height(orientation)
+        };
         self.centred = self.kept.centred_width(orientation);
         self.one_handed_side = self.kept.side();
         self.floating = self.kept.floating(orientation);
-        self.apply_mode(self.kept.mode(orientation));
+        let mode = if self.login_screen {
+            Mode::Docked
+        } else {
+            self.kept.mode(orientation)
+        };
+        self.apply_mode(mode);
     }
 
     pub(super) fn set_mode(&mut self, mode: Mode) {

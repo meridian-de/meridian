@@ -18,7 +18,8 @@ impl Keys {
             return;
         }
         let program = Path::new(LIBEXECDIR).join("meridian-keyboard");
-        match gio::Subprocess::newv(&[program.as_os_str()], gio::SubprocessFlags::NONE) {
+        let arguments = [program.as_os_str(), "--login-screen".as_ref()];
+        match gio::Subprocess::newv(&arguments, gio::SubprocessFlags::NONE) {
             Ok(running) => self.0 = Some(running),
             Err(error) => tracing::warn!("no on-screen keys at {}: {error}", program.display()),
         }

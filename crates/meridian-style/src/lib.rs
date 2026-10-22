@@ -122,6 +122,17 @@ impl Choices {
             ..self
         }
     }
+
+    /// The login screen's choices, and its on-screen keys': dark, in its
+    /// accent, slate, for everyone, whatever the user it runs as asks for.
+    #[must_use]
+    pub fn for_login_screen(self) -> Self {
+        Self {
+            scheme: Scheme::Dark,
+            accent: 0x6f8396,
+            ..self
+        }
+    }
 }
 
 impl Default for Choices {

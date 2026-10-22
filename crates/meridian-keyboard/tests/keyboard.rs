@@ -88,10 +88,19 @@ impl Keyboard {
     }
 
     fn start_with(builder: SessionBuilder) -> Self {
+        Self::start_running(builder, &[])
+    }
+
+    fn start_for_login_screen(builder: SessionBuilder) -> Self {
+        Self::start_running(builder, &["--login-screen"])
+    }
+
+    fn start_running(builder: SessionBuilder, arguments: &[&str]) -> Self {
         let session = builder.start();
         session.compositor().fake(Fake::Touchscreen(true));
-        let keys =
-            RefCell::new(session.client(session.command(env!("CARGO_BIN_EXE_meridian-keyboard"))));
+        let mut command = session.command(env!("CARGO_BIN_EXE_meridian-keyboard"));
+        command.args(arguments);
+        let keys = RefCell::new(session.client(command));
         let keyboard = Self {
             session,
             keys,
@@ -438,6 +447,24 @@ fn the_menu_floats_the_keys_and_they_float_still_when_started_again() {
     });
     keyboard.choose(Mode::Docked);
     wait_until("the keyboard docked", || keyboard.width() == display);
+}
+
+#[test]
+fn the_login_screen_s_keys_are_docked_and_dark() {
+    let keyboard = Keyboard::start_for_login_screen(
+        Session::builder()
+            .setting("org/meridian/keyboard", "mode-landscape", "'floating'")
+            .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
+    );
+    keyboard.bring_up();
+    assert_eq!(keyboard.width(), keyboard.display_width());
+    let (left, top, right, _) = keyboard.plate();
+    let plate = keyboard
+        .session
+        .compositor()
+        .screenshot()
+        .pixel(i32::midpoint(left, right), top + TOOLS_DOWN);
+    assert!(plate.iter().all(|&channel| channel < 0x60), "{plate:?}");
 }
 
 #[test]

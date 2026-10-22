@@ -23,7 +23,7 @@ use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, App, Component, Display, Locking, Output, Secret, Sender, SessionLock, Surface, View,
     avatar, label, lock_surface, row,
-    style::{Choices, Scheme, Style},
+    style::{Choices, Style},
 };
 
 const DM: &str = "the display manager";
@@ -32,7 +32,6 @@ const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
 const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
 const LOGIND_SESSION: &str = "org.freedesktop.login1.Session";
-const SLATE: u32 = 0x6f8396;
 const PEOPLE_WIDTH: f32 = 280.0;
 const PERSON_AVATAR: f32 = 48.0;
 
@@ -579,11 +578,7 @@ impl Component for Greeter {
     }
 
     fn choices(&self, session: Choices) -> Choices {
-        Choices {
-            scheme: Scheme::Dark,
-            accent: SLATE,
-            ..session
-        }
+        session.for_login_screen()
     }
 }
 

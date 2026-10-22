@@ -27,7 +27,8 @@ use std::{
 use meridian_control::{Follower, Layouts};
 use meridian_toolkit::{
     Component, Display, Output, Placed as PopoverPlaced, Sender, Spring, Surface, Timer, Touch,
-    View, grid, layer, overlay, row, stack, style::Style,
+    View, grid, layer, overlay, row, stack,
+    style::{Choices, Style},
 };
 use meridian_typing::{Key as Pressed, Modifiers, Named};
 
@@ -160,10 +161,16 @@ pub struct Keys {
     active: bool,
     emoji: Option<EmojiPage>,
     clipboard: Option<ClipboardPage>,
+    login_screen: bool,
 }
 
 impl Keys {
-    pub fn new(display: &Display, seat: Rc<Seat>, sender: Sender<Message>) -> Self {
+    pub fn new(
+        display: &Display,
+        seat: Rc<Seat>,
+        sender: Sender<Message>,
+        login_screen: bool,
+    ) -> Self {
         let kept = Kept::new();
         let told = sender.clone();
         kept.connect_changed(move || told.send(Message::Kept));
@@ -208,6 +215,7 @@ impl Keys {
             active: false,
             emoji: None,
             clipboard: None,
+            login_screen,
         };
         keys.take_up_kept();
         keys
@@ -513,6 +521,14 @@ impl Component for Keys {
                 self.outputs = outputs;
                 self.take_up_kept();
             }
+        }
+    }
+
+    fn choices(&self, session: Choices) -> Choices {
+        if self.login_screen {
+            session.for_login_screen()
+        } else {
+            session
         }
     }
 
