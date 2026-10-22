@@ -670,9 +670,7 @@ impl Building<'_, '_> {
         };
         let color = premultiplied(text.color, painting);
         let mut runs = runs.borrow_mut();
-        let pieces = glyphs_drawn(&placed, color, &mut runs);
-        let mut count = pieces.len();
-        drawn.extend(pieces);
+        let mut count = glyphs_drawn(&placed, color, &mut runs, drawn);
         for (at, glyph) in (0..).zip(&large) {
             let base = glyph.place.loc;
             let coverage = self.shapes.coverage(
@@ -733,9 +731,11 @@ impl Building<'_, '_> {
         };
         let shown_bounds = std::mem::replace(&mut self.bounds, bounds);
         let panes_before = self.glass.len();
-        let mut inner = Vec::new();
+        // What is in it goes straight into `drawn`, so that an element is
+        // not copied again at every group above it.
+        let first = drawn.len();
         for &child in node.children() {
-            self.node(child, placed, depth + 1, &mut inner);
+            self.node(child, placed, depth + 1, drawn);
         }
         self.bounds = shown_bounds;
         if let Some((_, resize)) = resize {
@@ -747,27 +747,26 @@ impl Building<'_, '_> {
         if let Some(clip) = group.clip {
             let cut = self.spot.physical(placed.rect(clip.rect));
             let width = f64::from(clip.fade) * placed.scale.0 * self.spot.scale.x;
-            fade = faded_sides(&inner, cut, width);
-            for element in &mut inner {
-                *element = element.clone().clipped(cut);
+            fade = faded_sides(&drawn[first..], cut, width);
+            for element in &mut drawn[first..] {
+                element.clip_to(cut);
             }
         }
         let look = look(group, placed, self.spot, self.painting, fade);
-        if resize.is_none() && look.plain() && !(group.opacity < 1.0 && inner.len() > 1) {
+        if resize.is_none() && look.plain() && !(group.opacity < 1.0 && drawn.len() - first > 1) {
             if group.opacity < 1.0 {
-                for element in &mut inner {
+                for element in &mut drawn[first..] {
                     element.alpha *= group.opacity;
                     element.opaque.clear();
                 }
             }
-            drawn.extend(inner);
             return;
         }
         // Glass shows what is behind the surface, which a picture of the
         // group cannot hold: its panes go under the picture, faded and cut
         // square with it.
-        let (mut panes, mut inner): (Vec<_>, Vec<_>) = inner
-            .into_iter()
+        let (mut panes, mut inner): (Vec<_>, Vec<_>) = drawn
+            .drain(first..)
             .partition(|element| self.glass.iter().any(|pane| pane.id == element.id));
         for pane in &mut panes {
             pane.alpha *= group.opacity;

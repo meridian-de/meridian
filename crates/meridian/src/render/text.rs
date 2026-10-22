@@ -629,21 +629,25 @@ impl OutlinePen for Pen {
 
 /// Glyphs placed, drawn [`RUN`] of a page to an element in `color`,
 /// premultiplied, and color glyphs each as a picture of its own at the
-/// color's opacity: the `n`th element is the one `pieces` keeps `n`th.
-pub fn drawn(placed: &[Placed], color: [f32; 4], pieces: &mut Vec<Id>) -> Vec<OutputElement> {
-    let covered: Vec<Placed> = placed
-        .iter()
-        .filter(|glyph| !glyph.color)
-        .cloned()
-        .collect();
-    let mut elements: Vec<OutputElement> = covered
-        .chunk_by(|one, other| one.page.same(&other.page))
-        .flat_map(|page| page.chunks(RUN))
-        .enumerate()
-        .map(|(at, glyphs)| glyph_run(piece(pieces, at), glyphs, color))
-        .collect();
+/// color's opacity, added to `elements`: the `n`th added is the one
+/// `pieces` keeps `n`th. How many were added.
+pub fn drawn(
+    placed: &[Placed],
+    color: [f32; 4],
+    pieces: &mut Vec<Id>,
+    elements: &mut Vec<OutputElement>,
+) -> usize {
+    let first = elements.len();
+    let covered: Vec<&Placed> = placed.iter().filter(|glyph| !glyph.color).collect();
+    elements.extend(
+        covered
+            .chunk_by(|one, other| one.page.same(&other.page))
+            .flat_map(|page| page.chunks(RUN))
+            .enumerate()
+            .map(|(at, glyphs)| glyph_run(piece(pieces, at), glyphs, color)),
+    );
     for glyph in placed.iter().filter(|glyph| glyph.color) {
-        let id = piece(pieces, elements.len());
+        let id = piece(pieces, elements.len() - first);
         let sampled = Sampled {
             image: glyph.page.clone(),
             src: Rectangle::new(
@@ -657,7 +661,7 @@ pub fn drawn(placed: &[Placed], color: [f32; 4], pieces: &mut Vec<Id>) -> Vec<Ou
         element.alpha = color[3];
         elements.push(element);
     }
-    elements
+    elements.len() - first
 }
 
 /// The element a text keeps for its `at`th piece.
@@ -668,7 +672,7 @@ pub fn piece(pieces: &mut Vec<Id>, at: usize) -> Id {
     pieces[at]
 }
 
-fn glyph_run(id: Id, glyphs: &[Placed], color: [f32; 4]) -> OutputElement {
+fn glyph_run(id: Id, glyphs: &[&Placed], color: [f32; 4]) -> OutputElement {
     let geometry = glyphs
         .iter()
         .map(|glyph| glyph.place)
@@ -865,12 +869,18 @@ mod tests {
             place: Rectangle::new((20, 30).into(), (10, 10).into()),
             color: false,
         };
-        let element = drawn(&[glyph], [0.0, 0.0, 1.0, 1.0], &mut Vec::new()).remove(0);
+        let mut elements = Vec::new();
+        drawn(
+            &[glyph],
+            [0.0, 0.0, 1.0, 1.0],
+            &mut Vec::new(),
+            &mut elements,
+        );
         let texture = renderer::texture(&mut gpu.renderer, "test", (64, 64)).expect("a texture");
         scene::draw_into(
             &mut gpu.renderer,
             &texture,
-            vec![element],
+            elements,
             Size::from((64, 64)),
             Transform::Normal,
             [0.0; 4],

@@ -635,9 +635,10 @@ impl<'a> Painter<'a> {
         }
         let color = self.target.color(color);
         let mut pieces = text.pieces.borrow_mut();
-        for mut element in text::drawn(&placed, color, &mut pieces) {
+        let first = self.elements.len();
+        text::drawn(&placed, color, &mut pieces, &mut self.elements);
+        for element in &mut self.elements[first..] {
             element.alpha *= alpha;
-            self.elements.push(element);
         }
     }
 

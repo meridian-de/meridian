@@ -260,11 +260,16 @@ impl<T> Element<T> {
     /// Shown only within `clip` too.
     #[must_use]
     pub fn clipped(mut self, clip: Rectangle<i32, Physical>) -> Self {
+        self.clip_to(clip);
+        self
+    }
+
+    /// Shows only within `clip` too.
+    pub fn clip_to(&mut self, clip: Rectangle<i32, Physical>) {
         self.clip = Some(
             self.clip
                 .map_or(clip, |kept| kept.intersection(clip).unwrap_or_default()),
         );
-        self
     }
 
     /// Moved by `offset`, with its clip and where it is opaque.
