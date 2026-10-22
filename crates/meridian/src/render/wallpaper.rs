@@ -359,9 +359,15 @@ fn placed(
 ) -> (Rectangle<f64, Buffer>, Rectangle<f64, Physical>) {
     let (width, height) = (f64::from(size.w), f64::from(size.h));
     let fit = (target.size.w / width, target.size.h / height);
+    let zoomed = (fit.0.max(fit.1), fit.0.max(fit.1));
+    // A display turned the other way from the picture, as a tablet held
+    // upright shows a landscape picture, would squeeze it to half its shape
+    // or worse: stretched there, it is zoomed.
+    let turned = (width - height) * (target.size.w - target.size.h) < 0.0;
     let (scale_x, scale_y) = match placement {
         Placement::Scaled => (fit.0.min(fit.1), fit.0.min(fit.1)),
-        Placement::Zoomed | Placement::Spanned => (fit.0.max(fit.1), fit.0.max(fit.1)),
+        Placement::Zoomed | Placement::Spanned => zoomed,
+        Placement::Stretched if turned => zoomed,
         Placement::Stretched => fit,
         Placement::None | Placement::Tiled | Placement::Centered => (1.0, 1.0),
     };
@@ -391,6 +397,27 @@ mod tests {
 
     fn target(width: f64, height: f64) -> Rectangle<f64, Physical> {
         Rectangle::from_size((width, height).into())
+    }
+
+    #[test]
+    fn a_stretched_picture_is_zoomed_on_a_display_turned_the_other_way() {
+        let (_, dest) = placed(Placement::Stretched, (100, 50).into(), target(400.0, 300.0));
+        assert_eq!(dest, target(400.0, 300.0), "stretched, turned alike");
+        let (_, dest) = placed(Placement::Stretched, (100, 50).into(), target(400.0, 800.0));
+        assert_eq!(
+            dest,
+            Rectangle::new((-600.0, 0.0).into(), (1600.0, 800.0).into())
+        );
+        let (_, dest) = placed(
+            Placement::Stretched,
+            (100, 100).into(),
+            target(400.0, 800.0),
+        );
+        assert_eq!(
+            dest,
+            target(400.0, 800.0),
+            "a square picture is turned neither way"
+        );
     }
 
     #[test]
