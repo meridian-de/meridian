@@ -9,12 +9,12 @@ use meridian_toolkit::{Align, Sender, View, style::Style, switch, symbol};
 
 use super::{
     Event, Page,
-    controls::{Switchable, switch_tile},
+    controls::{Shape, Switchable, switch_tile},
     parts::{choice, page},
 };
 use crate::{
     bar::{Bars, Message, applets::ICON},
-    control_center::{bus, layout::Size},
+    control_center::bus,
 };
 
 const SERVICE: &str = "org.bluez";
@@ -183,7 +183,7 @@ impl Bars {
         }
     }
 
-    pub(super) fn bluetooth_view(&self, style: &Style, size: Size) -> View<Message> {
+    pub(super) fn bluetooth_view(&self, style: &Style, shape: Shape) -> View<Message> {
         let Some(shown) = self.center.bluetooth.shown() else {
             return meridian_toolkit::empty();
         };
@@ -212,7 +212,7 @@ impl Bars {
                 on: shown.powered,
                 waiting: false,
             },
-            size,
+            shape,
             heard(Heard::Switch),
             heard(Heard::Open),
             Page::Bluetooth,

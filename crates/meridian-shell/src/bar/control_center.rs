@@ -16,6 +16,7 @@ mod media;
 mod network;
 mod notices;
 mod parts;
+mod shelf;
 mod sound;
 
 use std::{collections::HashMap, rc::Rc};
@@ -65,6 +66,8 @@ const BATTERY_PADDING: Sides = Sides {
     left: 12.0,
 };
 const BATTERY_FONT: &str = "Adwaita Sans Bold 11";
+/// The day at the start of the shelf's top.
+const DAY_FONT: &str = "Adwaita Sans Bold 11.5";
 const INDICATOR_SPACING: f32 = 8.0;
 const BATTERY_SPACING: f32 = 4.0;
 const SIDES: f32 = 12.0;
@@ -92,6 +95,7 @@ pub(super) enum Service {
     Backlight,
     Power,
     Profiles,
+    Hostname,
 }
 
 #[derive(Clone)]
@@ -134,6 +138,7 @@ pub(super) enum Event {
     HdrLost,
     Custom(custom::Heard),
     Notices(notices::Heard),
+    ShelfTurned(usize),
 }
 
 struct Settings {
@@ -151,6 +156,7 @@ struct Services {
     backlight: Option<gio::DBusProxy>,
     power: Option<gio::DBusProxy>,
     profiles: Option<gio::DBusProxy>,
+    hostname: Option<gio::DBusProxy>,
 }
 
 impl Services {
@@ -161,6 +167,7 @@ impl Services {
             Service::Backlight => &mut self.backlight,
             Service::Power => &mut self.power,
             Service::Profiles => &mut self.profiles,
+            Service::Hostname => &mut self.hostname,
         }
     }
 }
@@ -189,6 +196,7 @@ pub(super) struct Center {
     hdr: Option<hdr::Hdr>,
     custom: custom::Custom,
     notices: notices::Notices,
+    shelf_page: usize,
 }
 
 impl Center {
@@ -242,6 +250,7 @@ impl Center {
             hdr: hdr::Hdr::new(sender),
             custom: custom::Custom::new(sender),
             notices: notices::Notices::default(),
+            shelf_page: 0,
         }
     }
 
@@ -251,7 +260,25 @@ impl Center {
         self.faded = None;
         self.arrival = None;
         self.held = None;
+        self.shelf_page = 0;
         self.editing.end();
+    }
+
+    fn shelf(&self) -> bool {
+        let style = self
+            .settings
+            .layout
+            .as_ref()
+            .filter(|layout| motion::has_key(layout, "style"))
+            .map(|layout| layout.string("style"));
+        match style.as_deref() {
+            Some("shelf") => true,
+            Some("card") => false,
+            _ => matches!(
+                bus::cached::<String>(self.services.hostname.as_ref(), "Chassis").as_deref(),
+                Some("tablet" | "convertible")
+            ),
+        }
     }
 
     fn battery(&self) -> Option<(f64, u32)> {
@@ -341,6 +368,14 @@ fn connect(sender: &Sender<Message>) -> Vec<glib::JoinHandle<()>> {
             "org.freedesktop.UPower.PowerProfiles",
             "/org/freedesktop/UPower/PowerProfiles",
             "org.freedesktop.UPower.PowerProfiles",
+            true,
+        ),
+        (
+            Service::Hostname,
+            gio::BusType::System,
+            "org.freedesktop.hostname1",
+            "/org/freedesktop/hostname1",
+            "org.freedesktop.hostname1",
             true,
         ),
     ];
@@ -470,6 +505,7 @@ impl Bars {
             Event::HdrLost => self.center.hdr = None,
             Event::Custom(heard) => self.custom_heard(heard),
             Event::Notices(heard) => self.notices_heard(heard),
+            Event::ShelfTurned(page) => self.center.shelf_page = page,
         }
     }
 
@@ -570,8 +606,13 @@ impl Bars {
         if self.open.as_ref() != Some(spot) {
             return button;
         }
+        let frame = if self.center.shelf() {
+            self.shelf_frame(style, &spot.output)
+        } else {
+            self.center_frame(style, &spot.output)
+        };
         button
-            .popover(Side::Bottom, self.center_frame(style, &spot.output))
+            .popover(Side::Bottom, frame)
             .popover_offset(0.0, MENU_GAP - CARD_MARGIN.top)
             .on_popover_dismissed(Message::MenuClosed)
     }
@@ -596,10 +637,12 @@ impl Bars {
             .map_or(0.0, |button| button.y + button.height)
             + MENU_GAP
             - CARD_MARGIN.top;
-        let inside = overlay([self.pages_view(style).margin(Sides::all(CARD_PADDING))])
-            .radius(CARD_RADIUS)
-            .clip()
-            .animate(GLIDE);
+        let inside = overlay([self
+            .pages_view(style, false)
+            .margin(Sides::all(CARD_PADDING))])
+        .radius(CARD_RADIUS)
+        .clip()
+        .animate(GLIDE);
         // As wide as it is whatever is on it, which is cut short.
         let width = CARD_WIDTH + 2.0 * CARD_PADDING;
         let card = overlay([inside])
@@ -622,9 +665,13 @@ impl Bars {
             })
     }
 
-    fn pages_view(&self, style: &Style) -> View<Message> {
+    fn pages_view(&self, style: &Style, on_shelf: bool) -> View<Message> {
         let center = &self.center;
-        let keyed = |page: Page| self.page_view(style, page).key(page).animate(TURN);
+        let keyed = |page: Page| {
+            self.page_view(style, page, on_shelf)
+                .key(page)
+                .animate(TURN)
+        };
         let shown = if let Some((leaving, back)) = center.leaving {
             let mut going = keyed(leaving).cut_down(0.0).opacity(0.0);
             // Cut down, it is scaled about the middle of its top.
@@ -648,10 +695,11 @@ impl Bars {
         overlay(shown).on_placed(|placed| Message::Center(Event::PagesPlaced(placed)))
     }
 
-    fn page_view(&self, style: &Style, shown: Page) -> View<Message> {
+    fn page_view(&self, style: &Style, shown: Page, on_shelf: bool) -> View<Message> {
         match shown {
+            Page::Card if on_shelf => self.shelf_switches(style),
             Page::Card => {
-                let mut parts = vec![self.top_row(style)];
+                let mut parts = vec![self.top_row(style, false)];
                 parts.extend(self.controls_view(style));
                 parts.extend(self.notices_view(style));
                 column(parts).spacing(SPACING)
@@ -688,13 +736,30 @@ impl Bars {
         }
     }
 
-    fn top_row(&self, style: &Style) -> View<Message> {
-        let mut top = vec![circle(
-            style,
-            "camera-photo-symbolic",
-            gettext("Take a Screenshot"),
-            Message::Center(Event::Screenshot),
-        )];
+    fn top_row(&self, style: &Style, on_shelf: bool) -> View<Message> {
+        let screenshot = || {
+            circle(
+                style,
+                "camera-photo-symbolic",
+                gettext("Take a Screenshot"),
+                Message::Center(Event::Screenshot),
+            )
+        };
+        let mut top = Vec::new();
+        if on_shelf {
+            let day = glib::DateTime::now_local()
+                .and_then(|now| now.format(&gettext("%A %-d %B")))
+                .map(String::from)
+                .unwrap_or_default();
+            top.push(
+                label(day)
+                    .font(DAY_FONT)
+                    .ellipsize()
+                    .align(Align::Start, Align::Center),
+            );
+        } else {
+            top.push(screenshot());
+        }
         if let Some((level, charge)) = self.charge(false) {
             top.push(
                 pill(
@@ -716,7 +781,11 @@ impl Bars {
             );
         }
         top.push(empty().expand(true, false));
-        top.extend(self.edit_button(style));
+        if on_shelf {
+            top.push(screenshot());
+        } else {
+            top.extend(self.edit_button(style));
+        }
         top.push(circle(
             style,
             "emblem-system-symbolic",

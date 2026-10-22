@@ -35,6 +35,8 @@ const TITLE_FONT: &str = "Adwaita Sans Bold 11";
 const SLIDER_ICON: f32 = 32.0;
 const DIM_ICON: f32 = 12.0;
 const DIM: f32 = 0.55;
+/// How wide a level written after its slider on the shelf is.
+const LEVEL_WIDTH: f32 = 40.0;
 
 type Displays = Vec<(String, f64, bool)>;
 
@@ -294,6 +296,149 @@ impl Bars {
             rows.push(row(input_row).spacing(ROW_SPACING));
         }
         slider_card(style, &gettext("Sound"), rows)
+    }
+
+    pub(super) fn shelf_levels(
+        &self,
+        style: &Style,
+        display: bool,
+        sound: bool,
+    ) -> Vec<View<Message>> {
+        let mut rows = Vec::new();
+        if display {
+            rows.extend(self.shelf_display(style));
+        }
+        if sound {
+            rows.extend(self.shelf_sound(style));
+        }
+        rows.into_iter()
+            .map(|level| level.spacing(ROW_SPACING))
+            .collect()
+    }
+
+    fn shelf_display(&self, style: &Style) -> Vec<View<Message>> {
+        let bright = || {
+            icon("display-brightness-symbolic", SYMBOL)
+                .least(SLIDER_ICON, SLIDER_ICON)
+                .align(Align::Center, Align::Center)
+        };
+        let mut rows = Vec::new();
+        if let Some((level, displays)) = self.brightness() {
+            if displays.len() > 1 && !self.same_brightness() {
+                rows.extend(displays.iter().map(|(name, level, _)| {
+                    let slider = Slider::Display(name.clone());
+                    row(self.level_row(style, bright(), slider, *level, 1.0))
+                        .tooltip(self.display_title(name))
+                }));
+            } else {
+                rows.push(row(self.level_row(
+                    style,
+                    bright(),
+                    Slider::Brightness,
+                    level,
+                    1.0,
+                )));
+            }
+        }
+        let peaks = self.peaks();
+        rows.extend(peaks.iter().map(|(name, level)| {
+            let slider = Slider::Peak(name.clone());
+            row(self.level_row(style, bright(), slider, *level, 1.0))
+                .tooltip(self.peak_title(name, peaks.len()))
+        }));
+        rows
+    }
+
+    fn shelf_sound(&self, style: &Style) -> Vec<View<Message>> {
+        let Some((volume, silent)) = self.center.volume() else {
+            return Vec::new();
+        };
+        let audio = self.center.services.audio.as_ref();
+        let mute = |silent: bool| {
+            if silent {
+                gettext("Unmute")
+            } else {
+                gettext("Mute")
+            }
+        };
+        let mut parts = self.level_row(
+            style,
+            slider_button(
+                style,
+                volume_icon(volume, silent),
+                mute(silent),
+                Event::Mute,
+            ),
+            Slider::Volume,
+            if silent { 0.0 } else { volume },
+            self.top_volume().max(volume),
+        );
+        let outputs: Vec<(String, String)> = bus::cached(audio, "Outputs").unwrap_or_default();
+        if outputs.len() > 1 {
+            parts.push(
+                slider_button(
+                    style,
+                    "audio-speakers-symbolic",
+                    gettext("Sound Output"),
+                    Event::Open(Page::Outputs),
+                )
+                .on_placed(|placed| Message::Center(Event::OpenerPlaced(Page::Outputs, placed))),
+            );
+        }
+        let mut rows = vec![row(parts)];
+        let recording: Vec<String> =
+            bus::cached(self.center.services.privacy.as_ref(), "Recording").unwrap_or_default();
+        if bus::flag(audio, "HasInput") && !recording.is_empty() {
+            let level: f64 = bus::cached(audio, "InputVolume").unwrap_or_default();
+            let silent = bus::flag(audio, "InputMuted") || level <= 0.0;
+            let icon = if silent {
+                "microphone-disabled-symbolic"
+            } else {
+                "audio-input-microphone-symbolic"
+            };
+            let mut parts = self.level_row(
+                style,
+                slider_button(style, icon, mute(silent), Event::InputMute),
+                Slider::Input,
+                if silent { 0.0 } else { level },
+                1.0,
+            );
+            let inputs: Vec<(String, String)> = bus::cached(audio, "Inputs").unwrap_or_default();
+            if inputs.len() > 1 {
+                parts.push(
+                    slider_button(
+                        style,
+                        "audio-input-microphone-symbolic",
+                        gettext("Sound Input"),
+                        Event::Open(Page::Inputs),
+                    )
+                    .on_placed(|placed| Message::Center(Event::OpenerPlaced(Page::Inputs, placed))),
+                );
+            }
+            rows.push(row(parts));
+        }
+        rows
+    }
+
+    fn level_row(
+        &self,
+        style: &Style,
+        lead: View<Message>,
+        slider: Slider,
+        set: f64,
+        top: f64,
+    ) -> Vec<View<Message>> {
+        let value = self.slid(&slider, set);
+        vec![
+            lead,
+            self.slider(style, slider, value, top),
+            overlay([label(super::percent(value * 100.0))
+                .font(SMALL_FONT)
+                .opacity(DIM)
+                .align(Align::End, Align::Center)])
+            .least(LEVEL_WIDTH, 0.0)
+            .align(Align::End, Align::Center),
+        ]
     }
 
     pub(super) fn devices_page(&self, style: &Style, inputs: bool) -> View<Message> {

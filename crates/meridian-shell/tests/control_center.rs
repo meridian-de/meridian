@@ -176,6 +176,11 @@ const AGENT_MANAGER_XML: &str = r#"<node><interface name="org.bluez.AgentManager
   <method name="RequestDefaultAgent"><arg type="o" direction="in"/></method>
 </interface></node>"#;
 
+const HOSTNAME_PATH: &str = "/org/freedesktop/hostname1";
+const HOSTNAME_XML: &str = r#"<node><interface name="org.freedesktop.hostname1">
+  <property name="Chassis" type="s" access="read"/>
+</interface></node>"#;
+
 const PLAYER_NAME: &str = "org.mpris.MediaPlayer2.tester";
 const LOGIND_MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.login1.Manager">
   <method name="Suspend"><arg type="b" direction="in"/></method>
@@ -736,6 +741,7 @@ struct Center {
     bluez: Option<Service>,
     player: Option<Service>,
     logind: Service,
+    _hostname: Option<Service>,
     _shell: Client,
 }
 
@@ -745,19 +751,23 @@ impl Center {
     }
 
     fn start_with(settings: &[(&str, &str, &str)]) -> Self {
-        Self::started(settings, &[], false, None)
+        Self::started(settings, &[], false, None, None)
+    }
+
+    fn start_on(chassis: &str) -> Self {
+        Self::started(&[], &[], false, None, Some(chassis))
     }
 
     fn start_without(missing: &[&str]) -> Self {
-        Self::started(&[], missing, false, None)
+        Self::started(&[], missing, false, None, None)
     }
 
     fn start_with_vpn() -> Self {
-        Self::started(&[], &[], true, None)
+        Self::started(&[], &[], true, None, None)
     }
 
     fn start_with_icons(icons: &[(&str, &str)]) -> Self {
-        Self::started(&[], &[], false, Some(icons))
+        Self::started(&[], &[], false, Some(icons), None)
     }
 
     fn started(
@@ -765,6 +775,7 @@ impl Center {
         missing: &[&str],
         vpn: bool,
         icons: Option<&[(&str, &str)]>,
+        chassis: Option<&str>,
     ) -> Self {
         let wanted = |name: &str| !missing.contains(&name);
         let session = settings
@@ -849,6 +860,15 @@ impl Center {
             bluez: wanted("org.bluez").then(|| bluez(&session)),
             player: wanted(PLAYER_NAME).then(|| player(&session, &cover)),
             logind,
+            _hostname: chassis.map(|chassis| {
+                Service::builder("org.freedesktop.hostname1")
+                    .properties(
+                        HOSTNAME_PATH,
+                        HOSTNAME_XML,
+                        &[("Chassis", chassis.to_variant())],
+                    )
+                    .start(session.system_bus().address())
+            }),
             _shell: session.client(session.command(SHELL)),
             session,
         };
@@ -4306,4 +4326,70 @@ fn a_drag_beside_a_banner_leaves_it() {
     compositor.settle();
     compositor.click(BANNER_CLICK.0, BANNER_CLICK.1);
     notifier.wait_heard("Invoked default");
+}
+
+const SHELF: (i32, i32) = (32, 200);
+const FIRST_SWITCH: (i32, i32) = (57, 134);
+/// The middle of the second of the dots under the switches, and its
+/// color while that page is shown.
+const SECOND_DOT: (i32, i32) = (287, 352);
+const DOT_SHOWN: [u8; 3] = [235, 235, 235];
+
+impl Center {
+    fn open_shelf(&self) {
+        self.click(STATUS);
+        wait_until("the shelf to open", || self.shows(SHELF, MENU_COLOR));
+        self.session.compositor().settle();
+    }
+}
+
+#[test]
+fn a_tablet_has_the_shelf() {
+    let center = Center::start_on("tablet");
+    center.open_shelf();
+}
+
+#[test]
+fn a_laptop_has_the_card() {
+    let center = Center::start_on("laptop");
+    center.open_menu();
+    assert!(!center.shows(SHELF, MENU_COLOR), "the shelf on a laptop");
+}
+
+#[test]
+fn the_shelf_turns_to_the_switches_past_eight() {
+    let center = Center::start_with(&[
+        ("org/meridian/control-center", "style", "'shelf'"),
+        (
+            "org/meridian/control-center",
+            "layout",
+            "[('dark-style', 'small'), ('do-not-disturb', 'small'), ('night-light', 'small'), \
+             ('keep-awake', 'small'), ('power-mode', 'small'), ('network', 'medium'), \
+             ('bluetooth', 'medium'), ('performance-overlay', 'small'), \
+             ('rotation-lock', 'small'), ('microphone', 'small'), ('animations', 'small')]",
+        ),
+    ]);
+    center
+        .session
+        .compositor()
+        .fake(meridian_testing::Fake::Touchscreen(true));
+    center.open_shelf();
+    assert!(
+        !center.shows(SECOND_DOT, DOT_SHOWN),
+        "the second page shown at first"
+    );
+    // A finger across the switches, starting on one.
+    center
+        .session
+        .compositor()
+        .touch_drag(&[((480, 260), (80, 260))], false);
+    wait_until("the second page", || center.shows(SECOND_DOT, DOT_SHOWN));
+    // The shelf keeps the page it turned to while it is open; what is
+    // first there depends on which services were read in time, none of
+    // them changing the shelf's colors.
+    center.click_and_settle(FIRST_SWITCH);
+    assert!(
+        center.shows(SECOND_DOT, DOT_SHOWN),
+        "back on the first page after a switch"
+    );
 }

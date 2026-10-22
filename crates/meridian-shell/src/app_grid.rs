@@ -977,7 +977,7 @@ fn carried(takes: bool, board: Board, carry: &meridian_toolkit::Carry) -> Option
     })
 }
 
-fn dots<M: 'static>(count: usize, shown: usize) -> View<M> {
+pub(crate) fn dots<M: 'static>(count: usize, shown: usize) -> View<M> {
     row((0..count).map(|page| {
         let (scale, opacity) = if page == shown {
             (DOT_SHOWN / DOT, DOT_SHOWN_OPACITY)
