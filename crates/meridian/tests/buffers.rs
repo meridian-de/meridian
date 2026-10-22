@@ -10,7 +10,9 @@ use std::{
 use meridian::control::Request;
 use meridian_kms::drm::{self, control::Device as _};
 use support::{
-    BLUE, Decorations, Heard, RED, Session, Solid, assert_color, close_to,
+    BLUE, Decorations, Heard, RED, Session, Solid, assert_color,
+    capture::{Capture, Source},
+    close_to,
     dmabuf::{self, ARGB8888, LINEAR, Outcome},
     pixel,
     shm::{self, Asked},
@@ -387,6 +389,31 @@ fn a_buffer_shown_is_given_back_at_its_release_point_once_replaced() {
     );
     session.settle();
     assert!(!waiting.released(2), "the buffer shown now is kept");
+}
+
+#[test]
+fn a_buffer_captured_is_given_back_once_replaced() {
+    let session = Session::start();
+    let (_client, window, surface) = green_window(&session);
+    let mut waiting = syncobj::waiting_subsurface(&surface, (40, 40));
+    waiting.signal(1);
+    wait_until(
+        || {
+            close_to(
+                session.screenshot().pixel(window.x + 20, window.y + 20),
+                RED,
+            )
+        },
+        "the buffer shown",
+    );
+    let capture = Capture::new(session.connect(), &Source::Window("synced"));
+    let shot = capture.take();
+    assert!(close_to(shot.image().pixel(20, 20), RED));
+    waiting.replace(2);
+    wait_until(
+        || waiting.released(1),
+        "the buffer given back once replaced",
+    );
 }
 
 #[test]

@@ -13,7 +13,7 @@ use std::{
 
 use crate::geometry::{Physical, Rectangle, Size};
 
-use super::{Element, Id, Image};
+use super::{Element, Held, Id, Image};
 
 /// The most frames back a buffer's age is followed; an older buffer is
 /// drawn whole.
@@ -58,7 +58,9 @@ struct Shown {
 }
 
 /// Follows what an output showed from frame to frame, keeping each
-/// frame's elements as the next is compared with, rather than copies.
+/// frame's elements by reference during comparison, avoiding copies. What
+/// they hold for the GPU goes with the frame planned: a client's buffer
+/// kept here would stay its client's to wait for while nothing is drawn.
 #[derive(Debug)]
 pub struct Tracker<T> {
     last: Vec<Element<T>>,
@@ -88,12 +90,14 @@ impl<T> Default for Tracker<T> {
 
 /// What a frame draws: the damage, and over it each element to draw,
 /// bottom first, with the rectangles it is drawn over; the clear color
-/// under the rectangles no element covers opaque.
+/// under the rectangles no element covers opaque; and what those elements
+/// hold for the GPU, to hand to the frame drawing them.
 #[derive(Debug)]
 pub struct Drawn<'a, T> {
     pub damage: Vec<Rect>,
     pub draws: Vec<(&'a Element<T>, Vec<Rect>)>,
     pub clear: Vec<Rect>,
+    pub held: Vec<Held>,
 }
 
 impl<T> Drawn<'_, T> {
@@ -111,16 +115,6 @@ impl<T> Tracker<T> {
     /// What changed in the last frame drawn, against the one before.
     pub fn last_damage(&self) -> Option<&[Rect]> {
         self.frames.front().map(Vec::as_slice)
-    }
-
-    /// Lets go of what the elements of the last frame hold for the GPU,
-    /// once their frame was drawn and holds it itself: a client's buffer
-    /// kept here would stay its client's to wait for while nothing is drawn,
-    /// as while its window is shown from that buffer itself.
-    pub fn let_go_of_held(&mut self) {
-        for element in &mut self.last {
-            element.held = None;
-        }
     }
 }
 
@@ -186,6 +180,11 @@ impl<T: Image> Tracker<T> {
         self.clear = Some(clear_bits);
         self.last_opaque.clone_from(&opaque);
         self.last = elements;
+        let mut held: Vec<Option<Held>> = self
+            .last
+            .iter_mut()
+            .map(|element| element.held.take())
+            .collect();
         self.by_key.clear();
         self.by_key.extend(
             shown
@@ -199,24 +198,32 @@ impl<T: Image> Tracker<T> {
                 damage: total,
                 draws: Vec::new(),
                 clear: Vec::new(),
+                held: Vec::new(),
             };
         }
         self.frames.push_front(damage);
         self.frames.truncate(KEPT_FRAMES);
         let last = &self.last;
-        let draws = self
+        let draws: Vec<_> = self
             .shown
             .iter()
             .rev()
             .filter_map(|shown| {
                 let over = intersected(&total, &shown.visible);
-                (!over.is_empty()).then(|| (&last[shown.at], over))
+                (!over.is_empty()).then_some((shown.at, over))
             })
             .collect();
         let clear = Rect::subtract_rects_many(total.clone(), opaque);
         Drawn {
             damage: total,
-            draws,
+            held: draws
+                .iter()
+                .filter_map(|(at, _)| held[*at].take())
+                .collect(),
+            draws: draws
+                .into_iter()
+                .map(|(at, over)| (&last[at], over))
+                .collect(),
             clear,
         }
     }

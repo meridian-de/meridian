@@ -674,7 +674,6 @@ impl Screen {
         } else {
             None
         };
-        self.damage.let_go_of_held();
         let modeset = self.modeset();
         // The primary plane flips to a frame that changed, or to set the
         // display up or take it back from a client's buffer: then what the

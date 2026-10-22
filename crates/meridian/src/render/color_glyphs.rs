@@ -1134,6 +1134,10 @@ pub(super) fn drawn_into(
             .map(|element| (element, vec![element.geometry]))
             .collect(),
         clear: places.to_vec(),
+        held: elements
+            .iter()
+            .filter_map(|element| element.held.clone())
+            .collect(),
     };
     let mut frame = renderer.frame(target, target.size())?;
     scene::draw(&mut frame, &drawn, size, Turned::Normal, [0.0; 4])?;

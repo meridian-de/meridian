@@ -211,6 +211,7 @@ impl Rasterizer {
                 .map(|element| (element, vec![element.geometry]))
                 .collect(),
             clear: cleared,
+            held: Vec::new(),
         };
         let mut frame = renderer.frame(&scratch, scratch.size())?;
         scene::draw(
@@ -257,6 +258,7 @@ impl Rasterizer {
                 .map(|element| (element, vec![element.geometry]))
                 .collect(),
             clear: Vec::new(),
+            held: Vec::new(),
         };
         let mut frame = renderer.frame(target, target.size())?;
         scene::draw(&mut frame, &drawn, target_size, Transform::Normal, [0.0; 4])?;
