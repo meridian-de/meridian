@@ -156,7 +156,11 @@ impl Bars {
                 }
                 let workspaces = self.shell.wayland.workspaces_on(Some(&spot.output));
                 let output = spot.output.clone();
-                button(dots::view(style, &workspaces), SIDES)
+                let resting = spot.output.clone();
+                let dots = dots::view(style, &workspaces, BUTTON, |name| {
+                    Message::Rested(resting.clone(), name.to_owned())
+                });
+                button(dots, SIDES)
                     .accessible_name(gettext("Workspaces"))
                     .on_wheel(move |dx, dy| {
                         Message::Wheel(output.clone(), if dy == 0.0 { dx } else { dy })

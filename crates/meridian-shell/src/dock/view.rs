@@ -4,7 +4,8 @@
 //! icons of windows are.
 
 use meridian_toolkit::{
-    Align, Anchor, KeyboardInteractivity, Layer, LayerOptions, Paint, Side, Spring, Surface, View,
+    Align, Anchor, Carried, KeyboardInteractivity, Layer, LayerOptions, Paint, Side, Spring,
+    Surface, View,
     canvas::Filter,
     empty, layer, overlay,
     style::{Style, Tier},
@@ -225,6 +226,13 @@ impl Row {
             .on_pointer(move |at| Message::Hovered(hovered.clone(), at.is_some()));
         if !item.name.is_empty() {
             inner = inner.accessible_name(item.name.clone());
+        }
+        if matches!(item.kind, Kind::App | Kind::Minimized) {
+            let key = item.key.clone();
+            // Not the dock's own icons, nor the app grid's, being moved.
+            inner = inner.spring_loaded(move |carried| {
+                (!matches!(carried, Carried::Text(Some(_)))).then(|| Message::Rested(key.clone()))
+            });
         }
         if self.drop_target.as_ref() == Some(&item.key) {
             inner = inner

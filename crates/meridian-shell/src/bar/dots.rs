@@ -1,9 +1,12 @@
 //! A dot for each workspace of the bar's display, the shown one's long,
 //! and those with a window wanting attention in the accent color. The
 //! long one passes from dot to dot on a spring; a scroll over them goes
-//! through the workspaces, and a click opens the overview.
+//! through the workspaces, a click opens the overview, and something
+//! dragged from elsewhere held on a dot goes to its workspace.
 
-use meridian_toolkit::{Align, Paint, Spring, View, empty, row, style::Style};
+use meridian_toolkit::{
+    Align, Carried, Paint, Sides, Spring, View, empty, overlay, row, style::Style,
+};
 
 use crate::wayland::{Wayland, Workspace};
 
@@ -20,7 +23,12 @@ fn long_length(dots: usize) -> f32 {
     }
 }
 
-pub(super) fn view<M: 'static>(style: &Style, workspaces: &[Workspace]) -> View<M> {
+pub(super) fn view<M: Clone + 'static>(
+    style: &Style,
+    workspaces: &[Workspace],
+    tall: f32,
+    rested: impl Fn(&str) -> M,
+) -> View<M> {
     let length = long_length(workspaces.len());
     row(workspaces.iter().map(|workspace| {
         let (width, height) = if workspace.active {
@@ -35,21 +43,36 @@ pub(super) fn view<M: 'static>(style: &Style, workspaces: &[Workspace]) -> View<
         } else {
             Paint::Current(FAINT)
         };
-        empty()
+        let dot = empty()
             .least(width, height)
             .radius(height / 2.0)
             .fill(fill)
+            .animate(Spring::SWIFT)
             .align(Align::Center, Align::Center)
-            .margin(meridian_toolkit::Sides {
+            .margin(Sides {
                 top: 0.0,
                 right: GAP,
                 bottom: 0.0,
                 left: GAP,
-            })
+            });
+        overlay([dot])
+            .least(0.0, tall)
             .animate(Spring::SWIFT)
+            .spring_loaded({
+                let rested = rested(&workspace.name);
+                move |carried| (!matches!(carried, Carried::Text(Some(_)))).then(|| rested.clone())
+            })
             .key(&workspace.name)
     }))
     .align(Align::Center, Align::Center)
+}
+
+/// Goes to the workspace called `name` on the display named `connector`.
+pub fn go_to(wayland: &Wayland, connector: &str, name: &str) {
+    let workspaces = wayland.workspaces_on(Some(connector));
+    if let Some(workspace) = workspaces.iter().find(|workspace| workspace.name == name) {
+        wayland.activate_workspace(workspace);
+    }
 }
 
 /// Goes to the workspace after the one shown on the display named

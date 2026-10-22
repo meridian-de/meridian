@@ -61,7 +61,7 @@ pub const CLOSE_COLOR: [f32; 4] = [0.08, 0.08, 0.08, 0.85];
 const LEAST_DRAG: f64 = 8.0;
 /// How long a window is held over a card at the side before the row slides
 /// over to it.
-const CARRY_WAIT: Duration = Duration::from_millis(600);
+const CARRY_WAIT: Duration = meridian_motion::SPRING_LOADING;
 const SHRINK_REACH: f64 = 240.0;
 const CLOSE_LINE: f64 = 0.15;
 const CLOSE_SHRINK: f64 = 0.6;

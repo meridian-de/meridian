@@ -1611,7 +1611,7 @@ impl Drawn {
                 heard.told.extend(input::middle(root, (x, y)));
             }
             Input::Carried(carry) => {
-                *heard.taking = Some(self.fingers.carried(root, carry, heard.told));
+                *heard.taking = Some(self.fingers.carried(root, carry, heard.now, heard.told));
             }
             _ => {}
         }

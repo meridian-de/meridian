@@ -21,7 +21,7 @@ use crate::motion;
 /// least, all the room beside the tiles doing so; and how long it is held
 /// there before each, or on a folder before it opens.
 const EDGE: f32 = 48.0;
-const EDGE_WAIT: Duration = Duration::from_millis(700);
+const EDGE_WAIT: Duration = meridian_motion::SPRING_LOADING;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Board {

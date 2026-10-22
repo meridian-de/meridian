@@ -1935,6 +1935,25 @@ impl Stack {
         let (_, right) = self.dock.plate_ends();
         (right - 30, self.dock.dock_centre().1)
     }
+
+    fn first_file(&self) -> (i32, i32) {
+        let dock = &self.dock;
+        let (x, y) = self.icon();
+        dock.click((x, y));
+        // The grid opens once the folder is read, over the dock.
+        let grid_top = |image: &Image| {
+            (dock.usable().y..y - 40).find(|&row| close_to(image.pixel(x, row), CARD, 8))
+        };
+        wait_until("the grid's card", || grid_top(&dock.screenshot()).is_some());
+        dock.settle();
+        let image = dock.screenshot();
+        let top = grid_top(&image).expect("the grid's card");
+        let mut card_left = x;
+        while close_to(image.pixel(card_left - 1, top + 36), CARD, 8) {
+            card_left -= 1;
+        }
+        (card_left + 12 + 41, top + 69)
+    }
 }
 
 #[test]
@@ -2210,27 +2229,27 @@ fn a_file_dropped_on_an_app_opens_with_it() {
     dock.settle();
     let (left, _) = dock.plate_ends();
     let opener_icon = (left + 30, dock.dock_centre().1);
-
-    let (x, y) = stack.icon();
-    dock.click((x, y));
-    // The grid opens once the folder is read, over the dock.
-    let grid_top = |image: &Image| {
-        (dock.usable().y..opener_icon.1 - 40).find(|&row| close_to(image.pixel(x, row), CARD, 8))
-    };
-    wait_until("the grid's card", || grid_top(&dock.screenshot()).is_some());
-    dock.settle();
-    let image = dock.screenshot();
-    let top = grid_top(&image).expect("the grid's card");
-    let mut card_left = x;
-    while close_to(image.pixel(card_left - 1, top + 36), CARD, 8) {
-        card_left -= 1;
-    }
     dock.session
         .compositor()
-        .drag((card_left + 12 + 41, top + 69), opener_icon);
+        .drag(stack.first_file(), opener_icon);
     wait_until("the file opened with the app", || {
         fs::read_to_string(&opened).is_ok_and(|args| args.contains("notes.txt"))
     });
+}
+
+#[test]
+fn a_file_held_on_an_app_brings_its_windows_forward() {
+    let stack = Stack::start();
+    let dock = &stack.dock;
+    let (_alpha, alpha) = dock.open(ALPHA);
+    let (_other, other) = dock.open("other");
+    wait_until("the other app in front", || dock.focused(other.id));
+    dock.settle();
+    let icon = dock.icon_of(alpha.id);
+    let compositor = dock.session.compositor();
+    compositor.hold_dragged(stack.first_file(), centre(icon));
+    wait_until("the app held on to come forward", || dock.focused(alpha.id));
+    compositor.release();
 }
 
 #[test]

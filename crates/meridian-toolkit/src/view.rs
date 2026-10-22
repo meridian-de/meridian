@@ -657,6 +657,8 @@ pub(crate) type Focused<M> = Rc<dyn Fn(bool) -> M>;
 
 pub(crate) type Pointed<M> = Rc<dyn Fn(Option<(f32, f32)>) -> M>;
 
+pub(crate) type Rested<M> = Rc<dyn Fn(&Carried) -> Option<M>>;
+
 pub(crate) struct Handlers<M> {
     pub(crate) press: Option<M>,
     pub(crate) link: Option<Rc<dyn Fn(usize) -> M>>,
@@ -671,6 +673,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) drag: Option<Rc<dyn Fn(Drag) -> M>>,
     pub(crate) carries: Option<Carries<M>>,
     pub(crate) carried: Option<Rc<dyn Fn(Carry) -> Option<M>>>,
+    pub(crate) spring_loaded: Option<Rested<M>>,
     pub(crate) touch: Option<Rc<dyn Fn(Touch) -> Option<M>>>,
     pub(crate) pointer: Option<Pointed<M>>,
     pub(crate) key: Option<KeyReader<M>>,
@@ -711,6 +714,7 @@ impl<M> Default for Handlers<M> {
             drag: None,
             carries: None,
             carried: None,
+            spring_loaded: None,
             touch: None,
             pointer: None,
             key: None,
@@ -1494,6 +1498,16 @@ impl<M> View<M> {
     #[must_use]
     pub fn on_carried(mut self, carried: impl Fn(Carry) -> Option<M> + 'static) -> Self {
         self.handlers.carried = Some(Rc::new(carried));
+        self
+    }
+
+    /// Has the component told what `rested` makes of what a drag carries
+    /// once it has rested over it for [`meridian_motion::SPRING_LOADING`],
+    /// as a folder springs open under a file held over it; again only after
+    /// the drag leaves it and comes back. It need not take what is carried.
+    #[must_use]
+    pub fn spring_loaded(mut self, rested: impl Fn(&Carried) -> Option<M> + 'static) -> Self {
+        self.handlers.spring_loaded = Some(Rc::new(rested));
         self
     }
 

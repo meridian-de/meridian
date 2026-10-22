@@ -9,15 +9,15 @@ use std::{
 };
 
 use meridian_canvas::{Curve, NodeId};
-use meridian_motion::Spring;
+use meridian_motion::{SPRING_LOADING, Spring};
 
 use crate::{
     seat::Input,
     surface::Bounds,
     tree::{Glide, Node, Place, Rest, Scrolled, Shown},
     view::{
-        Axis, Carry, CarryPhase, Cursor, Drag, DragPhase, Dropped, Finger, Lifting, MakesIcon,
-        Phase, Touch, WindowControl,
+        Axis, Carried, Carry, CarryPhase, Cursor, Drag, DragPhase, Dropped, Finger, Lifting,
+        MakesIcon, Phase, Touch, WindowControl,
     },
 };
 
@@ -83,11 +83,19 @@ struct Press {
     held: Held,
 }
 
+#[derive(Debug)]
+struct Springing {
+    view: NodeId,
+    opens: Option<Instant>,
+    carried: Carried,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Fingers {
     pointer: Option<(f32, f32)>,
     presses: Vec<Press>,
     taking: Option<NodeId>,
+    springing: Option<Springing>,
     wheeled: Option<(NodeId, Vec<(Instant, f32)>)>,
     notched: (f32, f32),
     browsing: Option<Instant>,
@@ -325,7 +333,30 @@ impl Fingers {
         }
     }
 
-    pub(crate) fn carried<M>(&mut self, root: &Node<M>, carry: &Carry, told: &mut Vec<M>) -> bool {
+    pub(crate) fn carried<M>(
+        &mut self,
+        root: &Node<M>,
+        carry: &Carry,
+        now: Instant,
+        told: &mut Vec<M>,
+    ) -> bool {
+        let resting = match carry.phase {
+            CarryPhase::Over => deepest(root, Frame::SURFACE, (carry.x, carry.y), &|node| {
+                node.handlers.spring_loaded.is_some()
+            }),
+            CarryPhase::Left | CarryPhase::Dropped(_) => None,
+        };
+        self.springing = resting.map(|view| match self.springing.take() {
+            Some(springing) if springing.view == view => Springing {
+                carried: carry.carried.clone(),
+                ..springing
+            },
+            _ => Springing {
+                view,
+                opens: Some(now + SPRING_LOADING),
+                carried: carry.carried.clone(),
+            },
+        });
         let under = deepest(root, Frame::SURFACE, (carry.x, carry.y), &|node| {
             node.handlers.carried.is_some()
         });
@@ -434,6 +465,16 @@ impl Fingers {
                 }
             }
         }
+        if let Some(springing) = &mut self.springing
+            && springing.opens.is_some_and(|opens| opens <= now)
+        {
+            springing.opens = None;
+            if let Some((node, _)) = find(root, springing.view, Frame::SURFACE)
+                && let Some(rested) = &node.handlers.spring_loaded
+            {
+                told.extend(rested(&springing.carried));
+            }
+        }
         self.presses
             .iter()
             .filter_map(|press| match press.held {
@@ -441,6 +482,11 @@ impl Fingers {
                 _ => None,
             })
             .chain(rested_long(root, now))
+            .chain(
+                self.springing
+                    .as_ref()
+                    .and_then(|springing| springing.opens),
+            )
             .min()
     }
 
@@ -1205,15 +1251,15 @@ fn mark<M>(node: &mut Node<M>, parent: Frame, pointer: Option<(f32, f32)>, press
 mod tests {
     use std::time::Instant;
 
-    use super::{Fingers, LONG_PRESS};
+    use super::{Fingers, LONG_PRESS, SPRING_LOADING};
     use crate::{
         draw::drawn,
         seat::Input,
         tree::Node,
         tree::Shown,
         view::{
-            Align, Axis, Cursor, Drag, DragPhase, Finger, Phase, Touch, View, empty, label,
-            lazy_grid, overlay, pages, row, scroll,
+            Align, Axis, Carried, Carry, CarryPhase, Cursor, Drag, DragPhase, Finger, Phase, Touch,
+            View, empty, label, lazy_grid, overlay, pages, row, scroll,
         },
     };
 
@@ -1514,6 +1560,45 @@ mod tests {
         let (stopped, gliding) = offset(&surface);
         assert!(!gliding);
         assert!(stopped > 50.0 && stopped < 300.0, "{stopped}");
+    }
+
+    #[test]
+    fn what_a_drag_carries_resting_on_a_spring_loaded_view_opens_it_once_each_time_it_comes() {
+        let mut surface = Surface::new(row([
+            empty()
+                .least(100.0, 100.0)
+                .spring_loaded(|carried| (*carried == Carried::Files).then_some(Told::Held)),
+            empty().least(100.0, 100.0),
+        ]));
+        let carry = |surface: &mut Surface, x: f32| {
+            let mut told = Vec::new();
+            let over = Carry {
+                carried: Carried::Files,
+                phase: CarryPhase::Over,
+                x,
+                y: 50.0,
+            };
+            let taken = surface
+                .fingers
+                .carried(&surface.root, &over, surface.now, &mut told);
+            assert!(!taken && told.is_empty(), "it takes nothing");
+        };
+        carry(&mut surface, 20.0);
+        let opens = surface.now + SPRING_LOADING;
+        surface.now += SPRING_LOADING / 2;
+        // Moving on it keeps the wait it started.
+        carry(&mut surface, 80.0);
+        assert_eq!(surface.tick(), (Vec::new(), Some(opens)));
+        surface.now = opens;
+        assert_eq!(surface.tick(), (vec![Told::Held], None));
+        carry(&mut surface, 60.0);
+        surface.now += SPRING_LOADING;
+        assert_eq!(surface.tick(), (Vec::new(), None), "once");
+        // Off it and back, it waits again.
+        carry(&mut surface, 150.0);
+        carry(&mut surface, 20.0);
+        surface.now += SPRING_LOADING;
+        assert_eq!(surface.tick().0, [Told::Held]);
     }
 
     #[test]

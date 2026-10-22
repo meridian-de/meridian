@@ -270,6 +270,7 @@ enum Message {
     CarriedOver(bool, f32),
     CarriedOff,
     Dropped(meridian_toolkit::Dropped, f32, f32),
+    Rested(String),
     FileDragged(meridian_toolkit::DragPhase),
 }
 
@@ -565,6 +566,15 @@ impl Row {
         }
     }
 
+    fn rested(&mut self, key: &str) {
+        let has_windows = self
+            .item(key)
+            .is_some_and(|item| !self.windows_of(item).is_empty());
+        if has_windows {
+            self.raise_or_start(key);
+        }
+    }
+
     fn raise_or_start(&mut self, key: &str) {
         self.app_grid.close();
         let Some(item) = self.item(key) else {
@@ -852,6 +862,7 @@ impl Component for Row {
             Message::Zoomed => self.zooming = None,
             Message::Hovered(key, over) => self.hovered(key, over),
             Message::Pressed(key) => self.pressed(&key),
+            Message::Rested(key) => self.rested(&key),
             Message::Secondary(key) => self.open_menu(key),
             Message::Middle(key) => match self.item(&key).map(|item| item.kind) {
                 Some(Kind::App) => self.launch(&key, true),

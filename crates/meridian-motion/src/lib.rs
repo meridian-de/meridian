@@ -25,6 +25,11 @@ const NEAR: f64 = 0.001;
 /// it is let go, and does not go back where it was taken from.
 pub const THROWN_AWAY: &str = "application/x-meridian-thrown-away";
 
+/// How long what a drag carries rests over a place before the place opens
+/// to take it, as a folder springs open: an app's icon, a workspace, the
+/// next page.
+pub const SPRING_LOADING: Duration = Duration::from_millis(600);
+
 /// A spring pulling a value to where it goes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spring {

@@ -250,6 +250,7 @@ enum Message {
     Middle(String, String),
     Secondary(String, String),
     Wheel(String, f32),
+    Rested(String, String),
     MenuClosed,
     Chose(Choice),
     Turn(i32),
@@ -756,6 +757,7 @@ impl Component for Bars {
             Message::Wheel(output, by) => {
                 dots::step_on(&self.shell.wayland, Some(&output), by);
             }
+            Message::Rested(output, name) => dots::go_to(&self.shell.wayland, &output, &name),
             Message::MenuClosed => self.menu_closed(),
             Message::Chose(choice) => self.chose(choice),
             Message::Turn(months) => self.turn(months),
