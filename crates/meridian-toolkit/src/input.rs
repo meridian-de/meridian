@@ -1021,7 +1021,7 @@ fn moved<M>(
     let draggable = if node.handlers.carries.is_some() {
         press.by == Finger::Pointer || *held_long
     } else {
-        node.handlers.drag.is_some() || node.handlers.moves_window
+        drags(node, press.from, press.at) || node.handlers.moves_window
     };
     if *dragging {
         dragged(node, press, DragPhase::Moved, told);
@@ -1078,6 +1078,15 @@ fn moved<M>(
         }
     }
     None
+}
+
+fn drags<M>(node: &Node<M>, from: (f32, f32), to: (f32, f32)) -> bool {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    node.handlers.drag.is_some()
+        && node.handlers.drag_along.is_none_or(|axis| match axis {
+            Axis::Across => dx.abs() >= dy.abs(),
+            Axis::Down => dy.abs() > dx.abs(),
+        })
 }
 
 fn speed(recent: &[(Instant, f32)], now: Instant) -> f32 {
@@ -1569,6 +1578,29 @@ mod tests {
         assert_eq!(offset(&surface), (20.0, false));
         assert_eq!(surface.take(&down(50.0, 50.0)), []);
         assert_eq!(surface.take(&UP), [Told::Pressed(3)]);
+    }
+
+    #[test]
+    fn a_view_dragged_only_down_leaves_a_finger_going_across_to_its_row() {
+        let mut surface = Surface::new(scroll(
+            Axis::Across,
+            row((0..10).map(|_| {
+                empty()
+                    .least(100.0, 100.0)
+                    .on_drag_along(Axis::Down, Told::Dragged)
+            })),
+        ));
+        surface.take(&down(150.0, 50.0));
+        surface.take(&moved(130.0, 48.0));
+        surface.take(&moved(80.0, 45.0));
+        assert_eq!(offset(&surface), (50.0, false));
+        surface.take(&UP);
+        surface.take(&down(150.0, 50.0));
+        let told = surface.take(&moved(145.0, 10.0));
+        assert!(
+            matches!(told.as_slice(), [Told::Dragged(drag)] if drag.dy < -30.0),
+            "{told:?}"
+        );
     }
 
     #[test]

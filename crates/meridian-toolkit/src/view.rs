@@ -674,6 +674,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) middle: Option<M>,
     pub(crate) wheel: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) drag: Option<Rc<dyn Fn(Drag) -> M>>,
+    pub(crate) drag_along: Option<Axis>,
     pub(crate) carries: Option<Carries<M>>,
     pub(crate) carried: Option<Rc<dyn Fn(Carry) -> Option<M>>>,
     pub(crate) spring_loaded: Option<Rested<M>>,
@@ -716,6 +717,7 @@ impl<M> Default for Handlers<M> {
             middle: None,
             wheel: None,
             drag: None,
+            drag_along: None,
             carries: None,
             carried: None,
             spring_loaded: None,
@@ -1456,6 +1458,17 @@ impl<M> View<M> {
     #[must_use]
     pub fn on_drag(mut self, dragged: impl Fn(Drag) -> M + 'static) -> Self {
         self.handlers.drag = Some(Rc::new(dragged));
+        self
+    }
+
+    /// As [`View::on_drag`], but dragged only by a finger moving more
+    /// along `axis` than across it; one moving across it scrolls what it
+    /// is in, as a card in a row thrown out upward leaves the row to
+    /// scroll sideways.
+    #[must_use]
+    pub fn on_drag_along(mut self, axis: Axis, dragged: impl Fn(Drag) -> M + 'static) -> Self {
+        self.handlers.drag = Some(Rc::new(dragged));
+        self.handlers.drag_along = Some(axis);
         self
     }
 
