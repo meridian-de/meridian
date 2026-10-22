@@ -116,6 +116,8 @@ install:
     # The display manager: its service, its PAM services and the login screen's user.
     install -Dm644 data/meridian-login.pam {{sysconfdir}}/pam.d/meridian-login
     install -Dm644 data/meridian-greeter.pam {{sysconfdir}}/pam.d/meridian-greeter
+    # The password asked for before a PIN is set or removed.
+    install -Dm644 data/meridian-pin.pam {{sysconfdir}}/pam.d/meridian-pin
     # Their keyring module, which hands the login password to the keyring.
     install -Dm755 {{release}}/{{pam_module}} {{pamdir}}/pam_meridian_keyring.so
     install -Dm644 data/meridian-dm.sysusers {{sysusersdir}}/meridian-dm.conf
@@ -177,7 +179,7 @@ uninstall:
     rm -f {{datadir}}/bash-completion/completions/meridian {{datadir}}/zsh/site-functions/_meridian {{datadir}}/fish/vendor_completions.d/meridian.fish
     rm -f {{datadir}}/glib-2.0/schemas/org.meridian.*.gschema.xml {{datadir}}/glib-2.0/schemas/90_meridian.gschema.override
     rm -f {{datadir}}/xdg-desktop-portal/portals/meridian.portal {{datadir}}/xdg-desktop-portal/meridian-portals.conf
-    rm -f {{sysconfdir}}/pam.d/meridian-lock {{sysconfdir}}/pam.d/meridian-login {{sysconfdir}}/pam.d/meridian-greeter
+    rm -f {{sysconfdir}}/pam.d/meridian-lock {{sysconfdir}}/pam.d/meridian-login {{sysconfdir}}/pam.d/meridian-greeter {{sysconfdir}}/pam.d/meridian-pin
     rm -f {{pamdir}}/pam_meridian_keyring.so
     rm -f {{sysusersdir}}/meridian-dm.conf {{tmpfilesdir}}/meridian-dm.conf {{systemunitdir}}/meridian-dm.service {{systemunitdir}}/meridian-dmem.service
     rm -f {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules {{sysconfdir}}/modules-load.d/meridian-i2c.conf

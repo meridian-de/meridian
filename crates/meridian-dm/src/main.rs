@@ -27,6 +27,7 @@ use std::{
 use meridian_dm::{
     desktops_picked,
     greeter::{self, Conversation, Login, LoginError, Offer},
+    pin,
     protocol::{self, Reply, SOCKET_VARIABLE, User},
     sessions::{self, Desktop},
     users, vt,
@@ -41,6 +42,7 @@ const GREETER_VT: u32 = 1;
 const SESSION_VT: u32 = 2;
 const ICONS: &str = "/var/lib/AccountsService/icons";
 const DESKTOPS_PICKED: &str = "/var/lib/meridian-dm/desktops";
+const PINS: &str = "/var/lib/meridian-dm/pins";
 const DATA_DIRS: &str = "/usr/local/share:/usr/share";
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin";
 const TRIES: u32 = 3;
@@ -99,6 +101,12 @@ fn main() -> ExitCode {
     {
         return worker::run(&arguments[1..]);
     }
+    if arguments
+        .first()
+        .is_some_and(|argument| argument == "--verify")
+    {
+        return pin::verify(&arguments[1..]);
+    }
     match manage() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -129,6 +137,9 @@ fn manage() -> Result<(), ManageError> {
         .ok_or(ManageError::NoGreeter)?;
     let runtime = Path::new(RUNTIME);
     fs::create_dir_all(runtime).map_err(ManageError::Runtime)?;
+    if let Err(error) = listen_for_pins(&program) {
+        tracing::warn!("PINs do not unlock: {error}");
+    }
     let socket = runtime.join("greeter");
     let command = greeter_command(&program);
     let running = Running::default();
@@ -226,6 +237,41 @@ fn manage() -> Result<(), ManageError> {
             wanted.store(true, Ordering::Release);
         }
     }
+}
+
+fn listen_for_pins(program: &Path) -> Result<(), ManageError> {
+    let path = Path::new(pin::SOCKET);
+    let _ = fs::remove_file(path);
+    let listener = UnixListener::bind(path).map_err(|source| ManageError::Listen {
+        path: path.to_owned(),
+        source,
+    })?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o666)).map_err(|source| {
+        ManageError::HandOver {
+            path: path.to_owned(),
+            source,
+        }
+    })?;
+    let program = program.to_owned();
+    thread::spawn(move || {
+        pin::serve(
+            &listener,
+            &pin::Pins::new(PINS),
+            person,
+            |user, password| pin::password_right(&program, user, password),
+        );
+    });
+    Ok(())
+}
+
+fn person(uid: u32) -> Option<String> {
+    let passwd = fs::read_to_string("/etc/passwd").unwrap_or_default();
+    let login_defs = fs::read_to_string("/etc/login.defs").unwrap_or_default();
+    let ids = users::people_ids(&login_defs);
+    users::accounts(&passwd)
+        .into_iter()
+        .find(|account| account.uid == uid && users::can_log_in(account, ids))
+        .map(|account| account.name)
 }
 
 fn miss(missed: &mut u32, running: &Running, why: &'static str) -> Result<(), ManageError> {

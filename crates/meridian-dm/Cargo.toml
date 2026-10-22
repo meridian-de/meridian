@@ -13,6 +13,8 @@ name = "mdm"
 path = "src/main.rs"
 
 [dependencies]
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
+getrandom = "0.4"
 libc.workspace = true
 libpam-sys.workspace = true
 meridian-motion.workspace = true
@@ -21,7 +23,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-zeroize.workspace = true
+zeroize = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
 tempfile.workspace = true

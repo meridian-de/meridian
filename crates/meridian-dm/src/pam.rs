@@ -104,6 +104,17 @@ impl Pam {
         self.check(result)
     }
 
+    /// Checks that whoever answers the conversation is the user, and no
+    /// more.
+    ///
+    /// # Errors
+    /// Why they are not.
+    pub fn verify(&mut self) -> Result<(), PamError> {
+        // SAFETY: the handle is PAM's, started in `start`.
+        let result = unsafe { pam_authenticate(self.handle, 0) };
+        self.check(result)
+    }
+
     /// Checks that whoever answers the conversation is the user, and that
     /// the account may log in now, a password that has expired changed
     /// first.
