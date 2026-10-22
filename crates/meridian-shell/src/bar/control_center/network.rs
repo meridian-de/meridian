@@ -53,12 +53,25 @@ const VPN_TYPES: [&str; 2] = ["vpn", "wireguard"];
 const CONNECTION_ACTIVATING: u32 = 1;
 const CONNECTION_ACTIVATED: u32 = 2;
 const SETTLE_MSEC: u64 = 100;
+/// The least strength for each bar of the signal, and how far past a step
+/// it goes before the bars shown change, so a signal hovering at one does
+/// not keep changing the icon.
+const SIGNAL_STEPS: [u8; 4] = [6, 31, 56, 81];
+const SIGNAL_MARGIN: u8 = 5;
+const SIGNAL_ICONS: [&str; 5] = [
+    "network-wireless-signal-none-symbolic",
+    "network-wireless-signal-weak-symbolic",
+    "network-wireless-signal-ok-symbolic",
+    "network-wireless-signal-good-symbolic",
+    "network-wireless-signal-excellent-symbolic",
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::bar) struct AccessPoint {
     path: String,
     ssid: String,
     strength: u8,
+    bars: usize,
     secured: bool,
 }
 
@@ -315,6 +328,7 @@ impl Bars {
                     .find(|point| point.path == path)
                 {
                     point.strength = strength;
+                    point.bars = bars_from(point.bars, strength);
                     snapshot.points = strongest(&snapshot.in_reach, &snapshot.active_point);
                 }
             }
@@ -326,7 +340,16 @@ impl Bars {
                 let network = &mut self.center.network;
                 network.reading = None;
                 network.switched = None;
-                network.snapshot = *snapshot;
+                let mut snapshot = *snapshot;
+                for point in &mut snapshot.in_reach {
+                    if let Some(shown) =
+                        (network.snapshot.in_reach.iter()).find(|shown| shown.path == point.path)
+                    {
+                        point.bars = bars_from(shown.bars, point.strength);
+                    }
+                }
+                snapshot.points = strongest(&snapshot.in_reach, &snapshot.active_point);
+                network.snapshot = snapshot;
             }
             Heard::Switch => {
                 let network = &mut self.center.network;
@@ -708,7 +731,7 @@ impl Bars {
                 list.extend(snapshot.points.iter().map(|point| {
                     choice(
                         style,
-                        Some(signal_icon(point.strength)),
+                        Some(SIGNAL_ICONS[point.bars]),
                         &point.ssid,
                         point.path == snapshot.active_point,
                         heard(Heard::Join(point.path.clone())),
@@ -785,7 +808,7 @@ impl Bars {
         let mut indicators = Vec::new();
         let shown = primary_icon(&snapshot.primary).or_else(|| {
             if let (true, Some(active)) = (wifi_in_use, active) {
-                Some(signal_icon(active.strength))
+                Some(SIGNAL_ICONS[active.bars])
             } else if snapshot.wifi_on && snapshot.wifi_device.is_some() {
                 Some("network-wireless-offline-symbolic")
             } else if !snapshot.links.is_empty() {
@@ -892,14 +915,19 @@ fn primary_icon(primary: &str) -> Option<&'static str> {
     }
 }
 
-fn signal_icon(strength: u8) -> &'static str {
-    match strength {
-        81.. => "network-wireless-signal-excellent-symbolic",
-        56..=80 => "network-wireless-signal-good-symbolic",
-        31..=55 => "network-wireless-signal-ok-symbolic",
-        6..=30 => "network-wireless-signal-weak-symbolic",
-        _ => "network-wireless-signal-none-symbolic",
-    }
+fn bars(strength: u8) -> usize {
+    SIGNAL_STEPS
+        .iter()
+        .filter(|step| strength >= **step)
+        .count()
+}
+
+fn bars_from(shown: usize, strength: u8) -> usize {
+    let least = shown.checked_sub(1).map_or(0, |below| SIGNAL_STEPS[below]);
+    let next = SIGNAL_STEPS.get(shown).copied();
+    let held = strength.saturating_add(SIGNAL_MARGIN) > least
+        && next.is_none_or(|next| strength < next.saturating_add(SIGNAL_MARGIN));
+    if held { shown } else { bars(strength) }
 }
 
 async fn properties(connection: &gio::DBusConnection, path: &str, interface: &str) -> Properties {
@@ -1041,10 +1069,12 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
                 continue;
             };
             let flag = |key: &str| get::<u32>(&point, key).unwrap_or(0);
+            let strength = get(&point, "Strength").unwrap_or(0);
             snapshot.in_reach.push(AccessPoint {
                 path: point_path,
                 ssid: String::from_utf8_lossy(&ssid).into_owned(),
-                strength: get(&point, "Strength").unwrap_or(0),
+                strength,
+                bars: bars(strength),
                 secured: flag("Flags") & 1 != 0 || flag("WpaFlags") != 0 || flag("RsnFlags") != 0,
             });
         }
@@ -1247,5 +1277,23 @@ mod tests {
             link("port", LinkKind::Ethernet, 30).status(),
             "Disconnected"
         );
+    }
+
+    #[test]
+    fn a_signal_hovering_at_a_step_keeps_its_bars() {
+        let mut shown = bars(82);
+        assert_eq!(shown, 4);
+        for strength in [80, 79, 81, 78, 82, 77] {
+            shown = bars_from(shown, strength);
+            assert_eq!(shown, 4, "at {strength}");
+        }
+        shown = bars_from(shown, 76);
+        assert_eq!(shown, 3, "well under the step");
+        for strength in [81, 84, 80] {
+            shown = bars_from(shown, strength);
+            assert_eq!(shown, 3, "at {strength}");
+        }
+        assert_eq!(bars_from(shown, 86), 4, "well over it");
+        assert_eq!(bars_from(3, 20), 1, "a fall past several steps");
     }
 }
