@@ -36,6 +36,7 @@ mod shortcuts;
 mod sound;
 mod tailscale;
 mod themes;
+mod users;
 mod virtual_networks;
 mod wallpapers;
 mod wifi;

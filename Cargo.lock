@@ -2780,6 +2780,7 @@ dependencies = [
  "meridian-applets",
  "meridian-apps",
  "meridian-displays",
+ "meridian-dm",
  "meridian-i18n",
  "meridian-icons",
  "meridian-tailscale",
@@ -2789,11 +2790,13 @@ dependencies = [
  "png",
  "qrcode",
  "quick-xml 0.42.0",
+ "rustix 1.1.5",
  "serde",
  "serde_json",
  "thiserror",
  "tracing",
  "tracing-subscriber",
+ "zeroize",
 ]
 
 [[package]]

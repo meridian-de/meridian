@@ -20,7 +20,7 @@ use crate::{
     appearance, applet_sources, applets, autostart, behaviour, bluetooth, connection_details,
     control_center, date_time, default_apps, displays, dock, fonts, keyboard, mouse, multitasking,
     network, notifications, panel, power, privacy, rows::write, screen_time, search, shortcuts,
-    sound, themes, wifi, window_rules,
+    sound, themes, users, wifi, window_rules,
 };
 
 /// A page of settings, made the first time it is shown.
@@ -327,6 +327,12 @@ const SECTIONS: [(&str, &[Entry]); 5] = [
                 "preferences-system-privacy-symbolic",
                 Some(privacy::page),
             ),
+            entry(
+                "users",
+                gettext_noop("Users"),
+                "system-users-symbolic",
+                Some(users::page),
+            ),
         ],
     ),
 ];
@@ -466,6 +472,7 @@ pub enum Message {
     DateTime(date_time::Message),
     ScreenTime(screen_time::Message),
     Privacy(privacy::Message),
+    Users(users::Message),
     Autostart(autostart::Message),
 }
 

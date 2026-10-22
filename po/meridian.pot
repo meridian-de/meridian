@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-22 11:20+0300\n"
+"POT-Creation-Date: 2026-10-22 11:49+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -585,6 +585,7 @@ msgid ""
 msgstr ""
 
 #: crates/meridian-keyring/src/prompt.rs:375
+#: crates/meridian-settings/src/users.rs:324
 msgid "Change"
 msgstr ""
 
@@ -759,6 +760,7 @@ msgstr ""
 #: crates/meridian-settings/src/privacy.rs:303
 #: crates/meridian-settings/src/screen_time.rs:160
 #: crates/meridian-settings/src/shortcuts.rs:779
+#: crates/meridian-settings/src/users.rs:332
 #: crates/meridian-settings/src/wifi.rs:359
 #: crates/meridian-settings/src/wifi.rs:440
 #: crates/meridian-settings/src/window_rules.rs:755
@@ -1247,6 +1249,7 @@ msgstr ""
 #: crates/meridian-settings/src/keyboard.rs:142
 #: crates/meridian-settings/src/shortcuts.rs:588
 #: crates/meridian-settings/src/shortcuts.rs:630
+#: crates/meridian-settings/src/users.rs:326
 #: crates/meridian-settings/src/window_rules.rs:460
 #: crates/meridian-shell/src/bar/control_center/editing.rs:467
 #: crates/meridian-shell/src/dock/shuffle.rs:507
@@ -2853,11 +2856,6 @@ msgstr ""
 msgid "The app that saved it will ask for it again."
 msgstr ""
 
-#: crates/meridian-settings/src/passwords.rs:479
-#: crates/meridian-settings/src/privacy.rs:321
-msgid "Delete"
-msgstr ""
-
 #: crates/meridian-settings/src/passwords.rs:494
 msgid "SSH key passphrase"
 msgstr ""
@@ -3168,8 +3166,8 @@ msgid "Found by their titles, and brought forward"
 msgstr ""
 
 #: crates/meridian-settings/src/search.rs:47
-#: crates/meridian-settings/src/window.rs:577
-#: crates/meridian-settings/src/window.rs:874
+#: crates/meridian-settings/src/window.rs:584
+#: crates/meridian-settings/src/window.rs:881
 #: crates/meridian-shell/src/apps.rs:173
 #: crates/meridian-shell/src/bar/control_center.rs:732
 #: crates/meridian-shell/src/search_card.rs:522
@@ -3681,6 +3679,93 @@ msgid_plural "{size} Pixels"
 msgstr[0] ""
 msgstr[1] ""
 
+#: crates/meridian-settings/src/users.rs:88
+#: crates/meridian-settings/src/users.rs:188
+msgid "A PIN is 4 to 12 digits"
+msgstr ""
+
+#: crates/meridian-settings/src/users.rs:90
+msgid "The PINs differ"
+msgstr ""
+
+#: crates/meridian-settings/src/users.rs:175
+msgid "PIN set"
+msgstr ""
+
+#: crates/meridian-settings/src/users.rs:176
+msgid "PIN removed"
+msgstr ""
+
+#: crates/meridian-settings/src/users.rs:186
+msgid "The password is wrong"
+msgstr ""
+
+#: crates/meridian-settings/src/users.rs:190
+msgid "The login manager did not answer"
+msgstr ""
+
+#: crates/meridian-settings/src/users.rs:202
+msgid "Meridian's login manager keeps PINs, and it is not running"
+msgstr ""
+
+#: crates/meridian-settings/src/users.rs:217
+msgid "Set Up PIN…"
+msgstr ""
+
+#: crates/meridian-settings/src/users.rs:224
+msgid "Too many wrong PINs: unlock with the password once to use it again"
+msgstr ""
+
+#: crates/meridian-settings/src/users.rs:227
+#, rust-format
+msgid "{length} digit"
+msgid_plural "{length} digits"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/meridian-settings/src/users.rs:242
+#: crates/meridian-settings/src/users.rs:324
+msgid "Change PIN"
+msgstr ""
+
+#: crates/meridian-settings/src/users.rs:247
+#: crates/meridian-settings/src/users.rs:326
+msgid "Remove PIN"
+msgstr ""
+
+#: crates/meridian-settings/src/users.rs:295
+msgid "New PIN"
+msgstr ""
+
+#: crates/meridian-settings/src/users.rs:302
+msgid "New PIN Again"
+msgstr ""
+
+#: crates/meridian-settings/src/users.rs:312
+msgid "Only the password will unlock the screen"
+msgstr ""
+
+#: crates/meridian-settings/src/users.rs:314
+msgid ""
+"4 to 12 digits, which unlock the screen. Logging in still takes the password."
+msgstr ""
+
+#: crates/meridian-settings/src/users.rs:325
+msgid "Set Up"
+msgstr ""
+
+#: crates/meridian-settings/src/users.rs:325
+msgid "Set Up PIN"
+msgstr ""
+
+#: crates/meridian-settings/src/users.rs:406
+msgid "Your Account"
+msgstr ""
+
+#: crates/meridian-settings/src/users.rs:418
+msgid "Unlocks the screen in place of the password"
+msgstr ""
+
 #: crates/meridian-settings/src/virtual_networks.rs:73
 msgid "Not running"
 msgstr ""
@@ -3845,6 +3930,10 @@ msgstr ""
 #: crates/meridian-settings/src/window.rs:332
 #: crates/meridian-shell/src/search.rs:166
 msgid "Privacy & Security"
+msgstr ""
+
+#: crates/meridian-settings/src/window.rs:338
+msgid "Users"
 msgstr ""
 
 #: crates/meridian-settings/src/window_rules.rs:154

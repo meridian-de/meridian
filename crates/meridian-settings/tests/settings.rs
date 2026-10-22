@@ -45,6 +45,7 @@ enum Page {
     Autostart,
     Privacy,
     Passwords,
+    Users,
 }
 
 impl Page {
@@ -75,6 +76,7 @@ impl Page {
             Self::Autostart => "autostart",
             Self::Privacy => "privacy",
             Self::Passwords => "passwords",
+            Self::Users => "users",
         }
     }
 }
@@ -101,9 +103,14 @@ impl Settings {
     fn prepared(builder: SessionBuilder, prepare: impl FnOnce(&Session)) -> Self {
         let session = builder.start();
         prepare(&session);
+        Self::launched(session, &[])
+    }
+
+    fn launched(session: Session, environment: &[(&str, String)]) -> Self {
         let compositor = session.compositor();
         let mut command = session.command(SETTINGS);
         command.env("XDG_DATA_DIRS", system_data(&session));
+        command.envs(environment.iter().cloned());
         let app = session.client(command);
         let window = compositor.wait_window("org.meridian.Settings").id;
         compositor.move_window(window, 0, 0);
@@ -5021,5 +5028,71 @@ mod control_center {
         settings.click(REMOVE_X, FIRST_TILE);
         settings.wait_value(SCHEMA, "custom-tiles", "@a(sssssss) []");
         settings.wait_value(SCHEMA, "layout", "[('network', 'medium')]");
+    }
+}
+
+mod users {
+    use meridian_dm::pin::{self, Pins};
+
+    use super::*;
+
+    const PASSWORD: &str = "kept secret";
+    const SET_UP: i32 = 268;
+    const REMOVE_X: i32 = 845;
+
+    fn with_pins() -> (Settings, Pins) {
+        let session = Session::builder().size(1600, 900).start();
+        let socket = session.directory().join("pin");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let pins = Pins::new(session.directory().join("pins"));
+        let served = pins.clone();
+        let uid = rustix::process::getuid().as_raw();
+        std::thread::spawn(move || {
+            pin::serve(
+                &listener,
+                &served,
+                move |asking| (asking == uid).then(|| "person".to_owned()),
+                |_, password| password == PASSWORD,
+            );
+        });
+        let environment = [(pin::SOCKET_VARIABLE, socket.display().to_string())];
+        let settings = Settings::launched(session, &environment).tall(900);
+        settings.open(Page::Users);
+        (settings, pins)
+    }
+
+    fn pin_length(pins: &Pins) -> Option<u8> {
+        let uid = rustix::process::getuid().as_raw();
+        match pins.answer(uid, "person", pin::Request::State, |_, _| false) {
+            pin::Reply::State { length, .. } => length,
+            reply => panic!("no state of the PIN: {reply:?}"),
+        }
+    }
+
+    fn fill(settings: &Settings, password: &str, pin: Option<&str>) {
+        let compositor = settings.session.compositor();
+        compositor.type_text(password);
+        if let Some(pin) = pin {
+            settings.keys(&["Tab"]);
+            compositor.type_text(pin);
+            settings.keys(&["Tab"]);
+            compositor.type_text(pin);
+        }
+        settings.keys(&["Return"]);
+    }
+
+    #[test]
+    fn a_pin_set_with_the_password_and_removed() {
+        let (settings, pins) = with_pins();
+        settings.click_to_open(ROW_X, SET_UP);
+        fill(&settings, "not it", Some("2468"));
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert_eq!(pin_length(&pins), None, "set with a wrong password");
+        // The PIN typed stays; the password is asked again.
+        fill(&settings, PASSWORD, None);
+        wait_until("the PIN set", || pin_length(&pins) == Some(4));
+        settings.click_to_open(REMOVE_X, SET_UP);
+        fill(&settings, PASSWORD, None);
+        wait_until("the PIN removed", || pin_length(&pins).is_none());
     }
 }
