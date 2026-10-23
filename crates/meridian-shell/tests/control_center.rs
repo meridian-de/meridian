@@ -745,7 +745,7 @@ struct Center {
     bluez: Option<Service>,
     player: Option<Service>,
     logind: Service,
-    _hostname: Option<Service>,
+    hostname: Option<Service>,
     _shell: Client,
 }
 
@@ -867,7 +867,7 @@ impl Center {
             bluez: wanted("org.bluez").then(|| bluez(&session)),
             player: wanted(PLAYER_NAME).then(|| player(&session, &cover)),
             logind,
-            _hostname: chassis.map(|chassis| {
+            hostname: chassis.map(|chassis| {
                 Service::builder("org.freedesktop.hostname1")
                     .properties(
                         HOSTNAME_PATH,
@@ -4353,6 +4353,22 @@ impl Center {
 #[test]
 fn a_tablet_has_the_shelf() {
     let center = Center::start_on("tablet");
+    center.open_shelf();
+}
+
+#[test]
+fn a_tablet_keeps_the_shelf_once_hostname1_has_quit() {
+    let mut center = Center::start_on("tablet");
+    center.open_shelf();
+    center.click((480, 650));
+    wait_until("the shelf closed", || !center.shows(SHELF, MENU_COLOR));
+    // Gone off the bus, as hostnamed is a while after it answers.
+    let hostname = center.hostname.take().expect("hostname1");
+    hostname
+        .connection()
+        .close_sync(gio::Cancellable::NONE)
+        .expect("hostname1 gone");
+    thread::sleep(Duration::from_millis(300));
     center.open_shelf();
 }
 

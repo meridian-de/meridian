@@ -95,7 +95,6 @@ pub(super) enum Service {
     Backlight,
     Power,
     Profiles,
-    Hostname,
 }
 
 #[derive(Clone)]
@@ -138,6 +137,7 @@ pub(super) enum Event {
     HdrLost,
     Custom(custom::Heard),
     Notices(notices::Heard),
+    Chassis(String),
     ShelfTurned(usize),
 }
 
@@ -156,7 +156,6 @@ struct Services {
     backlight: Option<gio::DBusProxy>,
     power: Option<gio::DBusProxy>,
     profiles: Option<gio::DBusProxy>,
-    hostname: Option<gio::DBusProxy>,
 }
 
 impl Services {
@@ -167,7 +166,6 @@ impl Services {
             Service::Backlight => &mut self.backlight,
             Service::Power => &mut self.power,
             Service::Profiles => &mut self.profiles,
-            Service::Hostname => &mut self.hostname,
         }
     }
 }
@@ -196,6 +194,7 @@ pub(super) struct Center {
     hdr: Option<hdr::Hdr>,
     custom: custom::Custom,
     notices: notices::Notices,
+    chassis: Option<String>,
     shelf_page: usize,
 }
 
@@ -250,6 +249,7 @@ impl Center {
             hdr: hdr::Hdr::new(sender),
             custom: custom::Custom::new(sender),
             notices: notices::Notices::default(),
+            chassis: None,
             shelf_page: 0,
         }
     }
@@ -275,10 +275,7 @@ impl Center {
         match style.as_deref() {
             Some("shelf") => true,
             Some("card") => false,
-            _ => matches!(
-                bus::cached::<String>(self.services.hostname.as_ref(), "Chassis").as_deref(),
-                Some("tablet" | "convertible")
-            ),
+            _ => matches!(self.chassis.as_deref(), Some("tablet" | "convertible")),
         }
     }
 
@@ -371,14 +368,6 @@ fn connect(sender: &Sender<Message>) -> Vec<glib::JoinHandle<()>> {
             "org.freedesktop.UPower.PowerProfiles",
             true,
         ),
-        (
-            Service::Hostname,
-            gio::BusType::System,
-            "org.freedesktop.hostname1",
-            "/org/freedesktop/hostname1",
-            "org.freedesktop.hostname1",
-            true,
-        ),
     ];
     wanted
         .into_iter()
@@ -390,7 +379,36 @@ fn connect(sender: &Sender<Message>) -> Vec<glib::JoinHandle<()>> {
                 }
             })
         })
+        .chain([ask_chassis(sender)])
         .collect()
+}
+
+fn ask_chassis(sender: &Sender<Message>) -> glib::JoinHandle<()> {
+    let sender = sender.clone();
+    glib::spawn_future_local(async move {
+        let Ok(bus) = gio::bus_get_future(gio::BusType::System).await else {
+            return;
+        };
+        let asked = bus
+            .call_future(
+                Some("org.freedesktop.hostname1"),
+                "/org/freedesktop/hostname1",
+                "org.freedesktop.DBus.Properties",
+                "Get",
+                Some(&("org.freedesktop.hostname1", "Chassis").to_variant()),
+                Some(glib::VariantTy::new("(v)").expect("a reply's type")),
+                gio::DBusCallFlags::NONE,
+                -1,
+            )
+            .await;
+        if let Some(chassis) = asked
+            .ok()
+            .and_then(|reply| reply.get::<(glib::Variant,)>())
+            .and_then(|(chassis,)| chassis.get::<String>())
+        {
+            sender.send(Message::Center(Event::Chassis(chassis)));
+        }
+    })
 }
 
 fn percent(level: f64) -> String {
@@ -506,6 +524,7 @@ impl Bars {
             Event::HdrLost => self.center.hdr = None,
             Event::Custom(heard) => self.custom_heard(heard),
             Event::Notices(heard) => self.notices_heard(heard),
+            Event::Chassis(chassis) => self.center.chassis = Some(chassis),
             Event::ShelfTurned(page) => self.center.shelf_page = page,
         }
     }
