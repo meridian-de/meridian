@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use meridian_text::{Justify, Set, Typesetter};
+use meridian_text::{Breaks, Justify, Set, Typesetter};
 
 use crate::{
     entry::{self, Field},
@@ -987,6 +987,7 @@ impl Text {
                 centred,
                 lines,
                 in_middle,
+                whole_words,
                 ..
             } = &self.label;
             let set = if *wrap {
@@ -995,7 +996,12 @@ impl Text {
                 } else {
                     Justify::Start
                 };
-                typesetter.wrapped(text, &self.font, width, *lines, justify)
+                let breaks = if *whole_words {
+                    Breaks::BetweenWords
+                } else {
+                    Breaks::Anywhere
+                };
+                typesetter.wrapped(text, &self.font, width, *lines, (justify, breaks))
             } else if *in_middle {
                 typesetter.set_cut_in_middle(text, &self.font, width)
             } else {

@@ -37,6 +37,24 @@ pub enum Justify {
     Centre,
 }
 
+/// Where wrapped text breaks its lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Breaks {
+    /// Between words, and inside a word wider than its line.
+    #[default]
+    Anywhere,
+    /// Only between words, a word wider than its line cut short there with
+    /// an ellipsis, as a title is.
+    BetweenWords,
+}
+
+struct Wrapping<'a> {
+    font: &'a Font,
+    width: f32,
+    justify: Justify,
+    breaks: Breaks,
+}
+
 /// A font as a description names it: its families, the first that has a
 /// glyph drawing it, its style and its size.
 #[derive(Debug, Clone, PartialEq)]
@@ -456,17 +474,17 @@ impl Typesetter {
         set
     }
 
-    /// `text` in `font`, its lines wrapped to `width` between words, and
-    /// inside a word wider than that, each put along the widest as
-    /// `justify` says: at most `lines` of them, the last cut short with an
-    /// ellipsis when text is left over.
+    /// `text` in `font`, its lines wrapped to `width` where `breaks` lets
+    /// them break, each put along the widest as `justify` says: at most
+    /// `lines` of them, the last cut short with an ellipsis when text is
+    /// left over.
     pub fn wrapped(
         &mut self,
         text: &str,
         font: &Font,
         width: f32,
         lines: Option<usize>,
-        justify: Justify,
+        (justify, breaks): (Justify, Breaks),
     ) -> Set {
         // Lines are centered along the widest of them, which wrapping them
         // to it again leaves as they are.
@@ -474,38 +492,88 @@ impl Typesetter {
             Justify::Start => width,
             Justify::Centre => text
                 .split('\n')
-                .map(|paragraph| self.lay_out(paragraph, font, Some(width)).width())
+                .map(|paragraph| {
+                    self.lay_out_breaking(paragraph, font, Some(width), breaks)
+                        .width()
+                        .min(width)
+                })
                 .fold(0.0, f32::max),
+        };
+        let wrapping = Wrapping {
+            font,
+            width,
+            justify,
+            breaks,
         };
         let mut set = Set::default();
         let mut left = lines.unwrap_or(usize::MAX);
         let mut at = 0;
         let mut paragraphs = text.split('\n').peekable();
         while let Some(paragraph) = paragraphs.next() {
-            let mut laid = self.lay_out(paragraph, font, Some(width));
+            let more = paragraphs.peek().is_some();
+            if !self.wrap_paragraph(&mut set, (paragraph, at), &wrapping, &mut left, more) {
+                break;
+            }
+            at += paragraph.len() + 1;
+        }
+        set
+    }
+
+    fn wrap_paragraph(
+        &mut self,
+        set: &mut Set,
+        (paragraph, at): (&str, usize),
+        wrapping: &Wrapping,
+        left: &mut usize,
+        more: bool,
+    ) -> bool {
+        let Wrapping {
+            font,
+            width,
+            justify,
+            breaks,
+        } = *wrapping;
+        let (mut rest, mut from) = (paragraph, at);
+        loop {
+            let mut laid = self.lay_out_breaking(rest, font, Some(width), breaks);
             if justify == Justify::Centre {
                 laid.align(Alignment::Center, AlignmentOptions::default());
             }
-            let more = paragraphs.peek().is_some();
-            if laid.len() < left || (laid.len() == left && !more) {
-                left -= laid.len();
-                set.add(&laid, Kept::Whole, at);
-                at += paragraph.len() + 1;
-                continue;
+            // A word kept whole that is wider than its line overhangs it.
+            let over = laid.lines().position(|line| {
+                let metrics = line.metrics();
+                metrics.advance - metrics.hanging_advance > width + 0.5
+            });
+            let Some(over) = over.filter(|&over| over < *left) else {
+                if over.is_none() && (laid.len() < *left || (laid.len() == *left && !more)) {
+                    *left -= laid.len();
+                    set.add(&laid, Kept::Whole, from);
+                    return true;
+                }
+                let kept = left.saturating_sub(1);
+                set.add_lines(laid.lines().take(kept), from);
+                if let Some(last) = laid.get(kept) {
+                    let range = line_range(&last, rest);
+                    let (cut, cut_kept) =
+                        self.fitted(rest[range.clone()].trim_end(), font, width, true);
+                    set.add(&cut, cut_kept, from + range.start);
+                }
+                return false;
+            };
+            set.add_lines(laid.lines().take(over), from);
+            let range = line_range(&laid.get(over).expect("the line overhanging"), rest);
+            let (cut, cut_kept) = self.fitted(rest[range.clone()].trim_end(), font, width, false);
+            set.add(&cut, cut_kept, from + range.start);
+            *left -= over + 1;
+            rest = &rest[range.end..];
+            from += range.end;
+            if rest.trim().is_empty() {
+                return *left > 0;
             }
-            let kept = left.saturating_sub(1);
-            set.add_lines(laid.lines().take(kept), at);
-            if let Some(last) = laid.get(kept) {
-                // An empty paragraph's line reaches a byte past it.
-                let range = last.text_range();
-                let range = range.start.min(paragraph.len())..range.end.min(paragraph.len());
-                let (cut, cut_kept) =
-                    self.fitted(paragraph[range.clone()].trim_end(), font, width, true);
-                set.add(&cut, cut_kept, at + range.start);
+            if *left == 0 {
+                return false;
             }
-            break;
         }
-        set
     }
 
     /// `text` in `font` on one line, to be edited.
@@ -686,6 +754,16 @@ impl Typesetter {
     }
 
     fn lay_out(&mut self, line: &str, font: &Font, width: Option<f32>) -> Layout<()> {
+        self.lay_out_breaking(line, font, width, Breaks::Anywhere)
+    }
+
+    fn lay_out_breaking(
+        &mut self,
+        line: &str,
+        font: &Font,
+        width: Option<f32>,
+        breaks: Breaks,
+    ) -> Layout<()> {
         let font = self.session.of(font);
         let mut builder = self
             .layouts
@@ -703,11 +781,19 @@ impl Typesetter {
         builder.push_default(StyleProperty::FontFeatures(FontFeatures::List(
             Cow::Borrowed(&font.features),
         )));
-        builder.push_default(StyleProperty::OverflowWrap(OverflowWrap::Anywhere));
+        builder.push_default(StyleProperty::OverflowWrap(match breaks {
+            Breaks::Anywhere => OverflowWrap::Anywhere,
+            Breaks::BetweenWords => OverflowWrap::Normal,
+        }));
         let mut layout = builder.build(line);
         layout.break_all_lines(width);
         layout
     }
+}
+
+fn line_range(line: &Line<'_, ()>, text: &str) -> Range<usize> {
+    let range = line.text_range();
+    range.start.min(text.len())..range.end.min(text.len())
 }
 
 /// A line of text laid out to be edited: its glyphs, and where a caret
@@ -1145,22 +1231,70 @@ mod tests {
             &sans(),
             one.width + 1.0,
             None,
-            Justify::Start,
+            (Justify::Start, Breaks::Anywhere),
         );
         assert_eq!(lines_of(&set).len(), 3);
         assert!((set.height - 3.0 * line.height).abs() < 1e-3);
         assert!(set.width <= one.width + 1.0);
-        let wide = typesetter.wrapped("one one", &sans(), 1000.0, None, Justify::Start);
+        let wide = typesetter.wrapped(
+            "one one",
+            &sans(),
+            1000.0,
+            None,
+            (Justify::Start, Breaks::Anywhere),
+        );
         assert!(
             (wide.width - line.width).abs() < 1e-4,
             "one line where it fits"
         );
-        let word = typesetter.wrapped("unbreakable", &sans(), one.width, None, Justify::Start);
+        let word = typesetter.wrapped(
+            "unbreakable",
+            &sans(),
+            one.width,
+            None,
+            (Justify::Start, Breaks::Anywhere),
+        );
         assert!(
             lines_of(&word).len() > 1,
             "a word wider than the room is broken"
         );
         assert!(word.width <= one.width);
+    }
+
+    #[test]
+    fn a_title_keeps_its_words_whole_and_cuts_one_too_wide_for_its_line() {
+        let mut typesetter = Typesetter::default();
+        let one = typesetter.set("one", &sans(), None);
+        let ellipsis = typesetter.set(ELLIPSIS, &sans(), None).runs[0].glyphs[0].id;
+        let width = one.width + 1.0;
+        let title = (Justify::Start, Breaks::BetweenWords);
+        let set = typesetter.wrapped("unbreakable one", &sans(), width, Some(3), title);
+        let lines = lines_of(&set);
+        assert_eq!(lines.len(), 2, "the word broken across lines");
+        let last_on = |baseline: f32| {
+            set.runs
+                .iter()
+                .filter(|run| (run.glyphs[0].y - baseline).abs() < 1e-3)
+                .flat_map(|run| &run.glyphs)
+                .last()
+                .map(|glyph| glyph.id)
+        };
+        assert_eq!(last_on(lines[0]), Some(ellipsis), "the word not cut short");
+        assert_ne!(last_on(lines[1]), Some(ellipsis), "the word after it cut");
+        assert!(set.width <= width, "{} wide for {width}", set.width);
+        let after: Vec<_> = set
+            .spots
+            .iter()
+            .filter(|spot| spot.text.start >= 12)
+            .collect();
+        assert_eq!(
+            (
+                after.first().map(|spot| spot.text.start),
+                after.last().map(|spot| spot.text.end)
+            ),
+            (Some(12), Some(15)),
+            "the word after it whole"
+        );
     }
 
     #[test]
@@ -1173,7 +1307,7 @@ mod tests {
             &sans(),
             two.width + 1.0,
             None,
-            Justify::Centre,
+            (Justify::Centre, Breaks::Anywhere),
         );
         assert!((set.width - two.width).abs() < 1e-3, "{}", set.width);
         let last = set.runs.last().expect("a run").glyphs[0].y;
@@ -1193,7 +1327,7 @@ mod tests {
             &sans(),
             two.width + 1.0,
             None,
-            Justify::Start,
+            (Justify::Start, Breaks::Anywhere),
         );
         assert!(start.runs.last().expect("a run").glyphs[0].x.abs() < 1.0);
     }
@@ -1210,22 +1344,45 @@ mod tests {
                 .map(|glyph| glyph.id)
         };
         let width = one.width + 1.0;
-        let cut = typesetter.wrapped("one one one", &sans(), width, Some(2), Justify::Start);
+        let cut = typesetter.wrapped(
+            "one one one",
+            &sans(),
+            width,
+            Some(2),
+            (Justify::Start, Breaks::Anywhere),
+        );
         assert_eq!(lines_of(&cut).len(), 2);
         assert!((cut.height - 2.0 * one.height).abs() < 1e-3);
         assert!(cut.width <= width);
         assert_eq!(ends(&cut), Some(ellipsis));
-        let paragraphs =
-            typesetter.wrapped("one\none\none", &sans(), width, Some(2), Justify::Start);
+        let paragraphs = typesetter.wrapped(
+            "one\none\none",
+            &sans(),
+            width,
+            Some(2),
+            (Justify::Start, Breaks::Anywhere),
+        );
         assert_eq!(lines_of(&paragraphs).len(), 2);
         assert_eq!(
             ends(&paragraphs),
             Some(ellipsis),
             "a paragraph left over too"
         );
-        let all = typesetter.wrapped("one one", &sans(), width, Some(2), Justify::Start);
+        let all = typesetter.wrapped(
+            "one one",
+            &sans(),
+            width,
+            Some(2),
+            (Justify::Start, Breaks::Anywhere),
+        );
         assert_ne!(ends(&all), Some(ellipsis), "nothing left over");
-        let blank = typesetter.wrapped("one\n\none", &sans(), width, Some(2), Justify::Start);
+        let blank = typesetter.wrapped(
+            "one\n\none",
+            &sans(),
+            width,
+            Some(2),
+            (Justify::Start, Breaks::Anywhere),
+        );
         assert_eq!(lines_of(&blank).len(), 2, "cut on the blank line");
     }
 

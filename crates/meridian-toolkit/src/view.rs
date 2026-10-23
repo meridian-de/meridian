@@ -359,6 +359,7 @@ pub(crate) struct Label {
     pub(crate) wrap: bool,
     pub(crate) centred: bool,
     pub(crate) lines: Option<usize>,
+    pub(crate) whole_words: bool,
     pub(crate) fitting: Option<f32>,
     pub(crate) widest: Option<f32>,
     pub(crate) links: Vec<Range<usize>>,
@@ -832,6 +833,7 @@ pub fn label<M>(text: impl Into<String>) -> View<M> {
         wrap: false,
         centred: false,
         lines: None,
+        whole_words: false,
         fitting: None,
         widest: None,
         links: Vec::new(),
@@ -2089,6 +2091,17 @@ impl<M> View<M> {
     pub fn at_most(mut self, width: f32) -> Self {
         if let Kind::Label(label) = &mut self.kind {
             label.widest = Some(width);
+        }
+        self
+    }
+
+    /// A wrapped label broken only between words, a word wider than its
+    /// line cut short there with an ellipsis, as a title is.
+    #[must_use]
+    pub fn whole_words(mut self) -> Self {
+        if let Kind::Label(label) = &mut self.kind {
+            label.wrap = true;
+            label.whole_words = true;
         }
         self
     }
