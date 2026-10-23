@@ -617,6 +617,22 @@ impl<M> Node<M> {
     }
 
     fn update_children(&mut self, views: Vec<View<M>>, gone: &mut Vec<Self>) -> bool {
+        // Each in its place, as most are from one generation to the next:
+        // the nodes are large, and moving them out and back cost more than
+        // the rest of taking on what is described.
+        let in_place = self.children.len() == views.len()
+            && self
+                .children
+                .iter()
+                .zip(&views)
+                .all(|(node, view)| node.sort() == sort(&view.kind) && node.key == view.key);
+        if in_place {
+            let mut changed = false;
+            for (node, view) in self.children.iter_mut().zip(views) {
+                changed |= node.update(view, gone);
+            }
+            return changed;
+        }
         let mut kept: Vec<Option<Self>> = std::mem::take(&mut self.children)
             .into_iter()
             .map(Some)
