@@ -30,14 +30,7 @@ const WIDTH: f32 =
 
 impl Bars {
     pub(super) fn shelf_frame(&self, style: &Style, output: &str) -> View<Message> {
-        #[expect(clippy::cast_precision_loss, reason = "sizes of a display")]
-        let (width, height) = self
-            .outputs
-            .iter()
-            .find(|shown| shown.name == output)
-            .map_or((0.0, 0.0), |shown| {
-                (shown.width as f32, shown.height as f32)
-            });
+        let (width, height) = self.output_size(output);
         let under = self
             .center
             .buttons
@@ -45,8 +38,7 @@ impl Bars {
             .map_or(0.0, |button| button.y + button.height)
             + MENU_GAP
             - CARD_MARGIN.top;
-        let room = width - CARD_MARGIN.left - CARD_MARGIN.right;
-        let narrow = room < WIDTH;
+        let (across, narrow) = self.shelf_across(output);
         let shown = self.shown_in(&self.layout_shown());
         let has = |id: &str| shown.iter().any(|(control, _)| control.id == id);
         let mut levels = Vec::new();
@@ -80,9 +72,8 @@ impl Bars {
                     .align(Align::Start, Align::Start),
             ])
         };
-        let across = if narrow { room } else { WIDTH };
         let mut parts = vec![self.top_row(style, true), body];
-        parts.extend(self.shelf_notices(style));
+        parts.extend(self.shelf_notices(style, self.shelf_box_width(output)));
         let drawer = overlay([column(parts).spacing(SPACING).margin(PADDING)])
             .least(across, 0.0)
             .most_across(across)
@@ -94,11 +85,36 @@ impl Bars {
             .align(Align::Center, Align::Start);
         overlay([drawer])
             .least(width, (height - under).max(0.0))
+            .most_down((height - under).max(0.0))
             .focusable(false)
             .on_press(Message::Center(Event::Close))
             .on_key(|keystroke| {
                 (keystroke.pressed && keystroke.keysym == Keysym::Escape)
                     .then_some(Message::Center(Event::Close))
+            })
+    }
+
+    fn shelf_across(&self, output: &str) -> (f32, bool) {
+        let room = self.output_size(output).0 - CARD_MARGIN.left - CARD_MARGIN.right;
+        if room < WIDTH {
+            (room, true)
+        } else {
+            (WIDTH, false)
+        }
+    }
+
+    pub(super) fn shelf_box_width(&self, output: &str) -> f32 {
+        let inside = self.shelf_across(output).0 - PADDING.left - PADDING.right;
+        ((inside - super::notices::BOXES_SPACING) / 2.0).max(0.0)
+    }
+
+    fn output_size(&self, output: &str) -> (f32, f32) {
+        #[expect(clippy::cast_precision_loss, reason = "sizes of a display")]
+        self.outputs
+            .iter()
+            .find(|shown| shown.name == output)
+            .map_or((0.0, 0.0), |shown| {
+                (shown.width as f32, shown.height as f32)
             })
     }
 }

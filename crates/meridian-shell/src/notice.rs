@@ -60,9 +60,8 @@ pub enum Heard {
 /// How one is drawn besides what it says: whether its code was copied,
 /// how far it is dragged aside, which way it slides out as it goes,
 /// whether it is a banner, and its answer in place while it is answered;
-/// whether it is dragged and thrown upward, as in a row, rather than
-/// aside, and whether it stands for more of its app's, which a press on
-/// it shows rather than doing what it offers.
+/// and whether only a finger moving sideways drags it, as in a list that
+/// scrolls down under the finger.
 #[derive(Clone, Copy, Default)]
 pub struct Shown<'a> {
     pub copied: bool,
@@ -70,8 +69,7 @@ pub struct Shown<'a> {
     pub going: Option<f32>,
     pub banner: bool,
     pub answer: Option<&'a str>,
-    pub upward: bool,
-    pub stacked: bool,
+    pub sideways: bool,
 }
 
 /// Whether one `width` wide let go `dx` aside is thrown away.
@@ -137,14 +135,8 @@ pub fn view<M: 'static>(
     {
         lines.push(answer_field(style, notice.id, answer, placeholder, heard));
     }
-    let dismiss =
-        overlay([icon("window-close-symbolic", SYMBOL).align(Align::Center, Align::Center)])
-            .least(DISMISS, DISMISS)
-            .radius(DISMISS / 2.0)
-            .item_control(style, false)
-            .tooltip(gettext("Dismiss"))
-            .on_press(heard(Heard::Dismiss(notice.id)))
-            .align(Align::End, Align::Start);
+    let dismiss = close(style, gettext("Dismiss"), heard(Heard::Dismiss(notice.id)))
+        .align(Align::End, Align::Start);
     let id = notice.id;
     let dragging = Rc::clone(heard);
     let mut card = overlay([row([
@@ -168,31 +160,38 @@ pub fn view<M: 'static>(
             .inset(style)
     };
     let dragged = move |drag| dragging(Heard::Dragged(id, drag));
-    card = if shown.upward {
-        card.on_drag_along(Axis::Down, dragged)
+    card = if shown.sideways {
+        card.on_drag_along(Axis::Across, dragged)
     } else {
         card.on_drag(dragged)
     };
-    if notice.default && !shown.stacked {
+    if notice.default {
         card = card.on_press(heard(Heard::Activate(id, "default".to_owned())));
     }
     moved(card, shown, width)
 }
 
-fn moved<M>(card: View<M>, shown: Shown<'_>, width: f32) -> View<M> {
-    let along = |by: f32| {
-        if shown.upward { (0.0, by) } else { (by, 0.0) }
-    };
+/// A small round button with a cross, doing `pressed`, which `tooltip`
+/// tells of.
+pub fn close<M: 'static>(style: &Style, tooltip: String, pressed: M) -> View<M> {
+    overlay([icon("window-close-symbolic", SYMBOL).align(Align::Center, Align::Center)])
+        .least(DISMISS, DISMISS)
+        .radius(DISMISS / 2.0)
+        .item_control(style, false)
+        .tooltip(tooltip)
+        .on_press(pressed)
+}
+
+/// `card`, `width` wide, moved aside as far as `shown` says it is dragged,
+/// and fading as it goes, or gone the way it is going.
+pub fn moved<M>(card: View<M>, shown: Shown<'_>, width: f32) -> View<M> {
     if let Some(toward) = shown.going {
-        let (x, y) = along(toward * width);
-        return card.offset(x, y).opacity(0.0);
+        return card.offset(toward * width, 0.0).opacity(0.0);
     }
     match shown.dragged {
-        Some(by) => {
-            let (x, y) = along(by);
-            card.offset(x, y)
-                .opacity((1.0 - by.abs() / (width * THROWN) / 2.0).clamp(0.0, 1.0))
-        }
+        Some(by) => card
+            .offset(by, 0.0)
+            .opacity((1.0 - by.abs() / (width * THROWN) / 2.0).clamp(0.0, 1.0)),
         None => card,
     }
 }
@@ -294,15 +293,22 @@ pub fn pill<M: 'static>(style: &Style, text: &str, height: f32, pressed: M) -> V
 fn shown_icon<M>(notice: &Notice) -> View<M> {
     match &notice.image {
         Some(path) => picture(path.clone()),
-        None if notice.icon.starts_with("file://") => {
-            match gio::File::for_uri(&notice.icon).path() {
-                Some(path) => picture(path),
-                None => icon(icon_name(""), ICON),
-            }
-        }
-        None if notice.icon.starts_with('/') => picture(notice.icon.as_str()),
-        None => icon(icon_name(&notice.icon), ICON),
+        None => app_icon(notice, ICON),
     }
+}
+
+/// The icon of the app `notice` is from, `size` across.
+pub fn app_icon<M>(notice: &Notice, size: f32) -> View<M> {
+    if notice.icon.starts_with("file://") {
+        return match gio::File::for_uri(&notice.icon).path() {
+            Some(path) => picture(path).least(size, size),
+            None => icon(icon_name(""), size),
+        };
+    }
+    if notice.icon.starts_with('/') {
+        return picture(notice.icon.as_str()).least(size, size);
+    }
+    icon(icon_name(&notice.icon), size)
 }
 
 fn icon_name(name: &str) -> &str {

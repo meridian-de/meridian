@@ -4508,11 +4508,11 @@ fn the_shelf_s_sliders_line_up_whether_or_not_they_have_a_chooser() {
     );
 }
 
-/// On the shelf's row of notifications: inside the first card and the
-/// second, clear of their buttons, and the second card once the first's
-/// stack is spread, after the way back.
-const FIRST_NOTE: (i32, i32) = (250, 430);
-const SECOND_SPREAD: (i32, i32) = (600, 430);
+const FIRST_LINE: (i32, i32) = (250, 438);
+const DISMISS_FIRST_LINE: (i32, i32) = (453, 438);
+const FIFTH_LINE: (i32, i32) = (250, 583);
+const CLEAR_FIRST_BOX: (i32, i32) = (453, 404);
+const MORE_LINE: (i32, i32) = (100, 547);
 
 fn quiet_shelf() -> Center {
     Center::start_with(&[
@@ -4521,30 +4521,67 @@ fn quiet_shelf() -> Center {
     ])
 }
 
-#[test]
-fn a_stack_on_the_shelf_spreads_along_its_row() {
-    let center = quiet_shelf();
-    let _mail = Notifier::send_from(&center.session, "Mail", false);
-    let chats: Vec<Notifier> = ["One", "Two", "Three"]
-        .iter()
-        .map(|body| Notifier::send_saying(&center.session, "Chat", body, false))
-        .collect();
-    center.open_shelf();
-    // A press on the stack spreads it rather than doing what its newest
-    // offers.
-    center.click_and_settle(FIRST_NOTE);
-    center.click(SECOND_SPREAD);
-    chats[1].wait_heard("Invoked default");
+fn hears_nothing(notifier: &Notifier) -> bool {
+    thread::sleep(Duration::from_millis(400));
+    notifier.heard.lock().expect("what it heard").is_empty()
 }
 
 #[test]
-fn a_notification_thrown_up_from_the_shelf_is_dismissed() {
+fn a_line_on_the_shelf_opens_and_then_does_what_it_offers() {
+    let center = quiet_shelf();
+    let notifier = Notifier::send(&center.session, false);
+    center.open_shelf();
+    center.click_and_settle(FIRST_LINE);
+    assert!(hears_nothing(&notifier), "pressed as it opened");
+    center.click(FIRST_LINE);
+    notifier.wait_heard("Invoked default");
+}
+
+#[test]
+fn a_line_thrown_aside_on_the_shelf_is_dismissed() {
     let center = quiet_shelf();
     let notifier = Notifier::send(&center.session, false);
     center.open_shelf();
     let compositor = center.session.compositor();
-    compositor.drag(FIRST_NOTE, (FIRST_NOTE.0, FIRST_NOTE.1 - 200));
+    compositor.drag(FIRST_LINE, (FIRST_LINE.0 + 250, FIRST_LINE.1));
     notifier.wait_heard(DISMISSED);
+}
+
+#[test]
+fn a_line_on_the_shelf_dismissed_under_the_pointer_is() {
+    let center = quiet_shelf();
+    let notifier = Notifier::send(&center.session, false);
+    center.open_shelf();
+    let compositor = center.session.compositor();
+    compositor.move_pointer(FIRST_LINE.0, FIRST_LINE.1);
+    compositor.settle();
+    center.click(DISMISS_FIRST_LINE);
+    notifier.wait_heard(DISMISSED);
+}
+
+#[test]
+fn an_app_s_box_on_the_shelf_clears_only_its_own() {
+    let center = quiet_shelf();
+    let mail = Notifier::send_from(&center.session, "Mail", false);
+    let chat = Notifier::send_from(&center.session, "Chat", false);
+    center.open_shelf();
+    center.click(CLEAR_FIRST_BOX);
+    chat.wait_heard(DISMISSED);
+    assert!(hears_nothing(&mail), "another app's dismissed");
+}
+
+#[test]
+fn an_app_s_older_notifications_show_on_the_shelf_once_asked() {
+    let center = quiet_shelf();
+    let chats: Vec<Notifier> = ["One", "Two", "Three", "Four", "Five"]
+        .iter()
+        .map(|body| Notifier::send_saying(&center.session, "Chat", body, false))
+        .collect();
+    center.open_shelf();
+    center.click_and_settle(MORE_LINE);
+    center.click_and_settle(FIFTH_LINE);
+    center.click(FIFTH_LINE);
+    chats[0].wait_heard("Invoked default");
 }
 
 #[test]
@@ -4564,4 +4601,31 @@ fn a_narrow_display_has_the_shelf_across_it_stacked() {
         .find(|&(x, y)| close_to(image.pixel(x, y), [255, 0, 0], 8))
         .expect("the cover");
     assert!(cover.0 < 100 && cover.1 > 300, "the cover at {cover:?}");
+}
+
+#[test]
+fn the_shelf_s_notifications_scroll_at_the_foot_of_the_display() {
+    let center = Center::start_sized(
+        960,
+        600,
+        &[
+            ("org/meridian/control-center", "style", "'shelf'"),
+            ("org/gnome/desktop/notifications", "show-banners", "false"),
+        ],
+    );
+    let _sent: Vec<Notifier> = ["A", "B", "C", "D", "E", "F"]
+        .iter()
+        .flat_map(|app| {
+            ["1", "2"].map(|body| Notifier::send_saying(&center.session, app, body, false))
+        })
+        .collect();
+    // Under the shelf's foot, the room left at the display's, where its
+    // shadow falls.
+    let under = (100, 592);
+    let desktop = center.screenshot().pixel(under.0, under.1);
+    center.open_shelf();
+    assert!(
+        close_to(center.screenshot().pixel(under.0, under.1), desktop, 32),
+        "the shelf past the foot of the display"
+    );
 }

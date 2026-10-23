@@ -682,9 +682,22 @@ impl Notifications {
 
     /// Closes every notification at once, the list going as one.
     pub fn clear(self: &Rc<Self>) {
-        let ids: Vec<u32> = self
+        self.clear_where(|_| true);
+    }
+
+    /// Closes the notifications of `app` the list shows at once.
+    pub fn clear_app(self: &Rc<Self>, app: &str) {
+        self.clear_where(|notification| notification.app == app && !notification.transient);
+    }
+
+    fn clear_where(self: &Rc<Self>, cleared: impl Fn(&Notification) -> bool) {
+        let (gone, kept): (Vec<Notification>, Vec<Notification>) = self
             .notifications
             .take()
+            .into_iter()
+            .partition(|notification| cleared(notification));
+        self.notifications.replace(kept);
+        let ids: Vec<u32> = gone
             .iter()
             .map(|notification| {
                 forget_picture(notification);

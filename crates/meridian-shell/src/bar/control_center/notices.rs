@@ -2,29 +2,27 @@
 //! with the newest first: the newest of each, and the rest of an app's
 //! under it once asked for. A click on one does what it offers and closes
 //! the card; dragged aside far enough, or dismissed, it is gone, and Clear
-//! All takes them all. On the shelf they go along a row under it instead,
-//! an app's more than one stacked, and are thrown out upward.
+//! All takes them all. On the shelf each app's are a box of lines instead,
+//! the boxes in two columns: a line opens whole when pressed.
 
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
 };
 
-use meridian_i18n::{gettext, ngettext_f};
+use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
-    Align, Axis, DragPhase, Paint, Sides, Spring, Timer, View, column, empty, label, overlay, row,
-    scroll, style::Style,
+    Align, Axis, DragPhase, Paint, Sides, Spring, Timer, View, column, columns, label, overlay,
+    row, scroll, style::Style,
 };
 
-use super::{
-    Event,
-    parts::{self, circle},
-};
+use super::Event;
 use crate::{
     apps,
     bar::{Bars, Message},
     motion,
     notice::{self, PILL, Shown, pill},
+    notifications::ago,
 };
 
 /// The list: the most it grows to before it scrolls, and between its
@@ -33,19 +31,40 @@ const LIST_HEIGHT: f32 = 320.0;
 const ROW_SPACING: f32 = 8.0;
 const HEADING_FONT: &str = "Adwaita Sans Bold 11";
 const GLIDE: Spring = Spring::SWIFT;
-const NOTE_WIDTH: f32 = 282.0;
-const NOTE_SPACING: f32 = 10.0;
-const LIP: f32 = 10.0;
-const LIPS: [(f32, f32, f32); 2] = [(22.0, 9.0, 0.6), (12.0, 5.0, 1.0)];
-const UNDER: f32 = 9.0;
-const COUNT_INSET: f32 = 12.0;
-const COUNT_PADDING: Sides = Sides {
-    top: 1.0,
-    right: 7.0,
-    bottom: 1.0,
-    left: 7.0,
+pub(super) const BOXES_SPACING: f32 = 10.0;
+const BOX_PADDING: Sides = Sides {
+    top: 6.0,
+    right: 6.0,
+    bottom: 6.0,
+    left: 6.0,
 };
-const COUNT_FONT: &str = "Adwaita Sans Bold 8.5";
+const BOX_RADIUS: f32 = 20.0;
+const LINES_SPACING: f32 = 2.0;
+const HEADER_PADDING: Sides = Sides {
+    top: 4.0,
+    right: 4.0,
+    bottom: 4.0,
+    left: 8.0,
+};
+const APP_ICON: f32 = 22.0;
+const APP_FONT: &str = "Adwaita Sans Bold 10";
+/// How many of an app's newest show as lines before the rest are asked
+/// for.
+const LINES: usize = 3;
+const LINE_HEIGHT: f32 = 34.0;
+const LINE_PADDING: Sides = Sides {
+    top: 4.0,
+    right: 8.0,
+    bottom: 4.0,
+    left: 8.0,
+};
+const LINE_RADIUS: f32 = 14.0;
+const TITLE_SHARE: f32 = 0.5;
+const LINE_TITLE_FONT: &str = "Adwaita Sans Bold 10.5";
+const LINE_BODY_FONT: &str = "Adwaita Sans 10";
+const TIME_FONT: &str = "Adwaita Sans 8.5";
+const MORE_FONT: &str = "Adwaita Sans Bold 10";
+const DIM: f32 = 0.7;
 
 #[derive(Clone)]
 pub(in crate::bar) enum Heard {
@@ -53,7 +72,9 @@ pub(in crate::bar) enum Heard {
     Gone(u32),
     Clear,
     More(String),
-    Spread(Option<String>),
+    Open(Option<u32>),
+    Pointed(u32, bool),
+    ClearApp(String),
 }
 
 #[derive(Default)]
@@ -62,12 +83,14 @@ pub(super) struct Notices {
     dragged: Option<(u32, f32)>,
     going: HashMap<u32, (f32, Timer)>,
     copied: Option<u32>,
-    spread: Option<String>,
+    opened: Option<u32>,
+    pointed: Option<u32>,
 }
 
 impl Notices {
     pub(super) fn fold(&mut self) {
-        self.spread = None;
+        self.opened = None;
+        self.pointed = None;
     }
 }
 
@@ -91,7 +114,17 @@ impl Bars {
                     expanded.insert(app);
                 }
             }
-            Heard::Spread(app) => self.center.notices.spread = app,
+            Heard::Open(id) => self.center.notices.opened = id,
+            Heard::Pointed(id, true) => self.center.notices.pointed = Some(id),
+            Heard::Pointed(id, false) => {
+                if self.center.notices.pointed == Some(id) {
+                    self.center.notices.pointed = None;
+                }
+            }
+            Heard::ClearApp(app) => {
+                self.center.notices.expanded.remove(&app);
+                notifications.clear_app(&app);
+            }
         }
     }
 
@@ -114,11 +147,10 @@ impl Bars {
             // Answered in place only on a banner.
             notice::Heard::Reply(_) | notice::Heard::Answered(..) | notice::Heard::Send(_) => {}
             notice::Heard::Dragged(id, drag) => {
-                // Along the shelf's row they are only thrown upward.
-                let (moved, width) = if self.center.shelf() {
-                    (drag.dy.min(0.0), NOTE_WIDTH)
-                } else {
-                    (drag.dx, super::CARD_WIDTH)
+                let moved = drag.dx;
+                let width = match &self.open {
+                    Some(spot) if self.center.shelf() => self.shelf_box_width(&spot.output),
+                    _ => super::CARD_WIDTH,
                 };
                 match drag.phase {
                     DragPhase::Began | DragPhase::Moved => {
@@ -209,78 +241,14 @@ impl Bars {
 }
 
 impl Bars {
-    pub(super) fn shelf_notices(&self, style: &Style) -> Option<View<Message>> {
+    pub(super) fn shelf_notices(&self, style: &Style, width: f32) -> Option<View<Message>> {
         let groups = self.shell.notifications.notices();
         if groups.is_empty() {
             return None;
         }
-        let notices = &self.center.notices;
-        let row_heard: Rc<dyn Fn(notice::Heard) -> Message> = Rc::new(|row| heard(Heard::Row(row)));
-        let card = |notice: &crate::notifications::Notice, stacked: bool| {
-            let shown = Shown {
-                copied: notices.copied == Some(notice.id),
-                dragged: notices
-                    .dragged
-                    .filter(|(dragged, _)| *dragged == notice.id)
-                    .map(|(_, by)| by),
-                going: notices.going.get(&notice.id).map(|(toward, _)| *toward),
-                upward: true,
-                stacked,
-                ..Shown::default()
-            };
-            notice::view(style, notice, shown, NOTE_WIDTH, &row_heard)
-                .least(NOTE_WIDTH, 0.0)
-                .most_across(NOTE_WIDTH)
-        };
-        let spread = notices
-            .spread
-            .as_ref()
-            .and_then(|spread| groups.iter().find(|(app, _)| app == spread));
-        let mut cards = Vec::new();
-        if let Some((app, group)) = spread {
-            cards.push(
-                row([
-                    circle(
-                        style,
-                        "go-previous-symbolic",
-                        gettext("Back"),
-                        heard(Heard::Spread(None)),
-                    ),
-                    label(app.as_str())
-                        .font(HEADING_FONT)
-                        .align(Align::Start, Align::Center),
-                ])
-                .spacing(ROW_SPACING)
-                .align(Align::Start, Align::Center)
-                .key("back"),
-            );
-            cards.extend(group.iter().map(|notice| {
-                card(notice, false)
-                    .margin(Sides {
-                        bottom: UNDER,
-                        ..Sides::default()
-                    })
-                    .key(notice.id)
-                    .animate(GLIDE)
-            }));
-        } else {
-            cards.extend(groups.iter().map(|(app, group)| {
-                let newest = &group[0];
-                let shown = if group.len() > 1 {
-                    stack(
-                        style,
-                        card(newest, true).on_press(heard(Heard::Spread(Some(app.clone())))),
-                        group.len(),
-                    )
-                } else {
-                    card(newest, false).margin(Sides {
-                        bottom: UNDER,
-                        ..Sides::default()
-                    })
-                };
-                shown.key(newest.id).animate(GLIDE)
-            }));
-        }
+        let boxes = groups
+            .iter()
+            .map(|(app, group)| self.app_box(style, app, group, width));
         let heading = row([
             label(gettext("Notifications"))
                 .font(HEADING_FONT)
@@ -290,11 +258,10 @@ impl Bars {
         ])
         .spacing(ROW_SPACING);
         let list = scroll(
-            Axis::Across,
-            row(cards)
-                .spacing(NOTE_SPACING)
-                .align(Align::Start, Align::Start),
-        );
+            Axis::Down,
+            columns(2, boxes).grid_spacing(BOXES_SPACING, BOXES_SPACING),
+        )
+        .grows_to(f32::INFINITY);
         Some(
             column([heading, list])
                 .spacing(ROW_SPACING)
@@ -302,43 +269,154 @@ impl Bars {
                 .animate(GLIDE),
         )
     }
-}
 
-fn stack(style: &Style, card: View<Message>, count: usize) -> View<Message> {
-    let under = |below: f32| Sides {
-        bottom: UNDER - below,
-        ..Sides::default()
-    };
-    let mut layers: Vec<View<Message>> = LIPS
-        .iter()
-        .map(|&(inset, below, opacity)| {
-            empty()
-                .least(0.0, LIP)
-                .radius(LIP / 2.0)
-                .fill(Paint::Current(style.controls(style.glass).fill))
-                .inset(style)
-                .opacity(opacity)
-                .margin(Sides {
-                    left: inset,
-                    right: inset,
-                    ..under(below)
-                })
-                .align(Align::Fill, Align::End)
-        })
-        .collect();
-    layers.push(card.margin(under(0.0)));
-    layers.push(
-        parts::pill(
-            style,
-            label(count.to_string())
-                .font(COUNT_FONT)
-                .margin(COUNT_PADDING),
-        )
-        .margin(Sides {
-            bottom: UNDER + COUNT_INSET,
-            ..Sides::all(COUNT_INSET)
-        })
-        .align(Align::End, Align::End),
-    );
-    overlay(layers)
+    fn app_box(
+        &self,
+        style: &Style,
+        app: &str,
+        group: &[crate::notifications::Notice],
+        width: f32,
+    ) -> View<Message> {
+        let notices = &self.center.notices;
+        let inside = width - BOX_PADDING.left - BOX_PADDING.right;
+        let header = row([
+            notice::app_icon(&group[0], APP_ICON).align(Align::Start, Align::Center),
+            label(app)
+                .font(APP_FONT)
+                .ellipsize()
+                .expand(true, false)
+                .align(Align::Start, Align::Center),
+            notice::close(
+                style,
+                gettext_f("Clear {app}", &[("app", app)]),
+                heard(Heard::ClearApp(app.to_owned())),
+            )
+            .align(Align::End, Align::Center),
+        ])
+        .spacing(ROW_SPACING)
+        .margin(HEADER_PADDING)
+        .on_press(heard(Heard::Open(None)));
+        let expanded = notices.expanded.contains(app);
+        let shown = if expanded {
+            group.len()
+        } else {
+            group.len().min(LINES)
+        };
+        let mut parts = vec![header];
+        parts.extend(group[..shown].iter().map(|notice| {
+            if notices.opened == Some(notice.id) {
+                self.opened(style, notice, inside)
+            } else {
+                self.line(style, notice, inside)
+            }
+        }));
+        if group.len() > LINES {
+            let text = if expanded {
+                gettext("Show Less")
+            } else {
+                let more = group.len() - LINES;
+                ngettext_f(
+                    "{count} More",
+                    "{count} More",
+                    u32::try_from(more).unwrap_or(u32::MAX),
+                    &[("count", &more.to_string())],
+                )
+            };
+            parts.push(
+                overlay([label(text)
+                    .font(MORE_FONT)
+                    .opacity(DIM)
+                    .margin(LINE_PADDING)
+                    .align(Align::Start, Align::Center)])
+                .least(0.0, LINE_HEIGHT)
+                .radius(LINE_RADIUS)
+                .item_control(style, false)
+                .on_press(heard(Heard::More(app.to_owned())))
+                .key(format!("more {app}")),
+            );
+        }
+        overlay([column(parts).spacing(LINES_SPACING).margin(BOX_PADDING)])
+            .radius(BOX_RADIUS)
+            .fill(Paint::Current(style.controls(style.glass).fill))
+            .inset(style)
+            .key(app.to_owned())
+            .animate(GLIDE)
+    }
+
+    fn line(
+        &self,
+        style: &Style,
+        notice: &crate::notifications::Notice,
+        width: f32,
+    ) -> View<Message> {
+        let id = notice.id;
+        let mut parts = vec![
+            label(notice.summary.as_str())
+                .font(LINE_TITLE_FONT)
+                .ellipsize()
+                .most_across(width * TITLE_SHARE)
+                .align(Align::Start, Align::Center),
+            label(notice.body.replace('\n', " "))
+                .font(LINE_BODY_FONT)
+                .opacity(DIM)
+                .ellipsize()
+                .expand(true, false)
+                .align(Align::Start, Align::Center),
+            label(ago(notice.time))
+                .font(TIME_FONT)
+                .opacity(DIM)
+                .align(Align::End, Align::Center),
+        ];
+        if self.center.notices.pointed == Some(id) {
+            parts.push(
+                notice::close(
+                    style,
+                    gettext("Dismiss"),
+                    heard(Heard::Row(notice::Heard::Dismiss(id))),
+                )
+                .align(Align::End, Align::Center),
+            );
+        }
+        let line = overlay([row(parts).spacing(ROW_SPACING).margin(LINE_PADDING)])
+            .least(0.0, LINE_HEIGHT)
+            .radius(LINE_RADIUS)
+            .item_control(style, false)
+            .on_press(heard(Heard::Open(Some(id))))
+            .on_drag_along(Axis::Across, move |drag| {
+                heard(Heard::Row(notice::Heard::Dragged(id, drag)))
+            })
+            .on_pointer(move |at| heard(Heard::Pointed(id, at.is_some())));
+        notice::moved(line, self.moving(id), width)
+            .key(id)
+            .animate(GLIDE)
+    }
+
+    fn opened(
+        &self,
+        style: &Style,
+        notice: &crate::notifications::Notice,
+        width: f32,
+    ) -> View<Message> {
+        let row_heard: Rc<dyn Fn(notice::Heard) -> Message> = Rc::new(|row| heard(Heard::Row(row)));
+        let shown = Shown {
+            copied: self.center.notices.copied == Some(notice.id),
+            sideways: true,
+            ..self.moving(notice.id)
+        };
+        notice::view(style, notice, shown, width, &row_heard)
+            .key(notice.id)
+            .animate(GLIDE)
+    }
+
+    fn moving(&self, id: u32) -> Shown<'static> {
+        let notices = &self.center.notices;
+        Shown {
+            dragged: notices
+                .dragged
+                .filter(|(dragged, _)| *dragged == id)
+                .map(|(_, by)| by),
+            going: notices.going.get(&id).map(|(toward, _)| *toward),
+            ..Shown::default()
+        }
+    }
 }
