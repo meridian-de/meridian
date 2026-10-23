@@ -221,6 +221,7 @@ impl Row {
             .pressed_filter(PRESSED)
             .focusable(false)
             .on_press(Message::Pressed(key))
+            .on_finger_held(Message::Secondary(secondary.clone()))
             .on_secondary_press(move |_, _| Message::Secondary(secondary.clone()))
             .on_middle_press(Message::Middle(middle))
             .on_pointer(move |at| Message::Hovered(hovered.clone(), at.is_some()));

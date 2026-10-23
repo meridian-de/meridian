@@ -791,6 +791,51 @@ fn a_right_click_on_another_icon_opens_its_menu_and_a_left_click_only_closes() {
 }
 
 #[test]
+fn a_finger_held_on_an_icon_opens_its_menu() {
+    let dock = Dock::start();
+    let (_alpha_window, alpha) = dock.open(ALPHA);
+    let (_beta_window, beta) = dock.open(BETA);
+    dock.settle();
+    dock.session.compositor().fake(Fake::Touchscreen(true));
+    let (x, y) = centre(dock.resting_icon(alpha.id));
+    long_press(&dock, (x, y), (x, y));
+    wait_until("Alpha's menu", || {
+        dock.card_middle()
+            .is_some_and(|middle| (middle - x).abs() < 20)
+    });
+    assert!(dock.focused(beta.id), "the finger went on to Alpha's icon");
+}
+
+#[test]
+fn a_finger_held_on_an_icon_and_moved_drags_it_into_order() {
+    let dock = Dock::start();
+    dock.gsettings(
+        "org.meridian.dock",
+        "favorite-apps",
+        &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
+    );
+    let (_alpha, alpha) = dock.open(ALPHA);
+    let (_beta, beta) = dock.open(BETA);
+    wait_until("the pinned apps in their order", || {
+        dock.icon_of(beta.id).x > dock.icon_of(alpha.id).x
+    });
+    dock.settle();
+    dock.session.compositor().fake(Fake::Touchscreen(true));
+    let beta_icon = dock.icon_of(beta.id);
+    long_press(
+        &dock,
+        centre(dock.icon_of(alpha.id)),
+        (beta_icon.x + beta_icon.width - 4, centre(beta_icon).1),
+    );
+    wait_until("the icons to change order", || {
+        dock.setting("org.meridian.dock", "favorite-apps")
+            == format!("['{BETA}.desktop', '{ALPHA}.desktop']")
+    });
+    dock.settle();
+    assert_eq!(dock.card_width(), 0, "the menu left open");
+}
+
+#[test]
 fn the_dock_shows_in_the_overview_over_a_fullscreen_window() {
     let dock = Dock::start();
     let (_window, window) = dock.open(ALPHA);

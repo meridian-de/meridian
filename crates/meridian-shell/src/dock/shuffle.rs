@@ -82,6 +82,8 @@ impl Row {
                     ((y - middle_y) * at_rest).clamp(-half, half),
                 )
             });
+        // A finger held on the icon opened its menu before it moved on.
+        self.menu_closed();
         self.zoom_to(false);
         self.hovered = None;
         self.lifts += 1;
