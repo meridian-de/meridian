@@ -225,9 +225,7 @@ impl Fingers {
                 let (target, held) = if let Some(target) = reading_fingers(root, (x, y)) {
                     (target, Held::Touch)
                 } else {
-                    let target = linked(root, (x, y))
-                        .or_else(|| pressable(root, (x, y)))
-                        .or_else(|| scrollable(root, (x, y)))?;
+                    let target = linked(root, (x, y)).or_else(|| press_target(root, (x, y)))?;
                     let (node, _) = find(root, target, Frame::SURFACE)?;
                     let long = (node.handlers.carries.is_some() || holder(root, target).is_some())
                         .then_some(now + LONG_PRESS);
@@ -791,6 +789,18 @@ fn turned<M>(root: &Node<M>, at: (f32, f32)) -> Option<Rc<dyn Fn(f32, f32) -> M>
     node.handlers.wheel.clone()
 }
 
+fn press_target<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
+    let scrolled = scrollable(root, at);
+    let Some(pressed) = pressable(root, at) else {
+        return scrolled;
+    };
+    let inside = scrolled.filter(|&scrolled| {
+        find(root, pressed, Frame::SURFACE)
+            .is_some_and(|(node, frame)| find(node, scrolled, frame).is_some())
+    });
+    Some(inside.unwrap_or(pressed))
+}
+
 fn scrollable<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
     deepest(root, Frame::SURFACE, at, &|node| {
         matches!(node.shown, Shown::Scroll(_))
@@ -1294,7 +1304,7 @@ mod tests {
         tree::Shown,
         view::{
             Align, Axis, Carried, Carry, CarryPhase, Cursor, Drag, DragPhase, Finger, Phase, Touch,
-            View, empty, label, lazy_grid, overlay, pages, row, scroll,
+            View, column, empty, label, lazy_grid, overlay, pages, row, scroll,
         },
     };
 
@@ -1578,6 +1588,59 @@ mod tests {
         assert_eq!(offset(&surface), (20.0, false));
         assert_eq!(surface.take(&down(50.0, 50.0)), []);
         assert_eq!(surface.take(&UP), [Told::Pressed(3)]);
+    }
+
+    #[test]
+    fn a_finger_beside_the_tiles_turns_the_pages_on_a_card_holding_presses() {
+        let tile = || empty().least(100.0, 40.0).on_press(Told::Pressed(1));
+        let mut surface = Surface::new(
+            overlay([pages(
+                Axis::Across,
+                [
+                    column([tile(), empty().least(100.0, 60.0)]),
+                    column([tile(), empty().least(100.0, 60.0)]),
+                ],
+            )])
+            .holds_presses(),
+        );
+        surface.take(&down(150.0, 80.0));
+        surface.take(&moved(130.0, 80.0));
+        surface.take(&moved(60.0, 80.0));
+        let (offset, _) = match &surface.root.children[0].shown {
+            Shown::Scroll(scrolled) => (scrolled.offset, scrolled.glide.is_some()),
+            _ => unreachable!("pages"),
+        };
+        assert!(offset > 50.0, "the pages at {offset}");
+        assert_eq!(surface.take(&UP), []);
+        // Nor does a press there do anything.
+        surface.take(&down(150.0, 80.0));
+        assert_eq!(surface.take(&UP), []);
+    }
+
+    #[test]
+    fn a_finger_across_a_tile_turns_the_pages_it_is_on() {
+        let tile = || {
+            overlay([empty()
+                .least(40.0, 40.0)
+                .on_press(Told::Pressed(2))
+                .tooltip("knob")])
+            .least(100.0, 100.0)
+            .sinks()
+            .tooltip("tile")
+            .on_press(Told::Pressed(1))
+            .on_long_press(Told::Held)
+            .on_secondary_press(|_, _| Told::Held)
+        };
+        let mut surface = Surface::new(pages(
+            Axis::Across,
+            [row([tile(), tile()]), row([tile(), tile()])],
+        ));
+        surface.take(&down(150.0, 50.0));
+        surface.take(&moved(130.0, 50.0));
+        surface.take(&moved(60.0, 50.0));
+        let (offset, _) = offset(&surface);
+        assert!(offset > 50.0, "the pages at {offset}");
+        assert_eq!(surface.take(&UP), []);
     }
 
     #[test]
