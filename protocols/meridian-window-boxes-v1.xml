@@ -22,7 +22,7 @@
     DEALINGS IN THE SOFTWARE.
   </copyright>
 
-  <interface name="meridian_window_boxes_v1" version="4">
+  <interface name="meridian_window_boxes_v1" version="5">
     <description summary="where windows are">
       For a dock that gets out of the way of windows, or a screenshot tool
       outlining them: the box of each window listed by
@@ -41,7 +41,7 @@
     </request>
   </interface>
 
-  <interface name="meridian_window_box_v1" version="4">
+  <interface name="meridian_window_box_v1" version="5">
     <description summary="where one window is">
       Sends box at once and whenever the window moves or changes size,
       minimized or not. The box of a window on a workspace that is not shown
@@ -81,6 +81,15 @@
         ext-image-capture-source.
       </description>
       <arg name="identifier" type="string"/>
+    </event>
+    <event name="workspace" since="5">
+      <description summary="the workspace the window is on">
+        Sent before the first box, and whenever it changes: the name of the
+        output whose workspaces it is among, and the workspace's name as
+        ext-workspace gives it there.
+      </description>
+      <arg name="output" type="string"/>
+      <arg name="name" type="string"/>
     </event>
   </interface>
 </protocol>

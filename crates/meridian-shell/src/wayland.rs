@@ -128,6 +128,9 @@ pub struct Window {
     pub attention: bool,
     /// The window it is a dialog of.
     pub parent: Option<u32>,
+    /// The display whose workspaces it is among, and its workspace's name
+    /// there.
+    pub workspace: Option<(String, String)>,
 }
 
 struct Toplevel {
@@ -250,7 +253,7 @@ impl Wayland {
         let state = State {
             handle: handle.clone(),
             display: display.clone(),
-            boxes: globals.bind(&handle, 1..=4, ()).ok(),
+            boxes: globals.bind(&handle, 1..=5, ()).ok(),
             icons: globals.bind(&handle, 1..=4, ()).ok(),
             toplevels: Vec::new(),
             workspaces: Vec::new(),
@@ -631,6 +634,7 @@ impl State {
                 preview: None,
                 attention: false,
                 parent: None,
+                workspace: None,
             },
             handle,
             frame_watch,
@@ -801,6 +805,12 @@ impl Dispatch<MeridianWindowBoxV1, u32> for State {
             meridian_window_box_v1::Event::Tiled { tiled } => toplevel.window.tiled = tiled != 0,
             meridian_window_box_v1::Event::Identifier { identifier } => {
                 toplevel.window.identifier = Some(identifier);
+            }
+            meridian_window_box_v1::Event::Workspace { output, name } => {
+                toplevel.window.workspace = Some((output, name));
+                let complete = toplevel.complete;
+                state.changes.windows |= complete;
+                return;
             }
         }
         let complete = toplevel.complete;

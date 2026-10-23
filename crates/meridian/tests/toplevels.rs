@@ -600,6 +600,22 @@ fn the_dock_is_told_each_window_by_its_listed_identifier() {
 }
 
 #[test]
+fn the_dock_is_told_which_workspace_each_window_is_on() {
+    let Docked {
+        session,
+        dock,
+        _clients,
+        ..
+    } = docked();
+    let heard = dock.heard();
+    let on = |name: &'static str| move |told: &Told| matches!(told, Told::Workspace { app_id, output, name: told } if app_id == "right" && !output.is_empty() && told == name);
+    heard.wait_for("right on the first", on("1"));
+    let mark = heard.mark();
+    session.chord(&["Super_L", "Shift_L", "Page_Down"]);
+    heard.wait_since(mark, "right moved to the second", on("2"));
+}
+
+#[test]
 fn the_dock_is_told_where_windows_are() {
     let Docked {
         session,

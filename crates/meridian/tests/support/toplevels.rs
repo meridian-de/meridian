@@ -262,6 +262,12 @@ pub enum Told {
         app_id: String,
         identifier: String,
     },
+    /// The output and the name of the workspace a window is on.
+    Workspace {
+        app_id: String,
+        output: String,
+        name: String,
+    },
     Icon {
         app_id: String,
         name: Option<String>,
@@ -375,7 +381,7 @@ impl Dock {
                 .bind(handle, 1..=3, ())
                 .expect("zwlr_foreign_toplevel_manager_v1");
             seat = Some(globals.bind(handle, 1..=9, ()).expect("wl_seat"));
-            boxes = globals.bind(handle, 1..=4, ()).ok();
+            boxes = globals.bind(handle, 1..=5, ()).ok();
             icons = globals.bind(handle, 1..=4, ()).ok();
             if bar {
                 let compositor: WlCompositor =
@@ -659,6 +665,11 @@ impl Dispatch<MeridianWindowBoxV1, ObjectId> for Docked {
             meridian_window_box_v1::Event::Identifier { identifier } => {
                 Told::Identifier { app_id, identifier }
             }
+            meridian_window_box_v1::Event::Workspace { output, name } => Told::Workspace {
+                app_id,
+                output,
+                name,
+            },
         };
         let _ = docked.heard.send(told);
     }

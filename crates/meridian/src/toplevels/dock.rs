@@ -38,7 +38,7 @@ use crate::{
     window::{Window, WindowId},
 };
 
-const BOXES_VERSION: u32 = 4;
+const BOXES_VERSION: u32 = 5;
 const ICONS_VERSION: u32 = 4;
 const LIVE_BUFFERS: usize = 3;
 
@@ -57,6 +57,7 @@ struct WindowBox {
     told_corners: Option<i32>,
     told_tiled: Option<bool>,
     told_identifier: bool,
+    told_workspace: Option<(String, usize)>,
 }
 
 #[derive(Debug)]
@@ -180,6 +181,20 @@ impl State {
         {
             window_box.told_identifier = true;
             window_box.resource.identifier(identifier);
+        }
+        let workspace = self
+            .shell
+            .workspaces
+            .output_of(window.workspace)
+            .map(|output| (output.to_owned(), self.workspace_number(window)));
+        if window_box.resource.version() >= 5
+            && let Some(workspace) = workspace
+            && window_box.told_workspace.as_ref() != Some(&workspace)
+        {
+            window_box
+                .resource
+                .workspace(workspace.0.clone(), workspace.1.to_string());
+            window_box.told_workspace = Some(workspace);
         }
         if window_box.told != Some(frame) {
             window_box.told = Some(frame);
@@ -400,6 +415,7 @@ impl Requests<MeridianWindowBoxesV1> for Boxes {
                     told_corners: None,
                     told_tiled: None,
                     told_identifier: false,
+                    told_workspace: None,
                 };
                 // Sent immediately without waiting for the next frame, which may
                 // be a long way off when nothing moves.
