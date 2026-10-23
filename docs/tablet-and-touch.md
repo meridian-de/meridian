@@ -47,10 +47,10 @@ back until the shell next starts.
 `meridian-keyboard` shows the keys on a plate along the bottom of the built-in
 screen (or the first one, with none built in), which is there at once when a
 text field comes into use after a finger touched the screen. A key pressed on
-a hardware keyboard sends it down, fading out, as does the text field going out of use, the button with the arrow
-down, or a swipe down across the keys. The pin beside that button keeps it up:
-pinned, only that button, the swipe or the bar's toggle send it down, and it
-stays pinned the next time it comes up. It also shows over the lock screen, to
+a hardware keyboard sends it down, fading out, as does the text field going
+out of use, the button with the arrow down, or a finger slid down the row of
+buttons over the keys. The pin beside that button keeps it up: pinned, only
+that button, the swipe or the bar's toggle send it down, and it stays pinned the next time it comes up. It also shows over the lock screen, to
 type the password with.
 
 As it comes up, a window that fills the screen is fitted into the room above
@@ -89,10 +89,46 @@ it holds for every key the other fingers type meanwhile.
 The Number Row switch in Settings, under Keyboard, puts a row of digits over
 the letters, and the long press on the top row then offers only accents.
 
-A key types as the finger lifts, the one it came down on even if it slid onto
-another meanwhile, and a letter shows larger above the finger while it is
-pressed. A second finger coming down types the first finger's key at once, so
+A key types as the finger lifts, the one it came down on even if it slid a
+little meanwhile, and a letter shows larger above the finger while it is
+pressed. A finger moving on from a letter across the others glides a word
+(below); from any other key it still types that key as it lifts. A second finger coming down types the first finger's key at once, so
 typing fast with two thumbs keeps the letters in order.
+
+### Glide typing and words
+
+A finger drawn across the letters without lifting types the word it traced,
+the likeliest of the words of the layout's language that start and end where
+the finger did. Meridian ships word lists for English and Ukrainian; a layout
+whose language has none glides nothing. A fading line in the accent colour
+follows the finger as it glides.
+
+Spaces and capitals come by themselves: a glided word gets a space after it,
+and one before it after a word that was tapped out or after punctuation.
+Shift on, or the start of a sentence in a field that asks for capitals, gives
+the word its capital. Backspace right after a glide deletes all of the word,
+and a full stop, comma or other punctuation right after it takes the place of
+its space.
+
+After a glide the row of buttons over the keys turns into three words: the
+one typed in the middle, in bold, and the next likeliest beside it. Tapping
+one types it in place of the glided word, and the buttons come back with the
+next key.
+
+Words tapped out letter by letter get the same row while they are typed: the
+word so far in the middle and words it may become or may have been meant as
+beside it. A word the lists do not have is corrected as space is tapped, to
+the word shown in bold; Backspace right after puts back what was typed.
+Tapping the word in the middle types a space and keeps it as it is, and a
+long press on it keeps it among your own words, which are glided, suggested
+and never corrected from then on. Words are not offered or corrected in
+password fields, terminals, or fields for numbers, web addresses or email,
+nor where an app does not tell the keyboard the text of its field.
+
+Settings, under Keyboard, has switches for glide typing, its trail, word
+suggestions and autocorrect, and lists the words you kept, to remove.
+
+### The row of buttons
 
 Along the top of the keys is a row of buttons: the keyboard's mode (below), a
 button to resize it, the smiley, the clipboard, the terminal and the arrow
@@ -112,8 +148,9 @@ down.
 
 | On the keys | What it does |
 | --- | --- |
-| A swipe left across them | Deletes the word before the cursor |
-| A swipe down | Sends the keyboard down |
+| A finger moved across the letters | Glides a word |
+| A finger slid left from Backspace | Deletes the word before the cursor, and one more for each key further |
+| A finger slid down the row of buttons | Sends the keyboard down |
 | A finger slid along the space bar | Moves the text cursor a character at a time |
 
 ### Modes and size
