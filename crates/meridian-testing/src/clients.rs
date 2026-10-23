@@ -51,6 +51,10 @@ use wayland_protocols::{
         zwp_text_input_manager_v3::ZwpTextInputManagerV3,
         zwp_text_input_v3::{self, ContentPurpose, ZwpTextInputV3},
     },
+    xdg::activation::v1::client::{
+        xdg_activation_token_v1::{self, XdgActivationTokenV1},
+        xdg_activation_v1::XdgActivationV1,
+    },
     xdg::decoration::zv1::client::{
         zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
         zxdg_toplevel_decoration_v1::{self, ZxdgToplevelDecorationV1},
@@ -224,6 +228,7 @@ pub struct Window {
     inhibitor: Mutex<Option<ZwpIdleInhibitorV1>>,
     icons: XdgToplevelIconManagerV1,
     bell: XdgSystemBellV1,
+    activation: XdgActivationV1,
     toplevel: XdgToplevel,
     surfaces: WlCompositor,
     wm_base: XdgWmBase,
@@ -289,6 +294,7 @@ impl Window {
         let bell = globals
             .bind(&handle, 1..=1, ())
             .expect("xdg_system_bell_v1");
+        let activation = globals.bind(&handle, 1..=1, ()).expect("xdg_activation_v1");
         let input = Arc::default();
         let typed = Arc::default();
         let text_inputs = field.map(|_| {
@@ -332,6 +338,7 @@ impl Window {
             inhibitor: Mutex::default(),
             icons,
             bell,
+            activation,
             toplevel,
             surfaces,
             wm_base,
@@ -353,6 +360,18 @@ impl Window {
         surface.commit();
         self.running.flush();
         compositor.wait_window(title);
+    }
+
+    /// Asks for the focus with a token for no input, as an app does by
+    /// itself, which leaves it wanting attention.
+    pub fn ask_focus(&self) {
+        let token = self.activation.get_activation_token(
+            &self.handle,
+            (self.activation.clone(), self.surface.clone()),
+        );
+        token.set_surface(&self.surface);
+        token.commit();
+        self.running.flush();
     }
 
     /// Rings the bell, as a terminal does for a program that rang it.
@@ -499,6 +518,22 @@ struct WindowClient {
     xdg_surface: XdgSurface,
     toplevel: XdgToplevel,
     _decoration: Option<ZxdgToplevelDecorationV1>,
+}
+
+impl Dispatch<XdgActivationTokenV1, (XdgActivationV1, WlSurface)> for WindowClient {
+    fn event(
+        _: &mut Self,
+        token: &XdgActivationTokenV1,
+        event: xdg_activation_token_v1::Event,
+        (activation, surface): &(XdgActivationV1, WlSurface),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_activation_token_v1::Event::Done { token: given } = event {
+            activation.activate(given, surface);
+            token.destroy();
+        }
+    }
 }
 
 impl Dispatch<XdgWmBase, ()> for WindowClient {
@@ -1426,7 +1461,7 @@ macro_rules! ignore_events {
     };
 }
 
-ignore_events!(WindowClient: WlCompositor, WlSurface, WlShm, WlShmPool, ZwpIdleInhibitManagerV1, ZwpIdleInhibitorV1, XdgToplevelIconManagerV1, XdgToplevelIconV1, XdgSystemBellV1);
+ignore_events!(WindowClient: WlCompositor, WlSurface, WlShm, WlShmPool, ZwpIdleInhibitManagerV1, ZwpIdleInhibitorV1, XdgToplevelIconManagerV1, XdgToplevelIconV1, XdgSystemBellV1, XdgActivationV1);
 ignore_events!(LockerClient: WlCompositor, WlSurface, WlShm, WlShmPool, WlOutput, ExtSessionLockManagerV1);
 ignore_events!(KeysClient: WlCompositor, WlSurface, WlShm, WlShmPool, ZwlrLayerShellV1);
 ignore_events!(CopierClient: ExtDataControlManagerV1, ExtDataControlOfferV1, WlSeat);

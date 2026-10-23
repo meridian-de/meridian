@@ -74,6 +74,13 @@ const CALENDAR_XML: &str = r#"<node><interface name="org.gnome.evolution.dataser
     <arg type="s" direction="in"/><arg type="as" direction="out"/>
   </method>
 </interface></node>"#;
+const PANEL: &str = "org/meridian/panel";
+const DOTS_LAYOUT: &str = "{'': [('start', 'search'), ('start', 'workspace-dots'), \
+    ('start', 'window'), ('center', 'clock'), ('center', 'privacy'), ('end', 'tray'), \
+    ('end', 'keyboard-layout'), ('end', 'control-center')]}";
+const CAPSULE_SIDES: i32 = 2;
+const ICON_ROOM: i32 = 20;
+const DOT_ROOM: i32 = 14;
 const TRAY_MENU_WIDTH: i32 = 260;
 const MENU_XML: &str = r#"<node><interface name="com.canonical.dbusmenu">
   <method name="AboutToShow">
@@ -98,6 +105,10 @@ struct Panel {
 impl Panel {
     fn start() -> Self {
         Self::start_with(&[])
+    }
+
+    fn with_dots() -> Self {
+        Self::start_in(Self::builder().setting(PANEL, "layouts", DOTS_LAYOUT))
     }
 
     fn start_with(settings: &[(&str, &str, &str)]) -> Self {
@@ -264,6 +275,55 @@ impl Panel {
             }
         }
         runs
+    }
+
+    fn accent_span(&self) -> Option<(i32, i32)> {
+        let image = self.screenshot();
+        let y = self.usable_top() / 2;
+        let mut accent = (40..300).filter(|&x| {
+            let [red, _, blue] = image.pixel(x, y);
+            blue > 150 && u16::from(blue) > u16::from(red) + 80
+        });
+        let first = accent.next()?;
+        let mut end = first + 1;
+        for x in accent {
+            if x - end > 6 {
+                break;
+            }
+            end = x + 1;
+        }
+        Some((first, end))
+    }
+
+    fn next_dot(&self) -> i32 {
+        let (_, end) = self.accent_span().expect("the shown workspace's capsule");
+        let dot = self
+            .dots()
+            .into_iter()
+            .find(|&(start, _)| start > end)
+            .expect("a dot after the capsule");
+        dot.0.midpoint(dot.1)
+    }
+
+    fn mark_width(&self, x: i32) -> i32 {
+        let image = self.screenshot();
+        let y = self.usable_top() / 2;
+        let bar = image.pixel(x, 2);
+        let drawn = |x: i32| {
+            let pixel = image.pixel(x, y);
+            (0..3)
+                .map(|at| u32::from(pixel[at].abs_diff(bar[at])))
+                .sum::<u32>()
+                > 40
+        };
+        if !drawn(x) {
+            return 0;
+        }
+        let left = (0..x).rev().find(|&x| !drawn(x)).unwrap_or(0);
+        let right = (x..image.width.cast_signed())
+            .find(|&x| !drawn(x))
+            .unwrap_or(x);
+        right - left - 1
     }
 
     fn workspace_dots(&self) -> Vec<(i32, i32)> {
@@ -809,7 +869,7 @@ fn log_out_ends_the_session() {
 
 #[test]
 fn the_shown_workspace_has_the_long_dot() {
-    let panel = Panel::start();
+    let panel = Panel::with_dots();
     let (_first, _) = panel.open("first", 1);
     wait_until("a second workspace on the bar", || panel.dots().len() >= 2);
     let dots = panel.dots();
@@ -826,7 +886,11 @@ fn the_shown_workspace_has_the_long_dot() {
 
 #[test]
 fn the_dots_are_of_the_workspaces_of_the_panel_s_display() {
-    let panel = Panel::start_in(Panel::builder().outputs(2));
+    let panel = Panel::start_in(
+        Panel::builder()
+            .outputs(2)
+            .setting(PANEL, "layouts", DOTS_LAYOUT),
+    );
     let compositor = panel.session.compositor();
     let [first, second] = <[_; 2]>::try_from(compositor.outputs()).expect("two displays");
     compositor.move_pointer(first.x + first.width / 2, first.height / 2);
@@ -851,7 +915,7 @@ fn the_dots_are_of_the_workspaces_of_the_panel_s_display() {
 
 #[test]
 fn the_workspace_dots_open_the_overview() {
-    let panel = Panel::start();
+    let panel = Panel::with_dots();
     wait_until("workspaces on the bar", || !panel.dots().is_empty());
     let first = panel.dots()[0];
     panel
@@ -865,7 +929,7 @@ fn the_workspace_dots_open_the_overview() {
 
 #[test]
 fn the_wheel_over_the_dots_goes_between_workspaces_in_the_overview_too() {
-    let panel = Panel::start();
+    let panel = Panel::with_dots();
     let (_first, _) = panel.open("first", 1);
     wait_until("a second workspace on the bar", || panel.dots().len() >= 2);
     let compositor = panel.session.compositor();
@@ -880,6 +944,240 @@ fn the_wheel_over_the_dots_goes_between_workspaces_in_the_overview_too() {
         length(dots[1]) > length(dots[0])
     });
     assert!(compositor.overview_shown(), "still open");
+}
+
+fn on_two_workspaces(panel: &Panel) -> (Vec<Window>, [WindowId; 4]) {
+    let compositor = panel.session.compositor();
+    let mut windows = Vec::new();
+    let mut ids = Vec::new();
+    for app_id in ["first", "second", "third", "fourth"] {
+        let (opened, id) = panel.open(app_id, 1);
+        windows.extend(opened);
+        ids.extend(id);
+    }
+    let ids = <[WindowId; 4]>::try_from(ids).expect("four windows");
+    compositor.move_to_workspace(ids[2], 2);
+    compositor.move_to_workspace(ids[3], 2);
+    compositor.focus(ids[1]);
+    compositor.settle();
+    (windows, ids)
+}
+
+fn is_dot(span: (i32, i32)) -> bool {
+    length(span) <= 8
+}
+
+fn is_long(span: (i32, i32)) -> bool {
+    length(span).abs_diff(22) <= 2
+}
+
+fn holds_icons(span: (i32, i32), apps: i32) -> bool {
+    length(span).abs_diff(2 * CAPSULE_SIDES + apps * ICON_ROOM + apps - 1) <= 1
+}
+
+fn focused(panel: &Panel) -> Option<WindowId> {
+    panel
+        .session
+        .compositor()
+        .windows()
+        .into_iter()
+        .find(|window| window.focused)
+        .map(|window| window.id)
+}
+
+#[test]
+fn the_shown_workspace_s_capsule_holds_an_icon_for_each_app() {
+    let panel = Panel::start();
+    wait_until("the empty shown workspace's long dot", || {
+        panel.accent_span().is_some_and(is_long)
+    });
+    let (_first, _) = panel.open("first", 1);
+    wait_until("one app's capsule", || {
+        panel.accent_span().is_some_and(|span| holds_icons(span, 1))
+    });
+    let (_second, _) = panel.open("second", 2);
+    wait_until("two apps' capsule", || {
+        panel.accent_span().is_some_and(|span| holds_icons(span, 2))
+    });
+}
+
+#[test]
+fn an_icon_of_the_shown_workspace_focuses_its_app_and_opens_its_menu() {
+    let panel = Panel::start();
+    let (_windows, ids) = on_two_workspaces(&panel);
+    let compositor = panel.session.compositor();
+    let mut span = (0, 0);
+    wait_until("two apps' capsule", || {
+        panel.accent_span().is_some_and(|shown| {
+            span = shown;
+            holds_icons(shown, 2)
+        })
+    });
+    let (x, y) = (
+        span.0 + CAPSULE_SIDES + ICON_ROOM / 2,
+        panel.usable_top() / 2,
+    );
+    compositor.click(x, y);
+    wait_until("the first app focused", || focused(&panel) == Some(ids[0]));
+    compositor.right_click(x, y);
+    wait_until("its menu", || panel.menu_top(x).is_some());
+}
+
+#[test]
+fn the_pointer_on_a_workspace_s_dot_opens_it_and_a_click_goes_there() {
+    let panel = Panel::start();
+    let (_windows, ids) = on_two_workspaces(&panel);
+    let compositor = panel.session.compositor();
+    let y = panel.usable_top() / 2;
+    let mut shown = (0, 0);
+    wait_until("the shown workspace's capsule", || {
+        panel.accent_span().is_some_and(|span| {
+            shown = span;
+            holds_icons(span, 2)
+        })
+    });
+    let dot = panel.next_dot();
+    compositor.move_pointer(dot - 1, y);
+    compositor.move_pointer(dot, y);
+    wait_until("the shown workspace's capsule a dot", || {
+        panel.accent_span().is_some_and(is_dot)
+    });
+    compositor.move_pointer(dot, 300);
+    wait_until("the capsule back", || panel.accent_span() == Some(shown));
+
+    compositor.move_pointer(dot, y);
+    wait_until("the second workspace opened", || {
+        panel.accent_span().is_some_and(is_dot)
+    });
+    // Its first icon, where the shown one's capsule began.
+    compositor.click(shown.0 + DOT_ROOM + CAPSULE_SIDES + ICON_ROOM / 2, y);
+    wait_until("the second workspace shown", || {
+        compositor.shown_workspace() == 2
+    });
+    wait_until("its first app focused", || focused(&panel) == Some(ids[2]));
+}
+
+/// Opened by the pointer, a workspace of fewer apps than the shown one is
+/// as wide as the shown one was, so that the pointer stays on it as the
+/// shown one shrinks to its dot.
+#[test]
+fn a_workspace_opened_by_the_pointer_stays_under_it() {
+    let panel = Panel::start();
+    let compositor = panel.session.compositor();
+    let (_first, _) = panel.open("first", 1);
+    let (_second, _) = panel.open("second", 1);
+    let (_third, third) = panel.open("third", 1);
+    compositor.move_to_workspace(third[0], 2);
+    compositor.show_workspace(1);
+    wait_until("two apps' capsule", || {
+        panel.accent_span().is_some_and(|span| holds_icons(span, 2))
+    });
+    let (dot, y) = (panel.next_dot(), panel.usable_top() / 2);
+    compositor.move_pointer(dot - 1, y);
+    compositor.move_pointer(dot, y);
+    wait_until("the second workspace opened", || {
+        panel.accent_span().is_some_and(is_dot)
+    });
+    compositor.move_pointer(dot + 1, y);
+    compositor.settle();
+    compositor.click(dot + 1, y);
+    wait_until("a workspace shown", || compositor.shown_workspace() != 1);
+    assert_eq!(compositor.shown_workspace(), 2);
+}
+
+#[test]
+fn an_empty_workspace_s_dot_stretches_under_the_pointer() {
+    let panel = Panel::start();
+    let (_first, _) = panel.open("first", 1);
+    let mut shown = (0, 0);
+    wait_until("one app's capsule", || {
+        panel.accent_span().is_some_and(|span| {
+            shown = span;
+            holds_icons(span, 1)
+        })
+    });
+    // The empty workspace after it, past the room beside the capsule.
+    let (x, y) = (shown.1 + 4 + DOT_ROOM / 2, panel.usable_top() / 2);
+    let dot = panel.mark_width(x);
+    assert!((1..=8).contains(&dot), "a dot {dot} wide");
+    let compositor = panel.session.compositor();
+    compositor.move_pointer(x - 1, y);
+    compositor.move_pointer(x, y);
+    wait_until("the dot long", || is_long((0, panel.mark_width(x))));
+    assert_eq!(panel.accent_span(), Some(shown), "the empty one opened");
+    compositor.move_pointer(x, 300);
+    wait_until("the dot back", || panel.mark_width(x) <= 8);
+}
+
+#[test]
+fn the_dot_of_a_workspace_wanting_attention_pulses() {
+    // The pulse rests while animations are off, as they are in tests.
+    let panel = Panel::start_with(&[("org/gnome/desktop/interface", "enable-animations", "true")]);
+    let compositor = panel.session.compositor();
+    let (_first, _) = panel.open("first", 1);
+    let (second, ids) = panel.open("second", 1);
+    compositor.move_to_workspace(ids[0], 2);
+    compositor.show_workspace(1);
+    wait_until("one app's capsule", || {
+        panel.accent_span().is_some_and(|span| holds_icons(span, 1))
+    });
+    let (x, y) = (panel.next_dot(), panel.usable_top() / 2);
+    second[0].ask_focus();
+    wait_until("its dot in the accent", || {
+        let [red, _, blue] = panel.screenshot().pixel(x, y);
+        u16::from(blue) > u16::from(red) + 80
+    });
+    // How blue its middle gets and how little, over more than a pulse.
+    let mut blues = Vec::new();
+    for _ in 0..16 {
+        blues.push(panel.screenshot().pixel(x, y)[2]);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let (least, most) = (blues.iter().min(), blues.iter().max());
+    assert!(
+        most.zip(least)
+            .is_some_and(|(most, least)| most - least > 60),
+        "its blue went {blues:?}"
+    );
+}
+
+#[test]
+fn a_middle_click_on_the_switcher_opens_the_overview() {
+    let panel = Panel::start();
+    let (_first, _) = panel.open("first", 1);
+    let mut shown = (0, 0);
+    wait_until("the shown workspace's capsule", || {
+        panel.accent_span().is_some_and(|span| {
+            shown = span;
+            true
+        })
+    });
+    let compositor = panel.session.compositor();
+    compositor.middle_click(shown.0.midpoint(shown.1), panel.usable_top() / 2);
+    wait_until("the overview to open", || compositor.overview_shown());
+}
+
+#[test]
+fn a_finger_on_the_switcher_only_opens_and_closes_the_overview() {
+    let panel = Panel::start();
+    let (_windows, ids) = on_two_workspaces(&panel);
+    let compositor = panel.session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    let y = panel.usable_top() / 2;
+    let mut shown = (0, 0);
+    wait_until("the shown workspace's capsule", || {
+        panel.accent_span().is_some_and(|span| {
+            shown = span;
+            holds_icons(span, 2)
+        })
+    });
+    compositor.tap_touch(panel.next_dot(), y);
+    wait_until("the overview to open", || compositor.overview_shown());
+    compositor.tap_touch(shown.0 + CAPSULE_SIDES + ICON_ROOM / 2, y);
+    wait_until("the overview to close", || !compositor.overview_shown());
+    compositor.settle();
+    assert_eq!(compositor.shown_workspace(), 1, "went to another workspace");
+    assert_eq!(focused(&panel), Some(ids[1]), "focused another app");
 }
 
 struct FileSource;
@@ -911,7 +1209,7 @@ impl Component for FileSource {
 
 #[test]
 fn a_file_held_on_a_workspace_dot_goes_to_that_workspace() {
-    let panel = Panel::start();
+    let panel = Panel::with_dots();
     let (_first, _) = panel.open("first", 1);
     wait_until("a second workspace on the bar", || {
         panel.workspace_dots().len() >= 2
@@ -1286,7 +1584,7 @@ fn a_click_on_another_menu_of_the_bar_opens_it_and_on_the_same_only_closes() {
 
 #[test]
 fn a_click_on_the_bar_off_its_menus_only_closes_the_one_open() {
-    let panel = Panel::start();
+    let panel = Panel::with_dots();
     let compositor = panel.session.compositor();
     let clock = (compositor.outputs()[0].width / 2, 16);
     wait_until("workspaces on the bar", || !panel.dots().is_empty());
@@ -1373,7 +1671,12 @@ fn a_button_hovered_on_glass_lights_up_as_much_as_without() {
 
 #[test]
 fn the_workspace_dots_hovered_on_glass_light_up_as_much_as_without() {
-    let panel = glass_panel();
+    let panel = Panel::start_with(&[
+        ("org/meridian/appearance", "glass", "true"),
+        (PANEL, "style", "'floating'"),
+        ("org/gnome/desktop/interface", "color-scheme", "prefer-dark"),
+        (PANEL, "layouts", DOTS_LAYOUT),
+    ]);
     wait_until("workspaces on the bar", || !panel.dots().is_empty());
     let first = panel.dots()[0];
     let lighter = hovered_lighter(&panel, first.0.midpoint(first.1), 20..220);
@@ -2081,7 +2384,8 @@ fn the_calendar_opens_with_today_s_events_listed_already() {
 
 fn today_rim(panel: &Panel) -> ((i32, i32), f64) {
     let image = panel.screenshot();
-    let accent: Vec<(i32, i32)> = (0..400)
+    // Under the bar, where the shown workspace is in the accent too.
+    let accent: Vec<(i32, i32)> = (panel.usable_top()..400)
         .flat_map(|y| (0..image.width.cast_signed()).map(move |x| (x, y)))
         .filter(|&(x, y)| {
             let [red, _, blue] = image.pixel(x, y);

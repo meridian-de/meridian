@@ -8,7 +8,8 @@ use gio::prelude::*;
 use meridian_applets::{Lane, Placement};
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, MenuItem, Output, Side, Sides, View, icon, label, menu, overlay, row, style::Style,
+    Align, MenuItem, Output, Side, Sides, Spring, View, icon, label, menu, overlay, row,
+    style::Style,
 };
 
 use super::{Bars, Message, Spot, dots, look::Look};
@@ -16,7 +17,7 @@ use crate::{apps, now_playing, program, search_card, session, system_monitor};
 
 pub(super) const FONT: &str = "Adwaita Sans Bold 11 #tnum=1";
 /// The room around a button of the bar, which is as tall as the rest.
-const BUTTON_MARGIN: Sides = Sides {
+pub(super) const BUTTON_MARGIN: Sides = Sides {
     top: 4.0,
     right: 1.0,
     bottom: 4.0,
@@ -126,8 +127,14 @@ impl Bars {
                 output: output.name.clone(),
                 instance: placement.instance.clone(),
             };
+            // Each glides to where it goes as one beside it grows or
+            // shrinks, the workspaces as they change.
             self.applet(style, on_glass, &spot, placement, placed)
-                .map(|applet| applet.key(&placement.instance))
+                .map(|applet| {
+                    overlay([applet])
+                        .animate(Spring::SWIFT)
+                        .key(&placement.instance)
+                })
         }));
         shown
     }
@@ -150,7 +157,8 @@ impl Bars {
             "clipboard" => button(symbol("edit-paste-symbolic"), PROGRAM_SIDES)
                 .opens_menu()
                 .tooltip(gettext("Clipboard")),
-            "workspaces" => {
+            "workspaces" => self.switcher_view(style, on_glass, spot)?,
+            "workspace-dots" => {
                 if !self.shell.wayland.has_workspaces() {
                     return None;
                 }
@@ -509,7 +517,7 @@ impl Bars {
         match kind.as_str() {
             "search" => self.application.activate_action(search_card::ACTION, None),
             "clipboard" => self.application.activate_action("clipboard-history", None),
-            "workspaces" => session::tell_meridian("overview toggle"),
+            "workspace-dots" => session::tell_meridian("overview toggle"),
             "on-screen-keyboard" => {
                 let switch = if self.keyboard.1 { "off" } else { "on" };
                 session::tell_meridian(&format!("on-screen-keyboard {switch}"));

@@ -13,6 +13,7 @@ pub(crate) mod dots;
 pub(crate) mod events;
 mod look;
 mod privacy;
+mod switcher;
 mod tray;
 
 use std::{collections::HashMap, rc::Rc};
@@ -257,6 +258,7 @@ enum Message {
     Beside(String),
     Wheel(String, f32),
     Rested(String, String),
+    Switcher(switcher::Event),
     MenuClosed,
     Chose(Choice),
     Turn(i32),
@@ -303,6 +305,7 @@ struct Bars {
     calendar: Calendar,
     tray: Tray,
     center: Center,
+    switcher: switcher::Switcher,
 }
 
 impl Bars {
@@ -348,6 +351,7 @@ impl Bars {
             calendar: Calendar::default(),
             tray,
             center,
+            switcher: switcher::Switcher::default(),
         }
     }
 
@@ -770,6 +774,7 @@ impl Component for Bars {
             }
             Message::Rested(output, name) => dots::go_to(&self.shell.wayland, &output, &name),
             Message::Beside(output) => self.open_center(Some(&output)),
+            Message::Switcher(event) => self.switcher_heard(event),
             Message::MenuClosed => self.menu_closed(),
             Message::Chose(choice) => self.chose(choice),
             Message::Turn(months) => self.turn(months),

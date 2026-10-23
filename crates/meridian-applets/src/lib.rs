@@ -199,6 +199,12 @@ pub const BUILT_INS: &[BuiltIn] = &[
         once: false,
     },
     BuiltIn {
+        id: "workspace-dots",
+        icon: "view-grid-symbolic",
+        places: &[Place::Panel],
+        once: false,
+    },
+    BuiltIn {
         id: "window",
         icon: "focus-windows-symbolic",
         places: &[Place::Panel],
@@ -329,6 +335,7 @@ impl BuiltIn {
         match self.id {
             "search" => gettext("Search"),
             "workspaces" => gettext("Workspaces"),
+            "workspace-dots" => gettext("Workspace Dots"),
             "window" => gettext("Focused Window"),
             "clock" => gettext("Clock"),
             "privacy" => gettext("Privacy Indicators"),
@@ -356,7 +363,8 @@ impl BuiltIn {
     pub fn description(&self) -> String {
         match self.id {
             "search" => gettext("A magnifier that opens Search"),
-            "workspaces" => gettext("A dot for each workspace, which switches to it"),
+            "workspaces" => gettext("The shown workspace's apps, dots for the others"),
+            "workspace-dots" => gettext("A dot for each workspace, which switches to it"),
             "window" => gettext("The focused window's app, and its menu"),
             "clock" => gettext("The time, and a calendar under it"),
             "privacy" => gettext("Shows while apps record, film or share the screen"),
