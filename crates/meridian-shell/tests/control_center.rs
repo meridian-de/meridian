@@ -4417,6 +4417,28 @@ fn the_shelf_turns_to_the_switches_past_eight() {
     );
 }
 
+const SHELF_BRIGHTNESS_Y: i32 = 194;
+const SHELF_VOLUME_Y: i32 = 238;
+const SHELF_SLIDERS: std::ops::Range<i32> = 590..880;
+
+fn knob_x(image: &meridian_testing::Image, y: i32) -> Option<i32> {
+    let white: Vec<i32> = SHELF_SLIDERS
+        .filter(|&x| close_to(image.pixel(x, y), [0xFF, 0xFF, 0xFF], 8))
+        .collect();
+    Some((white.first()? + white.last()?) / 2)
+}
+
+#[test]
+fn the_shelf_s_sliders_line_up_whether_or_not_they_have_a_chooser() {
+    let center = Center::start_with(&[("org/meridian/control-center", "style", "'shelf'")]);
+    center.open_shelf();
+    // Both at a half, the volume with two outputs to choose from.
+    let image = center.screenshot();
+    let bright = knob_x(&image, SHELF_BRIGHTNESS_Y).expect("the brightness slider's knob");
+    let volume = knob_x(&image, SHELF_VOLUME_Y).expect("the volume slider's knob");
+    assert!((bright - volume).abs() <= 1, "knobs at {bright} and {volume}");
+}
+
 /// On the shelf's row of notifications: inside the first card and the
 /// second, clear of their buttons, and the second card once the first's
 /// stack is spread, after the way back.

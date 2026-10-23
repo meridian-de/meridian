@@ -6,7 +6,7 @@
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Paint, SMALL_FONT, Sides, View, card_slider, column, icon, label, overlay, row,
+    Align, Paint, SMALL_FONT, Sides, View, card_slider, column, empty, icon, label, overlay, row,
     style::Style, symbol,
 };
 
@@ -327,7 +327,7 @@ impl Bars {
             if displays.len() > 1 && !self.same_brightness() {
                 rows.extend(displays.iter().map(|(name, level, _)| {
                     let slider = Slider::Display(name.clone());
-                    row(self.level_row(style, bright(), slider, *level, 1.0))
+                    row(self.level_row(style, bright(), slider, *level, 1.0, None))
                         .tooltip(self.display_title(name))
                 }));
             } else {
@@ -337,13 +337,14 @@ impl Bars {
                     Slider::Brightness,
                     level,
                     1.0,
+                    None,
                 )));
             }
         }
         let peaks = self.peaks();
         rows.extend(peaks.iter().map(|(name, level)| {
             let slider = Slider::Peak(name.clone());
-            row(self.level_row(style, bright(), slider, *level, 1.0))
+            row(self.level_row(style, bright(), slider, *level, 1.0, None))
                 .tooltip(self.peak_title(name, peaks.len()))
         }));
         rows
@@ -361,7 +362,8 @@ impl Bars {
                 gettext("Mute")
             }
         };
-        let mut parts = self.level_row(
+        let outputs: Vec<(String, String)> = bus::cached(audio, "Outputs").unwrap_or_default();
+        let parts = self.level_row(
             style,
             slider_button(
                 style,
@@ -372,19 +374,8 @@ impl Bars {
             Slider::Volume,
             if silent { 0.0 } else { volume },
             self.top_volume().max(volume),
+            (outputs.len() > 1).then(|| chooser(style, gettext("Sound Output"), Page::Outputs)),
         );
-        let outputs: Vec<(String, String)> = bus::cached(audio, "Outputs").unwrap_or_default();
-        if outputs.len() > 1 {
-            parts.push(
-                slider_button(
-                    style,
-                    "audio-speakers-symbolic",
-                    gettext("Sound Output"),
-                    Event::Open(Page::Outputs),
-                )
-                .on_placed(|placed| Message::Center(Event::OpenerPlaced(Page::Outputs, placed))),
-            );
-        }
         let mut rows = vec![row(parts)];
         let recording: Vec<String> =
             bus::cached(self.center.services.privacy.as_ref(), "Recording").unwrap_or_default();
@@ -396,25 +387,15 @@ impl Bars {
             } else {
                 "audio-input-microphone-symbolic"
             };
-            let mut parts = self.level_row(
+            let inputs: Vec<(String, String)> = bus::cached(audio, "Inputs").unwrap_or_default();
+            let parts = self.level_row(
                 style,
                 slider_button(style, icon, mute(silent), Event::InputMute),
                 Slider::Input,
                 if silent { 0.0 } else { level },
                 1.0,
+                (inputs.len() > 1).then(|| chooser(style, gettext("Sound Input"), Page::Inputs)),
             );
-            let inputs: Vec<(String, String)> = bus::cached(audio, "Inputs").unwrap_or_default();
-            if inputs.len() > 1 {
-                parts.push(
-                    slider_button(
-                        style,
-                        "audio-input-microphone-symbolic",
-                        gettext("Sound Input"),
-                        Event::Open(Page::Inputs),
-                    )
-                    .on_placed(|placed| Message::Center(Event::OpenerPlaced(Page::Inputs, placed))),
-                );
-            }
             rows.push(row(parts));
         }
         rows
@@ -427,6 +408,7 @@ impl Bars {
         slider: Slider,
         set: f64,
         top: f64,
+        end: Option<View<Message>>,
     ) -> Vec<View<Message>> {
         let value = self.slid(&slider, set);
         vec![
@@ -438,6 +420,7 @@ impl Bars {
                 .align(Align::End, Align::Center)])
             .least(LEVEL_WIDTH, 0.0)
             .align(Align::End, Align::Center),
+            end.unwrap_or_else(|| empty().least(SLIDER_ICON, SLIDER_ICON)),
         ]
     }
 
@@ -704,6 +687,11 @@ fn slider_card(style: &Style, title: &str, rows: Vec<View<Message>>) -> View<Mes
         .radius(CARD_RADIUS)
         .fill(Paint::Current(style.controls(style.glass).fill))
         .inset(style)
+}
+
+fn chooser(style: &Style, tooltip: String, page: Page) -> View<Message> {
+    slider_button(style, "go-next-symbolic", tooltip, Event::Open(page))
+        .on_placed(move |placed| Message::Center(Event::OpenerPlaced(page, placed)))
 }
 
 fn slider_button(style: &Style, name: &str, tooltip: String, pressed: Event) -> View<Message> {
