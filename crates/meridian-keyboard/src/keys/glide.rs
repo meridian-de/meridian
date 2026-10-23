@@ -15,13 +15,14 @@ use meridian_toolkit::{
 use meridian_typing::Modifiers;
 use meridian_words::{Keys as Letters, Lexicon, capitalized};
 
-use super::{Keys, Message, Shift, look, press::Press};
+use super::{Keys, Message, Shift, look, press::Press, strip::Strip};
 use crate::layout::Action;
 
 const GLIDE_FROM: f32 = 0.5;
 const TRAIL: f32 = 2.5;
 const TRAIL_WIDTH: f32 = 8.0;
 const TRAIL_PIECES: usize = 6;
+const STRIP: usize = 3;
 const OPENING: [char; 11] = ['(', '[', '{', '"', '\'', '«', '„', '“', '‘', '¿', '¡'];
 /// What takes the place of the space after a glided word.
 const CLOSING: [char; 6] = ['.', ',', '!', '?', ';', ':'];
@@ -42,12 +43,19 @@ impl Keys {
         self.words_of = Some(layout.clone());
         self.words = None;
         let sender = self.sender.clone();
+        let own = self.kept.own_words();
         glib::spawn_future_local(async move {
             let read = layout.clone();
-            let words = gio::spawn_blocking(move || Lexicon::of_layout(&read))
-                .await
-                .ok()
-                .flatten();
+            let words = gio::spawn_blocking(move || {
+                let mut words = Lexicon::of_layout(&read)?;
+                for word in &own {
+                    words.add(word);
+                }
+                Some(words)
+            })
+            .await
+            .ok()
+            .flatten();
             if words.is_none() {
                 tracing::info!("no words for the layout {layout}: the letters glide no words");
             }
@@ -86,30 +94,42 @@ impl Keys {
     }
 
     pub(super) fn end_glide(&mut self, press: &Press) {
-        let word = self
+        let found = self
             .words
             .as_ref()
             .zip(self.letters())
-            .and_then(|(words, letters)| words.glide(&press.path, &letters, 1).into_iter().next());
-        match (word, press.key) {
-            (Some(word), _) => self.type_glided(&word),
-            (None, Some(key)) => self.type_key(key, 0),
-            (None, None) => {}
+            .map(|(words, letters)| words.glide(&press.path, &letters, STRIP))
+            .unwrap_or_default();
+        if found.is_empty() {
+            if let Some(key) = press.key {
+                self.type_key(key, 0);
+            }
+            return;
         }
-    }
-
-    fn type_glided(&mut self, word: &str) {
-        let word = if self.shift == Shift::Locked {
-            word.to_uppercase()
-        } else if self.upper() {
-            capitalized(word)
-        } else {
-            word.to_owned()
-        };
-        let spaced = self
+        // In capitals while shift is, with a capital while it is on for a
+        // letter, and after a space unless the text before the cursor ends
+        // in one or opens there.
+        let found: Vec<String> = found
+            .iter()
+            .map(|word| {
+                if self.shift == Shift::Locked {
+                    word.to_uppercase()
+                } else if self.upper() {
+                    capitalized(word)
+                } else {
+                    word.clone()
+                }
+            })
+            .collect();
+        let lead = self
             .last_before()
             .is_some_and(|last| !last.is_whitespace() && !OPENING.contains(&last));
-        let text = if spaced {
+        self.type_word(&found[0], lead);
+        self.strip = Some(Strip::glided(found, lead));
+    }
+
+    pub(super) fn type_word(&mut self, word: &str, lead: bool) {
+        let text = if lead {
             format!(" {word} ")
         } else {
             format!("{word} ")

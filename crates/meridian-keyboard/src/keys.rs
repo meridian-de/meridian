@@ -17,6 +17,7 @@ mod glide;
 mod look;
 mod place;
 mod press;
+mod strip;
 mod toolbar;
 
 use std::{
@@ -46,6 +47,7 @@ use crate::{
 use self::{
     place::{Dragging, Frame, Grip, Resize},
     press::{Offered, Press},
+    strip::Strip,
     toolbar::Tool,
 };
 
@@ -133,6 +135,9 @@ pub enum Message {
     Words(String, Option<Rc<Lexicon>>),
     /// The toolbar dragged.
     ToolbarDragged(Drag),
+    /// A word on the strip tapped, or held.
+    Pick(usize),
+    Keep(usize),
 }
 
 pub struct Keys {
@@ -169,6 +174,7 @@ pub struct Keys {
     words: Option<Rc<Lexicon>>,
     words_of: Option<String>,
     glided: Option<String>,
+    strip: Option<Strip>,
     last_typed: Option<char>,
     emoji: Option<EmojiPage>,
     clipboard: Option<ClipboardPage>,
@@ -227,6 +233,7 @@ impl Keys {
             words: None,
             words_of: None,
             glided: None,
+            strip: None,
             last_typed: None,
             emoji: None,
             clipboard: None,
@@ -247,6 +254,9 @@ impl Keys {
         }
         if !field.active && self.active {
             self.put_accents_away();
+        }
+        if field.active != self.active {
+            self.typed_other();
         }
         self.active = field.active;
         if self.shift != Shift::Locked {
@@ -379,6 +389,7 @@ impl Keys {
     fn type_text(&mut self, text: &str) {
         self.seat.type_text(text);
         self.glided = None;
+        self.strip = None;
         self.last_typed = text.chars().next_back().or(self.last_typed);
         if matches!(self.shift, Shift::Once | Shift::Capital) {
             self.shift = Shift::Off;
@@ -387,6 +398,7 @@ impl Keys {
 
     fn typed_other(&mut self) {
         self.glided = None;
+        self.strip = None;
         self.last_typed = None;
     }
 
@@ -544,6 +556,7 @@ impl Component for Keys {
                 if !self.resizing && self.dragging.is_none() {
                     self.take_up_kept();
                 }
+                self.follow_own_words();
             }
             Message::Field => self.follow_field(),
             Message::Layouts(layouts) => {
@@ -557,6 +570,8 @@ impl Component for Keys {
             }
             Message::Words(layout, words) => self.take_words(&layout, words),
             Message::ToolbarDragged(drag) => toolbar::dragged(drag),
+            Message::Pick(index) => self.pick(index),
+            Message::Keep(index) => self.keep(index),
         }
     }
 

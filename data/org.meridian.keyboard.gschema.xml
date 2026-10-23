@@ -74,6 +74,11 @@
       <summary>Words glided across the letters</summary>
       <description>A finger moving from letter to letter without lifting types the word it traced, from the words of the layout's language.</description>
     </key>
+    <key name="words" type="as">
+      <default>[]</default>
+      <summary>The user's own words</summary>
+      <description>Words held on the strip over the keys to keep them, glided and offered beside the lists' words in every language.</description>
+    </key>
     <key name="glide-trail" type="b">
       <default>true</default>
       <summary>A trail behind the gliding finger</summary>

@@ -289,6 +289,12 @@ impl Keyboard {
         compositor.settle();
     }
 
+    fn strip_word(&self, index: i32) -> (i32, i32) {
+        let (left, top, right, _) = self.plate();
+        let (from, to) = (left + SIDE + 3, right - SIDE - 3);
+        (from + (to - from) * (2 * index + 1) / 6, top + TOOLS_DOWN)
+    }
+
     fn swipe(&self, paths: &[Path]) {
         let compositor = self.session.compositor();
         compositor.touch_drag(paths, false);
@@ -447,6 +453,65 @@ fn punctuation_right_after_a_glide_takes_the_place_of_its_space() {
 }
 
 #[test]
+fn after_a_glide_the_toolbar_offers_other_words_and_a_tap_swaps_one_in() {
+    let keyboard = Keyboard::start();
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    keyboard.glide(&HELLO, false);
+    editor.wait_typed("hello ");
+    keyboard.tap_at(keyboard.strip_word(0));
+    wait_until("another word typed", || {
+        let typed = editor.typed();
+        typed != "hello " && typed.ends_with(' ') && !typed.trim().contains(' ')
+    });
+    // Where the one it swapped for went.
+    keyboard.tap_at(keyboard.strip_word(0));
+    editor.wait_typed("hello ");
+}
+
+#[test]
+fn the_toolbar_s_buttons_come_back_with_the_next_key() {
+    let keyboard = Keyboard::start();
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    keyboard.glide(&HELLO, false);
+    editor.wait_typed("hello ");
+    keyboard.tap(Q);
+    editor.wait_typed("hello q");
+    keyboard.tap_at(keyboard.last_tool());
+    wait_until("the keyboard down", || {
+        !keyboard.session.compositor().on_screen_keyboard(None)
+    });
+    assert_eq!(editor.typed(), "hello q", "a word on the strip typed");
+}
+
+#[test]
+fn the_user_s_words_glide_until_taken_out() {
+    const MERIDIAN: [(usize, f64); 8] = [
+        (2, 32.0),
+        (0, 10.0),
+        R,
+        (0, 30.0),
+        D,
+        (0, 30.0),
+        (1, 4.0),
+        (2, 28.0),
+    ];
+    let keyboard = Keyboard::start_with(Session::builder().setting(
+        "org/meridian/keyboard",
+        "words",
+        "['Meridian']",
+    ));
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    keyboard.glide(&MERIDIAN, false);
+    editor.wait_typed("Meridian ");
+    keyboard.set_setting("words", "[]");
+    keyboard.glide(&MERIDIAN, false);
+    editor.wait_typed("Meridian meridian ");
+}
+
+#[test]
 fn as_keys_a_glide_is_spaced_after_a_tapped_word_and_backspace_takes_it_back() {
     let keyboard = Keyboard::start();
     let window = Window::open(keyboard.session.compositor(), "terminal");
@@ -471,7 +536,10 @@ fn a_trail_follows_the_gliding_finger_and_fades_once_it_lifts() {
     let trail = pixel();
     // The accent is blue, the keys gray.
     let blue = |pixel: [u8; 3]| i32::from(pixel[2]) - i32::from(pixel[0]) > 60;
-    assert!(!blue(key) && blue(trail), "no trail over {key:?}: {trail:?}");
+    assert!(
+        !blue(key) && blue(trail),
+        "no trail over {key:?}: {trail:?}"
+    );
     keyboard.finger_up(0);
     std::thread::sleep(Duration::from_millis(600));
     keyboard.session.compositor().settle();

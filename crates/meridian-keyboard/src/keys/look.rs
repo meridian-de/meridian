@@ -149,6 +149,32 @@ pub fn tool(style: &Style, name: &str, said: String, message: Message, on: bool)
 
 /// A button of the toolbar saying what it does; the one `suggested` in the
 /// accent.
+/// A word on the strip, the one typed in bold, tapped for `picked` and held
+/// for `kept`.
+pub fn strip_word(
+    style: &Style,
+    word: &str,
+    typed: bool,
+    picked: Message,
+    kept: Message,
+) -> View<Message> {
+    let font = if typed {
+        "Adwaita Sans Bold 16px"
+    } else {
+        "Adwaita Sans 16px"
+    };
+    overlay([label(word)
+        .font(font)
+        .ellipsize()
+        .align(Align::Center, Align::Center)])
+    .least(0.0, 32.0)
+    .expand(true, false)
+    .radius(TOOL_RADIUS)
+    .flat_control(style)
+    .on_press(picked)
+    .on_long_press(kept)
+}
+
 pub fn worded(style: &Style, text: &str, message: Message, suggested: bool) -> View<Message> {
     let button = overlay([label(text)
         .margin(Sides {

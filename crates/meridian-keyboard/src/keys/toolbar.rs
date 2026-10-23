@@ -1,9 +1,9 @@
 //! Along the top of the plate: the menu of modes, resize, the emoji, the
 //! clipboard's history, the row of extra keys, the pin keeping the keys up
 //! and the button sending them down, as a finger sliding down it does too;
-//! while resized,
-//! Reset and Done instead. Beside the one-handed keys, buttons back to the
-//! whole width and over to the other side.
+//! while resized, Reset and Done instead, and after a glide its words.
+//! Beside the one-handed keys, buttons back to the whole width and over to
+//! the other side.
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
@@ -29,6 +29,13 @@ pub const TOOLBAR_WIDTH: f32 = TOOLS * TOOL_WIDTH + TOOLS * TOOL_SPACING + 2.0 *
 const SWIPE_DOWN: f32 = 60.0;
 const MODE_HEIGHT: f32 = 32.0;
 const MENU_PADDING: f32 = 4.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Bar {
+    Tools,
+    Resizing,
+    Words,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
@@ -117,7 +124,7 @@ impl Keys {
             ),
         ]))
         .spacing(TOOL_SPACING)
-        .key(false);
+        .key(Bar::Tools);
         let resizing = row([
             worded(
                 style,
@@ -129,8 +136,17 @@ impl Keys {
             worded(style, &gettext("Done"), Message::Resize(Resize::Done), true),
         ])
         .spacing(TOOL_SPACING)
-        .key(true);
-        stack(self.resizing, [tools, resizing])
+        .key(Bar::Resizing);
+        let strip = self
+            .strip
+            .as_ref()
+            .map(|strip| strip.view(style).key(Bar::Words));
+        let shown = match &self.strip {
+            _ if self.resizing => Bar::Resizing,
+            Some(_) => Bar::Words,
+            None => Bar::Tools,
+        };
+        stack(shown, [tools, resizing].into_iter().chain(strip))
             .crossfade(Spring::QUICK)
             .on_drag_along(Axis::Down, Message::ToolbarDragged)
             .least(0.0, TOOLBAR_HEIGHT)

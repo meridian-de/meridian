@@ -242,6 +242,28 @@ impl Kept {
             .is_none_or(|settings| settings.boolean("glide-trail"))
     }
 
+    /// The words the user added.
+    pub fn own_words(&self) -> Vec<String> {
+        self.settings
+            .as_ref()
+            .map(|settings| {
+                settings
+                    .strv("words")
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn keep_word(&self, word: &str) {
+        let mut words = self.own_words();
+        if !words.iter().any(|kept| kept == word) {
+            words.push(word.to_owned());
+            self.write("words", &words.to_variant());
+        }
+    }
+
     pub fn set_extra_keys(&self, shown: bool) {
         self.write("extra-keys", &shown.to_variant());
     }
