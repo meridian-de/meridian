@@ -110,6 +110,7 @@ install:
     install -Dm644 -t {{datadir}}/glib-2.0/schemas data/*.gschema.xml data/90_meridian.gschema.override
     install -Dm644 data/meridian.portal {{datadir}}/xdg-desktop-portal/portals/meridian.portal
     install -Dm644 data/meridian-portals.conf {{datadir}}/xdg-desktop-portal/meridian-portals.conf
+    install -Dm644 -t {{datadir}}/meridian/words data/words/*.tsv
     # Spiral opens folders in a Meridian session, below whatever the user chose.
     install -Dm644 data/meridian-mimeapps.list {{datadir}}/applications/meridian-mimeapps.list
     install -Dm644 data/meridian-lock.pam {{sysconfdir}}/pam.d/meridian-lock

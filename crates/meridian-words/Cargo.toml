@@ -1,0 +1,15 @@
+[package]
+name = "meridian-words"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "A language's words, the user's own, and the word a glide or a typed word most likely meant"
+repository.workspace = true
+publish = false
+
+[dependencies]
+unicode-normalization.workspace = true
+
+[lints]
+workspace = true

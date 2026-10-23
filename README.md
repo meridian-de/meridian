@@ -190,3 +190,9 @@ its own, which became Meridian's applets.
 Meridian is free software under the GNU General Public License, version 3 or
 later; see [LICENSE](LICENSE). The protocol definitions in `protocols/` are under
 the MIT licence written in each, so any client or compositor can implement them.
+The word lists in `data/words/` are drawn from
+[wordfreq](https://github.com/rspeer/wordfreq) by Robyn Speer and are under
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), as its data is.
+Meridian keeps the words made of letters, takes their capitals from the hunspell
+dictionaries, and leaves out of the Ukrainian list the Russian words its sources
+mix in.
