@@ -1137,7 +1137,7 @@ mod tests {
     use crate::{
         tree::{Node, Place},
         view::{
-            Align, Axis, Placed, Sides, centred_row, column, columns, empty, grid, label,
+            Align, Axis, Placed, Sides, centred_row, column, columns, empty, grid, kept, label,
             lazy_grid, overlay, row, scroll, stack,
         },
     };
@@ -1615,6 +1615,40 @@ mod tests {
         node.update(cells(0, 0, 3), &mut Vec::new());
         node.allocate(place, &mut typesetter);
         assert_eq!(offset(&node), 0.0, "to the start, before the first");
+    }
+
+    #[test]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "a kept view's maker takes what it is made of by reference"
+    )]
+    fn a_kept_view_is_made_again_only_once_what_it_is_made_of_changes() {
+        thread_local! {
+            static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        }
+        fn made(width: &f32) -> crate::View<()> {
+            MADE.with(|made| made.set(made.get() + 1));
+            empty()
+                .least(*width, 10.0)
+                .align(Align::Start, Align::Start)
+        }
+        fn taller(width: &f32) -> crate::View<()> {
+            empty()
+                .least(*width, 20.0)
+                .align(Align::Start, Align::Start)
+        }
+        let mut node = laid_out(kept(30.0, made), 200.0, 100.0);
+        let place = node.place;
+        let mut update = |view| {
+            node.update(view, &mut Vec::new());
+            node.allocate(place, &mut Typesetter::default());
+            places(&node)
+        };
+        assert_eq!(update(kept(30.0, made)), [(0.0, 0.0, 30.0, 10.0)]);
+        assert_eq!(MADE.with(std::cell::Cell::get), 1, "made once");
+        assert_eq!(update(kept(50.0, made)), [(0.0, 0.0, 50.0, 10.0)]);
+        assert_eq!(MADE.with(std::cell::Cell::get), 2);
+        assert_eq!(update(kept(50.0, taller)), [(0.0, 0.0, 50.0, 20.0)]);
     }
 
     #[test]

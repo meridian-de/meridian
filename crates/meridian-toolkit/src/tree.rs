@@ -2,7 +2,7 @@
 //! and what it was sent to the compositor as, so that a new description
 //! changes only what differs.
 
-use std::{rc::Rc, time::Instant};
+use std::{any::Any, rc::Rc, time::Instant};
 
 use meridian_canvas::{Curve, Motion, NodeData, NodeId};
 use meridian_motion::Spring;
@@ -365,12 +365,14 @@ pub(crate) struct Node<M> {
     pub(crate) told_size: Option<(f32, f32)>,
     pub(crate) told_place: Option<Placed>,
     pub(crate) slide: Option<Slide>,
+    pub(crate) kept: Option<Box<dyn Any>>,
 }
 
 fn sort<M>(kind: &Kind<M>) -> u8 {
     match kind {
         Kind::Boxed(_) => 0,
-        Kind::Overlay(_) => 1,
+        // A kept view is kept as the overlay of what it makes.
+        Kind::Overlay(_) | Kind::Kept(_) => 1,
         Kind::Label(_) => 2,
         Kind::Empty => 3,
         Kind::Grid(_) => 4,
@@ -467,7 +469,14 @@ impl<M> Node<M> {
     }
 
     pub(crate) fn new(view: View<M>) -> Self {
-        let (shown, children) = split(view.kind);
+        let (kind, kept) = match view.kind {
+            Kind::Kept(making) => {
+                let (made, kept) = making.make();
+                (Kind::Overlay(vec![made]), Some(kept))
+            }
+            kind => (kind, None),
+        };
+        let (shown, children) = split(kind);
         Self {
             key: view.key,
             shown,
@@ -494,6 +503,7 @@ impl<M> Node<M> {
             told_size: None,
             told_place: None,
             slide: None,
+            kept,
         }
     }
 
@@ -523,7 +533,8 @@ impl<M> Node<M> {
     }
 
     pub(crate) fn update(&mut self, view: View<M>, gone: &mut Vec<Self>) -> bool {
-        let (shown, children) = split(view.kind);
+        let (kind, as_it_was) = self.unkept(view.kind);
+        let (shown, children) = split(kind);
         let mut changed = self.layout != view.layout;
         self.layout = view.layout;
         self.look = view.look;
@@ -607,13 +618,30 @@ impl<M> Node<M> {
             }
         }
         // A lazy grid's cells are made as it is laid out.
-        if !matches!(self.shown, Shown::LazyGrid(_)) {
+        if !matches!(self.shown, Shown::LazyGrid(_)) && !as_it_was {
             changed |= self.update_children(children, gone);
         }
         if changed {
             self.measured.clear();
         }
         changed
+    }
+
+    fn unkept(&mut self, kind: Kind<M>) -> (Kind<M>, bool) {
+        match kind {
+            Kind::Kept(making) if self.kept.as_deref().is_some_and(|kept| making.same(kept)) => {
+                (Kind::Overlay(Vec::new()), true)
+            }
+            Kind::Kept(making) => {
+                let (made, kept) = making.make();
+                self.kept = Some(kept);
+                (Kind::Overlay(vec![made]), false)
+            }
+            kind => {
+                self.kept = None;
+                (kind, false)
+            }
+        }
     }
 
     fn update_children(&mut self, views: Vec<View<M>>, gone: &mut Vec<Self>) -> bool {
@@ -836,5 +864,6 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
             (Shown::Entry(Box::new(field)), Vec::new())
         }
         Kind::Empty => (Shown::Empty, Vec::new()),
+        Kind::Kept(making) => (Shown::Overlay, vec![making.make().0]),
     }
 }

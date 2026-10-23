@@ -3,6 +3,7 @@
 //! painted.
 
 use std::{
+    any::Any,
     hash::{BuildHasher, Hash},
     ops::Range,
     path::PathBuf,
@@ -430,6 +431,29 @@ pub(crate) enum Kind<M> {
     Marquee(Box<View<M>>, f32),
     Entry(Entry),
     Empty,
+    Kept(Box<dyn Making<M>>),
+}
+
+pub(crate) trait Making<M> {
+    fn same(&self, kept: &dyn Any) -> bool;
+
+    fn make(self: Box<Self>) -> (View<M>, Box<dyn Any>);
+}
+
+struct Kept<D, M> {
+    of: D,
+    build: fn(&D) -> View<M>,
+}
+
+impl<D: PartialEq + 'static, M: 'static> Making<M> for Kept<D, M> {
+    fn same(&self, kept: &dyn Any) -> bool {
+        kept.downcast_ref::<Self>()
+            .is_some_and(|kept| std::ptr::fn_addr_eq(kept.build, self.build) && kept.of == self.of)
+    }
+
+    fn make(self: Box<Self>) -> (View<M>, Box<dyn Any>) {
+        ((self.build)(&self.of), self)
+    }
 }
 
 /// A point of a path, from the top left of the view it is drawn across,
@@ -895,6 +919,14 @@ pub fn columns<M>(count: usize, children: impl IntoIterator<Item = View<M>>) -> 
         spacing: [0.0; 2],
         children: children.into_iter().collect(),
     }))
+}
+
+/// The view `build` makes of `of`, made again only when `of` is no
+/// longer equal to what it was last made of; else what is shown of it is
+/// kept as it was. `build` is a function pointer instead of a closure so
+/// nothing but `of` can change what it makes.
+pub fn kept<M: 'static, D: PartialEq + 'static>(of: D, build: fn(&D) -> View<M>) -> View<M> {
+    view(Kind::Kept(Box::new(Kept { of, build })))
 }
 
 /// The one of `children` keyed `shown`.
