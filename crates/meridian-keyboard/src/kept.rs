@@ -242,6 +242,20 @@ impl Kept {
             .is_none_or(|settings| settings.boolean("glide-trail"))
     }
 
+    /// Whether words are offered as one is typed, and whether space
+    /// corrects one the words do not know.
+    pub fn completes(&self) -> bool {
+        self.settings
+            .as_ref()
+            .is_none_or(|settings| settings.boolean("completions"))
+    }
+
+    pub fn corrects(&self) -> bool {
+        self.settings
+            .as_ref()
+            .is_none_or(|settings| settings.boolean("autocorrect"))
+    }
+
     /// The words the user added.
     pub fn own_words(&self) -> Vec<String> {
         self.settings

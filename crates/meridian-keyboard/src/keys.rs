@@ -5,13 +5,15 @@
 //! deleting. Shift, Control, Alt and Super tapped hold for the next key,
 //! tapped twice stay on, and held down hold while other fingers type.
 //!
-//! A finger moving across the letters glides a word. Slid left from
-//! Backspace it deletes words, the more the further it goes, slid down the
-//! toolbar it sends the keys down, and slid along the space bar it moves
-//! the text cursor. The toolbar's menu sets the plate out docked, its keys
-//! across it or in its middle, floating where its handle drags it, split in
-//! two for the thumbs or narrowed to one side; its resize button frames the
-//! plate with handles to make it larger or smaller.
+//! A finger moving across the letters glides a word, and over the keys
+//! the words it or the word being typed may be are offered; space corrects
+//! a mistyped word. Slid left from Backspace a finger deletes words, the
+//! more the further it goes, slid down the toolbar it sends the keys down,
+//! and slid along the space bar it moves the text cursor. The toolbar's
+//! menu sets the plate out docked, its keys across it or in its middle,
+//! floating where its handle drags it, split in two for the thumbs or
+//! narrowed to one side; its resize button frames the plate with handles
+//! to make it larger or smaller.
 
 mod glide;
 mod look;
@@ -19,6 +21,7 @@ mod place;
 mod press;
 mod strip;
 mod toolbar;
+mod typed;
 
 use std::{
     cell::Cell,
@@ -49,6 +52,7 @@ use self::{
     press::{Offered, Press},
     strip::Strip,
     toolbar::Tool,
+    typed::Replaced,
 };
 
 pub use self::look::{KEY_MARGIN, KEY_RADIUS, font};
@@ -171,9 +175,11 @@ pub struct Keys {
     modifiers: HashMap<Modifier, Latch>,
     repeating: Option<Timer>,
     active: bool,
+    taken_up: u32,
     words: Option<Rc<Lexicon>>,
     words_of: Option<String>,
-    glided: Option<String>,
+    replaced: Option<Replaced>,
+    word: String,
     strip: Option<Strip>,
     last_typed: Option<char>,
     emoji: Option<EmojiPage>,
@@ -230,9 +236,11 @@ impl Keys {
             modifiers: HashMap::new(),
             repeating: None,
             active: false,
+            taken_up: 0,
             words: None,
             words_of: None,
-            glided: None,
+            replaced: None,
+            word: String::new(),
             strip: None,
             last_typed: None,
             emoji: None,
@@ -255,10 +263,11 @@ impl Keys {
         if !field.active && self.active {
             self.put_accents_away();
         }
-        if field.active != self.active {
+        if field.active != self.active || field.taken_up != self.taken_up {
             self.typed_other();
         }
         self.active = field.active;
+        self.taken_up = field.taken_up;
         if self.shift != Shift::Locked {
             let before = field.before.trim_end_matches(' ');
             let starts = before.is_empty()
@@ -266,6 +275,7 @@ impl Keys {
             let capital = field.active && field.capitalized && starts;
             self.shift = if capital { Shift::Capital } else { Shift::Off };
         }
+        self.follow_word(&field);
         self.show_page();
     }
 
@@ -347,15 +357,14 @@ impl Keys {
             Action::Text { plain, shifted } => {
                 if self.modifiers_held() == Modifiers::NONE {
                     let text = if self.upper() { shifted } else { plain };
-                    self.close_up(text);
-                    self.type_text(&text.clone());
+                    self.type_tapped(&text.clone());
                 } else if let Some(character) = plain.chars().next() {
                     self.seat.press(Pressed::Character(character), self.held());
                     self.let_go_of_modifiers();
                     self.typed_other();
                 }
             }
-            Action::Space => self.type_text(" "),
+            Action::Space => self.type_space(),
             Action::Backspace => self.backspace(),
             Action::Enter => self.press(Named::Return),
             Action::Control(control) => self.press(named(*control)),
@@ -388,8 +397,12 @@ impl Keys {
 
     fn type_text(&mut self, text: &str) {
         self.seat.type_text(text);
-        self.glided = None;
-        self.strip = None;
+        self.took(text);
+    }
+
+    fn took(&mut self, text: &str) {
+        self.replaced = None;
+        self.strip.take_if(|strip| strip.glided());
         self.last_typed = text.chars().next_back().or(self.last_typed);
         if matches!(self.shift, Shift::Once | Shift::Capital) {
             self.shift = Shift::Off;
@@ -397,8 +410,8 @@ impl Keys {
     }
 
     fn typed_other(&mut self) {
-        self.glided = None;
-        self.strip = None;
+        self.replaced = None;
+        self.strip.take_if(|strip| strip.glided());
         self.last_typed = None;
     }
 
@@ -410,7 +423,7 @@ impl Keys {
 
     fn start_deleting(&mut self) {
         self.use_held_down();
-        if !self.take_back_glide() {
+        if !self.take_back() {
             self.backspace();
         }
         self.repeating = Some(self.sender.after(REPEAT_DELAY, Message::Repeating));

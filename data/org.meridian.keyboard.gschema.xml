@@ -74,6 +74,16 @@
       <summary>Words glided across the letters</summary>
       <description>A finger moving from letter to letter without lifting types the word it traced, from the words of the layout's language.</description>
     </key>
+    <key name="completions" type="b">
+      <default>true</default>
+      <summary>Words offered as one is typed</summary>
+      <description>Over the keys while a word is tapped out, the words it may go on to or have been meant as, to tap in its place.</description>
+    </key>
+    <key name="autocorrect" type="b">
+      <default>true</default>
+      <summary>Mistyped words corrected</summary>
+      <description>Space after a word the lists do not have types the likeliest one meant in its place; Backspace right after puts it back.</description>
+    </key>
     <key name="words" type="as">
       <default>[]</default>
       <summary>The user's own words</summary>

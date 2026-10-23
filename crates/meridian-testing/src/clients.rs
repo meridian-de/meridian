@@ -239,24 +239,43 @@ pub struct Window {
 impl Window {
     /// Opens it, titled `title`, and waits until the compositor has it.
     pub fn open(compositor: &Compositor, title: &str) -> Self {
-        Self::open_framed(compositor, title, false, None)
+        Self::open_framed(compositor, title, false, None, false)
     }
 
     /// Opens it in a titlebar of the compositor's.
     pub fn open_decorated(compositor: &Compositor, title: &str) -> Self {
-        Self::open_framed(compositor, title, true, None)
+        Self::open_framed(compositor, title, true, None, false)
     }
 
     /// Opens it with a text field, which it takes into use as it gets the
     /// keyboard, for an input method to type into.
     pub fn open_with_text_field(compositor: &Compositor, title: &str) -> Self {
-        Self::open_framed(compositor, title, false, Some(ContentPurpose::Normal))
+        Self::open_framed(
+            compositor,
+            title,
+            false,
+            Some(ContentPurpose::Normal),
+            false,
+        )
     }
 
     /// As [`Window::open_with_text_field`], the field a terminal's, as
-    /// terminals mark theirs.
+    /// terminals mark theirs, and like theirs telling none of its text.
     pub fn open_with_terminal_field(compositor: &Compositor, title: &str) -> Self {
-        Self::open_framed(compositor, title, false, Some(ContentPurpose::Terminal))
+        Self::open_framed(
+            compositor,
+            title,
+            false,
+            Some(ContentPurpose::Terminal),
+            false,
+        )
+    }
+
+    /// As [`Window::open_with_text_field`], the field telling its text as
+    /// browsers do: only as the input method's edits come, and then as it
+    /// was before them.
+    pub fn open_with_browser_field(compositor: &Compositor, title: &str) -> Self {
+        Self::open_framed(compositor, title, false, Some(ContentPurpose::Normal), true)
     }
 
     fn open_framed(
@@ -264,6 +283,7 @@ impl Window {
         title: &str,
         decorated: bool,
         field: Option<ContentPurpose>,
+        browser: bool,
     ) -> Self {
         let (connection, stream, globals, queue) = connect::<WindowClient>(compositor);
         let handle = queue.handle();
@@ -316,6 +336,8 @@ impl Window {
             modifiers: [0; 4],
             text_inputs,
             purpose: field.unwrap_or(ContentPurpose::Normal),
+            browser,
+            told: None,
             committing: None,
             deleting: 0,
             field: None,
@@ -512,6 +534,8 @@ struct WindowClient {
     modifiers: [u32; 4],
     text_inputs: Option<ZwpTextInputManagerV3>,
     purpose: ContentPurpose,
+    browser: bool,
+    told: Option<(String, i32)>,
     committing: Option<String>,
     deleting: u32,
     field: Option<ZwpTextInputV3>,
@@ -859,14 +883,31 @@ impl WindowClient {
         let Some(field) = &self.field else {
             return;
         };
-        let typed = self.typed.lock().expect("the text typed");
-        let cursor = u32::try_from(typed.at(typed.cursor)).unwrap_or(u32::MAX);
-        field.set_surrounding_text(
-            typed.text.clone(),
-            cursor.cast_signed(),
-            cursor.cast_signed(),
-        );
+        if self.browser {
+            return;
+        }
+        if self.purpose != ContentPurpose::Terminal {
+            let typed = self.typed.lock().expect("the text typed");
+            let cursor = u32::try_from(typed.at(typed.cursor)).unwrap_or(u32::MAX);
+            field.set_surrounding_text(
+                typed.text.clone(),
+                cursor.cast_signed(),
+                cursor.cast_signed(),
+            );
+        }
         field.commit();
+    }
+
+    fn tell_as_browsers_do(&mut self, field: &ZwpTextInputV3) {
+        let typed = self.typed.lock().expect("the text typed");
+        let cursor = i32::try_from(typed.at(typed.cursor)).unwrap_or(i32::MAX);
+        let telling = (typed.text.clone(), cursor);
+        drop(typed);
+        if self.told.as_ref() != Some(&telling) {
+            field.set_surrounding_text(telling.0.clone(), telling.1, telling.1);
+            field.commit();
+            self.told = Some(telling);
+        }
     }
 }
 
@@ -946,15 +987,31 @@ impl Dispatch<ZwpTextInputV3, ()> for WindowClient {
                 text_input.enable();
                 text_input.set_content_type(zwp_text_input_v3::ContentHint::None, client.purpose);
                 client.field = Some(text_input.clone());
-                client.tell_field();
+                if client.browser {
+                    client.told = None;
+                    text_input.commit();
+                } else {
+                    client.tell_field();
+                }
             }
             zwp_text_input_v3::Event::Leave { .. } => client.field = None,
             zwp_text_input_v3::Event::CommitString { text } => client.committing = text,
-            zwp_text_input_v3::Event::DeleteSurroundingText { before_length, .. } => {
+            // A terminal's field, telling none of its text, has none to
+            // delete either.
+            zwp_text_input_v3::Event::DeleteSurroundingText { before_length, .. }
+                if client.purpose != ContentPurpose::Terminal =>
+            {
                 client.deleting = before_length;
             }
             zwp_text_input_v3::Event::Done { .. } => {
-                let deleting = std::mem::take(&mut client.deleting);
+                let mut deleting = std::mem::take(&mut client.deleting);
+                if client.browser {
+                    // A browser deletes by the text it told before, not by
+                    // what is there.
+                    let told = client.told.as_ref().map_or(0, |(_, cursor)| *cursor);
+                    deleting = deleting.min(told.cast_unsigned());
+                    client.tell_as_browsers_do(text_input);
+                }
                 let committing = client.committing.take();
                 if deleting == 0 && committing.is_none() {
                     return;

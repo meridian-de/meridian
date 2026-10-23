@@ -46,8 +46,17 @@ pub struct Field {
     pub capitalized: bool,
     /// A password's or another secret's, which takes no words.
     pub secret: bool,
-    /// Its text before the cursor, as far as its app tells.
+    /// Text for people to read, which words are offered for and typed ones
+    /// corrected in: not a secret, a number, an address or a terminal's.
+    pub words: bool,
+    /// Its text before the cursor, as far as its app tells and with the
+    /// input method's edits it has yet to tell it took in, and whether it
+    /// tells it at all: a terminal's does not.
     pub before: String,
+    pub tells_text: bool,
+    /// How many times a field was taken up, which an app's field is again
+    /// when its window is pressed: what the keys knew of it no longer holds.
+    pub taken_up: u32,
 }
 
 /// What a field is for, as far as the keys care.
@@ -69,6 +78,9 @@ struct Heard {
     /// the last done.
     told: Field,
     field: Field,
+    /// The field's text told since the last done.
+    surrounding: Option<String>,
+    edited: Edited,
     done: u32,
     unavailable: bool,
     changed: bool,
@@ -154,6 +166,8 @@ impl Seat {
             Some(method) if heard.field.active && !heard.unavailable => {
                 method.commit_string(text.to_owned());
                 method.commit(heard.done);
+                drop(heard);
+                self.edited(0, text);
             }
             _ => {
                 drop(heard);
@@ -167,22 +181,54 @@ impl Seat {
         self.flush();
     }
 
-    /// Deletes `text`, which is just before the cursor: through the input
-    /// method from the field in use, else with a Backspace a character.
-    pub fn delete_before(&self, text: &str) {
+    /// Types `text` in place of `before`, which is just before the cursor:
+    /// through the input method into the field in use at once, else, and
+    /// where the field's app does not tell its text or tells it late and so
+    /// takes no deleting through the input method, with a Backspace a
+    /// character and then as typed.
+    pub fn replace_before(&self, before: &str, text: &str) {
         let heard = self.heard.borrow();
         match &self.method {
-            Some(method) if heard.field.active && !heard.unavailable => {
-                method.delete_surrounding_text(u32::try_from(text.len()).unwrap_or(u32::MAX), 0);
+            Some(method)
+                if heard.field.active
+                    && heard.field.tells_text
+                    && !heard.edited.lags
+                    && !heard.unavailable =>
+            {
+                method.delete_surrounding_text(u32::try_from(before.len()).unwrap_or(u32::MAX), 0);
+                if !text.is_empty() {
+                    method.commit_string(text.to_owned());
+                }
                 method.commit(heard.done);
+                drop(heard);
+                self.edited(before.len(), text);
                 self.flush();
             }
             _ => {
+                let active = heard.field.active && !heard.unavailable;
                 drop(heard);
-                for _ in text.chars() {
+                for _ in before.chars() {
                     self.press(Key::Named(Named::BackSpace), Modifiers::NONE);
                 }
+                if active {
+                    self.edited(before.len(), "");
+                }
+                if !text.is_empty() {
+                    self.type_text(text);
+                }
             }
+        }
+    }
+
+    fn edited(&self, deleted: usize, typed: &str) {
+        let changed = {
+            let mut heard = self.heard.borrow_mut();
+            heard.edited.edit(deleted, typed);
+            heard.follow_edits()
+        };
+        let changed = changed.then(|| self.changed.borrow().clone()).flatten();
+        if let Some(changed) = changed {
+            changed();
         }
     }
 
@@ -340,18 +386,22 @@ impl Dispatch<ZwpInputMethodV2, ()> for Heard {
     ) {
         use zwp_input_method_v2::Event;
         match event {
+            // A field that tells no content type is for plain text.
             Event::Activate => {
                 heard.told = Field {
                     active: true,
+                    words: true,
+                    taken_up: heard.told.taken_up + 1,
                     ..Field::default()
-                }
+                };
+                heard.surrounding = None;
+                heard.edited = Edited::default();
             }
             Event::Deactivate => heard.told.active = false,
             Event::SurroundingText { text, cursor, .. } => {
                 let cursor = (cursor as usize).min(text.len());
-                text.get(..cursor)
-                    .unwrap_or_default()
-                    .clone_into(&mut heard.told.before);
+                heard.surrounding = Some(text.get(..cursor).unwrap_or_default().to_owned());
+                heard.told.tells_text = true;
             }
             Event::ContentType { hint, purpose } => {
                 heard.told.capitalized = matches!(hint, WEnum::Value(hint)
@@ -361,6 +411,13 @@ impl Dispatch<ZwpInputMethodV2, ()> for Heard {
                     || matches!(
                         purpose,
                         WEnum::Value(ContentPurpose::Password | ContentPurpose::Pin)
+                    );
+                heard.told.words = !heard.told.secret
+                    && matches!(
+                        purpose,
+                        WEnum::Value(
+                            ContentPurpose::Normal | ContentPurpose::Alpha | ContentPurpose::Name
+                        )
                     );
                 heard.told.purpose = match purpose {
                     WEnum::Value(
@@ -375,10 +432,10 @@ impl Dispatch<ZwpInputMethodV2, ()> for Heard {
             }
             Event::Done => {
                 heard.done += 1;
-                if heard.field != heard.told {
-                    heard.field = heard.told.clone();
-                    heard.changed = true;
+                if let Some(text) = heard.surrounding.take() {
+                    heard.edited.told(text);
                 }
+                heard.changed |= heard.follow_edits();
             }
             Event::Unavailable => {
                 tracing::info!("another input method has the seat; typing as keys");
@@ -389,6 +446,191 @@ impl Dispatch<ZwpInputMethodV2, ()> for Heard {
     }
 }
 
+impl Heard {
+    fn follow_edits(&mut self) -> bool {
+        let before = self
+            .edited
+            .before()
+            .filter(|_| self.told.tells_text)
+            .unwrap_or_default();
+        let told = Field {
+            before,
+            ..self.told.clone()
+        };
+        let changed = self.field != told;
+        self.field = told;
+        changed
+    }
+}
+
+#[derive(Debug, Default)]
+struct Edited {
+    /// The text last told since the field was taken up.
+    told: Option<String>,
+    edits: Vec<(Edit, u32)>,
+    tells: u32,
+    /// The text last told fits none of the edits, as after a change of the
+    /// app's own, so the next may have taken in some made before it.
+    unmatched: bool,
+    /// The field told its text as it was before edits it had been sent.
+    /// Browsers then delete by what they told, not by what is there, so
+    /// what is deleted goes as Backspace instead.
+    lags: bool,
+}
+
+#[derive(Debug)]
+struct Edit {
+    deleted: usize,
+    typed: String,
+}
+
+const UNTOLD_EDITS: usize = 16;
+
+impl Edit {
+    fn made(&self, before: &str) -> Option<String> {
+        let kept = before.get(..before.len().checked_sub(self.deleted)?)?;
+        Some([kept, &self.typed].concat())
+    }
+}
+
+impl Edited {
+    fn edit(&mut self, deleted: usize, typed: &str) {
+        let edit = Edit {
+            deleted,
+            typed: typed.to_owned(),
+        };
+        self.edits.push((edit, self.tells));
+        if self.told.is_none() && self.edits.len() > UNTOLD_EDITS {
+            self.edits.remove(0);
+        }
+    }
+
+    fn before(&self) -> Option<String> {
+        let mut text = self.told.clone()?;
+        for (edit, _) in &self.edits {
+            if let Some(made) = edit.made(&text) {
+                text = made;
+            }
+        }
+        Some(text)
+    }
+
+    /// The field told `text`: the edits it took in are done with. Fitting
+    /// none, it is taken to have taken in none made since the text told
+    /// before it, and all made earlier.
+    fn told(&mut self, text: String) {
+        self.tells += 1;
+        // Ending in what was typed last, the first text told took the edits
+        // in; else it is taken to have taken in none of them.
+        let lagging = self
+            .edits
+            .last()
+            .is_some_and(|(edit, _)| !edit.typed.is_empty() && !text.ends_with(&edit.typed));
+        let Some(before) = self.told.replace(text) else {
+            if lagging {
+                self.lags = true;
+                self.unmatched = true;
+            } else {
+                self.edits.clear();
+            }
+            return;
+        };
+        if let Some(end) = self.taken_in(&before) {
+            self.lags |= end < self.edits.len();
+            self.edits.drain(..end);
+            self.unmatched = false;
+        } else {
+            let since = self.tells - 1;
+            self.edits.retain(|&(_, made)| made >= since);
+            self.unmatched = true;
+        }
+    }
+
+    fn taken_in(&self, before: &str) -> Option<usize> {
+        let told = self.told.as_deref()?;
+        let fits = |exactly: bool, made: &str| {
+            if exactly {
+                made == told
+            } else {
+                !made.is_empty()
+                    && !told.is_empty()
+                    && (made.ends_with(told) || told.ends_with(made))
+            }
+        };
+        let count = self.edits.len();
+        let firsts = if self.unmatched { count } else { 0 };
+        [true, false].into_iter().find_map(|exactly| {
+            (0..=count).rev().find(|&end| {
+                (0..=firsts.min(end)).any(|first| {
+                    self.edits[first..end]
+                        .iter()
+                        .try_fold(before.to_owned(), |text, (edit, _)| edit.made(&text))
+                        .is_some_and(|made| fits(exactly, &made))
+                })
+            })
+        })
+    }
+}
+
 delegate_noop!(Heard: ZwpInputMethodManagerV2);
 delegate_noop!(Heard: ZwpVirtualKeyboardManagerV1);
 delegate_noop!(Heard: ZwpVirtualKeyboardV1);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn told(edited: &mut Edited, text: &str) -> String {
+        edited.told(text.to_owned());
+        edited.before().expect("a text told")
+    }
+
+    #[test]
+    fn a_field_telling_its_text_with_the_edits_taken_in_is_as_it_tells() {
+        let mut edited = Edited::default();
+        assert_eq!(told(&mut edited, "say "), "say ");
+        edited.edit(0, "hello ");
+        assert_eq!(edited.before().as_deref(), Some("say hello "));
+        assert_eq!(told(&mut edited, "say hello "), "say hello ");
+        edited.edit(1, ",");
+        assert_eq!(told(&mut edited, "say hello,"), "say hello,");
+        assert!(edited.edits.is_empty());
+    }
+
+    #[test]
+    fn a_field_telling_its_text_as_the_last_edit_came_has_that_edit_laid_over() {
+        let mut edited = Edited::default();
+        edited.edit(0, "Hello ");
+        assert_eq!(told(&mut edited, ""), "Hello ");
+        edited.edit(1, ",");
+        assert_eq!(told(&mut edited, "Hello "), "Hello,");
+        edited.edit(0, " world ");
+        assert_eq!(told(&mut edited, "Hello,"), "Hello, world ");
+        edited.edit(7, "");
+        assert_eq!(told(&mut edited, "Hello, world "), "Hello,");
+    }
+
+    #[test]
+    fn a_change_of_the_app_s_own_is_taken_in_and_the_edits_since_kept() {
+        let mut edited = Edited::default();
+        assert_eq!(told(&mut edited, "one two"), "one two");
+        edited.edit(0, "x");
+        // The cursor went back over "two" as the edit came.
+        assert_eq!(told(&mut edited, "one "), "one x");
+        edited.edit(0, "y");
+        assert_eq!(told(&mut edited, "one x"), "one xy");
+        assert_eq!(edited.edits.len(), 1);
+    }
+
+    #[test]
+    fn a_field_telling_the_text_round_the_cursor_fits_by_its_end() {
+        let mut edited = Edited::default();
+        assert_eq!(
+            told(&mut edited, "a long line of text"),
+            "a long line of text"
+        );
+        edited.edit(0, "s");
+        assert_eq!(told(&mut edited, "line of texts"), "line of texts");
+        assert!(edited.edits.is_empty());
+    }
+}

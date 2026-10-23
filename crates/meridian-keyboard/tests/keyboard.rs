@@ -23,6 +23,7 @@ const SHIFT: (usize, f64) = (2, 3.0);
 const BACKSPACE: (usize, f64) = (2, 37.0);
 const NUMBERS: (usize, f64) = (3, 3.0);
 const SPACE: (usize, f64) = (3, 20.0);
+const COMMA: (usize, f64) = (3, 8.0);
 const PERIOD: (usize, f64) = (3, 32.0);
 const HELLO: [(usize, f64); 5] = [H, (0, 10.0), L, L, O];
 const WORLD: [(usize, f64); 5] = [W, O, R, L, D];
@@ -295,6 +296,27 @@ impl Keyboard {
         (from + (to - from) * (2 * index + 1) / 6, top + TOOLS_DOWN)
     }
 
+    fn type_word(&self, editor: &Window, keys: &[(usize, f64)], typed: &str) {
+        for &key in keys {
+            self.tap(key);
+        }
+        editor.wait_typed(typed);
+        std::thread::sleep(Duration::from_millis(300));
+        self.session.compositor().settle();
+    }
+
+    fn hold_at(&self, (x, y): (i32, i32)) {
+        let compositor = self.session.compositor();
+        compositor.touch(TouchAction::Down {
+            finger: 0,
+            x: f64::from(x),
+            y: f64::from(y),
+        });
+        std::thread::sleep(Duration::from_millis(700));
+        compositor.touch(TouchAction::Up { finger: 0 });
+        compositor.settle();
+    }
+
     fn swipe(&self, paths: &[Path]) {
         let compositor = self.session.compositor();
         compositor.touch_drag(paths, false);
@@ -476,13 +498,13 @@ fn the_toolbar_s_buttons_come_back_with_the_next_key() {
     keyboard.bring_up();
     keyboard.glide(&HELLO, false);
     editor.wait_typed("hello ");
-    keyboard.tap(Q);
-    editor.wait_typed("hello q");
+    keyboard.tap(COMMA);
+    editor.wait_typed("hello,");
     keyboard.tap_at(keyboard.last_tool());
     wait_until("the keyboard down", || {
         !keyboard.session.compositor().on_screen_keyboard(None)
     });
-    assert_eq!(editor.typed(), "hello q", "a word on the strip typed");
+    assert_eq!(editor.typed(), "hello,", "a word on the strip typed");
 }
 
 #[test]
@@ -512,6 +534,134 @@ fn the_user_s_words_glide_until_taken_out() {
 }
 
 #[test]
+fn a_word_typed_is_offered_others_and_a_tap_types_one_in_its_place() {
+    let keyboard = Keyboard::start();
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    keyboard.type_word(&editor, &[H, (0, 10.0), L], "hel");
+    keyboard.tap_at(keyboard.strip_word(0));
+    wait_until("a word typed in place of it", || {
+        let typed = editor.typed();
+        typed != "hel " && typed.starts_with("he") && typed.ends_with(' ')
+    });
+    keyboard.tap(BACKSPACE);
+    editor.wait_typed("hel");
+}
+
+#[test]
+fn space_corrects_a_mistyped_word_and_backspace_right_after_puts_it_back() {
+    let keyboard = Keyboard::start();
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    keyboard.type_word(&editor, &[T, (0, 10.0), H], "teh");
+    keyboard.tap(SPACE);
+    editor.wait_typed("the ");
+    keyboard.tap(BACKSPACE);
+    editor.wait_typed("teh ");
+}
+
+#[test]
+fn the_word_typed_tapped_on_the_strip_is_taken_as_it_is() {
+    let keyboard = Keyboard::start();
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    keyboard.type_word(&editor, &[T, (0, 10.0), H], "teh");
+    keyboard.tap_at(keyboard.strip_word(1));
+    editor.wait_typed("teh ");
+}
+
+#[test]
+fn a_word_held_on_the_strip_is_kept_and_no_longer_corrected() {
+    let keyboard = Keyboard::start();
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    keyboard.type_word(&editor, &[T, (0, 10.0), H], "teh");
+    keyboard.hold_at(keyboard.strip_word(1));
+    wait_until("the word kept", || keyboard.setting("words") == "['teh']");
+    keyboard.tap(SPACE);
+    editor.wait_typed("teh ");
+}
+
+#[test]
+fn with_autocorrect_off_space_corrects_nothing() {
+    let keyboard = Keyboard::start_with(Session::builder().setting(
+        "org/meridian/keyboard",
+        "autocorrect",
+        "false",
+    ));
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    keyboard.type_word(&editor, &[T, (0, 10.0), H], "teh");
+    keyboard.tap(SPACE);
+    editor.wait_typed("teh ");
+}
+
+/// A terminal's field tells none of its text, so the keys go by what they
+/// typed themselves, and delete with Backspace.
+#[test]
+fn in_a_terminal_s_field_a_glide_takes_punctuation_and_backspace_takes_it_back() {
+    let keyboard = Keyboard::start();
+    let terminal = Window::open_with_terminal_field(keyboard.session.compositor(), "terminal");
+    keyboard.bring_up();
+    let (widest, rows) = LETTERS;
+    keyboard.grid.set((widest, rows + 1.0));
+    let below_extras = |keys: &[(usize, f64)]| -> Vec<(usize, f64)> {
+        keys.iter()
+            .map(|&(row, across)| (row + 1, across))
+            .collect()
+    };
+    keyboard.glide(&below_extras(&HELLO), false);
+    terminal.wait_typed("hello ");
+    keyboard.tap((COMMA.0 + 1, COMMA.1));
+    terminal.wait_typed("hello,");
+    keyboard.glide(&below_extras(&WORLD), false);
+    terminal.wait_typed("hello, world ");
+    keyboard.tap((BACKSPACE.0 + 1, BACKSPACE.1));
+    terminal.wait_typed("hello, ");
+}
+
+/// A browser's field tells its text only as edits come, and as it was
+/// before them, so the keys go by the edits it has yet to tell of.
+#[test]
+fn in_a_browser_s_field_a_glide_takes_punctuation_and_backspace_takes_it_back() {
+    let keyboard = Keyboard::start();
+    let browser = Window::open_with_browser_field(keyboard.session.compositor(), "browser");
+    keyboard.bring_up();
+    keyboard.glide(&HELLO, false);
+    browser.wait_typed("hello ");
+    keyboard.tap(COMMA);
+    browser.wait_typed("hello,");
+    keyboard.glide(&WORLD, false);
+    browser.wait_typed("hello, world ");
+    keyboard.tap(BACKSPACE);
+    browser.wait_typed("hello, ");
+}
+
+#[test]
+fn in_a_browser_s_field_space_corrects_the_word_just_typed() {
+    let keyboard = Keyboard::start();
+    let browser = Window::open_with_browser_field(keyboard.session.compositor(), "browser");
+    keyboard.bring_up();
+    keyboard.type_word(&browser, &[T, (0, 10.0), H], "teh");
+    keyboard.tap(SPACE);
+    browser.wait_typed("the ");
+    keyboard.tap(BACKSPACE);
+    browser.wait_typed("teh ");
+}
+
+#[test]
+fn in_a_terminal_s_field_space_corrects_nothing() {
+    let keyboard = Keyboard::start();
+    let terminal = Window::open_with_terminal_field(keyboard.session.compositor(), "terminal");
+    keyboard.bring_up();
+    let (widest, rows) = LETTERS;
+    keyboard.grid.set((widest, rows + 1.0));
+    keyboard.type_word(&terminal, &[(1, 18.0), (1, 10.0), (2, 24.0)], "teh");
+    keyboard.tap((4, 20.0));
+    terminal.wait_typed("teh ");
+}
+
+#[test]
 fn as_keys_a_glide_is_spaced_after_a_tapped_word_and_backspace_takes_it_back() {
     let keyboard = Keyboard::start();
     let window = Window::open(keyboard.session.compositor(), "terminal");
@@ -521,7 +671,7 @@ fn as_keys_a_glide_is_spaced_after_a_tapped_word_and_backspace_takes_it_back() {
     keyboard.glide(&HELLO, false);
     window.wait_typed("qw hello ");
     keyboard.tap(BACKSPACE);
-    window.wait_typed("qw");
+    window.wait_typed("qw ");
 }
 
 #[test]
@@ -1232,6 +1382,9 @@ fn centred_the_keys_keep_to_the_middle_and_widen_at_both_sides() {
     keyboard.tap_in(Mode::Centred, Q);
     editor.wait_typed("q");
     assert_eq!(keyboard.setting("mode-landscape"), "'centred'");
+    // The word ended, the toolbar has its buttons again.
+    keyboard.tap_in(Mode::Centred, SPACE);
+    editor.wait_typed("q ");
 
     let height = keyboard.height();
     keyboard.tap_at(keyboard.tool(RESIZE));
@@ -1255,5 +1408,5 @@ fn centred_the_keys_keep_to_the_middle_and_widen_at_both_sides() {
     std::thread::sleep(Duration::from_millis(300));
     keyboard.session.compositor().settle();
     keyboard.tap_in(Mode::Centred, W);
-    editor.wait_typed("qw");
+    editor.wait_typed("q w");
 }

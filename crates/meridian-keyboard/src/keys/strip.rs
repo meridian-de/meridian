@@ -1,34 +1,64 @@
-//! The strip of words in the toolbar's place after a glide: the word it
-//! typed in the middle, the next likeliest beside it. A tap on one beside
-//! types it in place of the one in the middle, and the toolbar's buttons
-//! come back with the next key. A long press keeps a word the lists do not
-//! have among the user's own.
+//! The strip of words in the toolbar's place: after a glide the word it
+//! typed in the middle and the next likeliest beside it, and while a word
+//! is typed the word in the middle and what it may be beside it. A tap on
+//! one beside types it in place of the one in the middle; after a glide
+//! the toolbar's buttons come back with the next key, and while typing
+//! once the word ends. A long press keeps a word the lists do not have
+//! among the user's own.
 
 use std::rc::Rc;
 
 use meridian_toolkit::{View, empty, row, style::Style};
 
-use super::{Keys, Message, look};
+use super::{Keys, Message, glide::spaced, look};
 
 const TYPED: usize = 1;
 
 pub struct Strip {
-    /// Left to right, any of them missing but the one typed.
-    pub words: [Option<String>; 3],
-    /// A space was typed before the word, and goes before another tapped.
-    pub lead: bool,
+    words: [Option<String>; 3],
+    offered: Offered,
+    bold: usize,
+}
+
+enum Offered {
+    Glide { lead: bool },
+    Word,
 }
 
 impl Strip {
     /// After a glide that typed the first of `found`, with a space before
     /// it when `lead`.
-    pub fn glided(found: Vec<String>, lead: bool) -> Self {
+    pub fn after_glide(found: Vec<String>, lead: bool) -> Self {
         let mut found = found.into_iter();
         let typed = found.next();
         Self {
             words: [found.next(), typed, found.next()],
-            lead,
+            offered: Offered::Glide { lead },
+            bold: TYPED,
         }
+    }
+
+    /// While `word` is typed, with `offered` beside it, the first of them
+    /// what space corrects it to when `corrected`.
+    pub fn typed(word: String, offered: Vec<String>, corrected: bool) -> Self {
+        let mut offered = offered.into_iter();
+        Self {
+            words: [offered.next(), Some(word), offered.next()],
+            offered: Offered::Word,
+            bold: if corrected { 0 } else { TYPED },
+        }
+    }
+
+    pub fn glided(&self) -> bool {
+        matches!(self.offered, Offered::Glide { .. })
+    }
+
+    /// What space corrects the word typed to.
+    pub fn correction(&self) -> Option<String> {
+        if self.bold == TYPED {
+            return None;
+        }
+        self.words[self.bold].clone()
     }
 
     pub fn view(&self, style: &Style) -> View<Message> {
@@ -40,7 +70,7 @@ impl Strip {
                 Some(word) => look::strip_word(
                     style,
                     word,
-                    index == TYPED,
+                    index == self.bold,
                     Message::Pick(index),
                     Message::Keep(index),
                 ),
@@ -56,15 +86,25 @@ impl Keys {
         let Some(mut strip) = self.strip.take() else {
             return;
         };
-        let Some(word) = strip.words.get(index).cloned().flatten() else {
+        let Some(picked) = strip.words.get(index).cloned().flatten() else {
             return;
         };
-        if index == TYPED || !self.take_back_glide() {
-            return;
+        match strip.offered {
+            Offered::Glide { .. } if index == TYPED => {}
+            Offered::Glide { lead } => {
+                let Some((glided, was)) = self.still_replaced() else {
+                    return;
+                };
+                self.replace(&glided, spaced(&picked, lead), was, true);
+                strip.words.swap(TYPED, index);
+                self.strip = Some(strip);
+            }
+            Offered::Word if index == TYPED => self.type_text(" "),
+            Offered::Word => {
+                let word = self.word.clone();
+                self.replace(&word, spaced(&picked, false), word.clone(), true);
+            }
         }
-        self.type_word(&word, strip.lead);
-        strip.words.swap(TYPED, index);
-        self.strip = Some(strip);
     }
 
     pub(super) fn keep(&mut self, index: usize) {
@@ -83,6 +123,7 @@ impl Keys {
         }
         Rc::make_mut(words).add(&word);
         self.kept.keep_word(&word);
+        self.offer();
     }
 
     pub(super) fn follow_own_words(&mut self) {

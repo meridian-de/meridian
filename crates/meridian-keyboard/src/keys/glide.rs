@@ -1,10 +1,9 @@
 //! Glides: a finger moving off the letter it came down on traces a word
 //! over the letters, typed as it lifts with a space after it, one before
 //! it where the text would run on, and a capital where a sentence starts.
-//! Backspace right after takes the word back, and punctuation takes the
-//! place of its space. The words are those of the layout's language, read
-//! on another thread as the layout changes. A trail in the accent follows
-//! the finger, thinning and fading behind it.
+//! The words are those of the layout's language, read on another thread
+//! as the layout changes. A trail in the accent follows the finger,
+//! thinning and fading behind it.
 
 use std::rc::Rc;
 
@@ -24,8 +23,6 @@ const TRAIL_WIDTH: f32 = 8.0;
 const TRAIL_PIECES: usize = 6;
 const STRIP: usize = 3;
 const OPENING: [char; 11] = ['(', '[', '{', '"', '\'', '«', '„', '“', '‘', '¿', '¡'];
-/// What takes the place of the space after a glided word.
-const CLOSING: [char; 6] = ['.', ',', '!', '?', ';', ':'];
 
 impl Keys {
     pub(super) fn read_words(&mut self) {
@@ -124,55 +121,22 @@ impl Keys {
         let lead = self
             .last_before()
             .is_some_and(|last| !last.is_whitespace() && !OPENING.contains(&last));
-        self.type_word(&found[0], lead);
-        self.strip = Some(Strip::glided(found, lead));
-    }
-
-    pub(super) fn type_word(&mut self, word: &str, lead: bool) {
-        let text = if lead {
-            format!(" {word} ")
-        } else {
-            format!("{word} ")
-        };
-        self.type_text(&text);
-        self.glided = Some(text);
+        // Taken back, the word leaves the space put before it, for the next.
+        let was = if lead { " " } else { "" };
+        self.replace("", spaced(&found[0], lead), was.to_owned(), true);
+        self.strip = Some(Strip::after_glide(found, lead));
     }
 
     fn last_before(&self) -> Option<char> {
         let field = self.seat.field();
-        if field.active {
+        if field.active && field.tells_text {
             field.before.chars().next_back()
         } else {
             self.last_typed
         }
     }
 
-    fn still_glided(&mut self) -> Option<String> {
-        let glided = self.glided.take()?;
-        let field = self.seat.field();
-        (!field.active || field.before.ends_with(&glided)).then_some(glided)
-    }
-
-    pub(super) fn take_back_glide(&mut self) -> bool {
-        let Some(glided) = self.still_glided() else {
-            return false;
-        };
-        self.seat.delete_before(&glided);
-        true
-    }
-
-    pub(super) fn close_up(&mut self, text: &str) {
-        let mut characters = text.chars();
-        let closing = characters
-            .next()
-            .is_some_and(|first| CLOSING.contains(&first))
-            && characters.next().is_none();
-        if closing && self.still_glided().is_some() {
-            self.seat.delete_before(" ");
-        }
-    }
-
-    fn letters(&self) -> Option<Letters> {
+    pub(super) fn letters(&self) -> Option<Letters> {
         let mut letters: Option<Letters> = None;
         for (index, placed) in self.grid.keys.iter().enumerate() {
             let (Some(letter), Some(width), Some((x, y, w, h))) = (
@@ -235,6 +199,14 @@ impl Keys {
                 )
             })
             .collect()
+    }
+}
+
+pub(super) fn spaced(word: &str, lead: bool) -> String {
+    if lead {
+        format!(" {word} ")
+    } else {
+        format!("{word} ")
     }
 }
 
