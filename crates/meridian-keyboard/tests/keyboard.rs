@@ -13,12 +13,21 @@ const Q: (usize, f64) = (0, 2.0);
 const W: (usize, f64) = (0, 6.0);
 const E: (usize, f64) = (0, 10.0);
 const T: (usize, f64) = (0, 18.0);
+const R: (usize, f64) = (0, 14.0);
+const O: (usize, f64) = (0, 34.0);
 const S: (usize, f64) = (1, 8.0);
+const D: (usize, f64) = (1, 12.0);
+const H: (usize, f64) = (1, 24.0);
+const L: (usize, f64) = (1, 36.0);
 const SHIFT: (usize, f64) = (2, 3.0);
 const BACKSPACE: (usize, f64) = (2, 37.0);
 const NUMBERS: (usize, f64) = (3, 3.0);
 const SPACE: (usize, f64) = (3, 20.0);
+const PERIOD: (usize, f64) = (3, 32.0);
+const HELLO: [(usize, f64); 5] = [H, (0, 10.0), L, L, O];
+const WORLD: [(usize, f64); 5] = [W, O, R, L, D];
 const ONE: (usize, f64) = (0, 2.0);
+const TWO: (usize, f64) = (0, 6.0);
 const CONTROLS: (usize, f64) = (3, 8.0);
 const F5: (usize, f64) = (0, 14.5);
 const CONTROL_SHIFT: (usize, f64) = (2, 2.0);
@@ -253,6 +262,33 @@ impl Keyboard {
         compositor.settle();
     }
 
+    fn glide(&self, keys: &[(usize, f64)], held: bool) {
+        const STEPS: i32 = 6;
+        let compositor = self.session.compositor();
+        let points: Vec<(i32, i32)> = keys.iter().map(|&key| self.at(key)).collect();
+        let (x, y) = points[0];
+        compositor.touch(TouchAction::Down {
+            finger: 0,
+            x: f64::from(x),
+            y: f64::from(y),
+        });
+        for pair in points.windows(2) {
+            let ((from_x, from_y), (to_x, to_y)) = (pair[0], pair[1]);
+            for step in 1..=STEPS {
+                compositor.touch(TouchAction::Move {
+                    finger: 0,
+                    x: f64::from(from_x + (to_x - from_x) * step / STEPS),
+                    y: f64::from(from_y + (to_y - from_y) * step / STEPS),
+                });
+            }
+            compositor.settle();
+        }
+        if !held {
+            compositor.touch(TouchAction::Up { finger: 0 });
+        }
+        compositor.settle();
+    }
+
     fn swipe(&self, paths: &[Path]) {
         let compositor = self.session.compositor();
         compositor.touch_drag(paths, false);
@@ -354,8 +390,102 @@ fn a_key_types_as_the_finger_lifts_though_it_drifted_onto_another() {
     let keyboard = Keyboard::start();
     let window = Window::open(keyboard.session.compositor(), "terminal");
     keyboard.bring_up();
-    keyboard.swipe(&[(keyboard.at(Q), keyboard.at(W))]);
-    window.wait_typed("q");
+    keyboard.tap(NUMBERS);
+    keyboard.swipe(&[(keyboard.at(ONE), keyboard.at(TWO))]);
+    window.wait_typed("1");
+}
+
+#[test]
+fn a_finger_glided_over_the_letters_types_the_word_and_a_space() {
+    let keyboard = Keyboard::start();
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    keyboard.glide(&HELLO, false);
+    editor.wait_typed("hello ");
+    keyboard.glide(&WORLD, false);
+    editor.wait_typed("hello world ");
+}
+
+#[test]
+fn a_glide_after_a_tapped_word_puts_a_space_first_and_shift_gives_it_a_capital() {
+    let keyboard = Keyboard::start();
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    keyboard.tap(Q);
+    keyboard.tap(W);
+    editor.wait_typed("qw");
+    keyboard.tap(SHIFT);
+    keyboard.glide(&HELLO, false);
+    editor.wait_typed("qw Hello ");
+}
+
+#[test]
+fn backspace_right_after_a_glide_deletes_the_word_and_then_a_character() {
+    let keyboard = Keyboard::start();
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    keyboard.glide(&HELLO, false);
+    keyboard.glide(&WORLD, false);
+    editor.wait_typed("hello world ");
+    keyboard.tap(BACKSPACE);
+    editor.wait_typed("hello ");
+    keyboard.tap(BACKSPACE);
+    editor.wait_typed("hello");
+}
+
+#[test]
+fn punctuation_right_after_a_glide_takes_the_place_of_its_space() {
+    let keyboard = Keyboard::start();
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    keyboard.glide(&HELLO, false);
+    editor.wait_typed("hello ");
+    keyboard.tap(PERIOD);
+    editor.wait_typed("hello.");
+    keyboard.glide(&WORLD, false);
+    editor.wait_typed("hello. world ");
+}
+
+#[test]
+fn as_keys_a_glide_is_spaced_after_a_tapped_word_and_backspace_takes_it_back() {
+    let keyboard = Keyboard::start();
+    let window = Window::open(keyboard.session.compositor(), "terminal");
+    keyboard.bring_up();
+    keyboard.tap(Q);
+    keyboard.tap(W);
+    keyboard.glide(&HELLO, false);
+    window.wait_typed("qw hello ");
+    keyboard.tap(BACKSPACE);
+    window.wait_typed("qw");
+}
+
+#[test]
+fn a_trail_follows_the_gliding_finger_and_fades_once_it_lifts() {
+    let keyboard = Keyboard::start();
+    let _editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    let (x, y) = keyboard.at((1, 33.0));
+    let pixel = || keyboard.session.compositor().screenshot().pixel(x, y);
+    let key = pixel();
+    keyboard.glide(&[H, L], true);
+    let trail = pixel();
+    // The accent is blue, the keys gray.
+    let blue = |pixel: [u8; 3]| i32::from(pixel[2]) - i32::from(pixel[0]) > 60;
+    assert!(!blue(key) && blue(trail), "no trail over {key:?}: {trail:?}");
+    keyboard.finger_up(0);
+    std::thread::sleep(Duration::from_millis(600));
+    keyboard.session.compositor().settle();
+    assert_eq!(pixel(), key, "the trail stayed");
+}
+
+#[test]
+fn with_glides_off_a_finger_moved_across_the_letters_types_the_one_it_came_down_on() {
+    let keyboard = Keyboard::start();
+    let window = Window::open(keyboard.session.compositor(), "terminal");
+    keyboard.bring_up();
+    keyboard.set_setting("glide", "false");
+    keyboard.glide(&HELLO, false);
+    window.wait_typed("h");
 }
 
 #[test]
@@ -390,24 +520,26 @@ fn the_toolbar_s_hide_button_sends_it_down() {
 }
 
 #[test]
-fn a_swipe_left_across_the_keys_deletes_a_word() {
+fn a_finger_slid_left_from_backspace_deletes_a_word_for_each_key_it_goes() {
     let keyboard = Keyboard::start();
     let window = Window::open(keyboard.session.compositor(), "terminal");
     keyboard.bring_up();
-    for key in [Q, W, SPACE, Q, W] {
+    for key in [Q, W, SPACE, Q, W, SPACE, Q, W] {
         keyboard.tap(key);
     }
-    window.wait_typed("qw qw");
-    keyboard.swipe(&[(keyboard.at((1, 36.0)), keyboard.at((1, 4.0)))]);
+    window.wait_typed("qw qw qw");
+    keyboard.swipe(&[(keyboard.at(BACKSPACE), keyboard.at((2, 30.6)))]);
     window.wait_typed("qw ");
 }
 
 #[test]
-fn a_swipe_down_the_keys_sends_them_down() {
+fn a_finger_slid_down_the_toolbar_sends_the_keys_down() {
     let keyboard = Keyboard::start();
     let window = Window::open(keyboard.session.compositor(), "terminal");
     keyboard.bring_up();
-    keyboard.swipe(&[(keyboard.at((0, 12.0)), keyboard.at((3, 12.0)))]);
+    let (left, top, right, _) = keyboard.plate();
+    let from = (i32::midpoint(left, right), top + TOOLS_DOWN);
+    keyboard.swipe(&[(from, (from.0, from.1 + 120))]);
     wait_until("the keyboard down", || {
         !keyboard.session.compositor().on_screen_keyboard(None)
     });

@@ -1,13 +1,14 @@
 //! Along the top of the plate: the menu of modes, resize, the emoji, the
 //! clipboard's history, the row of extra keys, the pin keeping the keys up
-//! and the button sending them down; while resized,
+//! and the button sending them down, as a finger sliding down it does too;
+//! while resized,
 //! Reset and Done instead. Beside the one-handed keys, buttons back to the
 //! whole width and over to the other side.
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Side as PopoverSide, Sides, Spring, View, column, empty, icon, label, overlay, row,
-    stack,
+    Align, Axis, Drag, DragPhase, Finger, Side as PopoverSide, Sides, Spring, View, column, empty,
+    icon, label, overlay, row, stack,
     style::{Style, Tier},
 };
 
@@ -25,6 +26,7 @@ const TOOLBAR_ENDS: f32 = 3.0;
 /// How many buttons it has, and so how wide it is at least.
 const TOOLS: f32 = 7.0;
 pub const TOOLBAR_WIDTH: f32 = TOOLS * TOOL_WIDTH + TOOLS * TOOL_SPACING + 2.0 * TOOLBAR_ENDS;
+const SWIPE_DOWN: f32 = 60.0;
 const MODE_HEIGHT: f32 = 32.0;
 const MENU_PADDING: f32 = 4.0;
 
@@ -130,6 +132,7 @@ impl Keys {
         .key(true);
         stack(self.resizing, [tools, resizing])
             .crossfade(Spring::QUICK)
+            .on_drag_along(Axis::Down, Message::ToolbarDragged)
             .least(0.0, TOOLBAR_HEIGHT)
             .margin(Sides {
                 top: 0.0,
@@ -196,5 +199,15 @@ impl Keys {
         .spacing(12.0)
         .align(Align::Center, Align::Center)
         .expand(true, true)
+    }
+}
+
+pub(super) fn dragged(drag: Drag) {
+    if drag.finger != Finger::Pointer
+        && drag.phase == DragPhase::Ended
+        && drag.dy > SWIPE_DOWN
+        && drag.dy > 2.0 * drag.dx.abs()
+    {
+        meridian_control::tell("on-screen-keyboard off");
     }
 }

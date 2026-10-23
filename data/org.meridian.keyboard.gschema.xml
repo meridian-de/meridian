@@ -69,5 +69,15 @@
       <summary>A row of digits over the on-screen keyboard's letters</summary>
       <description>Without it, a long press on a key of the top row of letters types the digit its corner shows.</description>
     </key>
+    <key name="glide" type="b">
+      <default>true</default>
+      <summary>Words glided across the letters</summary>
+      <description>A finger moving from letter to letter without lifting types the word it traced, from the words of the layout's language.</description>
+    </key>
+    <key name="glide-trail" type="b">
+      <default>true</default>
+      <summary>A trail behind the gliding finger</summary>
+      <description>A line in the accent colour follows the finger as it glides, thinning and fading behind it.</description>
+    </key>
   </schema>
 </schemalist>

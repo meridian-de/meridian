@@ -228,6 +228,20 @@ impl Kept {
             })
     }
 
+    /// Whether a finger moving across the letters glides a word.
+    pub fn glides(&self) -> bool {
+        self.settings
+            .as_ref()
+            .is_none_or(|settings| settings.boolean("glide"))
+    }
+
+    /// Whether a trail follows the gliding finger.
+    pub fn glide_trail(&self) -> bool {
+        self.settings
+            .as_ref()
+            .is_none_or(|settings| settings.boolean("glide-trail"))
+    }
+
     pub fn set_extra_keys(&self, shown: bool) {
         self.write("extra-keys", &shown.to_variant());
     }

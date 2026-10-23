@@ -317,6 +317,8 @@ impl Window {
             text_inputs,
             purpose: field.unwrap_or(ContentPurpose::Normal),
             committing: None,
+            deleting: 0,
+            field: None,
             keyboard: None,
             pointer: None,
             touch: None,
@@ -511,6 +513,8 @@ struct WindowClient {
     text_inputs: Option<ZwpTextInputManagerV3>,
     purpose: ContentPurpose,
     committing: Option<String>,
+    deleting: u32,
+    field: Option<ZwpTextInputV3>,
     keyboard: Option<WlKeyboard>,
     pointer: Option<WlPointer>,
     touch: Option<WlTouch>,
@@ -847,6 +851,22 @@ impl WindowClient {
                 }
             }
         }
+        drop(typed);
+        self.tell_field();
+    }
+
+    fn tell_field(&self) {
+        let Some(field) = &self.field else {
+            return;
+        };
+        let typed = self.typed.lock().expect("the text typed");
+        let cursor = u32::try_from(typed.at(typed.cursor)).unwrap_or(u32::MAX);
+        field.set_surrounding_text(
+            typed.text.clone(),
+            cursor.cast_signed(),
+            cursor.cast_signed(),
+        );
+        field.commit();
     }
 }
 
@@ -883,6 +903,16 @@ impl Typed {
         }
     }
 
+    fn delete_before(&mut self, bytes: usize) {
+        let end = self.at(self.cursor);
+        let mut start = end.saturating_sub(bytes);
+        while !self.text.is_char_boundary(start) {
+            start -= 1;
+        }
+        self.cursor -= self.text[start..end].chars().count();
+        self.text.replace_range(start..end, "");
+    }
+
     fn delete_word(&mut self) {
         let before: Vec<char> = self.text.chars().take(self.cursor).collect();
         let spaces = before
@@ -915,13 +945,27 @@ impl Dispatch<ZwpTextInputV3, ()> for WindowClient {
             zwp_text_input_v3::Event::Enter { .. } => {
                 text_input.enable();
                 text_input.set_content_type(zwp_text_input_v3::ContentHint::None, client.purpose);
-                text_input.commit();
+                client.field = Some(text_input.clone());
+                client.tell_field();
             }
+            zwp_text_input_v3::Event::Leave { .. } => client.field = None,
             zwp_text_input_v3::Event::CommitString { text } => client.committing = text,
+            zwp_text_input_v3::Event::DeleteSurroundingText { before_length, .. } => {
+                client.deleting = before_length;
+            }
             zwp_text_input_v3::Event::Done { .. } => {
-                if let Some(text) = client.committing.take() {
-                    client.typed.lock().expect("the text typed").insert(&text);
+                let deleting = std::mem::take(&mut client.deleting);
+                let committing = client.committing.take();
+                if deleting == 0 && committing.is_none() {
+                    return;
                 }
+                let mut typed = client.typed.lock().expect("the text typed");
+                typed.delete_before(deleting as usize);
+                if let Some(text) = committing {
+                    typed.insert(&text);
+                }
+                drop(typed);
+                client.tell_field();
             }
             _ => {}
         }

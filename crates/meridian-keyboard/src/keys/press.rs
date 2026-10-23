@@ -1,11 +1,13 @@
 //! Presses on the keys, read on the grid for fingers and the pointer alike:
-//! the key a finger came down on types as it lifts, however far it drifted
+//! the key a finger came down on types as it lifts, though it drifted
 //! meanwhile, and another finger coming down types it at once, as thumbs
-//! roll from key to key. Moved across the keys, a finger swipes instead.
-//! Held on a letter, it offers the letter's accents, and slid onto one and
-//! lifted types it; lifted where it was, the accents stay to be tapped, but
-//! for a letter's digit, which is offered first and typed. Held on shift or
-//! a modifier, it holds that for the keys other fingers type.
+//! roll from key to key. Moved off a letter, a finger glides a word
+//! instead; slid along the space bar it moves the cursor, and slid left
+//! from Backspace it deletes a word for each key it goes. Held on a letter,
+//! it offers the letter's accents, and slid onto one and lifted types it;
+//! lifted where it was, the accents stay to be tapped, but for a letter's
+//! digit, which is offered first and typed. Held on shift or a modifier, it
+//! holds that for the keys other fingers type.
 
 use std::time::Duration;
 
@@ -19,7 +21,6 @@ use super::{Keys, Message, holds, look};
 use crate::layout::{Action, Key};
 
 const LONG_PRESS: Duration = Duration::from_millis(400);
-const SWIPE_DOWN: f32 = 60.0;
 const CURSOR_STEP: f32 = 16.0;
 const NEAR: f32 = 8.0;
 const ACCENT: (f32, f32) = (44.0, 52.0);
@@ -34,9 +35,11 @@ pub struct Press {
     pub(super) key: Option<usize>,
     from: (f32, f32),
     moved: i32,
-    done: bool,
+    pub(super) done: bool,
     pub(super) pressed: bool,
-    held: Option<Timer>,
+    pub(super) held: Option<Timer>,
+    pub(super) gliding: bool,
+    pub(super) path: Vec<(f32, f32)>,
     offering: bool,
 }
 
@@ -65,6 +68,11 @@ impl Keys {
         // A finger down beside the accents only puts them away.
         if self.put_accents_away() {
             return;
+        }
+        // A glide on its way ends as another finger comes down.
+        let glides: Vec<Press> = self.presses.extract_if(.., |press| press.gliding).collect();
+        for glide in &glides {
+            self.end_glide(glide);
         }
         // The keys under the other fingers type now, before this one's,
         // but for shift and the modifiers, which go on holding.
@@ -95,6 +103,8 @@ impl Keys {
             done: false,
             pressed: key.is_some(),
             held: None,
+            gliding: false,
+            path: vec![at],
             offering: false,
         };
         if let Some(index) = key {
@@ -122,7 +132,7 @@ impl Keys {
     }
 
     fn moved(&mut self, finger: Finger, at: (f32, f32)) {
-        // A swipe is one finger's.
+        // A glide or a slide is one finger's.
         let [press] = self.presses.as_mut_slice() else {
             return;
         };
@@ -134,49 +144,74 @@ impl Keys {
             self.slide_over_accents(from, at);
             return;
         }
-        if press.done {
+        if press.gliding {
+            press.path.push(at);
             return;
         }
+        let Some(key) = press.key else {
+            return;
+        };
         let (dx, dy) = (at.0 - press.from.0, at.1 - press.from.1);
         if dx.hypot(dy) > NEAR {
             press.held = None;
         }
-        let on_space = press
-            .key
-            .is_some_and(|key| self.grid.keys[key].key.action == Action::Space);
-        if on_space {
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "a finger moves the cursor a few hundred characters at most"
-            )]
-            let steps = (dx / CURSOR_STEP).trunc() as i32;
-            while press.moved != steps {
-                let (named, step) = if press.moved < steps {
-                    (Named::Right, 1)
-                } else {
-                    (Named::Left, -1)
-                };
-                self.seat.press(Pressed::Named(named), Modifiers::NONE);
-                press.moved += step;
+        let done = press.done;
+        match self.grid.keys[key].key.action.clone() {
+            Action::Space if !done => self.slide_cursor(dx),
+            Action::Backspace => self.delete_words(key, -dx),
+            Action::Text { .. } if !done && self.glides_from(key, dx.hypot(dy)) => {
+                self.begin_glide(at);
             }
+            _ => {}
+        }
+    }
+
+    fn slide_cursor(&mut self, dx: f32) {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a finger moves the cursor a few hundred characters at most"
+        )]
+        let steps = (dx / CURSOR_STEP).trunc() as i32;
+        let Some(press) = self.presses.first_mut() else {
+            return;
+        };
+        if press.moved == steps {
             return;
         }
-        let swiped_down = dy > SWIPE_DOWN && dy > 2.0 * dx.abs();
-        let swiped_left = -dx > self.grid.size.0 / 3.0 && dx.abs() > 2.0 * dy.abs();
-        if !swiped_down && !swiped_left {
+        while press.moved != steps {
+            let (named, step) = if press.moved < steps {
+                (Named::Right, 1)
+            } else {
+                (Named::Left, -1)
+            };
+            self.seat.press(Pressed::Named(named), Modifiers::NONE);
+            press.moved += step;
+        }
+        self.typed_other();
+    }
+
+    fn delete_words(&mut self, key: usize, left: f32) {
+        let Some(width) = self.key_width(key) else {
+            return;
+        };
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a finger goes a few dozen keys at most"
+        )]
+        let words = (left / width + 0.5).floor() as i32;
+        let Some(press) = self.presses.first_mut() else {
+            return;
+        };
+        if words <= press.moved {
             return;
         }
-        press.done = true;
-        press.held = None;
-        if let Some(key) = press.key {
-            self.let_go_of_key(key);
-        }
-        if swiped_down {
-            meridian_control::tell("on-screen-keyboard off");
-        } else {
+        self.repeating = None;
+        while press.moved < words {
             self.seat
                 .press(Pressed::Named(Named::BackSpace), Modifiers::CONTROL);
+            press.moved += 1;
         }
+        self.typed_other();
     }
 
     fn end(&mut self, finger: Finger, cancelled: bool) {
@@ -184,6 +219,12 @@ impl Keys {
             return;
         };
         let press = self.presses.remove(at);
+        if press.gliding {
+            if !cancelled {
+                self.end_glide(&press);
+            }
+            return;
+        }
         if press.offering {
             if cancelled {
                 self.put_accents_away();
@@ -221,7 +262,7 @@ impl Keys {
         }
     }
 
-    fn type_key(&mut self, key: usize, moved: i32) {
+    pub(super) fn type_key(&mut self, key: usize, moved: i32) {
         let Some(action) = self
             .grid
             .keys
@@ -242,7 +283,7 @@ impl Keys {
         self.previewed = None;
     }
 
-    fn key_place(&self, index: usize) -> Option<(f32, f32, f32, f32)> {
+    pub(super) fn key_place(&self, index: usize) -> Option<(f32, f32, f32, f32)> {
         let placed = self.grid.keys.get(index)?;
         let (width, height) = self.grid.size;
         let column = width / self.grid.columns.max(1) as f32;
@@ -268,7 +309,7 @@ impl Keys {
             .map(|(index, _)| index)
     }
 
-    fn let_go_of_key(&mut self, key: usize) {
+    pub(super) fn let_go_of_key(&mut self, key: usize) {
         for press in &mut self.presses {
             if press.key == Some(key) {
                 press.pressed = false;

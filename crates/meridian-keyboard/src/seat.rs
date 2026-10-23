@@ -12,7 +12,7 @@ use std::{
     rc::Rc,
 };
 
-use meridian_typing::{Key, Modifiers, Typist};
+use meridian_typing::{Key, Modifiers, Named, Typist};
 use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
@@ -44,6 +44,8 @@ pub struct Field {
     pub purpose: Purpose,
     /// Its letters start a sentence capitalized.
     pub capitalized: bool,
+    /// A password's or another secret's, which takes no words.
+    pub secret: bool,
     /// Its text before the cursor, as far as its app tells.
     pub before: String,
 }
@@ -163,6 +165,25 @@ impl Seat {
             }
         }
         self.flush();
+    }
+
+    /// Deletes `text`, which is just before the cursor: through the input
+    /// method from the field in use, else with a Backspace a character.
+    pub fn delete_before(&self, text: &str) {
+        let heard = self.heard.borrow();
+        match &self.method {
+            Some(method) if heard.field.active && !heard.unavailable => {
+                method.delete_surrounding_text(u32::try_from(text.len()).unwrap_or(u32::MAX), 0);
+                method.commit(heard.done);
+                self.flush();
+            }
+            _ => {
+                drop(heard);
+                for _ in text.chars() {
+                    self.press(Key::Named(Named::BackSpace), Modifiers::NONE);
+                }
+            }
+        }
     }
 
     /// Presses `key`, with `modifiers` held.
@@ -335,6 +356,12 @@ impl Dispatch<ZwpInputMethodV2, ()> for Heard {
             Event::ContentType { hint, purpose } => {
                 heard.told.capitalized = matches!(hint, WEnum::Value(hint)
                     if hint.contains(ContentHint::AutoCapitalization));
+                heard.told.secret = matches!(hint, WEnum::Value(hint)
+                    if hint.intersects(ContentHint::HiddenText | ContentHint::SensitiveData))
+                    || matches!(
+                        purpose,
+                        WEnum::Value(ContentPurpose::Password | ContentPurpose::Pin)
+                    );
                 heard.told.purpose = match purpose {
                     WEnum::Value(
                         ContentPurpose::Digits

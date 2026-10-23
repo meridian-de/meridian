@@ -17,6 +17,7 @@ use tempfile::TempDir;
 use crate::{Bus, Client, Compositor, Killed, socket::WaylandSocket, wait_until};
 
 const SCHEMAS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data");
+const WORDS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/words");
 
 /// Settings a session starts with unless a test says otherwise: the look as
 /// it is drawn, still, nothing blinking, and a flat backdrop.
@@ -133,6 +134,9 @@ impl SessionBuilder {
             .expect("the runtime directory private");
         write_settings(root, &self.settings);
         compile_schemas(&root.join("schemas"));
+        fs::create_dir_all(root.join("data/meridian")).expect("the session's directories");
+        std::os::unix::fs::symlink(WORDS, root.join("data/meridian/words"))
+            .expect("the word lists linked");
         let session_bus = Bus::start(&root.join("session-bus"));
         let system_bus = self
             .system_bus

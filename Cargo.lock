@@ -2593,6 +2593,7 @@ dependencies = [
  "meridian-toolkit",
  "meridian-typing",
  "meridian-watchdog",
+ "meridian-words",
  "tracing",
  "tracing-subscriber",
  "wayland-client",

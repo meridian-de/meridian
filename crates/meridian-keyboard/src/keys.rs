@@ -5,13 +5,15 @@
 //! deleting. Shift, Control, Alt and Super tapped hold for the next key,
 //! tapped twice stay on, and held down hold while other fingers type.
 //!
-//! A swipe left across the keys deletes a word, one down sends them down,
-//! and a finger slid along the space bar moves the text cursor. The
-//! toolbar's menu sets the plate out docked, its keys across it or in its
-//! middle, floating where its handle drags it, split in two for the thumbs
-//! or narrowed to one side; its resize
-//! button frames the plate with handles to make it larger or smaller.
+//! A finger moving across the letters glides a word. Slid left from
+//! Backspace it deletes words, the more the further it goes, slid down the
+//! toolbar it sends the keys down, and slid along the space bar it moves
+//! the text cursor. The toolbar's menu sets the plate out docked, its keys
+//! across it or in its middle, floating where its handle drags it, split in
+//! two for the thumbs or narrowed to one side; its resize button frames the
+//! plate with handles to make it larger or smaller.
 
+mod glide;
 mod look;
 mod place;
 mod press;
@@ -26,11 +28,12 @@ use std::{
 
 use meridian_control::{Follower, Layouts};
 use meridian_toolkit::{
-    Component, Display, Output, Placed as PopoverPlaced, Sender, Spring, Surface, Timer, Touch,
-    View, grid, layer, overlay, row, stack,
+    Component, Display, Drag, Output, Placed as PopoverPlaced, Sender, Spring, Surface, Timer,
+    Touch, View, grid, layer, overlay, row, stack,
     style::{Choices, Style},
 };
 use meridian_typing::{Key as Pressed, Modifiers, Named};
+use meridian_words::Lexicon;
 
 use crate::{
     clipboard::ClipboardPage,
@@ -126,6 +129,10 @@ pub enum Message {
     Field,
     Layouts(Layouts),
     Outputs(Vec<Output>),
+    /// The words of the layout described so, read, or none for it.
+    Words(String, Option<Rc<Lexicon>>),
+    /// The toolbar dragged.
+    ToolbarDragged(Drag),
 }
 
 pub struct Keys {
@@ -159,6 +166,10 @@ pub struct Keys {
     modifiers: HashMap<Modifier, Latch>,
     repeating: Option<Timer>,
     active: bool,
+    words: Option<Rc<Lexicon>>,
+    words_of: Option<String>,
+    glided: Option<String>,
+    last_typed: Option<char>,
     emoji: Option<EmojiPage>,
     clipboard: Option<ClipboardPage>,
     login_screen: bool,
@@ -213,6 +224,10 @@ impl Keys {
             modifiers: HashMap::new(),
             repeating: None,
             active: false,
+            words: None,
+            words_of: None,
+            glided: None,
+            last_typed: None,
             emoji: None,
             clipboard: None,
             login_screen,
@@ -322,10 +337,12 @@ impl Keys {
             Action::Text { plain, shifted } => {
                 if self.modifiers_held() == Modifiers::NONE {
                     let text = if self.upper() { shifted } else { plain };
+                    self.close_up(text);
                     self.type_text(&text.clone());
                 } else if let Some(character) = plain.chars().next() {
                     self.seat.press(Pressed::Character(character), self.held());
                     self.let_go_of_modifiers();
+                    self.typed_other();
                 }
             }
             Action::Space => self.type_text(" "),
@@ -361,25 +378,36 @@ impl Keys {
 
     fn type_text(&mut self, text: &str) {
         self.seat.type_text(text);
+        self.glided = None;
+        self.last_typed = text.chars().next_back().or(self.last_typed);
         if matches!(self.shift, Shift::Once | Shift::Capital) {
             self.shift = Shift::Off;
         }
     }
 
-    fn backspace(&self) {
+    fn typed_other(&mut self) {
+        self.glided = None;
+        self.last_typed = None;
+    }
+
+    fn backspace(&mut self) {
         self.seat
             .press(Pressed::Named(Named::BackSpace), self.held());
+        self.typed_other();
     }
 
     fn start_deleting(&mut self) {
         self.use_held_down();
-        self.backspace();
+        if !self.take_back_glide() {
+            self.backspace();
+        }
         self.repeating = Some(self.sender.after(REPEAT_DELAY, Message::Repeating));
     }
 
     fn press(&mut self, named: Named) {
         self.seat.press(Pressed::Named(named), self.held());
         self.let_go_of_modifiers();
+        self.typed_other();
     }
 
     fn tap_shift(&mut self) {
@@ -521,11 +549,14 @@ impl Component for Keys {
             Message::Layouts(layouts) => {
                 self.layouts = layouts;
                 self.show_page();
+                self.read_words();
             }
             Message::Outputs(outputs) => {
                 self.outputs = outputs;
                 self.take_up_kept();
             }
+            Message::Words(layout, words) => self.take_words(&layout, words),
+            Message::ToolbarDragged(drag) => toolbar::dragged(drag),
         }
     }
 
@@ -601,8 +632,11 @@ impl Keys {
             }
             key
         });
-        grid(cells)
+        let keys = grid(cells)
             .grid_homogeneous(true, true)
+            .expand(true, true)
+            .key("keys");
+        overlay(std::iter::once(keys).chain(self.trail(style)))
             .expand(true, true)
             .on_touch(|touch| Some(Message::Finger(touch)))
     }
