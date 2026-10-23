@@ -14,7 +14,7 @@ use meridian_toolkit::{
     Align, Axis, Display, HEADING_FONT, KeptPicture, Paint, SMALL_FONT, Sender, Sides, Spring,
     Timer, View,
     canvas::Sine,
-    column, empty, icon, label, marquee, overlay, picture, row, scroll, slider,
+    column, empty, icon, label, marquee, overlay, picture, row, scroll, slider, stack,
     style::{Color, Style},
     symbol,
 };
@@ -281,12 +281,12 @@ impl<M: Clone + 'static> Playback<M> {
         self.length = length;
         self.jumps = jumps;
         self.listed = self.players.list();
-        let url = playing
+        let (url, entry) = playing
             .as_ref()
-            .map(|playing| playing.art_url.clone())
+            .map(|playing| (playing.art_url.clone(), playing.desktop_entry.clone()))
             .unwrap_or_default();
         self.playing = playing;
-        self.follow_cover(url);
+        self.follow_cover(url, entry);
         went_on
     }
 
@@ -310,7 +310,7 @@ impl<M: Clone + 'static> Playback<M> {
         }
     }
 
-    fn follow_cover(&mut self, url: String) {
+    fn follow_cover(&mut self, url: String, entry: String) {
         if url == self.cover_url {
             return;
         }
@@ -325,7 +325,7 @@ impl<M: Clone + 'static> Playback<M> {
         }
         let (sender, wrap, tinted) = (self.sender.clone(), self.wrap, self.tinted);
         self.fetching = Some(glib::spawn_future_local(async move {
-            let path = cover::local(&url).await;
+            let path = cover::of(&url, &entry).await;
             let color = match &path {
                 Some(path) if tinted => cover::color_of_file(path).await,
                 _ => None,
@@ -423,11 +423,13 @@ impl<M: Clone + 'static> Playback<M> {
     /// The cover `size` across, as round as `radius`, or the icon for none
     /// `blank` across.
     pub fn cover_view(&self, style: &Style, size: f32, radius: f32, blank: f32) -> View<M> {
-        let shown = match &self.cover {
-            Some(cover) => picture(cover.path.clone()),
+        let path = self.cover.as_ref().map(|cover| &cover.path);
+        let shown = match path {
+            Some(path) => picture(path.clone()),
             None => icon(cover::NO_COVER, blank).align(Align::Center, Align::Center),
         };
-        overlay([shown])
+        stack(path, [shown.key(path)])
+            .crossfade(Spring::QUICK)
             .least(size, size)
             .radius(radius)
             .clip()

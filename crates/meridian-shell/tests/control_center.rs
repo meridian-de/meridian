@@ -732,6 +732,38 @@ fn own_icons(session: &Session, icons: &[(&str, &str)]) {
     .expect("GTK's settings");
 }
 
+const PLAYER_ICON: &str = "data/icons/hicolor/32x32/apps/tester.png";
+const PLAYER_ICON_COLOR: [u8; 3] = [0, 0, 255];
+
+fn player_app(session: &Session) -> std::path::PathBuf {
+    let applications = session.directory().join("data/applications");
+    fs::create_dir_all(&applications).expect("the applications folder");
+    fs::write(
+        applications.join("tester.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Tester\nExec=true\nIcon=tester\n",
+    )
+    .expect("the player's app");
+    let icon = session.directory().join(PLAYER_ICON);
+    fs::create_dir_all(icon.parent().expect("the icon's folder")).expect("the icon's folder");
+    let [red, green, blue] = PLAYER_ICON_COLOR;
+    Image {
+        width: 32,
+        height: 32,
+        pixels: [red, green, blue, 255].repeat(32 * 32),
+    }
+    .write_png(&icon)
+    .expect("the player's icon");
+    let cover = session.directory().join("cover.png");
+    Image {
+        width: 8,
+        height: 8,
+        pixels: [255, 0, 0, 255].repeat(64),
+    }
+    .write_png(&cover)
+    .expect("the cover written");
+    cover
+}
+
 /// Tall enough for the card with every control there and notifications
 /// under it.
 const SIZE: (i32, i32) = (960, 760);
@@ -811,14 +843,7 @@ impl Center {
         if let Some(icons) = icons {
             own_icons(&session, icons);
         }
-        let cover = session.directory().join("cover.png");
-        Image {
-            width: 8,
-            height: 8,
-            pixels: [255, 0, 0, 255].repeat(64),
-        }
-        .write_png(&cover)
-        .expect("the cover written");
+        let cover = player_app(&session);
         let profiles = Service::builder("org.freedesktop.UPower.PowerProfiles")
             .properties(
                 PROFILES_PATH,
@@ -4069,6 +4094,12 @@ impl Center {
             .set("Metadata", metadata.to_variant());
     }
 
+    fn icon_cover(&self) -> std::path::PathBuf {
+        let cover = self.session.directory().join("icon-cover.png");
+        fs::copy(self.session.directory().join(PLAYER_ICON), &cover).expect("the icon copied");
+        cover
+    }
+
     fn player_properties(&self) -> &Properties {
         self.player()
             .properties_of(PLAYER_PATH, "org.mpris.MediaPlayer2.Player")
@@ -4155,6 +4186,41 @@ fn a_song_whose_cover_cannot_be_read_shows_the_glyph_for_none() {
         !center.shows(SONG_COVER, MENU_COLOR),
         "nothing in the cover's place"
     );
+}
+
+#[test]
+fn a_song_whose_cover_is_its_player_s_own_icon_shows_the_glyph_for_none() {
+    let center = Center::start();
+    assert!(center.shows_no_song(), "the first song seen shown");
+    center.next_song_cover(Some(&center.icon_cover()));
+    wait_until("the song with the glyph for no cover", || {
+        center.shows(SONG_OSD, MENU_COLOR)
+            && !center.shows(SONG_COVER, MENU_COLOR)
+            && !center.shows(SONG_COVER, PLAYER_ICON_COLOR)
+    });
+    for _ in 0..10 {
+        assert!(
+            !center.shows(SONG_COVER, PLAYER_ICON_COLOR),
+            "the player's icon shown as the cover"
+        );
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn the_card_shows_the_glyph_for_no_cover_for_a_player_s_own_icon() {
+    let center = Center::start();
+    center.open_menu();
+    wait_until("the cover", || center.shows(COVER, [255, 0, 0]));
+    center.next_song_cover(Some(&center.icon_cover()));
+    wait_until("the cover to go", || !center.shows(COVER, [255, 0, 0]));
+    for _ in 0..10 {
+        assert!(
+            !center.shows(COVER, PLAYER_ICON_COLOR),
+            "the player's icon shown as the cover"
+        );
+        thread::sleep(Duration::from_millis(100));
+    }
 }
 
 #[test]
@@ -4436,7 +4502,10 @@ fn the_shelf_s_sliders_line_up_whether_or_not_they_have_a_chooser() {
     let image = center.screenshot();
     let bright = knob_x(&image, SHELF_BRIGHTNESS_Y).expect("the brightness slider's knob");
     let volume = knob_x(&image, SHELF_VOLUME_Y).expect("the volume slider's knob");
-    assert!((bright - volume).abs() <= 1, "knobs at {bright} and {volume}");
+    assert!(
+        (bright - volume).abs() <= 1,
+        "knobs at {bright} and {volume}"
+    );
 }
 
 /// On the shelf's row of notifications: inside the first card and the

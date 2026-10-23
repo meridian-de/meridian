@@ -78,7 +78,8 @@ fn icon_file(icon: &gio::Icon) -> Option<PathBuf> {
     names.iter().find_map(|name| theme.find(name, ICON_SIZE, 1))
 }
 
-fn theme_name() -> String {
+/// The icon theme the session has.
+pub fn theme_name() -> String {
     const INTERFACE: &str = "org.gnome.desktop.interface";
     gio::SettingsSchemaSource::default()
         .and_then(|schemas| schemas.lookup(INTERFACE, true))
