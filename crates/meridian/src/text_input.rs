@@ -214,6 +214,20 @@ impl State {
         self.place_method_popups();
     }
 
+    pub(crate) fn text_input_pressed(&mut self, surface: &WlSurface) {
+        let text_input = &mut self.shell.text_input;
+        let pressed = text_input
+            .active_field()
+            .is_some_and(|field| field.object.same_client_as(surface));
+        let Some(method) = &mut text_input.method else {
+            return;
+        };
+        if pressed && method.told_active {
+            method.told_active = false;
+            self.tell_method();
+        }
+    }
+
     fn field_gone(&mut self, id: &ObjectId) {
         self.shell
             .text_input

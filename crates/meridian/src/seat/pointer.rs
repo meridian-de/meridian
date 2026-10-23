@@ -215,6 +215,12 @@ impl State {
             ButtonState::Released => pointer.pressed.retain(|&held| held != button),
         }
         let released_all = pointer.pressed.is_empty();
+        if state == ButtonState::Pressed
+            && let Some((surface, _)) = pointer.focus.clone()
+        {
+            self.text_input_pressed(&surface);
+        }
+        let pointer = &mut self.seat.pointer;
         let Some((grab_serial, mut grab)) = pointer.grab.take() else {
             if state == ButtonState::Pressed {
                 self.note_press(serial);

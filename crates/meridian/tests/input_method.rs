@@ -3,7 +3,7 @@
 
 mod support;
 
-use meridian::control::{KeyAction, WindowInfo};
+use meridian::control::{Fake, KeyAction, Request, TouchAction, WindowInfo};
 use support::{
     Heard, Session, Solid, assert_color,
     input_method::InputMethod,
@@ -85,6 +85,24 @@ fn the_input_method_lets_go_as_the_keyboard_leaves_the_field() {
     let (_other, other) = session.open_window(Solid::new("viewer", 0x000000).with_input());
     session.focus(other.id);
     method.wait_inactive();
+}
+
+/// A press in the window may move the field's cursor, which the app does
+/// not say, so the input method starts over.
+#[test]
+fn the_input_method_starts_over_as_the_field_s_window_is_pressed() {
+    let session = Session::start();
+    session.request(Request::Fake(Fake::Touchscreen(true)));
+    let (_field, window, mut method) =
+        field_in_use(&session, Solid::new("browser", 0xFFFFFF).with_text_field());
+    method.wait_activated(1);
+    let (x, y) = (window.x + window.width / 2, window.y + window.height / 2);
+    session.click(x, y);
+    method.wait_activated(2);
+    let (x, y) = (f64::from(x), f64::from(y));
+    session.request(Request::Touch(TouchAction::Down { finger: 0, x, y }));
+    session.request(Request::Touch(TouchAction::Up { finger: 0 }));
+    method.wait_activated(3);
 }
 
 #[test]

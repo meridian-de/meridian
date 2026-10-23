@@ -39,6 +39,7 @@ pub struct InputMethod {
 struct Composer {
     active: bool,
     pending_active: bool,
+    activations: u32,
     done: u32,
     unavailable: bool,
     cursor: Option<(i32, i32, i32, i32)>,
@@ -88,6 +89,14 @@ impl InputMethod {
     /// Waits for a text field to be in use.
     pub fn wait_active(&mut self) {
         self.wait(|composer| composer.active, "a text field in use");
+    }
+
+    /// Waits until it was activated `times` in all.
+    pub fn wait_activated(&mut self, times: u32) {
+        self.wait(
+            |composer| composer.active && composer.activations == times,
+            "activated again",
+        );
     }
 
     /// Waits for no text field to be in use.
@@ -195,7 +204,10 @@ impl Dispatch<ZwpInputMethodV2, ()> for Composer {
         _: &QueueHandle<Self>,
     ) {
         match event {
-            zwp_input_method_v2::Event::Activate => composer.pending_active = true,
+            zwp_input_method_v2::Event::Activate => {
+                composer.pending_active = true;
+                composer.activations += 1;
+            }
             zwp_input_method_v2::Event::Deactivate => composer.pending_active = false,
             zwp_input_method_v2::Event::Done => {
                 composer.done += 1;

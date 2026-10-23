@@ -130,7 +130,9 @@ impl State {
             });
         }
         touch.fingers.retain(|&(held, _)| held != slot);
+        let surface = hit.0.clone();
         touch.fingers.push((slot, hit));
+        self.text_input_pressed(&surface);
     }
 
     pub(crate) fn touch_motion_of(

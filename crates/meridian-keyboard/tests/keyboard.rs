@@ -649,6 +649,23 @@ fn in_a_browser_s_field_space_corrects_the_word_just_typed() {
     browser.wait_typed("teh ");
 }
 
+/// A finger in a browser's window may move its cursor, which it does not
+/// tell, so punctuation after it takes no space.
+#[test]
+fn in_a_browser_s_field_punctuation_after_a_press_in_its_window_takes_no_space() {
+    let keyboard = Keyboard::start();
+    let compositor = keyboard.session.compositor();
+    let browser = Window::open_with_browser_field(compositor, "browser");
+    keyboard.bring_up();
+    keyboard.glide(&HELLO, false);
+    browser.wait_typed("hello ");
+    let window = compositor.wait_window("browser");
+    compositor.tap_touch(window.x + 10, window.y + 10);
+    compositor.settle();
+    keyboard.tap(COMMA);
+    browser.wait_typed("hello ,");
+}
+
 #[test]
 fn in_a_terminal_s_field_space_corrects_nothing() {
     let keyboard = Keyboard::start();
