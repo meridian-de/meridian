@@ -1041,9 +1041,13 @@ impl Text {
             Axis::Across => {
                 let natural = self.whole(typesetter).width.ceil();
                 let least = if self.label.ellipsize || self.label.lines.is_some() {
-                    typesetter
-                        .set(&self.label.text, &self.font, Some(0.0))
-                        .width
+                    // Cut short to no room, a line with anything in it is
+                    // its ellipsis.
+                    if natural > 0.0 {
+                        typesetter.ellipsis(&self.font)
+                    } else {
+                        0.0
+                    }
                 } else if self.label.wrap {
                     typesetter.narrowest(&self.label.text, &self.font)
                 } else {

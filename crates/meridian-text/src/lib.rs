@@ -618,41 +618,75 @@ impl Typesetter {
         if !more && whole.width() <= width {
             return (whole, Kept::Whole);
         }
-        let mut cuts: Vec<usize> = whole
+        // Where each cluster ends, in order, and how wide the line is up to
+        // there.
+        let mut ends: Vec<(usize, f32)> = whole
             .lines()
             .flat_map(|laid| laid.runs().collect::<Vec<_>>())
             .flat_map(|run| {
                 run.clusters()
-                    .map(|cluster| cluster.text_range().start)
+                    .map(|cluster| (cluster.text_range().end, cluster.advance()))
                     .collect::<Vec<_>>()
             })
-            .filter(|&at| at > 0)
             .collect();
+        ends.sort_unstable_by_key(|&(end, _)| end);
+        let mut wide = 0.0;
+        for (_, advance) in &mut ends {
+            wide += *advance;
+            *advance = wide;
+        }
+        let mut cuts: Vec<usize> = ends.iter().map(|&(end, _)| end).collect();
+        cuts.retain(|&at| at > 0 && (more || at < line.len()));
         if more {
             cuts.push(line.len());
         }
-        cuts.sort_unstable();
         cuts.dedup();
-        let cut = |typesetter: &mut Self, at: usize| {
-            let start = line[..at].trim_end();
+        let at = |fits: usize| if fits == 0 { 0 } else { cuts[fits - 1] };
+        let cut = |typesetter: &mut Self, fits: usize| {
+            let start = line[..at(fits)].trim_end();
             let kept = format!("{start}{ELLIPSIS}");
             (
                 typesetter.lay_out(&kept, font, None),
                 Kept::Start(start.len()),
             )
         };
-        // The longest cut that fits, found by halving: a longer cut is
-        // never narrower.
-        let (mut fits, mut over) = (0, cuts.len());
-        while fits < over {
-            let middle = (fits + over).div_ceil(2);
-            if cut(self, cuts[middle - 1]).0.width() <= width {
-                fits = middle;
-            } else {
-                over = middle - 1;
-            }
+        // The longest cut the whole line's clusters leave room for: set on
+        // its own, a cut is a little narrower or wider where shaping joins
+        // its last cluster to the ellipsis, so it is set and the cuts on
+        // either side tried until the longest that fits is found. A longer
+        // cut is never narrower.
+        let ellipsis = self.ellipsis(font);
+        let before = |at: usize| {
+            let end = line[..at].trim_end().len();
+            let clusters = ends.partition_point(|&(cluster_end, _)| cluster_end <= end);
+            clusters.checked_sub(1).map_or(0.0, |last| ends[last].1)
+        };
+        let mut fits = (1..=cuts.len())
+            .rev()
+            .find(|&fits| before(at(fits)) + ellipsis <= width)
+            .unwrap_or(0);
+        let mut set = cut(self, fits);
+        let mut shorter = false;
+        while fits > 0 && set.0.width() > width {
+            fits -= 1;
+            set = cut(self, fits);
+            shorter = true;
         }
-        cut(self, if fits == 0 { 0 } else { cuts[fits - 1] })
+        while !shorter && fits < cuts.len() {
+            let longer = cut(self, fits + 1);
+            if longer.0.width() > width {
+                break;
+            }
+            fits += 1;
+            set = longer;
+        }
+        set
+    }
+
+    /// How wide the ellipsis ending a line cut short is in `font`: all a
+    /// line with anything in it takes when it is cut to no room.
+    pub fn ellipsis(&mut self, font: &Font) -> f32 {
+        self.lay_out(ELLIPSIS, font, None).width()
     }
 
     fn fitted_in_middle(&mut self, line: &str, font: &Font, width: f32) -> (Layout<()>, Kept) {
@@ -1181,6 +1215,15 @@ mod tests {
         let none = typesetter.set(text, &sans(), Some(1.0));
         let glyphs: usize = none.runs.iter().map(|run| run.glyphs.len()).sum();
         assert_eq!(glyphs, 1, "the ellipsis alone");
+    }
+
+    #[test]
+    fn lines_cut_to_no_room_are_as_wide_as_their_ellipsis() {
+        let mut typesetter = Typesetter::default();
+        let ellipsis = typesetter.ellipsis(&sans());
+        assert!(ellipsis > 0.0);
+        let none = typesetter.set("Meridian\nand more", &sans(), Some(0.0));
+        assert!((none.width - ellipsis).abs() < 1e-4, "{}", none.width);
     }
 
     #[test]
