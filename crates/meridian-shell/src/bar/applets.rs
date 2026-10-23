@@ -173,7 +173,7 @@ impl Bars {
                     label(self.clock_text(&placement.instance)).font(FONT),
                     SIDES,
                 ),
-                self.calendar_card(style),
+                || self.calendar_card(style),
             ),
             "privacy" => self.privacy_view(style, spot, placed)?,
             "keyboard-layout" => self.layout_view(style, on_glass, spot)?,
@@ -214,15 +214,7 @@ impl Bars {
                     .tooltip(gettext("Do Not Disturb"))
             }
             "record" => self.record_view(style, on_glass, spot),
-            "system-monitor" => {
-                let choice = self.monitors.get(&placement.instance)?;
-                let history = self.shell.monitor.history();
-                let readout = system_monitor::readout(style, choice, &history, FONT);
-                let card = program::applet_card(style, system_monitor::card(style, &history));
-                drop(history);
-                self.opening(spot, button(readout, PROGRAM_SIDES), card)
-                    .tooltip(gettext("System Monitor"))
-            }
+            "system-monitor" => self.monitor_view(style, on_glass, spot, &placement.instance)?,
             "now-playing" => {
                 let look = *self.looks.get(&placement.instance)?;
                 let playback = &self.playback;
@@ -230,7 +222,7 @@ impl Bars {
                     return None;
                 }
                 let pill = playback.pill(style, look, now_playing::Size::Bar, PILL_HEIGHT);
-                let card = program::applet_card(style, playback.card(style));
+                let card = || program::applet_card(style, playback.card(style));
                 self.opening(spot, button(pill, NOW_PLAYING_SIDES), card)
             }
             "tray" => self.tray_view(style, on_glass, spot)?,
@@ -264,15 +256,40 @@ impl Bars {
         self.height() - BUTTON_MARGIN.top - BUTTON_MARGIN.bottom
     }
 
-    fn opening(&self, spot: &Spot, button: View<Message>, card: View<Message>) -> View<Message> {
+    fn opening(
+        &self,
+        spot: &Spot,
+        button: View<Message>,
+        card: impl FnOnce() -> View<Message>,
+    ) -> View<Message> {
         let button = button.opens_menu();
         if self.open.as_ref() != Some(spot) {
             return button;
         }
         button
-            .popover(Side::Bottom, card)
+            .popover(Side::Bottom, card())
             .popover_offset(0.0, MENU_GAP)
             .on_popover_dismissed(Message::MenuClosed)
+    }
+
+    fn monitor_view(
+        &self,
+        style: &Style,
+        on_glass: bool,
+        spot: &Spot,
+        instance: &str,
+    ) -> Option<View<Message>> {
+        let choice = self.monitors.get(instance)?;
+        let readout = system_monitor::readout(style, choice, &self.shell.monitor.history(), FONT);
+        let button = self.button(style, on_glass, spot, readout, PROGRAM_SIDES);
+        let card = || {
+            let history = self.shell.monitor.history();
+            program::applet_card(style, system_monitor::card(style, &history))
+        };
+        Some(
+            self.opening(spot, button, card)
+                .tooltip(gettext("System Monitor")),
+        )
     }
 
     fn window_view(&self, style: &Style, on_glass: bool, spot: &Spot) -> Option<View<Message>> {
@@ -329,7 +346,7 @@ impl Bars {
             row(content).spacing(WINDOW_SPACING),
             SIDES,
         );
-        Some(self.opening(spot, button, menu(style, [items])))
+        Some(self.opening(spot, button, || menu(style, [items])))
     }
 
     fn layout_view(&self, style: &Style, on_glass: bool, spot: &Spot) -> Option<View<Message>> {
@@ -350,7 +367,7 @@ impl Bars {
         let content = label(short).font(FONT).centred().least(LAYOUT_WIDTH, 0.0);
         let button = self.button(style, on_glass, spot, content, LAYOUT_SIDES);
         Some(
-            self.opening(spot, button, menu(style, [items]))
+            self.opening(spot, button, || menu(style, [items]))
                 .tooltip(name),
         )
     }
@@ -364,17 +381,15 @@ impl Bars {
         let mut pill = self.privacy_pill(style, placed)?;
         if self.privacy.stoppable() {
             pill = pill.on_press(Message::Pressed(spot.output.clone(), spot.instance.clone()));
-            pill = self.opening(
-                spot,
-                pill,
+            pill = self.opening(spot, pill, || {
                 menu(
                     style,
                     [vec![MenuItem::new(
                         gettext("Stop Sharing"),
                         Message::Chose(Choice::StopSharing),
                     )]],
-                ),
-            );
+                )
+            });
         }
         Some(
             pill.margin(PRIVACY_MARGIN)

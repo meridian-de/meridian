@@ -54,6 +54,7 @@ impl Shown {
 pub(super) struct Bluetooth {
     objects: Option<gio::DBusObjectManagerClient>,
     switched: Option<bool>,
+    shown: Option<Shown>,
     starting: glib::JoinHandle<()>,
 }
 
@@ -84,11 +85,16 @@ impl Bluetooth {
         Self {
             objects: None,
             switched: None,
+            shown: None,
             starting,
         }
     }
 
-    fn shown(&self) -> Option<Shown> {
+    fn shown(&self) -> Option<&Shown> {
+        self.shown.as_ref()
+    }
+
+    fn read(&self) -> Option<Shown> {
         let objects = self
             .objects
             .as_ref()
@@ -156,13 +162,18 @@ impl Bars {
                     });
                 }
                 bluetooth.objects = Some(objects);
+                bluetooth.shown = bluetooth.read();
             }
-            Heard::Changed => bluetooth.switched = None,
+            Heard::Changed => {
+                bluetooth.switched = None;
+                bluetooth.shown = bluetooth.read();
+            }
             Heard::Switch => {
-                if let Some(shown) = bluetooth.shown() {
-                    bluetooth.switched = Some(!shown.powered);
+                if let Some(shown) = &bluetooth.shown {
                     bus::set_property(&shown.adapter, "Powered", (!shown.powered).to_variant());
+                    bluetooth.switched = Some(!shown.powered);
                 }
+                bluetooth.shown = bluetooth.read();
             }
             // Connecting can take a while; the list follows once `BlueZ`
             // says.
