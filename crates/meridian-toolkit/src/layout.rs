@@ -131,6 +131,25 @@ impl<M> Node<M> {
                 .map(|child| child.measure(axis, for_size, typesetter))
                 .fold((0.0, 0.0), largest),
             Shown::Centred => self.measure_centred(axis, for_size, typesetter),
+            &mut Shown::Columns { count, spacing } => {
+                let gaps = spacing[0] * (count - 1) as f32;
+                match axis {
+                    Axis::Across => {
+                        let (least, natural) = self
+                            .children
+                            .iter_mut()
+                            .map(|child| child.measure(axis, None, typesetter))
+                            .fold((0.0, 0.0), largest);
+                        (least * count as f32 + gaps, natural * count as f32 + gaps)
+                    }
+                    Axis::Down => {
+                        let width = for_size.map(|width| column_width(width, count, spacing[0]));
+                        let tallest =
+                            in_columns(&mut self.children, count, width, spacing[1], typesetter).1;
+                        (tallest, tallest)
+                    }
+                }
+            }
             &mut Shown::Boxed {
                 axis: along,
                 spacing,
@@ -240,6 +259,32 @@ impl<M> Node<M> {
                 x: start,
                 width: end - start,
                 ..whole
+            };
+            child.allocate(place, typesetter);
+        }
+    }
+
+    fn allocate_columns(
+        &mut self,
+        width: f32,
+        count: usize,
+        spacing: [f32; 2],
+        typesetter: &mut Typesetter,
+    ) {
+        let width = column_width(width, count, spacing[0]);
+        let (placed, _) = in_columns(
+            &mut self.children,
+            count,
+            Some(width),
+            spacing[1],
+            typesetter,
+        );
+        for (child, (column, y, height)) in self.children.iter_mut().zip(placed) {
+            let place = Place {
+                x: column as f32 * (width + spacing[0]),
+                y,
+                width,
+                height,
             };
             child.allocate(place, typesetter);
         }
@@ -463,6 +508,7 @@ impl<M> Node<M> {
         self.allocate_content(typesetter);
     }
 
+    #[expect(clippy::too_many_lines, reason = "a place for each kind of view")]
     fn allocate_content(&mut self, typesetter: &mut Typesetter) {
         let Place { width, height, .. } = self.place;
         let whole = Place {
@@ -510,6 +556,9 @@ impl<M> Node<M> {
                 }
             }
             Shown::Centred => self.allocate_centred(whole, typesetter),
+            &mut Shown::Columns { count, spacing } => {
+                self.allocate_columns(width, count, spacing, typesetter);
+            }
             &mut Shown::Boxed {
                 axis: along,
                 spacing,
@@ -564,6 +613,37 @@ impl<M> Node<M> {
             }
         }
     }
+}
+
+fn column_width(width: f32, count: usize, spacing: f32) -> f32 {
+    ((width - spacing * (count - 1) as f32) / count as f32).max(0.0)
+}
+
+fn in_columns<M>(
+    children: &mut [Node<M>],
+    count: usize,
+    width: Option<f32>,
+    spacing: f32,
+    typesetter: &mut Typesetter,
+) -> (Vec<(usize, f32, f32)>, f32) {
+    // Where each column ends, none while it is empty.
+    let mut ends: Vec<Option<f32>> = vec![None; count];
+    let placed = children
+        .iter_mut()
+        .map(|child| {
+            let height = child.measure(Axis::Down, width, typesetter).1;
+            let (column, end) = ends
+                .iter()
+                .copied()
+                .enumerate()
+                .min_by(|(_, one), (_, other)| one.unwrap_or(0.0).total_cmp(&other.unwrap_or(0.0)))
+                .unwrap_or((0, None));
+            let y = end.map_or(0.0, |end| end + spacing);
+            ends[column] = Some(y + height);
+            (column, y, height)
+        })
+        .collect();
+    (placed, ends.into_iter().flatten().fold(0.0, f32::max))
 }
 
 fn lay_out_marquee<M>(line: &mut Node<M>, whole: Place, typesetter: &mut Typesetter) {
@@ -1057,8 +1137,8 @@ mod tests {
     use crate::{
         tree::{Node, Place},
         view::{
-            Align, Axis, Placed, Sides, centred_row, column, empty, grid, label, lazy_grid,
-            overlay, row, scroll, stack,
+            Align, Axis, Placed, Sides, centred_row, column, columns, empty, grid, label,
+            lazy_grid, overlay, row, scroll, stack,
         },
     };
 
@@ -1307,6 +1387,28 @@ mod tests {
         );
         let measure = node.measure(Axis::Across, None, &mut Typesetter::default());
         assert_eq!(measure, (100.0, 100.0));
+    }
+
+    #[test]
+    fn columns_take_each_view_in_turn_under_the_shortest() {
+        let tall = |height: f32| empty::<()>().least(0.0, height);
+        let view =
+            columns(2, [tall(50.0), tall(20.0), tall(10.0), tall(40.0)]).grid_spacing(10.0, 4.0);
+        let node = laid_out(view, 210.0, 300.0);
+        assert_eq!(
+            places(&node),
+            [
+                (0.0, 0.0, 100.0, 50.0),
+                (110.0, 0.0, 100.0, 20.0),
+                (110.0, 24.0, 100.0, 10.0),
+                (110.0, 38.0, 100.0, 40.0),
+            ]
+        );
+        let mut node = node;
+        assert_eq!(
+            node.measure(Axis::Down, Some(210.0), &mut Typesetter::default()),
+            (78.0, 78.0)
+        );
     }
 
     #[test]

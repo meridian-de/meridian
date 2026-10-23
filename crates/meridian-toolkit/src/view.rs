@@ -385,6 +385,12 @@ pub(crate) struct Grid<M> {
     pub(crate) children: Vec<View<M>>,
 }
 
+pub(crate) struct Columns<M> {
+    pub(crate) count: usize,
+    pub(crate) spacing: [f32; 2],
+    pub(crate) children: Vec<View<M>>,
+}
+
 pub(crate) struct Stack<M> {
     pub(crate) shown: Key,
     pub(crate) crossfade: Option<Spring>,
@@ -412,6 +418,7 @@ pub(crate) enum Kind<M> {
     Overlay(Vec<View<M>>),
     Centred(Vec<View<M>>),
     Grid(Grid<M>),
+    Columns(Columns<M>),
     Stack(Stack<M>),
     Scroll(Axis, Box<View<M>>, Option<f32>, Option<usize>),
     LazyGrid(LazyGrid<M>),
@@ -880,6 +887,16 @@ pub fn grid<M>(children: impl IntoIterator<Item = View<M>>) -> View<M> {
     }))
 }
 
+/// `children` in `count` columns all as wide, each in turn under the
+/// shortest, so that the columns end about as low.
+pub fn columns<M>(count: usize, children: impl IntoIterator<Item = View<M>>) -> View<M> {
+    view(Kind::Columns(Columns {
+        count: count.max(1),
+        spacing: [0.0; 2],
+        children: children.into_iter().collect(),
+    }))
+}
+
 /// The one of `children` keyed `shown`.
 pub fn stack<M>(shown: impl Hash, children: impl IntoIterator<Item = View<M>>) -> View<M> {
     view(Kind::Stack(Stack {
@@ -1025,17 +1042,20 @@ impl<M> View<M> {
         match &mut self.kind {
             Kind::Boxed(boxed) => boxed.spacing = spacing,
             Kind::Grid(grid) => grid.spacing = [spacing; 2],
+            Kind::Columns(columns) => columns.spacing = [spacing; 2],
             Kind::LazyGrid(grid) => grid.spacing = [spacing; 2],
             _ => {}
         }
         self
     }
 
-    /// Room between a grid's columns, and between its rows.
+    /// Room between a grid's columns, and between its rows; or between
+    /// columns and between the views in each.
     #[must_use]
     pub fn grid_spacing(mut self, columns: f32, rows: f32) -> Self {
         match &mut self.kind {
             Kind::Grid(grid) => grid.spacing = [columns, rows],
+            Kind::Columns(shown) => shown.spacing = [columns, rows],
             Kind::LazyGrid(grid) => grid.spacing = [columns, rows],
             _ => {}
         }

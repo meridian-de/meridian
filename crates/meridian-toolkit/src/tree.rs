@@ -38,6 +38,10 @@ pub(crate) enum Shown<M> {
         spacing: [f32; 2],
         homogeneous: [bool; 2],
     },
+    Columns {
+        count: usize,
+        spacing: [f32; 2],
+    },
     Stack {
         shown: Key,
         crossfade: Option<Spring>,
@@ -96,6 +100,13 @@ impl<M> Shown<M> {
                     homogeneous: other_homogeneous,
                 },
             ) => bits(spacing) == bits(other_spacing) && homogeneous == other_homogeneous,
+            (
+                Self::Columns { count, spacing },
+                Self::Columns {
+                    count: other_count,
+                    spacing: other_spacing,
+                },
+            ) => count == other_count && bits(spacing) == bits(other_spacing),
             (Self::Icon(icon), Self::Icon(other)) => icon.size.to_bits() == other.size.to_bits(),
             (Self::Scroll(scrolled), Self::Scroll(other)) => scrolled.axis == other.axis,
             (Self::Marquee(widest), Self::Marquee(other)) => widest.to_bits() == other.to_bits(),
@@ -373,6 +384,7 @@ fn sort<M>(kind: &Kind<M>) -> u8 {
         Kind::Path(_) => 12,
         Kind::Marquee(..) => 13,
         Kind::Centred(_) => 14,
+        Kind::Columns(_) => 15,
     }
 }
 
@@ -394,6 +406,7 @@ impl<M> Node<M> {
             Shown::Path(_) => 12,
             Shown::Marquee(_) => 13,
             Shown::Centred => 14,
+            Shown::Columns { .. } => 15,
         }
     }
 
@@ -728,6 +741,13 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
                 homogeneous: grid.homogeneous,
             },
             grid.children,
+        ),
+        Kind::Columns(columns) => (
+            Shown::Columns {
+                count: columns.count,
+                spacing: columns.spacing,
+            },
+            columns.children,
         ),
         Kind::Stack(stack) => (
             Shown::Stack {
