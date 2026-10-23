@@ -14,7 +14,7 @@ use meridian_toolkit::{
     symbol,
 };
 
-use super::{Event, Page, custom::Made, parts::SYMBOL};
+use super::{Event, custom::Made, parts::SYMBOL};
 use crate::{
     bar::{Bars, Message},
     control_center::{
@@ -515,14 +515,6 @@ impl Bars {
                     id,
                 )
             }
-            "hdr" => plain_tile(
-                style,
-                (&control.icon, &control.title(), None),
-                shape,
-                self.control_on(id).unwrap_or(false),
-                id,
-            )
-            .on_placed(|placed| Message::Center(Event::OpenerPlaced(Page::Hdr, placed))),
             _ => plain_tile(
                 style,
                 (&control.icon, &control.title(), None),
@@ -680,7 +672,6 @@ pub(super) fn switch_tile(
     shape: Shape,
     switched: Message,
     opened: Message,
-    page: Page,
 ) -> View<Message> {
     let size = match shape {
         Shape::Card(size) => size,
@@ -692,8 +683,7 @@ pub(super) fn switch_tile(
                 shown.waiting,
                 Some(switched),
             )
-            .on_press(opened)
-            .on_placed(move |placed| Message::Center(Event::OpenerPlaced(page, placed)));
+            .on_press(opened);
         }
     };
     let small = size == Size::Small;
@@ -727,7 +717,6 @@ pub(super) fn switch_tile(
         ])])
         .least(0.0, TILE)
         .on_press(opened)
-        .on_placed(move |placed| Message::Center(Event::OpenerPlaced(page, placed)))
     };
     tile.radius(TILE / 2.0).control(style, true)
 }

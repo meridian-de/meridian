@@ -1344,7 +1344,7 @@ fn the_card_takes_a_page_s_height_as_the_one_shown_goes() {
 }
 
 #[test]
-fn a_page_grows_out_of_its_tile() {
+fn a_page_comes_in_where_it_rests() {
     let center = Center::start_with(&[
         ("org/gnome/desktop/interface", "enable-animations", "true"),
         ("org/meridian/appearance", "animation-speed", "0.25"),
@@ -1370,7 +1370,7 @@ fn a_page_grows_out_of_its_tile() {
     center.session.compositor().settle();
     let at_rest = left_end(&center.screenshot()).expect("the switch");
     assert!(
-        coming.iter().any(|&end| end < at_rest - 6),
+        coming.iter().all(|&end| end + 1 >= at_rest),
         "{coming:?} on the way to {at_rest}"
     );
 }

@@ -245,15 +245,12 @@ impl Bars {
         ];
         let outputs: Vec<(String, String)> = bus::cached(audio, "Outputs").unwrap_or_default();
         if outputs.len() > 1 {
-            volume_row.push(
-                slider_button(
-                    style,
-                    "audio-speakers-symbolic",
-                    gettext("Sound Output"),
-                    Event::Open(Page::Outputs),
-                )
-                .on_placed(|placed| Message::Center(Event::OpenerPlaced(Page::Outputs, placed))),
-            );
+            volume_row.push(slider_button(
+                style,
+                "audio-speakers-symbolic",
+                gettext("Sound Output"),
+                Event::Open(Page::Outputs),
+            ));
         }
         let mut rows = vec![row(volume_row).spacing(ROW_SPACING)];
         let recording: Vec<String> =
@@ -282,15 +279,12 @@ impl Bars {
             ];
             let inputs: Vec<(String, String)> = bus::cached(audio, "Inputs").unwrap_or_default();
             if inputs.len() > 1 {
-                input_row.push(
-                    slider_button(
-                        style,
-                        "audio-input-microphone-symbolic",
-                        gettext("Sound Input"),
-                        Event::Open(Page::Inputs),
-                    )
-                    .on_placed(|placed| Message::Center(Event::OpenerPlaced(Page::Inputs, placed))),
-                );
+                input_row.push(slider_button(
+                    style,
+                    "audio-input-microphone-symbolic",
+                    gettext("Sound Input"),
+                    Event::Open(Page::Inputs),
+                ));
             }
             rows.push(row(input_row).spacing(ROW_SPACING));
         }
@@ -690,7 +684,6 @@ fn slider_card(style: &Style, title: &str, rows: Vec<View<Message>>) -> View<Mes
 
 fn chooser(style: &Style, tooltip: String, page: Page) -> View<Message> {
     slider_button(style, "go-next-symbolic", tooltip, Event::Open(page))
-        .on_placed(move |placed| Message::Center(Event::OpenerPlaced(page, placed)))
 }
 
 fn slider_button(style: &Style, name: &str, tooltip: String, pressed: Event) -> View<Message> {

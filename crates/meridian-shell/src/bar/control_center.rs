@@ -72,7 +72,6 @@ const DAY_FONT: &str = "Adwaita Sans Bold 11.5";
 const INDICATOR_SPACING: f32 = 8.0;
 const BATTERY_SPACING: f32 = 4.0;
 const SIDES: f32 = 12.0;
-const PAGE_FOLDED: f32 = 0.9;
 const TURN: Spring = Spring::QUICK;
 const GLIDE: Spring = Spring::SWIFT;
 const CARD_FADE: Spring = Spring::SWIFT;
@@ -103,8 +102,6 @@ pub(super) enum Event {
     Connected(Service, gio::DBusProxy),
     Changed,
     ButtonPlaced(String, Placed),
-    OpenerPlaced(Page, Placed),
-    PagesPlaced(Placed),
     Open(Page),
     Back,
     Faded,
@@ -127,6 +124,7 @@ pub(super) enum Event {
     TakeOff(String),
     ControlPlaced(String, Placed),
     GridPlaced(Placed),
+    AddPlaced(Placed),
     ResetPlaced(Placed),
     Reset,
     Disarm,
@@ -174,12 +172,8 @@ impl Services {
 pub(super) struct Center {
     services: Services,
     page: Page,
-    leaving: Option<(Page, bool)>,
+    leaving: Option<Page>,
     faded: Option<Timer>,
-    arrival: Option<(u32, Opener)>,
-    arrivals: u32,
-    openers: HashMap<Page, Placed>,
-    pages: Option<Placed>,
     buttons: HashMap<String, Placed>,
     shooting: Option<Timer>,
     connecting: Vec<glib::JoinHandle<()>>,
@@ -233,10 +227,6 @@ impl Center {
             page: Page::Card,
             leaving: None,
             faded: None,
-            arrival: None,
-            arrivals: 0,
-            openers: HashMap::new(),
-            pages: None,
             buttons: HashMap::new(),
             shooting: None,
             connecting,
@@ -261,7 +251,6 @@ impl Center {
         self.page = Page::Card;
         self.leaving = None;
         self.faded = None;
-        self.arrival = None;
         self.held = None;
         self.shelf_page = 0;
         self.notices.fold();
@@ -466,12 +455,8 @@ impl Bars {
             Event::ButtonPlaced(output, placed) => {
                 self.center.buttons.insert(output, placed);
             }
-            Event::OpenerPlaced(page, placed) => {
-                self.center.openers.insert(page, placed);
-            }
-            Event::PagesPlaced(placed) => self.center.pages = Some(placed),
-            Event::Open(page) => self.turn_to(page, false),
-            Event::Back => self.turn_to(Page::Card, true),
+            Event::Open(page) => self.turn_to(page),
+            Event::Back => self.turn_to(Page::Card),
             Event::Faded => self.page_faded(),
             Event::Screenshot => {
                 let Some(open) = self.open.clone() else {
@@ -512,6 +497,7 @@ impl Bars {
             Event::TakeOff(id) => self.take_off(&id),
             Event::ControlPlaced(id, placed) => self.center.editing.placed(id, placed),
             Event::GridPlaced(placed) => self.center.editing.grid = Some(placed),
+            Event::AddPlaced(placed) => self.center.editing.add = Some(placed),
             Event::ResetPlaced(placed) => self.center.editing.reset = Some(placed),
             Event::Reset => self.reset_pressed(),
             Event::Disarm => self.center.editing.armed = None,
@@ -532,19 +518,12 @@ impl Bars {
         }
     }
 
-    fn turn_to(&mut self, page: Page, back: bool) {
+    fn turn_to(&mut self, page: Page) {
         let center = &mut self.center;
         if page == center.page && center.leaving.is_none() {
             return;
         }
-        // Shrinking into what opened it, about its middle.
-        if back
-            && let (Some(opener), Some(pages)) = (center.openers.get(&center.page), center.pages)
-        {
-            center.arrival = Some((center.arrivals, Opener::on(opener, &pages)));
-        }
-        let shown = center.leaving.map_or(center.page, |(leaving, _)| leaving);
-        center.leaving = Some((shown, back));
+        center.leaving = Some(center.leaving.unwrap_or(center.page));
         center.page = page;
         center.faded = Some(
             self.sender
@@ -553,17 +532,8 @@ impl Bars {
     }
 
     fn page_faded(&mut self) {
-        let center = &mut self.center;
-        let Some((_, back)) = center.leaving.take() else {
-            return;
-        };
-        center.faded = None;
-        center.arrival = None;
-        if !back
-            && let (Some(opener), Some(pages)) = (center.openers.get(&center.page), center.pages)
-        {
-            center.arrivals += 1;
-            center.arrival = Some((center.arrivals, Opener::on(opener, &pages)));
+        if self.center.leaving.take().is_some() {
+            self.center.faded = None;
         }
     }
 
@@ -694,27 +664,14 @@ impl Bars {
                 .key(page)
                 .animate(TURN)
         };
-        let shown = if let Some((leaving, back)) = center.leaving {
-            let mut going = keyed(leaving).cut_down(0.0).opacity(0.0);
-            // Cut down, it is scaled about the middle of its top.
-            if back && let Some((_, opener)) = center.arrival {
-                let (x, y) = opener.folded_from(0.0);
-                going = going.scale(PAGE_FOLDED).offset(x, y);
-            }
-            vec![keyed(center.page).opacity(0.0), going]
-        } else {
-            let coming = keyed(center.page);
-            vec![match center.arrival {
-                Some((arrival, opener)) => {
-                    let (x, y) = opener.folded_from(opener.height);
-                    coming
-                        .arrives_scaled(PAGE_FOLDED, arrival)
-                        .arrives_from(x, y, arrival)
-                }
-                None => coming,
-            }]
+        let shown = match center.leaving {
+            Some(leaving) => vec![
+                keyed(center.page).opacity(0.0),
+                keyed(leaving).cut_down(0.0).opacity(0.0),
+            ],
+            None => vec![keyed(center.page)],
         };
-        overlay(shown).on_placed(|placed| Message::Center(Event::PagesPlaced(placed)))
+        overlay(shown)
     }
 
     fn page_view(&self, style: &Style, shown: Page, on_shelf: bool) -> View<Message> {
@@ -820,73 +777,12 @@ impl Bars {
             gettext("Lock Screen"),
             Message::Center(Event::Run("lock")),
         ));
-        top.push(
-            circle(
-                style,
-                "system-shutdown-symbolic",
-                gettext("Power Off or Log Out"),
-                Message::Center(Event::Open(Page::Power)),
-            )
-            .on_placed(|placed| Message::Center(Event::OpenerPlaced(Page::Power, placed))),
-        );
+        top.push(circle(
+            style,
+            "system-shutdown-symbolic",
+            gettext("Power Off or Log Out"),
+            Message::Center(Event::Open(Page::Power)),
+        ));
         row(top).spacing(TOP_SPACING)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Opener {
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
-}
-
-impl Opener {
-    fn on(opener: &Placed, pages: &Placed) -> Self {
-        Self {
-            x: opener.x + opener.width / 2.0 - pages.x,
-            y: opener.y + opener.height / 2.0 - pages.y,
-            width: pages.width,
-            height: pages.height,
-        }
-    }
-
-    fn folded_from(self, height: f32) -> (f32, f32) {
-        let shrunk = 1.0 - PAGE_FOLDED;
-        (
-            (self.x - self.width / 2.0) * shrunk,
-            (self.y - height / 2.0) * shrunk,
-        )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use meridian_toolkit::Placed;
-
-    use super::Opener;
-
-    #[test]
-    fn a_page_comes_from_toward_the_middle_of_what_opened_it() {
-        let pages = Placed {
-            x: 0.0,
-            y: 0.0,
-            width: 360.0,
-            height: 200.0,
-        };
-        let opener = Placed {
-            x: 330.0,
-            y: 0.0,
-            width: 30.0,
-            height: 30.0,
-        };
-        let opener = Opener::on(&opener, &pages);
-        // From the middle at 180, 100 to the opener's at 345, 15, a tenth.
-        let (x, y) = opener.folded_from(200.0);
-        assert!((x - 16.5).abs() < 1e-4, "{x}");
-        assert!((y + 8.5).abs() < 1e-4, "{y}");
-        // Laid out with no height, it is scaled about its top.
-        let (_, y) = opener.folded_from(0.0);
-        assert!((y - 1.5).abs() < 1e-4, "{y}");
     }
 }

@@ -190,7 +190,7 @@ impl Bars {
                     );
                 }
             }
-            Heard::Open => self.turn_to(Page::Bluetooth, false),
+            Heard::Open => self.turn_to(Page::Bluetooth),
         }
     }
 
@@ -226,7 +226,6 @@ impl Bars {
             shape,
             heard(Heard::Switch),
             heard(Heard::Open),
-            Page::Bluetooth,
         )
     }
 

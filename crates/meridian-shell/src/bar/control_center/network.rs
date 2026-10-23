@@ -401,7 +401,7 @@ impl Bars {
                         Some((HashMap::<String, glib::Variant>::new(),).to_variant()),
                     );
                 }
-                self.turn_to(Page::Network, false);
+                self.turn_to(Page::Network);
             }
         }
     }
@@ -687,7 +687,6 @@ impl Bars {
             shape,
             heard(Heard::Switch),
             heard(Heard::Open),
-            Page::Network,
         )
     }
 

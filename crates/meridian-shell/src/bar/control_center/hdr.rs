@@ -135,7 +135,7 @@ impl Bars {
         if let [head] = hdr.capable().as_slice() {
             hdr.switch(&head.name);
         } else {
-            self.turn_to(Page::Hdr, false);
+            self.turn_to(Page::Hdr);
         }
     }
 

@@ -51,6 +51,7 @@ pub(super) struct Editing {
     pub(super) armed: Option<Timer>,
     frames: HashMap<String, Placed>,
     pub(super) grid: Option<Placed>,
+    pub(super) add: Option<Placed>,
     pub(super) reset: Option<Placed>,
 }
 
@@ -166,7 +167,7 @@ impl Bars {
         let add = filled(overlay([words(gettext("Add Controls"))]))
             .control(style, true)
             .on_press(Message::Center(Event::Open(Page::Gallery)))
-            .on_placed(|placed| Message::Center(Event::OpenerPlaced(Page::Gallery, placed)));
+            .on_placed(|placed| Message::Center(Event::AddPlaced(placed)));
         let reset = filled(overlay([words(gettext("Reset")).animate(ARMING)]));
         let reset = if armed {
             reset.destructive(style, true)
@@ -176,10 +177,7 @@ impl Bars {
         .on_press(Message::Center(Event::Reset))
         .on_placed(|placed| Message::Center(Event::ResetPlaced(placed)));
         let widths = (
-            center
-                .openers
-                .get(&Page::Gallery)
-                .map_or(0.0, |add| add.width),
+            center.editing.add.map_or(0.0, |add| add.width),
             center.editing.reset.map_or(0.0, |reset| reset.width),
         );
         // Each shrunk about its edge at the seam and moved up to it, so
@@ -380,7 +378,7 @@ impl Bars {
             layout.push((id.to_owned(), control.sizes[0]));
             self.center.keep(&layout);
         }
-        self.turn_to(Page::Card, true);
+        self.turn_to(Page::Card);
     }
 
     pub(super) fn reset_pressed(&mut self) {
