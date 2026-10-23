@@ -101,7 +101,8 @@ impl<M> Node<M> {
             Shown::Icon(icon) => (icon.size, icon.size),
             Shown::Scroll(scrolled) => {
                 let (along, grows) = (scrolled.axis, scrolled.grows);
-                self.measure_scrolled(axis, along, grows, for_size, typesetter)
+                let paged = scrolled.paged.is_some();
+                self.measure_scrolled(axis, (along, grows, paged), for_size, typesetter)
             }
             // As wide as its line up to the widest it goes, and as tall as
             // the line is at its own width.
@@ -342,8 +343,7 @@ impl<M> Node<M> {
     fn measure_scrolled(
         &mut self,
         axis: Axis,
-        along: Axis,
-        grows: Option<f32>,
+        (along, grows, paged): (Axis, Option<f32>, bool),
         for_size: Option<f32>,
         typesetter: &mut Typesetter,
     ) -> (f32, f32) {
@@ -360,7 +360,11 @@ impl<M> Node<M> {
         }
         self.children
             .iter_mut()
-            .map(|child| child.measure(axis, None, typesetter))
+            .map(|child| {
+                let count = child.children.len().max(1) as f32;
+                let length = for_size.filter(|_| paged).map(|shown| shown * count);
+                child.measure(axis, length, typesetter)
+            })
             .fold((0.0, 0.0), largest)
     }
 
@@ -1716,6 +1720,28 @@ mod tests {
         );
         assert!((node.children[0].place.height - 2.0 * height).abs() <= 1.0);
         assert!(node.children[1].place.y < 3.0 * height);
+    }
+
+    #[test]
+    fn pages_are_as_tall_as_their_text_wraps_at_their_width() {
+        let mut typesetter = Typesetter::default();
+        let mut line = Node::<()>::new(label("one"));
+        let (width, _) = line.measure(Axis::Across, None, &mut typesetter);
+        let (height, _) = line.measure(Axis::Down, None, &mut typesetter);
+        let text = "one one one";
+        let node = laid_out(
+            column([
+                crate::view::pages(Axis::Across, [label::<()>(text).wrap(), empty()]),
+                empty(),
+            ]),
+            width + 1.0,
+            200.0,
+        );
+        let tall = node.children[0].place.height;
+        assert!(
+            (tall - 3.0 * height).abs() <= 1.0,
+            "{tall} for {height} a line"
+        );
     }
 
     #[test]
