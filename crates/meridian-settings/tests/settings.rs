@@ -1171,6 +1171,13 @@ mod keyboard {
     const REPEAT_SWITCH: (i32, i32) = (815, 390);
     const OPENS_SWITCH: (i32, i32) = (840, 508);
     const NUMBER_ROW_SWITCH: (i32, i32) = (840, 563);
+    // With no input sources, in a window tall enough for the user's words:
+    // the on-screen keyboard's switches for words, 55 px apart, and the
+    // first word's button to take it out.
+    const WORDS_HEIGHT: i32 = 1400;
+    const GLIDE_SWITCH: (i32, i32) = (840, 567);
+    const SWITCH_STEP: i32 = 55;
+    const FORGET_FIRST_WORD: (i32, i32) = (846, 882);
 
     fn settings() -> Settings {
         let settings = Settings::start(Session::builder().size(1600, 900).setting(
@@ -1216,6 +1223,32 @@ mod keyboard {
         let settings = settings();
         settings.click(NUMBER_ROW_SWITCH.0, NUMBER_ROW_SWITCH.1);
         settings.wait_value("org.meridian.keyboard", "number-row", "true");
+    }
+
+    fn words_settings() -> Settings {
+        Settings::start(Session::builder().size(1600, WORDS_HEIGHT).setting(
+            "org/meridian/keyboard",
+            "words",
+            "['Meridian', 'teh']",
+        ))
+        .tall(WORDS_HEIGHT)
+        .at(Page::Keyboard)
+    }
+
+    #[test]
+    fn the_on_screen_keyboard_s_glides_and_words_turned_off() {
+        let settings = words_settings();
+        for (index, key) in (0..).zip(["glide", "glide-trail", "completions", "autocorrect"]) {
+            settings.click(GLIDE_SWITCH.0, GLIDE_SWITCH.1 + index * SWITCH_STEP);
+            settings.wait_value("org.meridian.keyboard", key, "false");
+        }
+    }
+
+    #[test]
+    fn one_of_the_user_s_words_taken_out() {
+        let settings = words_settings();
+        settings.click(FORGET_FIRST_WORD.0, FORGET_FIRST_WORD.1);
+        settings.wait_value("org.meridian.keyboard", "words", "['teh']");
     }
 
     #[test]

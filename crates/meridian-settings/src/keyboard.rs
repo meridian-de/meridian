@@ -1,5 +1,6 @@
 //! Keyboard layouts, in the order the session goes through them, key
-//! repeat, and the on-screen keyboard's row of digits.
+//! repeat, and the on-screen keyboard: its row of digits, its glides,
+//! words offered and corrected, and the words the user kept on it.
 
 use std::{
     collections::HashMap,
@@ -42,6 +43,8 @@ pub enum Message {
     Search(String),
     Add(String),
     Close,
+    /// One of the user's words taken out.
+    Forget(String),
 }
 
 struct Keyboard {
@@ -237,6 +240,15 @@ impl Page for Keyboard {
                 self.adding = None;
             }
             Message::Close => self.adding = None,
+            Message::Forget(word) => {
+                if let Some(settings) = &self.on_screen {
+                    let words: Vec<String> = own_words(settings)
+                        .into_iter()
+                        .filter(|kept| kept != word)
+                        .collect();
+                    write(settings, "words", &words.to_variant());
+                }
+            }
         }
     }
 
@@ -269,10 +281,43 @@ impl Page for Keyboard {
                      letters types them",
                 ),
             ));
+            on_screen.extend([
+                switch(
+                    style,
+                    keyboard,
+                    "glide",
+                    gettext("Glide Typing"),
+                    gettext("A finger moving across the letters types a word"),
+                ),
+                switch(
+                    style,
+                    keyboard,
+                    "glide-trail",
+                    gettext("Glide Trail"),
+                    gettext("A line follows the gliding finger"),
+                ),
+                switch(
+                    style,
+                    keyboard,
+                    "completions",
+                    gettext("Word Suggestions"),
+                    gettext("Words a typed one may become, over the keys"),
+                ),
+                switch(
+                    style,
+                    keyboard,
+                    "autocorrect",
+                    gettext("Autocorrect"),
+                    gettext("Space corrects a mistyped word, Backspace puts it back"),
+                ),
+            ]);
         }
         if !on_screen.is_empty() {
             groups
                 .push(group(style, gettext("On-Screen Keyboard"), "", on_screen).key("on-screen"));
+        }
+        if let Some(keyboard) = &self.on_screen {
+            groups.extend(own_words_group(style, keyboard));
         }
         preferences_page(groups)
     }
@@ -325,6 +370,48 @@ impl Page for Keyboard {
             content,
         ))
     }
+}
+
+fn own_words_group(style: &Style, keyboard: &gio::Settings) -> Option<View<Shown>> {
+    let words = own_words(keyboard);
+    if words.is_empty() {
+        return None;
+    }
+    let rows = words.into_iter().map(|word| {
+        action_row(
+            style,
+            word.clone(),
+            "",
+            [],
+            [row_button(
+                "list-remove-symbolic",
+                &gettext("Remove"),
+                Shown::Keyboard(Message::Forget(word.clone())),
+            )],
+            None,
+        )
+        .key(word)
+    });
+    Some(
+        group(
+            style,
+            gettext("Your Words"),
+            gettext(
+                "Held on the words over the on-screen keys to keep them. They are glided, \
+                 suggested and left uncorrected in every language.",
+            ),
+            rows,
+        )
+        .key("words"),
+    )
+}
+
+fn own_words(keyboard: &gio::Settings) -> Vec<String> {
+    keyboard
+        .strv("words")
+        .iter()
+        .map(ToString::to_string)
+        .collect()
 }
 
 fn milliseconds(
