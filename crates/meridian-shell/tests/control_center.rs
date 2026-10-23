@@ -4568,6 +4568,10 @@ fn an_app_s_box_on_the_shelf_clears_only_its_own() {
     center.click(CLEAR_FIRST_BOX);
     chat.wait_heard(DISMISSED);
     assert!(hears_nothing(&mail), "another app's dismissed");
+    // The other app's box takes its place.
+    center.session.compositor().settle();
+    center.click(CLEAR_FIRST_BOX);
+    mail.wait_heard(DISMISSED);
 }
 
 #[test]

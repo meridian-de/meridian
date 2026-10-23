@@ -182,7 +182,7 @@ impl Bars {
         let notices = &self.center.notices;
         let row_heard: Rc<dyn Fn(notice::Heard) -> Message> = Rc::new(|row| heard(Heard::Row(row)));
         let mut rows = Vec::new();
-        for (app, group) in &groups {
+        for (app, group) in groups.iter() {
             let expanded = notices.expanded.contains(app);
             let shown = if expanded { group.len() } else { 1 };
             rows.extend(group[..shown].iter().map(|notice| {

@@ -10,7 +10,7 @@
 //! may show, over org.meridian.Notifications.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, RefCell, RefMut},
     collections::HashSet,
     fs,
     ops::Range,
@@ -135,6 +135,9 @@ pub struct Notice {
     pub reply: Option<(String, String)>,
 }
 
+/// Notices by app, as a list shows them.
+pub type Listed = Rc<[(String, Rc<[Notice]>)]>;
+
 /// How long a notification's banner stays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stay {
@@ -246,6 +249,7 @@ pub struct Notifications {
     writing: Cell<bool>,
     stale: Cell<bool>,
     notifications: RefCell<Vec<Notification>>,
+    listed: RefCell<Option<Listed>>,
     followers: RefCell<Vec<Box<dyn Fn()>>>,
     banner_followers: BannerFollowers,
 }
@@ -263,6 +267,7 @@ impl Notifications {
             writing: Cell::new(false),
             stale: Cell::new(false),
             notifications: RefCell::default(),
+            listed: RefCell::default(),
             followers: RefCell::default(),
             banner_followers: RefCell::default(),
         });
@@ -409,11 +414,20 @@ impl Notifications {
 
     /// The notifications as a list shows them, by app, the app with the
     /// newest first, each app's newest first.
-    pub fn notices(&self) -> Vec<(String, Vec<Notice>)> {
-        by_app(&self.notifications.borrow())
-            .into_iter()
-            .map(|(app, group)| (app, group.iter().map(Notice::of).collect()))
-            .collect()
+    pub fn notices(&self) -> Listed {
+        let mut listed = self.listed.borrow_mut();
+        let listed = listed.get_or_insert_with(|| {
+            by_app(&self.notifications.borrow())
+                .into_iter()
+                .map(|(app, group)| (app, group.iter().map(Notice::of).collect()))
+                .collect()
+        });
+        Rc::clone(listed)
+    }
+
+    fn notifications_mut(&self) -> RefMut<'_, Vec<Notification>> {
+        self.listed.take();
+        self.notifications.borrow_mut()
     }
 
     /// Dismisses the notification `id` from the list.
@@ -450,8 +464,7 @@ impl Notifications {
         if replacing {
             self.tell(Banner::Went(replaces));
             if let Some(kept) = self
-                .notifications
-                .borrow_mut()
+                .notifications_mut()
                 .iter_mut()
                 .find(|kept| kept.id == replaces)
             {
@@ -460,7 +473,7 @@ impl Notifications {
             }
         } else {
             self.last_id.set(notification.id);
-            self.notifications.borrow_mut().push(notification.clone());
+            self.notifications_mut().push(notification.clone());
         }
     }
 
@@ -642,7 +655,7 @@ impl Notifications {
                 .max()
                 .unwrap_or(0),
         );
-        self.notifications.replace(restored);
+        *self.notifications_mut() = restored;
         self.changed();
     }
 
@@ -656,7 +669,7 @@ impl Notifications {
 
     fn close(self: &Rc<Self>, id: u32, reason: Reason) {
         let removed = {
-            let mut notifications = self.notifications.borrow_mut();
+            let mut notifications = self.notifications_mut();
             let before = notifications.len();
             notifications.retain(|notification| {
                 let gone = notification.id == id;
@@ -691,12 +704,11 @@ impl Notifications {
     }
 
     fn clear_where(self: &Rc<Self>, cleared: impl Fn(&Notification) -> bool) {
-        let (gone, kept): (Vec<Notification>, Vec<Notification>) = self
-            .notifications
-            .take()
-            .into_iter()
-            .partition(|notification| cleared(notification));
-        self.notifications.replace(kept);
+        let (gone, kept): (Vec<Notification>, Vec<Notification>) =
+            std::mem::take(&mut *self.notifications_mut())
+                .into_iter()
+                .partition(|notification| cleared(notification));
+        *self.notifications_mut() = kept;
         let ids: Vec<u32> = gone
             .iter()
             .map(|notification| {
