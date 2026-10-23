@@ -42,6 +42,7 @@ use super::{
 use crate::{
     apps,
     control_center::{bus, osd::Osd},
+    kept_settings::KeptSettings,
     motion,
 };
 
@@ -142,11 +143,11 @@ pub(super) enum Event {
 }
 
 struct Settings {
-    sound: Option<gio::Settings>,
-    displays: Option<gio::Settings>,
-    layout: Option<gio::Settings>,
-    behaviour: Option<gio::Settings>,
-    appearance: Option<gio::Settings>,
+    sound: Option<KeptSettings>,
+    displays: Option<KeptSettings>,
+    layout: Option<KeptSettings>,
+    behaviour: Option<KeptSettings>,
+    appearance: Option<KeptSettings>,
 }
 
 #[derive(Default)]
@@ -202,11 +203,13 @@ impl Center {
     pub(super) fn new(sender: &Sender<Message>, display: &meridian_toolkit::Display) -> Self {
         let connecting = connect(sender);
         let settings = Settings {
-            sound: motion::settings_if_installed("org.meridian.sound"),
-            displays: motion::settings_if_installed("org.meridian.displays"),
-            layout: motion::settings_if_installed("org.meridian.control-center"),
-            behaviour: motion::settings_if_installed("org.meridian.behaviour"),
-            appearance: motion::appearance(),
+            sound: motion::settings_if_installed("org.meridian.sound").map(KeptSettings::new),
+            displays: motion::settings_if_installed("org.meridian.displays").map(KeptSettings::new),
+            layout: motion::settings_if_installed("org.meridian.control-center")
+                .map(KeptSettings::new),
+            behaviour: motion::settings_if_installed("org.meridian.behaviour")
+                .map(KeptSettings::new),
+            appearance: motion::appearance().map(KeptSettings::new),
         };
         let followed = [
             &settings.sound,
@@ -222,7 +225,7 @@ impl Center {
             let handler = followed.connect_changed(None, move |_, _| {
                 sender.send(Message::Center(Event::Changed));
             });
-            (followed.clone(), handler)
+            (gio::Settings::clone(followed), handler)
         })
         .collect();
         Self {
@@ -270,7 +273,7 @@ impl Center {
             .settings
             .layout
             .as_ref()
-            .filter(|layout| motion::has_key(layout, "style"))
+            .filter(|layout| layout.has_key("style"))
             .map(|layout| layout.string("style"));
         match style.as_deref() {
             Some("shelf") => true,
@@ -431,7 +434,7 @@ impl Bars {
         let level = |key: &str, fallback: u32| {
             self.behaviour
                 .as_ref()
-                .filter(|behaviour| motion::has_key(behaviour, key))
+                .filter(|behaviour| behaviour.has_key(key))
                 .map_or(fallback, |behaviour| behaviour.uint(key))
         };
         let tint = Tint::of(
@@ -596,8 +599,7 @@ impl Bars {
         let written = self.clock_flag("show-battery-percentage", false);
         let inside = written
             && self.settings.as_ref().is_some_and(|panel| {
-                motion::has_key(panel, PERCENTAGE_PLACE)
-                    && panel.string(PERCENTAGE_PLACE) == "inside"
+                panel.has_key(PERCENTAGE_PLACE) && panel.string(PERCENTAGE_PLACE) == "inside"
             });
         if let Some((level, charge)) = self.charge(inside) {
             let mut shown = vec![battery(style, &charge, ICON).align(Align::Center, Align::Center)];

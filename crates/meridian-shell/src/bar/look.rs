@@ -3,7 +3,6 @@
 //! clear of the edge, as a bar floating whole, or hung from the edge with
 //! its ends flaring into it; and the room it keeps from windows.
 
-use gio::prelude::*;
 use meridian_applets::{Lane, Placement};
 use meridian_toolkit::{
     Align, Anchor, BoxShadow, KeyboardInteractivity, Layer, LayerOptions, Output, Paint, Segment,
@@ -81,7 +80,7 @@ impl Bars {
         let height = self
             .settings
             .as_ref()
-            .filter(|settings| crate::motion::has_key(settings, "height"))
+            .filter(|settings| settings.has_key("height"))
             .map_or(HEIGHTS.0, |settings| {
                 settings.int("height").clamp(HEIGHTS.0, HEIGHTS.1)
             });
@@ -98,7 +97,7 @@ impl Bars {
         let percent = self
             .settings
             .as_ref()
-            .filter(|settings| crate::motion::has_key(settings, "width"))
+            .filter(|settings| settings.has_key("width"))
             .map_or(100, |settings| settings.int("width").clamp(30, 100));
         let gap = room::outer_gap();
         #[expect(clippy::cast_precision_loss, reason = "widths on a display")]

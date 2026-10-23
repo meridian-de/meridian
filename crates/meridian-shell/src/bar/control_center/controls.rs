@@ -21,6 +21,7 @@ use crate::{
         bus,
         layout::{self, COLUMNS, Size},
     },
+    kept_settings::KeptSettings,
 };
 
 const DEFAULT_LAYOUT: &[(&str, Size)] = &[
@@ -291,7 +292,7 @@ impl Switched {
 }
 
 impl Bars {
-    fn switch_settings(&self, switched: Switched) -> Option<(&gio::Settings, &'static str)> {
+    fn switch_settings(&self, switched: Switched) -> Option<(&KeptSettings, &'static str)> {
         let (settings, key) = match switched {
             Switched::Displays(key) => (self.center.settings.displays.as_ref(), key),
             Switched::Appearance(key) => (self.center.settings.appearance.as_ref(), key),
@@ -299,7 +300,7 @@ impl Bars {
             Switched::Behaviour(key) => (self.center.settings.behaviour.as_ref(), key),
         };
         settings
-            .filter(|settings| crate::motion::has_key(settings, key))
+            .filter(|settings| settings.has_key(key))
             .map(|settings| (settings, key))
     }
 

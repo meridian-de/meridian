@@ -121,8 +121,7 @@ impl Bars {
             .displays
             .as_ref()
             .is_some_and(|settings| {
-                crate::motion::has_key(settings, "same-brightness")
-                    && settings.boolean("same-brightness")
+                settings.has_key("same-brightness") && settings.boolean("same-brightness")
             })
     }
 

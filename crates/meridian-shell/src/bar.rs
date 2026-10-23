@@ -34,7 +34,9 @@ use self::{
     tray::Tray,
 };
 use crate::{
-    Shell, apps, monitor, motion, now_playing,
+    Shell, apps,
+    kept_settings::KeptSettings,
+    monitor, motion, now_playing,
     program::{self, Enabled},
     question::{Answer, Question, Typed},
     room, session, system_monitor,
@@ -276,10 +278,10 @@ struct Bars {
     sender: Sender<Message>,
     shell: Rc<Shell>,
     application: gio::Application,
-    settings: Option<gio::Settings>,
-    interface: Option<gio::Settings>,
-    notifications: Option<gio::Settings>,
-    behaviour: Option<gio::Settings>,
+    settings: Option<KeptSettings>,
+    interface: Option<KeptSettings>,
+    notifications: Option<KeptSettings>,
+    behaviour: Option<KeptSettings>,
     enabled: Option<Rc<Enabled>>,
     outputs: Vec<Output>,
     placed: HashMap<String, Vec<Placement>>,
@@ -318,10 +320,13 @@ impl Bars {
             sender,
             shell: Rc::clone(shell),
             application: application.clone(),
-            settings: motion::settings_if_installed(meridian_applets::PANEL_SCHEMA),
-            interface: motion::settings_if_installed("org.gnome.desktop.interface"),
-            notifications: motion::settings_if_installed("org.gnome.desktop.notifications"),
-            behaviour: room::behaviour(),
+            settings: motion::settings_if_installed(meridian_applets::PANEL_SCHEMA)
+                .map(KeptSettings::new),
+            interface: motion::settings_if_installed("org.gnome.desktop.interface")
+                .map(KeptSettings::new),
+            notifications: motion::settings_if_installed("org.gnome.desktop.notifications")
+                .map(KeptSettings::new),
+            behaviour: room::behaviour().map(KeptSettings::new),
             enabled: None,
             outputs: shell.display.outputs(),
             placed: HashMap::new(),
@@ -348,7 +353,7 @@ impl Bars {
     fn string(&self, key: &str, fallback: &str) -> String {
         self.settings
             .as_ref()
-            .filter(|settings| motion::has_key(settings, key))
+            .filter(|settings| settings.has_key(key))
             .map_or_else(
                 || fallback.to_owned(),
                 |settings| settings.string(key).into(),
@@ -358,7 +363,7 @@ impl Bars {
     fn flag(&self, key: &str, fallback: bool) -> bool {
         self.settings
             .as_ref()
-            .filter(|settings| motion::has_key(settings, key))
+            .filter(|settings| settings.has_key(key))
             .map_or(fallback, |settings| settings.boolean(key))
     }
 
@@ -433,7 +438,7 @@ impl Bars {
                 .iter()
                 .filter(move |instance| meridian_applets::kind(instance) == kind)
         };
-        let settings = self.settings.as_ref();
+        let settings = self.settings.as_deref();
         self.monitors = of("system-monitor")
             .map(|instance| {
                 (
@@ -527,7 +532,7 @@ impl Bars {
     fn clock_flag(&self, key: &str, fallback: bool) -> bool {
         self.interface
             .as_ref()
-            .filter(|interface| motion::has_key(interface, key))
+            .filter(|interface| interface.has_key(key))
             .map_or(fallback, |interface| interface.boolean(key))
     }
 

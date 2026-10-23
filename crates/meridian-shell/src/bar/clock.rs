@@ -8,8 +8,7 @@ use super::Bars;
 impl Bars {
     fn clock_format(&self) -> String {
         let twelve_hour = self.interface.as_ref().is_some_and(|interface| {
-            crate::motion::has_key(interface, "clock-format")
-                && interface.enum_("clock-format") == 1
+            interface.has_key("clock-format") && interface.enum_("clock-format") == 1
         });
         let mut format = String::new();
         if self.clock_flag("clock-show-weekday", false) {

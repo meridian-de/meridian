@@ -196,7 +196,7 @@ impl Bars {
 
     fn twelve_hour(&self) -> bool {
         self.interface.as_ref().is_some_and(|interface| {
-            has_key(interface, "clock-format") && interface.enum_("clock-format") == 1
+            interface.has_key("clock-format") && interface.enum_("clock-format") == 1
         })
     }
 

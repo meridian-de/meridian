@@ -17,6 +17,7 @@ mod emoji_picker;
 mod graph;
 mod gtk_loupe;
 mod gtk_theme;
+mod kept_settings;
 mod low_battery;
 mod monitor;
 mod motion;
