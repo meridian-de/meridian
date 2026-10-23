@@ -133,7 +133,10 @@ impl Bars {
         let placed: &[Placement] = self.placed.get(&output.name).map_or(&[], Vec::as_slice);
         let lanes = Lane::ALL.map(|lane| {
             let applets = self.applets(style, look, output, lane, placed);
-            (!applets.is_empty()).then(|| row(applets).align(Align::Start, Align::Center))
+            // Solid, a press on an applet never reaches the bar under it.
+            (!applets.is_empty()).then(|| {
+                row(applets.into_iter().map(View::solid)).align(Align::Start, Align::Center)
+            })
         });
         let bar = self.body(style, look, output, lanes);
         let root = if look.casts() {
@@ -158,6 +161,14 @@ impl Bars {
     ) -> View<Message> {
         let [start, center, end] = lanes;
         let window = style.dialog;
+        // A press or a tap beside the applets opens the Control Center.
+        let name = output.name.clone();
+        let beside = move || {
+            let (pressed, secondary) = (name.clone(), name.clone());
+            empty()
+                .on_press(Message::Beside(pressed))
+                .on_secondary_press(move |_, _| Message::Beside(secondary.clone()))
+        };
         let laid = |islands: Option<&dyn Fn(View<Message>) -> View<Message>>| {
             let place = |lane: Option<View<Message>>, across: Align| {
                 lane.map_or_else(empty, |lane| {
@@ -168,11 +179,14 @@ impl Bars {
                     lane.align(across, Align::Center)
                 })
             };
-            centred_row(
-                place(start, Align::Start),
-                place(center, Align::Center),
-                place(end, Align::End),
-            )
+            overlay([
+                beside(),
+                centred_row(
+                    place(start, Align::Start),
+                    place(center, Align::Center),
+                    place(end, Align::End),
+                ),
+            ])
         };
         let side = self.side(look, output);
         let height = self.height();

@@ -537,15 +537,20 @@ impl Bars {
         }
     }
 
-    pub(super) fn open_center(&mut self) {
-        let placed = self.outputs.iter().find_map(|output| {
-            self.placed.get(&output.name)?.iter().find_map(|placement| {
-                (placement.kind() == "control-center").then(|| Spot {
-                    output: output.name.clone(),
-                    instance: placement.instance.clone(),
+    pub(super) fn open_center(&mut self, output: Option<&str>) {
+        let on = |name: &str| output.is_none_or(|output| output == name);
+        let placed = self
+            .outputs
+            .iter()
+            .filter(|shown| on(&shown.name))
+            .find_map(|output| {
+                self.placed.get(&output.name)?.iter().find_map(|placement| {
+                    (placement.kind() == "control-center").then(|| Spot {
+                        output: output.name.clone(),
+                        instance: placement.instance.clone(),
+                    })
                 })
-            })
-        });
+            });
         if let Some(spot) = placed
             && self.open.as_ref() != Some(&spot)
         {

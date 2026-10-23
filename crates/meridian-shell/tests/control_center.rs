@@ -1344,6 +1344,25 @@ fn the_card_takes_a_page_s_height_as_the_one_shown_goes() {
 }
 
 #[test]
+fn a_press_on_the_bar_beside_its_applets_opens_the_card() {
+    let center = Center::start();
+    let compositor = center.session.compositor();
+    compositor.fake(meridian_testing::Fake::Touchscreen(true));
+    let beside = (300, 16);
+    let presses: [&dyn Fn(); 3] = [
+        &|| compositor.click(beside.0, beside.1),
+        &|| compositor.right_click(beside.0, beside.1),
+        &|| compositor.tap_touch(beside.0, beside.1),
+    ];
+    for press in presses {
+        press();
+        wait_until("the card to open", || center.menu_shown());
+        center.key("Escape");
+        wait_until("the card to close", || !center.menu_shown());
+    }
+}
+
+#[test]
 fn a_page_comes_in_where_it_rests() {
     let center = Center::start_with(&[
         ("org/gnome/desktop/interface", "enable-animations", "true"),

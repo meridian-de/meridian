@@ -254,6 +254,7 @@ enum Message {
     Pressed(String, String),
     Middle(String, String),
     Secondary(String, String),
+    Beside(String),
     Wheel(String, f32),
     Rested(String, String),
     MenuClosed,
@@ -643,7 +644,7 @@ impl Bars {
     /// first, then run again confirmed.
     fn run_action(&mut self, name: &str, confirmed: bool) {
         match (name, confirmed) {
-            ("control-center", _) => self.open_center(),
+            ("control-center", _) => self.open_center(None),
             ("new-window", _) => self.new_window(),
             ("quit-app", _) => self.quit_app(),
             ("settings", _) => apps::open_settings(),
@@ -768,6 +769,7 @@ impl Component for Bars {
                 dots::step_on(&self.shell.wayland, Some(&output), by);
             }
             Message::Rested(output, name) => dots::go_to(&self.shell.wayland, &output, &name),
+            Message::Beside(output) => self.open_center(Some(&output)),
             Message::MenuClosed => self.menu_closed(),
             Message::Chose(choice) => self.chose(choice),
             Message::Turn(months) => self.turn(months),
