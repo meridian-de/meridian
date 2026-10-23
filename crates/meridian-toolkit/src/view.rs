@@ -1191,6 +1191,15 @@ impl<M> View<M> {
         self
     }
 
+    /// Takes no more than `height` down, its margins aside, unless what is
+    /// in it cannot take less: what is in it is laid out in that, a scroll
+    /// view in it scrolling instead of growing past it.
+    #[must_use]
+    pub fn most_down(mut self, height: f32) -> Self {
+        self.layout.most[1] = Some(height);
+        self
+    }
+
     /// Takes no more than `height` down in what it is in, its margins
     /// aside, whatever is in it: that is laid out as though it took all it
     /// would, past its end, where a view it is in that clips cuts it off;

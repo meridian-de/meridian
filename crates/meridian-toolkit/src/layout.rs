@@ -1171,6 +1171,25 @@ mod tests {
     }
 
     #[test]
+    fn a_scroll_view_in_a_view_held_to_a_height_scrolls_in_what_is_left() {
+        let list = scroll(Axis::Down, empty::<()>().least(0.0, 500.0)).grows_to(f32::INFINITY);
+        let view = column([empty().least(0.0, 100.0), list]).most_down(300.0);
+        let mut node = laid_out(
+            overlay([view.align(Align::Fill, Align::Start)]),
+            200.0,
+            800.0,
+        );
+        let mut typesetter = Typesetter::default();
+        assert_eq!(
+            node.measure(Axis::Down, Some(200.0), &mut typesetter).1,
+            300.0
+        );
+        let held = &node.children[0];
+        assert_eq!(held.place.height, 300.0);
+        assert_eq!(places(held)[1], (0.0, 100.0, 200.0, 200.0));
+    }
+
+    #[test]
     fn a_clamp_eases_toward_its_most_and_stays_in_the_middle() {
         let page = |width| {
             let node = laid_out(
