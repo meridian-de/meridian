@@ -86,6 +86,30 @@ pub fn player(session: &Session, name: &str, song: &Song) -> Service {
     if let Some(length) = song.length {
         metadata.insert("mpris:length", length.to_variant());
     }
+    let status = if song.playing { "Playing" } else { "Paused" };
+    let can = (true, song.length.is_some());
+    on_bus(session, name, (status, song.position), &metadata, can)
+}
+
+/// A player with nothing to play, as a browser keeps on the bus while it
+/// is open: stopped, its metadata empty, able to do nothing.
+pub fn idle_player(session: &Session, name: &str) -> Service {
+    on_bus(
+        session,
+        name,
+        ("Stopped", 0),
+        &HashMap::new(),
+        (false, false),
+    )
+}
+
+fn on_bus(
+    session: &Session,
+    name: &str,
+    (status, position): (&str, i64),
+    metadata: &HashMap<&str, glib::Variant>,
+    (can, can_seek): (bool, bool),
+) -> Service {
     Service::builder(&format!("org.mpris.MediaPlayer2.{}", name.to_lowercase()))
         .object_with_properties(
             PLAYER_PATH,
@@ -101,17 +125,14 @@ pub fn player(session: &Session, name: &str, song: &Song) -> Service {
             PLAYER_PATH,
             PLAYER_XML,
             &[
-                (
-                    "PlaybackStatus",
-                    if song.playing { "Playing" } else { "Paused" }.to_variant(),
-                ),
+                ("PlaybackStatus", status.to_variant()),
                 ("Metadata", metadata.to_variant()),
-                ("Position", song.position.to_variant()),
-                ("CanPlay", true.to_variant()),
-                ("CanPause", true.to_variant()),
-                ("CanSeek", song.length.is_some().to_variant()),
-                ("CanGoNext", true.to_variant()),
-                ("CanGoPrevious", true.to_variant()),
+                ("Position", position.to_variant()),
+                ("CanPlay", can.to_variant()),
+                ("CanPause", can.to_variant()),
+                ("CanSeek", can_seek.to_variant()),
+                ("CanGoNext", can.to_variant()),
+                ("CanGoPrevious", can.to_variant()),
             ],
             |_, _| Ok(None),
         )

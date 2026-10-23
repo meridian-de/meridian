@@ -2585,6 +2585,65 @@ fn now_playing_shows_what_plays_and_its_card() {
     });
 }
 
+fn now_playing_bar() -> (Panel, impl Fn(&Panel) -> bool) {
+    let panel = Panel::start_with(&[(
+        "org/meridian/panel",
+        "layouts",
+        "{'': [('end', 'now-playing')]}",
+    )]);
+    let width = panel.session.compositor().outputs()[0].width;
+    let lit = move |panel: &Panel| {
+        let image = panel.screenshot();
+        (width - 300..width).any(|x| Panel::lit(&image, x, 16))
+    };
+    (panel, lit)
+}
+
+fn between_tracks(player: &meridian_testing::Service) {
+    let properties = player.properties_of(
+        meridian_testing::PLAYER_PATH,
+        "org.mpris.MediaPlayer2.Player",
+    );
+    properties.set("PlaybackStatus", "Stopped".to_variant());
+    properties.set(
+        "Metadata",
+        HashMap::<String, glib::Variant>::new().to_variant(),
+    );
+}
+
+fn quit(player: &meridian_testing::Service) {
+    player
+        .connection()
+        .close_sync(gio::Cancellable::NONE)
+        .expect("the player gone");
+}
+
+#[test]
+fn now_playing_leaves_out_a_player_that_never_had_a_track() {
+    let (panel, lit) = now_playing_bar();
+    let _browser = meridian_testing::idle_player(&panel.session, "Browser");
+    let other = meridian_testing::player(&panel.session, "Tester", &Song::new());
+    wait_until("the pill", || lit(&panel));
+    quit(&other);
+    wait_until("the pill gone with the player", || !lit(&panel));
+}
+
+#[test]
+fn now_playing_keeps_a_player_s_last_track_until_another_plays() {
+    let (panel, lit) = now_playing_bar();
+    let browser = meridian_testing::player(&panel.session, "Browser", &Song::new());
+    wait_until("the pill", || lit(&panel));
+    between_tracks(&browser);
+    for _ in 0..10 {
+        panel.session.compositor().settle();
+        assert!(lit(&panel), "the pill gone between tracks");
+    }
+    let other = meridian_testing::player(&panel.session, "Tester", &Song::new());
+    wait_until("the other player shown", || lit(&panel));
+    quit(&other);
+    wait_until("the pill gone with the one that played", || !lit(&panel));
+}
+
 #[test]
 fn now_playing_s_card_keeps_its_size() {
     let panel = Panel::start_with(&[(

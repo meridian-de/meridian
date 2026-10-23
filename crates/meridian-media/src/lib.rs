@@ -53,11 +53,33 @@ struct Player {
     player: gio::DBusProxy,
     application: gio::DBusProxy,
     last_played: i64,
+    kept: Option<glib::VariantDict>,
 }
 
 impl Player {
     fn playing(&self) -> bool {
         playing(&self.player)
+    }
+
+    fn named(&self) -> Option<glib::VariantDict> {
+        cached::<glib::VariantDict>(&self.player, "Metadata").filter(|metadata| {
+            metadata
+                .lookup::<String>("xesam:title")
+                .ok()
+                .flatten()
+                .is_some_and(|title| !title.is_empty())
+        })
+    }
+
+    fn has_track(&self) -> bool {
+        let status = cached::<String>(&self.player, "PlaybackStatus");
+        matches!(status.as_deref(), Some("Playing" | "Paused"))
+            || self.named().is_some()
+            || self.kept.is_some()
+    }
+
+    fn metadata(&self) -> Option<glib::VariantDict> {
+        self.named().or_else(|| self.kept.clone())
     }
 }
 
@@ -134,6 +156,7 @@ impl Players {
         let shown = self.front(&players).map(|player| player.name.clone());
         let mut listed: Vec<Listed> = players
             .iter()
+            .filter(|player| player.has_track())
             .map(|player| Listed {
                 player: player.name.clone(),
                 identity: cached(&player.application, "Identity")
@@ -156,7 +179,7 @@ impl Players {
     pub fn shown(&self) -> Option<Playing> {
         let players = self.players.borrow();
         let player = self.front(&players)?;
-        let metadata: Option<glib::VariantDict> = cached(&player.player, "Metadata");
+        let metadata = player.metadata();
         let text = |key: &str| {
             metadata
                 .as_ref()
@@ -312,14 +335,11 @@ impl Players {
 
     fn front<'a>(&self, players: &'a [Player]) -> Option<&'a Player> {
         let chosen = self.chosen.borrow();
-        players
-            .iter()
+        let with_tracks = players.iter().filter(|player| player.has_track());
+        with_tracks
+            .clone()
             .find(|player| chosen.as_ref() == Some(&player.name))
-            .or_else(|| {
-                players
-                    .iter()
-                    .max_by_key(|player| (player.playing(), player.last_played))
-            })
+            .or_else(|| with_tracks.max_by_key(|player| (player.playing(), player.last_played)))
     }
 
     async fn find(weak: Weak<Self>) {
@@ -423,12 +443,7 @@ impl Players {
             });
             player.connect_local("g-properties-changed", false, move |_| {
                 if let Some(players) = changed.upgrade() {
-                    let now = glib::monotonic_time();
-                    for player in players.players.borrow_mut().iter_mut() {
-                        if player.playing() {
-                            player.last_played = now;
-                        }
-                    }
+                    players.keep_tracks();
                     players.changed();
                 }
                 None
@@ -443,9 +458,33 @@ impl Players {
                 player,
                 application,
                 last_played,
+                kept: None,
             });
+            players.keep_tracks();
             players.changed();
         });
+    }
+
+    fn keep_tracks(&self) {
+        let now = glib::monotonic_time();
+        let mut players = self.players.borrow_mut();
+        let playing: Vec<bool> = players.iter().map(Player::playing).collect();
+        for (at, player) in players.iter_mut().enumerate() {
+            if playing[at] {
+                player.last_played = now;
+            }
+            match player.named() {
+                Some(named) => player.kept = Some(named),
+                None if playing
+                    .iter()
+                    .enumerate()
+                    .any(|(other, &plays)| other != at && plays) =>
+                {
+                    player.kept = None;
+                }
+                None => {}
+            }
+        }
     }
 
     fn remove(&self, name: &str) {
