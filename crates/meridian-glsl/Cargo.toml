@@ -8,5 +8,8 @@ description = "Shaders compiled to SPIR-V at build time, and the GLES ones carri
 repository.workspace = true
 publish = false
 
+[dependencies]
+thiserror.workspace = true
+
 [lints]
 workspace = true

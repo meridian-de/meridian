@@ -103,6 +103,32 @@ pub struct Uniform {
     pub length: Option<u32>,
 }
 
+/// Why a shader was not built.
+#[derive(Debug, thiserror::Error)]
+pub enum ShaderError {
+    #[error("writing {path}: {source}")]
+    Write {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("running {program} for {what}: {source}")]
+    Run {
+        program: String,
+        what: String,
+        #[source]
+        source: std::io::Error,
+    },
+    /// The tool's own messages, as it printed them.
+    #[error("{what}:\n{said}")]
+    Refused { what: String, said: String },
+    #[error("{path} preprocessed is not UTF-8")]
+    NotText { path: PathBuf },
+    /// A declaration [`translate`] does not carry over, with its line.
+    #[error("{what}: {line}")]
+    NotCarried { what: &'static str, line: String },
+}
+
 /// A GLES shader as Vulkan takes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Translated {
@@ -112,25 +138,36 @@ pub struct Translated {
     pub size: u32,
 }
 
-fn run(command: &mut Command, what: &str) -> Result<Vec<u8>, String> {
-    let output = command
-        .output()
-        .map_err(|error| format!("running {command:?} for {what}: {error}"))?;
+fn run(command: &mut Command, what: &str) -> Result<Vec<u8>, ShaderError> {
+    let output = command.output().map_err(|source| ShaderError::Run {
+        program: command.get_program().to_string_lossy().into_owned(),
+        what: what.to_owned(),
+        source,
+    })?;
     if output.status.success() {
         Ok(output.stdout)
     } else {
-        Err(format!(
-            "{what}:\n{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        ))
+        Err(ShaderError::Refused {
+            what: what.to_owned(),
+            said: format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            ),
+        })
     }
 }
 
-fn written(source: &str, stage: Stage, name: &str, dir: &Path) -> Result<PathBuf, String> {
-    fs::create_dir_all(dir).map_err(|error| format!("making {}: {error}", dir.display()))?;
+fn written(source: &str, stage: Stage, name: &str, dir: &Path) -> Result<PathBuf, ShaderError> {
+    fs::create_dir_all(dir).map_err(|source| ShaderError::Write {
+        path: dir.to_owned(),
+        source,
+    })?;
     let path = dir.join(format!("{name}.{}", stage.extension()));
-    fs::write(&path, source).map_err(|error| format!("writing {}: {error}", path.display()))?;
+    fs::write(&path, source).map_err(|source| ShaderError::Write {
+        path: path.clone(),
+        source,
+    })?;
     Ok(path)
 }
 
@@ -140,7 +177,7 @@ fn written(source: &str, stage: Stage, name: &str, dir: &Path) -> Result<PathBuf
 /// # Errors
 /// The compiler's or the validator's messages, when either refuses it, or
 /// when either is not installed.
-pub fn compile(source: &str, stage: Stage, name: &str, dir: &Path) -> Result<PathBuf, String> {
+pub fn compile(source: &str, stage: Stage, name: &str, dir: &Path) -> Result<PathBuf, ShaderError> {
     let path = written(source, stage, name, dir)?;
     let binary = path.with_extension(format!("{}.spv", stage.extension()));
     run(
@@ -164,13 +201,18 @@ pub fn compile(source: &str, stage: Stage, name: &str, dir: &Path) -> Result<Pat
 ///
 /// # Errors
 /// The preprocessor's messages.
-pub fn preprocess(source: &str, stage: Stage, name: &str, dir: &Path) -> Result<String, String> {
+pub fn preprocess(
+    source: &str,
+    stage: Stage,
+    name: &str,
+    dir: &Path,
+) -> Result<String, ShaderError> {
     let path = written(source, stage, name, dir)?;
     let output = run(
         Command::new("glslangValidator").arg("-E").arg(&path),
         &format!("preprocessing {}", path.display()),
     )?;
-    String::from_utf8(output).map_err(|error| format!("{}: {error}", path.display()))
+    String::from_utf8(output).map_err(|_| ShaderError::NotText { path })
 }
 
 fn renamed(line: &str, rename: impl Fn(&str) -> Option<&'static str>) -> String {
@@ -203,7 +245,11 @@ fn renamed(line: &str, rename: impl Fn(&str) -> Option<&'static str>) -> String 
 /// When the shader declares something this does not carry over: an array
 /// of anything but vec4, several on one line, a uniform of another type,
 /// an extension.
-pub fn translate(preprocessed: &str) -> Result<Translated, String> {
+pub fn translate(preprocessed: &str) -> Result<Translated, ShaderError> {
+    let refused = |what, line: &str| ShaderError::NotCarried {
+        what,
+        line: line.to_owned(),
+    };
     let mut uniforms = Vec::new();
     let mut offset = 0u32;
     let mut body = String::new();
@@ -226,20 +272,21 @@ pub fn translate(preprocessed: &str) -> Result<Translated, String> {
                 continue;
             }
             ["uniform", ty, declared] if line.trim().ends_with(';') => {
-                let ty = Ty::parse(ty).ok_or_else(|| format!("a uniform of type {ty}: {line}"))?;
+                let ty = Ty::parse(ty)
+                    .ok_or_else(|| refused("a uniform of a type not carried over", line))?;
                 let (name, length) = match declared.split_once('[') {
                     Some((name, rest)) => {
                         let length = rest
                             .strip_suffix(']')
                             .and_then(|length| length.parse::<u32>().ok())
                             .filter(|&length| length > 0 && ty == Ty::Vec4)
-                            .ok_or_else(|| format!("an array this does not carry over: {line}"))?;
+                            .ok_or_else(|| refused("an array this does not carry over", line))?;
                         (name, Some(length))
                     }
                     None => (*declared, None),
                 };
                 if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-                    return Err(format!("a uniform this does not carry over: {line}"));
+                    return Err(refused("a uniform this does not carry over", line));
                 }
                 let (align, size) = ty.std140();
                 offset = offset.next_multiple_of(align);
@@ -252,9 +299,9 @@ pub fn translate(preprocessed: &str) -> Result<Translated, String> {
                 offset += size * length.unwrap_or(1);
                 continue;
             }
-            ["uniform", ..] => return Err(format!("a uniform this does not carry over: {line}")),
+            ["uniform", ..] => return Err(refused("a uniform this does not carry over", line)),
             [directive, ..] if directive.starts_with("#extension") => {
-                return Err(format!("an extension: {line}"));
+                return Err(refused("an extension", line));
             }
             _ => {}
         }
