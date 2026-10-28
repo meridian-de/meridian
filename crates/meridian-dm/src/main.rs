@@ -182,7 +182,8 @@ fn manage() -> Result<(), ManageError> {
         }
         let began = Instant::now();
         let mut login_screen = start_login_screen(&program, &command, &socket)?;
-        let Some(stream) = reached(&listener, &mut login_screen).map_err(ManageError::Unheard)?
+        let Some(stream) =
+            reached(&listener, greeter.uid, &mut login_screen).map_err(ManageError::Unheard)?
         else {
             miss(&mut missed, &running, "the login screen does not come up")?;
             continue;
@@ -446,11 +447,22 @@ fn start_login_screen(
     Ok(session)
 }
 
-fn reached(listener: &UnixListener, login_screen: &mut Session) -> io::Result<Option<UnixStream>> {
+fn reached(
+    listener: &UnixListener,
+    greeter: u32,
+    login_screen: &mut Session,
+) -> io::Result<Option<UnixStream>> {
     listener.set_nonblocking(true)?;
     loop {
         match listener.accept() {
             Ok((stream, _)) => {
+                // The socket's mode lets only that account in, and what is
+                // said on it is taken as the login screen's.
+                let peer = rustix::net::sockopt::socket_peercred(&stream)?.uid.as_raw();
+                if peer != greeter {
+                    tracing::warn!("a connection from uid {peer} to the login screen's refused");
+                    continue;
+                }
                 stream.set_nonblocking(false)?;
                 return Ok(Some(stream));
             }
