@@ -519,7 +519,12 @@ fn decode_wav(file: &Path) -> Result<Clip, Box<dyn std::error::Error>> {
             .take(most)
             .collect::<Result<Vec<_>, _>>()?,
         hound::SampleFormat::Int => {
-            let full = (1_i64 << (spec.bits_per_sample - 1)) as f32;
+            // The header's own word, which may say anything.
+            let bits = spec.bits_per_sample;
+            if !(1..=32).contains(&bits) {
+                return Err(format!("{bits} bits a sample").into());
+            }
+            let full = (1_i64 << (bits - 1)) as f32;
             reader
                 .samples::<i32>()
                 .take(most)
@@ -692,5 +697,40 @@ mod tests {
                 samples: vec![0.5, -0.5, 0.25, 0.0],
             })
         );
+    }
+    #[test]
+    fn a_wav_claiming_more_bits_than_its_samples_hold_is_refused() {
+        let folders = Folders::new();
+        let file = folders.base("wide.wav");
+        // An extensible fmt chunk: one channel, 8000 Hz, 32 bits in the
+        // container, 4096 of them said to be valid, integer samples.
+        let mut fmt = Vec::new();
+        fmt.extend(0xFFFE_u16.to_le_bytes());
+        fmt.extend(1_u16.to_le_bytes());
+        fmt.extend(8000_u32.to_le_bytes());
+        fmt.extend(32_000_u32.to_le_bytes());
+        fmt.extend(4_u16.to_le_bytes());
+        fmt.extend(32_u16.to_le_bytes());
+        fmt.extend(22_u16.to_le_bytes());
+        fmt.extend(4096_u16.to_le_bytes());
+        fmt.extend(4_u32.to_le_bytes());
+        fmt.extend([
+            1, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71,
+        ]);
+        let data = [0_u8; 8];
+        let mut wav = b"RIFF".to_vec();
+        wav.extend(
+            u32::try_from(4 + 8 + fmt.len() + 8 + data.len())
+                .unwrap()
+                .to_le_bytes(),
+        );
+        wav.extend(b"WAVEfmt ");
+        wav.extend(u32::try_from(fmt.len()).unwrap().to_le_bytes());
+        wav.extend(&fmt);
+        wav.extend(b"data");
+        wav.extend(u32::try_from(data.len()).unwrap().to_le_bytes());
+        wav.extend(data);
+        std::fs::write(&file, wav).expect("a file");
+        assert_eq!(decode(&file), None);
     }
 }
