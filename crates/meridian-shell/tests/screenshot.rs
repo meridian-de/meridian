@@ -288,8 +288,11 @@ fn the_screen_is_saved_whole() {
     shots.session.compositor().click(x, y);
     shots.session.compositor().tap("Return");
     let screen = shots.session.compositor().outputs()[0].clone();
-    let (width, height, _) = picture(&shots.saved());
+    let saved = shots.saved();
+    let (width, height, _) = picture(&saved);
     assert_eq!((width, height), (screen.width, screen.height));
+    let mode = fs::metadata(&saved).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600, "the shot is open to others");
 }
 
 #[test]

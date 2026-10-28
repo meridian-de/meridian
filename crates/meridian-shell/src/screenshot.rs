@@ -15,6 +15,8 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     future::Future,
+    io::Write,
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -703,9 +705,16 @@ async fn write_aside(png: Arc<[u8]>, folder: &Path) -> Result<Written, ShotError
     let part = part_in(folder, "screenshot").await?;
     let shown = part.display().to_string();
     let (written, path) = (png.to_vec(), part.clone());
-    gio::spawn_blocking(move || std::fs::write(path, &written))
-        .await
-        .map_err(|_| ShotError::Lost(shown.clone()))?
-        .map_err(|source| ShotError::Unsaved { shown, source })?;
+    gio::spawn_blocking(move || {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)?
+            .write_all(&written)
+    })
+    .await
+    .map_err(|_| ShotError::Lost(shown.clone()))?
+    .map_err(|source| ShotError::Unsaved { shown, source })?;
     Ok(Written { png, part })
 }
