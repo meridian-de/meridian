@@ -500,7 +500,7 @@ impl Ssh {
         let question = stream
             .set_nonblocking(false)
             .and_then(|()| stream.set_read_timeout(Some(Duration::from_secs(2))))
-            .map_err(|error| error.to_string())
+            .map_err(askpass::QuestionError::Read)
             .and_then(|()| askpass::read_question(&mut stream));
         let question = match question {
             Ok(question) => question,
@@ -634,7 +634,9 @@ fn export_keys(
                             bus.emit_signal(None, KEYRING_PATH, KEYRING, "SshKeysChanged", None);
                         invocation.return_value(None);
                     }
-                    Err(error) => invocation.return_error(gio::DBusError::Failed, &error),
+                    Err(error) => {
+                        invocation.return_error(gio::DBusError::Failed, &error.to_string());
+                    }
                 }
                 return;
             }
@@ -719,27 +721,36 @@ fn keep_passphrase(daemon: &Rc<Daemon>, key: &Key, passphrase: &[u8]) {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+enum LockKeyError {
+    #[error("LockSshKey takes the key's path")]
+    NoPath,
+    #[error("no key at {0}")]
+    NoKey(String),
+    #[error(transparent)]
+    Agent(#[from] io::Error),
+    #[error("the agent did not answer for {0}")]
+    NoAnswer(String),
+}
+
 /// Has the agent at `agent` let go of the key at `path` in `keys`, so that
 /// it is asked for again on its next use.
-fn lock_key(keys: &Path, agent: &Path, path: Option<&str>) -> Result<(), String> {
-    let path = path.ok_or_else(|| "LockSshKey takes the key's path".to_owned())?;
+fn lock_key(keys: &Path, agent: &Path, path: Option<&str>) -> Result<(), LockKeyError> {
+    let path = path.ok_or(LockKeyError::NoPath)?;
     let key = self::keys(keys)
         .into_iter()
         .find(|key| key.path.as_os_str() == path)
-        .ok_or_else(|| format!("no key at {path}"))?;
+        .ok_or_else(|| LockKeyError::NoKey(path.to_owned()))?;
     let Ok(mut stream) = UnixStream::connect(agent) else {
         // No agent, nothing unlocked.
         return Ok(());
     };
-    stream
-        .set_read_timeout(Some(Duration::from_secs(2)))
-        .map_err(|error| error.to_string())?;
-    let answer = exchange(&mut stream, &agent::remove_identity(&key.identity.blob))
-        .map_err(|error| error.to_string())?;
+    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let answer = exchange(&mut stream, &agent::remove_identity(&key.identity.blob))?;
     // A key the agent does not hold is locked already.
     match answer.first() {
         Some(&agent::SUCCESS | &agent::FAILURE) => Ok(()),
-        _ => Err(format!("the agent did not answer for {path}")),
+        _ => Err(LockKeyError::NoAnswer(path.to_owned())),
     }
 }
 

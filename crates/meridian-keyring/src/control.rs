@@ -133,7 +133,7 @@ fn take(mut stream: UnixStream, daemon: &Rc<Daemon>, reading: &Arc<AtomicUsize>)
                 .set_nonblocking(false)
                 .and_then(|()| stream.set_read_timeout(Some(Duration::from_secs(2))))
                 .and_then(|()| stream.set_write_timeout(Some(Duration::from_secs(2))))
-                .map_err(|error| error.to_string())
+                .map_err(RequestError::Read)
                 .and_then(|()| read_request(&mut stream));
             counted.fetch_sub(1, Ordering::SeqCst);
             let _ = read.send((request, stream));
@@ -181,27 +181,34 @@ fn runs_as(pid: rustix::process::Pid, uid: u32) -> bool {
     })
 }
 
-pub fn read_request(stream: &mut impl Read) -> Result<Request, String> {
+/// Why a control request was not read.
+#[derive(Debug, thiserror::Error)]
+pub enum RequestError {
+    #[error(transparent)]
+    Read(#[from] io::Error),
+    #[error("not a control request")]
+    NotOne,
+    #[error("a password of {0} bytes")]
+    TooLong(usize),
+    #[error("no operation {0}")]
+    Operation(u8),
+}
+
+pub fn read_request(stream: &mut impl Read) -> Result<Request, RequestError> {
     let mut head = [0; 5];
-    stream
-        .read_exact(&mut head)
-        .map_err(|error| error.to_string())?;
+    stream.read_exact(&mut head)?;
     if &head[..4] != MAGIC {
-        return Err("not a control request".to_owned());
+        return Err(RequestError::NotOne);
     }
-    let mut field = || -> Result<Locked, String> {
+    let mut field = || -> Result<Locked, RequestError> {
         let mut length = [0; 4];
-        stream
-            .read_exact(&mut length)
-            .map_err(|error| error.to_string())?;
+        stream.read_exact(&mut length)?;
         let length = u32::from_le_bytes(length) as usize;
         if length > MAX_PASSWORD {
-            return Err(format!("a password of {length} bytes"));
+            return Err(RequestError::TooLong(length));
         }
         let mut bytes = Locked::new(length);
-        stream
-            .read_exact(&mut bytes)
-            .map_err(|error| error.to_string())?;
+        stream.read_exact(&mut bytes)?;
         Ok(bytes)
     };
     match head[4] {
@@ -212,7 +219,7 @@ pub fn read_request(stream: &mut impl Read) -> Result<Request, String> {
             new: field()?,
         }),
         START => Ok(Request::Start),
-        other => Err(format!("no operation {other}")),
+        other => Err(RequestError::Operation(other)),
     }
 }
 

@@ -81,27 +81,32 @@ pub struct Question {
     pub kind: String,
 }
 
-pub fn read_question(stream: &mut impl Read) -> Result<Question, String> {
+/// Why an askpass request was not read.
+#[derive(Debug, thiserror::Error)]
+pub enum QuestionError {
+    #[error(transparent)]
+    Read(#[from] io::Error),
+    #[error("not an askpass request")]
+    NotOne,
+    #[error("an askpass prompt of {0} bytes")]
+    TooLong(usize),
+}
+
+pub fn read_question(stream: &mut impl Read) -> Result<Question, QuestionError> {
     let mut magic = [0; 4];
-    stream
-        .read_exact(&mut magic)
-        .map_err(|error| error.to_string())?;
+    stream.read_exact(&mut magic)?;
     if &magic != MAGIC {
-        return Err("not an askpass request".to_owned());
+        return Err(QuestionError::NotOne);
     }
     let mut field = || {
         let mut length = [0; 4];
-        stream
-            .read_exact(&mut length)
-            .map_err(|error| error.to_string())?;
+        stream.read_exact(&mut length)?;
         let length = u32::from_le_bytes(length) as usize;
         if length > MAX_PROMPT {
-            return Err(format!("an askpass prompt of {length} bytes"));
+            return Err(QuestionError::TooLong(length));
         }
         let mut bytes = vec![0; length];
-        stream
-            .read_exact(&mut bytes)
-            .map_err(|error| error.to_string())?;
+        stream.read_exact(&mut bytes)?;
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     };
     Ok(Question {

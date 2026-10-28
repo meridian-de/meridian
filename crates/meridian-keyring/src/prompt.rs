@@ -14,7 +14,7 @@ use meridian_i18n::{gettext, gettext_f};
 use crate::{
     keyring::{self, KeyringError},
     prompter::{Prompter, Reply, Stopper, Text},
-    service::{self, DEFAULT_ALIAS, Daemon, LOGIN_ID, PROMPT},
+    service::{self, ChangeError, DEFAULT_ALIAS, Daemon, LOGIN_ID, PROMPT},
     unlocking::LOGIN_LABEL,
 };
 
@@ -159,7 +159,10 @@ async fn unlock(
                 Reply::Other if previous => {
                     warning = match start_over(daemon).await {
                         Ok(()) => break,
-                        Err(error) => error,
+                        Err(ChangeError::NoLoginPassword) => {
+                            gettext("There is no login password to start over with.")
+                        }
+                        Err(error) => error.to_string(),
                     };
                     continue;
                 }
@@ -228,9 +231,9 @@ fn unlock_text(label: &str, login: bool, previous: bool, warning: String) -> Tex
     }
 }
 
-async fn start_over(daemon: &Rc<Daemon>) -> Result<(), String> {
+async fn start_over(daemon: &Rc<Daemon>) -> Result<(), ChangeError> {
     let Some(password) = daemon.login_password.take() else {
-        return Err(gettext("There is no login password to start over with."));
+        return Err(ChangeError::NoLoginPassword);
     };
     let removed = {
         let mut keyrings = daemon.keyrings.borrow_mut();
@@ -243,7 +246,7 @@ async fn start_over(daemon: &Rc<Daemon>) -> Result<(), String> {
             Err(error) => {
                 daemon.keyrings.borrow_mut().extend(removed);
                 daemon.login_password.replace(Some(password));
-                return Err(error.to_string());
+                return Err(ChangeError::SetAside(error));
             }
         }
     }
@@ -316,7 +319,7 @@ async fn create(
                 }
                 return Some(service::object_path(&service::collection_path(&id)).to_variant());
             }
-            Err(error) => warning = error,
+            Err(error) => warning = error.to_string(),
         }
     }
 }
@@ -381,7 +384,7 @@ async fn change_password(
         }
         match daemon.rewrap(id, password).await {
             Ok(()) => return Some("".to_variant()),
-            Err(error) => warning = error,
+            Err(error) => warning = error.to_string(),
         }
     }
 }

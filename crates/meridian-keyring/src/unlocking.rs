@@ -8,7 +8,7 @@ use crate::{
     crypto::Kdf,
     format,
     keyring::{self, Keyring, KeyringError},
-    service::{DEFAULT_ALIAS, Daemon, LOGIN_ID},
+    service::{ChangeError, DEFAULT_ALIAS, Daemon, LOGIN_ID},
     sys::Locked,
 };
 
@@ -176,38 +176,33 @@ impl Daemon {
         id: String,
         label: String,
         password: Locked,
-    ) -> Result<(), String> {
+    ) -> Result<(), ChangeError> {
         let path = self.store.path(&id);
         let keyring = gio::spawn_blocking(move || Keyring::create(id, path, label, &password))
             .await
-            .map_err(|_| "the key derivation did not finish".to_owned())?
-            .map_err(|error| error.to_string())?;
-        self.store
-            .save(&keyring)
-            .map_err(|error| format!("cannot save it: {error}"))?;
+            .map_err(|_| ChangeError::Derivation)??;
+        self.store.save(&keyring).map_err(ChangeError::Save)?;
         self.add_keyring(keyring);
         Ok(())
     }
 
     /// Wraps unlocked keyring `id`'s master key under `password` and saves
     /// it.
-    pub async fn rewrap(self: &Rc<Self>, id: &str, password: Locked) -> Result<(), String> {
+    pub async fn rewrap(self: &Rc<Self>, id: &str, password: Locked) -> Result<(), ChangeError> {
         let master = self
             .with_keyring(id, |keyring| {
                 keyring.master().map(|master| Locked::from_slice(master))
             })
             .flatten()
-            .ok_or_else(|| format!("the keyring {id} is locked"))?;
+            .ok_or_else(|| ChangeError::Locked(id.to_owned()))?;
         let (salt, wrapped) =
             gio::spawn_blocking(move || format::wrap(&master, &password, Kdf::DEFAULT))
                 .await
-                .map_err(|_| "the key derivation did not finish".to_owned())?
-                .map_err(|error| error.to_string())?;
+                .map_err(|_| ChangeError::Derivation)??;
         self.with_keyring_mut(id, |keyring| {
             keyring.set_wrapping(Kdf::DEFAULT, salt, wrapped)
         })
-        .ok_or_else(|| format!("the keyring {id} is gone"))?
-        .map_err(|error| error.to_string())?;
+        .ok_or_else(|| ChangeError::Gone(id.to_owned()))??;
         self.save(id)
     }
 

@@ -128,6 +128,31 @@ const INTROSPECTION: &str = r#"<node>
 </interface>
 </node>"#;
 
+/// Why a keyring or an alias was not made, changed or saved.
+#[derive(Debug, thiserror::Error)]
+pub enum ChangeError {
+    #[error("the session alias cannot be changed")]
+    SessionAlias,
+    #[error("cannot save the aliases: {0}")]
+    Aliases(#[source] std::io::Error),
+    #[error("the keyring could not be saved: {0}")]
+    Save(#[source] std::io::Error),
+    #[error("cannot put the old keyring aside: {0}")]
+    SetAside(#[source] std::io::Error),
+    #[error("the key derivation did not finish")]
+    Derivation,
+    #[error("the keyring {0} is locked")]
+    Locked(String),
+    #[error("the keyring {0} is gone")]
+    Gone(String),
+    #[error("there is no login password to start over with")]
+    NoLoginPassword,
+    #[error(transparent)]
+    Keyring(#[from] KeyringError),
+    #[error(transparent)]
+    Format(#[from] crate::format::FormatError),
+}
+
 /// An object a path names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
@@ -307,9 +332,9 @@ impl Daemon {
             .filter(|id| self.has_keyring(id))
     }
 
-    pub fn set_alias(self: &Rc<Self>, name: &str, id: Option<&str>) -> Result<(), String> {
+    pub fn set_alias(self: &Rc<Self>, name: &str, id: Option<&str>) -> Result<(), ChangeError> {
         if name == SESSION_ID {
-            return Err("the session alias cannot be changed".to_owned());
+            return Err(ChangeError::SessionAlias);
         }
         {
             let mut aliases = self.aliases.borrow_mut();
@@ -319,7 +344,7 @@ impl Daemon {
             }
             self.store
                 .save_aliases(&aliases)
-                .map_err(|error| format!("cannot save the aliases: {error}"))?;
+                .map_err(ChangeError::Aliases)?;
         }
         // An alias's object stands for the collection it names: put up anew.
         if let Some(registration) = self.exported.borrow_mut().remove(&alias_path(name)) {
@@ -382,14 +407,14 @@ impl Daemon {
     }
 
     /// Saves a keyring after a change, saying so when it fails.
-    pub fn save(&self, id: &str) -> Result<(), String> {
+    pub fn save(&self, id: &str) -> Result<(), ChangeError> {
         let keyrings = self.keyrings.borrow();
         let Some(keyring) = keyrings.iter().find(|keyring| keyring.id() == id) else {
             return Ok(());
         };
         self.store.save(keyring).map_err(|error| {
             tracing::warn!("cannot save the keyring {id}: {error}");
-            format!("the keyring could not be saved: {error}")
+            ChangeError::Save(error)
         })
     }
 
@@ -643,7 +668,7 @@ impl Daemon {
             },
         };
         self.set_alias(name, id.as_deref())
-            .map_err(|message| Refusal::new(FAILED, message))?;
+            .map_err(|error| Refusal::new(FAILED, error.to_string()))?;
         Ok(None)
     }
 
@@ -695,7 +720,7 @@ impl Daemon {
             // only needed the alias back.
             if alias == DEFAULT_ALIAS && self.has_keyring(LOGIN_ID) {
                 self.set_alias(DEFAULT_ALIAS, Some(LOGIN_ID))
-                    .map_err(|message| Refusal::new(FAILED, message))?;
+                    .map_err(|error| Refusal::new(FAILED, error.to_string()))?;
                 return Ok(Some(
                     (object_path(&collection_path(LOGIN_ID)), object_path("/")).to_variant(),
                 ));
@@ -894,7 +919,7 @@ impl Daemon {
             .ok_or_else(|| no_such_object(&collection_path(id)))?
             .map_err(|error| keyring_refusal(&error))?;
         self.save(id)
-            .map_err(|message| Refusal::new(FAILED, message))?;
+            .map_err(|error| Refusal::new(FAILED, error.to_string()))?;
         let path = item_path(id, number);
         self.sync_objects();
         for collection in self.collection_paths(id) {
@@ -929,7 +954,7 @@ impl Daemon {
                     .ok_or_else(|| no_such_object(path))?
                     .map_err(|error| keyring_refusal(&error))?;
                 self.save(&id)
-                    .map_err(|message| Refusal::new(FAILED, message))?;
+                    .map_err(|error| Refusal::new(FAILED, error.to_string()))?;
                 self.sync_objects();
                 for collection in self.collection_paths(&id) {
                     self.emit(
@@ -995,7 +1020,7 @@ impl Daemon {
             .ok_or_else(|| no_such_object(&item_path(id, number)))?
             .map_err(|error| keyring_refusal(&error))?;
         self.save(id)
-            .map_err(|message| Refusal::new(FAILED, message))?;
+            .map_err(|error| Refusal::new(FAILED, error.to_string()))?;
         let path = item_path(id, number);
         for collection in self.collection_paths(id) {
             self.emit(
