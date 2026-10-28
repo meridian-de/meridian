@@ -2498,6 +2498,7 @@ dependencies = [
  "libpam-sys",
  "meridian-malloc",
  "meridian-motion",
+ "rustix 1.1.5",
  "serde",
  "serde_json",
  "tempfile",

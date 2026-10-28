@@ -95,6 +95,15 @@ enum ShowError {
 fn main() -> ExitCode {
     meridian_malloc::share_arenas();
     log();
+    // A password passes through each of mdm's modes. Not dumpable keeps it
+    // out of a core and away from tracing, and goes back to dumpable for
+    // what mdm executes; a core limit of none would be inherited by every
+    // session started from here.
+    if let Err(error) =
+        rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)
+    {
+        tracing::warn!("the process can be traced and dumped: {error}");
+    }
     let arguments: Vec<String> = env::args().skip(1).collect();
     if arguments
         .first()
