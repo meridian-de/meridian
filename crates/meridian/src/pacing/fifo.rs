@@ -11,8 +11,8 @@ use wayland_server::{
 
 use crate::{
     compositor::{
-        Barrier, Cacheable, SurfaceData, add_blocker, add_pre_commit_hook, is_sync_subsurface,
-        with_states,
+        Barrier, Cacheable, SurfaceData, add_blocker, add_destruction_hook, add_pre_commit_hook,
+        is_sync_subsurface, with_states,
     },
     dispatch::{Binds, Requests},
     extension::attach,
@@ -124,7 +124,7 @@ impl Binds<WpFifoManagerV1> for Manager {
 impl Requests<WpFifoManagerV1> for Manager {
     fn request(
         &self,
-        _state: &mut State,
+        state: &mut State,
         _client: &Client,
         resource: &WpFifoManagerV1,
         request: wp_fifo_manager_v1::Request,
@@ -147,6 +147,8 @@ impl Requests<WpFifoManagerV1> for Manager {
         });
         if first {
             add_pre_commit_hook(&surface, hold);
+            state.fifo_surfaces += 1;
+            add_destruction_hook(&surface, |state, _| state.fifo_surfaces -= 1);
         }
     }
 }

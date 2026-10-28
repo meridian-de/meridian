@@ -37,6 +37,9 @@ pub(crate) struct Timed {
 
 impl State {
     pub(crate) fn release_due_updates(&mut self, taking: &[Output]) -> bool {
+        if self.fifo_surfaces == 0 {
+            return false;
+        }
         let mut released: Vec<Client> = Vec::new();
         let mut signalled_on = Vec::new();
         for (root, output) in self.client_roots() {

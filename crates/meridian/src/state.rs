@@ -105,6 +105,7 @@ pub struct State {
     next_frame: Option<Instant>,
     pub(crate) hidden_told: Instant,
     pub(crate) timed: Vec<crate::pacing::Timed>,
+    pub(crate) fifo_surfaces: usize,
     early_frame: bool,
     pub backend: Backend,
     pub shell: Shell,
@@ -677,6 +678,7 @@ impl State {
             next_frame: Some(Instant::now()),
             hidden_told: Instant::now(),
             timed: Vec::new(),
+            fifo_surfaces: 0,
             early_frame: false,
             shell: Shell {
                 screen_time: ScreenTime::load(config.screen_time.clone()),
