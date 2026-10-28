@@ -40,6 +40,8 @@ const PERSON_AVATAR: f32 = 48.0;
 fn main() -> glib::ExitCode {
     meridian_malloc::share_arenas();
     log();
+    // The password typed is held here on its way to mdm.
+    meridian_keyring::sys::harden();
     meridian_i18n::init();
     let application = gio::Application::builder()
         .application_id("org.meridian.Greeter")
