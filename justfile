@@ -78,6 +78,11 @@ check:
 test:
     cargo test --workspace --locked
 
+# The tests inside the crates, no compositor started. With MERIDIAN_TESTS_WITHOUT_GPU=1
+# on a machine without a GPU they draw in software, leaving out what only a GPU does.
+unit-test:
+    cargo test --workspace --lib --bins --locked
+
 # Advisories, licenses and sources of the dependencies.
 deny:
     cargo deny check

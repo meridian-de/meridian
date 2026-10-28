@@ -18,8 +18,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The tests run a headless compositor on a GPU render node, which hosted runners do not
-  # have; they run where the change is made.
   check:
     name: Check${{ matrix.fedora != '44' && format(' on Fedora {0}', matrix.fedora) || '' }}
     runs-on: ubuntu-latest
@@ -42,6 +40,30 @@ jobs:
           persist-credentials: false
       - name: Lint
         run: just check
+
+  # Hosted runners have no GPU: the tests inside the crates draw on lavapipe, and those
+  # that start a compositor run on a machine with one.
+  unit-test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:44
+    steps:
+      - name: Install the build dependencies and lavapipe
+        run: >
+          dnf install -y --setopt=install_weak_deps=False
+          git-core rust cargo just clang-devel glib2-devel
+          libinput-devel libseat-devel libdrm-devel mesa-libgbm-devel libdisplay-info-devel
+          pipewire-devel pam-devel systemd-devel wayland-devel libxkbcommon-devel
+          cmake fontconfig-devel glslang lcms2-devel libseccomp-devel spirv-tools
+          mesa-vulkan-drivers vulkan-loader vulkan-validation-layers gsettings-desktop-schemas
+          google-noto-color-emoji-fonts glycin-loaders
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test
+        env:
+          MERIDIAN_TESTS_WITHOUT_GPU: "1"
+        run: just unit-test
 
   msrv:
     name: Minimum Rust version

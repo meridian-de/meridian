@@ -5,9 +5,10 @@ security problems do not, see [SECURITY.md](SECURITY.md).
 
 Before a change goes in:
 
-- `just check` and `just test` pass. CI runs `just check` and `cargo deny check` on
-  Fedora for every push and pull request; the tests need a GPU, so they run on the
-  machine the change was made on.
+- `just check` and `just test` pass. CI runs `just check`, `just unit-test` and
+  `cargo deny check` on Fedora for every push and pull request. Its machines have no
+  GPU, so the tests that start a compositor run on the machine the change was made
+  on.
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/):
   `fix:`, `feat:`, `perf:`, `docs:` and so on, scoped by the program they touch
   (`feat(dock): …`), with a subject that says what changed for someone using the
@@ -47,6 +48,7 @@ Before a change goes in:
     just run                 # the compositor's debug build, in a window of this session
     just check               # fmt, clippy -D warnings, schemas, desktop entry, catalogues
     just test                # every crate's tests
+    just unit-test           # the tests inside the crates, as CI runs them
     just deny                # advisories, licences and sources of the dependencies
 
 ## Before changing the tricky parts
@@ -54,7 +56,10 @@ Before a change goes in:
 The tests run a headless compositor on the GPU's render node, with private session and
 system buses and settings, and start the programs under test in it. They need a GPU
 and its render node, and stop every client they start; a test that leaves one running
-keeps its video memory until it is killed.
+keeps its video memory until it is killed. The tests inside the crates
+(`just unit-test`) fail without a render node too, unless `MERIDIAN_TESTS_WITHOUT_GPU=1`
+says the machine has none: then they draw on lavapipe, Mesa's software Vulkan, and
+those of dmabufs, display buffers and explicit sync return early.
 
 Unsafe code is denied across the workspace. The modules and functions that need it
 (PAM in mdm and the lock screen, the VT and DDC/CI ioctls, GPU and PipeWire buffers,
