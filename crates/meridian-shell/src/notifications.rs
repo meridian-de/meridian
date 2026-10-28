@@ -1219,6 +1219,7 @@ fn png_of(image: &glib::Variant) -> Option<glib::Bytes> {
     {
         return None;
     }
+    let (width, height, packed) = shrunk(width, height, stride, usize::from(channels), &pixels);
     let mut png = Vec::new();
     let mut encoder = png::Encoder::new(&mut png, width, height);
     encoder.set_color(if alpha {
@@ -1228,15 +1229,54 @@ fn png_of(image: &glib::Variant) -> Option<glib::Bytes> {
     });
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder.write_header().ok()?;
-    let packed: Vec<u8> = pixels
-        .chunks(stride)
-        .take(rows)
-        .flat_map(|line| &line[..row])
-        .copied()
-        .collect();
     writer.write_image_data(&packed).ok()?;
     writer.finish().ok()?;
     Some(glib::Bytes::from_owned(png))
+}
+
+/// The longest side a notification's picture is kept at. It is shown no
+/// more than 32 pixels across, and this keeps it sharp at any display's
+/// scale; larger images are scaled down before encoding.
+const MOST_PICTURE_SIDE: u32 = 256;
+
+fn shrunk(
+    width: u32,
+    height: u32,
+    stride: usize,
+    channels: usize,
+    pixels: &[u8],
+) -> (u32, u32, Vec<u8>) {
+    let factor = width.max(height).div_ceil(MOST_PICTURE_SIDE).max(1);
+    let (kept_width, kept_height) = (width.div_ceil(factor), height.div_ceil(factor));
+    let pixel = |x: u32, y: u32| {
+        let at = y as usize * stride + x as usize * channels;
+        &pixels[at..at + channels]
+    };
+    let mut packed = Vec::with_capacity(kept_width as usize * kept_height as usize * channels);
+    for y in 0..kept_height {
+        for x in 0..kept_width {
+            let (mut colour, mut weight, mut count) = ([0_u64; 3], 0_u64, 0_u64);
+            for under_y in y * factor..((y + 1) * factor).min(height) {
+                for under_x in x * factor..((x + 1) * factor).min(width) {
+                    let under = pixel(under_x, under_y);
+                    let alpha = under.get(3).map_or(1, |&alpha| u64::from(alpha));
+                    for (sum, &value) in colour.iter_mut().zip(under) {
+                        *sum += u64::from(value) * alpha;
+                    }
+                    weight += alpha;
+                    count += 1;
+                }
+            }
+            let mean = |sum: u64, of: u64| {
+                u8::try_from((sum + of / 2) / of.max(1)).expect("a mean of bytes is a byte")
+            };
+            packed.extend(colour.map(|sum| mean(sum, weight)));
+            if channels == 4 {
+                packed.push(mean(weight, count));
+            }
+        }
+    }
+    (kept_width, kept_height, packed)
 }
 
 pub fn ago(time: i64) -> String {
@@ -1295,6 +1335,30 @@ mod tests {
         );
         let short = (2_i32, 2_i32, 8_i32, false, 8_i32, 3_i32, vec![0_u8; 10]).to_variant();
         assert!(png_of(&short).is_none(), "a short image is refused");
+    }
+
+    #[test]
+    fn a_large_image_is_kept_shrunk_its_colour_weighed_by_alpha() {
+        // Opaque red beside clear green, every pixel, 1000 by 600.
+        let row: Vec<u8> = [[255, 0, 0, 255], [0, 255, 0, 0]].concat().repeat(500);
+        let image = (
+            1000_i32,
+            600_i32,
+            4000_i32,
+            true,
+            8_i32,
+            4_i32,
+            row.repeat(600),
+        )
+            .to_variant();
+        let png = png_of(&image).expect("an image");
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png.to_vec()))
+            .read_info()
+            .expect("a PNG");
+        let mut decoded = vec![0; reader.output_buffer_size().expect("a size")];
+        let info = reader.next_frame(&mut decoded).expect("a frame");
+        assert_eq!((info.width, info.height), (250, 150));
+        assert_eq!(&decoded[..4], [255, 0, 0, 128]);
     }
 
     #[test]
