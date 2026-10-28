@@ -50,6 +50,7 @@ const EMPTY_ENDS: f32 = 24.0;
 const DOT: f32 = 16.0;
 const DOT_GAP: f32 = 12.0;
 const PATH: &str = "/org/meridian/Shell/ClipboardHistory";
+const READER: &str = "org.meridian.Keyboard";
 const INTERFACE: &str = "org.meridian.ClipboardHistory";
 const INTROSPECTION: &str = r#"<node>
   <interface name="org.meridian.ClipboardHistory">
@@ -194,32 +195,19 @@ impl ClipboardHistory {
                     .lookup_interface(INTERFACE)
                     .expect("the history's interface"),
             )
-            .method_call(move |_, _, _, _, method, _, invocation| {
-                let Some(kept) = weak.upgrade() else {
-                    invocation.return_dbus_error(
-                        "org.freedesktop.DBus.Error.Failed",
-                        "the shell is going",
-                    );
-                    return;
-                };
-                match method {
-                    "Entries" => {
-                        let entries: Vec<String> = if kept.locked.get() {
-                            Vec::new()
-                        } else {
-                            kept.entries.borrow().iter().cloned().collect()
-                        };
-                        invocation.return_value(Some(&(entries,).to_variant()));
+            .method_call(move |connection, caller, _, _, method, _, invocation| {
+                let (weak, caller) = (weak.clone(), caller.map(str::to_owned));
+                let method = method.to_owned();
+                glib::spawn_future_local(async move {
+                    if !is_reader(&connection, caller.as_deref()).await {
+                        invocation.return_dbus_error(
+                            "org.freedesktop.DBus.Error.AccessDenied",
+                            "only the on-screen keyboard reads the clipboard history",
+                        );
+                        return;
                     }
-                    "Clear" => {
-                        if !kept.locked.get() {
-                            kept.clear();
-                        }
-                        invocation.return_value(None);
-                    }
-                    _ => invocation
-                        .return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method),
-                }
+                    answer(&weak, &method, invocation);
+                });
             })
             .build();
         match served {
@@ -441,5 +429,53 @@ impl Component for Card {
             card,
             Message::Close,
         )]
+    }
+}
+
+/// Whether `caller` is the on-screen keyboard: the owner of its name as
+/// the bus has it now, asked as each call comes so that one just taken
+/// counts.
+async fn is_reader(connection: &gio::DBusConnection, caller: Option<&str>) -> bool {
+    let Some(caller) = caller else {
+        return false;
+    };
+    connection
+        .call_future(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "GetNameOwner",
+            Some(&(READER,).to_variant()),
+            Some(glib::VariantTy::new("(s)").expect("a type")),
+            gio::DBusCallFlags::NONE,
+            -1,
+        )
+        .await
+        .ok()
+        .and_then(|owner| owner.get::<(String,)>())
+        .is_some_and(|(owner,)| owner == caller)
+}
+
+fn answer(kept: &Weak<Kept>, method: &str, invocation: gio::DBusMethodInvocation) {
+    let Some(kept) = kept.upgrade() else {
+        invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", "the shell is going");
+        return;
+    };
+    match method {
+        "Entries" => {
+            let entries: Vec<String> = if kept.locked.get() {
+                Vec::new()
+            } else {
+                kept.entries.borrow().iter().cloned().collect()
+            };
+            invocation.return_value(Some(&(entries,).to_variant()));
+        }
+        "Clear" => {
+            if !kept.locked.get() {
+                kept.clear();
+            }
+            invocation.return_value(None);
+        }
+        _ => invocation.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method),
     }
 }

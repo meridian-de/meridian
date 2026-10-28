@@ -58,7 +58,9 @@ recording.
 ## The clipboard
 
 The clipboard history keeps text only, in memory only, and leaves out what
-password managers copy. Turned off in Settings > Privacy & Security, the shell
+password managers copy. Besides the shell's own card, only the on-screen
+keyboard is told what it holds; other programs asking over D-Bus are refused.
+Turned off in Settings > Privacy & Security, the shell
 reads nothing that is copied and forgets what it kept; copying and pasting work
 as before. Clients that may manage the clipboard for everyone (clipboard
 managers) reach it only when unsandboxed.

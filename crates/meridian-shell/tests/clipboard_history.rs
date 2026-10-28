@@ -1,6 +1,7 @@
 //! The clipboard history, shown on Super+V, and what choosing in it puts
 //! back on the clipboard.
 
+use glib::variant::ToVariant;
 use meridian_testing::{Client, Copier, KeyAction, Locker, Locking, Session, wait_until};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -94,9 +95,27 @@ impl History {
 }
 
 fn entries(session: &Session) -> Vec<String> {
-    session
-        .session_bus()
-        .connect()
+    let keyboard = session.session_bus().connect();
+    // Allowed to be taken over, and taking it over: one asking before may
+    // not have let go yet.
+    keyboard
+        .call_sync(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "RequestName",
+            Some(&("org.meridian.Keyboard", 3_u32).to_variant()),
+            Some(glib::VariantTy::new("(u)").expect("a type")),
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .expect("the keyboard's name");
+    read_entries(&keyboard).expect("the entries")
+}
+
+fn read_entries(connection: &gio::DBusConnection) -> Result<Vec<String>, glib::Error> {
+    Ok(connection
         .call_sync(
             Some("org.meridian.Shell"),
             "/org/meridian/Shell/ClipboardHistory",
@@ -107,11 +126,20 @@ fn entries(session: &Session) -> Vec<String> {
             gio::DBusCallFlags::NONE,
             -1,
             gio::Cancellable::NONE,
-        )
-        .expect("the entries")
+        )?
         .get::<(Vec<String>,)>()
         .expect("a list")
-        .0
+        .0)
+}
+
+#[test]
+fn only_the_on_screen_keyboard_is_told_what_was_copied() {
+    let history = History::start();
+    history.copy("secret");
+    let stranger = history.session.session_bus().connect();
+    let refused = read_entries(&stranger).expect_err("a stranger was told");
+    assert!(refused.matches(gio::DBusError::AccessDenied), "{refused}");
+    assert_eq!(entries(&history.session), ["secret"]);
 }
 
 #[test]

@@ -16,6 +16,7 @@ use crate::keys::{KEY_MARGIN, KEY_RADIUS, Message, font};
 
 const SHELL: &str = "org.meridian.Shell";
 const PATH: &str = "/org/meridian/Shell/ClipboardHistory";
+const NAME: &str = "org.meridian.Keyboard";
 const INTERFACE: &str = "org.meridian.ClipboardHistory";
 const SHOWN_CHARS: usize = 300;
 const SHOWN_LINES: usize = 2;
@@ -130,6 +131,24 @@ impl ClipboardPage {
         .least(0.0, row_height);
         column([place, bar])
     }
+}
+
+/// Takes the keyboard's name on the session bus: the shell tells what was
+/// copied to its owner alone.
+pub fn own_name() {
+    glib::spawn_future_local(async {
+        let Some(bus) = session_bus().await else {
+            return;
+        };
+        // Owned as long as the keyboard runs.
+        let _ = gio::bus_own_name_on_connection(
+            &bus,
+            NAME,
+            gio::BusNameOwnerFlags::NONE,
+            |_, _| {},
+            |_, name| tracing::warn!("{name} is another's: the clipboard history is not shown"),
+        );
+    });
 }
 
 async fn session_bus() -> Option<gio::DBusConnection> {

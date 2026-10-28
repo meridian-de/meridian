@@ -25,6 +25,9 @@ fn main() -> glib::ExitCode {
         }
     };
     let login_screen = std::env::args().any(|argument| argument == "--login-screen");
+    if !login_screen {
+        clipboard::own_name();
+    }
     let _keys = meridian_toolkit::App::new(&display, |sender| {
         keys::Keys::new(&display, seat, sender, login_screen)
     });
