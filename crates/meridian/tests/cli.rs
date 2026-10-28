@@ -378,6 +378,23 @@ fn a_colour_picked_is_printed_in_the_notation_asked_for() {
 }
 
 #[test]
+fn a_request_that_never_ends_is_cut_off_and_others_are_answered() {
+    let directory = tempfile::tempdir().unwrap();
+    let (_meridian, control) = headless(directory.path());
+    let mut endless = UnixStream::connect(&control).unwrap();
+    let written = std::thread::spawn(move || {
+        let chunk = vec![b'x'; 64 << 10];
+        (0..1024).try_for_each(|_| endless.write_all(&chunk))
+    });
+    assert_eq!(ask(&control, &["output"])["ok"], true);
+    assert!(
+        written.join().unwrap().is_err(),
+        "64 MiB with no end of line were all taken"
+    );
+    assert_eq!(ask(&control, &["output"])["ok"], true);
+}
+
+#[test]
 fn a_screenshot_being_written_holds_nothing_up() {
     let directory = tempfile::tempdir().unwrap();
     let control = directory.path().join("control.sock");

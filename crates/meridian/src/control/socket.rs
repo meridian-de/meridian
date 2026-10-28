@@ -11,6 +11,13 @@ use tracing::{debug, warn};
 use super::{EVENT_KINDS, Reply, Response, Subscriber, text};
 use crate::state::State;
 
+/// The longest request line taken: a connection sending a longer one is
+/// closed so the compositor bounds memory per connection.
+const MOST_LINE: usize = 1 << 20;
+/// The most read from a connection at a time, so one whose writer keeps
+/// it full lets the rest of the session go on between reads.
+const READ_AT_A_TIME: usize = 64 << 10;
+
 #[derive(Debug)]
 pub(crate) struct ControlSocket {
     path: PathBuf,
@@ -57,22 +64,36 @@ fn accept(stream: UnixStream, handle: &LoopHandle<'static, State>) {
         return;
     }
     let mut pending = Vec::new();
+    // How much of `pending` is known to hold no end of line.
+    let mut searched = 0;
     let inserted = handle.insert_source(
         Generic::new(stream, Interest::READ, Mode::Level),
         move |_, stream, state| {
             let mut chunk = [0; 4096];
             let mut reader: &UnixStream = stream;
+            let mut read = 0;
             // A client may write its requests and hang up at once, and
             // those are still run.
             let hung_up = loop {
+                if read >= READ_AT_A_TIME {
+                    break false;
+                }
                 match reader.read(&mut chunk) {
                     Ok(0) => break true,
-                    Ok(count) => pending.extend_from_slice(&chunk[..count]),
+                    Ok(count) => {
+                        pending.extend_from_slice(&chunk[..count]);
+                        read += count;
+                    }
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => break false,
                     Err(_) => break true,
                 }
             };
-            while let Some(end) = pending.iter().position(|&byte| byte == b'\n') {
+            while let Some(end) = pending[searched..]
+                .iter()
+                .position(|&byte| byte == b'\n')
+                .map(|at| searched + at)
+            {
+                searched = 0;
                 let line: Vec<u8> = pending.drain(..=end).collect();
                 let line = String::from_utf8_lossy(&line[..end]).into_owned();
                 debug!(request = line.as_str(), "control");
@@ -80,6 +101,14 @@ fn accept(stream: UnixStream, handle: &LoopHandle<'static, State>) {
                     return Ok(PostAction::Remove);
                 };
                 run_line(state, &line, writer);
+            }
+            searched = pending.len();
+            if pending.len() > MOST_LINE {
+                warn!(
+                    "control connection closed: a request over {MOST_LINE} bytes, {} so far",
+                    pending.len()
+                );
+                return Ok(PostAction::Remove);
             }
             Ok(if hung_up {
                 PostAction::Remove
