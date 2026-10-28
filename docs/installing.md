@@ -28,6 +28,9 @@ At run time a few more things are used when they are there:
   freedesktop sound theme plays.
 - **Spiral**, the file manager, which also answers the file chooser portal.
   Without it, the GTK file chooser is used.
+- **xdg-desktop-portal-gtk**, for the portals Meridian does not answer:
+  notifications, opening links and files, printing. Without it, sandboxed
+  apps have none of them.
 - **evolution-data-server**, for events in the calendar.
 - **NetworkManager**, **BlueZ**, **UPower**, **power-profiles-daemon**,
   **WirePlumber** and **logind**, behind the Control Center and Settings.

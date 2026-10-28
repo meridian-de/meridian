@@ -16,7 +16,10 @@ these for the Meridian session:
 | Settings | The colour scheme, the accent colour and other appearance settings |
 | Access | Asking whether an app may do something |
 
-File choosers are Spiral's where it is installed, else GTK's.
+File choosers are Spiral's where it is installed, else GTK's. The portals
+Meridian does not answer itself (notifications, opening links and files with
+another app, printing, holding off the screen saver) are GTK's backend's, so
+sandboxed apps have them wherever `xdg-desktop-portal-gtk` is installed.
 
 ## Screen sharing
 
