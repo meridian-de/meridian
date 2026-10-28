@@ -46,8 +46,9 @@ const BYTES_PER_SAMPLE: usize = size_of::<f32>();
 /// to click.
 const CUT_FADE_PER_SECOND: usize = 200;
 
+/// A sound decoded: interleaved samples, one or two channels.
 #[derive(Debug, PartialEq)]
-struct Clip {
+pub struct Clip {
     rate: u32,
     channels: usize,
     samples: Vec<f32>,
@@ -211,18 +212,16 @@ impl Sounds {
         Some(clip)
     }
 
-    /// Plays `file`, as a notification may ask.
-    pub fn play_file(&self, core: &CoreRc, file: &Path) {
+    /// Plays `clip`, decoded from `file`, as a notification may ask.
+    pub fn play_file(&self, core: &CoreRc, file: &Path, clip: Clip) {
         if !self.enabled() {
             return;
         }
-        if let Some(clip) = decode(file) {
-            let name = file.file_stem().unwrap_or_default().to_string_lossy();
-            self.start(core, &name, Rc::new(clip));
-        }
+        let name = file.file_stem().unwrap_or_default().to_string_lossy();
+        self.start(core, &name, Rc::new(clip));
     }
 
-    fn enabled(&self) -> bool {
+    pub fn enabled(&self) -> bool {
         self.settings
             .as_ref()
             .is_none_or(|settings| settings.boolean("event-sounds"))
@@ -473,7 +472,13 @@ fn find(bases: &[PathBuf], theme: &str, name: &str) -> Option<PathBuf> {
     }
 }
 
-fn decode(file: &Path) -> Option<Clip> {
+/// The sound in `file`, Ogg Vorbis or WAV, its first two channels at most.
+/// Anything but a file is refused, a pipe or a device never ending.
+pub fn decode(file: &Path) -> Option<Clip> {
+    if !std::fs::metadata(file).is_ok_and(|metadata| metadata.is_file()) {
+        tracing::warn!("cannot play {}: not a file", file.display());
+        return None;
+    }
     let decoded = if file.extension().is_some_and(|extension| extension == "wav") {
         decode_wav(file)
     } else {
@@ -698,6 +703,7 @@ mod tests {
             })
         );
     }
+
     #[test]
     fn a_wav_claiming_more_bits_than_its_samples_hold_is_refused() {
         let folders = Folders::new();
@@ -732,5 +738,11 @@ mod tests {
         wav.extend(data);
         std::fs::write(&file, wav).expect("a file");
         assert_eq!(decode(&file), None);
+    }
+
+    #[test]
+    fn what_is_not_a_file_is_not_played() {
+        let folders = Folders::new();
+        assert_eq!(decode(folders.0.path()), None);
     }
 }

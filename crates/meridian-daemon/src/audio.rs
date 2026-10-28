@@ -23,7 +23,7 @@ use crate::{
     bus,
     levels::Meters,
     mixer::{Mixer, POSITIONS, Sound, Stream, Watched},
-    sounds::Sounds,
+    sounds::{self, Sounds},
 };
 
 const PATH: &str = "/org/meridian/Audio";
@@ -254,6 +254,7 @@ impl Audio {
                     match (call, sender) {
                         (Set::WatchLevels, Some(sender)) => shared.watch_levels(sender),
                         (Set::UnwatchLevels, Some(sender)) => shared.unwatch_levels(sender),
+                        (Set::PlayFile(path), _) => shared.play_file(path),
                         (call, _) => shared.call(call),
                     }
                 }
@@ -285,6 +286,25 @@ impl Audio {
 }
 
 impl Shared {
+    fn play_file(self: &Rc<Self>, file: PathBuf) {
+        if !self.sounds.enabled() {
+            return;
+        }
+        let shared = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let read = file.clone();
+            let Ok(Some(clip)) = gio::spawn_blocking(move || sounds::decode(&read)).await else {
+                return;
+            };
+            let Some(shared) = shared.upgrade() else {
+                return;
+            };
+            if let Some(mixer) = shared.mixer.borrow().as_ref() {
+                shared.sounds.play_file(mixer.core(), &file, clip);
+            }
+        });
+    }
+
     fn call(&self, call: Set) {
         let mixer = self.mixer.borrow();
         let Some(mixer) = mixer.as_ref() else {
@@ -328,8 +348,7 @@ impl Shared {
                     self.sounds.replay(mixer.core(), &name);
                 }
             }
-            Set::PlayFile(path) => self.sounds.play_file(mixer.core(), &path),
-            Set::WatchLevels | Set::UnwatchLevels => {}
+            Set::PlayFile(_) | Set::WatchLevels | Set::UnwatchLevels => {}
             Set::TestChannel(channel) => {
                 if let Some(&(_, position)) = POSITIONS.iter().find(|(name, _)| *name == channel) {
                     self.sounds.play_on(mixer.core(), position);
