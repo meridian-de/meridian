@@ -143,25 +143,32 @@ impl Directory {
             Kind::Fixed => self.size == size,
             Kind::Scalable => (self.min..=self.max).contains(&size),
             Kind::Threshold => (self.size.saturating_sub(self.threshold)
-                ..=self.size + self.threshold)
+                ..=self.size.saturating_add(self.threshold))
                 .contains(&size),
         }
     }
 
+    /// How far it is from `size` at `scale`, in pixels. An index theme is
+    /// any file, so its sizes are taken as large as they come, never
+    /// wrapping round to look near.
     fn distance(&self, size: u32, scale: u32) -> u32 {
-        let wanted = size * scale;
+        let wanted = size.saturating_mul(scale);
         let (low, high) = match self.kind {
             Kind::Fixed => (self.size, self.size),
             Kind::Scalable => (self.min, self.max),
             Kind::Threshold => (
                 self.size.saturating_sub(self.threshold),
-                self.size + self.threshold,
+                self.size.saturating_add(self.threshold),
             ),
         };
-        if wanted < low * self.scale {
-            low * self.scale - wanted
+        let (low, high) = (
+            low.saturating_mul(self.scale),
+            high.saturating_mul(self.scale),
+        );
+        if wanted < low {
+            low - wanted
         } else {
-            wanted.saturating_sub(high * self.scale)
+            wanted.saturating_sub(high)
         }
     }
 }
@@ -280,6 +287,18 @@ mod tests {
         assert!(directories[2].matches(18, 2) && !directories[2].matches(19, 2));
         assert_eq!(directories[0].distance(24, 1), 8);
         assert_eq!(directories[1].distance(4, 1), 4);
+    }
+
+    #[test]
+    fn sizes_past_what_a_number_holds_are_far_from_any_asked_for() {
+        let (directories, _) = parse_index(
+            "[Icon Theme]\nDirectories=huge,wide\n\
+             [huge]\nSize=2147483648\nScale=2\nType=Fixed\n\
+             [wide]\nSize=4294967294\nThreshold=4\n",
+        );
+        assert!(directories[0].distance(16, 1) > 1 << 30);
+        assert!(directories[1].matches(4_294_967_295, 1));
+        assert!(directories[1].distance(16, 1) > 1 << 30);
     }
 
     #[test]
