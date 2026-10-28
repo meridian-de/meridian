@@ -208,12 +208,31 @@ pub fn copy_name(path: &Path) -> PathBuf {
         .unwrap_or_else(|| folder.join(name))
 }
 
+/// Why a picture was not made smaller and kept.
+#[derive(Debug, thiserror::Error)]
+pub enum PictureError {
+    #[error("{0} is in no file")]
+    NoFile(String),
+    #[error("{0}")]
+    Undecoded(#[from] Box<glycin::ErrorCtx>),
+    #[error("{0}")]
+    Unencoded(#[from] png::EncodingError),
+    #[error("{0}")]
+    Unsaved(#[from] std::io::Error),
+    #[error("the cache has no folder")]
+    NoFolder,
+    #[error("the picture was not made")]
+    NotMade,
+}
+
 /// The thumbnail of the picture at `uri`, from the cache when it is there
 /// and as new as the picture, and otherwise decoded and put there: where
 /// it is kept, or the picture itself when it is in no file.
-pub async fn thumbnail(uri: &str) -> Result<PathBuf, String> {
+pub async fn thumbnail(uri: &str) -> Result<PathBuf, PictureError> {
     let file = gio::File::for_uri(uri);
-    let path = file.path().ok_or_else(|| format!("{uri} is in no file"))?;
+    let path = file
+        .path()
+        .ok_or_else(|| PictureError::NoFile(uri.to_owned()))?;
     let modified = std::fs::metadata(&path)
         .and_then(|metadata| metadata.modified())
         .ok()
@@ -236,10 +255,10 @@ pub async fn thumbnail(uri: &str) -> Result<PathBuf, String> {
     let frame = loader
         .load()
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(Box::new)?
         .next_frame()
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(Box::new)?;
     let (width, height, stride) = (frame.width(), frame.height(), frame.stride());
     let pixels = frame.buf_slice().to_vec();
     let uri = uri.to_owned();
@@ -249,7 +268,7 @@ pub async fn thumbnail(uri: &str) -> Result<PathBuf, String> {
         Ok(cached)
     })
     .await
-    .map_err(|_| "the thumbnail was not made".to_owned())?
+    .map_err(|_| PictureError::NotMade)?
 }
 
 fn is_thumbnail_of(cached: &Path, (uri, modified): &(String, String)) -> bool {
@@ -323,29 +342,23 @@ fn keep(
     cached: &Path,
     uri: &str,
     modified: &str,
-) -> Result<(), String> {
+) -> Result<(), PictureError> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
-    let folder = cached.parent().ok_or("the cache has no folder")?;
+    let folder = cached.parent().ok_or(PictureError::NoFolder)?;
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
-        .create(folder)
-        .map_err(|error| error.to_string())?;
+        .create(folder)?;
     let mut png = Vec::new();
     {
         let mut encoder = png::Encoder::new(Cursor::new(&mut png), width, height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         for (keyword, text) in [("Thumb::URI", uri), ("Thumb::MTime", modified)] {
-            encoder
-                .add_text_chunk(keyword.to_owned(), text.to_owned())
-                .map_err(|error| error.to_string())?;
+            encoder.add_text_chunk(keyword.to_owned(), text.to_owned())?;
         }
-        let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
-        writer
-            .write_image_data(pixels)
-            .map_err(|error| error.to_string())?;
+        encoder.write_header()?.write_image_data(pixels)?;
     }
     let partial = cached.with_extension(format!("{}.part", std::process::id()));
     let written = std::fs::write(&partial, &png)
@@ -353,7 +366,7 @@ fn keep(
         .and_then(|()| std::fs::rename(&partial, cached));
     if let Err(error) = written {
         let _ = std::fs::remove_file(&partial);
-        return Err(error.to_string());
+        return Err(error.into());
     }
     Ok(())
 }

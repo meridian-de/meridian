@@ -17,7 +17,7 @@ use meridian_toolkit::{
 use zeroize::Zeroizing;
 
 use crate::{
-    accounts::{self, Account},
+    accounts::{self, Account, AccountError},
     bus,
     chooser::{self, Asked as Choose},
     passwd::{self, Changed},
@@ -69,7 +69,7 @@ pub enum Message {
     RemoveConfirmed(bool),
     /// What the account service said to what it was asked: what to tell,
     /// or why it refused.
-    Done(Result<String, String>),
+    Done(Result<String, AccountError>),
 }
 
 /// What the PIN form asks for.
@@ -268,7 +268,7 @@ impl Users {
 
     fn ask_accounts<F>(&self, done: String, asking: impl FnOnce(gio::DBusConnection) -> F + 'static)
     where
-        F: Future<Output = Result<(), String>> + 'static,
+        F: Future<Output = Result<(), AccountError>> + 'static,
     {
         let Some(connection) = self.connection.clone() else {
             return;
@@ -382,7 +382,7 @@ impl Users {
         });
     }
 
-    fn done(&mut self, answer: &Result<String, String>) {
+    fn done(&mut self, answer: &Result<String, AccountError>) {
         let asking = match &mut self.open {
             Some(Open::Account(form)) => Some(&mut form.asking),
             _ => None,
@@ -394,9 +394,9 @@ impl Users {
             }
             (Err(refused), Some(asking)) => {
                 asking.waiting = false;
-                asking.refused = Some(refused.clone());
+                asking.refused = Some(refused.to_string());
             }
-            (Err(refused), None) => self.sender.send(Shown::Toast(refused.clone())),
+            (Err(refused), None) => self.sender.send(Shown::Toast(refused.to_string())),
         }
     }
 
@@ -424,7 +424,7 @@ impl Users {
                 Ok(shaped) => sender.send(told(Message::Picture(shaped))),
                 Err(error) => sender.send(Shown::Toast(gettext_f(
                     "The picture cannot be read: {error}",
-                    &[("error", &error)],
+                    &[("error", &error.to_string())],
                 ))),
             }
         });

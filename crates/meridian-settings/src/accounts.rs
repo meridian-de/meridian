@@ -12,7 +12,10 @@ use gio::prelude::*;
 use glib::variant::ObjectPath;
 use zeroize::Zeroizing;
 
-use crate::bus::{self, get};
+use crate::{
+    bus::{self, get},
+    wallpapers::PictureError,
+};
 
 pub const SERVICE: &str = "org.freedesktop.Accounts";
 const PATH: &str = "/org/freedesktop/Accounts";
@@ -84,13 +87,27 @@ pub async fn read(connection: &gio::DBusConnection, own: &str) -> Vec<Account> {
     accounts
 }
 
+/// Why the account service did not do what was asked.
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum AccountError {
+    /// The service's own words, put for a person.
+    #[error("{0}")]
+    Refused(String),
+    #[error("the account service made no account")]
+    NotMade,
+    #[error("the password cannot be hashed")]
+    Unhashed,
+    #[error("no account can have the user id {0}")]
+    Uid(u64),
+}
+
 async fn ask(
     connection: &gio::DBusConnection,
     path: &str,
     interface: &str,
     method: &str,
     parameters: Option<glib::Variant>,
-) -> Result<Option<glib::Variant>, String> {
+) -> Result<Option<glib::Variant>, AccountError> {
     connection
         .call_future(
             Some(SERVICE),
@@ -106,7 +123,7 @@ async fn ask(
         .map(Some)
         .map_err(|mut error| {
             gio::DBusError::strip_remote_error(&mut error);
-            error.message().to_owned()
+            AccountError::Refused(error.message().to_owned())
         })
 }
 
@@ -114,7 +131,7 @@ pub async fn rename(
     connection: &gio::DBusConnection,
     path: &str,
     name: &str,
-) -> Result<(), String> {
+) -> Result<(), AccountError> {
     ask(
         connection,
         path,
@@ -131,7 +148,7 @@ pub async fn set_picture(
     connection: &gio::DBusConnection,
     path: &str,
     file: Option<&Path>,
-) -> Result<(), String> {
+) -> Result<(), AccountError> {
     let file = file
         .map(|file| file.to_string_lossy().into_owned())
         .unwrap_or_default();
@@ -150,7 +167,7 @@ pub async fn make_administrator(
     connection: &gio::DBusConnection,
     path: &str,
     administrator: bool,
-) -> Result<(), String> {
+) -> Result<(), AccountError> {
     let kind = if administrator { ADMINISTRATOR } else { 0 };
     ask(
         connection,
@@ -170,7 +187,7 @@ pub async fn add(
     name: &str,
     administrator: bool,
     password: Zeroizing<String>,
-) -> Result<(), String> {
+) -> Result<(), AccountError> {
     let kind = if administrator { ADMINISTRATOR } else { 0 };
     let made = ask(
         connection,
@@ -182,12 +199,12 @@ pub async fn add(
     .await?
     .and_then(|reply| reply.get::<(ObjectPath,)>())
     .map(|(path,)| path.to_string())
-    .ok_or_else(|| "the account service made no account".to_owned())?;
+    .ok_or(AccountError::NotMade)?;
     let crypted = gio::spawn_blocking(move || crypted(&password))
         .await
         .ok()
         .flatten()
-        .ok_or_else(|| "the password cannot be hashed".to_owned())?;
+        .ok_or(AccountError::Unhashed)?;
     ask(
         connection,
         &made,
@@ -204,8 +221,8 @@ pub async fn remove(
     connection: &gio::DBusConnection,
     uid: u64,
     files_too: bool,
-) -> Result<(), String> {
-    let uid = i64::try_from(uid).map_err(|error| error.to_string())?;
+) -> Result<(), AccountError> {
+    let uid = i64::try_from(uid).map_err(|_| AccountError::Uid(uid))?;
     ask(
         connection,
         PATH,
@@ -252,16 +269,16 @@ pub fn login_for(name: &str) -> String {
 
 /// The picture in `chosen`, its middle cut square and made small enough
 /// to keep, written to a file of its own for the account service to take.
-pub async fn shaped_picture(chosen: PathBuf) -> Result<PathBuf, String> {
+pub async fn shaped_picture(chosen: PathBuf) -> Result<PathBuf, PictureError> {
     let mut loader = glycin::Loader::new(gio::File::for_path(&chosen));
     loader.accepted_memory_formats(glycin::MemoryFormatSelection::R8g8b8a8);
     let frame = loader
         .load()
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(Box::new)?
         .next_frame()
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(Box::new)?;
     let (width, height, stride) = (frame.width(), frame.height(), frame.stride() as usize);
     let pixels = frame.buf_slice().to_vec();
     gio::spawn_blocking(move || {
@@ -275,20 +292,17 @@ pub async fn shaped_picture(chosen: PathBuf) -> Result<PathBuf, String> {
             let mut encoder = png::Encoder::new(&mut png, shown, shown);
             encoder.set_color(png::ColorType::Rgba);
             encoder.set_depth(png::BitDepth::Eight);
-            let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
-            writer
-                .write_image_data(&square)
-                .map_err(|error| error.to_string())?;
+            encoder.write_header()?.write_image_data(&square)?;
         }
         let file = glib::user_runtime_dir().join(format!(
             "meridian-settings-picture-{}.png",
             glib::monotonic_time()
         ));
-        std::fs::write(&file, &png).map_err(|error| error.to_string())?;
+        std::fs::write(&file, &png)?;
         Ok(file)
     })
     .await
-    .map_err(|_| "the picture was not made".to_owned())?
+    .map_err(|_| PictureError::NotMade)?
 }
 
 #[link(name = "crypt")]
