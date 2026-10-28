@@ -432,9 +432,21 @@ fn draw_wanted(wanted: &Wanted, sender: &mpsc::Sender<Drawn>, wake: Option<&Ping
     }
 }
 
-fn drawn(file: &Path, (width, height): (u32, u32), symbolic: bool) -> Result<Picture, String> {
-    let data = std::fs::read(file).map_err(|error| error.to_string())?;
-    let mut pixmap = Pixmap::new(width, height).ok_or("no pixels to draw it in")?;
+#[derive(Debug, thiserror::Error)]
+enum DrawError {
+    #[error("unread: {0}")]
+    Unread(#[from] std::io::Error),
+    #[error("no pixels to draw it in at {0}x{1}")]
+    NoPixels(u32, u32),
+    #[error("not an SVG: {0}")]
+    Svg(#[from] usvg::Error),
+    #[error("not a PNG: {0}")]
+    Png(#[from] png::DecodingError),
+}
+
+fn drawn(file: &Path, (width, height): (u32, u32), symbolic: bool) -> Result<Picture, DrawError> {
+    let data = std::fs::read(file)?;
+    let mut pixmap = Pixmap::new(width, height).ok_or(DrawError::NoPixels(width, height))?;
     if file.extension().is_some_and(|extension| extension == "svg") {
         let options = usvg::Options {
             style_sheet: symbolic.then(|| SYMBOLIC.to_owned()),
@@ -445,7 +457,7 @@ fn drawn(file: &Path, (width, height): (u32, u32), symbolic: bool) -> Result<Pic
             },
             ..usvg::Options::default()
         };
-        let tree = usvg::Tree::from_data(&data, &options).map_err(|error| error.to_string())?;
+        let tree = usvg::Tree::from_data(&data, &options)?;
         if let Ok(painted) = svg::painted(&tree, (width, height)) {
             return Ok(Picture::Painted(painted));
         }
@@ -455,7 +467,7 @@ fn drawn(file: &Path, (width, height): (u32, u32), symbolic: bool) -> Result<Pic
         resvg::render(&tree, scale, &mut pixmap.as_mut());
         return Ok(Picture::Pixels(pixmap));
     }
-    let image = Pixmap::decode_png(&data).map_err(|error| error.to_string())?;
+    let image = Pixmap::decode_png(&data)?;
     pixmap.draw_pixmap(
         0,
         0,
