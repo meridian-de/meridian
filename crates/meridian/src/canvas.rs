@@ -810,7 +810,7 @@ impl Manager {
                             .insert(handle, Some(face));
                         state.queue_frame();
                     }
-                    Err(reason) => told.failed(reason),
+                    Err(reason) => told.failed(reason.to_string()),
                 }
             }),
         );

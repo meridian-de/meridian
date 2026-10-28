@@ -20,6 +20,7 @@ use meridian_text::{Blob, FontData};
 use skrifa::{
     FontRef, MetadataProvider,
     instance::{Location, NormalizedCoord},
+    raw::ReadError,
 };
 
 use crate::state::State;
@@ -86,14 +87,46 @@ pub struct Asked {
 }
 
 /// A face opened, or why it could not be.
-pub type Opened = Result<Arc<Face>, String>;
+pub type Opened = Result<Arc<Face>, OpenError>;
+
+/// Why a face was not opened.
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum OpenError {
+    #[error("{path}: {source}")]
+    Unread {
+        path: PathBuf,
+        #[source]
+        source: Arc<std::io::Error>,
+    },
+    #[error("{0} is not an absolute path")]
+    NotAbsolute(PathBuf),
+    #[error("{0} is in none of the font directories")]
+    Outside(PathBuf),
+    #[error("{0} is not a file")]
+    NotFile(PathBuf),
+    #[error("{0} is larger than {MOST_BYTES} bytes")]
+    TooLarge(PathBuf),
+    #[error("{path}: no face {index}: {source}")]
+    NoFace {
+        path: PathBuf,
+        index: u32,
+        #[source]
+        source: ReadError,
+    },
+    #[error("{path}: {coords} coordinates for {axes} axes")]
+    Axes {
+        path: PathBuf,
+        coords: usize,
+        axes: usize,
+    },
+}
 
 /// What is done once a face is open, on the loop.
 pub type Then = Box<dyn FnOnce(&mut State, Opened)>;
 
 struct Read {
     path: PathBuf,
-    file: Result<(PathBuf, Arc<Vec<u8>>), String>,
+    file: Result<(PathBuf, Arc<Vec<u8>>), OpenError>,
 }
 
 /// The font files and faces open, and where they may be read from.
@@ -181,7 +214,7 @@ impl Fonts {
         Ok(())
     }
 
-    fn face(&mut self, asked: Asked, file: Result<(PathBuf, Arc<Vec<u8>>), String>) -> Opened {
+    fn face(&mut self, asked: Asked, file: Result<(PathBuf, Arc<Vec<u8>>), OpenError>) -> Opened {
         let (path, data) = file?;
         self.faces.retain(|_, face| face.strong_count() > 0);
         self.files.retain(|_, file| file.strong_count() > 0);
@@ -199,16 +232,18 @@ impl Fonts {
             self.files.insert(path, Arc::downgrade(&data));
             data
         };
-        let font = FontRef::from_index(&data, asked.index).map_err(|error| {
-            format!("{}: no face {}: {error}", asked.path.display(), asked.index)
+        let font = FontRef::from_index(&data, asked.index).map_err(|source| OpenError::NoFace {
+            path: asked.path.clone(),
+            index: asked.index,
+            source,
         })?;
         let axes = font.axes().len();
         if asked.coords.len() > axes {
-            return Err(format!(
-                "{}: {} coordinates for {axes} axes",
-                asked.path.display(),
-                asked.coords.len()
-            ));
+            return Err(OpenError::Axes {
+                path: asked.path.clone(),
+                coords: asked.coords.len(),
+                axes,
+            });
         }
         let location = location(&asked.coords);
         let face = Arc::new(Face {
@@ -231,30 +266,27 @@ fn location(coords: &[i16]) -> Location {
     location
 }
 
-fn read(path: &Path, directories: &[PathBuf]) -> Result<(PathBuf, Arc<Vec<u8>>), String> {
-    let failed = |error: std::io::Error| format!("{}: {error}", path.display());
+fn read(path: &Path, directories: &[PathBuf]) -> Result<(PathBuf, Arc<Vec<u8>>), OpenError> {
+    let failed = |source| OpenError::Unread {
+        path: path.to_owned(),
+        source: Arc::new(source),
+    };
     if !path.is_absolute() {
-        return Err(format!("{} is not an absolute path", path.display()));
+        return Err(OpenError::NotAbsolute(path.to_owned()));
     }
     let canonical = fs::canonicalize(path).map_err(failed)?;
     if !directories
         .iter()
         .any(|directory| canonical.starts_with(directory))
     {
-        return Err(format!(
-            "{} is in none of the font directories",
-            path.display()
-        ));
+        return Err(OpenError::Outside(path.to_owned()));
     }
     let metadata = fs::metadata(&canonical).map_err(failed)?;
     if !metadata.is_file() {
-        return Err(format!("{} is not a file", path.display()));
+        return Err(OpenError::NotFile(path.to_owned()));
     }
     if metadata.len() > MOST_BYTES {
-        return Err(format!(
-            "{} is larger than {MOST_BYTES} bytes",
-            path.display()
-        ));
+        return Err(OpenError::TooLarge(path.to_owned()));
     }
     let data = fs::read(&canonical).map_err(failed)?;
     Ok((canonical, Arc::new(data)))
