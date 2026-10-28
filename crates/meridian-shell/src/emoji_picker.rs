@@ -60,6 +60,7 @@ enum Line {
 struct Title {
     line: usize,
     icon: &'static str,
+    name: String,
 }
 
 pub struct EmojiPicker {
@@ -177,10 +178,11 @@ impl Card {
                 lines.push(Line::Emoji(chunk.to_vec()));
             }
         };
-        let mut title = |lines: &mut Vec<Line>, icon, name| {
+        let mut title = |lines: &mut Vec<Line>, icon, name: String| {
             titles.push(Title {
                 line: lines.len(),
                 icon,
+                name: name.clone(),
             });
             lines.push(Line::Title(name));
         };
@@ -493,6 +495,7 @@ fn bar(style: &Style, open: &Open) -> View<Message> {
             .least(0.0, GROUP_HEIGHT)
             .radius(CELL_RADIUS)
             .focusable(false)
+            .accessible_name(title.name.clone())
             .on_press(Message::Group(title.line));
         if in_sight == Some(at) {
             button.held_control(style, true, false)
