@@ -9,9 +9,9 @@ use meridian_testing::{
     wait_until,
 };
 use meridian_toolkit::{
-    Align, Anchor, App, Axis, BoxShadow, Carried, Component, Display, Drag, DragPhase, Image,
-    KeyboardInteractivity, Layer, LayerOptions, Locking, Output, Pixels, Placed, Secret, Sender,
-    SessionLock, Side, Spring, Surface, Timer, WindowControl, WindowOptions, WindowState,
+    Align, Anchor, App, Axis, BoxShadow, Carried, Component, CopyError, Display, Drag, DragPhase,
+    Image, KeyboardInteractivity, Layer, LayerOptions, Locking, Output, Pixels, Placed, Secret,
+    Sender, SessionLock, Side, Spring, Surface, Timer, WindowControl, WindowOptions, WindowState,
     canvas::Point,
     column, copy, empty, entry, grid, image, image_part, label, layer, layer as layer_of,
     lazy_grid, lock_surface, overlay, pages, picture, row, scroll, secret_entry, slider, stack,
@@ -2011,13 +2011,13 @@ fn an_image_of_pixels_held_covers_its_place_until_let_go_of() {
 
 struct Outputted {
     picture: Option<Image>,
-    copied: Vec<(&'static str, Result<Pixels, String>)>,
+    copied: Vec<(&'static str, Result<Pixels, CopyError>)>,
 }
 
 #[derive(Clone)]
 enum Picturing {
     Pictured(Image),
-    Copied(&'static str, Result<Pixels, String>),
+    Copied(&'static str, Result<Pixels, CopyError>),
 }
 
 impl Component for Outputted {

@@ -691,12 +691,32 @@ pub(crate) struct CopySurface {
     copying: Option<Copying>,
 }
 
+/// Why a canvas was not copied.
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum CopyError {
+    #[error("{width}x{height} at {scale}/120 is too large")]
+    TooLarge { width: u32, height: u32, scale: u32 },
+    #[error("the compositor copies no canvases")]
+    NotCopied,
+    #[error("the compositor has no wl_shm")]
+    NoShm,
+    #[error("no memory to copy into: {0}")]
+    NoMemory(#[source] Arc<io::Error>),
+    /// The compositor's own reason, as it gave it.
+    #[error("{0}")]
+    Refused(String),
+    #[error("cannot read what was copied: {0}")]
+    Unread(#[source] Arc<io::Error>),
+}
+
+type CopyTold = Arc<Mutex<Option<Result<(), CopyError>>>>;
+
 struct Copying {
     object: MeridianCanvasCopyV1,
     buffer: WlBuffer,
     file: File,
     pixels: (u32, u32, u32),
-    told: Arc<Mutex<Option<Result<(), String>>>>,
+    told: CopyTold,
 }
 
 impl CopySurface {
@@ -719,9 +739,13 @@ impl CopySurface {
         self.copying.is_some()
     }
 
-    pub(crate) fn copy(&mut self) -> Result<(), String> {
+    pub(crate) fn copy(&mut self) -> Result<(), CopyError> {
         let (width, height) = self.size;
-        let too_large = || format!("{width}x{height} at {}/120 is too large", self.scale);
+        let too_large = || CopyError::TooLarge {
+            width,
+            height,
+            scale: self.scale,
+        };
         let pixels = |side: u32| {
             u32::try_from(
                 (u64::from(side) * u64::from(self.scale))
@@ -747,12 +771,9 @@ impl CopySurface {
             .canvas
             .as_ref()
             .filter(|canvas| canvas.version() >= 2)
-            .ok_or("the compositor copies no canvases")?;
+            .ok_or(CopyError::NotCopied)?;
         let pictures = shared.pictures.borrow();
-        let shm = pictures
-            .shm
-            .as_ref()
-            .ok_or("the compositor has no wl_shm")?;
+        let shm = pictures.shm.as_ref().ok_or(CopyError::NoShm)?;
         let file = rustix::fs::memfd_create("copy", MemfdFlags::CLOEXEC)
             .map(File::from)
             .map_err(io::Error::from)
@@ -760,7 +781,7 @@ impl CopySurface {
                 file.set_len(pool_length.unsigned_abs().into())
                     .map(|()| file)
             })
-            .map_err(|error| format!("no memory to copy into: {error}"))?;
+            .map_err(|error| CopyError::NoMemory(Arc::new(error)))?;
         let pool = shm.create_pool(file.as_fd(), pool_length, &pictures.handle, ());
         let buffer = pool.create_buffer(
             0,
@@ -785,7 +806,7 @@ impl CopySurface {
         Ok(())
     }
 
-    pub(crate) fn take_copied(&mut self) -> Option<Result<Pixels, String>> {
+    pub(crate) fn take_copied(&mut self) -> Option<Result<Pixels, CopyError>> {
         let copying = self.copying.as_ref()?;
         let told = copying
             .told
@@ -798,7 +819,7 @@ impl CopySurface {
             copying
                 .file
                 .read_exact_at(&mut bytes, 0)
-                .map_err(|error| format!("cannot read what was copied: {error}"))?;
+                .map_err(|error| CopyError::Unread(Arc::new(error)))?;
             Ok(Pixels {
                 width,
                 height,
@@ -1222,18 +1243,18 @@ impl Dispatch<MeridianCanvasV1, Shared> for Heard {
     }
 }
 
-impl Dispatch<MeridianCanvasCopyV1, Arc<Mutex<Option<Result<(), String>>>>> for Heard {
+impl Dispatch<MeridianCanvasCopyV1, CopyTold> for Heard {
     fn event(
         heard: &mut Self,
         _: &MeridianCanvasCopyV1,
         event: meridian_canvas_copy_v1::Event,
-        told: &Arc<Mutex<Option<Result<(), String>>>>,
+        told: &CopyTold,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         let copied = match event {
             meridian_canvas_copy_v1::Event::Done => Ok(()),
-            meridian_canvas_copy_v1::Event::Failed { reason } => Err(reason),
+            meridian_canvas_copy_v1::Event::Failed { reason } => Err(CopyError::Refused(reason)),
         };
         *told.lock().unwrap_or_else(PoisonError::into_inner) = Some(copied);
         heard.changed = true;

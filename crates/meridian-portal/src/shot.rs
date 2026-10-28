@@ -4,8 +4,8 @@
 
 use futures_channel::oneshot;
 use meridian_toolkit::{
-    Align, App, Component, Display, Image, Output, Pixels, Surface, copy, image, overlay,
-    style::Style,
+    Align, App, Component, CopyError, Display, Image, Output, Pixels, Surface, copy, image,
+    overlay, style::Style,
 };
 
 /// Why the desktop could not be pictured.
@@ -16,7 +16,9 @@ pub enum ShotError {
     #[error("the compositor could not picture {0}")]
     Unpictured(String),
     #[error("the desktop could not be copied: {0}")]
-    Uncopied(String),
+    Uncopied(#[from] CopyError),
+    #[error("the desktop's copy was dropped")]
+    Dropped,
 }
 
 /// The desktop's pixels, once the compositor has drawn them.
@@ -39,9 +41,7 @@ pub async fn desktop(display: &Display) -> Result<Pixels, ShotError> {
             told: Some(told),
         }
     });
-    taken
-        .await
-        .unwrap_or_else(|_| Err(ShotError::Uncopied("the copy was dropped".to_owned())))
+    taken.await.unwrap_or(Err(ShotError::Dropped))
 }
 
 struct Desktop {
@@ -53,7 +53,7 @@ struct Desktop {
 #[derive(Clone)]
 enum Message {
     Pictured(usize, Option<Image>),
-    Copied(Result<Pixels, String>),
+    Copied(Result<Pixels, CopyError>),
 }
 
 impl Desktop {
@@ -74,7 +74,7 @@ impl Component for Desktop {
                 let name = self.outputs[at].name.clone();
                 self.tell(Err(ShotError::Unpictured(name)));
             }
-            Message::Copied(result) => self.tell(result.map_err(ShotError::Uncopied)),
+            Message::Copied(result) => self.tell(result.map_err(ShotError::from)),
         }
     }
 

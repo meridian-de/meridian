@@ -29,7 +29,7 @@ use crate::{
     picture,
     seat::Input,
     surface::{
-        Anchor, Bounds, CopySurface, IconSurface, KeyboardInteractivity, LayerOptions,
+        Anchor, Bounds, CopyError, CopySurface, IconSurface, KeyboardInteractivity, LayerOptions,
         LayerSurface, LockSurface, Parent, Placement, PopupSurface, Room, Showing, WindowOptions,
         WindowState, WindowSurface,
     },
@@ -79,7 +79,7 @@ type OnState<M> = Rc<dyn Fn(WindowState) -> M>;
 
 type OnTakenBack<M> = Rc<dyn Fn(Modifiers) -> M>;
 
-type OnCopied<M> = Rc<dyn Fn(Result<Pixels, String>) -> M>;
+type OnCopied<M> = Rc<dyn Fn(Result<Pixels, CopyError>) -> M>;
 
 type OnOutput<M> = Rc<dyn Fn(String) -> M>;
 
@@ -240,7 +240,7 @@ pub fn copy<M>(
     size: (u32, u32),
     scale: f64,
     root: View<M>,
-    copied: impl Fn(Result<Pixels, String>) -> M + 'static,
+    copied: impl Fn(Result<Pixels, CopyError>) -> M + 'static,
 ) -> Surface<M> {
     #[expect(
         clippy::cast_possible_truncation,

@@ -10,10 +10,10 @@ use std::{
 };
 
 use meridian_toolkit::{
-    Align, Anchor, Component, Cursor, Display as Connection, Image, KeyboardInteractivity,
-    Keystroke, Keysym, Layer, LayerOptions, Output, Phase, Pixels, Sender, Side, Sides, Surface,
-    Touch, View, canvas::Color, copy, empty, image, image_part, label, layer, overlay,
-    style::Style,
+    Align, Anchor, Component, CopyError, Cursor, Display as Connection, Image,
+    KeyboardInteractivity, Keystroke, Keysym, Layer, LayerOptions, Output, Phase, Pixels, Sender,
+    Side, Sides, Surface, Touch, View, canvas::Color, copy, empty, image, image_part, label, layer,
+    overlay, style::Style,
 };
 
 use super::{
@@ -262,8 +262,8 @@ pub(super) enum Message {
     Shoot { window: bool },
     RecordScreen,
     Pictured(Option<Image>, Then),
-    Copied(u64, Result<Pixels, String>),
-    WindowPictured(u32, Result<(Written, Pixels, [i32; 4]), String>),
+    Copied(u64, Result<Pixels, CopyError>),
+    WindowPictured(u32, Option<(Written, Pixels, [i32; 4])>),
     Touched(usize, Touch),
     Pointed(usize, Option<(f32, f32)>),
     Key(Keystroke),
@@ -438,7 +438,7 @@ impl Shots {
         }
     }
 
-    fn copied(&mut self, id: u64, pixels: Result<Pixels, String>) {
+    fn copied(&mut self, id: u64, pixels: Result<Pixels, CopyError>) {
         let Some(at) = self.copying.iter().position(|copying| copying.id == id) else {
             return;
         };
@@ -1060,7 +1060,10 @@ impl Tool {
         let (asked, sender) = (self.asked, sender.clone());
         let pictured = screenshots.picture_window(point);
         glib::spawn_future_local(async move {
-            let pictured = pictured.await.map_err(|error| error.to_string());
+            let pictured = pictured
+                .await
+                .inspect_err(|error| tracing::warn!("no picture of the window: {error}"))
+                .ok();
             sender.send(Message::WindowPictured(asked, pictured));
         });
     }
@@ -1068,16 +1071,10 @@ impl Tool {
     fn window_pictured(
         &mut self,
         asked: u32,
-        pictured: Result<(Written, Pixels, [i32; 4]), String>,
+        pictured: Option<(Written, Pixels, [i32; 4])>,
         connection: &Connection,
     ) -> Option<Message> {
-        let (written, pixels, inside) = match pictured {
-            Ok(pictured) => pictured,
-            Err(error) => {
-                tracing::warn!("no picture of the window: {error}");
-                return None;
-            }
-        };
+        let (written, pixels, inside) = pictured?;
         let current = self.asked == asked;
         let Some(chosen) = self.chosen.as_mut().filter(|_| current) else {
             written.discard();

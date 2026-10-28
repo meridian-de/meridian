@@ -60,7 +60,8 @@ pub use rows::{
     search_combo_row, search_entry, spin_button, spin_row, suffix, switch_row, toggle_group,
 };
 pub use surface::{
-    Anchor, KeyboardInteractivity, Layer, LayerOptions, LayerSurface, WindowOptions, WindowState,
+    Anchor, CopyError, KeyboardInteractivity, Layer, LayerOptions, LayerSurface, WindowOptions,
+    WindowState,
 };
 pub use view::{
     Align, Axis, BoxShadow, Carried, Carry, CarryPhase, Cursor, DEFAULT_FONT, Drag, DragPhase,
