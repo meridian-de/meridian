@@ -10,7 +10,10 @@
 use std::{
     collections::HashMap,
     fs,
-    os::{fd::OwnedFd, unix::fs::PermissionsExt},
+    os::{
+        fd::OwnedFd,
+        unix::fs::{MetadataExt, PermissionsExt},
+    },
     path::Path,
     sync::{Arc, Mutex},
     thread,
@@ -452,8 +455,9 @@ fn super_l_locks_and_a_new_locker_can_rescue_a_dead_one() {
         return;
     };
     // Super+L runs "meridian-lock" from the session's PATH; this one brings
-    // PAM along.
+    // PAM along, and tells its process, which a lock closes to its user.
     let wrapper = locking.session.directory().join("bin/meridian-lock");
+    let told = locking.session.directory().join("lock.pid");
     let environment: Vec<String> = locking
         .pam
         .iter()
@@ -462,7 +466,8 @@ fn super_l_locks_and_a_new_locker_can_rescue_a_dead_one() {
     fs::write(
         &wrapper,
         format!(
-            "#!/bin/sh\nexec env {} {LOCK} \"$@\"\n",
+            "#!/bin/sh\necho $$ > {}\nexec env {} {LOCK} \"$@\"\n",
+            told.display(),
             environment.join(" ")
         ),
     )
@@ -476,7 +481,10 @@ fn super_l_locks_and_a_new_locker_can_rescue_a_dead_one() {
     locking.wait_screen(Screen::Locked);
     let mut spawned = None;
     wait_until("the meridian-lock Super+L started", || {
-        spawned = find_lock(&locking.session.runtime());
+        spawned = fs::read_to_string(&told)
+            .ok()
+            .and_then(|pid| pid.trim().parse().ok())
+            .and_then(rustix::process::Pid::from_raw);
         spawned.is_some()
     });
     rustix::process::kill_process(spawned.unwrap(), rustix::process::Signal::KILL).unwrap();
@@ -506,22 +514,6 @@ fn close_to(color: [u8; 3], expected: [u8; 3], tolerance: u8) -> bool {
         .iter()
         .zip(expected)
         .all(|(&channel, wanted)| channel.abs_diff(wanted) <= tolerance)
-}
-
-fn find_lock(runtime: &Path) -> Option<rustix::process::Pid> {
-    let ours = format!("XDG_RUNTIME_DIR={}", runtime.display()).into_bytes();
-    fs::read_dir("/proc").ok()?.flatten().find_map(|entry| {
-        let pid: i32 = entry.file_name().to_str()?.parse().ok()?;
-        let environment = fs::read(entry.path().join("environ")).ok()?;
-        let command = fs::read(entry.path().join("cmdline")).ok()?;
-        let program = command.split(|&byte| byte == 0).next()?;
-        (environment
-            .split(|&byte| byte == 0)
-            .any(|line| line == ours.as_slice())
-            && program.ends_with(b"meridian-lock"))
-        .then(|| rustix::process::Pid::from_raw(pid))
-        .flatten()
-    })
 }
 
 struct Daemon {
@@ -671,6 +663,18 @@ impl std::ops::Deref for Daemon {
     fn deref(&self) -> &Setup {
         &self.locking
     }
+}
+
+#[test]
+fn the_lock_is_not_open_to_tracing_or_a_core_dump() {
+    let Some(daemon) = Daemon::start(60, 0) else {
+        return;
+    };
+    // The kernel hands a process that may not be dumped over to root.
+    let memory = format!("/proc/{}/mem", daemon.daemon.id());
+    wait_until("the lock's memory closed to its user", || {
+        fs::metadata(&memory).is_ok_and(|metadata| metadata.uid() == 0)
+    });
 }
 
 #[test]

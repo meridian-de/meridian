@@ -6,3 +6,4 @@ Requisite=graphical-session.target
 
 [Service]
 ExecStart=@bindir@/meridian-lock --daemon
+LimitCORE=0

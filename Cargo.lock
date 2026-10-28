@@ -2672,6 +2672,7 @@ dependencies = [
  "meridian-dm",
  "meridian-face",
  "meridian-i18n",
+ "meridian-keyring",
  "meridian-malloc",
  "meridian-media",
  "meridian-testing",

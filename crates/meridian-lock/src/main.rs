@@ -22,6 +22,8 @@ use crate::locker::Locker;
 fn main() -> glib::ExitCode {
     meridian_malloc::share_arenas();
     log();
+    // The password typed is held here on its way to PAM.
+    meridian_keyring::sys::harden();
     meridian_i18n::init();
     let application = gio::Application::builder()
         .application_id("org.meridian.Lock")

@@ -118,14 +118,14 @@ impl fmt::Debug for Locked {
 /// processes, which could read its secrets out.
 pub fn harden() {
     if let Err(error) = process::set_dumpable_behavior(DumpableBehavior::NotDumpable) {
-        tracing::warn!("the keyring can be traced and dumped: {error}");
+        tracing::warn!("the process can be traced and dumped: {error}");
     }
     let none = Rlimit {
         current: Some(0),
         maximum: Some(0),
     };
     if let Err(error) = process::setrlimit(Resource::Core, none) {
-        tracing::warn!("the keyring can leave a core dump: {error}");
+        tracing::warn!("the process can leave a core dump: {error}");
     }
 }
 

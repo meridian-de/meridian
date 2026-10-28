@@ -17,6 +17,7 @@ libpam-sys.workspace = true
 meridian-dm = { path = "../meridian-dm" }
 meridian-face.workspace = true
 meridian-i18n.workspace = true
+meridian-keyring = { path = "../meridian-keyring" }
 meridian-malloc.workspace = true
 meridian-media.workspace = true
 meridian-toolkit.workspace = true
