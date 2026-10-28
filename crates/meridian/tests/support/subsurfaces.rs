@@ -52,13 +52,17 @@ pub enum Misuse {
     ZeroScale,
     BufferUnevenAtItsScale,
     ScaleUnevenForItsBuffer,
+    NestedTooDeep,
+    NestedTooDeepFromBelow,
 }
 
 /// The interface and code of the error `misuse` ends its client with.
 pub fn expected(misuse: Misuse) -> (&'static str, u32) {
     use Misuse::*;
     match misuse {
-        OwnParent | DescendantParent => ("wl_subcompositor", 1),
+        OwnParent | DescendantParent | NestedTooDeep | NestedTooDeepFromBelow => {
+            ("wl_subcompositor", 1)
+        }
         SecondSubsurface | WindowAsSubsurface => ("wl_subcompositor", 0),
         PlacedAboveItself | PlacedAboveAStranger => ("wl_subsurface", 0),
         SurfaceBeforeSubsurface => ("wl_surface", 4),
@@ -127,6 +131,31 @@ pub fn misuse(stream: UnixStream, misuse: Misuse) -> Option<ProtocolError> {
             child.surface.commit();
             child.surface.set_buffer_scale(2);
             child.surface.commit();
+        }
+        NestedTooDeep => {
+            let mut parent = child.surface.clone();
+            for _ in 0..64 {
+                let surface = client.compositor.create_surface(&client.handle, ());
+                client
+                    .subcompositor
+                    .get_subsurface(&surface, &parent, &client.handle, ());
+                parent = surface;
+            }
+        }
+        // Each surface made a subsurface of its parent after its own child
+        // was made one of it.
+        NestedTooDeepFromBelow => {
+            let mut below = client.compositor.create_surface(&client.handle, ());
+            for _ in 0..64 {
+                let surface = client.compositor.create_surface(&client.handle, ());
+                client
+                    .subcompositor
+                    .get_subsurface(&below, &surface, &client.handle, ());
+                below = surface;
+            }
+            client
+                .subcompositor
+                .get_subsurface(&below, &child.surface, &client.handle, ());
         }
     }
     tree.client.ended()

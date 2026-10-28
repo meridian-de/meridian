@@ -228,6 +228,8 @@ fn surfaces_and_subsurfaces_used_wrongly_end_their_client() {
         ZeroScale,
         BufferUnevenAtItsScale,
         ScaleUnevenForItsBuffer,
+        NestedTooDeep,
+        NestedTooDeepFromBelow,
     ] {
         let error = subsurfaces::misuse(session.connect(), misuse)
             .unwrap_or_else(|| panic!("{misuse:?} was let through"));
