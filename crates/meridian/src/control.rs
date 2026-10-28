@@ -5,7 +5,10 @@ mod notation;
 mod socket;
 pub(crate) mod text;
 
-use std::{os::unix::net::UnixStream, time::Duration};
+use std::{
+    os::unix::{fs::OpenOptionsExt, net::UnixStream},
+    time::Duration,
+};
 
 use rustix::event::{PollFd, PollFlags, Timespec};
 use serde::{Deserialize, Serialize};
@@ -814,7 +817,14 @@ impl Image {
         path: &std::path::Path,
         compression: png::Compression,
     ) -> anyhow::Result<()> {
-        let file = std::io::BufWriter::new(std::fs::File::create(path)?);
+        // What is on the screen is the user's alone.
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        let file = std::io::BufWriter::new(file);
         let mut encoder = png::Encoder::new(file, self.width, self.height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);

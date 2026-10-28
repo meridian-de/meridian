@@ -9,7 +9,10 @@ mod support;
 
 use std::{
     io::{BufRead, BufReader, Write},
-    os::unix::{fs::FileTypeExt, net::UnixStream},
+    os::unix::{
+        fs::{FileTypeExt, PermissionsExt},
+        net::UnixStream,
+    },
     path::Path,
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
@@ -427,6 +430,8 @@ fn a_screenshot_being_written_holds_nothing_up() {
     let (written, line) = shot.join().unwrap();
     let answer: serde_json::Value = serde_json::from_str(&line).unwrap();
     assert_eq!(answer["ok"], true, "{line}");
+    let mode = std::fs::metadata(&picture).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600, "the shot is open to others");
     assert!(
         answered < written,
         "the outputs were told only once the screenshot was written"
