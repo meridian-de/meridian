@@ -5,11 +5,11 @@ use std::os::fd::OwnedFd;
 
 use drm::{
     buffer::{DrmFourcc, DrmModifier},
-    control::{Device as _, FbCmd2Flags, framebuffer},
+    control::{Device as _, FbCmd2Flags, dumbbuffer::DumbBuffer, framebuffer},
 };
 use gbm::{BufferObject, BufferObjectFlags};
 
-use crate::{Device, Format, KmsError, MOD_INVALID, framebuffer::close};
+use crate::{Device, Format, KmsError, MOD_INVALID, MOD_LINEAR, framebuffer::close};
 
 const SLOTS: usize = 3;
 
@@ -20,10 +20,16 @@ enum State {
     Shown,
 }
 
+#[derive(Debug)]
+enum Memory {
+    Gpu(BufferObject<()>),
+    Dumb(DumbBuffer),
+}
+
 /// A buffer of the swapchain and the framebuffer it is shown through.
 #[derive(Debug)]
 pub struct Slot {
-    bo: BufferObject<()>,
+    memory: Memory,
     framebuffer: framebuffer::Handle,
     state: State,
     drawn: u64,
@@ -46,16 +52,19 @@ impl Slot {
     /// as a target to draw into.
     ///
     /// # Errors
-    /// When the buffer cannot be exported.
+    /// When the buffer is in memory, or cannot be exported.
     pub fn planes(&self) -> Result<Vec<Plane>, KmsError> {
-        (0..self.bo.plane_count().cast_signed())
+        let Memory::Gpu(bo) = &self.memory else {
+            return Err(KmsError::Missing("planes of a buffer in memory"));
+        };
+        (0..bo.plane_count().cast_signed())
             .map(|plane| {
                 Ok(Plane {
-                    fd: self.bo.fd_for_plane(plane).map_err(|error| {
+                    fd: bo.fd_for_plane(plane).map_err(|error| {
                         KmsError::Call("exporting a buffer", std::io::Error::other(error))
                     })?,
-                    offset: self.bo.offset(plane),
-                    stride: self.bo.stride_for_plane(plane),
+                    offset: bo.offset(plane),
+                    stride: bo.stride_for_plane(plane),
                 })
             })
             .collect()
@@ -86,7 +95,9 @@ impl Swapchain {
         let code = DrmFourcc::try_from(fourcc)
             .map_err(|_| KmsError::Missing("a fourcc the allocator knows"))?;
         let usage = BufferObjectFlags::SCANOUT | BufferObjectFlags::RENDERING;
-        let gbm = device.allocator();
+        let gbm = device
+            .allocator()
+            .ok_or(KmsError::Missing("an allocator on the card"))?;
         let mut slots = Vec::with_capacity(SLOTS);
         for _ in 0..SLOTS {
             let bo = match modifiers {
@@ -112,15 +123,16 @@ impl Swapchain {
                 .add_planar_framebuffer(&bo, flags)
                 .map_err(|error| KmsError::Call("making a framebuffer", error))?;
             slots.push(Slot {
-                bo,
+                memory: Memory::Gpu(bo),
                 framebuffer,
                 state: State::Free,
                 drawn: 0,
             });
         }
-        let modifier = slots
-            .first()
-            .map_or(MOD_INVALID, |slot| u64::from(slot.bo.modifier()));
+        let modifier = match slots.first().map(|slot| &slot.memory) {
+            Some(Memory::Gpu(bo)) => u64::from(bo.modifier()),
+            _ => MOD_INVALID,
+        };
         Ok(Self {
             device: device.clone(),
             size,
@@ -128,6 +140,85 @@ impl Swapchain {
             slots,
             frames: 0,
         })
+    }
+
+    /// Dumb buffers of `size` in XRGB8888, which every card shows, for
+    /// frames drawn in software to be copied into.
+    ///
+    /// # Errors
+    /// When the buffers cannot be made, or framebuffers for them.
+    pub fn in_memory(device: &Device, size: (u32, u32)) -> Result<Self, KmsError> {
+        let mut swapchain = Self {
+            device: device.clone(),
+            size,
+            format: Format {
+                fourcc: DrmFourcc::Xrgb8888 as u32,
+                modifier: MOD_LINEAR,
+            },
+            slots: Vec::with_capacity(SLOTS),
+            frames: 0,
+        };
+        let card = device.card();
+        for _ in 0..SLOTS {
+            let dumb = card
+                .create_dumb_buffer(size, DrmFourcc::Xrgb8888, 32)
+                .map_err(|error| KmsError::Call("making a display buffer in memory", error))?;
+            let framebuffer = match card.add_framebuffer(&dumb, 24, 32) {
+                Ok(framebuffer) => framebuffer,
+                Err(error) => {
+                    let _ = card.destroy_dumb_buffer(dumb);
+                    return Err(KmsError::Call("making a framebuffer", error));
+                }
+            };
+            swapchain.slots.push(Slot {
+                memory: Memory::Dumb(dumb),
+                framebuffer,
+                state: State::Free,
+                drawn: 0,
+            });
+        }
+        Ok(swapchain)
+    }
+
+    /// Whether its buffers reside in CPU memory (software-written).
+    pub fn is_in_memory(&self) -> bool {
+        self.slots
+            .iter()
+            .any(|slot| matches!(slot.memory, Memory::Dumb(_)))
+    }
+
+    /// Writes `pixels`, rows of XRGB8888 `width` pixels each, into buffer
+    /// `index` at `(x, y)`, as far as they fit.
+    ///
+    /// # Errors
+    /// When the buffer is not in memory, or cannot be mapped.
+    pub fn write(
+        &mut self,
+        index: usize,
+        (x, y): (u32, u32),
+        width: u32,
+        pixels: &[u8],
+    ) -> Result<(), KmsError> {
+        let Memory::Dumb(dumb) = &mut self.slots[index].memory else {
+            return Err(KmsError::Missing("a buffer in memory"));
+        };
+        let pitch = drm::buffer::Buffer::pitch(dumb) as usize;
+        let mut mapping = self
+            .device
+            .card()
+            .map_dumb_buffer(dumb)
+            .map_err(|error| KmsError::Call("mapping a display buffer", error))?;
+        let columns = width.min(self.size.0.saturating_sub(x)) as usize;
+        let rows = (self.size.1.saturating_sub(y)) as usize;
+        for (line, row) in pixels
+            .chunks_exact(width as usize * 4)
+            .take(rows)
+            .enumerate()
+        {
+            let at = (y as usize + line) * pitch + x as usize * 4;
+            mapping[at..at + columns * 4].copy_from_slice(&row[..columns * 4]);
+        }
+        Ok(())
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -242,6 +333,11 @@ impl Swapchain {
         if let Err(error) = close(self.device.card(), slot.framebuffer) {
             tracing::warn!("the frame shown goes with Meridian: {error}");
         }
+        // The framebuffer holds the memory of a dumb buffer as long as it is
+        // shown.
+        if let Memory::Dumb(dumb) = slot.memory {
+            let _ = self.device.card().destroy_dumb_buffer(dumb);
+        }
     }
 
     /// The framebuffer shown now, if any of the swapchain's.
@@ -258,9 +354,15 @@ impl Drop for Swapchain {
     /// plane off, so a swapchain goes only once another's frame replaced
     /// it, or the display is being turned off anyway.
     fn drop(&mut self) {
-        for slot in &self.slots {
-            if let Err(error) = self.device.card().destroy_framebuffer(slot.framebuffer) {
+        let card = self.device.card();
+        for slot in self.slots.drain(..) {
+            if let Err(error) = card.destroy_framebuffer(slot.framebuffer) {
                 tracing::warn!("framebuffer {:?} stays: {error}", slot.framebuffer);
+            }
+            if let Memory::Dumb(dumb) = slot.memory
+                && let Err(error) = card.destroy_dumb_buffer(dumb)
+            {
+                tracing::warn!("a display buffer in memory stays: {error}");
             }
         }
     }

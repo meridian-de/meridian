@@ -28,12 +28,15 @@ use crate::{
     syncobj,
 };
 
-/// Offers every way of handing buffers over. Explicit sync is offered with
-/// `syncobj_device` to import timelines on, when it can wait for them.
+/// Offers every way of handing buffers over: dmabufs only on a GPU, and
+/// explicit sync with them, with `syncobj_device` to import timelines on,
+/// when it can wait for them.
 pub fn create_globals(display: &DisplayHandle, gpu: &Gpu, syncobj_device: Option<OwnedFd>) {
-    dmabuf::create_global(display, gpu.dmabuf_formats(), gpu.dmabuf_feedback());
-    if let Some(device) = syncobj_device {
-        syncobj::create_global(display, device);
+    if gpu.node().is_some() {
+        dmabuf::create_global(display, gpu.dmabuf_formats(), gpu.dmabuf_feedback());
+        if let Some(device) = syncobj_device {
+            syncobj::create_global(display, device);
+        }
     }
     crate::shm::create_global(display, &gpu.renderer.memory_formats());
     crate::single_pixel::create_global(display);

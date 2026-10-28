@@ -1,38 +1,77 @@
 //! The buffers a window on the host is drawn into in turn, each shared
 //! with the host from its commit until the host lets go of it.
 
-use std::{fs::File, io};
+use std::{fs::File, io, os::fd::OwnedFd};
 
 use gbm::BufferObjectFlags;
+use meridian_vulkan::Texture;
+use rustix::fs::MemfdFlags;
 use wayland_client::protocol::wl_buffer::WlBuffer;
 
-use crate::dmabuf::Dmabuf;
+use crate::{backend::gpu::Gpu, dmabuf::Dmabuf};
 
 const MOST: usize = 4;
 
 /// What the buffers of every window are made as.
-pub struct Allocation {
-    pub device: gbm::Device<File>,
-    pub fourcc: u32,
-    /// The modifiers both the GPU draws and the host takes.
-    pub modifiers: Vec<u64>,
+pub enum Allocation {
+    /// On the GPU, drawn into as they are.
+    Gpu {
+        device: gbm::Device<File>,
+        fourcc: u32,
+        /// The modifiers both the GPU draws and the host takes.
+        modifiers: Vec<u64>,
+    },
+    /// In memory, as ARGB8888, a frame drawn in software copied in.
+    Memory,
+}
+
+/// What a window's frame is drawn into and handed over in.
+pub enum Picture {
+    Dmabuf(Dmabuf),
+    Memory(Shared),
+}
+
+/// Memory the host reads a frame from, and the texture it is drawn into
+/// first; rows `4 * width` bytes apart.
+pub struct Shared {
+    pub file: OwnedFd,
+    pub texture: Texture,
 }
 
 impl Allocation {
-    fn allocate(&self, size: (u32, u32)) -> io::Result<Dmabuf> {
-        Dmabuf::allocate(
-            &self.device,
-            size,
-            self.fourcc,
-            &self.modifiers,
-            BufferObjectFlags::RENDERING,
-        )
+    fn allocate(&self, gpu: &mut Gpu, (width, height): (u32, u32)) -> io::Result<Picture> {
+        match self {
+            Self::Gpu {
+                device,
+                fourcc,
+                modifiers,
+            } => Dmabuf::allocate(
+                device,
+                (width, height),
+                *fourcc,
+                modifiers,
+                BufferObjectFlags::RENDERING,
+            )
+            .map(Picture::Dmabuf),
+            Self::Memory => {
+                let file = rustix::fs::memfd_create(c"meridian-window", MemfdFlags::CLOEXEC)?;
+                rustix::fs::ftruncate(&file, u64::from(width) * u64::from(height) * 4)?;
+                let texture = gpu
+                    .renderer
+                    .create_texture(MEMORY_FOURCC, (width, height), "window on the host")
+                    .map_err(io::Error::other)?;
+                Ok(Picture::Memory(Shared { file, texture }))
+            }
+        }
     }
 }
 
+/// The format of windows drawn in software: the one every host takes.
+pub const MEMORY_FOURCC: u32 = meridian_kms::drm::buffer::DrmFourcc::Argb8888 as u32;
+
 /// A buffer and the host's side of it, which goes with it.
 pub struct Slot {
-    pub dmabuf: Dmabuf,
+    pub picture: Picture,
     pub buffer: WlBuffer,
     held: bool,
     drawn: u64,
@@ -70,8 +109,9 @@ impl Buffers {
     /// When a buffer cannot be made.
     pub fn acquire(
         &mut self,
+        gpu: &mut Gpu,
         allocation: &Allocation,
-        share: impl FnOnce(&Dmabuf) -> WlBuffer,
+        share: impl FnOnce(&Picture) -> WlBuffer,
     ) -> io::Result<Option<(usize, usize)>> {
         let free = (0..self.slots.len())
             .filter(|&index| !self.slots[index].held)
@@ -88,10 +128,10 @@ impl Buffers {
         if self.slots.len() == MOST {
             return Ok(None);
         }
-        let dmabuf = allocation.allocate(self.size)?;
-        let buffer = share(&dmabuf);
+        let picture = allocation.allocate(gpu, self.size)?;
+        let buffer = share(&picture);
         self.slots.push(Slot {
-            dmabuf,
+            picture,
             buffer,
             held: false,
             drawn: 0,

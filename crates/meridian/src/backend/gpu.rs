@@ -41,7 +41,7 @@ use crate::{
 
 pub struct Gpu {
     pub renderer: Renderer,
-    node: DrmNode,
+    node: Option<DrmNode>,
     allocator: Option<gbm::Device<File>>,
     pub assets: Assets,
     targets: HashMap<WeakDmabuf, Texture>,
@@ -219,15 +219,21 @@ pub struct Drawn {
 }
 
 impl Gpu {
-    /// Draws through Vulkan on the GPU with `node`, checked by the
-    /// validation layers when `MERIDIAN_VULKAN_VALIDATION` is set.
-    pub fn vulkan(node: DrmNode) -> anyhow::Result<Self> {
+    /// Draws through Vulkan on the GPU with `node`, in software without
+    /// one or without Vulkan for it, checked by the validation layers when
+    /// `MERIDIAN_VULKAN_VALIDATION` is set.
+    pub fn vulkan(node: Option<DrmNode>) -> anyhow::Result<Self> {
         let validate = std::env::var_os("MERIDIAN_VULKAN_VALIDATION").is_some();
-        let renderer =
-            renderer::open(node.dev_id(), validate).context("starting the Vulkan renderer")?;
-        let allocator = allocator_on(node)
-            .inspect_err(|error| tracing::warn!("cannot allocate buffers for clients: {error:#}"))
-            .ok();
+        let renderer = renderer::open(node.map(|node| node.dev_id()), validate)
+            .context("starting the Vulkan renderer")?;
+        let node = node.filter(|_| renderer.device().dmabufs);
+        let allocator = node.and_then(|node| {
+            allocator_on(node)
+                .inspect_err(|error| {
+                    tracing::warn!("cannot allocate buffers for clients: {error:#}");
+                })
+                .ok()
+        });
         Ok(Self {
             renderer,
             node,
@@ -237,14 +243,20 @@ impl Gpu {
         })
     }
 
-    /// Draws on the first GPU that has a render node.
+    /// Draws on the first GPU that has a render node, in software where
+    /// there is none.
     pub fn any() -> anyhow::Result<Self> {
-        let node = first_render_node()?;
-        tracing::info!(node = ?node.dev_path(), "drawing on the GPU through Vulkan");
+        let node = first_render_node();
+        if let Some(node) = node {
+            tracing::info!(node = ?node.dev_path(), "drawing on the GPU through Vulkan");
+        } else {
+            tracing::info!("no GPU with a render node: drawing in software");
+        }
         Self::vulkan(node)
     }
 
-    pub fn node(&self) -> DrmNode {
+    /// The render node clients allocate on, none in software.
+    pub fn node(&self) -> Option<DrmNode> {
         self.node
     }
 
@@ -256,7 +268,7 @@ impl Gpu {
     /// The formats clients can hand buffers over in, and the GPU to
     /// allocate them on.
     pub fn dmabuf_feedback(&self) -> Option<Feedback> {
-        Feedback::sampled(self.node.dev_id(), &self.dmabuf_formats())
+        Feedback::sampled(self.node?.dev_id(), &self.dmabuf_formats())
             .inspect_err(|error| tracing::warn!("no dmabuf feedback: {error}"))
             .ok()
     }
@@ -264,7 +276,7 @@ impl Gpu {
     /// As `dmabuf_feedback`, the formats of `plane` a display shows as they
     /// are put first, on the device `display` driving it.
     pub fn scanout_feedback(&self, display: libc::dev_t, plane: &[(u32, u64)]) -> Option<Feedback> {
-        Feedback::scanned_out(self.node.dev_id(), &self.dmabuf_formats(), display, plane)
+        Feedback::scanned_out(self.node?.dev_id(), &self.dmabuf_formats(), display, plane)
             .inspect_err(|error| tracing::warn!("no scanout feedback: {error}"))
             .ok()
     }
@@ -1031,9 +1043,19 @@ fn allocator_on(node: DrmNode) -> anyhow::Result<gbm::Device<File>> {
     gbm::Device::new(file).with_context(|| format!("allocating on {}", path.display()))
 }
 
-fn first_render_node() -> anyhow::Result<DrmNode> {
+#[cfg(test)]
+pub(crate) fn test_node() -> Option<std::path::PathBuf> {
+    let node = first_render_node().and_then(|node| node.dev_path());
+    assert!(
+        node.is_some() || std::env::var_os("MERIDIAN_TESTS_WITHOUT_GPU").is_some(),
+        "no render node; MERIDIAN_TESTS_WITHOUT_GPU=1 runs the tests in software"
+    );
+    node
+}
+
+fn first_render_node() -> Option<DrmNode> {
     let mut paths: Vec<_> = std::fs::read_dir("/dev/dri")
-        .context("listing /dev/dri")?
+        .ok()?
         .filter_map(|entry| Some(entry.ok()?.path()))
         .filter(|path| {
             path.file_name()
@@ -1042,8 +1064,5 @@ fn first_render_node() -> anyhow::Result<DrmNode> {
         })
         .collect();
     paths.sort();
-    paths
-        .iter()
-        .find_map(|path| DrmNode::from_path(path).ok())
-        .ok_or_else(|| anyhow!("no GPU with a render node"))
+    paths.iter().find_map(|path| DrmNode::from_path(path).ok())
 }

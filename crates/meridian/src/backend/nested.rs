@@ -1,5 +1,6 @@
 //! Outputs that are windows of another compositor, the host: drawn on the
-//! GPU into buffers the host is handed, with the input it sends them.
+//! GPU into buffers the host is handed, or in software and copied into
+//! memory shared with it, with the input it sends them.
 
 use std::{collections::HashMap, fs::OpenOptions, io, os::fd::AsFd, time::Instant};
 
@@ -21,6 +22,8 @@ use wayland_client::{
         wl_pointer::{self, WlPointer},
         wl_registry::WlRegistry,
         wl_seat::{self, WlSeat},
+        wl_shm::{self, WlShm},
+        wl_shm_pool::WlShmPool,
         wl_surface::WlSurface,
         wl_touch::{self, WlTouch},
     },
@@ -43,14 +46,14 @@ use wayland_protocols::{
     },
 };
 
-use self::buffers::{Allocation, Buffers};
+use self::buffers::{Allocation, Buffers, Picture, Shared};
 use super::{
     Backend,
     gpu::{Capture, Gpu},
 };
 use crate::{
     dmabuf::Dmabuf,
-    geometry::{Logical, Physical, Point, Size, Transform},
+    geometry::{Logical, Physical, Point, Rectangle, Size, Transform},
     keyboard::KeyOrigin,
     outputs::{Change, Mode, Output, PhysicalProperties, Setting, Subpixel},
     render::{OutputElement, glass::Panes, target::Target},
@@ -102,7 +105,8 @@ struct Host {
     queue: QueueHandle<Self>,
     compositor: WlCompositor,
     wm_base: XdgWmBase,
-    dmabuf: ZwpLinuxDmabufV1,
+    dmabuf: Option<ZwpLinuxDmabufV1>,
+    shm: WlShm,
     decorations: Option<ZxdgDecorationManagerV1>,
     pointer: Option<WlPointer>,
     keyboard: Option<WlKeyboard>,
@@ -183,32 +187,13 @@ impl Nested {
             .context("asking the host which buffers it takes")?;
 
         let gpu = Gpu::any()?;
-        let path = gpu
-            .node()
-            .dev_path()
-            .ok_or_else(|| anyhow!("the GPU's render node has no path"))?;
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&path)
-            .with_context(|| format!("opening {}", path.display()))?;
-        let device = gbm::Device::new(file).context("allocating on the GPU")?;
-        let rendered = gpu.render_formats();
-        let (format, modifiers) = COLOR_FORMATS
-            .into_iter()
-            .find_map(|code| {
-                let fourcc = code as u32;
-                let modifiers: Vec<u64> = host
-                    .formats
-                    .iter()
-                    .filter(|&&(format, _)| format == fourcc)
-                    .map(|&(_, modifier)| modifier)
-                    .filter(|&modifier| rendered.contains(&Format { fourcc, modifier }))
-                    .collect();
-                (!modifiers.is_empty()).then_some((code, modifiers))
-            })
-            .ok_or_else(|| anyhow!("the host takes no buffers the GPU draws"))?;
-        info!(gpu = %path.display(), ?format, "drawing into windows of the host");
+        let allocation = match gpu.node() {
+            Some(node) if host.dmabuf.is_some() => shared_on(node, &gpu, &host)?,
+            _ => {
+                info!("drawing in software, copied into windows of the host");
+                Allocation::Memory
+            }
+        };
 
         let fd = connection
             .backend()
@@ -230,11 +215,7 @@ impl Nested {
             connection,
             queue,
             host,
-            allocation: Allocation {
-                device,
-                fourcc: format as u32,
-                modifiers,
-            },
+            allocation,
             screens: Vec::new(),
             made: 0,
         })
@@ -421,7 +402,7 @@ impl Screen {
     ) -> bool {
         let (index, age) = match self
             .buffers
-            .acquire(allocation, |dmabuf| host.buffer(dmabuf))
+            .acquire(gpu, allocation, |picture| host.buffer(picture))
         {
             Ok(Some(acquired)) => acquired,
             Ok(None) => return false,
@@ -431,12 +412,15 @@ impl Screen {
             }
         };
         let slot = self.buffers.slot(index);
-        let target = match gpu.target(&slot.dmabuf) {
-            Ok(target) => target,
-            Err(error) => {
-                warn!("{} cannot be drawn into: {error}", self.output.name());
-                return false;
-            }
+        let target = match &slot.picture {
+            Picture::Dmabuf(dmabuf) => match gpu.target(dmabuf) {
+                Ok(target) => target,
+                Err(error) => {
+                    warn!("{} cannot be drawn into: {error}", self.output.name());
+                    return false;
+                }
+            },
+            Picture::Memory(shared) => shared.texture.clone(),
         };
         let transform = self.output.current_transform();
         let (width, height) = target.size();
@@ -455,8 +439,17 @@ impl Screen {
                 scene::draw(&mut frame, &drawn, size, transform, clear)?;
                 frame.finish()
             });
+        let copied = match (&rendered, &slot.picture) {
+            (Ok(_), Picture::Memory(shared)) => copy_out(gpu, shared, &damage),
+            _ => Ok(()),
+        };
         if let Err(error) = rendered {
             warn!("{} could not be drawn: {error}", self.output.name());
+            self.damage.reset();
+            return false;
+        }
+        if let Err(error) = copied {
+            warn!("{} could not be handed over: {error}", self.output.name());
             self.damage.reset();
             return false;
         }
@@ -471,6 +464,66 @@ impl Screen {
         self.queued = true;
         true
     }
+}
+
+fn shared_on(
+    node: meridian_kms::drm::node::DrmNode,
+    gpu: &Gpu,
+    host: &Host,
+) -> anyhow::Result<Allocation> {
+    let path = node
+        .dev_path()
+        .ok_or_else(|| anyhow!("the GPU's render node has no path"))?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    let device = gbm::Device::new(file).context("allocating on the GPU")?;
+    let rendered = gpu.render_formats();
+    let (format, modifiers) = COLOR_FORMATS
+        .into_iter()
+        .find_map(|code| {
+            let fourcc = code as u32;
+            let modifiers: Vec<u64> = host
+                .formats
+                .iter()
+                .filter(|&&(format, _)| format == fourcc)
+                .map(|&(_, modifier)| modifier)
+                .filter(|&modifier| rendered.contains(&Format { fourcc, modifier }))
+                .collect();
+            (!modifiers.is_empty()).then_some((code, modifiers))
+        })
+        .ok_or_else(|| anyhow!("the host takes no buffers the GPU draws"))?;
+    info!(gpu = %path.display(), ?format, "drawing into windows of the host");
+    Ok(Allocation::Gpu {
+        device,
+        fourcc: format as u32,
+        modifiers,
+    })
+}
+
+fn copy_out(gpu: &mut Gpu, shared: &Shared, damage: &[Rectangle<i32, Physical>]) -> io::Result<()> {
+    let Some(bounds) = damage.iter().copied().reduce(Rectangle::merge) else {
+        return Ok(());
+    };
+    let image = crate::renderer::read(&mut gpu.renderer, &shared.texture, bounds)
+        .map_err(io::Error::other)?;
+    let stride = shared.texture.size().0 as usize * 4;
+    let (x, y) = (
+        bounds.loc.x.max(0).cast_unsigned() as usize,
+        bounds.loc.y.max(0).cast_unsigned() as usize,
+    );
+    let width = image.width as usize;
+    for (line, row) in image.pixels.chunks_exact(width * 4).enumerate() {
+        let argb: Vec<u8> = row
+            .chunks_exact(4)
+            .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], pixel[3]])
+            .collect();
+        let at = (y + line) * stride + x * 4;
+        rustix::io::pwrite(&shared.file, &argb, at as u64)?;
+    }
+    Ok(())
 }
 
 impl Drop for Screen {
@@ -498,9 +551,8 @@ impl Host {
                 .bind(queue, 1..=6, ())
                 .map_err(missing("xdg_wm_base"))?,
             // Version 3 lists the modifiers without a table to map.
-            dmabuf: globals
-                .bind(queue, 3..=3, ())
-                .map_err(missing("zwp_linux_dmabuf_v1"))?,
+            dmabuf: globals.bind(queue, 3..=3, ()).ok(),
+            shm: globals.bind(queue, 1..=1, ()).map_err(missing("wl_shm"))?,
             decorations: globals.bind(queue, 1..=1, ()).ok(),
             pointer: None,
             keyboard: None,
@@ -515,8 +567,36 @@ impl Host {
         })
     }
 
-    fn buffer(&self, dmabuf: &Dmabuf) -> WlBuffer {
-        let params = self.dmabuf.create_params(&self.queue, ());
+    fn buffer(&self, picture: &Picture) -> WlBuffer {
+        match picture {
+            Picture::Dmabuf(dmabuf) => self.dmabuf_buffer(dmabuf),
+            Picture::Memory(shared) => {
+                let (width, height) = shared.texture.size();
+                let (width, height) = (width.cast_signed(), height.cast_signed());
+                let pool =
+                    self.shm
+                        .create_pool(shared.file.as_fd(), width * height * 4, &self.queue, ());
+                let buffer = pool.create_buffer(
+                    0,
+                    width,
+                    height,
+                    width * 4,
+                    wl_shm::Format::Argb8888,
+                    &self.queue,
+                    (),
+                );
+                pool.destroy();
+                buffer
+            }
+        }
+    }
+
+    fn dmabuf_buffer(&self, dmabuf: &Dmabuf) -> WlBuffer {
+        let dmabuf_global = self
+            .dmabuf
+            .as_ref()
+            .unwrap_or_else(|| unreachable!("dmabufs are made only for a host that takes them"));
+        let params = dmabuf_global.create_params(&self.queue, ());
         let format = dmabuf.format();
         let (high, low) = ((format.modifier >> 32) as u32, format.modifier as u32);
         for (index, plane) in (0..).zip(dmabuf.planes()) {
@@ -726,6 +806,8 @@ delegate_noop!(Host: ignore WlCompositor);
 delegate_noop!(Host: ZxdgDecorationManagerV1);
 delegate_noop!(Host: ignore ZxdgToplevelDecorationV1);
 delegate_noop!(Host: ignore ZwpLinuxBufferParamsV1);
+delegate_noop!(Host: ignore WlShm);
+delegate_noop!(Host: ignore WlShmPool);
 
 impl Dispatch<WlSurface, u32> for Host {
     fn event(

@@ -15,7 +15,7 @@ use ash::vk;
 use gbm::{BufferObject, BufferObjectFlags, Format as GbmFormat, Modifier};
 use meridian_vulkan::{
     Access, Commands, Device, Dmabuf, Host, Imported, Mapped, Plane, Semaphore, Timeline,
-    VulkanError, format_of, import_sync_file, modifiers,
+    format_of, import_sync_file, modifiers,
 };
 use support::{Gpu, gpu};
 
@@ -237,7 +237,10 @@ fn a_write_reaches_the_cpu_through_the_sync_file() {
             &[done.wait_info(vk::PipelineStageFlags2::ALL_COMMANDS)],
         )
         .expect("the clear runs");
-    let sync_file = done.export_sync_file().expect("the sync file");
+    let sync_file = done
+        .export_sync_file()
+        .expect("the sync file")
+        .expect("a GPU hands one out");
     let fd = bo.fd().expect("the buffer exports");
     import_sync_file(fd.as_fd(), sync_file.as_fd(), Access::Write).expect("the fence is attached");
 
@@ -259,7 +262,8 @@ fn a_write_reaches_the_cpu_through_the_sync_file() {
 }
 
 #[test]
-fn a_node_with_no_gpu_is_no_device() {
+fn a_node_with_no_gpu_draws_in_software() {
     let null = rustix::fs::makedev(1, 3);
-    assert!(matches!(Device::open(null, false), Err(VulkanError::NoDevice(node)) if node == null));
+    let device = Device::open(Some(null), false).expect("the software device");
+    assert!(!device.dmabufs);
 }

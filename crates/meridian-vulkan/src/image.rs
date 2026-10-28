@@ -327,8 +327,12 @@ pub struct Imported {
 }
 
 /// The modifiers of `format` the GPU tiles images in, with how many memory
-/// planes each takes and what it can do with them.
+/// planes each takes and what it can do with them; none on a device that
+/// takes no dmabufs.
 pub fn modifiers(device: &Device, format: vk::Format) -> Vec<vk::DrmFormatModifierProperties2EXT> {
+    if !device.dmabufs {
+        return Vec::new();
+    }
     let mut list = vk::DrmFormatModifierPropertiesList2EXT::default();
     let mut properties = vk::FormatProperties2::default().push_next(&mut list);
     // SAFETY: the chain is valid for the call; this one asks the count.
@@ -402,6 +406,9 @@ pub fn importable(
     disjoint: bool,
     (width, height): (u32, u32),
 ) -> bool {
+    if !device.dmabufs {
+        return false;
+    }
     let mut drm = vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
         .drm_format_modifier(modifier)
         .sharing_mode(vk::SharingMode::EXCLUSIVE);

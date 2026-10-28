@@ -40,6 +40,7 @@ use crate::{
 };
 
 const AR24: u32 = u32::from_le_bytes(*b"AR24");
+const XR24: u32 = u32::from_le_bytes(*b"XR24");
 
 /// Under VRR every queued frame starts a refresh, so another client's change
 /// waits up to this long for the game's next frame instead of breaking its
@@ -513,6 +514,9 @@ impl Screen {
             .ok_or_else(|| anyhow::anyhow!("{} is off", self.output.name()))?;
         let (width, height) = mode.size();
         let size = (u32::from(width), u32::from(height));
+        if gpu.node().is_none() {
+            return self.make_memory_swapchain(device, gpu, size, ask);
+        }
         let drawn = gpu.render_formats();
         let mut last = None;
         for &fourcc in fourccs {
@@ -571,6 +575,32 @@ impl Screen {
         Err(last.unwrap_or_else(|| {
             anyhow::anyhow!("{} has no format to be shown in", self.output.name())
         }))
+    }
+
+    fn make_memory_swapchain(
+        &mut self,
+        device: &Device,
+        gpu: &mut Gpu,
+        size: (u32, u32),
+        ask: bool,
+    ) -> anyhow::Result<()> {
+        let swapchain = Swapchain::in_memory(device, size)?;
+        if ask && !self.takes(device, &swapchain) {
+            anyhow::bail!("the card would not show buffers in memory");
+        }
+        let targets = (0..swapchain.len())
+            .map(|_| {
+                gpu.renderer
+                    .create_texture(XR24, size, "display drawn in software")
+                    .map(Some)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.retired = self.swapchain.replace(swapchain).or(self.retired.take());
+        self.targets = targets;
+        self.frames.forget();
+        self.damage.reset();
+        self.proven = false;
+        Ok(())
     }
 
     fn takes(&self, device: &Device, swapchain: &Swapchain) -> bool {
@@ -674,6 +704,11 @@ impl Screen {
         } else {
             None
         };
+        let swapchain = self.swapchain.as_mut();
+        if changed && !copied(swapchain, &self.output, gpu, &target, slot, &drawn.damage) {
+            self.damage.reset();
+            return false;
+        }
         let modeset = self.modeset();
         // The primary plane flips to a frame that changed, or to set the
         // display up or take it back from a client's buffer: then what the
@@ -1510,6 +1545,47 @@ impl Screen {
 
 fn renders(drawn: &[Format], format: Format) -> bool {
     drawn.contains(&format)
+}
+
+fn copied(
+    swapchain: Option<&mut Swapchain>,
+    output: &Output,
+    gpu: &mut Gpu,
+    target: &Texture,
+    slot: usize,
+    damage: &[Rectangle<i32, Physical>],
+) -> bool {
+    let Some(swapchain) = swapchain.filter(|swapchain| swapchain.is_in_memory()) else {
+        return true;
+    };
+    copy_out(gpu, target, swapchain, slot, damage)
+        .inspect_err(|error| warn!("{} could not be handed its frame: {error:#}", output.name()))
+        .is_ok()
+}
+
+fn copy_out(
+    gpu: &mut Gpu,
+    target: &Texture,
+    swapchain: &mut Swapchain,
+    slot: usize,
+    damage: &[Rectangle<i32, Physical>],
+) -> anyhow::Result<()> {
+    let Some(bounds) = damage.iter().copied().reduce(Rectangle::merge) else {
+        return Ok(());
+    };
+    let image = crate::renderer::read(&mut gpu.renderer, target, bounds)?;
+    // RGBA as read back to the little-endian XRGB words of the buffer.
+    let pixels: Vec<u8> = image
+        .pixels
+        .chunks_exact(4)
+        .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], u8::MAX])
+        .collect();
+    let at = (
+        bounds.loc.x.max(0).cast_unsigned(),
+        bounds.loc.y.max(0).cast_unsigned(),
+    );
+    swapchain.write(slot, at, image.width, &pixels)?;
+    Ok(())
 }
 
 fn import_all(gpu: &mut Gpu, swapchain: &Swapchain) -> anyhow::Result<Vec<Option<Texture>>> {

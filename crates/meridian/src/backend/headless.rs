@@ -61,7 +61,7 @@ impl Headless {
     /// The render node, for clients' timelines of explicit sync to be
     /// imported on.
     pub fn syncobj_device(&self) -> Option<OwnedFd> {
-        let path = self.gpu.node().dev_path()?;
+        let path = self.gpu.node()?.dev_path()?;
         let file = File::options()
             .read(true)
             .write(true)

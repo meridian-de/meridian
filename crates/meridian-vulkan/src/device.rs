@@ -1,4 +1,5 @@
-//! The GPU a DRM node names, opened with what Meridian needs of it.
+//! The GPU a DRM node names, opened with what Meridian needs of it, or
+//! Vulkan's software device where there is none.
 
 #![expect(unsafe_code, reason = "Vulkan is called through raw function pointers")]
 
@@ -14,15 +15,21 @@ use ash::{ext, khr, vk};
 
 use crate::{Called, VulkanError};
 
-const REQUIRED: [&CStr; 8] = [
-    ext::physical_device_drm::NAME,
+const REQUIRED: [&CStr; 4] = [
     khr::external_memory_fd::NAME,
-    ext::external_memory_dma_buf::NAME,
-    ext::image_drm_format_modifier::NAME,
-    ext::queue_family_foreign::NAME,
     khr::external_semaphore_fd::NAME,
     khr::external_fence_fd::NAME,
     khr::push_descriptor::NAME,
+];
+
+/// What a GPU needs besides to share buffers with clients and the display
+/// as dmabufs, in any modifier. A software device has no modifiers, so a
+/// dmabuf's rows could not be told where they lie: it takes none.
+const SHARING: [&CStr; 4] = [
+    ext::physical_device_drm::NAME,
+    ext::external_memory_dma_buf::NAME,
+    ext::image_drm_format_modifier::NAME,
+    ext::queue_family_foreign::NAME,
 ];
 
 /// A queue and the family it is of.
@@ -43,6 +50,9 @@ pub struct Device {
     pub graphics: Queue,
     /// Whether the queues were made at high priority, ahead of apps.
     pub prioritized: bool,
+    /// Whether it takes in and draws into dmabufs: a GPU does, the
+    /// software device does not.
+    pub dmabufs: bool,
     /// Nanoseconds a tick of the queue's timestamps lasts; none where it
     /// keeps no time.
     pub timestamp_period: Option<f32>,
@@ -110,16 +120,36 @@ fn has(extensions: &[vk::ExtensionProperties], name: &CStr) -> bool {
         .any(|extension| extension.extension_name_as_c_str() == Ok(name))
 }
 
+fn lacks(
+    instance: &ash::Instance,
+    physical: vk::PhysicalDevice,
+    extensions: &[vk::ExtensionProperties],
+    sharing: bool,
+) -> Option<VulkanError> {
+    // SAFETY: the device comes from this instance.
+    let version = unsafe { instance.get_physical_device_properties(physical) }.api_version;
+    if version < vk::API_VERSION_1_3 {
+        return Some(VulkanError::Missing("Vulkan 1.3"));
+    }
+    let shared: &[&CStr] = if sharing { &SHARING } else { &[] };
+    REQUIRED
+        .iter()
+        .chain(shared)
+        .find(|name| !has(extensions, name))
+        .map(|missing| VulkanError::Missing(missing.to_str().unwrap_or("an extension")))
+}
+
 impl Device {
     /// The GPU of DRM node `node`, its primary or its render node, as the
-    /// kernel numbers them (`st_rdev`). With `validate`, every call is
-    /// checked by the validation layer, synchronization too, when it is
-    /// installed.
+    /// kernel numbers them (`st_rdev`); without a node, or without a
+    /// Vulkan GPU for it that has what Meridian needs, the software device.
+    /// With `validate`, every call is checked by the validation layer,
+    /// synchronization too, when it is installed.
     ///
     /// # Errors
-    /// When there is no Vulkan, no Vulkan device for the node, or it lacks
-    /// what Meridian needs.
-    pub fn open(node: u64, validate: bool) -> Result<Arc<Self>, VulkanError> {
+    /// When there is no Vulkan, or neither the GPU nor a software device
+    /// has what Meridian needs.
+    pub fn open(node: Option<u64>, validate: bool) -> Result<Arc<Self>, VulkanError> {
         // SAFETY: the entry is kept in the device, so the loader stays
         // loaded until everything made through it is destroyed.
         let entry = unsafe { ash::Entry::load() }
@@ -178,7 +208,7 @@ impl Device {
             })
             .flatten();
         match Self::on(&instance, node) {
-            Ok((physical, device, graphics, prioritized)) => {
+            Ok((physical, device, graphics, prioritized, dmabufs)) => {
                 // SAFETY: the device comes from this instance.
                 let memory = unsafe { instance.get_physical_device_memory_properties(physical) };
                 let memory_fd = khr::external_memory_fd::Device::new(&instance, &device);
@@ -200,6 +230,7 @@ impl Device {
                     device,
                     graphics,
                     prioritized,
+                    dmabufs,
                     timestamp_period: (timed && period > 0.0).then_some(period),
                     memory,
                     memory_fd,
@@ -244,45 +275,27 @@ impl Device {
 
     fn on(
         instance: &ash::Instance,
-        node: u64,
-    ) -> Result<(vk::PhysicalDevice, ash::Device, Queue, bool), VulkanError> {
-        let wanted = (
-            i64::from(rustix::fs::major(node)),
-            i64::from(rustix::fs::minor(node)),
-        );
+        node: Option<u64>,
+    ) -> Result<(vk::PhysicalDevice, ash::Device, Queue, bool, bool), VulkanError> {
         // SAFETY: the instance is alive.
         let physicals =
             unsafe { instance.enumerate_physical_devices() }.called("listing the GPUs")?;
-        let (physical, extensions) = physicals
-            .into_iter()
-            .find_map(|physical| {
-                // SAFETY: the device comes from this instance.
-                let extensions =
-                    unsafe { instance.enumerate_device_extension_properties(physical) }.ok()?;
-                if !has(&extensions, ext::physical_device_drm::NAME) {
-                    return None;
-                }
-                let mut drm = vk::PhysicalDeviceDrmPropertiesEXT::default();
-                let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut drm);
-                // SAFETY: the chain is valid for the call.
-                unsafe { instance.get_physical_device_properties2(physical, &mut properties) };
-                let render =
-                    drm.has_render == vk::TRUE && (drm.render_major, drm.render_minor) == wanted;
-                let primary =
-                    drm.has_primary == vk::TRUE && (drm.primary_major, drm.primary_minor) == wanted;
-                (render || primary).then_some((physical, extensions))
-            })
-            .ok_or(VulkanError::NoDevice(node))?;
-        // SAFETY: the device comes from this instance.
-        let version = unsafe { instance.get_physical_device_properties(physical) }.api_version;
-        if version < vk::API_VERSION_1_3 {
-            return Err(VulkanError::Missing("Vulkan 1.3"));
-        }
-        if let Some(missing) = REQUIRED.iter().find(|name| !has(&extensions, name)) {
-            return Err(VulkanError::Missing(
-                missing.to_str().unwrap_or("an extension"),
-            ));
-        }
+        let gpu = node.map(|node| Self::gpu(instance, &physicals, node));
+        let (physical, extensions, dmabufs) = match gpu {
+            Some(Ok((physical, extensions))) => (physical, extensions, true),
+            Some(Err(error)) => {
+                let Some((physical, extensions)) = Self::software(instance, &physicals) else {
+                    return Err(error);
+                };
+                tracing::warn!("{error}; drawing in software");
+                (physical, extensions, false)
+            }
+            None => {
+                let (physical, extensions) =
+                    Self::software(instance, &physicals).ok_or(VulkanError::NoSoftware)?;
+                (physical, extensions, false)
+            }
+        };
         // SAFETY: the device comes from this instance.
         let families = unsafe { instance.get_physical_device_queue_family_properties(physical) };
         let family = families
@@ -296,6 +309,9 @@ impl Device {
             .ok_or(VulkanError::Missing("a graphics queue"))?;
 
         let mut names: Vec<*const c_char> = REQUIRED.iter().map(|name| name.as_ptr()).collect();
+        if dmabufs {
+            names.extend(SHARING.iter().map(|name| name.as_ptr()));
+        }
         let priority = has(&extensions, khr::global_priority::NAME);
         if priority {
             names.push(khr::global_priority::NAME.as_ptr());
@@ -340,7 +356,59 @@ impl Device {
         }
         // SAFETY: the queue was asked for above.
         let queue = unsafe { device.get_device_queue(family, 0) };
-        Ok((physical, device, Queue { family, queue }, prioritized))
+        let queue = Queue { family, queue };
+        Ok((physical, device, queue, prioritized, dmabufs))
+    }
+
+    fn gpu(
+        instance: &ash::Instance,
+        physicals: &[vk::PhysicalDevice],
+        node: u64,
+    ) -> Result<(vk::PhysicalDevice, Vec<vk::ExtensionProperties>), VulkanError> {
+        let wanted = (
+            i64::from(rustix::fs::major(node)),
+            i64::from(rustix::fs::minor(node)),
+        );
+        let (physical, extensions) = physicals
+            .iter()
+            .find_map(|&physical| {
+                // SAFETY: the device comes from this instance.
+                let extensions =
+                    unsafe { instance.enumerate_device_extension_properties(physical) }.ok()?;
+                if !has(&extensions, ext::physical_device_drm::NAME) {
+                    return None;
+                }
+                let mut drm = vk::PhysicalDeviceDrmPropertiesEXT::default();
+                let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut drm);
+                // SAFETY: the chain is valid for the call.
+                unsafe { instance.get_physical_device_properties2(physical, &mut properties) };
+                let render =
+                    drm.has_render == vk::TRUE && (drm.render_major, drm.render_minor) == wanted;
+                let primary =
+                    drm.has_primary == vk::TRUE && (drm.primary_major, drm.primary_minor) == wanted;
+                (render || primary).then_some((physical, extensions))
+            })
+            .ok_or(VulkanError::NoDevice(node))?;
+        lacks(instance, physical, &extensions, true).map_or(Ok((physical, extensions)), Err)
+    }
+
+    fn software(
+        instance: &ash::Instance,
+        physicals: &[vk::PhysicalDevice],
+    ) -> Option<(vk::PhysicalDevice, Vec<vk::ExtensionProperties>)> {
+        physicals.iter().find_map(|&physical| {
+            // SAFETY: the device comes from this instance.
+            let properties = unsafe { instance.get_physical_device_properties(physical) };
+            if properties.device_type != vk::PhysicalDeviceType::CPU {
+                return None;
+            }
+            // SAFETY: as above.
+            let extensions =
+                unsafe { instance.enumerate_device_extension_properties(physical) }.ok()?;
+            lacks(instance, physical, &extensions, false)
+                .is_none()
+                .then_some((physical, extensions))
+        })
     }
 
     /// The first memory type of `bits` with all of `flags`.

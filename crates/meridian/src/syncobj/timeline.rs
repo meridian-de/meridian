@@ -299,29 +299,19 @@ mod tests {
     impl drm::Device for Card<'_> {}
     impl drm::control::Device for Card<'_> {}
 
-    fn render_node() -> Arc<OwnedFd> {
-        let node = std::fs::read_dir("/dev/dri")
-            .expect("/dev/dri")
-            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-            .filter(|path| {
-                path.file_name()
-                    .is_some_and(|name| name.to_string_lossy().starts_with("renderD"))
-            })
-            .min()
-            .expect("a render node");
-        Arc::new(
-            File::options()
-                .read(true)
-                .write(true)
-                .open(node)
-                .expect("the render node opens")
-                .into(),
-        )
+    fn render_node() -> Option<Arc<OwnedFd>> {
+        let node = crate::backend::gpu::test_node()?;
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .open(node)
+            .expect("the render node opens");
+        Some(Arc::new(file.into()))
     }
 
     #[test]
     fn a_sync_object_dropped_is_gone_from_the_device() {
-        let device = render_node();
+        let Some(device) = render_node() else { return };
         let syncobj = Syncobj::create(&device).expect("a sync object");
         let handle = syncobj.handle;
         drop(syncobj);
@@ -330,7 +320,7 @@ mod tests {
 
     #[test]
     fn a_point_signalled_after_a_fence_is_signalled_with_it() {
-        let device = render_node();
+        let Some(device) = render_node() else { return };
         let card = Card(device.as_fd());
         let done = card.create_syncobj(true).expect("a signalled sync object");
         let fence = card.syncobj_to_fd(done, true).expect("its fence");

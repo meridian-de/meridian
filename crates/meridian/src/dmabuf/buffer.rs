@@ -406,15 +406,9 @@ mod tests {
 
     #[test]
     fn a_linear_buffer_is_allocated_on_the_gpu() {
-        let node = std::fs::read_dir("/dev/dri")
-            .expect("/dev/dri")
-            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-            .filter(|path| {
-                path.file_name()
-                    .is_some_and(|name| name.to_string_lossy().starts_with("renderD"))
-            })
-            .min()
-            .expect("a render node");
+        let Some(node) = crate::backend::gpu::test_node() else {
+            return;
+        };
         let file = File::options()
             .read(true)
             .write(true)

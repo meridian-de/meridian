@@ -396,17 +396,10 @@ mod tests {
     }
 
     fn gpu() -> Gpu {
-        let mut nodes: Vec<_> = std::fs::read_dir("/dev/dri")
-            .expect("/dev/dri")
-            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-            .filter(|path| {
-                path.file_name()
-                    .is_some_and(|name| name.to_string_lossy().starts_with("renderD"))
-            })
-            .collect();
-        nodes.sort();
-        let file = File::open(nodes.first().expect("a render node")).expect("the node opens");
-        let node = rustix::fs::fstat(&file).expect("the node stats").st_rdev;
+        let node = crate::backend::gpu::test_node().map(|path| {
+            let file = File::open(path).expect("the node opens");
+            rustix::fs::fstat(&file).expect("the node stats").st_rdev
+        });
         let device = Device::open(node, true).expect("Vulkan opens the render node");
         let mut renderer = Renderer::new(&device).expect("a renderer");
         renderer

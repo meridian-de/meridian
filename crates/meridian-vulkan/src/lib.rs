@@ -40,6 +40,8 @@ pub enum VulkanError {
     NoVulkan(String),
     #[error("Vulkan has no device for DRM node {0:#x}")]
     NoDevice(u64),
+    #[error("Vulkan has no software device")]
+    NoSoftware,
     #[error("the GPU lacks {0}")]
     Missing(&'static str),
     #[error("{0} failed: {1}")]

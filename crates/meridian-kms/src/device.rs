@@ -47,7 +47,7 @@ pub struct Caps {
 #[derive(Clone)]
 pub struct Device {
     card: Arc<Card>,
-    gbm: Arc<gbm::Device<Arc<Card>>>,
+    gbm: Option<Arc<gbm::Device<Arc<Card>>>>,
     imports: Arc<OnceLock<Arc<Card>>>,
     caps: Caps,
 }
@@ -95,10 +95,11 @@ impl Device {
         };
         let card = Arc::new(card);
         let gbm = gbm::Device::new(Arc::clone(&card))
-            .map_err(|error| KmsError::Call("allocating on the card", error))?;
+            .inspect_err(|error| tracing::warn!("nothing allocates on the card: {error}"))
+            .ok();
         Ok(Self {
             card,
-            gbm: Arc::new(gbm),
+            gbm: gbm.map(Arc::new),
             imports: Arc::default(),
             caps,
         })
@@ -123,9 +124,10 @@ impl Device {
             .get_or_init(|| Arc::new(Card(OwnedFd::from(file)))))
     }
 
-    /// Where the buffers displays scan out are made.
-    pub fn allocator(&self) -> &gbm::Device<Arc<Card>> {
-        &self.gbm
+    /// Where the buffers displays scan out are made for the GPU to draw
+    /// into, if anywhere.
+    pub fn allocator(&self) -> Option<&gbm::Device<Arc<Card>>> {
+        self.gbm.as_deref()
     }
 
     pub fn caps(&self) -> Caps {

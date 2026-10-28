@@ -2,8 +2,11 @@
 
 ## Drawing through Vulkan
 
-Meridian draws through its own Vulkan renderer, which needs a GPU with a Vulkan
-1.3 driver.
+Meridian draws through its own Vulkan renderer, on a GPU with a Vulkan 1.3
+driver. Where there is none, as in a virtual machine without 3D, it draws on
+lavapipe, Mesa's software Vulkan: the same pictures, at the cost of the CPU.
+Apps then hand their windows over in shared memory rather than as GPU buffers,
+and displays show frames copied into memory buffers of the card.
 
 ## Drawing on demand
 

@@ -517,7 +517,7 @@ impl Ended {
 /// ends.
 pub struct Readback {
     mapped: Arc<Mapped>,
-    sync_file: OwnedFd,
+    ended: Ended,
     width: u32,
     height: u32,
     swapped: bool,
@@ -530,9 +530,10 @@ impl Readback {
         (self.width, self.height)
     }
 
-    /// The sync file that signals once the picture is there.
-    pub fn sync_file(&self) -> BorrowedFd<'_> {
-        self.sync_file.as_fd()
+    /// The sync file that signals once the picture is there; none when it
+    /// was there as the copy was submitted.
+    pub fn sync_file(&self) -> Option<BorrowedFd<'_>> {
+        self.ended.sync_file()
     }
 
     /// The picture as red, green, blue and alpha bytes, rows top first,
@@ -541,7 +542,7 @@ impl Readback {
     /// # Errors
     /// When waiting for the GPU fails.
     pub fn rgba(&self) -> Result<Vec<u8>, VulkanError> {
-        wait_for(self.sync_file.as_fd(), None)?;
+        self.ended.wait(None)?;
         let mut pixels = self.mapped.bytes().to_vec();
         for pixel in pixels.chunks_exact_mut(4) {
             if self.swapped {
@@ -1238,7 +1239,11 @@ impl Renderer {
         let signal = [run.done.wait_info(vk::PipelineStageFlags2::ALL_COMMANDS)];
         run.commands
             .submit(&waits, if export { &signal } else { &[] })?;
-        let sync_file = export.then(|| run.done.export_sync_file()).transpose()?;
+        let sync_file = if export {
+            run.done.export_sync_file()?
+        } else {
+            None
+        };
         if self.implicit_sync
             && let Some(sync_file) = &sync_file
         {
@@ -1341,13 +1346,10 @@ impl Renderer {
         }
         recording.keep(Arc::clone(&mapped));
         recording.keep(texture.clone());
-        let sync_file = self
-            .submit(recording, true)?
-            .sync_file
-            .unwrap_or_else(|| unreachable!("asked for"));
+        let ended = self.submit(recording, true)?;
         Ok(Readback {
             mapped,
-            sync_file,
+            ended,
             width: region.width,
             height: region.height,
             swapped: direct && format.vk == vk::Format::B8G8R8A8_UNORM,

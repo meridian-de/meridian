@@ -41,7 +41,7 @@ pub fn gpu() -> Gpu {
     let _ = tracing_subscriber::fmt().with_test_writer().try_init();
     let file = render_node();
     let node = rustix::fs::fstat(&file).expect("the node stats").st_rdev;
-    let vulkan = Device::open(node, true).expect("Vulkan opens the render node");
+    let vulkan = Device::open(Some(node), true).expect("Vulkan opens the render node");
     let gbm = gbm::Device::new(file).expect("GBM on the render node");
     Gpu { gbm, vulkan }
 }

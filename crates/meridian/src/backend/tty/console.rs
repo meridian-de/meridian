@@ -167,18 +167,12 @@ mod tests {
 
     #[test]
     fn the_renderers_own_descriptors_of_its_node_are_found() {
-        let node = std::fs::read_dir("/dev/dri")
-            .expect("/dev/dri")
-            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-            .filter(|path| {
-                path.file_name()
-                    .is_some_and(|name| name.to_string_lossy().starts_with("renderD"))
-            })
-            .min()
-            .expect("a render node");
+        let Some(node) = crate::backend::gpu::test_node() else {
+            return;
+        };
         let rdev = std::fs::metadata(&node).expect("the node stats").rdev();
         let before = open_on(rdev).expect("the descriptors read");
-        let renderer = crate::renderer::open(rdev, false).expect("Vulkan on the node");
+        let renderer = crate::renderer::open(Some(rdev), false).expect("Vulkan on the node");
         let after = open_on(rdev).expect("the descriptors read");
         assert!(
             after.iter().any(|fd| !before.contains(fd)),

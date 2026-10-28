@@ -148,13 +148,15 @@ impl Tty {
                 Console::default()
             }
         };
-        let gpu = Gpu::vulkan(
+        let gpu = Gpu::vulkan(Some(
             node.node_with_type(NodeType::Render)
                 .and_then(Result::ok)
                 .unwrap_or(node),
-        )?;
-        if session.is_active() {
-            console::draw_first(&device, gpu.node().dev_id());
+        ))?;
+        if session.is_active()
+            && let Some(node) = gpu.node()
+        {
+            console::draw_first(&device, node.dev_id());
         }
 
         let mut libinput = Libinput::new_with_udev(session.clone());
@@ -1319,7 +1321,9 @@ impl State {
             }
             Change::Activated => {
                 info!("the session is back");
-                console::draw_first(&tty.device, tty.gpu.node().dev_id());
+                if let Some(node) = tty.gpu.node() {
+                    console::draw_first(&tty.device, node.dev_id());
+                }
                 if tty.libinput.resume().is_err() {
                     warn!("the input devices did not come back");
                 }

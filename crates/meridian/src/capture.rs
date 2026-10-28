@@ -57,7 +57,7 @@ struct Geometry {
 #[derive(Debug, Clone, PartialEq)]
 struct Constraints {
     size: Size<i32, BufferCoords>,
-    device: libc::dev_t,
+    device: Option<libc::dev_t>,
     dmabuf: Vec<(DrmFourcc, Vec<u64>)>,
 }
 
@@ -239,7 +239,7 @@ fn constraints(size: Size<i32, Physical>, gpu: &Gpu) -> Constraints {
         .collect();
     Constraints {
         size: buffer_size(size),
-        device: gpu.node().dev_id(),
+        device: gpu.node().map(|node| node.dev_id()),
         dmabuf,
     }
 }
@@ -249,8 +249,10 @@ fn tell(session: &ExtImageCopyCaptureSessionV1, told: &Constraints) {
     for (format, _) in SHM_FORMATS {
         session.shm_format(format);
     }
-    if !told.dmabuf.is_empty() {
-        session.dmabuf_device(told.device.to_ne_bytes().to_vec());
+    if let Some(device) = told.device
+        && !told.dmabuf.is_empty()
+    {
+        session.dmabuf_device(device.to_ne_bytes().to_vec());
         for (code, modifiers) in &told.dmabuf {
             let modifiers = modifiers
                 .iter()

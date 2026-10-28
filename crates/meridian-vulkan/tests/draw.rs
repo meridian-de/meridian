@@ -219,7 +219,7 @@ fn a_sync_file_says_when_it_signalled() {
         .read(&target, region(size))
         .expect("the texture is read back");
     readback.rgba().expect("the copy ends");
-    let signalled = signalled_at(readback.sync_file()).expect("a time");
+    let signalled = signalled_at(readback.sync_file().expect("a sync file")).expect("a time");
     assert!(before <= signalled, "{before:?} {signalled:?}");
     assert!(signalled <= std::time::Instant::now());
 }

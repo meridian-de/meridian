@@ -87,11 +87,13 @@ impl Semaphore {
     }
 
     /// The sync file of the run that signals this, which it was just
-    /// submitted to. Taking it unsignals the semaphore.
+    /// submitted to; none when the run has ended already, as the software
+    /// device has it once it hands one out. Taking it unsignals the
+    /// semaphore.
     ///
     /// # Errors
     /// When the GPU cannot export it.
-    pub fn export_sync_file(&self) -> Result<OwnedFd, VulkanError> {
+    pub fn export_sync_file(&self) -> Result<Option<OwnedFd>, VulkanError> {
         let info = vk::SemaphoreGetFdInfoKHR::default()
             .semaphore(self.semaphore)
             .handle_type(vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD);
@@ -99,8 +101,9 @@ impl Semaphore {
         // export asks.
         let fd = unsafe { self.device.semaphore_fd.get_semaphore_fd(&info) }
             .called("handing out a sync file")?;
-        // SAFETY: the descriptor is new, and the caller's alone.
-        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+        // SAFETY: the descriptor is new, and the caller's alone; -1 is
+        // a payload already signaled.
+        Ok((fd != -1).then(|| unsafe { OwnedFd::from_raw_fd(fd) }))
     }
 
     pub fn wait_info(&self, stage: vk::PipelineStageFlags2) -> vk::SemaphoreSubmitInfo<'static> {
