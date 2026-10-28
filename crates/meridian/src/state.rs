@@ -1269,9 +1269,10 @@ impl State {
             self.frame_at(next);
         }
         self.tell_buffer_preferences();
-        if self.release_due_updates(&taking) || timing {
+        if self.release_due_updates(&taking) {
             self.queue_frame();
         }
+        self.come_back_for_timed(timing);
         // Before the toplevels, so a dock has the picture of a window
         // minimized before its handle says so.
         self.publish_dock();

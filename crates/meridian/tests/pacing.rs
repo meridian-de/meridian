@@ -143,6 +143,16 @@ fn a_timestamp_must_be_valid_and_one_for_each_update() {
 }
 
 #[test]
+fn a_time_further_off_than_the_clock_counts_ends_nothing() {
+    let session = Session::start();
+    let (client, _) = session.open_window(Solid::new("video", 0x3060C0).with_input());
+    let error = pacing::timestamps(&surface(&client), &[(u64::MAX, 999_999_999)]);
+    assert!(error.is_none(), "{error:?}");
+    session.settle();
+    session.open_window(Solid::new("game", 0x30C060).with_input());
+}
+
+#[test]
 fn a_fifo_object_may_be_destroyed_after_its_surface_but_not_used() {
     let session = Session::start();
     let (client, _) = session.open_window(Solid::new("game", 0x30C060).with_input());

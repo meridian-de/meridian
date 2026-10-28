@@ -88,18 +88,21 @@ impl State {
                 due,
                 barrier,
             });
-            state.frame_at(Instant::now() + left.saturating_sub(state.refresh() * 2));
+            if let Some(wake) = wake_for(left, Instant::now(), state.refresh()) {
+                state.frame_at(wake);
+            }
         });
     }
 
-    pub(crate) fn release_timed_updates(&mut self, now: Instant) -> bool {
+    pub(crate) fn release_timed_updates(&mut self, now: Instant) -> Option<Instant> {
         if self.timed.is_empty() {
-            return false;
+            return None;
         }
         let roots = self.client_roots();
         let first = self.shell.outputs.first().cloned();
         let (clock, instant) = (clock::now(), Instant::now());
         let mut released: Vec<Client> = Vec::new();
+        let mut wake: Option<Instant> = None;
         for timed in std::mem::take(&mut self.timed) {
             let root = root_of(&timed.surface);
             let output = roots
@@ -113,6 +116,10 @@ impl State {
             let shown = clock + shown.saturating_duration_since(instant);
             // One whose surface is gone goes, not to hold up those after it.
             if shown < timed.due && timed.surface.is_alive() {
+                let left = timed.due.saturating_sub(clock);
+                if let Some(at) = wake_for(left, instant, self.refresh()) {
+                    wake = Some(wake.map_or(at, |wake| wake.min(at)));
+                }
                 self.timed.push(timed);
                 continue;
             }
@@ -128,7 +135,15 @@ impl State {
         for client in released {
             crate::compositor::blocker_cleared(self, &client);
         }
-        !self.timed.is_empty()
+        wake
+    }
+
+    pub(crate) fn come_back_for_timed(&mut self, wake: Option<Instant>) {
+        match wake {
+            Some(wake) if wake > Instant::now() => self.frame_at(wake),
+            Some(_) => self.queue_frame(),
+            None => {}
+        }
     }
 
     pub(crate) fn tell_hidden(&mut self, hidden: &[WindowId]) -> Option<Instant> {
@@ -247,10 +262,36 @@ fn awaits_frame(surface: &WlSurface) -> bool {
     waits
 }
 
+fn wake_for(left: Duration, now: Instant, refresh: Duration) -> Option<Instant> {
+    now.checked_add(left.saturating_sub(refresh * 2))
+}
+
 fn root_of(surface: &WlSurface) -> WlSurface {
     let mut root = surface.clone();
     while let Some(parent) = get_parent(&root) {
         root = parent;
     }
     root
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REFRESH: Duration = Duration::from_millis(10);
+
+    #[test]
+    fn an_update_is_looked_at_two_refreshes_before_its_time() {
+        let now = Instant::now();
+        assert_eq!(
+            wake_for(Duration::from_millis(50), now, REFRESH),
+            Some(now + Duration::from_millis(30))
+        );
+        assert_eq!(wake_for(Duration::from_millis(5), now, REFRESH), Some(now));
+    }
+
+    #[test]
+    fn a_time_further_off_than_the_clock_counts_wakes_nothing() {
+        assert_eq!(wake_for(Duration::MAX, Instant::now(), REFRESH), None);
+    }
 }
