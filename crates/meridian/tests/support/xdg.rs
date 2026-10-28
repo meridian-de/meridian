@@ -113,6 +113,8 @@ pub enum Misuse {
     DecorationAfterBuffer,
     /// A second dialog object of one toplevel.
     SecondDialog,
+    /// Popups open one from another, more deep than may be.
+    PopupsNestedTooDeep,
 }
 
 /// The error a misuse ends its client with: the interface and the code.
@@ -122,7 +124,7 @@ pub fn expected(misuse: Misuse) -> (&'static str, u32) {
         SecondXdgSurface | PopupAfterToplevel => ("xdg_wm_base", 0),
         WmBaseBeforeSurfaces => ("xdg_wm_base", 1),
         DestroyBeforeChildPopup | GrabWithChildPopup => ("xdg_wm_base", 2),
-        OwnPopupParent => ("xdg_wm_base", 3),
+        OwnPopupParent | PopupsNestedTooDeep => ("xdg_wm_base", 3),
         IncompletePositioner => ("xdg_wm_base", 5),
         GeometryBeforeRole | CommitWithoutRole | PopupWithoutParent => ("xdg_surface", 1),
         SecondToplevel => ("xdg_surface", 2),
@@ -296,6 +298,15 @@ pub fn misuse(stream: UnixStream, misuse: Misuse) -> Option<ProtocolError> {
         }
         DecorationAfterBuffer => {
             client.decoration(&toplevel);
+        }
+        PopupsNestedTooDeep => {
+            let mut parent = xdg.clone();
+            for _ in 0..=64 {
+                let surface = client.compositor.create_surface(&client.handle, ());
+                let xdg = client.wm_base.get_xdg_surface(&surface, &client.handle, ());
+                xdg.get_popup(Some(&parent), &client.positioner(), &client.handle, ());
+                parent = xdg;
+            }
         }
         GrabWhenMapped | DestroyBeforeChildPopup | GrabWithChildPopup => {
             let (popup_surface, popup_xdg, popup) = client.popup(&xdg, &client.positioner());

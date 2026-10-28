@@ -714,6 +714,7 @@ fn a_window_asked_for_wrongly_ends_its_client() {
         UnknownMode,
         DecorationAfterBuffer,
         SecondDialog,
+        PopupsNestedTooDeep,
     ] {
         let error = xdg::misuse(session.connect(), misuse)
             .unwrap_or_else(|| panic!("{misuse:?} was let through"));

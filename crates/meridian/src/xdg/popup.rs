@@ -81,6 +81,20 @@ fn children_of(parent: &WlSurface) -> Vec<Popup> {
     })
 }
 
+/// The most popups open one from another: far more than any menu nests,
+/// and each is a step down the stack of every gathering of them.
+pub(super) const MOST_POPUP_DEPTH: usize = 64;
+
+pub(super) fn too_deep_to_open_from(parent: &WlSurface) -> bool {
+    let mut count = 0;
+    let mut surface = Some(parent.clone());
+    while let Some(popup) = surface.as_ref().and_then(popup_of) {
+        count += 1;
+        surface = popup.parent();
+    }
+    count >= MOST_POPUP_DEPTH
+}
+
 /// Every popup open from `root` and from those open from it, topmost
 /// first, each with its surface's origin from the root's window geometry.
 pub fn popups_of(root: &WlSurface) -> Vec<(Popup, Point<i32, Logical>)> {

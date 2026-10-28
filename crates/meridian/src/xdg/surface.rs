@@ -19,7 +19,7 @@ use wayland_server::{
 };
 
 use super::{
-    popup::{Popup, PopupData, PopupState},
+    popup::{MOST_POPUP_DEPTH, Popup, PopupData, PopupState, too_deep_to_open_from},
     positioner::Rules,
     toplevel::{Toplevel, ToplevelData, ToplevelState},
 };
@@ -430,6 +430,13 @@ impl Requests<XdgSurface> for Object {
                     }
                     None => None,
                 };
+                if parent.as_ref().is_some_and(too_deep_to_open_from) {
+                    xdg.refuse(
+                        xdg_wm_base::Error::InvalidPopupParent,
+                        format!("popups nested over {MOST_POPUP_DEPTH} deep"),
+                    );
+                    return;
+                }
                 if !xdg.take_role(Role::XdgPopup, &object) {
                     return;
                 }
