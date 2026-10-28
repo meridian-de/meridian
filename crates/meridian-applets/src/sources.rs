@@ -203,7 +203,32 @@ impl Commit {
     }
 }
 
-async fn git(folder: Option<&Path>, args: &[&OsStr]) -> Result<String, String> {
+/// Why a source was not fetched, cloned or moved.
+#[derive(Debug, thiserror::Error)]
+pub enum SourceError {
+    #[error("git: {0}")]
+    Run(#[source] glib::Error),
+    /// The last line git wrote to say why, as it wrote it.
+    #[error("{0}")]
+    Git(String),
+    #[error("{}: {source}", .path.display())]
+    Folder {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("{}: no commit checked out", .0.display())]
+    NoCommit(PathBuf),
+    #[error("{}: no folder to check out in", .0.display())]
+    NoFolder(PathBuf),
+}
+
+fn folder_error(path: &Path) -> impl FnOnce(std::io::Error) -> SourceError {
+    let path = path.to_owned();
+    |source| SourceError::Folder { path, source }
+}
+
+async fn git(folder: Option<&Path>, args: &[&OsStr]) -> Result<String, SourceError> {
     let launcher = gio::SubprocessLauncher::new(
         gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_PIPE,
     );
@@ -218,22 +243,21 @@ async fn git(folder: Option<&Path>, args: &[&OsStr]) -> Result<String, String> {
     }
     let mut command = vec![OsStr::new("git")];
     command.extend_from_slice(args);
-    let process = launcher
-        .spawn(&command)
-        .map_err(|error| format!("git: {error}"))?;
+    let process = launcher.spawn(&command).map_err(SourceError::Run)?;
     let (out, err) = process
         .communicate_utf8_future(None)
         .await
-        .map_err(|error| format!("git: {error}"))?;
+        .map_err(SourceError::Run)?;
     if process.is_successful() {
         Ok(out.map(String::from).unwrap_or_default())
     } else {
         let err = err.map(String::from).unwrap_or_default();
-        Err(err
-            .lines()
-            .rfind(|line| !line.trim().is_empty())
-            .unwrap_or("git failed")
-            .to_owned())
+        Err(SourceError::Git(
+            err.lines()
+                .rfind(|line| !line.trim().is_empty())
+                .unwrap_or("git failed")
+                .to_owned(),
+        ))
     }
 }
 
@@ -242,10 +266,9 @@ async fn git(folder: Option<&Path>, args: &[&OsStr]) -> Result<String, String> {
 ///
 /// # Errors
 /// What git says when it cannot.
-pub async fn clone(url: &str, into: &Path) -> Result<String, String> {
+pub async fn clone(url: &str, into: &Path) -> Result<String, SourceError> {
     if let Some(parent) = into.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("{}: {error}", parent.display()))?;
+        std::fs::create_dir_all(parent).map_err(folder_error(parent))?;
     }
     git(
         None,
@@ -263,7 +286,7 @@ pub async fn clone(url: &str, into: &Path) -> Result<String, String> {
         &["checkout".as_ref(), "--quiet".as_ref(), "--detach".as_ref()],
     )
     .await?;
-    head(into).ok_or_else(|| format!("{}: no commit checked out", into.display()))
+    head(into).ok_or_else(|| SourceError::NoCommit(into.to_owned()))
 }
 
 /// The commit the clone at `repository` is at.
@@ -279,7 +302,7 @@ pub fn head(repository: &Path) -> Option<String> {
 ///
 /// # Errors
 /// What git says when it cannot.
-pub async fn fetch(repository: &Path) -> Result<Vec<Commit>, String> {
+pub async fn fetch(repository: &Path) -> Result<Vec<Commit>, SourceError> {
     git(
         Some(repository),
         &["fetch".as_ref(), "--quiet".as_ref(), "origin".as_ref()],
@@ -310,7 +333,7 @@ pub async fn fetch(repository: &Path) -> Result<Vec<Commit>, String> {
 ///
 /// # Errors
 /// What git says when it cannot.
-pub async fn move_to(repository: &Path, commit: &str) -> Result<(), String> {
+pub async fn move_to(repository: &Path, commit: &str) -> Result<(), SourceError> {
     git(
         Some(repository),
         &[
@@ -329,14 +352,14 @@ pub async fn move_to(repository: &Path, commit: &str) -> Result<(), String> {
 ///
 /// # Errors
 /// What git says when it cannot.
-pub async fn check_out(repository: &Path, commit: &str, into: &Path) -> Result<(), String> {
+pub async fn check_out(repository: &Path, commit: &str, into: &Path) -> Result<(), SourceError> {
     if into.is_dir() {
         return Ok(());
     }
     let parent = into
         .parent()
-        .ok_or_else(|| format!("{}: no folder to check out in", into.display()))?;
-    std::fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+        .ok_or_else(|| SourceError::NoFolder(into.to_owned()))?;
+    std::fs::create_dir_all(parent).map_err(folder_error(parent))?;
     let part = into.with_extension("part");
     delete(part.clone()).await;
     git(
@@ -360,7 +383,7 @@ pub async fn check_out(repository: &Path, commit: &str, into: &Path) -> Result<(
         ],
     )
     .await?;
-    std::fs::rename(&part, into).map_err(|error| format!("{}: {error}", into.display()))
+    std::fs::rename(&part, into).map_err(folder_error(into))
 }
 
 #[cfg(test)]
@@ -402,7 +425,7 @@ mod tests {
             .block_on(clone(origin.to_str().expect("a path"), &clone_into))
             .expect("a clone");
         assert_eq!(head(&clone_into).as_deref(), Some(first.as_str()));
-        assert_eq!(context.block_on(fetch(&clone_into)), Ok(Vec::new()));
+        assert_eq!(context.block_on(fetch(&clone_into)).expect("a fetch"), []);
 
         let approved = folder.path().join("checkouts").join(&first);
         context

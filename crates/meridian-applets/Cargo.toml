@@ -12,6 +12,7 @@ publish = false
 gio.workspace = true
 glib = { workspace = true, features = ["v2_72"] }
 meridian-i18n.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

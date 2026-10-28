@@ -748,7 +748,7 @@ impl Applets {
             {
                 sender.send(Shown::Ask(Rc::new(Asked::failure(
                     gettext("Could Not Enable the Applet"),
-                    error,
+                    error.to_string(),
                 ))));
                 return;
             }

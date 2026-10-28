@@ -110,18 +110,36 @@ pub struct Manifest {
     pub settings: Vec<Setting>,
 }
 
+/// Why an applet's manifest was not read.
+#[derive(Debug, thiserror::Error)]
+pub enum ManifestError {
+    #[error("{}: {source}", .path.display())]
+    Unreadable {
+        path: PathBuf,
+        #[source]
+        source: glib::Error,
+    },
+    #[error("{}: no {key}", .path.display())]
+    Missing { path: PathBuf, key: &'static str },
+    #[error("{}: the id {id:?} is not author/name", .path.display())]
+    Id { path: PathBuf, id: String },
+}
+
 impl Manifest {
     /// The manifest in `folder`, translated as the locale has it.
     ///
     /// # Errors
     /// When there is none, or it lacks an id, a name or a program, or the
     /// id is not "author/name".
-    pub fn read(folder: &Path) -> Result<Self, String> {
+    pub fn read(folder: &Path) -> Result<Self, ManifestError> {
         let path = folder.join(MANIFEST);
         let keyfile = glib::KeyFile::new();
         keyfile
             .load_from_file(&path, glib::KeyFileFlags::NONE)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
+            .map_err(|source| ManifestError::Unreadable {
+                path: path.clone(),
+                source,
+            })?;
         let string = |key: &str| keyfile.string(GROUP, key).ok().map(String::from);
         let localized = |key: &str| {
             keyfile
@@ -129,7 +147,10 @@ impl Manifest {
                 .ok()
                 .map(String::from)
         };
-        let missing = |key: &str| format!("{}: no {key}", path.display());
+        let missing = |key| ManifestError::Missing {
+            path: path.clone(),
+            key,
+        };
         let id = string("Id").ok_or_else(|| missing("Id"))?;
         let well_formed = id.split_once('/').is_some_and(|(author, name)| {
             !author.is_empty()
@@ -139,10 +160,7 @@ impl Manifest {
                 && !id.chars().any(char::is_whitespace)
         });
         if !well_formed {
-            return Err(format!(
-                "{}: the id {id:?} is not author/name",
-                path.display()
-            ));
+            return Err(ManifestError::Id { path, id });
         }
         let exec = string("Exec").ok_or_else(|| missing("Exec"))?;
         let places = keyfile.string_list(GROUP, "Places").map_or_else(

@@ -6,7 +6,7 @@ use std::{path::Path, rc::Rc};
 
 use meridian_applets::{
     program,
-    sources::{self, Commit, Kind, Source},
+    sources::{self, Commit, Kind, Source, SourceError},
 };
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
@@ -148,7 +148,7 @@ impl Sources {
                 sources::remove(&panel, &source.name).await;
                 sender.send(Shown::Ask(Rc::new(Asked::failure(
                     gettext("Could Not Add the Repository"),
-                    error,
+                    error.to_string(),
                 ))));
             }
         });
@@ -173,7 +173,7 @@ impl Sources {
             )));
             let failed = || gettext_f("Could Not Update “{source}”", &[("source", &source.name)]);
             let asked = match fetched {
-                Err(error) => Asked::failure(failed(), error),
+                Err(error) => Asked::failure(failed(), error.to_string()),
                 Ok(commits) => match commits.first() {
                     None => Asked::new(
                         gettext_f("“{source}” Is Up to Date", &[("source", &source.name)]),
@@ -195,7 +195,7 @@ impl Sources {
             if let Err(error) = move_source(&panel, &name, &folder, &commit).await {
                 sender.send(Shown::Ask(Rc::new(Asked::failure(
                     gettext_f("Could Not Update “{source}”", &[("source", &name)]),
-                    error,
+                    error.to_string(),
                 ))));
             }
             looked_again(&sender);
@@ -295,7 +295,7 @@ async fn move_source(
     name: &str,
     folder: &Path,
     commit: &str,
-) -> Result<(), String> {
+) -> Result<(), SourceError> {
     sources::move_to(folder, commit).await?;
     let enabled: Vec<String> = program::enabled(panel)
         .into_iter()

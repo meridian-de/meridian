@@ -2423,6 +2423,7 @@ dependencies = [
  "glib",
  "meridian-i18n",
  "tempfile",
+ "thiserror",
  "tracing",
 ]
 
