@@ -63,6 +63,53 @@ const PRIVILEGED: &[&str] = &[
     "zxdg_importer_v2",
 ];
 
+/// What a sandboxed client gets: what reaches no further than its own
+/// windows and the input given them. A global missing from both lists
+/// fails the test, so each new one is put in one of them.
+const SANDBOXED: &[&str] = &[
+    "ext_background_effect_manager_v1",
+    "wl_compositor",
+    "wl_data_device_manager",
+    "wl_output",
+    "wl_seat",
+    "wl_shm",
+    "wl_subcompositor",
+    "wp_alpha_modifier_v1",
+    "wp_color_manager_v1",
+    "wp_commit_timing_manager_v1",
+    "wp_content_type_manager_v1",
+    "wp_cursor_shape_manager_v1",
+    "wp_fifo_manager_v1",
+    "wp_fractional_scale_manager_v1",
+    "wp_linux_drm_syncobj_manager_v1",
+    "wp_pointer_warp_v1",
+    "wp_presentation",
+    "wp_single_pixel_buffer_manager_v1",
+    "wp_tearing_control_manager_v1",
+    "wp_viewporter",
+    "xdg_activation_v1",
+    "xdg_system_bell_v1",
+    "xdg_toplevel_drag_manager_v1",
+    "xdg_toplevel_icon_manager_v1",
+    "xdg_toplevel_tag_manager_v1",
+    "xdg_wm_base",
+    "xdg_wm_dialog_v1",
+    "zwp_idle_inhibit_manager_v1",
+    "zwp_input_timestamps_manager_v1",
+    "zwp_keyboard_shortcuts_inhibit_manager_v1",
+    "zwp_linux_dmabuf_v1",
+    "zwp_pointer_constraints_v1",
+    "zwp_pointer_gestures_v1",
+    "zwp_primary_selection_device_manager_v1",
+    "zwp_relative_pointer_manager_v1",
+    "zwp_tablet_manager_v2",
+    "zwp_text_input_manager_v1",
+    "zwp_text_input_manager_v3",
+    "zxdg_decoration_manager_v1",
+    "zxdg_exporter_v2",
+    "zxdg_output_manager_v1",
+];
+
 #[test]
 fn a_sandboxed_client_sees_no_privileged_global() {
     let session = Session::start();
@@ -73,7 +120,8 @@ fn a_sandboxed_client_sees_no_privileged_global() {
     assert!(boxed.is_subset(&host), "{:?}", boxed.difference(&host));
     let kept: BTreeSet<&str> = host.difference(&boxed).map(String::as_str).collect();
     assert_eq!(kept, PRIVILEGED.iter().copied().collect());
-    assert!(boxed.contains("xdg_wm_base"));
+    let given: BTreeSet<&str> = boxed.iter().map(String::as_str).collect();
+    assert_eq!(given, SANDBOXED.iter().copied().collect());
 }
 
 #[test]
