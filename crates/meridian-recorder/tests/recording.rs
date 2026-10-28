@@ -8,6 +8,7 @@
 
 use std::{
     fs,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::{Child, Stdio},
     sync::{
@@ -60,6 +61,8 @@ impl Recorder {
             thread::sleep(Duration::from_millis(10));
         };
         assert!(status.success(), "the recorder failed: {status}");
+        let mode = fs::metadata(&self.path).expect("a recording").mode();
+        assert_eq!(mode & 0o777, 0o600, "the recording is open to others");
         fs::read(&self.path).expect("the recording is written")
     }
 }

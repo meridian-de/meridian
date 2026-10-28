@@ -4,8 +4,9 @@
 //! way the GPU offers, and written as they come.
 
 use std::{
-    fs::File,
+    fs::{File, OpenOptions},
     io::{self, BufWriter, Read},
+    os::unix::fs::OpenOptionsExt,
     path::PathBuf,
     rc::Rc,
     time::{Duration, Instant},
@@ -145,10 +146,17 @@ pub fn record(options: Options) -> Result<(), RecordError> {
     let sound = (options.system_sound || options.microphone)
         .then(|| Sound::start(options.system_sound, options.microphone))
         .transpose()?;
-    let file = File::create(&options.path).map_err(|error| RecordError::Write {
-        path: options.path.clone(),
-        error,
-    })?;
+    // What is on the screen is the user's alone.
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&options.path)
+        .map_err(|error| RecordError::Write {
+            path: options.path.clone(),
+            error,
+        })?;
     let audio = sound.as_ref().map(|sound| Audio {
         channels: 2,
         pre_skip: sound.pre_skip,
