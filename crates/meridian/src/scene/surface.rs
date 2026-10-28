@@ -46,6 +46,11 @@ use crate::{
 /// Buffers on the GPU a surface keeps taken in, for a client cycling
 /// through a few.
 const KEPT_IMPORTS: usize = 4;
+/// The most pieces a surface's opaque area is kept in; the rest of its
+/// region is drawn as translucent. Every piece is cut out of each frame's
+/// damage, and a region may hold any number of rectangles, but it is only
+/// a hint: less of it opaque is never drawn wrong.
+const MOST_OPAQUE: usize = 32;
 
 #[derive(Debug)]
 struct Attached {
@@ -324,7 +329,8 @@ fn opaque_of(
             let Some(rect) = rect.intersection(whole) else {
                 return opaque;
             };
-            match kind {
+            let mut opaque = match kind {
+                RectangleKind::Add if opaque.len() >= MOST_OPAQUE => opaque,
                 RectangleKind::Add => {
                     let mut opaque = opaque;
                     let added = rect.subtract_rects(opaque.iter().copied());
@@ -332,7 +338,9 @@ fn opaque_of(
                     opaque
                 }
                 RectangleKind::Subtract => Rectangle::subtract_rects_many(opaque, [rect]),
-            }
+            };
+            opaque.truncate(MOST_OPAQUE);
+            opaque
         })
 }
 
@@ -860,6 +868,27 @@ mod tests {
         );
         assert!(!opaque.iter().any(|rect| rect.contains((15, 15))));
         assert!(opaque.iter().any(|rect| rect.contains((12, 12))));
+    }
+
+    #[test]
+    fn a_region_of_many_rectangles_is_opaque_in_a_few_pieces_within_it() {
+        let mut rects: Vec<(RectangleKind, Rectangle<i32, Logical>)> = (0..100_000)
+            .map(|at| (RectangleKind::Add, logical(at % 400, at / 400, 1, 1)))
+            .collect();
+        rects.push((RectangleKind::Subtract, logical(0, 0, 10, 1)));
+        let attributes = SurfaceAttributes {
+            opaque_region: Some(RegionAttributes { rects }),
+            ..SurfaceAttributes::default()
+        };
+        let opaque = opaque_of(true, &attributes, (400, 300).into());
+        assert!(!opaque.is_empty());
+        assert!(opaque.len() <= MOST_OPAQUE, "{} pieces", opaque.len());
+        assert!(
+            opaque
+                .iter()
+                .all(|rect| logical(10, 0, 390, 300).contains_rect(*rect)
+                    || logical(0, 1, 400, 299).contains_rect(*rect))
+        );
     }
 
     #[test]
