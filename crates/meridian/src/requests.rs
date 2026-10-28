@@ -250,6 +250,9 @@ impl State {
         let now = Instant::now();
         let windows = std::mem::take(&mut self.waits.windows);
         for (pattern, deadline, reply) in windows {
+            if reply.abandoned() {
+                continue;
+            }
             if let Some(window) = self
                 .shell
                 .windows
@@ -274,6 +277,9 @@ impl State {
             .any(|window| self.shell.shows(window) && !window.caught_up());
         let decoding = self.backend.gpu().assets.theme_icons.coming();
         for (asked, deadline, reply) in idle {
+            if reply.abandoned() {
+                continue;
+            }
             let since = self.waits.last_commit.map_or(asked, |last| last.max(asked));
             if now.duration_since(since) >= QUIET && !animating && !catching_up && !decoding {
                 reply.send(Response::Done);

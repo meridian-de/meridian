@@ -5,8 +5,9 @@ mod notation;
 mod socket;
 pub(crate) mod text;
 
-use std::time::Duration;
+use std::{os::unix::net::UnixStream, time::Duration};
 
+use rustix::event::{PollFd, PollFlags, Timespec};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use self::socket::ControlSocket;
@@ -823,20 +824,65 @@ impl Image {
     }
 }
 
-pub(crate) struct Reply(Box<dyn FnOnce(Response)>);
+pub(crate) struct Reply {
+    send: Box<dyn FnOnce(Response)>,
+    /// The connection the request came on, which may hang up before it
+    /// is answered.
+    asker: Option<UnixStream>,
+}
 
 impl Reply {
     pub fn new(send: impl FnOnce(Response) + 'static) -> Self {
-        Self(Box::new(send))
+        Self {
+            send: Box::new(send),
+            asker: None,
+        }
+    }
+
+    /// The same, for a request that came on `asker`.
+    pub fn on(asker: UnixStream, send: impl FnOnce(Response) + 'static) -> Self {
+        Self {
+            asker: Some(asker),
+            ..Self::new(send)
+        }
     }
 
     pub fn send(self, response: Response) {
-        (self.0)(response);
+        (self.send)(response);
+    }
+
+    /// Whether the connection the request came on hung up, with no one
+    /// left to answer. One that only stopped writing still waits.
+    pub fn abandoned(&self) -> bool {
+        self.asker.as_ref().is_some_and(|asker| {
+            let mut fds = [PollFd::new(asker, PollFlags::empty())];
+            rustix::event::poll(&mut fds, Some(&Timespec::default())).is_ok()
+                && fds[0].revents().contains(PollFlags::HUP)
+        })
     }
 }
 
 impl std::fmt::Debug for Reply {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Reply")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Shutdown;
+
+    use super::*;
+
+    #[test]
+    fn a_reply_is_abandoned_once_its_asker_hangs_up() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let reply = Reply::on(ours, |_| {});
+        assert!(!reply.abandoned());
+        theirs.shutdown(Shutdown::Write).unwrap();
+        assert!(!reply.abandoned(), "only done writing");
+        drop(theirs);
+        assert!(reply.abandoned());
+        assert!(!Reply::new(|_| {}).abandoned());
     }
 }

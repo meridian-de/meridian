@@ -185,10 +185,13 @@ fn run_line(state: &mut State, line: &str, writer: UnixStream) {
             continue;
         }
         let png = png.clone();
+        let Ok(asker) = writer.try_clone() else {
+            return;
+        };
         let writer = writer.try_clone();
         state.handle_request(
             request,
-            Reply::new(move |response| {
+            Reply::on(asker, move |response| {
                 let Ok(writer) = writer else { return };
                 match (response, png) {
                     // Encoding a picture of a large display takes long
