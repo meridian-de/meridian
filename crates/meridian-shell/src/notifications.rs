@@ -57,6 +57,9 @@ const INTROSPECTION: &str = r#"<node>
 const INLINE_REPLY: &str = "inline-reply";
 
 const MOST_LINKS: usize = 2;
+/// The most notifications listed: past them the oldest go, as each is
+/// kept on disk and drawn in the list.
+const MOST_KEPT: usize = 100;
 
 #[derive(Clone, Copy)]
 enum Reason {
@@ -474,6 +477,14 @@ impl Notifications {
         } else {
             self.last_id.set(notification.id);
             self.notifications_mut().push(notification.clone());
+            let over = self.notifications.borrow().len().saturating_sub(MOST_KEPT);
+            let oldest: Vec<u32> = self.notifications.borrow()[..over]
+                .iter()
+                .map(|kept| kept.id)
+                .collect();
+            for id in oldest {
+                self.close(id, Reason::Expired);
+            }
         }
     }
 

@@ -2958,6 +2958,49 @@ fn a_banner_shows_it_for_a_while() {
 }
 
 #[test]
+fn the_oldest_goes_once_a_hundred_newer_are_listed() {
+    let center = Center::start();
+    let oldest = Notifier::send(&center.session, false);
+    let connection = gio::DBusConnection::for_address_sync(
+        center.session.session_bus().address(),
+        gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
+            | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
+        None,
+        gio::Cancellable::NONE,
+    )
+    .expect("a connection to the session bus");
+    let hints: HashMap<&str, Variant> = HashMap::new();
+    for count in 0..100 {
+        connection
+            .call_sync(
+                Some("org.freedesktop.Notifications"),
+                "/org/freedesktop/Notifications",
+                "org.freedesktop.Notifications",
+                "Notify",
+                Some(
+                    &(
+                        "Chat",
+                        0u32,
+                        "",
+                        format!("Message {count}"),
+                        "",
+                        Vec::<String>::new(),
+                        &hints,
+                        -1i32,
+                    )
+                        .to_variant(),
+                ),
+                None,
+                gio::DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .expect("a notification sent");
+    }
+    oldest.wait_heard("Closed 1");
+}
+
+#[test]
 fn a_critical_one_stays() {
     let center = Center::start();
     let _notifier = Notifier::send(&center.session, true);
