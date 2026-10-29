@@ -19,12 +19,13 @@ use wayland_server::{
 };
 
 use crate::{
+    buffers::DrawnAfter,
     compositor::{
         BufferAssignment, Cacheable, SurfaceAttributes, SurfaceData, add_destruction_hook,
         add_pre_commit_hook, with_states,
     },
     dispatch::{Binds, Requests},
-    dmabuf::dmabuf_of,
+    dmabuf::{Dmabuf, dmabuf_of},
     extension::{attach, attached},
     state::State,
 };
@@ -129,16 +130,16 @@ fn check_commit(state: &mut State, surface: &WlSurface) {
                 Error::UnsupportedBuffer,
                 "sync points given with a buffer not on the GPU",
             ),
-            (Some(_), (Some(acquire), Some(release))) => {
+            (Some(buffer), (Some(acquire), Some(release))) => {
                 committed.release = Some(Release::new(release));
-                return Some(acquire);
+                return dmabuf_of(&buffer).map(|dmabuf| (acquire, dmabuf.clone()));
             }
         };
         object.post_error(error, message);
         None
     });
-    if let Some(acquire) = acquire {
-        state.wait_until_drawn(surface, &acquire);
+    if let Some((acquire, dmabuf)) = acquire {
+        state.wait_until_drawn(surface, &acquire, dmabuf);
     }
 }
 
@@ -151,7 +152,7 @@ fn end_waits(_state: &mut State, surface: &WlSurface) {
 }
 
 impl State {
-    fn wait_until_drawn(&mut self, surface: &WlSurface, acquire: &Point) {
+    fn wait_until_drawn(&mut self, surface: &WlSurface, acquire: &Point, dmabuf: Dmabuf) {
         let Some(client) = surface.client() else {
             return;
         };
@@ -163,8 +164,9 @@ impl State {
             }
         };
         let wakeup = signalled.wakeup();
-        let blocker = signalled.blocker();
-        if self.block_until(surface, client, signalled, blocker) {
+        let drawn_after = DrawnAfter::of(surface);
+        let blocker = signalled.blocker(dmabuf, Arc::clone(&drawn_after));
+        if self.block_until(surface, client, signalled, blocker, drawn_after) {
             with_states(surface, |states| {
                 let waits = &mut syncing(states).waits;
                 waits.retain(Wakeup::is_waiting);

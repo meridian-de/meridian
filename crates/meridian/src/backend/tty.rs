@@ -102,6 +102,7 @@ pub struct Tty {
     held: Option<Instant>,
     log: Option<FlipLog>,
     wake: Wake,
+    waits_on_clients: bool,
     leases: Leases,
     failed: Sender<Failed>,
 }
@@ -207,6 +208,7 @@ impl Tty {
             held: None,
             log,
             wake: Wake::default(),
+            waits_on_clients: false,
             leases: Leases::new(display, &path),
             failed,
         })
@@ -559,6 +561,12 @@ impl Tty {
         self.wake.gpu_took(took);
     }
 
+    /// The frame about to be drawn waits on the GPU for clients' buffers
+    /// taken before they were drawn.
+    pub fn waits_on_clients(&mut self) {
+        self.waits_on_clients = true;
+    }
+
     /// An update held back was let through, to be drawn for a refresh a
     /// frame that changed nothing was drawn for.
     pub fn update_let_through(&mut self) {
@@ -647,6 +655,7 @@ impl Tty {
         let active = self.session.is_active();
         let animating = shell.animating();
         let logging = self.log.is_some();
+        let unfinished = std::mem::take(&mut self.waits_on_clients);
         for screen in &mut self.screens {
             let shown =
                 shell.outputs.contains(&screen.output) && !shell.unlit.contains(&screen.output);
@@ -819,6 +828,7 @@ impl Tty {
                     held: screen.hold.take(),
                     direct,
                     torn: direct && screen.torn,
+                    unfinished,
                     areas: screen.areas.take(),
                     drew,
                     committed,
@@ -1428,7 +1438,7 @@ impl State {
                 screen.flip.submitted,
                 screen.pending.as_ref().and_then(screen::Pending::drawn),
             ) {
-                tty.wake.shown(submitted, drawn);
+                tty.wake.shown(submitted, drawn, screen.flip.unfinished);
             }
             screen.shown();
             let now = Instant::now();

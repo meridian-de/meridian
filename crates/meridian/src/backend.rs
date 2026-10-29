@@ -258,6 +258,14 @@ impl Backend {
         }
     }
 
+    /// The frame about to be drawn waits on the GPU for clients' buffers
+    /// taken before they were drawn.
+    pub fn waits_on_clients(&mut self) {
+        if let Self::Tty(tty) = self {
+            tty.waits_on_clients();
+        }
+    }
+
     /// An update held back was let through: its buffer is ready, or its
     /// barrier lowered.
     pub fn update_let_through(&mut self) {

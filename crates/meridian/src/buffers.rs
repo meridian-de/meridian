@@ -4,9 +4,14 @@
 //! (viewporter) as at scales between whole ones (fractional-scale), and when
 //! it was shown (presentation-time).
 
-use std::os::fd::OwnedFd;
+use std::{
+    os::fd::{AsFd, OwnedFd},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use calloop::EventSource;
+use meridian_vulkan::Access;
 use wayland_server::{
     Client, DataInit, DisplayHandle, Resource,
     protocol::{
@@ -73,7 +78,7 @@ pub fn dimensions(buffer: &WlBuffer) -> Option<Size<i32, Buffer>> {
     crate::single_pixel::pixel_of(buffer).map(|_| Size::from((1, 1)))
 }
 
-struct Unwritten(Dmabuf);
+struct Unwritten(Dmabuf, Arc<DrawnAfter>);
 
 impl Blocker for Unwritten {
     fn state(&self) -> BlockerState {
@@ -83,6 +88,42 @@ impl Blocker for Unwritten {
             BlockerState::Pending
         }
     }
+
+    fn hand_to_gpu(&self, within: Duration) -> bool {
+        self.1.within(within)
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct DrawnAfter(Mutex<([Duration; KEPT], usize)>);
+
+const KEPT: usize = 4;
+
+impl DrawnAfter {
+    pub(crate) fn of(surface: &WlSurface) -> Arc<Self> {
+        with_states(surface, |states| {
+            Arc::clone(states.data_map.get_or_insert(Arc::<Self>::default))
+        })
+    }
+
+    fn drawn(&self, after: Duration) {
+        let mut kept = self.0.lock().expect("the times buffers were drawn");
+        let (times, next) = &mut *kept;
+        times[*next] = after;
+        *next = (*next + 1) % KEPT;
+    }
+
+    pub(crate) fn within(&self, within: Duration) -> bool {
+        let kept = self.0.lock().expect("the times buffers were drawn");
+        kept.0.iter().all(|after| *after <= within)
+    }
+}
+
+pub(crate) fn fence_planes(dmabuf: &Dmabuf, sync_file: &OwnedFd) -> bool {
+    dmabuf.planes().iter().all(|plane| {
+        meridian_vulkan::import_sync_file(plane.fd.as_fd(), sync_file.as_fd(), Access::Write)
+            .is_ok()
+    })
 }
 
 impl State {
@@ -107,32 +148,79 @@ impl State {
                 // Drawn already, it is taken at once.
                 && let Some(source) = Written::new(dmabuf)
             {
-                state.block_until(surface, client, source, Unwritten(dmabuf.clone()));
+                let drawn_after = DrawnAfter::of(surface);
+                let blocker = Unwritten(dmabuf.clone(), Arc::clone(&drawn_after));
+                state.block_until(surface, client, source, blocker, drawn_after);
             }
         });
     }
 
     pub(crate) fn block_until<S>(
-        &self,
+        &mut self,
         surface: &WlSurface,
         client: Client,
         source: S,
         blocker: impl Blocker + Send + 'static,
+        drawn_after: Arc<DrawnAfter>,
     ) -> bool
     where
         S: EventSource<Event = (), Ret = std::io::Result<()>> + 'static,
     {
         let id = surface.id().protocol_id();
+        let committed = Instant::now();
+        let held = client.clone();
         let waiting = self.loop_handle.insert_source(source, move |(), _, state| {
+            drawn_after.drawn(committed.elapsed());
             state
                 .backend
                 .log_event("drawn", format_args!("surface={id}"));
             crate::compositor::blocker_cleared(state, &client);
             Ok(())
         });
-        if waiting.is_ok() {
-            add_blocker(surface, blocker);
+        if waiting.is_err() {
+            return false;
         }
-        waiting.is_ok()
+        add_blocker(surface, blocker);
+        if !self.unfinished.iter().any(|seen| seen.id() == held.id()) {
+            self.unfinished.push(held);
+        }
+        true
+    }
+
+    pub(crate) fn take_unfinished(&mut self) -> bool {
+        let within = self.refresh();
+        let mut any = false;
+        for client in std::mem::take(&mut self.unfinished) {
+            let (taken, waiting) = crate::compositor::take_unfinished(self, &client, within);
+            any |= taken;
+            if waiting && !self.unfinished.iter().any(|seen| seen.id() == client.id()) {
+                self.unfinished.push(client);
+            }
+        }
+        any
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::DrawnAfter;
+
+    const MS: Duration = Duration::from_millis(1);
+
+    #[test]
+    fn buffers_lately_drawn_within_a_time_are_until_one_of_the_last_few_is_not() {
+        let drawn = DrawnAfter::default();
+        assert!(drawn.within(8 * MS), "none drawn late yet");
+        drawn.drawn(3 * MS);
+        drawn.drawn(20 * MS);
+        assert!(!drawn.within(8 * MS));
+        for _ in 0..3 {
+            drawn.drawn(4 * MS);
+        }
+        assert!(!drawn.within(8 * MS), "still among the last few");
+        drawn.drawn(4 * MS);
+        assert!(drawn.within(8 * MS));
     }
 }

@@ -3,14 +3,19 @@
 
 use std::{
     io,
-    os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
+    os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
     sync::{
         Arc, Weak,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
-use crate::compositor::{Blocker, BlockerState};
+use crate::{
+    buffers::{DrawnAfter, fence_planes},
+    compositor::{Blocker, BlockerState},
+    dmabuf::Dmabuf,
+};
 use calloop::{
     EventSource, Interest, Mode, Poll, PostAction, Readiness, Token, TokenFactory, generic::Generic,
 };
@@ -117,7 +122,19 @@ impl Point {
             wakeup: Arc::downgrade(&fd),
             source: Generic::new(fd, Interest::READ, Mode::Level),
             signalled: Arc::default(),
+            point: self.clone(),
         })
+    }
+
+    #[expect(unsafe_code, reason = "the sync file comes back as a raw descriptor")]
+    fn fence(&self) -> io::Result<OwnedFd> {
+        let device = self.timeline.device.as_fd();
+        let carrier = Syncobj::create(&self.timeline.device)?;
+        drm_ffi::syncobj::transfer(device, self.timeline.handle, carrier.handle, self.value, 0)?;
+        let exported = drm_ffi::syncobj::handle_to_fd(device, carrier.handle, true)?;
+        // SAFETY: on success the kernel made this descriptor for the
+        // caller, and nothing else owns it.
+        Ok(unsafe { OwnedFd::from_raw_fd(exported.fd) })
     }
 
     fn signal(&self) -> io::Result<()> {
@@ -187,12 +204,19 @@ pub struct Signalled {
     source: Generic<Arc<OwnedFd>>,
     signalled: Arc<AtomicBool>,
     wakeup: Weak<OwnedFd>,
+    point: Point,
 }
 
 impl Signalled {
-    /// What holds the commit back until then.
-    pub fn blocker(&self) -> Drawn {
-        Drawn(Arc::clone(&self.signalled))
+    /// What holds the commit of `dmabuf` back until then.
+    pub fn blocker(&self, dmabuf: Dmabuf, drawn_after: Arc<DrawnAfter>) -> Drawn {
+        Drawn {
+            signalled: Arc::clone(&self.signalled),
+            acquire: self.point.clone(),
+            dmabuf,
+            drawn_after,
+            handed: AtomicBool::new(false),
+        }
     }
 
     pub fn wakeup(&self) -> Wakeup {
@@ -246,15 +270,36 @@ impl EventSource for Signalled {
 
 /// Holds a commit back until its acquire point is signaled.
 #[derive(Debug)]
-pub struct Drawn(Arc<AtomicBool>);
+pub struct Drawn {
+    signalled: Arc<AtomicBool>,
+    acquire: Point,
+    dmabuf: Dmabuf,
+    drawn_after: Arc<DrawnAfter>,
+    handed: AtomicBool,
+}
 
 impl Blocker for Drawn {
     fn state(&self) -> BlockerState {
-        if self.0.load(Ordering::Acquire) {
+        if self.signalled.load(Ordering::Acquire) {
             BlockerState::Released
         } else {
             BlockerState::Pending
         }
+    }
+
+    fn hand_to_gpu(&self, within: Duration) -> bool {
+        if self.handed.load(Ordering::Acquire) {
+            return true;
+        }
+        if !self.drawn_after.within(within) {
+            return false;
+        }
+        let Ok(fence) = self.acquire.fence() else {
+            return false;
+        };
+        let handed = fence_planes(&self.dmabuf, &fence);
+        self.handed.store(handed, Ordering::Release);
+        handed
     }
 }
 

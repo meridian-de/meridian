@@ -148,9 +148,11 @@ impl Wake {
         self.busy = true;
     }
 
-    /// A frame handed to the GPU at `submitted` was done at `fenced`.
-    pub fn shown(&mut self, submitted: Instant, fenced: Instant) {
-        self.unpaired = self.rested_since.map(|since| {
+    /// A frame handed to the GPU at `submitted` was done at `fenced`. One
+    /// that waited there for clients' buffers tells nothing of how long
+    /// the GPU itself waits.
+    pub fn shown(&mut self, submitted: Instant, fenced: Instant, for_clients: bool) {
+        self.unpaired = self.rested_since.filter(|_| !for_clients).map(|since| {
             (
                 submitted.saturating_duration_since(since),
                 fenced.saturating_duration_since(submitted.max(since)),
@@ -562,7 +564,7 @@ mod tests {
     /// which the GPU itself took 1 ms.
     fn shown_after(wake: &mut Wake, at: &mut Instant, rest: Duration, handed: Duration) {
         *at += rest;
-        wake.shown(*at, *at + handed);
+        wake.shown(*at, *at + handed, false);
         wake.gpu_took(MS);
         *at += handed;
     }
@@ -615,12 +617,25 @@ mod tests {
         // Handed over 300 ms after the last, this one waits 6 ms, and the
         // next is handed over 2 ms into it.
         let woken = at + 300 * MS;
-        wake.shown(woken, woken + 7 * MS);
+        wake.shown(woken, woken + 7 * MS, false);
         wake.gpu_took(MS);
-        wake.shown(woken + 2 * MS, woken + 9 * MS);
+        wake.shown(woken + 2 * MS, woken + 9 * MS, false);
         wake.gpu_took(MS);
         wake.handed();
         assert_eq!(wake.expected(woken + 9 * MS), MS);
+    }
+
+    #[test]
+    fn a_frame_that_waited_for_clients_buffers_does_not_learn_its_wait() {
+        let mut wake = Wake::default();
+        let mut at = Instant::now();
+        shown_after(&mut wake, &mut at, MS, 2 * MS);
+        shown_after(&mut wake, &mut at, MS, 2 * MS);
+        at += MS;
+        wake.shown(at, at + 9 * MS, true);
+        wake.gpu_took(MS);
+        at += 9 * MS;
+        assert_eq!(wake.expected(at + MS), MS);
     }
 
     #[test]

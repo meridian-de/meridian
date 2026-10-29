@@ -46,6 +46,9 @@ pub struct Flip {
     pub direct: bool,
     /// It was shown at once, not at the refresh.
     pub torn: bool,
+    /// The GPU drew it once clients' buffers taken before they were drawn
+    /// were.
+    pub unfinished: bool,
     /// What drawing it covered, while the log is kept.
     pub areas: Option<String>,
     /// The elements shown, while the log is kept.
@@ -68,6 +71,7 @@ impl Flip {
             changes: None,
             direct: false,
             torn: false,
+            unfinished: false,
             areas: None,
             drew: None,
         }
@@ -101,7 +105,7 @@ impl FlipLog {
         let at =
             |at: Option<Instant>| at.map_or_else(|| "-".to_owned(), |at| format!("{:.3}", ms(at)));
         let line = format!(
-            "{output} shown={:.3} seq={sequence} frame={:.3} start={:.3} end={:.3} list={:.3} planes={} draw={} kms={:.3} fenced={} aimed={} late={} game={} held={} commit={} plane={} areas={} drew={} changed={}\n",
+            "{output} shown={:.3} seq={sequence} frame={:.3} start={:.3} end={:.3} list={:.3} planes={} draw={} kms={:.3} fenced={} aimed={} late={} game={} held={} commit={} plane={} unfinished={} areas={} drew={} changed={}\n",
             ms(shown),
             ms(flip.frame),
             ms(flip.started),
@@ -130,6 +134,7 @@ impl FlipLog {
                 (true, false) => "direct",
                 (false, _) => "drawn",
             },
+            u8::from(flip.unfinished),
             flip.areas.as_deref().unwrap_or("-"),
             flip.drew.as_deref().unwrap_or("-"),
             flip.changes.as_deref().unwrap_or("-"),

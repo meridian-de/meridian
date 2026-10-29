@@ -25,7 +25,7 @@ use wayland_protocols::{
     xdg::toplevel_drag::v1::server::xdg_toplevel_drag_v1::XdgToplevelDragV1,
 };
 use wayland_server::{
-    Display, DisplayHandle, ListeningSocket,
+    Client, Display, DisplayHandle, ListeningSocket,
     backend::{ClientData, ClientId, DisconnectReason},
     protocol::wl_surface::WlSurface,
 };
@@ -65,6 +65,7 @@ use crate::{
     seat::{
         Seat,
         keyboard::{Keycode, XkbConfig},
+        pointer::PointerGrab,
         serials::Serials,
         tablet::Tablets,
     },
@@ -106,6 +107,8 @@ pub struct State {
     pub(crate) hidden_told: Instant,
     pub(crate) timed: Vec<crate::pacing::Timed>,
     pub(crate) fifo_surfaces: usize,
+    pub(crate) unfinished: Vec<Client>,
+    pointer_drawn: Point<f64, Logical>,
     early_frame: bool,
     pub backend: Backend,
     pub shell: Shell,
@@ -678,6 +681,8 @@ impl State {
             next_frame: Some(Instant::now()),
             hidden_told: Instant::now(),
             timed: Vec::new(),
+            unfinished: Vec::new(),
+            pointer_drawn: Point::default(),
             fifo_surfaces: 0,
             early_frame: false,
             shell: Shell {
@@ -1165,6 +1170,24 @@ impl State {
             || !self.waits.idle.is_empty()
     }
 
+    fn take_while_still(&mut self) {
+        if self.still() && self.take_unfinished() {
+            self.backend.waits_on_clients();
+        }
+        self.pointer_drawn = self.shell.pointer;
+    }
+
+    fn still(&self) -> bool {
+        !self.shell.animating()
+            && self.shell.pointer == self.pointer_drawn
+            && !matches!(
+                self.seat.pointer.grab(),
+                Some(PointerGrab::Move(_) | PointerGrab::Resize(_))
+            )
+            && !self.seat.touch.holds_window()
+            && self.backend.gpu().renderer.waits_on_dmabufs()
+    }
+
     fn take_gpu_time(&mut self) -> Option<Duration> {
         let renderer = &mut self.backend.gpu_mut().renderer;
         let gpu = renderer.take_gpu_time();
@@ -1185,6 +1208,10 @@ impl State {
         gpu
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a frame's steps, before and after drawing, one after another"
+    )]
     pub(crate) fn frame(&mut self) {
         self.next_frame = None;
         self.carry_window();
@@ -1220,6 +1247,7 @@ impl State {
                 clients: clients.load(Ordering::Relaxed),
             });
         let timing = self.release_timed_updates(now);
+        self.take_while_still();
         let started = Instant::now();
         self.backend.gpu_mut().cleanup();
         let captured = self.captured_outputs();

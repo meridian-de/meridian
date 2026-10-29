@@ -62,6 +62,11 @@ impl Touch {
         self.grab.as_ref()
     }
 
+    /// Whether a finger moves or resizes a window.
+    pub fn holds_window(&self) -> bool {
+        self.window.is_some()
+    }
+
     /// The window a finger moves, if one does.
     pub fn moved_window(&self) -> Option<WindowId> {
         match &self.window {

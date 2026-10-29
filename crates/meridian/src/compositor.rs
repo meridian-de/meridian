@@ -13,9 +13,12 @@ mod surface;
 mod transaction;
 mod tree;
 
-use std::sync::{
-    Mutex,
-    atomic::{AtomicU64, Ordering},
+use std::{
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
 };
 
 use wayland_server::{
@@ -155,6 +158,29 @@ pub fn blocker_cleared(state: &mut State, client: &Client) {
     for transaction in ready {
         surface::apply(state, transaction);
     }
+}
+
+/// Applies the updates of `client` that are ready, and those that wait
+/// only for GPU work on their buffers that lately ended within `within`,
+/// which the GPU work reading them waits for in their place: whether any
+/// was, and whether the client still has updates waiting.
+pub fn take_unfinished(state: &mut State, client: &Client, within: Duration) -> (bool, bool) {
+    let Some(data) = client.get_data::<ClientState>() else {
+        return (false, false);
+    };
+    let (ready, waiting) = {
+        let mut waiting = data
+            .compositor
+            .waiting
+            .lock()
+            .expect("a client's waiting updates");
+        (waiting.take_unfinished(within), !waiting.is_empty())
+    };
+    let any = !ready.is_empty();
+    for transaction in ready {
+        surface::apply(state, transaction);
+    }
+    (any, waiting)
 }
 
 fn queue(state: &mut State, client: Option<&Client>, transaction: Transaction) {

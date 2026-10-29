@@ -1442,6 +1442,11 @@ impl Renderer {
         self.waits.push(sync_file);
     }
 
+    /// Whether runs touching a dmabuf wait for its fences first.
+    pub fn waits_on_dmabufs(&self) -> bool {
+        self.implicit_sync
+    }
+
     /// Whether a run submitted is not known to have ended: what it keeps
     /// alive is let go of at the first cleanup after it does.
     pub fn running(&self) -> bool {
