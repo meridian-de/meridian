@@ -540,7 +540,7 @@ impl Tty {
             deadline(
                 now,
                 screen.refreshed,
-                screen.drawn_for,
+                screen.drawn_for.refresh(),
                 period,
                 lead(draw, wait, period),
                 screen.following(),
@@ -557,6 +557,14 @@ impl Tty {
     /// What the GPU itself took over the frames it finished lately.
     pub fn gpu_took(&mut self, took: Duration) {
         self.wake.gpu_took(took);
+    }
+
+    /// An update held back was let through, to be drawn for a refresh a
+    /// frame that changed nothing was drawn for.
+    pub fn update_let_through(&mut self) {
+        for screen in &mut self.screens {
+            screen.drawn_for.let_through();
+        }
     }
 
     /// When a display holding what changed for a game's next frame shows it
@@ -734,6 +742,7 @@ impl Tty {
             let drew = logging.then(|| drew(&painted.elements));
             let direct;
             let mut placed = None;
+            let mut queued_or_held = held.is_some();
             if let Some((due, reason)) = held {
                 self.held = Some(self.held.map_or(due, |held| held.min(due)));
                 screen.hold = Some(reason);
@@ -794,6 +803,7 @@ impl Tty {
                     )
                 })
             } {
+                queued_or_held = true;
                 if screen.submitted.is_some() {
                     self.wake.handed();
                 }
@@ -824,7 +834,7 @@ impl Tty {
                 changed.push(screen.output.clone());
             }
             if free {
-                screen.drawn_for = Some(at);
+                screen.drawn_for.drawn(at, queued_or_held);
             }
             self.gpu.hand_out_drawn(
                 &mut screen.captures,

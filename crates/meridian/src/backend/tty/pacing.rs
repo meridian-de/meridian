@@ -65,6 +65,36 @@ pub(super) fn sequence_at(last: u64, refreshed: Instant, at: Instant, period: Du
     last + u64::try_from(periods).unwrap_or(u64::MAX).max(1)
 }
 
+/// The refresh a display's last frame was drawn or held for, whether or
+/// not it changed anything, so that a frame asked for again with nothing
+/// new is not drawn for it twice. One that changed nothing gives way, once,
+/// to an update let through after it: a client whose buffers are ready
+/// just after the frame started would otherwise miss every other refresh.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct DrawnFor {
+    refresh: Option<Instant>,
+    changed: bool,
+    given_way: Option<Instant>,
+}
+
+impl DrawnFor {
+    pub fn drawn(&mut self, refresh: Instant, changed: bool) {
+        self.refresh = Some(refresh);
+        self.changed = changed;
+    }
+
+    /// An update held back was let through.
+    pub fn let_through(&mut self) {
+        if !self.changed && self.refresh.is_some() && self.given_way != self.refresh {
+            self.given_way = self.refresh.take();
+        }
+    }
+
+    pub fn refresh(&self) -> Option<Instant> {
+        self.refresh
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Lead {
     pub ahead: Duration,
@@ -482,6 +512,50 @@ mod tests {
             shown_at(refreshed + 2 * MS, refreshed, PERIOD, true),
             refreshed + PERIOD
         );
+    }
+
+    #[test]
+    fn a_frame_that_changed_nothing_gives_way_once_to_an_update_let_through() {
+        let refreshed = Instant::now();
+        let lead = Lead {
+            ahead: 4 * MS,
+            least: 2 * MS,
+        };
+        let refresh = refreshed + PERIOD;
+        let mut drawn = DrawnFor::default();
+        drawn.drawn(refresh, false);
+        // The update's buffer was ready just after the frame started, with
+        // more than the least left.
+        let ready = refreshed + 4 * MS;
+        let due = |drawn: &DrawnFor| {
+            deadline(
+                ready,
+                refreshed,
+                drawn.refresh(),
+                PERIOD,
+                lead,
+                false,
+                false,
+            )
+        };
+        assert_eq!(due(&drawn) + lead.ahead, refresh + PERIOD);
+        drawn.let_through();
+        assert_eq!(due(&drawn), ready, "drawn for the refresh it nearly missed");
+        drawn.drawn(refresh, false);
+        drawn.let_through();
+        assert_eq!(drawn.refresh(), Some(refresh), "given way only once");
+        drawn.drawn(refresh + PERIOD, false);
+        drawn.let_through();
+        assert_eq!(drawn.refresh(), None, "once for each refresh");
+    }
+
+    #[test]
+    fn a_frame_that_changed_something_keeps_its_refresh() {
+        let refresh = Instant::now();
+        let mut drawn = DrawnFor::default();
+        drawn.drawn(refresh, true);
+        drawn.let_through();
+        assert_eq!(drawn.refresh(), Some(refresh));
     }
 
     /// A frame handed over `rest` after the last, done `handed` later, of

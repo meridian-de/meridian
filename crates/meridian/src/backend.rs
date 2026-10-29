@@ -258,6 +258,14 @@ impl Backend {
         }
     }
 
+    /// An update held back was let through: its buffer is ready, or its
+    /// barrier lowered.
+    pub fn update_let_through(&mut self) {
+        if let Self::Tty(tty) = self {
+            tty.update_let_through();
+        }
+    }
+
     /// The buffers a window covering an output is best handed over in, and
     /// those for every other surface, where they differ.
     pub fn dmabuf_feedback(&self, output: &Output) -> Option<(&Feedback, &Feedback)> {

@@ -149,6 +149,9 @@ pub fn blocker_cleared(state: &mut State, client: &Client) {
         .lock()
         .expect("a client's waiting updates")
         .take_ready();
+    if !ready.is_empty() {
+        state.backend.update_let_through();
+    }
     for transaction in ready {
         surface::apply(state, transaction);
     }

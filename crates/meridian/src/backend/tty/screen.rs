@@ -25,6 +25,7 @@ use super::{
     },
     committer::Committer,
     overlay::{OnPlane, Overlay, Promotions},
+    pacing::DrawnFor,
     picture::{Picture, unchanged},
 };
 use crate::{
@@ -276,9 +277,8 @@ pub(super) struct Screen {
     pub queued_game: bool,
     /// The last frame queued.
     pub picture: Picture,
-    /// The refresh the last frame was drawn or held for, whether or not it
-    /// changed anything.
-    pub drawn_for: Option<Instant>,
+    /// The refresh the last frame was drawn or held for.
+    pub drawn_for: DrawnFor,
     /// When the display last refreshed, and the refresh's sequence where
     /// its event said.
     pub refreshed: Instant,
@@ -350,7 +350,7 @@ impl Screen {
             hold: None,
             queued_game: false,
             picture: Picture::default(),
-            drawn_for: None,
+            drawn_for: DrawnFor::default(),
             refreshed: now,
             sequence: None,
             rhythm: Rhythm::default(),
