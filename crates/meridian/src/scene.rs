@@ -118,6 +118,10 @@ impl History {
 pub struct Content {
     pub history: Rc<History>,
     pub count: u64,
+    /// Whether the history goes on from one texture to the next, as a
+    /// surface's does across the buffers its client hands over, each
+    /// commit's damage said against what showed before.
+    pub across_textures: bool,
 }
 
 impl Content {
@@ -125,7 +129,20 @@ impl Content {
         Self {
             history: Rc::clone(history),
             count: history.count(),
+            across_textures: false,
         }
+    }
+
+    /// A surface's, whose buffers each change only where it says.
+    pub fn of_surface(history: &Rc<History>) -> Self {
+        Self {
+            across_textures: true,
+            ..Self::of(history)
+        }
+    }
+
+    fn goes_on_from(&self, before: &Self) -> bool {
+        self.across_textures && Rc::ptr_eq(&self.history, &before.history)
     }
 }
 
@@ -144,7 +161,12 @@ pub struct Sampled<T> {
 
 impl<T: Image> Sampled<T> {
     fn same_as(&self, other: &Self) -> bool {
-        self.image.same(&other.image) && self.src == other.src && self.transform == other.transform
+        let same_content = self.image.same(&other.image)
+            || matches!(
+                (&self.content, &other.content),
+                (Some(content), Some(before)) if content.goes_on_from(before)
+            );
+        same_content && self.src == other.src && self.transform == other.transform
     }
 }
 

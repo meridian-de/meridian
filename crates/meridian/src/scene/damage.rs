@@ -498,6 +498,41 @@ mod tests {
     }
 
     #[test]
+    fn a_surface_handing_over_another_buffer_damages_only_where_it_said() {
+        let mut tracker = Tracker::default();
+        let id = Id::new();
+        let history = Rc::new(History::default());
+        history.changed(vec![]);
+        let element = |image: Picture, content: Content| {
+            Element::new(id, rect(0, 0, 40, 40), texture(image, Some(content)))
+        };
+        frame(
+            &mut tracker,
+            &[element(Picture(1, (40, 40)), Content::of_surface(&history))],
+        );
+        history.changed(vec![Rectangle::<i32, Buffer>::new(
+            Point::from((5, 5)),
+            Size::from((2, 3)),
+        )]);
+        assert_eq!(
+            frame(
+                &mut tracker,
+                &[element(Picture(2, (40, 40)), Content::of_surface(&history))]
+            ),
+            vec![rect(5, 5, 2, 3)]
+        );
+        history.changed(vec![]);
+        assert_eq!(
+            frame(
+                &mut tracker,
+                &[element(Picture(3, (40, 40)), Content::of(&history))]
+            ),
+            vec![rect(0, 0, 40, 40)],
+            "a picture drawn anew elsewhere damages all of it"
+        );
+    }
+
+    #[test]
     fn what_is_hidden_under_an_opaque_element_is_not_drawn_nor_damages() {
         let mut tracker = Tracker::default();
         let (top, under) = (Id::new(), Id::new());

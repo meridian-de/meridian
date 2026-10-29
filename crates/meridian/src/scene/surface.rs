@@ -790,7 +790,7 @@ fn element_of(
             image,
             src,
             transform: state.transform,
-            content: Some(Content::of(&state.history)),
+            content: Some(Content::of_surface(&state.history)),
         })
     };
     let mut element = Element::new(state.id, geometry, draw);
