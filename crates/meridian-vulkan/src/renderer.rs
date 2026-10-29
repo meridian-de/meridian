@@ -353,7 +353,7 @@ impl Stager {
             .take(|kept| kept.fits(total, usage, Host::Writes))
         {
             Some(kept) => kept,
-            None => Mapped::new(&self.device, total, usage, Host::Writes)?,
+            None => Mapped::new(&self.device, room_for(total), usage, Host::Writes)?,
         };
         staging.spares = Some(Arc::clone(&self.staging));
         let mut rows = Vec::new();
@@ -391,6 +391,14 @@ impl Stager {
         staged.staging = Some(staging);
         Ok(staged)
     }
+}
+
+/// The bytes staging for `bytes` is made with: rounded up to an eighth of
+/// the power of two below, so that pixels a little larger at each commit,
+/// as a window's are while it is resized, take the staging kept of the
+/// commits before.
+fn room_for(bytes: usize) -> usize {
+    bytes.next_multiple_of((bytes.next_power_of_two() / 16).max(8))
 }
 
 struct Run {

@@ -172,6 +172,25 @@ fn the_memory_of_pictures_gone_is_kept_and_of_textures_one_block() {
 }
 
 #[test]
+fn pixels_growing_a_little_at_each_upload_take_the_staging_kept_of_the_last() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let mut first_until = None;
+    for grown in 0..3 {
+        let size = (992 + 2 * grown, 692 + 2 * grown);
+        let pixels = vec![0xff; size.0 as usize * size.1 as usize * 4];
+        let texture = renderer
+            .import_memory(&pixels, ABGR, size, size.0 as usize * 4, false)
+            .expect("the pixels are taken in");
+        let _ = read(&mut renderer, &texture);
+        renderer.cleanup();
+        first_until = first_until.or(renderer.spares_until());
+    }
+    // Each upload took the one staging kept and kept it again later.
+    assert!(renderer.spares_until() > first_until);
+}
+
+#[test]
 fn an_upload_after_a_larger_one_ended_writes_only_its_own_pixels() {
     let gpu = gpu();
     let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
