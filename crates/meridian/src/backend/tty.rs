@@ -45,7 +45,7 @@ use self::{
     console::Console,
     lease::{Leases, Lendable},
     overlay::Overlay,
-    pacing::{Wake, deadline, lead, sequence_at, shown_at},
+    pacing::{Wake, callback_time, deadline, lead, sequence_at, shown_at},
     picture::{Picture, drew},
     screen::{Drawing, Screen, ScreenHdr},
     session::{Change, Session},
@@ -498,6 +498,16 @@ impl Tty {
             .sequence
             .map_or(0, |last| sequence_at(last, screen.refreshed, at, period));
         Some((at, refresh, sequence))
+    }
+
+    /// The time frame callbacks told on an output at `now` carry.
+    pub fn callback_time(&mut self, output: &Output, now: Instant) -> Option<Instant> {
+        let screen = self.screen_mut(output)?;
+        let period = refresh_period(output).unwrap_or(FRAME);
+        let variable = matches!(screen.refresh(), Refresh::Variable(_));
+        let at = callback_time(now, screen.refreshed, period, variable, screen.told);
+        screen.told = Some(at);
+        Some(at)
     }
 
     /// Writes an event of a `kind` into the pacing log, while it is kept.

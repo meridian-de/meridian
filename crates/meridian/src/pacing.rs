@@ -149,6 +149,16 @@ impl State {
         }
     }
 
+    /// The time frame callbacks told now on `output` carry, which clients
+    /// time their animations by, on the presentation clock: at a fixed rate
+    /// its display's last refresh, so callbacks come a whole number of
+    /// periods apart; else now. Told once for all told together.
+    pub(crate) fn callback_time(&mut self, output: &Output) -> Duration {
+        self.backend
+            .callback_time(output, Instant::now())
+            .map_or_else(clock::now, clock::of)
+    }
+
     pub(crate) fn tell_hidden(&mut self, hidden: &[WindowId]) -> Option<Instant> {
         let output = self.shell.outputs.first()?.clone();
         let windows = || {
@@ -160,7 +170,7 @@ impl State {
         let now = Instant::now();
         if now >= self.hidden_told + HIDDEN_PACE {
             self.hidden_told = now;
-            let time = self.started.elapsed();
+            let time = clock::now();
             let mut feedback = Presented::new(&output);
             for window in windows() {
                 window.send_frame(time);
@@ -179,7 +189,7 @@ impl State {
         let now = Instant::now();
         if now >= self.hidden_told + HIDDEN_PACE {
             self.hidden_told = now;
-            let time = self.started.elapsed();
+            let time = clock::now();
             for (root, home) in &roots {
                 let output = home.as_ref().unwrap_or(&first);
                 let mut feedback = Presented::new(output);

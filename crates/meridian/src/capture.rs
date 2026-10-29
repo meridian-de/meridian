@@ -8,11 +8,7 @@ mod copy;
 pub mod screencopy;
 mod sources;
 
-use std::{
-    cell::RefCell,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{cell::RefCell, rc::Rc, time::Instant};
 
 use self::copy::{Asked, Kind};
 use crate::{
@@ -303,7 +299,7 @@ pub fn write_into(buffer: &WlBuffer, image: &Image) -> bool {
 }
 
 fn deliver(asked: Asked, drawn: Drawn, geometry: Geometry, handle: &LoopHandle<'static, State>) {
-    let shown = monotonic(drawn.shown);
+    let shown = clock::of(drawn.shown);
     let area = geometry
         .transform
         .transform_size(Size::<i32, Logical>::from((
@@ -324,14 +320,6 @@ fn deliver(asked: Asked, drawn: Drawn, geometry: Geometry, handle: &LoopHandle<'
     when_reached(drawn.end, handle, move || {
         asked.ready(geometry.transform, &damage, shown);
     });
-}
-
-fn monotonic(at: Instant) -> Duration {
-    let (now, clock) = (Instant::now(), clock::now());
-    match at.checked_duration_since(now) {
-        Some(ahead) => clock + ahead,
-        None => clock.saturating_sub(now - at),
-    }
 }
 
 pub(crate) fn when_reached(

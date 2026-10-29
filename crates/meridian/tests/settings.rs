@@ -350,6 +350,6 @@ fn minimized_windows_draw_on_for_docks_when_set() {
     client
         .heard()
         .wait_since(mark, "asked to draw while minimized", |heard| {
-            matches!(heard, Heard::Framed)
+            matches!(heard, Heard::Framed(_))
         });
 }

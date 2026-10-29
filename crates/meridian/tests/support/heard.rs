@@ -162,8 +162,8 @@ pub enum Heard {
     Presented {
         refresh: u32,
     },
-    /// It was told to draw its next frame.
-    Framed,
+    /// It was told to draw its next frame, at a time in milliseconds.
+    Framed(u32),
     /// The scale to draw its window at, in 120ths (wp-fractional-scale).
     PreferredScale(u32),
     /// The whole scale to draw its window's buffers at.

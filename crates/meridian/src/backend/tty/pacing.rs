@@ -32,6 +32,26 @@ pub(super) fn shown_at(
         .map_or(now, |since| refreshed + Duration::from_nanos(since))
 }
 
+pub(super) fn callback_time(
+    now: Instant,
+    refreshed: Instant,
+    period: Duration,
+    variable: bool,
+    told: Option<Instant>,
+) -> Instant {
+    let at = if variable || period.is_zero() || now <= refreshed {
+        now
+    } else {
+        let periods = (now - refreshed).as_nanos() / period.as_nanos();
+        u64::try_from(periods * period.as_nanos())
+            .map_or(now, |since| refreshed + Duration::from_nanos(since))
+    };
+    match told {
+        Some(told) if at <= told => now.max(told + Duration::from_millis(1)),
+        _ => at,
+    }
+}
+
 pub(super) fn deadline(
     now: Instant,
     refreshed: Instant,
@@ -226,6 +246,35 @@ mod tests {
             shown_at(refreshed + PERIOD * 10, refreshed, PERIOD, false),
             refreshed + PERIOD * 10
         );
+    }
+
+    #[test]
+    fn callbacks_carry_the_last_refresh_on_the_grid_however_long_ago_one_was_heard() {
+        let refreshed = Instant::now();
+        let at = |now| callback_time(now, refreshed, PERIOD, false, None);
+        assert_eq!(at(refreshed + MS), refreshed);
+        assert_eq!(
+            at(refreshed + PERIOD * 10 + 3 * MS),
+            refreshed + PERIOD * 10
+        );
+    }
+
+    #[test]
+    fn under_vrr_callbacks_carry_the_time_they_are_told_at() {
+        let refreshed = Instant::now();
+        let now = refreshed + PERIOD * 10 + 3 * MS;
+        assert_eq!(callback_time(now, refreshed, PERIOD, true, None), now);
+    }
+
+    #[test]
+    fn callbacks_told_twice_in_a_refresh_carry_a_later_time_the_second_time() {
+        let refreshed = Instant::now();
+        let first = callback_time(refreshed + MS, refreshed, PERIOD, false, None);
+        let now = refreshed + 2 * MS;
+        let second = callback_time(now, refreshed, PERIOD, false, Some(first));
+        assert_eq!(second, now);
+        let third = callback_time(now, refreshed, PERIOD, true, Some(second));
+        assert_eq!(third, now + MS);
     }
 
     #[test]

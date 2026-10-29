@@ -171,8 +171,31 @@ fn framed_in(client: &Running, span: Duration) -> usize {
     std::thread::sleep(span);
     client.heard().heard()[mark..]
         .iter()
-        .filter(|heard| matches!(heard, Heard::Framed))
+        .filter(|heard| matches!(heard, Heard::Framed(_)))
         .count()
+}
+
+#[test]
+fn a_frame_callback_carries_the_time_on_the_presentation_clock() {
+    let session = Session::start();
+    let client = session.open(Solid::new("video", 0x3060C0).playing().with_input());
+    session.wait_count(1);
+    let mark = client.heard().mark();
+    std::thread::sleep(Duration::from_millis(200));
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    let now = (now.tv_sec * 1000 + now.tv_nsec / 1_000_000) as u32;
+    let times: Vec<u32> = client.heard().heard()[mark..]
+        .iter()
+        .filter_map(|heard| match heard {
+            Heard::Framed(time) => Some(*time),
+            _ => None,
+        })
+        .collect();
+    assert!(!times.is_empty());
+    for time in times {
+        let ago = now.wrapping_sub(time);
+        assert!(ago <= 1000, "told {time} ms, {ago} ms before {now}");
+    }
 }
 
 #[test]

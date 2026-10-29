@@ -1343,25 +1343,39 @@ impl State {
         });
     }
 
-    fn tell_taken(&self) {
-        let time = self.started.elapsed();
-        let taking: Vec<&Output> = self
+    fn tell_taken(&mut self) {
+        let taking: Vec<Output> = self
             .shell
             .outputs
             .iter()
             .filter(|output| !self.backend.awaits_frame_on(output))
+            .cloned()
             .collect();
+        let times: Vec<(Output, Duration)> = taking
+            .into_iter()
+            .map(|output| {
+                let time = self.callback_time(&output);
+                (output, time)
+            })
+            .collect();
+        let time_on = |output: &Output| {
+            times
+                .iter()
+                .find(|(taking, _)| taking == output)
+                .map(|&(_, time)| time)
+        };
         let (told, _) = self.told_windows(false);
         for (window, home) in &told {
-            if home.as_ref().is_some_and(|home| taking.contains(&home)) {
+            if let Some(time) = home.as_ref().and_then(time_on) {
                 window.send_frame(time);
             }
         }
-        for output in taking {
+        for (output, time) in &times {
             for surface in self.output_surfaces(output) {
-                crate::scene::frame_done(&surface, time);
+                crate::scene::frame_done(&surface, *time);
             }
         }
+        let time = times.first().map_or_else(clock::now, |&(_, time)| time);
         for surface in self.pointer_surfaces() {
             crate::scene::frame_done(surface, time);
         }
@@ -1429,7 +1443,7 @@ impl State {
 
     fn tell_drawn(&mut self, live: bool, taking: &[Output]) -> Vec<WindowId> {
         if live {
-            let time = self.started.elapsed();
+            let time = clock::now();
             for window in self
                 .shell
                 .windows

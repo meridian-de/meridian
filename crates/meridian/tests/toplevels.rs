@@ -441,7 +441,7 @@ fn drawn_while_minimized(live_previews: bool) -> (Session, Dock, Running, Window
     thread::sleep(Duration::from_millis(300));
     let framed = client.heard().heard()[mark..]
         .iter()
-        .any(|heard| matches!(heard, Heard::Framed));
+        .any(|heard| matches!(heard, Heard::Framed(_)));
     (session, dock, client, window, framed)
 }
 
@@ -508,7 +508,7 @@ fn a_minimized_window_rests_otherwise() {
     client
         .heard()
         .wait_since(mark, "asked to draw once back", |heard| {
-            matches!(heard, Heard::Framed)
+            matches!(heard, Heard::Framed(_))
         });
 }
 

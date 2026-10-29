@@ -2828,9 +2828,9 @@ impl Dispatch<wl_callback::WlCallback, usize> for Client {
         _: &Connection,
         handle: &QueueHandle<Self>,
     ) {
-        if let wl_callback::Event::Done { .. } = event {
+        if let wl_callback::Event::Done { callback_data } = event {
             client.awaiting_frame.retain(|&waiting| waiting != index);
-            client.hear(Heard::Framed);
+            client.hear(Heard::Framed(callback_data));
             let lagging = client
                 .windows
                 .first()

@@ -23,6 +23,7 @@ use wayland_server::{Client, Resource, protocol::wl_surface::WlSurface};
 use x11rb::protocol::xproto::Window as XWindow;
 
 use crate::{
+    clock,
     compositor::{self, RectangleKind, RegionAttributes, SurfaceAttributes},
     control::{Image, WindowChange},
     cursor::CursorIcon,
@@ -273,10 +274,10 @@ impl State {
     }
 
     pub(crate) fn tell_x11_menus_drawn(&self) {
-        let Some(x11) = &self.x11 else {
+        if self.x11.is_none() {
             return;
-        };
-        let time = x11.started.elapsed();
+        }
+        let time = clock::now();
         for output in &self.shell.outputs {
             let area = output_area(output);
             let menus = self

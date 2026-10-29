@@ -283,6 +283,8 @@ pub(super) struct Screen {
     /// its event said.
     pub refreshed: Instant,
     pub sequence: Option<u64>,
+    /// The time frame callbacks on it last carried.
+    pub told: Option<Instant>,
     pub rhythm: Rhythm,
     /// The most the pointer waits for the covering window's frame.
     pub longest: Duration,
@@ -353,6 +355,7 @@ impl Screen {
             drawn_for: DrawnFor::default(),
             refreshed: now,
             sequence: None,
+            told: None,
             rhythm: Rhythm::default(),
             longest,
         }

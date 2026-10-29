@@ -213,6 +213,15 @@ impl Backend {
         }
     }
 
+    /// The time frame callbacks told on an output at `now` carry, where a
+    /// display says when it refreshes.
+    pub fn callback_time(&mut self, output: &Output, now: Instant) -> Option<Instant> {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => tty.callback_time(output, now),
+        }
+    }
+
     /// Writes an event of a `kind`, as `input`, into the pacing log, where
     /// one is kept.
     pub fn log_event(&mut self, kind: &str, what: std::fmt::Arguments<'_>) {

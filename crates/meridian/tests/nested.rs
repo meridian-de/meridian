@@ -276,7 +276,7 @@ fn a_fullscreen_window_of_still_pictures_keeps_the_refresh_rate_steady() {
             let heard = clients.last().unwrap().heard();
             for _ in 0..5 {
                 heard.wait_since(heard.mark(), "a frame", |heard| {
-                    matches!(heard, Heard::Framed)
+                    matches!(heard, Heard::Framed(_))
                 });
             }
             assert!(!following(), "{app_id} followed");
@@ -386,7 +386,7 @@ fn a_window_draws_at_the_pace_of_its_own_display() {
     let [first, second] = [0, 1].map(|index| {
         clients[index].heard().heard()[marks[index]..]
             .iter()
-            .filter(|heard| matches!(heard, Heard::Framed))
+            .filter(|heard| matches!(heard, Heard::Framed(_)))
             .count()
     });
     assert!(first >= 30, "the window on WL-1 drew {first} frames");
