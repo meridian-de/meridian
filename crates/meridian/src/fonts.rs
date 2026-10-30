@@ -171,9 +171,16 @@ impl Fonts {
             })
             .map_err(|error| error.error)?;
         Ok(Self {
+            // As named, and as they resolve, for a client may name a file
+            // either way.
             directories: directories
                 .iter()
-                .filter_map(|directory| fs::canonicalize(directory).ok())
+                .cloned()
+                .chain(
+                    directories
+                        .iter()
+                        .filter_map(|directory| fs::canonicalize(directory).ok()),
+                )
                 .collect(),
             files: HashMap::new(),
             faces: HashMap::new(),
@@ -274,13 +281,17 @@ fn read(path: &Path, directories: &[PathBuf]) -> Result<(PathBuf, Arc<Vec<u8>>),
     if !path.is_absolute() {
         return Err(OpenError::NotAbsolute(path.to_owned()));
     }
-    let canonical = fs::canonicalize(path).map_err(failed)?;
-    if !directories
-        .iter()
-        .any(|directory| canonical.starts_with(directory))
+    let climbs = path
+        .components()
+        .any(|component| component == std::path::Component::ParentDir);
+    if climbs
+        || !directories
+            .iter()
+            .any(|directory| path.starts_with(directory))
     {
         return Err(OpenError::Outside(path.to_owned()));
     }
+    let canonical = fs::canonicalize(path).map_err(failed)?;
     let metadata = fs::metadata(&canonical).map_err(failed)?;
     if !metadata.is_file() {
         return Err(OpenError::NotFile(path.to_owned()));
@@ -374,11 +385,14 @@ mod tests {
     fn only_files_in_the_font_directories_are_read() {
         let root = std::env::temp_dir().join(format!("meridian-fonts-{}", std::process::id()));
         let fonts = root.join("fonts");
+        let elsewhere = root.join("elsewhere");
         fs::create_dir_all(&fonts).expect("the font directory");
+        fs::create_dir_all(&elsewhere).expect("a directory outside");
         fs::write(fonts.join("in.ttf"), b"font").expect("a file in it");
         fs::write(root.join("out.ttf"), b"font").expect("a file outside");
-        std::os::unix::fs::symlink(root.join("out.ttf"), fonts.join("link.ttf"))
-            .expect("a link out of it");
+        fs::write(elsewhere.join("linked.otf"), b"linked").expect("a file linked in");
+        std::os::unix::fs::symlink(&elsewhere, fonts.join("linked"))
+            .expect("a directory linked into it");
         let directories = [fs::canonicalize(&fonts).expect("its canonical path")];
 
         let (path, data) = read(&fonts.join("in.ttf"), &directories).expect("the file in it");
@@ -386,10 +400,20 @@ mod tests {
             (path, data.as_slice()),
             (directories[0].join("in.ttf"), &b"font"[..])
         );
+        let (path, data) =
+            read(&fonts.join("linked/linked.otf"), &directories).expect("the file linked in");
+        assert_eq!(
+            (path, data.as_slice()),
+            (
+                fs::canonicalize(elsewhere.join("linked.otf")).expect("its canonical path"),
+                &b"linked"[..]
+            )
+        );
         for refused in [
             root.join("out.ttf"),
-            fonts.join("link.ttf"),
+            elsewhere.join("linked.otf"),
             fonts.join("../out.ttf"),
+            fonts.join("linked/../../out.ttf"),
             fonts.clone(),
             PathBuf::from("fonts/in.ttf"),
         ] {
