@@ -155,6 +155,7 @@ impl Drop for Service {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+        let _ = self.connection.close_sync(gio::Cancellable::NONE);
     }
 }
 
