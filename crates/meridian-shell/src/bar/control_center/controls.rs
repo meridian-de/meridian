@@ -33,9 +33,12 @@ const DEFAULT_LAYOUT: &[(&str, Size)] = &[
     ("dark-style", Size::Medium),
     ("keep-awake", Size::Small),
     ("power-mode", Size::Small),
+    (AUTO_BRIGHTNESS, Size::Medium),
     ("display", Size::Wide),
     ("sound", Size::Wide),
 ];
+pub(super) const AUTO_BRIGHTNESS: &str = "auto-brightness";
+pub(super) const AUTO_BRIGHTNESS_PLACED: &str = "auto-brightness-placed";
 const MADE_PREFIX: &str = "custom:";
 const BUTTON_SIZES: &[Size] = &[Size::Small, Size::Medium];
 const TILE_SIZES: &[Size] = &[Size::Medium, Size::Small];
@@ -199,6 +202,14 @@ pub(super) const CONTROLS: &[Control] = &[
         made: None,
     },
     Control {
+        id: Cow::Borrowed(AUTO_BRIGHTNESS),
+        title: Cow::Borrowed(gettext_noop("Automatic Brightness")),
+        icon: Cow::Borrowed("display-brightness-auto-symbolic"),
+        sizes: BUTTON_SIZES,
+        settings_page: Some("displays"),
+        made: None,
+    },
+    Control {
         id: Cow::Borrowed("glass"),
         title: Cow::Borrowed(gettext_noop("Glass")),
         icon: Cow::Borrowed("weather-fog-symbolic"),
@@ -282,6 +293,7 @@ impl Switched {
     fn of(id: &str) -> Option<Self> {
         Some(match id {
             "night-light" => Self::Displays("night-light"),
+            AUTO_BRIGHTNESS => Self::Displays("auto-brightness"),
             "glass" => Self::Appearance("glass"),
             "animations" => Self::Interface("enable-animations"),
             "performance-overlay" => Self::Behaviour("performance-overlay"),
@@ -362,6 +374,7 @@ impl Bars {
             "bluetooth" => self.center.bluetooth.shows(),
             "display" => self.display_shows(),
             "sound" => self.center.volume().is_some(),
+            AUTO_BRIGHTNESS => self.center.light_sensor() && self.control_on(id).is_some(),
             _ => self.control_on(id).is_some(),
         }
     }

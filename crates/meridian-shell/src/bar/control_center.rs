@@ -32,6 +32,7 @@ use meridian_toolkit::{
 };
 
 use self::{
+    controls::{AUTO_BRIGHTNESS, AUTO_BRIGHTNESS_PLACED},
     parts::{choice, circle, page, pill},
     sound::{KeyStep, Slider, volume_icon},
 };
@@ -41,7 +42,7 @@ use super::{
 };
 use crate::{
     apps,
-    control_center::{bus, osd::Osd},
+    control_center::{bus, layout::Size, osd::Osd},
     kept_settings::KeptSettings,
     motion,
 };
@@ -95,6 +96,7 @@ pub(super) enum Service {
     Backlight,
     Power,
     Profiles,
+    Sensors,
 }
 
 #[derive(Clone)]
@@ -155,6 +157,7 @@ struct Services {
     backlight: Option<gio::DBusProxy>,
     power: Option<gio::DBusProxy>,
     profiles: Option<gio::DBusProxy>,
+    sensors: Option<gio::DBusProxy>,
 }
 
 impl Services {
@@ -165,6 +168,7 @@ impl Services {
             Service::Backlight => &mut self.backlight,
             Service::Power => &mut self.power,
             Service::Profiles => &mut self.profiles,
+            Service::Sensors => &mut self.sensors,
         }
     }
 }
@@ -271,6 +275,39 @@ impl Center {
         }
     }
 
+    fn light_sensor(&self) -> bool {
+        let sensors = self.services.sensors.as_ref();
+        bus::owned(sensors) && bus::flag(sensors, "HasAmbientLight")
+    }
+
+    fn place_auto_brightness(&self) {
+        let Some(settings) = self
+            .settings
+            .layout
+            .as_ref()
+            .filter(|settings| settings.has_key(AUTO_BRIGHTNESS_PLACED))
+        else {
+            return;
+        };
+        if settings.boolean(AUTO_BRIGHTNESS_PLACED) || !self.light_sensor() {
+            return;
+        }
+        let mut layout = self.layout();
+        if settings.user_value("layout").is_some()
+            && !layout.iter().any(|(id, _)| id == AUTO_BRIGHTNESS)
+        {
+            let at = layout
+                .iter()
+                .position(|(id, _)| id == "display" || id == "sound")
+                .unwrap_or(layout.len());
+            layout.insert(at, (AUTO_BRIGHTNESS.to_owned(), Size::Medium));
+            self.keep(&layout);
+        }
+        if let Err(error) = settings.set_boolean(AUTO_BRIGHTNESS_PLACED, true) {
+            tracing::warn!("cannot keep that Automatic Brightness was placed: {error}");
+        }
+    }
+
     fn battery(&self) -> Option<(f64, u32)> {
         let power = self.services.power.as_ref();
         let percentage: f64 = bus::cached(power, "Percentage")?;
@@ -359,6 +396,14 @@ fn connect(sender: &Sender<Message>) -> Vec<glib::JoinHandle<()>> {
             "/org/freedesktop/UPower/PowerProfiles",
             "org.freedesktop.UPower.PowerProfiles",
             true,
+        ),
+        (
+            Service::Sensors,
+            gio::BusType::System,
+            "net.hadess.SensorProxy",
+            "/net/hadess/SensorProxy",
+            "net.hadess.SensorProxy",
+            false,
         ),
     ];
     wanted
@@ -450,8 +495,9 @@ impl Bars {
                     sender.send(Message::Center(Event::Changed));
                 });
                 *self.center.services.of(service) = Some(proxy);
+                self.center.place_auto_brightness();
             }
-            Event::Changed => {}
+            Event::Changed => self.center.place_auto_brightness(),
             Event::ButtonPlaced(output, placed) => {
                 self.center.buttons.insert(output, placed);
             }

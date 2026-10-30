@@ -1667,6 +1667,92 @@ fn night_light_is_switched_on() {
     });
 }
 
+const SENSORS: &str = "net.hadess.SensorProxy";
+const SENSORS_PATH: &str = "/net/hadess/SensorProxy";
+const SENSORS_XML: &str = r#"<node><interface name="net.hadess.SensorProxy">
+  <method name="ClaimLight"/>
+  <method name="ReleaseLight"/>
+  <property name="HasAmbientLight" type="b" access="read"/>
+  <property name="LightLevel" type="d" access="read"/>
+</interface></node>"#;
+const AUTO_BRIGHTNESS: (i32, i32) = (594, 423);
+const BESIDE_AUTO_BRIGHTNESS: (i32, i32) = (784, 423);
+
+fn light_sensor(center: &Center, found: bool) -> Service {
+    Service::builder(SENSORS)
+        .object_with_properties(
+            SENSORS_PATH,
+            SENSORS_XML,
+            &[
+                ("HasAmbientLight", found.to_variant()),
+                ("LightLevel", 100.0.to_variant()),
+            ],
+            |_, _| Ok(None),
+        )
+        .start(center.session.system_bus().address())
+}
+
+#[test]
+fn automatic_brightness_is_switched_on_where_there_is_a_light_sensor() {
+    let center = Center::start();
+    center.open_menu();
+    assert!(
+        !center.shows(BESIDE_AUTO_BRIGHTNESS, MENU_COLOR),
+        "no slider"
+    );
+    let _sensors = light_sensor(&center, true);
+    wait_until("the tile, the slider under it", || {
+        center.shows(BESIDE_AUTO_BRIGHTNESS, MENU_COLOR)
+    });
+    center.click(AUTO_BRIGHTNESS);
+    wait_until("automatic brightness", || {
+        center.setting("org.meridian.displays", "auto-brightness") == "true"
+    });
+}
+
+#[test]
+fn without_a_light_sensor_automatic_brightness_takes_no_room() {
+    let center = Center::start();
+    let _sensors = light_sensor(&center, false);
+    center.open_menu();
+    center.session.compositor().settle();
+    assert!(
+        !center.shows(BESIDE_AUTO_BRIGHTNESS, MENU_COLOR),
+        "no slider"
+    );
+    assert_eq!(
+        center.setting("org.meridian.control-center", "auto-brightness-placed"),
+        "false"
+    );
+}
+
+#[test]
+fn a_light_sensor_puts_automatic_brightness_on_one_s_own_layout_once() {
+    const OWN: &str = "[('network', 'medium'), ('display', 'wide')]";
+    let center = Center::start_with(&[("org/meridian/control-center", "layout", OWN)]);
+    let sensors = light_sensor(&center, true);
+    wait_until("the control put before the sliders", || {
+        center.setting("org.meridian.control-center", "layout")
+            == "[('network', 'medium'), ('auto-brightness', 'medium'), ('display', 'wide')]"
+    });
+    assert_eq!(
+        center.setting("org.meridian.control-center", "auto-brightness-placed"),
+        "true"
+    );
+    let status = center
+        .session
+        .command("gsettings")
+        .args(["set", "org.meridian.control-center", "layout", OWN])
+        .status()
+        .expect("gsettings runs");
+    assert!(status.success());
+    sensors
+        .properties(SENSORS_PATH)
+        .set("LightLevel", 500.0.to_variant());
+    center.session.compositor().settle();
+    assert_eq!(center.setting("org.meridian.control-center", "layout"), OWN);
+}
+
 fn tile_ends(center: &Center, (x, y): (i32, i32)) -> (i32, i32) {
     let image = center.screenshot();
     let tile = |x: &i32| !close_to(image.pixel(*x, y), MENU_COLOR, 8);
