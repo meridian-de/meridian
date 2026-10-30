@@ -43,6 +43,7 @@ impl State {
         }
         self.tell_power(output);
         self.count_screen_time();
+        self.reconsider_light();
     }
 
     pub(crate) fn wake_outputs(&mut self) {
@@ -52,6 +53,7 @@ impl State {
         }
         if !unlit.is_empty() {
             self.count_screen_time();
+            self.reconsider_light();
         }
     }
 

@@ -58,6 +58,17 @@ pub struct Desktop {
     /// Applied to windows as they open, in order.
     pub window_rules: Vec<WindowRule>,
     pub night_light: NightLight,
+    pub auto_brightness: AutoBrightness,
+}
+
+/// The built-in display's brightness following the light sensor.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct AutoBrightness {
+    pub enabled: bool,
+    /// Added to the lightness the light calls for, from -1 to 1.
+    pub offset: f64,
+    /// The lowest level the brightness is set to, from 0 to 1.
+    pub lowest: f64,
 }
 
 /// The displays shown warmer, all the time or from one hour of the day to

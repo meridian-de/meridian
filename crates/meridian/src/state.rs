@@ -170,6 +170,7 @@ pub struct State {
     /// Touchscreens there are, which the seat has touch for.
     pub touchscreens: usize,
     pub(crate) rotation: crate::rotation::Rotation,
+    pub(crate) light: crate::light::Light,
     pub(crate) display_pens: HashSet<String>,
     pub(crate) finger_places: HashMap<u32, Point<f64, Logical>>,
     pub(crate) touch_gesture: Option<crate::touch_gestures::TouchGesture>,
@@ -724,6 +725,7 @@ impl State {
             touches: HashMap::new(),
             touchscreens: 0,
             rotation: crate::rotation::Rotation::default(),
+            light: crate::light::Light::default(),
             display_pens: HashSet::new(),
             finger_places: HashMap::new(),
             touch_gesture: None,
@@ -751,9 +753,18 @@ impl State {
         }
         // Otherwise only on a system bus of its own, as in tests.
         if (config.accelerometer || system_bus.is_some())
-            && let Some(follower) = crate::rotation::watch(&state.loop_handle, system_bus)
+            && let Some(follower) = crate::rotation::watch(&state.loop_handle, system_bus.clone())
         {
             state.follow_accelerometer(follower);
+        }
+        if (config.accelerometer || system_bus.is_some())
+            && let Some(follower) = crate::light::watch(
+                &state.loop_handle,
+                system_bus,
+                session::bus_address(&config.environment, gio::BusType::Session),
+            )
+        {
+            state.follow_light(follower);
         }
 
         if state.backend.logs_pacing() {
@@ -880,6 +891,9 @@ impl State {
         }
         if previous.workspaces != self.shell.desktop.workspaces {
             self.tidy_workspaces();
+        }
+        if previous.auto_brightness != self.shell.desktop.auto_brightness {
+            self.reconsider_light();
         }
         if previous.window_rules != self.shell.desktop.window_rules {
             self.follow_window_rules(&previous.window_rules);

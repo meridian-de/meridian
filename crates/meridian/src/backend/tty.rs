@@ -1255,6 +1255,13 @@ impl State {
         }
     }
 
+    pub(crate) fn in_front(&self) -> bool {
+        match &self.backend {
+            Backend::Tty(tty) => tty.session.is_active(),
+            Backend::Headless(_) | Backend::Nested(_) => true,
+        }
+    }
+
     pub(crate) fn tty_scan(&mut self) {
         let Some(tty) = self.tty() else {
             return;
@@ -1348,6 +1355,7 @@ impl State {
                 tty.let_go(false);
                 tty.leases.offer(&[]);
                 self.read_input_now();
+                self.reconsider_light();
             }
             Change::Activated => {
                 info!("the session is back");
@@ -1383,6 +1391,7 @@ impl State {
                 self.restore_ten_bit();
                 self.restore_hdr();
                 self.claim_accelerometer_again();
+                self.reconsider_light();
                 self.queue_frame();
             }
         }

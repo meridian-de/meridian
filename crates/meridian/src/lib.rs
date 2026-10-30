@@ -43,6 +43,7 @@ mod input_capture;
 mod instance;
 mod keyboard;
 mod layers;
+mod light;
 mod lock;
 mod night_light;
 mod on_screen_keyboard;

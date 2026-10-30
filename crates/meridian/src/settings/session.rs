@@ -3,6 +3,7 @@
 //! reads them all again and hands them to the compositor.
 
 use std::{
+    cell::RefCell,
     io,
     path::Path,
     rc::Rc,
@@ -41,6 +42,10 @@ const DOCK: &str = "org.meridian.dock";
 const BEHAVIOUR: &str = "org.meridian.behaviour";
 const CUSTOM_SHORTCUTS: &str = "custom-shortcuts";
 
+thread_local! {
+    static DISPLAYS_KEPT: RefCell<Option<gio::Settings>> = const { RefCell::new(None) };
+}
+
 /// Reads the session's settings until dropped.
 pub struct Watcher {
     main_loop: glib::MainLoop,
@@ -64,6 +69,7 @@ impl Watcher {
                 // thread's default when they were made.
                 let pushed = context.with_thread_default(|| {
                     let store = Rc::new(Store::open(&source));
+                    DISPLAYS_KEPT.set(store.displays.clone());
                     let read = store.read();
                     let watched = Rc::downgrade(&store);
                     store.connect_changed(move || {
@@ -96,6 +102,23 @@ impl Watcher {
             },
             read,
         ))
+    }
+}
+
+impl Watcher {
+    /// Keeps how much brighter or dimmer than the light calls for the
+    /// brightness was set by hand.
+    pub fn keep_brightness_offset(&self, offset: f64) {
+        self.main_loop.context().invoke(move || {
+            DISPLAYS_KEPT.with_borrow(|displays| {
+                if let Some(displays) = displays
+                    && let Err(error) =
+                        displays.set_double("auto-brightness-offset", offset.clamp(-1.0, 1.0))
+                {
+                    warn!("the brightness offset {offset} was not kept: {error}");
+                }
+            });
+        });
     }
 }
 
@@ -263,6 +286,9 @@ impl Store {
                     "night-light-scheduled",
                     "night-light-from",
                     "night-light-to",
+                    "auto-brightness",
+                    "auto-brightness-offset",
+                    "lowest-brightness",
                 ],
             ),
             workspaces: open(WORKSPACES, &["dynamic"]),
@@ -385,6 +411,11 @@ impl Store {
             desktop.full_rate_pointer = displays.boolean("full-rate-pointer");
             desktop.overlay_planes_off = !displays.boolean("overlay-planes");
             desktop.night_light = read_night_light(displays);
+            desktop.auto_brightness = super::AutoBrightness {
+                enabled: displays.boolean("auto-brightness"),
+                offset: displays.double("auto-brightness-offset"),
+                lowest: displays.double("lowest-brightness"),
+            };
         }
         desktop.live_previews = self
             .dock
