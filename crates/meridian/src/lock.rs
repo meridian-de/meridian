@@ -172,6 +172,7 @@ impl State {
 
     pub(crate) fn lock_drawn(&mut self) {
         let now = Instant::now();
+        let dark = !self.shell.outputs.iter().any(|output| self.lit(output));
         let Some(locked) = &mut self.shell.locked else {
             return;
         };
@@ -183,6 +184,11 @@ impl State {
             .all(|output| locked.surface_on(output).is_some());
         if locked.shown.is_none() && (drawn || now - locked.asked >= DRAW_WAIT) {
             locked.shown = Some(Animated::at(0.0).toward(1.0, locked.spring, now));
+        }
+        // Nobody sees it fade in on displays turned off: it covers them at
+        // once, and sleep waiting on it goes ahead.
+        if dark && locked.shown.is_some() && locked.coming(now) {
+            locked.shown = Some(Animated::at(1.0));
         }
         if !locked.coming(now) && !locked.told && !locked.abandoned() {
             locked.told = true;

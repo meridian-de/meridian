@@ -81,12 +81,18 @@ impl State {
         time: InputTime,
         origin: KeyOrigin,
     ) {
-        self.seat_used();
+        let pressed = state == KeyState::Pressed;
+        // Only a press lights the displays: the power button is let go of
+        // after the machine was told to sleep and turned them off.
+        if pressed {
+            self.seat_used();
+        } else {
+            self.seat_stirred();
+        }
         if let Some(repeat) = self.shell_actions.repeat.take() {
             self.loop_handle.remove(repeat);
         }
         let serial = Serial::next();
-        let pressed = state == KeyState::Pressed;
         if pressed && origin == KeyOrigin::Local && typing_key(code) {
             self.hardware_key_pressed();
         }

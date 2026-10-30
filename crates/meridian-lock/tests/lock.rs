@@ -526,27 +526,33 @@ struct Daemon {
 
 impl Daemon {
     fn start(idle_delay: u32, lock_delay: u32) -> Option<Self> {
-        Self::start_with(idle_delay, lock_delay, |_| Vec::new())
+        Self::start_with(idle_delay, lock_delay, &[], |_| Vec::new())
     }
 
     fn start_with(
         idle_delay: u32,
         lock_delay: u32,
+        settings: &[(&str, &str, &str)],
         services: impl FnOnce(&str) -> Vec<Service>,
     ) -> Option<Self> {
+        let builder = Session::builder()
+            .system_bus()
+            .setting(
+                "org/gnome/desktop/session",
+                "idle-delay",
+                &format!("uint32 {idle_delay}"),
+            )
+            .setting(
+                "org/gnome/desktop/screensaver",
+                "lock-delay",
+                &format!("uint32 {lock_delay}"),
+            );
         let locking = Setup::start(
-            Session::builder()
-                .system_bus()
-                .setting(
-                    "org/gnome/desktop/session",
-                    "idle-delay",
-                    &format!("uint32 {idle_delay}"),
-                )
-                .setting(
-                    "org/gnome/desktop/screensaver",
-                    "lock-delay",
-                    &format!("uint32 {lock_delay}"),
-                ),
+            settings
+                .iter()
+                .fold(builder, |builder, &(path, key, value)| {
+                    builder.setting(path, key, value)
+                }),
         )?;
         let inhibitors = Arc::new(Mutex::new(Vec::new()));
         let handed = Arc::clone(&inhibitors);
@@ -775,20 +781,58 @@ fn switching_away_can_be_left_unlocked() {
     assert!(!daemon.hints().contains(&true));
 }
 
+const SLOW_FADE: Duration = Duration::from_millis(1600);
+
 #[test]
 fn it_locks_before_sleep_and_lets_sleep_go_only_then() {
-    let Some(daemon) = Daemon::start(1, 0) else {
+    let Some(daemon) = Daemon::start_with(
+        2,
+        0,
+        &[
+            ("org/gnome/desktop/interface", "enable-animations", "true"),
+            ("org/meridian/appearance", "animation-speed", "0.25"),
+        ],
+        |_| Vec::new(),
+    ) else {
         return;
     };
-    daemon.keep_busy(Duration::from_millis(300));
+    let compositor = daemon.session.compositor();
     let hints = daemon.hints().len();
+    // As the power button does: pressed, it asks for sleep, and it is let
+    // go of once the displays are dark.
+    compositor.key("x", KeyAction::Press);
+    let asked = Instant::now();
     daemon.prepare_for_sleep(true);
-    wait_until("sleep let go", || daemon.released());
-    // By the time sleep may go ahead, every output is covered.
-    assert_ne!(daemon.screen(), Screen::Desktop);
+    wait_until("sleep let go", || {
+        if daemon.hints().len() > hints {
+            assert!(
+                !daemon.powered().contains(&true),
+                "the lock held the session over lit displays"
+            );
+        }
+        daemon.released()
+    });
+    assert!(
+        asked.elapsed() < SLOW_FADE,
+        "sleep waited {:?} for the lock to fade in",
+        asked.elapsed()
+    );
     daemon.wait_hint(true, hints);
+    compositor.key("x", KeyAction::Release);
+    // Woken without input, the displays stay dark.
     daemon.prepare_for_sleep(false);
     wait_until("sleep held off again", || daemon.inhibits() == 2);
+    compositor.settle();
+    assert_eq!(daemon.screen(), Screen::Off);
+    // The press that wakes it shows the lock, never the desktop.
+    compositor.key("x", KeyAction::Press);
+    wait_until("the displays on", || !daemon.powered().contains(&false));
+    assert_eq!(daemon.screen(), Screen::Locked);
+    compositor.key("x", KeyAction::Release);
+    // Lit by input since sleep, they still go off once idle.
+    wait_until("the displays off once idle", || {
+        !daemon.powered().contains(&true)
+    });
 }
 
 #[test]
@@ -868,7 +912,7 @@ fn the_battery_s_delay_takes_over_once_unplugged() {
     const UPOWER_XML: &str = r#"<node><interface name="org.freedesktop.UPower">
   <property name="OnBattery" type="b" access="read"/>
 </interface></node>"#;
-    let Some(daemon) = Daemon::start_with(60, 0, |bus| {
+    let Some(daemon) = Daemon::start_with(60, 0, &[], |bus| {
         vec![
             Service::builder("org.freedesktop.UPower")
                 .properties(

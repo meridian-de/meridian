@@ -66,6 +66,10 @@ struct Watch {
 impl State {
     pub(crate) fn seat_used(&mut self) {
         self.wake_outputs();
+        self.seat_stirred();
+    }
+
+    pub(crate) fn seat_stirred(&mut self) {
         self.idle.used = Instant::now();
         self.shell.performance.input_seen(self.idle.used);
         if self.backend.logs_pacing() {

@@ -157,13 +157,15 @@ impl Idle {
         self.flush();
     }
 
+    /// Turns the displays off until the next input. Those turned off before
+    /// are let go first: input may have lit them since.
     pub fn turn_off(&self) {
         let mut off = self.off.borrow_mut();
         let Some(power) = &self.power else {
             return;
         };
-        if !off.is_empty() {
-            return;
+        for output_power in off.drain(..) {
+            output_power.destroy();
         }
         for (_, output) in &self.heard.borrow().outputs {
             let output_power = power.get_output_power(output, &self.handle, ());

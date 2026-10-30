@@ -198,7 +198,6 @@ impl Locker {
             .as_ref()
             .and_then(|daemon| daemon.idle.as_ref())
         {
-            idle.turn_on();
             idle.turn_off();
         }
     }
@@ -310,6 +309,9 @@ impl Locker {
         let Some(logind) = self.logind() else {
             return;
         };
+        // Dark before the lock comes, the displays never show it fading in,
+        // and only input lights them after the machine wakes.
+        self.blank();
         if !self.lock_enabled() || self.locked.get() {
             logind.allow_sleep();
             return;
