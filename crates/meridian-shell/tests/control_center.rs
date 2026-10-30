@@ -567,27 +567,31 @@ impl Notifier {
                         .expect("the notification sent")
                         .get()
                         .expect("its id");
-                    let _subscriptions: Vec<_> =
-                        ["ActionInvoked", "NotificationClosed", "NotificationReplied"]
-                            .into_iter()
-                            .map(|member| {
-                                let hearing = Arc::clone(&hearing);
-                                connection.subscribe_to_signal(
-                                    Some(NAME),
-                                    Some(NAME),
-                                    Some(member),
-                                    Some(PATH),
-                                    None,
-                                    gio::DBusSignalFlags::NONE,
-                                    move |signal| {
-                                        let line = heard_line(signal, id);
-                                        if let Some(line) = line {
-                                            hearing.lock().expect("what it heard").push(line);
-                                        }
-                                    },
-                                )
-                            })
-                            .collect();
+                    let _subscriptions: Vec<_> = [
+                        "ActivationToken",
+                        "ActionInvoked",
+                        "NotificationClosed",
+                        "NotificationReplied",
+                    ]
+                    .into_iter()
+                    .map(|member| {
+                        let hearing = Arc::clone(&hearing);
+                        connection.subscribe_to_signal(
+                            Some(NAME),
+                            Some(NAME),
+                            Some(member),
+                            Some(PATH),
+                            None,
+                            gio::DBusSignalFlags::NONE,
+                            move |signal| {
+                                let line = heard_line(signal, id);
+                                if let Some(line) = line {
+                                    hearing.lock().expect("what it heard").push(line);
+                                }
+                            },
+                        )
+                    })
+                    .collect();
                     // Handed out once it runs: a quit before then is lost.
                     let mut sent = Some((sent, main_loop.clone()));
                     glib::idle_source_new(None, glib::Priority::DEFAULT, move || {
@@ -624,6 +628,11 @@ impl Notifier {
 fn heard_line(signal: gio::DBusSignalRef<'_>, id: u32) -> Option<String> {
     let of = |(of, _): &(u32, String)| *of == id;
     match signal.signal_name {
+        "ActivationToken" => signal
+            .parameters
+            .get::<(u32, String)>()
+            .filter(|(of, token)| *of == id && !token.is_empty())
+            .map(|_| "Token".to_owned()),
         "ActionInvoked" => signal
             .parameters
             .get::<(u32, String)>()
@@ -3205,6 +3214,15 @@ fn a_click_on_the_banner_does_what_it_offers() {
     center.click(BANNER_CLICK);
     notifier.wait_heard("Invoked default");
     notifier.wait_heard(DISMISSED);
+    let heard = notifier.heard.lock().expect("what it heard").clone();
+    assert_eq!(
+        heard
+            .iter()
+            .position(|line| line == "Token")
+            .map(|at| at + 1),
+        heard.iter().position(|line| line == "Invoked default"),
+        "a token handed just before the action: {heard:?}"
+    );
 }
 
 #[test]

@@ -133,7 +133,7 @@ impl Bars {
         match heard {
             notice::Heard::Dismiss(id) => self.slide_aside(id, 1.0),
             notice::Heard::Activate(id, action) => {
-                notifications.activate(id, &action);
+                notifications.activate(id, &action, self.shell.display.activation_token(None));
                 self.menu_closed();
             }
             notice::Heard::OpenLink(_, link) => {

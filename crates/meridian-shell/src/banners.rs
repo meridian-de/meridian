@@ -144,7 +144,9 @@ impl Showing {
         let notifications = Rc::clone(self.notifications());
         match heard {
             notice::Heard::Dismiss(id) => notifications.dismiss(id),
-            notice::Heard::Activate(id, action) => notifications.activate(id, &action),
+            notice::Heard::Activate(id, action) => {
+                notifications.activate(id, &action, self.shell.display.activation_token(None));
+            }
             notice::Heard::OpenLink(id, link) => {
                 apps::open_uri(&link);
                 self.slide_out(id, 1.0);

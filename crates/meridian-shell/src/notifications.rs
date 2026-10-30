@@ -48,6 +48,7 @@ const INTROSPECTION: &str = r#"<node>
     <signal name="NotificationClosed"><arg type="u"/><arg type="u"/></signal>
     <signal name="NotificationReplied"><arg type="u"/><arg type="s"/></signal>
     <signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal>
+    <signal name="ActivationToken"><arg type="u"/><arg type="s"/></signal>
   </interface>
   <interface name="org.meridian.Notifications">
     <method name="LockScreen"><arg type="a(ssu)" direction="out"/></method>
@@ -438,8 +439,18 @@ impl Notifications {
         self.close(id, Reason::Dismissed);
     }
 
-    /// Does what the notification `id` offers as `action`.
-    pub fn activate(self: &Rc<Self>, id: u32, action: &str) {
+    /// Does what the notification `id` offers as `action`, its app handed
+    /// `token` first to bring a window forward with.
+    pub fn activate(self: &Rc<Self>, id: u32, action: &str, token: Option<String>) {
+        if let Some(token) = token
+            && self.find(id).is_some()
+        {
+            self.emit(
+                INTERFACE,
+                "ActivationToken",
+                Some(&(id, token).to_variant()),
+            );
+        }
         self.invoke(id, action);
     }
 
