@@ -46,6 +46,7 @@ const TRAY_ID: &str = "example-tray";
 const ITEM_PATH: &str = "/StatusNotifierItem";
 const ITEM_XML: &str = r#"<node><interface name="org.kde.StatusNotifierItem">
   <method name="Activate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+  <method name="ProvideXdgActivationToken"><arg type="s" direction="in"/></method>
   <property name="Id" type="s" access="read"/>
   <property name="Status" type="s" access="read"/>
   <property name="IconPixmap" type="a(iiay)" access="read"/>
@@ -1842,6 +1843,48 @@ fn a_finger_held_on_a_tray_icon_opens_its_menu() {
         1,
         "the hold was taken for a tap"
     );
+}
+
+#[test]
+fn a_tray_icon_s_app_brings_its_window_from_another_workspace() {
+    let panel = Panel::start();
+    let app = tray_app(&panel, &["Open"]);
+    let (windows, ids) = panel.open("tray-window", 1);
+    let (_others, others) = panel.open("other", 1);
+    let compositor = panel.session.compositor();
+    compositor.move_to_workspace(ids[0], 2);
+    compositor.focus(others[0]);
+    compositor.settle();
+    let bar = 0..panel.usable_top();
+    let mut icon = None;
+    wait_until("the icon in the bar", || {
+        icon = panel.red_icon(bar.clone());
+        icon.is_some()
+    });
+    let (x, y) = icon.expect("the icon");
+    compositor.click(x, y);
+    wait_until("the app to hear the click", || {
+        !app.calls_to("Activate").is_empty()
+    });
+    let calls = app.calls();
+    let handed = calls
+        .iter()
+        .position(|call| call.method == "ProvideXdgActivationToken")
+        .expect("a token handed");
+    assert!(
+        handed
+            < calls
+                .iter()
+                .position(|call| call.method == "Activate")
+                .unwrap(),
+        "the token came after the click"
+    );
+    let (token,) = calls[handed].parameters.get::<(String,)>().unwrap();
+    windows[0].activate(&token);
+    wait_until("the window to come forward", || {
+        compositor.window(ids[0]).focused
+    });
+    assert_eq!(compositor.shown_workspace(), 2);
 }
 
 #[test]

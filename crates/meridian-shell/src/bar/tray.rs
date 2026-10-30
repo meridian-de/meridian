@@ -489,8 +489,17 @@ impl Bars {
         };
         match button {
             1 if !item.described.is_menu => self.activate(spot, item),
-            2 => self.tray.call(item, "SecondaryActivate", &(0i32, 0i32)),
+            2 => {
+                self.hand_token(item);
+                self.tray.call(item, "SecondaryActivate", &(0i32, 0i32));
+            }
             _ => self.read_icon_menu(spot, key),
+        }
+    }
+
+    fn hand_token(&self, item: &Item) {
+        if let Some(token) = self.shell.display.activation_token(None) {
+            self.tray.call(item, "ProvideXdgActivationToken", &(token,));
         }
     }
 
@@ -503,6 +512,7 @@ impl Bars {
             item.key(),
             item.described.menu.is_some(),
         );
+        self.hand_token(item);
         connection.call(
             Some(&item.service),
             &item.path,
@@ -578,6 +588,7 @@ impl Bars {
             item.described.menu.as_deref(),
             &self.tray.connection,
         ) {
+            self.hand_token(item);
             connection.call(
                 Some(&item.service),
                 path,

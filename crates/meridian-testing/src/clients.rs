@@ -398,6 +398,13 @@ impl Window {
         self.running.flush();
     }
 
+    /// Asks to come forward with `token`, as an app does with one another
+    /// handed it.
+    pub fn activate(&self, token: &str) {
+        self.activation.activate(token.to_owned(), &self.surface);
+        self.running.flush();
+    }
+
     /// Rings the bell, as a terminal does for a program that rang it.
     pub fn ring_bell(&self) {
         self.bell.ring(Some(&self.surface));
