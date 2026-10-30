@@ -7,9 +7,9 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_text::Font;
 use meridian_toolkit::{
-    Align, Axis, Paint, Sender, Sides, Steps, View, action_row, boxed_list, card_button, column,
-    dialog, icon, label, lazy_grid, overlay, preferences_page, row, scroll, search_entry, spin_row,
-    style::Style,
+    Align, Axis, Keystroke, Keysym, Paint, Sender, Sides, Steps, View, action_row, boxed_list,
+    card_button, column, dialog, icon, label, lazy_grid, overlay, preferences_page, row, scroll,
+    search_entry, spin_row, style::Style,
 };
 
 use crate::{
@@ -40,6 +40,8 @@ pub enum Message {
     Families(Rc<[String]>),
     Search(String),
     Family(String),
+    /// Picks the family and chooses it at once.
+    ChooseFamily(String),
     SizeText(String),
     Size(f64),
     Choose,
@@ -75,6 +77,21 @@ impl Fonts {
                 sender.send(Shown::Fonts(Message::Families(families.into())));
             }
         });
+    }
+
+    fn choose(&mut self) {
+        if let Some(picking) = self.picking.take() {
+            let mut words = vec![picking.family.clone()];
+            if picking.family == picking.first_family {
+                words.extend(picking.styles.iter().cloned());
+            }
+            words.push(format!("{}", picking.size.round()));
+            crate::rows::write(
+                &picking.settings,
+                picking.key,
+                &words.join(" ").to_variant(),
+            );
+        }
     }
 
     fn found(&self) -> Vec<String> {
@@ -135,20 +152,13 @@ impl Page for Fonts {
                     picking.size_text = None;
                 }
             }
-            Message::Choose => {
-                if let Some(picking) = self.picking.take() {
-                    let mut words = vec![picking.family.clone()];
-                    if picking.family == picking.first_family {
-                        words.extend(picking.styles.iter().cloned());
-                    }
-                    words.push(format!("{}", picking.size.round()));
-                    crate::rows::write(
-                        &picking.settings,
-                        picking.key,
-                        &words.join(" ").to_variant(),
-                    );
+            Message::ChooseFamily(family) => {
+                if let Some(picking) = &mut self.picking {
+                    picking.family.clone_from(family);
                 }
+                self.choose();
             }
+            Message::Choose => self.choose(),
             Message::Cancel => self.picking = None,
         }
     }
@@ -225,39 +235,44 @@ impl Page for Fonts {
         let picking = self.picking.as_ref()?;
         let found = self.found();
         let chosen = picking.family.clone();
+        let at = found.iter().position(|family| *family == chosen);
+        let found = Rc::new(found);
         let list = if self.families.is_some() {
             let count = found.len();
-            let found = Rc::new(found);
-            scroll(
-                Axis::Down,
-                lazy_grid(1, count, (PICKER_WIDTH - 24.0, FAMILY), move |at| {
-                    let family = found[at].clone();
-                    let picked = family == chosen;
-                    overlay([row([
-                        label(family.clone())
-                            .font(format!("{family} 11"))
-                            .ellipsize()
-                            .align(Align::Start, Align::Center)
-                            .expand(true, false),
-                        icon("object-select-symbolic", 16.0)
-                            .opacity(if picked { 1.0 } else { 0.0 })
-                            .align(Align::Center, Align::Center),
-                    ])
-                    .spacing(6.0)
-                    .margin(Sides {
-                        top: 0.0,
-                        right: 12.0,
-                        bottom: 0.0,
-                        left: 12.0,
-                    })])
-                    .radius(8.0)
-                    .hovered_fill(Paint::Current(0.05))
-                    .pressed_fill(Paint::Current(0.1))
-                    .on_press(Shown::Fonts(Message::Family(family.clone())))
-                    .key(family)
-                }),
-            )
-            .least(0.0, LIST_HEIGHT)
+            let shown = Rc::clone(&found);
+            let grid = lazy_grid(1, count, (PICKER_WIDTH - 24.0, FAMILY), move |at| {
+                let family = shown[at].clone();
+                let picked = family == chosen;
+                overlay([row([
+                    label(family.clone())
+                        .font(format!("{family} 11"))
+                        .ellipsize()
+                        .align(Align::Start, Align::Center)
+                        .expand(true, false),
+                    icon("object-select-symbolic", 16.0)
+                        .opacity(if picked { 1.0 } else { 0.0 })
+                        .align(Align::Center, Align::Center),
+                ])
+                .spacing(6.0)
+                .margin(Sides {
+                    top: 0.0,
+                    right: 12.0,
+                    bottom: 0.0,
+                    left: 12.0,
+                })])
+                .radius(8.0)
+                .hovered_fill(Paint::Current(0.05))
+                .pressed_fill(Paint::Current(0.1))
+                .on_press(Shown::Fonts(Message::Family(family.clone())))
+                .key(family)
+            });
+            // The family picked comes into sight as it is picked by keys
+            // or the search finds it, the top of the list otherwise.
+            let grid = match at {
+                Some(at) => grid.brought_into_sight(at, at, (&picking.family, &picking.search)),
+                None => grid.scrolled_to(0, &picking.search),
+            };
+            scroll(Axis::Down, grid).least(0.0, LIST_HEIGHT)
         } else {
             overlay([meridian_toolkit::spinner().align(Align::Center, Align::Center)])
                 .least(0.0, LIST_HEIGHT)
@@ -270,6 +285,7 @@ impl Page for Fonts {
             search_entry(&picking.search, gettext("Search font name"), |text| {
                 Shown::Fonts(Message::Search(text))
             })
+            .on_key(move |keystroke| picked_by_key(keystroke, &found, at))
             .key("search"),
             list.key("list"),
             boxed_list(
@@ -316,6 +332,28 @@ impl Page for Fonts {
             content,
         ))
     }
+}
+
+fn picked_by_key(keystroke: &Keystroke, found: &[String], at: Option<usize>) -> Option<Shown> {
+    if !keystroke.pressed {
+        return None;
+    }
+    let message = match keystroke.keysym {
+        Keysym::Down | Keysym::KP_Down => {
+            let next = at.map_or(0, |at| (at + 1).min(found.len().saturating_sub(1)));
+            Message::Family(found.get(next)?.clone())
+        }
+        Keysym::Up | Keysym::KP_Up => {
+            let before = at.map_or(found.len().saturating_sub(1), |at| at.saturating_sub(1));
+            Message::Family(found.get(before)?.clone())
+        }
+        Keysym::Return | Keysym::KP_Enter => match at {
+            Some(_) => Message::Choose,
+            None => Message::ChooseFamily(found.first()?.clone()),
+        },
+        _ => return None,
+    };
+    Some(Shown::Fonts(message))
 }
 
 fn font_row(

@@ -360,6 +360,7 @@ mod appearance {
     const ANTIALIASING: i32 = 394;
     const MORE_SCALING: (i32, i32) = (846, 449);
     const FONTS_IN_SIDEBAR: (i32, i32) = (80, 630);
+    const INTERFACE_FONT: i32 = 96;
     const TALL_HEIGHT: i32 = 2150;
 
     const RED: [u8; 4] = [0xE0, 0x40, 0x40, 0xFF];
@@ -1000,6 +1001,30 @@ mod appearance {
         settings.wait_value(INTERFACE, "font-antialiasing", "'rgba'");
         settings.click(MORE_SCALING.0, MORE_SCALING.1);
         settings.wait_value(INTERFACE, "text-scaling-factor", "1.05");
+    }
+
+    fn search_fonts(settings: &Settings, search: &str) {
+        settings.click(FONTS_IN_SIDEBAR.0, FONTS_IN_SIDEBAR.1);
+        settings.click_to_open(ROW_X, INTERFACE_FONT);
+        settings.session.compositor().type_text(search);
+        settings.session.compositor().settle();
+    }
+
+    #[test]
+    fn the_arrows_pick_a_font_and_return_chooses_it() {
+        let settings = settings();
+        search_fonts(&settings, "liberation");
+        // Mono, Sans, Serif; the font in use is none of them.
+        settings.keys(&["Down", "Down", "Down", "Up", "Return"]);
+        settings.wait_value(INTERFACE, "font-name", "'Liberation Sans 11'");
+    }
+
+    #[test]
+    fn return_chooses_the_first_font_found() {
+        let settings = settings();
+        search_fonts(&settings, "liberation se");
+        settings.keys(&["Return"]);
+        settings.wait_value(INTERFACE, "font-name", "'Liberation Serif 11'");
     }
 }
 
