@@ -283,6 +283,20 @@ fn brightness([red, green, blue]: [u8; 3]) -> u32 {
 }
 
 #[test]
+fn opened_again_the_window_on_another_workspace_wants_attention() {
+    let settings = Settings::standard();
+    let compositor = settings.session.compositor();
+    compositor.move_to_workspace(settings.window, 2);
+    compositor.focus(settings.beside);
+    compositor.settle();
+    assert!(!compositor.window(settings.window).attention);
+    settings.open(Page::Power);
+    wait_until("the window to want attention", || {
+        compositor.window(settings.window).attention
+    });
+}
+
+#[test]
 fn text_is_set_as_large_as_the_session_scales_it() {
     let settings = Settings::standard();
     // The sidebar's titles, dark on its light background.

@@ -409,7 +409,6 @@ pub enum Message {
     Show(String),
     /// Back from the page to the sidebar, on a narrow window.
     Back,
-    Present,
     Close,
     State(WindowState),
     Sized(f32, f32),
@@ -697,7 +696,6 @@ impl Component for Settings {
                 }
             }
             Message::Back => self.page_shown = false,
-            Message::Present => {}
             Message::Close => {
                 if let Some(page) = self.pages[self.shown].as_mut() {
                     page.showing(false);

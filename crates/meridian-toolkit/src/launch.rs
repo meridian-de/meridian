@@ -3,7 +3,7 @@
 //! the toolkit's surfaces.
 
 use gio::{glib, prelude::*, subclass::prelude::*};
-use wayland_client::{Connection, Dispatch, QueueHandle};
+use wayland_client::{Connection, Dispatch, QueueHandle, protocol::wl_surface::WlSurface};
 use wayland_protocols::xdg::activation::v1::client::xdg_activation_token_v1::{
     self, XdgActivationTokenV1,
 };
@@ -40,6 +40,20 @@ impl Display {
         }
         token.destroy();
         given.0
+    }
+
+    /// Asks for the window of `surface` to come forward with `token`, the
+    /// one it was started with; without one, with a token for the newest
+    /// input here, which only marks it as wanting attention unless that
+    /// input was to it.
+    pub fn activate(&self, token: Option<String>, surface: &WlSurface) {
+        let Some(activation) = self.shared().heard.borrow().activation.clone() else {
+            return;
+        };
+        if let Some(token) = token.or_else(|| self.activation_token(None)) {
+            activation.activate(token, surface);
+            self.flush();
+        }
     }
 
     /// How programs are started from here: each started is handed a token

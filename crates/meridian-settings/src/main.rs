@@ -63,7 +63,7 @@ fn main() -> glib::ExitCode {
     let shown: Rc<RefCell<Option<Shown>>> = Rc::default();
     let presented = Rc::clone(&shown);
     application.connect_activate(move |application| {
-        present(application, &presented);
+        present(application, &presented, None);
     });
     // `meridian-settings displays` opens at Displays, in the window open
     // already if there is one. `--set-wallpaper` opens nothing.
@@ -79,7 +79,11 @@ fn main() -> glib::ExitCode {
             };
             return set_wallpaper(command_line, &command_line.create_file_for_arg(picture));
         }
-        let Some(sender) = present(application, &shown) else {
+        let token = glib::VariantDict::new(command_line.platform_data().as_ref())
+            .lookup::<String>("activation-token")
+            .ok()
+            .flatten();
+        let Some(sender) = present(application, &shown, token) else {
             command_line.printerr_literal("the settings cannot show their window\n");
             return glib::ExitCode::FAILURE;
         };
@@ -135,11 +139,13 @@ struct Shown {
 fn present(
     application: &gio::Application,
     shown: &Rc<RefCell<Option<Shown>>>,
+    token: Option<String>,
 ) -> Option<Sender<Message>> {
     if let Some(shown) = shown.borrow().as_ref() {
-        let sender = shown.app.sender();
-        sender.send(Message::Present);
-        return Some(sender);
+        if let Some(surface) = shown.app.wl_surface("settings") {
+            shown.display.activate(token, &surface);
+        }
+        return Some(shown.app.sender());
     }
     let display = match Display::connect() {
         Ok(display) => display,
