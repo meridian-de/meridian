@@ -1,7 +1,8 @@
 //! xdg-activation: tokens a client hands another so that a window of the
-//! other comes forward. Only input to the window with the keyboard earns a
-//! token that moves the focus; a window cannot take the focus by itself,
-//! only ask for attention.
+//! other comes forward. Only input to the window with the keyboard, or the
+//! newest press when it went to a surface that takes no keyboard (a bar, a
+//! dock), earns a token that moves the focus; a window cannot take the
+//! focus by itself, only ask for attention.
 
 use std::{
     collections::VecDeque,
@@ -16,7 +17,9 @@ use wayland_protocols::xdg::activation::v1::server::{
     xdg_activation_token_v1::{self, XdgActivationTokenV1},
     xdg_activation_v1::{self, XdgActivationV1},
 };
-use wayland_server::{Client, DataInit, DisplayHandle, New, Resource};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
+};
 
 use crate::{
     dispatch::{Binds, Requests},
@@ -46,18 +49,20 @@ struct Token {
 }
 
 impl State {
-    /// Whether `serial`, which `token`'s client sent with it, is of input to
-    /// the window with the keyboard, since it came there.
+    /// Whether `serial`, which `token`'s client sent with it, is of input
+    /// since the keyboard last moved: to the window with the keyboard, or
+    /// the newest press, on a surface of the client.
     fn for_input(&self, token: &XdgActivationTokenV1, serial: Serial) -> bool {
         let keyboard = &self.seat.keyboard;
-        let focused = keyboard
-            .current_focus()
-            .is_some_and(|focus| focus.id().same_client_as(&token.id()));
-        focused
-            && keyboard
-                .last_enter()
-                .is_some_and(|entered| serial.is_no_older_than(entered))
-            && serials::sent(token, serial)
+        let ours = |surface: &WlSurface| surface.id().same_client_as(&token.id());
+        let since_entered = keyboard
+            .last_enter()
+            .is_none_or(|entered| serial.is_no_older_than(entered));
+        let focused = keyboard.current_focus().is_some_and(ours);
+        let pressed = self
+            .newest_press()
+            .is_some_and(|(pressed, surface)| pressed == serial && ours(surface));
+        since_entered && (focused || pressed) && serials::sent(token, serial)
     }
 
     fn activate(&mut self, name: &str, window: Option<crate::window::WindowId>) {

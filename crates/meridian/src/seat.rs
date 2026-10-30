@@ -40,6 +40,7 @@ use self::{
 };
 use crate::{
     dispatch::{Binds, Requests},
+    serial::Serial,
     state::State,
 };
 
@@ -105,6 +106,39 @@ pub fn create_global(display: &DisplayHandle) {
 impl State {
     pub(crate) fn keyboard_focus(&self) -> Option<WlSurface> {
         self.seat.keyboard.current_focus().cloned()
+    }
+
+    pub(crate) fn newest_press(&self) -> Option<(Serial, &WlSurface)> {
+        let seat = &self.seat;
+        let pointer = seat.pointer.press().and_then(|press| {
+            press
+                .focus
+                .as_ref()
+                .map(|(surface, _)| (press.serial, surface))
+        });
+        let keyboard = seat
+            .keyboard
+            .last_press()
+            .map(|(serial, surface)| (*serial, surface));
+        let touch = seat
+            .touch
+            .last_down()
+            .map(|(serial, surface)| (*serial, surface));
+        let tools = self
+            .tool_presses()
+            .map(|(serial, surface)| (*serial, surface));
+        pointer
+            .into_iter()
+            .chain(keyboard)
+            .chain(touch)
+            .chain(tools)
+            .reduce(|newest, press| {
+                if press.0.is_no_older_than(newest.0) {
+                    press
+                } else {
+                    newest
+                }
+            })
     }
 }
 

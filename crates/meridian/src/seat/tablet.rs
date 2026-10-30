@@ -638,6 +638,13 @@ impl State {
         }
     }
 
+    pub(crate) fn tool_presses(&self) -> impl Iterator<Item = &(Serial, WlSurface)> {
+        self.tablets
+            .tools
+            .iter()
+            .filter_map(|state| state.pressed.as_ref())
+    }
+
     pub(crate) fn tool_pressed_with(&self, object: &impl Resource, serial: Serial) -> bool {
         self.tablets.tools.iter().any(|state| {
             state.pressed.as_ref().is_some_and(|(pressed, surface)| {

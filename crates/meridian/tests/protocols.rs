@@ -7,7 +7,9 @@ use std::{
 };
 
 use meridian::{
-    control::{Fake, KeyAction, PointerAction, Request, Sandbox as Identity, TouchAction},
+    control::{
+        Fake, KeyAction, PointerAction, Request, Sandbox as Identity, TouchAction, WorkspaceTarget,
+    },
     settings::Animations,
 };
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -268,6 +270,78 @@ fn a_token_for_input_never_sent_moves_no_focus() {
     let [(alpha, alpha_id), (beta, beta_id)] = side_by_side(&session);
     let serial = click(&session, &beta, beta_id);
     let token = handoff::token(&surface(&beta), Some(serial + 1000));
+    handoff::activate(&surface(&alpha), &token);
+    session.settle();
+    assert!(session.window(beta_id).focused);
+    assert!(session.window(alpha_id).attention);
+}
+
+#[test]
+fn a_token_for_a_click_on_a_bar_brings_a_window_from_another_workspace() {
+    let session = Session::start();
+    let [(alpha, alpha_id), (_beta, beta_id)] = side_by_side(&session);
+    session.request(Request::MoveToWorkspace {
+        window: alpha_id,
+        workspace: WorkspaceTarget::Number(2),
+    });
+    session.focus(beta_id);
+    let bar = session.open(
+        Solid::new("bar", 0x202020)
+            .size(0, 30)
+            .layered(Layered {
+                anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+                zone: 30,
+                ..Layered::default()
+            })
+            .with_input(),
+    );
+    let bar_surface = surface(&bar);
+    session.settle();
+    let mark = bar.heard().mark();
+    session.click(400, 15);
+    let Heard::Pressed { serial } = bar.heard().wait_since(mark, "the click", |heard| {
+        matches!(heard, Heard::Pressed { .. })
+    }) else {
+        unreachable!()
+    };
+    assert!(session.window(beta_id).focused);
+    let token = handoff::token(&bar_surface, Some(serial));
+    handoff::activate(&surface(&alpha), &token);
+    wait_until(
+        || session.window(alpha_id).focused,
+        "the token moving the focus",
+    );
+}
+
+#[test]
+fn a_click_on_a_bar_typed_past_moves_no_focus() {
+    let session = Session::start();
+    let [(alpha, alpha_id), (beta, beta_id)] = side_by_side(&session);
+    let bar = session.open(
+        Solid::new("bar", 0x202020)
+            .size(0, 30)
+            .layered(Layered {
+                anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+                zone: 30,
+                ..Layered::default()
+            })
+            .with_input(),
+    );
+    let bar_surface = surface(&bar);
+    session.settle();
+    let mark = bar.heard().mark();
+    session.click(400, 15);
+    let Heard::Pressed { serial } = bar.heard().wait_since(mark, "the click", |heard| {
+        matches!(heard, Heard::Pressed { .. })
+    }) else {
+        unreachable!()
+    };
+    let mark = beta.heard().mark();
+    session.key("a", KeyAction::Tap);
+    beta.heard().wait_since(mark, "the key", |heard| {
+        matches!(heard, Heard::Key { pressed: true, .. })
+    });
+    let token = handoff::token(&bar_surface, Some(serial));
     handoff::activate(&surface(&alpha), &token);
     session.settle();
     assert!(session.window(beta_id).focused);
