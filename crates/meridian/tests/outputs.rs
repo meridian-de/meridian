@@ -4,7 +4,7 @@ use meridian::geometry::Size;
 use meridian::{
     WindowId,
     config::BackendKind,
-    control::{KeyAction, OutputInfo, PointerAction, Request, Response, Switch, WindowInfo},
+    control::{OutputInfo, PointerAction, Request, Response, Switch, WindowInfo},
     settings::displays::{Identity, Kept, Layout},
 };
 use wayland_client::protocol::wl_output::Transform;
@@ -539,58 +539,6 @@ fn input_turns_every_display_back_on() {
     wait_until(
         || powered(&session, &left) && powered(&session, &right),
         "every output lit",
-    );
-}
-
-#[test]
-fn the_power_button_turns_every_display_off_and_on_again() {
-    let session = Session::configured(|config| {
-        config.backend = BackendKind::Headless { outputs: 2 };
-        config.output_size = Some(Size::from((WIDTH, HEIGHT)));
-        config.desktop.behaviour.power_button_darkens = true;
-        config.desktop.behaviour.power_button_locks = false;
-    });
-    let lit = || {
-        session
-            .outputs()
-            .iter()
-            .map(|output| output.powered)
-            .collect::<Vec<_>>()
-    };
-    session.key("XF86PowerOff", KeyAction::Tap);
-    wait_until(|| lit() == [false, false], "every output dark");
-    session.settle();
-    assert_eq!(lit(), [false, false], "lit again as the button came up");
-    session.key("XF86PowerOff", KeyAction::Tap);
-    wait_until(|| lit() == [true, true], "every output lit");
-    session.settle();
-    assert_eq!(lit(), [true, true], "dark again as the button came up");
-}
-
-#[test]
-fn the_power_button_locks_the_screen_as_it_turns_it_off() {
-    let directory = tempfile::tempdir().unwrap();
-    let locked = directory.path().join("locked");
-    let lock = directory.path().join("meridian-lock");
-    std::fs::write(&lock, format!("#!/bin/sh\necho >> {}\n", locked.display())).unwrap();
-    std::fs::set_permissions(&lock, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let mut path = std::ffi::OsString::from(directory.path());
-    path.push(":");
-    path.push(std::env::var_os("PATH").unwrap_or_default());
-    let session = Session::configured(|config| {
-        config.desktop.behaviour.power_button_darkens = true;
-        config.environment.push(("PATH".into(), path));
-    });
-    session.key("XF86PowerOff", KeyAction::Tap);
-    wait_until(|| !session.outputs()[0].powered, "the output dark");
-    wait_until(|| locked.exists(), "the screen locked");
-    session.key("XF86PowerOff", KeyAction::Tap);
-    wait_until(|| session.outputs()[0].powered, "the output lit");
-    session.settle();
-    assert_eq!(
-        std::fs::read_to_string(&locked).unwrap(),
-        "\n",
-        "locked as it lit"
     );
 }
 

@@ -80,7 +80,6 @@ pub enum Message {
     },
     Battery(Option<Charge>),
     Device(gio::DBusProxy, Health),
-    Hibernates(bool),
     SetMode(&'static str),
     LimitCharging(bool),
 }
@@ -95,17 +94,12 @@ struct Power {
     active: Option<String>,
     battery: Option<Charge>,
     device: Option<(gio::DBusProxy, Health)>,
-    hibernates: Option<bool>,
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     follow_power_mode(sender);
     follow_battery(sender);
     follow_device(sender);
-    let told = sender.clone();
-    glib::spawn_future_local(async move {
-        told.send(Shown::Power(Message::Hibernates(can_hibernate().await)));
-    });
     Box::new(Power {
         session: installed_settings(sender, "org.gnome.desktop.session"),
         behaviour: installed_settings(sender, "org.meridian.behaviour"),
@@ -116,7 +110,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         active: None,
         battery: None,
         device: None,
-        hibernates: None,
     })
 }
 
@@ -133,7 +126,6 @@ impl Page for Power {
             }
             Message::Battery(battery) => self.battery.clone_from(battery),
             Message::Device(device, health) => self.device = Some((device.clone(), health.clone())),
-            &Message::Hibernates(hibernates) => self.hibernates = Some(hibernates),
             &Message::LimitCharging(on) => {
                 if let Some((device, health)) = &mut self.device {
                     limit_charging(device, on);
@@ -301,51 +293,32 @@ impl Page for Power {
                 )
                 .key("suspend"),
             );
-            if let Some(hibernates) = self.hibernates {
-                let mut actions = vec![
-                    Choice::new("power-off", gettext("Power Off")),
-                    Choice::new("suspend", gettext("Suspend")),
-                ];
-                if hibernates {
-                    actions.push(Choice::new("hibernate", gettext("Hibernate")));
-                }
-                actions.push(Choice::new("screen-off", gettext("Turn Off the Screen")));
-                groups.push(
-                    preferences_group(
-                        "",
-                        "",
+            groups.push(
+                preferences_group(
+                    "",
+                    "",
+                    None,
+                    [boxed_list(
+                        style,
+                        false,
                         None,
-                        [boxed_list(
+                        [choices(
+                            ui,
                             style,
-                            false,
+                            behaviour,
+                            "power-button",
+                            gettext("Power Button"),
+                            gettext("What pressing it does"),
+                            vec![
+                                Choice::new("power-off", gettext("Power Off")),
+                                Choice::new("suspend", gettext("Suspend")),
+                            ],
                             None,
-                            [choices(
-                                ui,
-                                style,
-                                behaviour,
-                                "power-button",
-                                gettext("Power Button"),
-                                gettext("What pressing it does"),
-                                actions,
-                                Some(|_| gettext("Hibernate")),
-                            )]
-                            .into_iter()
-                            .chain(
-                                (behaviour.string("power-button") == "screen-off").then(|| {
-                                    switch(
-                                        style,
-                                        behaviour,
-                                        "power-button-locks",
-                                        gettext("Lock the Screen"),
-                                        gettext("As the power button turns it off"),
-                                    )
-                                }),
-                            ),
                         )],
-                    )
-                    .key("button"),
-                );
-            }
+                    )],
+                )
+                .key("button"),
+            );
         }
         preferences_page(groups)
     }
@@ -537,26 +510,6 @@ fn set_mode(proxy: &gio::DBusProxy, mode: &'static str) {
             tracing::warn!("the power mode was not set to {mode}: {error}");
         }
     });
-}
-
-async fn can_hibernate() -> bool {
-    let Ok(bus) = gio::bus_get_future(gio::BusType::System).await else {
-        return false;
-    };
-    bus.call_future(
-        Some("org.freedesktop.login1"),
-        "/org/freedesktop/login1",
-        "org.freedesktop.login1.Manager",
-        "CanHibernate",
-        None,
-        glib::VariantTy::new("(s)").ok(),
-        gio::DBusCallFlags::NONE,
-        -1,
-    )
-    .await
-    .ok()
-    .and_then(|reply| reply.get::<(String,)>())
-    .is_some_and(|(answer,)| answer == "yes" || answer == "challenge")
 }
 
 fn limit_charging(device: &gio::DBusProxy, on: bool) {

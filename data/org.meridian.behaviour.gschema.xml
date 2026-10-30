@@ -208,17 +208,10 @@
       <choices>
         <choice value="power-off"/>
         <choice value="suspend"/>
-        <choice value="hibernate"/>
-        <choice value="screen-off"/>
       </choices>
       <default>'power-off'</default>
       <summary>What the power button does</summary>
-      <description>Powers the computer off, suspends it, hibernates it where the system can, or turns the displays off and, pressed again, on. While the shell runs it takes the button over from logind, whose own setting applies otherwise.</description>
-    </key>
-    <key name="power-button-locks" type="b">
-      <default>true</default>
-      <summary>Lock as the power button turns the screen off</summary>
-      <description>Where the power button turns the displays off, the screen locks too, so that turning them on again asks for the password.</description>
+      <description>Powers the computer off or suspends it. While the shell runs it takes the button over from logind, whose own setting applies otherwise.</description>
     </key>
     <key name="lock-on-switch-away" type="b">
       <default>true</default>

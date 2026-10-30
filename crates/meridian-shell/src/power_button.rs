@@ -59,10 +59,6 @@ impl PowerButton {
             .map(|behaviour| behaviour.string(KEY));
         session::call_logind(match chosen.as_deref() {
             Some("suspend") => "Suspend",
-            Some("hibernate") => "Hibernate",
-            // Meridian turns the displays off itself; one that does not
-            // yet know to must not power the computer off instead.
-            Some("screen-off") => return,
             _ => "PowerOff",
         });
     }

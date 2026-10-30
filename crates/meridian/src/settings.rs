@@ -136,11 +136,6 @@ pub struct Behaviour {
     /// The pointer hides once it has lain still this long, until a pointing
     /// device is used.
     pub pointer_hides_when_still: Option<Duration>,
-    /// The power button turns every display dark, and lights them again,
-    /// rather than the shell powering off or putting the computer to sleep.
-    pub power_button_darkens: bool,
-    /// The screen locks as the power button turns the displays dark.
-    pub power_button_locks: bool,
 }
 
 impl Default for Behaviour {
@@ -165,8 +160,6 @@ impl Default for Behaviour {
             on_screen_keyboard_pinned: false,
             pointer_hides_while_typing: false,
             pointer_hides_when_still: None,
-            power_button_darkens: false,
-            power_button_locks: true,
         }
     }
 }

@@ -141,9 +141,6 @@ pub struct State {
     pub sets_depth: bool,
     /// Keys whose press a shortcut took, so their release is kept too.
     pub taken_keys: HashSet<Keycode>,
-    /// The power button pressed while the displays were lit: its release
-    /// turns them dark.
-    pub darken_at_release: Option<Keycode>,
     pub waking: crate::waking::Waking,
     /// Whether the memory of the glass across each output was made ahead
     /// of need, once the session first had nothing to draw.
@@ -710,7 +707,6 @@ impl State {
             shortcuts: config.shortcuts,
             sets_depth: config.sets_depth,
             taken_keys: HashSet::new(),
-            darken_at_release: None,
             waking: crate::waking::Waking::default(),
             pictures_warm: false,
             super_tap: SuperTap::Up,
