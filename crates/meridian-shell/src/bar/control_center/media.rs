@@ -6,45 +6,53 @@
 use meridian_i18n::gettext;
 use meridian_toolkit::{Align, Paint, Sides, View, column, overlay, row, style::Style, symbol};
 
-use super::{Event, controls::titled, parts::SYMBOL};
+use super::{
+    Event,
+    controls::{TILE, TILE_SYMBOL, titled},
+};
 use crate::{
     bar::{Bars, Message},
+    control_center::layout::Size,
     now_playing::{Action, Song},
 };
 
 const PADDING: Sides = Sides {
-    top: 12.0,
+    top: 16.0,
     right: 12.0,
-    bottom: 6.0,
-    left: 12.0,
+    bottom: 8.0,
+    left: 16.0,
 };
-const WIDE_PADDING: f32 = 12.0;
 const RADIUS: f32 = 30.0;
-const SPACING: f32 = 4.0;
-const WIDE_SPACING: f32 = 10.0;
-const COVER: f32 = 36.0;
-const COVER_RADIUS: f32 = 10.0;
-const NO_COVER: f32 = 18.0;
-const BUTTON: f32 = 28.0;
-const WIDE_BUTTON: f32 = 24.0;
+const COVER: f32 = 56.0;
+const COVER_RADIUS: f32 = 16.0;
+const NO_COVER: f32 = 24.0;
+const SPACING: f32 = 12.0;
+const SHORT_PADDING: f32 = 10.0;
+const SHORT_COVER: f32 = TILE - 2.0 * SHORT_PADDING;
+const SHORT_NO_COVER: f32 = 20.0;
+const SHORT_SPACING: f32 = 10.0;
+/// How tall the buttons are, how wide where they do not share the tile's
+/// width, and how far apart from what is before them.
+const BUTTON: f32 = 32.0;
+const SHORT_BUTTON: f32 = 34.0;
 
 impl Bars {
-    pub(super) fn media_view(&self, style: &Style, wide: bool) -> View<Message> {
+    pub(super) fn media_view(&self, style: &Style, size: Size) -> View<Message> {
         let playback = &self.playback;
         let shown = playback.playing().cloned().unwrap_or_default();
         let title = playback
             .playing()
             .map_or_else(|| gettext("Not Playing"), |playing| playing.title.clone());
-        let cover = playback
-            .cover_view(style, COVER, COVER_RADIUS, NO_COVER)
-            .inset(style)
-            .align(Align::Start, Align::Center);
-        let song = titled(&title, Some(&shown.artist)).spacing(SPACING);
-        let mut about = if wide {
-            row([cover, song]).spacing(WIDE_SPACING)
+        let song = titled(&title, Some(&shown.artist));
+        let tall = size == Size::Large;
+        let cover = if tall {
+            playback.cover_view(style, COVER, COVER_RADIUS, NO_COVER)
         } else {
-            column([cover, song]).spacing(SPACING)
-        };
+            playback.cover_view(style, SHORT_COVER, SHORT_COVER / 2.0, SHORT_NO_COVER)
+        }
+        .inset(style)
+        .align(Align::Start, Align::Center);
+        let mut about = row([cover, song]).spacing(if tall { SPACING } else { SHORT_SPACING });
         if shown.can_raise {
             about = about.on_press(Message::Center(Event::Raise));
         }
@@ -53,44 +61,52 @@ impl Bars {
         } else {
             ("media-playback-start-symbolic", gettext("Play"))
         };
-        let buttons = [
-            (
-                ("media-skip-backward-symbolic", gettext("Previous")),
-                Action::Previous,
-                shown.can_go_previous,
-            ),
-            (play, Action::PlayPause, shown.can_play_pause),
-            (
-                ("media-skip-forward-symbolic", gettext("Next")),
-                Action::Next,
-                shown.can_go_next,
-            ),
-        ]
-        .map(|((name, tooltip), action, can)| {
-            let button = overlay([symbol(name, SYMBOL).align(Align::Center, Align::Center)])
+        let button = |((name, tooltip), action, can): ((&str, String), Action, bool)| {
+            let button = overlay([symbol(name, TILE_SYMBOL).align(Align::Center, Align::Center)])
                 .radius(BUTTON / 2.0)
                 .item_control(style, true)
                 .tooltip(tooltip)
                 .on_press(Message::NowPlaying(crate::now_playing::Event::Act(action)))
                 .sensitive(can);
-            if wide {
-                button.least(WIDE_BUTTON, BUTTON)
-            } else {
+            if tall {
                 button.least(0.0, BUTTON).expand(true, false)
+            } else {
+                button.least(SHORT_BUTTON, BUTTON)
             }
-        });
-        let (parts, padding) = if wide {
-            (
-                row([
-                    about.expand(true, false).align(Align::Fill, Align::Center),
-                    row(buttons).align(Align::End, Align::Center),
-                ]),
-                Sides::all(WIDE_PADDING),
-            )
-        } else {
-            (column([about.expand(false, true), row(buttons)]), PADDING)
         };
-        overlay([parts.margin(padding)])
+        let play = (play, Action::PlayPause, shown.can_play_pause);
+        let buttons = if size == Size::Medium {
+            vec![button(play)]
+        } else {
+            vec![
+                button((
+                    ("media-skip-backward-symbolic", gettext("Previous")),
+                    Action::Previous,
+                    shown.can_go_previous,
+                )),
+                button(play),
+                button((
+                    ("media-skip-forward-symbolic", gettext("Next")),
+                    Action::Next,
+                    shown.can_go_next,
+                )),
+            ]
+        };
+        let parts = if tall {
+            column([
+                about.expand(false, true).align(Align::Fill, Align::Start),
+                row(buttons),
+            ])
+            .margin(PADDING)
+        } else {
+            row([
+                about.expand(true, false).align(Align::Fill, Align::Center),
+                row(buttons).align(Align::End, Align::Center),
+            ])
+            .margin(Sides::all(SHORT_PADDING))
+        };
+        overlay([parts])
+            .least(0.0, TILE)
             .radius(RADIUS)
             .fill(Paint::Current(style.controls(style.glass).fill))
             .inset(style)

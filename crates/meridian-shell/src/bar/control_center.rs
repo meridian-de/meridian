@@ -32,7 +32,7 @@ use meridian_toolkit::{
 
 use self::{
     controls::{AUTO_BRIGHTNESS, AUTO_BRIGHTNESS_PLACED},
-    parts::{choice, circle, page, pill},
+    parts::{TOP_SYMBOL, choice, flat_circle, page},
     sound::{KeyStep, Slider, volume_icon},
 };
 use super::{
@@ -48,25 +48,25 @@ use crate::{
 
 /// The card: how far it keeps from the bar and the display's sides and
 /// bottom, which leaves its shadow room, how far in its content is, how
-/// wide that is, and how round it is.
+/// wide it is, and how round.
 const CARD_MARGIN: Sides = Sides {
     top: 8.0,
     right: 12.0,
     bottom: 16.0,
     left: 12.0,
 };
-const CARD_PADDING: f32 = 16.0;
-const CARD_WIDTH: f32 = 368.0;
-const CARD_RADIUS: f32 = 36.0;
+const CARD_PADDING: Sides = Sides {
+    top: 15.0,
+    right: 20.0,
+    bottom: 18.0,
+    left: 20.0,
+};
+const CARD_ACROSS: f32 = 460.0;
+const CARD_RADIUS: f32 = 38.0;
 const SPACING: f32 = 12.0;
 const TOP_SPACING: f32 = 8.0;
-const BATTERY_PADDING: Sides = Sides {
-    top: 4.0,
-    right: 12.0,
-    bottom: 4.0,
-    left: 12.0,
-};
-const BATTERY_FONT: &str = "Adwaita Sans Bold 11";
+const BATTERY_FONT: &str = "Adwaita Sans 11.25";
+const BATTERY_OPACITY: f32 = 0.8;
 const INDICATOR_SPACING: f32 = 8.0;
 const BATTERY_SPACING: f32 = 4.0;
 const SIDES: f32 = 12.0;
@@ -671,12 +671,12 @@ impl Bars {
             .map_or(0.0, |button| button.y + button.height)
             + MENU_GAP
             - CARD_MARGIN.top;
-        let inside = overlay([self.pages_view(style).margin(Sides::all(CARD_PADDING))])
+        let inside = overlay([self.pages_view(style).margin(CARD_PADDING)])
             .radius(CARD_RADIUS)
             .clip()
             .animate(GLIDE);
         // As wide as it is whatever is on it, which is cut short.
-        let width = CARD_WIDTH + 2.0 * CARD_PADDING;
+        let width = self.card_across(output);
         let card = overlay([inside])
             .least(width, 0.0)
             .most_across(width)
@@ -689,12 +689,32 @@ impl Bars {
             .align(Align::Fill, Align::Start);
         overlay([card])
             .least(0.0, (bottom - under).max(0.0))
+            .most_down((bottom - under).max(0.0))
             .focusable(false)
             .on_press(Message::Center(Event::Close))
             .on_key(|keystroke| {
                 (keystroke.pressed && keystroke.keysym == Keysym::Escape)
                     .then_some(Message::Center(Event::Close))
             })
+    }
+
+    fn card_across(&self, output: &str) -> f32 {
+        self.outputs
+            .iter()
+            .find(|shown| shown.name == output)
+            .map_or(CARD_ACROSS, |shown| {
+                #[expect(clippy::cast_precision_loss, reason = "widths of a display")]
+                let width = shown.width as f32;
+                CARD_ACROSS.min(width - CARD_MARGIN.left - CARD_MARGIN.right)
+            })
+    }
+
+    fn card_inside(&self) -> f32 {
+        let across = self
+            .open
+            .as_ref()
+            .map_or(CARD_ACROSS, |spot| self.card_across(&spot.output));
+        (across - CARD_PADDING.left - CARD_PADDING.right).max(0.0)
     }
 
     fn pages_view(&self, style: &Style) -> View<Message> {
@@ -751,47 +771,47 @@ impl Bars {
     }
 
     fn top_row(&self, style: &Style) -> View<Message> {
-        let mut top = vec![circle(
+        let screenshot = flat_circle(
             style,
             "camera-photo-symbolic",
             gettext("Take a Screenshot"),
             Message::Center(Event::Screenshot),
-        )];
+        );
+        let mut top = Vec::new();
+        let mut after = Vec::new();
         if let Some((level, charge)) = self.charge(false) {
+            top.push(battery(style, &charge, TOP_SYMBOL).align(Align::Center, Align::Center));
             top.push(
-                pill(
-                    style,
-                    row([
-                        battery(style, &charge, ICON).align(Align::Center, Align::Center),
-                        label(
-                            std::iter::once(percent(level))
-                                .chain(self.center.time_left())
-                                .collect::<Vec<_>>()
-                                .join(" · "),
-                        )
-                        .font(BATTERY_FONT),
-                    ])
-                    .spacing(BATTERY_SPACING)
-                    .margin(BATTERY_PADDING),
+                label(
+                    std::iter::once(percent(level))
+                        .chain(self.center.time_left())
+                        .collect::<Vec<_>>()
+                        .join(" · "),
                 )
+                .font(BATTERY_FONT)
+                .opacity(BATTERY_OPACITY)
                 .align(Align::Start, Align::Center),
             );
+            after.push(screenshot);
+        } else {
+            top.push(screenshot);
         }
         top.push(empty().expand(true, false));
+        top.extend(after);
         top.extend(self.edit_button(style));
-        top.push(circle(
+        top.push(flat_circle(
             style,
             "emblem-system-symbolic",
             gettext("Settings"),
             Message::Center(Event::Run("settings")),
         ));
-        top.push(circle(
+        top.push(flat_circle(
             style,
             "system-lock-screen-symbolic",
             gettext("Lock Screen"),
             Message::Center(Event::Run("lock")),
         ));
-        top.push(circle(
+        top.push(flat_circle(
             style,
             "system-shutdown-symbolic",
             gettext("Power Off or Log Out"),

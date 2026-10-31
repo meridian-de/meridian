@@ -759,6 +759,28 @@ impl<M> View<M> {
             .foreground(style.accent.foreground)
     }
 
+    /// A tile that is on, or a choice that is chosen, tinted over the part
+    /// it is on.
+    #[must_use]
+    pub fn tile_on(self, style: &Style) -> Self {
+        let on = style.tile_on();
+        self.inset(style)
+            .border(1.0, on.rim)
+            .fill(on.fill)
+            .hovered_fill(on.hover)
+            .pressed_fill(on.pressed)
+    }
+
+    /// The round icon of what is on, lit whatever is behind it.
+    #[must_use]
+    pub fn lit(self, style: &Style) -> Self {
+        let (fill, on) = style.lit();
+        self.fill(fill)
+            .hovered_fill(fill)
+            .pressed_fill(fill)
+            .foreground(on)
+    }
+
     /// A row of a list on a card: filled under the pointer, and in the
     /// accent while `chosen`, set into the card's glass then. Being chosen
     /// is how it shows the focus, so it has no ring.

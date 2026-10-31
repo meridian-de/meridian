@@ -3,12 +3,15 @@
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Axis, Paint, Sides, View, column, icon, label, overlay, row, scroll, style::Style,
+    Align, Axis, Sides, Spring, View, column, icon, label, overlay, row, scroll, style::Style,
 };
 
-pub(super) const CIRCLE: f32 = 36.0;
+const CIRCLE: f32 = 40.0;
+const CIRCLE_SYMBOL: f32 = 18.0;
+const TOP_BUTTON: f32 = 38.0;
+pub(super) const TOP_SYMBOL: f32 = 20.0;
 pub(super) const SYMBOL: f32 = 16.0;
-const PAGE_TITLE_FONT: &str = "Adwaita Sans Bold 12.5";
+const PAGE_TITLE_FONT: &str = "Adwaita Sans Semi-Bold 12";
 const PAGE_SPACING: f32 = 8.0;
 const HEADING_SPACING: f32 = 12.0;
 /// The most a page's list grows to before it scrolls.
@@ -22,16 +25,19 @@ const HEADING_PADDING: Sides = Sides {
 };
 const HEADING_FONT: &str = "Adwaita Sans Bold 10";
 const HEADING_OPACITY: f32 = 0.6;
-const CHOICE: f32 = 40.0;
-const CHOICE_SIDES: f32 = 12.0;
+const CHOICE: f32 = 44.0;
+const CHOICE_SIDES: f32 = 18.0;
 const CHOICE_SPACING: f32 = 10.0;
+const CHOICE_FONT: &str = "Adwaita Sans Semi-Bold 11";
+const CHOICES_SPACING: f32 = 4.0;
+const CHOSEN: Spring = Spring::SWIFT;
 pub(super) fn circle<M: Clone + 'static>(
     style: &Style,
     name: &str,
     tooltip: String,
     pressed: M,
 ) -> View<M> {
-    overlay([icon(name, SYMBOL).align(Align::Center, Align::Center)])
+    overlay([icon(name, CIRCLE_SYMBOL).align(Align::Center, Align::Center)])
         .least(CIRCLE, CIRCLE)
         .radius(CIRCLE / 2.0)
         .control(style, true)
@@ -40,11 +46,19 @@ pub(super) fn circle<M: Clone + 'static>(
         .align(Align::Start, Align::Center)
 }
 
-pub(super) fn pill<M: 'static>(style: &Style, content: View<M>) -> View<M> {
-    overlay([content])
-        .radius(f32::from(u8::MAX))
-        .fill(Paint::Current(style.controls(style.glass).fill))
-        .inset(style)
+pub(super) fn flat_circle<M: Clone + 'static>(
+    style: &Style,
+    name: &str,
+    tooltip: String,
+    pressed: M,
+) -> View<M> {
+    overlay([icon(name, TOP_SYMBOL).align(Align::Center, Align::Center)])
+        .least(TOP_BUTTON, TOP_BUTTON)
+        .radius(TOP_BUTTON / 2.0)
+        .item_control(style, true)
+        .tooltip(tooltip)
+        .on_press(pressed)
+        .align(Align::Start, Align::Center)
 }
 
 pub(super) fn page<M: Clone + 'static>(
@@ -65,7 +79,7 @@ pub(super) fn page<M: Clone + 'static>(
     heading.extend(end);
     column([
         row(heading).spacing(HEADING_SPACING),
-        scroll(Axis::Down, column(list)).grows_to(LIST_HEIGHT),
+        scroll(Axis::Down, column(list).spacing(CHOICES_SPACING)).grows_to(LIST_HEIGHT),
     ])
     .spacing(PAGE_SPACING)
 }
@@ -96,21 +110,24 @@ pub(super) fn choice<M: Clone + 'static>(
         .collect();
     parts.push(
         label(text)
+            .font(CHOICE_FONT)
             .ellipsize()
             .expand(true, false)
             .align(Align::Start, Align::Center),
     );
-    if checked {
-        parts.push(icon("object-select-symbolic", SYMBOL).align(Align::End, Align::Center));
-    }
-    overlay([row(parts).spacing(CHOICE_SPACING).margin(Sides {
+    let choice = overlay([row(parts).spacing(CHOICE_SPACING).margin(Sides {
         top: 0.0,
         right: CHOICE_SIDES,
         bottom: 0.0,
         left: CHOICE_SIDES,
     })])
     .least(0.0, CHOICE)
-    .radius(CHOICE / 2.0)
-    .item_control(style, true)
+    .radius(CHOICE / 2.0);
+    if checked {
+        choice.tile_on(style)
+    } else {
+        choice.item_control(style, true)
+    }
     .on_press(pressed)
+    .animate(CHOSEN)
 }

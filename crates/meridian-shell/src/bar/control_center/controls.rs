@@ -10,10 +10,10 @@ use std::borrow::Cow;
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
-    Align, Paint, Sides, View, column, empty, grid, label, overlay, row, style::Style, symbol,
+    Align, Sides, Spring, View, column, empty, grid, label, overlay, row, style::Style, symbol,
 };
 
-use super::{Event, custom::Made, parts::SYMBOL};
+use super::{Event, custom::Made};
 use crate::{
     bar::{Bars, Message},
     control_center::{
@@ -25,40 +25,44 @@ use crate::{
 
 const DEFAULT_LAYOUT: &[(&str, Size)] = &[
     ("network", Size::Medium),
-    ("media", Size::Large),
     ("bluetooth", Size::Medium),
-    ("do-not-disturb", Size::Medium),
-    ("night-light", Size::Medium),
-    ("dark-style", Size::Medium),
-    ("keep-awake", Size::Small),
+    ("media", Size::Large),
+    ("dark-style", Size::Small),
+    ("do-not-disturb", Size::Small),
     ("power-mode", Size::Small),
-    (AUTO_BRIGHTNESS, Size::Medium),
-    ("display", Size::Wide),
-    ("sound", Size::Wide),
+    ("night-light", Size::Small),
+    ("display", Size::Medium),
+    ("sound", Size::Medium),
+    (AUTO_BRIGHTNESS, Size::Small),
 ];
 pub(super) const AUTO_BRIGHTNESS: &str = "auto-brightness";
 pub(super) const AUTO_BRIGHTNESS_PLACED: &str = "auto-brightness-placed";
 const MADE_PREFIX: &str = "custom:";
 const BUTTON_SIZES: &[Size] = &[Size::Small, Size::Medium];
 const TILE_SIZES: &[Size] = &[Size::Medium, Size::Small];
+const MEDIA_SIZES: &[Size] = &[Size::Large, Size::Wide, Size::Medium];
+const SLIDER_SIZES: &[Size] = &[Size::Medium, Size::Wide];
 const SPACING: f32 = 12.0;
-const TILE: f32 = 60.0;
+pub(super) const TILE: f32 = 60.0;
 const TILE_ICON: f32 = 40.0;
 const TILE_ICON_INSET: f32 = (TILE - TILE_ICON) / 2.0;
 const TILE_SIDES: Sides = Sides {
     top: 0.0,
-    right: 14.0,
+    right: 16.0,
     bottom: 0.0,
     left: 10.0,
 };
 const TILE_SPACING: f32 = 10.0;
 const OPENER_SIDES: Sides = Sides {
     top: 0.0,
-    right: 14.0,
+    right: 16.0,
     bottom: 0.0,
-    left: 8.0,
+    left: 10.0,
 };
-const TITLE_FONT: &str = "Adwaita Sans Bold 11";
+pub(super) const TILE_SYMBOL: f32 = 20.0;
+const SMALL_SYMBOL: f32 = 22.0;
+const TILE_TURN: Spring = Spring::SWIFT;
+const TITLE_FONT: &str = "Adwaita Sans Semi-Bold 11";
 const SUBTITLE_FONT: &str = "Adwaita Sans 9.17";
 const SUBTITLE_OPACITY: f32 = 0.7;
 
@@ -124,7 +128,7 @@ pub(super) const CONTROLS: &[Control] = &[
         id: Cow::Borrowed("media"),
         title: Cow::Borrowed(gettext_noop("Media")),
         icon: Cow::Borrowed("audio-x-generic-symbolic"),
-        sizes: &[Size::Large, Size::Wide],
+        sizes: MEDIA_SIZES,
         settings_page: None,
         made: None,
     },
@@ -244,7 +248,7 @@ pub(super) const CONTROLS: &[Control] = &[
         id: Cow::Borrowed("display"),
         title: Cow::Borrowed(gettext_noop("Display")),
         icon: Cow::Borrowed("display-brightness-symbolic"),
-        sizes: &[Size::Wide],
+        sizes: SLIDER_SIZES,
         settings_page: Some("displays"),
         made: None,
     },
@@ -252,7 +256,7 @@ pub(super) const CONTROLS: &[Control] = &[
         id: Cow::Borrowed("sound"),
         title: Cow::Borrowed(gettext_noop("Sound")),
         icon: Cow::Borrowed("audio-volume-high-symbolic"),
-        sizes: &[Size::Wide],
+        sizes: SLIDER_SIZES,
         settings_page: Some("sound"),
         made: None,
     },
@@ -425,7 +429,7 @@ impl Bars {
     ) -> View<Message> {
         let id = control.id.as_ref();
         match id {
-            "media" => self.media_view(style, size == Size::Wide),
+            "media" => self.media_view(style, size),
             "network" => self.network_view(style, size),
             "bluetooth" => self.bluetooth_view(style, size),
             "display" => self.display_view(style),
@@ -442,7 +446,7 @@ impl Bars {
                 let tooltip = gettext_f("Power Mode: {mode}", &[("mode", &mode)]);
                 plain_tile(
                     style,
-                    (icon, &control.title(), None),
+                    (icon, &control.title(), Some(&mode)),
                     size,
                     active != "balanced",
                     id,
@@ -459,13 +463,13 @@ impl Bars {
                     id,
                 )
             }
-            _ => plain_tile(
-                style,
-                (&control.icon, &control.title(), None),
-                size,
-                self.control_on(id).unwrap_or(false),
-                id,
-            ),
+            _ => {
+                let on = self.control_on(id).unwrap_or(false);
+                let title = short_name(id).unwrap_or_else(|| control.title());
+                let state = if on { gettext("On") } else { gettext("Off") };
+                plain_tile(style, (&control.icon, &title, Some(&state)), size, on, id)
+                    .tooltip(control.title())
+            }
         }
     }
 
@@ -558,36 +562,60 @@ fn plain_tile(
 ) -> View<Message> {
     let pressed = Message::Center(Event::Pressed(id.to_owned()));
     if size == Size::Small {
-        let small = overlay([symbol(icon, SYMBOL).align(Align::Center, Align::Center)])
-            .least(TILE, TILE)
-            .radius(TILE / 2.0);
-        let small = if on {
-            small.chosen(style, true).inset(style)
-        } else {
-            small.control(style, true)
-        };
-        return small.sinks().tooltip(title.to_owned()).on_press(pressed);
+        return small_tile(style, icon, on, false)
+            .tooltip(title.to_owned())
+            .on_press(pressed);
     }
-    let round = overlay([symbol(icon, SYMBOL).align(Align::Center, Align::Center)])
-        .least(TILE_ICON, TILE_ICON)
-        .radius(TILE_ICON / 2.0)
-        .align(Align::Start, Align::Center);
-    let round = if on {
-        round.chosen(style, true).inset(style)
-    } else {
-        round
-            .fill(Paint::Current(style.controls(style.glass).fill))
-            .inset(style)
-    };
-    overlay([row([round, titled(title, subtitle)])
+    plate(
+        style,
+        overlay([row([
+            round_icon(style, icon, on, false).align(Align::Start, Align::Center),
+            titled(title, subtitle),
+        ])
         .spacing(TILE_SPACING)
-        .margin(TILE_SIDES)])
-    .least(0.0, TILE)
-    .radius(TILE / 2.0)
-    .control(style, true)
+        .margin(TILE_SIDES)]),
+        on,
+    )
     .sinks()
     .tooltip(title.to_owned())
     .on_press(pressed)
+}
+
+fn small_tile(style: &Style, icon: &str, on: bool, waiting: bool) -> View<Message> {
+    let small = overlay([symbol(icon, SMALL_SYMBOL)
+        .pulses(waiting)
+        .align(Align::Center, Align::Center)])
+    .least(TILE, TILE)
+    .radius(TILE / 2.0);
+    if on {
+        small.lit(style)
+    } else {
+        small.control(style, true)
+    }
+    .sinks()
+}
+
+fn round_icon(style: &Style, icon: &str, on: bool, waiting: bool) -> View<Message> {
+    let round = overlay([symbol(icon, TILE_SYMBOL)
+        .pulses(waiting)
+        .align(Align::Center, Align::Center)])
+    .least(TILE_ICON, TILE_ICON)
+    .radius(TILE_ICON / 2.0);
+    if on {
+        round.lit(style)
+    } else {
+        round.control(style, true)
+    }
+    .animate(TILE_TURN)
+}
+
+fn plate(style: &Style, tile: View<Message>, on: bool) -> View<Message> {
+    let tile = tile.least(0.0, TILE).radius(TILE / 2.0);
+    if on {
+        tile.tile_on(style)
+    } else {
+        tile.control(style, true)
+    }
 }
 
 pub(super) struct Switchable<'a> {
@@ -605,39 +633,40 @@ pub(super) fn switch_tile(
     switched: Message,
     opened: Message,
 ) -> View<Message> {
-    let small = size == Size::Small;
-    let round = overlay([symbol(shown.icon, SYMBOL)
-        .pulses(shown.waiting)
-        .align(Align::Center, Align::Center)])
-    .least(TILE_ICON, TILE_ICON)
-    .radius(TILE_ICON / 2.0);
-    let round = if shown.on {
-        round.chosen(style, true).inset(style)
-    } else {
-        round.control(style, true)
-    };
-    let round = round
+    if size == Size::Small {
+        return small_tile(style, shown.icon, shown.on, shown.waiting)
+            .tooltip(shown.title.clone())
+            .on_press(switched);
+    }
+    let round = round_icon(style, shown.icon, shown.on, shown.waiting)
         .sinks()
         .tooltip(shown.title.clone())
         .on_press(switched)
         .margin(Sides {
             top: TILE_ICON_INSET,
-            right: if small { TILE_ICON_INSET } else { 0.0 },
+            right: 0.0,
             bottom: TILE_ICON_INSET,
             left: TILE_ICON_INSET,
         })
         .align(Align::Start, Align::Center);
-    let tile = if small {
-        overlay([round]).least(TILE, TILE)
-    } else {
+    plate(
+        style,
         overlay([row([
             round,
             titled(&shown.title, Some(&shown.subtitle)).margin(OPENER_SIDES),
-        ])])
-        .least(0.0, TILE)
-        .on_press(opened)
-    };
-    tile.radius(TILE / 2.0).control(style, true)
+        ])]),
+        shown.on,
+    )
+    .on_press(opened)
+}
+
+fn short_name(id: &str) -> Option<String> {
+    match id {
+        "keep-awake" => Some(gettext("Screen On")),
+        AUTO_BRIGHTNESS => Some(gettext("Auto Brightness")),
+        "performance-overlay" => Some(gettext("Perf. Overlay")),
+        _ => None,
+    }
 }
 
 pub(super) fn titled(title: &str, subtitle: Option<&str>) -> View<Message> {

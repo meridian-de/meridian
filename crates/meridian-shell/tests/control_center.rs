@@ -659,44 +659,47 @@ impl Drop for Notifier {
 // the Control Center, then places in the card with every service there, and
 // on the page a tile or a button opens in its place.
 const STATUS: (i32, i32) = (930, 16);
-const MENU: (i32, i32) = (560, 154);
+const MENU: (i32, i32) = (498, 154);
 const MENU_COLOR: [u8; 3] = [0x36, 0x36, 0x3A];
 const ACCENT: [u8; 3] = [0x35, 0x84, 0xE4];
-const SCREENSHOT: (i32, i32) = (580, 74);
-const POWER: (i32, i32) = (913, 74);
-const NETWORK_TOGGLE: (i32, i32) = (593, 135);
-const NETWORK_PAGE: (i32, i32) = (650, 135);
-const BLUETOOTH_TOGGLE: (i32, i32) = (593, 207);
-const BLUETOOTH_PAGE: (i32, i32) = (650, 207);
-const COVER: (i32, i32) = (783, 133);
-const COVER_LEFT: (i32, i32) = (592, 135);
-const SONG: (i32, i32) = (800, 166);
-const PREVIOUS: (i32, i32) = (791, 216);
-const PLAY_PAUSE: (i32, i32) = (841, 216);
-const NEXT: (i32, i32) = (892, 216);
-const DO_NOT_DISTURB: (i32, i32) = (594, 279);
-const NIGHT_LIGHT: (i32, i32) = (784, 279);
-const DARK_STYLE: (i32, i32) = (594, 351);
-const POWER_MODE: (i32, i32) = (890, 351);
-const SLIDER_LEFT: i32 = 620;
-const SLIDER_RIGHT: i32 = 875;
-const BRIGHTNESS_Y: i32 = 439;
-const VOLUME_Y: i32 = 522;
-const OUTPUTS: (i32, i32) = (900, 522);
-const INPUT_Y: i32 = 558;
-const INPUTS: (i32, i32) = (900, 558);
-const BACK: (i32, i32) = (581, 74);
-const PAGE_SWITCH: (i32, i32) = (908, 74);
+const LIT: [u8; 3] = [0x81, 0xD0, 0xFF];
+const SCREENSHOT: (i32, i32) = (725, 74);
+const POWER: (i32, i32) = (909, 74);
+const NETWORK_TOGGLE: (i32, i32) = (538, 135);
+const NETWORK_PAGE: (i32, i32) = (620, 135);
+const BLUETOOTH_TOGGLE: (i32, i32) = (754, 135);
+const BLUETOOTH_PAGE: (i32, i32) = (840, 135);
+const COVER: (i32, i32) = (552, 221);
+const COVER_LEFT: (i32, i32) = (552, 149);
+const SONG: (i32, i32) = (640, 221);
+const PREVIOUS: (i32, i32) = (553, 285);
+const PLAY_PAUSE: (i32, i32) = (612, 285);
+const NEXT: (i32, i32) = (670, 285);
+const DO_NOT_DISTURB: (i32, i32) = (880, 207);
+const NIGHT_LIGHT: (i32, i32) = (880, 279);
+const DARK_STYLE: (i32, i32) = (772, 207);
+const POWER_MODE: (i32, i32) = (772, 279);
+const SLIDER_LEFT: i32 = 784;
+const SLIDER_RIGHT: i32 = 868;
+const BRIGHTNESS_LEFT: i32 = 568;
+const BRIGHTNESS_RIGHT: i32 = 690;
+const BRIGHTNESS_Y: i32 = 351;
+const VOLUME_Y: i32 = 351;
+const OUTPUTS: (i32, i32) = (901, 351);
+const INPUT_Y: i32 = 378;
+const INPUTS: (i32, i32) = (901, 378);
+const BACK: (i32, i32) = (528, 75);
+const PAGE_SWITCH: (i32, i32) = (906, 75);
 const OSD: (i32, i32) = (592, 639);
 const LEVEL_Y: i32 = 635;
 
 const fn choice(row: i32) -> (i32, i32) {
-    (640, 120 + 40 * row)
+    (640, 125 + 48 * row)
 }
 
 const fn choice_under(headings: i32, row: i32) -> (i32, i32) {
     let (x, y) = choice(row);
-    (x, y + 38 * headings)
+    (x, y + 42 * headings)
 }
 
 fn bar_shown(compositor: &Compositor) {
@@ -791,6 +794,10 @@ impl Center {
 
     fn start_with(settings: &[(&str, &str, &str)]) -> Self {
         Self::started(settings, &[], false, None, SIZE)
+    }
+
+    fn start_sized(width: i32, height: i32, settings: &[(&str, &str, &str)]) -> Self {
+        Self::started(settings, &[], false, None, (width, height))
     }
 
     fn start_without(missing: &[&str]) -> Self {
@@ -1029,7 +1036,7 @@ fn the_slider_shows_red_what_is_louder_than_normal() {
         let x = SLIDER_LEFT + (f64::from(SLIDER_RIGHT - SLIDER_LEFT) * level / 1.5) as i32;
         center.screenshot().pixel(x, VOLUME_Y)
     };
-    wait_until("the louder part red", || red(at(1.2)) && !red(at(0.8)));
+    wait_until("the louder part red", || red(at(1.1)) && !red(at(0.8)));
 }
 
 #[test]
@@ -1045,7 +1052,7 @@ fn the_slider_follows_the_volume() {
         close_to(center.screenshot().pixel(x, VOLUME_Y), ACCENT, 30)
     };
     wait_until("the slider a quarter of the way", || {
-        filled(0.15) && !filled(0.4)
+        filled(0.08) && !filled(0.45)
     });
 }
 
@@ -1068,7 +1075,7 @@ fn the_microphone_comes_under_the_volume_while_an_app_records() {
         let x = SLIDER_LEFT + (f64::from(SLIDER_RIGHT - SLIDER_LEFT) * fraction) as i32;
         close_to(center.screenshot().pixel(x, INPUT_Y), ACCENT, 30)
     };
-    wait_until("the microphone at half", || filled(0.4) && !filled(0.6));
+    wait_until("the microphone at half", || filled(0.3) && !filled(0.7));
     recording(Vec::new());
     wait_until("the card back", || !center.shows(UNDER, MENU_COLOR));
 }
@@ -1409,7 +1416,7 @@ fn the_card_is_there_at_once_and_goes_as_one_with_what_is_on_it() {
         let image = center.screenshot();
         seen_bare |= bare_card(&image);
         seen_faded |= faded(&image);
-        close_to(image.pixel(switch.0, switch.1), ACCENT, 8)
+        close_to(image.pixel(switch.0, switch.1), LIT, 8)
     });
     assert!(!seen_faded, "the card faded in");
     assert!(!seen_bare, "the card came before its tiles");
@@ -1651,8 +1658,8 @@ const SENSORS_XML: &str = r#"<node><interface name="net.hadess.SensorProxy">
   <property name="HasAmbientLight" type="b" access="read"/>
   <property name="LightLevel" type="d" access="read"/>
 </interface></node>"#;
-const AUTO_BRIGHTNESS: (i32, i32) = (594, 423);
-const BESIDE_AUTO_BRIGHTNESS: (i32, i32) = (784, 423);
+const AUTO_BRIGHTNESS: (i32, i32) = (556, 423);
+const BESIDE_AUTO_BRIGHTNESS: (i32, i32) = (700, 423);
 
 fn light_sensor(center: &Center, found: bool) -> Service {
     Service::builder(SENSORS)
@@ -1674,10 +1681,10 @@ fn automatic_brightness_is_switched_on_where_there_is_a_light_sensor() {
     center.open_menu();
     assert!(
         !center.shows(BESIDE_AUTO_BRIGHTNESS, MENU_COLOR),
-        "no slider"
+        "nothing under the sliders"
     );
     let _sensors = light_sensor(&center, true);
-    wait_until("the tile, the slider under it", || {
+    wait_until("the card grown for the tile", || {
         center.shows(BESIDE_AUTO_BRIGHTNESS, MENU_COLOR)
     });
     center.click(AUTO_BRIGHTNESS);
@@ -2095,11 +2102,8 @@ fn the_power_menu_suspends() {
 fn without_bluetooth_the_tiles_after_it_take_its_place() {
     let center = Center::start_without(&["org.bluez"]);
     center.open_menu();
-    // Do Not Disturb, where Bluetooth would be.
-    center.click(BLUETOOTH_TOGGLE);
-    wait_until("banners to be hidden", || {
-        center.setting("org.gnome.desktop.notifications", "show-banners") == "false"
-    });
+    // The media, beside the network, where Bluetooth would be.
+    wait_until("the cover", || center.shows((768, 149), [255, 0, 0]));
 }
 
 #[test]
@@ -2131,7 +2135,7 @@ fn the_controls_go_where_the_layout_puts_them() {
     center.session.compositor().settle();
     // The media across the card, under Dark Style, its cover on the left.
     assert!(
-        center.shows((582, 192), [255, 0, 0]),
+        center.shows((538, 207), [255, 0, 0]),
         "the cover is not under Dark Style"
     );
     center.click(NETWORK_TOGGLE);
@@ -2222,10 +2226,10 @@ fn a_slider_held_still_opens_nothing() {
 }
 
 /// The button that lays the controls out, before Settings.
-const EDIT: (i32, i32) = (781, 74);
-const DARK_STYLE_BADGE: (i32, i32) = (575, 329);
-const ADD_CONTROLS: (i32, i32) = (712, 572);
-const RESET: (i32, i32) = (806, 572);
+const EDIT: (i32, i32) = (771, 74);
+const DARK_STYLE_BADGE: (i32, i32) = (753, 188);
+const ADD_CONTROLS: (i32, i32) = (680, 407);
+const RESET: (i32, i32) = (781, 407);
 
 fn layout(center: &Center) -> String {
     center.setting("org.meridian.control-center", "layout")
@@ -2238,8 +2242,8 @@ fn a_control_clicked_while_laying_out_takes_its_next_size() {
     let scheme = center.setting("org.gnome.desktop.interface", "color-scheme");
     center.click_and_settle(EDIT);
     center.click(DARK_STYLE);
-    wait_until("Dark Style small", || {
-        layout(&center).contains("('dark-style', 'small')")
+    wait_until("Dark Style medium", || {
+        layout(&center).contains("('dark-style', 'medium')")
     });
     assert_eq!(
         center.setting("org.gnome.desktop.interface", "color-scheme"),
@@ -2274,7 +2278,7 @@ fn a_control_dragged_takes_the_place_of_another() {
         NETWORK_PAGE,
     );
     wait_until("the sound first", || {
-        layout(&center).starts_with("[('sound', 'wide'), ('network', 'medium')")
+        layout(&center).starts_with("[('sound', 'medium'), ('network', 'medium')")
     });
 }
 
@@ -2347,12 +2351,12 @@ fn a_toggle_of_one_s_own_follows_what_its_check_tells() {
     wait_until("switched on", || {
         center.session.directory().join("on").exists()
     });
-    wait_until("the toggle lit", || center.shows(fill, ACCENT));
+    wait_until("the toggle lit", || center.shows(fill, LIT));
     fs::remove_file(center.session.directory().join("on")).expect("switched off elsewhere");
     center.key("Escape");
     wait_until("the menu to close", || !center.menu_shown());
     center.open_menu();
-    wait_until("the toggle off", || !center.shows(fill, ACCENT));
+    wait_until("the toggle off", || !center.shows(fill, LIT));
 }
 
 #[test]
@@ -2406,8 +2410,8 @@ fn the_rotation_lock_holds_the_screen_as_it_is() {
 
 fn dark_style_at(center: &Center, y: i32) -> Option<i32> {
     let image = center.screenshot();
-    let lit: Vec<i32> = (560..760)
-        .filter(|&x| close_to(image.pixel(x, y), ACCENT, 8))
+    let lit: Vec<i32> = (500..940)
+        .filter(|&x| close_to(image.pixel(x, y), LIT, 8))
         .collect();
     Some((lit.first()? + lit.last()?) / 2)
 }
@@ -2445,14 +2449,15 @@ fn a_control_dragged_follows_the_pointer_and_glides_back_to_its_place() {
 
 fn lit_across(center: &Center, y: i32) -> Option<(i32, i32)> {
     let image = center.screenshot();
-    let lit: Vec<i32> = (540..940)
-        .filter(|&x| close_to(image.pixel(x, y), ACCENT, 8))
+    let lit: Vec<i32> = (500..940)
+        .filter(|&x| close_to(image.pixel(x, y), LIT, 8))
         .collect();
     Some((*lit.first()?, *lit.last()?))
 }
 
 #[test]
 fn a_control_put_at_another_size_shrinks_to_it() {
+    const DARK: (i32, i32) = NETWORK_TOGGLE;
     let center = Center::start_with(&[
         ("org/gnome/desktop/interface", "enable-animations", "true"),
         (
@@ -2461,20 +2466,25 @@ fn a_control_put_at_another_size_shrinks_to_it() {
             "'prefer-dark'",
         ),
         ("org/meridian/appearance", "animation-speed", "0.25"),
+        (
+            "org/meridian/control-center",
+            "layout",
+            "[('dark-style', 'medium'), ('do-not-disturb', 'small')]",
+        ),
     ]);
     center.open_menu();
     center.click_and_settle(EDIT);
-    let icon = lit_across(&center, DARK_STYLE.1).map(|(from, to)| to - from);
+    let icon = lit_across(&center, DARK.1).map(|(from, to)| to - from);
     assert!(
         icon.is_some_and(|icon| icon < 45),
         "Dark Style on: {icon:?}"
     );
     // Compact tiles light the full pill instead of only the round icon, once its color
     // has faded in: wider than that at first, and narrower as it goes.
-    center.click(DARK_STYLE);
+    center.click(DARK);
     let mut widths = Vec::new();
     wait_until("Dark Style small", || {
-        if let Some(width) = lit_across(&center, DARK_STYLE.1)
+        if let Some(width) = lit_across(&center, DARK.1)
             .map(|(from, to)| to - from)
             .filter(|&width| width > 45)
         {
@@ -2497,16 +2507,26 @@ fn a_control_put_at_another_size_shrinks_to_it() {
 
 #[test]
 fn a_control_dragged_over_the_sliders_leaves_the_others_where_they_are() {
-    let center = Center::start();
+    // Medium, by the left edge of the card, above sliders across it.
+    const DARK: (i32, i32) = (610, 279);
+    const OVER_DISPLAY: i32 = 351;
+    const OVER_SOUND: i32 = 423;
+    let center = Center::start_with(&[(
+        "org/meridian/control-center",
+        "layout",
+        "[('network', 'medium'), ('media', 'large'), ('bluetooth', 'medium'), \
+         ('dark-style', 'medium'), ('keep-awake', 'small'), ('power-mode', 'small'), \
+         ('display', 'wide'), ('sound', 'wide')]",
+    )]);
     center.open_menu();
     center.click_and_settle(EDIT);
     let kept = layout(&center);
     let compositor = center.session.compositor();
     // Put after a slider, it would only go back up into the room it
     // left, the small ones beside it moved for nothing.
-    compositor.hold_dragged(DARK_STYLE, (DARK_STYLE.0, BRIGHTNESS_Y));
-    for x in (DARK_STYLE.0..DARK_STYLE.0 + 40).step_by(8) {
-        compositor.move_pointer(x, VOLUME_Y);
+    compositor.hold_dragged(DARK, (DARK.0, OVER_DISPLAY));
+    for x in (DARK.0..DARK.0 + 40).step_by(8) {
+        compositor.move_pointer(x, OVER_SOUND);
         compositor.settle();
     }
     compositor.release();
@@ -2550,19 +2570,27 @@ fn the_badges_fade_in_as_the_controls_are_laid_out_and_out_after() {
 
 #[test]
 fn a_control_dragged_off_the_card_stays_at_its_edge() {
-    let center = Center::start_with(&[(
-        "org/gnome/desktop/interface",
-        "color-scheme",
-        "'prefer-dark'",
-    )]);
+    // First on the card, at its left edge, and filling its columns.
+    const FIRST: (i32, i32) = (610, 135);
+    let center = Center::start_with(&[
+        (
+            "org/gnome/desktop/interface",
+            "color-scheme",
+            "'prefer-dark'",
+        ),
+        (
+            "org/meridian/control-center",
+            "layout",
+            "[('dark-style', 'medium'), ('do-not-disturb', 'small')]",
+        ),
+    ]);
     center.open_menu();
     center.click_and_settle(EDIT);
     let compositor = center.session.compositor();
-    let at_rest = dark_style_at(&center, DARK_STYLE.1).expect("Dark Style on");
-    compositor.hold_dragged(DARK_STYLE, (DARK_STYLE.0 - 300, DARK_STYLE.1));
-    let held = dark_style_at(&center, DARK_STYLE.1);
+    let at_rest = dark_style_at(&center, FIRST.1).expect("Dark Style on");
+    compositor.hold_dragged(FIRST, (FIRST.0 - 300, FIRST.1));
+    let held = dark_style_at(&center, FIRST.1);
     compositor.release();
-    // Its place is at the left edge already.
     assert_eq!(held, Some(at_rest));
 }
 
@@ -2596,7 +2624,7 @@ fn reset_disarms_after_a_while_or_on_a_click_elsewhere() {
     center.click(RESET);
     compositor.settle();
     // Nothing there, in the top row.
-    center.click((700, 74));
+    center.click((650, 74));
     compositor.settle();
     center.click(RESET);
     compositor.settle();
@@ -2619,7 +2647,7 @@ fn add_controls_and_reset_split_from_the_seam_between_them() {
     let left = |center: &Center| {
         let image = center.screenshot();
         let card = |x| close_to(image.pixel(x, RESET.1), MENU_COLOR, 8);
-        card(620).then(|| (620..760).find(|&x| !card(x))).flatten()
+        card(560).then(|| (560..760).find(|&x| !card(x))).flatten()
     };
     center.click(EDIT);
     let mut seen = Vec::new();
@@ -2948,7 +2976,10 @@ fn the_screenshot_button_opens_the_screenshot_tool() {
 fn the_brightness_slider_sets_it() {
     let center = Center::start();
     center.open_menu();
-    center.click((SLIDER_LEFT + (SLIDER_RIGHT - SLIDER_LEFT) / 4, BRIGHTNESS_Y));
+    center.click((
+        BRIGHTNESS_LEFT + (BRIGHTNESS_RIGHT - BRIGHTNESS_LEFT) / 4,
+        BRIGHTNESS_Y,
+    ));
     let set = wait_called(&center.daemon, "SetBrightness");
     let (level,) = set.parameters.get::<(f64,)>().expect("a level");
     assert!((level - 0.25).abs() < 0.06, "the brightness set to {level}");
@@ -2959,7 +2990,7 @@ fn a_turn_of_the_wheel_over_the_brightness_is_a_step() {
     let center = Center::start();
     center.open_menu();
     let compositor = center.session.compositor();
-    compositor.move_pointer(SLIDER_LEFT.midpoint(SLIDER_RIGHT), BRIGHTNESS_Y);
+    compositor.move_pointer(BRIGHTNESS_LEFT.midpoint(BRIGHTNESS_RIGHT), BRIGHTNESS_Y);
     compositor.scroll(0.0, 1.0);
     let set = wait_called(&center.daemon, "SetBrightness");
     assert_eq!(set.parameters.get::<(f64,)>(), Some((0.45,)));
@@ -2968,7 +2999,7 @@ fn a_turn_of_the_wheel_over_the_brightness_is_a_step() {
 #[test]
 fn each_display_has_a_slider_while_they_are_not_the_same() {
     // Each display's slider under its name.
-    const SECOND_DISPLAY_Y: i32 = 509;
+    const SECOND_DISPLAY_Y: i32 = 407;
     let center = Center::start();
     center.daemon.properties(BRIGHTNESS_PATH).set(
         "Displays",
@@ -2976,7 +3007,7 @@ fn each_display_has_a_slider_while_they_are_not_the_same() {
     );
     center.open_menu();
     center.click((
-        SLIDER_LEFT + (SLIDER_RIGHT - SLIDER_LEFT) / 4,
+        BRIGHTNESS_LEFT + (BRIGHTNESS_RIGHT - BRIGHTNESS_LEFT) / 4,
         SECOND_DISPLAY_Y,
     ));
     let set = wait_called(&center.daemon, "SetDisplayBrightness");
@@ -2994,7 +3025,10 @@ fn displays_at_the_same_brightness_share_a_slider() {
         vec![("eDP-1", 0.5, false), ("DP-1", 0.8, true)].to_variant(),
     );
     center.open_menu();
-    center.click((SLIDER_LEFT + (SLIDER_RIGHT - SLIDER_LEFT) / 4, BRIGHTNESS_Y));
+    center.click((
+        BRIGHTNESS_LEFT + (BRIGHTNESS_RIGHT - BRIGHTNESS_LEFT) / 4,
+        BRIGHTNESS_Y,
+    ));
     wait_called(&center.daemon, "SetBrightness");
     assert!(center.daemon.calls_to("SetDisplayBrightness").is_empty());
 }
@@ -3055,8 +3089,8 @@ fn the_brightness_keys_step_it() {
 const BANNER: (i32, i32) = (850, 150);
 const BANNER_CLICK: (i32, i32) = (850, 120);
 const BANNER_REPLY: (i32, i32) = (663, 141);
-const CLEAR_ALL: (i32, i32) = (892, 572);
-const LISTED_DISMISS: (i32, i32) = (908, 619);
+const CLEAR_ALL: (i32, i32) = (888, 407);
+const LISTED_DISMISS: (i32, i32) = (904, 454);
 const DISMISSED: &str = "Closed 2";
 
 impl Center {
@@ -3654,16 +3688,16 @@ fn notifications_are_listed_again_once_the_shell_starts_again() {
 fn the_card_ends_right_under_the_notifications() {
     // The card's padding, less its rim.
     listed(1, |_, bottom, list_bottom| {
-        assert_eq!(bottom - list_bottom, 15);
+        assert_eq!(bottom - list_bottom, 17);
     });
 }
 
 #[test]
 fn a_notification_cut_off_by_the_list_s_end_keeps_its_corners() {
-    listed(4, |image, _, list_bottom| {
-        let middle = list_bottom - 30;
+    listed(8, |image, _, list_bottom| {
+        let middle = list_bottom - 14;
         // From inside the card, past its side.
-        let left = (556..760)
+        let left = (500..760)
             .find(|&x| !close_to(image.pixel(x, middle), MENU_COLOR, 8))
             .expect("the notification's side");
         let corner = image.pixel(left + 1, list_bottom);
@@ -3975,7 +4009,7 @@ fn the_lock_screen_is_told_how_many_wait_from_the_apps_it_may_show() {
 #[test]
 fn an_app_s_notifications_go_together_until_all_are_asked_for() {
     // Under the newest of three from Tester, below one from Other.
-    const MORE: (i32, i32) = (746, 627);
+    const MORE: (i32, i32) = (717, 553);
     let session = Session::builder()
         .system_bus()
         .dark()
@@ -4002,7 +4036,6 @@ fn an_app_s_notifications_go_together_until_all_are_asked_for() {
     compositor.settle();
     let grouped = card_bottom().expect("a card");
     compositor.click(MORE.0, MORE.1);
-    // As far as the list grows before it scrolls.
     wait_until("the rest of Tester's listed", || {
         card_bottom().is_some_and(|bottom| bottom > grouped + 20)
     });
@@ -4066,7 +4099,7 @@ fn the_dark_style_comes_on_for_its_hours_and_goes_as_they_end() {
 #[test]
 fn a_notification_dismissed_from_the_list_slides_aside_and_closes_up() {
     // Across the listed card, from the menu at its left.
-    const ROW: i32 = 617;
+    const ROW: i32 = 452;
     const BACKDROP: [u8; 3] = [0xD0, 0xD0, 0xD0];
     let center = Center::start_with(&[
         ("org/gnome/desktop/interface", "enable-animations", "true"),
@@ -4078,7 +4111,7 @@ fn a_notification_dismissed_from_the_list_slides_aside_and_closes_up() {
     center.open_menu();
     center.session.compositor().settle();
     let left_edge =
-        |image: &Image| (556..700).find(|&x| !close_to(image.pixel(x, ROW), MENU_COLOR, 3));
+        |image: &Image| (500..700).find(|&x| !close_to(image.pixel(x, ROW), MENU_COLOR, 3));
     let listed = left_edge(&center.screenshot()).expect("the listed card");
     center.click(LISTED_DISMISS);
     let mut aside = false;
@@ -4137,7 +4170,7 @@ fn a_tile_lights_up_whole_under_the_pointer() {
     let center = Center::start();
     center.open_menu();
     // Left of its round icon, and right of its title.
-    let (left, right) = ((570, 150), (700, 150));
+    let (left, right) = ((513, 135), (700, 135));
     let resting = center.screenshot().pixel(left.0, left.1);
     center
         .session
@@ -4484,7 +4517,7 @@ fn the_notifications_move_down_for_add_controls_rather_than_jump() {
     // The top of what is listed, down the side Clear All is on.
     let list_top = |center: &Center| {
         let image = center.screenshot();
-        (555..760).find(|&y| !close_to(image.pixel(CLEAR_ALL.0, y), MENU_COLOR, 8))
+        (385..760).find(|&y| !close_to(image.pixel(CLEAR_ALL.0, y), MENU_COLOR, 8))
     };
     let mut seen = vec![list_top(&center).expect("the list")];
     center.click(EDIT);
@@ -4586,4 +4619,110 @@ fn a_drag_beside_a_banner_leaves_it() {
     compositor.settle();
     compositor.click(BANNER_CLICK.0, BANNER_CLICK.1);
     notifier.wait_heard("Invoked default");
+}
+
+#[test]
+fn a_tile_on_is_tinted_and_its_round_icon_lit() {
+    // Right of its words, and in its round icon clear of its symbol.
+    const PLATE: (i32, i32) = (900, 135);
+    const ROUND: (i32, i32) = (BLUETOOTH_TOGGLE.0 - 14, BLUETOOTH_TOGGLE.1);
+    let center = Center::start();
+    center.open_menu();
+    let on = center.screenshot().pixel(PLATE.0, PLATE.1);
+    assert!(center.shows(ROUND, LIT), "its round icon is not lit");
+    center.click(BLUETOOTH_TOGGLE);
+    wait_set(center.bluez(), "Powered", &false.to_variant());
+    center
+        .bluez()
+        .properties(ADAPTER)
+        .set("Powered", false.to_variant());
+    wait_until("the tile plain", || {
+        let off = center.screenshot().pixel(PLATE.0, PLATE.1);
+        !center.shows(ROUND, LIT) && on[2] > off[2] + 20
+    });
+}
+
+#[test]
+fn a_small_tile_is_one_circle_lit_whole_while_on() {
+    let center = Center::start();
+    center.open_menu();
+    // Toward the circle's edge, past where a round icon on a tile would end.
+    assert!(center.shows((DARK_STYLE.0 - 25, DARK_STYLE.1), LIT));
+    assert!(!center.shows((DARK_STYLE.0 - 40, DARK_STYLE.1), LIT));
+}
+
+#[test]
+fn the_screenshot_goes_to_the_start_with_no_battery() {
+    const AT_THE_START: (i32, i32) = (527, 74);
+    let center = Center::start();
+    center
+        .battery
+        .properties(BATTERY_PATH)
+        .set("IsPresent", false.to_variant());
+    let desktop = center.screenshot().pixel(480, 400);
+    center.open_menu();
+    center.click(AT_THE_START);
+    wait_until("the tool over the display", || {
+        let [red, ..] = center.screenshot().pixel(480, 400);
+        u32::from(red) < u32::from(desktop[0]) * 3 / 4
+    });
+}
+
+#[test]
+fn the_player_and_the_sliders_take_their_sizes_by_a_corner_badge() {
+    // At the far corner of the player, and of the volume's tile.
+    const PLAYER_BADGE: (i32, i32) = (701, 298);
+    const SOUND_BADGE: (i32, i32) = (917, 370);
+    let center = Center::start();
+    center.open_menu();
+    center.click_and_settle(EDIT);
+    center.click_and_settle(SOUND_BADGE);
+    wait_until("the sound across the card", || {
+        layout(&center).contains("('sound', 'wide')")
+    });
+    center.click_and_settle(PLAYER_BADGE);
+    wait_until("the player across the card", || {
+        layout(&center).contains("('media', 'wide')")
+    });
+    set_control_center(&center, "layout", "[('media', 'medium')]");
+    center.session.compositor().settle();
+    // One row tall, its cover round, with only the button that plays.
+    assert!(center.shows((538, 135), [255, 0, 0]), "the cover");
+    assert!(
+        !center.shows((518, 110), [255, 0, 0]),
+        "the cover is not round"
+    );
+}
+
+#[test]
+fn a_narrow_display_has_the_card_across_it() {
+    let center = Center::start_sized(400, 760, &[]);
+    center.click((370, 16));
+    wait_until("the card", || center.shows((22, MENU.1), MENU_COLOR));
+    center.session.compositor().settle();
+    let edges = center.card_edges();
+    assert!(edges.0 >= 12 && edges.1 < 388, "{edges:?}");
+}
+
+#[test]
+fn the_notifications_scroll_at_the_foot_of_the_display() {
+    let center = Center::start_sized(
+        960,
+        600,
+        &[("org/gnome/desktop/notifications", "show-banners", "false")],
+    );
+    let _sent: Vec<Notifier> = ["A", "B", "C", "D", "E", "F"]
+        .iter()
+        .map(|app| Notifier::send_from(&center.session, app, false))
+        .collect();
+    // Under the card's foot, the room left at the display's, where its
+    // shadow falls.
+    let under = (900, 592);
+    let desktop = center.screenshot().pixel(under.0, under.1);
+    center.open_menu();
+    assert!(center.shows((900, 575), MENU_COLOR), "the card short of it");
+    assert!(
+        close_to(center.screenshot().pixel(under.0, under.1), desktop, 32),
+        "the card past the foot of the display"
+    );
 }

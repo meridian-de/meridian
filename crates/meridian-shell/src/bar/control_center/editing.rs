@@ -1,7 +1,8 @@
 //! Laying the controls out, while the layout's schema is installed: the
-//! edit button turns it on and off. A control clicked meanwhile takes its
-//! next size, one dragged goes where the pointer takes it as the others
-//! move out of its way, and its badge takes it off. Under the controls,
+//! edit button turns it on and off. A control clicked meanwhile, or its
+//! corner's badge, gives it its next size; one dragged goes where the pointer
+//! takes it as the others move out of its way, and its other badge takes it
+//! off. Under the controls,
 //! Add Controls opens a page of those left out, and Reset, which a first
 //! click arms for a while, turning it red, puts the default layout back
 //! with a second. The two come in split from a seam between them, and go
@@ -19,7 +20,7 @@ use meridian_toolkit::{
 use super::{
     Event, Page,
     controls::Control,
-    parts::{SYMBOL, choice, circle, page},
+    parts::{SYMBOL, choice, flat_circle, page},
 };
 use crate::{
     bar::{Bars, Message},
@@ -82,7 +83,12 @@ impl Bars {
         } else {
             ("document-edit-symbolic", gettext("Edit Controls"))
         };
-        Some(circle(style, name, tooltip, Message::Center(Event::Edit)))
+        Some(flat_circle(
+            style,
+            name,
+            tooltip,
+            Message::Center(Event::Edit),
+        ))
     }
 
     pub(super) fn layout_shown(&self) -> Vec<(String, Size)> {
@@ -116,6 +122,9 @@ impl Bars {
         // it.
         if editable {
             layers.push(badge(style, id, center.editing.on).key("badge"));
+            if control.sizes.len() > 1 {
+                layers.push(size_badge(style, id, center.editing.on).key("size badge"));
+            }
         }
         let placed_id = id.to_owned();
         let laid_out = overlay(layers).on_placed(move |placed| {
@@ -414,19 +423,46 @@ impl super::Center {
 }
 
 fn badge(style: &Style, id: &str, shown: bool) -> View<Message> {
-    let badge =
-        overlay([symbol("list-remove-symbolic", SYMBOL).align(Align::Center, Align::Center)])
-            .least(BADGE, BADGE)
-            .radius(BADGE / 2.0)
-            .fill(Paint::Current(style.controls(style.glass).hover))
-            .inset(style)
-            .tooltip(gettext("Remove"))
-            .on_press(Message::Center(Event::TakeOff(id.to_owned())))
-            .sensitive(shown);
+    badged(
+        style,
+        "list-remove-symbolic",
+        gettext("Remove"),
+        Event::TakeOff(id.to_owned()),
+        shown,
+    )
+    .align(Align::Start, Align::Start)
+}
+
+fn size_badge(style: &Style, id: &str, shown: bool) -> View<Message> {
+    badged(
+        style,
+        "view-fullscreen-symbolic",
+        gettext("Change Size"),
+        Event::Step(id.to_owned()),
+        shown,
+    )
+    .align(Align::End, Align::End)
+}
+
+fn badged(
+    style: &Style,
+    name: &str,
+    tooltip: String,
+    pressed: Event,
+    shown: bool,
+) -> View<Message> {
+    let badge = overlay([symbol(name, SYMBOL).align(Align::Center, Align::Center)])
+        .least(BADGE, BADGE)
+        .radius(BADGE / 2.0)
+        .fill(Paint::Current(style.controls(style.glass).hover))
+        .inset(style)
+        .tooltip(tooltip)
+        .on_press(Message::Center(pressed))
+        .sensitive(shown);
     let badge = if shown {
         badge
     } else {
         badge.opacity(0.0).scale(BADGE_AWAY)
     };
-    badge.animate(BADGE_FADE).align(Align::Start, Align::Start)
+    badge.animate(BADGE_FADE)
 }

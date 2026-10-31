@@ -12,6 +12,7 @@ use meridian_toolkit::{
 
 use super::{
     Event, Page,
+    controls::{TILE, TILE_SYMBOL},
     parts::{SYMBOL, choice, page},
 };
 use crate::{
@@ -22,18 +23,14 @@ use crate::{
 pub(super) const STEP: f64 = 0.05;
 const LOUDER: f64 = 1.5;
 const KEY_HOLD_USEC: i64 = 1_000_000;
-const CARD_PADDING: Sides = Sides {
-    top: 10.0,
-    right: 14.0,
-    bottom: 8.0,
-    left: 14.0,
+const TILE_SIDES: Sides = Sides {
+    top: 6.0,
+    right: 10.0,
+    bottom: 6.0,
+    left: 10.0,
 };
-const CARD_RADIUS: f32 = 24.0;
-const CARD_SPACING: f32 = 2.0;
 const ROW_SPACING: f32 = 6.0;
-const TITLE_FONT: &str = "Adwaita Sans Bold 11";
 const SLIDER_ICON: f32 = 32.0;
-const DIM_ICON: f32 = 12.0;
 const DIM: f32 = 0.55;
 
 type Displays = Vec<(String, f64, bool)>;
@@ -160,15 +157,12 @@ impl Bars {
     }
 
     pub(super) fn display_view(&self, style: &Style) -> View<Message> {
-        let dim_and_bright = |slider: View<Message>| {
+        let bright = |slider: View<Message>| {
             row([
-                icon("display-brightness-symbolic", DIM_ICON)
+                icon("display-brightness-symbolic", TILE_SYMBOL)
                     .least(SLIDER_ICON, SLIDER_ICON)
                     .align(Align::Center, Align::Center),
                 slider,
-                icon("display-brightness-symbolic", SYMBOL)
-                    .least(SLIDER_ICON, SLIDER_ICON)
-                    .align(Align::Center, Align::Center),
             ])
             .spacing(ROW_SPACING)
         };
@@ -180,7 +174,7 @@ impl Bars {
                     .opacity(DIM)
                     .ellipsize()
                     .align(Align::Start, Align::Center),
-                dim_and_bright(self.slider(style, slider, value, 1.0)),
+                bright(self.slider(style, slider, value, 1.0)),
             ]
         };
         let mut rows = Vec::new();
@@ -195,12 +189,7 @@ impl Bars {
                 }));
             } else {
                 let value = self.slid(&Slider::Brightness, level);
-                rows.push(dim_and_bright(self.slider(
-                    style,
-                    Slider::Brightness,
-                    value,
-                    1.0,
-                )));
+                rows.push(bright(self.slider(style, Slider::Brightness, value, 1.0)));
             }
         }
         let peaks = self.peaks();
@@ -211,7 +200,7 @@ impl Bars {
                 *level,
             )
         }));
-        slider_card(style, &gettext("Display"), rows)
+        slider_tile(style, rows)
     }
 
     pub(super) fn display_title(&self, connector: &str) -> String {
@@ -223,7 +212,7 @@ impl Bars {
 
     pub(super) fn sound_view(&self, style: &Style) -> View<Message> {
         let Some((volume, silent)) = self.center.volume() else {
-            return slider_card(style, &gettext("Sound"), Vec::new());
+            return slider_tile(style, Vec::new());
         };
         let audio = self.center.services.audio.as_ref();
         let top = self.top_volume().max(volume);
@@ -245,7 +234,7 @@ impl Bars {
         if outputs.len() > 1 {
             volume_row.push(slider_button(
                 style,
-                "audio-speakers-symbolic",
+                "go-next-symbolic",
                 gettext("Sound Output"),
                 Event::Open(Page::Outputs),
             ));
@@ -279,14 +268,14 @@ impl Bars {
             if inputs.len() > 1 {
                 input_row.push(slider_button(
                     style,
-                    "audio-input-microphone-symbolic",
+                    "go-next-symbolic",
                     gettext("Sound Input"),
                     Event::Open(Page::Inputs),
                 ));
             }
             rows.push(row(input_row).spacing(ROW_SPACING));
         }
-        slider_card(style, &gettext("Sound"), rows)
+        slider_tile(style, rows)
     }
 
     pub(super) fn devices_page(&self, style: &Style, inputs: bool) -> View<Message> {
@@ -540,22 +529,23 @@ impl Bars {
     }
 }
 
-fn slider_card(style: &Style, title: &str, rows: Vec<View<Message>>) -> View<Message> {
-    let mut lines = vec![
-        label(title)
-            .font(TITLE_FONT)
-            .ellipsize()
-            .align(Align::Start, Align::Center),
-    ];
-    lines.extend(rows);
-    overlay([column(lines).spacing(CARD_SPACING).margin(CARD_PADDING)])
-        .radius(CARD_RADIUS)
-        .fill(Paint::Current(style.controls(style.glass).fill))
-        .inset(style)
+fn slider_tile(style: &Style, rows: Vec<View<Message>>) -> View<Message> {
+    overlay([column(rows)
+        .margin(TILE_SIDES)
+        .align(Align::Fill, Align::Center)])
+    .least(0.0, TILE)
+    .radius(TILE / 2.0)
+    .fill(Paint::Current(style.controls(style.glass).fill))
+    .inset(style)
 }
 
 fn slider_button(style: &Style, name: &str, tooltip: String, pressed: Event) -> View<Message> {
-    overlay([symbol(name, SYMBOL).align(Align::Center, Align::Center)])
+    let size = if name == "go-next-symbolic" {
+        SYMBOL
+    } else {
+        TILE_SYMBOL
+    };
+    overlay([symbol(name, size).align(Align::Center, Align::Center)])
         .least(SLIDER_ICON, SLIDER_ICON)
         .radius(SLIDER_ICON / 2.0)
         .item_control(style, true)

@@ -22,9 +22,6 @@ use crate::{
     notice::{self, PILL, Shown, pill},
 };
 
-/// The list: the most it grows to before it scrolls, and between its
-/// rows.
-const LIST_HEIGHT: f32 = 320.0;
 const ROW_SPACING: f32 = 8.0;
 const HEADING_FONT: &str = "Adwaita Sans Bold 11";
 const GLIDE: Spring = Spring::SWIFT;
@@ -95,7 +92,7 @@ impl Bars {
                     DragPhase::Ended | DragPhase::Refused => {
                         self.center.notices.dragged = None;
                         if drag.phase == DragPhase::Ended
-                            && notice::thrown(moved, super::CARD_WIDTH)
+                            && notice::thrown(moved, self.card_inside())
                         {
                             self.slide_aside(id, moved.signum());
                         }
@@ -118,6 +115,7 @@ impl Bars {
             return None;
         }
         let notices = &self.center.notices;
+        let width = self.card_inside();
         let row_heard: Rc<dyn Fn(notice::Heard) -> Message> = Rc::new(|row| heard(Heard::Row(row)));
         let mut rows = Vec::new();
         for (app, group) in groups.iter() {
@@ -134,7 +132,7 @@ impl Bars {
                     sideways: true,
                     ..Shown::default()
                 };
-                notice::view(style, notice, shown, super::CARD_WIDTH, &row_heard)
+                notice::view(style, notice, shown, width, &row_heard)
                     .key(notice.id)
                     .animate(GLIDE)
             }));
@@ -167,9 +165,11 @@ impl Bars {
         ])
         .spacing(ROW_SPACING);
         let list =
-            overlay([scroll(Axis::Down, column(rows).spacing(ROW_SPACING)).grows_to(LIST_HEIGHT)])
-                .radius(notice::RADIUS)
-                .clip();
+            overlay(
+                [scroll(Axis::Down, column(rows).spacing(ROW_SPACING)).grows_to(f32::INFINITY)],
+            )
+            .radius(notice::RADIUS)
+            .clip();
         Some(
             column([heading, list])
                 .spacing(ROW_SPACING)

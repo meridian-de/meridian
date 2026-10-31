@@ -309,6 +309,16 @@ pub struct Inset {
     pub rim: Color,
 }
 
+/// How a tile that is on looks: its fill at rest, under the pointer and
+/// pressed, and its rim.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TileOn {
+    pub fill: Color,
+    pub hover: Color,
+    pub pressed: Color,
+    pub rim: Color,
+}
+
 /// Meridian's look in one style and accent.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Style {
@@ -466,6 +476,32 @@ impl Style {
             Scheme::Light => WHITE,
             Scheme::Dark => [0.823, 0.823, 0.825, 1.0],
         }
+    }
+
+    /// How a tile that is on is tinted, in the accent as it reads alone: an
+    /// accent's own color can be as dark as the glass, which is tinted with
+    /// it too.
+    pub fn tile_on(&self) -> TileOn {
+        let (rest, rim) = match self.scheme {
+            Scheme::Light => (0.32, black(0.1)),
+            Scheme::Dark => (0.42, white(0.3)),
+        };
+        let shade = |more: f32| alpha(self.accent.color, rest + more);
+        TileOn {
+            fill: shade(0.0),
+            hover: shade(0.08),
+            pressed: shade(0.16),
+            rim,
+        }
+    }
+
+    /// The round icon of what is on, lit: its fill, and the color on it.
+    pub fn lit(&self) -> (Color, Color) {
+        let on = match self.scheme {
+            Scheme::Light => WHITE,
+            Scheme::Dark => rgb(0x1c1c20, 1.0),
+        };
+        (self.accent.color, on)
     }
 
     /// What selected text is drawn over.
