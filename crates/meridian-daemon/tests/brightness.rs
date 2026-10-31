@@ -168,20 +168,35 @@ impl Daemon {
             .start(self.system.address())
     }
 
-    fn set_main(&self, level: f64) {
+    fn call(&self, method: &str, parameters: &Variant) {
         self.connection
             .call_sync(
                 Some(NAME),
                 PATH,
                 INTERFACE,
-                "SetBrightness",
-                Some(&(level,).to_variant()),
+                method,
+                Some(parameters),
                 None,
                 DBusCallFlags::NONE,
                 -1,
                 gio::Cancellable::NONE,
             )
             .expect("the brightness set");
+    }
+
+    fn set_main(&self, level: f64) {
+        self.call("SetBrightness", &(level,).to_variant());
+    }
+
+    fn set_by_light(&self, level: f64, times_set_by_hand: u32) {
+        self.call(
+            "SetAutomaticBrightness",
+            &(level, times_set_by_hand).to_variant(),
+        );
+    }
+
+    fn set_by_hand(&self) -> (u32, f64) {
+        self.property("SetByHand").get().expect("a count")
     }
 
     fn told_during(&self, until: f64, act: impl FnOnce()) -> Vec<f64> {
@@ -287,6 +302,32 @@ fn a_level_that_rounds_to_the_same_value_is_told_as_asked_for() {
 fn a_level_logind_refuses_is_told_as_it_stays() {
     let daemon = Daemon::start();
     assert_eq!(daemon.told_during(0.4, || daemon.set_main(0.7)), [0.4]);
+}
+
+#[test]
+fn only_levels_not_by_the_light_count_as_set_by_hand() {
+    let daemon = Daemon::start();
+    let _logind = daemon.logind();
+    assert_eq!(daemon.set_by_hand().0, 0);
+    daemon.told_during(0.5, || daemon.set_by_light(0.5, 0));
+    assert_eq!(daemon.set_by_hand().0, 0);
+    daemon.told_during(0.7, || daemon.set_main(0.7));
+    assert_eq!(daemon.set_by_hand(), (1, 0.7));
+    daemon.told_during(0.6, || daemon.set_display("eDP-1", 0.6).map(drop).unwrap());
+    assert_eq!(daemon.set_by_hand(), (2, 0.6));
+}
+
+#[test]
+fn a_level_by_the_light_after_one_set_by_hand_it_did_not_know_of_is_dropped() {
+    let daemon = Daemon::start();
+    let _logind = daemon.logind();
+    daemon.told_during(0.7, || daemon.set_main(0.7));
+    let told = daemon.told_during(0.3, || {
+        daemon.set_by_light(0.2, 0);
+        daemon.set_by_light(0.3, 1);
+    });
+    assert_eq!(told, [0.3]);
+    assert_eq!(daemon.property("Brightness").get(), Some(0.3));
 }
 
 #[test]

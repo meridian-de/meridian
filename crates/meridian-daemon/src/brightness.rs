@@ -34,6 +34,10 @@ const INTROSPECTION: &str = r#"
 <node>
   <interface name="org.meridian.Brightness">
     <method name="SetBrightness"><arg name="brightness" type="d" direction="in"/></method>
+    <method name="SetAutomaticBrightness">
+      <arg name="brightness" type="d" direction="in"/>
+      <arg name="times_set_by_hand" type="u" direction="in"/>
+    </method>
     <method name="SetDisplayBrightness">
       <arg name="display" type="s" direction="in"/>
       <arg name="brightness" type="d" direction="in"/>
@@ -41,6 +45,7 @@ const INTROSPECTION: &str = r#"
     <property name="Available" type="b" access="read"/>
     <property name="Brightness" type="d" access="read"/>
     <property name="Displays" type="a(sdb)" access="read"/>
+    <property name="SetByHand" type="(ud)" access="read"/>
   </interface>
 </node>
 "#;
@@ -57,6 +62,7 @@ const ASK_AGAIN: Duration = Duration::from_mins(1);
 
 enum Call {
     Main(f64),
+    Automatic(f64, u32),
     Display(String, f64),
 }
 
@@ -69,6 +75,9 @@ impl DBusMethodCall for Call {
     ) -> Result<Self, glib::Error> {
         match method {
             "SetBrightness" => parameters.get().map(|(level,)| Self::Main(level)),
+            "SetAutomaticBrightness" => parameters
+                .get()
+                .map(|(level, times)| Self::Automatic(level, times)),
             "SetDisplayBrightness" => parameters
                 .get()
                 .map(|(display, level)| Self::Display(display, level)),
@@ -188,6 +197,10 @@ struct Shared {
     /// which that value rounds and is told as while the backlight stays
     /// there, so that a level is told back as it was asked for.
     set_to: Cell<Option<(u32, f64)>>,
+    setting: Cell<u32>,
+    /// How many times the main display's brightness was set otherwise than
+    /// by the light, and the level last set so.
+    set_by_hand: Cell<(u32, f64)>,
     watch: Cell<Option<SourceId>>,
     settings: Option<gio::Settings>,
     externals: RefCell<Vec<Rc<External>>>,
@@ -214,6 +227,8 @@ impl Brightness {
             backlight,
             value: Cell::new(value),
             set_to: Cell::default(),
+            setting: Cell::default(),
+            set_by_hand: Cell::default(),
             watch: Cell::default(),
             settings,
             externals: RefCell::default(),
@@ -234,13 +249,20 @@ impl Brightness {
                     return Ok(None);
                 };
                 let (target, level) = match &call {
+                    Call::Automatic(level, times) => {
+                        // Set by hand since it went out, it comes too late.
+                        if *times == shared.set_by_hand.get().0 {
+                            shared.set(Target::Main, *level, false);
+                        }
+                        return Ok(None);
+                    }
                     Call::Main(level) => (Target::Main, *level),
                     Call::Display(name, level) if matches!(name.as_str(), "" | "*" | "all") => {
                         (Target::All, *level)
                     }
                     Call::Display(name, level) => (Target::Named(name), *level),
                 };
-                if shared.set(target, level) {
+                if shared.set(target, level, true) {
                     return Ok(None);
                 }
                 let Call::Display(name, _) = &call else {
@@ -258,6 +280,7 @@ impl Brightness {
                 match name {
                     "Available" => (!shared.displays().is_empty()).to_variant(),
                     "Displays" => shared.displays().to_variant(),
+                    "SetByHand" => shared.set_by_hand.get().to_variant(),
                     _ => shared.main_level().to_variant(),
                 }
             })
@@ -400,12 +423,15 @@ impl Shared {
         self.displays().first().map_or(0.0, |(_, level, _)| *level)
     }
 
-    fn set(self: &Rc<Self>, target: Target<'_>, level: f64) -> bool {
+    fn set(self: &Rc<Self>, target: Target<'_>, level: f64, by_hand: bool) -> bool {
         let displays = self.displays();
         let names: Vec<&str> = displays.iter().map(|(name, _, _)| name.as_str()).collect();
         let Some((chosen, level)) = plan(&names, target, level, self.rules()) else {
             return false;
         };
+        if by_hand && names.first().is_some_and(|main| chosen.contains(main)) {
+            self.tell_set_by_hand(level);
+        }
         let externals = self.externals.borrow().clone();
         let built_in = self
             .backlight()
@@ -436,6 +462,7 @@ impl Shared {
             .round()
             .clamp(1.0, f64::from(backlight.max)) as u32;
         self.set_to.set(Some((value, level)));
+        self.setting.set(self.setting.get() + 1);
         let parameters = ("backlight", backlight.name.as_str(), value).to_variant();
         let shared = Rc::downgrade(self);
         glib::spawn_future_local(async move {
@@ -462,10 +489,11 @@ impl Shared {
             // Told even when the backlight did not move, as a level that
             // rounds to the same value or was refused: whoever set it, and
             // the displays set along with it, hear how it went.
-            if let Some(shared) = shared.upgrade()
-                && !shared.refresh()
-            {
-                shared.announce();
+            if let Some(shared) = shared.upgrade() {
+                shared.setting.set(shared.setting.get() - 1);
+                if !shared.refresh() {
+                    shared.announce();
+                }
             }
         });
     }
@@ -499,6 +527,14 @@ impl Shared {
         true
     }
 
+    fn tell_set_by_hand(&self, level: f64) {
+        let set = (self.set_by_hand.get().0.wrapping_add(1), level);
+        self.set_by_hand.set(set);
+        let changed = VariantDict::new(None);
+        changed.insert_value("SetByHand", &set.to_variant());
+        bus::announce(&self.connection, PATH, INTERFACE, changed.end());
+    }
+
     fn announce(&self) {
         let changed = VariantDict::new(None);
         changed.insert_value("Available", &(!self.displays().is_empty()).to_variant());
@@ -520,7 +556,7 @@ impl Shared {
                         shared.announce();
                     }
                     "same-brightness" if shared.rules().same => {
-                        shared.set(Target::All, shared.main_level());
+                        shared.set(Target::All, shared.main_level(), false);
                     }
                     _ => {}
                 }
@@ -691,7 +727,15 @@ fn watch(shared: &Rc<Shared>) -> Option<SourceId> {
             contents.clear();
             let _ = file.rewind().and_then(|()| file.read_to_end(&mut contents));
             if let Some(shared) = shared.upgrade() {
-                shared.refresh();
+                // With no level on its way, it was not set from here: the
+                // firmware's own keys, or another program.
+                let elsewhere = shared.setting.get() == 0;
+                if shared.refresh()
+                    && elsewhere
+                    && let Some(backlight) = shared.backlight()
+                {
+                    shared.tell_set_by_hand(shared.backlight_level(backlight));
+                }
             }
             ControlFlow::Continue
         },
