@@ -1527,6 +1527,86 @@ fn each_display_has_a_bar_of_its_own() {
     assert!(!opens(&second, 40), "nothing on the second display's left");
 }
 
+fn clock_beside_the_control_center() -> Panel {
+    Panel::start_with(&[
+        (
+            PANEL,
+            "layouts",
+            "{'': [('end', 'clock'), ('end', 'control-center')]}",
+        ),
+        ("org/gnome/desktop/interface", "enable-animations", "true"),
+        ("org/meridian/appearance", "animation-speed", "0.25"),
+    ])
+}
+
+fn widen_clock(panel: &Panel) {
+    let status = panel
+        .session
+        .command("gsettings")
+        .args([
+            "set",
+            "org.gnome.desktop.interface",
+            "clock-show-date",
+            "true",
+        ])
+        .status()
+        .expect("gsettings runs");
+    assert!(status.success());
+}
+
+#[test]
+fn the_end_of_the_bar_stays_as_what_is_before_it_grows() {
+    let panel = clock_beside_the_control_center();
+    let compositor = panel.session.compositor();
+    let width = compositor.outputs()[0].width;
+    let row = |image: &Image, from: i32, to: i32| -> Vec<[u8; 3]> {
+        (from..to).map(|x| image.pixel(x, 16)).collect()
+    };
+    wait_until("the bar to rest", || {
+        let image = panel.screenshot();
+        std::thread::sleep(Duration::from_millis(1500));
+        row(&image, 0, width) == row(&panel.screenshot(), 0, width)
+    });
+    let before = panel.screenshot();
+    let end = row(&before, width - 50, width);
+    // On its way past, the clock may show over them, but they stay.
+    let icon: Vec<usize> = (0..end.len()).filter(|&x| end[x][0] > 200).collect();
+    assert!(!icon.is_empty(), "no icon there");
+    widen_clock(&panel);
+    for _ in 0..30 {
+        let shown = row(&panel.screenshot(), width - 50, width);
+        assert!(
+            icon.iter().all(|&x| shown[x][0] > 200),
+            "it moved: {shown:?}"
+        );
+    }
+    wait_until("the clock wider", || {
+        row(&panel.screenshot(), 0, width - 50) != row(&before, 0, width - 50)
+    });
+}
+
+#[test]
+fn the_control_center_stays_as_what_is_before_it_on_the_bar_grows() {
+    let panel = clock_beside_the_control_center();
+    let compositor = panel.session.compositor();
+    let width = compositor.outputs()[0].width;
+    let under = width - 120;
+    compositor.click(width - 30, 16);
+    wait_until("the Control Center to open", || {
+        panel.card_top(under).is_some()
+    });
+    let along = panel.card_top(under).expect("a top") + 60;
+    let mut ends = panel.card_ends(along);
+    wait_until("the card to rest", || {
+        std::thread::sleep(Duration::from_millis(1500));
+        std::mem::replace(&mut ends, panel.card_ends(along)) == ends
+    });
+    widen_clock(&panel);
+    for _ in 0..30 {
+        assert_eq!(panel.card_ends(along), ends, "it moved");
+    }
+}
+
 #[test]
 fn the_calendar_hangs_under_the_clock_as_far_down_as_the_control_center() {
     let panel = Panel::start();

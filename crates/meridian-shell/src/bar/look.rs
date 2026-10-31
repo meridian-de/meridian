@@ -6,7 +6,7 @@
 use meridian_applets::{Lane, Placement};
 use meridian_toolkit::{
     Align, Anchor, BoxShadow, KeyboardInteractivity, Layer, LayerOptions, Output, Paint, Segment,
-    Sides, Surface, Trace, View,
+    Sides, Spring, Surface, Trace, View,
     canvas::{Color, Point},
     centred_row, empty, layer, overlay, path, row,
     style::{Style, Tier},
@@ -176,7 +176,10 @@ impl Bars {
                         Some(island) => island(lane),
                         None => lane,
                     };
-                    lane.align(across, Align::Center)
+                    // Its applets glide within it, so it glides too: one
+                    // growing moves the lane as far as it moves those after
+                    // it the other way, and they stay where they are.
+                    lane.animate(Spring::SWIFT).align(across, Align::Center)
                 })
             };
             overlay([
