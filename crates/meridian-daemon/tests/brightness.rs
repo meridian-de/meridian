@@ -7,15 +7,17 @@
 )]
 
 use std::{
+    cell::RefCell,
     fs,
     os::unix::fs::symlink,
     path::Path,
     process::{Child, Command, Stdio},
+    rc::Rc,
 };
 
-use gio::{DBusCallFlags, DBusConnection, prelude::*};
+use gio::{DBusCallFlags, DBusConnection, DBusSignalFlags, prelude::*};
 use glib::Variant;
-use meridian_testing::{Bus, wait_until};
+use meridian_testing::{Bus, Service, wait_until};
 use tempfile::TempDir;
 
 const DAEMON: &str = env!("CARGO_BIN_EXE_meridian-daemon");
@@ -23,6 +25,13 @@ const SCHEMAS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data");
 const NAME: &str = "org.meridian.Daemon";
 const PATH: &str = "/org/meridian/Brightness";
 const INTERFACE: &str = "org.meridian.Brightness";
+const LOGIND_XML: &str = r#"<node><interface name="org.freedesktop.login1.Session">
+  <method name="SetBrightness">
+    <arg type="s" direction="in"/>
+    <arg type="s" direction="in"/>
+    <arg type="u" direction="in"/>
+  </method>
+</interface></node>"#;
 
 struct Killed(Child);
 
@@ -36,6 +45,7 @@ impl Drop for Killed {
 struct Daemon {
     directory: TempDir,
     _bus: Bus,
+    system: Bus,
     address: String,
     connection: DBusConnection,
     _daemon: Killed,
@@ -72,13 +82,16 @@ impl Daemon {
         assert!(compiled.success());
         let bus = Bus::start(&root.join("bus"));
         let address = bus.address().to_owned();
+        let system = Bus::start(&root.join("system-bus"));
         let mut daemon = Self::command(root, &address, DAEMON);
+        daemon.env("DBUS_SYSTEM_BUS_ADDRESS", system.address());
         let daemon = Killed(daemon.spawn().expect("the daemon runs"));
         let connection = bus.connect();
         wait_until("the daemon on the bus", || bus.has_owner(&connection, NAME));
         Self {
             directory,
             _bus: bus,
+            system,
             address,
             connection,
             _daemon: daemon,
@@ -134,6 +147,89 @@ impl Daemon {
             .expect("a value")
     }
 
+    fn logind(&self) -> Service {
+        let actual = self
+            .directory
+            .path()
+            .join("sys/class/backlight/acpi_video0/actual_brightness");
+        Service::builder("org.freedesktop.login1")
+            .object(
+                "/org/freedesktop/login1/session/auto",
+                LOGIND_XML,
+                move |call| {
+                    let (_, _, value) = call
+                        .parameters
+                        .get::<(String, String, u32)>()
+                        .expect("a backlight's value");
+                    fs::write(&actual, format!("{value}\n")).unwrap();
+                    Ok(None)
+                },
+            )
+            .start(self.system.address())
+    }
+
+    fn set_main(&self, level: f64) {
+        self.connection
+            .call_sync(
+                Some(NAME),
+                PATH,
+                INTERFACE,
+                "SetBrightness",
+                Some(&(level,).to_variant()),
+                None,
+                DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .expect("the brightness set");
+    }
+
+    fn told_during(&self, until: f64, act: impl FnOnce()) -> Vec<f64> {
+        let context = glib::MainContext::new();
+        let _default = context.acquire().expect("the test's own context");
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let heard = Rc::clone(&told);
+        let _subscription = context
+            .with_thread_default(|| {
+                self.connection.subscribe_to_signal(
+                    Some(NAME),
+                    Some("org.freedesktop.DBus.Properties"),
+                    Some("PropertiesChanged"),
+                    Some(PATH),
+                    Some(INTERFACE),
+                    DBusSignalFlags::NONE,
+                    move |signal| {
+                        let changed =
+                            glib::VariantDict::new(Some(&signal.parameters.child_value(1)));
+                        if let Some(level) = changed.lookup::<f64>("Brightness").ok().flatten() {
+                            heard.borrow_mut().push(level);
+                        }
+                    },
+                )
+            })
+            .expect("the context made the default");
+        // That the subscription has reached the bus before anything is told.
+        self.connection
+            .call_sync(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "GetId",
+                None,
+                None,
+                DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .expect("the bus answers");
+        act();
+        wait_until("the level told", || {
+            while context.iteration(false) {}
+            told.borrow().last() == Some(&until)
+        });
+        told.take()
+    }
+
     fn displays(&self) -> Vec<(String, f64, bool)> {
         self.property("Displays").get().expect("displays")
     }
@@ -166,6 +262,31 @@ fn a_display_that_is_not_there_cannot_be_set() {
     let daemon = Daemon::start();
     let error = daemon.set_display("DP-9", 0.5).unwrap_err();
     assert!(error.message().contains("no display DP-9"), "{error}");
+}
+
+#[test]
+fn a_level_set_is_told_only_once_it_is_on_the_backlight() {
+    let daemon = Daemon::start();
+    let _logind = daemon.logind();
+    assert_eq!(daemon.told_during(0.7, || daemon.set_main(0.7)), [0.7]);
+    assert_eq!(daemon.property("Brightness").get(), Some(0.7));
+}
+
+#[test]
+fn a_level_that_rounds_to_the_same_value_is_told_as_asked_for() {
+    let daemon = Daemon::start();
+    let _logind = daemon.logind();
+    daemon.told_during(0.7, || daemon.set_main(0.7));
+    assert_eq!(
+        daemon.told_during(0.704, || daemon.set_main(0.704)),
+        [0.704]
+    );
+}
+
+#[test]
+fn a_level_logind_refuses_is_told_as_it_stays() {
+    let daemon = Daemon::start();
+    assert_eq!(daemon.told_during(0.4, || daemon.set_main(0.7)), [0.4]);
 }
 
 #[test]

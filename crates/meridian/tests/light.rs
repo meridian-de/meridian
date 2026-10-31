@@ -2,6 +2,8 @@
 //! session's own system bus and for meridian-daemon's brightness on its
 //! session bus tell it.
 
+use std::time::Duration;
+
 use glib::prelude::*;
 use meridian::control::Request;
 use meridian_testing::{Service, Session, wait_until};
@@ -70,12 +72,32 @@ fn daemon(session: &Session) -> Service {
                 if call.method == "SetBrightness"
                     && let Some((level,)) = call.parameters.get::<(f64,)>()
                 {
-                    properties.set("Brightness", level.to_variant());
+                    let before = properties.get("Brightness").expect("a brightness");
+                    properties.set("Brightness", before);
+                    let later = properties.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(10));
+                        later.set("Brightness", level.to_variant());
+                    });
                 }
                 Ok(None)
             },
         )
         .start(session.session_bus().address())
+}
+
+fn levels_asked(daemon: &Service) -> Vec<f64> {
+    daemon
+        .calls_to("SetBrightness")
+        .iter()
+        .map(|call| call.parameters.get::<(f64,)>().expect("a level").0)
+        .collect()
+}
+
+fn offset(session: &Session) -> f64 {
+    setting(session, "auto-brightness-offset")
+        .parse()
+        .expect("an offset")
 }
 
 fn brightness(daemon: &Service) -> f64 {
@@ -95,7 +117,7 @@ fn light(sensors: &Service, lux: f64) {
 fn settled(daemon: &Service) -> f64 {
     let mut last = f64::NAN;
     wait_until("the brightness to settle", || {
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::thread::sleep(Duration::from_millis(300));
         let now = brightness(daemon);
         let still = (now - last).abs() < 1e-9;
         last = now;
@@ -173,9 +195,44 @@ fn a_brightness_set_by_hand_moves_the_curve_and_stays() {
     });
     assert_eq!(setting(&session, "auto-brightness"), "true");
     assert!((settled(&daemon) - (level + 0.3)).abs() < 1e-9);
-    // Brighter light goes on from there.
+    // Light about the same leaves it there.
+    let set = calls(&daemon, "SetBrightness");
+    light(&sensors, 55.0);
+    session.compositor().settle();
+    assert!((settled(&daemon) - (level + 0.3)).abs() < 1e-9);
+    assert_eq!(calls(&daemon, "SetBrightness"), set);
+    // Brighter light goes on from there, and the same light comes back to it.
     light(&sensors, 5_000.0);
     wait_until("brighter still", || brightness(&daemon) > level + 0.35);
+    settled(&daemon);
+    light(&sensors, 50.0);
+    wait_until("the level set by hand again", || {
+        brightness(&daemon) < level + 0.32
+    });
+    assert!((settled(&daemon) - (level + 0.3)).abs() < 0.02);
+}
+
+#[test]
+fn its_own_levels_told_late_leave_the_offset_and_only_move_one_way() {
+    let session = session(true);
+    let daemon = daemon(&session);
+    let sensors = sensors(&session, true, 5.0);
+    wait_until("the light sensor claimed", || {
+        calls(&sensors, "ClaimLight") > 0
+    });
+    let dim = settled(&daemon);
+    let from = calls(&daemon, "SetBrightness");
+    light(&sensors, 20_000.0);
+    wait_until("a brighter display", || brightness(&daemon) > dim + 0.3);
+    settled(&daemon);
+    // Long enough for an offset to have been kept.
+    std::thread::sleep(Duration::from_millis(1200));
+    assert!(offset(&session).abs() < f64::EPSILON, "the offset moved");
+    let levels = levels_asked(&daemon).split_off(from);
+    assert!(
+        levels.windows(2).all(|pair| pair[0] <= pair[1]),
+        "the levels went back: {levels:?}"
+    );
 }
 
 #[test]

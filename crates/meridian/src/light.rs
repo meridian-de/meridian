@@ -81,6 +81,7 @@ struct Easing {
     stepped: Option<Instant>,
     following: bool,
     asked: Vec<f64>,
+    told: Option<f64>,
     offset: f64,
     lowest: f64,
 }
@@ -156,7 +157,12 @@ impl Easing {
         self.shown != Some(aim) || self.following || (settles_at - aim).abs() > HYSTERESIS
     }
 
-    fn told(&mut self, level: f64) -> Option<f64> {
+    fn told(&mut self, level: f64, now: Instant) -> Option<f64> {
+        let before = self.told.replace(level);
+        let old = before.is_none() && !self.asked.is_empty() && !self.asked.contains(&level);
+        if before == Some(level) || old {
+            return None;
+        }
         if let Some(at) = self
             .asked
             .iter()
@@ -168,8 +174,11 @@ impl Easing {
         let shown = lightness(level);
         self.shown = Some(shown);
         self.aim = Some(shown);
-        let (light, _) = self.light?;
-        self.offset = (shown - called_for(light)).clamp(-1.0, 1.0);
+        let (light, since) = self.light.as_mut()?;
+        *light = self.read;
+        *since = now;
+        self.following = false;
+        self.offset = (shown - called_for(self.read)).clamp(-1.0, 1.0);
         Some(self.offset)
     }
 }
@@ -493,9 +502,9 @@ impl State {
             Told::Light(Some(lux)) if self.light.claimed => self.light.easing.read(lux, now),
             Told::Light(_) => self.light.easing.lost(),
             Told::Brightness(level) => {
-                if self.light.claimed
-                    && let Some(offset) = self.light.easing.told(level)
-                {
+                if !self.light.claimed {
+                    self.light.easing.told = Some(level);
+                } else if let Some(offset) = self.light.easing.told(level, now) {
                     self.shell.desktop.auto_brightness.offset = offset;
                     self.keep_brightness_offset();
                 }
@@ -638,8 +647,8 @@ mod tests {
         let now = Instant::now();
         let mut easing = easing_at(100.0, now);
         let asked = easing.step(now).expect("a level");
-        assert_eq!(easing.told(asked), None, "its own level");
-        let offset = easing.told(0.9).expect("an offset");
+        assert_eq!(easing.told(asked, now), None, "its own level");
+        let offset = easing.told(0.9, now).expect("an offset");
         assert!(offset > 0.0);
         assert!(!easing.easing(), "it stays where it was set");
         // The same light again calls for where it was set.
@@ -647,6 +656,55 @@ mod tests {
         easing.read(100.0, now);
         let target = easing.target().expect("a target");
         assert!((level(target) - 0.9).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_level_told_again_is_not_one_set_by_hand() {
+        let now = Instant::now();
+        let mut easing = easing_at(100.0, now);
+        easing.told = Some(0.1);
+        let asked = easing.step(now).expect("a level");
+        assert_eq!(easing.told(0.1, now), None, "the old one, asked pending");
+        assert_eq!(easing.told(asked, now), None, "its own");
+        assert_eq!(easing.told(asked, now), None, "its own, nothing pending");
+        assert!(easing.offset.abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn a_level_told_again_near_the_next_asked_for_leaves_it_waiting() {
+        let now = Instant::now();
+        let mut easing = easing_at(100.0, now);
+        let asked = easing.step(now).expect("a level");
+        easing.told = Some(asked - 0.005);
+        assert_eq!(easing.told(asked - 0.005, now), None);
+        assert_eq!(easing.asked, [asked]);
+        assert_eq!(easing.told(asked, now), None);
+        assert!(easing.asked.is_empty());
+        assert!(easing.offset.abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn the_first_level_told_with_one_on_its_way_is_the_old_one() {
+        let now = Instant::now();
+        let mut easing = easing_at(100.0, now);
+        let asked = easing.step(now).expect("a level");
+        assert_eq!(easing.told(asked + 0.3, now), None);
+        assert_eq!(easing.told(asked, now), None);
+        assert!(easing.offset.abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn a_brightness_set_as_the_light_settles_stays_once_it_has() {
+        let now = Instant::now();
+        let mut easing = easing_at(10.0, now);
+        let asked = easing.step(now).expect("a level");
+        easing.told(asked, now);
+        easing.read(1000.0, now);
+        let moved = now + Duration::from_millis(300);
+        easing.step(moved);
+        easing.told(0.7, moved).expect("an offset");
+        assert!(!easing.easing(), "it stays where it was set");
+        assert_eq!(easing.step(moved + Duration::from_secs(30)), None);
     }
 
     #[test]

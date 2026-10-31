@@ -184,6 +184,10 @@ struct Shared {
     sysfs: PathBuf,
     backlight: Option<Backlight>,
     value: Cell<u32>,
+    /// The value the backlight was last set to and the level asked for,
+    /// which that value rounds and is told as while the backlight stays
+    /// there, so that a level is told back as it was asked for.
+    set_to: Cell<Option<(u32, f64)>>,
     watch: Cell<Option<SourceId>>,
     settings: Option<gio::Settings>,
     externals: RefCell<Vec<Rc<External>>>,
@@ -209,6 +213,7 @@ impl Brightness {
             sysfs,
             backlight,
             value: Cell::new(value),
+            set_to: Cell::default(),
             watch: Cell::default(),
             settings,
             externals: RefCell::default(),
@@ -323,7 +328,11 @@ impl Shared {
     }
 
     fn backlight_level(&self, backlight: &Backlight) -> f64 {
-        f64::from(self.value.get()) / f64::from(backlight.max)
+        let value = self.value.get();
+        match self.set_to.get() {
+            Some((set, level)) if set == value => level,
+            _ => f64::from(value) / f64::from(backlight.max),
+        }
     }
 
     fn displays(&self) -> Vec<(String, f64, bool)> {
@@ -401,16 +410,20 @@ impl Shared {
         let built_in = self
             .backlight()
             .map(|backlight| backlight.connector.as_str());
+        let mut told_later = false;
         for name in chosen {
             if let Some(external) = externals.iter().find(|external| external.connector == name) {
                 external.set(level);
             } else if built_in == Some(name) {
                 self.set_backlight(level);
+                told_later = true;
             } else if let Some(picture) = self.picture.borrow().as_ref() {
                 picture.set(name, level);
             }
         }
-        self.announce();
+        if !told_later {
+            self.announce();
+        }
         true
     }
 
@@ -422,6 +435,7 @@ impl Shared {
         let value = (level * f64::from(backlight.max))
             .round()
             .clamp(1.0, f64::from(backlight.max)) as u32;
+        self.set_to.set(Some((value, level)));
         let parameters = ("backlight", backlight.name.as_str(), value).to_variant();
         let shared = Rc::downgrade(self);
         glib::spawn_future_local(async move {
@@ -442,29 +456,30 @@ impl Shared {
                 }
                 Err(error) => Err(error),
             };
-            match reply {
-                Ok(_) => {
-                    if let Some(shared) = shared.upgrade() {
-                        shared.refresh();
-                    }
-                }
-                Err(error) => {
-                    tracing::warn!("logind did not set the brightness: {error}");
-                }
+            if let Err(error) = reply {
+                tracing::warn!("logind did not set the brightness: {error}");
+            }
+            // Told even when the backlight did not move, as a level that
+            // rounds to the same value or was refused: whoever set it, and
+            // the displays set along with it, hear how it went.
+            if let Some(shared) = shared.upgrade()
+                && !shared.refresh()
+            {
+                shared.announce();
             }
         });
     }
 
-    fn refresh(self: &Rc<Self>) {
+    fn refresh(self: &Rc<Self>) -> bool {
         let Some(value) = self
             .backlight
             .as_ref()
             .and_then(|backlight| number(&backlight.actual(&self.sysfs)))
         else {
-            return;
+            return false;
         };
         if self.value.replace(value) == value {
-            return;
+            return false;
         }
         if self.rules().same
             && let Some(backlight) = self.backlight()
@@ -481,6 +496,7 @@ impl Shared {
             }
         }
         self.announce();
+        true
     }
 
     fn announce(&self) {
