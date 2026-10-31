@@ -1710,6 +1710,51 @@ fn automatic_brightness_is_switched_on_where_there_is_a_light_sensor() {
     });
 }
 
+fn light_sensor_still_looking(center: &Center, found: bool) -> Service {
+    Service::builder(SENSORS)
+        .object_with_properties(
+            SENSORS_PATH,
+            SENSORS_XML,
+            &[
+                ("HasAmbientLight", false.to_variant()),
+                ("LightLevel", 0.0.to_variant()),
+            ],
+            move |call, properties| {
+                if call.method == "ClaimLight" && found {
+                    properties.set_quietly("HasAmbientLight", true.to_variant());
+                }
+                Ok(None)
+            },
+        )
+        .start(center.session.system_bus().address())
+}
+
+#[test]
+fn a_light_sensor_found_after_the_service_starts_is_heard_of() {
+    let center = Center::start();
+    center.open_menu();
+    let sensors = light_sensor_still_looking(&center, true);
+    wait_until("the tile, the slider under it", || {
+        center.shows(BESIDE_AUTO_BRIGHTNESS, MENU_COLOR)
+    });
+    wait_until("the sensor let go of again", || {
+        sensors.calls_to("ReleaseLight").len() == 1
+    });
+    assert_eq!(sensors.calls_to("ClaimLight").len(), 1);
+}
+
+#[test]
+fn without_a_light_sensor_the_claim_stays_for_one_to_come() {
+    let center = Center::start();
+    let sensors = light_sensor_still_looking(&center, false);
+    wait_until("the sensor claimed", || {
+        sensors.calls_to("ClaimLight").len() == 1
+    });
+    center.session.compositor().settle();
+    assert!(sensors.calls_to("ReleaseLight").is_empty());
+    assert_eq!(sensors.calls_to("ClaimLight").len(), 1, "asked once");
+}
+
 #[test]
 fn without_a_light_sensor_automatic_brightness_takes_no_room() {
     let center = Center::start();

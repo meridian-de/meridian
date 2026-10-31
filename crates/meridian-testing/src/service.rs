@@ -59,16 +59,19 @@ impl Properties {
             .map(|(_, value)| value.clone())
     }
 
+    /// Sets one, telling only those who read it again.
+    pub fn set_quietly(&self, name: &str, value: Variant) {
+        let mut values = self.values.lock().expect("the properties");
+        match values.iter_mut().find(|(kept, _)| kept == name) {
+            Some((_, kept)) => *kept = value,
+            None => values.push((name.to_owned(), value)),
+        }
+    }
+
     pub fn set(&self, name: &str, value: Variant) {
         let changed = glib::VariantDict::new(None);
         changed.insert_value(name, &value);
-        {
-            let mut values = self.values.lock().expect("the properties");
-            match values.iter_mut().find(|(kept, _)| kept == name) {
-                Some((_, kept)) => *kept = value,
-                None => values.push((name.to_owned(), value)),
-            }
-        }
+        self.set_quietly(name, value);
         self.connection
             .emit_signal(
                 None,

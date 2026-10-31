@@ -184,6 +184,7 @@ pub(super) struct Center {
     settings: Settings,
     followed: Vec<(gio::Settings, glib::SignalHandlerId)>,
     held: Option<(Slider, f64)>,
+    asking_for_light: bool,
     key_volume: KeyStep,
     key_brightness: KeyStep,
     osd: Rc<Osd>,
@@ -237,6 +238,7 @@ impl Center {
             settings,
             followed,
             held: None,
+            asking_for_light: false,
             key_volume: KeyStep::default(),
             key_brightness: KeyStep::default(),
             osd: Osd::new(display),
@@ -463,6 +465,52 @@ const PENDING_CHARGE: u32 = 5;
 const PENDING_DISCHARGE: u32 = 6;
 
 impl Bars {
+    fn ask_for_light_sensor(&mut self) {
+        let Some(sensors) = self.center.services.sensors.clone() else {
+            return;
+        };
+        if !bus::owned(Some(&sensors)) {
+            self.center.asking_for_light = false;
+            return;
+        }
+        let found = bus::flag(Some(&sensors), "HasAmbientLight");
+        if found != self.center.asking_for_light {
+            return;
+        }
+        self.center.asking_for_light = !found;
+        if found {
+            bus::call(&sensors, "ReleaseLight", None);
+            return;
+        }
+        let sender = self.sender.clone();
+        glib::spawn_future_local(async move {
+            if let Err(error) = sensors
+                .call_future("ClaimLight", None, gio::DBusCallFlags::NONE, -1)
+                .await
+            {
+                tracing::debug!("the light sensor was not claimed: {error}");
+                return;
+            }
+            let read = sensors
+                .connection()
+                .call_future(
+                    sensors.name().as_deref(),
+                    &sensors.object_path(),
+                    "org.freedesktop.DBus.Properties",
+                    "Get",
+                    Some(&(sensors.interface_name().as_str(), "HasAmbientLight").to_variant()),
+                    Some(glib::VariantTy::new("(v)").expect("the reply's type")),
+                    gio::DBusCallFlags::NONE,
+                    -1,
+                )
+                .await;
+            if let Some(has) = read.ok().and_then(|read| read.child_value(0).as_variant()) {
+                sensors.set_cached_property("HasAmbientLight", Some(&has));
+                sender.send(Message::Center(Event::Changed));
+            }
+        });
+    }
+
     fn charge(&self, written: bool) -> Option<(f64, Charge)> {
         let (percentage, state) = self.center.battery()?;
         let level = |key: &str, fallback: u32| {
@@ -495,9 +543,13 @@ impl Bars {
                     sender.send(Message::Center(Event::Changed));
                 });
                 *self.center.services.of(service) = Some(proxy);
+                self.ask_for_light_sensor();
                 self.center.place_auto_brightness();
             }
-            Event::Changed => self.center.place_auto_brightness(),
+            Event::Changed => {
+                self.ask_for_light_sensor();
+                self.center.place_auto_brightness();
+            }
             Event::ButtonPlaced(output, placed) => {
                 self.center.buttons.insert(output, placed);
             }
