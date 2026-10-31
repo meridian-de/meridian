@@ -43,6 +43,9 @@ const EASE_STEP: Duration = Duration::from_millis(50);
 /// that a slider dragged writes the settings once.
 const KEEP_AFTER: Duration = Duration::from_secs(1);
 const SAME_LEVEL: f64 = 0.01;
+/// How long a first reading of no light waits for a real one, as the sensors
+/// can tell 0 just after the claim and the light a moment later.
+const FIRST_DARK_WAIT: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Told {
@@ -76,6 +79,7 @@ fn called_for(light: f64) -> f64 {
 struct Easing {
     light: Option<(f64, Instant)>,
     read: f64,
+    first_dark: Option<Instant>,
     aim: Option<f64>,
     shown: Option<f64>,
     stepped: Option<Instant>,
@@ -96,8 +100,14 @@ impl Easing {
     }
 
     /// Takes the light read in lux; the first since the sensor was claimed
-    /// is shown at once.
+    /// is shown at once, though one of no light only after
+    /// [`FIRST_DARK_WAIT`] with nothing else read.
     fn read(&mut self, lux: f64, now: Instant) {
+        if self.light.is_none() && lux <= 0.0 {
+            self.first_dark.get_or_insert(now);
+            return;
+        }
+        self.first_dark = None;
         let read = (1.0 + lux.max(0.0)).log10();
         self.smooth(now);
         self.read = read;
@@ -111,6 +121,7 @@ impl Easing {
 
     fn lost(&mut self) {
         self.light = None;
+        self.first_dark = None;
         self.aim = None;
         self.stepped = None;
         self.following = false;
@@ -122,6 +133,17 @@ impl Easing {
     }
 
     fn step(&mut self, now: Instant) -> Option<f64> {
+        if self
+            .first_dark
+            .is_some_and(|since| now.saturating_duration_since(since) >= FIRST_DARK_WAIT)
+        {
+            self.first_dark = None;
+            self.light = Some((0.0, now));
+            self.read = 0.0;
+            self.aim = None;
+            self.stepped = None;
+            self.following = false;
+        }
         self.smooth(now);
         let target = self.target()?;
         let first = self.aim.is_none();
@@ -150,6 +172,9 @@ impl Easing {
     }
 
     fn easing(&self) -> bool {
+        if self.first_dark.is_some() {
+            return true;
+        }
         let Some(aim) = self.aim else {
             return false;
         };
@@ -708,10 +733,34 @@ mod tests {
     }
 
     #[test]
+    fn no_light_first_read_waits_for_a_real_reading() {
+        let now = Instant::now();
+        let mut easing = easing_at(0.0, now);
+        assert_eq!(easing.step(now), None);
+        assert!(easing.easing(), "still waiting");
+        easing.read(4.0, now + Duration::from_millis(400));
+        let level = easing
+            .step(now + Duration::from_millis(400))
+            .expect("a level");
+        assert!((lightness(level) - called_for(5.0f64.log10())).abs() < 1e-9);
+        assert_eq!(easing.step(now + FIRST_DARK_WAIT), None, "not darkness");
+    }
+
+    #[test]
+    fn no_light_is_believed_once_nothing_else_is_read() {
+        let now = Instant::now();
+        let mut easing = easing_at(0.0, now);
+        assert_eq!(easing.step(now + FIRST_DARK_WAIT / 2), None);
+        let level = easing.step(now + FIRST_DARK_WAIT).expect("a level");
+        assert!((lightness(level) - called_for(0.0)).abs() < 1e-9);
+        assert!(!easing.easing());
+    }
+
+    #[test]
     fn no_level_goes_below_the_lowest() {
         let now = Instant::now();
         let mut easing = easing_at(0.0, now);
         easing.lowest = 0.2;
-        assert_eq!(easing.step(now), Some(0.2));
+        assert_eq!(easing.step(now + FIRST_DARK_WAIT), Some(0.2));
     }
 }

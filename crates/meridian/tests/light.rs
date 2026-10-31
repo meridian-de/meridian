@@ -62,6 +62,33 @@ fn sensors_reading(session: &Session, found: bool, lux: Option<f64>) -> Service 
         .start(session.system_bus().address())
 }
 
+fn sensors_first_telling_none(session: &Session, lux: Option<f64>) -> Service {
+    Service::builder(SENSORS)
+        .object_with_properties(
+            SENSORS_PATH,
+            SENSORS_XML,
+            &[
+                ("HasAmbientLight", true.to_variant()),
+                ("LightLevelUnit", "lux".to_variant()),
+                ("LightLevel", 4.0.to_variant()),
+            ],
+            move |call, properties| {
+                if call.method == "ClaimLight" {
+                    properties.set("LightLevel", 0.0.to_variant());
+                    if let Some(lux) = lux {
+                        let later = properties.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(400));
+                            later.set("LightLevel", lux.to_variant());
+                        });
+                    }
+                }
+                Ok(None)
+            },
+        )
+        .start(session.system_bus().address())
+}
+
 fn daemon(session: &Session) -> Service {
     Service::builder(DAEMON)
         .object_with_properties(
@@ -233,6 +260,39 @@ fn its_own_levels_told_late_leave_the_offset_and_only_move_one_way() {
         levels.windows(2).all(|pair| pair[0] <= pair[1]),
         "the levels went back: {levels:?}"
     );
+}
+
+#[test]
+fn a_false_reading_of_no_light_is_not_followed() {
+    // The level 4 lux calls for, and 0 lux.
+    const AT_4_LUX: f64 = 0.0799;
+    let session = session(true);
+    let daemon = daemon(&session);
+    let sensors = sensors_first_telling_none(&session, Some(4.0));
+    wait_until("the light sensor claimed", || {
+        calls(&sensors, "ClaimLight") > 0
+    });
+    wait_until("the light followed", || calls(&daemon, "SetBrightness") > 0);
+    settled(&daemon);
+    let levels = levels_asked(&daemon);
+    assert!(
+        levels.iter().all(|level| (level - AT_4_LUX).abs() < 0.005),
+        "went by the 0 lux told first: {levels:?}"
+    );
+}
+
+#[test]
+fn a_dark_room_is_believed_in_a_moment() {
+    // The level 0 lux calls for.
+    const AT_0_LUX: f64 = 0.0299;
+    let session = session(true);
+    let daemon = daemon(&session);
+    let sensors = sensors_first_telling_none(&session, None);
+    wait_until("the light sensor claimed", || {
+        calls(&sensors, "ClaimLight") > 0
+    });
+    wait_until("the dark followed", || calls(&daemon, "SetBrightness") > 0);
+    assert!((settled(&daemon) - AT_0_LUX).abs() < 0.005);
 }
 
 #[test]
