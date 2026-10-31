@@ -176,11 +176,6 @@ const AGENT_MANAGER_XML: &str = r#"<node><interface name="org.bluez.AgentManager
   <method name="RequestDefaultAgent"><arg type="o" direction="in"/></method>
 </interface></node>"#;
 
-const HOSTNAME_PATH: &str = "/org/freedesktop/hostname1";
-const HOSTNAME_XML: &str = r#"<node><interface name="org.freedesktop.hostname1">
-  <property name="Chassis" type="s" access="read"/>
-</interface></node>"#;
-
 const PLAYER_NAME: &str = "org.mpris.MediaPlayer2.tester";
 const LOGIND_MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.login1.Manager">
   <method name="Suspend"><arg type="b" direction="in"/></method>
@@ -786,7 +781,6 @@ struct Center {
     bluez: Option<Service>,
     player: Option<Service>,
     logind: Service,
-    hostname: Option<Service>,
     _shell: Client,
 }
 
@@ -796,27 +790,19 @@ impl Center {
     }
 
     fn start_with(settings: &[(&str, &str, &str)]) -> Self {
-        Self::started(settings, &[], false, None, None, SIZE)
-    }
-
-    fn start_on(chassis: &str) -> Self {
-        Self::started(&[], &[], false, None, Some(chassis), SIZE)
-    }
-
-    fn start_sized(width: i32, height: i32, settings: &[(&str, &str, &str)]) -> Self {
-        Self::started(settings, &[], false, None, None, (width, height))
+        Self::started(settings, &[], false, None, SIZE)
     }
 
     fn start_without(missing: &[&str]) -> Self {
-        Self::started(&[], missing, false, None, None, SIZE)
+        Self::started(&[], missing, false, None, SIZE)
     }
 
     fn start_with_vpn() -> Self {
-        Self::started(&[], &[], true, None, None, SIZE)
+        Self::started(&[], &[], true, None, SIZE)
     }
 
     fn start_with_icons(icons: &[(&str, &str)]) -> Self {
-        Self::started(&[], &[], false, Some(icons), None, SIZE)
+        Self::started(&[], &[], false, Some(icons), SIZE)
     }
 
     fn started(
@@ -824,7 +810,6 @@ impl Center {
         missing: &[&str],
         vpn: bool,
         icons: Option<&[(&str, &str)]>,
-        chassis: Option<&str>,
         (width, height): (i32, i32),
     ) -> Self {
         let wanted = |name: &str| !missing.contains(&name);
@@ -901,15 +886,6 @@ impl Center {
             bluez: wanted("org.bluez").then(|| bluez(&session)),
             player: wanted(PLAYER_NAME).then(|| player(&session, &cover)),
             logind,
-            hostname: chassis.map(|chassis| {
-                Service::builder("org.freedesktop.hostname1")
-                    .properties(
-                        HOSTNAME_PATH,
-                        HOSTNAME_XML,
-                        &[("Chassis", chassis.to_variant())],
-                    )
-                    .start(session.system_bus().address())
-            }),
             _shell: session.client(session.command(SHELL)),
             session,
         };
@@ -4610,237 +4586,4 @@ fn a_drag_beside_a_banner_leaves_it() {
     compositor.settle();
     compositor.click(BANNER_CLICK.0, BANNER_CLICK.1);
     notifier.wait_heard("Invoked default");
-}
-
-const SHELF: (i32, i32) = (32, 200);
-const FIRST_SWITCH: (i32, i32) = (57, 134);
-/// The middle of the second of the dots under the switches, and its
-/// color while that page is shown.
-const SECOND_DOT: (i32, i32) = (287, 352);
-const DOT_SHOWN: [u8; 3] = [235, 235, 235];
-
-impl Center {
-    fn open_shelf(&self) {
-        self.click(STATUS);
-        wait_until("the shelf to open", || self.shows(SHELF, MENU_COLOR));
-        self.session.compositor().settle();
-    }
-}
-
-#[test]
-fn a_tablet_has_the_shelf() {
-    let center = Center::start_on("tablet");
-    center.open_shelf();
-}
-
-#[test]
-fn a_tablet_keeps_the_shelf_once_hostname1_has_quit() {
-    let mut center = Center::start_on("tablet");
-    center.open_shelf();
-    center.click((480, 650));
-    wait_until("the shelf closed", || !center.shows(SHELF, MENU_COLOR));
-    // Gone off the bus, as hostnamed is a while after it answers.
-    let hostname = center.hostname.take().expect("hostname1");
-    hostname
-        .connection()
-        .close_sync(gio::Cancellable::NONE)
-        .expect("hostname1 gone");
-    thread::sleep(Duration::from_millis(300));
-    center.open_shelf();
-}
-
-#[test]
-fn a_laptop_has_the_card() {
-    let center = Center::start_on("laptop");
-    center.open_menu();
-    assert!(!center.shows(SHELF, MENU_COLOR), "the shelf on a laptop");
-}
-
-#[test]
-fn the_shelf_turns_to_the_switches_past_eight() {
-    let center = Center::start_with(&[
-        ("org/meridian/control-center", "style", "'shelf'"),
-        (
-            "org/meridian/control-center",
-            "layout",
-            "[('dark-style', 'small'), ('do-not-disturb', 'small'), ('night-light', 'small'), \
-             ('keep-awake', 'small'), ('power-mode', 'small'), ('network', 'medium'), \
-             ('bluetooth', 'medium'), ('performance-overlay', 'small'), \
-             ('rotation-lock', 'small'), ('microphone', 'small'), ('animations', 'small')]",
-        ),
-    ]);
-    center
-        .session
-        .compositor()
-        .fake(meridian_testing::Fake::Touchscreen(true));
-    center.open_shelf();
-    assert!(
-        !center.shows(SECOND_DOT, DOT_SHOWN),
-        "the second page shown at first"
-    );
-    // A finger across the switches, starting on one.
-    center
-        .session
-        .compositor()
-        .touch_drag(&[((480, 260), (80, 260))], false);
-    wait_until("the second page", || center.shows(SECOND_DOT, DOT_SHOWN));
-    // The shelf keeps the page it turned to while it is open; what is
-    // first there depends on which services were read in time, none of
-    // them changing the shelf's colors.
-    center.click_and_settle(FIRST_SWITCH);
-    assert!(
-        center.shows(SECOND_DOT, DOT_SHOWN),
-        "back on the first page after a switch"
-    );
-}
-
-const SHELF_BRIGHTNESS_Y: i32 = 194;
-const SHELF_VOLUME_Y: i32 = 238;
-const SHELF_SLIDERS: std::ops::Range<i32> = 590..880;
-
-fn knob_x(image: &meridian_testing::Image, y: i32) -> Option<i32> {
-    let white: Vec<i32> = SHELF_SLIDERS
-        .filter(|&x| close_to(image.pixel(x, y), [0xFF, 0xFF, 0xFF], 8))
-        .collect();
-    Some((white.first()? + white.last()?) / 2)
-}
-
-#[test]
-fn the_shelf_s_sliders_line_up_whether_or_not_they_have_a_chooser() {
-    let center = Center::start_with(&[("org/meridian/control-center", "style", "'shelf'")]);
-    center.open_shelf();
-    // Both at a half, the volume with two outputs to choose from.
-    let image = center.screenshot();
-    let bright = knob_x(&image, SHELF_BRIGHTNESS_Y).expect("the brightness slider's knob");
-    let volume = knob_x(&image, SHELF_VOLUME_Y).expect("the volume slider's knob");
-    assert!(
-        (bright - volume).abs() <= 1,
-        "knobs at {bright} and {volume}"
-    );
-}
-
-const FIRST_LINE: (i32, i32) = (250, 438);
-const DISMISS_FIRST_LINE: (i32, i32) = (453, 438);
-const FIFTH_LINE: (i32, i32) = (250, 583);
-const CLEAR_FIRST_BOX: (i32, i32) = (453, 404);
-const MORE_LINE: (i32, i32) = (100, 547);
-
-fn quiet_shelf() -> Center {
-    Center::start_with(&[
-        ("org/meridian/control-center", "style", "'shelf'"),
-        ("org/gnome/desktop/notifications", "show-banners", "false"),
-    ])
-}
-
-fn hears_nothing(notifier: &Notifier) -> bool {
-    thread::sleep(Duration::from_millis(400));
-    notifier.heard.lock().expect("what it heard").is_empty()
-}
-
-#[test]
-fn a_line_on_the_shelf_opens_and_then_does_what_it_offers() {
-    let center = quiet_shelf();
-    let notifier = Notifier::send(&center.session, false);
-    center.open_shelf();
-    center.click_and_settle(FIRST_LINE);
-    assert!(hears_nothing(&notifier), "pressed as it opened");
-    center.click(FIRST_LINE);
-    notifier.wait_heard("Invoked default");
-}
-
-#[test]
-fn a_line_thrown_aside_on_the_shelf_is_dismissed() {
-    let center = quiet_shelf();
-    let notifier = Notifier::send(&center.session, false);
-    center.open_shelf();
-    let compositor = center.session.compositor();
-    compositor.drag(FIRST_LINE, (FIRST_LINE.0 + 250, FIRST_LINE.1));
-    notifier.wait_heard(DISMISSED);
-}
-
-#[test]
-fn a_line_on_the_shelf_dismissed_under_the_pointer_is() {
-    let center = quiet_shelf();
-    let notifier = Notifier::send(&center.session, false);
-    center.open_shelf();
-    let compositor = center.session.compositor();
-    compositor.move_pointer(FIRST_LINE.0, FIRST_LINE.1);
-    compositor.settle();
-    center.click(DISMISS_FIRST_LINE);
-    notifier.wait_heard(DISMISSED);
-}
-
-#[test]
-fn an_app_s_box_on_the_shelf_clears_only_its_own() {
-    let center = quiet_shelf();
-    let mail = Notifier::send_from(&center.session, "Mail", false);
-    let chat = Notifier::send_from(&center.session, "Chat", false);
-    center.open_shelf();
-    center.click(CLEAR_FIRST_BOX);
-    chat.wait_heard(DISMISSED);
-    assert!(hears_nothing(&mail), "another app's dismissed");
-    // The other app's box takes its place.
-    center.session.compositor().settle();
-    center.click(CLEAR_FIRST_BOX);
-    mail.wait_heard(DISMISSED);
-}
-
-#[test]
-fn an_app_s_older_notifications_show_on_the_shelf_once_asked() {
-    let center = quiet_shelf();
-    let chats: Vec<Notifier> = ["One", "Two", "Three", "Four", "Five"]
-        .iter()
-        .map(|body| Notifier::send_saying(&center.session, "Chat", body, false))
-        .collect();
-    center.open_shelf();
-    center.click_and_settle(MORE_LINE);
-    center.click_and_settle(FIFTH_LINE);
-    center.click(FIFTH_LINE);
-    chats[0].wait_heard("Invoked default");
-}
-
-#[test]
-fn a_narrow_display_has_the_shelf_across_it_stacked() {
-    let center = Center::start_sized(
-        600,
-        900,
-        &[("org/meridian/control-center", "style", "'shelf'")],
-    );
-    center.click((570, 16));
-    wait_until("the shelf to open", || center.shows(SHELF, MENU_COLOR));
-    center.session.compositor().settle();
-    let image = center.screenshot();
-    // The player's red cover, under the switches at the shelf's start.
-    let cover = (0..600)
-        .flat_map(|x| (0..900).map(move |y| (x, y)))
-        .find(|&(x, y)| close_to(image.pixel(x, y), [255, 0, 0], 8))
-        .expect("the cover");
-    assert!(cover.0 < 100 && cover.1 > 300, "the cover at {cover:?}");
-}
-
-#[test]
-fn the_shelf_s_notifications_scroll_at_the_foot_of_the_display() {
-    let center = Center::start_sized(
-        960,
-        600,
-        &[
-            ("org/meridian/control-center", "style", "'shelf'"),
-            ("org/gnome/desktop/notifications", "show-banners", "false"),
-        ],
-    );
-    let _sent: Vec<Notifier> = ["A", "B", "C", "D", "E", "F"]
-        .iter()
-        .flat_map(|app| {
-            ["1", "2"].map(|body| Notifier::send_saying(&center.session, app, body, false))
-        })
-        .collect();
-    // Under the shelf's foot, the room left at the display's, where its
-    // shadow falls.
-    let under = (100, 592);
-    let desktop = center.screenshot().pixel(under.0, under.1);
-    center.open_shelf();
-    assert!(
-        close_to(center.screenshot().pixel(under.0, under.1), desktop, 32),
-        "the shelf past the foot of the display"
-    );
 }

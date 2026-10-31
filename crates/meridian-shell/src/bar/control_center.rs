@@ -16,7 +16,6 @@ mod media;
 mod network;
 mod notices;
 mod parts;
-mod shelf;
 mod sound;
 
 use std::{collections::HashMap, rc::Rc};
@@ -68,8 +67,6 @@ const BATTERY_PADDING: Sides = Sides {
     left: 12.0,
 };
 const BATTERY_FONT: &str = "Adwaita Sans Bold 11";
-/// The day at the start of the shelf's top.
-const DAY_FONT: &str = "Adwaita Sans Bold 11.5";
 const INDICATOR_SPACING: f32 = 8.0;
 const BATTERY_SPACING: f32 = 4.0;
 const SIDES: f32 = 12.0;
@@ -138,8 +135,6 @@ pub(super) enum Event {
     HdrLost,
     Custom(custom::Heard),
     Notices(notices::Heard),
-    Chassis(String),
-    ShelfTurned(usize),
 }
 
 struct Settings {
@@ -194,8 +189,6 @@ pub(super) struct Center {
     hdr: Option<hdr::Hdr>,
     custom: custom::Custom,
     notices: notices::Notices,
-    chassis: Option<String>,
-    shelf_page: usize,
 }
 
 impl Center {
@@ -248,8 +241,6 @@ impl Center {
             hdr: hdr::Hdr::new(sender),
             custom: custom::Custom::new(sender),
             notices: notices::Notices::default(),
-            chassis: None,
-            shelf_page: 0,
         }
     }
 
@@ -258,23 +249,7 @@ impl Center {
         self.leaving = None;
         self.faded = None;
         self.held = None;
-        self.shelf_page = 0;
-        self.notices.fold();
         self.editing.end();
-    }
-
-    fn shelf(&self) -> bool {
-        let style = self
-            .settings
-            .layout
-            .as_ref()
-            .filter(|layout| layout.has_key("style"))
-            .map(|layout| layout.string("style"));
-        match style.as_deref() {
-            Some("shelf") => true,
-            Some("card") => false,
-            _ => matches!(self.chassis.as_deref(), Some("tablet" | "convertible")),
-        }
     }
 
     fn light_sensor(&self) -> bool {
@@ -418,36 +393,7 @@ fn connect(sender: &Sender<Message>) -> Vec<glib::JoinHandle<()>> {
                 }
             })
         })
-        .chain([ask_chassis(sender)])
         .collect()
-}
-
-fn ask_chassis(sender: &Sender<Message>) -> glib::JoinHandle<()> {
-    let sender = sender.clone();
-    glib::spawn_future_local(async move {
-        let Ok(bus) = gio::bus_get_future(gio::BusType::System).await else {
-            return;
-        };
-        let asked = bus
-            .call_future(
-                Some("org.freedesktop.hostname1"),
-                "/org/freedesktop/hostname1",
-                "org.freedesktop.DBus.Properties",
-                "Get",
-                Some(&("org.freedesktop.hostname1", "Chassis").to_variant()),
-                Some(glib::VariantTy::new("(v)").expect("a reply's type")),
-                gio::DBusCallFlags::NONE,
-                -1,
-            )
-            .await;
-        if let Some(chassis) = asked
-            .ok()
-            .and_then(|reply| reply.get::<(glib::Variant,)>())
-            .and_then(|(chassis,)| chassis.get::<String>())
-        {
-            sender.send(Message::Center(Event::Chassis(chassis)));
-        }
-    })
 }
 
 fn percent(level: f64) -> String {
@@ -611,8 +557,6 @@ impl Bars {
             Event::HdrLost => self.center.hdr = None,
             Event::Custom(heard) => self.custom_heard(heard),
             Event::Notices(heard) => self.notices_heard(heard),
-            Event::Chassis(chassis) => self.center.chassis = Some(chassis),
-            Event::ShelfTurned(page) => self.center.shelf_page = page,
         }
     }
 
@@ -701,13 +645,8 @@ impl Bars {
         if self.open.as_ref() != Some(spot) {
             return button;
         }
-        let frame = if self.center.shelf() {
-            self.shelf_frame(style, &spot.output)
-        } else {
-            self.center_frame(style, &spot.output)
-        };
         button
-            .popover(Side::Bottom, frame)
+            .popover(Side::Bottom, self.center_frame(style, &spot.output))
             .popover_offset(0.0, MENU_GAP - CARD_MARGIN.top)
             .on_popover_dismissed(Message::MenuClosed)
     }
@@ -732,12 +671,10 @@ impl Bars {
             .map_or(0.0, |button| button.y + button.height)
             + MENU_GAP
             - CARD_MARGIN.top;
-        let inside = overlay([self
-            .pages_view(style, false)
-            .margin(Sides::all(CARD_PADDING))])
-        .radius(CARD_RADIUS)
-        .clip()
-        .animate(GLIDE);
+        let inside = overlay([self.pages_view(style).margin(Sides::all(CARD_PADDING))])
+            .radius(CARD_RADIUS)
+            .clip()
+            .animate(GLIDE);
         // As wide as it is whatever is on it, which is cut short.
         let width = CARD_WIDTH + 2.0 * CARD_PADDING;
         let card = overlay([inside])
@@ -760,13 +697,9 @@ impl Bars {
             })
     }
 
-    fn pages_view(&self, style: &Style, on_shelf: bool) -> View<Message> {
+    fn pages_view(&self, style: &Style) -> View<Message> {
         let center = &self.center;
-        let keyed = |page: Page| {
-            self.page_view(style, page, on_shelf)
-                .key(page)
-                .animate(TURN)
-        };
+        let keyed = |page: Page| self.page_view(style, page).key(page).animate(TURN);
         let shown = match center.leaving {
             Some(leaving) => vec![
                 keyed(center.page).opacity(0.0),
@@ -777,11 +710,10 @@ impl Bars {
         overlay(shown)
     }
 
-    fn page_view(&self, style: &Style, shown: Page, on_shelf: bool) -> View<Message> {
+    fn page_view(&self, style: &Style, shown: Page) -> View<Message> {
         match shown {
-            Page::Card if on_shelf => self.shelf_switches(style),
             Page::Card => {
-                let mut parts = vec![self.top_row(style, false)];
+                let mut parts = vec![self.top_row(style)];
                 parts.extend(self.controls_view(style));
                 parts.extend(self.notices_view(style));
                 column(parts).spacing(SPACING)
@@ -818,30 +750,13 @@ impl Bars {
         }
     }
 
-    fn top_row(&self, style: &Style, on_shelf: bool) -> View<Message> {
-        let screenshot = || {
-            circle(
-                style,
-                "camera-photo-symbolic",
-                gettext("Take a Screenshot"),
-                Message::Center(Event::Screenshot),
-            )
-        };
-        let mut top = Vec::new();
-        if on_shelf {
-            let day = glib::DateTime::now_local()
-                .and_then(|now| now.format(&gettext("%A %-d %B")))
-                .map(String::from)
-                .unwrap_or_default();
-            top.push(
-                label(day)
-                    .font(DAY_FONT)
-                    .ellipsize()
-                    .align(Align::Start, Align::Center),
-            );
-        } else {
-            top.push(screenshot());
-        }
+    fn top_row(&self, style: &Style) -> View<Message> {
+        let mut top = vec![circle(
+            style,
+            "camera-photo-symbolic",
+            gettext("Take a Screenshot"),
+            Message::Center(Event::Screenshot),
+        )];
         if let Some((level, charge)) = self.charge(false) {
             top.push(
                 pill(
@@ -863,11 +778,7 @@ impl Bars {
             );
         }
         top.push(empty().expand(true, false));
-        if on_shelf {
-            top.push(screenshot());
-        } else {
-            top.extend(self.edit_button(style));
-        }
+        top.extend(self.edit_button(style));
         top.push(circle(
             style,
             "emblem-system-symbolic",

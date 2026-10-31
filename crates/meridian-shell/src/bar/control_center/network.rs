@@ -19,12 +19,13 @@ use meridian_toolkit::{Align, Sender, Timer, View, style::Style, switch, symbol}
 
 use super::{
     Event, Page,
-    controls::{Shape, Switchable, switch_tile},
+    controls::{Switchable, switch_tile},
     parts::{choice, heading, page},
 };
 use crate::{
     apps,
     bar::{Bars, Message, applets::ICON},
+    control_center::layout::Size,
     question::{Answer, Question, Typed},
 };
 
@@ -648,7 +649,7 @@ impl Bars {
         }
     }
 
-    pub(super) fn network_view(&self, style: &Style, shape: Shape) -> View<Message> {
+    pub(super) fn network_view(&self, style: &Style, size: Size) -> View<Message> {
         let network = &self.center.network;
         let snapshot = &network.snapshot;
         let link_shown = link_shown(snapshot);
@@ -684,7 +685,7 @@ impl Bars {
                 on: network.on(),
                 waiting: link_shown.map_or(snapshot.wifi_coming_up, Link::coming_up),
             },
-            shape,
+            size,
             heard(Heard::Switch),
             heard(Heard::Open),
         )

@@ -717,20 +717,7 @@ impl Notifications {
 
     /// Closes every notification at once, the list going as one.
     pub fn clear(self: &Rc<Self>) {
-        self.clear_where(|_| true);
-    }
-
-    /// Closes the notifications of `app` the list shows at once.
-    pub fn clear_app(self: &Rc<Self>, app: &str) {
-        self.clear_where(|notification| notification.app == app && !notification.transient);
-    }
-
-    fn clear_where(self: &Rc<Self>, cleared: impl Fn(&Notification) -> bool) {
-        let (gone, kept): (Vec<Notification>, Vec<Notification>) =
-            std::mem::take(&mut *self.notifications_mut())
-                .into_iter()
-                .partition(|notification| cleared(notification));
-        *self.notifications_mut() = kept;
+        let gone = std::mem::take(&mut *self.notifications_mut());
         let ids: Vec<u32> = gone
             .iter()
             .map(|notification| {

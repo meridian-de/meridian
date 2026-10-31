@@ -10,8 +10,7 @@ use std::borrow::Cow;
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
-    Align, Axis, Paint, Sides, View, column, empty, grid, label, overlay, pages, row, style::Style,
-    symbol,
+    Align, Paint, Sides, View, column, empty, grid, label, overlay, row, style::Style, symbol,
 };
 
 use super::{Event, custom::Made, parts::SYMBOL};
@@ -62,22 +61,6 @@ const OPENER_SIDES: Sides = Sides {
 const TITLE_FONT: &str = "Adwaita Sans Bold 11";
 const SUBTITLE_FONT: &str = "Adwaita Sans 9.17";
 const SUBTITLE_OPACITY: f32 = 0.7;
-pub(super) const SWITCH: f32 = 104.0;
-const SWITCH_RADIUS: f32 = 22.0;
-const SWITCH_PADDING: Sides = Sides {
-    top: 12.0,
-    right: 12.0,
-    bottom: 11.0,
-    left: 12.0,
-};
-const SWITCH_ICON: f32 = 32.0;
-const SWITCH_ICON_RADIUS: f32 = 11.0;
-const SWITCH_TITLE_LINES: usize = 2;
-const SWITCH_TITLE_FONT: &str = "Adwaita Sans Bold 10";
-const SWITCH_SPACING: f32 = 6.0;
-const SHELF_PAGE: usize = 8;
-const SHELF_ACROSS: usize = 4;
-const SHELF_SPACING: f32 = 10.0;
 
 const PROFILES: &[(&str, &str, &str)] = &[
     (
@@ -276,12 +259,6 @@ pub(super) const CONTROLS: &[Control] = &[
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Shape {
-    Card(Size),
-    Shelf,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Switched {
     Displays(&'static str),
     Appearance(&'static str),
@@ -390,11 +367,8 @@ impl Bars {
             .iter()
             .zip(layout::pack(&sizes))
             .map(|(&(control, size), cell)| {
-                let mut view = self.laid_out(
-                    style,
-                    control,
-                    self.control_view(style, control, Shape::Card(size)),
-                );
+                let mut view =
+                    self.laid_out(style, control, self.control_view(style, control, size));
                 if let Some(page) = self
                     .settings_page(control)
                     .filter(|_| !self.center.editing.on)
@@ -436,46 +410,6 @@ impl Bars {
         Some(column(parts))
     }
 
-    pub(super) fn shelf_switches(&self, style: &Style) -> View<Message> {
-        let shown: Vec<&Control> = self
-            .shown_in(&self.layout_shown())
-            .into_iter()
-            .map(|(control, _)| control)
-            .filter(|control| !matches!(control.id.as_ref(), "media" | "display" | "sound"))
-            .collect();
-        let count = shown.len().div_ceil(SHELF_PAGE).max(1);
-        let page = self.center.shelf_page.min(count - 1);
-        let turned = shown.chunks(SHELF_PAGE).map(|switches| {
-            let mut cells: Vec<View<Message>> = switches
-                .iter()
-                .enumerate()
-                .map(|(at, control)| {
-                    let mut view = self.control_view(style, control, Shape::Shelf);
-                    if let Some(page) = self.settings_page(control) {
-                        view = view
-                            .on_long_press(Message::Center(Event::Held(page)))
-                            .on_secondary_press(move |_, _| Message::Center(Event::Held(page)));
-                    }
-                    view.cell(at % SHELF_ACROSS, at / SHELF_ACROSS, 1, 1)
-                        .key(control.id.as_ref())
-                })
-                .collect();
-            cells.extend((0..SHELF_ACROSS).map(|column| empty().cell(column, 0, 1, 1)));
-            grid(cells)
-                .grid_spacing(SHELF_SPACING, SHELF_SPACING)
-                .grid_homogeneous(true, false)
-        });
-        let mut parts = vec![
-            pages(Axis::Across, turned)
-                .showing(page)
-                .on_turned(|page| Message::Center(Event::ShelfTurned(page))),
-        ];
-        if count > 1 {
-            parts.push(crate::app_grid::dots(count, page));
-        }
-        column(parts).spacing(SHELF_SPACING)
-    }
-
     fn settings_page(&self, control: &Control) -> Option<&'static str> {
         match control.id.as_ref() {
             "network" => Some(self.center.network.settings_page()),
@@ -487,13 +421,13 @@ impl Bars {
         &self,
         style: &Style,
         control: &Control,
-        shape: Shape,
+        size: Size,
     ) -> View<Message> {
         let id = control.id.as_ref();
         match id {
-            "media" => self.media_view(style, shape == Shape::Card(Size::Wide)),
-            "network" => self.network_view(style, shape),
-            "bluetooth" => self.bluetooth_view(style, shape),
+            "media" => self.media_view(style, size == Size::Wide),
+            "network" => self.network_view(style, size),
+            "bluetooth" => self.bluetooth_view(style, size),
             "display" => self.display_view(style),
             "sound" => self.sound_view(style),
             "power-mode" => {
@@ -506,13 +440,10 @@ impl Bars {
                         |&(_, mode, icon)| (gettext(mode), icon),
                     );
                 let tooltip = gettext_f("Power Mode: {mode}", &[("mode", &mode)]);
-                // The card's small and medium tiles leave the mode to the
-                // tooltip; a switch on the shelf has a line for it.
-                let subtitle = (shape == Shape::Shelf).then_some(mode.as_str());
                 plain_tile(
                     style,
-                    (icon, &control.title(), subtitle),
-                    shape,
+                    (icon, &control.title(), None),
+                    size,
                     active != "balanced",
                     id,
                 )
@@ -523,7 +454,7 @@ impl Bars {
                 plain_tile(
                     style,
                     (&control.icon, &control.title(), Some(&told.line)),
-                    shape,
+                    size,
                     told.on,
                     id,
                 )
@@ -531,7 +462,7 @@ impl Bars {
             _ => plain_tile(
                 style,
                 (&control.icon, &control.title(), None),
-                shape,
+                size,
                 self.control_on(id).unwrap_or(false),
                 id,
             ),
@@ -621,23 +552,11 @@ impl super::Center {
 fn plain_tile(
     style: &Style,
     (icon, title, subtitle): (&str, &str, Option<&str>),
-    shape: Shape,
+    size: Size,
     on: bool,
     id: &str,
 ) -> View<Message> {
     let pressed = Message::Center(Event::Pressed(id.to_owned()));
-    let size = match shape {
-        Shape::Card(size) => size,
-        Shape::Shelf => {
-            let state = subtitle.map_or_else(
-                || if on { gettext("On") } else { gettext("Off") },
-                str::to_owned,
-            );
-            return shelf_switch(style, (icon, title, &state), on, false, None)
-                .tooltip(title.to_owned())
-                .on_press(pressed);
-        }
-    };
     if size == Size::Small {
         let small = overlay([symbol(icon, SYMBOL).align(Align::Center, Align::Center)])
             .least(TILE, TILE)
@@ -682,23 +601,10 @@ pub(super) struct Switchable<'a> {
 pub(super) fn switch_tile(
     style: &Style,
     shown: &Switchable,
-    shape: Shape,
+    size: Size,
     switched: Message,
     opened: Message,
 ) -> View<Message> {
-    let size = match shape {
-        Shape::Card(size) => size,
-        Shape::Shelf => {
-            return shelf_switch(
-                style,
-                (shown.icon, &shown.title, &shown.subtitle),
-                shown.on,
-                shown.waiting,
-                Some(switched),
-            )
-            .on_press(opened);
-        }
-    };
     let small = size == Size::Small;
     let round = overlay([symbol(shown.icon, SYMBOL)
         .pulses(shown.waiting)
@@ -732,53 +638,6 @@ pub(super) fn switch_tile(
         .on_press(opened)
     };
     tile.radius(TILE / 2.0).control(style, true)
-}
-
-fn shelf_switch(
-    style: &Style,
-    (icon, title, state): (&str, &str, &str),
-    on: bool,
-    waiting: bool,
-    switched: Option<Message>,
-) -> View<Message> {
-    let square = overlay([symbol(icon, SYMBOL)
-        .pulses(waiting)
-        .align(Align::Center, Align::Center)])
-    .least(SWITCH_ICON, SWITCH_ICON)
-    .radius(SWITCH_ICON_RADIUS);
-    let mut square = if on {
-        square.chosen(style, true).inset(style)
-    } else {
-        square
-            .fill(Paint::Current(style.controls(style.glass).fill))
-            .inset(style)
-    };
-    if let Some(switched) = switched {
-        square = square.sinks().tooltip(title.to_owned()).on_press(switched);
-    }
-    let words = column([
-        label(title)
-            .font(SWITCH_TITLE_FONT)
-            .lines(SWITCH_TITLE_LINES)
-            .whole_words()
-            .align(Align::Start, Align::Start),
-        label(state)
-            .font(SUBTITLE_FONT)
-            .opacity(SUBTITLE_OPACITY)
-            .ellipsize()
-            .align(Align::Start, Align::Start),
-    ])
-    .expand(true, false)
-    .align(Align::Fill, Align::Start);
-    // One under the other, the words never over the icon: a title that
-    // wraps makes the switch taller rather than reaching up to it.
-    overlay([column([square.align(Align::Start, Align::Start), words])
-        .spacing(SWITCH_SPACING)
-        .margin(SWITCH_PADDING)])
-    .least(0.0, SWITCH)
-    .radius(SWITCH_RADIUS)
-    .control(style, true)
-    .sinks()
 }
 
 pub(super) fn titled(title: &str, subtitle: Option<&str>) -> View<Message> {

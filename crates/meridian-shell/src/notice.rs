@@ -171,9 +171,7 @@ pub fn view<M: 'static>(
     moved(card, shown, width)
 }
 
-/// A small round button with a cross, doing `pressed`, which `tooltip`
-/// tells of.
-pub fn close<M: 'static>(style: &Style, tooltip: String, pressed: M) -> View<M> {
+fn close<M: 'static>(style: &Style, tooltip: String, pressed: M) -> View<M> {
     overlay([icon("window-close-symbolic", SYMBOL).align(Align::Center, Align::Center)])
         .least(DISMISS, DISMISS)
         .radius(DISMISS / 2.0)
@@ -182,9 +180,7 @@ pub fn close<M: 'static>(style: &Style, tooltip: String, pressed: M) -> View<M> 
         .on_press(pressed)
 }
 
-/// `card`, `width` wide, moved aside as far as `shown` says it is dragged,
-/// and fading as it goes, or gone the way it is going.
-pub fn moved<M>(card: View<M>, shown: Shown<'_>, width: f32) -> View<M> {
+fn moved<M>(card: View<M>, shown: Shown<'_>, width: f32) -> View<M> {
     if let Some(toward) = shown.going {
         return card.offset(toward * width, 0.0).opacity(0.0);
     }
@@ -297,8 +293,7 @@ fn shown_icon<M>(notice: &Notice) -> View<M> {
     }
 }
 
-/// The icon of the app `notice` is from, `size` across.
-pub fn app_icon<M>(notice: &Notice, size: f32) -> View<M> {
+fn app_icon<M>(notice: &Notice, size: f32) -> View<M> {
     if notice.icon.starts_with("file://") {
         return match gio::File::for_uri(&notice.icon).path() {
             Some(path) => picture(path).least(size, size),

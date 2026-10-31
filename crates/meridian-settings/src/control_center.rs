@@ -13,7 +13,7 @@ use meridian_toolkit::{
 
 use crate::{
     applets::flat_button,
-    rows::{Choice, choices, group, installed_settings, row_button, write},
+    rows::{installed_settings, row_button, write},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -211,7 +211,7 @@ impl Page for ControlCenter {
         }
     }
 
-    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, _ui: &Ui, style: &Style) -> View<Shown> {
         let description = label(gettext(
             "The Control Center's own pencil button lays its controls out: their order, their \
              sizes and which are on it.",
@@ -252,22 +252,7 @@ impl Page for ControlCenter {
             Shown::ControlCenter(Message::Edit(None)),
         )
         .key("add");
-        let shown = choices(
-            ui,
-            style,
-            settings,
-            "style",
-            gettext("Style"),
-            gettext("A card under its button, or a shelf from the top of the display"),
-            vec![
-                Choice::new("auto", gettext("Shelf on a Tablet")),
-                Choice::new("card", gettext("Card")),
-                Choice::new("shelf", gettext("Shelf")),
-            ],
-            None,
-        );
         preferences_page([
-            group(style, "", "", [shown]).key("style"),
             description,
             preferences_group(
                 gettext("Tiles of Your Own"),

@@ -1,16 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist gettext-domain="meridian">
   <schema id="org.meridian.control-center" path="/org/meridian/control-center/">
-    <key name="style" type="s">
-      <choices>
-        <choice value="auto"/>
-        <choice value="card"/>
-        <choice value="shelf"/>
-      </choices>
-      <default>'auto'</default>
-      <summary>How the Control Center is shown</summary>
-      <description>"card" hangs a narrow card of tiles under its button; "shelf" a wide drawer from the top, its switches and sliders side by side with notifications in a row under them. "auto" is the shelf on a tablet or convertible and the card elsewhere.</description>
-    </key>
     <key name="layout" type="a(ss)">
       <default>[('network', 'medium'), ('media', 'large'), ('bluetooth', 'medium'), ('do-not-disturb', 'medium'), ('night-light', 'medium'), ('dark-style', 'medium'), ('keep-awake', 'small'), ('power-mode', 'small'), ('auto-brightness', 'medium'), ('display', 'wide'), ('sound', 'wide')]</default>
       <summary>The controls on the Control Center, in order</summary>
