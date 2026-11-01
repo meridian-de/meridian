@@ -55,6 +55,7 @@ meridian-testing = { path = "crates/meridian-testing" }
 meridian-text = { path = "crates/meridian-text" }
 meridian-toolkit = { path = "crates/meridian-toolkit" }
 meridian-typing = { path = "crates/meridian-typing" }
+meridian-video = { path = "crates/meridian-video" }
 meridian-words = { path = "crates/meridian-words" }
 meridian-vulkan = { path = "crates/meridian-vulkan" }
 meridian-watchdog = { path = "crates/meridian-watchdog" }

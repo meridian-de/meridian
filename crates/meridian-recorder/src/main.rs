@@ -4,30 +4,36 @@
 //! through openh264 where it cannot.
 
 mod capture;
-mod convert;
 mod cpu;
-mod gpu;
 mod mp4;
-mod nal;
-mod place;
 mod record;
 mod sound;
-mod video;
 
 use std::{path::PathBuf, process::ExitCode};
 
 use clap::{Parser, ValueEnum};
 
+use meridian_video::place::Area;
+
 use crate::{
     capture::Source,
-    place::Area,
     record::{Options, record},
 };
 
+/// A picture's quality, as the command line names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum Quality {
+enum Quality {
     High,
     Standard,
+}
+
+impl From<Quality> for meridian_video::Quality {
+    fn from(quality: Quality) -> Self {
+        match quality {
+            Quality::High => Self::High,
+            Quality::Standard => Self::Standard,
+        }
+    }
 }
 
 #[derive(Debug, Parser)]
@@ -97,7 +103,7 @@ fn main() -> ExitCode {
     let options = Options {
         source,
         area: cli.area,
-        quality: cli.quality,
+        quality: cli.quality.into(),
         rate: cli.rate,
         cpu: cli.cpu,
         system_sound: cli.system_sound,

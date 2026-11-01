@@ -2781,7 +2781,7 @@ dependencies = [
  "gbm",
  "hound",
  "meridian-testing",
- "naga",
+ "meridian-video",
  "openh264",
  "opus",
  "pipewire",
@@ -2965,6 +2965,18 @@ dependencies = [
  "wayland-client",
  "wayland-protocols-misc",
  "xkbcommon",
+]
+
+[[package]]
+name = "meridian-video"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "naga",
+ "rustix 1.1.5",
+ "thiserror",
+ "tracing",
+ "wayland-client",
 ]
 
 [[package]]

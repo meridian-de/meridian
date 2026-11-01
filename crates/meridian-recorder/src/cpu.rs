@@ -17,8 +17,8 @@ use openh264::{
     formats::YUVSource,
 };
 
-use crate::{
-    Quality,
+use meridian_video::{
+    Encoded, Quality,
     nal::{self, Codec, ParameterSets},
     place::Place,
 };
@@ -41,12 +41,6 @@ pub struct Openh264 {
     sets: ParameterSets,
     u: Vec<u8>,
     v: Vec<u8>,
-}
-
-/// An encoded picture as an MP4 sample.
-pub struct Encoded {
-    pub sample: Vec<u8>,
-    pub key: bool,
 }
 
 struct Picture<'a> {

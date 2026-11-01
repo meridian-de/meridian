@@ -2,13 +2,9 @@
 //! ext-image-copy-capture a frame at a time. The compositor answers a frame
 //! only once the source has changed, so a still screen costs nothing.
 
-use std::{
-    fs::File,
-    io,
-    os::fd::{AsFd, OwnedFd},
-    time::Duration,
-};
+use std::{fs::File, io, os::fd::AsFd, time::Duration};
 
+use meridian_video::gpu::Planes;
 use rustix::event::{PollFd, PollFlags, Timespec};
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
@@ -81,16 +77,6 @@ pub struct Constraints {
     pub device: Option<u64>,
     /// Formats by their fourcc, with the modifiers of each.
     pub dmabuf: Vec<(u32, Vec<u64>)>,
-}
-
-/// A buffer on the GPU, as the compositor takes it.
-pub struct Planes {
-    pub fourcc: u32,
-    pub modifier: u64,
-    pub width: u32,
-    pub height: u32,
-    /// Each plane's memory, with its offset and stride.
-    pub planes: Vec<(OwnedFd, u32, u32)>,
 }
 
 /// What happened while waiting.

@@ -12,8 +12,7 @@ use std::{ptr, rc::Rc, time::Duration};
 use ash::vk::{self, native};
 
 use crate::{
-    Quality,
-    cpu::Encoded,
+    Encoded, Quality,
     gpu::{Called, Commands, Gpu, GpuError, Image, Readable},
     nal::{self, Codec, ParameterSets},
 };

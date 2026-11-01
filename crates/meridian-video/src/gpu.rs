@@ -6,13 +6,11 @@
 use std::{
     cell::Cell,
     ffi::{CStr, c_char},
-    os::fd::{AsRawFd, IntoRawFd},
+    os::fd::{AsRawFd, IntoRawFd, OwnedFd},
     rc::Rc,
 };
 
 use ash::{ext, khr, vk};
-
-use crate::capture::Planes;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GpuError {
@@ -501,6 +499,16 @@ pub fn color_range() -> vk::ImageSubresourceRange {
         .aspect_mask(vk::ImageAspectFlags::COLOR)
         .level_count(1)
         .layer_count(1)
+}
+
+/// A buffer on the GPU, as the compositor takes it.
+pub struct Planes {
+    pub fourcc: u32,
+    pub modifier: u64,
+    pub width: u32,
+    pub height: u32,
+    /// Each plane's memory, with its offset and stride.
+    pub planes: Vec<(OwnedFd, u32, u32)>,
 }
 
 /// A dmabuf the compositor copies frames into, as an image to sample.

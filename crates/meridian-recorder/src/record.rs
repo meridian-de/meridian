@@ -15,17 +15,20 @@ use std::{
 use ash::vk;
 use wayland_client::protocol::{wl_buffer::WlBuffer, wl_output::Transform, wl_shm};
 
-use crate::{
-    Quality,
-    capture::{Capture, CaptureError, Constraints, Heard, Planes, Source},
+use meridian_video::{
+    Encoded, Quality,
     convert::Converter,
-    cpu::{self, CpuError, Encoded, Openh264},
-    gpu::{Commands, Gpu, GpuError, Imported, Readable, Timeline},
-    mp4::{Audio, Mp4, Video},
+    gpu::{Commands, Gpu, GpuError, Imported, Planes, Readable, Timeline},
     nal::Codec,
     place::{self, Area, Place},
-    sound::{self, Sound, SoundError},
     video::{self, VideoEncoder},
+};
+
+use crate::{
+    capture::{Capture, CaptureError, Constraints, Heard, Source},
+    cpu::{self, CpuError, Openh264},
+    mp4::{Audio, Mp4, Video},
+    sound::{self, Sound, SoundError},
 };
 
 /// A picture decoded on its own comes at least this often, to seek to.

@@ -17,6 +17,7 @@ ash.workspace = true
 clap = { version = "4.6", features = ["derive"] }
 drm.workspace = true
 gbm.workspace = true
+meridian-video.workspace = true
 openh264 = { version = "0.9", default-features = false, features = ["libloading"] }
 opus = "0.4"
 pipewire = { workspace = true, features = ["v1_2_0"] }
@@ -26,9 +27,6 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["staging"] }
-
-[build-dependencies]
-naga = { version = "30", features = ["wgsl-in", "spv-out"] }
 
 [dev-dependencies]
 meridian-testing.workspace = true
