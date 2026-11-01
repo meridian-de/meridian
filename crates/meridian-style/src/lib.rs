@@ -495,23 +495,20 @@ impl Style {
         }
     }
 
-    /// What is on, lit: how, and the color on it. On glass a little of the
+    /// What is on, lit on glass: how, and the color on it. A little of the
     /// glass shows through, little enough for what is on it to read over
     /// any backdrop.
     pub fn lit(&self) -> (TileOn, Color) {
-        let (rest, on) = (
-            if self.glass { 0.85 } else { 1.0 },
-            match self.scheme {
-                Scheme::Light => WHITE,
-                Scheme::Dark => rgb(0x1c1c20, 1.0),
-            },
-        );
-        let shade = |more: f32| alpha(self.accent.color, f32::min(rest + more, 1.0));
+        let on = match self.scheme {
+            Scheme::Light => WHITE,
+            Scheme::Dark => rgb(0x1c1c20, 1.0),
+        };
+        let shade = |shown: f32| alpha(self.accent.color, shown);
         (
             TileOn {
-                fill: shade(0.0),
-                hover: shade(0.07),
-                pressed: shade(0.15),
+                fill: shade(0.85),
+                hover: shade(0.92),
+                pressed: shade(1.0),
                 rim: self.tile_on().rim,
             },
             on,

@@ -662,7 +662,7 @@ const STATUS: (i32, i32) = (930, 16);
 const MENU: (i32, i32) = (498, 154);
 const MENU_COLOR: [u8; 3] = [0x36, 0x36, 0x3A];
 const ACCENT: [u8; 3] = [0x35, 0x84, 0xE4];
-const LIT: [u8; 3] = [0x81, 0xD0, 0xFF];
+const LIT: [u8; 3] = ACCENT;
 const SCREENSHOT: (i32, i32) = (725, 74);
 const POWER: (i32, i32) = (909, 74);
 const NETWORK_TOGGLE: (i32, i32) = (538, 135);
@@ -4621,43 +4621,82 @@ fn a_drag_beside_a_banner_leaves_it() {
     notifier.wait_heard("Invoked default");
 }
 
-#[test]
-fn a_tile_on_is_tinted_and_its_round_icon_lit() {
-    // Right of its words, and in its round icon clear of its symbol.
-    const PLATE: (i32, i32) = (900, 135);
-    const ROUND: (i32, i32) = (BLUETOOTH_TOGGLE.0 - 14, BLUETOOTH_TOGGLE.1);
-    let center = Center::start();
-    center.open_menu();
-    let on = center.screenshot().pixel(PLATE.0, PLATE.1);
-    assert!(center.shows(ROUND, LIT), "its round icon is not lit");
+fn glass_on(center: &Center) {
+    let mut command = center.session.command("gsettings");
+    command.args(["set", "org.meridian.appearance", "glass", "true"]);
+    assert!(command.status().expect("gsettings runs").success());
+    thread::sleep(Duration::from_millis(700));
+}
+
+const BLUETOOTH_PLATE: (i32, i32) = (900, 135);
+const BLUETOOTH_EDGE: (i32, i32) = (900, 105);
+
+fn bluetooth_off(center: &Center) {
     center.click(BLUETOOTH_TOGGLE);
     wait_set(center.bluez(), "Powered", &false.to_variant());
     center
         .bluez()
         .properties(ADAPTER)
         .set("Powered", false.to_variant());
+}
+
+#[test]
+fn a_tile_on_glass_is_tinted_while_on() {
+    let center = Center::start();
+    center.open_menu();
+    glass_on(&center);
+    let on = center
+        .screenshot()
+        .pixel(BLUETOOTH_PLATE.0, BLUETOOTH_PLATE.1);
+    bluetooth_off(&center);
     wait_until("the tile plain", || {
-        let off = center.screenshot().pixel(PLATE.0, PLATE.1);
-        !center.shows(ROUND, LIT) && on[2] > off[2] + 20
+        let off = center
+            .screenshot()
+            .pixel(BLUETOOTH_PLATE.0, BLUETOOTH_PLATE.1);
+        on[2] > off[2] + 20
     });
+}
+
+#[test]
+fn without_glass_a_tile_on_is_plain_and_its_round_icon_the_accent() {
+    // In its round icon, clear of its symbol.
+    const ROUND: (i32, i32) = (BLUETOOTH_TOGGLE.0 - 14, BLUETOOTH_TOGGLE.1);
+    let center = Center::start();
+    center.open_menu();
+    let image = center.screenshot();
+    let on = image.pixel(BLUETOOTH_PLATE.0, BLUETOOTH_PLATE.1);
+    assert!(
+        close_to(image.pixel(BLUETOOTH_EDGE.0, BLUETOOTH_EDGE.1), on, 3),
+        "a rim on the tile"
+    );
+    assert!(center.shows(ROUND, LIT), "its round icon is not the accent");
+    bluetooth_off(&center);
+    wait_until("the round icon plain", || !center.shows(ROUND, LIT));
+    // Off the tile, which it would light.
+    let compositor = center.session.compositor();
+    compositor.move_pointer(ROUND.0, ROUND.1 + 200);
+    compositor.settle();
+    let off = center
+        .screenshot()
+        .pixel(BLUETOOTH_PLATE.0, BLUETOOTH_PLATE.1);
+    assert!(close_to(on, off, 3), "tinted while on: {on:?} and {off:?}");
 }
 
 #[test]
 fn a_round_icon_lit_on_glass_lets_it_through_and_answers_the_pointer() {
     // In its round icon, clear of its symbol.
     const ROUND: (i32, i32) = (BLUETOOTH_TOGGLE.0 - 14, BLUETOOTH_TOGGLE.1);
+    // The accent as it reads alone, in the session's blue.
+    const ACCENT_BLUE: u8 = 0xFF;
     let center = Center::start();
     center.open_menu();
-    let mut command = center.session.command("gsettings");
-    command.args(["set", "org.meridian.appearance", "glass", "true"]);
-    assert!(command.status().expect("gsettings runs").success());
-    thread::sleep(Duration::from_millis(700));
+    glass_on(&center);
     let compositor = center.session.compositor();
     compositor.move_pointer(ROUND.0, ROUND.1 + 200);
     compositor.settle();
     let rest = center.screenshot().pixel(ROUND.0, ROUND.1);
     assert!(
-        rest[2] < LIT[2] - 8 && rest[2] > LIT[2] - 80,
+        rest[2] < ACCENT_BLUE - 8 && rest[2] > ACCENT_BLUE - 80,
         "not the accent with glass under it: {rest:?}"
     );
     compositor.move_pointer(ROUND.0, ROUND.1);

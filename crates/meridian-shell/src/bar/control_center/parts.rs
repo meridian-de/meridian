@@ -123,8 +123,10 @@ pub(super) fn choice<M: Clone + 'static>(
     })])
     .least(0.0, CHOICE)
     .radius(CHOICE / 2.0);
-    if checked {
+    if checked && style.glass {
         choice.tile_on(style)
+    } else if checked {
+        choice.chosen(style, false)
     } else {
         choice.item_control(style, true)
     }

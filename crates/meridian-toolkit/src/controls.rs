@@ -759,10 +759,13 @@ impl<M> View<M> {
             .foreground(style.accent.foreground)
     }
 
-    /// A tile that is on, or a choice that is chosen, tinted over the part
-    /// it is on.
+    /// A tile that is on, or a choice that is chosen, tinted over the glass
+    /// it is on; without glass, a tile as it is off, what is on it telling.
     #[must_use]
     pub fn tile_on(self, style: &Style) -> Self {
+        if !style.glass {
+            return self.control(style, true);
+        }
         let on = style.tile_on();
         self.inset(style)
             .border(1.0, on.rim)
@@ -772,9 +775,12 @@ impl<M> View<M> {
     }
 
     /// What is on, lit whatever is behind it, set into the glass of the
-    /// part it is on.
+    /// part it is on; without glass, plainly in the accent.
     #[must_use]
     pub fn lit(self, style: &Style) -> Self {
+        if !style.glass {
+            return self.chosen(style, false);
+        }
         let (lit, on) = style.lit();
         self.inset(style)
             .border(1.0, lit.rim)
