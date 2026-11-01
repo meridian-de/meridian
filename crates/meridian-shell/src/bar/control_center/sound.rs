@@ -33,7 +33,6 @@ const TILE_SIDES: Sides = Sides {
 };
 const ROW_SPACING: f32 = 6.0;
 const SLIDER_ICON: f32 = 32.0;
-const DIM: f32 = 0.55;
 
 type Displays = Vec<(String, f64, bool)>;
 
@@ -159,35 +158,31 @@ impl Bars {
     }
 
     pub(super) fn display_view(&self, style: &Style) -> View<Message> {
-        let bright = |slider: View<Message>| {
+        let slider_row = |symbol: View<Message>, slider: View<Message>| {
             row([
-                icon("display-brightness-symbolic", TILE_SYMBOL)
+                symbol
                     .least(SLIDER_ICON, SLIDER_ICON)
                     .align(Align::Center, Align::Center),
                 slider,
             ])
             .spacing(ROW_SPACING)
         };
-        let titled = |title: String, slider: Slider, level: f64| {
-            let value = self.slid(&slider, level);
-            [
-                label(title)
-                    .font(SMALL_FONT)
-                    .opacity(DIM)
-                    .ellipsize()
-                    .align(Align::Start, Align::Center),
-                bright(self.slider(style, slider, value, 1.0)),
-            ]
+        let bright = |slider: View<Message>| {
+            slider_row(icon("display-brightness-symbolic", TILE_SYMBOL), slider)
+        };
+        let named = |name: &str| {
+            label(self.display_title(name))
+                .font(SMALL_FONT)
+                .ellipsize()
+                .align(Align::Start, Align::Center)
         };
         let mut rows = Vec::new();
         if let Some((level, displays)) = self.brightness() {
             if displays.len() > 1 && !self.same_brightness() {
                 rows.extend(displays.iter().flat_map(|(name, level, _)| {
-                    titled(
-                        self.display_title(name),
-                        Slider::Display(name.clone()),
-                        *level,
-                    )
+                    let slider = Slider::Display(name.clone());
+                    let value = self.slid(&slider, *level);
+                    [named(name), bright(self.slider(style, slider, value, 1.0))]
                 }));
             } else {
                 let value = self.slid(&Slider::Brightness, level);
@@ -195,13 +190,19 @@ impl Bars {
             }
         }
         let peaks = self.peaks();
-        rows.extend(peaks.iter().flat_map(|(name, level)| {
-            titled(
-                self.peak_title(name, peaks.len()),
-                Slider::Peak(name.clone()),
-                *level,
-            )
-        }));
+        for (name, level) in &peaks {
+            if peaks.len() > 1 {
+                rows.push(named(name));
+            }
+            let title = self.peak_title(name, peaks.len());
+            let slider = Slider::Peak(name.clone());
+            let value = self.slid(&slider, *level);
+            rows.push(slider_row(
+                icon("display-hdr-symbolic", TILE_SYMBOL).tooltip(title.clone()),
+                self.slider(style, slider, value, 1.0)
+                    .accessible_name(title),
+            ));
+        }
         slider_tile(style, rows)
     }
 
