@@ -545,6 +545,97 @@ fn the_login_screen_s_compositor_runs_no_shortcuts() {
     assert!(!spawned.exists(), "Super+Return opened a terminal");
 }
 
+fn started(directory: &Path, arguments: &[&str]) -> (Running, std::path::PathBuf) {
+    let control = directory.join("control.sock");
+    let meridian = Running(
+        Command::new(env!("CARGO_BIN_EXE_meridian"))
+            .args(["--headless", "--output-size", "640x480", "--control"])
+            .arg(&control)
+            .args(arguments)
+            .env("XDG_RUNTIME_DIR", directory)
+            .env_remove("WAYLAND_DISPLAY")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("meridian runs"),
+    );
+    wait_for(&control);
+    (meridian, control)
+}
+
+fn png_pixels(path: &Path) -> (Vec<u8>, u32, u32) {
+    let mut reader = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).unwrap()))
+        .read_info()
+        .unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    (pixels, info.width, info.height)
+}
+
+#[test]
+fn settings_come_from_the_keyfile_and_schemas_asked_for() {
+    let directory = tempfile::tempdir().unwrap();
+    let schemas = directory.path().join("schemas");
+    std::fs::create_dir(&schemas).unwrap();
+    let compiled = Command::new("glib-compile-schemas")
+        .arg("--targetdir")
+        .arg(&schemas)
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"))
+        .status()
+        .unwrap();
+    assert!(compiled.success());
+    let keyfile = directory.path().join("keyfile");
+    std::fs::write(
+        &keyfile,
+        "[org/gnome/desktop/background]\n\
+         picture-options='none'\npicture-uri=''\npicture-uri-dark=''\n\
+         primary-color='#ff0000'\n\
+         [org/gnome/desktop/interface]\nenable-animations=false\n",
+    )
+    .unwrap();
+    let (_meridian, control) = started(
+        directory.path(),
+        &[
+            "--settings-keyfile",
+            keyfile.to_str().unwrap(),
+            "--schemas",
+            schemas.to_str().unwrap(),
+        ],
+    );
+    let shot = directory.path().join("shot.png");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        said(&control, &["screenshot", shot.to_str().unwrap()]);
+        let (pixels, _, _) = png_pixels(&shot);
+        if pixels[..3] == [0xFF, 0, 0] {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the backdrop is {:?}",
+            &pixels[..3]
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn schemas_that_are_not_compiled_are_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_meridian"))
+        .args(["--headless", "--settings-keyfile", "k", "--schemas"])
+        .arg(directory.path())
+        .env("XDG_RUNTIME_DIR", directory.path())
+        .env_remove("WAYLAND_DISPLAY")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("no gschemas.compiled"),
+        "{output:?}"
+    );
+}
+
 #[test]
 fn the_client_options_go_before_or_after_any_noun_and_verb() {
     let directory = tempfile::tempdir().unwrap();

@@ -64,6 +64,12 @@ struct Compositor {
     /// and gone once the startup command is.
     #[arg(long, conflicts_with = "session", requires = "startup")]
     greeter: bool,
+    /// Read the settings from this keyfile rather than the session's own.
+    #[arg(long, value_name = "PATH", requires = "schemas")]
+    settings_keyfile: Option<PathBuf>,
+    /// The directory the settings schemas are compiled in, ahead of the system's.
+    #[arg(long, value_name = "DIR", requires = "settings_keyfile")]
+    schemas: Option<PathBuf>,
 }
 
 /// How a command reaches the compositor and answers.
@@ -661,6 +667,19 @@ fn system_keyboard_layout() -> Option<KeyboardLayout> {
 
 fn compositor(cli: Compositor) -> ExitCode {
     log();
+    let settings = match (cli.settings_keyfile, cli.schemas) {
+        (Some(file), Some(schemas)) => {
+            if !schemas.join("gschemas.compiled").exists() {
+                eprintln!(
+                    "meridian: no gschemas.compiled in {}: run glib-compile-schemas on it",
+                    schemas.display()
+                );
+                return ExitCode::FAILURE;
+            }
+            SettingsSource::Keyfile { file, schemas }
+        }
+        _ => SettingsSource::Session,
+    };
     // Inside another compositor, the outputs are its windows; otherwise the
     // seat's displays.
     let backend = if cli.headless {
@@ -683,7 +702,7 @@ fn compositor(cli: Compositor) -> ExitCode {
         control_socket: cli.control,
         startup: cli.startup,
         ends_with_startup: cli.greeter,
-        settings: SettingsSource::Session,
+        settings,
         wallpaper: cli.greeter.then(login_wallpaper),
         // The login screen types in the system's layouts, being no one's.
         keyboard_layout: cli.greeter.then(system_keyboard_layout).flatten(),
