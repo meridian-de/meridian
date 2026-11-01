@@ -11,6 +11,7 @@ use std::{
 };
 
 use ash::{ext, khr, vk};
+use rustix::event::{PollFd, PollFlags, poll};
 
 #[derive(Debug, thiserror::Error)]
 pub enum GpuError {
@@ -62,6 +63,7 @@ pub struct Gpu {
     pub encoding: Option<Encoding>,
     memory: vk::PhysicalDeviceMemoryProperties,
     memory_fd: khr::external_memory_fd::Device,
+    semaphore_fd: Option<khr::external_semaphore_fd::Device>,
 }
 
 const XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
@@ -84,7 +86,7 @@ impl Gpu {
         let entry =
             unsafe { ash::Entry::load() }.map_err(|error| GpuError::NoVulkan(error.to_string()))?;
         let application = vk::ApplicationInfo::default()
-            .application_name(c"meridian-recorder")
+            .application_name(c"meridian-video")
             .api_version(vk::API_VERSION_1_3);
         // SAFETY: the create info lives through the call.
         let instance = unsafe {
@@ -205,6 +207,10 @@ impl Gpu {
             ext::image_drm_format_modifier::NAME.as_ptr(),
             ext::queue_family_foreign::NAME.as_ptr(),
         ];
+        let sync_files = has(&extensions, khr::external_semaphore_fd::NAME);
+        if sync_files {
+            names.push(khr::external_semaphore_fd::NAME.as_ptr());
+        }
         if encode_family.is_some() {
             names.push(khr::video_queue::NAME.as_ptr());
             names.push(khr::video_encode_queue::NAME.as_ptr());
@@ -258,6 +264,8 @@ impl Gpu {
         // SAFETY: the device comes from this instance.
         let memory = unsafe { instance.get_physical_device_memory_properties(physical) };
         let memory_fd = khr::external_memory_fd::Device::new(instance, &logical);
+        let semaphore_fd =
+            sync_files.then(|| khr::external_semaphore_fd::Device::new(instance, &logical));
         Ok(Self {
             _entry: entry,
             instance: instance.clone(),
@@ -268,6 +276,7 @@ impl Gpu {
             encoding,
             memory,
             memory_fd,
+            semaphore_fd,
         })
     }
 
@@ -858,6 +867,60 @@ impl Drop for Commands {
             device.destroy_fence(self.fence, None);
             device.destroy_command_pool(self.pool, None);
         }
+    }
+}
+
+/// A semaphore taking on what a sync file waits for, for a run to wait on it
+/// on the GPU; where the driver takes no sync files, the CPU waits instead.
+pub struct SyncFile {
+    gpu: Rc<Gpu>,
+    semaphore: vk::Semaphore,
+}
+
+impl SyncFile {
+    /// # Errors
+    /// When the GPU cannot make it.
+    pub fn new(gpu: &Rc<Gpu>) -> Result<Self, GpuError> {
+        let info = vk::SemaphoreCreateInfo::default();
+        // SAFETY: the info is valid for the call.
+        let semaphore =
+            unsafe { gpu.device.create_semaphore(&info, None) }.called("making a semaphore")?;
+        Ok(Self {
+            gpu: Rc::clone(gpu),
+            semaphore,
+        })
+    }
+
+    /// What a run waits on for `file`. The last run waiting on it has to be
+    /// waited for first.
+    ///
+    /// # Errors
+    /// When the GPU does not take it.
+    pub fn take(&self, file: OwnedFd) -> Result<vk::SemaphoreSubmitInfo<'static>, GpuError> {
+        let Some(semaphore_fd) = &self.gpu.semaphore_fd else {
+            let mut fds = [PollFd::new(&file, PollFlags::IN)];
+            let _ = poll(&mut fds, None);
+            return Ok(vk::SemaphoreSubmitInfo::default());
+        };
+        let info = vk::ImportSemaphoreFdInfoKHR::default()
+            .semaphore(self.semaphore)
+            .flags(vk::SemaphoreImportFlags::TEMPORARY)
+            .handle_type(vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD)
+            .fd(file.as_raw_fd());
+        // SAFETY: the semaphore waits on nothing, and the descriptor is a
+        // sync file, which Vulkan owns once the import succeeds.
+        unsafe { semaphore_fd.import_semaphore_fd(&info) }.called("taking in a sync file")?;
+        let _ = file.into_raw_fd();
+        Ok(vk::SemaphoreSubmitInfo::default()
+            .semaphore(self.semaphore)
+            .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS))
+    }
+}
+
+impl Drop for SyncFile {
+    fn drop(&mut self) {
+        // SAFETY: nothing waits on it once its owner is dropping it.
+        unsafe { self.gpu.device.destroy_semaphore(self.semaphore, None) };
     }
 }
 

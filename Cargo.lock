@@ -2870,6 +2870,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-stream"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "clap",
+ "meridian-testing",
+ "meridian-video",
+ "meridian-vulkan",
+ "rustix 1.1.5",
+ "thiserror",
+ "tracing",
+ "tracing-subscriber",
+ "wayland-client",
+ "wayland-scanner",
+]
+
+[[package]]
 name = "meridian-style"
 version = "0.1.0"
 dependencies = [

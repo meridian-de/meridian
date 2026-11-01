@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 ash.workspace = true
-rustix = { workspace = true, features = ["fs"] }
+rustix = { workspace = true, features = ["event", "fs"] }
 thiserror.workspace = true
 tracing.workspace = true
 wayland-client.workspace = true

@@ -19,6 +19,8 @@ impl Codec {
     }
 }
 
+const START_CODE: [u8; 4] = [0, 0, 0, 1];
+
 /// The parameter sets a stream starts with, by kind.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ParameterSets {
@@ -40,6 +42,16 @@ impl ParameterSets {
             };
             *kept = Some(unit.to_vec());
         }
+    }
+
+    /// The sets as they start an Annex B stream.
+    pub fn annex_b(&self) -> Vec<u8> {
+        let mut stream = Vec::new();
+        for set in [&self.vps, &self.sps, &self.pps].into_iter().flatten() {
+            stream.extend_from_slice(&START_CODE);
+            stream.extend_from_slice(set);
+        }
+        stream
     }
 
     /// The decoder configuration record of an MP4 sample entry: the body
@@ -79,6 +91,19 @@ pub fn units(stream: &[u8]) -> impl Iterator<Item = &[u8]> {
         }
         &stream[start..end]
     })
+}
+
+/// Adds an MP4 sample to an Annex B stream: each unit after a start code
+/// in place of its length.
+pub fn annex_b_into(sample: &[u8], stream: &mut Vec<u8>) {
+    let mut rest = sample;
+    while let Some((length, tail)) = rest.split_first_chunk::<4>() {
+        let length = (u32::from_be_bytes(*length) as usize).min(tail.len());
+        let (unit, after) = tail.split_at(length);
+        stream.extend_from_slice(&START_CODE);
+        stream.extend_from_slice(unit);
+        rest = after;
+    }
 }
 
 /// The pictures of `stream` as an MP4 sample: each unit after its length
@@ -256,6 +281,30 @@ mod tests {
         let stream = [&[0, 0, 0, 1, 0x67, 1, 0][..], &[0, 0, 1, 0x68, 2, 3]].concat();
         let units: Vec<&[u8]> = units(&stream).collect();
         assert_eq!(units, [&[0x67, 1][..], &[0x68, 2, 3]]);
+    }
+
+    #[test]
+    fn a_sample_turns_back_into_the_units_it_came_from() {
+        const PICTURE: &[u8] = &[0x26, 0x01, 0xaf];
+        let mut stream = Vec::new();
+        annex_b_into(
+            &sample(Codec::H265, &annex_b(&[PICTURE, PICTURE])),
+            &mut stream,
+        );
+        assert_eq!(units(&stream).collect::<Vec<_>>(), [PICTURE, PICTURE]);
+    }
+
+    #[test]
+    fn a_stream_starts_with_its_sets_in_order() {
+        let sets = ParameterSets {
+            vps: Some(vec![1]),
+            sps: Some(vec![2]),
+            pps: Some(vec![3]),
+        };
+        assert_eq!(
+            units(&sets.annex_b()).collect::<Vec<_>>(),
+            [&[1u8][..], &[2], &[3]]
+        );
     }
 
     #[test]

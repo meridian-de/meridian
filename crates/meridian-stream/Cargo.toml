@@ -1,0 +1,31 @@
+[package]
+name = "meridian-stream"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "A display of the Meridian compositor encoded as it is drawn, to stream it"
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "meridian-stream"
+path = "src/main.rs"
+
+[dependencies]
+ash.workspace = true
+clap = { version = "4.6", features = ["derive"] }
+meridian-video.workspace = true
+meridian-vulkan.workspace = true
+rustix = { workspace = true, features = ["event", "stdio", "time"] }
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+wayland-client.workspace = true
+wayland-scanner.workspace = true
+
+[dev-dependencies]
+meridian-testing.workspace = true
+
+[lints]
+workspace = true

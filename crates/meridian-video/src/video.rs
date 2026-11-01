@@ -790,6 +790,11 @@ impl VideoEncoder {
         self.flights[self.next].source.image
     }
 
+    /// The parameter sets, as an Annex B stream starts with them.
+    pub fn parameter_sets(&self) -> Vec<u8> {
+        self.sets.annex_b()
+    }
+
     /// The `avcC` or `hvcC` record.
     pub fn config(&self) -> Option<Vec<u8>> {
         self.sets.config(self.codec)
