@@ -216,14 +216,46 @@ impl State {
         }
     }
 
-    fn inject_key(&mut self, keysym: &str, action: KeyAction) -> Response {
-        let sym = xkb::keysym_from_name(keysym, xkb::KEYSYM_CASE_INSENSITIVE);
-        if sym == Keysym::NoSymbol {
-            Response::error(format!("unknown keysym {keysym}"))
-        } else if self.inject_keysym(sym, action, KeyOrigin::Local) {
-            Response::Done
+    /// A key, or a chain of them as `ctrl+shift+s`: the ones before the last
+    /// go down in order, and come up the other way round after it. Names are
+    /// checked first, so a wrong one leaves nothing held.
+    fn inject_key(&mut self, chord: &str, action: KeyAction) -> Response {
+        let mut keys = Vec::new();
+        for name in chord.split('+') {
+            let sym = keysym_named(name);
+            if sym == Keysym::NoSymbol {
+                let name = if name.is_empty() { chord } else { name };
+                return Response::error(format!("unknown keysym {name}"));
+            }
+            keys.push((name, sym));
+        }
+        let Some((&(name, key), held)) = keys.split_last() else {
+            return Response::error(format!("unknown keysym {chord}"));
+        };
+        let mut lacking = None;
+        let mut down = Vec::new();
+        if action == KeyAction::Release {
+            down.extend(held.iter().map(|&(_, sym)| sym));
         } else {
-            Response::error(format!("the keymap has no key for {keysym}"))
+            for &(name, sym) in held {
+                if !self.inject_keysym(sym, KeyAction::Press, KeyOrigin::Local) {
+                    lacking = Some(name);
+                    break;
+                }
+                down.push(sym);
+            }
+        }
+        if lacking.is_none() && !self.inject_keysym(key, action, KeyOrigin::Local) {
+            lacking = Some(name);
+        }
+        if action != KeyAction::Press || lacking.is_some() {
+            for &sym in down.iter().rev() {
+                self.inject_keysym(sym, KeyAction::Release, KeyOrigin::Local);
+            }
+        }
+        match lacking {
+            Some(name) => Response::error(format!("the keymap has no key for {name}")),
+            None => Response::Done,
         }
     }
 
@@ -798,6 +830,17 @@ fn picture_alone(
         None => Response::error(missing()),
     }
 }
+
+fn keysym_named(name: &str) -> Keysym {
+    match name.to_ascii_lowercase().as_str() {
+        "ctrl" | "control" => Keysym::Control_L,
+        "shift" => Keysym::Shift_L,
+        "alt" => Keysym::Alt_L,
+        "super" | "meta" | "logo" => Keysym::Super_L,
+        _ => xkb::keysym_from_name(name, xkb::KEYSYM_CASE_INSENSITIVE),
+    }
+}
+
 fn no_workspace(target: WorkspaceTarget) -> String {
     match target {
         WorkspaceTarget::Number(number) => format!("no workspace {number}"),

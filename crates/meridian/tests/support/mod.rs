@@ -148,6 +148,11 @@ impl Session {
         )
     }
 
+    /// The answer to `request`, a refusal too.
+    pub fn answer(&self, request: Request) -> Response {
+        self.instance.request(request)
+    }
+
     pub fn request(&self, request: Request) -> Response {
         let asked = format!("{request:?}");
         match self.instance.request(request) {

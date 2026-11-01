@@ -54,6 +54,96 @@ fn capitals_are_typed_with_shift() {
     assert_eq!(client.heard().typed(), "Hi!");
 }
 
+
+fn keys_since(client: &Running, mark: usize) -> Vec<(u32, bool)> {
+    client.heard().heard()[mark..]
+        .iter()
+        .filter_map(|heard| match heard {
+            Heard::Key { code, pressed } => Some((*code, *pressed)),
+            _ => None,
+        })
+        .collect()
+}
+
+const KEY_LEFT_CTRL: u32 = 29;
+const KEY_LEFT_SHIFT: u32 = 42;
+const KEY_S: u32 = 31;
+const KEY_PAGE_DOWN: u32 = 109;
+const CONTROL: u32 = 1 << 2;
+
+#[test]
+fn a_chain_of_keys_goes_down_in_order_and_up_the_other_way() {
+    let (session, client) = with_layouts(&[]);
+    let chord = |name: &str| session.key(name, KeyAction::Tap);
+    let mark = client.heard().mark();
+    chord("ctrl+shift+s");
+    wait_until(
+        || keys_since(&client, mark).len() == 6,
+        "the keys of the chain",
+    );
+    assert_eq!(
+        keys_since(&client, mark),
+        [
+            (KEY_LEFT_CTRL, true),
+            (KEY_LEFT_SHIFT, true),
+            (KEY_S, true),
+            (KEY_S, false),
+            (KEY_LEFT_SHIFT, false),
+            (KEY_LEFT_CTRL, false),
+        ]
+    );
+    let heard = client.heard().heard();
+    let pressed = heard[mark..]
+        .iter()
+        .position(|heard| {
+            *heard
+                == Heard::Key {
+                    code: KEY_S,
+                    pressed: true,
+                }
+        })
+        .unwrap();
+    let held = heard[mark..mark + pressed]
+        .iter()
+        .rev()
+        .find_map(|heard| match heard {
+            Heard::Modifiers { depressed, .. } => Some(*depressed),
+            _ => None,
+        });
+    assert_eq!(held.map(|held| held & CONTROL), Some(CONTROL));
+
+    let mark = client.heard().mark();
+    chord("ctrl+Page_Down");
+    wait_until(
+        || keys_since(&client, mark).len() == 4,
+        "the keys of the chain",
+    );
+    assert_eq!(keys_since(&client, mark)[1], (KEY_PAGE_DOWN, true));
+}
+
+#[test]
+fn a_chain_with_a_wrong_name_leaves_nothing_held() {
+    let (session, client) = with_layouts(&[]);
+    let mark = client.heard().mark();
+    let answer = session.answer(Request::Key {
+        keysym: "ctrl+nonsense".to_owned(),
+        action: KeyAction::Tap,
+    });
+    assert_eq!(
+        answer,
+        Response::Error("unknown keysym nonsense".to_owned())
+    );
+    session.type_text("x");
+    client
+        .heard()
+        .wait_since(mark, "x", |heard| *heard == Heard::Text("x".to_owned()));
+    assert_eq!(
+        keys_since(&client, mark).len(),
+        2,
+        "only x went down and up"
+    );
+}
+
 #[test]
 fn alt_f4_closes_the_focused_window() {
     let session = Session::start();

@@ -395,8 +395,10 @@ enum InputDevice {
         #[arg(required = true, value_name = "ACTION")]
         words: Vec<String>,
     },
-    /// A key, by its keysym name, tapped unless told.
+    /// A key by its keysym name, or a chain like ctrl+shift+s: the modifiers
+    /// go down in order and up the other way. Tapped unless told.
     Key {
+        #[arg(value_name = "KEYSYM|MOD+KEY")]
         keysym: String,
         #[arg(value_name = "press|release|tap")]
         action: Option<String>,
