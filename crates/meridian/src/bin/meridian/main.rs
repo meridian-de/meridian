@@ -1,6 +1,7 @@
 //! Meridian: the compositor, or with a command, a word with the compositor
 //! of this session.
 
+mod access;
 mod brightness;
 mod completions;
 mod msg;
@@ -463,6 +464,19 @@ enum TestVerb {
         #[arg(value_parser = ["plug", "unplug"])]
         change: String,
     },
+    /// The views apps tell assistive technology of: app, role, name, place
+    /// in the window and what can be done, a line each. Turns the session
+    /// bus's accessibility on.
+    Ui {
+        /// Only those of the app of this name.
+        app: Option<String>,
+    },
+    /// Does what the one view called NAME that can be acted on does.
+    Activate {
+        name: String,
+        /// Only among those of the app of this name.
+        app: Option<String>,
+    },
 }
 
 fn version(client: &Client) -> ExitCode {
@@ -607,6 +621,14 @@ fn main() -> ExitCode {
             })
         }
         Command::Version(Plain { client }) => version(&client),
+        Command::Test(TestCommand {
+            client,
+            verb: TestVerb::Ui { app },
+        }) => access::list(&client, app.as_deref()),
+        Command::Test(TestCommand {
+            client,
+            verb: TestVerb::Activate { name, app },
+        }) => access::activate(&client, &name, app.as_deref()),
         Command::Window(WindowCommand { client, .. })
         | Command::Workspace(WorkspaceCommand { client, .. })
         | Command::Layer(Plain { client })

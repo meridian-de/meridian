@@ -2382,6 +2382,7 @@ dependencies = [
  "meridian-style",
  "meridian-testing",
  "meridian-text",
+ "meridian-toolkit",
  "meridian-typing",
  "meridian-vulkan",
  "png",

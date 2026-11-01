@@ -69,6 +69,7 @@ meridian-glsl.workspace = true
 
 [dev-dependencies]
 meridian-testing.workspace = true
+meridian-toolkit.workspace = true
 rustix = { workspace = true, features = ["event", "time"] }
 tempfile.workspace = true
 wayland-client.workspace = true
