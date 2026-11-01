@@ -211,10 +211,16 @@ impl Fingers {
                 }
             }
             Input::Left => {
-                // The compositor has the pointer for its drag.
-                self.presses.retain(|press| {
-                    press.by != Finger::Pointer || !matches!(press.held, Held::Lifted(_))
-                });
+                // Held, the pointer leaves only as something else takes it,
+                // as the compositor does for its drag, and the button will not
+                // be heard letting go.
+                let (lost, kept) = std::mem::take(&mut self.presses)
+                    .into_iter()
+                    .partition(|press| press.by == Finger::Pointer);
+                self.presses = kept;
+                for press in lost {
+                    ended(root, &press, true, at, now, told);
+                }
                 self.pointer = None;
                 self.notched = (0.0, 0.0);
                 pointed(root, Frame::SURFACE, None, told);
@@ -1424,6 +1430,14 @@ mod tests {
         }
     }
 
+    fn down_pointer(x: f32, y: f32) -> Input {
+        Input::Down {
+            by: Finger::Pointer,
+            x,
+            y,
+        }
+    }
+
     fn clicked(surface: &mut Surface, x: f32, y: f32) -> Vec<Told> {
         surface.take(&Input::Moved {
             by: Finger::Pointer,
@@ -1488,6 +1502,32 @@ mod tests {
         // The next is at rest under it from there, its tooltip not at once.
         let second = &surface.root.children[0].children[1];
         assert!(matches!(second.rest, Some(crate::tree::Rest::Since(_))));
+    }
+
+    #[test]
+    fn pages_held_by_the_pointer_come_to_rest_when_it_is_taken_away() {
+        let mut surface = Surface::new(pages(
+            Axis::Across,
+            [empty().least(100.0, 100.0), empty().least(100.0, 100.0)],
+        ));
+        surface.take(&down_pointer(180.0, 50.0));
+        surface.take(&Input::Moved {
+            by: Finger::Pointer,
+            x: 150.0,
+            y: 50.0,
+        });
+        surface.take(&Input::Moved {
+            by: Finger::Pointer,
+            x: 100.0,
+            y: 50.0,
+        });
+        surface.take(&Input::Left);
+        let (offset, gliding) = offset(&surface);
+        assert!(gliding, "left where the pointer had them");
+        assert!(
+            offset.rem_euclid(200.0).abs() < 0.5,
+            "between pages: {offset}"
+        );
     }
 
     #[test]
