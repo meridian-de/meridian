@@ -316,7 +316,7 @@ impl Shared {
                 // Turning it up unmutes it.
                 mixer.set_volume(volume.clamp(0.0, MAX_VOLUME), sound.muted && volume <= 0.0);
             }
-            Set::Muted(muted) => mixer.set_volume(sound.volume, muted),
+            Set::Muted(muted) => mixer.set_muted(muted),
             Set::Balance(balance) => mixer.set_balance(balance),
             Set::OutputProfile(index) => mixer.set_output_profile(index),
             Set::InputProfile(index) => mixer.set_input_profile(index),

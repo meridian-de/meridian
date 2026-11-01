@@ -207,6 +207,15 @@ impl Mixer {
         }
     }
 
+    /// Mutes the default output or lets it be heard, its volume left as it
+    /// is by then.
+    pub fn set_muted(&self, muted: bool) {
+        let graph = self.graph.borrow();
+        if let Some(id) = graph.default_node(SINK) {
+            graph.set_volume(id, None, muted);
+        }
+    }
+
     pub fn set_balance(&self, balance: f64) {
         let graph = self.graph.borrow();
         if let Some(id) = graph.default_node(SINK) {
