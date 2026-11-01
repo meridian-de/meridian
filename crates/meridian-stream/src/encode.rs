@@ -2,7 +2,13 @@
 //! encoded, with zero extra frame of readback latency.
 
 use std::{
-    os::fd::{AsFd, OwnedFd},
+    fs::File,
+    io::{self, BufWriter, Write},
+    os::{
+        fd::{AsFd, OwnedFd},
+        unix::fs::OpenOptionsExt,
+    },
+    path::{Path, PathBuf},
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -13,10 +19,30 @@ use meridian_video::{
     convert::Converter,
     gpu::{Commands, Gpu, GpuError, Imported, Planes, SyncFile, Timeline},
     nal,
-    place::{self, Place},
+    place::{self, Matrix, Place},
     video::VideoEncoder,
 };
 use wayland_client::protocol::wl_output::Transform;
+
+use crate::{
+    EncodeArgs,
+    frames::{self, Frame, FrameSource, FramesError},
+};
+
+/// What every stream is coded in. It does not change what colors can be sent,
+/// only how they are coded, and every display engine that shows YUV by itself
+/// reads this: msm's reads nothing else.
+const MATRIX: Matrix = Matrix::Bt601;
+
+#[derive(Debug, thiserror::Error)]
+pub enum RunError {
+    #[error(transparent)]
+    Frames(#[from] FramesError),
+    #[error(transparent)]
+    Encode(#[from] EncodeError),
+    #[error("cannot write {0}: {1}")]
+    Write(PathBuf, io::Error),
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum EncodeError {
@@ -24,6 +50,14 @@ pub enum EncodeError {
     Gpu(#[from] GpuError),
     #[error("the compositor told no such image as {0}")]
     NoImage(usize),
+}
+
+fn undoing(turn: Transform) -> Transform {
+    match turn {
+        Transform::_90 => Transform::_270,
+        Transform::_270 => Transform::_90,
+        other => other,
+    }
 }
 
 /// What encoding a frame came to.
@@ -54,25 +88,34 @@ pub struct Encoder {
 
 impl Encoder {
     /// An encoder of `images`, drawn at most `rate` times a second, on the
-    /// GPU numbered `device`.
+    /// GPU numbered `device`, for a panel turned by `turn`.
     ///
     /// # Errors
     /// When the GPU does not take the images, or encodes nothing at their
     /// size.
-    pub fn new(device: u64, images: &[Planes], rate: u32) -> Result<Self, EncodeError> {
+    pub fn new(
+        device: u64,
+        images: &[Planes],
+        rate: u32,
+        turn: Transform,
+    ) -> Result<Self, EncodeError> {
         let first = images.first().ok_or(EncodeError::NoImage(0))?;
         let size = (first.width, first.height);
+        // A picture coded in the panel's rows takes each upright pixel from
+        // where the panel's transform moves it.
+        let from_panel = undoing(turn);
+        let turned = place::upright_size(from_panel, size);
         // Even, as NV12 is.
-        let picture = (size.0 & !1, size.1 & !1);
+        let picture = (turned.0 & !1, turned.1 & !1);
         let gpu = Gpu::open(device)?;
         let imported = images
             .iter()
             .map(|image| Imported::new(&gpu, image))
             .collect::<Result<_, _>>()?;
-        let encoder = VideoEncoder::new(&gpu, picture, Quality::Standard, rate)?;
+        let encoder = VideoEncoder::new(&gpu, picture, Quality::Standard, rate, MATRIX)?;
         tracing::info!("encoding {:?} on the GPU at {picture:?}", encoder.codec);
         Ok(Self {
-            place: place::place(Transform::Normal, size, None, picture),
+            place: place::place(from_panel, size, None, picture).by(MATRIX),
             converter: Converter::new(&gpu, encoder.coded)?,
             commands: Commands::new(&gpu, gpu.family)?,
             converted: Timeline::new(&gpu)?,
@@ -149,5 +192,116 @@ impl Encoder {
             converted: converted_at,
             encoded: Instant::now(),
         })
+    }
+}
+
+struct Written {
+    stream: BufWriter<File>,
+    stream_path: PathBuf,
+    log: Option<(BufWriter<File>, PathBuf)>,
+}
+
+impl Written {
+    fn open(path: &Path, log: Option<&Path>) -> Result<Self, RunError> {
+        let create = |path: &Path| {
+            File::options()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(path)
+                .map(BufWriter::new)
+                .map_err(|error| RunError::Write(path.to_owned(), error))
+        };
+        Ok(Self {
+            stream: create(path)?,
+            stream_path: path.to_owned(),
+            log: log
+                .map(|path| Ok::<_, RunError>((create(path)?, path.to_owned())))
+                .transpose()?,
+        })
+    }
+
+    fn frame(&mut self, frame: &Frame, dropped: u32, took: &Took) -> Result<(), RunError> {
+        self.stream
+            .write_all(&took.stream)
+            .and_then(|()| self.stream.flush())
+            .map_err(|error| RunError::Write(self.stream_path.clone(), error))?;
+        if let Some((log, path)) = &mut self.log {
+            let ms = |at: Instant| at.saturating_duration_since(frame.told).as_secs_f64() * 1000.0;
+            let fenced = took
+                .fenced
+                .map_or_else(|| "-".to_owned(), |at| format!("{:.3}", ms(at)));
+            writeln!(
+                log,
+                "frame serial={} shown={:.3} fenced={fenced} converted={:.3} encoded={:.3} bytes={} key={} dropped={dropped}",
+                frame.serial,
+                frame.shown_after_told.as_secs_f64() * 1000.0,
+                ms(took.converted),
+                ms(took.encoded),
+                took.stream.len(),
+                u8::from(took.key),
+            )
+            .and_then(|()| log.flush())
+            .map_err(|error| RunError::Write(path.clone(), error))?;
+        }
+        Ok(())
+    }
+}
+
+/// Encodes the display `args` names until told to stop.
+///
+/// # Errors
+/// When the display gives no frames, the GPU fails or the stream cannot be
+/// written.
+pub fn run(cli: &EncodeArgs) -> Result<(), RunError> {
+    let mut source = FrameSource::open(&cli.output)?;
+    let mut written = Written::open(&cli.path, cli.log.as_deref())?;
+    let mut encoder: Option<Encoder> = None;
+    let mut images_told = false;
+    let stdin = io::stdin();
+    loop {
+        for event in source.take_events() {
+            match event {
+                frames::Event::Images => {
+                    images_told = true;
+                    encoder = Some(Encoder::new(
+                        source.device()?,
+                        source.images(),
+                        cli.rate,
+                        cli.turn,
+                    )?);
+                }
+                frames::Event::Reset => encoder = None,
+                frames::Event::Stopped if images_told => return Ok(()),
+                frames::Event::Stopped => {
+                    return Err(FramesError::Refused(cli.output.clone()).into());
+                }
+            }
+        }
+        let mut frames = source.take_frames();
+        let newest = frames.pop();
+        let dropped = u32::try_from(frames.len()).unwrap_or(u32::MAX);
+        for older in frames {
+            source.release(older.serial);
+        }
+        if let Some(mut frame) = newest {
+            match &mut encoder {
+                Some(encoder) => {
+                    let serial = frame.serial;
+                    let fence = frame.fence.take();
+                    let took = encoder.encode(frame.image, fence, frame.shown, || {
+                        source.release(serial);
+                    })?;
+                    written.frame(&frame, dropped, &took)?;
+                }
+                None => source.release(frame.serial),
+            }
+            continue;
+        }
+        // Either a line came, or it closed, which is all it is there for.
+        if source.wait(stdin.as_fd())? {
+            return Ok(());
+        }
     }
 }

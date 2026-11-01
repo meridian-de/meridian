@@ -22,6 +22,35 @@ pub struct Place {
     pub row_y: [f32; 4],
     pub size: [u32; 2],
     pub padding: [u32; 2],
+    /// How much red, green and blue make up luma, the last unused.
+    pub weights: [f32; 4],
+}
+
+/// The equations colors are turned into luma and chroma by. A stream names
+/// its own in the picture's parameters, so what plays it reads it back alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Matrix {
+    Bt601,
+    #[default]
+    Bt709,
+}
+
+impl Matrix {
+    fn weights(self) -> [f32; 4] {
+        match self {
+            Self::Bt601 => [0.299, 0.587, 0.114, 0.0],
+            Self::Bt709 => [0.2126, 0.7152, 0.0722, 0.0],
+        }
+    }
+
+    /// Its number among H.273's matrix coefficients.
+    #[must_use]
+    pub fn h273(self) -> u8 {
+        match self {
+            Self::Bt601 => 6,
+            Self::Bt709 => 1,
+        }
+    }
 }
 
 impl Place {
@@ -36,7 +65,15 @@ impl Place {
                     .chain(&self.padding)
                     .flat_map(|value| value.to_ne_bytes()),
             )
+            .chain(self.weights.iter().flat_map(|value| value.to_ne_bytes()))
             .collect()
+    }
+
+    /// The same, its colors turned by `matrix`.
+    #[must_use]
+    pub fn by(mut self, matrix: Matrix) -> Self {
+        self.weights = matrix.weights();
+        self
     }
 
     /// Where the center of picture pixel `(x, y)` is in the buffer, in its
@@ -140,6 +177,7 @@ pub fn place(
         ],
         size: [picture.0, picture.1],
         padding: [0; 2],
+        weights: Matrix::Bt709.weights(),
     }
 }
 

@@ -40,7 +40,7 @@ impl Stream {
         let log = session.directory().join("stream.log");
         let child = session
             .command(env!("CARGO_BIN_EXE_meridian-stream"))
-            .args(["--output", "HEADLESS-1", "--log"])
+            .args(["encode", "--output", "HEADLESS-1", "--log"])
             .arg(&log)
             .arg(&path)
             .stdin(Stdio::piped())
@@ -185,6 +185,154 @@ fn a_still_display_writes_only_its_first_picture() {
 }
 
 #[test]
+fn a_picture_turned_for_its_panel_is_coded_in_the_panel_s_rows() {
+    let session = Session::start();
+    let window = Window::open(session.compositor(), "red");
+    window.paint(RED);
+    session.compositor().settle();
+    let path = session.directory().join("turned.h265");
+    let mut child = session
+        .command(env!("CARGO_BIN_EXE_meridian-stream"))
+        .args(["encode", "--output", "HEADLESS-1", "--turn", "90"])
+        .arg(&path)
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the stream runs");
+    thread::sleep(Duration::from_millis(500));
+    drop(child.stdin.take());
+    let output = child.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    if said.contains("encodes nothing") {
+        return;
+    }
+    assert!(output.status.success(), "{said}");
+    assert!(said.contains(&format!("({HEIGHT}, {WIDTH})")), "{said}");
+    let shape = Command::new("ffprobe")
+        .args(["-v", "error", "-f", "hevc", "-show_entries"])
+        .args(["stream=width,height", "-of", "csv=p=0"])
+        .arg(&path)
+        .output()
+        .expect("ffprobe");
+    assert_eq!(
+        String::from_utf8_lossy(&shape.stdout).trim(),
+        format!("{HEIGHT},{WIDTH}")
+    );
+}
+
+#[test]
+fn a_stream_says_it_is_coded_in_bt601() {
+    let session = Session::start();
+    let window = Window::open(session.compositor(), "red");
+    window.paint(RED);
+    session.compositor().settle();
+    let stream = Stream::start(&session);
+    thread::sleep(Duration::from_millis(300));
+    let path = stream.path.clone();
+    if stream.stop().is_none() {
+        return;
+    }
+    let matrix = Command::new("ffprobe")
+        .args(["-v", "error", "-f", "hevc", "-show_entries"])
+        .args(["stream=color_space,color_range", "-of", "csv=p=0"])
+        .arg(&path)
+        .output()
+        .expect("ffprobe");
+    assert_eq!(
+        String::from_utf8_lossy(&matrix.stdout).trim(),
+        "tv,smpte170m"
+    );
+}
+
+fn plays_red(flags: &[&str]) {
+    let session = Session::start();
+    let window = Window::open(session.compositor(), "stream");
+    window.paint(RED);
+    session.compositor().settle();
+    let stream = Stream::start(&session);
+    for step in 0..120 {
+        window.paint(0xc0_0000 + (step % 16) * 0x04_0000);
+        thread::sleep(Duration::from_millis(16));
+    }
+    let path = stream.path.clone();
+    if stream.stop().is_none() {
+        return;
+    }
+    window.paint(0x00ff00);
+    session.compositor().settle();
+    let player = session
+        .command(env!("CARGO_BIN_EXE_meridian-stream"))
+        .arg("play")
+        .args(flags)
+        .arg(&path)
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the player runs");
+    thread::sleep(Duration::from_millis(500));
+    let shot = session.compositor().screenshot();
+    let output = player.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    if said.contains("no decoder here") {
+        return;
+    }
+    assert!(output.status.success(), "{said}");
+    assert!(said.contains("through Vulkan Video"), "{said}");
+    assert!(said.contains("pictures shown"), "{said}");
+    let [red, green, blue] = shot.pixel(
+        i32::try_from(shot.width / 2).unwrap(),
+        i32::try_from(shot.height / 2).unwrap(),
+    );
+    assert!(
+        red > 170 && green < 60 && blue < 60,
+        "the middle of the picture is {red} {green} {blue}: {said}"
+    );
+}
+
+#[test]
+fn a_stream_plays_from_buffers_of_nv12() {
+    plays_red(&[]);
+}
+
+#[test]
+fn a_stream_plays_from_rgb_where_nv12_is_not_taken() {
+    plays_red(&["--rgb"]);
+}
+
+#[test]
+fn a_picture_kept_without_being_read_can_still_be_predicted_from() {
+    let session = Session::start();
+    let mut player = session
+        .command(env!("CARGO_BIN_EXE_meridian-stream"))
+        .arg("play")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/data/going-around.h265"
+        ))
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the player runs");
+    let mut shots = 0;
+    while player.try_wait().unwrap().is_none() {
+        if let Some(shot) = session.compositor().try_screenshot() {
+            let corner = shot.pixel(96, 64);
+            assert!(
+                close_to(corner, [208, 208, 208]),
+                "the corner is {corner:?}"
+            );
+            shots += 1;
+        }
+    }
+    let output = player.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    if said.contains("no decoder here") {
+        return;
+    }
+    assert!(output.status.success(), "{said}");
+    assert!(said.contains("through Vulkan Video"), "{said}");
+    assert!(shots > 5, "{shots} screenshots while it played");
+}
+
+#[test]
 fn a_display_already_taken_is_refused() {
     let session = Session::start();
     let first = Stream::start(&session);
@@ -192,7 +340,7 @@ fn a_display_already_taken_is_refused() {
     // Its input stays open: closing it would stop it before it hears.
     let mut second = session
         .command(env!("CARGO_BIN_EXE_meridian-stream"))
-        .args(["--output", "HEADLESS-1"])
+        .args(["encode", "--output", "HEADLESS-1"])
         .arg(session.directory().join("second.h265"))
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())
@@ -222,7 +370,7 @@ fn a_display_that_is_not_there_is_said_to_be_missing() {
     let output = session.run({
         let mut command = session.command(env!("CARGO_BIN_EXE_meridian-stream"));
         command
-            .args(["--output", "NOWHERE-1"])
+            .args(["encode", "--output", "NOWHERE-1"])
             .arg(session.directory().join("stream.h265"));
         command
     });

@@ -1,5 +1,5 @@
-// A recorded picture turned from BGRX into the NV12 encoders take: BT.709
-// in limited range, each invocation writing a 2x2 block of luma and the
+// A recorded picture turned from BGRX into the NV12 encoders take: in limited
+// range by the weights it is given, each invocation writing a 2x2 block of luma and the
 // chroma they share. Where the picture shows nothing of the source, as
 // around a window that has shrunk, it is black.
 
@@ -10,6 +10,8 @@ struct Place {
     row_y: vec4<f32>,
     // The picture's size; past it, up to the coded size, it is black.
     size: vec2<u32>,
+    // How much red, green and blue make up luma.
+    weights: vec4<f32>,
 }
 
 var<immediate> place: Place;
@@ -18,8 +20,6 @@ var<immediate> place: Place;
 @group(0) @binding(1) var filtering: sampler;
 @group(0) @binding(2) var luma: texture_storage_2d<r8unorm, write>;
 @group(0) @binding(3) var chroma: texture_storage_2d<rg8unorm, write>;
-
-const LUMA_WEIGHTS: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 
 fn colour_at(pixel: vec2<u32>) -> vec3<f32> {
     if any(pixel >= place.size) {
@@ -44,14 +44,14 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         for (var dx = 0u; dx < 2u; dx++) {
             let pixel = corner + vec2<u32>(dx, dy);
             let colour = colour_at(pixel);
-            let y = dot(colour, LUMA_WEIGHTS);
+            let y = dot(colour, place.weights.rgb);
             textureStore(luma, pixel, vec4<f32>((16.0 + 219.0 * y) / 255.0, 0.0, 0.0, 1.0));
             sum += colour;
         }
     }
     let colour = sum * 0.25;
-    let y = dot(colour, LUMA_WEIGHTS);
-    let cb = (colour.b - y) / 1.8556;
-    let cr = (colour.r - y) / 1.5748;
+    let y = dot(colour, place.weights.rgb);
+    let cb = (colour.b - y) / (2.0 * (1.0 - place.weights.b));
+    let cr = (colour.r - y) / (2.0 * (1.0 - place.weights.r));
     textureStore(chroma, id.xy, vec4<f32>((128.0 + 224.0 * cb) / 255.0, (128.0 + 224.0 * cr) / 255.0, 0.0, 1.0));
 }

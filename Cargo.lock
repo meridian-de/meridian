@@ -2875,6 +2875,7 @@ version = "0.1.0"
 dependencies = [
  "ash",
  "clap",
+ "libc",
  "meridian-testing",
  "meridian-video",
  "meridian-vulkan",
@@ -2883,6 +2884,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "wayland-client",
+ "wayland-protocols",
  "wayland-scanner",
 ]
 

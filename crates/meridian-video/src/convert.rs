@@ -68,7 +68,7 @@ impl Converter {
         });
         let push = [vk::PushConstantRange::default()
             .stage_flags(vk::ShaderStageFlags::COMPUTE)
-            .size(u32::try_from(std::mem::size_of::<Place>()).unwrap_or(48))];
+            .size(u32::try_from(std::mem::size_of::<Place>()).unwrap_or(64))];
         let sizes = [
             vk::DescriptorPoolSize::default()
                 .ty(vk::DescriptorType::SAMPLED_IMAGE)

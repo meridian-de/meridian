@@ -15,6 +15,7 @@ use crate::{
     Encoded, Quality,
     gpu::{Called, Commands, Gpu, GpuError, Image, Readable},
     nal::{self, Codec, ParameterSets},
+    place::Matrix,
 };
 
 const NO_REFERENCE: u8 = 0xff;
@@ -317,6 +318,7 @@ struct Flight {
 pub struct VideoEncoder {
     gpu: Rc<Gpu>,
     pub codec: Codec,
+    matrix: Matrix,
     session: vk::VideoSessionKHR,
     memory: Vec<vk::DeviceMemory>,
     parameters: vk::VideoSessionParametersKHR,
@@ -345,6 +347,7 @@ impl VideoEncoder {
         picture: (u32, u32),
         quality: Quality,
         rate: u32,
+        matrix: Matrix,
     ) -> Result<Self, GpuError> {
         let encoding = gpu.encoding.as_ref().ok_or(GpuError::NoEncoder)?;
         let mut failed = GpuError::NoEncoder;
@@ -352,7 +355,7 @@ impl VideoEncoder {
             if !offered {
                 continue;
             }
-            match Self::with_codec(gpu, codec, picture, quality, rate) {
+            match Self::with_codec(gpu, codec, picture, quality, rate, matrix) {
                 Ok(encoder) => return Ok(encoder),
                 Err(error) => {
                     tracing::warn!("cannot encode {codec:?} on the GPU: {error}");
@@ -373,6 +376,7 @@ impl VideoEncoder {
         picture: (u32, u32),
         quality: Quality,
         rate: u32,
+        matrix: Matrix,
     ) -> Result<Self, GpuError> {
         let encoding = gpu.encoding.as_ref().ok_or(GpuError::NoEncoder)?;
         let capabilities = capabilities(gpu, codec)?;
@@ -477,6 +481,7 @@ impl VideoEncoder {
             .map(|()| session)
         })?;
         let mut encoder = Self {
+            matrix,
             gpu: Rc::clone(gpu),
             codec,
             session,
@@ -624,7 +629,7 @@ impl VideoEncoder {
         vui.video_format = 5;
         vui.colour_primaries = 1;
         vui.transfer_characteristics = 1;
-        vui.matrix_coeffs = 1;
+        vui.matrix_coeffs = self.matrix.h273();
 
         let (width, height) = self.coded;
         let mut sps: native::StdVideoH265SequenceParameterSet = zeroed();
@@ -683,7 +688,7 @@ impl VideoEncoder {
         vui.video_format = 5;
         vui.colour_primaries = 1;
         vui.transfer_characteristics = 1;
-        vui.matrix_coefficients = 1;
+        vui.matrix_coefficients = self.matrix.h273();
 
         let (width, height) = self.coded;
         let mut sps: native::StdVideoH264SequenceParameterSet = zeroed();

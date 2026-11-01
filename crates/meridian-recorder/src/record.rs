@@ -20,7 +20,7 @@ use meridian_video::{
     convert::Converter,
     gpu::{Commands, Gpu, GpuError, Imported, Planes, Readable, Timeline},
     nal::Codec,
-    place::{self, Area, Place},
+    place::{self, Area, Matrix, Place},
     video::{self, VideoEncoder},
 };
 
@@ -519,7 +519,13 @@ impl Recording {
             && let Some(largest) = video::largest(gpu)
         {
             let picture = self.picture_for(transform, buffer, largest);
-            match VideoEncoder::new(gpu, picture, self.options.quality, self.options.rate) {
+            match VideoEncoder::new(
+                gpu,
+                picture,
+                self.options.quality,
+                self.options.rate,
+                Matrix::default(),
+            ) {
                 Ok(encoder) => {
                     tracing::info!("encoding {:?} on the GPU", encoder.codec);
                     return Ok((

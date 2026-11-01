@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 ash.workspace = true
 clap = { version = "4.6", features = ["derive"] }
+libc.workspace = true
 meridian-video.workspace = true
 meridian-vulkan.workspace = true
 rustix = { workspace = true, features = ["event", "stdio", "time"] }
@@ -22,6 +23,7 @@ thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 wayland-client.workspace = true
+wayland-protocols = { workspace = true, features = ["staging"] }
 wayland-scanner.workspace = true
 
 [dev-dependencies]
