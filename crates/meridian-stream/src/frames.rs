@@ -7,6 +7,8 @@ use std::{
 };
 
 use meridian_video::gpu::Planes;
+
+use crate::net::wire::WantedDisplay;
 use rustix::{
     event::{PollFd, PollFlags, poll},
     io::Errno,
@@ -96,10 +98,12 @@ pub struct FrameSource {
     queue: EventQueue<State>,
     state: State,
     taker: MeridianOutputFramesV1,
+    display: String,
 }
 
 #[derive(Default)]
 struct State {
+    display: Option<String>,
     outputs: Vec<(WlOutput, String)>,
     device: Option<u64>,
     images: Vec<Planes>,
@@ -154,7 +158,62 @@ impl FrameSource {
             queue,
             state,
             taker,
+            display: name.to_owned(),
         })
+    }
+
+    /// Moves the session to a display as `wanted` and starts taking its frames.
+    ///
+    /// # Errors
+    /// When there is no compositor, or it cannot make the display.
+    pub fn take_session(wanted: &WantedDisplay) -> Result<Self, FramesError> {
+        let connection = Connection::connect_to_env()
+            .map_err(|error| FramesError::Connect(error.to_string()))?;
+        let (globals, mut queue) = registry_queue_init::<State>(&connection)
+            .map_err(|error| FramesError::Connect(error.to_string()))?;
+        let handle = queue.handle();
+        let mut state = State::default();
+        let manager: MeridianFramesV1 = globals
+            .bind(&handle, 1..=1, ())
+            .map_err(|_| FramesError::Missing("meridian_frames_v1"))?;
+        let taker = manager.take_session(
+            wanted.width,
+            wanted.height,
+            wanted.millihertz,
+            u32::from(wanted.scale),
+            &handle,
+            (),
+        );
+        queue.roundtrip(&mut state).map_err(|_| FramesError::Lost)?;
+        let display = state
+            .display
+            .clone()
+            .ok_or_else(|| FramesError::NoDisplay("for the stream".to_owned()))?;
+        Ok(Self {
+            connection,
+            queue,
+            state,
+            taker,
+            display,
+        })
+    }
+
+    /// The name of the display.
+    pub fn display(&self) -> &str {
+        &self.display
+    }
+
+    /// Makes the display the session was moved to what is `wanted` now.
+    pub fn fit(&self, wanted: &WantedDisplay) {
+        self.taker.fit(
+            wanted.width,
+            wanted.height,
+            wanted.millihertz,
+            u32::from(wanted.scale),
+        );
+        if self.connection.flush().is_err() {
+            tracing::warn!("lost the compositor changing the display");
+        }
     }
 
     pub fn take_events(&mut self) -> Vec<Event> {
@@ -245,6 +304,13 @@ impl FrameSource {
     }
 }
 
+impl Drop for FrameSource {
+    fn drop(&mut self) {
+        self.taker.destroy();
+        let _ = self.queue.roundtrip(&mut self.state);
+    }
+}
+
 impl Dispatch<MeridianOutputFramesV1, ()> for State {
     fn event(
         state: &mut Self,
@@ -255,6 +321,7 @@ impl Dispatch<MeridianOutputFramesV1, ()> for State {
         _: &QueueHandle<Self>,
     ) {
         match event {
+            meridian_output_frames_v1::Event::Display { name } => state.display = Some(name),
             meridian_output_frames_v1::Event::Device { device } => {
                 state.device = device.try_into().ok().map(u64::from_ne_bytes);
             }

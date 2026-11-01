@@ -58,6 +58,7 @@ impl Steer {
 #[derive(Debug)]
 pub struct Steering {
     from: Instant,
+    refreshes: Option<u32>,
     period_ns: u32,
     waits_us: Vec<i64>,
     need_us: i64,
@@ -95,10 +96,20 @@ fn move_for(spare: i64, period: i64) -> i64 {
     if later > 0 { later / 2 } else { later }.clamp(-MOST_AT_ONCE_US, MOST_AT_ONCE_US)
 }
 
+/// How many refreshes of a display at `panel_millihertz` a picture every
+/// `millihertz` takes, if it comes to a whole number.
+pub fn refreshes_a_picture(panel_millihertz: u32, millihertz: u32) -> Option<u32> {
+    let refreshes = (f64::from(panel_millihertz) / f64::from(millihertz.max(1))).round();
+    let fits = (f64::from(panel_millihertz) / refreshes / f64::from(millihertz) - 1.0).abs() < 0.01;
+    (refreshes >= 1.0 && fits).then_some(refreshes as u32)
+}
+
 impl Steering {
-    pub fn new(now: Instant) -> Self {
+    /// For pictures every so many `refreshes` of the display.
+    pub fn new(now: Instant, refreshes: Option<u32>) -> Self {
         Self {
             from: now,
+            refreshes,
             period_ns: 0,
             waits_us: Vec::new(),
             need_us: 0,
@@ -145,6 +156,7 @@ impl Steering {
         }
         self.from = now;
         let waits = std::mem::take(&mut self.waits_us);
+        let refreshes = self.refreshes?;
         if waits.len() < FEWEST || self.period_ns == 0 {
             return None;
         }
@@ -158,7 +170,7 @@ impl Steering {
         self.need_us = need;
         let later = time_to_spare(&waits, need, period).map_or(0, |spare| move_for(spare, period));
         Some(Steer {
-            period_ns,
+            period_ns: period_ns.saturating_mul(refreshes),
             shift_ns: i32::try_from(later * 1000).unwrap_or(0),
         })
     }
@@ -174,7 +186,7 @@ mod tests {
     #[test]
     fn nothing_comes_before_a_second_has_passed() {
         let start = Instant::now();
-        let mut steering = Steering::new(start);
+        let mut steering = Steering::new(start, Some(1));
         steering.shown(5000, 0, PERIOD);
         assert_eq!(steering.due(start + EVERY / 2), None);
     }
@@ -182,7 +194,7 @@ mod tests {
     #[test]
     fn too_few_pictures_say_nothing() {
         let start = Instant::now();
-        let mut steering = Steering::new(start);
+        let mut steering = Steering::new(start, Some(1));
         for _ in 0..FEWEST - 1 {
             steering.shown(9000, 0, PERIOD);
         }
@@ -192,7 +204,7 @@ mod tests {
     #[test]
     fn a_display_with_no_period_is_not_steered() {
         let start = Instant::now();
-        let mut steering = Steering::new(start);
+        let mut steering = Steering::new(start, Some(1));
         for _ in 0..90 {
             steering.shown(5000, 0, 0);
         }
@@ -220,7 +232,7 @@ mod tests {
 
     fn settle_with(start_phase: i64, waits: impl Fn(i64) -> Vec<i64>) -> (i64, i64, Vec<i32>) {
         let mut now = Instant::now();
-        let mut steering = Steering::new(now);
+        let mut steering = Steering::new(now, Some(1));
         let mut phase = start_phase;
         let mut shifts = Vec::new();
         let mut at = 0;
@@ -284,7 +296,7 @@ mod tests {
         const NEED: i64 = 2000;
         const SPREAD: i64 = 4000;
         let mut now = Instant::now();
-        let mut steering = Steering::new(now);
+        let mut steering = Steering::new(now, Some(1));
         let mut phase = NEED + SPREAD + 2000;
         let mut at = 0;
         let mut longest = Vec::new();
@@ -313,7 +325,7 @@ mod tests {
     fn the_period_sent_is_the_one_the_display_keeps() {
         const KEPT_NS: i64 = 11_108_500;
         let mut now = Instant::now();
-        let mut steering = Steering::new(now);
+        let mut steering = Steering::new(now, Some(1));
         let mut refreshes = 0;
         let mut sent = 0;
         for _ in 0..10 {
@@ -325,6 +337,27 @@ mod tests {
             sent = steering.due(now).unwrap().period_ns;
         }
         assert!((i64::from(sent) - KEPT_NS).abs() < 20, "{sent}");
+    }
+
+    #[test]
+    fn a_rate_fitting_the_refreshes_is_kept_in_step_and_another_is_not() {
+        assert_eq!(refreshes_a_picture(90_050, 90_000), Some(1));
+        assert_eq!(refreshes_a_picture(120_000, 60_000), Some(2));
+        assert_eq!(refreshes_a_picture(90_000, 60_000), None);
+        let start = Instant::now();
+        let mut steering = Steering::new(start, Some(2));
+        let mut at = 0;
+        for _ in 0..90 {
+            steering.shown(5000, at, PERIOD);
+            at += PERIOD_US * 2;
+        }
+        let steer = steering.due(start + EVERY).unwrap();
+        assert_eq!(steer.period_ns, PERIOD * 2);
+        let mut free = Steering::new(start, None);
+        for _ in 0..90 {
+            free.shown(5000, 0, PERIOD);
+        }
+        assert_eq!(free.due(start + EVERY), None);
     }
 
     #[test]

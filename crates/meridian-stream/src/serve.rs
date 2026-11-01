@@ -34,7 +34,7 @@ use crate::{
         secure::{self, Channel, SESSION},
         shards::ShardError,
         steer::Steer,
-        wire::{self, Message, Report},
+        wire::{self, Message, Report, WantedDisplay},
     },
     password,
     picture_sending::{Picture, PictureSending},
@@ -64,6 +64,7 @@ const KNOCK_EVERY: Duration = Duration::from_millis(250);
 const UNCONFIRMED_FOR: Duration = Duration::from_millis(150);
 /// Connections being talked to at once, before the oldest is let go of.
 const MOST_PENDING: usize = 4;
+const PICTURES_TRIED: u8 = 5;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServeError {
@@ -102,6 +103,7 @@ struct Talking {
     tries_left: u8,
     checking: Option<Receiver<bool>>,
     turn: Option<Transform>,
+    wanted: Option<WantedDisplay>,
     heard: Instant,
 }
 
@@ -112,6 +114,8 @@ struct Active {
     source: FrameSource,
     encoder: Option<Encoder>,
     turn: Transform,
+    pictures_a_second: u32,
+    to_try: u8,
     recovery: Recovery,
     rate: RateControl,
     kept_frame: Option<(u32, usize, Duration)>,
@@ -177,6 +181,10 @@ fn send_datagram(socket: &UdpSocket, to: SocketAddr, datagram: &[u8]) -> Result<
     }
 }
 
+fn pictures_of(wanted: &WantedDisplay) -> u32 {
+    wanted.millihertz.div_ceil(1000).clamp(1, 240)
+}
+
 fn start_rate(picture: (u32, u32), pictures: u32) -> u64 {
     let pixels = f64::from(picture.0) * f64::from(picture.1) * f64::from(pictures);
     (pixels * START_BITS_A_PIXEL) as u64
@@ -240,6 +248,7 @@ impl Server<'_> {
             tries_left: PASSWORD_TRIES,
             checking: None,
             turn: None,
+            wanted: None,
             heard: Instant::now(),
         };
         if known {
@@ -281,6 +290,12 @@ impl Server<'_> {
             }
             Some(&wire::CONTROL) => match active.control.heard(plain) {
                 Some(Message::Bye(why)) => active.ended = Some(why),
+                Some(Message::Fit(wanted)) => {
+                    active.pictures_a_second =
+                        self.cli.rate.unwrap_or_else(|| pictures_of(&wanted));
+                    active.source.fit(&wanted);
+                }
+                Some(Message::TryPictures) => active.to_try = PICTURES_TRIED,
                 Some(Message::PadAdded(pad)) => self.arrivals.pads().add(&pad),
                 Some(Message::PadGone(pad)) => self.arrivals.pads().remove(pad),
                 _ => {}
@@ -300,6 +315,7 @@ impl Server<'_> {
                 version,
                 codecs,
                 turn,
+                wanted,
             } => {
                 if talking.tries_left == 0 {
                     return;
@@ -312,6 +328,7 @@ impl Server<'_> {
                     return;
                 }
                 talking.turn = turn_from(&turn.to_string()).ok();
+                talking.wanted = Some(wanted);
                 talking.control.send(&Message::AskPassword);
             }
             Message::Password(given) => {
@@ -375,16 +392,41 @@ impl Server<'_> {
                 send_sealed(&self.socket, old.address, &old.channel, &word, &mut out)?;
             }
         }
-        let source = FrameSource::open(&self.cli.output)?;
-        let now = Instant::now();
+        let wanted = talking.wanted.unwrap_or(WantedDisplay {
+            width: 1920,
+            height: 1080,
+            millihertz: 60_000,
+            scale: 120,
+        });
+        let source = match &self.cli.output {
+            Some(named) => FrameSource::open(named),
+            None => FrameSource::take_session(&wanted),
+        };
         let channel = Arc::new(talking.channel);
+        let source = match source {
+            Ok(source) => source,
+            Err(error) => {
+                tracing::warn!("no display for {address}: {error}");
+                let mut control = talking.control;
+                control.send(&Message::Bye(format!(
+                    "the PC has no display for this: {error}"
+                )));
+                if let Some(word) = control.due(Instant::now()) {
+                    let mut out = Vec::new();
+                    send_sealed(&self.socket, address, &channel, &word, &mut out)?;
+                }
+                return Ok(());
+            }
+        };
+        let display = source.display().to_owned();
+        let now = Instant::now();
         self.arrivals.stream_to(Some(Live {
             address,
             channel: Arc::clone(&channel),
-            output: self.cli.output.clone(),
+            output: display.clone(),
         }));
         let (seen, looks_seen) = mpsc::channel();
-        let looks = pointer_look::watch(&self.cli.output, seen, self.arrivals.wake().try_clone()?)
+        let looks = pointer_look::watch(&display, seen, self.arrivals.wake().try_clone()?)
             .inspect_err(|error| tracing::warn!("the pointer's look is not told: {error}"))
             .ok();
         let sink = Sink::start(Listener {
@@ -401,6 +443,8 @@ impl Server<'_> {
             source,
             encoder: None,
             turn: talking.turn.unwrap_or(Transform::Normal),
+            pictures_a_second: self.cli.rate.unwrap_or_else(|| pictures_of(&wanted)),
+            to_try: 0,
             recovery: Recovery::default(),
             rate: RateControl::new(1, 1, now),
             kept_frame: None,
@@ -467,13 +511,20 @@ impl Server<'_> {
     }
 
     fn stream_step(&mut self) -> Result<(), ServeError> {
-        let rate = self.cli.rate;
         let bits = self.cli.bits;
         let Some(active) = &mut self.active else {
             return Ok(());
         };
         let after_input = self.arrivals.inputs();
-        active.take_events(rate, bits)?;
+        // A GPU that cannot do this ends this stream, and the next may be fine.
+        if let Err(error) = active.take_events(bits) {
+            tracing::warn!("cannot encode for {}: {error}", active.address);
+            active
+                .control
+                .send(&Message::Bye(format!("the PC cannot encode this: {error}")));
+            active.ended = Some(error.to_string());
+            return Ok(());
+        }
         active.tell_pointer();
         let mut frames = active.source.take_frames();
         let newest = frames.pop();
@@ -496,7 +547,7 @@ impl Server<'_> {
                 ..Report::default()
             });
         }
-        let plan = active.recovery.plan();
+        let mut plan = active.recovery.plan();
         let (took, told_us) = if let Some(mut frame) = newest {
             let told_us = clock_us() - frame.told.elapsed().as_micros() as u64;
             let fence = frame.fence.take();
@@ -516,9 +567,25 @@ impl Server<'_> {
             let told_us = clock_us();
             let took = encoder.encode(image, None, shown, Some(&plan), || {})?;
             (took, told_us)
+        } else if active.to_try > 0
+            && let Some((_, image, shown)) = active.kept_frame
+        {
+            // On its own, the most an encoder has to do for a picture, whatever
+            // happens to be moving on the display just now.
+            plan = Recovery::plan_on_its_own();
+            let told_us = clock_us();
+            let took = encoder.encode(image, None, shown, Some(&plan), || {})?;
+            (took, told_us)
         } else {
             return Ok(());
         };
+        if active.to_try > 0 {
+            active.to_try -= 1;
+            let took_us = clock_us().saturating_sub(told_us);
+            active.control.send(&Message::EncodeTook(
+                u32::try_from(took_us).unwrap_or(u32::MAX),
+            ));
+        }
         let (number, refers_to) = active.recovery.encoded(&plan, took.order);
         active.last_sent = Some((number, Instant::now()));
         let bits = active.rate.bits();
@@ -551,6 +618,20 @@ impl Server<'_> {
         });
         if let Some(why) = over {
             tracing::info!("the stream is over: {why}");
+            if let Some(active) = &mut self.active
+                && let Some(word) = active.control.due(Instant::now())
+            {
+                let mut out = Vec::new();
+                if let Err(error) = send_sealed(
+                    &self.socket,
+                    active.address,
+                    &active.channel,
+                    &word,
+                    &mut out,
+                ) {
+                    tracing::debug!("the last word did not go out: {error}");
+                }
+            }
             self.active = None;
             self.arrivals.stream_to(None);
         }
@@ -590,10 +671,10 @@ impl Server<'_> {
 }
 
 impl Active {
-    fn take_events(&mut self, rate: u32, bits: Option<u64>) -> Result<(), ServeError> {
+    fn take_events(&mut self, bits: Option<u64>) -> Result<(), ServeError> {
         for event in self.source.take_events() {
             match event {
-                frames::Event::Images => self.start_encoding(rate, bits)?,
+                frames::Event::Images => self.start_encoding(bits)?,
                 frames::Event::Reset => {
                     self.encoder = None;
                     self.recovery = Recovery::default();
@@ -636,7 +717,8 @@ impl Active {
         }
     }
 
-    fn start_encoding(&mut self, rate: u32, bits: Option<u64>) -> Result<(), ServeError> {
+    fn start_encoding(&mut self, bits: Option<u64>) -> Result<(), ServeError> {
+        let rate = self.pictures_a_second;
         let device = self.source.device()?;
         let asked = Asked {
             pictures: rate,
@@ -657,15 +739,13 @@ impl Active {
         encoder.set_rate(start);
         tracing::info!("sending {picture:?} from {start} bits a second");
         self.encoder = Some(encoder);
-        if !self.accepted {
-            self.accepted = true;
-            self.control.send(&Message::Accepted {
-                codec: wire::CODEC_H265,
-                width: picture.0,
-                height: picture.1,
-                rate,
-            });
-        }
+        self.accepted = true;
+        self.control.send(&Message::Accepted {
+            codec: wire::CODEC_H265,
+            width: picture.0,
+            height: picture.1,
+            rate,
+        });
         Ok(())
     }
 

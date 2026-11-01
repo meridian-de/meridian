@@ -30,7 +30,7 @@ use wayland_client::{
         wl_buffer::{self, WlBuffer},
         wl_callback::{self, WlCallback},
         wl_compositor::WlCompositor,
-        wl_output::Transform,
+        wl_output::{self, Transform, WlOutput},
         wl_pointer::{self, WlPointer},
         wl_registry::{self, WlRegistry},
         wl_seat::{self, WlSeat},
@@ -138,6 +138,7 @@ struct State {
     main_device: Option<u64>,
     format_table: Vec<(u32, u64)>,
     formats: Vec<(u32, u64)>,
+    outputs: Vec<(WlOutput, String)>,
 }
 
 const NV12: u32 = u32::from_le_bytes(*b"NV12");
@@ -165,7 +166,7 @@ impl Window {
     ///
     /// # Errors
     /// When there is no compositor, or it lacks what this needs.
-    pub fn open(turn: Transform, no_pointer: bool) -> Result<Self, WindowError> {
+    pub fn open(turn: Transform, no_pointer: bool, on: Option<&str>) -> Result<Self, WindowError> {
         let connection = Connection::connect_to_env()
             .map_err(|error| WindowError::Connect(error.to_string()))?;
         let (globals, mut queue) = registry_queue_init::<State>(&connection)
@@ -196,9 +197,26 @@ impl Window {
         let toplevel = xdg_surface.get_toplevel(&handle, ());
         toplevel.set_title("Stream".to_owned());
         toplevel.set_app_id("meridian-stream".to_owned());
-        toplevel.set_fullscreen(None);
-        surface.commit();
         let mut state = State::default();
+        let target = on.and_then(|on| {
+            for global in globals.contents().clone_list() {
+                if global.interface == "wl_output" {
+                    let output: WlOutput =
+                        globals
+                            .registry()
+                            .bind(global.name, global.version.min(4), &handle, ());
+                    state.outputs.push((output, String::new()));
+                }
+            }
+            queue.roundtrip(&mut state).ok()?;
+            state
+                .outputs
+                .iter()
+                .find(|(_, name)| name == on)
+                .map(|(output, _)| output.clone())
+        });
+        toplevel.set_fullscreen(target.as_ref());
+        surface.commit();
         while state.configured.is_none() {
             queue
                 .blocking_dispatch(&mut state)
@@ -282,6 +300,14 @@ impl Window {
 
     pub fn has_buffers(&self) -> bool {
         !self.buffers.is_empty()
+    }
+
+    /// Lets go of the buffers, for a decoder of another size.
+    pub fn forget_buffers(&mut self) {
+        for buffer in self.buffers.drain(..) {
+            buffer.destroy();
+        }
+        self.state.released.clear();
     }
 
     /// Shows buffer `index` as picture `picture`, asking to hear when another
@@ -594,6 +620,23 @@ impl Dispatch<WpColorRepresentationManagerV1, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+    }
+}
+
+impl Dispatch<WlOutput, ()> for State {
+    fn event(
+        state: &mut Self,
+        output: &WlOutput,
+        event: wl_output::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Name { name } = event
+            && let Some((_, named)) = state.outputs.iter_mut().find(|(known, _)| known == output)
+        {
+            *named = name;
+        }
     }
 }
 

@@ -59,6 +59,14 @@ impl Recovery {
         }
     }
 
+    /// A plan for a picture on its own, whatever the state of the others.
+    pub fn plan_on_its_own() -> Plan {
+        Plan {
+            from: None,
+            keep: Vec::new(),
+        }
+    }
+
     /// The picture planned was encoded with this order: its number, and the
     /// number of the one it is predicted from. Order 0 is one on its own,
     /// which it can be whatever was planned where the encoder lets go of a

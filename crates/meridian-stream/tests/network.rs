@@ -171,11 +171,15 @@ fn enter(client: &Machine, port: u16, code: &str) -> Result<(), String> {
 }
 
 fn serve(pc: &Machine, port: u16, extra: &[&str]) -> Killed {
+    let mut with_display = vec!["--output", "HEADLESS-1"];
+    with_display.extend(extra);
+    serve_session(pc, port, &with_display)
+}
+
+fn serve_session(pc: &Machine, port: u16, extra: &[&str]) -> Killed {
     let log = pc.data.join("serve.log");
     let mut args = vec![
         "serve",
-        "--output",
-        "HEADLESS-1",
         "--pam-service",
         SERVICE,
         "--log",
@@ -775,4 +779,141 @@ fn the_pcs_sound_plays_on_the_client_and_its_speakers_come_back() {
 
     drop(connecting);
     pc.wait_for_default_sink("speakers");
+}
+
+fn wait_for_output(machine: &Machine, name: &str) -> meridian::control::OutputInfo {
+    let started = Instant::now();
+    loop {
+        if let Some(output) = machine
+            .session
+            .compositor()
+            .outputs()
+            .into_iter()
+            .find(|output| output.name == name && output.width > 0)
+        {
+            return output;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "no display {name} came, the PC said: {}",
+            fs::read_to_string(machine.data.join("said")).unwrap_or_default()
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn paired_with_window(colour: u32) -> (Machine, Machine, u16, Window) {
+    let pc = Machine::start("pc");
+    let client = Machine::start("client");
+    let port = free_port();
+    pair(&pc, &client, port);
+    let window = Window::open(pc.session.compositor(), "stream");
+    window.paint(colour);
+    pc.session.compositor().settle();
+    (pc, client, port, window)
+}
+
+#[test]
+fn the_session_moves_to_a_display_the_size_of_the_clients() {
+    if !can_check_passwords() {
+        return;
+    }
+    let (pc, client, port, _window) = paired_with_window(0x00c0_2040);
+    let _serving = serve_session(&pc, port, &[]);
+    let _connected = connect(&client, port, &["--size", "native"], RIGHT);
+    let display = wait_for_output(&pc, "STREAM-1");
+    let there = client.session.compositor().outputs().remove(0);
+    assert_eq!(
+        (display.width, display.height),
+        (there.width, there.height),
+        "the same layout on both"
+    );
+    let left: Vec<String> = pc
+        .session
+        .compositor()
+        .outputs()
+        .into_iter()
+        .filter(|output| output.width > 0)
+        .map(|output| output.name)
+        .collect();
+    assert_eq!(left, ["STREAM-1"], "the monitors left the layout");
+    wait_for_colour(&pc, &client, [0xc0, 0x20, 0x40]);
+}
+
+#[test]
+fn half_the_size_keeps_the_layout_as_the_scale_follows() {
+    if !can_check_passwords() {
+        return;
+    }
+    let pc = Machine::start("pc");
+    let client = Machine {
+        session: Session::builder().size(1600, 1000).start(),
+        data: pc.session.directory().join("client"),
+    };
+    fs::create_dir_all(&client.data).unwrap();
+    let port = free_port();
+    pair(&pc, &client, port);
+    let _serving = serve_session(&pc, port, &[]);
+    let _connected = connect(
+        &client,
+        port,
+        &["--size", "half", "--millihertz", "30000"],
+        RIGHT,
+    );
+    let display = wait_for_output(&pc, "STREAM-1");
+    assert_eq!((display.width, display.height), (1600, 1000));
+    assert!((display.scale - 0.5).abs() < 0.01, "{}", display.scale);
+    let started = Instant::now();
+    while !fs::read_to_string(client.data.join("said"))
+        .unwrap_or_default()
+        .contains("pictures of 800x500, 30 a second")
+    {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{}",
+            fs::read_to_string(client.data.join("said")).unwrap_or_default()
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn automatic_keeps_the_size_two_machines_keep_up_with() {
+    if !can_check_passwords() {
+        return;
+    }
+    let (pc, client, port, _window) = paired_with_window(0x0020_c040);
+    let _serving = serve_session(&pc, port, &[]);
+    let _connected = connect(&client, port, &[], RIGHT);
+    wait_for_output(&pc, "STREAM-1");
+    wait_for_colour(&pc, &client, [0x20, 0xc0, 0x40]);
+    let started = Instant::now();
+    loop {
+        let said = fs::read_to_string(client.data.join("said")).unwrap_or_default();
+        if said.contains("of the panel, in") {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "no trial: {said}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn the_stream_ending_leaves_the_session_and_the_next_picks_it_up() {
+    if !can_check_passwords() {
+        return;
+    }
+    let (pc, client, port, _window) = paired_with_window(0x0040_20c0);
+    let _serving = serve_session(&pc, port, &[]);
+    let first = connect(&client, port, &["--size", "native"], RIGHT);
+    wait_for_output(&pc, "STREAM-1");
+    wait_for_colour(&pc, &client, [0x40, 0x20, 0xc0]);
+    drop(first);
+    thread::sleep(Duration::from_secs(1));
+    wait_for_output(&pc, "STREAM-1");
+    let _second = connect(&client, port, &["--size", "native"], RIGHT);
+    wait_for_colour(&pc, &client, [0x40, 0x20, 0xc0]);
 }

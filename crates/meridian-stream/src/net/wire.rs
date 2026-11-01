@@ -20,7 +20,7 @@ pub const STEER: u8 = 8;
 pub const AUDIO: u8 = 9;
 
 /// What this end speaks.
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 pub const CODEC_H265: u32 = 1;
 
 /// The part of a shard before its bytes.
@@ -134,6 +134,35 @@ impl Report {
     }
 }
 
+/// The display a client asks of the PC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WantedDisplay {
+    /// Upright, in pixels.
+    pub width: u32,
+    pub height: u32,
+    pub millihertz: u32,
+    /// Pixels to a unit of layout, in 120ths.
+    pub scale: u16,
+}
+
+impl WantedDisplay {
+    fn write(self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.width.to_le_bytes());
+        out.extend_from_slice(&self.height.to_le_bytes());
+        out.extend_from_slice(&self.millihertz.to_le_bytes());
+        out.extend_from_slice(&self.scale.to_le_bytes());
+    }
+
+    fn read(reader: &mut Reader<'_>) -> Option<Self> {
+        Some(Self {
+            width: reader.u32()?,
+            height: reader.u32()?,
+            millihertz: reader.u32()?,
+            scale: reader.u16()?,
+        })
+    }
+}
+
 /// What must arrive, in order.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Message {
@@ -143,7 +172,15 @@ pub enum Message {
         codecs: u32,
         /// How its panel is turned, in degrees.
         turn: u16,
+        wanted: WantedDisplay,
     },
+    /// From the client: the display is to be this now.
+    Fit(WantedDisplay),
+    /// From the client: a few pictures, each on its own, and how long they take
+    /// to encode, to see if the two machines keep up at this size.
+    TryPictures,
+    /// From the PC: how long a picture tried took to encode, in microseconds.
+    EncodeTook(u32),
     /// From the PC: the password is what it wants next.
     AskPassword,
     Password(Zeroizing<Vec<u8>>),
@@ -277,7 +314,11 @@ impl std::fmt::Debug for Message {
                 version,
                 codecs,
                 turn,
-            } => write!(f, "Hello {version} {codecs} {turn}"),
+                wanted,
+            } => write!(f, "Hello {version} {codecs} {turn} {wanted:?}"),
+            Self::Fit(wanted) => write!(f, "Fit {wanted:?}"),
+            Self::TryPictures => f.write_str("TryPictures"),
+            Self::EncodeTook(took) => write!(f, "EncodeTook {took}"),
             Self::AskPassword => f.write_str("AskPassword"),
             Self::Password(_) => f.write_str("Password"),
             Self::WrongPassword { left } => write!(f, "WrongPassword {left}"),
@@ -304,15 +345,26 @@ impl Message {
     pub fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
         let mut out = Zeroizing::new(Vec::with_capacity(64));
         match self {
+            Self::Fit(wanted) => {
+                out.push(20);
+                wanted.write(&mut out);
+            }
+            Self::TryPictures => out.push(22),
+            Self::EncodeTook(took) => {
+                out.push(21);
+                out.extend_from_slice(&took.to_le_bytes());
+            }
             Self::Hello {
                 version,
                 codecs,
                 turn,
+                wanted,
             } => {
                 out.push(0);
                 out.extend_from_slice(&version.to_le_bytes());
                 out.extend_from_slice(&codecs.to_le_bytes());
                 out.extend_from_slice(&turn.to_le_bytes());
+                wanted.write(&mut out);
             }
             Self::AskPassword => out.push(1),
             Self::Password(password) => {
@@ -384,7 +436,11 @@ impl Message {
                 version: reader.u16()?,
                 codecs: reader.u32()?,
                 turn: reader.u16()?,
+                wanted: WantedDisplay::read(&mut reader)?,
             },
+            20 => Self::Fit(WantedDisplay::read(&mut reader)?),
+            21 => Self::EncodeTook(reader.u32()?),
+            22 => Self::TryPictures,
             1 => Self::AskPassword,
             2 => Self::Password(Zeroizing::new(reader.0.to_vec())),
             3 => Self::WrongPassword { left: reader.u8()? },
@@ -484,7 +540,21 @@ mod tests {
                 version: VERSION,
                 codecs: CODEC_H265,
                 turn: 270,
+                wanted: WantedDisplay {
+                    width: 2880,
+                    height: 1800,
+                    millihertz: 90_050,
+                    scale: 240,
+                },
             },
+            Message::Fit(WantedDisplay {
+                width: 1440,
+                height: 900,
+                millihertz: 60_000,
+                scale: 120,
+            }),
+            Message::TryPictures,
+            Message::EncodeTook(7000),
             Message::AskPassword,
             Message::Password(Zeroizing::new(b"secret".to_vec())),
             Message::WrongPassword { left: 2 },

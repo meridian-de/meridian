@@ -130,6 +130,8 @@ impl Link {
 
 /// What the PC said about its pointer.
 pub enum FromPc {
+    /// The PC's display is this large now.
+    Display(u32, u32),
     Look(u64, Look),
     Show(u64),
     Hide,
@@ -139,6 +141,7 @@ pub enum FromPc {
 impl std::fmt::Debug for FromPc {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Display(width, height) => write!(f, "display {width}x{height}"),
             Self::Look(id, look) => write!(f, "{id:x}: {}x{}", look.width, look.height),
             Self::Show(id) => write!(f, "shown as {id:x}"),
             Self::Hide => f.write_str("hidden"),
@@ -415,6 +418,10 @@ impl Hands {
     fn follow_pc(&mut self, said: FromPc, handle: &QueueHandle<Self>) {
         tracing::debug!("the PC's pointer: {said:?}");
         match said {
+            FromPc::Display(width, height) => {
+                self.display = (width, height);
+                self.show_look();
+            }
             FromPc::Look(id, look) => {
                 if let Err(error) = self.keep_look(id, &look, handle) {
                     tracing::warn!("cannot keep the look of the PC's pointer: {error}");

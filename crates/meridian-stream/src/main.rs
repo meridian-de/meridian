@@ -9,6 +9,7 @@ mod frames;
 mod hands;
 mod net;
 mod pads;
+mod panel;
 mod password;
 mod picture_sending;
 mod play;
@@ -120,15 +121,16 @@ struct PlayArgs {
 
 #[derive(Debug, Args)]
 pub(crate) struct ServeArgs {
-    /// The display to send, by its name.
+    /// The display to send, by its name. Without it, the whole session moves to
+    /// a display made for the client that connects.
     #[arg(long)]
-    pub output: String,
+    pub output: Option<String>,
     /// The port to wait on.
     #[arg(long, default_value_t = net::PORT)]
     pub port: u16,
-    /// Most pictures a second.
-    #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=240))]
-    pub rate: u32,
+    /// Most pictures a second, instead of what the client asks.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=240))]
+    pub rate: Option<u32>,
     /// Bits a second to start from, instead of what suits the size.
     #[arg(long)]
     pub bits: Option<u64>,
@@ -159,9 +161,23 @@ pub(crate) struct ConnectArgs {
     /// The port to listen on, where the PC knocks.
     #[arg(long, default_value_t = 0)]
     pub port: u16,
-    /// How this panel is turned, for pictures to be coded in its rows.
-    #[arg(long, default_value = "0", value_parser = turn_from)]
-    pub turn: Transform,
+    /// How this panel is turned, for pictures to be coded in its rows, instead of
+    /// what the compositor says.
+    #[arg(long, value_parser = turn_from)]
+    pub turn: Option<Transform>,
+    /// Which of this machine's displays to show it on, by its name.
+    #[arg(long)]
+    pub on: Option<String>,
+    /// The picture's size: auto, native, 3/4 or half of the panel's.
+    #[arg(long, default_value = "auto", value_parser = panel::Size::parse)]
+    pub size: panel::Size,
+    /// Refreshes a second, in thousandths, instead of the panel's.
+    #[arg(long)]
+    pub millihertz: Option<u32>,
+    /// Says how it goes on standard output, a line for each thing, for what
+    /// started it.
+    #[arg(long)]
+    pub status: bool,
     /// Hands pictures over as RGB, as it does where the compositor takes no
     /// NV12.
     #[arg(long)]

@@ -36,10 +36,11 @@ use crate::{
         look::Gathering,
         secure::{self, Channel, SESSION},
         shards::{Assembler, ShardError},
-        steer::Steering,
-        wire::{self, Message, Reader, Report, ShardHeader},
+        steer::{Steering, refreshes_a_picture},
+        wire::{self, Message, Reader, Report, ShardHeader, WantedDisplay},
     },
     pads,
+    panel::{self, Panel},
     play::{self, PlayError},
     serve::clock_us,
     sound::Speakers,
@@ -195,6 +196,14 @@ fn shake_hands(
     Ok(Channel::new(noise)?)
 }
 
+fn say(status: bool, what: &str) {
+    if status {
+        let mut out = io::stdout().lock();
+        let _ = writeln!(out, "{what}");
+        let _ = out.flush();
+    }
+}
+
 fn read_password() -> Result<Zeroizing<Vec<u8>>, ConnectError> {
     let stdin = io::stdin();
     let terminal = tcgetattr(stdin.as_fd()).ok();
@@ -223,11 +232,14 @@ fn get_accepted(
     channel: &Channel,
     control: &mut Control,
     turn: Transform,
+    wanted: WantedDisplay,
+    status: bool,
 ) -> Result<(u32, u32, u32), ConnectError> {
     control.send(&Message::Hello {
         version: wire::VERSION,
         codecs: wire::CODEC_H265,
         turn: degrees(turn),
+        wanted,
     });
     socket.set_read_timeout(Some(Duration::from_millis(20)))?;
     let mut datagram = [0; 2048];
@@ -267,10 +279,15 @@ fn get_accepted(
         heard = Instant::now();
         match control.heard(&plain[..read]) {
             Some(Message::AskPassword) => {
+                say(status, "password");
                 control.send(&Message::Password(read_password()?));
             }
             Some(Message::WrongPassword { left }) => {
-                eprintln!("Wrong password, {left} tries left.");
+                if status {
+                    say(status, &format!("wrong {left}"));
+                } else {
+                    eprintln!("Wrong password, {left} tries left.");
+                }
                 control.send(&Message::Password(read_password()?));
             }
             Some(Message::Accepted {
@@ -296,6 +313,8 @@ struct Arrived {
 
 enum FromNetwork {
     Picture(Arrived),
+    Accepted(u32, u32),
+    EncodeTook(u32),
     InputHeard {
         through: u32,
         pushed_us: u64,
@@ -308,6 +327,7 @@ struct Listening {
     link: Link,
     told: Told,
     pads: Receiver<Message>,
+    said: Receiver<Message>,
     speakers: Option<Speakers>,
     gathering: Gathering,
     control: Control,
@@ -458,6 +478,12 @@ impl Listening {
                             }
                             Some(&wire::CONTROL) => match self.control.heard(plain) {
                                 Some(Message::Bye(why)) => return Ok(ConnectError::Bye(why)),
+                                Some(Message::Accepted { width, height, .. }) => {
+                                    self.tell_player(FromNetwork::Accepted(width, height));
+                                }
+                                Some(Message::EncodeTook(took)) => {
+                                    self.tell_player(FromNetwork::EncodeTook(took));
+                                }
                                 Some(message) => self.follow_pointer(message),
                                 None => {}
                             },
@@ -497,10 +523,22 @@ impl Listening {
             for said in self.pads.try_iter() {
                 self.control.send(&said);
             }
+            // The display changing size changes how large its pointer is here.
+            for said in self.said.try_iter() {
+                if let Message::Fit(wanted) = &said {
+                    self.told.tell(FromPc::Display(wanted.width, wanted.height));
+                }
+                self.control.send(&said);
+            }
             if let Some(word) = self.control.due(now) {
                 self.send(&word)?;
             }
         }
+    }
+
+    fn tell_player(&self, what: FromNetwork) {
+        let _ = self.pictures.send(what);
+        let _ = rustix::io::write(&self.wake, &1_u64.to_ne_bytes());
     }
 
     fn input_heard(&self, through: u32, applied: u64) {
@@ -618,6 +656,7 @@ fn start_listening(
     told: Told,
     control: Control,
     pads: Receiver<Message>,
+    said: Receiver<Message>,
     wake: OwnedFd,
 ) -> Receiver<FromNetwork> {
     let (pictures, from_network) = mpsc::channel();
@@ -628,6 +667,7 @@ fn start_listening(
         link,
         told,
         pads,
+        said,
         speakers,
         gathering: Gathering::default(),
         control,
@@ -657,6 +697,10 @@ fn start_listening(
 ///
 /// # Errors
 /// When the PC cannot be reached or refuses, or the pictures cannot be shown.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the steps from an address to pictures, one after another"
+)]
 pub fn run(cli: &ConnectArgs) -> Result<(), ConnectError> {
     let socket = UdpSocket::bind(("0.0.0.0", cli.port))?;
     net::tune(&socket);
@@ -668,10 +712,27 @@ pub fn run(cli: &ConnectArgs) -> Result<(), ConnectError> {
     tracing::info!("connecting to {pc}");
     let channel = Arc::new(shake_hands(&socket, pc, &identity)?);
     let mut control = Control::default();
-    let (width, height, rate) = get_accepted(&socket, pc, &channel, &mut control, cli.turn)?;
+    let panel = panel::read(cli.on.as_deref())?;
+    let turn = cli.turn.unwrap_or(panel.turn);
+    let millihertz = cli
+        .millihertz
+        .unwrap_or(panel.millihertz)
+        .clamp(1000, panel.millihertz.max(1000));
+    let parts = cli.size.parts();
+    let wanted = panel.wanted(parts[0], millihertz);
+    let (width, height, rate) = get_accepted(
+        &socket,
+        pc,
+        &channel,
+        &mut control,
+        turn,
+        wanted,
+        cli.status,
+    )?;
     tracing::info!("pictures of {width}x{height}, {rate} a second");
+    say(cli.status, "playing");
 
-    let window = Window::open(cli.turn, false)?;
+    let window = Window::open(turn, false, cli.on.as_deref())?;
     let link = Link {
         socket: Arc::new(socket),
         pc,
@@ -679,7 +740,7 @@ pub fn run(cli: &ConnectArgs) -> Result<(), ConnectError> {
         sending: Arc::new(Mutex::new(input::Sending::default())),
     };
     // Pictures come in the panel's rows; the PC's pointer is in the display's.
-    let display = match cli.turn {
+    let display = match turn {
         Transform::_90 | Transform::_270 => (height, width),
         _ => (width, height),
     };
@@ -692,18 +753,45 @@ pub fn run(cli: &ConnectArgs) -> Result<(), ConnectError> {
         link.clone(),
         Arc::clone(&taken),
     )?;
+    let (asks, said) = mpsc::channel();
     let (pads_said, pads_heard) = mpsc::channel();
     if let Err(error) = pads::follow(link.clone(), taken, pads_said) {
         tracing::warn!("gamepads here stay here: {error}");
     }
     let wake =
         eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK).map_err(io::Error::from)?;
-    let from_network = start_listening(link.clone(), told, control, pads_heard, wake.try_clone()?);
+    let from_network = start_listening(
+        link.clone(),
+        told,
+        control,
+        pads_heard,
+        said,
+        wake.try_clone()?,
+    );
+    let panel_millihertz = panel.millihertz;
+    let trying = (parts.len() > 1).then(|| Trial {
+        panel,
+        parts,
+        at: 0,
+        millihertz,
+        encode_us: Vec::new(),
+        decode_us: Vec::new(),
+        since: None,
+    });
+    if trying.is_some() {
+        let _ = asks.send(Message::TryPictures);
+    }
 
     let mut player = Player {
         window,
         link,
-        steering: Steering::new(Instant::now()),
+        steering: Steering::new(
+            Instant::now(),
+            refreshes_a_picture(panel_millihertz, millihertz),
+        ),
+        trying,
+        asks,
+        resized: false,
         rgb: cli.rgb,
         size: (width, height),
         // As large as a picture could ever need, since none can be known ahead.
@@ -723,6 +811,19 @@ pub fn run(cli: &ConnectArgs) -> Result<(), ConnectError> {
                 FromNetwork::Picture(arrived) => {
                     player.counts.arrived += 1;
                     player.queue.push_back(arrived);
+                }
+                FromNetwork::Accepted(width, height) => {
+                    if (width, height) != player.size {
+                        tracing::info!("pictures of {width}x{height} from now on");
+                        player.size = (width, height);
+                        player.largest = (width as usize) * (height as usize) * 3 / 2;
+                        player.resized = true;
+                    }
+                }
+                FromNetwork::EncodeTook(took) => {
+                    if let Some(trying) = &mut player.trying {
+                        trying.encode_us.push(took);
+                    }
                 }
                 FromNetwork::InputHeard {
                     through,
@@ -745,6 +846,7 @@ pub fn run(cli: &ConnectArgs) -> Result<(), ConnectError> {
             break ended;
         }
         player.decode()?;
+        player.try_size();
         player.wait(&wake)?;
         player.follow_window()?;
     };
@@ -763,6 +865,9 @@ struct Player {
     window: Window,
     link: Link,
     steering: Steering,
+    trying: Option<Trial>,
+    asks: Sender<Message>,
+    resized: bool,
     rgb: bool,
     size: (u32, u32),
     largest: usize,
@@ -773,8 +878,100 @@ struct Player {
     in_decoder: VecDeque<u64>,
 }
 
+struct Trial {
+    panel: Panel,
+    parts: &'static [(u32, u32)],
+    at: usize,
+    millihertz: u32,
+    encode_us: Vec<u32>,
+    decode_us: Vec<u32>,
+    since: Option<Instant>,
+}
+
+const TRIAL_PICTURES: usize = 4;
+/// How long to wait for them, for what is slow at telling.
+const TRIAL_FOR: Duration = Duration::from_secs(2);
+
+impl Trial {
+    fn judge(&mut self, now: Instant) -> Option<Verdict> {
+        let since = *self.since.get_or_insert(now);
+        let enough =
+            self.encode_us.len() >= TRIAL_PICTURES && self.decode_us.len() >= TRIAL_PICTURES;
+        if !enough && now.duration_since(since) < TRIAL_FOR {
+            return None;
+        }
+        let period_us = 1_000_000_000 / u64::from(self.millihertz.max(1));
+        // Each is on a thread of its own and need not fit in with the other, so
+        // each has a whole refresh; a little over is made up by the pictures that
+        // are not on their own being cheaper.
+        let most = u32::try_from(period_us * 5 / 4).unwrap_or(u32::MAX);
+        let keeps_up = |times: &mut Vec<u32>| {
+            times.sort_unstable();
+            times
+                .get(times.len() / 2)
+                .is_none_or(|&middle| middle <= most)
+        };
+        let (encoding, decoding) = (keeps_up(&mut self.encode_us), keeps_up(&mut self.decode_us));
+        tracing::info!(
+            encode = ?self.encode_us,
+            decode = ?self.decode_us,
+            "{:?} of the panel, in {most} us",
+            self.parts[self.at],
+        );
+        if encoding && decoding {
+            return Some(Verdict::Stay);
+        }
+        self.at += 1;
+        let Some(&part) = self.parts.get(self.at) else {
+            return Some(Verdict::Stay);
+        };
+        self.encode_us.clear();
+        self.decode_us.clear();
+        self.since = None;
+        Some(Verdict::Fit(self.panel.wanted(part, self.millihertz)))
+    }
+}
+
+enum Verdict {
+    Stay,
+    Fit(WantedDisplay),
+}
+
 impl Player {
+    fn try_size(&mut self) {
+        let Some(trying) = &mut self.trying else {
+            return;
+        };
+        match trying.judge(Instant::now()) {
+            None => {}
+            Some(Verdict::Stay) => self.trying = None,
+            Some(Verdict::Fit(wanted)) => {
+                tracing::info!("trying {}x{}", wanted.width, wanted.height);
+                let _ = self.asks.send(Message::Fit(wanted));
+                let _ = self.asks.send(Message::TryPictures);
+            }
+        }
+    }
+
+    fn start_of_new_size(&mut self) {
+        if !self.resized {
+            return;
+        }
+        let Some(first) = self.queue.front() else {
+            return;
+        };
+        let mut sets = nal::ParameterSets::default();
+        sets.hear(nal::Codec::H265, &first.bytes);
+        if sets.sps.is_some() {
+            self.decoder = None;
+            self.in_decoder.clear();
+            self.window.forget_buffers();
+            self.resized = false;
+        }
+    }
+
     fn decode(&mut self) -> Result<(), ConnectError> {
+        self.start_of_new_size();
         if self.decoder.is_none()
             && let Some(first) = self.queue.front()
         {
@@ -824,6 +1021,12 @@ impl Player {
             let number = self.in_decoder.pop_front().unwrap_or(0);
             if let Some(line) = self.counts.lines.get_mut(&number) {
                 line.decoded_us = clock_us();
+                if let Some(trying) = &mut self.trying {
+                    let took = line.decoded_us.saturating_sub(line.fed_us);
+                    trying
+                        .decode_us
+                        .push(u32::try_from(took).unwrap_or(u32::MAX));
+                }
             }
             // At once, whatever the display is doing: a picture waiting to hear
             // the last one was shown would miss the refresh it arrived in time
