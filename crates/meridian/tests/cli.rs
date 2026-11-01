@@ -636,6 +636,63 @@ fn schemas_that_are_not_compiled_are_refused() {
     );
 }
 
+fn holds_x11_socket(pid: u32) -> bool {
+    let table = std::fs::read_to_string("/proc/net/unix").unwrap();
+    let x11: Vec<&str> = table
+        .lines()
+        .filter(|line| line.contains(".X11-unix/X") || line.contains("@/tmp/.X11-unix"))
+        .filter_map(|line| line.split_whitespace().nth(6))
+        .collect();
+    let started = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).unwrap();
+    std::iter::once(pid.to_string())
+        .chain(started.split_whitespace().map(str::to_owned))
+        .filter_map(|pid| std::fs::read_dir(format!("/proc/{pid}/fd")).ok())
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|fd| std::fs::read_link(fd.path()).ok())
+        .any(|link| {
+            let link = link.to_string_lossy().into_owned();
+            x11.iter().any(|inode| link == format!("socket:[{inode}]"))
+        })
+}
+
+#[test]
+fn without_x11_there_is_no_display_for_what_is_started() {
+    let directory = tempfile::tempdir().unwrap();
+    let written = directory.path().join("display");
+    let command = format!("echo \"${{DISPLAY-unset}}\" > {}", written.display());
+    let control = directory.path().join("control.sock");
+    let meridian = Running(
+        Command::new(env!("CARGO_BIN_EXE_meridian"))
+            .args(["--headless", "--no-x11", "--startup", &command, "--control"])
+            .arg(&control)
+            .env("XDG_RUNTIME_DIR", directory.path())
+            .env("DISPLAY", ":77")
+            .env_remove("WAYLAND_DISPLAY")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("meridian runs"),
+    );
+    wait_for(&written);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(std::fs::read_to_string(&written).unwrap().trim(), "unset");
+    assert!(!holds_x11_socket(meridian.0.id()));
+}
+
+#[test]
+fn with_x11_a_display_is_named_for_what_is_started() {
+    let directory = tempfile::tempdir().unwrap();
+    let written = directory.path().join("display");
+    let command = format!("echo \"${{DISPLAY-unset}}\" > {}", written.display());
+    let (meridian, _control) = started(directory.path(), &["--startup", &command]);
+    wait_for(&written);
+    std::thread::sleep(Duration::from_millis(100));
+    let display = std::fs::read_to_string(&written).unwrap();
+    assert!(display.starts_with(':'), "{display}");
+    assert!(holds_x11_socket(meridian.0.id()));
+}
+
 #[test]
 fn the_client_options_go_before_or_after_any_noun_and_verb() {
     let directory = tempfile::tempdir().unwrap();

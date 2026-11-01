@@ -70,6 +70,9 @@ struct Compositor {
     /// The directory the settings schemas are compiled in, ahead of the system's.
     #[arg(long, value_name = "DIR", requires = "settings_keyfile")]
     schemas: Option<PathBuf>,
+    /// Run no Xwayland: no X11 display, and DISPLAY unset for what is started.
+    #[arg(long)]
+    no_x11: bool,
 }
 
 /// How a command reaches the compositor and answers.
@@ -665,8 +668,18 @@ fn system_keyboard_layout() -> Option<KeyboardLayout> {
     })
 }
 
+#[expect(unsafe_code, reason = "the environment is changed under the process")]
+fn forget_x11_display() {
+    // SAFETY: called before the compositor starts any thread.
+    unsafe { std::env::remove_var("DISPLAY") };
+}
+
 fn compositor(cli: Compositor) -> ExitCode {
     log();
+    let x11 = !cli.greeter && !cli.no_x11;
+    if cli.no_x11 {
+        forget_x11_display();
+    }
     let settings = match (cli.settings_keyfile, cli.schemas) {
         (Some(file), Some(schemas)) => {
             if !schemas.join("gschemas.compiled").exists() {
@@ -721,7 +734,7 @@ fn compositor(cli: Compositor) -> ExitCode {
             .filter(|_| backend == BackendKind::Tty),
         fade_in: backend == BackendKind::Tty && (cli.session || cli.greeter),
         sounds: backend == BackendKind::Tty && cli.session,
-        x11: !cli.greeter,
+        x11,
         // A headless run, as tests make, keeps nothing of the user's, and
         // the login screen has no user to keep anything for.
         window_sizes: (!cli.headless && !cli.greeter)
