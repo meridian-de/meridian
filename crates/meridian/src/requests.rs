@@ -12,9 +12,9 @@ use crate::{
     backend::{Backend, Capture, CaptureInto},
     content_type::{self, content_of},
     control::{
-        Event, KeyAction, LayerInfo, LayoutSwitch, OutputInfo, Place, PointerAction, Rect, Reply,
-        Request, Response, Shot, Switch, WindowChange, WindowInfo, WindowMatch, WorkspaceInfo,
-        WorkspaceTarget,
+        Event, Image, KeyAction, LayerInfo, LayoutSwitch, OutputInfo, Place, PointerAction, Rect,
+        Reply, Request, Response, Shot, Switch, WindowChange, WindowInfo, WindowMatch,
+        WorkspaceInfo, WorkspaceTarget,
     },
     geometry::{Physical, Rectangle},
     gestures::Gesture,
@@ -606,13 +606,15 @@ impl State {
                 let image = self
                     .window_under(point)
                     .and_then(|(id, _)| self.backend.gpu_mut().window_image(&mut self.shell, id));
-                return reply.send(match image {
-                    Some((image, frame)) => Response::Screenshot {
-                        image,
-                        frame: Some([frame.loc.x, frame.loc.y, frame.size.w, frame.size.h]),
-                    },
-                    None => Response::error(format!("no window to picture at {x},{y}")),
-                });
+                return reply.send(picture_alone(image, || {
+                    format!("no window to picture at {x},{y}")
+                }));
+            }
+            Shot::WindowAlone(id) => {
+                let image = self.backend.gpu_mut().window_image(&mut self.shell, id);
+                return reply.send(picture_alone(image, || {
+                    format!("no window with id {id} to picture")
+                }));
             }
             Shot::Drawn(name) => {
                 let output = self
@@ -784,6 +786,18 @@ impl State {
     }
 }
 
+fn picture_alone(
+    image: Option<(Image, Rectangle<i32, Physical>)>,
+    missing: impl FnOnce() -> String,
+) -> Response {
+    match image {
+        Some((image, frame)) => Response::Screenshot {
+            image,
+            frame: Some([frame.loc.x, frame.loc.y, frame.size.w, frame.size.h]),
+        },
+        None => Response::error(missing()),
+    }
+}
 fn no_workspace(target: WorkspaceTarget) -> String {
     match target {
         WorkspaceTarget::Number(number) => format!("no workspace {number}"),

@@ -811,3 +811,102 @@ fn the_client_options_go_before_or_after_any_noun_and_verb() {
         Some(2)
     );
 }
+
+#[test]
+fn a_window_is_pictured_alone_and_whole_by_its_id() {
+    let directory = tempfile::tempdir().unwrap();
+    let (_meridian, control) = headless(directory.path());
+    let socket = std::fs::read_dir(directory.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .find(|entry| entry.file_name().to_string_lossy().starts_with("wayland-"))
+        .unwrap()
+        .path();
+    let open =
+        |name, color: u32| Solid::new(name, color).run(UnixStream::connect(&socket).unwrap());
+    let _red = open("red", 0xFF0000);
+    let _blue = open("blue", 0x0000FF);
+    for name in ["red", "blue"] {
+        assert_eq!(ask(&control, &["test", "wait", "window", name])["ok"], true);
+    }
+    assert_eq!(ask(&control, &["test", "wait", "idle"])["ok"], true);
+    let windows = ask(&control, &["window"]);
+    let id_of = |name: &str| {
+        windows["windows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|window| window["app_id"] == name)
+            .unwrap()["id"]
+            .to_string()
+    };
+    let (red, blue) = (id_of("red"), id_of("blue"));
+    said(&control, &["window", "resize", &red, "800", "300"]);
+    said(&control, &["window", "resize", &blue, "800", "300"]);
+    said(&control, &["window", "move", &red, "0", "0"]);
+    said(&control, &["window", "move", &blue, "0", "0"]);
+    said(&control, &["window", "focus", &blue]);
+    assert_eq!(ask(&control, &["test", "wait", "idle"])["ok"], true);
+
+    let alone = directory.path().join("alone.png");
+    let answer = said(
+        &control,
+        &[
+            "screenshot",
+            "-j",
+            "--window",
+            &red,
+            "--alone",
+            alone.to_str().unwrap(),
+        ],
+    );
+    let answer: serde_json::Value = serde_json::from_str(answer.trim()).unwrap();
+    let frame = answer["frame"].as_array().unwrap();
+    assert_eq!(frame[2], 800);
+    let (left, top) = (frame[0].as_u64().unwrap(), frame[1].as_u64().unwrap());
+    let (pixels, width, height) = png_pixels(&alone);
+    assert!(width > 800, "cut to the output: {width}x{height}");
+    let at = |x: u64, y: u64| (y * u64::from(width) + x) as usize * 4;
+    let middle = at(left + 400, top + 200);
+    assert_eq!(
+        pixels[middle..middle + 3],
+        [0xFF, 0, 0],
+        "not the window under"
+    );
+    assert_eq!(pixels[at(0, 0) + 3], 0, "no clear corner");
+
+    let cropped = directory.path().join("cropped.png");
+    said(
+        &control,
+        &["screenshot", "--window", &red, cropped.to_str().unwrap()],
+    );
+    let (pixels, width, _) = png_pixels(&cropped);
+    assert_eq!(width, 640, "the plain shot stays cut to the output");
+    assert_eq!(pixels[200 * 640 * 4 + 400 * 4..][..3], [0, 0, 0xFF]);
+
+    assert_eq!(
+        run(
+            &control,
+            &["screenshot", "--alone", alone.to_str().unwrap()]
+        )
+        .status
+        .code(),
+        Some(2),
+        "--alone without --window"
+    );
+    assert_eq!(
+        run(
+            &control,
+            &[
+                "screenshot",
+                "--window",
+                "9999",
+                "--alone",
+                alone.to_str().unwrap()
+            ]
+        )
+        .status
+        .code(),
+        Some(1)
+    );
+}

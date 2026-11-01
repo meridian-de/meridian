@@ -368,7 +368,18 @@ fn screenshot(arguments: &[&str]) -> Result<Line, ParseError> {
         ["--small", rest @ ..] => (true, rest),
         rest => (false, rest),
     };
-    let (shot, rest) = match arguments {
+    let (alone, words): (Vec<&str>, Vec<&str>) = arguments
+        .iter()
+        .copied()
+        .partition(|&word| word == "--alone");
+    let (shot, rest) = match words.as_slice() {
+        ["--window", id, rest @ ..] if !alone.is_empty() => (
+            Shot::WindowAlone(WindowId(
+                id.parse().map_err(|_| format!("no window with id {id}"))?,
+            )),
+            rest,
+        ),
+        _ if !alone.is_empty() => return Err("--alone goes with --window".into()),
         ["--output", name, rest @ ..] => (Shot::Output((*name).to_owned()), rest),
         ["--window-at", x, y, rest @ ..] => {
             let at = |value: &str| value.parse().map_err(|_| format!("{value} is no place"));
@@ -808,6 +819,20 @@ mod tests {
             requests("window sticky app:foot"),
             [Request::Sticky(WindowId(9), Switch::Toggle)]
         );
+    }
+
+    #[test]
+    fn a_window_alone_is_named_by_its_id_either_way_round() {
+        for line in [
+            "screenshot --window 2 --alone /tmp/shot.png",
+            "screenshot --alone --window 2 /tmp/shot.png",
+        ] {
+            assert_eq!(
+                parse_line(line).unwrap().requests,
+                [Request::Screenshot(Shot::WindowAlone(WindowId(2)))]
+            );
+        }
+        assert!(parse_line("screenshot --alone /tmp/shot.png").is_err());
     }
 
     #[test]

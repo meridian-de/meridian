@@ -309,9 +309,13 @@ struct ScreenshotCommand {
     /// Only this display.
     #[arg(long, value_name = "NAME", group = "what", add = ArgValueCandidates::new(completions::outputs))]
     output: Option<String>,
-    /// Only this window's frame.
+    /// Only this window's frame, as it shows on its display.
     #[arg(long, value_name = "ID", group = "what", add = ArgValueCandidates::new(completions::windows))]
     window: Option<u32>,
+    /// With --window: the window alone and whole, with its shadow, whatever
+    /// covers it.
+    #[arg(long, requires = "window")]
+    alone: bool,
     /// The window at a point of the layout, alone, with its shadow.
     #[arg(long, value_names = ["X", "Y"], num_args = 2, allow_negative_numbers = true, group = "what")]
     window_at: Option<Vec<i32>>,
