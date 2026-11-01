@@ -96,6 +96,9 @@ pub fn parts(text: &str) -> Vec<String> {
         _ if keysym == Keysym::Right => "→".to_owned(),
         _ if keysym == Keysym::Down => "↓".to_owned(),
         Some(' ') => "Space".to_owned(),
+        Some(character) if keysym.is_keypad_key() && !character.is_control() => {
+            format!("KP {character}")
+        }
         Some(character) if !character.is_control() => character.to_uppercase().collect(),
         _ => xkb::keysym_get_name(keysym).replace('_', " "),
     };
@@ -119,9 +122,22 @@ pub fn modifiers(text: &str) -> Option<Modifiers> {
     })
 }
 
-/// Whether `text` names a key of the keypad.
-pub fn on_keypad(text: &str) -> bool {
+fn on_keypad(text: &str) -> bool {
     parse(text).is_some_and(|(_, keysym)| keysym.is_keypad_key())
+}
+
+/// The keys of the first two of `accelerators`, as `parts` shows them, for
+/// a place with room for little. Keypad shortcuts are left out beside others,
+/// being mostly copies of them, but shown when they are all there is.
+pub fn listed(accelerators: &[String]) -> Vec<Vec<String>> {
+    let elsewhere = accelerators.iter().any(|text| !on_keypad(text));
+    accelerators
+        .iter()
+        .filter(|text| !(elsewhere && on_keypad(text)))
+        .map(|text| parts(text))
+        .filter(|parts| !parts.is_empty())
+        .take(2)
+        .collect()
 }
 
 /// The accelerator `keystroke` makes, written the one way they are kept:
@@ -169,6 +185,28 @@ mod tests {
         assert_eq!(label("<Super>space"), "Super+Space");
         assert_eq!(label("nonsense key"), "");
         assert_eq!(label("<Super>Above_Tab"), "Super+`");
+        assert_eq!(label("<Super>KP_Add"), "Super+KP +");
+        assert_eq!(label("<Super>plus"), "Super++");
+        assert_eq!(label("KP_Enter"), "KP Enter");
+    }
+
+    #[test]
+    fn keypad_shortcuts_are_listed_only_when_they_are_all_there_is() {
+        let listed_of = |accelerators: &[&str]| {
+            listed(
+                &accelerators
+                    .iter()
+                    .map(|&text| text.to_owned())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(listed_of(&["<Super>KP_Add"]), [["Super", "KP +"]]);
+        assert_eq!(
+            listed_of(&["<Super>KP_Add", "<Super>plus"]),
+            [["Super", "+"]]
+        );
+        assert_eq!(listed_of(&["<Super>a", "<Super>b", "<Super>c"]).len(), 2);
+        assert!(listed_of(&[]).is_empty());
     }
 
     #[test]

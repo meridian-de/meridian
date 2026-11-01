@@ -952,17 +952,10 @@ fn app_name(app_id: &str) -> String {
         .map_or_else(|| app_id.to_owned(), |app| app.display_name().to_string())
 }
 
-/// The keys of the first two shortcuts of `accelerators`, each in a cap,
-/// leaving out the keypad's copies of other keys so a row keeps room for
-/// its title; Disabled for none.
+/// The keys of the shortcuts `accelerator::listed` picks, so a row keeps room
+/// for its title, each in a cap; Disabled for none.
 fn keycaps(accelerators: &[String]) -> View<Shown> {
-    let shown: Vec<Vec<String>> = accelerators
-        .iter()
-        .filter(|accelerator| !accelerator::on_keypad(accelerator))
-        .map(|accelerator| accelerator::parts(accelerator))
-        .filter(|parts| !parts.is_empty())
-        .take(2)
-        .collect();
+    let shown = accelerator::listed(accelerators);
     if shown.is_empty() {
         return label(gettext("Disabled")).opacity(meridian_toolkit::style::DIM);
     }
