@@ -215,7 +215,7 @@ fn read_reply(reply: &[u8; 11]) -> io::Result<(u16, u16)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::{
         collections::VecDeque,
         io,
@@ -225,8 +225,8 @@ mod tests {
 
     use super::{Channel, Found, HOST_READ, brightness, checksum, find, request, set_brightness};
 
-    struct Display {
-        brightness: u16,
+    pub(crate) struct Display {
+        pub(crate) brightness: u16,
         most: u16,
         busy: usize,
         unsupported: bool,
@@ -236,7 +236,7 @@ mod tests {
     }
 
     impl Display {
-        fn new(brightness: u16) -> Self {
+        pub(crate) fn new(brightness: u16) -> Self {
             Self {
                 brightness,
                 most: 100,

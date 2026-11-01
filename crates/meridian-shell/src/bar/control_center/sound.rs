@@ -3,6 +3,8 @@
 //! the input chosen from pages of their own; and the keys that set them,
 //! shown on the OSD while the card is closed.
 
+use std::rc::Rc;
+
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
@@ -325,16 +327,23 @@ impl Bars {
 
     pub(super) fn wheel(&mut self, slider: &Slider, notches: f32) {
         let services = &self.center.services;
+        let step = -f64::from(notches) * STEP;
         let (current, top) = match slider {
-            Slider::Brightness => (bus::level(services.backlight.as_ref(), "Brightness"), 1.0),
+            Slider::Brightness => {
+                if let Some(backlight) = &services.backlight {
+                    bus::call(backlight, "StepBrightness", Some((step,).to_variant()));
+                }
+                return;
+            }
             Slider::Display(name) => {
-                let displays: Displays =
-                    bus::cached(services.backlight.as_ref(), "Displays").unwrap_or_default();
-                let level = displays
-                    .iter()
-                    .find(|(display, _, _)| display == name)
-                    .map_or(0.0, |(_, level, _)| *level);
-                (level, 1.0)
+                if let Some(backlight) = &services.backlight {
+                    bus::call(
+                        backlight,
+                        "StepDisplayBrightness",
+                        Some((name.as_str(), step).to_variant()),
+                    );
+                }
+                return;
             }
             Slider::Volume => (
                 bus::level(services.audio.as_ref(), "Volume"),
@@ -347,7 +356,7 @@ impl Bars {
                 (level.map_or(0.0, |(_, level)| *level), 1.0)
             }
         };
-        let value = (current - f64::from(notches) * STEP).clamp(0.0, top.max(current));
+        let value = (current + step).clamp(0.0, top.max(current));
         self.set_slider(slider, value);
     }
 
@@ -508,24 +517,31 @@ impl Bars {
         self.show_level(volume_icon(level, level <= 0.0), level, top.max(level));
     }
 
-    fn step_brightness(&mut self, step: f64) {
-        let center = &mut self.center;
-        let Some(backlight) = center.services.backlight.clone().filter(|backlight| {
+    fn step_brightness(&self, step: f64) {
+        let Some(backlight) = self.center.services.backlight.clone().filter(|backlight| {
             bus::owned(Some(backlight)) && bus::flag(Some(backlight), "Available")
         }) else {
             return;
         };
-        let level = center
-            .key_brightness
-            .stepped(
-                glib::monotonic_time(),
-                bus::level(Some(&backlight), "Brightness"),
-                step,
-                1.0,
-            )
-            .min(1.0);
-        bus::call(&backlight, "SetBrightness", Some((level,).to_variant()));
-        self.show_level("display-brightness-symbolic", level, 1.0);
+        let osd = (!self.center_open()).then(|| Rc::clone(&self.center.osd));
+        glib::spawn_future_local(async move {
+            let stepped = backlight
+                .call_future(
+                    "StepBrightness",
+                    Some(&(step,).to_variant()),
+                    gio::DBusCallFlags::NONE,
+                    -1,
+                )
+                .await;
+            match stepped {
+                Ok(reply) => {
+                    if let (Some(osd), Some((level,))) = (osd, reply.get::<(f64,)>()) {
+                        osd.show("display-brightness-symbolic", Some((level, 1.0)));
+                    }
+                }
+                Err(error) => tracing::warn!("the brightness was not stepped: {error}"),
+            }
+        });
     }
 }
 

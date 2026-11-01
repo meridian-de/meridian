@@ -5,6 +5,11 @@
 //! set over DDC/CI, when `org.meridian.displays` allows; one in HDR with
 //! neither is dimmed in the picture by the compositor. What changes, here or
 //! by the firmware's own keys, is announced by `PropertiesChanged`.
+//!
+//! A display plugged in by cable tells nobody when its brightness moves, and
+//! many keep one for HDR and another for SDR. So it is asked again before a
+//! step, which is why steps are asked of the daemon and not worked out by
+//! its callers, and after HDR is switched on it.
 
 use std::{
     cell::{Cell, RefCell},
@@ -18,7 +23,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gio::{BusType, DBusCallFlags, DBusConnection, RegistrationId, prelude::*};
+use gio::{
+    BusType, DBusCallFlags, DBusConnection, DBusMethodInvocation, RegistrationId, prelude::*,
+};
 use glib::{ControlFlow, IOCondition, SourceId, Variant, VariantDict};
 
 use crate::{
@@ -42,6 +49,15 @@ const INTROSPECTION: &str = r#"
       <arg name="display" type="s" direction="in"/>
       <arg name="brightness" type="d" direction="in"/>
     </method>
+    <method name="StepBrightness">
+      <arg name="step" type="d" direction="in"/>
+      <arg name="brightness" type="d" direction="out"/>
+    </method>
+    <method name="StepDisplayBrightness">
+      <arg name="display" type="s" direction="in"/>
+      <arg name="step" type="d" direction="in"/>
+      <arg name="brightness" type="d" direction="out"/>
+    </method>
     <property name="Available" type="b" access="read"/>
     <property name="Brightness" type="d" access="read"/>
     <property name="Displays" type="a(sdb)" access="read"/>
@@ -59,11 +75,17 @@ const PROBES: u32 = 3;
 /// one asleep as the session starts, or whose devices come or are opened to
 /// the user later, answers then.
 const ASK_AGAIN: Duration = Duration::from_mins(1);
+/// How many looks a display HDR was switched on is asked at, at most, for
+/// a level it says twice running: it may answer late or with the mode's
+/// old level while it switches.
+const SWITCH_LOOKS: u32 = 10;
 
 enum Call {
     Main(f64),
     Automatic(f64, u32),
     Display(String, f64),
+    Step(f64),
+    StepDisplay(String, f64),
 }
 
 impl DBusMethodCall for Call {
@@ -81,6 +103,10 @@ impl DBusMethodCall for Call {
             "SetDisplayBrightness" => parameters
                 .get()
                 .map(|(display, level)| Self::Display(display, level)),
+            "StepBrightness" => parameters.get().map(|(step,)| Self::Step(step)),
+            "StepDisplayBrightness" => parameters
+                .get()
+                .map(|(display, step)| Self::StepDisplay(display, step)),
             _ => None,
         }
         .ok_or_else(|| bus::invalid_call(method, &parameters))
@@ -160,6 +186,12 @@ struct Rules {
     lowest: f64,
 }
 
+impl Rules {
+    fn clamped(self, level: f64) -> f64 {
+        level.clamp(self.lowest.clamp(0.0, 1.0), 1.0)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Target<'a> {
     Main,
@@ -173,7 +205,7 @@ fn plan<'a>(
     level: f64,
     rules: Rules,
 ) -> Option<(Vec<&'a str>, f64)> {
-    let level = level.clamp(rules.lowest.clamp(0.0, 1.0), 1.0);
+    let level = rules.clamped(level);
     let displays = match target {
         _ if rules.same => names.to_vec(),
         Target::All => names.to_vec(),
@@ -181,6 +213,24 @@ fn plan<'a>(
         Target::Named(name) => vec![*names.iter().find(|known| **known == name)?],
     };
     Some((displays, level))
+}
+
+#[derive(Default)]
+struct Switched {
+    looks: u32,
+    told: Option<f64>,
+}
+
+impl Switched {
+    fn looked(&mut self, level: Option<f64>) -> (bool, bool) {
+        self.looks += 1;
+        let held = level.is_some() && level == self.told;
+        let moved = level.is_some() && !held;
+        if level.is_some() {
+            self.told = level;
+        }
+        (moved, held || self.looks >= SWITCH_LOOKS)
+    }
 }
 
 pub struct Brightness {
@@ -209,6 +259,8 @@ struct Shared {
     given_up: RefCell<HashMap<String, Instant>>,
     scan: Cell<Option<SourceId>>,
     picture: RefCell<Option<Rc<Picture>>>,
+    in_hdr: RefCell<Option<Vec<String>>>,
+    switched: RefCell<HashMap<String, Switched>>,
 }
 
 impl Brightness {
@@ -237,6 +289,8 @@ impl Brightness {
             given_up: RefCell::default(),
             scan: Cell::default(),
             picture: RefCell::default(),
+            in_hdr: RefCell::default(),
+            switched: RefCell::default(),
         });
         let interface = bus::interface(INTROSPECTION, INTERFACE)?;
         let called = Rc::downgrade(&shared);
@@ -244,9 +298,10 @@ impl Brightness {
         let registration = connection
             .register_object(PATH, &interface)
             .typed_method_call::<Call>()
-            .invoke_and_return(move |_, _, call| {
+            .invoke(move |_, _, call, invocation| {
                 let Some(shared) = called.upgrade() else {
-                    return Ok(None);
+                    invocation.return_value(None);
+                    return;
                 };
                 let (target, level) = match &call {
                     Call::Automatic(level, times) => {
@@ -254,7 +309,16 @@ impl Brightness {
                         if *times == shared.set_by_hand.get().0 {
                             shared.set(Target::Main, *level, false);
                         }
-                        return Ok(None);
+                        invocation.return_value(None);
+                        return;
+                    }
+                    Call::Step(step) => {
+                        shared.step(None, *step, invocation);
+                        return;
+                    }
+                    Call::StepDisplay(name, step) => {
+                        shared.step(Some(name.clone()), *step, invocation);
+                        return;
                     }
                     Call::Main(level) => (Target::Main, *level),
                     Call::Display(name, level) if matches!(name.as_str(), "" | "*" | "all") => {
@@ -263,15 +327,10 @@ impl Brightness {
                     Call::Display(name, level) => (Target::Named(name), *level),
                 };
                 if shared.set(target, level, true) {
-                    return Ok(None);
+                    invocation.return_value(None);
+                } else if let Call::Display(name, _) = &call {
+                    invocation.return_gerror(no_display(name));
                 }
-                let Call::Display(name, _) = &call else {
-                    return Ok(None);
-                };
-                Err(glib::Error::new(
-                    gio::DBusError::InvalidArgs,
-                    &format!("no display {name}"),
-                ))
             })
             .property(move |_, _, _, _, name| {
                 let Some(shared) = asked.upgrade() else {
@@ -413,10 +472,137 @@ impl Shared {
         let shared = Rc::downgrade(self);
         let picture = Picture::connect(move || {
             if let Some(shared) = shared.upgrade() {
+                shared.note_hdr_switches();
                 shared.announce();
             }
         });
+        self.in_hdr.take();
         self.picture.replace(picture);
+    }
+
+    /// Marks the displays plugged in by cable whose HDR was switched since
+    /// the last time told, for their level to be asked again. Nothing is
+    /// written to them: each mode's level stays the display's own.
+    fn note_hdr_switches(&self) {
+        let now = self
+            .picture
+            .borrow()
+            .as_ref()
+            .filter(|picture| !picture.lost())
+            .map(|picture| picture.in_hdr());
+        let before = self.in_hdr.replace(now.clone());
+        let (Some(now), Some(before)) = (now, before) else {
+            return;
+        };
+        let externals = self.externals.borrow();
+        for external in externals.iter() {
+            let name = &external.connector;
+            if now.contains(name) != before.contains(name) {
+                external.switched();
+                self.switched
+                    .borrow_mut()
+                    .insert(name.clone(), Switched::default());
+            }
+        }
+    }
+
+    fn ask_switched(self: &Rc<Self>) {
+        let externals = self.externals.borrow().clone();
+        self.switched
+            .borrow_mut()
+            .retain(|name, _| externals.iter().any(|external| external.connector == *name));
+        let names: Vec<String> = self.switched.borrow().keys().cloned().collect();
+        for name in names {
+            let Some(external) = externals.iter().find(|external| external.connector == name)
+            else {
+                continue;
+            };
+            let asked = Rc::clone(external);
+            let shared = Rc::downgrade(self);
+            external.ask(move |answered| {
+                let Some(shared) = shared.upgrade() else {
+                    return;
+                };
+                let moved = {
+                    let mut switched = shared.switched.borrow_mut();
+                    // Set meanwhile, it is what it was set to.
+                    let Some(state) = switched.get_mut(&name) else {
+                        return;
+                    };
+                    let (moved, done) = state.looked(answered.then(|| asked.level()));
+                    if done {
+                        switched.remove(&name);
+                    }
+                    moved
+                };
+                if moved {
+                    shared.announce();
+                }
+            });
+        }
+    }
+
+    /// Where a step on `name` goes from: the level last asked of the
+    /// backlight while logind has not answered, so that steps add up, else
+    /// what it has.
+    fn stepped_from(&self, name: &str) -> f64 {
+        if self.setting.get() > 0
+            && self
+                .backlight()
+                .is_some_and(|backlight| backlight.connector == name)
+            && let Some((_, level)) = self.set_to.get()
+        {
+            return level;
+        }
+        self.displays()
+            .iter()
+            .find(|(listed, _, _)| listed == name)
+            .map_or(0.0, |(_, level, _)| *level)
+    }
+
+    fn step(self: &Rc<Self>, display: Option<String>, step: f64, invocation: DBusMethodInvocation) {
+        if self.setting.get() == 0 {
+            self.refresh();
+        }
+        let displays = self.displays();
+        let name = match &display {
+            Some(name) if !displays.iter().any(|(listed, _, _)| listed == name) => {
+                invocation.return_gerror(no_display(name));
+                return;
+            }
+            Some(name) => name.clone(),
+            None => {
+                let Some((main, _, _)) = displays.first() else {
+                    invocation.return_value(Some(&(0.0,).to_variant()));
+                    return;
+                };
+                main.clone()
+            }
+        };
+        let external = self
+            .externals
+            .borrow()
+            .iter()
+            .find(|external| external.connector == name)
+            .cloned();
+        let shared = Rc::clone(self);
+        let apply = move || {
+            let level = shared.rules().clamped(shared.stepped_from(&name) + step);
+            let target = if display.is_some() {
+                Target::Named(&name)
+            } else {
+                Target::Main
+            };
+            if shared.set(target, level, true) {
+                invocation.return_value(Some(&(level,).to_variant()));
+            } else {
+                invocation.return_gerror(no_display(&name));
+            }
+        };
+        match external {
+            Some(external) => external.before_step(apply),
+            None => apply(),
+        }
     }
 
     fn main_level(&self) -> f64 {
@@ -439,6 +625,7 @@ impl Shared {
         let mut told_later = false;
         for name in chosen {
             if let Some(external) = externals.iter().find(|external| external.connector == name) {
+                self.switched.borrow_mut().remove(name);
                 external.set(level);
             } else if built_in == Some(name) {
                 self.set_backlight(level);
@@ -608,6 +795,8 @@ impl Shared {
         self.plugged.borrow_mut().clear();
         self.misses.borrow_mut().clear();
         self.given_up.borrow_mut().clear();
+        self.switched.borrow_mut().clear();
+        self.in_hdr.take();
         self.externals.take();
         if !self.flag("external-brightness") {
             self.picture.take();
@@ -629,6 +818,7 @@ impl Shared {
 
     fn scan_once(self: &Rc<Self>) {
         self.follow_picture();
+        self.ask_switched();
         for connector in due(&self.given_up.borrow(), Instant::now()) {
             self.misses.borrow_mut().remove(&connector);
             self.plugged
@@ -706,6 +896,10 @@ impl Shared {
     }
 }
 
+fn no_display(name: &str) -> glib::Error {
+    glib::Error::new(gio::DBusError::InvalidArgs, &format!("no display {name}"))
+}
+
 fn due(given_up: &HashMap<String, Instant>, now: Instant) -> Vec<String> {
     given_up
         .iter()
@@ -749,7 +943,26 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use super::{ASK_AGAIN, Rules, Target, due, plan};
+    use super::{ASK_AGAIN, Rules, SWITCH_LOOKS, Switched, Target, due, plan};
+
+    #[test]
+    fn a_display_switching_hdr_is_looked_at_until_it_says_the_same_twice() {
+        let mut switched = Switched::default();
+        assert_eq!(switched.looked(None), (false, false));
+        assert_eq!(switched.looked(Some(0.3)), (true, false));
+        assert_eq!(switched.looked(Some(0.9)), (true, false));
+        assert_eq!(switched.looked(None), (false, false));
+        assert_eq!(switched.looked(Some(0.9)), (false, true));
+    }
+
+    #[test]
+    fn a_display_that_stays_silent_after_switching_hdr_is_let_be() {
+        let mut switched = Switched::default();
+        for _ in 1..SWITCH_LOOKS {
+            assert_eq!(switched.looked(None), (false, false));
+        }
+        assert_eq!(switched.looked(None), (false, true));
+    }
 
     #[test]
     fn a_display_given_up_on_is_asked_again_a_minute_later() {

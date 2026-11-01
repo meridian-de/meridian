@@ -51,6 +51,10 @@ struct Daemon {
     _daemon: Killed,
 }
 
+fn close(level: f64, expected: f64) -> bool {
+    (level - expected).abs() < 1e-9
+}
+
 fn write(path: &Path, contents: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, contents).unwrap();
@@ -186,6 +190,25 @@ impl Daemon {
 
     fn set_main(&self, level: f64) {
         self.call("SetBrightness", &(level,).to_variant());
+    }
+
+    fn step(&self, step: f64) -> f64 {
+        self.connection
+            .call_sync(
+                Some(NAME),
+                PATH,
+                INTERFACE,
+                "StepBrightness",
+                Some(&(step,).to_variant()),
+                None,
+                DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .expect("the brightness stepped")
+            .get::<(f64,)>()
+            .expect("a level")
+            .0
     }
 
     fn set_by_light(&self, level: f64, times_set_by_hand: u32) {
@@ -328,6 +351,72 @@ fn a_level_by_the_light_after_one_set_by_hand_it_did_not_know_of_is_dropped() {
     });
     assert_eq!(told, [0.3]);
     assert_eq!(daemon.property("Brightness").get(), Some(0.3));
+}
+
+#[test]
+fn a_step_goes_from_what_the_backlight_has_now() {
+    let daemon = Daemon::start();
+    let _logind = daemon.logind();
+    // Moved by another program, and not yet heard of.
+    fs::write(
+        daemon
+            .directory
+            .path()
+            .join("sys/class/backlight/acpi_video0/actual_brightness"),
+        "70\n",
+    )
+    .unwrap();
+    assert!(close(daemon.step(0.1), 0.8));
+    wait_until("the level told", || {
+        daemon
+            .property("Brightness")
+            .get()
+            .is_some_and(|level| close(level, 0.8))
+    });
+}
+
+#[test]
+fn steps_add_up_before_the_backlight_has_answered() {
+    let daemon = Daemon::start();
+    let _logind = daemon.logind();
+    assert!(close(daemon.step(0.1), 0.5));
+    assert!(close(daemon.step(0.1), 0.6));
+    wait_until("both steps", || {
+        daemon
+            .property("Brightness")
+            .get()
+            .is_some_and(|level| close(level, 0.6))
+    });
+}
+
+#[test]
+fn a_step_stays_between_the_lowest_and_full_and_counts_as_by_hand() {
+    let daemon = Daemon::start();
+    let _logind = daemon.logind();
+    daemon.gsettings("lowest-brightness", "0.3");
+    wait_until("the lowest level", || close(daemon.step(-0.5), 0.3));
+    assert!(close(daemon.step(2.0), 1.0));
+    assert!(close(daemon.set_by_hand().1, 1.0));
+}
+
+#[test]
+fn a_step_of_a_display_that_is_not_there_fails() {
+    let daemon = Daemon::start();
+    let error = daemon
+        .connection
+        .call_sync(
+            Some(NAME),
+            PATH,
+            INTERFACE,
+            "StepDisplayBrightness",
+            Some(&("DP-9", 0.1).to_variant()),
+            None,
+            DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .unwrap_err();
+    assert!(error.message().contains("no display DP-9"), "{error}");
 }
 
 #[test]

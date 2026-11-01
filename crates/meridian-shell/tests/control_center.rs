@@ -58,6 +58,9 @@ const BRIGHTNESS_XML: &str = r#"<node><interface name="org.meridian.Brightness">
   <method name="SetDisplayBrightness">
     <arg type="s" direction="in"/><arg type="d" direction="in"/>
   </method>
+  <method name="StepBrightness">
+    <arg type="d" direction="in"/><arg type="d" direction="out"/>
+  </method>
   <property name="Available" type="b" access="read"/>
   <property name="Brightness" type="d" access="read"/>
   <property name="Displays" type="a(sdb)" access="read"/>
@@ -248,6 +251,16 @@ fn daemon(session: &Session) -> Service {
                 ("Displays", vec![("eDP-1", 0.5, false)].to_variant()),
             ],
             |call, properties| {
+                if call.method == "StepBrightness" {
+                    let (step,) = call.parameters.get::<(f64,)>().expect("a step");
+                    let level = properties
+                        .get("Brightness")
+                        .and_then(|level| level.get::<f64>())
+                        .expect("a brightness")
+                        + step;
+                    properties.set("Brightness", level.to_variant());
+                    return Ok(Some((level,).to_variant()));
+                }
                 if call.method == "SetBrightness" {
                     properties.set("Brightness", call.parameters.child_value(0));
                 }
@@ -2998,8 +3011,8 @@ fn a_turn_of_the_wheel_over_the_brightness_is_a_step() {
     let compositor = center.session.compositor();
     compositor.move_pointer(BRIGHTNESS_LEFT.midpoint(BRIGHTNESS_RIGHT), BRIGHTNESS_Y);
     compositor.scroll(0.0, 1.0);
-    let set = wait_called(&center.daemon, "SetBrightness");
-    assert_eq!(set.parameters.get::<(f64,)>(), Some((0.45,)));
+    let stepped = wait_called(&center.daemon, "StepBrightness");
+    assert_eq!(stepped.parameters.get::<(f64,)>(), Some((-0.05,)));
 }
 
 #[test]

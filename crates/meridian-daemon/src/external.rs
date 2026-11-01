@@ -10,20 +10,28 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::ddc::{self, Device, Found};
+use crate::ddc::{self, Channel, Device, Found};
 
 /// Failures in a row after which a display rests.
 const FAILURES: u32 = 3;
 const REST: Duration = Duration::from_secs(30);
+/// A level set within this long is taken as the display's own: a key held
+/// down would ask between its steps, and a display still acting on a level
+/// can answer with the one before.
+const TAKEN_AS_SET: Duration = Duration::from_secs(1);
 
-pub struct External {
+type Waiting = Vec<Box<dyn FnOnce(bool)>>;
+
+pub struct External<C = Device> {
     pub connector: String,
-    most: u16,
+    most: Cell<u16>,
     value: Cell<u16>,
-    device: RefCell<Option<Device>>,
+    device: RefCell<Option<C>>,
     wanted: Cell<Option<u16>>,
     failures: Cell<u32>,
     resting_until: Cell<Option<Instant>>,
+    set_at: Cell<Option<Instant>>,
+    waiting: RefCell<Option<Waiting>>,
 }
 
 impl External {
@@ -49,26 +57,102 @@ impl External {
         })
         .await
         .map_err(|_| io::Error::other("the probe panicked"))??;
-        Ok(Self {
+        Ok(Self::new(connector, device, value, most))
+    }
+}
+
+impl<C: Channel + Send + 'static> External<C> {
+    fn new(connector: String, device: C, value: u16, most: u16) -> Self {
+        Self {
             connector,
-            most,
+            most: Cell::new(most),
             value: Cell::new(value.min(most)),
             device: RefCell::new(Some(device)),
             wanted: Cell::default(),
             failures: Cell::default(),
             resting_until: Cell::default(),
-        })
+            set_at: Cell::default(),
+            waiting: RefCell::default(),
+        }
     }
 
     pub fn level(&self) -> f64 {
-        f64::from(self.value.get()) / f64::from(self.most)
+        f64::from(self.value.get()) / f64::from(self.most.get())
     }
 
     pub fn set(self: &Rc<Self>, level: f64) {
-        let value = (level.clamp(0.0, 1.0) * f64::from(self.most)).round() as u16;
+        let value = (level.clamp(0.0, 1.0) * f64::from(self.most.get())).round() as u16;
         self.value.set(value);
         self.wanted.set(Some(value));
+        self.set_at.set(Some(Instant::now()));
         self.write();
+    }
+
+    /// Runs `then` with the level the display has: asked first, unless it
+    /// was set just now, as by the key before this one.
+    pub fn before_step(self: &Rc<Self>, then: impl FnOnce() + 'static) {
+        let just_set = self
+            .set_at
+            .get()
+            .is_some_and(|at| at.elapsed() < TAKEN_AS_SET);
+        if just_set {
+            then();
+        } else {
+            self.ask(move |_| then());
+        }
+    }
+
+    /// Its HDR was switched: the level last set says nothing of this mode's.
+    pub fn switched(&self) {
+        self.set_at.set(None);
+    }
+
+    /// Asks the display its brightness, then runs `then` with whether its
+    /// answer was taken. A level being written or set meanwhile stands over
+    /// any answer, as what the display is about to have.
+    pub fn ask(self: &Rc<Self>, then: impl FnOnce(bool) + 'static) {
+        if let Some(waiting) = self.waiting.borrow_mut().as_mut() {
+            waiting.push(Box::new(then));
+            return;
+        }
+        let device = if self.resting() {
+            None
+        } else {
+            self.device.take()
+        };
+        let Some(mut device) = device else {
+            then(false);
+            return;
+        };
+        self.waiting.replace(Some(vec![Box::new(then)]));
+        let display = Rc::clone(self);
+        glib::spawn_future_local(async move {
+            let asked = gio::spawn_blocking(move || {
+                let answer = ddc::brightness(&mut device);
+                (device, answer)
+            })
+            .await;
+            let mut taken = false;
+            if let Ok((device, answer)) = asked {
+                display.device.replace(Some(device));
+                match answer {
+                    Ok((value, most)) if display.wanted.get().is_none() => {
+                        display.most.set(most);
+                        display.value.set(value.min(most));
+                        taken = true;
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        let connector = &display.connector;
+                        tracing::debug!("{connector} did not tell its brightness: {error}");
+                    }
+                }
+                display.write();
+            }
+            for then in display.waiting.take().into_iter().flatten() {
+                then(taken);
+            }
+        });
     }
 
     fn resting(&self) -> bool {
@@ -127,5 +211,172 @@ impl External {
                 REST.as_secs()
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        cell::RefCell,
+        io,
+        rc::Rc,
+        sync::{Arc, Mutex},
+        thread,
+        time::{Duration, Instant},
+    };
+
+    use super::External;
+    use crate::ddc::{Channel, tests::Display};
+
+    #[derive(Clone)]
+    struct Shared(Arc<Mutex<Display>>);
+
+    impl Shared {
+        fn new(brightness: u16) -> Self {
+            Self(Arc::new(Mutex::new(Display::new(brightness))))
+        }
+
+        fn brightness(&self) -> u16 {
+            self.0.lock().unwrap().brightness
+        }
+
+        fn moved_to(&self, brightness: u16) {
+            self.0.lock().unwrap().brightness = brightness;
+        }
+    }
+
+    impl Channel for Shared {
+        fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
+            self.0.lock().unwrap().send(bytes)
+        }
+
+        fn receive(&mut self, bytes: &mut [u8]) -> io::Result<()> {
+            self.0.lock().unwrap().receive(bytes)
+        }
+    }
+
+    fn on_context(test: impl FnOnce(&dyn Fn(&mut dyn FnMut() -> bool))) {
+        let context = glib::MainContext::new();
+        context
+            .with_thread_default(|| {
+                test(&|done| {
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    while !done() {
+                        assert!(Instant::now() < deadline, "it did not settle");
+                        if !context.iteration(false) {
+                            thread::sleep(Duration::from_millis(1));
+                        }
+                    }
+                });
+            })
+            .expect("the test's own context");
+    }
+
+    fn close(level: f64, expected: f64) -> bool {
+        (level - expected).abs() < 1e-9
+    }
+
+    fn external(display: &Shared) -> Rc<External<Shared>> {
+        Rc::new(External::new("DP-1".to_owned(), display.clone(), 40, 100))
+    }
+
+    fn step(external: &Rc<External<Shared>>, step: f64, steps: &Rc<RefCell<Vec<f64>>>) {
+        let (stepped, steps) = (Rc::clone(external), Rc::clone(steps));
+        external.before_step(move || {
+            let level = stepped.level() + step;
+            stepped.set(level);
+            steps.borrow_mut().push(level);
+        });
+    }
+
+    #[test]
+    fn a_step_goes_from_what_the_display_says_it_has() {
+        on_context(|settle| {
+            let display = Shared::new(40);
+            let external = external(&display);
+            display.moved_to(90);
+            let steps = Rc::default();
+            step(&external, -0.05, &steps);
+            settle(&mut || !steps.borrow().is_empty());
+            assert!(close(steps.borrow()[0], 0.85));
+            settle(&mut || display.brightness() == 85);
+        });
+    }
+
+    #[test]
+    fn steps_while_it_is_being_asked_all_count() {
+        on_context(|settle| {
+            let display = Shared::new(40);
+            let external = external(&display);
+            display.moved_to(90);
+            let steps = Rc::new(RefCell::new(Vec::new()));
+            step(&external, -0.05, &steps);
+            step(&external, -0.05, &steps);
+            settle(&mut || steps.borrow().len() == 2);
+            settle(&mut || display.brightness() == 80);
+            assert!(close(external.level(), 0.8));
+        });
+    }
+
+    #[test]
+    fn a_step_just_after_another_does_not_ask() {
+        on_context(|settle| {
+            let display = Shared::new(40);
+            let external = external(&display);
+            external.set(0.5);
+            settle(&mut || display.brightness() == 50);
+            // Still acting on the level it was given, it would say this.
+            display.moved_to(40);
+            let steps = Rc::default();
+            step(&external, 0.05, &steps);
+            assert!(close(steps.borrow()[0], 0.55));
+        });
+    }
+
+    #[test]
+    fn after_a_switch_of_hdr_a_step_asks_even_just_after_another() {
+        on_context(|settle| {
+            let display = Shared::new(40);
+            let external = external(&display);
+            external.set(0.5);
+            settle(&mut || external.device.borrow().is_some() && display.brightness() == 50);
+            external.switched();
+            display.moved_to(90);
+            let steps = Rc::default();
+            step(&external, 0.05, &steps);
+            settle(&mut || display.brightness() == 95);
+        });
+    }
+
+    #[test]
+    fn asking_takes_the_displays_level_and_writes_nothing() {
+        on_context(|settle| {
+            let display = Shared::new(40);
+            let external = external(&display);
+            display.moved_to(90);
+            let answer = Rc::new(RefCell::new(None));
+            let told = Rc::clone(&answer);
+            external.ask(move |taken| *told.borrow_mut() = Some(taken));
+            settle(&mut || answer.borrow().is_some());
+            assert_eq!(*answer.borrow(), Some(true));
+            assert!(close(external.level(), 0.9));
+            assert_eq!(display.brightness(), 90);
+        });
+    }
+
+    #[test]
+    fn a_level_set_while_it_is_being_asked_stands_over_the_answer() {
+        on_context(|settle| {
+            let display = Shared::new(40);
+            let external = external(&display);
+            let answer = Rc::new(RefCell::new(None));
+            let told = Rc::clone(&answer);
+            external.ask(move |taken| *told.borrow_mut() = Some(taken));
+            external.set(0.7);
+            settle(&mut || answer.borrow().is_some());
+            assert_eq!(*answer.borrow(), Some(false));
+            assert!(close(external.level(), 0.7));
+            settle(&mut || display.brightness() == 70);
+        });
     }
 }

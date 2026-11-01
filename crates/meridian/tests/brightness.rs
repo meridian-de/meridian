@@ -23,6 +23,10 @@ const DAEMON_XML: &str = r#"<node><interface name="org.meridian.Brightness">
   <method name="SetDisplayBrightness">
     <arg type="s" direction="in"/><arg type="d" direction="in"/>
   </method>
+  <method name="StepDisplayBrightness">
+    <arg type="s" direction="in"/><arg type="d" direction="in"/>
+    <arg type="d" direction="out"/>
+  </method>
   <property name="Displays" type="a(sdb)" access="read"/>
 </interface></node>"#;
 const SHELL_XML: &str = r#"<node><interface name="org.gtk.Actions">
@@ -107,8 +111,12 @@ fn stand_ins(address: &str) -> Heard {
                         connection
                             .register_object(path, &interface)
                             .method_call(move |_, _, _, _, method, parameters, invocation| {
+                                let stepped = (method == "StepDisplayBrightness").then(|| {
+                                    let (_, step) = parameters.get::<(String, f64)>().unwrap();
+                                    (0.5 + step,).to_variant()
+                                });
                                 heard.lock().unwrap().push((method.to_owned(), parameters));
-                                invocation.return_value(None);
+                                invocation.return_value(stepped.as_ref());
                             })
                             .property(|_, _, _, _, _| {
                                 vec![("DP-1", 0.8, true), ("HEADLESS-1", 0.5, true)].to_variant()
@@ -186,11 +194,11 @@ fn brightness_goes_to_the_display_under_the_pointer_and_shows() {
 
     let (status, printed) = output(&control, &address, &["brightness", "up"]);
     assert_eq!(status, Some(0), "{printed}");
-    let set = calls("SetDisplayBrightness");
-    assert_eq!(set.len(), 1);
-    let (display, level) = set[0].get::<(String, f64)>().unwrap();
+    let stepped = calls("StepDisplayBrightness");
+    assert_eq!(stepped.len(), 1);
+    let (display, step) = stepped[0].get::<(String, f64)>().unwrap();
     assert_eq!(display, "HEADLESS-1");
-    assert!((level - 0.55).abs() < 1e-9, "set to {level}");
+    assert!((step - 0.05).abs() < 1e-9, "stepped by {step}");
     let shown = calls("Activate");
     assert_eq!(shown.len(), 1);
     let (action, parameters, _) = shown[0]
@@ -201,15 +209,14 @@ fn brightness_goes_to_the_display_under_the_pointer_and_shows() {
         )>()
         .unwrap();
     assert_eq!(action, "brightness-osd");
-    assert_eq!(parameters[0].get::<f64>(), Some(level));
+    assert_eq!(parameters[0].get::<f64>(), Some(0.5 + step));
     assert!(printed.contains(r#""name":"DP-1""#), "{printed}");
 
     let (status, _) = output(&control, &address, &["all", "brightness", "40%"]);
     assert_eq!(status, Some(0));
     let set = calls("SetDisplayBrightness");
     assert_eq!(
-        set[1..]
-            .iter()
+        set.iter()
             .map(|call| call.get::<(String, f64)>().unwrap())
             .collect::<Vec<_>>(),
         [("DP-1".to_owned(), 0.4), ("HEADLESS-1".to_owned(), 0.4)]

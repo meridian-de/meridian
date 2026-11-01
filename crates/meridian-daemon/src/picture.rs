@@ -73,6 +73,17 @@ impl Picture {
             .collect()
     }
 
+    /// Every display on in HDR, by name, dimmed in the picture or not.
+    pub fn in_hdr(&self) -> Vec<String> {
+        self.outputs
+            .borrow()
+            .heads()
+            .into_iter()
+            .filter(|head| head.enabled && head.hdr)
+            .map(|head| head.name)
+            .collect()
+    }
+
     pub fn set(&self, name: &str, level: f64) {
         let level = (level.clamp(DIMMEST, 1.0) * 1000.0).round() as u32;
         let set = self

@@ -188,17 +188,28 @@ pub fn run(
             .collect(),
     };
     let mut shown = None;
-    for (name, now, _) in chosen {
+    for (name, _, _) in chosen {
         let level = match change {
-            Change::Set(level) => level,
-            Change::By(step) => now + step,
-        }
-        .clamp(0.0, 1.0);
-        call(
-            &bus,
-            "SetDisplayBrightness",
-            &(name.as_str(), level).to_variant(),
-        )?;
+            Change::Set(level) => {
+                let level = level.clamp(0.0, 1.0);
+                call(
+                    &bus,
+                    "SetDisplayBrightness",
+                    &(name.as_str(), level).to_variant(),
+                )?;
+                level
+            }
+            Change::By(step) => {
+                call(
+                    &bus,
+                    "StepDisplayBrightness",
+                    &(name.as_str(), step).to_variant(),
+                )?
+                .get::<(f64,)>()
+                .ok_or_else(|| Failure::Failed("the brightness is not as expected".to_owned()))?
+                .0
+            }
+        };
         shown.get_or_insert(level);
     }
     if let Some(level) = shown {
