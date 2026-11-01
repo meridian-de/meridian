@@ -77,6 +77,8 @@ pub struct Presented {
     /// Which picture, by the number it was shown with.
     pub picture: u64,
     pub at: Instant,
+    /// When it went on the display, on the monotonic clock in microseconds.
+    pub shown_us: u64,
     /// Shown from its own buffer, with nothing drawn on the GPU.
     pub zero_copy: bool,
     /// Replaced before it reached the display.
@@ -273,11 +275,11 @@ impl Window {
         std::mem::take(&mut self.state.presented)
     }
 
-    /// Waits until the compositor tells something, `other` is ready for
-    /// `flags`, or `within` has passed.
+    /// Waits until the compositor tells something, one of `others` is ready
+    /// for its flags, or `within` has passed.
     pub fn wait(
         &mut self,
-        other: Option<(BorrowedFd<'_>, PollFlags)>,
+        others: &[(BorrowedFd<'_>, PollFlags)],
         within: Option<Duration>,
     ) -> Result<(), WindowError> {
         self.connection.flush().map_err(|_| WindowError::Lost)?;
@@ -286,7 +288,7 @@ impl Window {
         };
         let connection = guard.connection_fd();
         let mut fds = vec![PollFd::new(&connection, PollFlags::IN)];
-        if let Some((fd, flags)) = &other {
+        for (fd, flags) in others {
             fds.push(PollFd::new(fd, *flags));
         }
         let timeout = within.map(|within| Timespec {
@@ -443,10 +445,18 @@ impl Dispatch<WpPresentationFeedback, u64> for State {
         _: &QueueHandle<Self>,
     ) {
         match event {
-            wp_presentation_feedback::Event::Presented { flags, .. } => {
+            wp_presentation_feedback::Event::Presented {
+                flags,
+                tv_sec_hi,
+                tv_sec_lo,
+                tv_nsec,
+                ..
+            } => {
+                let seconds = u64::from(tv_sec_hi) << 32 | u64::from(tv_sec_lo);
                 state.presented.push(Presented {
                     picture: *picture,
                     at: Instant::now(),
+                    shown_us: seconds * 1_000_000 + u64::from(tv_nsec) / 1000,
                     zero_copy: matches!(flags, WEnum::Value(flags) if flags.contains(Kind::ZeroCopy)),
                     discarded: false,
                 });
@@ -454,6 +464,7 @@ impl Dispatch<WpPresentationFeedback, u64> for State {
             wp_presentation_feedback::Event::Discarded => state.presented.push(Presented {
                 picture: *picture,
                 at: Instant::now(),
+                shown_us: 0,
                 zero_copy: false,
                 discarded: true,
             }),

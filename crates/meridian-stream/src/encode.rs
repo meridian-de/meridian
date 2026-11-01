@@ -27,6 +27,7 @@ use wayland_client::protocol::wl_output::Transform;
 use crate::{
     EncodeArgs,
     frames::{self, Frame, FrameSource, FramesError},
+    net::recovery::Plan,
 };
 
 /// What every stream is coded in. It does not change what colors can be sent,
@@ -65,6 +66,8 @@ pub struct Took {
     /// The picture in Annex B, after the parameter sets where it needs them.
     pub stream: Vec<u8>,
     pub key: bool,
+    /// Its order since the last picture on its own.
+    pub order: u32,
     /// When the compositor's GPU was done with the frame, as the kernel says.
     pub fenced: Option<Instant>,
     /// When it was converted and copied, and its image free again.
@@ -142,9 +145,24 @@ impl Encoder {
         })
     }
 
+    /// How large the pictures are.
+    pub fn picture(&self) -> (u32, u32) {
+        (self.place.size[0], self.place.size[1])
+    }
+
+    /// The codec it came to.
+    pub fn codec(&self) -> nal::Codec {
+        self.encoder.codec
+    }
+
+    pub fn set_rate(&mut self, bits: u64) {
+        self.encoder.set_rate(bits);
+    }
+
     /// Encodes the frame in image `index` once `fence` signals, shown at
-    /// `at`, and waits for its bits. `converted` is called as soon as the image
-    /// is free again.
+    /// `at`, and waits for its bits; predicted as `plan` says, or else from
+    /// the picture before. `converted` is called as soon as the image is free
+    /// again.
     ///
     /// # Errors
     /// When the GPU fails.
@@ -153,6 +171,7 @@ impl Encoder {
         index: usize,
         fence: Option<OwnedFd>,
         at: Duration,
+        plan: Option<&Plan>,
         converted: impl FnOnce(),
     ) -> Result<Took, EncodeError> {
         let imported = self.images.get(index).ok_or(EncodeError::NoImage(index))?;
@@ -182,7 +201,10 @@ impl Encoder {
         let ready = self
             .converted
             .at(self.frames, vk::PipelineStageFlags2::VIDEO_ENCODE_KHR);
-        let order = self.encoder.encode_from_last(ready, at)?;
+        let order = match plan {
+            Some(plan) => self.encoder.encode_from(ready, plan.from, &plan.keep, at)?,
+            None => self.encoder.encode_from_last(ready, at)?,
+        };
         let key = order == 0;
         self.commands.wait()?;
         let converted_at = Instant::now();
@@ -199,6 +221,7 @@ impl Encoder {
         Ok(Took {
             stream,
             key,
+            order,
             fenced,
             converted: converted_at,
             encoded: Instant::now(),
@@ -305,7 +328,7 @@ pub fn run(cli: &EncodeArgs) -> Result<(), RunError> {
                 Some(encoder) => {
                     let serial = frame.serial;
                     let fence = frame.fence.take();
-                    let took = encoder.encode(frame.image, fence, frame.shown, || {
+                    let took = encoder.encode(frame.image, fence, frame.shown, None, || {
                         source.release(serial);
                     })?;
                     written.frame(&frame, dropped, &took)?;
@@ -315,7 +338,7 @@ pub fn run(cli: &EncodeArgs) -> Result<(), RunError> {
             continue;
         }
         // Either a line came, or it closed, which is all it is there for.
-        if source.wait(stdin.as_fd())? {
+        if source.wait(stdin.as_fd(), None)? {
             return Ok(());
         }
     }

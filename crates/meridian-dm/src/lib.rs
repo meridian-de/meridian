@@ -2,7 +2,7 @@
 
 pub mod desktops_picked;
 pub mod greeter;
-mod pam;
+pub mod pam;
 pub mod pin;
 pub mod protocol;
 pub mod sessions;

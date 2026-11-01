@@ -1,14 +1,23 @@
-//! Sends a display to another machine and shows what comes from one. So far:
-//! encodes a display that is only memory as it is drawn, and plays what was
-//! written of that.
+//! Sends a display to another machine and shows what comes from one.
 
+mod connect;
 mod decode;
 mod encode;
 mod frames;
+mod net;
+mod password;
 mod play;
+mod serve;
 mod window;
 
-use std::{io, path::PathBuf, process::ExitCode};
+use std::{
+    io,
+    io::BufRead,
+    net::{SocketAddr, UdpSocket},
+    path::PathBuf,
+    process::ExitCode,
+    time::Duration,
+};
 
 use clap::{Args, Parser, Subcommand};
 use wayland_client::protocol::wl_output::Transform;
@@ -19,6 +28,16 @@ enum StreamError {
     Encode(#[from] encode::RunError),
     #[error(transparent)]
     Play(#[from] play::PlayError),
+    #[error(transparent)]
+    Serve(#[from] serve::ServeError),
+    #[error(transparent)]
+    Connect(#[from] connect::ConnectError),
+    #[error(transparent)]
+    Pair(#[from] net::pair::PairError),
+    #[error(transparent)]
+    Identity(#[from] net::identity::IdentityError),
+    #[error("cannot talk on the network: {0}")]
+    Socket(#[from] io::Error),
 }
 
 #[derive(Debug, Parser)]
@@ -35,9 +54,18 @@ enum Command {
     Encode(EncodeArgs),
     /// Plays a raw stream, fullscreen, a picture for each frame of the display.
     Play(PlayArgs),
+    /// Waits for a paired device with the right password and sends it a display.
+    Serve(ServeArgs),
+    /// Connects to a paired PC and shows its display, fullscreen. The password
+    /// comes from standard input.
+    Connect(ConnectArgs),
+    /// Shows a code for a device to pair with this PC by.
+    PairShow(PairShowArgs),
+    /// Pairs with a PC showing a code, read from standard input.
+    PairEnter(PairEnterArgs),
 }
 
-fn turn_from(degrees: &str) -> Result<Transform, String> {
+pub(crate) fn turn_from(degrees: &str) -> Result<Transform, String> {
     match degrees {
         "0" => Ok(Transform::Normal),
         "90" => Ok(Transform::_90),
@@ -83,10 +111,114 @@ struct PlayArgs {
     path: PathBuf,
 }
 
+#[derive(Debug, Args)]
+pub(crate) struct ServeArgs {
+    /// The display to send, by its name.
+    #[arg(long)]
+    pub output: String,
+    /// The port to wait on.
+    #[arg(long, default_value_t = net::PORT)]
+    pub port: u16,
+    /// Most pictures a second.
+    #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=240))]
+    pub rate: u32,
+    /// Bits a second to start from, instead of what suits the size.
+    #[arg(long)]
+    pub bits: Option<u64>,
+    /// Bits a second to send a picture's datagrams at, instead of what suits
+    /// the rate.
+    #[arg(long)]
+    pub pace: Option<u64>,
+    /// An address to knock on until it connects, for a PC behind something
+    /// that keeps it from being reached.
+    #[arg(long)]
+    pub knock: Option<SocketAddr>,
+    /// Hundredths of a percent of datagrams to throw away, to see what loss
+    /// does.
+    #[arg(long, default_value_t = 0)]
+    pub lose_hundredths: u32,
+    /// The PAM service that checks the password.
+    #[arg(long)]
+    pub pam_service: Option<String>,
+    /// Where to write a line for each picture sent.
+    #[arg(long)]
+    pub log: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct ConnectArgs {
+    /// The PC's address. Without it, waits for the PC to knock.
+    pub address: Option<String>,
+    /// The port to listen on, where the PC knocks.
+    #[arg(long, default_value_t = 0)]
+    pub port: u16,
+    /// How this panel is turned, for pictures to be coded in its rows.
+    #[arg(long, default_value = "0", value_parser = turn_from)]
+    pub turn: Transform,
+    /// Hands pictures over as RGB, as it does where the compositor takes no
+    /// NV12.
+    #[arg(long)]
+    pub rgb: bool,
+    /// Where to write a line for each picture: how long after the frame was
+    /// told it arrived, was decoded and shown.
+    #[arg(long)]
+    pub log: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+struct PairShowArgs {
+    /// The port to wait on.
+    #[arg(long, default_value_t = net::PORT)]
+    port: u16,
+    /// An address to knock on, as `serve --knock`.
+    #[arg(long)]
+    knock: Option<SocketAddr>,
+}
+
+#[derive(Debug, Args)]
+struct PairEnterArgs {
+    /// The PC's address. Without it, waits for the PC to knock.
+    address: Option<String>,
+    /// The port to listen on, where the PC knocks.
+    #[arg(long, default_value_t = 0)]
+    port: u16,
+}
+
+/// How long a code is good for.
+const PAIRING_PATIENCE: Duration = Duration::from_mins(2);
+
+fn pair_show(args: &PairShowArgs) -> Result<(), StreamError> {
+    let identity = net::identity::Identity::load()?;
+    let socket = UdpSocket::bind(("0.0.0.0", args.port))?;
+    let code = net::pair::new_code()?;
+    println!("{}", code.as_str());
+    let name = net::pair::with_client(&socket, &identity, &code, PAIRING_PATIENCE, args.knock)?;
+    tracing::info!("paired with {name}");
+    Ok(())
+}
+
+fn pair_enter(args: &PairEnterArgs) -> Result<(), StreamError> {
+    let identity = net::identity::Identity::load()?;
+    let socket = UdpSocket::bind(("0.0.0.0", args.port))?;
+    let pc = match &args.address {
+        Some(named) => connect::address_of(named, net::PORT)?,
+        None => connect::wait_for_knock(&socket, PAIRING_PATIENCE)?,
+    };
+    let mut code = zeroize::Zeroizing::new(String::new());
+    io::stdin().lock().read_line(&mut code)?;
+    let name = net::pair::with_pc(&socket, pc, &identity, code.trim())?;
+    tracing::info!("paired with {name}");
+    Ok(())
+}
+
 fn run(command: Command) -> Result<(), StreamError> {
     match command {
         Command::Encode(args) => encode::run(&args)?,
         Command::Play(args) => play::play(&args.path, args.turn, args.rgb, args.log.as_deref())?,
+        Command::Serve(args) => serve::run(&args)?,
+        Command::Connect(args) => connect::run(&args)?,
+        Command::PairShow(args) => pair_show(&args)?,
+        Command::PairEnter(args) => pair_enter(&args)?,
     }
     Ok(())
 }

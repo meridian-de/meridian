@@ -119,6 +119,7 @@ install:
     # Spiral opens folders in a Meridian session, below whatever the user chose.
     install -Dm644 data/meridian-mimeapps.list {{datadir}}/applications/meridian-mimeapps.list
     install -Dm644 data/meridian-lock.pam {{sysconfdir}}/pam.d/meridian-lock
+    install -Dm644 data/meridian-stream.pam {{sysconfdir}}/pam.d/meridian-stream
     # The display manager: its service, its PAM services and the login screen's user.
     install -Dm644 data/meridian-login.pam {{sysconfdir}}/pam.d/meridian-login
     install -Dm644 data/meridian-greeter.pam {{sysconfdir}}/pam.d/meridian-greeter
@@ -185,7 +186,7 @@ uninstall:
     rm -f {{datadir}}/bash-completion/completions/meridian {{datadir}}/zsh/site-functions/_meridian {{datadir}}/fish/vendor_completions.d/meridian.fish
     rm -f {{datadir}}/glib-2.0/schemas/org.meridian.*.gschema.xml {{datadir}}/glib-2.0/schemas/90_meridian.gschema.override
     rm -f {{datadir}}/xdg-desktop-portal/portals/meridian.portal {{datadir}}/xdg-desktop-portal/meridian-portals.conf
-    rm -f {{sysconfdir}}/pam.d/meridian-lock {{sysconfdir}}/pam.d/meridian-login {{sysconfdir}}/pam.d/meridian-greeter {{sysconfdir}}/pam.d/meridian-pin
+    rm -f {{sysconfdir}}/pam.d/meridian-lock {{sysconfdir}}/pam.d/meridian-stream {{sysconfdir}}/pam.d/meridian-login {{sysconfdir}}/pam.d/meridian-greeter {{sysconfdir}}/pam.d/meridian-pin
     rm -f {{pamdir}}/pam_meridian_keyring.so
     rm -f {{sysusersdir}}/meridian-dm.conf {{tmpfilesdir}}/meridian-dm.conf {{systemunitdir}}/meridian-dm.service {{systemunitdir}}/meridian-dmem.service
     rm -f {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules {{sysconfdir}}/modules-load.d/meridian-i2c.conf

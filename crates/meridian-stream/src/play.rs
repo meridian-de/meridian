@@ -108,7 +108,7 @@ impl Times {
     }
 }
 
-fn decoder(
+pub(crate) fn decoder(
     window: &Window,
     first: &[u8],
     size: (u32, u32),
@@ -199,7 +199,8 @@ pub fn play(path: &Path, turn: Transform, rgb: bool, log: Option<&Path>) -> Resu
         }
         let ready = decoder.ready_on().map(|fd| (fd, decoder.ready_for()));
         let within = (in_decoder > 0).then_some(HELD_BACK);
-        window.wait(ready, within)?;
+        let others: Vec<_> = ready.into_iter().collect();
+        window.wait(&others, within)?;
         for buffer in window.take_released() {
             decoder.give_back(buffer)?;
         }
@@ -213,7 +214,7 @@ pub fn play(path: &Path, turn: Transform, rgb: bool, log: Option<&Path>) -> Resu
     let wrote = times.started.elapsed();
     let finished = Instant::now();
     while times.presented + times.discarded < shown && finished.elapsed() < LAST_PRESENTED {
-        window.wait(None, Some(LAST_PRESENTED))?;
+        window.wait(&[], Some(LAST_PRESENTED))?;
         for presented in window.take_presented() {
             times.presented(presented)?;
         }

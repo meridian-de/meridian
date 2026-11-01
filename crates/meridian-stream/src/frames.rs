@@ -10,7 +10,7 @@ use meridian_video::gpu::Planes;
 use rustix::{
     event::{PollFd, PollFlags, poll},
     io::Errno,
-    time::{ClockId, clock_gettime},
+    time::{ClockId, Timespec, clock_gettime},
 };
 
 use wayland_client::{
@@ -183,12 +183,16 @@ impl FrameSource {
         }
     }
 
-    /// Waits until the compositor tells something or `input` can be read:
-    /// whether it can.
+    /// Waits until the compositor tells something or `input` can be read, no
+    /// longer than `within` if any: whether it can.
     ///
     /// # Errors
     /// When the compositor is gone.
-    pub fn wait(&mut self, input: BorrowedFd<'_>) -> Result<bool, FramesError> {
+    pub fn wait(
+        &mut self,
+        input: BorrowedFd<'_>,
+        within: Option<Duration>,
+    ) -> Result<bool, FramesError> {
         self.connection.flush().map_err(|_| FramesError::Lost)?;
         let Some(guard) = self.queue.prepare_read() else {
             self.dispatch()?;
@@ -199,8 +203,12 @@ impl FrameSource {
             PollFd::new(&connection, PollFlags::IN),
             PollFd::new(&input, PollFlags::IN),
         ];
+        let timeout = within.map(|within| Timespec {
+            tv_sec: i64::try_from(within.as_secs()).unwrap_or(i64::MAX),
+            tv_nsec: i64::from(within.subsec_nanos()),
+        });
         loop {
-            match poll(&mut fds, None) {
+            match poll(&mut fds, timeout.as_ref()) {
                 Ok(_) => break,
                 Err(Errno::INTR) => {}
                 Err(_) => return Err(FramesError::Lost),

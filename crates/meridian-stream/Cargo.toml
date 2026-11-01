@@ -15,16 +15,23 @@ path = "src/main.rs"
 [dependencies]
 ash.workspace = true
 clap = { version = "4.6", features = ["derive"] }
+getrandom = "0.4"
+hex = "0.4"
 libc.workspace = true
+meridian-dm = { path = "../meridian-dm" }
 meridian-video.workspace = true
 meridian-vulkan.workspace = true
-rustix = { workspace = true, features = ["event", "stdio", "time"] }
+reed-solomon-simd = "3.1"
+rustix = { workspace = true, features = ["event", "process", "stdio", "system", "termios", "time"] }
+snow = "0.10"
+spake2 = "0.4"
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["staging"] }
 wayland-scanner.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 meridian-testing.workspace = true

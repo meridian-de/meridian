@@ -1,0 +1,6 @@
+#%PAM-1.0
+# Only auth is used: someone at a paired device gives the password of the user
+# whose session they are connecting to, and once it is accepted the keyring
+# module hands it to their keyring.
+auth substack login
+auth optional pam_meridian_keyring.so unlock
