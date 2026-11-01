@@ -5,7 +5,7 @@ use std::{
     collections::{HashMap, HashSet},
     io,
     net::{SocketAddr, UdpSocket},
-    os::fd::AsFd,
+    os::fd::{AsFd, OwnedFd},
     path::PathBuf,
     sync::{
         Arc,
@@ -16,6 +16,7 @@ use std::{
 };
 
 use meridian_video::{nal, video::Rate};
+use meridian_watchdog::Heart;
 use snow::HandshakeState;
 use wayland_client::protocol::wl_output::Transform;
 use zeroize::Zeroize;
@@ -23,6 +24,7 @@ use zeroize::Zeroize;
 use crate::{
     ServeArgs,
     arrivals::{Arrival, Arrivals, Live},
+    at_pc,
     encode::{Asked, EncodeError, Encoder, RunError},
     frames::{self, FrameSource, FramesError},
     net::{
@@ -102,6 +104,8 @@ struct Talking {
     control: Control,
     tries_left: u8,
     checking: Option<Receiver<bool>>,
+    asking: Option<Receiver<bool>>,
+    device: String,
     turn: Option<Transform>,
     wanted: Option<WantedDisplay>,
     heard: Instant,
@@ -126,6 +130,7 @@ struct Active {
     looks_seen: Receiver<Seen>,
     _looks: Option<Watch>,
     _sink: Option<Sink>,
+    _awake: Option<OwnedFd>,
     looks_told: HashSet<u64>,
     look: Option<u64>,
     held: bool,
@@ -239,14 +244,17 @@ impl Server<'_> {
         if noise.read_message(message, &mut read).is_err() {
             return Ok(());
         }
-        let known = noise
+        let device = noise
             .get_remote_static()
-            .is_some_and(|key| self.identity.knows(Paired::Devices, key));
+            .and_then(|key| self.identity.name_of(Paired::Devices, key));
+        let known = device.is_some();
         let mut talking = Talking {
             channel: Channel::new(*noise)?,
             control: Control::default(),
             tries_left: PASSWORD_TRIES,
             checking: None,
+            asking: None,
+            device: device.unwrap_or_default(),
             turn: None,
             wanted: None,
             heard: Instant::now(),
@@ -332,7 +340,11 @@ impl Server<'_> {
                 talking.control.send(&Message::AskPassword);
             }
             Message::Password(given) => {
-                if talking.checking.is_none() && talking.tries_left > 0 && talking.turn.is_some() {
+                if talking.checking.is_none()
+                    && talking.asking.is_none()
+                    && talking.tries_left > 0
+                    && talking.turn.is_some()
+                {
                     let service = service.unwrap_or(password::SERVICE).to_owned();
                     talking.checking = Some(password::check(service, given));
                 }
@@ -348,6 +360,19 @@ impl Server<'_> {
             let Pending::Talking(talking) = pending else {
                 continue;
             };
+            if let Some(allowed) = talking.asking.as_ref().and_then(|got| got.try_recv().ok()) {
+                talking.asking = None;
+                if allowed {
+                    right = Some(*address);
+                    break;
+                }
+                tracing::info!("{} at {address} was not allowed in", talking.device);
+                talking.tries_left = 0;
+                talking
+                    .control
+                    .send(&Message::Bye("nobody at the PC allowed this".to_owned()));
+                continue;
+            }
             let Some(answer) = talking
                 .checking
                 .as_ref()
@@ -356,6 +381,12 @@ impl Server<'_> {
                 continue;
             };
             talking.checking = None;
+            if answer && at_pc::confirm_connections() {
+                tracing::info!("asking at the PC about {} at {address}", talking.device);
+                talking.asking = Some(at_pc::ask_to_allow(talking.device.clone()));
+                talking.control.send(&Message::AskingAtPc);
+                continue;
+            }
             if answer {
                 right = Some(*address);
                 break;
@@ -436,6 +467,9 @@ impl Server<'_> {
         })
         .inspect_err(|error| tracing::warn!("the PC's sound stays on the PC: {error}"))
         .ok();
+        let awake = at_pc::keep_awake()
+            .inspect_err(|error| tracing::warn!("the PC may sleep under the stream: {error}"))
+            .ok();
         self.active = Some(Active {
             address,
             channel,
@@ -455,6 +489,7 @@ impl Server<'_> {
             looks_seen,
             _looks: looks,
             _sink: sink,
+            _awake: awake,
             looks_told: HashSet::new(),
             look: None,
             held: false,
@@ -794,6 +829,7 @@ pub fn run(cli: &ServeArgs) -> Result<(), ServeError> {
         cli.lose_hundredths,
         opened_log(cli.log.as_ref())?,
     )?;
+    let mut heart = Heart::start();
     let mut server = Server {
         cli,
         socket,
@@ -805,6 +841,7 @@ pub fn run(cli: &ServeArgs) -> Result<(), ServeError> {
         last_knock: None,
     };
     loop {
+        heart.beat();
         server.wait()?;
         server.take_arrivals()?;
         server.check_passwords()?;

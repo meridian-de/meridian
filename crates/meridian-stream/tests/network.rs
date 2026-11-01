@@ -18,7 +18,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use meridian_testing::{Compositor, Fake, Input, KeyAction, Session, TouchAction, Window};
+use glib::prelude::ToVariant;
+use meridian_testing::{Compositor, Fake, Input, KeyAction, Service, Session, TouchAction, Window};
 
 #[path = "../../meridian/tests/support/screencopy.rs"]
 #[expect(dead_code, reason = "only part of the helper is of use here")]
@@ -916,4 +917,153 @@ fn the_stream_ending_leaves_the_session_and_the_next_picks_it_up() {
     wait_for_output(&pc, "STREAM-1");
     let _second = connect(&client, port, &["--size", "native"], RIGHT);
     wait_for_colour(&pc, &client, [0x40, 0x20, 0xc0]);
+}
+
+fn connect_with_input(client: &Machine, port: u16) -> Killed {
+    let address = format!("127.0.0.1:{port}");
+    let said = fs::File::create(client.data.join("said")).unwrap();
+    Killed(
+        client
+            .stream(&["connect", &address, "--status"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(said)
+            .spawn()
+            .expect("the client connects"),
+    )
+}
+
+fn wait_for_line_in(path: &Path, wanted: &str, patience: Duration) {
+    let started = Instant::now();
+    while !fs::read_to_string(path).is_ok_and(|said| said.contains(wanted)) {
+        assert!(
+            started.elapsed() < patience,
+            "{} never said {wanted}: {}",
+            path.display(),
+            fs::read_to_string(path).unwrap_or_default(),
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_password_taking_long_to_type_still_gets_through() {
+    let Some((pc, client, port, window)) =
+        can_check_passwords().then(|| paired_with_window(0xff_0000))
+    else {
+        return;
+    };
+    let _serving = serve(&pc, port, &[]);
+    let mut connecting = connect_with_input(&client, port);
+    thread::sleep(Duration::from_secs(7));
+    let input = connecting.0.stdin.as_mut().unwrap();
+    writeln!(input, "{RIGHT}").unwrap();
+    window.paint(0x0000ff);
+    wait_for_colour(&pc, &client, [0, 0, 255]);
+}
+
+#[test]
+fn closing_its_input_ends_the_stream_at_once_on_both_ends() {
+    let Some((pc, client, port, window)) =
+        can_check_passwords().then(|| paired_with_window(0xff_0000))
+    else {
+        return;
+    };
+    let _serving = serve(&pc, port, &[]);
+    let mut connecting = connect_with_input(&client, port);
+    let input = connecting.0.stdin.as_mut().unwrap();
+    writeln!(input, "{RIGHT}").unwrap();
+    window.paint(0x0000ff);
+    wait_for_colour(&pc, &client, [0, 0, 255]);
+    drop(connecting.0.stdin.take());
+    let status = connecting.0.wait().unwrap();
+    assert!(status.success(), "{status:?}");
+    wait_for_line_in(
+        &pc.data.join("said"),
+        "the client left",
+        Duration::from_secs(2),
+    );
+}
+
+const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
+const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
+const NOTIFICATIONS_XML: &str = r#"<node><interface name="org.freedesktop.Notifications">
+  <method name="Notify">
+    <arg type="s" direction="in"/><arg type="u" direction="in"/><arg type="s" direction="in"/>
+    <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="as" direction="in"/>
+    <arg type="a{sv}" direction="in"/><arg type="i" direction="in"/>
+    <arg type="u" direction="out"/>
+  </method>
+  <method name="CloseNotification"><arg type="u" direction="in"/></method>
+  <signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal>
+  <signal name="NotificationClosed"><arg type="u"/><arg type="u"/></signal>
+</interface></node>"#;
+
+fn asked_at_pc() -> Option<(Machine, Machine, Killed, Killed, Service, Window)> {
+    if !can_check_passwords() {
+        return None;
+    }
+    let (pc, client, port, window) = paired_with_window(0xff_0000);
+    assert!(
+        pc.session
+            .command("gsettings")
+            .args(["set", "org.meridian.stream", "confirm-connections", "true"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let notifications = Service::builder(NOTIFICATIONS)
+        .object(NOTIFICATIONS_PATH, NOTIFICATIONS_XML, |call| {
+            Ok((call.method == "Notify").then(|| (7_u32,).to_variant()))
+        })
+        .start(pc.session.session_bus().address());
+    let serving = serve(&pc, port, &[]);
+    let connecting = connect(&client, port, &[], RIGHT);
+    let started = Instant::now();
+    while notifications.calls_to("Notify").is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(10), "nobody asked");
+        thread::sleep(Duration::from_millis(20));
+    }
+    Some((pc, client, serving, connecting, notifications, window))
+}
+
+#[test]
+fn someone_at_the_pc_lets_a_device_in() {
+    let Some((pc, client, _serving, _connecting, notifications, window)) = asked_at_pc() else {
+        return;
+    };
+    window.paint(0x0000ff);
+    thread::sleep(Duration::from_millis(500));
+    assert!(
+        lines_with(&pc.data.join("serve.log"), "picture").is_empty(),
+        "pictures before anyone allowed it"
+    );
+    notifications.emit(
+        NOTIFICATIONS_PATH,
+        NOTIFICATIONS,
+        "ActionInvoked",
+        Some(&(7_u32, "allow").to_variant()),
+    );
+    wait_for_colour(&pc, &client, [0, 0, 255]);
+}
+
+#[test]
+fn someone_at_the_pc_keeps_a_device_out() {
+    let Some((_pc, client, _serving, mut connecting, notifications, _window)) = asked_at_pc()
+    else {
+        return;
+    };
+    notifications.emit(
+        NOTIFICATIONS_PATH,
+        NOTIFICATIONS,
+        "ActionInvoked",
+        Some(&(7_u32, "refuse").to_variant()),
+    );
+    let status = connecting.0.wait().unwrap();
+    assert!(!status.success());
+    wait_for_line_in(
+        &client.data.join("said"),
+        "nobody at the PC allowed this",
+        Duration::from_secs(2),
+    );
 }

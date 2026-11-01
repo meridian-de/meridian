@@ -1,0 +1,12 @@
+[Unit]
+Description=Meridian streaming to paired devices
+PartOf=graphical-session.target
+After=graphical-session.target
+Requisite=graphical-session.target
+
+[Service]
+ExecStart=@bindir@/meridian-stream serve
+LimitCORE=0
+
+[Install]
+WantedBy=meridian-session.target

@@ -21,6 +21,8 @@ use std::{io, net::UdpSocket, os::fd::AsRawFd};
 
 /// The port a PC listens on.
 pub const PORT: u16 = 47_990;
+/// Where a PC waits while it shows a pairing code, apart from any stream.
+pub const PAIR_PORT: u16 = PORT + 1;
 
 /// Kept below what any home network or tunnel over it carries.
 pub const DATAGRAM: usize = 1400;

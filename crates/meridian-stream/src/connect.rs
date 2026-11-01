@@ -3,14 +3,14 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
-    io::{self, BufRead, Write},
+    io::{self, BufRead, Read, Write},
     net::{SocketAddr, ToSocketAddrs, UdpSocket},
     os::fd::{AsFd, OwnedFd},
     path::Path,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::AtomicBool,
-        mpsc::{self, Receiver, Sender},
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, Sender, TryRecvError},
     },
     thread,
     time::{Duration, Instant},
@@ -50,6 +50,10 @@ use crate::{
 const AGAIN_AFTER: Duration = Duration::from_millis(250);
 const CONNECT_PATIENCE: Duration = Duration::from_secs(10);
 const SILENCE: Duration = Duration::from_secs(5);
+/// How long the PC has to hear that this end left, before it goes anyway.
+const GOODBYE_PATIENCE: Duration = Duration::from_millis(250);
+const STILL_HERE_EVERY: Duration = Duration::from_secs(1);
+const ASKING_AT_PC: Duration = Duration::from_secs(40);
 const PING_EVERY: Duration = Duration::from_millis(250);
 const LOSS_AGAIN_EVERY: Duration = Duration::from_millis(30);
 const LOOK_EVERY: Duration = Duration::from_millis(2);
@@ -78,6 +82,8 @@ pub enum ConnectError {
     Bye(String),
     #[error("the PC cannot be heard any more")]
     Lost,
+    #[error("this end left")]
+    Left,
     #[error("no password was given")]
     NoPassword,
     #[error(transparent)]
@@ -88,6 +94,18 @@ pub enum ConnectError {
     Decode(#[from] DecodeError),
     #[error(transparent)]
     Shards(#[from] ShardError),
+}
+
+impl ConnectError {
+    fn status(&self) -> String {
+        match self {
+            Self::NoAnswer => "ended no-answer".to_owned(),
+            Self::NotPaired => "ended not-paired".to_owned(),
+            Self::Lost => "ended lost".to_owned(),
+            Self::Bye(why) => format!("ended bye {why}"),
+            other => format!("ended failed {other}"),
+        }
+    }
 }
 
 fn degrees(turn: Transform) -> u16 {
@@ -179,7 +197,7 @@ fn shake_hands(
     // all: that is what guards against a fake one.
     let known = noise
         .get_remote_static()
-        .is_some_and(|key| identity.knows(Paired::Pcs, key));
+        .is_some_and(|key| identity.name_of(Paired::Pcs, key).is_some());
     if !known {
         return Err(ConnectError::NotPaired);
     }
@@ -204,7 +222,9 @@ fn say(status: bool, what: &str) {
     }
 }
 
-fn read_password() -> Result<Zeroizing<Vec<u8>>, ConnectError> {
+type Typed = io::Result<Option<Zeroizing<Vec<u8>>>>;
+
+fn read_password() -> Typed {
     let stdin = io::stdin();
     let terminal = tcgetattr(stdin.as_fd()).ok();
     if let Some(mut quiet) = terminal.clone() {
@@ -218,14 +238,23 @@ fn read_password() -> Result<Zeroizing<Vec<u8>>, ConnectError> {
         let _ = tcsetattr(stdin.as_fd(), OptionalActions::Now, &before);
         eprintln!();
     }
-    if read? == 0 {
-        return Err(ConnectError::NoPassword);
-    }
-    Ok(Zeroizing::new(
-        line.trim_end_matches(['\r', '\n']).as_bytes().to_vec(),
-    ))
+    Ok(
+        (read? > 0)
+            .then(|| Zeroizing::new(line.trim_end_matches(['\r', '\n']).as_bytes().to_vec())),
+    )
 }
 
+fn password_coming() -> Receiver<Typed> {
+    let (typed, coming) = mpsc::sync_channel(1);
+    thread::spawn(move || {
+        let _ = typed.send(read_password());
+    });
+    coming
+}
+
+/// Talks to the PC until it says pictures follow. It waits for a person on
+/// either side for as long as they take, saying it is still there so that the
+/// PC keeps the connection.
 fn get_accepted(
     socket: &UdpSocket,
     pc: SocketAddr,
@@ -245,14 +274,41 @@ fn get_accepted(
     let mut datagram = [0; 2048];
     let mut plain = [0; net::DATAGRAM];
     let mut heard = Instant::now();
+    let mut said_here = Instant::now();
+    let mut password: Option<Receiver<Typed>> = None;
+    let mut asked_at_pc = false;
     loop {
-        if let Some(mut word) = control.due(Instant::now()) {
+        if let Some(coming) = &password {
+            match coming.try_recv() {
+                Ok(typed) => {
+                    let typed = typed?.ok_or(ConnectError::NoPassword)?;
+                    control.send(&Message::Password(typed));
+                    password = None;
+                    heard = Instant::now();
+                }
+                Err(TryRecvError::Disconnected) => return Err(ConnectError::NoPassword),
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        let now = Instant::now();
+        if let Some(mut word) = control.due(now) {
             let mut out = vec![wire::SEALED];
             channel.seal(&word, &mut out)?;
             word.zeroize();
             socket.send_to(&out, pc)?;
+            said_here = now;
+        } else if now.duration_since(said_here) > STILL_HERE_EVERY {
+            let mut out = vec![wire::SEALED];
+            channel.seal(&[wire::PING], &mut out)?;
+            socket.send_to(&out, pc)?;
+            said_here = now;
         }
-        if heard.elapsed() > SILENCE + CONNECT_PATIENCE {
+        let patience = if asked_at_pc {
+            SILENCE + ASKING_AT_PC
+        } else {
+            SILENCE + CONNECT_PATIENCE
+        };
+        if password.is_none() && heard.elapsed() > patience {
             return Err(ConnectError::NoAnswer);
         }
         let length = match socket.recv_from(&mut datagram) {
@@ -280,7 +336,7 @@ fn get_accepted(
         match control.heard(&plain[..read]) {
             Some(Message::AskPassword) => {
                 say(status, "password");
-                control.send(&Message::Password(read_password()?));
+                password = Some(password_coming());
             }
             Some(Message::WrongPassword { left }) => {
                 if status {
@@ -288,7 +344,11 @@ fn get_accepted(
                 } else {
                     eprintln!("Wrong password, {left} tries left.");
                 }
-                control.send(&Message::Password(read_password()?));
+                password = Some(password_coming());
+            }
+            Some(Message::AskingAtPc) => {
+                say(status, "asking");
+                asked_at_pc = true;
             }
             Some(Message::Accepted {
                 width,
@@ -455,6 +515,7 @@ impl Listening {
         let mut last_ping: Option<Instant> = None;
         let mut last_loss_said = Instant::now();
         let mut last_input_said = Instant::now();
+        let mut leaving = false;
         loop {
             match self.link.socket.recv_from(&mut datagram) {
                 Ok((length, from)) if from == self.link.pc => {
@@ -528,10 +589,14 @@ impl Listening {
                 if let Message::Fit(wanted) = &said {
                     self.told.tell(FromPc::Display(wanted.width, wanted.height));
                 }
+                leaving |= matches!(said, Message::Bye(_));
                 self.control.send(&said);
             }
             if let Some(word) = self.control.due(now) {
                 self.send(&word)?;
+            }
+            if leaving && self.control.is_settled() {
+                return Ok(ConnectError::Left);
             }
         }
     }
@@ -697,11 +762,21 @@ fn start_listening(
 ///
 /// # Errors
 /// When the PC cannot be reached or refuses, or the pictures cannot be shown.
+pub fn run(cli: &ConnectArgs) -> Result<(), ConnectError> {
+    match connect(cli) {
+        Ok(()) | Err(ConnectError::Left | ConnectError::Window(WindowError::Closed)) => Ok(()),
+        Err(error) => {
+            say(cli.status, &error.status());
+            Err(error)
+        }
+    }
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "the steps from an address to pictures, one after another"
 )]
-pub fn run(cli: &ConnectArgs) -> Result<(), ConnectError> {
+fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
     let socket = UdpSocket::bind(("0.0.0.0", cli.port))?;
     net::tune(&socket);
     let identity = Identity::load()?;
@@ -802,54 +877,13 @@ pub fn run(cli: &ConnectArgs) -> Result<(), ConnectError> {
         queue: VecDeque::new(),
         in_decoder: VecDeque::new(),
     };
-    let ended = loop {
-        let mut drained = [0; 8];
-        let _ = rustix::io::read(&wake, &mut drained);
-        let mut ended = None;
-        for message in from_network.try_iter() {
-            match message {
-                FromNetwork::Picture(arrived) => {
-                    player.counts.arrived += 1;
-                    player.queue.push_back(arrived);
-                }
-                FromNetwork::Accepted(width, height) => {
-                    if (width, height) != player.size {
-                        tracing::info!("pictures of {width}x{height} from now on");
-                        player.size = (width, height);
-                        player.largest = (width as usize) * (height as usize) * 3 / 2;
-                        player.resized = true;
-                    }
-                }
-                FromNetwork::EncodeTook(took) => {
-                    if let Some(trying) = &mut player.trying {
-                        trying.encode_us.push(took);
-                    }
-                }
-                FromNetwork::InputHeard {
-                    through,
-                    pushed_us,
-                    applied_us,
-                } => {
-                    if let Some(log) = &mut player.log {
-                        writeln!(
-                            log,
-                            "input through={through} pushed={:.3} applied={:.3}",
-                            pushed_us as f64 / 1000.0,
-                            applied_us as f64 / 1000.0,
-                        )?;
-                    }
-                }
-                FromNetwork::Ended(why) => ended = Some(why),
-            }
-        }
-        if let Some(ended) = ended {
-            break ended;
-        }
-        player.decode()?;
-        player.try_size();
-        player.wait(&wake)?;
-        player.follow_window()?;
-    };
+    let left = Arc::new(AtomicBool::new(false));
+    if cli.status {
+        ends_with_its_input(Arc::clone(&left), wake.try_clone()?);
+    }
+    let over = player
+        .play_until_over(&from_network, &wake, &left)
+        .unwrap_or_else(|error| error);
     let counts = &player.counts;
     tracing::info!(
         "{} pictures arrived, {} shown, {} from their own buffers, {} replaced by newer ones",
@@ -858,7 +892,88 @@ pub fn run(cli: &ConnectArgs) -> Result<(), ConnectError> {
         counts.zero_copy,
         counts.replaced,
     );
-    Err(ended)
+    if !matches!(over, ConnectError::Bye(_) | ConnectError::Lost) {
+        let _ = player.asks.send(Message::Bye("the client left".to_owned()));
+        while from_network
+            .recv_timeout(GOODBYE_PATIENCE)
+            .is_ok_and(|told| !matches!(told, FromNetwork::Ended(_)))
+        {}
+    }
+    Err(over)
+}
+
+fn ends_with_its_input(left: Arc<AtomicBool>, wake: OwnedFd) {
+    thread::spawn(move || {
+        let mut read = [0; 64];
+        while io::stdin()
+            .lock()
+            .read(&mut read)
+            .is_ok_and(|read| read > 0)
+        {}
+        left.store(true, Ordering::Relaxed);
+        let _ = rustix::io::write(&wake, &1_u64.to_ne_bytes());
+    });
+}
+
+impl Player {
+    fn play_until_over(
+        &mut self,
+        from_network: &Receiver<FromNetwork>,
+        wake: &OwnedFd,
+        left: &AtomicBool,
+    ) -> Result<ConnectError, ConnectError> {
+        loop {
+            let mut drained = [0; 8];
+            let _ = rustix::io::read(wake, &mut drained);
+            if left.load(Ordering::Relaxed) {
+                return Ok(ConnectError::Left);
+            }
+            let mut ended = None;
+            for message in from_network.try_iter() {
+                match message {
+                    FromNetwork::Picture(arrived) => {
+                        self.counts.arrived += 1;
+                        self.queue.push_back(arrived);
+                    }
+                    FromNetwork::Accepted(width, height) => {
+                        if (width, height) != self.size {
+                            tracing::info!("pictures of {width}x{height} from now on");
+                            self.size = (width, height);
+                            self.largest = (width as usize) * (height as usize) * 3 / 2;
+                            self.resized = true;
+                        }
+                    }
+                    FromNetwork::EncodeTook(took) => {
+                        if let Some(trying) = &mut self.trying {
+                            trying.encode_us.push(took);
+                        }
+                    }
+                    FromNetwork::InputHeard {
+                        through,
+                        pushed_us,
+                        applied_us,
+                    } => {
+                        if let Some(log) = &mut self.log {
+                            writeln!(
+                                log,
+                                "input through={through} pushed={:.3} applied={:.3}",
+                                pushed_us as f64 / 1000.0,
+                                applied_us as f64 / 1000.0,
+                            )?;
+                        }
+                    }
+                    FromNetwork::Ended(why) => ended = Some(why),
+                }
+            }
+            if let Some(ended) = ended {
+                return Ok(ended);
+            }
+            self.decode()?;
+            self.try_size();
+            self.wait(wake)?;
+            self.follow_window()?;
+        }
+    }
 }
 
 struct Player {

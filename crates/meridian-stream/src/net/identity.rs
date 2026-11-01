@@ -104,18 +104,33 @@ impl Identity {
             .join(hex::encode(public))
     }
 
-    /// Whether a machine with this key was paired with.
-    pub fn knows(&self, list: Paired, public: &[u8]) -> bool {
-        self.listed(list, public).is_file()
+    /// The name of a machine with this key, when it was paired with.
+    pub fn name_of(&self, list: Paired, public: &[u8]) -> Option<String> {
+        let told = fs::read(self.listed(list, public)).ok()?;
+        Some(
+            String::from_utf8_lossy(&told)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_owned(),
+        )
     }
 
-    /// Remembers a machine as paired with, by its key and the name it gave.
+    /// Remembers a machine as paired with, by its key, the name it gave and
+    /// the address it was reached at, if that is known.
     ///
     /// # Errors
     /// When it cannot be written.
-    pub fn remember(&self, list: Paired, public: &[u8], name: &str) -> Result<(), IdentityError> {
+    pub fn remember(
+        &self,
+        list: Paired,
+        public: &[u8],
+        name: &str,
+        address: Option<&str>,
+    ) -> Result<(), IdentityError> {
         make_private_directory(&self.directory.join(list.directory()))?;
-        write_private(&self.listed(list, public), name.as_bytes())
+        let told = format!("{name}\n{}", address.unwrap_or_default());
+        write_private(&self.listed(list, public), told.as_bytes())
     }
 }
 

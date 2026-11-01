@@ -43,6 +43,7 @@ enum Page {
     DefaultApps,
     DateTime,
     Autostart,
+    Streaming,
     Privacy,
     Passwords,
     Users,
@@ -74,6 +75,7 @@ impl Page {
             Self::DefaultApps => "default-apps",
             Self::DateTime => "date-time",
             Self::Autostart => "autostart",
+            Self::Streaming => "streaming",
             Self::Privacy => "privacy",
             Self::Passwords => "passwords",
             Self::Users => "users",
@@ -5537,5 +5539,148 @@ printf '\npasswd: all authentication tokens updated successfully.\n'
         settings.click_to_open(REMOVE_X, SET_UP);
         fill(&settings, PASSWORD, None);
         wait_until("the PIN removed", || pin_length(&pins).is_none());
+    }
+}
+
+mod streaming {
+    use glib::prelude::ToVariant;
+
+    use super::*;
+
+    const ALLOW: (i32, i32) = (840, 164);
+    const CONFIRM: (i32, i32) = (840, 219);
+    const FORGET_FIRST: (i32, i32) = (846, 351);
+    const PAIR: (i32, i32) = (600, 459);
+
+    const SYSTEMD_XML: &str = r#"<node>
+      <interface name="org.freedesktop.systemd1.Manager">
+        <method name="GetUnitFileState">
+          <arg type="s" direction="in"/><arg type="s" direction="out"/>
+        </method>
+        <method name="EnableUnitFiles">
+          <arg type="as" direction="in"/><arg type="b" direction="in"/><arg type="b" direction="in"/>
+        </method>
+        <method name="DisableUnitFiles">
+          <arg type="as" direction="in"/><arg type="b" direction="in"/>
+        </method>
+        <method name="Reload"/>
+        <method name="StartUnit">
+          <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="o" direction="out"/>
+        </method>
+        <method name="StopUnit">
+          <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="o" direction="out"/>
+        </method>
+      </interface>
+    </node>"#;
+
+    /// systemd, with the unit turned off until told otherwise.
+    fn systemd(session: &Session) -> Service {
+        let on = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        Service::builder("org.freedesktop.systemd1")
+            .object("/org/freedesktop/systemd1", SYSTEMD_XML, move |call| {
+                use std::sync::atomic::Ordering;
+                let job = || {
+                    let job = glib::variant::ObjectPath::try_from("/job/1").expect("a path");
+                    Some((job,).to_variant())
+                };
+                Ok(match call.method.as_str() {
+                    "GetUnitFileState" => {
+                        let state = if on.load(Ordering::SeqCst) {
+                            "enabled"
+                        } else {
+                            "disabled"
+                        };
+                        Some((state,).to_variant())
+                    }
+                    "EnableUnitFiles" => {
+                        on.store(true, Ordering::SeqCst);
+                        None
+                    }
+                    "DisableUnitFiles" => {
+                        on.store(false, Ordering::SeqCst);
+                        None
+                    }
+                    "StartUnit" | "StopUnit" => job(),
+                    _ => None,
+                })
+            })
+            .start(session.session_bus().address())
+    }
+
+    fn stand_in_program(session: &Session) -> String {
+        let directory = session.directory().join("bin");
+        std::fs::create_dir_all(&directory).unwrap();
+        let program = directory.join("meridian-stream");
+        let running = session.directory().join("pairing");
+        let script = format!(
+            "#!/bin/sh\necho $$ > {}\necho 123456\nexec sleep 60\n",
+            running.display()
+        );
+        std::fs::write(&program, script).unwrap();
+        let mut permissions = std::fs::metadata(&program).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+        std::fs::set_permissions(&program, permissions).unwrap();
+        format!("{}:{}", directory.display(), std::env::var("PATH").unwrap())
+    }
+
+    fn open() -> (Settings, Service) {
+        let session = Session::builder().size(1600, 900).start();
+        let devices = session.directory().join("data/meridian-stream/devices");
+        std::fs::create_dir_all(&devices).unwrap();
+        std::fs::write(devices.join("abcd"), "Tablet\n").unwrap();
+        std::fs::write(devices.join("ef01"), "Laptop\n").unwrap();
+        let systemd = systemd(&session);
+        let path = stand_in_program(&session);
+        let settings = Settings::launched(session, &[("PATH", path)]).tall(900);
+        settings.open(Page::Streaming);
+        (settings, systemd)
+    }
+
+    #[test]
+    fn allowing_it_starts_the_unit_for_this_session_and_the_next() {
+        let (settings, systemd) = open();
+        settings.click(ALLOW.0, ALLOW.1);
+        wait_until("the unit started", || {
+            !systemd.calls_to("StartUnit").is_empty()
+        });
+        assert_eq!(systemd.calls_to("EnableUnitFiles").len(), 1);
+        settings.click(ALLOW.0, ALLOW.1);
+        wait_until("the unit stopped", || {
+            !systemd.calls_to("DisableUnitFiles").is_empty()
+        });
+        assert_eq!(systemd.calls_to("StopUnit").len(), 1);
+    }
+
+    #[test]
+    fn asking_each_time_is_kept_in_settings() {
+        let (settings, _systemd) = open();
+        settings.click(CONFIRM.0, CONFIRM.1);
+        settings.wait_value("org.meridian.stream", "confirm-connections", "true");
+    }
+
+    #[test]
+    fn a_device_forgotten_has_no_file_left() {
+        let (settings, _systemd) = open();
+        let devices = settings
+            .session
+            .directory()
+            .join("data/meridian-stream/devices");
+        settings.click(FORGET_FIRST.0, FORGET_FIRST.1);
+        wait_until("Laptop forgotten", || !devices.join("ef01").exists());
+        assert!(devices.join("abcd").exists());
+    }
+
+    #[test]
+    fn a_code_shows_while_pairing_and_closing_stops_it() {
+        let (settings, _systemd) = open();
+        let running = settings.session.directory().join("pairing");
+        settings.click_to_open(PAIR.0, PAIR.1);
+        wait_until("the program started", || running.exists());
+        let pid = std::fs::read_to_string(&running).unwrap();
+        let alive = || std::path::Path::new("/proc").join(pid.trim()).exists();
+        assert!(alive());
+        settings.session.compositor().settle();
+        settings.keys(&["Escape"]);
+        wait_until("the program stopped", || !alive());
     }
 }

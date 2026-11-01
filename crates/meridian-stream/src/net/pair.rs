@@ -145,6 +145,7 @@ fn exchange(
 pub fn with_pc(
     socket: &UdpSocket,
     to: SocketAddr,
+    address: &str,
     identity: &Identity,
     code: &str,
 ) -> Result<String, PairError> {
@@ -196,7 +197,7 @@ pub fn with_pc(
     if &read_out[..opened] != DONE {
         return Err(PairError::Wrong);
     }
-    identity.remember(Paired::Pcs, &pc_key, &name)?;
+    identity.remember(Paired::Pcs, &pc_key, &name, Some(address))?;
     Ok(name)
 }
 
@@ -299,7 +300,7 @@ pub fn with_client(
                 let mut sealed = Vec::new();
                 channel.seal(DONE, &mut sealed)?;
                 let done = datagram(STEP_DONE, &sealed);
-                identity.remember(Paired::Devices, &client_key, &name)?;
+                identity.remember(Paired::Devices, &client_key, &name, None)?;
                 socket.send_to(&done, from)?;
                 linger(socket, from, &done, &mut buffer)?;
                 return Ok(name);

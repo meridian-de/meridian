@@ -5,7 +5,7 @@
 
 use std::{
     env,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     io,
     os::{
         linux::net::SocketAddrExt,
@@ -14,7 +14,7 @@ use std::{
             net::{SocketAddr, UnixDatagram},
         },
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// What systemd tells the part itself, kept out of the environment of what
@@ -39,6 +39,42 @@ pub fn ready() {
             tell(&socket, "WATCHDOG=1");
             glib::ControlFlow::Continue
         });
+    }
+}
+
+/// A part with a loop of its own, rather than glib's: beats as it comes round.
+pub struct Heart {
+    socket: Option<OsString>,
+    every: Option<Duration>,
+    last: Instant,
+}
+
+impl Heart {
+    /// Says the part is ready. Outside a unit, beating does nothing.
+    pub fn start() -> Self {
+        let socket = env::var_os("NOTIFY_SOCKET");
+        if let Some(socket) = &socket {
+            tell(socket, "READY=1");
+        }
+        Self {
+            socket,
+            every: heartbeat(
+                env::var("WATCHDOG_USEC").ok().as_deref(),
+                env::var("WATCHDOG_PID").ok().as_deref(),
+                std::process::id(),
+            ),
+            last: Instant::now(),
+        }
+    }
+
+    /// Tells systemd the part is alive, if that is due.
+    pub fn beat(&mut self) {
+        if let (Some(socket), Some(every)) = (&self.socket, self.every)
+            && self.last.elapsed() >= every
+        {
+            tell(socket, "WATCHDOG=1");
+            self.last = Instant::now();
+        }
     }
 }
 

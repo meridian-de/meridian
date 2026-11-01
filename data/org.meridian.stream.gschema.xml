@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="meridian">
+  <schema id="org.meridian.stream" path="/org/meridian/stream/">
+    <key name="confirm-connections" type="b">
+      <default>false</default>
+      <summary>Ask at this computer before each stream</summary>
+      <description>On top of pairing and the password, someone at this computer allows each device that connects. While the session is already with a stream nobody can, so reconnecting then needs unlocking here first.</description>
+    </key>
+  </schema>
+</schemalist>

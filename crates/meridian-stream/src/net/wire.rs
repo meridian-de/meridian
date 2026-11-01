@@ -183,6 +183,9 @@ pub enum Message {
     EncodeTook(u32),
     /// From the PC: the password is what it wants next.
     AskPassword,
+    /// From the PC: the password was right, and someone there is asked to allow
+    /// this.
+    AskingAtPc,
     Password(Zeroizing<Vec<u8>>),
     /// From the PC: wrong, and how many tries are left.
     WrongPassword {
@@ -320,6 +323,7 @@ impl std::fmt::Debug for Message {
             Self::TryPictures => f.write_str("TryPictures"),
             Self::EncodeTook(took) => write!(f, "EncodeTook {took}"),
             Self::AskPassword => f.write_str("AskPassword"),
+            Self::AskingAtPc => f.write_str("AskingAtPc"),
             Self::Password(_) => f.write_str("Password"),
             Self::WrongPassword { left } => write!(f, "WrongPassword {left}"),
             Self::Accepted {
@@ -367,6 +371,7 @@ impl Message {
                 wanted.write(&mut out);
             }
             Self::AskPassword => out.push(1),
+            Self::AskingAtPc => out.push(23),
             Self::Password(password) => {
                 out.push(2);
                 out.extend_from_slice(password);
@@ -441,6 +446,7 @@ impl Message {
             20 => Self::Fit(WantedDisplay::read(&mut reader)?),
             21 => Self::EncodeTook(reader.u32()?),
             22 => Self::TryPictures,
+            23 => Self::AskingAtPc,
             1 => Self::AskPassword,
             2 => Self::Password(Zeroizing::new(reader.0.to_vec())),
             3 => Self::WrongPassword { left: reader.u8()? },
@@ -556,6 +562,7 @@ mod tests {
             Message::TryPictures,
             Message::EncodeTook(7000),
             Message::AskPassword,
+            Message::AskingAtPc,
             Message::Password(Zeroizing::new(b"secret".to_vec())),
             Message::WrongPassword { left: 2 },
             Message::Accepted {

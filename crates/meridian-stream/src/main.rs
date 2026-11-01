@@ -1,6 +1,7 @@
 //! Sends a display to another machine and shows what comes from one.
 
 mod arrivals;
+mod at_pc;
 mod connect;
 mod decode;
 mod emulate;
@@ -191,7 +192,7 @@ pub(crate) struct ConnectArgs {
 #[derive(Debug, Args)]
 struct PairShowArgs {
     /// The port to wait on.
-    #[arg(long, default_value_t = net::PORT)]
+    #[arg(long, default_value_t = net::PAIR_PORT)]
     port: u16,
     /// An address to knock on, as `serve --knock`.
     #[arg(long)]
@@ -224,12 +225,17 @@ fn pair_enter(args: &PairEnterArgs) -> Result<(), StreamError> {
     let identity = net::identity::Identity::load()?;
     let socket = UdpSocket::bind(("0.0.0.0", args.port))?;
     let pc = match &args.address {
-        Some(named) => connect::address_of(named, net::PORT)?,
+        Some(named) => connect::address_of(named, net::PAIR_PORT)?,
         None => connect::wait_for_knock(&socket, PAIRING_PATIENCE)?,
     };
     let mut code = zeroize::Zeroizing::new(String::new());
     io::stdin().lock().read_line(&mut code)?;
-    let name = net::pair::with_pc(&socket, pc, &identity, code.trim())?;
+    // A stream goes to the usual port of the same machine.
+    let reached_at = args.address.as_deref().unwrap_or_default();
+    let host = reached_at
+        .rsplit_once(':')
+        .map_or(reached_at, |(host, _)| host);
+    let name = net::pair::with_pc(&socket, pc, host, &identity, code.trim())?;
     tracing::info!("paired with {name}");
     Ok(())
 }

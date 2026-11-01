@@ -36,6 +36,7 @@ mod screen_time;
 mod search;
 mod shortcuts;
 mod sound;
+mod streaming;
 mod tailscale;
 mod themes;
 mod users;
