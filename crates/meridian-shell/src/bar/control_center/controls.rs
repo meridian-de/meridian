@@ -490,7 +490,7 @@ impl Bars {
                     style,
                     (icon, &control.title(), Some(&mode)),
                     size,
-                    active != "balanced",
+                    (active != "balanced", self.center.tints()),
                     id,
                 )
                 .tooltip(tooltip)
@@ -501,7 +501,7 @@ impl Bars {
                     style,
                     (&control.icon, &control.title(), Some(&told.line)),
                     size,
-                    told.on,
+                    (told.on, self.center.tints()),
                     id,
                 )
             }
@@ -509,8 +509,14 @@ impl Bars {
                 let on = self.control_on(id).unwrap_or(false);
                 let title = short_name(id).unwrap_or_else(|| control.title());
                 let state = if on { gettext("On") } else { gettext("Off") };
-                plain_tile(style, (&control.icon, &title, Some(&state)), size, on, id)
-                    .tooltip(control.title())
+                plain_tile(
+                    style,
+                    (&control.icon, &title, Some(&state)),
+                    size,
+                    (on, self.center.tints()),
+                    id,
+                )
+                .tooltip(control.title())
             }
         }
     }
@@ -569,6 +575,10 @@ impl super::Center {
             })
     }
 
+    pub(super) fn tints(&self) -> bool {
+        self.kept("tint-tiles", true)
+    }
+
     pub(super) fn layout(&self) -> Vec<(String, Size)> {
         self.settings.layout.as_ref().map_or_else(
             || {
@@ -614,7 +624,7 @@ fn plain_tile(
     style: &Style,
     (icon, title, subtitle): (&str, &str, Option<&str>),
     size: Size,
-    on: bool,
+    (on, tints): (bool, bool),
     id: &str,
 ) -> View<Message> {
     let pressed = Message::Center(Event::Pressed(id.to_owned()));
@@ -631,7 +641,7 @@ fn plain_tile(
         ])
         .spacing(TILE_SPACING)
         .margin(TILE_SIDES)]),
-        on,
+        on && tints,
     )
     .sinks()
     .tooltip(title.to_owned())
@@ -666,9 +676,9 @@ fn round_icon(style: &Style, icon: &str, on: bool, waiting: bool) -> View<Messag
     .animate(TILE_TURN)
 }
 
-fn plate(style: &Style, tile: View<Message>, on: bool) -> View<Message> {
+fn plate(style: &Style, tile: View<Message>, tinted: bool) -> View<Message> {
     let tile = tile.least(0.0, TILE).radius(TILE / 2.0);
-    if on {
+    if tinted {
         tile.tile_on(style)
     } else {
         tile.control(style, true)
@@ -676,6 +686,7 @@ fn plate(style: &Style, tile: View<Message>, on: bool) -> View<Message> {
 }
 
 pub(super) struct Switchable<'a> {
+    pub(super) tinted: bool,
     pub(super) icon: &'a str,
     pub(super) title: String,
     pub(super) subtitle: String,
@@ -712,7 +723,7 @@ pub(super) fn switch_tile(
             round,
             titled(&shown.title, Some(&shown.subtitle)).margin(OPENER_SIDES),
         ])]),
-        shown.on,
+        shown.on && shown.tinted,
     )
     .on_press(opened)
 }

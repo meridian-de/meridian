@@ -20,7 +20,7 @@ use meridian_toolkit::{
 use super::{
     CARD_PADDING, Event, Page,
     controls::Control,
-    parts::{SYMBOL, choice, flat_circle, page},
+    parts::{SYMBOL, choice, page, top_button},
 };
 use crate::{
     bar::{Bars, Message},
@@ -89,8 +89,9 @@ impl Bars {
         } else {
             ("document-edit-symbolic", gettext("Edit Controls"))
         };
-        Some(flat_circle(
+        Some(top_button(
             style,
+            self.center.top_row_backed(),
             name,
             tooltip,
             Message::Center(Event::Edit),

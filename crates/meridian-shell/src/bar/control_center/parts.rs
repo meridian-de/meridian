@@ -8,7 +8,7 @@ use meridian_toolkit::{
 
 const CIRCLE: f32 = 40.0;
 const CIRCLE_SYMBOL: f32 = 18.0;
-const TOP_BUTTON: f32 = 38.0;
+pub(super) const TOP_BUTTON: f32 = 38.0;
 pub(super) const TOP_SYMBOL: f32 = 20.0;
 pub(super) const SYMBOL: f32 = 16.0;
 const PAGE_TITLE_FONT: &str = "Adwaita Sans Semi-Bold 12";
@@ -46,19 +46,24 @@ pub(super) fn circle<M: Clone + 'static>(
         .align(Align::Start, Align::Center)
 }
 
-pub(super) fn flat_circle<M: Clone + 'static>(
+pub(super) fn top_button<M: Clone + 'static>(
     style: &Style,
+    backed: bool,
     name: &str,
     tooltip: String,
     pressed: M,
 ) -> View<M> {
-    overlay([icon(name, TOP_SYMBOL).align(Align::Center, Align::Center)])
+    let button = overlay([icon(name, TOP_SYMBOL).align(Align::Center, Align::Center)])
         .least(TOP_BUTTON, TOP_BUTTON)
-        .radius(TOP_BUTTON / 2.0)
-        .item_control(style, true)
-        .tooltip(tooltip)
-        .on_press(pressed)
-        .align(Align::Start, Align::Center)
+        .radius(TOP_BUTTON / 2.0);
+    if backed {
+        button.control(style, true)
+    } else {
+        button.item_control(style, true)
+    }
+    .tooltip(tooltip)
+    .on_press(pressed)
+    .align(Align::Start, Align::Center)
 }
 
 pub(super) fn page<M: Clone + 'static>(

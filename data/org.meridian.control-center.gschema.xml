@@ -12,6 +12,16 @@
       <summary>How many rows of tiles a page of the Control Center has</summary>
       <description>Tiles that do not fit go on to the next page.</description>
     </key>
+    <key name="tint-tiles" type="b">
+      <default>true</default>
+      <summary>Whether a big tile is tinted while it is on</summary>
+      <description>Otherwise only its round icon lights up, the tile staying as it is when off.</description>
+    </key>
+    <key name="top-row-glass" type="b">
+      <default>false</default>
+      <summary>Whether the top row of the Control Center has a background</summary>
+      <description>Behind its buttons and the battery with its time left, of glass where the shell is; otherwise they are flat.</description>
+    </key>
     <key name="auto-brightness-placed" type="b">
       <default>false</default>
       <summary>Whether Automatic Brightness was put on the controls</summary>

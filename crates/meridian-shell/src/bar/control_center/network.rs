@@ -679,6 +679,7 @@ impl Bars {
         switch_tile(
             style,
             &Switchable {
+                tinted: self.center.tints(),
                 icon,
                 title: link_shown.map_or_else(|| gettext("Wi-Fi"), Link::title),
                 subtitle,

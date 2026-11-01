@@ -24,15 +24,15 @@ use gio::prelude::*;
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Charge, Drag, Keysym, Placed, Sender, Side, Sides, Spring, Timer, Tint, View, battery,
-    column, empty, icon, label, overlay, row,
+    Align, Charge, Drag, Keysym, Paint, Placed, Sender, Side, Sides, Spring, Timer, Tint, View,
+    battery, column, empty, icon, label, overlay, row,
     style::{Style, Tier},
     symbol,
 };
 
 use self::{
     controls::{AUTO_BRIGHTNESS, AUTO_BRIGHTNESS_PLACED},
-    parts::{TOP_SYMBOL, choice, flat_circle, page},
+    parts::{TOP_BUTTON, TOP_SYMBOL, choice, page, top_button},
     sound::{KeyStep, Slider, volume_icon},
 };
 use super::{
@@ -68,6 +68,7 @@ const SPACING: f32 = 12.0;
 const TOP_SPACING: f32 = 8.0;
 const BATTERY_FONT: &str = "Adwaita Sans 11.25";
 const BATTERY_OPACITY: f32 = 0.8;
+const BATTERY_SIDES: f32 = 14.0;
 const INDICATOR_SPACING: f32 = 8.0;
 const BATTERY_SPACING: f32 = 4.0;
 const SIDES: f32 = 12.0;
@@ -264,6 +265,18 @@ impl Center {
         self.card_placed = None;
         self.tile_page = 0;
         self.editing.end();
+    }
+
+    fn kept(&self, key: &str, fallback: bool) -> bool {
+        self.settings
+            .layout
+            .as_ref()
+            .filter(|settings| settings.has_key(key))
+            .map_or(fallback, |settings| settings.boolean(key))
+    }
+
+    fn top_row_backed(&self) -> bool {
+        self.kept("top-row-glass", false)
     }
 
     fn light_sensor(&self) -> bool {
@@ -832,27 +845,19 @@ impl Bars {
     }
 
     fn top_row(&self, style: &Style) -> View<Message> {
-        let screenshot = flat_circle(
-            style,
+        let backed = self.center.top_row_backed();
+        let button = |name: &str, tooltip: String, pressed: Event| {
+            top_button(style, backed, name, tooltip, Message::Center(pressed))
+        };
+        let screenshot = button(
             "camera-photo-symbolic",
             gettext("Take a Screenshot"),
-            Message::Center(Event::Screenshot),
+            Event::Screenshot,
         );
         let mut top = Vec::new();
         let mut after = Vec::new();
-        if let Some((level, charge)) = self.charge(false) {
-            top.push(battery(style, &charge, TOP_SYMBOL).align(Align::Center, Align::Center));
-            top.push(
-                label(
-                    std::iter::once(percent(level))
-                        .chain(self.center.time_left())
-                        .collect::<Vec<_>>()
-                        .join(" · "),
-                )
-                .font(BATTERY_FONT)
-                .opacity(BATTERY_OPACITY)
-                .align(Align::Start, Align::Center),
-            );
+        if let Some(level) = self.battery_level(style) {
+            top.extend(level);
             after.push(screenshot);
         } else {
             top.push(screenshot);
@@ -860,24 +865,53 @@ impl Bars {
         top.push(empty().expand(true, false));
         top.extend(after);
         top.extend(self.edit_button(style));
-        top.push(flat_circle(
-            style,
+        top.push(button(
             "emblem-system-symbolic",
             gettext("Settings"),
-            Message::Center(Event::Run("settings")),
+            Event::Run("settings"),
         ));
-        top.push(flat_circle(
-            style,
+        top.push(button(
             "system-lock-screen-symbolic",
             gettext("Lock Screen"),
-            Message::Center(Event::Run("lock")),
+            Event::Run("lock"),
         ));
-        top.push(flat_circle(
-            style,
+        top.push(button(
             "system-shutdown-symbolic",
             gettext("Power Off or Log Out"),
-            Message::Center(Event::Open(Page::Power)),
+            Event::Open(Page::Power),
         ));
         row(top).spacing(TOP_SPACING)
+    }
+
+    fn battery_level(&self, style: &Style) -> Option<Vec<View<Message>>> {
+        let (level, charge) = self.charge(false)?;
+        let shown = vec![
+            battery(style, &charge, TOP_SYMBOL).align(Align::Center, Align::Center),
+            label(
+                std::iter::once(percent(level))
+                    .chain(self.center.time_left())
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+            )
+            .font(BATTERY_FONT)
+            .opacity(BATTERY_OPACITY)
+            .align(Align::Start, Align::Center),
+        ];
+        if !self.center.top_row_backed() {
+            return Some(shown);
+        }
+        let shades = style.controls(style.glass);
+        Some(vec![
+            overlay([row(shown).spacing(TOP_SPACING).margin(Sides {
+                top: 0.0,
+                right: BATTERY_SIDES,
+                bottom: 0.0,
+                left: BATTERY_SIDES,
+            })])
+            .least(0.0, TOP_BUTTON)
+            .radius(TOP_BUTTON / 2.0)
+            .fill(Paint::Current(shades.fill))
+            .inset(style),
+        ])
     }
 }

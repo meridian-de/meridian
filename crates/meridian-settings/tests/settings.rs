@@ -5119,8 +5119,8 @@ mod control_center {
     use super::*;
 
     const SCHEMA: &str = "org.meridian.control-center";
-    const ADD: (i32, i32) = (859, 279);
-    const FIRST_TILE: i32 = 348;
+    const ADD: (i32, i32) = (859, 389);
+    const FIRST_TILE: i32 = 458;
     const EDIT_X: i32 = 799;
     const REMOVE_X: i32 = 845;
     const LAMP: &str =
@@ -5158,6 +5158,16 @@ mod control_center {
         assert_eq!(settings.get(SCHEMA, "visible-rows"), "6");
         settings.click(DOWN.0, DOWN.1);
         settings.wait_value(SCHEMA, "visible-rows", "5");
+    }
+
+    #[test]
+    fn the_card_s_switches_are_kept() {
+        const SWITCH_X: i32 = 840;
+        let settings = with_lamp();
+        settings.click(SWITCH_X, 253);
+        settings.wait_value(SCHEMA, "tint-tiles", "false");
+        settings.click(SWITCH_X, 308);
+        settings.wait_value(SCHEMA, "top-row-glass", "true");
     }
 
     #[test]

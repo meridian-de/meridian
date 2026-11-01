@@ -213,6 +213,7 @@ impl Bars {
         switch_tile(
             style,
             &Switchable {
+                tinted: self.center.tints(),
                 icon: if shown.powered {
                     "bluetooth-active-symbolic"
                 } else {

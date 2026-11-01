@@ -4969,6 +4969,50 @@ fn a_tile_let_go_before_the_wait_at_the_side_stays_on_its_page() {
 }
 
 #[test]
+fn a_tile_that_is_on_keeps_to_its_round_icon_where_tiles_are_not_tinted() {
+    // In its round icon, clear of its symbol.
+    const ROUND: (i32, i32) = (BLUETOOTH_TOGGLE.0 - 14, BLUETOOTH_TOGGLE.1);
+    let center = Center::start_with(&[("org/meridian/control-center", "tint-tiles", "false")]);
+    center.open_menu();
+    glass_on(&center);
+    let on = center
+        .screenshot()
+        .pixel(BLUETOOTH_PLATE.0, BLUETOOTH_PLATE.1);
+    let round = center.screenshot().pixel(ROUND.0, ROUND.1);
+    bluetooth_off(&center);
+    wait_until("its round icon no longer lit", || {
+        !close_to(center.screenshot().pixel(ROUND.0, ROUND.1), round, 20)
+    });
+    // Off the tile, not to read it under the pointer.
+    let compositor = center.session.compositor();
+    compositor.move_pointer(10, 500);
+    compositor.settle();
+    let off = center
+        .screenshot()
+        .pixel(BLUETOOTH_PLATE.0, BLUETOOTH_PLATE.1);
+    assert!(close_to(on, off, 3), "tinted: {on:?} against {off:?}");
+}
+
+#[test]
+fn the_top_row_has_a_background_only_where_that_is_kept() {
+    // Toward the top of the battery's background and in the Settings
+    // button's, clear of their icons: the card's bare color without one.
+    const BESIDE_BATTERY: (i32, i32) = (540, EDIT.1 - 14);
+    const IN_BUTTON: (i32, i32) = (817, EDIT.1 - 15);
+    let center = Center::start();
+    let_services_be_read();
+    center.open_menu();
+    assert!(
+        center.shows(BESIDE_BATTERY, MENU_COLOR) && center.shows(IN_BUTTON, MENU_COLOR),
+        "a background by default"
+    );
+    set_control_center(&center, "top-row-glass", "true");
+    wait_until("the backgrounds", || {
+        !center.shows(BESIDE_BATTERY, MENU_COLOR) && !center.shows(IN_BUTTON, MENU_COLOR)
+    });
+}
+
+#[test]
 fn dots_show_the_page_only_while_there_are_pages() {
     // Under the two rows, the dots' row, and the two dots around its middle.
     const ROW: i32 = 251;
