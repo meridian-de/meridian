@@ -5071,3 +5071,19 @@ fn a_finger_sets_a_slider_on_a_later_page() {
     compositor.touch_drag(&[((600, 135), (680, 135))], false);
     wait_until("the volume set", || (center.volume() - before).abs() > 0.01);
 }
+
+#[test]
+fn pages_dragged_by_the_mouse_off_the_card_go_on_following_it_and_turn() {
+    let center = Center::start_with(TWO_PAGES);
+    center.open_menu();
+    let compositor = center.session.compositor();
+    // Less than half a page by the card's edge, more than half by the end.
+    compositor.hold_dragged(FIRST_ON_PAGE, (150, 135));
+    compositor.settle();
+    compositor.release();
+    compositor.settle();
+    center.click(FIRST_ON_PAGE);
+    wait_until("the second page's first tile pressed", || {
+        rotation_locked(&center)
+    });
+}

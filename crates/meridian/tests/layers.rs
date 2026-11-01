@@ -622,6 +622,41 @@ fn a_press_on_a_menu_of_a_surface_under_the_windows_reaches_the_menu() {
 }
 
 #[test]
+fn a_button_held_on_a_menu_keeps_the_pointer_on_it_until_let_go() {
+    use meridian::control::{PointerAction, Request};
+    const BTN_LEFT: u32 = 0x110;
+    let session = Session::start();
+    let (desktop, _window) = menu_over_a_window(&session, Layer::Bottom, true);
+    let entered = |client: &Running| {
+        client
+            .heard()
+            .heard()
+            .iter()
+            .filter(|heard| matches!(heard, Heard::Hovered { .. }))
+            .count()
+    };
+    let to = |(x, y): (i32, i32)| {
+        session.request(Request::Pointer(PointerAction::MoveTo {
+            x: f64::from(x),
+            y: f64::from(y),
+        }));
+    };
+    to(MENU_INSIDE);
+    session.settle();
+    session.request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+    session.settle();
+    let on_menu = entered(&desktop);
+    let (width, height) = session.size;
+    // Over the rest of the same client's surface, which it would go to.
+    to((width - 50, height - 50));
+    session.settle();
+    assert_eq!(entered(&desktop), on_menu, "the pointer left the menu");
+    session.request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+    session.settle();
+    assert_eq!(entered(&desktop), on_menu + 1, "still on the menu let go");
+}
+
+#[test]
 fn a_menu_of_a_surface_under_the_windows_is_not_shown_over_a_fullscreen_window() {
     let session = Session::start();
     let (_desktop, _window) = menu_over_a_window(&session, Layer::Bottom, false);

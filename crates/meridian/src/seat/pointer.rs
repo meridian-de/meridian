@@ -191,7 +191,9 @@ impl State {
             }
             PointerGrab::Menus if self.menus_ended() => After::Ended { refocus: true },
             PointerGrab::Menus => {
-                let focus = self.over_menus(under);
+                let focus = self
+                    .held_on_menus(under.as_ref())
+                    .or_else(|| self.over_menus(under));
                 self.point_at(focus, location, time);
                 After::Held
             }
@@ -278,12 +280,34 @@ impl State {
                 }
                 if state == ButtonState::Pressed {
                     self.note_press(serial);
+                    let focus = self.seat.pointer.focus.clone();
+                    if let Some(menus) = self.seat.menus.as_mut() {
+                        menus.held = menus.held.take().or(focus);
+                    }
                 }
                 self.send_button(button, state, serial, time);
+                if released_all
+                    && let Some(menus) = self.seat.menus.as_mut()
+                    && menus.held.take().is_some()
+                {
+                    let under = self.over_menus(self.pointer_under());
+                    self.point_at(under, self.seat.pointer.location, time);
+                }
                 After::Held
             }
         };
         self.after_grab(grab_serial, grab, after, time);
+    }
+
+    fn held_on_menus(&mut self, under: Option<&SurfaceHit>) -> Option<SurfaceHit> {
+        let menus = self.seat.menus.as_mut()?;
+        let (surface, origin) = menus.held.as_mut().filter(|(held, _)| held.is_alive())?;
+        if let Some((over, over_origin)) = under
+            && over == surface
+        {
+            *origin = *over_origin;
+        }
+        menus.held.clone()
     }
 
     fn over_menus(&self, under: Option<SurfaceHit>) -> Option<SurfaceHit> {

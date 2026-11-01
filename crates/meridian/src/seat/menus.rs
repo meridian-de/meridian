@@ -8,6 +8,7 @@ use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 use super::{events::InputTime, pointer::PointerGrab};
 use crate::{
     layers::KeyboardInteractivity,
+    render::SurfaceHit,
     serial::Serial,
     state::State,
     xdg::{Popup, popup_of},
@@ -18,6 +19,7 @@ pub struct Menus {
     open: Vec<Popup>,
     serials: Vec<Serial>,
     keyboard: bool,
+    pub(super) held: Option<SurfaceHit>,
 }
 
 impl Menus {
@@ -124,6 +126,7 @@ impl State {
                 open: vec![popup],
                 serials: vec![serial],
                 keyboard,
+                held: None,
             });
         }
         if !matches!(
