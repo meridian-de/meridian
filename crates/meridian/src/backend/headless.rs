@@ -1,7 +1,11 @@
 //! Outputs that are only memory, drawn by the GPU through its render node:
 //! for tests, and for running where there is no display.
 
-use std::{fs::File, os::fd::OwnedFd, time::Instant};
+use std::{
+    fs::File,
+    os::fd::OwnedFd,
+    time::{Duration, Instant},
+};
 
 use anyhow::anyhow;
 use tracing::info;
@@ -23,6 +27,8 @@ const REFRESH_MILLIHERTZ: i32 = 60_000;
 /// How many entries an output's gamma ramps have: it takes them as a
 /// display does, though nothing of them shows in memory.
 const GAMMA_SIZE: usize = 256;
+const STEERED_DRAW: Duration = Duration::from_millis(2);
+const STEERED_MARGIN: Duration = Duration::from_millis(2);
 
 pub struct Headless {
     pub gpu: Gpu,
@@ -145,6 +151,22 @@ impl Headless {
             .is_some_and(|screen| screen.frame_released(serial))
     }
 
+    pub fn steer_frames(&mut self, output: &Output, period_ns: u32, shift_ns: i32) {
+        if let Some(screen) = self.screen_mut(output) {
+            screen.steer(period_ns, shift_ns);
+        }
+    }
+
+    /// When to draw next for what is on a clock of its own; nothing else here is.
+    pub fn frame_due(&self, now: Instant, draw: Option<Duration>) -> Option<Instant> {
+        let lead = draw.unwrap_or(STEERED_DRAW) * 3 / 2 + STEERED_MARGIN;
+        self.outputs
+            .iter()
+            .filter_map(|screen| screen.steered)
+            .map(|steered| steered.due(now, lead))
+            .min()
+    }
+
     pub fn take_frames_back(&mut self, output: &Output, taker: &MeridianOutputFramesV1) -> bool {
         let Some(index) = self
             .outputs
@@ -231,7 +253,11 @@ impl Headless {
                 screen.fail_captures("the output is turned off");
                 continue;
             }
-            if screen.draw(&mut self.gpu, shell, now, now).is_some() {
+            let at = screen
+                .steered
+                .as_mut()
+                .map_or(now, |steered| steered.draw_for(now));
+            if screen.draw(&mut self.gpu, shell, now, at).is_some() {
                 changed.push(screen.output.clone());
             }
         }

@@ -55,6 +55,7 @@ fn frames(taker: &Taker) -> Vec<(u32, u32, bool)> {
                 serial,
                 image,
                 fenced,
+                ..
             } => Some((serial, image, fenced)),
             _ => None,
         })
@@ -71,6 +72,7 @@ fn wait_for_frame_past(taker: &Taker, mark: usize) -> (u32, u32, bool) {
             serial,
             image,
             fenced,
+            ..
         } => (serial, image, fenced),
         other => panic!("{other:?} is no frame"),
     }
@@ -246,4 +248,64 @@ fn a_taker_gone_leaves_the_display_drawing_for_others() {
         .heard()
         .wait_for("the images anew", |told| *told == Told::Done);
     wait_for_frame_past(&again, 0);
+}
+
+fn frames_shown_within(
+    session: &Session,
+    window: WindowId,
+    taker: &Taker,
+    period: Duration,
+    from_step: i32,
+) -> Vec<u128> {
+    (0..6)
+        .map(|step| {
+            let mark = taker.client.heard().mark();
+            change(session, window, from_step + step);
+            match taker
+                .client
+                .heard()
+                .wait_since(mark, "a frame", |told| matches!(told, Told::Frame { .. }))
+            {
+                Told::Frame { serial, shown, .. } => {
+                    taker.release(serial);
+                    shown.as_nanos() % period.as_nanos()
+                }
+                other => panic!("{other:?} is no frame"),
+            }
+        })
+        .collect()
+}
+
+fn apart(one: u128, other: u128, period: Duration) -> u128 {
+    let gap = one.abs_diff(other);
+    gap.min(period.as_nanos() - gap)
+}
+
+#[test]
+fn what_takes_the_frames_decides_when_they_are_shown() {
+    const PERIOD: Duration = Duration::from_millis(20);
+    const SHIFT: Duration = Duration::from_millis(5);
+    const NEAR: u128 = 200_000;
+    let session = Session::start();
+    let Some((_client, window, taker)) = taking(&session) else {
+        return;
+    };
+    let (first, _, _) = wait_for_frame_past(&taker, 0);
+    taker.release(first);
+    taker.steer(u32::try_from(PERIOD.as_nanos()).unwrap(), 0);
+    session.settle();
+    let before = frames_shown_within(&session, window, &taker, PERIOD, 1);
+    for shown in &before {
+        assert!(apart(*shown, before[0], PERIOD) < NEAR, "{before:?}");
+    }
+    taker.steer(0, i32::try_from(SHIFT.as_nanos()).unwrap());
+    session.settle();
+    let after = frames_shown_within(&session, window, &taker, PERIOD, 10);
+    for shown in &after {
+        let moved = apart(*shown, before[0], PERIOD);
+        assert!(
+            moved.abs_diff(SHIFT.as_nanos()) < NEAR,
+            "{before:?} then {after:?}"
+        );
+    }
 }

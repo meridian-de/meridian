@@ -1,7 +1,10 @@
 //! An output that is only memory, drawn by the GPU into images taken in
 //! turn.
 
-use std::{os::fd::AsFd, time::Instant};
+use std::{
+    os::fd::AsFd,
+    time::{Duration, Instant},
+};
 
 use anyhow::Context;
 use meridian_vulkan::{Ended, Texture};
@@ -18,7 +21,7 @@ use crate::{
     render::{glass::Panes, target::Target},
     renderer,
     scene::{self, Tracker},
-    state::Shell,
+    state::{FRAME, Shell, refresh_period},
 };
 
 /// How many images an output draws into in turn, as a display's swapchain
@@ -34,6 +37,56 @@ pub(super) struct MemoryScreen {
     frames: Frames,
     pub panes: Panes,
     taker: Option<Taker>,
+    /// The refreshes the taker has it on, while it says.
+    pub steered: Option<Steered>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Steered {
+    /// One of them.
+    pub tick: Instant,
+    pub period: Duration,
+    /// The one last drawn for.
+    pub drawn: Option<Instant>,
+}
+
+impl Steered {
+    fn next(&self, now: Instant) -> Instant {
+        let Some(since) = now.checked_duration_since(self.tick) else {
+            return self.tick;
+        };
+        let period = self.period.as_nanos().max(1);
+        let periods = since.as_nanos() / period + 1;
+        self.tick + Duration::from_nanos(u64::try_from(periods * period).unwrap_or(u64::MAX))
+    }
+
+    /// When to draw for the next refresh not drawn for, `lead` before it.
+    pub fn due(&self, now: Instant, lead: Duration) -> Instant {
+        let mut tick = self.next(now);
+        if self.drawn == Some(tick) || tick.saturating_duration_since(now) < lead {
+            tick += self.period;
+        }
+        tick.checked_sub(lead).map_or(now, |due| due.max(now))
+    }
+
+    /// The refresh a frame drawn at `now` is for.
+    pub fn draw_for(&mut self, now: Instant) -> Instant {
+        let tick = self.next(now);
+        self.drawn = Some(tick);
+        tick
+    }
+
+    pub fn steer(&mut self, period_ns: u32, shift_ns: i32) {
+        if period_ns > 0 {
+            self.period = Duration::from_nanos(u64::from(period_ns));
+        }
+        let shift = Duration::from_nanos(u64::from(shift_ns.unsigned_abs()));
+        self.tick = if shift_ns < 0 {
+            self.tick.checked_sub(shift).unwrap_or(self.tick)
+        } else {
+            self.tick + shift
+        };
+    }
 }
 
 struct Taker {
@@ -54,6 +107,7 @@ impl MemoryScreen {
             frames: Frames::default(),
             panes: Panes::default(),
             taker: None,
+            steered: None,
         })
     }
 
@@ -142,6 +196,7 @@ impl MemoryScreen {
         {
             return Ok(false);
         }
+        self.steered = None;
         self.images = Images::new(gpu, self.images.size())?;
         self.frames.forget();
         self.damage.reset();
@@ -149,9 +204,25 @@ impl MemoryScreen {
     }
 
     pub fn stop_frames(&mut self) {
+        self.steered = None;
         if let Some(taker) = self.taker.take() {
             taker.resource.stopped();
         }
+    }
+
+    /// Moves its refreshes as what takes its frames says, if anything does.
+    pub fn steer(&mut self, period_ns: u32, shift_ns: i32) {
+        if self.taker.is_none() {
+            return;
+        }
+        let period = refresh_period(&self.output).unwrap_or(FRAME);
+        self.steered
+            .get_or_insert_with(|| Steered {
+                tick: Instant::now(),
+                period,
+                drawn: None,
+            })
+            .steer(period_ns, shift_ns);
     }
 
     /// What it holds as drawn frame by frame, damage on damage: the image

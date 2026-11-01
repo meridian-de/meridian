@@ -344,6 +344,12 @@ impl Tty {
             .is_some_and(|display| display.screen.frame_released(serial))
     }
 
+    pub fn steer_frames(&mut self, output: &Output, period_ns: u32, shift_ns: i32) {
+        if let Some(display) = self.virtual_display_mut(output) {
+            display.steer(period_ns, shift_ns);
+        }
+    }
+
     pub fn take_frames_back(&mut self, output: &Output, taker: &MeridianOutputFramesV1) -> bool {
         let Self { gpu, virtuals, .. } = self;
         virtuals

@@ -88,7 +88,25 @@ impl VirtualDisplay {
     }
 
     fn period(&self) -> Duration {
-        refresh_period(self.output()).unwrap_or(FRAME)
+        self.screen.steered.map_or_else(
+            || refresh_period(self.output()).unwrap_or(FRAME),
+            |steered| steered.period,
+        )
+    }
+
+    /// Moves its ticks as what shows it elsewhere says: `period_ns` apart, if
+    /// not zero, and `shift_ns` later.
+    pub fn steer(&mut self, period_ns: u32, shift_ns: i32) {
+        self.screen.steer(period_ns, shift_ns);
+        let shift = Duration::from_nanos(u64::from(shift_ns.unsigned_abs()));
+        self.clock.refreshed = if shift_ns < 0 {
+            self.clock
+                .refreshed
+                .checked_sub(shift)
+                .unwrap_or(self.clock.refreshed)
+        } else {
+            self.clock.refreshed + shift
+        };
     }
 
     pub fn is_queued(&self) -> bool {

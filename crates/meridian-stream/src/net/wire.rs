@@ -16,6 +16,7 @@ pub const PING: u8 = 4;
 pub const PONG: u8 = 5;
 pub const INPUT: u8 = 6;
 pub const INPUT_HEARD: u8 = 7;
+pub const STEER: u8 = 8;
 
 /// What this end speaks.
 pub const VERSION: u16 = 2;

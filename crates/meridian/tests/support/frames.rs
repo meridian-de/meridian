@@ -1,7 +1,7 @@
 //! A client taking a display's frames over `meridian_frames_v1`, as what
 //! encodes it does.
 
-use std::os::unix::net::UnixStream;
+use std::{os::unix::net::UnixStream, time::Duration};
 
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle,
@@ -49,6 +49,7 @@ pub enum Told {
         serial: u32,
         image: u32,
         fenced: bool,
+        shown: Duration,
     },
     Stopped,
 }
@@ -93,6 +94,12 @@ impl Taker {
     }
 
     /// Stops taking frames, keeping the connection.
+    /// Moves the display's refreshes.
+    pub fn steer(&self, period_ns: u32, shift_ns: i32) {
+        self.taker.steer(period_ns, shift_ns);
+        self.connection.flush().expect("a flush");
+    }
+
     pub fn stop(&self) {
         self.taker.destroy();
         self.connection.flush().expect("the request sent");
@@ -154,11 +161,21 @@ impl Dispatch<MeridianOutputFramesV1, ()> for Client {
             meridian_output_frames_v1::Event::Fence { fd } => {
                 client.fence = Some(fd);
             }
-            meridian_output_frames_v1::Event::Frame { serial, image, .. } => {
+            meridian_output_frames_v1::Event::Frame {
+                serial,
+                image,
+                tv_sec_hi,
+                tv_sec_lo,
+                tv_nsec,
+            } => {
                 let _ = client.told.send(Told::Frame {
                     serial,
                     image,
                     fenced: client.fence.take().is_some(),
+                    shown: Duration::new(
+                        u64::from(tv_sec_hi) << 32 | u64::from(tv_sec_lo),
+                        tv_nsec,
+                    ),
                 });
             }
             meridian_output_frames_v1::Event::Stopped => {

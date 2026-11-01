@@ -66,6 +66,17 @@
       <arg name="serial" type="uint"/>
     </request>
 
+    <request name="steer">
+      <description summary="move the display's refreshes">
+        For a display shown on another's clock: it refreshes every period
+        from now on, and its refreshes move later by shift, or sooner if it is
+        less than none. A period of zero leaves the period it has. Ends with
+        the object.
+      </description>
+      <arg name="period_ns" type="uint"/>
+      <arg name="shift_ns" type="int"/>
+    </request>
+
     <event name="device">
       <description summary="the GPU the images are on">
         Told before the images, and again after a reset: its device number, a

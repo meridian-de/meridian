@@ -9,7 +9,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex, PoisonError,
-        mpsc::{self, Sender},
+        mpsc::{self, Receiver, Sender},
     },
     thread,
     time::{Duration, Instant},
@@ -35,6 +35,7 @@ use crate::{
         look::Gathering,
         secure::{self, Channel, SESSION},
         shards::{Assembler, ShardError},
+        steer::Steering,
         wire::{self, Message, Reader, Report, ShardHeader},
     },
     play::{self, PlayError},
@@ -540,6 +541,7 @@ struct Counts {
 struct Line {
     told_us: u64,
     after_input: u32,
+    committed_us: u64,
     first_us: u64,
     last_us: u64,
     bytes: usize,
@@ -562,7 +564,7 @@ fn write_line(
     };
     writeln!(
         log,
-        "picture n={number} at={:.3} bytes={} after_input={} first={:.3} last={:.3} fed={:.3} decoded={:.3} shown={:.3} zero_copy={} discarded={}",
+        "picture n={number} at={:.3} bytes={} after_input={} first={:.3} last={:.3} fed={:.3} decoded={:.3} committed={:.3} shown={:.3} zero_copy={} discarded={}",
         presented.shown_us as f64 / 1000.0,
         line.bytes,
         line.after_input,
@@ -570,11 +572,46 @@ fn write_line(
         ms(line.told_us, line.last_us),
         ms(line.told_us, line.fed_us),
         ms(line.told_us, line.decoded_us),
+        ms(line.told_us, line.committed_us),
         ms(line.told_us, presented.shown_us),
         u8::from(presented.zero_copy),
         u8::from(presented.discarded),
     )?;
     log.flush()
+}
+
+fn start_listening(
+    link: Link,
+    told: Told,
+    control: Control,
+    wake: OwnedFd,
+) -> Receiver<FromNetwork> {
+    let (pictures, from_network) = mpsc::channel();
+    let mut listening = Listening {
+        link,
+        told,
+        gathering: Gathering::default(),
+        control,
+        assembler: Assembler::default(),
+        whole: BTreeMap::new(),
+        refers: HashMap::new(),
+        expected: 0,
+        good: BTreeSet::new(),
+        lost: None,
+        newest_seen: None,
+        last_sent_us: 0,
+        last_came_us: 0,
+        offset_us: 0,
+        quickest_ping_us: u64::MAX,
+        pictures,
+        wake,
+    };
+    thread::spawn(move || {
+        let ended = listening.listen();
+        let _ = listening.pictures.send(FromNetwork::Ended(ended));
+        let _ = rustix::io::write(&listening.wake, &1_u64.to_ne_bytes());
+    });
+    from_network
 }
 
 /// Connects and shows pictures until the PC ends it.
@@ -616,34 +653,12 @@ pub fn run(cli: &ConnectArgs) -> Result<(), ConnectError> {
     )?;
     let wake =
         eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK).map_err(io::Error::from)?;
-    let (pictures, from_network) = mpsc::channel();
-    let mut listening = Listening {
-        link,
-        told,
-        gathering: Gathering::default(),
-        control,
-        assembler: Assembler::default(),
-        whole: BTreeMap::new(),
-        refers: HashMap::new(),
-        expected: 0,
-        good: BTreeSet::new(),
-        lost: None,
-        newest_seen: None,
-        last_sent_us: 0,
-        last_came_us: 0,
-        offset_us: 0,
-        quickest_ping_us: u64::MAX,
-        pictures,
-        wake: wake.try_clone()?,
-    };
-    thread::spawn(move || {
-        let ended = listening.listen();
-        let _ = listening.pictures.send(FromNetwork::Ended(ended));
-        let _ = rustix::io::write(&listening.wake, &1_u64.to_ne_bytes());
-    });
+    let from_network = start_listening(link.clone(), told, control, wake.try_clone()?);
 
     let mut player = Player {
         window,
+        link,
+        steering: Steering::new(Instant::now()),
         rgb: cli.rgb,
         size: (width, height),
         // As large as a picture could ever need, since none can be known ahead.
@@ -653,8 +668,6 @@ pub fn run(cli: &ConnectArgs) -> Result<(), ConnectError> {
         decoder: None,
         queue: VecDeque::new(),
         in_decoder: VecDeque::new(),
-        held: None,
-        frame_pending: false,
     };
     let ended = loop {
         let mut drained = [0; 8];
@@ -689,6 +702,8 @@ pub fn run(cli: &ConnectArgs) -> Result<(), ConnectError> {
 
 struct Player {
     window: Window,
+    link: Link,
+    steering: Steering,
     rgb: bool,
     size: (u32, u32),
     largest: usize,
@@ -697,8 +712,6 @@ struct Player {
     decoder: Option<Box<dyn Decoder>>,
     queue: VecDeque<Arrived>,
     in_decoder: VecDeque<u64>,
-    held: Option<(usize, u64)>,
-    frame_pending: bool,
 }
 
 impl Player {
@@ -734,6 +747,7 @@ impl Player {
                 Line {
                     told_us: next.told_us,
                     after_input: next.after_input,
+                    committed_us: 0,
                     first_us: next.first_us,
                     last_us: next.last_us,
                     bytes: next.bytes.len(),
@@ -752,16 +766,13 @@ impl Player {
             if let Some(line) = self.counts.lines.get_mut(&number) {
                 line.decoded_us = clock_us();
             }
-            if self.frame_pending {
-                if let Some((replaced, old)) = self.held.replace((index, number)) {
-                    decoder.give_back(replaced)?;
-                    self.counts.lines.remove(&old);
-                    self.counts.replaced += 1;
-                }
-            } else {
-                self.window.show(index, number)?;
-                self.frame_pending = true;
+            // At once, whatever the display is doing: a picture waiting to hear
+            // the last one was shown would miss the refresh it arrived in time
+            // for, and the compositor shows the newest it has anyway.
+            if let Some(line) = self.counts.lines.get_mut(&number) {
+                line.committed_us = clock_us();
             }
+            self.window.show(index, number)?;
         }
         Ok(())
     }
@@ -782,22 +793,34 @@ impl Player {
                 decoder.give_back(buffer)?;
             }
         }
-        if self.window.take_frame_done() {
-            self.frame_pending = false;
-            if let Some((index, number)) = self.held.take() {
-                self.window.show(index, number)?;
-                self.frame_pending = true;
-            }
-        }
         for presented in self.window.take_presented() {
+            let line = self.counts.lines.remove(&presented.picture);
             if presented.discarded {
                 self.counts.replaced += 1;
             } else {
                 self.counts.presented += 1;
                 self.counts.zero_copy += u64::from(presented.zero_copy);
+                if let Some(line) = &line {
+                    let took = presented.shown_us.cast_signed() - line.committed_us.cast_signed();
+                    self.steering.shown(
+                        took,
+                        presented.shown_us.cast_signed(),
+                        presented.period_ns,
+                    );
+                }
             }
-            if let Some(line) = self.counts.lines.remove(&presented.picture) {
+            if let Some(line) = line {
                 write_line(&mut self.log, presented.picture, line, &presented)?;
+            }
+        }
+        if let Some(steer) = self.steering.due(Instant::now()) {
+            self.link.say(&steer.datagram());
+            if let Some(log) = &mut self.log {
+                writeln!(
+                    log,
+                    "steer period_ns={} shift_ns={}",
+                    steer.period_ns, steer.shift_ns
+                )?;
             }
         }
         Ok(())

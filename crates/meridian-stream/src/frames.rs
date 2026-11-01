@@ -185,6 +185,15 @@ impl FrameSource {
         }
     }
 
+    /// Moves the display's refreshes: `period_ns` apart, if not zero, and
+    /// `shift_ns` later.
+    pub fn steer(&self, period_ns: u32, shift_ns: i32) {
+        self.taker.steer(period_ns, shift_ns);
+        if self.connection.flush().is_err() {
+            tracing::warn!("lost the compositor moving its refreshes");
+        }
+    }
+
     /// Waits until the compositor tells something or `input` can be read, no
     /// longer than `within` if any: whether it can.
     ///

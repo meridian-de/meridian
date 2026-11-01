@@ -83,6 +83,8 @@ pub struct Presented {
     pub at: Instant,
     /// When it went on the display, on the monotonic clock in microseconds.
     pub shown_us: u64,
+    /// How long the display takes to refresh; zero when it varies.
+    pub period_ns: u32,
     /// Shown from its own buffer, with nothing drawn on the GPU.
     pub zero_copy: bool,
     /// Replaced before it reached the display.
@@ -491,6 +493,7 @@ impl Dispatch<WpPresentationFeedback, u64> for State {
                 tv_sec_hi,
                 tv_sec_lo,
                 tv_nsec,
+                refresh,
                 ..
             } => {
                 let seconds = u64::from(tv_sec_hi) << 32 | u64::from(tv_sec_lo);
@@ -498,6 +501,13 @@ impl Dispatch<WpPresentationFeedback, u64> for State {
                     picture: *picture,
                     at: Instant::now(),
                     shown_us: seconds * 1_000_000 + u64::from(tv_nsec) / 1000,
+                    // Told as the shortest it can be where it varies, the kind
+                    // says so; a picture then goes on as it comes.
+                    period_ns: if matches!(flags, WEnum::Value(flags) if flags.contains(Kind::Vsync)) {
+                        refresh
+                    } else {
+                        0
+                    },
                     zero_copy: matches!(flags, WEnum::Value(flags) if flags.contains(Kind::ZeroCopy)),
                     discarded: false,
                 });
@@ -506,6 +516,7 @@ impl Dispatch<WpPresentationFeedback, u64> for State {
                 picture: *picture,
                 at: Instant::now(),
                 shown_us: 0,
+                period_ns: 0,
                 zero_copy: false,
                 discarded: true,
             }),

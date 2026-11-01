@@ -33,6 +33,7 @@ use crate::{
         recovery::Recovery,
         secure::{self, Channel, SESSION},
         shards::{self, ShardError},
+        steer::Steer,
         wire::{self, Message, Report},
     },
     password,
@@ -280,6 +281,11 @@ impl Server<'_> {
             Some(&wire::CONTROL) => {
                 if let Some(Message::Bye(why)) = active.control.heard(plain) {
                     active.ended = Some(why);
+                }
+            }
+            Some(&wire::STEER) => {
+                if let Some(steer) = Steer::read(plain) {
+                    active.source.steer(steer.period_ns, steer.shift_ns);
                 }
             }
             _ => {}

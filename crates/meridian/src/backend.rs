@@ -157,6 +157,15 @@ impl Backend {
         }
     }
 
+    /// Moves the refreshes of an output whose frames are taken.
+    pub fn steer_frames(&mut self, output: &Output, period_ns: u32, shift_ns: i32) {
+        match self {
+            Self::Headless(headless) => headless.steer_frames(output, period_ns, shift_ns),
+            Self::Nested(_) => {}
+            Self::Tty(tty) => tty.steer_frames(output, period_ns, shift_ns),
+        }
+    }
+
     /// Stops handing an output's frames to `taker`, if it took them: whether
     /// it did.
     pub fn take_frames_back(&mut self, output: &Output, taker: &MeridianOutputFramesV1) -> bool {
@@ -289,7 +298,8 @@ impl Backend {
     /// taking `draw` to make the refresh.
     pub fn frame_due(&self, now: Instant, draw: Option<Duration>) -> Option<Instant> {
         match self {
-            Self::Headless(_) | Self::Nested(_) => None,
+            Self::Headless(headless) => headless.frame_due(now, draw),
+            Self::Nested(_) => None,
             Self::Tty(tty) => tty.frame_due(now, draw),
         }
     }

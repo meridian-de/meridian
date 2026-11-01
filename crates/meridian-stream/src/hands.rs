@@ -109,16 +109,20 @@ impl Link {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .datagram(clock_us());
-        let Some(plain) = plain else {
-            return;
-        };
+        if let Some(plain) = plain {
+            self.say(&plain);
+        }
+    }
+
+    /// Says something to the PC that it can do without.
+    pub fn say(&self, plain: &[u8]) {
         let mut out = vec![wire::SEALED];
-        if let Err(error) = self.channel.seal(&plain, &mut out) {
-            tracing::warn!("cannot seal input: {error}");
+        if let Err(error) = self.channel.seal(plain, &mut out) {
+            tracing::warn!("cannot seal what the PC is told: {error}");
             return;
         }
         if let Err(error) = self.socket.send_to(&out, self.pc) {
-            tracing::debug!("cannot send input: {error}");
+            tracing::debug!("cannot say it to the PC: {error}");
         }
     }
 }

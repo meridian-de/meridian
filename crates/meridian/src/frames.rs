@@ -91,11 +91,20 @@ impl Requests<MeridianOutputFramesV1> for Taker {
         _display: &DisplayHandle,
         _data_init: &mut DataInit<'_, State>,
     ) {
-        if let meridian_output_frames_v1::Request::Release { serial } = request
-            && let Some(output) = &self.output
-            && state.backend.frame_released(output, serial)
-        {
-            state.queue_frame();
+        let Some(output) = &self.output else {
+            return;
+        };
+        match request {
+            meridian_output_frames_v1::Request::Release { serial } => {
+                if state.backend.frame_released(output, serial) {
+                    state.queue_frame();
+                }
+            }
+            meridian_output_frames_v1::Request::Steer {
+                period_ns,
+                shift_ns,
+            } => state.backend.steer_frames(output, period_ns, shift_ns),
+            _ => {}
         }
     }
 

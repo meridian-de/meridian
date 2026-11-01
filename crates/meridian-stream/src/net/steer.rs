@@ -1,0 +1,339 @@
+//! Keeps pictures arriving just before the client's display takes them: the
+//! PC's display is moved to where pictures committed here wait the least for the
+//! screen, as they are spread by what they go through on the way.
+//!
+//! Nothing here is told how long the compositor needs before a refresh, as that
+//! differs for each of them and with what they have to draw. A picture that came
+//! too late shows it: it waits a refresh, less how late it was, more than it
+//! would have had to.
+//!
+//! The period sent is measured from the times pictures were shown. The one a
+//! compositor tells comes from the display's mode, a few microseconds off what
+//! its panel does, which would take the PC's display round a whole refresh in
+//! under a minute.
+
+use std::time::{Duration, Instant};
+
+use super::wire::{Reader, STEER};
+
+const EVERY: Duration = Duration::from_secs(2);
+const FEWEST: usize = 40;
+const MARGIN_US: i64 = 500;
+const STRAGGLERS_ONE_IN: usize = 50;
+const MOST_AT_ONCE_US: i64 = 3000;
+/// What is known of the compositor's need is forgotten this fast, for it to be
+/// found again should it have become less.
+const FORGOTTEN_A_STEP_US: i64 = 2;
+
+/// What to tell the PC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Steer {
+    pub period_ns: u32,
+    /// How much later the PC's display is to show frames, or if less than none,
+    /// sooner.
+    pub shift_ns: i32,
+}
+
+impl Steer {
+    pub fn datagram(self) -> Vec<u8> {
+        let mut out = vec![STEER];
+        out.extend_from_slice(&self.period_ns.to_le_bytes());
+        out.extend_from_slice(&self.shift_ns.to_le_bytes());
+        out
+    }
+
+    pub fn read(plain: &[u8]) -> Option<Self> {
+        let mut reader = Reader(plain);
+        if reader.u8()? != STEER {
+            return None;
+        }
+        Some(Self {
+            period_ns: reader.u32()?,
+            shift_ns: reader.u32()?.cast_signed(),
+        })
+    }
+}
+
+/// What the last while of pictures came to.
+#[derive(Debug)]
+pub struct Steering {
+    from: Instant,
+    period_ns: u32,
+    waits_us: Vec<i64>,
+    need_us: i64,
+    measured_from_us: Option<i64>,
+    last_shown_us: i64,
+    told_period_ns: u32,
+    measured_period_ns: f64,
+}
+
+fn time_to_spare(waits: &[i64], need: i64, period: i64) -> Option<i64> {
+    let mut spare: Vec<i64> = waits
+        .iter()
+        .map(|&wait| (wait - need).rem_euclid(period))
+        .collect();
+    spare.sort_unstable();
+    let count = spare.len();
+    let stragglers = count / STRAGGLERS_ONE_IN;
+    let (quiet, first) = (0..count)
+        .map(|from| {
+            let to = from + stragglers + 1;
+            let past = if to < count { 0 } else { period };
+            let first = spare[to % count];
+            (first + past - spare[from], first)
+        })
+        .max()?;
+    (quiet >= 2 * MARGIN_US).then_some(first)
+}
+
+fn move_for(spare: i64, period: i64) -> i64 {
+    if (MARGIN_US..=2 * MARGIN_US).contains(&spare) {
+        return 0;
+    }
+    let aim = MARGIN_US * 3 / 2;
+    let later = (spare - aim + period / 2).rem_euclid(period) - period / 2;
+    if later > 0 { later / 2 } else { later }.clamp(-MOST_AT_ONCE_US, MOST_AT_ONCE_US)
+}
+
+impl Steering {
+    pub fn new(now: Instant) -> Self {
+        Self {
+            from: now,
+            period_ns: 0,
+            waits_us: Vec::new(),
+            need_us: 0,
+            measured_from_us: None,
+            last_shown_us: 0,
+            told_period_ns: 0,
+            measured_period_ns: 0.0,
+        }
+    }
+
+    /// A picture committed `took_us` before it went on the display at
+    /// `shown_us`, which is told to refresh every `period_ns`; zero for one
+    /// with no such thing.
+    pub fn shown(&mut self, took_us: i64, shown_us: i64, period_ns: u32) {
+        if period_ns != self.told_period_ns {
+            self.told_period_ns = period_ns;
+            self.measured_period_ns = f64::from(period_ns);
+            self.measured_from_us = None;
+        }
+        self.period_ns = period_ns;
+        self.measured_from_us.get_or_insert(shown_us);
+        self.last_shown_us = shown_us;
+        if took_us >= 0 {
+            self.waits_us.push(took_us);
+        }
+    }
+
+    fn measure(&mut self) -> u32 {
+        let Some(from) = self.measured_from_us else {
+            return self.period_ns;
+        };
+        let nanos = (self.last_shown_us - from) as f64 * 1000.0;
+        let refreshes = (nanos / self.measured_period_ns).round();
+        if refreshes >= 1.0 {
+            self.measured_period_ns = nanos / refreshes;
+        }
+        self.measured_period_ns.round() as u32
+    }
+
+    /// What to tell the PC, once enough has been seen.
+    pub fn due(&mut self, now: Instant) -> Option<Steer> {
+        if now.duration_since(self.from) < EVERY {
+            return None;
+        }
+        self.from = now;
+        let waits = std::mem::take(&mut self.waits_us);
+        if waits.len() < FEWEST || self.period_ns == 0 {
+            return None;
+        }
+        let period_ns = self.measure();
+        let period = i64::from(period_ns) / 1000;
+        let longest = waits.iter().copied().max()?;
+        let shortest = waits.iter().copied().min()?;
+        let need = (self.need_us - FORGOTTEN_A_STEP_US)
+            .max(longest - period)
+            .clamp(0, shortest.max(0));
+        self.need_us = need;
+        let later = time_to_spare(&waits, need, period).map_or(0, |spare| move_for(spare, period));
+        Some(Steer {
+            period_ns,
+            shift_ns: i32::try_from(later * 1000).unwrap_or(0),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PERIOD: u32 = 11_111_000;
+    const PERIOD_US: i64 = 11_111;
+
+    #[test]
+    fn nothing_comes_before_a_second_has_passed() {
+        let start = Instant::now();
+        let mut steering = Steering::new(start);
+        steering.shown(5000, 0, PERIOD);
+        assert_eq!(steering.due(start + EVERY / 2), None);
+    }
+
+    #[test]
+    fn too_few_pictures_say_nothing() {
+        let start = Instant::now();
+        let mut steering = Steering::new(start);
+        for _ in 0..FEWEST - 1 {
+            steering.shown(9000, 0, PERIOD);
+        }
+        assert_eq!(steering.due(start + EVERY), None);
+    }
+
+    #[test]
+    fn a_display_with_no_period_is_not_steered() {
+        let start = Instant::now();
+        let mut steering = Steering::new(start);
+        for _ in 0..90 {
+            steering.shown(5000, 0, 0);
+        }
+        assert_eq!(steering.due(start + EVERY), None);
+    }
+
+    fn waits_at(phase: i64, spread: i64, need: i64) -> Vec<i64> {
+        (0..90)
+            .map(|at| {
+                // Evenly over the spread, in no order.
+                let late = (at * 37 % 90) * spread / 90;
+                need + (phase - late - need).rem_euclid(PERIOD_US)
+            })
+            .collect()
+    }
+
+    fn show(steering: &mut Steering, waits: &[i64], shown_us: i64) -> i64 {
+        let mut at = shown_us;
+        for &wait in waits {
+            steering.shown(wait, at, PERIOD);
+            at += PERIOD_US;
+        }
+        at
+    }
+
+    fn settle_with(start_phase: i64, waits: impl Fn(i64) -> Vec<i64>) -> (i64, i64, Vec<i32>) {
+        let mut now = Instant::now();
+        let mut steering = Steering::new(now);
+        let mut phase = start_phase;
+        let mut shifts = Vec::new();
+        let mut at = 0;
+        for _ in 0..40 {
+            at = show(&mut steering, &waits(phase), at);
+            now += EVERY;
+            if let Some(steer) = steering.due(now) {
+                phase -= i64::from(steer.shift_ns) / 1000;
+                shifts.push(steer.shift_ns);
+            }
+        }
+        let longest = waits(phase).into_iter().max().unwrap();
+        (phase, longest, shifts)
+    }
+
+    fn settle(start_phase: i64, spread: i64, need: i64) -> (i64, i64, Vec<i32>) {
+        settle_with(start_phase, |phase| waits_at(phase, spread, need))
+    }
+
+    #[test]
+    fn it_settles_with_all_pictures_as_late_as_can_be_from_anywhere() {
+        const NEED: i64 = 2000;
+        const SPREAD: i64 = 6000;
+        for start in [0, 2500, 5000, 7500, 10_000] {
+            let (_, longest, shifts) = settle(start, SPREAD, NEED);
+            assert!(
+                longest <= NEED + SPREAD + 3 * MARGIN_US,
+                "from {start}: the longest wait is {longest}, after {shifts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn it_stays_still_once_settled() {
+        let (_, _, shifts) = settle(5000, 6000, 2000);
+        assert!(shifts[20..].iter().all(|&shift| shift == 0), "{shifts:?}");
+    }
+
+    #[test]
+    fn a_few_pictures_coming_late_do_not_move_it() {
+        const NEED: i64 = 2000;
+        let waits = |phase| {
+            let mut waits = waits_at(phase, 3000, NEED);
+            // One picture in a hundred, held up by something on its way.
+            waits[10] = NEED + (phase - 8000 - NEED).rem_euclid(PERIOD_US);
+            waits
+        };
+        let (_, longest, shifts) = settle_with(5000, waits);
+        assert!(shifts[20..].iter().all(|&shift| shift == 0), "{shifts:?}");
+        assert!(longest < NEED + 3000 + PERIOD_US, "{longest}");
+    }
+
+    #[test]
+    fn a_spread_too_wide_to_fit_in_a_refresh_does_not_move_it() {
+        let (_, _, shifts) = settle(5000, PERIOD_US * 2, 2000);
+        assert!(shifts.iter().all(|&shift| shift == 0), "{shifts:?}");
+    }
+
+    #[test]
+    fn a_drifting_clock_is_followed() {
+        const NEED: i64 = 2000;
+        const SPREAD: i64 = 4000;
+        let mut now = Instant::now();
+        let mut steering = Steering::new(now);
+        let mut phase = NEED + SPREAD + 2000;
+        let mut at = 0;
+        let mut longest = Vec::new();
+        for _ in 0..200 {
+            // The PC's clock 50 parts in a million fast: pictures come sooner
+            // each time.
+            phase += 100;
+            let waits = waits_at(phase, SPREAD, NEED);
+            longest.push(waits.iter().copied().max().unwrap());
+            at = show(&mut steering, &waits, at);
+            now += EVERY;
+            if let Some(steer) = steering.due(now) {
+                phase -= i64::from(steer.shift_ns) / 1000;
+            }
+        }
+        let settled = &longest[20..];
+        assert!(
+            settled
+                .iter()
+                .all(|&most| most <= NEED + SPREAD + 3 * MARGIN_US),
+            "{settled:?}"
+        );
+    }
+
+    #[test]
+    fn the_period_sent_is_the_one_the_display_keeps() {
+        const KEPT_NS: i64 = 11_108_500;
+        let mut now = Instant::now();
+        let mut steering = Steering::new(now);
+        let mut refreshes = 0;
+        let mut sent = 0;
+        for _ in 0..10 {
+            for _ in 0..180 {
+                steering.shown(5000, refreshes * KEPT_NS / 1000, PERIOD);
+                refreshes += 1;
+            }
+            now += EVERY;
+            sent = steering.due(now).unwrap().period_ns;
+        }
+        assert!((i64::from(sent) - KEPT_NS).abs() < 20, "{sent}");
+    }
+
+    #[test]
+    fn a_steer_comes_back_as_it_went() {
+        let steer = Steer {
+            period_ns: PERIOD,
+            shift_ns: -1500,
+        };
+        assert_eq!(Steer::read(&steer.datagram()), Some(steer));
+        assert_eq!(Steer::read(&[0; 9]), None);
+    }
+}

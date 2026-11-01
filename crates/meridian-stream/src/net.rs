@@ -13,6 +13,7 @@ pub mod rate;
 pub mod recovery;
 pub mod secure;
 pub mod shards;
+pub mod steer;
 pub mod wire;
 
 use std::{io, net::UdpSocket, os::fd::AsRawFd};
