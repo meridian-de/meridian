@@ -153,10 +153,9 @@ impl State {
     }
 
     fn type_request(&mut self, text: &str) -> Response {
-        if self.inject_text(text, KeyOrigin::Local) {
-            Response::Done
-        } else {
-            Response::error(format!("the keymap cannot produce {text}"))
+        match self.inject_text(text, KeyOrigin::Local) {
+            Ok(()) => Response::Done,
+            Err(error) => Response::error(format!("{text} was not typed: {error}")),
         }
     }
 

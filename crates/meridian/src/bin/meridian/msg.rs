@@ -11,6 +11,7 @@ use std::{
     process::ExitCode,
 };
 
+use meridian::control::NEWLINE;
 use serde_json::Value;
 
 use crate::{Client, text};
@@ -92,10 +93,14 @@ fn connect(client: &Client) -> Result<UnixStream, ExitCode> {
     })
 }
 
+fn line(words: &[String]) -> String {
+    words.join("\x1f").replace('\n', &NEWLINE.to_string())
+}
+
 fn exchange(stream: &UnixStream, requests: &[Vec<String>]) -> std::io::Result<Vec<String>> {
     let mut writer = stream;
     for words in requests {
-        writeln!(writer, "{}", words.join("\x1f"))?;
+        writeln!(writer, "{}", line(words))?;
     }
     let mut reader = BufReader::new(stream);
     let mut answers = Vec::new();

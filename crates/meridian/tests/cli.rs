@@ -910,3 +910,67 @@ fn a_window_is_pictured_alone_and_whole_by_its_id() {
         Some(1)
     );
 }
+
+#[test]
+fn typed_text_keeps_its_lines_and_chains_of_keys_reach_the_window() {
+    let directory = tempfile::tempdir().unwrap();
+    let (_meridian, control) = headless(directory.path());
+    let socket = std::fs::read_dir(directory.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .find(|entry| entry.file_name().to_string_lossy().starts_with("wayland-"))
+        .unwrap()
+        .path();
+    let client = Solid::new("typed", 0xFF0000)
+        .with_input()
+        .run(UnixStream::connect(socket).unwrap());
+    assert_eq!(
+        ask(&control, &["test", "wait", "window", "typed"])["ok"],
+        true
+    );
+    assert_eq!(ask(&control, &["test", "wait", "idle"])["ok"], true);
+    said(&control, &["input", "type", "ö\nz"]);
+    client.heard().wait_for(
+        "the text",
+        |heard| matches!(heard, support::Heard::Text(text) if text == "z"),
+    );
+    // The keymap typing the text gives z the code S has in the seat's.
+    let typed = client.heard().mark();
+    said(&control, &["input", "key", "ctrl+s"]);
+    client.heard().wait_since(typed, "the chain", |heard| {
+        matches!(
+            heard,
+            support::Heard::Key {
+                code: 31,
+                pressed: true
+            }
+        )
+    });
+    assert_eq!(client.heard().typed(), "öz");
+    let pressed = client
+        .heard()
+        .heard()
+        .iter()
+        .filter(|heard| matches!(heard, support::Heard::Key { pressed: true, .. }))
+        .count();
+    // The two characters and Return between them, then Control and S.
+    assert_eq!(pressed, 5);
+}
+
+#[test]
+fn a_newline_in_any_word_arrives_as_one() {
+    let directory = tempfile::tempdir().unwrap();
+    let (_meridian, control) = headless(directory.path());
+    let written = directory.path().join("lines");
+    let script = format!(
+        "echo one > {path}\necho two >> {path}",
+        path = written.display()
+    );
+    said(&control, &["spawn", "sh", "-c", &script]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while std::fs::read_to_string(&written).map_or(true, |lines| !lines.ends_with("two\n")) {
+        assert!(Instant::now() < deadline, "the second line never ran");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(std::fs::read_to_string(&written).unwrap(), "one\ntwo\n");
+}

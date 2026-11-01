@@ -245,6 +245,9 @@ pub struct Keyboard {
     grab: Option<Grab>,
     virtuals: Vec<Virtual>,
     typed_by: Option<ZwpVirtualKeyboardV1>,
+    text_keys: meridian_typing::TextKeys,
+    text_keymap: Option<KeymapFile>,
+    text_typed: bool,
 }
 
 impl Keyboard {
@@ -270,6 +273,9 @@ impl Keyboard {
             grab: None,
             virtuals: Vec::new(),
             typed_by: None,
+            text_keys: meridian_typing::TextKeys::default(),
+            text_keymap: None,
+            text_typed: false,
         })
     }
 
@@ -331,6 +337,27 @@ impl Keyboard {
                     found = Some(code);
                     return;
                 }
+            }
+        });
+        found
+    }
+
+    /// The key that types a symbol in the layout in effect, and whether it
+    /// takes Shift: levels past those are reached by holding what a client
+    /// might take for a shortcut.
+    pub fn key_typing(&self, keysym: Keysym) -> Option<(Keycode, bool)> {
+        let layout = self.active_layout();
+        let mut found = None;
+        self.keymap.key_for_each(|keymap, code| {
+            let has = |level| {
+                keymap
+                    .key_get_syms_by_level(code, layout, level)
+                    .contains(&keysym)
+            };
+            if has(0) && found.is_none_or(|(_, shifted)| shifted) {
+                found = Some((code, false));
+            } else if has(1) && found.is_none() {
+                found = Some((code, true));
             }
         });
         found
@@ -594,7 +621,8 @@ impl State {
                 grab.key(serial.into(), time.millis(), code.raw() - 8, wayland_state);
             }
             None => {
-                if keyboard.typed_by.take().is_some() {
+                let text_typed = std::mem::take(&mut keyboard.text_typed);
+                if keyboard.typed_by.take().is_some() || text_typed {
                     keyboard.send_focus_modifiers(serial);
                 }
                 if let Some(focus) = &keyboard.focus {
@@ -636,6 +664,7 @@ impl State {
             keyboard.leave(&left, serial);
         }
         keyboard.last_enter = None;
+        keyboard.text_typed = false;
         if let Some(entered) = &focus {
             keyboard.enter(entered, serial);
         }
@@ -844,7 +873,8 @@ impl State {
         typed.state.update_key(Keycode::new(code + 8), direction);
         let modifiers = SerializedModifiers::of(&typed.state);
         let modifiers_changed = std::mem::replace(&mut typed.modifiers, modifiers) != modifiers;
-        if keyboard.typed_by.as_ref() != Some(object) {
+        let text_typed = std::mem::take(&mut keyboard.text_typed);
+        if keyboard.typed_by.as_ref() != Some(object) || text_typed {
             keyboard.typed_by = Some(object.clone());
             keyboard.send_focus_modifiers(serial);
         }
@@ -927,6 +957,59 @@ impl State {
             keyboard.typed_by = None;
             keyboard.send_focus_modifiers(Serial::next());
         }
+    }
+
+    pub(crate) fn type_in_own_keymaps(&mut self, text: &str) -> io::Result<()> {
+        self.seat_used();
+        let time = InputTime::now();
+        let keyboard = &mut self.seat.keyboard;
+        let Some(focus) = keyboard.focus.clone().filter(WlSurface::is_alive) else {
+            return Err(io::Error::other("nothing has the keyboard"));
+        };
+        for stretch in keyboard.text_keys.stretches(text) {
+            if let Some(keymap) = stretch.keymap {
+                let keymap = xkb::Keymap::new_from_string(
+                    &keyboard.context,
+                    keymap,
+                    xkb::KEYMAP_FORMAT_TEXT_V1,
+                    xkb::KEYMAP_COMPILE_NO_FLAGS,
+                )
+                .ok_or_else(|| io::Error::other("xkbcommon compiled no keymap"))?;
+                keyboard.text_keymap = Some(KeymapFile::new(&keymap)?);
+            }
+            let Some(file) = &keyboard.text_keymap else {
+                continue;
+            };
+            let client_keyboards = keyboard
+                .resources
+                .iter()
+                .filter(|wl_keyboard| wl_keyboard.id().same_client_as(&focus.id()))
+                .collect::<Vec<_>>();
+            let serial = Serial::next();
+            for wl_keyboard in &client_keyboards {
+                file.ready(wl_keyboard);
+                SerializedModifiers::default().send(wl_keyboard, serial);
+            }
+            serials::note(&focus, serial);
+            for code in stretch.codes {
+                for key_state in [
+                    wl_keyboard::KeyState::Pressed,
+                    wl_keyboard::KeyState::Released,
+                ] {
+                    let serial = Serial::next();
+                    for wl_keyboard in &client_keyboards {
+                        stamp(wl_keyboard, time);
+                        wl_keyboard.key(serial.into(), time.millis(), code, key_state);
+                    }
+                    serials::note(&focus, serial);
+                    if key_state == wl_keyboard::KeyState::Pressed {
+                        keyboard.last_press = Some((serial, focus.clone()));
+                    }
+                }
+            }
+        }
+        keyboard.text_typed = true;
+        Ok(())
     }
 
     pub(super) fn keyboard_bound(&mut self, wl_keyboard: WlKeyboard) {

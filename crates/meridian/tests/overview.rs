@@ -2123,6 +2123,17 @@ fn typing_in_the_overview_goes_to_the_shell_in_order() {
 }
 
 #[test]
+fn text_no_key_gives_is_searched_for_in_the_overview_too() {
+    let searching = Searching::start();
+    searching.overview.open();
+    searching.overview.session.type_text("ö");
+    searching.told_are(&[
+        ("overview-search-begin", &searching.output()),
+        ("overview-search-key", "ö"),
+    ]);
+}
+
+#[test]
 fn space_and_keys_without_text_do_not_begin_a_search() {
     let searching = Searching::start();
     searching.overview.open();

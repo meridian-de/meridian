@@ -54,6 +54,118 @@ fn capitals_are_typed_with_shift() {
     assert_eq!(client.heard().typed(), "Hi!");
 }
 
+#[test]
+fn text_with_characters_no_key_gives_reaches_the_window_and_the_layout_stays() {
+    let (session, client) = with_layouts(&[("xkb", "us"), ("xkb", "ru")]);
+    session.type_text("hello wörld ✓ д é 😀");
+    client.heard().wait_for("the last of it", |heard| {
+        *heard == Heard::Text("😀".to_owned())
+    });
+    assert_eq!(client.heard().typed(), "hello wörld ✓ д é 😀");
+
+    // The client reads the seat's keymap again, in the layout that was on.
+    let mark = client.heard().mark();
+    session.type_text("a");
+    client
+        .heard()
+        .wait_since(mark, "a", |heard| *heard == Heard::Text("a".to_owned()));
+    let Response::KeyboardLayouts { active, .. } = session.request(Request::KeyboardLayouts(None))
+    else {
+        panic!("no layouts");
+    };
+    assert_eq!(active, 1);
+}
+
+#[test]
+fn a_character_no_key_gives_keeps_its_key_between_texts() {
+    let (session, client) = with_layouts(&[]);
+    let pressed = |mark, text: &str| {
+        session.type_text(text);
+        wait_until(
+            || keys_since(&client, mark).len() == 2 * text.chars().count(),
+            "the keys of the text",
+        );
+        keys_since(&client, mark)[0].0
+    };
+    let first = pressed(client.heard().mark(), "ö");
+    assert_eq!(pressed(client.heard().mark(), "ö"), first);
+    pressed(client.heard().mark(), "✓");
+    assert_eq!(pressed(client.heard().mark(), "ö"), first);
+    assert_eq!(client.heard().typed(), "öö✓ö");
+}
+
+#[test]
+fn text_is_typed_as_it_is_on_a_layout_that_lacks_it() {
+    let (session, client) = with_layouts(&[("xkb", "us"), ("xkb", "ru")]);
+    session.chord(&["Super_L", "space"]);
+    client.heard().wait_for("the Russian layout", |heard| {
+        matches!(heard, Heard::Modifiers { group: 1, .. })
+    });
+    // Letters the other layout has, which its keys here would type otherwise.
+    session.type_text("ab");
+    client
+        .heard()
+        .wait_for("b", |heard| *heard == Heard::Text("b".to_owned()));
+    assert_eq!(client.heard().typed(), "ab");
+    let mark = client.heard().mark();
+    session.key("Cyrillic_ef", KeyAction::Tap);
+    client
+        .heard()
+        .wait_since(mark, "the layout's own letter", |heard| {
+            *heard == Heard::Text("ф".to_owned())
+        });
+}
+
+#[test]
+fn a_character_past_shift_is_not_typed_with_shift() {
+    // The German layout has @ on Q with AltGr.
+    let (session, client) = with_layouts(&[("xkb", "de")]);
+    session.type_text("@");
+    client
+        .heard()
+        .wait_for("@", |heard| *heard == Heard::Text("@".to_owned()));
+    assert_eq!(client.heard().typed(), "@");
+}
+
+#[test]
+fn more_characters_than_a_keymap_has_keys_for_are_all_typed() {
+    let (session, client) = with_layouts(&[]);
+    let text: String = (0x4e00..0x4e00 + 450).filter_map(char::from_u32).collect();
+    let last = text.chars().last().unwrap().to_string();
+    session.type_text(&text);
+    client.heard().wait_for("the last of it", |heard| {
+        *heard == Heard::Text(last.clone())
+    });
+    assert_eq!(client.heard().typed(), text);
+}
+
+#[test]
+fn text_no_key_gives_does_not_pass_the_window_switcher() {
+    let session = Session::start();
+    let (first, _) = open(&session, "first", 100);
+    let (_second, _) = open(&session, "second", 520);
+    session.key("Alt_L", KeyAction::Press);
+    session.key("Tab", KeyAction::Tap);
+    let mark = first.heard().mark();
+    let answer = session.answer(Request::Type("ö".to_owned()));
+    assert_eq!(
+        answer,
+        Response::Error("ö was not typed: the window switcher has the keyboard".to_owned())
+    );
+    session.key("Alt_L", KeyAction::Release);
+    session.settle();
+    assert_eq!(keys_since(&first, mark), []);
+}
+
+#[test]
+fn text_with_nothing_to_take_it_is_refused() {
+    let session = Session::start();
+    let answer = session.answer(Request::Type("ö".to_owned()));
+    assert_eq!(
+        answer,
+        Response::Error("ö was not typed: nothing has the keyboard".to_owned())
+    );
+}
 
 fn keys_since(client: &Running, mark: usize) -> Vec<(u32, bool)> {
     client.heard().heard()[mark..]

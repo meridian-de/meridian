@@ -60,6 +60,9 @@ impl From<String> for ParseError {
     }
 }
 
+/// What stands for a newline in a word, as a request is a line.
+pub const NEWLINE: char = '\x1e';
+
 pub fn split(line: &str) -> Vec<&str> {
     let separator = if line.contains('\x1f') { '\x1f' } else { ' ' };
     line.split(separator)

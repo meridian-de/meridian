@@ -164,7 +164,8 @@ fn subscribe(state: &mut State, kinds: &[&str], writer: UnixStream) {
 }
 
 fn run_line(state: &mut State, line: &str, writer: UnixStream) {
-    let words = text::split(line);
+    let line = line.replace(text::NEWLINE, "\n");
+    let words = text::split(&line);
     if let Some((&"event", kinds)) = words.split_first() {
         subscribe(state, kinds, writer);
         return;

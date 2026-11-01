@@ -530,7 +530,9 @@ impl State {
                 }
             }
             EisRequest::TextUtf8(text) => {
-                self.inject_text(&text.text, KeyOrigin::Remote);
+                if let Err(error) = self.inject_text(&text.text, KeyOrigin::Remote) {
+                    tracing::debug!("remote text was not typed: {error}");
+                }
             }
             _ => {}
         }

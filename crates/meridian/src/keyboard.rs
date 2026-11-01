@@ -1,6 +1,6 @@
 //! Keys: the shortcuts Meridian keeps, and the rest to the focused window.
 
-use std::time::Duration;
+use std::{io, time::Duration};
 
 use calloop::timer::{TimeoutAction, Timer};
 use tracing::warn;
@@ -475,11 +475,59 @@ impl State {
         true
     }
 
-    pub(crate) fn inject_text(&mut self, text: &str, origin: KeyOrigin) -> bool {
-        text.chars().fold(true, |complete, character| {
-            let keysym = xkb::utf32_to_keysym(u32::from(character));
-            self.inject_keysym(keysym, KeyAction::Tap, origin) && complete
-        })
+    /// Types `text`, by the keys of the layout in effect when they make all
+    /// of it, and otherwise in keymaps of its own the seat knows nothing of.
+    ///
+    /// # Errors
+    /// When nothing has the keyboard to take those keymaps.
+    pub(crate) fn inject_text(&mut self, text: &str, origin: KeyOrigin) -> io::Result<()> {
+        let keyboard = &self.seat.keyboard;
+        let shift = keyboard.keycode_for_keysym(Keysym::Shift_L);
+        let keys: Option<Vec<(Keycode, Option<Keycode>)>> = text
+            .chars()
+            .map(
+                |character| match keyboard.key_typing(typed_keysym(character))? {
+                    (code, false) => Some((code, None)),
+                    (code, true) => Some((code, Some(shift?))),
+                },
+            )
+            .collect();
+        let Some(keys) = keys.filter(|_| !keyboard.modifier_state().caps_lock) else {
+            return self.inject_text_no_key_gives(text);
+        };
+        for (code, shift) in keys {
+            let time = InputTime::now();
+            if let Some(shift) = shift {
+                self.key(shift, KeyState::Pressed, time, origin);
+            }
+            self.key(code, KeyState::Pressed, time, origin);
+            self.key(code, KeyState::Released, time, origin);
+            if let Some(shift) = shift {
+                self.key(shift, KeyState::Released, time, origin);
+            }
+        }
+        Ok(())
+    }
+
+    /// Hands text the keymap cannot type to what would hear its keys, and
+    /// refuses it where those keys mean something other than text.
+    fn inject_text_no_key_gives(&mut self, text: &str) -> io::Result<()> {
+        if self.input_capture.taken() {
+            return Err(io::Error::other("an app has captured the input"));
+        }
+        if self.locked() || self.desktop_held() {
+            return self.type_in_own_keymaps(text);
+        }
+        if self.switcher_open() {
+            return Err(io::Error::other("the window switcher has the keyboard"));
+        }
+        if self.overview_active() {
+            for character in text.chars() {
+                self.overview_key(typed_keysym(character), Some(character));
+            }
+            return Ok(());
+        }
+        self.type_in_own_keymaps(text)
     }
 
     pub(crate) fn configure_keyboard(&mut self, layout: &KeyboardLayout, rate: i32, delay: i32) {
@@ -505,6 +553,13 @@ pub(crate) fn xkb_config(layout: &KeyboardLayout) -> XkbConfig<'_> {
         layout: &layout.layouts,
         variant: &layout.variants,
         options: (!layout.options.is_empty()).then_some(layout.options.as_str()),
+    }
+}
+
+fn typed_keysym(character: char) -> Keysym {
+    match character {
+        '\n' | '\r' => Keysym::Return,
+        _ => xkb::utf32_to_keysym(u32::from(character)),
     }
 }
 

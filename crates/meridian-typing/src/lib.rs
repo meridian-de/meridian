@@ -33,6 +33,70 @@ pub fn typing_keymap(keymap: &str) -> bool {
     keymap.contains(&format!("xkb_keycodes \"{NAME}\""))
 }
 
+/// A stretch of text and what types it: the keymap to hand the client, if
+/// it needs another than the last, and the protocol's codes of the keys to tap
+/// in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stretch {
+    pub keymap: Option<String>,
+    pub codes: Vec<u32>,
+}
+
+/// The keys of text a compositor types itself, having no virtual keyboard to
+/// hand keymaps to. A character keeps its key from one text to the next, as an
+/// X11 client asks for the keymap only as it reads a key, and has to find that
+/// key in whichever keymap is the newest by then.
+#[derive(Debug, Default)]
+pub struct TextKeys {
+    characters: Vec<char>,
+    given: bool,
+}
+
+impl TextKeys {
+    /// What types `text`, in as many keymaps as its characters take.
+    pub fn stretches(&mut self, text: &str) -> Vec<Stretch> {
+        let mut stretches = Vec::new();
+        let mut codes = Vec::new();
+        for character in text.chars() {
+            let code = if let Some(named) = named_for(character) {
+                named.code()
+            } else {
+                let at = self.characters.iter().position(|&had| had == character);
+                if at.is_none() && self.characters.len() == MOST_CHARACTERS {
+                    stretches.push(Stretch {
+                        keymap: (!self.given).then(|| keymap(&self.characters)),
+                        codes: std::mem::take(&mut codes),
+                    });
+                    self.characters.clear();
+                }
+                let index = at.unwrap_or_else(|| {
+                    self.characters.push(character);
+                    self.given = false;
+                    self.characters.len() - 1
+                });
+                FIRST_CHARACTER + index as u32
+            };
+            codes.push(code - 8);
+        }
+        stretches.push(Stretch {
+            keymap: (!self.given).then(|| keymap(&self.characters)),
+            codes,
+        });
+        self.given = true;
+        stretches
+    }
+}
+
+fn named_for(character: char) -> Option<Named> {
+    match character {
+        '\n' | '\r' => Some(Named::Return),
+        '\t' => Some(Named::Tab),
+        '\x08' => Some(Named::BackSpace),
+        '\x1b' => Some(Named::Escape),
+        _ => None,
+    }
+}
+
 /// A key with no text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Named {
@@ -344,5 +408,35 @@ mod tests {
         assert_eq!(1 << control, Modifiers::CONTROL.0);
         let shift = keymap.mod_get_index(xkb::MOD_NAME_SHIFT);
         assert_eq!(1 << shift, Modifiers::SHIFT.0);
+    }
+
+    #[test]
+    fn text_past_a_keymap_s_keys_goes_on_in_another() {
+        let text: String = (0..MOST_CHARACTERS as u32 + 5)
+            .filter_map(|at| char::from_u32(0x4e00 + at))
+            .collect();
+        let stretches = TextKeys::default().stretches(&format!("{text}\n"));
+        assert_eq!(stretches.len(), 2);
+        assert!(stretches.iter().all(|stretch| stretch.keymap.is_some()));
+        assert_eq!(stretches[0].codes.len(), MOST_CHARACTERS);
+        assert_eq!(stretches[1].codes.len(), 6);
+        assert_eq!(
+            stretches[1].codes[5],
+            Named::Return.code() - 8,
+            "a newline is the Return key"
+        );
+    }
+
+    #[test]
+    fn a_character_keeps_its_key_from_one_text_to_the_next() {
+        let mut keys = TextKeys::default();
+        let first = keys.stretches("öд").remove(0);
+        assert!(first.keymap.is_some());
+        let again = keys.stretches("дö").remove(0);
+        assert_eq!(again.keymap, None, "nothing new to give");
+        assert_eq!(again.codes, [first.codes[1], first.codes[0]]);
+        let more = keys.stretches("✓ö").remove(0);
+        assert!(more.keymap.is_some());
+        assert_eq!(more.codes[1], first.codes[0]);
     }
 }

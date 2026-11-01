@@ -876,6 +876,30 @@ fn an_x11_window_without_a_close_protocol_is_closed_with_its_app() {
 }
 
 #[test]
+fn an_x11_app_reads_text_no_key_gives_in_the_keymap_typed_in() {
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    let typed = session.directory().join("typed");
+    let mut terminal = session.command("xterm");
+    terminal.args(["-T", "terminal", "-e", "sh", "-c"]);
+    terminal.arg(format!("stty raw -echo; exec cat > {}", typed.display()));
+    let _terminal = session.client(terminal);
+    compositor.wait_window("terminal");
+    compositor.settle();
+    wait_until("the terminal to read", || typed.exists());
+    // Straight after one another, as no X11 client has read the first by then.
+    compositor.type_text("ö✓");
+    compositor.type_text("дö");
+    let read = || std::fs::read_to_string(&typed).unwrap_or_default();
+    wait_until("the text", || read().chars().count() == 4);
+    assert_eq!(read(), "ö✓дö");
+    // The keys of the session's layout come back with the next of them.
+    compositor.type_text("q");
+    wait_until("the key", || read().ends_with('q'));
+    assert_eq!(read(), "ö✓дöq");
+}
+
+#[test]
 fn an_x11_app_asked_to_close_its_window_does() {
     let session = Session::builder().x11().start();
     let compositor = session.compositor();

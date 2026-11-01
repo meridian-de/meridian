@@ -14,6 +14,7 @@ use rustix::event::{PollFd, PollFlags, Timespec};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use self::socket::ControlSocket;
+pub use self::text::NEWLINE;
 pub use crate::settings::{Action, WorkspaceTarget};
 use crate::window::WindowId;
 

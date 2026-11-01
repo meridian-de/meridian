@@ -403,7 +403,7 @@ enum InputDevice {
         #[arg(value_name = "press|release|tap")]
         action: Option<String>,
     },
-    /// Each character as a key tapped.
+    /// Text for what has the keyboard, whichever characters it has.
     Type {
         #[arg(required = true)]
         text: Vec<String>,
