@@ -100,10 +100,46 @@ pub fn parts(text: &str) -> Vec<String> {
             format!("KP {character}")
         }
         Some(character) if !character.is_control() => character.to_uppercase().collect(),
-        _ => xkb::keysym_get_name(keysym).replace('_', " "),
+        _ => spoken_name(&xkb::keysym_get_name(keysym)),
     };
     parts.push(key);
     parts
+}
+
+fn spoken_name(name: &str) -> String {
+    let Some(function_key) = name.strip_prefix("XF86") else {
+        return name.replace('_', " ");
+    };
+    let named = match function_key {
+        "AudioRaiseVolume" => "Volume Up",
+        "AudioLowerVolume" => "Volume Down",
+        "AudioMute" => "Mute",
+        "AudioMicMute" => "Mic Mute",
+        "AudioPlay" => "Play",
+        "AudioPause" => "Pause",
+        "AudioNext" => "Next Track",
+        "AudioPrev" => "Previous Track",
+        "MonBrightnessUp" => "Brightness Up",
+        "MonBrightnessDown" => "Brightness Down",
+        _ => "",
+    };
+    if !named.is_empty() {
+        return named.to_owned();
+    }
+    let mut words = String::new();
+    let mut after_lower = false;
+    for character in function_key.chars() {
+        if character == '_' {
+            words.push(' ');
+        } else {
+            if after_lower && character.is_uppercase() {
+                words.push(' ');
+            }
+            words.push(character);
+        }
+        after_lower = character.is_lowercase();
+    }
+    words
 }
 
 /// Whether `a` and `b` are the same shortcut, however each is written:
@@ -188,6 +224,24 @@ mod tests {
         assert_eq!(label("<Super>KP_Add"), "Super+KP +");
         assert_eq!(label("<Super>plus"), "Super++");
         assert_eq!(label("KP_Enter"), "KP Enter");
+    }
+
+    #[test]
+    fn a_function_key_is_shown_by_what_it_does() {
+        assert_eq!(label("XF86AudioRaiseVolume"), "Volume Up");
+        assert_eq!(label("XF86AudioLowerVolume"), "Volume Down");
+        assert_eq!(label("XF86AudioMute"), "Mute");
+        assert_eq!(label("XF86AudioMicMute"), "Mic Mute");
+        assert_eq!(label("XF86AudioPlay"), "Play");
+        assert_eq!(label("XF86AudioPause"), "Pause");
+        assert_eq!(label("XF86AudioNext"), "Next Track");
+        assert_eq!(label("XF86AudioPrev"), "Previous Track");
+        assert_eq!(label("XF86MonBrightnessUp"), "Brightness Up");
+        assert_eq!(label("XF86MonBrightnessDown"), "Brightness Down");
+        assert_eq!(label("<Super>XF86PowerOff"), "Super+Power Off");
+        assert_eq!(label("XF86WLAN"), "WLAN");
+        assert_eq!(label("XF86Switch_VT_1"), "Switch VT 1");
+        assert!(same("XF86AudioMute", "xf86audiomute"));
     }
 
     #[test]
