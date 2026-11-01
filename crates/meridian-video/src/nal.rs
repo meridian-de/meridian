@@ -93,6 +93,79 @@ pub fn units(stream: &[u8]) -> impl Iterator<Item = &[u8]> {
     })
 }
 
+/// Where each picture of an Annex B H.265 stream lies in it, with the parameter
+/// sets before it.
+pub fn h265_pictures(stream: &[u8]) -> Vec<&[u8]> {
+    let mut pictures = Vec::new();
+    let mut start = None;
+    let mut has_slice = false;
+    let at = |unit: &[u8]| unit.as_ptr() as usize - stream.as_ptr() as usize;
+    for unit in units(stream) {
+        let Some(&first) = unit.first() else { continue };
+        let kind = (first >> 1) & 0x3f;
+        let slice = kind < 32;
+        // The first slice of a picture has its top bit set after the header.
+        let starts_picture = slice && unit.get(2).is_some_and(|byte| byte & 0x80 != 0);
+        let header = (32..=39).contains(&kind);
+        let begins = at(unit).saturating_sub(4);
+        if has_slice && (starts_picture || header) {
+            if let Some(from) = start.take() {
+                pictures.push(&stream[from..begins]);
+            }
+            has_slice = false;
+        }
+        start.get_or_insert(begins);
+        has_slice |= slice;
+    }
+    if let Some(from) = start {
+        pictures.push(&stream[from..]);
+    }
+    pictures
+}
+
+/// The size an H.265 sequence parameter set's pictures are coded at, cropped
+/// to what shows.
+pub fn h265_size(sps: &[u8]) -> Option<(u32, u32)> {
+    let rbsp = unescape(sps.get(2..)?);
+    let mut bits = Bits::new(&rbsp);
+    bits.skip(4)?;
+    let sub_layers = bits.read(3)? as usize;
+    bits.skip(1)?;
+    // General profile, tier and level.
+    bits.skip(88 + 8)?;
+    let mut present = Vec::with_capacity(sub_layers);
+    for _ in 0..sub_layers {
+        present.push((bits.bit()? == 1, bits.bit()? == 1));
+    }
+    if sub_layers > 0 {
+        bits.skip(2 * (8 - sub_layers))?;
+    }
+    for (profile, level) in present {
+        bits.skip(if profile { 88 } else { 0 } + if level { 8 } else { 0 })?;
+    }
+    bits.golomb()?;
+    let chroma = bits.golomb()?;
+    if chroma == 3 {
+        bits.skip(1)?;
+    }
+    let width = bits.golomb()?;
+    let height = bits.golomb()?;
+    if bits.bit()? == 0 {
+        return Some((width, height));
+    }
+    let (sub_x, sub_y) = match chroma {
+        1 => (2, 2),
+        2 => (2, 1),
+        _ => (1, 1),
+    };
+    let (left, right) = (bits.golomb()?, bits.golomb()?);
+    let (top, bottom) = (bits.golomb()?, bits.golomb()?);
+    Some((
+        width.checked_sub((left + right) * sub_x)?,
+        height.checked_sub((top + bottom) * sub_y)?,
+    ))
+}
+
 /// Adds an MP4 sample to an Annex B stream: each unit after a start code
 /// in place of its length.
 pub fn annex_b_into(sample: &[u8], stream: &mut Vec<u8>) {
@@ -200,7 +273,7 @@ fn push_unit(config: &mut Vec<u8>, unit: &[u8]) -> Option<()> {
 
 /// The payload without the emulation prevention bytes put in to keep
 /// start codes out of it.
-fn unescape(escaped: &[u8]) -> Vec<u8> {
+pub(crate) fn unescape(escaped: &[u8]) -> Vec<u8> {
     let mut payload = Vec::with_capacity(escaped.len());
     let mut zeros = 0;
     for &byte in escaped {
@@ -214,33 +287,37 @@ fn unescape(escaped: &[u8]) -> Vec<u8> {
     payload
 }
 
-struct Bits<'a> {
+pub(crate) struct Bits<'a> {
     bytes: &'a [u8],
     at: usize,
 }
 
 impl<'a> Bits<'a> {
-    fn new(bytes: &'a [u8]) -> Self {
+    pub(crate) fn new(bytes: &'a [u8]) -> Self {
         Self { bytes, at: 0 }
     }
 
-    fn bit(&mut self) -> Option<u32> {
+    pub(crate) fn position(&self) -> usize {
+        self.at
+    }
+
+    pub(crate) fn bit(&mut self) -> Option<u32> {
         let byte = self.bytes.get(self.at / 8)?;
         let bit = (byte >> (7 - self.at % 8)) & 1;
         self.at += 1;
         Some(u32::from(bit))
     }
 
-    fn read(&mut self, count: u32) -> Option<u32> {
+    pub(crate) fn read(&mut self, count: u32) -> Option<u32> {
         (0..count).try_fold(0, |value, _| Some((value << 1) | self.bit()?))
     }
 
-    fn skip(&mut self, count: usize) -> Option<()> {
+    pub(crate) fn skip(&mut self, count: usize) -> Option<()> {
         self.at += count;
         (self.at <= self.bytes.len() * 8).then_some(())
     }
 
-    fn golomb(&mut self) -> Option<u32> {
+    pub(crate) fn golomb(&mut self) -> Option<u32> {
         let mut zeros = 0;
         while self.bit()? == 0 {
             zeros += 1;
@@ -292,6 +369,26 @@ mod tests {
             &mut stream,
         );
         assert_eq!(units(&stream).collect::<Vec<_>>(), [PICTURE, PICTURE]);
+    }
+
+    #[test]
+    fn pictures_are_cut_where_each_starts_and_keep_their_sets() {
+        // First slices of two pictures, the second with a second slice of
+        // its own, then sets and a third.
+        const FIRST: &[u8] = &[0x02, 0x01, 0x80];
+        const NEXT: &[u8] = &[0x02, 0x01, 0x40];
+        const SET: &[u8] = &[0x42, 0x01];
+        let stream = annex_b(&[SET, FIRST, FIRST, NEXT, SET, FIRST]);
+        let cut: Vec<Vec<&[u8]>> = h265_pictures(&stream)
+            .into_iter()
+            .map(|picture| units(picture).collect())
+            .collect();
+        assert_eq!(cut, [vec![SET, FIRST], vec![FIRST, NEXT], vec![SET, FIRST]]);
+    }
+
+    #[test]
+    fn the_size_of_a_sequence_is_read_cropped() {
+        assert_eq!(h265_size(SPS), Some((256, 128)));
     }
 
     #[test]

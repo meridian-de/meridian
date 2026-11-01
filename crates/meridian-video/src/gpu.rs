@@ -29,6 +29,12 @@ pub enum GpuError {
     TooLarge((u32, u32)),
     #[error("encoding failed with status {0}")]
     Encode(i32),
+    #[error("the GPU decodes no H.265 through Vulkan Video")]
+    NoDecoder,
+    #[error("the stream changed size, which the decoder cannot follow yet")]
+    SizeChanged,
+    #[error(transparent)]
+    Stream(#[from] crate::h265::H265Error),
 }
 
 pub(crate) trait Called<T> {
@@ -52,6 +58,15 @@ pub struct Encoding {
     pub encode: khr::video_encode_queue::Device,
 }
 
+/// The queue family that decodes H.265.
+pub struct Decoding {
+    pub family: u32,
+    pub queue: vk::Queue,
+    pub video_instance: khr::video_queue::Instance,
+    pub video: khr::video_queue::Device,
+    pub decode: khr::video_decode_queue::Device,
+}
+
 pub struct Gpu {
     _entry: ash::Entry,
     pub instance: ash::Instance,
@@ -61,8 +76,9 @@ pub struct Gpu {
     pub family: u32,
     pub queue: vk::Queue,
     pub encoding: Option<Encoding>,
+    pub decoding: Option<Decoding>,
     memory: vk::PhysicalDeviceMemoryProperties,
-    memory_fd: khr::external_memory_fd::Device,
+    pub(crate) memory_fd: khr::external_memory_fd::Device,
     semaphore_fd: Option<khr::external_semaphore_fd::Device>,
 }
 
@@ -201,6 +217,18 @@ impl Gpu {
                     .contains(vk::VideoCodecOperationFlagsKHR::ENCODE_H264)
             });
 
+        let decode_family = (has(&extensions, khr::video_queue::NAME)
+            && has(&extensions, khr::video_decode_queue::NAME)
+            && has(&extensions, khr::video_decode_h265::NAME))
+        .then(|| {
+            families.iter().position(|(flags, codecs)| {
+                flags.contains(vk::QueueFlags::VIDEO_DECODE_KHR)
+                    && codecs.contains(vk::VideoCodecOperationFlagsKHR::DECODE_H265)
+            })
+        })
+        .flatten()
+        .and_then(|index| u32::try_from(index).ok());
+
         let mut names: Vec<*const c_char> = vec![
             khr::external_memory_fd::NAME.as_ptr(),
             ext::external_memory_dma_buf::NAME.as_ptr(),
@@ -211,8 +239,14 @@ impl Gpu {
         if sync_files {
             names.push(khr::external_semaphore_fd::NAME.as_ptr());
         }
-        if encode_family.is_some() {
+        if encode_family.is_some() || decode_family.is_some() {
             names.push(khr::video_queue::NAME.as_ptr());
+        }
+        if decode_family.is_some() {
+            names.push(khr::video_decode_queue::NAME.as_ptr());
+            names.push(khr::video_decode_h265::NAME.as_ptr());
+        }
+        if encode_family.is_some() {
             names.push(khr::video_encode_queue::NAME.as_ptr());
             if h265 {
                 names.push(khr::video_encode_h265::NAME.as_ptr());
@@ -231,6 +265,15 @@ impl Gpu {
             queues.push(
                 vk::DeviceQueueCreateInfo::default()
                     .queue_family_index(encode_family)
+                    .queue_priorities(&priorities),
+            );
+        }
+        if let Some(decode_family) =
+            decode_family.filter(|&index| index != family && Some(index) != encode_family)
+        {
+            queues.push(
+                vk::DeviceQueueCreateInfo::default()
+                    .queue_family_index(decode_family)
                     .queue_priorities(&priorities),
             );
         }
@@ -261,6 +304,14 @@ impl Gpu {
             video: khr::video_queue::Device::new(instance, &logical),
             encode: khr::video_encode_queue::Device::new(instance, &logical),
         });
+        let decoding = decode_family.map(|decode_family| Decoding {
+            family: decode_family,
+            // SAFETY: as above.
+            queue: unsafe { logical.get_device_queue(decode_family, 0) },
+            video_instance: khr::video_queue::Instance::new(&entry, instance),
+            video: khr::video_queue::Device::new(instance, &logical),
+            decode: khr::video_decode_queue::Device::new(instance, &logical),
+        });
         // SAFETY: the device comes from this instance.
         let memory = unsafe { instance.get_physical_device_memory_properties(physical) };
         let memory_fd = khr::external_memory_fd::Device::new(instance, &logical);
@@ -274,6 +325,7 @@ impl Gpu {
             family,
             queue,
             encoding,
+            decoding,
             memory,
             memory_fd,
             semaphore_fd,

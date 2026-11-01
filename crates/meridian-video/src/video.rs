@@ -19,7 +19,7 @@ use crate::{
 
 const NO_REFERENCE: u8 = 0xff;
 
-fn zeroed<T: Copy>() -> T {
+pub(crate) fn zeroed<T: Copy>() -> T {
     // SAFETY: only ever called for the bindgen structs of the std-video
     // headers: integers, bitfields and pointers, for which zero is valid.
     unsafe { std::mem::zeroed() }

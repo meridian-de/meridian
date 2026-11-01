@@ -3,9 +3,11 @@
 
 pub mod convert;
 pub mod gpu;
+pub mod h265;
 pub mod nal;
 pub mod place;
 pub mod video;
+pub mod video_decode;
 
 /// How much is spent on a picture's detail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
