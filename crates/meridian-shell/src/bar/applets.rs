@@ -12,7 +12,7 @@ use meridian_toolkit::{
     style::Style,
 };
 
-use super::{Bars, Message, Spot, dots, look::Look};
+use super::{Bars, Message, Spot, dots, look::Look, privacy::is_streamed};
 use crate::{apps, now_playing, program, search_card, session, system_monitor};
 
 pub(super) const FONT: &str = "Adwaita Sans Bold 11 #tnum=1";
@@ -59,6 +59,7 @@ pub(super) enum Choice {
     Quit,
     Layout(u32),
     StopSharing,
+    StopStreaming,
     StopRecording,
 }
 
@@ -110,7 +111,7 @@ impl Bars {
         if lane == Lane::Center {
             shown.extend(in_lane().filter_map(|placement| {
                 (placement.kind() == "privacy")
-                    .then(|| self.privacy_pill(style, placed))
+                    .then(|| self.privacy_pill(style, placed, is_streamed(&output.name)))
                     .flatten()
                     .map(|privacy| {
                         privacy
@@ -386,18 +387,24 @@ impl Bars {
         spot: &Spot,
         placed: &[Placement],
     ) -> Option<View<Message>> {
-        let mut pill = self.privacy_pill(style, placed)?;
-        if self.privacy.stoppable() {
+        let streamed = is_streamed(&spot.output);
+        let mut pill = self.privacy_pill(style, placed, streamed)?;
+        if streamed || self.privacy.stoppable() {
+            let mut items = Vec::new();
+            if self.privacy.stoppable() {
+                items.push(MenuItem::new(
+                    gettext("Stop Sharing"),
+                    Message::Chose(Choice::StopSharing),
+                ));
+            }
+            if streamed {
+                items.push(MenuItem::new(
+                    gettext("Stop Streaming"),
+                    Message::Chose(Choice::StopStreaming),
+                ));
+            }
             pill = pill.on_press(Message::Pressed(spot.output.clone(), spot.instance.clone()));
-            pill = self.opening(spot, pill, || {
-                menu(
-                    style,
-                    [vec![MenuItem::new(
-                        gettext("Stop Sharing"),
-                        Message::Chose(Choice::StopSharing),
-                    )]],
-                )
-            });
+            pill = self.opening(spot, pill, || menu(style, [items]));
         }
         Some(
             pill.margin(PRIVACY_MARGIN)
@@ -405,7 +412,12 @@ impl Bars {
         )
     }
 
-    fn privacy_pill(&self, style: &Style, placed: &[Placement]) -> Option<View<Message>> {
+    fn privacy_pill(
+        &self,
+        style: &Style,
+        placed: &[Placement],
+        streamed: bool,
+    ) -> Option<View<Message>> {
         let privacy = &self.privacy;
         let mut icons = Vec::new();
         let symbol = |name: &str, tooltip: String| {
@@ -427,6 +439,12 @@ impl Bars {
         }
         if privacy.sharing_screen {
             icons.push(symbol("video-display-symbolic", gettext("Screen shared")));
+        }
+        if streamed {
+            icons.push(symbol(
+                "network-transmit-symbolic",
+                gettext("Streaming this session"),
+            ));
         }
         if privacy.controlled {
             icons.push(symbol(
@@ -580,6 +598,7 @@ impl Bars {
             Choice::Quit => self.quit_app(),
             Choice::Layout(number) => session::tell_meridian(&format!("keyboard-layout {number}")),
             Choice::StopSharing => self.privacy.stop_sharing(),
+            Choice::StopStreaming => session::tell_meridian("stop-stream"),
             Choice::StopRecording => self.shell.screenshots.stop_recording(),
         }
     }

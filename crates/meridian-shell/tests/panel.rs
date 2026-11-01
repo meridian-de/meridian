@@ -2373,6 +2373,34 @@ fn controlling_portal(panel: &Panel) -> Service {
 }
 
 #[test]
+fn only_a_streams_bar_shows_it_with_a_stop_in_a_menu() {
+    let panel = Panel::start();
+    let _daemon = privacy(&panel);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(warning_columns(&panel).is_empty());
+    let compositor = panel.session.compositor();
+    let display = compositor.plug("STREAM-1");
+    let columns = || -> Vec<i32> {
+        let image = compositor.screenshot_of("STREAM-1");
+        (0..i32::try_from(image.width).expect("a width"))
+            .filter(|&x| {
+                let [r, g, b] = image.pixel(x, 16);
+                r > 0xB0 && g > 0x70 && g < r && b < 0x40
+            })
+            .collect()
+    };
+    wait_until("the pill on the stream's bar", || !columns().is_empty());
+    assert!(warning_columns(&panel).is_empty(), "a pill on the monitor");
+    let pill = columns();
+    let x = pill[pill.len() / 2];
+    compositor.click(display.x + x, display.y + 16);
+    wait_until("the menu's card", || {
+        let image = compositor.screenshot_of("STREAM-1");
+        (panel.usable_top()..panel.usable_top() + 100).any(|y| Panel::on_card(&image, x, y))
+    });
+}
+
+#[test]
 fn remote_control_shows_beside_the_clock_and_stops_from_its_menu() {
     let panel = Panel::start();
     let _daemon = privacy(&panel);

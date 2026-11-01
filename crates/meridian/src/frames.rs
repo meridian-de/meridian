@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use wayland_server::{Client, DataInit, DisplayHandle, New, backend::ClientId};
+use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
 use crate::{
     dispatch::{Binds, Requests},
@@ -173,6 +173,28 @@ impl State {
         self.seat.constraints.iter().any(|constraint| {
             constraint.is_active() && matches!(constraint.object, Object::Locked(_))
         })
+    }
+
+    pub(crate) fn stop_stream(&mut self) {
+        let Some(output) = self.shell.stream_display.clone() else {
+            return;
+        };
+        let takers = std::mem::take(&mut self.frame_takers);
+        for taker in takers {
+            if taker
+                .data::<Taker>()
+                .and_then(|taker| taker.output.as_ref())
+                == Some(&output)
+            {
+                if self.backend.take_frames_back(&output, &taker) {
+                    self.queue_frame();
+                }
+                taker.stopped();
+            } else {
+                self.frame_takers.push(taker);
+            }
+        }
+        self.stream_left(&output);
     }
 
     pub(crate) fn tell_pointer_held(&mut self) {

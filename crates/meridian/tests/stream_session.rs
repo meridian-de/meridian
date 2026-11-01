@@ -344,3 +344,25 @@ fn frames_go_on_while_a_window_is_kept_out_of_captures() {
         "a frame told",
     );
 }
+
+#[test]
+fn stopping_a_stream_ends_its_frames_and_keeps_the_display() {
+    let session = Session::start();
+    let (_client, window) = with_window(&session);
+    let taker = take(&session);
+    session.request(Request::StopStream);
+    taker
+        .client
+        .heard()
+        .wait_for("the stream stopped", |told| *told == Told::Stopped);
+    drop(taker);
+    session.settle();
+    assert_eq!(outputs(&session), [DISPLAY]);
+    let again = take(&session);
+    assert_eq!(outputs(&session), [DISPLAY]);
+    wait_until(
+        || window_shows(&session, window, DISPLAY),
+        "the window where it was",
+    );
+    drop(again);
+}

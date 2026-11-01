@@ -66,6 +66,9 @@ pub enum Request {
     Performance,
     /// What the compositor's GPU memory holds, by what it is for.
     GpuMemory,
+    /// Stops sending a stream's display to whoever is watching it. The
+    /// display and what is on it stay, for connecting again.
+    StopStream,
     /// A key, found by its keysym in the keymap, with Shift when it is on the
     /// shifted level.
     Key {

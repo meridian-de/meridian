@@ -4,7 +4,8 @@
 //! an app controls input, as the portal tells it. Screen sharing and remote
 //! control can be stopped from a menu there, and the screen recording being
 //! made by the button that shows while it is, unless the Record applet on
-//! the same bar shows it.
+//! the same bar shows it. The bar of a stream's display says so too: it is
+//! only ever seen by whoever is watching.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -14,6 +15,11 @@ use super::Message;
 use crate::control_center::bus;
 
 const PORTAL: &str = "org.freedesktop.impl.portal.desktop.meridian";
+const STREAM_DISPLAY: &str = "STREAM-1";
+
+pub(super) fn is_streamed(output: &str) -> bool {
+    output == STREAM_DISPLAY
+}
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Privacy {

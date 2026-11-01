@@ -109,6 +109,7 @@ pub fn parse(
         ("priority", []) => single(Request::Priority),
         ("performance", []) => single(Request::Performance),
         ("gpu-memory", []) => single(Request::GpuMemory),
+        ("stop-stream", []) => single(Request::StopStream),
         ("color", []) => single(Request::PickColor),
         ("quit", []) => single(Request::Quit),
         ("keyboard-layout", arguments) => keyboard_layout(arguments),

@@ -680,7 +680,7 @@ impl Active {
                     self.recovery = Recovery::default();
                     self.kept_frame = None;
                 }
-                frames::Event::Stopped => self.ended = Some("the display went away".to_owned()),
+                frames::Event::Stopped => self.ended = Some("stopped on the PC".to_owned()),
                 frames::Event::PointerHeld(held) => {
                     if self.held != held {
                         self.held = held;

@@ -41,6 +41,11 @@ impl State {
         Response::Performance(self.shell.performance.numbers(Instant::now()))
     }
 
+    fn stop_stream_request(&mut self) -> Response {
+        self.stop_stream();
+        Response::Done
+    }
+
     fn gpu_memory_request(&self) -> Response {
         let (held, spare) = self.backend.gpu().renderer.gpu_memory();
         Response::GpuMemory { held, spare }
@@ -139,6 +144,7 @@ impl State {
             Request::Priority => self.priority_request(),
             Request::Performance => self.performance_request(),
             Request::GpuMemory => self.gpu_memory_request(),
+            Request::StopStream => self.stop_stream_request(),
             Request::Key { keysym, action } => self.inject_key(&keysym, action),
             Request::Type(text) => self.type_request(&text),
             Request::Screenshot(shot) => return self.screenshot(shot, reply),

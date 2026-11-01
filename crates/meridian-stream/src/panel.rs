@@ -238,10 +238,7 @@ mod tests {
         let half = tablet().wanted((1, 2), 90_050);
         assert_eq!((half.width, half.height, half.scale), (1440, 900, 120));
         let most = tablet().wanted((3, 4), 90_050);
-        assert_eq!(
-            (most.width, most.height, most.scale),
-            (2160, 1350, 180)
-        );
+        assert_eq!((most.width, most.height, most.scale), (2160, 1350, 180));
     }
 
     #[test]
