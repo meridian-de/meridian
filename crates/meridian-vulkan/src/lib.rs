@@ -17,7 +17,7 @@ mod sync;
 
 pub use commands::{Commands, Pass, Semaphore, Timeline};
 pub use device::{Device, Queue};
-pub use format::{FOURCCS, Format, format_of};
+pub use format::{Encoding, FOURCCS, Format, Matrix, format_of};
 pub use frame::{Affine, Frame};
 pub use held::Holding;
 pub use image::{

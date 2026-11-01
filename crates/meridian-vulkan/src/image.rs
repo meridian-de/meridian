@@ -16,7 +16,7 @@ use std::{
 use ash::vk;
 
 use crate::{
-    Called, Device, Format, VulkanError,
+    Called, Device, Encoding, Format, VulkanError,
     commands::Timeline,
     format_of,
     heap::{Bound, Heap},
@@ -39,6 +39,32 @@ pub struct Dmabuf<'a> {
     pub fourcc: u32,
     pub modifier: u64,
     pub planes: &'a [Plane<'a>],
+    /// How its colors are held, if it is YUV.
+    pub encoding: Encoding,
+}
+
+/// A way of reading a YUV image: what its colors are held in, and what its
+/// modifier lets the GPU do with chroma, which has fewer samples than pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Ycbcr {
+    pub encoding: Encoding,
+    /// Chroma is blended between its samples, not taken from the nearest.
+    pub linear: bool,
+    /// Chroma samples lie between luma's, not on them.
+    pub midpoint: bool,
+}
+
+impl Ycbcr {
+    pub(crate) fn of(encoding: Encoding, features: vk::FormatFeatureFlags2) -> Option<Self> {
+        let midpoint = features.contains(vk::FormatFeatureFlags2::MIDPOINT_CHROMA_SAMPLES);
+        let cosited = features.contains(vk::FormatFeatureFlags2::COSITED_CHROMA_SAMPLES);
+        (midpoint || cosited).then_some(Self {
+            encoding,
+            linear: features
+                .contains(vk::FormatFeatureFlags2::SAMPLED_IMAGE_YCBCR_CONVERSION_LINEAR_FILTER),
+            midpoint,
+        })
+    }
 }
 
 pub fn color_range() -> vk::ImageSubresourceRange {
@@ -56,15 +82,21 @@ fn views(
     image: vk::Image,
     format: Format,
     usage: vk::ImageUsageFlags,
+    conversion: Option<vk::SamplerYcbcrConversion>,
     what: &'static str,
 ) -> Result<Views, VulkanError> {
     let make = |components| {
-        let info = vk::ImageViewCreateInfo::default()
+        let mut converted = conversion
+            .map(|conversion| vk::SamplerYcbcrConversionInfo::default().conversion(conversion));
+        let mut info = vk::ImageViewCreateInfo::default()
             .image(image)
             .view_type(vk::ImageViewType::TYPE_2D)
             .format(format.vk)
             .components(components)
             .subresource_range(color_range());
+        if let Some(converted) = &mut converted {
+            info = info.push_next(converted);
+        }
         // SAFETY: the info is valid for the call.
         unsafe { device.create_image_view(&info, None) }.called(what)
     };
@@ -205,7 +237,7 @@ impl Image {
         // SAFETY: the range is of a type, size and alignment the image takes,
         // and no other image is bound to it.
         unsafe { raw.bind_image_memory(image, bound, offset) }.called("making an image")?;
-        made.views = views(raw, image, format, usage, "making an image")?;
+        made.views = views(raw, image, format, usage, None, "making an image")?;
         Ok(made)
     }
 }
@@ -324,6 +356,7 @@ pub struct Imported {
     pub usage: vk::ImageUsageFlags,
     pub(crate) files: Vec<OwnedFd>,
     pub(crate) released: Option<Arc<Released>>,
+    pub(crate) ycbcr: Option<Ycbcr>,
 }
 
 /// The modifiers of `format` the GPU tiles images in, with how many memory
@@ -462,7 +495,7 @@ fn check(
     device: &Device,
     dmabuf: &Dmabuf<'_>,
     usage: vk::ImageUsageFlags,
-) -> Result<(Format, bool), VulkanError> {
+) -> Result<(Format, bool, Option<Ycbcr>), VulkanError> {
     let format = format_of(dmabuf.fourcc).ok_or(VulkanError::Format(dmabuf.fourcc))?;
     let unimportable = || VulkanError::Unimportable(dmabuf.fourcc, dmabuf.modifier);
     let planes = dmabuf.planes;
@@ -497,7 +530,16 @@ fn check(
     {
         return Err(unimportable());
     }
-    Ok((format, disjoint))
+    let ycbcr = if format.yuv {
+        if !device.ycbcr {
+            return Err(unimportable());
+        }
+        let features = modifier.drm_format_modifier_tiling_features;
+        Some(Ycbcr::of(dmabuf.encoding, features).ok_or_else(unimportable)?)
+    } else {
+        None
+    };
+    Ok((format, disjoint, ycbcr))
 }
 
 impl Imported {
@@ -511,7 +553,19 @@ impl Imported {
         dmabuf: &Dmabuf<'_>,
         usage: vk::ImageUsageFlags,
     ) -> Result<Self, VulkanError> {
-        let (format, disjoint) = check(device, dmabuf, usage)?;
+        Self::converted(device, dmabuf, usage, &|_| {
+            Err(VulkanError::Format(dmabuf.fourcc))
+        })
+    }
+
+    pub(crate) fn converted(
+        device: &Arc<Device>,
+        dmabuf: &Dmabuf<'_>,
+        usage: vk::ImageUsageFlags,
+        conversions: &dyn Fn(Ycbcr) -> Result<vk::SamplerYcbcrConversion, VulkanError>,
+    ) -> Result<Self, VulkanError> {
+        let (format, disjoint, ycbcr) = check(device, dmabuf, usage)?;
+        let conversion = ycbcr.map(conversions).transpose()?;
         let planes = dmabuf.planes;
         let layouts: Vec<vk::SubresourceLayout> = planes
             .iter()
@@ -562,6 +616,7 @@ impl Imported {
             usage,
             files: Vec::new(),
             released: None,
+            ycbcr,
         };
         // From here a failure drops `imported`, which lets go of what was
         // made so far.
@@ -598,7 +653,7 @@ impl Imported {
             .collect();
         // SAFETY: each memory was imported for this image, or its plane.
         unsafe { raw.bind_image_memory2(&infos) }.called("taking in a dmabuf")?;
-        imported.views = views(raw, image, format, usage, "taking in a dmabuf")?;
+        imported.views = views(raw, image, format, usage, conversion, "taking in a dmabuf")?;
         Ok(imported)
     }
 
@@ -836,6 +891,7 @@ impl Drop for Imported {
                 usage: self.usage,
                 files: std::mem::take(&mut self.files),
                 released: None,
+                ycbcr: self.ycbcr,
             });
             return;
         }

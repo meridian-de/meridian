@@ -53,6 +53,8 @@ pub struct Device {
     /// Whether it takes in and draws into dmabufs: a GPU does, the
     /// software device does not.
     pub dmabufs: bool,
+    /// Whether it reads YUV images through a conversion.
+    pub ycbcr: bool,
     /// Nanoseconds a tick of the queue's timestamps lasts; none where it
     /// keeps no time.
     pub timestamp_period: Option<f32>,
@@ -208,7 +210,7 @@ impl Device {
             })
             .flatten();
         match Self::on(&instance, node) {
-            Ok((physical, device, graphics, prioritized, dmabufs)) => {
+            Ok((physical, device, graphics, prioritized, dmabufs, ycbcr)) => {
                 // SAFETY: the device comes from this instance.
                 let memory = unsafe { instance.get_physical_device_memory_properties(physical) };
                 let memory_fd = khr::external_memory_fd::Device::new(&instance, &device);
@@ -231,6 +233,7 @@ impl Device {
                     graphics,
                     prioritized,
                     dmabufs,
+                    ycbcr,
                     timestamp_period: (timed && period > 0.0).then_some(period),
                     memory,
                     memory_fd,
@@ -276,7 +279,7 @@ impl Device {
     fn on(
         instance: &ash::Instance,
         node: Option<u64>,
-    ) -> Result<(vk::PhysicalDevice, ash::Device, Queue, bool, bool), VulkanError> {
+    ) -> Result<(vk::PhysicalDevice, ash::Device, Queue, bool, bool, bool), VulkanError> {
         // SAFETY: the instance is alive.
         let physicals =
             unsafe { instance.enumerate_physical_devices() }.called("listing the GPUs")?;
@@ -316,6 +319,14 @@ impl Device {
         if priority {
             names.push(khr::global_priority::NAME.as_ptr());
         }
+        let ycbcr = {
+            let mut vulkan11 = vk::PhysicalDeviceVulkan11Features::default();
+            let mut features = vk::PhysicalDeviceFeatures2::default().push_next(&mut vulkan11);
+            // SAFETY: the physical device comes from this instance, and the
+            // chain lives through the call.
+            unsafe { instance.get_physical_device_features2(physical, &mut features) };
+            vulkan11.sampler_ycbcr_conversion == vk::TRUE
+        };
         let create = |high: bool| {
             let priorities = [1.0];
             let mut global = vk::DeviceQueueGlobalPriorityCreateInfoKHR::default()
@@ -327,12 +338,15 @@ impl Device {
                 queue = queue.push_next(&mut global);
             }
             let queues = [queue];
+            let mut vulkan11 =
+                vk::PhysicalDeviceVulkan11Features::default().sampler_ycbcr_conversion(ycbcr);
             let mut vulkan12 =
                 vk::PhysicalDeviceVulkan12Features::default().timeline_semaphore(true);
             let mut vulkan13 = vk::PhysicalDeviceVulkan13Features::default()
                 .synchronization2(true)
                 .dynamic_rendering(true);
             let mut features = vk::PhysicalDeviceFeatures2::default()
+                .push_next(&mut vulkan11)
                 .push_next(&mut vulkan12)
                 .push_next(&mut vulkan13);
             let info = vk::DeviceCreateInfo::default()
@@ -357,7 +371,7 @@ impl Device {
         // SAFETY: the queue was asked for above.
         let queue = unsafe { device.get_device_queue(family, 0) };
         let queue = Queue { family, queue };
-        Ok((physical, device, queue, prioritized, dmabufs))
+        Ok((physical, device, queue, prioritized, dmabufs, ycbcr))
     }
 
     fn gpu(

@@ -14,12 +14,12 @@ use std::{
 use ash::{khr, vk};
 
 use crate::{
-    Access, Called, Commands, Device, Dmabuf, FOURCCS, Format, Host, Image, Imported, Mapped, Pass,
-    Pixels, Row, Semaphore, Shader, Timeline, Views, VulkanError, color_range, export_sync_file,
-    format_of,
+    Access, Called, Commands, Device, Dmabuf, Encoding, FOURCCS, Format, Host, Image, Imported,
+    Mapped, Pass, Pixels, Row, Semaphore, Shader, Timeline, Views, VulkanError, color_range,
+    export_sync_file, format_of,
     heap::Heap,
     held::{Counted, Held, Holding},
-    image::{Released, Spares, features_for, makes},
+    image::{Released, Spares, Ycbcr, features_for, makes},
     import_sync_file, importable, modifiers,
     pipeline::{Pipelines, Standard},
 };
@@ -172,6 +172,13 @@ impl Texture {
         match &self.0.storage {
             Storage::Own(image) => image.views,
             Storage::Shared { image, .. } => image.views,
+        }
+    }
+
+    pub(crate) fn ycbcr(&self) -> Option<Ycbcr> {
+        match &self.0.storage {
+            Storage::Own(_) => None,
+            Storage::Shared { image } => image.ycbcr,
         }
     }
 
@@ -720,9 +727,13 @@ impl Renderer {
             let Some(format) = format_of(fourcc) else {
                 continue;
             };
+            if format.yuv && !self.device.ycbcr {
+                continue;
+            }
             for modifier in modifiers(&self.device, format.vk) {
                 let features = modifier.drm_format_modifier_tiling_features;
                 if features.contains(features_for(usage))
+                    && (!format.yuv || Ycbcr::of(Encoding::default(), features).is_some())
                     && importable(
                         &self.device,
                         format.vk,
@@ -815,12 +826,20 @@ impl Renderer {
         } else {
             wanted.map(|usage| usage | vk::ImageUsageFlags::SAMPLED)
         };
-        let mut made = Imported::new(&self.device, dmabuf, usages[0]);
+        let conversions = |ycbcr| self.pipelines.conversion(ycbcr);
+        // Copying out of YUV into anything else is no copy Vulkan does: it
+        // is only ever drawn from.
+        let usages = if format_of(dmabuf.fourcc).is_some_and(|format| format.yuv) {
+            &[vk::ImageUsageFlags::SAMPLED][..]
+        } else {
+            &usages[..]
+        };
+        let mut made = Imported::converted(&self.device, dmabuf, usages[0], &conversions);
         for &usage in &usages[1..] {
             if made.is_ok() {
                 break;
             }
-            made = Imported::new(&self.device, dmabuf, usage);
+            made = Imported::converted(&self.device, dmabuf, usage, &conversions);
         }
         let mut image = made?;
         image.released = Some(Arc::clone(&self.released));
@@ -937,7 +956,9 @@ impl Renderer {
         FOURCCS
             .into_iter()
             .filter(|&fourcc| {
-                format_of(fourcc).is_some_and(|format| makes(&self.device, format.vk, MEMORY_USAGE))
+                format_of(fourcc).is_some_and(|format| {
+                    !format.yuv && makes(&self.device, format.vk, MEMORY_USAGE)
+                })
             })
             .collect()
     }

@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use meridian_vulkan::{self as vulkan, Region, Renderer, Texture, VulkanError};
+use meridian_vulkan::{self as vulkan, Encoding, Region, Renderer, Texture, VulkanError};
 use tracing::warn;
 use wayland_server::{
     Resource,
@@ -28,6 +28,7 @@ use super::{Content, Draw, Element, History, Id, Sampled};
 use crate::render::canvas::{Painting, Spot};
 use crate::{
     alpha_modifier::multiplier_of,
+    color::representation::{self, encoding_of},
     compositor::{
         BufferAssignment, Damage, RectangleKind, Role, SurfaceAttributes, SurfaceData,
         TraversalAction, is_sync_subsurface, with_states, with_surface_tree_downward,
@@ -43,9 +44,11 @@ use crate::{
     viewporter::{self, viewport_of},
 };
 
-/// Buffers on the GPU a surface keeps taken in, for a client cycling
-/// through a few.
-const KEPT_IMPORTS: usize = 4;
+/// Buffers on the GPU a surface keeps taken in, for a client cycling through
+/// a few: a video decoder goes through as many as it holds references, and
+/// taking one in again each time it comes round would be work for the GPU on
+/// every frame.
+const KEPT_IMPORTS: usize = 12;
 /// The most pieces a surface's opaque area is kept in; the rest of its
 /// region is drawn as translucent. Every piece is cut out of each frame's
 /// damage, and a region may hold any number of rectangles, but it is only
@@ -131,7 +134,8 @@ struct State {
     memory: Option<(Texture, u64)>,
     ahead: Option<Arc<shm::Ahead>>,
     drawn: Option<Instant>,
-    imported: Vec<(WeakDmabuf, Texture)>,
+    imported: Vec<(WeakDmabuf, Encoding, Texture)>,
+    encoding: Encoding,
 }
 
 impl State {
@@ -151,6 +155,7 @@ impl State {
             ahead: None,
             drawn: None,
             imported: Vec::new(),
+            encoding: Encoding::default(),
         }
     }
 
@@ -182,6 +187,16 @@ impl State {
         self.opaque = opaque_of(true, attributes, view.dst);
     }
 
+    fn yuv(&self) -> Option<bool> {
+        match &self.kind {
+            Some(Kind::Gpu(dmabuf)) => {
+                Some(vulkan::format_of(dmabuf.format().fourcc).is_some_and(|format| format.yuv))
+            }
+            Some(Kind::Memory | Kind::Pixel(_)) => Some(false),
+            Some(Kind::Canvas) | None => None,
+        }
+    }
+
     fn surface_size(&self) -> Size<i32, Logical> {
         self.size.to_logical(self.scale, self.transform)
     }
@@ -203,6 +218,7 @@ impl State {
                 self.alpha = alpha;
                 self.scale = attributes.buffer_scale.max(1);
                 self.transform = attributes.buffer_transform;
+                self.encoding = encoding_of(states);
                 self.attached = Some(Rc::new(Attached {
                     buffer,
                     release: RefCell::new(release),
@@ -280,15 +296,20 @@ impl State {
             }
             Some(Kind::Gpu(dmabuf)) => {
                 let weak = dmabuf.weak();
-                if let Some((_, texture)) = self.imported.iter().find(|(kept, _)| *kept == weak) {
+                if let Some((_, _, texture)) = self
+                    .imported
+                    .iter()
+                    .find(|(kept, encoding, _)| *kept == weak && *encoding == self.encoding)
+                {
                     return Ok(Some(texture.clone()));
                 }
-                let texture = crate::renderer::import_dmabuf(renderer, dmabuf, false)?;
-                self.imported.retain(|(kept, _)| !kept.is_gone());
+                let texture =
+                    crate::renderer::import_encoded(renderer, dmabuf, false, self.encoding)?;
+                self.imported.retain(|(kept, _, _)| !kept.is_gone());
                 if self.imported.len() >= KEPT_IMPORTS {
                     self.imported.remove(0);
                 }
-                self.imported.push((weak, texture.clone()));
+                self.imported.push((weak, self.encoding, texture.clone()));
                 Ok(Some(texture))
             }
             Some(Kind::Pixel(_) | Kind::Canvas) | None => Ok(None),
@@ -441,6 +462,8 @@ pub fn committed(surface: &WlSurface, client_scale: f64, animations: crate::sett
             }
             let buffer = state.kind.is_some().then(|| state.surface_size());
             viewporter::check(states, buffer);
+            let yuv = state.yuv();
+            representation::check(states, yuv);
         },
         |_, _, ()| true,
     );
@@ -618,6 +641,8 @@ pub struct Held {
     /// The client's dmabuf backing the element, eligible for direct plane
     /// scanout without GPU compositing.
     pub dmabuf: Dmabuf,
+    /// How it holds its colors, if it is YUV.
+    pub encoding: Encoding,
 }
 
 impl Held {
@@ -630,6 +655,7 @@ impl Held {
                 release: RefCell::new(None),
             }),
             dmabuf,
+            encoding: Encoding::default(),
         }
     }
 }
@@ -821,6 +847,7 @@ fn element_of(
         element.held = Some(Held {
             keep: Rc::clone(attached),
             dmabuf: dmabuf.clone(),
+            encoding: state.encoding,
         });
     }
     Ok(Some(element))

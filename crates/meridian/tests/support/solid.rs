@@ -28,6 +28,9 @@ use wayland_protocols::wp::color_management::v1::client::{
     wp_color_management_surface_v1, wp_color_manager_v1, wp_image_description_creator_params_v1,
     wp_image_description_v1,
 };
+use wayland_protocols::wp::color_representation::v1::client::{
+    wp_color_representation_manager_v1, wp_color_representation_surface_v1,
+};
 use wayland_protocols::wp::content_type::v1::client::{
     wp_content_type_manager_v1, wp_content_type_v1,
 };
@@ -237,6 +240,13 @@ pub struct Solid {
     pub tint: Option<u32>,
     /// Drawn into buffers on the GPU, handed over as dmabufs.
     pub dmabuf: bool,
+    /// Those buffers in NV12, all of one luma and chroma.
+    pub nv12: Option<[u8; 3]>,
+    /// What it says of the colors of its buffers.
+    pub said: Option<(
+        wp_color_representation_surface_v1::Coefficients,
+        wp_color_representation_surface_v1::Range,
+    )>,
     /// Its dmabufs handed over with points of a timeline of its own, which
     /// it tells the test of.
     pub explicit_sync: bool,
@@ -402,6 +412,8 @@ impl Solid {
             icon_memory_reused: false,
             tint: None,
             dmabuf: false,
+            nv12: None,
+            said: None,
             explicit_sync: false,
             single_pixel: false,
             presentation: false,
@@ -500,6 +512,23 @@ impl Solid {
 
     pub fn dmabuf(mut self) -> Self {
         self.dmabuf = true;
+        self
+    }
+
+    /// In buffers on the GPU of NV12: the same `y`, `u` and `v` everywhere.
+    pub fn nv12(mut self, yuv: [u8; 3]) -> Self {
+        self.dmabuf = true;
+        self.nv12 = Some(yuv);
+        self
+    }
+
+    /// Saying its buffers' colors are held in `coefficients` and `range`.
+    pub fn said(
+        mut self,
+        coefficients: wp_color_representation_surface_v1::Coefficients,
+        range: wp_color_representation_surface_v1::Range,
+    ) -> Self {
+        self.said = Some((coefficients, range));
         self
     }
 
@@ -800,6 +829,7 @@ struct Window {
     role: Role,
     objects: Vec<BufferObject<()>>,
     viewport: Option<wp_viewport::WpViewport>,
+    representation: Option<wp_color_representation_surface_v1::WpColorRepresentationSurfaceV1>,
     color: u32,
     /// Asked for until configured otherwise.
     size: (i32, i32),
@@ -854,6 +884,7 @@ struct Client {
     icon_memory: Option<File>,
     awaiting_frame: Vec<usize>,
     dmabufs: Option<(zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, GbmDevice<File>)>,
+    representation: Option<wp_color_representation_manager_v1::WpColorRepresentationManagerV1>,
     explicit: Option<Explicit>,
     single_pixel: Option<(
         wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1,
@@ -918,6 +949,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         icon_memory: None,
         awaiting_frame: Vec::new(),
         dmabufs: None,
+        representation: None,
         explicit: None,
         single_pixel: None,
         presentation: None,
@@ -988,6 +1020,13 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
             .bind(&handle, 3..=5, ())
             .expect("zwp_linux_dmabuf_v1");
         client.dmabufs = Some((manager, render_node()));
+    }
+    if client.options.said.is_some() {
+        client.representation = Some(
+            globals
+                .bind(&handle, 1..=1, ())
+                .expect("wp_color_representation_manager_v1"),
+        );
     }
     if client.options.explicit_sync {
         client.explicit = Some(Explicit::new(&client, &globals, &handle));
@@ -1135,6 +1174,7 @@ impl Client {
             surface,
             objects: Vec::new(),
             viewport: None,
+            representation: None,
             role: Role::Toplevel {
                 xdg,
                 toplevel,
@@ -1230,6 +1270,7 @@ impl Client {
             surface,
             objects: Vec::new(),
             viewport: None,
+            representation: None,
             role: Role::Layer(layer),
             color: self.options.color,
             size: self.options.size,
@@ -1301,6 +1342,7 @@ impl Client {
             surface,
             objects: Vec::new(),
             viewport: None,
+            representation: None,
             role: Role::Popup { xdg, popup },
             color: 0xF0_F0F0,
             size: (120, 80),
@@ -1443,8 +1485,19 @@ impl Client {
             viewport.set_destination(width, height);
             return buffer;
         }
+        if let (Some(manager), Some((coefficients, range))) =
+            (&self.representation, self.options.said)
+        {
+            let object = window
+                .representation
+                .get_or_insert_with(|| manager.get_surface(&window.surface, handle, ()));
+            object.set_coefficients_and_range(coefficients, range);
+        }
         if let Some((manager, device)) = &self.dmabufs {
-            let (buffer, object) = dmabuf(manager, device, (width, height), pixels, handle);
+            let (buffer, object) = match self.options.nv12 {
+                Some(yuv) => nv12(manager, device, (width, height), yuv, handle),
+                None => dmabuf(manager, device, (width, height), pixels, handle),
+            };
             window.objects.push(object);
             return buffer;
         }
@@ -1761,6 +1814,68 @@ where
         width,
         height,
         GbmFormat::Argb8888 as u32,
+        zwp_linux_buffer_params_v1::Flags::empty(),
+        handle,
+        (),
+    );
+    params.destroy();
+    (buffer, object)
+}
+
+/// A linear NV12 buffer on the GPU of one `[y, u, v]`, its chroma in the same
+/// file after its luma, as a video decoder lays one out.
+pub fn nv12<D>(
+    manager: &zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+    device: &GbmDevice<File>,
+    (width, height): (i32, i32),
+    [luma, cb, cr]: [u8; 3],
+    handle: &QueueHandle<D>,
+) -> (wl_buffer::WlBuffer, BufferObject<()>)
+where
+    D: Dispatch<zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1, ()>
+        + Dispatch<wl_buffer::WlBuffer, ()>
+        + 'static,
+{
+    let (columns, lines) = (width.unsigned_abs(), height.unsigned_abs());
+    // Whole pages of rows between the planes, whatever the GPU's rows are.
+    let rows = lines + lines / 2 + 4096 / columns.max(1) + 2;
+    let mut object = device
+        .create_buffer_object_with_modifiers2::<()>(
+            columns,
+            rows,
+            GbmFormat::R8,
+            [Modifier::Linear].into_iter(),
+            BufferObjectFlags::RENDERING,
+        )
+        .expect("a buffer on the GPU");
+    let stride = object.stride_for_plane(0) as usize;
+    let chroma_at = (stride * lines as usize).next_multiple_of(4096);
+    object
+        .map_mut(0, 0, columns, rows, |mapped| {
+            let stride = mapped.stride() as usize;
+            let bytes = mapped.buffer_mut();
+            for row in bytes[..stride * lines as usize].chunks_mut(stride) {
+                row[..columns as usize].fill(luma);
+            }
+            for row in bytes[chroma_at..]
+                .chunks_mut(stride)
+                .take(lines as usize / 2)
+            {
+                for pair in row[..columns as usize & !1].chunks_exact_mut(2) {
+                    pair.copy_from_slice(&[cb, cr]);
+                }
+            }
+        })
+        .expect("the buffer mapped");
+    let fd = object.fd_for_plane(0).expect("the buffer's dmabuf");
+    let params = manager.create_params(handle, ());
+    for (plane, offset) in [(0, 0), (1, chroma_at as u32)] {
+        params.add(fd.as_fd(), plane, offset, stride as u32, 0, 0);
+    }
+    let buffer = params.create_immed(
+        width,
+        height,
+        GbmFormat::Nv12 as u32,
         zwp_linux_buffer_params_v1::Flags::empty(),
         handle,
         (),
@@ -2790,6 +2905,8 @@ ignore_events!(
     xdg_toplevel_icon_v1::XdgToplevelIconV1,
     zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
     zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1,
+    wp_color_representation_manager_v1::WpColorRepresentationManagerV1,
+    wp_color_representation_surface_v1::WpColorRepresentationSurfaceV1,
     wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1,
     wp_viewporter::WpViewporter,
     wp_viewport::WpViewport,

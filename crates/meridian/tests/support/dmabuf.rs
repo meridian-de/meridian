@@ -23,6 +23,10 @@ use wayland_client::{
         wl_buffer::WlBuffer, wl_compositor::WlCompositor, wl_registry, wl_surface::WlSurface,
     },
 };
+use wayland_protocols::wp::color_representation::v1::client::{
+    wp_color_representation_manager_v1::WpColorRepresentationManagerV1,
+    wp_color_representation_surface_v1::{Coefficients, Range, WpColorRepresentationSurfaceV1},
+};
 use wayland_protocols::wp::linux_dmabuf::zv1::client::{
     zwp_linux_buffer_params_v1::{self, Flags, ZwpLinuxBufferParamsV1},
     zwp_linux_dmabuf_feedback_v1::{self, ZwpLinuxDmabufFeedbackV1},
@@ -186,6 +190,42 @@ pub fn ask(stream: UnixStream, version: u32, asked: Asked, immediately: bool) ->
             Ok(_) if asking.created || immediately => return Outcome::Created,
             Ok(_) => {}
         }
+    }
+}
+
+/// Says a surface's RGB buffer holds YUV coefficients, on a connection of its
+/// own, and commits it: the error it is ended with, if it is.
+pub fn yuv_said_of_rgb(stream: UnixStream) -> Option<ProtocolError> {
+    let connection = Connection::from_socket(stream).expect("a connection");
+    let (globals, mut queue) = registry_queue_init::<Asking>(&connection).expect("the globals");
+    let handle = queue.handle();
+    let manager: ZwpLinuxDmabufV1 = globals
+        .bind(&handle, 3..=5, ())
+        .expect("zwp_linux_dmabuf_v1");
+    let compositor: WlCompositor = globals.bind(&handle, 1..=6, ()).expect("wl_compositor");
+    let representation: WpColorRepresentationManagerV1 = globals
+        .bind(&handle, 1..=1, ())
+        .expect("wp_color_representation_manager_v1");
+    let device = render_node_file();
+    let (object, fd) = linear(
+        &GbmDevice::new(device.try_clone().expect("the render node"))
+            .expect("GBM on the render node"),
+    );
+    let params = manager.create_params(&handle, ());
+    params.add(fd.as_fd(), 0, 0, object.stride_for_plane(0), 0, 0);
+    let side = SIDE.cast_signed();
+    let buffer = params.create_immed(side, side, ARGB8888, Flags::empty(), &handle, ());
+    let surface = compositor.create_surface(&handle, ());
+    representation
+        .get_surface(&surface, &handle, ())
+        .set_coefficients_and_range(Coefficients::Bt709, Range::Limited);
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    let mut asking = Asking::default();
+    match queue.roundtrip(&mut asking) {
+        Err(DispatchError::Backend(WaylandError::Protocol(error))) => Some(error),
+        Err(error) => panic!("the connection broke: {error}"),
+        Ok(_) => None,
     }
 }
 
@@ -369,4 +409,10 @@ impl Dispatch<ZwpLinuxDmabufV1, ()> for Asking {
     }
 }
 
-ignore_events!(WlBuffer, WlCompositor, WlSurface);
+ignore_events!(
+    WlBuffer,
+    WlCompositor,
+    WlSurface,
+    WpColorRepresentationManagerV1,
+    WpColorRepresentationSurfaceV1
+);

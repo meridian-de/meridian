@@ -61,6 +61,7 @@ fn import(gpu: &Gpu, bo: &BufferObject<()>, usage: vk::ImageUsageFlags) -> Impor
         fourcc: GbmFormat::Argb8888 as u32,
         modifier: u64::from(bo.modifier()),
         planes: &planes,
+        encoding: meridian_vulkan::Encoding::default(),
     };
     Imported::new(&gpu.vulkan, &dmabuf, usage).expect("the dmabuf is taken in")
 }

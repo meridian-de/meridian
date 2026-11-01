@@ -60,6 +60,19 @@ pub fn import_dmabuf(
     dmabuf: &Dmabuf,
     target: bool,
 ) -> Result<Texture, VulkanError> {
+    import_encoded(renderer, dmabuf, target, vulkan::Encoding::default())
+}
+
+/// As [`import_dmabuf`], for a buffer that says how its colors are held.
+///
+/// # Errors
+/// When the GPU does not take the buffer.
+pub fn import_encoded(
+    renderer: &mut Renderer,
+    dmabuf: &Dmabuf,
+    target: bool,
+    encoding: vulkan::Encoding,
+) -> Result<Texture, VulkanError> {
     let planes: Vec<vulkan::Plane<'_>> = dmabuf
         .planes()
         .iter()
@@ -78,6 +91,7 @@ pub fn import_dmabuf(
             fourcc: format.fourcc,
             modifier: format.modifier,
             planes: &planes,
+            encoding,
         },
         dmabuf.y_inverted(),
         target,

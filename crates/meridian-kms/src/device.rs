@@ -42,6 +42,9 @@ pub struct Caps {
     pub monotonic: bool,
     /// The size of the buffers cursor planes show.
     pub cursor: (u32, u32),
+    /// Its planes read YUV as BT.601 in limited range, with no property to
+    /// ask for anything else: msm's display engine.
+    pub fixed_bt601: bool,
 }
 
 #[derive(Clone)]
@@ -92,6 +95,9 @@ impl Device {
                 length(DriverCapability::CursorWidth),
                 length(DriverCapability::CursorHeight),
             ),
+            fixed_bt601: card
+                .get_driver()
+                .is_ok_and(|driver| driver.name().to_str() == Some("msm")),
         };
         let card = Arc::new(card);
         let gbm = gbm::Device::new(Arc::clone(&card))

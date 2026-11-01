@@ -638,6 +638,7 @@ fn import(renderer: &mut Renderer, bo: &BufferObject<()>, target: bool) -> Textu
         fourcc: ARGB,
         modifier: u64::from(bo.modifier()),
         planes: &planes,
+        encoding: meridian_vulkan::Encoding::default(),
     };
     renderer
         .import_dmabuf(&dmabuf, false, target)

@@ -21,7 +21,7 @@ use std::{
 use ash::vk;
 use tracing::{debug, warn};
 
-use crate::{Called, Device, Shader, VulkanError};
+use crate::{Called, Device, Matrix, Shader, VulkanError, image::Ycbcr};
 
 const QUAD_SPIRV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/quad.vert.spv"));
 const TEXTURE_SPIRV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/texture.frag.spv"));
@@ -95,12 +95,11 @@ impl Fragment {
     }
 }
 
-type Key = (Fragment, vk::Format, bool);
+type Key = (Fragment, vk::Format, bool, Option<Ycbcr>);
 
 #[derive(Clone)]
 struct Maker {
     device: Arc<Device>,
-    layout: vk::PipelineLayout,
     cache: vk::PipelineCache,
     vertex: vk::ShaderModule,
 }
@@ -111,6 +110,7 @@ impl Maker {
         fragment: vk::ShaderModule,
         format: vk::Format,
         blend: bool,
+        layout: vk::PipelineLayout,
     ) -> Result<vk::Pipeline, VulkanError> {
         let stages = [
             vk::PipelineShaderStageCreateInfo::default()
@@ -170,7 +170,7 @@ impl Maker {
             .multisample_state(&multisample)
             .color_blend_state(&color_blend)
             .dynamic_state(&dynamic)
-            .layout(self.layout)
+            .layout(layout)
             .push_next(&mut rendering);
         // SAFETY: every struct the info points to lives through the call.
         unsafe {
@@ -213,7 +213,7 @@ struct Ahead {
 }
 
 impl Ahead {
-    fn start(maker: Maker, made: Arc<Made>) -> Self {
+    fn start(maker: Maker, layout: vk::PipelineLayout, made: Arc<Made>) -> Self {
         let (orders, taken) = mpsc::channel::<Vec<(Key, vk::ShaderModule)>>();
         let thread = std::thread::Builder::new()
             .name("pipelines".to_owned())
@@ -222,8 +222,8 @@ impl Ahead {
                     if made.get(&key).is_some() {
                         continue;
                     }
-                    let (_, format, blend) = key;
-                    match maker.make(fragment, format, blend) {
+                    let (_, format, blend, _) = key;
+                    match maker.make(fragment, format, blend, layout) {
                         Ok(pipeline) => {
                             made.keep(&maker.device, key, pipeline);
                         }
@@ -255,10 +255,40 @@ impl Ahead {
     }
 }
 
+struct Conversion {
+    conversion: vk::SamplerYcbcrConversion,
+    sampler: vk::Sampler,
+    set_layout: vk::DescriptorSetLayout,
+    layout: vk::PipelineLayout,
+}
+
+impl Conversion {
+    /// # Safety
+    /// The GPU is done with what was drawn through it, and every image
+    /// viewed through it is gone.
+    unsafe fn destroy(&self, device: &Device) {
+        let raw = &device.device;
+        // SAFETY: as the caller promises; null handles are ignored.
+        unsafe {
+            raw.destroy_pipeline_layout(self.layout, None);
+            raw.destroy_descriptor_set_layout(self.set_layout, None);
+            raw.destroy_sampler(self.sampler, None);
+            raw.destroy_sampler_ycbcr_conversion(self.conversion, None);
+        }
+    }
+}
+
+fn push_constants() -> vk::PushConstantRange {
+    vk::PushConstantRange::default()
+        .stage_flags(vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT)
+        .size(size_of::<Standard>() as u32)
+}
+
 pub struct Pipelines {
     maker: Maker,
     pub set_layout: vk::DescriptorSetLayout,
     pub layout: vk::PipelineLayout,
+    conversions: RefCell<HashMap<Ycbcr, Conversion>>,
     modules: RefCell<HashMap<Fragment, vk::ShaderModule>>,
     made: Arc<Made>,
     formats: RefCell<Vec<vk::Format>>,
@@ -301,12 +331,12 @@ impl Pipelines {
         let mut pipelines = Self {
             maker: Maker {
                 device: Arc::clone(device),
-                layout: vk::PipelineLayout::null(),
                 cache: vk::PipelineCache::null(),
                 vertex: vk::ShaderModule::null(),
             },
             set_layout: vk::DescriptorSetLayout::null(),
             layout: vk::PipelineLayout::null(),
+            conversions: RefCell::default(),
             modules: RefCell::default(),
             made: Arc::default(),
             formats: RefCell::default(),
@@ -320,9 +350,7 @@ impl Pipelines {
         // SAFETY: the info is valid for the call.
         pipelines.set_layout = unsafe { raw.create_descriptor_set_layout(&info, None) }
             .called("making the descriptor layout")?;
-        let ranges = [vk::PushConstantRange::default()
-            .stage_flags(vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT)
-            .size(size_of::<Standard>() as u32)];
+        let ranges = [push_constants()];
         let layouts = [pipelines.set_layout];
         let info = vk::PipelineLayoutCreateInfo::default()
             .set_layouts(&layouts)
@@ -330,13 +358,16 @@ impl Pipelines {
         // SAFETY: the info is valid for the call.
         pipelines.layout = unsafe { raw.create_pipeline_layout(&info, None) }
             .called("making the pipeline layout")?;
-        pipelines.maker.layout = pipelines.layout;
         // SAFETY: the info is valid for the call.
         pipelines.maker.cache =
             unsafe { raw.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(), None) }
                 .called("making the pipeline cache")?;
         pipelines.maker.vertex = module(device, QUAD_SPIRV, "making the vertex shader")?;
-        pipelines.ahead = Ahead::start(pipelines.maker.clone(), Arc::clone(&pipelines.made));
+        pipelines.ahead = Ahead::start(
+            pipelines.maker.clone(),
+            pipelines.layout,
+            Arc::clone(&pipelines.made),
+        );
         Ok(pipelines)
     }
 
@@ -356,7 +387,7 @@ impl Pipelines {
         self.ahead.order(
             formats
                 .iter()
-                .flat_map(|&format| [false, true].map(|blend| ((key, format, blend), made)))
+                .flat_map(|&format| [false, true].map(|blend| ((key, format, blend, None), made)))
                 .collect(),
         );
         Ok(())
@@ -376,8 +407,124 @@ impl Pipelines {
         Ok(made)
     }
 
-    /// The pipeline drawing `fragment` into images of `format`, blending
-    /// over what is there or not.
+    /// The conversion YUV images read as `ycbcr` are viewed through, made
+    /// the first time one is.
+    ///
+    /// # Errors
+    /// When the GPU cannot make it.
+    pub(crate) fn conversion(
+        &self,
+        ycbcr: Ycbcr,
+    ) -> Result<vk::SamplerYcbcrConversion, VulkanError> {
+        if let Some(made) = self.conversions.borrow().get(&ycbcr) {
+            return Ok(made.conversion);
+        }
+        let made = self.make_conversion(ycbcr)?;
+        let conversion = made.conversion;
+        self.conversions.borrow_mut().insert(ycbcr, made);
+        Ok(conversion)
+    }
+
+    fn make_conversion(&self, ycbcr: Ycbcr) -> Result<Conversion, VulkanError> {
+        let raw = &self.maker.device.device;
+        let filter = if ycbcr.linear {
+            vk::Filter::LINEAR
+        } else {
+            vk::Filter::NEAREST
+        };
+        let offset = if ycbcr.midpoint {
+            vk::ChromaLocation::MIDPOINT
+        } else {
+            vk::ChromaLocation::COSITED_EVEN
+        };
+        let info = vk::SamplerYcbcrConversionCreateInfo::default()
+            .format(vk::Format::G8_B8R8_2PLANE_420_UNORM)
+            .ycbcr_model(match ycbcr.encoding.matrix {
+                Matrix::Bt601 => vk::SamplerYcbcrModelConversion::YCBCR_601,
+                Matrix::Bt709 => vk::SamplerYcbcrModelConversion::YCBCR_709,
+                Matrix::Bt2020 => vk::SamplerYcbcrModelConversion::YCBCR_2020,
+            })
+            .ycbcr_range(if ycbcr.encoding.full_range {
+                vk::SamplerYcbcrRange::ITU_FULL
+            } else {
+                vk::SamplerYcbcrRange::ITU_NARROW
+            })
+            .x_chroma_offset(offset)
+            .y_chroma_offset(offset)
+            .chroma_filter(filter);
+        let mut made = Conversion {
+            // SAFETY: the info is valid for the call.
+            conversion: unsafe { raw.create_sampler_ycbcr_conversion(&info, None) }
+                .called("making a YUV conversion")?,
+            sampler: vk::Sampler::null(),
+            set_layout: vk::DescriptorSetLayout::null(),
+            layout: vk::PipelineLayout::null(),
+        };
+        let device = Arc::clone(&self.maker.device);
+        let destroy = |made: &Conversion| {
+            // SAFETY: made just now, nothing has used them; null handles are
+            // ignored.
+            unsafe { made.destroy(&device) };
+        };
+        let mut converted = vk::SamplerYcbcrConversionInfo::default().conversion(made.conversion);
+        let info = vk::SamplerCreateInfo::default()
+            .min_filter(filter)
+            .mag_filter(filter)
+            .mipmap_mode(vk::SamplerMipmapMode::NEAREST)
+            .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+            .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+            .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+            .push_next(&mut converted);
+        // SAFETY: the info and its chain live through the call.
+        made.sampler = unsafe { raw.create_sampler(&info, None) }
+            .called("making a YUV sampler")
+            .inspect_err(|_| destroy(&made))?;
+        let samplers = [made.sampler];
+        let bindings = [
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(TEXTURE)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT)
+                .immutable_samplers(&samplers),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(PARAMS)
+                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+        ];
+        let info = vk::DescriptorSetLayoutCreateInfo::default()
+            .flags(vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR)
+            .bindings(&bindings);
+        // SAFETY: the info is valid for the call.
+        made.set_layout = unsafe { raw.create_descriptor_set_layout(&info, None) }
+            .called("making a YUV descriptor layout")
+            .inspect_err(|_| destroy(&made))?;
+        let ranges = [push_constants()];
+        let layouts = [made.set_layout];
+        let info = vk::PipelineLayoutCreateInfo::default()
+            .set_layouts(&layouts)
+            .push_constant_ranges(&ranges);
+        // SAFETY: the info is valid for the call.
+        made.layout = unsafe { raw.create_pipeline_layout(&info, None) }
+            .called("making a YUV pipeline layout")
+            .inspect_err(|_| destroy(&made))?;
+        Ok(made)
+    }
+
+    pub(crate) fn layout_of(&self, ycbcr: Option<Ycbcr>) -> vk::PipelineLayout {
+        ycbcr
+            .and_then(|ycbcr| {
+                self.conversions
+                    .borrow()
+                    .get(&ycbcr)
+                    .map(|made| made.layout)
+            })
+            .unwrap_or(self.layout)
+    }
+
+    /// The pipeline drawing `fragment` into images of `format`, from one
+    /// read as `ycbcr` if it is YUV, blending over what is there or not.
     ///
     /// # Errors
     /// When the shader is not registered, or the GPU cannot make the
@@ -387,18 +534,25 @@ impl Pipelines {
         fragment: Fragment,
         format: vk::Format,
         blend: bool,
+        ycbcr: Option<Ycbcr>,
     ) -> Result<vk::Pipeline, VulkanError> {
-        let key = (fragment, format, blend);
+        let key = (fragment, format, blend, ycbcr);
         if let Some(pipeline) = self.made.get(&key) {
             return Ok(pipeline);
         }
         self.make_ahead(format)?;
         let started = Instant::now();
-        let pipeline = self.maker.make(self.fragment(fragment)?, format, blend)?;
+        let pipeline = self.maker.make(
+            self.fragment(fragment)?,
+            format,
+            blend,
+            self.layout_of(ycbcr),
+        )?;
         debug!(
             ?fragment,
             ?format,
             blend,
+            ?ycbcr,
             took = ?started.elapsed(),
             "a pipeline made while drawing"
         );
@@ -417,7 +571,7 @@ impl Pipelines {
             modules
                 .iter()
                 .flat_map(|(&fragment, &module)| {
-                    [false, true].map(|blend| ((fragment, format, blend), module))
+                    [false, true].map(|blend| ((fragment, format, blend, None), module))
                 })
                 .filter(|(key, _)| self.made.get(key).is_none())
                 .collect(),
@@ -448,6 +602,9 @@ impl Drop for Pipelines {
             }
             raw.destroy_shader_module(self.maker.vertex, None);
             raw.destroy_pipeline_cache(self.maker.cache, None);
+            for (_, conversion) in self.conversions.get_mut().drain() {
+                conversion.destroy(&self.maker.device);
+            }
             raw.destroy_pipeline_layout(self.layout, None);
             raw.destroy_descriptor_set_layout(self.set_layout, None);
         }

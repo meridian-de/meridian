@@ -25,7 +25,6 @@ const REMEMBERED_FRAMES: u32 = 600;
 pub(super) struct OnPlane {
     pub id: Id,
     pub framebuffer: Rc<Framebuffer>,
-    #[expect(dead_code, reason = "only kept")]
     pub held: Held,
     pub format: Format,
     pub src: [u64; 4],
@@ -111,6 +110,7 @@ impl Overlay {
         };
         request.set(plane, props, "FB_ID", raw(on.framebuffer.handle()))?;
         request.set(plane, props, "CRTC_ID", raw(crtc))?;
+        super::yuv::set_encoding(request, &self.plane, &on.held)?;
         let [x, y, width, height] = on.src;
         request.set(plane, props, "SRC_X", x)?;
         request.set(plane, props, "SRC_Y", y)?;

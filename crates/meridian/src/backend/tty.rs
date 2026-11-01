@@ -12,6 +12,7 @@ mod picture;
 mod screen;
 mod session;
 mod virtual_display;
+mod yuv;
 
 use std::{
     os::fd::{AsFd, OwnedFd},
@@ -992,7 +993,7 @@ impl Tty {
                 };
                 // A window covering the display is shown as it is where the
                 // card takes its buffer, and drawn where it does not.
-                let shown = match screen.covering(&elements) {
+                let shown = match screen.covering(&self.device, &elements) {
                     Some(element) => {
                         let tearing = shell.tearing(&screen.output);
                         screen.queue_direct(&self.device, element, tearing)

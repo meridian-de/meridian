@@ -83,6 +83,7 @@ fn every_buffer_of_a_swapchain_is_drawn_into_and_fenced() {
                     fourcc: XR24,
                     modifier: swapchain.format().modifier,
                     planes: &borrowed,
+                    encoding: vulkan::Encoding::default(),
                 },
                 false,
                 true,

@@ -32,6 +32,82 @@ fn a_window_drawn_on_the_gpu_shows() {
     assert_color(&session.screenshot(), middle, RED);
 }
 
+mod yuv {
+    use wayland_protocols::wp::color_representation::v1::client::wp_color_representation_surface_v1::{
+        Coefficients, Range,
+    };
+
+    use super::*;
+
+    /// Pure red in BT.601 and in BT.709, both limited to 16-235.
+    const RED_601: [u8; 3] = [81, 90, 240];
+    const RED_709: [u8; 3] = [63, 102, 240];
+
+    fn middle_of(session: &Session, window: &meridian::control::WindowInfo) -> [u8; 3] {
+        session.settle();
+        session
+            .screenshot()
+            .pixel(window.x + window.width / 2, window.y + window.height / 2)
+    }
+
+    #[test]
+    fn a_buffer_saying_nothing_is_taken_as_bt709() {
+        let session = Session::start();
+        let (_client, window) = session.open_window(Solid::new("video", 0).nv12(RED_709));
+        session.settle();
+        let middle = (window.x + window.width / 2, window.y + window.height / 2);
+        assert_color(&session.screenshot(), middle, RED);
+    }
+
+    #[test]
+    fn a_buffer_is_read_by_the_equations_it_says() {
+        let session = Session::start();
+        let (_client, window) = session.open_window(
+            Solid::new("video", 0)
+                .nv12(RED_601)
+                .said(Coefficients::Bt601, Range::Limited),
+        );
+        session.settle();
+        let middle = (window.x + window.width / 2, window.y + window.height / 2);
+        assert_color(&session.screenshot(), middle, RED);
+    }
+
+    #[test]
+    fn the_same_buffer_read_by_other_equations_is_another_colour() {
+        let session = Session::start();
+        let (_client, window) = session.open_window(
+            Solid::new("video", 0)
+                .nv12(RED_601)
+                .said(Coefficients::Bt709, Range::Limited),
+        );
+        let [_, green, _] = middle_of(&session, &window);
+        assert!(green > 16, "green is {green}: the equations were not used");
+    }
+
+    #[test]
+    fn full_range_stretches_to_the_ends() {
+        let session = Session::start();
+        // Luma 16 is black in limited range, and only near it in full.
+        let (_client, window) = session.open_window(
+            Solid::new("video", 0)
+                .nv12([235, 128, 128])
+                .said(Coefficients::Bt709, Range::Full),
+        );
+        let [_, green, _] = middle_of(&session, &window);
+        assert!(green.abs_diff(235) <= 3, "green is {green}, not 235");
+    }
+
+    #[test]
+    fn saying_yuv_of_a_buffer_holding_rgb_is_an_error() {
+        let session = Session::start();
+        let error = dmabuf::yuv_said_of_rgb(session.connect()).expect("the client ended");
+        assert_eq!(
+            (error.object_interface.as_str(), error.code),
+            ("wp_color_representation_surface_v1", 3)
+        );
+    }
+}
+
 fn surface(client: &Running) -> WlSurface {
     let Heard::Opened { surface, .. } = client
         .heard()

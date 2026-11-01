@@ -10,6 +10,7 @@ use ash::vk;
 
 use crate::{
     Ended, Params, Pass, Shader, VulkanError,
+    image::Ycbcr,
     pipeline::{Fragment, PARAMS, Standard, TEXTURE},
     renderer::{Fenced, Region, Renderer, Texture, Use, after, before, push_standard},
 };
@@ -368,6 +369,61 @@ impl Frame<'_> {
     }
 }
 
+/// Pushes what `draw` samples and reads, under the layout it is drawn with.
+///
+/// # Safety
+/// `buffer` is recording, and the arena holds the draw's uniforms at `base`.
+unsafe fn push_sets(
+    renderer: &Renderer,
+    buffer: vk::CommandBuffer,
+    draw: &Draw,
+    sampled: &[Texture],
+    (arena, base): (vk::Buffer, u64),
+    ycbcr: Option<Ycbcr>,
+) {
+    let images = draw.texture.map(|at| {
+        [vk::DescriptorImageInfo::default()
+            .sampler(draw.sampler)
+            .image_view(sampled[at].sampled_view())
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)]
+    });
+    let buffers = draw.params.map(|(offset, range)| {
+        [vk::DescriptorBufferInfo::default()
+            .buffer(arena)
+            .offset(base + offset as u64)
+            .range(range as u64)]
+    });
+    let mut writes = Vec::with_capacity(2);
+    if let Some(images) = &images {
+        writes.push(
+            vk::WriteDescriptorSet::default()
+                .dst_binding(TEXTURE)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(images),
+        );
+    }
+    if let Some(buffers) = &buffers {
+        writes.push(
+            vk::WriteDescriptorSet::default()
+                .dst_binding(PARAMS)
+                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                .buffer_info(buffers),
+        );
+    }
+    if !writes.is_empty() {
+        // SAFETY: as the caller promises; the writes live through the call.
+        unsafe {
+            renderer.push.cmd_push_descriptor_set(
+                buffer,
+                vk::PipelineBindPoint::GRAPHICS,
+                renderer.pipelines.layout_of(ycbcr),
+                0,
+                &writes,
+            );
+        }
+    }
+}
+
 fn record(
     renderer: &Renderer,
     buffer: vk::CommandBuffer,
@@ -431,49 +487,15 @@ fn record(
             raw.cmd_bind_vertex_buffers(buffer, 0, &[arena], &[base as u64]);
         }
         for draw in draws {
-            let pipeline = renderer.pipelines.get(draw.fragment, format, draw.blend)?;
+            let ycbcr = draw.texture.and_then(|at| sampled[at].ycbcr());
+            let pipeline = renderer
+                .pipelines
+                .get(draw.fragment, format, draw.blend, ycbcr)?;
             if pipeline != bound {
                 raw.cmd_bind_pipeline(buffer, vk::PipelineBindPoint::GRAPHICS, pipeline);
                 bound = pipeline;
             }
-            let images = draw.texture.map(|at| {
-                [vk::DescriptorImageInfo::default()
-                    .sampler(draw.sampler)
-                    .image_view(sampled[at].sampled_view())
-                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)]
-            });
-            let buffers = draw.params.map(|(offset, range)| {
-                [vk::DescriptorBufferInfo::default()
-                    .buffer(arena)
-                    .offset((base + offset) as u64)
-                    .range(range as u64)]
-            });
-            let mut writes = Vec::with_capacity(2);
-            if let Some(images) = &images {
-                writes.push(
-                    vk::WriteDescriptorSet::default()
-                        .dst_binding(TEXTURE)
-                        .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                        .image_info(images),
-                );
-            }
-            if let Some(buffers) = &buffers {
-                writes.push(
-                    vk::WriteDescriptorSet::default()
-                        .dst_binding(PARAMS)
-                        .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
-                        .buffer_info(buffers),
-                );
-            }
-            if !writes.is_empty() {
-                renderer.push.cmd_push_descriptor_set(
-                    buffer,
-                    vk::PipelineBindPoint::GRAPHICS,
-                    renderer.pipelines.layout,
-                    0,
-                    &writes,
-                );
-            }
+            push_sets(renderer, buffer, draw, sampled, (arena, base as u64), ycbcr);
             push_standard(renderer, buffer, &draw.standard);
             raw.cmd_draw(buffer, 4, draw.count, 0, draw.first);
         }

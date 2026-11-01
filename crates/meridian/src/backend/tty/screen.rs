@@ -27,6 +27,7 @@ use super::{
     overlay::{OnPlane, Overlay, Promotions},
     pacing::DrawnFor,
     picture::{Picture, unchanged},
+    yuv,
 };
 use crate::{
     color::Description,
@@ -170,12 +171,13 @@ impl Scanned {
     }
 }
 
-/// Formats whose fourth channel, if any, is padding.
-const OPAQUE_FOURCCS: [u32; 4] = [
+/// Formats with no alpha: whose fourth channel, if any, is padding.
+const OPAQUE_FOURCCS: [u32; 5] = [
     u32::from_le_bytes(*b"XR24"),
     u32::from_le_bytes(*b"XB24"),
     u32::from_le_bytes(*b"XR30"),
     u32::from_le_bytes(*b"XB30"),
+    u32::from_le_bytes(*b"NV12"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -768,38 +770,55 @@ impl Screen {
 
     /// The topmost of `elements` where its client's buffer covers the whole
     /// display, opaque and as it is, for the primary plane to show the
-    /// buffer itself: in SDR, on a display not turned, set up already.
-    pub fn covering<'a>(&self, elements: &'a [OutputElement]) -> Option<&'a OutputElement> {
-        if self.target != Target::SDR
-            || self.output.current_transform() != Transform::Normal
-            || self.modeset()
-        {
+    /// buffer itself: in SDR, set up already. On a turned display, a buffer
+    /// its client turned the same way has its rows as the panel has its.
+    pub fn covering<'a>(
+        &self,
+        device: &Device,
+        elements: &'a [OutputElement],
+    ) -> Option<&'a OutputElement> {
+        if self.target != Target::SDR || self.modeset() {
             return None;
         }
         let (width, height) = self.wanted.mode?.size();
         let size = Size::<i32, Buffer>::from((i32::from(width), i32::from(height)));
-        let whole = Rectangle::from_size(Size::<i32, Physical>::from((size.w, size.h)));
+        let turn = self.output.current_transform();
+        let whole = Rectangle::from_size(
+            turn.transform_size(Size::<i32, Physical>::from((size.w, size.h))),
+        );
         let element = elements.first()?;
         let Draw::Texture(sampled) = &element.draw else {
             return None;
         };
-        let dmabuf = &element.held.as_ref()?.dmabuf;
+        let held = element.held.as_ref()?;
+        let dmabuf = &held.dmabuf;
         let format = dmabuf.format();
         let opaque = OPAQUE_FOURCCS.contains(&format.fourcc)
             || element
                 .opaque
                 .iter()
                 .any(|region| region.contains_rect(whole));
-        let shown = element.geometry == whole
+        let unturned = sampled.transform == turn && !dmabuf.y_inverted();
+        let whole_buffer =
+            dmabuf.size() == size && sampled.src == Rectangle::from_size(size.to_f64());
+        let unblended = element.geometry == whole
             && element.alpha.to_bits() == 1.0f32.to_bits()
             && element.clip.is_none_or(|clip| clip.contains_rect(whole))
-            && sampled.transform == Transform::Normal
-            && !dmabuf.y_inverted()
-            && dmabuf.size() == size
-            && sampled.src == Rectangle::from_size(size.to_f64())
-            && opaque
-            && self.plane.takes(format)
+            && opaque;
+        let taken = self.plane.takes(format)
+            && yuv::reads_rightly(&self.plane, device.caps().fixed_bt601, held)
             && !self.unscannable.iter().any(|weak| *weak == dmabuf.weak());
+        let shown = unturned && whole_buffer && unblended && taken;
+        if !shown {
+            tracing::trace!(
+                output = self.output.name(),
+                unturned,
+                whole_buffer,
+                unblended,
+                taken,
+                "a client's buffer is drawn, not shown as it is"
+            );
+        }
         shown.then_some(element)
     }
 
@@ -910,7 +929,7 @@ impl Screen {
                 .iter()
                 .enumerate()
                 .filter(|(index, element)| {
-                    self.fits_overlay(element, whole)
+                    self.fits_overlay(device, element, whole)
                         && !elements[..*index].iter().any(|above| {
                             above
                                 .area()
@@ -979,7 +998,12 @@ impl Screen {
         elements.retain(|element| !shown.contains(&element.id));
     }
 
-    fn fits_overlay(&self, element: &OutputElement, whole: Rectangle<i32, Physical>) -> bool {
+    fn fits_overlay(
+        &self,
+        device: &Device,
+        element: &OutputElement,
+        whole: Rectangle<i32, Physical>,
+    ) -> bool {
         let Draw::Texture(sampled) = &element.draw else {
             return false;
         };
@@ -993,6 +1017,10 @@ impl Screen {
                 .iter()
                 .any(|region| region.contains_rect(element.geometry));
         !element.geometry.is_empty()
+            && self
+                .overlays
+                .iter()
+                .all(|overlay| yuv::reads_rightly(&overlay.plane, device.caps().fixed_bt601, held))
             && whole.contains_rect(element.geometry)
             && element.alpha.to_bits() == 1.0f32.to_bits()
             && element
@@ -1141,6 +1169,9 @@ impl Screen {
             fence.as_ref().map(AsRawFd::as_raw_fd),
             before,
         )?;
+        if let Primary::Client(scanned) = primary {
+            yuv::set_encoding(&mut request, &self.plane, &scanned.held)?;
+        }
         let cursor_fence = self.build_cursor(&mut request, modeset)?;
         for overlay in &self.overlays {
             overlay.build(&mut request, self.crtc.handle, modeset)?;
@@ -1612,6 +1643,7 @@ fn import_all(gpu: &mut Gpu, swapchain: &Swapchain) -> anyhow::Result<Vec<Option
                     fourcc: format.fourcc,
                     modifier: format.modifier,
                     planes: &borrowed,
+                    encoding: vulkan::Encoding::default(),
                 },
                 false,
                 true,

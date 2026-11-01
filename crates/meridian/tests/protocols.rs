@@ -78,6 +78,7 @@ const SANDBOXED: &[&str] = &[
     "wl_shm",
     "wl_subcompositor",
     "wp_alpha_modifier_v1",
+    "wp_color_representation_manager_v1",
     "wp_color_manager_v1",
     "wp_commit_timing_manager_v1",
     "wp_content_type_manager_v1",

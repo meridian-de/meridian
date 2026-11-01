@@ -104,6 +104,7 @@ parts! {
     blur: crate::background_effect::Blur,
     canvas: crate::canvas::Edits,
     color: crate::color::management::SurfaceColor,
+    color_said: crate::color::representation::Said,
     content: crate::content_type::Content,
     fifo: crate::pacing::fifo::Asked,
     fifo_barrier: crate::pacing::fifo::Raised,

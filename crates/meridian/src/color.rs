@@ -3,6 +3,7 @@
 //! matrices from one set of primaries to another.
 
 pub mod management;
+pub mod representation;
 
 use glam::{DMat3, DVec3};
 

@@ -652,6 +652,7 @@ impl State {
         crate::seat::gestures::create_global(&dh);
         crate::pacing::fifo::create_global(&dh);
         crate::alpha_modifier::create_global(&dh);
+        crate::color::representation::create_global(&dh);
         crate::bell::create_global(&dh);
         crate::background_effect::create_global(&dh);
         crate::pacing::commit_timing::create_global(&dh);

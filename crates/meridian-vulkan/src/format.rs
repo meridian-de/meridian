@@ -10,77 +10,116 @@ pub struct Format {
     /// False for the X formats, whose fourth channel is padding: sampled,
     /// it reads as opaque.
     pub alpha: bool,
+    /// Luma and chroma in planes of their own, read through a conversion:
+    /// only ever in a dmabuf.
+    pub yuv: bool,
+}
+
+/// The equations a YUV buffer's colors were turned into it by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Matrix {
+    Bt601,
+    #[default]
+    Bt709,
+    Bt2020,
+}
+
+/// How a YUV buffer holds its colors. One that does not say is taken to be
+/// BT.709 in limited range, as video made for today's screens is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Encoding {
+    pub matrix: Matrix,
+    pub full_range: bool,
 }
 
 const fn fourcc(code: [u8; 4]) -> u32 {
     u32::from_le_bytes(code)
 }
 
+const NV12: u32 = fourcc(*b"NV12");
+
 /// The DRM formats are little-endian words; Vulkan's packed formats are
 /// named from the high bits down, its byte formats from the low byte up.
 /// Those clients hand in come first; the rest are Meridian's own.
-const FORMATS: [Format; 11] = [
+const FORMATS: [Format; 12] = [
     Format {
         fourcc: fourcc(*b"AR24"),
         vk: vk::Format::B8G8R8A8_UNORM,
         alpha: true,
+        yuv: false,
     },
     Format {
         fourcc: fourcc(*b"XR24"),
         vk: vk::Format::B8G8R8A8_UNORM,
         alpha: false,
+        yuv: false,
     },
     Format {
         fourcc: fourcc(*b"AB24"),
         vk: vk::Format::R8G8B8A8_UNORM,
         alpha: true,
+        yuv: false,
     },
     Format {
         fourcc: fourcc(*b"XB24"),
         vk: vk::Format::R8G8B8A8_UNORM,
         alpha: false,
+        yuv: false,
     },
     Format {
         fourcc: fourcc(*b"AR30"),
         vk: vk::Format::A2R10G10B10_UNORM_PACK32,
         alpha: true,
+        yuv: false,
     },
     Format {
         fourcc: fourcc(*b"XR30"),
         vk: vk::Format::A2R10G10B10_UNORM_PACK32,
         alpha: false,
+        yuv: false,
     },
     Format {
         fourcc: fourcc(*b"AB30"),
         vk: vk::Format::A2B10G10R10_UNORM_PACK32,
         alpha: true,
+        yuv: false,
     },
     Format {
         fourcc: fourcc(*b"XB30"),
         vk: vk::Format::A2B10G10R10_UNORM_PACK32,
         alpha: false,
+        yuv: false,
     },
     Format {
         fourcc: fourcc(*b"AB4H"),
         vk: vk::Format::R16G16B16A16_SFLOAT,
         alpha: true,
+        yuv: false,
     },
     Format {
         fourcc: fourcc(*b"XB4H"),
         vk: vk::Format::R16G16B16A16_SFLOAT,
         alpha: false,
+        yuv: false,
+    },
+    Format {
+        fourcc: NV12,
+        vk: vk::Format::G8_B8R8_2PLANE_420_UNORM,
+        alpha: false,
+        yuv: true,
     },
     // One channel of coverage, as glyphs and icons are rasterized into.
     Format {
         fourcc: fourcc(*b"R8  "),
         vk: vk::Format::R8_UNORM,
         alpha: false,
+        yuv: false,
     },
 ];
 
 /// Every format Meridian draws that clients may hand in.
-pub const FOURCCS: [u32; 10] = {
-    let mut fourccs = [0; 10];
+pub const FOURCCS: [u32; 11] = {
+    let mut fourccs = [0; 11];
     let mut at = 0;
     while at < fourccs.len() {
         fourccs[at] = FORMATS[at].fourcc;
@@ -99,8 +138,9 @@ pub fn format_of(fourcc: u32) -> Option<Format> {
 
 impl Format {
     /// How the image is viewed: the padding of an X format read as opaque.
+    /// YUV has no alpha to hide, and Vulkan allows no other view of it.
     pub fn components(self) -> vk::ComponentMapping {
-        let alpha = if self.alpha {
+        let alpha = if self.alpha || self.yuv {
             vk::ComponentSwizzle::IDENTITY
         } else {
             vk::ComponentSwizzle::ONE
@@ -112,6 +152,8 @@ impl Format {
         match self.vk {
             vk::Format::R16G16B16A16_SFLOAT => 8,
             vk::Format::R8_UNORM => 1,
+            // One and a half, rounded up: only ever a count of what is held.
+            vk::Format::G8_B8R8_2PLANE_420_UNORM => 2,
             _ => 4,
         }
     }
@@ -143,6 +185,13 @@ mod tests {
 
     #[test]
     fn a_format_meridian_does_not_draw_is_none() {
-        assert_eq!(format_of(fourcc(*b"NV12")), None);
+        assert_eq!(format_of(fourcc(*b"YU12")), None);
+    }
+
+    #[test]
+    fn yuv_is_read_opaque_through_a_conversion() {
+        let format = format_of(NV12).unwrap();
+        assert!(format.yuv && !format.alpha);
+        assert!(FOURCCS.contains(&NV12));
     }
 }
