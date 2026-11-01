@@ -104,6 +104,19 @@ impl Identity {
             .join(hex::encode(public))
     }
 
+    /// The machines paired with, by name.
+    pub fn machines(&self, list: Paired) -> Vec<Machine> {
+        let Ok(listing) = fs::read_dir(self.directory.join(list.directory())) else {
+            return Vec::new();
+        };
+        let mut machines: Vec<Machine> = listing
+            .filter_map(Result::ok)
+            .filter_map(|entry| Machine::read(entry.path()))
+            .collect();
+        machines.sort_by_cached_key(|machine| machine.name.to_lowercase());
+        machines
+    }
+
     /// The name of a machine with this key, when it was paired with.
     pub fn name_of(&self, list: Paired, public: &[u8]) -> Option<String> {
         let told = fs::read(self.listed(list, public)).ok()?;
@@ -131,6 +144,57 @@ impl Identity {
         make_private_directory(&self.directory.join(list.directory()))?;
         let told = format!("{name}\n{}", address.unwrap_or_default());
         write_private(&self.listed(list, public), told.as_bytes())
+    }
+}
+
+/// A machine paired with, as its file says: its name, then its address and the
+/// choices made for it, a line each.
+#[derive(Debug, Clone)]
+pub struct Machine {
+    pub file: PathBuf,
+    pub name: String,
+    pub address: String,
+    /// As `connect --size` calls it, or nothing for the first choice.
+    pub size: String,
+    pub millihertz: Option<u32>,
+}
+
+impl Machine {
+    fn read(file: PathBuf) -> Option<Self> {
+        let told = fs::read(&file).ok()?;
+        let told = String::from_utf8_lossy(&told);
+        let mut lines = told.lines();
+        let mut line = || lines.next().unwrap_or_default().to_owned();
+        let (name, address, size, millihertz) = (line(), line(), line(), line());
+        Some(Self {
+            file,
+            name,
+            address,
+            size,
+            millihertz: millihertz.parse().ok(),
+        })
+    }
+
+    /// Keeps what was chosen, for next time.
+    pub fn keep_choices(&mut self, size: &str, millihertz: Option<u32>) {
+        size.clone_into(&mut self.size);
+        self.millihertz = millihertz;
+        let told = format!(
+            "{}\n{}\n{}\n{}",
+            self.name,
+            self.address,
+            self.size,
+            millihertz.map_or_else(String::new, |rate| rate.to_string()),
+        );
+        if let Err(error) = write_private(&self.file, told.as_bytes()) {
+            tracing::warn!("what was chosen for {} is not kept: {error}", self.name);
+        }
+    }
+
+    pub fn forget(&self) {
+        if let Err(error) = fs::remove_file(&self.file) {
+            tracing::warn!("cannot forget {}: {error}", self.name);
+        }
     }
 }
 

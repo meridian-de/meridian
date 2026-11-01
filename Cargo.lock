@@ -3104,6 +3104,7 @@ dependencies = [
  "meridian-dm",
  "meridian-i18n",
  "meridian-testing",
+ "meridian-toolkit",
  "meridian-video",
  "meridian-vulkan",
  "meridian-watchdog",

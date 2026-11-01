@@ -72,6 +72,8 @@ check:
     mkdir -p {{check_dir}}
     {{paths}} data/org.meridian.Settings.desktop.in > {{check_dir}}/org.meridian.Settings.desktop
     desktop-file-validate {{check_dir}}/org.meridian.Settings.desktop
+    {{paths}} data/org.meridian.Stream.desktop.in > {{check_dir}}/org.meridian.Stream.desktop
+    desktop-file-validate {{check_dir}}/org.meridian.Stream.desktop
     for lang in $(cat po/LINGUAS); do msgfmt --check -o /dev/null po/$lang.po; done
 
 # Every crate's tests. They run a headless compositor on the GPU's render node.
@@ -155,6 +157,7 @@ install:
     # Display managers list the sessions they can start from wayland-sessions.
     {{translated}} data/meridian.desktop.in | {{paths}} > {{datadir}}/wayland-sessions/meridian.desktop
     {{translated}} data/org.meridian.Settings.desktop.in | {{paths}} > {{datadir}}/applications/org.meridian.Settings.desktop
+    {{translated}} data/org.meridian.Stream.desktop.in | {{paths}} > {{datadir}}/applications/org.meridian.Stream.desktop
     # Search shows Screen Time's icon as an app's.
     install -Dm644 data/icons/screen-time-symbolic.svg {{datadir}}/icons/hicolor/scalable/apps/screen-time-symbolic.svg
     # The desktop's own icons, found by name as the compositor draws its
@@ -193,7 +196,7 @@ uninstall:
     rm -f {{sysusersdir}}/meridian-dm.conf {{tmpfilesdir}}/meridian-dm.conf {{systemunitdir}}/meridian-dm.service {{systemunitdir}}/meridian-dmem.service
     rm -f {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules {{sysconfdir}}/modules-load.d/meridian-i2c.conf
     rm -f {{sysconfdir}}/udev/rules.d/60-meridian-uinput.rules
-    rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop {{datadir}}/applications/meridian-mimeapps.list
+    rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop {{datadir}}/applications/org.meridian.Stream.desktop {{datadir}}/applications/meridian-mimeapps.list
     rm -f {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
     rm -f {{datadir}}/icons/hicolor/scalable/apps/screen-time-symbolic.svg
     rm -f {{userunitdir}}/meridian-session.target {{userunitdir}}/meridian-.service.d/part.conf

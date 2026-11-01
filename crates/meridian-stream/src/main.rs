@@ -1,5 +1,6 @@
 //! Sends a display to another machine and shows what comes from one.
 
+mod app;
 mod arrivals;
 mod at_pc;
 mod connect;
@@ -72,6 +73,8 @@ enum Command {
     PairShow(PairShowArgs),
     /// Pairs with a PC showing a code, read from standard input.
     PairEnter(PairEnterArgs),
+    /// Opens the window that lists the PCs paired with and connects to them.
+    App,
 }
 
 pub(crate) fn turn_from(degrees: &str) -> Result<Transform, String> {
@@ -248,11 +251,15 @@ fn run(command: Command) -> Result<(), StreamError> {
         Command::Connect(args) => connect::run(&args)?,
         Command::PairShow(args) => pair_show(&args)?,
         Command::PairEnter(args) => pair_enter(&args)?,
+        Command::App => {
+            app::run();
+        }
     }
     Ok(())
 }
 
 fn main() -> ExitCode {
+    meridian_i18n::init();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
