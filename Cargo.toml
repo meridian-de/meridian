@@ -33,6 +33,7 @@ lewton = "0.10"
 libc = "0.2"
 libpam-sys = "0.2"
 meridian-accent = { path = "crates/meridian-accent" }
+meridian-themes = { path = "crates/meridian-themes" }
 meridian-applets = { path = "crates/meridian-applets" }
 meridian-apps = { path = "crates/meridian-apps" }
 meridian-canvas = { path = "crates/meridian-canvas" }

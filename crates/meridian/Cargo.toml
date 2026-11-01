@@ -39,6 +39,7 @@ meridian-malloc.workspace = true
 meridian-motion.workspace = true
 meridian-style.workspace = true
 meridian-text.workspace = true
+meridian-themes.workspace = true
 meridian-typing.workspace = true
 meridian-vulkan.workspace = true
 png.workspace = true

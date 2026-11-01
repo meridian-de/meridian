@@ -1,9 +1,5 @@
-//! The wallpapers to choose from, each a light picture and a dark one, which
-//! may be the same: those installed, listed in the XML files of the
-//! background-properties folders of the system's data, and the pictures
-//! chosen in Settings, copied into the backgrounds folder of the user's.
-//! Their thumbnails are kept in the thumbnail cache, where other programs
-//! find them too.
+//! Thumbnails of the wallpapers, kept in the thumbnail cache, where other
+//! programs find them too, and pictures made smaller.
 
 use std::{
     io::Cursor,
@@ -12,200 +8,18 @@ use std::{
 };
 
 use gio::prelude::*;
-use serde::Deserialize;
-
-const LISTS: &str = "gnome-background-properties";
 
 /// Thumbnails are made as the cache's x-large ones: 512 pixels at most
 /// either way, enough for a tile on a display at 2x.
 const THUMBNAIL: u32 = 512;
 const CACHE: &str = "thumbnails/x-large";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Wallpaper {
-    pub name: String,
-    /// URIs of the pictures.
-    pub light: String,
-    pub dark: String,
-    /// A copy in the user's backgrounds folder, which Settings may delete.
-    pub added: bool,
-}
-
-impl Wallpaper {
-    pub fn single(uri: &str, added: bool) -> Self {
-        let name = gio::File::for_uri(uri)
-            .basename()
-            .map(|name| name.display().to_string())
-            .unwrap_or_default();
-        Self {
-            name,
-            light: uri.to_owned(),
-            dark: uri.to_owned(),
-            added,
-        }
-    }
-}
-
-#[derive(Deserialize)]
-struct List {
-    #[serde(rename = "wallpaper", default)]
-    wallpapers: Vec<Entry>,
-}
-
-#[derive(Deserialize)]
-struct Entry {
-    #[serde(rename = "@deleted", default)]
-    deleted: Option<String>,
-    #[serde(default)]
-    name: Vec<Name>,
-    filename: Option<String>,
-    #[serde(rename = "filename-dark")]
-    filename_dark: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Name {
-    #[serde(rename = "@xml:lang")]
-    lang: Option<String>,
-    #[serde(rename = "$text", default)]
-    text: String,
-}
-
-/// The wallpapers installed, in the order of the lists' names; those whose
-/// pictures are missing, and slideshows, are left out.
-pub fn installed() -> Vec<Wallpaper> {
-    let mut wallpapers: Vec<Wallpaper> = Vec::new();
-    for folder in glib::system_data_dirs() {
-        let Ok(entries) = std::fs::read_dir(folder.join(LISTS)) else {
-            continue;
-        };
-        let mut lists: Vec<PathBuf> = entries
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|extension| extension == "xml"))
-            .collect();
-        lists.sort();
-        for list in lists {
-            let Ok(text) = std::fs::read_to_string(&list) else {
-                continue;
-            };
-            for wallpaper in parse(&text) {
-                if !wallpapers.contains(&wallpaper) {
-                    wallpapers.push(wallpaper);
-                }
-            }
-        }
-    }
-    wallpapers
-}
-
-fn parse(text: &str) -> Vec<Wallpaper> {
-    let Ok(list) = quick_xml::de::from_str::<List>(text) else {
-        return Vec::new();
-    };
-    let picture = |path: Option<String>| {
-        let path = PathBuf::from(path?.trim());
-        let shown = path.extension().is_some_and(|extension| extension != "xml") && path.exists();
-        shown.then(|| gio::File::for_path(&path).uri().to_string())
-    };
-    list.wallpapers
-        .into_iter()
-        .filter(|entry| entry.deleted.as_deref() != Some("true"))
-        .filter_map(|entry| {
-            let light = picture(entry.filename)?;
-            let dark = picture(entry.filename_dark).unwrap_or_else(|| light.clone());
-            let name = entry
-                .name
-                .into_iter()
-                .find(|name| name.lang.is_none())
-                .map(|name| name.text)
-                .unwrap_or_default();
-            Some(Wallpaper {
-                name,
-                light,
-                dark,
-                added: false,
-            })
-        })
-        .collect()
-}
-
-/// Where pictures added from Settings are copied.
-pub fn added_folder() -> PathBuf {
-    glib::user_data_dir().join("backgrounds")
-}
-
-/// The pictures added, the latest last.
-pub fn added() -> Vec<Wallpaper> {
-    let Ok(entries) = std::fs::read_dir(added_folder()) else {
-        return Vec::new();
-    };
-    let mut pictures: Vec<(std::time::SystemTime, PathBuf)> = entries
-        .flatten()
-        .filter(|entry| {
-            let (kind, _) = gio::content_type_guess(Some(entry.path()), None);
-            gio::content_type_is_mime_type(&kind, "image/*")
-        })
-        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
-        .collect();
-    pictures.sort();
-    pictures
-        .into_iter()
-        .map(|(_, path)| Wallpaper::single(&gio::File::for_path(path).uri(), true))
-        .collect()
-}
-
-/// Copies a picture among those added, unless it is one already, so that it
-/// stays when the one chosen is moved or deleted; where the copy is.
-pub fn add(path: &Path) -> std::io::Result<PathBuf> {
-    let folder = added_folder();
-    if path.parent() == Some(folder.as_path()) {
-        return Ok(path.to_owned());
-    }
-    std::fs::create_dir_all(&folder)?;
-    let copy = copy_name(path);
-    std::fs::copy(path, &copy).map(|_| copy)
-}
-
-/// Sets the light and the dark picture as one change, so that no one sees
-/// the light picture paired with the dark one before; a picture is shown
-/// zoomed when none was.
+/// Sets the pictures through a settings object of its own, as holding its
+/// changes back would hold back whatever else `settings` is used for.
 pub fn set(settings: &gio::Settings, light: &str, dark: &str) {
-    let Some(schema) = settings.schema_id() else {
-        return;
-    };
-    let change = gio::Settings::new(&schema);
-    change.delay();
-    crate::rows::write(&change, "picture-uri", &light.to_variant());
-    crate::rows::write(&change, "picture-uri-dark", &dark.to_variant());
-    if !light.is_empty() && change.string("picture-options") == "none" {
-        crate::rows::write(&change, "picture-options", &"zoom".to_variant());
+    if let Some(schema) = settings.schema_id() {
+        meridian_themes::set(&gio::Settings::new(&schema), light, dark);
     }
-    change.apply();
-}
-
-/// A name in the added folder for a copy of `path`, which is its own name
-/// unless a picture has it already.
-pub fn copy_name(path: &Path) -> PathBuf {
-    let folder = added_folder();
-    let name = path.file_name().unwrap_or(path.as_os_str());
-    let (stem, extension) = (
-        path.file_stem().unwrap_or(name).to_string_lossy(),
-        path.extension()
-            .map(|extension| extension.to_string_lossy()),
-    );
-    (1..=u16::MAX)
-        .map(|count| {
-            if count == 1 {
-                folder.join(name)
-            } else if let Some(extension) = &extension {
-                folder.join(format!("{stem}-{count}.{extension}"))
-            } else {
-                folder.join(format!("{stem}-{count}"))
-            }
-        })
-        .find(|copy| !copy.exists())
-        .unwrap_or_else(|| folder.join(name))
 }
 
 /// Why a picture was not made smaller and kept.
@@ -369,73 +183,4 @@ fn keep(
         return Err(error.into());
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_list_gives_its_pairs_and_single_pictures() {
-        let folder = std::env::temp_dir().join(format!("wallpapers-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        for name in ["day.png", "night.png", "plain.png"] {
-            std::fs::write(folder.join(name), "").unwrap();
-        }
-        let at = |name: &str| folder.join(name).display().to_string();
-        let text = format!(
-            r#"<?xml version="1.0"?>
-<!DOCTYPE wallpapers SYSTEM "gnome-wp-list.dtd">
-<wallpapers>
-  <wallpaper deleted="false">
-    <name xml:lang="de">Tag</name>
-    <name>Day &amp; Night</name>
-    <filename>{day}</filename>
-    <filename-dark>{night}</filename-dark>
-    <options>zoom</options>
-  </wallpaper>
-  <wallpaper>
-    <name>Plain</name>
-    <filename>{plain}</filename>
-  </wallpaper>
-  <wallpaper deleted="true">
-    <name>Gone</name>
-    <filename>{plain}</filename>
-  </wallpaper>
-  <wallpaper>
-    <name>Missing</name>
-    <filename>{missing}</filename>
-  </wallpaper>
-  <wallpaper>
-    <name>Slideshow</name>
-    <filename>{slides}</filename>
-  </wallpaper>
-</wallpapers>"#,
-            day = at("day.png"),
-            night = at("night.png"),
-            plain = at("plain.png"),
-            missing = at("missing.png"),
-            slides = at("slides.xml"),
-        );
-        let uri = |name: &str| gio::File::for_path(folder.join(name)).uri().to_string();
-        let listed = parse(&text);
-        std::fs::remove_dir_all(&folder).unwrap();
-        assert_eq!(
-            listed,
-            [
-                Wallpaper {
-                    name: "Day & Night".to_owned(),
-                    light: uri("day.png"),
-                    dark: uri("night.png"),
-                    added: false,
-                },
-                Wallpaper {
-                    name: "Plain".to_owned(),
-                    light: uri("plain.png"),
-                    dark: uri("plain.png"),
-                    added: false,
-                },
-            ]
-        );
-    }
 }

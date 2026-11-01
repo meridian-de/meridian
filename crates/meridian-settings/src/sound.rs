@@ -14,6 +14,7 @@ use std::{
 
 use gio::prelude::*;
 use meridian_i18n::{gettext, ngettext_f};
+use meridian_themes::{Theme, folders, sound_themes};
 use meridian_toolkit::{
     Align, Paint, Sender, Side, Sides, Steps, Timer, View, action_row, balance_slider, boxed_list,
     column, combo_row, dialog, empty, gio_icon, icon, label, overlay, popover_menu,
@@ -27,7 +28,6 @@ use crate::{
         Choice, Pill, SUFFIX_SPACING, choices, follow, group, installed_settings, pill, spin,
         switch, write,
     },
-    themes::{self, Theme},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -197,7 +197,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         sound: installed_settings(sender, "org.meridian.sound"),
         bell: installed_settings(sender, "org.gnome.desktop.wm.preferences"),
         themes: if alerts.is_some() {
-            themes::sound_themes(&themes::folders("sounds"))
+            sound_themes(&folders("sounds"))
         } else {
             Vec::new()
         },

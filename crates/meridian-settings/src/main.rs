@@ -113,7 +113,7 @@ fn set_wallpaper(
     let kept = picture
         .path()
         .ok_or_else(|| std::io::Error::other("not a local file"))
-        .and_then(|path| wallpapers::add(&path));
+        .and_then(|path| meridian_themes::add(&path));
     match kept {
         Ok(copy) => {
             let uri = gio::File::for_path(copy).uri();

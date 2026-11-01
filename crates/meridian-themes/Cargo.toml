@@ -1,0 +1,19 @@
+[package]
+name = "meridian-themes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The themes and wallpapers installed, as Settings and the meridian command list them"
+repository.workspace = true
+publish = false
+
+[dependencies]
+gio = { workspace = true, features = ["v2_80"] }
+glib = { workspace = true, features = ["v2_72"] }
+quick-xml = { version = "0.42", features = ["serialize"] }
+serde.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -2382,6 +2382,7 @@ dependencies = [
  "meridian-style",
  "meridian-testing",
  "meridian-text",
+ "meridian-themes",
  "meridian-toolkit",
  "meridian-typing",
  "meridian-vulkan",
@@ -2813,6 +2814,7 @@ dependencies = [
  "meridian-tailscale",
  "meridian-testing",
  "meridian-text",
+ "meridian-themes",
  "meridian-toolkit",
  "png",
  "qrcode",
@@ -2911,6 +2913,17 @@ version = "0.1.0"
 dependencies = [
  "parley",
  "skrifa 0.48.0",
+]
+
+[[package]]
+name = "meridian-themes"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "glib",
+ "quick-xml 0.42.0",
+ "serde",
+ "tracing",
 ]
 
 [[package]]

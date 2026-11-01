@@ -11,6 +11,7 @@ use std::{
 
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
+use meridian_themes::Wallpaper;
 use meridian_toolkit::{
     Align, BoxShadow, CarryPhase, Dropped, Paint, Sender, Sides, View, action_row, boxed_list,
     canvas::Point,
@@ -23,7 +24,7 @@ use crate::{
     chooser,
     dark_choice::DarkChoice,
     rows::{Choice, choices, installed_settings, switch, time, write},
-    wallpapers::{self, Wallpaper},
+    wallpapers,
     window::{Message as Shown, Page, Ui},
 };
 
@@ -133,8 +134,8 @@ impl Appearance {
         let sender = self.sender.clone();
         glib::spawn_future_local(async move {
             let listed = gio::spawn_blocking(|| {
-                let mut listed = wallpapers::installed();
-                listed.extend(wallpapers::added());
+                let mut listed = meridian_themes::installed();
+                listed.extend(meridian_themes::added());
                 listed
             })
             .await;
@@ -275,7 +276,7 @@ impl Appearance {
             let copied = gio::spawn_blocking(move || {
                 paths
                     .iter()
-                    .map(|path| wallpapers::add(path))
+                    .map(|path| meridian_themes::add(path))
                     .collect::<Vec<_>>()
             })
             .await;
