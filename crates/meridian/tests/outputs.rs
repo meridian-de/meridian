@@ -4,7 +4,7 @@ use meridian::geometry::Size;
 use meridian::{
     WindowId,
     config::BackendKind,
-    control::{OutputInfo, PointerAction, Request, Response, Switch, WindowInfo},
+    control::{OutputInfo, PlugMode, PointerAction, Request, Response, Switch, WindowInfo},
     settings::displays::{Identity, Kept, Layout},
 };
 use wayland_client::protocol::wl_output::Transform;
@@ -622,7 +622,10 @@ fn a_kept_layout_comes_back_when_meridian_starts() {
 fn each_set_of_displays_has_its_own() {
     let session = kept_session(vec![alone(), pair()], 1);
     wait_area(&session, "HEADLESS-1", (0, 0, 400, 300));
-    let Response::Output(plugged) = session.request(Request::Plug(None)) else {
+    let Response::Output(plugged) = session.request(Request::Plug {
+        name: None,
+        mode: None,
+    }) else {
         panic!("no output plugged in");
     };
     assert_eq!(plugged.name, "HEADLESS-2");
@@ -631,6 +634,29 @@ fn each_set_of_displays_has_its_own() {
     session.request(Request::Unplug("HEADLESS-2".to_owned()));
     wait_area(&session, "HEADLESS-1", (0, 0, 400, 300));
     assert_eq!(session.outputs().len(), 1);
+}
+
+#[test]
+fn a_display_plugged_in_at_a_mode_is_that_size() {
+    let session = kept_session(vec![alone()], 1);
+    let Response::Output(plugged) = session.request(Request::Plug {
+        name: Some("VIRTUAL-1".to_owned()),
+        mode: Some(PlugMode {
+            width: 1440,
+            height: 900,
+            millihertz: 90_000,
+        }),
+    }) else {
+        panic!("no output plugged in");
+    };
+    assert_eq!(plugged.name, "VIRTUAL-1");
+    assert_eq!(
+        (
+            f64::from(plugged.width) * plugged.scale,
+            f64::from(plugged.height) * plugged.scale
+        ),
+        (1440.0, 900.0)
+    );
 }
 
 #[test]
@@ -751,7 +777,10 @@ fn a_panel_moves_off_a_display_unplugged_and_waits_out_having_none() {
     wait_panel_on(&session, "HEADLESS-2");
     session.request(Request::Unplug("HEADLESS-2".to_owned()));
     session.settle();
-    let Response::Output(plugged) = session.request(Request::Plug(None)) else {
+    let Response::Output(plugged) = session.request(Request::Plug {
+        name: None,
+        mode: None,
+    }) else {
         panic!("no output plugged in");
     };
     // A panel closed would have gone for good.

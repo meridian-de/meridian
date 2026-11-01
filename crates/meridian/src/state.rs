@@ -830,7 +830,7 @@ impl State {
         match config.backend {
             BackendKind::Headless { outputs } | BackendKind::Nested { outputs } => {
                 for _ in 0..outputs {
-                    state.add_output(config.output_size, None)?;
+                    state.add_output(config.output_size, None, None)?;
                 }
             }
             BackendKind::Tty => state.tty_scan(),

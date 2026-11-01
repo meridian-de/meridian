@@ -12,9 +12,9 @@ use crate::{
     backend::{Backend, Capture, CaptureInto},
     content_type::{self, content_of},
     control::{
-        Event, Image, KeyAction, LayerInfo, LayoutSwitch, OutputInfo, Place, PointerAction, Rect,
-        Reply, Request, Response, Shot, Switch, WindowChange, WindowInfo, WindowMatch,
-        WorkspaceInfo, WorkspaceTarget,
+        Event, Image, KeyAction, LayerInfo, LayoutSwitch, OutputInfo, Place, PlugMode,
+        PointerAction, Rect, Reply, Request, Response, Shot, Switch, WindowChange, WindowInfo,
+        WindowMatch, WorkspaceInfo, WorkspaceTarget,
     },
     geometry::{Physical, Rectangle},
     gestures::Gesture,
@@ -56,7 +56,7 @@ impl State {
         let response = match request {
             Request::Windows(matching) => Response::Windows(self.windows_info(matching.as_ref())),
             Request::Outputs => Response::Outputs(self.outputs_info()),
-            Request::Plug(name) => self.plug(name.as_deref()),
+            Request::Plug { name, mode } => self.plug(name.as_deref(), mode),
             Request::Unplug(name) => self.unplug(&name),
             Request::Quit => {
                 self.stop();
@@ -186,8 +186,10 @@ impl State {
         }
     }
 
-    fn plug(&mut self, name: Option<&str>) -> Response {
-        let output = match self.add_output(None, name) {
+    fn plug(&mut self, name: Option<&str>, mode: Option<PlugMode>) -> Response {
+        let size = mode.map(|mode| (mode.width, mode.height).into());
+        let refresh = mode.map(|mode| mode.millihertz);
+        let output = match self.add_output(size, refresh, name) {
             Ok(output) => output,
             Err(error) => return Response::error(format!("no output to plug in: {error:#}")),
         };

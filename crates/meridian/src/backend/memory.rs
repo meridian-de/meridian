@@ -79,6 +79,10 @@ impl MemoryScreen {
         self.captured = captured_on(captured, &self.output);
     }
 
+    pub fn waits_on_captures(&self) -> bool {
+        !self.captures.is_empty()
+    }
+
     pub fn fail_captures(&mut self, why: &'static str) {
         for capture in self.captures.drain(..) {
             capture.fail(why);

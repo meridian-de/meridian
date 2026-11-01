@@ -105,17 +105,19 @@ impl Backend {
         }
     }
 
-    /// Makes an output of the given size, or a default one, where outputs
-    /// are memory or windows, named `name` or numbered.
+    /// Makes an output that is memory or a window, of the given size and
+    /// refresh rate in millihertz or default ones, named `name` or numbered.
+    /// A window is shown as its host paces it, whatever the rate asked for.
     pub fn add_output(
         &mut self,
         size: Option<Size<i32, Physical>>,
+        refresh: Option<i32>,
         name: Option<&str>,
     ) -> anyhow::Result<Output> {
         match self {
-            Self::Headless(headless) => headless.add_output(size, name),
+            Self::Headless(headless) => headless.add_output(size, refresh, name),
             Self::Nested(nested) => Ok(nested.add_output(size, name)),
-            Self::Tty(_) => bail!("displays are plugged in, not made"),
+            Self::Tty(tty) => tty.add_output(size, refresh, name),
         }
     }
 
@@ -130,7 +132,7 @@ impl Backend {
                 nested.remove_output(output);
                 Ok(())
             }
-            Self::Tty(_) => bail!("displays are unplugged, not taken away"),
+            Self::Tty(tty) => tty.remove_output(output),
         }
     }
 

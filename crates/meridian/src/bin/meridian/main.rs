@@ -479,8 +479,15 @@ enum TestVerb {
         #[arg(required = true, value_name = "window TEXT|idle")]
         words: Vec<String>,
     },
-    /// Adds a display, named NAME (as eDP-1 for one built in) or numbered.
-    Plug { name: Option<String> },
+    /// Adds a display that is memory or a window, named NAME (as eDP-1 for
+    /// one built in) or numbered. On a real session it is a virtual display
+    /// with a clock of its own.
+    Plug {
+        name: Option<String>,
+        /// Its size and refresh rate, as 1440x900@90.
+        #[arg(requires = "name")]
+        mode: Option<String>,
+    },
     /// Takes a display away.
     Unplug {
         #[arg(add = ArgValueCandidates::new(completions::outputs))]

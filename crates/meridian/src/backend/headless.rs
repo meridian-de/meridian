@@ -83,6 +83,7 @@ impl Headless {
     pub fn add_output(
         &mut self,
         size: Option<Size<i32, Physical>>,
+        refresh: Option<i32>,
         name: Option<&str>,
     ) -> anyhow::Result<Output> {
         self.made += 1;
@@ -99,7 +100,7 @@ impl Headless {
         );
         let mode = Mode {
             size,
-            refresh: REFRESH_MILLIHERTZ,
+            refresh: refresh.unwrap_or(REFRESH_MILLIHERTZ),
         };
         output.change_current_state(Some(mode), Some(Transform::Normal), None, None);
         output.set_preferred(mode);

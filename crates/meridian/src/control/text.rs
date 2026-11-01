@@ -7,8 +7,9 @@ use std::{path::PathBuf, time::Duration};
 use serde_json::{Value, json};
 
 use super::{
-    Action, Fake, KeyAction, LayoutSwitch, PointerAction, Request, Response, SearchSignal, Shot,
-    StyleAsk, StyleKind, StyleSide, Switch, TouchAction, WindowMatch, WorkspaceTarget, notation,
+    Action, Fake, KeyAction, LayoutSwitch, PlugMode, PointerAction, Request, Response,
+    SearchSignal, Shot, StyleAsk, StyleKind, StyleSide, Switch, TouchAction, WindowMatch,
+    WorkspaceTarget, notation,
 };
 use crate::window::WindowId;
 
@@ -118,8 +119,18 @@ pub fn parse(
         ("input", ["type"]) => Err("input type needs text".into()),
         ("input", ["type", text @ ..]) => single(Request::Type(text.join(" "))),
         ("test", ["wait", rest @ ..]) => wait(rest),
-        ("test", ["plug"]) => single(Request::Plug(None)),
-        ("test", ["plug", name]) => single(Request::Plug(Some((*name).to_owned()))),
+        ("test", ["plug"]) => single(Request::Plug {
+            name: None,
+            mode: None,
+        }),
+        ("test", ["plug", name]) => single(Request::Plug {
+            name: Some((*name).to_owned()),
+            mode: None,
+        }),
+        ("test", ["plug", name, mode]) => single(Request::Plug {
+            name: Some((*name).to_owned()),
+            mode: Some(plug_mode(mode)?),
+        }),
         ("test", ["unplug", name]) => single(Request::Unplug((*name).to_owned())),
         ("test", ["unplug", ..]) => Err("test unplug needs an output name".into()),
         ("test", ["touchscreen", word]) => single(Request::Fake(Fake::Touchscreen(plugged(word)?))),
@@ -308,6 +319,28 @@ fn power(word: &str) -> Result<bool, ParseError> {
         "on" => Ok(true),
         "off" => Ok(false),
         _ => Err(format!("power is on or off, not {word}").into()),
+    }
+}
+
+fn plug_mode(word: &str) -> Result<PlugMode, ParseError> {
+    let parsed = word.split_once('x').and_then(|(width, rest)| {
+        let (height, hertz) = rest.split_once('@')?;
+        let hertz: f64 = hertz.parse().ok()?;
+        Some((
+            width.parse().ok()?,
+            height.parse().ok()?,
+            (hertz * 1000.0).round() as i32,
+        ))
+    });
+    match parsed {
+        Some((width, height, millihertz)) if width > 0 && height > 0 && millihertz > 0 => {
+            Ok(PlugMode {
+                width,
+                height,
+                millihertz,
+            })
+        }
+        _ => Err(format!("{word} is no mode, as 1440x900@90").into()),
     }
 }
 
@@ -732,6 +765,29 @@ mod tests {
         );
         assert_eq!(split("window"), ["window"]);
         assert_eq!(split("window  focus 3"), ["window", "focus", "3"]);
+    }
+
+    #[test]
+    fn a_display_is_plugged_in_at_the_mode_asked() {
+        assert_eq!(
+            requests("test plug VIRTUAL-1 1440x900@90.05"),
+            [Request::Plug {
+                name: Some("VIRTUAL-1".to_owned()),
+                mode: Some(PlugMode {
+                    width: 1440,
+                    height: 900,
+                    millihertz: 90_050,
+                }),
+            }]
+        );
+        assert_eq!(
+            mistake("test plug VIRTUAL-1 1440x900"),
+            "1440x900 is no mode, as 1440x900@90"
+        );
+        assert_eq!(
+            mistake("test plug VIRTUAL-1 0x900@90"),
+            "0x900@90 is no mode, as 1440x900@90"
+        );
     }
 
     #[test]

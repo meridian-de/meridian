@@ -94,14 +94,16 @@ pub enum Setting {
 }
 
 impl State {
-    /// Makes an output of the given size, or a default one, to the right of
-    /// the others, named `name` or as the backend numbers them.
+    /// Makes an output of the given size and refresh rate in millihertz, or
+    /// default ones, to the right of the others, named `name` or as the
+    /// backend numbers them.
     pub fn add_output(
         &mut self,
         size: Option<Size<i32, Physical>>,
+        refresh: Option<i32>,
         name: Option<&str>,
     ) -> anyhow::Result<Output> {
-        let output = self.backend.add_output(size, name)?;
+        let output = self.backend.add_output(size, refresh, name)?;
         self.output_plugged(&output);
         Ok(output)
     }

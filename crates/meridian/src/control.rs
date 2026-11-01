@@ -18,6 +18,14 @@ pub use self::text::NEWLINE;
 pub use crate::settings::{Action, WorkspaceTarget};
 use crate::window::WindowId;
 
+/// The mode an output is made at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlugMode {
+    pub width: i32,
+    pub height: i32,
+    pub millihertz: i32,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
     /// Every window, or those a match picks.
@@ -101,9 +109,12 @@ pub enum Request {
     WaitIdle {
         timeout: Duration,
     },
-    /// A new output, as a display plugged in, named as asked or numbered;
-    /// only a headless session has them to give.
-    Plug(Option<String>),
+    /// A new output that is memory or a window, named as asked or numbered,
+    /// and of the mode asked or a default one.
+    Plug {
+        name: Option<String>,
+        mode: Option<PlugMode>,
+    },
     /// Takes an output away, as unplugging its display does.
     Unplug(String),
     Quit,

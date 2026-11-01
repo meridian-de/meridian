@@ -11,6 +11,7 @@ mod pacing;
 mod picture;
 mod screen;
 mod session;
+mod virtual_display;
 
 use std::{
     os::fd::{AsFd, OwnedFd},
@@ -29,6 +30,7 @@ use calloop::{
     channel::{self, Sender},
     generic::Generic,
     ping::PingSource,
+    timer::{TimeoutAction, Timer},
 };
 use libdisplay_info::info::Info;
 use meridian_kms::drm::node::{DrmNode, NodeType};
@@ -49,19 +51,21 @@ use self::{
     picture::{Picture, drew},
     screen::{Drawing, Screen, ScreenHdr},
     session::{Change, Session},
+    virtual_display::{Queued, VirtualDisplay},
 };
 use super::{
     Backend,
     flip_log::{Flip, FlipLog},
     gpu::{Capture, Gpu, captured_on},
+    memory::MemoryScreen,
     signal,
 };
 use crate::{
     clock,
     dmabuf::Feedback,
-    geometry::Transform,
+    geometry::{Physical, Size, Transform},
     night_light,
-    outputs::{Mode, Output, PhysicalProperties, gamma::Ramps},
+    outputs::{Mode, Output, PhysicalProperties, Subpixel, gamma::Ramps},
     presentation::{Presented, Refresh},
     render::target::Target,
     seat::keyboard::LedState,
@@ -84,6 +88,9 @@ const EIGHT_BIT_FORMATS: [u32; 2] = [XR24, XB24];
 const LEAVING: Duration = Duration::from_secs(1);
 /// How long Meridian waits as it ends for a frame on its way to a display.
 const LAST_FLIP: Duration = Duration::from_millis(100);
+/// What a virtual display is made at when nothing else is asked for.
+const VIRTUAL_SIZE: (i32, i32) = (1920, 1080);
+const VIRTUAL_REFRESH_MILLIHERTZ: i32 = 60_000;
 
 pub struct Tty {
     pub gpu: Gpu,
@@ -94,6 +101,8 @@ pub struct Tty {
     card: libc::dev_t,
     handle: LoopHandle<'static, State>,
     screens: Vec<Screen>,
+    virtuals: Vec<VirtualDisplay>,
+    virtuals_made: u32,
     devices: Vec<libinput::Device>,
     away_devices: Vec<libinput::Device>,
     console: Console,
@@ -110,11 +119,21 @@ pub struct Tty {
 impl Tty {
     /// What each display keeps of the glass on it.
     pub fn panes(&self) -> impl Iterator<Item = &crate::render::glass::Panes> {
-        self.screens.iter().map(|screen| &screen.panes)
+        self.screens
+            .iter()
+            .map(|screen| &screen.panes)
+            .chain(self.virtuals.iter().map(|display| &display.screen.panes))
     }
 
     pub fn panes_mut(&mut self) -> impl Iterator<Item = &mut crate::render::glass::Panes> {
-        self.screens.iter_mut().map(|screen| &mut screen.panes)
+        self.screens
+            .iter_mut()
+            .map(|screen| &mut screen.panes)
+            .chain(
+                self.virtuals
+                    .iter_mut()
+                    .map(|display| &mut display.screen.panes),
+            )
     }
 
     /// Takes the seat, drives the displays of the GPU they hang off and
@@ -200,6 +219,8 @@ impl Tty {
             card,
             handle: handle.clone(),
             screens: Vec::new(),
+            virtuals: Vec::new(),
+            virtuals_made: 0,
             devices: Vec::new(),
             away_devices: Vec::new(),
             console,
@@ -241,6 +262,66 @@ impl Tty {
         self.screens
             .iter_mut()
             .find(|screen| screen.output == *output)
+    }
+
+    fn virtual_display(&self, output: &Output) -> Option<&VirtualDisplay> {
+        self.virtuals
+            .iter()
+            .find(|display| display.output() == output)
+    }
+
+    fn virtual_display_mut(&mut self, output: &Output) -> Option<&mut VirtualDisplay> {
+        self.virtuals
+            .iter_mut()
+            .find(|display| display.output() == output)
+    }
+
+    /// Makes a display that is only memory, ticking on a clock of its own.
+    pub fn add_output(
+        &mut self,
+        size: Option<Size<i32, Physical>>,
+        refresh: Option<i32>,
+        name: Option<&str>,
+    ) -> anyhow::Result<Output> {
+        self.virtuals_made += 1;
+        let output = Output::new(
+            name.map_or_else(|| format!("VIRTUAL-{}", self.virtuals_made), str::to_owned),
+            PhysicalProperties {
+                size: (0, 0).into(),
+                subpixel: Subpixel::Unknown,
+                make: "Meridian".to_owned(),
+                model: "Virtual display".to_owned(),
+                serial_number: String::new(),
+            },
+        );
+        let size = size.unwrap_or_else(|| VIRTUAL_SIZE.into());
+        let mode = Mode {
+            size,
+            refresh: refresh.unwrap_or(VIRTUAL_REFRESH_MILLIHERTZ),
+        };
+        output.add_mode(mode);
+        output.set_preferred(mode);
+        output.change_current_state(Some(mode), Some(Transform::Normal), None, None);
+        let screen = MemoryScreen::new(&mut self.gpu, output.clone(), size)?;
+        self.virtuals
+            .push(VirtualDisplay::new(screen, Instant::now()));
+        Ok(output)
+    }
+
+    /// Takes a virtual display away; real ones are only ever unplugged.
+    pub fn remove_output(&mut self, output: &Output) -> anyhow::Result<()> {
+        let Some(index) = self
+            .virtuals
+            .iter()
+            .position(|display| display.output() == output)
+        else {
+            return Err(anyhow!("{} has to be unplugged", output.name()));
+        };
+        self.virtuals
+            .remove(index)
+            .screen
+            .fail_captures("the output is gone");
+        Ok(())
     }
 
     /// Shows every display at a warmth, through its LUT, but those an app
@@ -298,6 +379,13 @@ impl Tty {
 
     /// Shows a mode the display lists, in buffers of its size.
     pub fn set_mode(&mut self, output: &Output, mode: Mode) -> anyhow::Result<()> {
+        if let Some(display) = self
+            .virtuals
+            .iter_mut()
+            .find(|display| display.output() == output)
+        {
+            return display.screen.resize(&mut self.gpu, mode.size);
+        }
         let ask = self.session.is_active();
         let index = self
             .screens
@@ -489,6 +577,9 @@ impl Tty {
     /// When a frame drawn on an output at `now` would be shown, how the
     /// display refreshes, and the sequence that refresh would have.
     pub fn next_refresh(&self, output: &Output, now: Instant) -> Option<(Instant, Refresh, u64)> {
+        if let Some(display) = self.virtual_display(output) {
+            return Some(display.next_refresh(now));
+        }
         let screen = self.screen(output)?;
         let refresh = screen.refresh();
         let period = refresh_period(output).unwrap_or(FRAME);
@@ -502,6 +593,9 @@ impl Tty {
 
     /// The time frame callbacks told on an output at `now` carry.
     pub fn callback_time(&mut self, output: &Output, now: Instant) -> Option<Instant> {
+        if let Some(display) = self.virtual_display_mut(output) {
+            return Some(display.callback_time(now));
+        }
         let screen = self.screen_mut(output)?;
         let period = refresh_period(output).unwrap_or(FRAME);
         let variable = matches!(screen.refresh(), Refresh::Variable(_));
@@ -527,7 +621,7 @@ impl Tty {
     /// Whether a frame drawn now could be queued on some display.
     pub fn takes_frame(&self) -> bool {
         !self.session.is_active()
-            || self.screens.is_empty()
+            || (self.screens.is_empty() && self.virtuals.is_empty())
             || self.screens.iter().any(|screen| {
                 !screen.queued
                     || screen
@@ -535,6 +629,7 @@ impl Tty {
                         .as_ref()
                         .is_some_and(|pending| pending.lost(Instant::now()))
             })
+            || self.virtuals.iter().any(|display| !display.is_queued())
     }
 
     /// When the next frame is to be drawn: at the earliest deadline of the
@@ -559,11 +654,19 @@ impl Tty {
                 screen.queued,
             )
         };
+        let lit_virtuals = || self.virtuals.iter().filter(|display| !display.dark);
+        let due_virtual =
+            |display: &VirtualDisplay| display.due(now, |period| lead(draw, wait, period));
         lit()
             .filter(|screen| !screen.queued)
             .map(due)
+            .chain(
+                lit_virtuals()
+                    .filter(|display| !display.is_queued())
+                    .map(due_virtual),
+            )
             .min()
-            .or_else(|| lit().map(due).min())
+            .or_else(|| lit().map(due).chain(lit_virtuals().map(due_virtual)).min())
     }
 
     /// What the GPU itself took over the frames it finished lately.
@@ -582,6 +685,9 @@ impl Tty {
     pub fn update_let_through(&mut self) {
         for screen in &mut self.screens {
             screen.drawn_for.let_through();
+        }
+        for display in &mut self.virtuals {
+            display.drawn_for.let_through();
         }
     }
 
@@ -606,11 +712,17 @@ impl Tty {
     /// Whether a frame waits for an output's display to show it.
     pub fn awaits_frame_on(&self, output: &Output) -> bool {
         self.screen(output).is_some_and(|screen| screen.queued)
+            || self
+                .virtual_display(output)
+                .is_some_and(VirtualDisplay::is_queued)
     }
 
     /// Keeps what clients asked to hear of the frame queued on an output,
     /// to tell them once the display shows it; gives it back when none is.
     pub fn hold_feedback(&mut self, output: &Output, feedback: Presented) -> Option<Presented> {
+        if let Some(display) = self.virtual_display_mut(output) {
+            return display.hold_feedback(feedback);
+        }
         match self
             .screens
             .iter_mut()
@@ -628,6 +740,13 @@ impl Tty {
     /// for, else keeps it for the next frame: whether that has to be drawn
     /// for it.
     pub fn capture(&mut self, output: &Output, capture: Capture, shell: &Shell) -> bool {
+        if let Some(display) = self
+            .virtuals
+            .iter_mut()
+            .find(|display| display.screen.output == *output)
+        {
+            return display.screen.capture(&mut self.gpu, capture, shell);
+        }
         let blacked = shell.blacks_out(output);
         let Some(screen) = self
             .screens
@@ -650,6 +769,56 @@ impl Tty {
     pub fn captured(&mut self, captured: &[(Output, bool)]) {
         for screen in &mut self.screens {
             screen.captured = captured_on(captured, &screen.output);
+        }
+        for display in &mut self.virtuals {
+            display.screen.captured(captured);
+        }
+    }
+
+    fn render_virtuals(&mut self, shell: &mut Shell, now: Instant, changed: &mut Vec<Output>) {
+        let active = self.session.is_active();
+        for display in &mut self.virtuals {
+            let shown =
+                shell.outputs.contains(display.output()) && !shell.unlit.contains(display.output());
+            display.dark = !active || !shown;
+            if display.dark {
+                display.screen.fail_captures("the output is turned off");
+                continue;
+            }
+            let free = !display.is_queued();
+            if !free && !display.screen.waits_on_captures() {
+                continue;
+            }
+            let started = Instant::now();
+            let at = display.shown_at(now);
+            let ended = display.screen.draw(&mut self.gpu, shell, now, at);
+            if free {
+                display.drawn_for.drawn(at, ended.is_some());
+            }
+            let Some(ended) = ended else {
+                continue;
+            };
+            let output = display.output().clone();
+            changed.push(output.clone());
+            if !free {
+                continue;
+            }
+            let mut flip = Flip::new(now);
+            flip.started = started;
+            flip.listed = started;
+            flip.ended = Instant::now();
+            flip.submitted = Some(flip.ended);
+            flip.aimed = Some(at);
+            display.queue(Queued { at, ended, flip });
+            let inserted =
+                self.handle
+                    .insert_source(Timer::from_deadline(at), move |_, (), state| {
+                        state.virtual_ticked(&output);
+                        TimeoutAction::Drop
+                    });
+            if let Err(error) = inserted {
+                warn!("a virtual display's clock stopped: {error}");
+            }
         }
     }
 
@@ -872,6 +1041,7 @@ impl Tty {
                 screen.frames.newest(),
             );
         }
+        self.render_virtuals(shell, now, &mut changed);
         changed
     }
 
@@ -1436,6 +1606,35 @@ impl State {
         };
         for flip in flips {
             self.tty_shown(flip);
+        }
+    }
+
+    fn virtual_ticked(&mut self, output: &Output) {
+        let Some(tty) = self.tty() else {
+            return;
+        };
+        let Some(tick) = tty
+            .virtual_display_mut(output)
+            .and_then(VirtualDisplay::ticked)
+        else {
+            return;
+        };
+        if let Some(log) = &mut tty.log
+            && let Err(error) = log.write(
+                &output.name(),
+                tick.at,
+                u32::try_from(tick.sequence).ok(),
+                &tick.flip,
+                false,
+                tick.late,
+            )
+        {
+            warn!("the pacing log stops: {error}");
+            tty.log = None;
+        }
+        self.shell.performance.shown(tick.at, tick.late);
+        if self.frame_queued() {
+            self.queue_frame();
         }
     }
 
