@@ -3,6 +3,7 @@
 pub mod flip_log;
 pub mod gpu;
 pub mod headless;
+mod memory;
 pub mod nested;
 mod rhythm;
 mod signal;
