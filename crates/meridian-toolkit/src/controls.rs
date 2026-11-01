@@ -771,13 +771,16 @@ impl<M> View<M> {
             .pressed_fill(on.pressed)
     }
 
-    /// The round icon of what is on, lit whatever is behind it.
+    /// What is on, lit whatever is behind it, set into the glass of the
+    /// part it is on.
     #[must_use]
     pub fn lit(self, style: &Style) -> Self {
-        let (fill, on) = style.lit();
-        self.fill(fill)
-            .hovered_fill(fill)
-            .pressed_fill(fill)
+        let (lit, on) = style.lit();
+        self.inset(style)
+            .border(1.0, lit.rim)
+            .fill(lit.fill)
+            .hovered_fill(lit.hover)
+            .pressed_fill(lit.pressed)
             .foreground(on)
     }
 

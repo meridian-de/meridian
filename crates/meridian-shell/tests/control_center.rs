@@ -4643,6 +4643,31 @@ fn a_tile_on_is_tinted_and_its_round_icon_lit() {
 }
 
 #[test]
+fn a_round_icon_lit_on_glass_lets_it_through_and_answers_the_pointer() {
+    // In its round icon, clear of its symbol.
+    const ROUND: (i32, i32) = (BLUETOOTH_TOGGLE.0 - 14, BLUETOOTH_TOGGLE.1);
+    let center = Center::start();
+    center.open_menu();
+    let mut command = center.session.command("gsettings");
+    command.args(["set", "org.meridian.appearance", "glass", "true"]);
+    assert!(command.status().expect("gsettings runs").success());
+    thread::sleep(Duration::from_millis(700));
+    let compositor = center.session.compositor();
+    compositor.move_pointer(ROUND.0, ROUND.1 + 200);
+    compositor.settle();
+    let rest = center.screenshot().pixel(ROUND.0, ROUND.1);
+    assert!(
+        rest[2] < LIT[2] - 8 && rest[2] > LIT[2] - 80,
+        "not the accent with glass under it: {rest:?}"
+    );
+    compositor.move_pointer(ROUND.0, ROUND.1);
+    wait_until("the round icon to answer the pointer", || {
+        compositor.settle();
+        center.screenshot().pixel(ROUND.0, ROUND.1)[2] > rest[2] + 2
+    });
+}
+
+#[test]
 fn a_small_tile_fills_its_column_lit_whole_while_on() {
     let center = Center::start();
     center.open_menu();

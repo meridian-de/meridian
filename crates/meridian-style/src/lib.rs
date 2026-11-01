@@ -309,8 +309,8 @@ pub struct Inset {
     pub rim: Color,
 }
 
-/// How a tile that is on looks: its fill at rest, under the pointer and
-/// pressed, and its rim.
+/// How a tile that is on or a part of it looks: its fill at rest, under the
+/// pointer and pressed, and its rim.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TileOn {
     pub fill: Color,
@@ -495,13 +495,27 @@ impl Style {
         }
     }
 
-    /// The round icon of what is on, lit: its fill, and the color on it.
-    pub fn lit(&self) -> (Color, Color) {
-        let on = match self.scheme {
-            Scheme::Light => WHITE,
-            Scheme::Dark => rgb(0x1c1c20, 1.0),
-        };
-        (self.accent.color, on)
+    /// What is on, lit: how, and the color on it. On glass a little of the
+    /// glass shows through, little enough for what is on it to read over
+    /// any backdrop.
+    pub fn lit(&self) -> (TileOn, Color) {
+        let (rest, on) = (
+            if self.glass { 0.85 } else { 1.0 },
+            match self.scheme {
+                Scheme::Light => WHITE,
+                Scheme::Dark => rgb(0x1c1c20, 1.0),
+            },
+        );
+        let shade = |more: f32| alpha(self.accent.color, f32::min(rest + more, 1.0));
+        (
+            TileOn {
+                fill: shade(0.0),
+                hover: shade(0.07),
+                pressed: shade(0.15),
+                rim: self.tile_on().rim,
+            },
+            on,
+        )
     }
 
     /// What selected text is drawn over.
