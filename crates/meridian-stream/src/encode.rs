@@ -20,7 +20,7 @@ use meridian_video::{
     gpu::{Commands, Gpu, GpuError, Imported, Planes, SyncFile, Timeline},
     nal,
     place::{self, Matrix, Place},
-    video::VideoEncoder,
+    video::{self, Rate, VideoEncoder},
 };
 use wayland_client::protocol::wl_output::Transform;
 
@@ -83,27 +83,32 @@ pub struct Encoder {
     fence: SyncFile,
     frames: u64,
     encoder: VideoEncoder,
-    started: bool,
+}
+
+/// What an encoder is asked to do with its images.
+#[derive(Debug, Clone, Copy)]
+pub struct Asked {
+    /// Most pictures a second.
+    pub pictures: u32,
+    /// How the panel it is for is turned.
+    pub turn: Transform,
+    pub rate: Rate,
+    /// Pictures kept to predict from.
+    pub kept: usize,
 }
 
 impl Encoder {
-    /// An encoder of `images`, drawn at most `rate` times a second, on the
-    /// GPU numbered `device`, for a panel turned by `turn`.
+    /// An encoder of `images` on the GPU numbered `device`.
     ///
     /// # Errors
     /// When the GPU does not take the images, or encodes nothing at their
     /// size.
-    pub fn new(
-        device: u64,
-        images: &[Planes],
-        rate: u32,
-        turn: Transform,
-    ) -> Result<Self, EncodeError> {
+    pub fn new(device: u64, images: &[Planes], asked: Asked) -> Result<Self, EncodeError> {
         let first = images.first().ok_or(EncodeError::NoImage(0))?;
         let size = (first.width, first.height);
         // A picture coded in the panel's rows takes each upright pixel from
         // where the panel's transform moves it.
-        let from_panel = undoing(turn);
+        let from_panel = undoing(asked.turn);
         let turned = place::upright_size(from_panel, size);
         // Even, as NV12 is.
         let picture = (turned.0 & !1, turned.1 & !1);
@@ -112,7 +117,17 @@ impl Encoder {
             .iter()
             .map(|image| Imported::new(&gpu, image))
             .collect::<Result<_, _>>()?;
-        let encoder = VideoEncoder::new(&gpu, picture, Quality::Standard, rate, MATRIX)?;
+        let encoder = VideoEncoder::new(
+            &gpu,
+            picture,
+            video::Settings {
+                quality: Quality::Standard,
+                pictures: asked.pictures,
+                matrix: MATRIX,
+                rate: asked.rate,
+                kept: asked.kept,
+            },
+        )?;
         tracing::info!("encoding {:?} on the GPU at {picture:?}", encoder.codec);
         Ok(Self {
             place: place::place(from_panel, size, None, picture).by(MATRIX),
@@ -123,14 +138,13 @@ impl Encoder {
             frames: 0,
             images: imported,
             encoder,
-            started: false,
             gpu,
         })
     }
 
     /// Encodes the frame in image `index` once `fence` signals, shown at
-    /// `at`, and waits for its bits. `converted` is called as soon as the
-    /// image is free again.
+    /// `at`, and waits for its bits. `converted` is called as soon as the image
+    /// is free again.
     ///
     /// # Errors
     /// When the GPU fails.
@@ -142,8 +156,6 @@ impl Encoder {
         converted: impl FnOnce(),
     ) -> Result<Took, EncodeError> {
         let imported = self.images.get(index).ok_or(EncodeError::NoImage(index))?;
-        let key = !self.started;
-        self.started = true;
         let recording = self.commands.begin().map_err(EncodeError::Gpu)?;
         self.converter
             .record(recording, (imported.image(), imported.view()), &self.place)?;
@@ -167,12 +179,11 @@ impl Encoder {
                 .converted
                 .at(self.frames, vk::PipelineStageFlags2::ALL_COMMANDS)],
         )?;
-        self.encoder.encode(
-            self.converted
-                .at(self.frames, vk::PipelineStageFlags2::VIDEO_ENCODE_KHR),
-            key,
-            at,
-        )?;
+        let ready = self
+            .converted
+            .at(self.frames, vk::PipelineStageFlags2::VIDEO_ENCODE_KHR);
+        let order = self.encoder.encode_from_last(ready, at)?;
+        let key = order == 0;
         self.commands.wait()?;
         let converted_at = Instant::now();
         converted();
@@ -268,8 +279,12 @@ pub fn run(cli: &EncodeArgs) -> Result<(), RunError> {
                     encoder = Some(Encoder::new(
                         source.device()?,
                         source.images(),
-                        cli.rate,
-                        cli.turn,
+                        Asked {
+                            pictures: cli.rate,
+                            turn: cli.turn,
+                            rate: Rate::Constant,
+                            kept: 1,
+                        },
                     )?);
                 }
                 frames::Event::Reset => encoder = None,

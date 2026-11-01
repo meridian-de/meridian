@@ -519,13 +519,14 @@ impl Recording {
             && let Some(largest) = video::largest(gpu)
         {
             let picture = self.picture_for(transform, buffer, largest);
-            match VideoEncoder::new(
-                gpu,
-                picture,
-                self.options.quality,
-                self.options.rate,
-                Matrix::default(),
-            ) {
+            let settings = video::Settings {
+                quality: self.options.quality,
+                pictures: self.options.rate,
+                matrix: Matrix::default(),
+                rate: video::Rate::Constant,
+                kept: 1,
+            };
+            match VideoEncoder::new(gpu, picture, settings) {
                 Ok(encoder) => {
                     tracing::info!("encoding {:?} on the GPU", encoder.codec);
                     return Ok((
