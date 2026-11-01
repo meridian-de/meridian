@@ -4931,21 +4931,23 @@ fn the_card_opens_on_the_first_page_again() {
 }
 
 #[test]
-fn a_tile_held_at_the_side_of_the_card_turns_the_page_and_stays_under_the_pointer() {
-    // Where the pointer is, at the card's right.
+fn a_tile_held_at_the_side_of_the_card_turns_the_page_and_keeps_within_the_last() {
+    // Where the pointer is, at the card's right, and where the round icon of
+    // the tile is as far right as it goes on the last page.
     const SIDE: (i32, i32) = (940, 135);
+    const AT_THE_END: i32 = 754;
     let center = Center::start_with(TWO_PAGES);
     center.open_menu();
     center.click_and_settle(EDIT);
     let compositor = center.session.compositor();
     compositor.hold_dragged(FIRST_ON_PAGE, SIDE);
-    let held = dark_style_at(&center, FIRST_ON_PAGE.1).expect("Dark Style carried");
     // Its own place on the second page is left empty under it.
     wait_until("the page turned", || {
         center.shows((NETWORK_PAGE.0, FIRST_ON_PAGE.1), MENU_COLOR)
     });
-    compositor.settle();
-    assert_eq!(dark_style_at(&center, FIRST_ON_PAGE.1), Some(held));
+    wait_until("the tile back within the card", || {
+        dark_style_at(&center, FIRST_ON_PAGE.1).is_some_and(|x| (x - AT_THE_END).abs() <= 3)
+    });
     compositor.release();
     wait_until("the tile kept on the second page", || {
         layout(&center).ends_with("('dark-style', 'medium')]")
@@ -5086,4 +5088,64 @@ fn pages_dragged_by_the_mouse_off_the_card_go_on_following_it_and_turn() {
     wait_until("the second page's first tile pressed", || {
         rotation_locked(&center)
     });
+}
+
+#[test]
+fn a_tile_goes_past_the_card_s_side_only_where_there_is_a_page_that_way() {
+    fn round_with_pointer_at(center: &Center, x: i32) -> Option<i32> {
+        let compositor = center.session.compositor();
+        compositor.hold_dragged(FIRST_ON_PAGE, (x, FIRST_ON_PAGE.1));
+        compositor.settle();
+        let at = dark_style_at(center, FIRST_ON_PAGE.1);
+        compositor.hold_dragged((x, FIRST_ON_PAGE.1), FIRST_ON_PAGE);
+        compositor.release();
+        compositor.settle();
+        at
+    }
+    // Its round icon at rest, and where it is as far right as it goes
+    // within the card.
+    const REST: i32 = 538;
+    const WITHIN: i32 = 754;
+    let first = Center::start_with(TWO_PAGES);
+    first.open_menu();
+    first.click_and_settle(EDIT);
+    let held = round_with_pointer_at(&first, 610).expect("Dark Style carried");
+    assert!(
+        (held - REST).abs() <= 3,
+        "past the side with no page: {held}"
+    );
+    let past = round_with_pointer_at(&first, 900).expect("Dark Style carried");
+    assert!(past > WITHIN + 30, "held back from the next page: {past}");
+
+    let second = Center::start_with(&[
+        ("org/meridian/control-center", "visible-rows", "2"),
+        (
+            "org/meridian/control-center",
+            "layout",
+            "[('keep-awake', 'medium'), ('do-not-disturb', 'medium'), \
+             ('performance-overlay', 'medium'), ('rotation-lock', 'medium'), \
+             ('dark-style', 'medium')]",
+        ),
+        (
+            "org/gnome/desktop/interface",
+            "color-scheme",
+            "'prefer-dark'",
+        ),
+    ]);
+    second.open_menu();
+    let compositor = second.session.compositor();
+    compositor.move_pointer(FIRST_ON_PAGE.0, FIRST_ON_PAGE.1);
+    compositor.scroll(0.0, 15.0);
+    compositor.settle();
+    second.click_and_settle(EDIT);
+    let before = round_with_pointer_at(&second, 610).expect("Dark Style carried");
+    assert!(
+        before < REST - 20,
+        "held back from the page before: {before}"
+    );
+    let held = round_with_pointer_at(&second, 900).expect("Dark Style carried");
+    assert!(
+        (held - WITHIN).abs() <= 3,
+        "past the side with no page: {held}"
+    );
 }

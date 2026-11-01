@@ -79,6 +79,7 @@ struct Moving {
     at: (f32, f32),
     layout: Vec<(String, Size)>,
     turning: Option<(bool, Timer)>,
+    gliding: bool,
 }
 
 impl Bars {
@@ -166,16 +167,19 @@ impl Bars {
         let &(control, size) = shown.iter().find(|(control, _)| control.id == moving.id)?;
         let mut layers = vec![self.control_view(style, control, size)];
         layers.extend(self.badges(style, control));
-        Some(
-            overlay(layers)
-                .least(moving.from.width, moving.from.height)
-                .most_across(moving.from.width)
-                .most_down(moving.from.height)
-                .align(Align::Start, Align::Start)
-                .drawn_at(moving.at.0 + CARD_PADDING.left, moving.at.1)
-                .inert()
-                .key("carried"),
-        )
+        let carried = overlay(layers)
+            .least(moving.from.width, moving.from.height)
+            .most_across(moving.from.width)
+            .most_down(moving.from.height)
+            .align(Align::Start, Align::Start)
+            .drawn_at(moving.at.0 + CARD_PADDING.left, moving.at.1)
+            .inert()
+            .key("carried");
+        Some(if moving.gliding {
+            carried.animate(MOVE)
+        } else {
+            carried
+        })
     }
 
     fn page_of_tiles(&self, layout: &[(String, Size)]) -> usize {
@@ -340,7 +344,11 @@ impl Bars {
                         at: (from.x, from.y),
                         layout: center.layout(),
                         turning: None,
+                        gliding: false,
                     });
+                }
+                if let Some(moving) = center.editing.moving.as_mut() {
+                    moving.gliding = false;
                 }
                 self.drag_to(id, drag.dx, drag.dy);
                 self.turn_at_side(drag.x);
@@ -397,11 +405,19 @@ impl Bars {
         };
         if next != page {
             self.center.tile_page = next;
+            if let Some(moving) = self.center.editing.moving.as_mut() {
+                moving.gliding = true;
+            }
             self.drag_to(&id, by.0, by.1);
         }
     }
 
     fn drag_to(&mut self, id: &str, dx: f32, dy: f32) {
+        let Some(moving) = self.center.editing.moving.as_ref() else {
+            return;
+        };
+        let page = self.page_of_tiles(&moving.layout);
+        let last = self.pages_of_tiles(&moving.layout).saturating_sub(1) as usize;
         let center = &mut self.center;
         let (Some(moving), Some(grid)) = (center.editing.moving.as_mut(), center.editing.grid)
         else {
@@ -411,13 +427,29 @@ impl Bars {
             return;
         }
         let from = moving.from;
+        let inside = (grid.width - from.width).max(0.0);
+        let left_end = if page > 0 {
+            -CARD_PADDING.left - from.width / 2.0
+        } else {
+            0.0
+        };
+        let right_end = if page < last {
+            grid.width + CARD_PADDING.right - from.width / 2.0
+        } else {
+            inside
+        };
         let at = (
-            (from.x + dx).clamp(0.0, (grid.width - from.width).max(0.0)),
+            (from.x + dx).clamp(left_end, right_end.max(left_end)),
             (from.y + dy).clamp(0.0, (grid.height - from.height).max(0.0)),
         );
         moving.by = (dx, dy);
         moving.at = at;
-        let middle = (at.0 + from.width / 2.0, at.1 + from.height / 2.0);
+        // Aimed within the page shown, for a control past its edge not to
+        // take a place on the next until that is turned to.
+        let middle = (
+            at.0.clamp(0.0, inside) + from.width / 2.0,
+            at.1 + from.height / 2.0,
+        );
         self.move_nearest(id, middle, grid.width);
     }
 
