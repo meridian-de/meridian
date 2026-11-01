@@ -17,7 +17,8 @@ directory and the nested compositor's `WAYLAND_DISPLAY`, or with
 `--startup COMMAND`.
 
 `meridian --headless` draws into memory instead of on displays or in windows,
-which is what the tests use.
+which is what the tests use. [Driving a headless session](#driving-a-headless-session)
+tells how to run one by hand or from a script.
 
 ## Checks
 
@@ -48,6 +49,138 @@ Run one crate's tests, or one test, as usual with Cargo:
 
     cargo test -p meridian-shell --test dock
     cargo test -p meridian-keyring --test format
+
+## Driving a headless session
+
+A headless session runs any Wayland app from a build tree with nothing
+installed, and needs a GPU's render node and no display. A script starts it,
+launches an app, sends it input, waits, takes screenshots and stops it. This is
+the smallest private one, with the settings a test session starts with: a flat
+backdrop, and nothing moving or blinking, so pictures come out the same.
+
+    cargo build -p meridian
+    export PATH=$PWD/target/debug:$PATH
+    dir=$(mktemp -d /tmp/mh-XXX)
+    mkdir -p "$dir"/config/glib-2.0/settings "$dir"/cache "$dir"/state "$dir"/data "$dir"/schemas
+    glib-compile-schemas --targetdir "$dir/schemas" data
+    cat > "$dir/config/glib-2.0/settings/keyfile" <<EOF
+    [org/gnome/desktop/background]
+    picture-options='none'
+    picture-uri=''
+    picture-uri-dark=''
+    primary-color='#d0d0d0'
+
+    [org/gnome/desktop/interface]
+    enable-animations=false
+    color-scheme='default'
+    cursor-blink=false
+
+    [org/meridian/appearance]
+    glass=false
+    EOF
+    export XDG_RUNTIME_DIR=$dir XDG_CONFIG_HOME=$dir/config XDG_CACHE_HOME=$dir/cache
+    export XDG_STATE_HOME=$dir/state XDG_DATA_HOME=$dir/data
+    export GSETTINGS_BACKEND=keyfile GSETTINGS_SCHEMA_DIR=$dir/schemas GIO_USE_VFS=local
+    unset WAYLAND_DISPLAY
+    meridian --headless --no-x11 -o 1280x800 -c "$dir/c.sock" \
+        --settings-keyfile "$dir/config/glib-2.0/settings/keyfile" --schemas "$dir/schemas" &
+    session=$!
+    until [ -S "$dir/c.sock" ]; do kill -0 $session || exit 1; sleep 0.05; done
+    export MERIDIAN_SOCKET=$dir/c.sock
+
+Without `--settings-keyfile` the session reads your own GSettings. The keyfile
+sits where GTK's keyfile backend looks under `XDG_CONFIG_HOME`, so that the
+exported variables make apps read the same settings. A setting changed in the
+file applies to a running session.
+
+The directory is short because the runtime directory holds the Wayland and
+control sockets, and a socket's whole path has to fit in about 107 bytes: longer
+ones fail with "path must be shorter than SUN_LEN". The control socket appears
+once the compositor can answer, which is why the script waits for it. The
+Wayland socket is the first free `wayland-N` in the runtime directory; apps
+started with `meridian spawn` or `--startup` are told its name, and other
+programs have to find it there.
+
+With `--no-x11` there is no Xwayland, no `DISPLAY` for what the session starts
+even if one was set where it started, and no socket or lock file in `/tmp`, so
+X11-only apps fail to open a window. Without it, `DISPLAY` names a display taken
+from the ones in `/tmp/.X11-unix`, outside the private directory.
+
+These commands drive the session. They are left out of the help, as they are
+for tests:
+
+    meridian spawn foot                        # start an app
+    meridian test wait window foot 10000       # until its window is drawn
+    meridian input type 'hello wörld ✓'        # text for what has the keyboard
+    meridian input key ctrl+s                  # a chain of keys
+    meridian input key Return press            # one key held, then release
+    meridian input pointer move 200 300
+    meridian input pointer button left         # click, or press or release
+    meridian test wait idle 3000               # until nothing is left to draw
+    meridian screenshot --window 3 --alone shot.png
+    meridian quit -y
+
+`test wait window TEXT` matches part of an app ID or a title, with case: "factory"
+times out against "GTK Widget Factory". `test wait idle` answers once clients have
+stopped committing and nothing animates, and times out on an app that never
+stops, such as one with a spinner. That is a true answer about the app, so a
+script should expect it there and wait for the window instead. Both take a
+timeout in milliseconds, and exit with status 1 when it runs out.
+
+`input type` reaches the focused client whichever characters the text has and
+whether or not the client supports text input. Text the active layout can type
+goes by its keys. Any other text goes in keymaps of its own that only the focused
+client hears of, until its next key, so the session's layout stays as it was. A
+newline is the Return key and a tab the Tab key. Text starting with a dash goes
+after `--`. With the overview open it is searched for, as typed keys are. Text
+that needs its own keymaps is refused when nothing has the keyboard, the window
+switcher is open or an app has captured the input.
+
+An X11 app asks for the keymap only as it reads a key, and the compositor cannot
+tell when it has. Text sent by separate commands reaches it correctly, but it can
+get the wrong characters from a single text with more than 200 different ones, or
+from text and a key in one `msg --batch`.
+
+`input key` takes a keysym name or a chain like `ctrl+s`, `shift+Tab` or
+`ctrl+Page_Down`. The modifiers `ctrl`, `shift`, `alt` and `super` go by those
+names, and a plus key is `plus`. Modifiers go down in order and come up in reverse
+around the last key. A wrong name is refused before anything is pressed.
+
+`screenshot --window ID --alone` pictures the window alone and whole with its
+shadow, on transparency, even when it is covered or wider than its display.
+`frame` in the answer is where the window's frame is inside that picture. Plain
+`--window` crops the display instead and shows whatever is over the window.
+
+For a run that lasts as long as one command, `--end-with-startup` stops the
+compositor when the `--startup` command ends and exits with its status, or 128
+and the signal's number if a signal killed it. `meridian quit` during such a run
+gives status 0, and leaves a command that is still running to end on its own.
+
+    meridian --headless --no-x11 --end-with-startup --startup ./run-the-app.sh
+
+Stop only the processes you started. Removing the directory removes everything
+else the session left, as long as `XDG_RUNTIME_DIR` and the other directories
+above are all inside it. Without `--no-x11`, a session that is killed rather than
+told to quit leaves its X11 socket and lock file behind in `/tmp`.
+
+### What an app's window contains
+
+Apps drawn with Meridian's toolkit tell assistive technology what they show, over
+AT-SPI, and a test can read that instead of clicking coordinates from screenshots.
+This needs a session bus for the whole session, with `dbus-run-session` around the
+script above:
+
+    meridian test ui                           # every app's views
+    meridian test ui meridian-settings -j
+    meridian test activate Sound
+
+`test ui` prints a line for each view: its app, role and name, its place and size
+in the window, and the actions it has. To get the place on the display, add the
+position `meridian window` gives. `test activate NAME` does what the one view with
+that name and an action does, and refuses when there are none or several. An app
+that has not told its views yet gets 5 seconds. Both commands turn accessibility on
+for the session bus they run on, so running them outside a private session turns
+it on for your own apps too.
 
 ## Logging
 

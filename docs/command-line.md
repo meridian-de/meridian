@@ -70,7 +70,7 @@ keeps nothing, and `--dry-run` only checks it.
 | `meridian overview [on\|off\|toggle]` | Opens or leaves the overview, or says whether it is open |
 | `meridian keyboard-layout [next\|prev\|N]` | Lists the layouts, or switches |
 | `meridian layer` | Lists layer surfaces: panels, docks, wallpapers |
-| `meridian screenshot FILE` | Writes the screen, `--output NAME`, `--window ID` or `--window-at X Y` to a PNG |
+| `meridian screenshot FILE` | Writes the screen, `--output NAME`, `--window ID` (add `--alone` for the window whole, on its own) or `--window-at X Y` to a PNG |
 | `meridian color [--format F]` | Prints the colour of the pixel clicked next |
 | `meridian action [NAME ...]` | Runs what a shortcut can, or lists the actions |
 | `meridian shortcut` | Every shortcut, and what it does |
@@ -128,6 +128,22 @@ answers with a line of JSON. `meridian msg` sends words as they are, and
 Every JSON answer has `"ok": true` and what was asked for, or `"ok": false` and an error, which suits `jq`:
 
     meridian window focused -j | jq -r .window.app_id
+
+## Starting the compositor
+
+Without a command, `meridian` is the compositor. These options are for running it
+apart from a desktop session, as [development.md](development.md#driving-a-headless-session)
+tells:
+
+| Option | Does |
+| --- | --- |
+| `--headless` | Draws into memory rather than on displays or in windows |
+| `-o`, `--output-size WxH` | The size of the outputs in memory or windows |
+| `-c`, `--control PATH` | Where the control socket is |
+| `-s`, `--startup COMMAND` | Runs a command once the compositor is up |
+| `--end-with-startup` | With `--headless` and `--startup`: stops when the command ends, with its status |
+| `--settings-keyfile PATH`, `--schemas DIR` | Reads settings from a keyfile, with schemas compiled in a directory, rather than the session's GSettings |
+| `--no-x11` | Runs no Xwayland, and starts programs with no `DISPLAY` |
 
 ## Completions
 
