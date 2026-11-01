@@ -12,6 +12,7 @@ mod password;
 mod play;
 mod pointer_look;
 mod serve;
+mod sound;
 mod window;
 
 use std::{

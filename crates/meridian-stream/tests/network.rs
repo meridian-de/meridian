@@ -27,6 +27,7 @@ mod screencopy;
 const PROGRAM: &str = env!("CARGO_BIN_EXE_meridian-stream");
 const SERVICE: &str = "meridian-stream-test";
 const RIGHT: &str = "right horse";
+const DEFAULT_SINK: &str = "default.configured.audio.sink";
 
 fn can_check_passwords() -> bool {
     Path::new("/etc/pam.d").join(SERVICE).exists()
@@ -51,6 +52,65 @@ impl Machine {
         let data = session.directory().join(name);
         fs::create_dir_all(&data).unwrap();
         Self { session, data }
+    }
+
+    fn start_with_speakers(name: &str) -> Self {
+        let session = Session::builder().pipewire().start();
+        let data = session.directory().join(name);
+        fs::create_dir_all(&data).unwrap();
+        let machine = Self { session, data };
+        machine.pipewire(
+            "pw-cli",
+            &[
+                "create-node",
+                "adapter",
+                "{ factory.name=support.null-audio-sink node.name=speakers \
+                 media.class=Audio/Sink object.linger=true audio.position=[FL FR] }",
+            ],
+        );
+        machine.pipewire(
+            "pw-metadata",
+            &[
+                "-n",
+                "default",
+                "0",
+                DEFAULT_SINK,
+                "{\"name\":\"speakers\"}",
+                "Spa:String:JSON",
+            ],
+        );
+        machine
+    }
+
+    fn pipewire(&self, program: &str, args: &[&str]) {
+        let status = self
+            .session
+            .command(program)
+            .args(args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "{program} {args:?} failed");
+    }
+
+    fn wait_for_default_sink(&self, wanted: &str) {
+        let started = Instant::now();
+        let mut said = String::new();
+        while started.elapsed() < Duration::from_secs(15) {
+            let output = self
+                .session
+                .command("pw-metadata")
+                .args(["-n", "default", "0", DEFAULT_SINK])
+                .output()
+                .unwrap();
+            said = String::from_utf8_lossy(&output.stdout).into_owned();
+            if said.contains(&format!("\"name\":\"{wanted}\"")) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        panic!("the default sink never became {wanted}: {said}");
     }
 
     fn stream(&self, args: &[&str]) -> Command {
@@ -644,4 +704,75 @@ fn a_window_on_the_pc_holding_the_pointer_hears_how_it_moves_on_the_client() {
         thread::sleep(Duration::from_millis(50));
     }
     panic!("no move reached the PC: {:#?}", streaming.window.input());
+}
+
+/// Five seconds of 440 Hz at a quarter of full scale.
+fn write_tone(path: &Path) {
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: 48_000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut writer = hound::WavWriter::create(path, spec).unwrap();
+    for n in 0..48_000 * 5 {
+        let phase = f64::from(n) * 440.0 * std::f64::consts::TAU / 48_000.0;
+        let value = (phase.sin() * 8192.0) as i16;
+        writer.write_sample(value).unwrap();
+        writer.write_sample(value).unwrap();
+    }
+    writer.finalize().unwrap();
+}
+
+fn loudest_in(path: &Path) -> i32 {
+    let bytes = fs::read(path).unwrap();
+    bytes
+        .get(1024..)
+        .unwrap_or_default()
+        .chunks_exact(2)
+        .map(|sample| i32::from(i16::from_le_bytes([sample[0], sample[1]])).abs())
+        .max()
+        .unwrap_or(0)
+}
+
+#[test]
+fn the_pcs_sound_plays_on_the_client_and_its_speakers_come_back() {
+    if !can_check_passwords() {
+        return;
+    }
+    let pc = Machine::start_with_speakers("pc");
+    let client = Machine::start_with_speakers("client");
+    pair(&pc, &client, free_port());
+    let window = Window::open(pc.session.compositor(), "stream");
+    window.paint(0x0000ff);
+    pc.session.compositor().settle();
+    let port = free_port();
+    let _serving = serve(&pc, port, &[]);
+    thread::sleep(Duration::from_millis(200));
+    let connecting = connect(&client, port, &[], RIGHT);
+    wait_for_colour(&pc, &client, [0, 0, 255]);
+    pc.wait_for_default_sink("meridian-stream");
+
+    let heard = client.data.join("heard.wav");
+    let recording = client
+        .session
+        .command("pw-record")
+        .args(["--format", "s16", "--target", "speakers"])
+        .args(["-P", "{ stream.capture.sink=true }"])
+        .arg(&heard)
+        .spawn()
+        .unwrap();
+    let recording = Killed(recording);
+    let tone = pc.data.join("tone.wav");
+    write_tone(&tone);
+    let playing = Killed(pc.session.command("pw-play").arg(&tone).spawn().unwrap());
+    thread::sleep(Duration::from_secs(2));
+    drop(playing);
+    drop(recording);
+    let loudest = loudest_in(&heard);
+    // The tone peaks at a quarter of full scale.
+    assert!((loudest - 8192).abs() < 1600, "loudest {loudest}");
+
+    drop(connecting);
+    pc.wait_for_default_sink("speakers");
 }

@@ -22,6 +22,8 @@ libc.workspace = true
 meridian-dm = { path = "../meridian-dm" }
 meridian-video.workspace = true
 meridian-vulkan.workspace = true
+opus = "0.4"
+pipewire = { workspace = true, features = ["v1_2_0"] }
 reed-solomon-simd = "3.1"
 reis.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "process", "stdio", "system", "termios", "time"] }
@@ -38,6 +40,7 @@ zeroize.workspace = true
 [dev-dependencies]
 meridian = { path = "../meridian" }
 meridian-testing.workspace = true
+hound.workspace = true
 tempfile.workspace = true
 wayland-protocols-wlr.workspace = true
 

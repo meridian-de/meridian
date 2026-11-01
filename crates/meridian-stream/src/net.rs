@@ -9,6 +9,7 @@ pub mod identity;
 pub mod input;
 pub mod look;
 pub mod pair;
+pub mod playout;
 pub mod rate;
 pub mod recovery;
 pub mod secure;

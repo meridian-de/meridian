@@ -40,6 +40,7 @@ use crate::{
     },
     play::{self, PlayError},
     serve::clock_us,
+    sound::Speakers,
     window::{Presented, Window, WindowError},
 };
 
@@ -299,6 +300,7 @@ enum FromNetwork {
 struct Listening {
     link: Link,
     told: Told,
+    speakers: Option<Speakers>,
     gathering: Gathering,
     control: Control,
     assembler: Assembler,
@@ -436,6 +438,11 @@ impl Listening {
                         match plain.first() {
                             Some(&wire::SHARD) => self.take_shard(plain, heard)?,
                             Some(&wire::PONG) => self.heard_pong(plain),
+                            Some(&wire::AUDIO) => {
+                                if let Some(speakers) = &mut self.speakers {
+                                    speakers.heard(plain);
+                                }
+                            }
                             Some(&wire::INPUT_HEARD) => {
                                 if let Some((through, _)) = input::read_heard(plain) {
                                     self.link
@@ -587,9 +594,13 @@ fn start_listening(
     wake: OwnedFd,
 ) -> Receiver<FromNetwork> {
     let (pictures, from_network) = mpsc::channel();
+    let speakers = Speakers::start()
+        .inspect_err(|error| tracing::warn!("the PC's sound does not play here: {error}"))
+        .ok();
     let mut listening = Listening {
         link,
         told,
+        speakers,
         gathering: Gathering::default(),
         control,
         assembler: Assembler::default(),

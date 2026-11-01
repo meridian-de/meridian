@@ -38,6 +38,7 @@ use crate::{
     },
     password,
     pointer_look::{self, Seen, Watch},
+    sound::{Listener, Sink},
     turn_from,
 };
 
@@ -120,6 +121,7 @@ struct Active {
     good: Option<u32>,
     looks_seen: Receiver<Seen>,
     _looks: Option<Watch>,
+    _sink: Option<Sink>,
     looks_told: HashSet<u64>,
     look: Option<u64>,
     held: bool,
@@ -127,7 +129,7 @@ struct Active {
 
 struct Server<'a> {
     cli: &'a ServeArgs,
-    socket: UdpSocket,
+    socket: Arc<UdpSocket>,
     identity: Identity,
     pending: HashMap<SocketAddr, Pending>,
     active: Option<Active>,
@@ -385,6 +387,13 @@ impl Server<'_> {
         let looks = pointer_look::watch(&self.cli.output, seen, self.arrivals.wake().try_clone()?)
             .inspect_err(|error| tracing::warn!("the pointer's look is not told: {error}"))
             .ok();
+        let sink = Sink::start(Listener {
+            socket: Arc::clone(&self.socket),
+            address,
+            channel: Arc::clone(&channel),
+        })
+        .inspect_err(|error| tracing::warn!("the PC's sound stays on the PC: {error}"))
+        .ok();
         self.active = Some(Active {
             address,
             channel,
@@ -401,6 +410,7 @@ impl Server<'_> {
             good: None,
             looks_seen,
             _looks: looks,
+            _sink: sink,
             looks_told: HashSet::new(),
             look: None,
             held: false,
@@ -767,7 +777,7 @@ pub fn run(cli: &ServeArgs) -> Result<(), ServeError> {
     let arrivals = Arrivals::start(&socket)?;
     let mut server = Server {
         cli,
-        socket,
+        socket: Arc::new(socket),
         arrivals,
         identity: Identity::load()?,
         pending: HashMap::new(),
