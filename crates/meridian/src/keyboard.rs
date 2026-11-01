@@ -166,6 +166,8 @@ impl State {
             .iter()
             .any(|&sym| sym == Keysym::Super_L || sym == Keysym::Super_R);
         self.super_tap = match (pressed, is_super, self.super_tap) {
+            // With the shortcuts given away, the tap is the window's as well.
+            (true, true, _) if self.shortcuts_inhibited() => SuperTap::Up,
             (true, true, _) => SuperTap::Alone,
             (false, true, SuperTap::Alone) => SuperTap::Tapped,
             _ => SuperTap::Up,

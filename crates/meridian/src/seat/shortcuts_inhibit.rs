@@ -152,7 +152,11 @@ impl State {
             .keyboard_focus()
             .and_then(|surface| self.shortcuts_inhibitor_of(&surface))
         {
-            deactivate(inhibitor);
+            if inhibitor_of(inhibitor).active.load(Ordering::Relaxed) {
+                deactivate(inhibitor);
+            } else {
+                activate(inhibitor);
+            }
         }
     }
 

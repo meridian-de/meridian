@@ -99,9 +99,9 @@
       <description>The colour clicked next is shown written in several notations, the one chosen going on the clipboard.</description>
     </key>
     <key name="restore-shortcuts" type="as">
-      <default><![CDATA[['<Super>Escape']]]></default>
+      <default><![CDATA[['<Super>Escape','<Super>Insert']]]></default>
       <summary>Take the shortcuts back</summary>
-      <description>A window that has every key to itself, such as a remote desktop, gives the shortcuts back until it is focused again.</description>
+      <description>A window that has every key to itself, such as a remote desktop, gives the shortcuts back until it is focused again or this is pressed again.</description>
     </key>
     <key name="performance-overlay" type="as">
       <default><![CDATA[['<Shift><Super>F12']]]></default>

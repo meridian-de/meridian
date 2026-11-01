@@ -5,6 +5,18 @@
     reason = "wayland-scanner's code needs the interfaces in scope, where an expect is never fulfilled"
 )]
 
+pub mod whole_touch {
+    use wayland_server::{self, protocol::*};
+
+    pub mod __interfaces {
+        use wayland_server::{backend as wayland_backend, protocol::__interfaces::*};
+        wayland_scanner::generate_interfaces!("../../protocols/meridian-whole-touch-v1.xml");
+    }
+    use self::__interfaces::*;
+
+    wayland_scanner::generate_server_code!("../../protocols/meridian-whole-touch-v1.xml");
+}
+
 pub mod eis {
     use wayland_server;
 

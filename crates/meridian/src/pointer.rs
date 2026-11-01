@@ -207,6 +207,7 @@ impl State {
             || pushed == 0.0
             || !self.shell.desktop.behaviour.hot_corner
             || self.desktop_out_of_reach()
+            || self.touch_is_whole()
         {
             return;
         }

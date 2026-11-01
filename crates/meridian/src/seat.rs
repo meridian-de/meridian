@@ -17,6 +17,7 @@ pub mod timestamps;
 pub mod touch;
 pub mod virtual_keyboard;
 pub mod warp;
+pub mod whole_touch;
 
 use std::io;
 

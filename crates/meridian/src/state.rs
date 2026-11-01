@@ -194,6 +194,7 @@ pub struct State {
     pub shm_reader: Option<crate::shm::Reader>,
 
     pub shortcut_inhibitors: Vec<ZwpKeyboardShortcutsInhibitorV1>,
+    pub whole_touch: crate::seat::whole_touch::WholeTouch,
     pub tablets: Tablets,
     pub selections: crate::selection::Selections,
     pub activation: crate::activation::Tokens,
@@ -648,6 +649,7 @@ impl State {
         crate::seat::warp::create_global(&dh);
         text_input::create_globals(&dh);
         crate::seat::shortcuts_inhibit::create_global(&dh);
+        crate::seat::whole_touch::create_global(&dh);
         crate::toplevel_tag::create_global(&dh);
         crate::seat::gestures::create_global(&dh);
         crate::pacing::fifo::create_global(&dh);
@@ -696,6 +698,7 @@ impl State {
             color_followers: crate::color::management::Followers::default(),
             captures: Captures::new(&dh),
             shortcut_inhibitors: Vec::new(),
+            whole_touch: crate::seat::whole_touch::WholeTouch::default(),
             tablets: Tablets::default(),
             closing_press: None,
             seat,

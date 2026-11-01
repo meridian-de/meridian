@@ -1407,7 +1407,7 @@ mod shortcuts {
         settings.wait_value(MERIDIAN_KEYBINDINGS, "terminal", "['<Super>Escape']");
         assert_eq!(
             settings.get(MERIDIAN_KEYBINDINGS, "restore-shortcuts"),
-            "@as []"
+            "['<Super>Insert']"
         );
     }
 

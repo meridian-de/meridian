@@ -617,7 +617,7 @@ pub fn meridian_bindings() -> Vec<Binding> {
         binding(
             "restore-shortcuts",
             Action::RestoreShortcuts,
-            &["<Super>Escape"],
+            &["<Super>Escape", "<Super>Insert"],
         ),
         binding(
             "performance-overlay",

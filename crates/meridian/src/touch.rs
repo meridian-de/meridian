@@ -89,7 +89,8 @@ impl State {
             return;
         }
         self.finger_places.insert(id, at);
-        if !self.touch_gesture_down(id, at, time) {
+        self.follow_held_fingers();
+        if self.touch_is_whole() || !self.touch_gesture_down(id, at, time) {
             self.deliver_down(id, at, time);
         }
     }
@@ -134,7 +135,8 @@ impl State {
         if let Some(place) = self.finger_places.get_mut(&id) {
             *place = at;
         }
-        if !self.touch_gesture_moved(id, at, time) {
+        self.follow_held_fingers();
+        if self.touch_is_whole() || !self.touch_gesture_moved(id, at, time) {
             self.deliver_moved(id, at, time);
         }
     }
@@ -187,7 +189,8 @@ impl State {
         self.backend
             .log_event("input", format_args!("touch up id={id}"));
         self.finger_places.remove(&id);
-        if !self.touch_gesture_up(id, time) {
+        self.follow_held_fingers();
+        if self.touch_is_whole() || !self.touch_gesture_up(id, time) {
             self.deliver_up(id, time);
         }
     }
