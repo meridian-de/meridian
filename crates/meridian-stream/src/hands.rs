@@ -9,6 +9,7 @@ use std::{
     os::fd::{AsFd as _, OwnedFd},
     sync::{
         Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
     },
     thread,
@@ -182,6 +183,7 @@ struct Hands {
     locked: Option<ZwpLockedPointerV1>,
     held: bool,
     taken: bool,
+    taken_shared: Arc<AtomicBool>,
     keys: HashSet<u32>,
     buttons: HashSet<u32>,
     fingers: HashSet<i32>,
@@ -315,13 +317,17 @@ impl Hands {
 
     fn take(&mut self) {
         self.taken = true;
+        self.taken_shared.store(true, Ordering::Relaxed);
         self.push_pointer_place();
         self.show_look();
     }
 
     fn give_back(&mut self) {
         self.taken = false;
+        self.taken_shared.store(false, Ordering::Relaxed);
         self.let_go();
+        // For the gamepads, whose presses nothing here keeps count of.
+        self.push(Input::LetGo);
         self.show_look();
     }
 
@@ -447,6 +453,7 @@ pub fn start(
     extent: Arc<Extent>,
     display: (u32, u32),
     link: Link,
+    taken_shared: Arc<AtomicBool>,
 ) -> Result<Told, io::Error> {
     let failed = |what: String| io::Error::other(what);
     let (globals, queue) = registry_queue_init::<Hands>(connection)
@@ -470,6 +477,7 @@ pub fn start(
     let whole_surface = whole_touch
         .as_ref()
         .map(|manager| manager.take(&surface, &handle, ()));
+    taken_shared.store(inhibitor.is_none(), Ordering::Relaxed);
     let cursor = compositor.create_surface(&handle, ());
     let cursor_view = viewporter.get_viewport(&cursor, &handle, ());
     let mut hands = Hands {
@@ -489,6 +497,7 @@ pub fn start(
         held: false,
         // Without a way to ask, they go to the PC for as long as there is focus.
         taken: inhibitor.is_none(),
+        taken_shared,
         keys: HashSet::new(),
         buttons: HashSet::new(),
         fingers: HashSet::new(),

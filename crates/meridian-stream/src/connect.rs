@@ -9,6 +9,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex, PoisonError,
+        atomic::AtomicBool,
         mpsc::{self, Receiver, Sender},
     },
     thread,
@@ -38,6 +39,7 @@ use crate::{
         steer::Steering,
         wire::{self, Message, Reader, Report, ShardHeader},
     },
+    pads,
     play::{self, PlayError},
     serve::clock_us,
     sound::Speakers,
@@ -294,12 +296,18 @@ struct Arrived {
 
 enum FromNetwork {
     Picture(Arrived),
+    InputHeard {
+        through: u32,
+        pushed_us: u64,
+        applied_us: u64,
+    },
     Ended(ConnectError),
 }
 
 struct Listening {
     link: Link,
     told: Told,
+    pads: Receiver<Message>,
     speakers: Option<Speakers>,
     gathering: Gathering,
     control: Control,
@@ -444,12 +452,8 @@ impl Listening {
                                 }
                             }
                             Some(&wire::INPUT_HEARD) => {
-                                if let Some((through, _)) = input::read_heard(plain) {
-                                    self.link
-                                        .sending
-                                        .lock()
-                                        .unwrap_or_else(PoisonError::into_inner)
-                                        .heard(through);
+                                if let Some((through, applied)) = input::read_heard(plain) {
+                                    self.input_heard(through, applied);
                                 }
                             }
                             Some(&wire::CONTROL) => match self.control.heard(plain) {
@@ -490,9 +494,30 @@ impl Listening {
                 ping.extend_from_slice(&clock_us().to_le_bytes());
                 self.send(&ping)?;
             }
+            for said in self.pads.try_iter() {
+                self.control.send(&said);
+            }
             if let Some(word) = self.control.due(now) {
                 self.send(&word)?;
             }
+        }
+    }
+
+    fn input_heard(&self, through: u32, applied: u64) {
+        let pushed = self
+            .link
+            .sending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .heard(through);
+        if let Some(pushed_us) = pushed {
+            let applied_us = (applied.cast_signed() - self.offset_us).cast_unsigned();
+            let _ = self.pictures.send(FromNetwork::InputHeard {
+                through,
+                pushed_us,
+                applied_us,
+            });
+            let _ = rustix::io::write(&self.wake, &1_u64.to_ne_bytes());
         }
     }
 
@@ -571,8 +596,9 @@ fn write_line(
     };
     writeln!(
         log,
-        "picture n={number} at={:.3} bytes={} after_input={} first={:.3} last={:.3} fed={:.3} decoded={:.3} committed={:.3} shown={:.3} zero_copy={} discarded={}",
+        "picture n={number} at={:.3} told_at={:.3} bytes={} after_input={} first={:.3} last={:.3} fed={:.3} decoded={:.3} committed={:.3} shown={:.3} zero_copy={} discarded={}",
         presented.shown_us as f64 / 1000.0,
+        line.told_us as f64 / 1000.0,
         line.bytes,
         line.after_input,
         ms(line.told_us, line.first_us),
@@ -591,6 +617,7 @@ fn start_listening(
     link: Link,
     told: Told,
     control: Control,
+    pads: Receiver<Message>,
     wake: OwnedFd,
 ) -> Receiver<FromNetwork> {
     let (pictures, from_network) = mpsc::channel();
@@ -600,6 +627,7 @@ fn start_listening(
     let mut listening = Listening {
         link,
         told,
+        pads,
         speakers,
         gathering: Gathering::default(),
         control,
@@ -655,16 +683,22 @@ pub fn run(cli: &ConnectArgs) -> Result<(), ConnectError> {
         Transform::_90 | Transform::_270 => (height, width),
         _ => (width, height),
     };
+    let taken = Arc::new(AtomicBool::new(false));
     let told = hands::start(
         window.connection(),
         window.surface().clone(),
         window.extent(),
         display,
         link.clone(),
+        Arc::clone(&taken),
     )?;
+    let (pads_said, pads_heard) = mpsc::channel();
+    if let Err(error) = pads::follow(link.clone(), taken, pads_said) {
+        tracing::warn!("gamepads here stay here: {error}");
+    }
     let wake =
         eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK).map_err(io::Error::from)?;
-    let from_network = start_listening(link.clone(), told, control, wake.try_clone()?);
+    let from_network = start_listening(link.clone(), told, control, pads_heard, wake.try_clone()?);
 
     let mut player = Player {
         window,
@@ -689,6 +723,20 @@ pub fn run(cli: &ConnectArgs) -> Result<(), ConnectError> {
                 FromNetwork::Picture(arrived) => {
                     player.counts.arrived += 1;
                     player.queue.push_back(arrived);
+                }
+                FromNetwork::InputHeard {
+                    through,
+                    pushed_us,
+                    applied_us,
+                } => {
+                    if let Some(log) = &mut player.log {
+                        writeln!(
+                            log,
+                            "input through={through} pushed={:.3} applied={:.3}",
+                            pushed_us as f64 / 1000.0,
+                            applied_us as f64 / 1000.0,
+                        )?;
+                    }
                 }
                 FromNetwork::Ended(why) => ended = Some(why),
             }

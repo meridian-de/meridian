@@ -177,6 +177,97 @@ pub enum Message {
     /// From the PC: a window holds the pointer in place, and wants to hear of
     /// relative motion deltas instead of absolute position.
     PointerHeld(bool),
+    /// From the client: a gamepad to make the same of.
+    PadAdded(PadDescription),
+    /// From the client: that gamepad is gone.
+    PadGone(u8),
+}
+
+/// A gamepad, as the kernel tells of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PadDescription {
+    pub pad: u8,
+    pub name: String,
+    pub ids: (u16, u16, u16, u16),
+    pub keys: Vec<u16>,
+    pub axes: Vec<PadAxis>,
+}
+
+/// One of its axes, and where it rests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PadAxis {
+    pub code: u16,
+    pub value: i32,
+    pub minimum: i32,
+    pub maximum: i32,
+    pub fuzz: i32,
+    pub flat: i32,
+    pub resolution: i32,
+}
+
+impl PadDescription {
+    fn write(&self, out: &mut Vec<u8>) {
+        out.push(self.pad);
+        let name = &self.name.as_bytes()[..self.name.len().min(80)];
+        out.push(name.len() as u8);
+        out.extend_from_slice(name);
+        for id in [self.ids.0, self.ids.1, self.ids.2, self.ids.3] {
+            out.extend_from_slice(&id.to_le_bytes());
+        }
+        out.extend_from_slice(&(self.keys.len() as u16).to_le_bytes());
+        for key in &self.keys {
+            out.extend_from_slice(&key.to_le_bytes());
+        }
+        out.push(self.axes.len() as u8);
+        for axis in &self.axes {
+            out.extend_from_slice(&axis.code.to_le_bytes());
+            for value in [
+                axis.value,
+                axis.minimum,
+                axis.maximum,
+                axis.fuzz,
+                axis.flat,
+                axis.resolution,
+            ] {
+                out.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+    }
+
+    fn read(reader: &mut Reader<'_>) -> Option<Self> {
+        let pad = reader.u8()?;
+        let name_length = usize::from(reader.u8()?);
+        if reader.0.len() < name_length {
+            return None;
+        }
+        let (name, rest) = reader.0.split_at(name_length);
+        reader.0 = rest;
+        let name = String::from_utf8_lossy(name).into_owned();
+        let ids = (reader.u16()?, reader.u16()?, reader.u16()?, reader.u16()?);
+        let keys = (0..reader.u16()?)
+            .map(|_| reader.u16())
+            .collect::<Option<Vec<_>>>()?;
+        let axes = (0..reader.u8()?)
+            .map(|_| {
+                Some(PadAxis {
+                    code: reader.u16()?,
+                    value: reader.u32()?.cast_signed(),
+                    minimum: reader.u32()?.cast_signed(),
+                    maximum: reader.u32()?.cast_signed(),
+                    fuzz: reader.u32()?.cast_signed(),
+                    flat: reader.u32()?.cast_signed(),
+                    resolution: reader.u32()?.cast_signed(),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self {
+            pad,
+            name,
+            ids,
+            keys,
+            axes,
+        })
+    }
 }
 
 impl std::fmt::Debug for Message {
@@ -203,6 +294,8 @@ impl std::fmt::Debug for Message {
             Self::ShowShape(look) => write!(f, "ShowShape {look:x}"),
             Self::HideShape => f.write_str("HideShape"),
             Self::PointerHeld(held) => write!(f, "PointerHeld {held}"),
+            Self::PadAdded(pad) => write!(f, "PadAdded {} {}", pad.pad, pad.name),
+            Self::PadGone(pad) => write!(f, "PadGone {pad}"),
         }
     }
 }
@@ -272,6 +365,14 @@ impl Message {
                 out.push(9);
                 out.push(u8::from(*held));
             }
+            Self::PadAdded(pad) => {
+                out.push(10);
+                pad.write(&mut out);
+            }
+            Self::PadGone(pad) => {
+                out.push(11);
+                out.push(*pad);
+            }
         }
         out
     }
@@ -305,6 +406,8 @@ impl Message {
             7 => Self::ShowShape(reader.u64()?),
             8 => Self::HideShape,
             9 => Self::PointerHeld(reader.u8()? != 0),
+            10 => Self::PadAdded(PadDescription::read(&mut reader)?),
+            11 => Self::PadGone(reader.u8()?),
             _ => return None,
         })
     }
@@ -403,6 +506,22 @@ mod tests {
             Message::ShowShape(9),
             Message::HideShape,
             Message::PointerHeld(true),
+            Message::PadAdded(PadDescription {
+                pad: 3,
+                name: "Pad".to_owned(),
+                ids: (3, 0x45e, 0x28e, 1),
+                keys: vec![304, 305],
+                axes: vec![PadAxis {
+                    code: 0,
+                    value: -1,
+                    minimum: -32768,
+                    maximum: 32767,
+                    fuzz: 16,
+                    flat: 128,
+                    resolution: 2,
+                }],
+            }),
+            Message::PadGone(3),
         ] {
             assert_eq!(Message::read(&message.to_bytes()), Some(message));
         }

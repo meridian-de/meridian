@@ -8,6 +8,7 @@ mod encode;
 mod frames;
 mod hands;
 mod net;
+mod pads;
 mod password;
 mod picture_sending;
 mod play;

@@ -22,10 +22,11 @@ use crate::{
     emulate::Emulation,
     net::{
         self,
-        input::{self, Receiving},
+        input::{self, Input, Receiving},
         secure::Channel,
         wire::{self, Reader},
     },
+    pads::Mirrors,
     serve::{ServeError, clock_us, send_sealed},
 };
 
@@ -56,6 +57,7 @@ pub struct Arrivals {
     nudge: OwnedFd,
     inputs: Arc<AtomicU32>,
     heard_us: Arc<AtomicU64>,
+    pads: Arc<Mutex<Mirrors>>,
 }
 
 impl Arrivals {
@@ -75,6 +77,7 @@ impl Arrivals {
             nudge,
             inputs: Arc::default(),
             heard_us: Arc::default(),
+            pads: Arc::default(),
         };
         let socket = socket.try_clone()?;
         let wake = arrivals.wake.try_clone()?;
@@ -82,6 +85,7 @@ impl Arrivals {
         let live = Arc::clone(&arrivals.live);
         let inputs = Arc::clone(&arrivals.inputs);
         let heard_us = Arc::clone(&arrivals.heard_us);
+        let pads = Arc::clone(&arrivals.pads);
         thread::Builder::new()
             .name("arrivals".to_owned())
             .spawn(move || {
@@ -93,6 +97,7 @@ impl Arrivals {
                     live,
                     inputs,
                     heard_us,
+                    pads,
                     current: None,
                     emulation: None,
                     receiving: Receiving::default(),
@@ -119,8 +124,14 @@ impl Arrivals {
     pub fn stream_to(&self, live: Option<Live>) {
         self.heard_us.store(clock_us(), Ordering::Relaxed);
         self.inputs.store(0, Ordering::Relaxed);
+        *self.pads.lock().unwrap_or_else(PoisonError::into_inner) = Mirrors::default();
         *self.live.lock().unwrap_or_else(PoisonError::into_inner) = live.map(Arc::new);
         let _ = rustix::io::write(&self.nudge, &1_u64.to_ne_bytes());
+    }
+
+    /// The gamepads made for the client's.
+    pub fn pads(&self) -> impl std::ops::DerefMut<Target = Mirrors> + '_ {
+        self.pads.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn inputs(&self) -> u32 {
@@ -134,6 +145,7 @@ impl Arrivals {
 }
 
 struct Reading {
+    pads: Arc<Mutex<Mirrors>>,
     socket: UdpSocket,
     sent: SyncSender<Arrival>,
     wake: OwnedFd,
@@ -266,6 +278,26 @@ impl Reading {
         let Some((new, through)) = self.receiving.take(plain) else {
             return Ok(());
         };
+        for input in &new {
+            match *input {
+                Input::Pad {
+                    pad,
+                    kind,
+                    code,
+                    value,
+                } => self
+                    .pads
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .event(pad, kind, code, value),
+                Input::LetGo => self
+                    .pads
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .let_go(),
+                _ => {}
+            }
+        }
         if let Some(emulation) = &mut self.emulation {
             emulation.apply(&new);
         }

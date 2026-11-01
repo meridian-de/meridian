@@ -279,11 +279,12 @@ impl Server<'_> {
                     active.report(&report);
                 }
             }
-            Some(&wire::CONTROL) => {
-                if let Some(Message::Bye(why)) = active.control.heard(plain) {
-                    active.ended = Some(why);
-                }
-            }
+            Some(&wire::CONTROL) => match active.control.heard(plain) {
+                Some(Message::Bye(why)) => active.ended = Some(why),
+                Some(Message::PadAdded(pad)) => self.arrivals.pads().add(&pad),
+                Some(Message::PadGone(pad)) => self.arrivals.pads().remove(pad),
+                _ => {}
+            },
             Some(&wire::STEER) => {
                 if let Some(steer) = Steer::read(plain) {
                     active.source.steer(steer.period_ns, steer.shift_ns);

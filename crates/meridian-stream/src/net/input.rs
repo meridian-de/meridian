@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 
 use super::wire::{INPUT, INPUT_HEARD, Reader};
+use crate::serve::clock_us;
 
 /// What a client's hands did. Positions are parts of the display, from 0 to 1.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,6 +53,13 @@ pub enum Input {
     },
     /// Everything held on the PC is let go of.
     LetGo,
+    /// What a gamepad said, as the kernel has it.
+    Pad {
+        pad: u8,
+        kind: u16,
+        code: u16,
+        value: i32,
+    },
 }
 
 const EVENT: usize = 13;
@@ -73,6 +81,17 @@ impl Input {
             Self::TouchMove { finger, x, y } => (8, finger, x.to_bits(), y.to_bits()),
             Self::TouchUp { finger } => (9, finger, 0, 0),
             Self::LetGo => (10, 0, 0, 0),
+            Self::Pad {
+                pad,
+                kind,
+                code,
+                value,
+            } => (
+                11,
+                u32::from(pad) << 16 | u32::from(kind),
+                u32::from(code),
+                value.cast_unsigned(),
+            ),
         }
     }
 
@@ -113,6 +132,12 @@ impl Input {
             },
             9 => Self::TouchUp { finger },
             10 => Self::LetGo,
+            11 => Self::Pad {
+                pad: (first >> 16) as u8,
+                kind: first as u16,
+                code: second as u16,
+                value: third.cast_signed(),
+            },
             _ => return None,
         })
     }
@@ -130,7 +155,7 @@ impl Input {
 #[derive(Debug, Default)]
 pub struct Sending {
     first: u32,
-    unheard: VecDeque<Input>,
+    unheard: VecDeque<(Input, u64)>,
 }
 
 impl Sending {
@@ -139,18 +164,25 @@ impl Sending {
             && self
                 .unheard
                 .back()
-                .is_some_and(|&last| input.replaces(last))
+                .is_some_and(|&(last, _)| input.replaces(last))
         {
             self.unheard.pop_back();
         }
-        self.unheard.push_back(input);
+        self.unheard.push_back((input, clock_us()));
     }
 
-    /// Everything through `number` arrived.
-    pub fn heard(&mut self, number: u32) {
-        while self.first <= number && self.unheard.pop_front().is_some() {
+    /// Everything through `number` arrived: when that one came, if this is the
+    /// first that was heard of it.
+    pub fn heard(&mut self, number: u32) -> Option<u64> {
+        let mut came = None;
+        while self.first <= number {
+            let Some((_, at)) = self.unheard.pop_front() else {
+                break;
+            };
             self.first += 1;
+            came = Some(at);
         }
+        came
     }
 
     /// What has not been heard of, oldest first: none when that is nothing.
@@ -164,7 +196,7 @@ impl Sending {
         out.extend_from_slice(&self.first.to_le_bytes());
         out.push(count as u8);
         out.extend_from_slice(&now_us.to_le_bytes());
-        for input in self.unheard.iter().take(count) {
+        for (input, _) in self.unheard.iter().take(count) {
             let (kind, a, b, c) = input.parts();
             out.push(kind);
             out.extend_from_slice(&a.to_le_bytes());
@@ -260,6 +292,12 @@ mod tests {
             },
             Input::TouchUp { finger: 3 },
             Input::LetGo,
+            Input::Pad {
+                pad: 2,
+                kind: 3,
+                code: 1,
+                value: -1000,
+            },
         ];
         let mut sending = Sending::default();
         for input in all {
@@ -268,7 +306,7 @@ mod tests {
         let datagram = sending.datagram(7).unwrap();
         let (got, through) = Receiving::default().take(&datagram).unwrap();
         assert_eq!(got, all);
-        assert_eq!(through, Some(10));
+        assert_eq!(through, Some(11));
     }
 
     #[test]
@@ -336,7 +374,10 @@ mod tests {
         sending.push(to(0.2));
         sending.push(to(0.3));
         assert_eq!(sending.unheard.len(), MOVES_KEPT_UNHEARD + 1);
-        assert_eq!(sending.unheard.back(), Some(&to(0.3)));
+        assert_eq!(
+            sending.unheard.back().map(|&(input, _)| input),
+            Some(to(0.3))
+        );
         sending.push(KEY);
         sending.push(KEY);
         assert_eq!(sending.unheard.len(), MOVES_KEPT_UNHEARD + 3);

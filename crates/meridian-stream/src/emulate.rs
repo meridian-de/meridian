@@ -339,6 +339,8 @@ impl Emulation {
                 self.let_go();
                 true
             }
+            // The kernel's to tell of, not the compositor's.
+            Input::Pad { .. } => true,
         }
     }
 

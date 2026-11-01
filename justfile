@@ -136,6 +136,8 @@ install:
     # Brightness over DDC/CI: the displays' I²C buses, for the session's user.
     install -Dm644 data/60-meridian-i2c.rules {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules
     install -Dm644 data/meridian-i2c.conf {{sysconfdir}}/modules-load.d/meridian-i2c.conf
+    # A gamepad on a device showing this PC, made here for games to find.
+    install -Dm644 data/60-meridian-uinput.rules {{sysconfdir}}/udev/rules.d/60-meridian-uinput.rules
     mkdir -p {{datadir}}/wayland-sessions {{datadir}}/applications {{datadir}}/dbus-1/services
     # Started with the session, binding graphical-session.target, and with it
     # the shell, the locker and the agent; the daemon and the portal when D-Bus
@@ -190,6 +192,7 @@ uninstall:
     rm -f {{pamdir}}/pam_meridian_keyring.so
     rm -f {{sysusersdir}}/meridian-dm.conf {{tmpfilesdir}}/meridian-dm.conf {{systemunitdir}}/meridian-dm.service {{systemunitdir}}/meridian-dmem.service
     rm -f {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules {{sysconfdir}}/modules-load.d/meridian-i2c.conf
+    rm -f {{sysconfdir}}/udev/rules.d/60-meridian-uinput.rules
     rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop {{datadir}}/applications/meridian-mimeapps.list
     rm -f {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
     rm -f {{datadir}}/icons/hicolor/scalable/apps/screen-time-symbolic.svg
