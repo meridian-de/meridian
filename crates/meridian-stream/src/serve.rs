@@ -23,7 +23,7 @@ use zeroize::Zeroize;
 use crate::{
     ServeArgs,
     arrivals::{Arrival, Arrivals, Live},
-    encode::{Asked, EncodeError, Encoder, RunError, Took},
+    encode::{Asked, EncodeError, Encoder, RunError},
     frames::{self, FrameSource, FramesError},
     net::{
         self,
@@ -32,11 +32,12 @@ use crate::{
         rate::RateControl,
         recovery::Recovery,
         secure::{self, Channel, SESSION},
-        shards::{self, ShardError},
+        shards::ShardError,
         steer::Steer,
         wire::{self, Message, Report},
     },
     password,
+    picture_sending::{Picture, PictureSending},
     pointer_look::{self, Seen, Watch},
     sound::{Listener, Sink},
     turn_from,
@@ -52,7 +53,6 @@ const LEAST_START: u64 = 2_000_000;
 const LEAST_PACE: u64 = 200_000_000;
 const MOST_PACE: u64 = 800_000_000;
 const PACE_OVER_RATE: u64 = 4;
-const BURST: usize = 16;
 
 const PASSWORD_TRIES: u8 = 3;
 /// Silence after which the other end is taken to be gone.
@@ -133,9 +133,8 @@ struct Server<'a> {
     identity: Identity,
     pending: HashMap<SocketAddr, Pending>,
     active: Option<Active>,
-    log: Option<io::BufWriter<std::fs::File>>,
+    pictures: PictureSending,
     arrivals: Arrivals,
-    random: u64,
     last_knock: Option<Instant>,
 }
 
@@ -466,75 +465,6 @@ impl Server<'_> {
         Ok(())
     }
 
-    fn loses_one(&mut self) -> bool {
-        // Xorshift: nothing here has to be unpredictable.
-        let mut x = self.random;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.random = x;
-        (x % 10_000) < u64::from(self.cli.lose_hundredths)
-    }
-
-    fn send_picture(
-        &mut self,
-        number: u32,
-        refers_to: Option<u32>,
-        took: &Took,
-        (told_us, after_input): (u64, u32),
-    ) -> Result<(usize, Duration), ServeError> {
-        let Some(active) = &self.active else {
-            return Ok((0, Duration::ZERO));
-        };
-        let overhead = active.rate.overhead();
-        let bits = active.rate.bits();
-        let pace = self
-            .cli
-            .pace
-            .unwrap_or_else(|| (bits * PACE_OVER_RATE).clamp(LEAST_PACE, MOST_PACE));
-        let cut = shards::cut(&took.stream, overhead)?;
-        let counts = shards::counts(took.stream.len(), overhead);
-        let headers = shards::headers(
-            number,
-            refers_to,
-            took.stream.len(),
-            told_us,
-            after_input,
-            counts,
-        );
-        let started = Instant::now();
-        let mut sent_bytes: u64 = 0;
-        let mut plain = Vec::with_capacity(net::DATAGRAM);
-        let mut out = Vec::with_capacity(net::DATAGRAM + 64);
-        for (at, (mut header, shard)) in headers.zip(&cut).enumerate() {
-            if at % BURST == 0 {
-                let due = Duration::from_secs_f64(sent_bytes as f64 * 8.0 / pace as f64);
-                if let Some(left) = due.checked_sub(started.elapsed()) {
-                    thread::sleep(left);
-                }
-            }
-            if self.loses_one() {
-                continue;
-            }
-            let Some(active) = &mut self.active else {
-                break;
-            };
-            header.sent_us = clock_us();
-            plain.clear();
-            header.write(&mut plain);
-            plain.extend_from_slice(shard);
-            send_sealed(
-                &self.socket,
-                active.address,
-                &active.channel,
-                &plain,
-                &mut out,
-            )?;
-            sent_bytes += out.len() as u64;
-        }
-        Ok((cut.len(), started.elapsed()))
-    }
-
     fn stream_step(&mut self) -> Result<(), ServeError> {
         let rate = self.cli.rate;
         let bits = self.cli.bits;
@@ -591,21 +521,23 @@ impl Server<'_> {
         let (number, refers_to) = active.recovery.encoded(&plan, took.order);
         active.last_sent = Some((number, Instant::now()));
         let bits = active.rate.bits();
-        let (shards, sending) =
-            self.send_picture(number, refers_to, &took, (told_us, after_input))?;
-        if let Some(log) = &mut self.log {
-            use std::io::Write;
-            writeln!(
-                log,
-                "picture n={number} key={} refers={} bytes={} shards={shards} encoded={:.3} sending={:.3} bits={bits}",
-                u8::from(took.key),
-                refers_to.map_or_else(|| "-".to_owned(), |to| to.to_string()),
-                took.stream.len(),
-                (clock_us() - told_us) as f64 / 1000.0 - sending.as_secs_f64() * 1000.0,
-                sending.as_secs_f64() * 1000.0,
-            )
-            .and_then(|()| log.flush())?;
-        }
+        let picture = Picture {
+            address: active.address,
+            channel: Arc::clone(&active.channel),
+            number,
+            refers_to,
+            key: took.key,
+            stream: took.stream,
+            told_us,
+            after_input,
+            overhead: active.rate.overhead(),
+            pace: self
+                .cli
+                .pace
+                .unwrap_or_else(|| (bits * PACE_OVER_RATE).clamp(LEAST_PACE, MOST_PACE)),
+            bits,
+        };
+        self.pictures.send(picture);
         Ok(())
     }
 
@@ -775,15 +707,20 @@ pub fn run(cli: &ServeArgs) -> Result<(), ServeError> {
     net::tune(&socket);
     tracing::info!("waiting on port {}", cli.port);
     let arrivals = Arrivals::start(&socket)?;
+    let socket = Arc::new(socket);
+    let pictures = PictureSending::start(
+        Arc::clone(&socket),
+        cli.lose_hundredths,
+        opened_log(cli.log.as_ref())?,
+    )?;
     let mut server = Server {
         cli,
-        socket: Arc::new(socket),
+        socket,
         arrivals,
         identity: Identity::load()?,
         pending: HashMap::new(),
         active: None,
-        log: opened_log(cli.log.as_ref())?,
-        random: clock_us() | 1,
+        pictures,
         last_knock: None,
     };
     loop {

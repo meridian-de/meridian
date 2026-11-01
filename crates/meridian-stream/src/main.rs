@@ -9,6 +9,7 @@ mod frames;
 mod hands;
 mod net;
 mod password;
+mod picture_sending;
 mod play;
 mod pointer_look;
 mod serve;
