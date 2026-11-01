@@ -2227,7 +2227,7 @@ fn a_slider_held_still_opens_nothing() {
 
 /// The button that lays the controls out, before Settings.
 const EDIT: (i32, i32) = (771, 74);
-const DARK_STYLE_BADGE: (i32, i32) = (753, 188);
+const DARK_STYLE_BADGE: (i32, i32) = (735, 188);
 const ADD_CONTROLS: (i32, i32) = (680, 407);
 const RESET: (i32, i32) = (781, 407);
 
@@ -3090,7 +3090,7 @@ const BANNER: (i32, i32) = (850, 150);
 const BANNER_CLICK: (i32, i32) = (850, 120);
 const BANNER_REPLY: (i32, i32) = (663, 141);
 const CLEAR_ALL: (i32, i32) = (888, 407);
-const LISTED_DISMISS: (i32, i32) = (904, 454);
+const LISTED_DISMISS: (i32, i32) = (904, 462);
 const DISMISSED: &str = "Closed 2";
 
 impl Center {
@@ -4643,12 +4643,13 @@ fn a_tile_on_is_tinted_and_its_round_icon_lit() {
 }
 
 #[test]
-fn a_small_tile_is_one_circle_lit_whole_while_on() {
+fn a_small_tile_fills_its_column_lit_whole_while_on() {
     let center = Center::start();
     center.open_menu();
-    // Toward the circle's edge, past where a round icon on a tile would end.
-    assert!(center.shows((DARK_STYLE.0 - 25, DARK_STYLE.1), LIT));
-    assert!(!center.shows((DARK_STYLE.0 - 40, DARK_STYLE.1), LIT));
+    // Toward its end, past where a circle as tall would stop, and past it
+    // in the gap between columns.
+    assert!(center.shows((DARK_STYLE.0 - 42, DARK_STYLE.1), LIT));
+    assert!(!center.shows((DARK_STYLE.0 - 52, DARK_STYLE.1), LIT));
 }
 
 #[test]

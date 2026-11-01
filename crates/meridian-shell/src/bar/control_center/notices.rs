@@ -11,7 +11,8 @@ use std::{
 
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_toolkit::{
-    Align, Axis, DragPhase, Spring, Timer, View, column, label, overlay, row, scroll, style::Style,
+    Align, Axis, DragPhase, Sides, Spring, Timer, View, column, label, overlay, row, scroll,
+    style::Style,
 };
 
 use super::Event;
@@ -24,6 +25,7 @@ use crate::{
 
 const ROW_SPACING: f32 = 8.0;
 const HEADING_FONT: &str = "Adwaita Sans Bold 11";
+const HEADING_ABOVE: f32 = 8.0;
 const GLIDE: Spring = Spring::SWIFT;
 
 #[derive(Clone)]
@@ -173,6 +175,10 @@ impl Bars {
         Some(
             column([heading, list])
                 .spacing(ROW_SPACING)
+                .margin(Sides {
+                    top: HEADING_ABOVE,
+                    ..Sides::default()
+                })
                 .key("notices")
                 .animate(GLIDE),
         )

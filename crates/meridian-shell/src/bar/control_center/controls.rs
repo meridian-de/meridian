@@ -381,14 +381,8 @@ impl Bars {
                         .on_long_press(Message::Center(Event::Held(page)))
                         .on_secondary_press(move |_, _| Message::Center(Event::Held(page)));
                 }
-                // Small, a control is round, in the middle of its column.
-                let across = if size == Size::Small {
-                    Align::Center
-                } else {
-                    Align::Fill
-                };
                 let view = view
-                    .align(across, Align::Fill)
+                    .align(Align::Fill, Align::Fill)
                     .cell(
                         whole(cell.column),
                         whole(cell.row),
