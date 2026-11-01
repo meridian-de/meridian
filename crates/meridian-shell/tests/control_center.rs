@@ -4704,6 +4704,66 @@ fn a_narrow_display_has_the_card_across_it() {
     assert!(edges.0 >= 12 && edges.1 < 388, "{edges:?}");
 }
 
+fn plate_shown(image: &Image, height: i32) -> bool {
+    let y = height - 40;
+    !close_to(image.pixel(470, y), image.pixel(20, y), 3)
+}
+
+#[test]
+fn the_dock_gives_way_only_while_the_card_reaches_it() {
+    const HEIGHT: i32 = 800;
+    let center = Center::start_sized(
+        960,
+        HEIGHT,
+        &[("org/gnome/desktop/notifications", "show-banners", "false")],
+    );
+    let plate = |shown: bool, what: &str| {
+        wait_until(what, || {
+            center.session.compositor().settle();
+            plate_shown(&center.screenshot(), HEIGHT) == shown
+        });
+    };
+    plate(true, "the dock out");
+    center.open_menu();
+    center.session.compositor().settle();
+    assert!(
+        plate_shown(&center.screenshot(), HEIGHT),
+        "the dock went from a card above it"
+    );
+    let _sent: Vec<Notifier> = ["A", "B", "C", "D", "E", "F"]
+        .iter()
+        .map(|app| Notifier::send_from(&center.session, app, false))
+        .collect();
+    plate(false, "the dock gone from under the card");
+    center.click((100, 300));
+    plate(true, "the dock back with the card closed");
+}
+
+#[test]
+fn a_press_where_the_dock_was_reaches_the_card() {
+    const HEIGHT: i32 = 800;
+    let center = Center::start_sized(
+        960,
+        HEIGHT,
+        &[("org/gnome/desktop/notifications", "show-banners", "false")],
+    );
+    let sent: Vec<Notifier> = ["A", "B", "C", "D", "E", "F"]
+        .iter()
+        .map(|app| Notifier::send_from(&center.session, app, false))
+        .collect();
+    center.open_menu();
+    wait_until("the dock gone from under the card", || {
+        center.session.compositor().settle();
+        !plate_shown(&center.screenshot(), HEIGHT)
+    });
+    // In the list, on the plate's way.
+    center.click((540, HEIGHT - 60));
+    wait_until("a row told of the press", || {
+        sent.iter()
+            .any(|notifier| !notifier.heard.lock().expect("what it heard").is_empty())
+    });
+}
+
 #[test]
 fn the_notifications_scroll_at_the_foot_of_the_display() {
     let center = Center::start_sized(

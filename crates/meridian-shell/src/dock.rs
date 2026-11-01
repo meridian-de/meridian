@@ -211,6 +211,10 @@ fn follow(
     if let Some(enabled) = &enabled {
         sender.send(Message::Enabled(Rc::clone(enabled)));
     }
+    let told = sender.clone();
+    shell
+        .open_card
+        .follow(move || told.send(Message::CardMoved));
     Listeners {
         wayland,
         apps,
@@ -227,6 +231,7 @@ fn follow(
 enum Message {
     Windows,
     Moved,
+    CardMoved,
     Pictures,
     Refresh,
     Settings,
@@ -309,6 +314,9 @@ struct Row {
     drag_inside: bool,
     in_overview: bool,
     over_app_grid: bool,
+    /// The Control Center's card reaches the plate, which gives way to it
+    /// whatever it does otherwise.
+    under_card: bool,
     timers: HashMap<String, Timer>,
     taken: Option<Taken>,
     lifts: u64,
@@ -366,6 +374,7 @@ impl Row {
             drag_inside: false,
             in_overview: false,
             over_app_grid: false,
+            under_card: false,
             timers: HashMap::new(),
             taken: None,
             lifts: 0,
@@ -881,6 +890,7 @@ impl Component for Row {
             Message::RevealAWhile => self.reveal_a_while(),
             Message::Risen(rise) => self.follow_finger(rise),
             Message::OverAppGrid(shown) => self.show_over_app_grid(shown),
+            Message::CardMoved => self.give_way_to_card(),
             Message::HideNow => self.hide_now(),
             Message::Closed(key) => self.closed(&key),
             Message::Landed(key) => self.landed(&key),

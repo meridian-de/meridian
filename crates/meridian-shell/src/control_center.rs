@@ -5,4 +5,5 @@
 pub(crate) mod alerts;
 pub(crate) mod bus;
 pub(crate) mod layout;
+pub(crate) mod open_card;
 pub(crate) mod osd;

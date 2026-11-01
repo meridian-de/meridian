@@ -44,6 +44,7 @@ use crate::{
     control_center::{bus, layout::Size, osd::Osd},
     kept_settings::KeptSettings,
     motion,
+    wayland::Rect,
 };
 
 /// The card: how far it keeps from the bar and the display's sides and
@@ -101,6 +102,8 @@ pub(super) enum Event {
     Connected(Service, gio::DBusProxy),
     Changed,
     ButtonPlaced(String, Placed),
+    SurfacePlaced(Placed),
+    CardPlaced(Placed),
     Open(Page),
     Back,
     Faded,
@@ -174,6 +177,8 @@ pub(super) struct Center {
     leaving: Option<Page>,
     faded: Option<Timer>,
     buttons: HashMap<String, Placed>,
+    surface_placed: Option<Placed>,
+    card_placed: Option<Placed>,
     shooting: Option<Timer>,
     connecting: Vec<glib::JoinHandle<()>>,
     settings: Settings,
@@ -226,6 +231,8 @@ impl Center {
             leaving: None,
             faded: None,
             buttons: HashMap::new(),
+            surface_placed: None,
+            card_placed: None,
             shooting: None,
             connecting,
             settings,
@@ -249,6 +256,8 @@ impl Center {
         self.leaving = None;
         self.faded = None;
         self.held = None;
+        self.surface_placed = None;
+        self.card_placed = None;
         self.editing.end();
     }
 
@@ -498,6 +507,15 @@ impl Bars {
             }
             Event::ButtonPlaced(output, placed) => {
                 self.center.buttons.insert(output, placed);
+                self.tell_card_place();
+            }
+            Event::SurfacePlaced(placed) => {
+                self.center.surface_placed = Some(placed);
+                self.tell_card_place();
+            }
+            Event::CardPlaced(placed) => {
+                self.center.card_placed = Some(placed);
+                self.tell_card_place();
             }
             Event::Open(page) => self.turn_to(page),
             Event::Back => self.turn_to(Page::Card),
@@ -603,6 +621,34 @@ impl Bars {
     pub(super) fn center_closed(&mut self) {
         self.center.reset();
         self.shell.notifications.hide_banners(false);
+        self.shell.open_card.set(None);
+    }
+
+    #[expect(clippy::cast_possible_truncation, reason = "places on a display")]
+    fn tell_card_place(&self) {
+        let center = &self.center;
+        let Some((spot, surface, card)) = self
+            .open
+            .as_ref()
+            .filter(|_| self.center_open())
+            .zip(center.surface_placed)
+            .zip(center.card_placed)
+            .map(|((spot, surface), card)| (spot, surface, card))
+        else {
+            return;
+        };
+        let Some(button) = center.buttons.get(&spot.output) else {
+            return;
+        };
+        self.shell.open_card.set(Some((
+            spot.output.clone(),
+            Rect {
+                x: (button.x + surface.x + card.x) as i32,
+                y: (button.y + surface.y + card.y) as i32,
+                width: card.width as i32,
+                height: card.height as i32,
+            },
+        )));
     }
 
     pub(super) fn center_view(&self, style: &Style, on_glass: bool, spot: &Spot) -> View<Message> {
@@ -648,6 +694,7 @@ impl Bars {
         button
             .popover(Side::Bottom, self.center_frame(style, &spot.output))
             .popover_offset(0.0, MENU_GAP - CARD_MARGIN.top)
+            .on_popover_placed(|placed| Message::Center(Event::SurfacePlaced(placed)))
             .on_popover_dismissed(Message::MenuClosed)
     }
 
@@ -685,6 +732,7 @@ impl Bars {
             .animate(GLIDE)
             .holds_presses()
             .on_press_within(|x, y| Message::Center(Event::PressedAt(x, y)))
+            .on_placed(|placed| Message::Center(Event::CardPlaced(placed)))
             .margin(CARD_MARGIN)
             .align(Align::Fill, Align::Start);
         overlay([card])

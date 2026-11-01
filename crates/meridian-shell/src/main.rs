@@ -78,6 +78,7 @@ pub struct Shell {
     /// The notification server, its banners, and the notifications the
     /// Control Center lists.
     pub notifications: Rc<notifications::Notifications>,
+    pub open_card: control_center::open_card::OpenCard,
 }
 
 fn dark_style_hours() -> Option<Rc<Schedule>> {
@@ -160,6 +161,7 @@ fn main() -> glib::ExitCode {
             monitor: monitor::Monitor::new(),
             media: meridian_media::Players::watch(|| ()),
             notifications,
+            open_card: control_center::open_card::OpenCard::default(),
         });
         started.replace(Some(Started {
             _dock: Dock::install(&shell, application),

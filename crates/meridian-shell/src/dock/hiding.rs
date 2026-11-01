@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use gio::prelude::*;
+use meridian_toolkit::Output;
 
 use super::{Message, ROW_BELOW, Row, layout::PLATE_PADDING};
 use crate::wayland::Rect;
@@ -49,7 +50,7 @@ impl Row {
     }
 
     pub(super) fn follow_finger(&mut self, rise: f32) {
-        if self.revealed {
+        if self.revealed || self.under_card {
             return;
         }
         self.hide_timer = None;
@@ -61,6 +62,7 @@ impl Row {
     }
 
     pub(super) fn keep_clear(&mut self) {
+        self.give_way_to_card();
         match self.visibility {
             Visibility::Dodge if !self.covered() => self.reveal(true),
             Visibility::Always => {}
@@ -68,21 +70,52 @@ impl Row {
         }
     }
 
-    fn covered(&self) -> bool {
-        let Some(display) = self.display() else {
-            return false;
-        };
+    /// Goes while the Control Center's card reaches where the plate is when
+    /// the dock is out, for nothing on the card to be under it, and comes
+    /// back as it hides otherwise once the card no longer does. Its room is
+    /// kept, so that no window moves for a card that comes and goes.
+    pub(super) fn give_way_to_card(&mut self) {
+        let under_card = self.display().is_some_and(|display| {
+            self.shell
+                .open_card
+                .over(&display.name, &self.plate_on_display(display))
+        });
+        if std::mem::replace(&mut self.under_card, under_card) == under_card {
+            return;
+        }
+        if under_card {
+            self.reveal(false);
+        } else if self.visibility == Visibility::Always || self.in_overview || self.over_app_grid {
+            self.reveal(true);
+        } else {
+            self.keep_clear();
+        }
+    }
+
+    fn plate_on_display(&self, display: &Output) -> Rect {
         let laid = self.laid();
         let height = Self::height(&laid);
         let (left, right) = self.plate_ends(&laid);
         let plate_height = laid.rest_height + 2.0 * PLATE_PADDING;
         let top = height - ROW_BELOW - plate_height;
         #[expect(clippy::cast_possible_truncation, reason = "places on a display")]
-        let resting = Rect {
-            x: display.x + left as i32,
-            y: display.y + display.height - height as i32 + top as i32,
+        Rect {
+            x: left as i32,
+            y: display.height - height as i32 + top as i32,
             width: (right - left) as i32,
             height: plate_height as i32,
+        }
+    }
+
+    fn covered(&self) -> bool {
+        let Some(display) = self.display() else {
+            return false;
+        };
+        let plate = self.plate_on_display(display);
+        let resting = Rect {
+            x: display.x + plate.x,
+            y: display.y + plate.y,
+            ..plate
         };
         // The window in use, and the tiled ones, which share the room
         // between them: a window floating beside the one in use, under the
@@ -121,6 +154,7 @@ impl Row {
     }
 
     pub(super) fn reveal(&mut self, shown: bool) {
+        let shown = shown && !self.under_card;
         self.hide_timer = None;
         let following = std::mem::take(&mut self.following);
         if self.revealed == shown && !following {
