@@ -155,7 +155,10 @@ impl Fingers {
                 by: Finger::Pointer,
                 ..
             } => self.presses.iter().any(|press| press.by == Finger::Pointer),
+            // What it rests on can have moved out from under it.
             Input::Left
+            | Input::Scroll { .. }
+            | Input::ScrollEnded
             | Input::Up {
                 by: Finger::Pointer,
             } => false,
@@ -165,7 +168,8 @@ impl Fingers {
             } => true,
             _ => return None,
         };
-        if left_tooltips(root, Frame::SURFACE, self.pointer) {
+        let scrolled = matches!(input, Input::Scroll { .. } | Input::ScrollEnded);
+        if left_tooltips(root, Frame::SURFACE, self.pointer) && !scrolled {
             self.browsing = Some(now + TOOLTIP_BROWSING);
         }
         let browsing = self.browsing.is_some_and(|until| now < until);
@@ -1313,7 +1317,7 @@ fn mark<M>(node: &mut Node<M>, parent: Frame, pointer: Option<(f32, f32)>, press
 mod tests {
     use std::time::Instant;
 
-    use super::{Fingers, LONG_PRESS, SPRING_LOADING};
+    use super::{Fingers, LONG_PRESS, SPRING_LOADING, TOOLTIP_WAIT};
     use crate::{
         draw::drawn,
         seat::Input,
@@ -1455,6 +1459,35 @@ mod tests {
             empty().least(150.0, 100.0),
         ]));
         assert_eq!(clicked(&mut spilling, 120.0, 50.0), [Told::Pressed(1)]);
+    }
+
+    #[test]
+    fn a_tooltip_goes_as_the_wheel_turns_its_view_away_from_a_pointer_at_rest() {
+        let tile = || {
+            empty()
+                .least(100.0, 100.0)
+                .on_press(Told::Pressed(1))
+                .tooltip("tile")
+        };
+        let mut surface = Surface::new(pages(Axis::Across, [tile(), tile()]));
+        surface.take(&Input::Moved {
+            by: Finger::Pointer,
+            x: 50.0,
+            y: 50.0,
+        });
+        surface.wait(TOOLTIP_WAIT);
+        let first = &surface.root.children[0].children[0];
+        assert_eq!(first.rest, Some(crate::tree::Rest::Long));
+        surface.take(&Input::Scroll {
+            dx: 0.0,
+            dy: 1.0,
+            notches: true,
+        });
+        let first = &surface.root.children[0].children[0];
+        assert_eq!(first.rest, None);
+        // The next is at rest under it from there, its tooltip not at once.
+        let second = &surface.root.children[0].children[1];
+        assert!(matches!(second.rest, Some(crate::tree::Rest::Since(_))));
     }
 
     #[test]
