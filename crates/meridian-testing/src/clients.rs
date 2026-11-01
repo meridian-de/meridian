@@ -47,6 +47,14 @@ use wayland_protocols::{
         zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1,
         zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
     },
+    wp::pointer_constraints::zv1::client::{
+        zwp_locked_pointer_v1::ZwpLockedPointerV1,
+        zwp_pointer_constraints_v1::{Lifetime, ZwpPointerConstraintsV1},
+    },
+    wp::relative_pointer::zv1::client::{
+        zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
+        zwp_relative_pointer_v1::{self, ZwpRelativePointerV1},
+    },
     wp::text_input::zv3::client::{
         zwp_text_input_manager_v3::ZwpTextInputManagerV3,
         zwp_text_input_v3::{self, ContentPurpose, ZwpTextInputV3},
@@ -214,11 +222,19 @@ pub enum Input {
         y: f64,
     },
     TouchUp,
+    /// How the pointer moved, while the window has it locked.
+    Moved {
+        x: f64,
+        y: f64,
+    },
 }
 
 /// A window of one color that keeps the input that reaches it, keeps the
 /// session from going idle when asked, and closes when asked to.
 pub struct Window {
+    seat: WlSeat,
+    holding: ZwpPointerConstraintsV1,
+    relative: ZwpRelativePointerManagerV1,
     input: Arc<Mutex<Vec<Input>>>,
     typed: Arc<Mutex<Typed>>,
     canvas: Arc<Mutex<Canvas>>,
@@ -304,7 +320,13 @@ impl Window {
             decoration
         });
         surface.commit();
-        let _seat: WlSeat = globals.bind(&handle, 1..=9, ()).expect("wl_seat");
+        let seat: WlSeat = globals.bind(&handle, 1..=9, ()).expect("wl_seat");
+        let holding = globals
+            .bind(&handle, 1..=1, ())
+            .expect("zwp_pointer_constraints_v1");
+        let relative = globals
+            .bind(&handle, 1..=1, ())
+            .expect("zwp_relative_pointer_manager_v1");
         let inhibit = globals
             .bind(&handle, 1..=1, ())
             .expect("zwp_idle_inhibit_manager_v1");
@@ -353,6 +375,9 @@ impl Window {
         running.flush();
         compositor.wait_window(title);
         Self {
+            seat,
+            holding,
+            relative,
             input,
             typed,
             canvas,
@@ -507,6 +532,23 @@ impl Window {
         self.icons.set_icon(&self.toplevel, Some(&icon));
         icon.destroy();
         self.surface.commit();
+        self.running.flush();
+    }
+
+    /// Asks to hold the pointer where it is, as a game does, and to hear how it
+    /// moves.
+    pub fn lock_pointer(&self) {
+        let pointer = self.seat.get_pointer(&self.handle, ());
+        self.relative
+            .get_relative_pointer(&pointer, &self.handle, ());
+        self.holding.lock_pointer(
+            &self.surface,
+            &pointer,
+            None,
+            Lifetime::Persistent,
+            &self.handle,
+            (),
+        );
         self.running.flush();
     }
 
@@ -743,6 +785,29 @@ impl Dispatch<WlTouch, ()> for WindowClient {
             wl_touch::Event::Motion { x, y, .. } => client.heard(Input::TouchMotion { x, y }),
             wl_touch::Event::Up { .. } => client.heard(Input::TouchUp),
             _ => {}
+        }
+    }
+}
+
+impl Dispatch<ZwpRelativePointerV1, ()> for WindowClient {
+    fn event(
+        client: &mut Self,
+        _: &ZwpRelativePointerV1,
+        event: zwp_relative_pointer_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwp_relative_pointer_v1::Event::RelativeMotion {
+            dx_unaccel,
+            dy_unaccel,
+            ..
+        } = event
+        {
+            client.heard(Input::Moved {
+                x: dx_unaccel,
+                y: dy_unaccel,
+            });
         }
     }
 }
@@ -1692,3 +1757,7 @@ impl Dispatch<WlRegistry, GlobalListContents> for PasterClient {
     ) {
     }
 }
+
+wayland_client::delegate_noop!(WindowClient: ignore ZwpPointerConstraintsV1);
+wayland_client::delegate_noop!(WindowClient: ignore ZwpLockedPointerV1);
+wayland_client::delegate_noop!(WindowClient: ignore ZwpRelativePointerManagerV1);

@@ -104,6 +104,7 @@ impl State {
             Object::Locked(locked) => locked.locked(),
             Object::Confined(confined) => confined.confined(),
         }
+        self.tell_pointer_held();
     }
 
     pub(crate) fn deactivate_constraint(&mut self, surface: &WlSurface) {
@@ -121,6 +122,7 @@ impl State {
             Object::Locked(locked) => locked.unlocked(),
             Object::Confined(confined) => confined.unconfined(),
         }
+        self.tell_pointer_held();
     }
 
     pub(crate) fn constraints_committed(&mut self, surface: &WlSurface) {
@@ -189,6 +191,7 @@ impl State {
         };
         let constraint = self.seat.constraints.remove(at);
         self.constraint_removed(&constraint);
+        self.tell_pointer_held();
     }
 }
 

@@ -194,6 +194,9 @@ pub struct State {
     pub shm_reader: Option<crate::shm::Reader>,
 
     pub shortcut_inhibitors: Vec<ZwpKeyboardShortcutsInhibitorV1>,
+    pub frame_takers:
+        Vec<crate::protocols::frames::meridian_output_frames_v1::MeridianOutputFramesV1>,
+    pub pointer_held_told: bool,
     pub whole_touch: crate::seat::whole_touch::WholeTouch,
     pub tablets: Tablets,
     pub selections: crate::selection::Selections,
@@ -698,6 +701,8 @@ impl State {
             color_followers: crate::color::management::Followers::default(),
             captures: Captures::new(&dh),
             shortcut_inhibitors: Vec::new(),
+            frame_takers: Vec::new(),
+            pointer_held_told: false,
             whole_touch: crate::seat::whole_touch::WholeTouch::default(),
             tablets: Tablets::default(),
             closing_press: None,

@@ -12,6 +12,7 @@ use crate::{
         meridian_frames_v1::{self, MeridianFramesV1},
         meridian_output_frames_v1::{self, MeridianOutputFramesV1},
     },
+    seat::constraints::Object,
     security::unsandboxed,
     state::State,
 };
@@ -64,6 +65,10 @@ impl Requests<MeridianFramesV1> for Manager {
             },
         );
         if shown.is_some_and(|shown| state.backend.give_frames(&shown, &taker)) {
+            if state.pointer_is_locked() {
+                taker.pointer_held(1);
+            }
+            state.frame_takers.push(taker);
             state.queue_frame();
         } else {
             taker.stopped();
@@ -95,10 +100,29 @@ impl Requests<MeridianOutputFramesV1> for Taker {
     }
 
     fn destroyed(&self, state: &mut State, _client: ClientId, resource: &MeridianOutputFramesV1) {
+        state.frame_takers.retain(|taker| taker != resource);
         if let Some(output) = &self.output
             && state.backend.take_frames_back(output, resource)
         {
             state.queue_frame();
+        }
+    }
+}
+
+impl State {
+    fn pointer_is_locked(&self) -> bool {
+        self.seat.constraints.iter().any(|constraint| {
+            constraint.is_active() && matches!(constraint.object, Object::Locked(_))
+        })
+    }
+
+    pub(crate) fn tell_pointer_held(&mut self) {
+        let held = self.pointer_is_locked();
+        if self.pointer_held_told != held {
+            self.pointer_held_told = held;
+            for taker in &self.frame_takers {
+                taker.pointer_held(u32::from(held));
+            }
         }
     }
 }

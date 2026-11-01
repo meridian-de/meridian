@@ -64,6 +64,7 @@ struct Coming {
     originals: usize,
     recovery: usize,
     told_us: u64,
+    after_input: u32,
     shards: BTreeMap<u16, Vec<u8>>,
     first: Instant,
     last: Instant,
@@ -76,6 +77,7 @@ pub struct Whole {
     pub refers_to: Option<u32>,
     pub bytes: Vec<u8>,
     pub told_us: u64,
+    pub after_input: u32,
     pub first: Instant,
     pub last: Instant,
 }
@@ -119,6 +121,7 @@ impl Assembler {
             originals,
             recovery,
             told_us: header.told_us,
+            after_input: header.after_input,
             shards: BTreeMap::new(),
             first: now,
             last: now,
@@ -138,6 +141,7 @@ impl Assembler {
             number: header.number,
             refers_to: coming.refers_to,
             told_us: coming.told_us,
+            after_input: coming.after_input,
             first: coming.first,
             last: coming.last,
             bytes: restored(&coming)?,
@@ -211,6 +215,7 @@ pub fn headers(
     refers_to: Option<u32>,
     bytes: usize,
     told_us: u64,
+    after_input: u32,
     (originals, recovery): (usize, usize),
 ) -> impl Iterator<Item = ShardHeader> {
     (0..originals + recovery).map(move |index| ShardHeader {
@@ -222,6 +227,7 @@ pub fn headers(
         recovery: recovery as u16,
         told_us,
         sent_us: 0,
+        after_input,
     })
 }
 
@@ -245,7 +251,7 @@ mod tests {
         let counted = counts(length, overhead);
         let now = Instant::now();
         let mut whole = None;
-        for (at, (header, shard)) in headers(number, None, length, 0, counted)
+        for (at, (header, shard)) in headers(number, None, length, 0, 0, counted)
             .zip(&shards)
             .enumerate()
         {

@@ -18,7 +18,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use meridian_testing::{Session, Window};
+use meridian_testing::{Compositor, Fake, Input, KeyAction, Session, TouchAction, Window};
+
+#[path = "../../meridian/tests/support/screencopy.rs"]
+#[expect(dead_code, reason = "only part of the helper is of use here")]
+mod screencopy;
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_meridian-stream");
 const SERVICE: &str = "meridian-stream-test";
@@ -52,6 +56,9 @@ impl Machine {
     fn stream(&self, args: &[&str]) -> Command {
         let mut command = self.session.command(PROGRAM);
         command.env("XDG_DATA_HOME", &self.data).args(args);
+        if let Ok(filter) = std::env::var("RUST_LOG") {
+            command.env("RUST_LOG", filter);
+        }
         command
     }
 }
@@ -324,4 +331,317 @@ fn a_loss_too_much_to_recover_from_goes_around_without_a_key_picture() {
         })
         .count();
     assert!(around > 0, "{lines:#?}");
+}
+
+struct Streaming {
+    pc: Machine,
+    client: Machine,
+    window: Window,
+    _serving: Killed,
+    _connecting: Killed,
+}
+
+const KEY_A: u32 = 30;
+const KEY_B: u32 = 48;
+const KEY_C: u32 = 46;
+const KEY_LEFTMETA: u32 = 125;
+const BTN_LEFT: u32 = 0x110;
+
+fn streaming() -> Option<Streaming> {
+    if !can_check_passwords() {
+        return None;
+    }
+    let (pc, client) = (Machine::start("pc"), Machine::start("client"));
+    pair(&pc, &client, free_port());
+    let window = Window::open(pc.session.compositor(), "stream");
+    window.paint(0x0000ff);
+    pc.session.compositor().settle();
+    let port = free_port();
+    let serving = serve(&pc, port, &[]);
+    thread::sleep(Duration::from_millis(200));
+    let connecting = connect(&client, port, &[], RIGHT);
+    client.session.compositor().fake(Fake::Touchscreen(true));
+    wait_for_colour(&pc, &client, [0, 0, 255]);
+    client.session.compositor().settle();
+    Some(Streaming {
+        pc,
+        client,
+        window,
+        _serving: serving,
+        _connecting: connecting,
+    })
+}
+
+impl Streaming {
+    fn hands(&self) -> &Compositor {
+        self.client.session.compositor()
+    }
+
+    fn wait_for_input(&self, what: &str, looked_for: impl Fn(&Input) -> bool) {
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(5) {
+            if self.window.input().iter().any(&looked_for) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        panic!("{what} never reached the PC: {:#?}", self.window.input());
+    }
+
+    fn window_place(&self) -> (i32, i32, i32, i32) {
+        let info = self.pc.session.compositor().wait_window("stream");
+        (info.x, info.y, info.width, info.height)
+    }
+
+    fn key_stays_here(&self, keysym: &str, code: u32) {
+        self.hands().tap(keysym);
+        self.hands().settle();
+        thread::sleep(Duration::from_millis(300));
+        assert!(
+            !self.window.keys().contains(&code),
+            "{:?}",
+            self.window.input()
+        );
+    }
+}
+
+fn taken_back_by_super_insert(streaming: &Streaming) {
+    streaming.hands().chord(&["Super_L", "Insert"]);
+    streaming.hands().settle();
+}
+
+#[test]
+fn keys_pressed_on_the_client_are_pressed_on_the_pc() {
+    let Some(streaming) = streaming() else {
+        return;
+    };
+    streaming.hands().tap("a");
+    streaming.window.wait_key(KEY_A);
+    streaming.wait_for_input("the key let go of", |input| {
+        matches!(
+            input,
+            Input::Key {
+                code: KEY_A,
+                pressed: false
+            }
+        )
+    });
+}
+
+#[test]
+fn the_pointer_goes_where_it_is_on_the_client_and_clicks_there() {
+    let Some(streaming) = streaming() else {
+        return;
+    };
+    let (x, y, width, height) = streaming.window_place();
+    let (at_x, at_y) = (x + width / 2, y + height / 2);
+    streaming.hands().click(at_x, at_y);
+    streaming.wait_for_input("the place", |input| {
+        matches!(*input, Input::Motion { x: got_x, y: got_y }
+            if (got_x - f64::from(width / 2)).abs() <= 2.0
+                && (got_y - f64::from(height / 2)).abs() <= 2.0)
+    });
+    streaming.wait_for_input("the button", |input| {
+        matches!(
+            input,
+            Input::Button {
+                code: BTN_LEFT,
+                pressed: true
+            }
+        )
+    });
+    streaming.wait_for_input("the button let go of", |input| {
+        matches!(
+            input,
+            Input::Button {
+                code: BTN_LEFT,
+                pressed: false
+            }
+        )
+    });
+}
+
+#[test]
+fn scrolling_on_the_client_scrolls_on_the_pc() {
+    let Some(streaming) = streaming() else {
+        return;
+    };
+    let (x, y, width, height) = streaming.window_place();
+    streaming
+        .hands()
+        .move_pointer(x + width / 2, y + height / 2);
+    streaming.hands().settle();
+    streaming.hands().scroll(0.0, 30.0);
+    streaming.wait_for_input(
+        "the scroll",
+        |input| matches!(*input, Input::Axis { vertical: true, value } if value > 0.0),
+    );
+}
+
+#[test]
+fn a_finger_on_the_client_touches_the_pc_where_it_is() {
+    let Some(streaming) = streaming() else {
+        return;
+    };
+    let (x, y, width, height) = streaming.window_place();
+    streaming.hands().tap_touch(x + width / 2, y + height / 2);
+    streaming.wait_for_input("the finger", |input| {
+        matches!(*input, Input::TouchDown { x: got_x, y: got_y }
+            if (got_x - f64::from(width / 2)).abs() <= 2.0
+                && (got_y - f64::from(height / 2)).abs() <= 2.0)
+    });
+    streaming.wait_for_input("the finger lifted", |input| matches!(input, Input::TouchUp));
+}
+
+#[test]
+fn a_gesture_on_the_client_is_a_gesture_on_the_pc() {
+    let Some(streaming) = streaming() else {
+        return;
+    };
+    let hands = streaming.hands();
+    let pc = streaming.pc.session.compositor();
+    hands.touch_drag(
+        &[
+            ((300, 500), (300, 200)),
+            ((400, 500), (400, 200)),
+            ((500, 500), (500, 200)),
+        ],
+        false,
+    );
+    let started = Instant::now();
+    while !pc.overview_shown() {
+        assert!(started.elapsed() < Duration::from_secs(5), "not on the PC");
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!hands.overview_shown());
+}
+
+#[test]
+fn super_insert_takes_input_back_and_gives_it_again() {
+    let Some(streaming) = streaming() else {
+        return;
+    };
+    taken_back_by_super_insert(&streaming);
+    streaming.key_stays_here("b", KEY_B);
+    taken_back_by_super_insert(&streaming);
+    streaming.hands().tap("c");
+    streaming.window.wait_key(KEY_C);
+    assert!(
+        !streaming.window.keys().contains(&KEY_LEFTMETA),
+        "the shortcut itself stays on the client: {:?}",
+        streaming.window.input()
+    );
+}
+
+#[test]
+fn super_alone_is_pressed_on_the_pc_and_not_on_the_client() {
+    let Some(streaming) = streaming() else {
+        return;
+    };
+    streaming.hands().tap("Super_L");
+    streaming.window.wait_key(KEY_LEFTMETA);
+    streaming.hands().settle();
+    assert!(!streaming.hands().overview_shown());
+}
+
+#[test]
+fn taking_input_back_lets_go_of_what_is_held_on_the_pc() {
+    let Some(streaming) = streaming() else {
+        return;
+    };
+    streaming.hands().key("a", KeyAction::Press);
+    streaming.window.wait_key(KEY_A);
+    taken_back_by_super_insert(&streaming);
+    streaming.wait_for_input("the key let go of", |input| {
+        matches!(
+            input,
+            Input::Key {
+                code: KEY_A,
+                pressed: false
+            }
+        )
+    });
+    streaming.hands().key("a", KeyAction::Release);
+}
+
+#[test]
+fn five_fingers_held_take_input_back() {
+    let Some(streaming) = streaming() else {
+        return;
+    };
+    let hands = streaming.hands();
+    for finger in 0..5 {
+        hands.touch(TouchAction::Down {
+            finger,
+            x: f64::from(200 + finger * 100),
+            y: 300.0,
+        });
+    }
+    hands.settle();
+    thread::sleep(Duration::from_millis(1300));
+    for finger in 0..5 {
+        hands.touch(TouchAction::Up { finger });
+    }
+    hands.settle();
+    streaming.key_stays_here("b", KEY_B);
+}
+
+#[test]
+fn the_pcs_pointer_is_drawn_on_the_client() {
+    let Some(streaming) = streaming() else {
+        return;
+    };
+    let (x, y, width, height) = streaming.window_place();
+    let (at_x, at_y) = (x + width / 2, y + height / 2);
+    let hands = streaming.hands();
+    hands.move_pointer(at_x, at_y);
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(5) {
+        hands.settle();
+        let shot = screencopy::screencopy(hands.connect(), "HEADLESS-1", None, true).unwrap();
+        let off_blue = (0..16)
+            .flat_map(|down| (0..16).map(move |across| (across, down)))
+            .any(|(across, down)| {
+                let pixel = shot.pixel(at_x + across, at_y + down);
+                pixel[0] > 64 || pixel[1] > 64 || pixel[2] < 192
+            });
+        if off_blue {
+            return;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    panic!(
+        "no pointer was drawn at {at_x},{at_y}\nthe PC: {}\nthe client: {}",
+        fs::read_to_string(streaming.pc.data.join("said")).unwrap_or_default(),
+        fs::read_to_string(streaming.client.data.join("said")).unwrap_or_default(),
+    );
+}
+
+#[test]
+fn a_window_on_the_pc_holding_the_pointer_hears_how_it_moves_on_the_client() {
+    let Some(streaming) = streaming() else {
+        return;
+    };
+    let (x, y, width, height) = streaming.window_place();
+    let hands = streaming.hands();
+    let pc = streaming.pc.session.compositor();
+    pc.focus(pc.wait_window("stream").id);
+    streaming.window.lock_pointer();
+    pc.settle();
+    hands.move_pointer(x + width / 2, y + height / 2);
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(5) {
+        hands.move_pointer_by(10.0, 0.0);
+        hands.settle();
+        if streaming
+            .window
+            .input()
+            .iter()
+            .any(|input| matches!(*input, Input::Moved { x, .. } if x > 0.0))
+        {
+            return;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    panic!("no move reached the PC: {:#?}", streaming.window.input());
 }

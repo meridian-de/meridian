@@ -191,7 +191,7 @@ pub fn with_pc(
         return Err(PairError::Wrong);
     }
     // Only someone who knew the code could have sealed this.
-    let mut channel = Channel::new(noise)?;
+    let channel = Channel::new(noise)?;
     let opened = channel.open(&done, &mut read_out).ok_or(PairError::Wrong)?;
     if &read_out[..opened] != DONE {
         return Err(PairError::Wrong);
@@ -295,7 +295,7 @@ pub fn with_client(
                 };
                 let name = String::from_utf8_lossy(&read_out[..named]).into_owned();
                 let client_key = noise.get_remote_static().ok_or(PairError::Wrong)?.to_vec();
-                let mut channel = Channel::new(*noise)?;
+                let channel = Channel::new(*noise)?;
                 let mut sealed = Vec::new();
                 channel.seal(DONE, &mut sealed)?;
                 let done = datagram(STEP_DONE, &sealed);

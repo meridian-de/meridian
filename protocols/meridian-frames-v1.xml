@@ -123,6 +123,14 @@
       <arg name="tv_nsec" type="uint"/>
     </event>
 
+    <event name="pointer_held">
+      <description summary="a window holds the pointer in place">
+        Told when it changes, and from the start if one does: it wants to hear
+        how the pointer moves rather than where it is.
+      </description>
+      <arg name="held" type="uint"/>
+    </event>
+
     <event name="stopped">
       <description summary="no frames will come">
         The display is gone, is not only memory, or already has its frames

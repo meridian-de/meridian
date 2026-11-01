@@ -73,6 +73,8 @@ pub enum Event {
     Reset,
     /// No more frames will come.
     Stopped,
+    /// A window holds the pointer in place, or no longer does.
+    PointerHeld(bool),
 }
 
 /// A frame the compositor drew.
@@ -292,6 +294,9 @@ impl Dispatch<MeridianOutputFramesV1, ()> for State {
                 });
             }
             meridian_output_frames_v1::Event::Stopped => state.events.push(Event::Stopped),
+            meridian_output_frames_v1::Event::PointerHeld { held } => {
+                state.events.push(Event::PointerHeld(held != 0));
+            }
         }
     }
 }

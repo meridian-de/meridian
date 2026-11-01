@@ -8,6 +8,10 @@ use std::{
         fd::{AsFd, BorrowedFd},
         unix::fs::FileExt,
     },
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -85,6 +89,25 @@ pub struct Presented {
     pub discarded: bool,
 }
 
+/// How large the window is, for those not on its thread.
+#[derive(Debug, Default)]
+pub struct Extent(AtomicU64);
+
+impl Extent {
+    fn set(&self, width: i32, height: i32) {
+        let packed = u64::from(width.cast_unsigned()) << 32 | u64::from(height.cast_unsigned());
+        self.0.store(packed, Ordering::Relaxed);
+    }
+
+    pub fn get(&self) -> (i32, i32) {
+        let packed = self.0.load(Ordering::Relaxed);
+        (
+            ((packed >> 32) as u32).cast_signed(),
+            (packed as u32).cast_signed(),
+        )
+    }
+}
+
 pub struct Window {
     connection: Connection,
     queue: EventQueue<State>,
@@ -105,6 +128,7 @@ pub struct Window {
 struct State {
     configured: Option<(i32, i32)>,
     size: (i32, i32),
+    extent: Arc<Extent>,
     closed: bool,
     released: Vec<usize>,
     frame_done: bool,
@@ -135,11 +159,11 @@ where
 
 impl Window {
     /// Opens it fullscreen, its buffers turned by `turn`, and waits to be told
-    /// its size.
+    /// its size. With `no_pointer`, the pointer is not drawn over it.
     ///
     /// # Errors
     /// When there is no compositor, or it lacks what this needs.
-    pub fn open(turn: Transform) -> Result<Self, WindowError> {
+    pub fn open(turn: Transform, no_pointer: bool) -> Result<Self, WindowError> {
         let connection = Connection::connect_to_env()
             .map_err(|error| WindowError::Connect(error.to_string()))?;
         let (globals, mut queue) = registry_queue_init::<State>(&connection)
@@ -158,7 +182,9 @@ impl Window {
         )?;
         // The pointer has no place over a picture, and drawn over it would
         // keep the picture from being shown as it is.
-        let seat: Option<WlSeat> = globals.bind(&handle, 1..=9, ()).ok();
+        let seat: Option<WlSeat> = no_pointer
+            .then(|| globals.bind(&handle, 1..=9, ()).ok())
+            .flatten();
         let surface = compositor.create_surface(&handle, ());
         let viewport = viewporter.get_viewport(&surface, &handle, ());
         let said = representation.get_surface(&surface, &handle, ());
@@ -195,6 +221,18 @@ impl Window {
             _seat: seat,
             buffers: Vec::new(),
         })
+    }
+
+    pub fn connection(&self) -> &Connection {
+        &self.connection
+    }
+
+    pub fn surface(&self) -> &WlSurface {
+        &self.surface
+    }
+
+    pub fn extent(&self) -> Arc<Extent> {
+        Arc::clone(&self.state.extent)
     }
 
     /// The GPU the compositor draws with, by its number.
@@ -364,7 +402,10 @@ impl Dispatch<XdgToplevel, ()> for State {
         _: &QueueHandle<Self>,
     ) {
         match event {
-            xdg_toplevel::Event::Configure { width, height, .. } => state.size = (width, height),
+            xdg_toplevel::Event::Configure { width, height, .. } => {
+                state.size = (width, height);
+                state.extent.set(width, height);
+            }
             xdg_toplevel::Event::Close => state.closed = true,
             _ => {}
         }

@@ -311,6 +311,7 @@ pub fn run(cli: &EncodeArgs) -> Result<(), RunError> {
                     )?);
                 }
                 frames::Event::Reset => encoder = None,
+                frames::Event::PointerHeld(_) => {}
                 frames::Event::Stopped if images_told => return Ok(()),
                 frames::Event::Stopped => {
                     return Err(FramesError::Refused(cli.output.clone()).into());

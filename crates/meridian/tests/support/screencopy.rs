@@ -1,7 +1,6 @@
 //! A client of wlr-screencopy, copying an output or a part of it once.
 
 use std::{
-    fs::File,
     io::Write,
     os::{
         fd::AsFd,

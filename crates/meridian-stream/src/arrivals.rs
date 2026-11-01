@@ -1,0 +1,301 @@
+//! The PC's socket, read on a thread of its own: what the client's hands do goes
+//! to the compositor at once, whatever the pictures are up to.
+
+use std::{
+    io,
+    net::{SocketAddr, UdpSocket},
+    os::fd::{AsFd, OwnedFd},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU32, AtomicU64, Ordering},
+        mpsc::{self, Receiver, SyncSender, TrySendError},
+    },
+    thread,
+};
+
+use rustix::{
+    event::{EventfdFlags, PollFd, PollFlags, eventfd, poll},
+    io::Errno,
+};
+
+use crate::{
+    emulate::Emulation,
+    net::{
+        self,
+        input::{self, Receiving},
+        secure::Channel,
+        wire::{self, Reader},
+    },
+    serve::{ServeError, clock_us, send_sealed},
+};
+
+/// Datagrams waiting for the main thread, before more are dropped as the
+/// socket's buffer would drop them.
+const MOST_WAITING: usize = 4096;
+
+/// What came for the main thread.
+pub enum Arrival {
+    /// A datagram not of the stream, as it came.
+    Raw(Vec<u8>, SocketAddr),
+    /// What the stream's client said.
+    Plain(Vec<u8>),
+    Failed(io::Error),
+}
+
+/// The connection being streamed to, which input is taken from.
+pub struct Live {
+    pub address: SocketAddr,
+    pub channel: Arc<Channel>,
+    pub output: String,
+}
+
+pub struct Arrivals {
+    received: Receiver<Arrival>,
+    wake: OwnedFd,
+    live: Arc<Mutex<Option<Arc<Live>>>>,
+    nudge: OwnedFd,
+    inputs: Arc<AtomicU32>,
+    heard_us: Arc<AtomicU64>,
+}
+
+impl Arrivals {
+    /// Starts reading `socket`.
+    ///
+    /// # Errors
+    /// When the socket cannot be shared.
+    pub fn start(socket: &UdpSocket) -> Result<Self, io::Error> {
+        let flags = EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK;
+        let wake = eventfd(0, flags)?;
+        let nudge = eventfd(0, flags)?;
+        let (sent, received) = mpsc::sync_channel(MOST_WAITING);
+        let arrivals = Self {
+            received,
+            wake,
+            live: Arc::default(),
+            nudge,
+            inputs: Arc::default(),
+            heard_us: Arc::default(),
+        };
+        let socket = socket.try_clone()?;
+        let wake = arrivals.wake.try_clone()?;
+        let nudge = arrivals.nudge.try_clone()?;
+        let live = Arc::clone(&arrivals.live);
+        let inputs = Arc::clone(&arrivals.inputs);
+        let heard_us = Arc::clone(&arrivals.heard_us);
+        thread::Builder::new()
+            .name("arrivals".to_owned())
+            .spawn(move || {
+                Reading {
+                    socket,
+                    sent,
+                    wake,
+                    nudge,
+                    live,
+                    inputs,
+                    heard_us,
+                    current: None,
+                    emulation: None,
+                    receiving: Receiving::default(),
+                    scratch: Vec::with_capacity(net::DATAGRAM + 64),
+                }
+                .run();
+            })?;
+        Ok(arrivals)
+    }
+
+    /// What to wait on for something to have come.
+    pub fn wake(&self) -> &OwnedFd {
+        &self.wake
+    }
+
+    /// What came since the last call.
+    pub fn take(&self) -> Vec<Arrival> {
+        let mut drained = [0; 8];
+        let _ = rustix::io::read(&self.wake, &mut drained);
+        self.received.try_iter().collect()
+    }
+
+    /// Starts taking input from `live`, or stops.
+    pub fn stream_to(&self, live: Option<Live>) {
+        self.heard_us.store(clock_us(), Ordering::Relaxed);
+        self.inputs.store(0, Ordering::Relaxed);
+        *self.live.lock().unwrap_or_else(PoisonError::into_inner) = live.map(Arc::new);
+        let _ = rustix::io::write(&self.nudge, &1_u64.to_ne_bytes());
+    }
+
+    pub fn inputs(&self) -> u32 {
+        self.inputs.load(Ordering::Relaxed)
+    }
+
+    /// When the stream's client was last heard of, on this machine's clock.
+    pub fn heard_us(&self) -> u64 {
+        self.heard_us.load(Ordering::Relaxed)
+    }
+}
+
+struct Reading {
+    socket: UdpSocket,
+    sent: SyncSender<Arrival>,
+    wake: OwnedFd,
+    nudge: OwnedFd,
+    live: Arc<Mutex<Option<Arc<Live>>>>,
+    inputs: Arc<AtomicU32>,
+    heard_us: Arc<AtomicU64>,
+    current: Option<Arc<Live>>,
+    emulation: Option<Emulation>,
+    receiving: Receiving,
+    scratch: Vec<u8>,
+}
+
+impl Reading {
+    fn run(&mut self) {
+        if let Err(error) = self.read_until_failed() {
+            self.pass_on(Arrival::Failed(error));
+        }
+    }
+
+    fn pass_on(&self, arrival: Arrival) {
+        match self.sent.try_send(arrival) {
+            Ok(()) => {
+                let _ = rustix::io::write(&self.wake, &1_u64.to_ne_bytes());
+            }
+            Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
+                tracing::debug!("a datagram dropped: too many waiting");
+            }
+        }
+    }
+
+    fn read_until_failed(&mut self) -> io::Result<()> {
+        let mut datagram = [0; 2048];
+        loop {
+            let (socket_ready, emulation_ready) = self.wait()?;
+            self.follow_live();
+            if emulation_ready
+                && let Some(emulation) = &mut self.emulation
+                && let Err(error) = emulation.heard()
+            {
+                tracing::warn!("no more input can be handed to the compositor: {error}");
+                self.emulation = None;
+            }
+            if !socket_ready {
+                continue;
+            }
+            loop {
+                match self.socket.recv_from(&mut datagram) {
+                    Ok((length, from)) => self.heard(&datagram[..length], from),
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+
+    fn wait(&self) -> io::Result<(bool, bool)> {
+        let emulation = self.emulation.as_ref().map(Emulation::fd);
+        let mut fds = vec![
+            PollFd::new(&self.socket, PollFlags::IN),
+            PollFd::new(&self.nudge, PollFlags::IN),
+        ];
+        if let Some(emulation) = &emulation {
+            fds.push(PollFd::from_borrowed_fd(emulation.as_fd(), PollFlags::IN));
+        }
+        loop {
+            match poll(&mut fds, None) {
+                Ok(_) => break,
+                Err(Errno::INTR) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        let emulation_ready = fds.get(2).is_some_and(|fd| !fd.revents().is_empty());
+        Ok((!fds[0].revents().is_empty(), emulation_ready))
+    }
+
+    fn follow_live(&mut self) {
+        let mut drained = [0; 8];
+        let _ = rustix::io::read(&self.nudge, &mut drained);
+        let live = self
+            .live
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let same = match (&live, &self.current) {
+            (Some(new), Some(old)) => Arc::ptr_eq(new, old),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        self.emulation = None;
+        self.receiving = Receiving::default();
+        self.emulation = live.as_ref().and_then(|live| {
+            Emulation::new(&live.output)
+                .inspect_err(|error| tracing::warn!("input cannot reach the PC: {error}"))
+                .ok()
+        });
+        self.current = live;
+    }
+
+    fn heard(&mut self, datagram: &[u8], from: SocketAddr) {
+        let mut plain = [0; net::DATAGRAM];
+        if let Some(live) = self.current.clone()
+            && live.address == from
+            && let [wire::SEALED, sealed @ ..] = datagram
+            && let Some(read) = live.channel.open(sealed, &mut plain)
+        {
+            self.heard_us.store(clock_us(), Ordering::Relaxed);
+            let plain = &plain[..read];
+            let answered = match plain.first() {
+                Some(&wire::INPUT) => self.input(plain, &live),
+                Some(&wire::PING) => self.ping(plain, &live),
+                _ => {
+                    self.pass_on(Arrival::Plain(plain.to_vec()));
+                    Ok(())
+                }
+            };
+            if let Err(error) = answered {
+                tracing::debug!("cannot answer the client: {error}");
+            }
+            return;
+        }
+        self.pass_on(Arrival::Raw(datagram.to_vec(), from));
+    }
+
+    fn input(&mut self, plain: &[u8], live: &Live) -> Result<(), ServeError> {
+        let Some((new, through)) = self.receiving.take(plain) else {
+            return Ok(());
+        };
+        if let Some(emulation) = &mut self.emulation {
+            emulation.apply(&new);
+        }
+        let Some(through) = through else {
+            return Ok(());
+        };
+        self.inputs.store(through + 1, Ordering::Relaxed);
+        let heard = input::heard_datagram(through, clock_us());
+        send_sealed(
+            &self.socket,
+            live.address,
+            &live.channel,
+            &heard,
+            &mut self.scratch,
+        )
+    }
+
+    fn ping(&mut self, plain: &[u8], live: &Live) -> Result<(), ServeError> {
+        let Some(sent) = Reader(&plain[1..]).u64() else {
+            return Ok(());
+        };
+        let mut pong = vec![wire::PONG];
+        pong.extend_from_slice(&sent.to_le_bytes());
+        pong.extend_from_slice(&clock_us().to_le_bytes());
+        send_sealed(
+            &self.socket,
+            live.address,
+            &live.channel,
+            &pong,
+            &mut self.scratch,
+        )
+    }
+}

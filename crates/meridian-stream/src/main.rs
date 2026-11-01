@@ -1,12 +1,16 @@
 //! Sends a display to another machine and shows what comes from one.
 
+mod arrivals;
 mod connect;
 mod decode;
+mod emulate;
 mod encode;
 mod frames;
+mod hands;
 mod net;
 mod password;
 mod play;
+mod pointer_look;
 mod serve;
 mod window;
 

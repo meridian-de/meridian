@@ -14,9 +14,11 @@ pub const CONTROL: u8 = 2;
 pub const REPORT: u8 = 3;
 pub const PING: u8 = 4;
 pub const PONG: u8 = 5;
+pub const INPUT: u8 = 6;
+pub const INPUT_HEARD: u8 = 7;
 
 /// What this end speaks.
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 pub const CODEC_H265: u32 = 1;
 
 /// The part of a shard before its bytes.
@@ -34,10 +36,13 @@ pub struct ShardHeader {
     /// microseconds.
     pub told_us: u64,
     pub sent_us: u64,
+    /// Through which input the PC had taken in when the frame was told, as one
+    /// past its number: 0 for none yet.
+    pub after_input: u32,
 }
 
 impl ShardHeader {
-    pub const SIZE: usize = 1 + 4 + 1 + 4 + 4 + 2 + 2 + 2 + 8 + 8;
+    pub const SIZE: usize = 1 + 4 + 1 + 4 + 4 + 2 + 2 + 2 + 8 + 8 + 4;
 
     pub fn write(&self, out: &mut Vec<u8>) {
         out.push(SHARD);
@@ -50,6 +55,7 @@ impl ShardHeader {
         out.extend_from_slice(&self.recovery.to_le_bytes());
         out.extend_from_slice(&self.told_us.to_le_bytes());
         out.extend_from_slice(&self.sent_us.to_le_bytes());
+        out.extend_from_slice(&self.after_input.to_le_bytes());
     }
 
     /// A shard's header and its bytes.
@@ -71,6 +77,7 @@ impl ShardHeader {
                 recovery: reader.u16()?,
                 told_us: reader.u64()?,
                 sent_us: reader.u64()?,
+                after_input: reader.u32()?,
             },
             reader.0,
         ))
@@ -151,6 +158,23 @@ pub enum Message {
     },
     /// Either way: this is the end, and why.
     Bye(String),
+    /// From the PC: part of what the pointer looks like, packed. Told once for
+    /// each look.
+    Shape {
+        look: u64,
+        width: u16,
+        height: u16,
+        hotspot: (u16, u16),
+        last: bool,
+        bytes: Vec<u8>,
+    },
+    /// From the PC: the pointer looks like this.
+    ShowShape(u64),
+    /// From the PC: no pointer is shown.
+    HideShape,
+    /// From the PC: a window holds the pointer in place, and wants to hear of
+    /// relative motion deltas instead of absolute position.
+    PointerHeld(bool),
 }
 
 impl std::fmt::Debug for Message {
@@ -171,6 +195,12 @@ impl std::fmt::Debug for Message {
                 rate,
             } => write!(f, "Accepted {codec} {width}x{height}@{rate}"),
             Self::Bye(why) => write!(f, "Bye {why}"),
+            Self::Shape {
+                look, bytes, last, ..
+            } => write!(f, "Shape {look:x} {} {last}", bytes.len()),
+            Self::ShowShape(look) => write!(f, "ShowShape {look:x}"),
+            Self::HideShape => f.write_str("HideShape"),
+            Self::PointerHeld(held) => write!(f, "PointerHeld {held}"),
         }
     }
 }
@@ -214,6 +244,32 @@ impl Message {
                 out.push(5);
                 out.extend_from_slice(why.as_bytes());
             }
+            Self::Shape {
+                look,
+                width,
+                height,
+                hotspot,
+                last,
+                bytes,
+            } => {
+                out.push(6);
+                out.extend_from_slice(&look.to_le_bytes());
+                out.extend_from_slice(&width.to_le_bytes());
+                out.extend_from_slice(&height.to_le_bytes());
+                out.extend_from_slice(&hotspot.0.to_le_bytes());
+                out.extend_from_slice(&hotspot.1.to_le_bytes());
+                out.push(u8::from(*last));
+                out.extend_from_slice(bytes);
+            }
+            Self::ShowShape(look) => {
+                out.push(7);
+                out.extend_from_slice(&look.to_le_bytes());
+            }
+            Self::HideShape => out.push(8),
+            Self::PointerHeld(held) => {
+                out.push(9);
+                out.push(u8::from(*held));
+            }
         }
         out
     }
@@ -236,6 +292,17 @@ impl Message {
                 rate: reader.u32()?,
             },
             5 => Self::Bye(String::from_utf8_lossy(reader.0).into_owned()),
+            6 => Self::Shape {
+                look: reader.u64()?,
+                width: reader.u16()?,
+                height: reader.u16()?,
+                hotspot: (reader.u16()?, reader.u16()?),
+                last: reader.u8()? != 0,
+                bytes: reader.0.to_vec(),
+            },
+            7 => Self::ShowShape(reader.u64()?),
+            8 => Self::HideShape,
+            9 => Self::PointerHeld(reader.u8()? != 0),
             _ => return None,
         })
     }
@@ -283,6 +350,7 @@ mod tests {
             recovery: 2,
             told_us: 99,
             sent_us: 100,
+            after_input: 12,
         };
         let mut out = Vec::new();
         header.write(&mut out);
@@ -322,6 +390,17 @@ mod tests {
                 rate: 90,
             },
             Message::Bye("over".to_owned()),
+            Message::Shape {
+                look: 9,
+                width: 24,
+                height: 32,
+                hotspot: (1, 2),
+                last: true,
+                bytes: vec![1, 2, 3],
+            },
+            Message::ShowShape(9),
+            Message::HideShape,
+            Message::PointerHeld(true),
         ] {
             assert_eq!(Message::read(&message.to_bytes()), Some(message));
         }

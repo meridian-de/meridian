@@ -2,12 +2,15 @@
 //! it a display as it is drawn.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io,
     net::{SocketAddr, UdpSocket},
     os::fd::AsFd,
     path::PathBuf,
-    sync::mpsc::Receiver,
+    sync::{
+        Arc,
+        mpsc::{self, Receiver},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -19,6 +22,7 @@ use zeroize::Zeroize;
 
 use crate::{
     ServeArgs,
+    arrivals::{Arrival, Arrivals, Live},
     encode::{Asked, EncodeError, Encoder, RunError, Took},
     frames::{self, FrameSource, FramesError},
     net::{
@@ -29,9 +33,11 @@ use crate::{
         recovery::Recovery,
         secure::{self, Channel, SESSION},
         shards::{self, ShardError},
-        wire::{self, Message, Reader, Report},
+        wire::{self, Message, Report},
     },
-    password, turn_from,
+    password,
+    pointer_look::{self, Seen, Watch},
+    turn_from,
 };
 
 /// Bits a pixel that look right at the start, before the link has been seen.
@@ -99,19 +105,23 @@ struct Talking {
 
 struct Active {
     address: SocketAddr,
-    channel: Channel,
+    channel: Arc<Channel>,
     control: Control,
-    heard: Instant,
     source: FrameSource,
     encoder: Option<Encoder>,
     turn: Transform,
     recovery: Recovery,
     rate: RateControl,
-    held: Option<(u32, usize, Duration)>,
+    kept_frame: Option<(u32, usize, Duration)>,
     accepted: bool,
     ended: Option<String>,
     last_sent: Option<(u32, Instant)>,
     good: Option<u32>,
+    looks_seen: Receiver<Seen>,
+    _looks: Option<Watch>,
+    looks_told: HashSet<u64>,
+    look: Option<u64>,
+    held: bool,
 }
 
 struct Server<'a> {
@@ -121,14 +131,15 @@ struct Server<'a> {
     pending: HashMap<SocketAddr, Pending>,
     active: Option<Active>,
     log: Option<io::BufWriter<std::fs::File>>,
+    arrivals: Arrivals,
     random: u64,
     last_knock: Option<Instant>,
 }
 
-fn send_sealed(
+pub(crate) fn send_sealed(
     socket: &UdpSocket,
     to: SocketAddr,
-    channel: &mut Channel,
+    channel: &Channel,
     plain: &[u8],
     out: &mut Vec<u8>,
 ) -> Result<(), ServeError> {
@@ -174,7 +185,10 @@ impl Server<'_> {
         match datagram {
             [wire::HANDSHAKE, 0, message @ ..] => self.first_message(message, from),
             [wire::HANDSHAKE, 2, message @ ..] => self.third_message(message, from),
-            [wire::SEALED, sealed @ ..] => self.sealed(sealed, from),
+            [wire::SEALED, sealed @ ..] => {
+                self.sealed(sealed, from);
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
@@ -240,7 +254,7 @@ impl Server<'_> {
         Ok(())
     }
 
-    fn sealed(&mut self, sealed: &[u8], from: SocketAddr) -> Result<(), ServeError> {
+    fn sealed(&mut self, sealed: &[u8], from: SocketAddr) {
         let mut plain = [0; net::DATAGRAM];
         if let Some(Pending::Talking(talking)) = self.pending.get_mut(&from)
             && let Some(read) = talking.channel.open(sealed, &mut plain)
@@ -250,39 +264,26 @@ impl Server<'_> {
                 Self::to_talking(talking, message, self.cli.pam_service.as_deref());
             }
             plain.zeroize();
-            return Ok(());
         }
-        if let Some(active) = &mut self.active
-            && active.address == from
-            && let Some(read) = active.channel.open(sealed, &mut plain)
-        {
-            active.heard = Instant::now();
-            let plain = &plain[..read];
-            match plain.first() {
-                Some(&wire::REPORT) => {
-                    if let Some(report) = Report::read(plain) {
-                        active.report(&report);
-                    }
+    }
+
+    fn plain(&mut self, plain: &[u8]) {
+        let Some(active) = &mut self.active else {
+            return;
+        };
+        match plain.first() {
+            Some(&wire::REPORT) => {
+                if let Some(report) = Report::read(plain) {
+                    active.report(&report);
                 }
-                Some(&wire::PING) => {
-                    let mut reader = Reader(&plain[1..]);
-                    if let Some(sent) = reader.u64() {
-                        let mut pong = vec![wire::PONG];
-                        pong.extend_from_slice(&sent.to_le_bytes());
-                        pong.extend_from_slice(&clock_us().to_le_bytes());
-                        let mut out = Vec::new();
-                        send_sealed(&self.socket, from, &mut active.channel, &pong, &mut out)?;
-                    }
-                }
-                Some(&wire::CONTROL) => {
-                    if let Some(Message::Bye(why)) = active.control.heard(plain) {
-                        active.ended = Some(why);
-                    }
-                }
-                _ => {}
             }
+            Some(&wire::CONTROL) => {
+                if let Some(Message::Bye(why)) = active.control.heard(plain) {
+                    active.ended = Some(why);
+                }
+            }
+            _ => {}
         }
-        Ok(())
     }
 
     fn to_talking(talking: &mut Talking, message: Message, service: Option<&str>) {
@@ -363,26 +364,40 @@ impl Server<'_> {
             ));
             if let Some(word) = old.control.due(Instant::now()) {
                 let mut out = Vec::new();
-                send_sealed(&self.socket, old.address, &mut old.channel, &word, &mut out)?;
+                send_sealed(&self.socket, old.address, &old.channel, &word, &mut out)?;
             }
         }
         let source = FrameSource::open(&self.cli.output)?;
         let now = Instant::now();
+        let channel = Arc::new(talking.channel);
+        self.arrivals.stream_to(Some(Live {
+            address,
+            channel: Arc::clone(&channel),
+            output: self.cli.output.clone(),
+        }));
+        let (seen, looks_seen) = mpsc::channel();
+        let looks = pointer_look::watch(&self.cli.output, seen, self.arrivals.wake().try_clone()?)
+            .inspect_err(|error| tracing::warn!("the pointer's look is not told: {error}"))
+            .ok();
         self.active = Some(Active {
             address,
-            channel: talking.channel,
+            channel,
             control: talking.control,
-            heard: now,
             source,
             encoder: None,
             turn: talking.turn.unwrap_or(Transform::Normal),
             recovery: Recovery::default(),
             rate: RateControl::new(1, 1, now),
-            held: None,
+            kept_frame: None,
             accepted: false,
             ended: None,
             last_sent: None,
             good: None,
+            looks_seen,
+            _looks: looks,
+            looks_told: HashSet::new(),
+            look: None,
+            held: false,
         });
         Ok(())
     }
@@ -396,13 +411,7 @@ impl Server<'_> {
                 continue;
             };
             if let Some(word) = talking.control.due(now) {
-                send_sealed(
-                    &self.socket,
-                    *address,
-                    &mut talking.channel,
-                    &word,
-                    &mut out,
-                )?;
+                send_sealed(&self.socket, *address, &talking.channel, &word, &mut out)?;
             }
             let said_all = talking.tries_left == 0 && talking.control.is_settled();
             if said_all || now.duration_since(talking.heard) > SILENCE {
@@ -418,7 +427,7 @@ impl Server<'_> {
             send_sealed(
                 &self.socket,
                 active.address,
-                &mut active.channel,
+                &active.channel,
                 &word,
                 &mut out,
             )?;
@@ -456,7 +465,7 @@ impl Server<'_> {
         number: u32,
         refers_to: Option<u32>,
         took: &Took,
-        told_us: u64,
+        (told_us, after_input): (u64, u32),
     ) -> Result<(usize, Duration), ServeError> {
         let Some(active) = &self.active else {
             return Ok((0, Duration::ZERO));
@@ -469,7 +478,14 @@ impl Server<'_> {
             .unwrap_or_else(|| (bits * PACE_OVER_RATE).clamp(LEAST_PACE, MOST_PACE));
         let cut = shards::cut(&took.stream, overhead)?;
         let counts = shards::counts(took.stream.len(), overhead);
-        let headers = shards::headers(number, refers_to, took.stream.len(), told_us, counts);
+        let headers = shards::headers(
+            number,
+            refers_to,
+            took.stream.len(),
+            told_us,
+            after_input,
+            counts,
+        );
         let started = Instant::now();
         let mut sent_bytes: u64 = 0;
         let mut plain = Vec::with_capacity(net::DATAGRAM);
@@ -494,7 +510,7 @@ impl Server<'_> {
             send_sealed(
                 &self.socket,
                 active.address,
-                &mut active.channel,
+                &active.channel,
                 &plain,
                 &mut out,
             )?;
@@ -509,7 +525,9 @@ impl Server<'_> {
         let Some(active) = &mut self.active else {
             return Ok(());
         };
+        let after_input = self.arrivals.inputs();
         active.take_events(rate, bits)?;
+        active.tell_pointer();
         let mut frames = active.source.take_frames();
         let newest = frames.pop();
         for older in frames {
@@ -536,7 +554,7 @@ impl Server<'_> {
             let told_us = clock_us() - frame.told.elapsed().as_micros() as u64;
             let fence = frame.fence.take();
             let held = active
-                .held
+                .kept_frame
                 .replace((frame.serial, frame.image, frame.shown));
             let source = &active.source;
             let took = encoder.encode(frame.image, fence, frame.shown, Some(&plan), || {
@@ -546,7 +564,7 @@ impl Server<'_> {
             })?;
             (took, told_us)
         } else if active.recovery.needs_a_picture()
-            && let Some((_, image, shown)) = active.held
+            && let Some((_, image, shown)) = active.kept_frame
         {
             let told_us = clock_us();
             let took = encoder.encode(image, None, shown, Some(&plan), || {})?;
@@ -557,7 +575,8 @@ impl Server<'_> {
         let (number, refers_to) = active.recovery.encoded(&plan, took.order);
         active.last_sent = Some((number, Instant::now()));
         let bits = active.rate.bits();
-        let (shards, sending) = self.send_picture(number, refers_to, &took, told_us)?;
+        let (shards, sending) =
+            self.send_picture(number, refers_to, &took, (told_us, after_input))?;
         if let Some(log) = &mut self.log {
             use std::io::Write;
             writeln!(
@@ -576,24 +595,27 @@ impl Server<'_> {
 
     fn end_if_over(&mut self) {
         let over = self.active.as_ref().and_then(|active| {
-            active
-                .ended
-                .clone()
-                .or_else(|| (active.heard.elapsed() > SILENCE).then(|| "nothing heard".to_owned()))
+            let quiet_us = clock_us().saturating_sub(self.arrivals.heard_us());
+            active.ended.clone().or_else(|| {
+                (quiet_us > SILENCE.as_micros() as u64).then(|| "nothing heard".to_owned())
+            })
         });
         if let Some(why) = over {
             tracing::info!("the stream is over: {why}");
             self.active = None;
+            self.arrivals.stream_to(None);
         }
     }
 
     fn wait(&mut self) -> Result<(), ServeError> {
         if let Some(active) = &mut self.active {
-            active.source.wait(self.socket.as_fd(), Some(LOOK_EVERY))?;
+            active
+                .source
+                .wait(self.arrivals.wake().as_fd(), Some(LOOK_EVERY))?;
             return Ok(());
         }
         let mut fds = [rustix::event::PollFd::new(
-            &self.socket,
+            self.arrivals.wake(),
             rustix::event::PollFlags::IN,
         )];
         let timeout = rustix::time::Timespec {
@@ -606,16 +628,15 @@ impl Server<'_> {
         }
     }
 
-    fn drain_socket(&mut self) -> Result<(), ServeError> {
-        let mut datagram = [0; 2048];
-        loop {
-            match self.socket.recv_from(&mut datagram) {
-                Ok((length, from)) => self.heard(&datagram[..length], from)?,
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(()),
-                Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {}
-                Err(error) => return Err(error.into()),
+    fn take_arrivals(&mut self) -> Result<(), ServeError> {
+        for arrival in self.arrivals.take() {
+            match arrival {
+                Arrival::Raw(datagram, from) => self.heard(&datagram, from)?,
+                Arrival::Plain(plain) => self.plain(&plain),
+                Arrival::Failed(error) => return Err(error.into()),
             }
         }
+        Ok(())
     }
 }
 
@@ -627,12 +648,43 @@ impl Active {
                 frames::Event::Reset => {
                     self.encoder = None;
                     self.recovery = Recovery::default();
-                    self.held = None;
+                    self.kept_frame = None;
                 }
                 frames::Event::Stopped => self.ended = Some("the display went away".to_owned()),
+                frames::Event::PointerHeld(held) => {
+                    if self.held != held {
+                        self.held = held;
+                        self.control.send(&Message::PointerHeld(held));
+                    }
+                }
             }
         }
         Ok(())
+    }
+
+    fn tell_pointer(&mut self) {
+        if !self.accepted {
+            return;
+        }
+        for seen in self.looks_seen.try_iter() {
+            match seen {
+                Seen::Looks(look) => {
+                    let id = look.id();
+                    if self.looks_told.insert(id) {
+                        for message in look.messages() {
+                            self.control.send(&message);
+                        }
+                    }
+                    self.look = Some(id);
+                }
+                Seen::Shown => {
+                    if let Some(look) = self.look {
+                        self.control.send(&Message::ShowShape(look));
+                    }
+                }
+                Seen::Hidden => self.control.send(&Message::HideShape),
+            }
+        }
     }
 
     fn start_encoding(&mut self, rate: u32, bits: Option<u64>) -> Result<(), ServeError> {
@@ -706,9 +758,11 @@ pub fn run(cli: &ServeArgs) -> Result<(), ServeError> {
     socket.set_nonblocking(true)?;
     net::tune(&socket);
     tracing::info!("waiting on port {}", cli.port);
+    let arrivals = Arrivals::start(&socket)?;
     let mut server = Server {
         cli,
         socket,
+        arrivals,
         identity: Identity::load()?,
         pending: HashMap::new(),
         active: None,
@@ -718,7 +772,7 @@ pub fn run(cli: &ServeArgs) -> Result<(), ServeError> {
     };
     loop {
         server.wait()?;
-        server.drain_socket()?;
+        server.take_arrivals()?;
         server.check_passwords()?;
         server.say_what_is_due()?;
         server.stream_step()?;

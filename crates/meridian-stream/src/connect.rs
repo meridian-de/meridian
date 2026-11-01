@@ -7,7 +7,10 @@ use std::{
     net::{SocketAddr, ToSocketAddrs, UdpSocket},
     os::fd::{AsFd, OwnedFd},
     path::Path,
-    sync::mpsc::{self, Sender},
+    sync::{
+        Arc, Mutex, PoisonError,
+        mpsc::{self, Sender},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -23,10 +26,13 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::{
     ConnectArgs,
     decode::{DecodeError, Decoder},
+    hands::{self, FromPc, Link, Told},
     net::{
         self,
         control::Control,
         identity::{Identity, IdentityError, Paired},
+        input,
+        look::Gathering,
         secure::{self, Channel, SESSION},
         shards::{Assembler, ShardError},
         wire::{self, Message, Reader, Report, ShardHeader},
@@ -46,6 +52,7 @@ const LOOK_EVERY: Duration = Duration::from_millis(2);
 /// this long after the next one started will not be finished.
 const NEXT_PICTURE_STARTED_FOR: Duration = Duration::from_millis(4);
 const NOTHING_MORE_FOR: Duration = Duration::from_millis(30);
+const INPUT_AGAIN_EVERY: Duration = Duration::from_millis(20);
 const GOOD_REMEMBERED: usize = 512;
 
 #[derive(Debug, thiserror::Error)]
@@ -209,7 +216,7 @@ fn read_password() -> Result<Zeroizing<Vec<u8>>, ConnectError> {
 fn get_accepted(
     socket: &UdpSocket,
     pc: SocketAddr,
-    channel: &mut Channel,
+    channel: &Channel,
     control: &mut Control,
     turn: Transform,
 ) -> Result<(u32, u32, u32), ConnectError> {
@@ -278,6 +285,7 @@ struct Arrived {
     number: u32,
     bytes: Vec<u8>,
     told_us: u64,
+    after_input: u32,
     first_us: u64,
     last_us: u64,
 }
@@ -288,9 +296,9 @@ enum FromNetwork {
 }
 
 struct Listening {
-    socket: UdpSocket,
-    pc: SocketAddr,
-    channel: Channel,
+    link: Link,
+    told: Told,
+    gathering: Gathering,
     control: Control,
     assembler: Assembler,
     whole: BTreeMap<u32, Arrived>,
@@ -310,8 +318,8 @@ struct Listening {
 impl Listening {
     fn send(&mut self, plain: &[u8]) -> Result<(), ConnectError> {
         let mut out = vec![wire::SEALED];
-        self.channel.seal(plain, &mut out)?;
-        self.socket.send_to(&out, self.pc)?;
+        self.link.channel.seal(plain, &mut out)?;
+        self.link.socket.send_to(&out, self.link.pc)?;
         Ok(())
     }
 
@@ -354,6 +362,7 @@ impl Listening {
                 Arrived {
                     number: whole.number,
                     told_us: told_us.cast_unsigned(),
+                    after_input: whole.after_input,
                     first_us: self.last_came_us - since(whole.first),
                     last_us: self.last_came_us - since(whole.last),
                     bytes: whole.bytes,
@@ -408,28 +417,38 @@ impl Listening {
     }
 
     fn run(&mut self) -> Result<ConnectError, ConnectError> {
-        self.socket.set_read_timeout(Some(LOOK_EVERY))?;
+        self.link.socket.set_read_timeout(Some(LOOK_EVERY))?;
         let mut datagram = [0; 2048];
         let mut plain = [0; net::DATAGRAM];
         let mut heard = Instant::now();
         let mut last_ping: Option<Instant> = None;
         let mut last_loss_said = Instant::now();
+        let mut last_input_said = Instant::now();
         loop {
-            match self.socket.recv_from(&mut datagram) {
-                Ok((length, from)) if from == self.pc => {
+            match self.link.socket.recv_from(&mut datagram) {
+                Ok((length, from)) if from == self.link.pc => {
                     if let [wire::SEALED, sealed @ ..] = &datagram[..length]
-                        && let Some(read) = self.channel.open(sealed, &mut plain)
+                        && let Some(read) = self.link.channel.open(sealed, &mut plain)
                     {
                         heard = Instant::now();
                         let plain = &plain[..read];
                         match plain.first() {
                             Some(&wire::SHARD) => self.take_shard(plain, heard)?,
                             Some(&wire::PONG) => self.heard_pong(plain),
-                            Some(&wire::CONTROL) => {
-                                if let Some(Message::Bye(why)) = self.control.heard(plain) {
-                                    return Ok(ConnectError::Bye(why));
+                            Some(&wire::INPUT_HEARD) => {
+                                if let Some((through, _)) = input::read_heard(plain) {
+                                    self.link
+                                        .sending
+                                        .lock()
+                                        .unwrap_or_else(PoisonError::into_inner)
+                                        .heard(through);
                                 }
                             }
+                            Some(&wire::CONTROL) => match self.control.heard(plain) {
+                                Some(Message::Bye(why)) => return Ok(ConnectError::Bye(why)),
+                                Some(message) => self.follow_pointer(message),
+                                None => {}
+                            },
                             _ => {}
                         }
                     }
@@ -453,6 +472,10 @@ impl Listening {
                 last_loss_said = now;
                 self.report()?;
             }
+            if now.duration_since(last_input_said) >= INPUT_AGAIN_EVERY {
+                last_input_said = now;
+                self.link.say_unheard();
+            }
             if last_ping.is_none_or(|last| now.duration_since(last) >= PING_EVERY) {
                 last_ping = Some(now);
                 let mut ping = vec![wire::PING];
@@ -462,6 +485,30 @@ impl Listening {
             if let Some(word) = self.control.due(now) {
                 self.send(&word)?;
             }
+        }
+    }
+
+    fn follow_pointer(&mut self, message: Message) {
+        match message {
+            Message::Shape {
+                look,
+                width,
+                height,
+                hotspot,
+                last,
+                bytes,
+            } => {
+                let whole = self
+                    .gathering
+                    .take(look, (width, height), hotspot, last, &bytes);
+                if let Some((id, look)) = whole {
+                    self.told.tell(FromPc::Look(id, look));
+                }
+            }
+            Message::ShowShape(look) => self.told.tell(FromPc::Show(look)),
+            Message::HideShape => self.told.tell(FromPc::Hide),
+            Message::PointerHeld(held) => self.told.tell(FromPc::Held(held)),
+            _ => {}
         }
     }
 
@@ -492,6 +539,7 @@ struct Counts {
 #[derive(Clone, Copy)]
 struct Line {
     told_us: u64,
+    after_input: u32,
     first_us: u64,
     last_us: u64,
     bytes: usize,
@@ -514,9 +562,10 @@ fn write_line(
     };
     writeln!(
         log,
-        "picture n={number} at={:.3} bytes={} first={:.3} last={:.3} fed={:.3} decoded={:.3} shown={:.3} zero_copy={} discarded={}",
+        "picture n={number} at={:.3} bytes={} after_input={} first={:.3} last={:.3} fed={:.3} decoded={:.3} shown={:.3} zero_copy={} discarded={}",
         presented.shown_us as f64 / 1000.0,
         line.bytes,
+        line.after_input,
         ms(line.told_us, line.first_us),
         ms(line.told_us, line.last_us),
         ms(line.told_us, line.fed_us),
@@ -541,19 +590,37 @@ pub fn run(cli: &ConnectArgs) -> Result<(), ConnectError> {
         None => wait_for_knock(&socket, CONNECT_PATIENCE)?,
     };
     tracing::info!("connecting to {pc}");
-    let mut channel = shake_hands(&socket, pc, &identity)?;
+    let channel = Arc::new(shake_hands(&socket, pc, &identity)?);
     let mut control = Control::default();
-    let (width, height, rate) = get_accepted(&socket, pc, &mut channel, &mut control, cli.turn)?;
+    let (width, height, rate) = get_accepted(&socket, pc, &channel, &mut control, cli.turn)?;
     tracing::info!("pictures of {width}x{height}, {rate} a second");
 
-    let window = Window::open(cli.turn)?;
+    let window = Window::open(cli.turn, false)?;
+    let link = Link {
+        socket: Arc::new(socket),
+        pc,
+        channel,
+        sending: Arc::new(Mutex::new(input::Sending::default())),
+    };
+    // Pictures come in the panel's rows; the PC's pointer is in the display's.
+    let display = match cli.turn {
+        Transform::_90 | Transform::_270 => (height, width),
+        _ => (width, height),
+    };
+    let told = hands::start(
+        window.connection(),
+        window.surface().clone(),
+        window.extent(),
+        display,
+        link.clone(),
+    )?;
     let wake =
         eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK).map_err(io::Error::from)?;
     let (pictures, from_network) = mpsc::channel();
     let mut listening = Listening {
-        socket,
-        pc,
-        channel,
+        link,
+        told,
+        gathering: Gathering::default(),
         control,
         assembler: Assembler::default(),
         whole: BTreeMap::new(),
@@ -666,6 +733,7 @@ impl Player {
                 number,
                 Line {
                     told_us: next.told_us,
+                    after_input: next.after_input,
                     first_us: next.first_us,
                     last_us: next.last_us,
                     bytes: next.bytes.len(),

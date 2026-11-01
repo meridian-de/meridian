@@ -6,6 +6,8 @@
 
 pub mod control;
 pub mod identity;
+pub mod input;
+pub mod look;
 pub mod pair;
 pub mod rate;
 pub mod recovery;

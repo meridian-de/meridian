@@ -1,7 +1,13 @@
 //! Sealing what goes between two machines, with keys only they can work out:
 //! Noise's XX pattern, where each proves who it is and learns the other's key.
 
-use std::collections::VecDeque;
+use std::{
+    collections::VecDeque,
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use snow::{Builder, HandshakeState, StatelessTransportState, params::NoiseParams};
 use zeroize::Zeroizing;
@@ -98,8 +104,8 @@ impl Replay {
 /// Both ways of a session once its handshake is over.
 pub struct Channel {
     transport: StatelessTransportState,
-    next: u64,
-    replay: Replay,
+    next: AtomicU64,
+    replay: Mutex<Replay>,
 }
 
 impl Channel {
@@ -108,8 +114,8 @@ impl Channel {
     pub fn new(handshake: HandshakeState) -> Result<Self, snow::Error> {
         Ok(Self {
             transport: handshake.into_stateless_transport_mode()?,
-            next: 0,
-            replay: Replay::default(),
+            next: AtomicU64::new(0),
+            replay: Mutex::new(Replay::default()),
         })
     }
 
@@ -118,9 +124,8 @@ impl Channel {
     ///
     /// # Errors
     /// When `plain` does not fit a message.
-    pub fn seal(&mut self, plain: &[u8], out: &mut Vec<u8>) -> Result<(), snow::Error> {
-        let number = self.next;
-        self.next += 1;
+    pub fn seal(&self, plain: &[u8], out: &mut Vec<u8>) -> Result<(), snow::Error> {
+        let number = self.next.fetch_add(1, Ordering::Relaxed);
         out.extend_from_slice(&number.to_le_bytes());
         let start = out.len();
         out.resize(start + plain.len() + TAG, 0);
@@ -133,11 +138,15 @@ impl Channel {
 
     /// What `sealed` holds, if it is genuine and new, written into `plain`:
     /// its length.
-    pub fn open(&mut self, sealed: &[u8], plain: &mut [u8]) -> Option<usize> {
+    pub fn open(&self, sealed: &[u8], plain: &mut [u8]) -> Option<usize> {
         let (number, text) = sealed.split_first_chunk::<8>()?;
         let number = u64::from_le_bytes(*number);
         let read = self.transport.read_message(number, text, plain).ok()?;
-        self.replay.accept(number).then_some(read)
+        self.replay
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .accept(number)
+            .then_some(read)
     }
 }
 
@@ -189,7 +198,7 @@ mod tests {
     #[test]
     fn what_is_sealed_opens_on_the_other_side_once() {
         let (a, b) = pair(SESSION, None);
-        let (mut a, mut b) = talk(a, b).unwrap();
+        let (a, b) = talk(a, b).unwrap();
         let mut sealed = Vec::new();
         a.seal(b"a picture", &mut sealed).unwrap();
         let mut plain = [0; 64];

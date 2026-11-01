@@ -128,7 +128,8 @@ impl Dispatch<MeridianOutputFramesV1, ()> for Client {
         _: &QueueHandle<Self>,
     ) {
         match event {
-            meridian_output_frames_v1::Event::Device { .. } => {}
+            meridian_output_frames_v1::Event::Device { .. }
+            | meridian_output_frames_v1::Event::PointerHeld { .. } => {}
             meridian_output_frames_v1::Event::Image {
                 index,
                 width,
