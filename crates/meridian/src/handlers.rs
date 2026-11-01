@@ -78,6 +78,9 @@ impl State {
             }
         }
         self.popup_committed(surface);
+        if drew && let Some(client) = surface.client() {
+            self.theme_fade_heard(&client.id());
+        }
         self.note_commit();
     }
 

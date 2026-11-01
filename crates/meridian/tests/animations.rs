@@ -1,6 +1,9 @@
 mod support;
 
-use std::{thread, time::Duration};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 use meridian::{
     control::{Image, Request, Switch, WorkspaceTarget},
@@ -275,6 +278,41 @@ fn titlebar_turning_dark(session: &Session) -> ([u8; 3], [u8; 3]) {
 fn a_new_style_fades_in_over_the_old_one() {
     let (light, switched) = titlebar_turning_dark(&animated(0.5));
     assert_eq!(switched, light, "the old style was not held");
+}
+
+fn fade_of(session: &Session, spot: (i32, i32), to_dark: bool) -> Duration {
+    let before = session.screenshot().pixel(spot.0, spot.1);
+    let started = Instant::now();
+    session.change_settings(|desktop| desktop.look.dark = to_dark);
+    wait_until(
+        || session.screenshot().pixel(spot.0, spot.1) != before,
+        "the titlebar changing",
+    );
+    started.elapsed()
+}
+
+#[test]
+fn a_new_style_fades_as_soon_as_what_is_in_sight_has_drawn_it() {
+    // At this pace an app that draws nothing is waited for a good second.
+    let session = animated(0.2);
+    let _client = session.open(Solid::new("drawing", 0xFF0000).size(320, 180).playing());
+    let window = session.wait_window("drawing");
+    let spot = (window.x + 40, window.y + TITLEBAR / 2);
+    let after = fade_of(&session, spot, true);
+    assert!(after < Duration::from_millis(700), "{after:?}");
+}
+
+#[test]
+fn an_app_that_ignored_the_style_is_not_waited_for_again() {
+    let session = animated(0.2);
+    let (_client, window) = session.open_window(Solid::new("silent", 0xFF0000).size(320, 180));
+    session.settle();
+    let spot = (window.x + 40, window.y + TITLEBAR / 2);
+    let first = fade_of(&session, spot, true);
+    assert!(first >= Duration::from_secs(1), "{first:?}");
+    session.settle();
+    let second = fade_of(&session, spot, false);
+    assert!(second < Duration::from_millis(700), "{second:?}");
 }
 
 #[test]

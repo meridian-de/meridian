@@ -185,6 +185,11 @@ impl Animated {
         self.moving(now).1
     }
 
+    /// When it starts moving.
+    pub fn start(&self) -> Instant {
+        self.start
+    }
+
     /// When it comes to rest.
     pub fn ends(&self) -> Instant {
         self.start + self.length

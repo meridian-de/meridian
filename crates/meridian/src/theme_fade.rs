@@ -1,16 +1,18 @@
 //! Changing the style, accent or icons without every app changing on its own
 //! time: each output is pictured as it was, the picture is held over it
-//! while the apps draw themselves anew, then fades away. The lock leaves
-//! the same way once unlocked, and a display turned with the device turns
-//! under its picture, kept as the display showed it.
+//! until the apps in sight have drawn themselves anew, then fades away. The
+//! lock leaves the same way once unlocked, and a display turned with the
+//! device turns under its picture, kept as the display showed it.
 
 use std::time::{Duration, Instant};
 
 use meridian_vulkan::Texture;
+use wayland_server::{Resource, backend::ClientId};
 
 use crate::{
     animation::{Animated, Spring},
     geometry::Transform,
+    layers::map_of,
     outputs::Output,
     render::glass::Panes,
     scene::Id,
@@ -21,10 +23,17 @@ use crate::{
 /// Long enough for apps told of the change to have drawn once or twice.
 const HOLD: Duration = Duration::from_millis(250);
 
+/// The longest a new style waits for an app, for those that never draw it
+/// or are stuck. Those are not waited for again.
+const AWAITED_AT_MOST: Duration = Duration::from_millis(250);
+
 #[derive(Debug)]
 pub struct ThemeFade {
     left: Animated,
     pub pictures: Vec<Picture>,
+    /// Clients in sight that have not drawn since the change.
+    awaited: Vec<ClientId>,
+    speed: f64,
 }
 
 /// An output as it was before the change.
@@ -43,13 +52,43 @@ impl ThemeFade {
         (!self.left.done(now)).then(|| self.left.value(now) as f32)
     }
 
-    fn held(pictures: Vec<Picture>, hold: Duration, speed: f64, now: Instant) -> Self {
-        let spring = Spring::SMOOTH.at_speed(speed);
+    fn held(
+        pictures: Vec<Picture>,
+        awaited: Vec<ClientId>,
+        hold: Duration,
+        speed: f64,
+        now: Instant,
+    ) -> Self {
         Self {
-            left: Animated::let_go(1.0, 0.0, 0.0, spring, now + hold),
+            left: fading(speed, now + hold),
             pictures,
+            awaited,
+            speed,
         }
     }
+
+    fn holding(&self, now: Instant) -> bool {
+        now < self.left.start()
+    }
+
+    fn heard(&mut self, client: &ClientId, now: Instant) -> bool {
+        let before = self.awaited.len();
+        self.awaited.retain(|awaited| awaited != client);
+        let starts = self.awaited.len() < before && self.awaited.is_empty() && self.holding(now);
+        if starts {
+            self.left = fading(self.speed, now);
+        }
+        starts
+    }
+
+    /// Those that never drew while it lasted.
+    pub fn silent(self) -> Vec<ClientId> {
+        self.awaited
+    }
+}
+
+fn fading(speed: f64, from: Instant) -> Animated {
+    Animated::let_go(1.0, 0.0, 0.0, Spring::SMOOTH.at_speed(speed), from)
 }
 
 /// What turns a picture of an output turned by `before` to show as it did
@@ -110,6 +149,7 @@ impl State {
         let pictures = self.picture_outputs(now);
         self.shell.theme_fade = Some(ThemeFade::held(
             pictures,
+            Vec::new(),
             Duration::ZERO,
             animations.speed,
             now,
@@ -117,9 +157,38 @@ impl State {
     }
 
     pub(crate) fn fade_restyle(&mut self, after: &Look) {
-        if restyled(&self.shell.desktop.look, after) {
-            self.hold_pictures();
+        if !restyled(&self.shell.desktop.look, after) {
+            return;
         }
+        let animations = self.shell.desktop.animations;
+        if !animations.enabled {
+            return;
+        }
+        let now = Instant::now();
+        let awaited = self.clients_in_sight();
+        let hold = if awaited.is_empty() {
+            Duration::ZERO
+        } else {
+            AWAITED_AT_MOST.div_f64(animations.speed.max(0.01))
+        };
+        let pictures = match self.shell.theme_fade.take() {
+            Some(fade) if fade.holding(now) => fade.pictures,
+            fade => {
+                self.shell.keep_silent(fade);
+                self.picture_outputs(now)
+            }
+        };
+        self.backend.log_event(
+            "style",
+            format_args!("outputs={} awaited={}", pictures.len(), awaited.len()),
+        );
+        self.shell.theme_fade = Some(ThemeFade::held(
+            pictures,
+            awaited,
+            hold,
+            animations.speed,
+            now,
+        ));
     }
 
     pub(crate) fn hold_pictures(&mut self) {
@@ -130,7 +199,50 @@ impl State {
         let now = Instant::now();
         let pictures = self.picture_outputs(now);
         let hold = HOLD.div_f64(animations.speed.max(0.01));
-        self.shell.theme_fade = Some(ThemeFade::held(pictures, hold, animations.speed, now));
+        self.shell.theme_fade = Some(ThemeFade::held(
+            pictures,
+            Vec::new(),
+            hold,
+            animations.speed,
+            now,
+        ));
+    }
+
+    pub(crate) fn theme_fade_heard(&mut self, client: &ClientId) {
+        let Some(fade) = self.shell.theme_fade.as_mut() else {
+            return;
+        };
+        let now = Instant::now();
+        if fade.heard(client, now) {
+            self.backend.log_event("style", format_args!("fading"));
+        }
+        self.shell.style_silent.retain(|silent| silent != client);
+    }
+
+    /// The clients of what is in sight and not known to ignore the style.
+    fn clients_in_sight(&self) -> Vec<ClientId> {
+        let windows = self
+            .shell
+            .windows
+            .iter()
+            .filter(|window| !self.out_of_sight.contains(&window.id))
+            .map(|window| window.wl_surface().clone());
+        let layers = self.shell.outputs.iter().flat_map(|output| {
+            map_of(output)
+                .layers()
+                .map(|layer| layer.wl_surface().clone())
+                .collect::<Vec<_>>()
+        });
+        let mut clients: Vec<ClientId> = Vec::new();
+        for surface in windows.chain(layers) {
+            if let Some(id) = surface.client().map(|client| client.id())
+                && !clients.contains(&id)
+                && !self.shell.style_silent.contains(&id)
+            {
+                clients.push(id);
+            }
+        }
+        clients
     }
 }
 
@@ -141,7 +253,7 @@ mod tests {
     #[test]
     fn the_picture_is_held_then_fades_away() {
         let started = Instant::now();
-        let fade = ThemeFade::held(Vec::new(), HOLD, 1.0, started);
+        let fade = ThemeFade::held(Vec::new(), Vec::new(), HOLD, 1.0, started);
         assert_eq!(fade.alpha(started + HOLD / 2), Some(1.0));
         let fading = fade
             .alpha(started + HOLD + Duration::from_millis(150))

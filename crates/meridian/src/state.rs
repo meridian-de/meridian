@@ -159,6 +159,8 @@ pub struct State {
     pub x11: Option<Xwayland>,
     /// Following the session's settings, unless they are fixed.
     pub settings: Option<Watcher>,
+    /// The windows the last frame had out of sight, drawing at a crawl.
+    pub out_of_sight: Vec<WindowId>,
     pub waits: Waits,
     pub subscribers: Vec<Subscriber>,
     pub(crate) told: crate::events::Told,
@@ -285,6 +287,9 @@ pub struct Shell {
     /// The arrow a finger going back from a side draws.
     /// The outputs as they were before the look changed, fading away.
     pub theme_fade: Option<ThemeFade>,
+    /// Clients that did not draw during the last change of style, until
+    /// they draw during one.
+    pub style_silent: Vec<ClientId>,
     /// Black over everything, as the session starts, comes back or ends.
     pub curtain: Option<Curtain>,
     pub performance: Performance,
@@ -435,12 +440,24 @@ impl Shell {
         }
     }
 
+    pub(crate) fn keep_silent(&mut self, fade: Option<ThemeFade>) {
+        self.style_silent
+            .extend(fade.into_iter().flat_map(ThemeFade::silent));
+    }
+
     /// Lets go of what has played to its end.
     pub fn finish_animations(&mut self, now: Instant) {
         self.closing.retain(|closing| !closing.motion.done(now));
         self.leaving.retain(|leaving| !leaving.motion.done(now));
         self.overview.take_if(|overview| overview.over(now));
-        self.theme_fade.take_if(|fade| fade.alpha(now).is_none());
+        if self
+            .theme_fade
+            .as_ref()
+            .is_some_and(|fade| fade.alpha(now).is_none())
+        {
+            let gone = self.theme_fade.take();
+            self.keep_silent(gone);
+        }
         self.curtain.take_if(|curtain| curtain.gone(now));
         self.wallpaper_fade
             .take_if(|fade| fade.alpha(now).is_none());
@@ -728,6 +745,7 @@ impl State {
             sounds: config.sounds,
             x11: None,
             settings: None,
+            out_of_sight: Vec::new(),
             waits: Waits::default(),
             subscribers: Vec::new(),
             told: crate::events::Told::default(),
@@ -1324,7 +1342,9 @@ impl State {
         let next = if showing {
             let hidden = self.tell_drawn(live, &taking);
             self.tell_x11_menus_drawn();
-            self.tell_hidden(&hidden)
+            let next = self.tell_hidden(&hidden);
+            self.out_of_sight = hidden;
+            next
         } else {
             self.tell_unseen()
         };
