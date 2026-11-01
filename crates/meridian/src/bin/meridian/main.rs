@@ -171,7 +171,6 @@ const TARGETED: &str = "WINDOW is its ID, app:REGEX, title:REGEX or pid:N; the f
                         left out.";
 
 #[derive(Debug, Args)]
-#[command(args_conflicts_with_subcommands = true)]
 struct WindowCommand {
     #[command(flatten)]
     client: Client,

@@ -544,3 +544,71 @@ fn the_login_screen_s_compositor_runs_no_shortcuts() {
     std::thread::sleep(Duration::from_secs(1));
     assert!(!spawned.exists(), "Super+Return opened a terminal");
 }
+
+#[test]
+fn the_client_options_go_before_or_after_any_noun_and_verb() {
+    let directory = tempfile::tempdir().unwrap();
+    let (_meridian, control) = headless(directory.path());
+    let _client = watched(directory.path());
+    session_settles(&control);
+    let socket = control.to_str().unwrap();
+    let id = ask(&control, &["window"])["windows"][0]["id"].to_string();
+    let run = |words: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_meridian"))
+            .args(words)
+            .env_remove("MERIDIAN_SOCKET")
+            .env_remove("WAYLAND_DISPLAY")
+            .output()
+            .unwrap()
+    };
+    for words in [
+        vec!["--socket", socket, "window", "focused"],
+        vec!["window", "--socket", socket, "focused"],
+        vec!["window", "focused", "--socket", socket],
+        vec!["--socket", socket, "-j", "window", "focused"],
+        vec!["-j", "--socket", socket, "window", "focused"],
+        vec!["--socket", socket, "window"],
+        vec!["--socket", socket, "window", "app:watched"],
+        vec![
+            "--socket",
+            socket,
+            "window",
+            "resize",
+            id.as_str(),
+            "300",
+            "200",
+        ],
+        vec![
+            "window",
+            "--socket",
+            socket,
+            "-j",
+            "move",
+            id.as_str(),
+            "-5",
+            "-6",
+        ],
+        vec!["--socket", socket, "workspace", "go", "1"],
+        vec!["workspace", "--socket", socket, "go", "1"],
+        vec!["--socket", socket, "input", "key", "a"],
+        vec!["input", "--socket", socket, "key", "a"],
+        vec!["--socket", socket, "test", "wait", "idle"],
+        vec!["test", "--socket", socket, "wait", "idle"],
+        vec!["--socket", socket, "output", "focused"],
+        vec!["output", "--socket", socket, "focused"],
+        vec!["--socket", socket, "overview"],
+        vec!["--socket", socket, "keyboard-layout"],
+        vec!["--socket", socket, "msg", "version"],
+        vec!["--socket", socket, "spawn", "true"],
+    ] {
+        let output = run(&words);
+        assert!(output.status.success(), "{words:?}: {output:?}");
+    }
+    // A match and a verb are still no request.
+    let both = run(&["--socket", socket, "window", "app:watched", "focused"]);
+    assert_eq!(both.status.code(), Some(1), "{both:?}");
+    assert_eq!(
+        run(&["--socket", socket, "window", "fly"]).status.code(),
+        Some(2)
+    );
+}
