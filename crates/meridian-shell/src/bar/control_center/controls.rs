@@ -1,20 +1,26 @@
 //! The controls on the card, each where the layout the user keeps puts
 //! it: four columns, a control taking one to all of them and one or two
-//! rows. A control whose service is missing takes no room, and the ones
-//! after it close up. Tiles that are one button switch a setting; held
-//! long or clicked with the secondary button, a control opens its page of
-//! Settings.
+//! rows, on pages of as many rows as are kept. A control whose service is
+//! missing takes no room, and the ones after it close up. Tiles that are one
+//! button switch a setting; held long or clicked with the secondary button, a
+//! control opens its page of Settings.
+//!
+//! One grid holds the tiles of every page, each drawn a page's width on for
+//! each page before its own, so that a tile going from one page to another
+//! glides there and goes on being dragged.
 
 use std::borrow::Cow;
 
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
-    Align, Sides, Spring, View, column, empty, grid, label, overlay, row, style::Style, symbol,
+    Align, Axis, Sides, Spring, View, column, empty, grid, label, overlay, pages, row,
+    style::Style, symbol,
 };
 
-use super::{Event, custom::Made};
+use super::{CARD_PADDING, Event, custom::Made};
 use crate::{
+    app_grid::dots,
     bar::{Bars, Message},
     control_center::{
         bus,
@@ -43,6 +49,8 @@ const TILE_SIZES: &[Size] = &[Size::Medium, Size::Small];
 const MEDIA_SIZES: &[Size] = &[Size::Large, Size::Wide, Size::Medium];
 const SLIDER_SIZES: &[Size] = &[Size::Medium, Size::Wide];
 const SPACING: f32 = 12.0;
+const ROWS: u32 = 4;
+const DOTS_ABOVE: f32 = 4.0;
 pub(super) const TILE: f32 = 60.0;
 const TILE_ICON: f32 = 40.0;
 const TILE_ICON_INSET: f32 = (TILE - TILE_ICON) / 2.0;
@@ -362,17 +370,25 @@ impl Bars {
 
     pub(super) fn controls_view(&self, style: &Style) -> Option<View<Message>> {
         let shown = self.shown_in(&self.layout_shown());
-        let pills = self.edit_pills(style);
+        let pills = self.edit_pills(style).map(|pills| pills.key("pills"));
         if shown.is_empty() {
             return pills;
         }
         let sizes: Vec<Size> = shown.iter().map(|&(_, size)| size).collect();
-        let (mut cells, dragged): (Vec<_>, Vec<_>) = shown
+        let placed = layout::pack(&sizes, self.center.rows());
+        let count = layout::page_count(&placed);
+        let showing = self.center.tile_page.min(whole(count - 1));
+        let pitch = self.tile_pitch();
+        let mut cells: Vec<View<Message>> = shown
             .iter()
-            .zip(layout::pack(&sizes))
+            .zip(placed)
             .map(|(&(control, size), cell)| {
-                let mut view =
-                    self.laid_out(style, control, self.control_view(style, control, size));
+                let mut view = self.laid_out(
+                    style,
+                    control,
+                    self.control_view(style, control, size),
+                    cell.page,
+                );
                 if let Some(page) = self
                     .settings_page(control)
                     .filter(|_| !self.center.editing.on)
@@ -381,29 +397,61 @@ impl Bars {
                         .on_long_press(Message::Center(Event::Held(page)))
                         .on_secondary_press(move |_, _| Message::Center(Event::Held(page)));
                 }
-                let view = view
-                    .align(Align::Fill, Align::Fill)
+                #[expect(clippy::cast_precision_loss, reason = "a few pages")]
+                let on_page = cell.page as f32 * pitch;
+                view.align(Align::Fill, Align::Fill)
                     .cell(
                         whole(cell.column),
                         whole(cell.row),
                         whole(cell.width),
                         whole(cell.height),
                     )
-                    .key(control.id.as_ref());
-                (view, self.dragging(&control.id))
+                    .offset(on_page, 0.0)
+                    .key(control.id.as_ref())
             })
-            .partition(|(_, dragging)| !dragging);
-        // The one dragged over the others.
-        cells.extend(dragged);
-        let mut cells: Vec<View<Message>> = cells.into_iter().map(|(view, _)| view).collect();
+            .collect();
         // Every column there, however few controls are, for each to be a
         // quarter of the card.
         cells.extend((0..COLUMNS).map(|column| empty().cell(whole(column), 0, 1, 1)));
         let grid = grid(cells)
             .grid_spacing(SPACING, SPACING)
             .grid_homogeneous(true, false)
-            .on_placed(|placed| Message::Center(Event::GridPlaced(placed)));
-        let mut parts = vec![grid];
+            .on_placed(|placed| Message::Center(Event::GridPlaced(placed)))
+            .spills()
+            .margin(Sides {
+                left: CARD_PADDING.left,
+                right: CARD_PADDING.right,
+                ..Sides::default()
+            });
+        // As many as the pages are, for them to turn; the grid holds them all.
+        let turning = pages(
+            Axis::Across,
+            std::iter::once(grid).chain((1..count).map(|_| empty())),
+        )
+        .showing(showing)
+        .on_turned(|page| Message::Center(Event::TilesTurned(page)));
+        let mut tiles = vec![turning.key("pages")];
+        tiles.extend(self.carried_tile(style));
+        // Out to the card's edges, for a page to turn across all of it.
+        let mut parts = vec![
+            overlay(tiles)
+                .margin(Sides {
+                    left: -CARD_PADDING.left,
+                    right: -CARD_PADDING.right,
+                    ..Sides::default()
+                })
+                .key("tiles"),
+        ];
+        if count > 1 {
+            parts.push(
+                dots(whole(count), showing)
+                    .margin(Sides {
+                        top: DOTS_ABOVE,
+                        ..Sides::default()
+                    })
+                    .key("dots"),
+            );
+        }
         parts.extend(pills);
         Some(column(parts))
     }
@@ -506,6 +554,21 @@ impl Bars {
 }
 
 impl super::Center {
+    pub(super) fn rows(&self) -> u32 {
+        self.settings
+            .layout
+            .as_ref()
+            .filter(|settings| settings.has_key("visible-rows"))
+            .map_or(ROWS, |settings| {
+                u32::try_from(
+                    settings
+                        .int("visible-rows")
+                        .clamp(*layout::ROWS.start(), *layout::ROWS.end()),
+                )
+                .unwrap_or(ROWS)
+            })
+    }
+
     pub(super) fn layout(&self) -> Vec<(String, Size)> {
         self.settings.layout.as_ref().map_or_else(
             || {

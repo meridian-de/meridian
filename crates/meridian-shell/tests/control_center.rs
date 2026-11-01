@@ -1677,7 +1677,7 @@ fn light_sensor(center: &Center, found: bool) -> Service {
 
 #[test]
 fn automatic_brightness_is_switched_on_where_there_is_a_light_sensor() {
-    let center = Center::start();
+    let center = Center::start_with(&[("org/meridian/control-center", "visible-rows", "5")]);
     center.open_menu();
     assert!(
         !center.shows(BESIDE_AUTO_BRIGHTNESS, MENU_COLOR),
@@ -1714,7 +1714,7 @@ fn light_sensor_still_looking(center: &Center, found: bool) -> Service {
 
 #[test]
 fn a_light_sensor_found_after_the_service_starts_is_heard_of() {
-    let center = Center::start();
+    let center = Center::start_with(&[("org/meridian/control-center", "visible-rows", "5")]);
     center.open_menu();
     let sensors = light_sensor_still_looking(&center, true);
     wait_until("the tile, the slider under it", || {
@@ -4850,4 +4850,180 @@ fn the_notifications_scroll_at_the_foot_of_the_display() {
         close_to(center.screenshot().pixel(under.0, under.1), desktop, 32),
         "the card past the foot of the display"
     );
+}
+
+/// Two rows on a page, four tiles on the first and Rotation Lock on the
+/// second.
+const TWO_PAGES: &[(&str, &str, &str)] = &[
+    ("org/meridian/control-center", "visible-rows", "2"),
+    (
+        "org/meridian/control-center",
+        "layout",
+        "[('dark-style', 'medium'), ('keep-awake', 'medium'), ('do-not-disturb', 'medium'), \
+         ('performance-overlay', 'medium'), ('rotation-lock', 'medium')]",
+    ),
+    (
+        "org/gnome/desktop/interface",
+        "color-scheme",
+        "'prefer-dark'",
+    ),
+];
+const FIRST_ON_PAGE: (i32, i32) = (640, 135);
+
+fn rotation_locked(center: &Center) -> bool {
+    center.setting("org.meridian.behaviour", "rotation-locked") == "true"
+}
+
+#[test]
+fn tiles_past_the_rows_go_on_to_the_next_page_the_wheel_turns_to() {
+    let center = Center::start_with(TWO_PAGES);
+    center.open_menu();
+    let compositor = center.session.compositor();
+    center.click(FIRST_ON_PAGE);
+    wait_until("the first page's first tile pressed", || {
+        center.setting("org.gnome.desktop.interface", "color-scheme") != "'prefer-dark'"
+    });
+    assert!(!rotation_locked(&center));
+    compositor.move_pointer(FIRST_ON_PAGE.0, FIRST_ON_PAGE.1);
+    compositor.scroll(0.0, 15.0);
+    compositor.settle();
+    center.click(FIRST_ON_PAGE);
+    wait_until("the second page's first tile pressed", || {
+        rotation_locked(&center)
+    });
+}
+
+#[test]
+fn a_finger_swiping_over_a_tile_turns_the_page_rather_than_press_it() {
+    let center = Center::start_with(TWO_PAGES);
+    let compositor = center.session.compositor();
+    compositor.fake(meridian_testing::Fake::Touchscreen(true));
+    center.open_menu();
+    compositor.touch_drag(&[((880, 135), (540, 135))], false);
+    compositor.settle();
+    assert!(!rotation_locked(&center), "the swipe pressed a tile");
+    assert_eq!(
+        center.setting("org.gnome.desktop.interface", "color-scheme"),
+        "'prefer-dark'",
+        "the swipe pressed a tile"
+    );
+    compositor.tap_touch(FIRST_ON_PAGE.0, FIRST_ON_PAGE.1);
+    wait_until("the second page's first tile pressed", || {
+        rotation_locked(&center)
+    });
+}
+
+#[test]
+fn the_card_opens_on_the_first_page_again() {
+    let center = Center::start_with(TWO_PAGES);
+    center.open_menu();
+    let compositor = center.session.compositor();
+    compositor.move_pointer(FIRST_ON_PAGE.0, FIRST_ON_PAGE.1);
+    compositor.scroll(0.0, 15.0);
+    compositor.settle();
+    center.key("Escape");
+    wait_until("the menu to close", || !center.menu_shown());
+    center.open_menu();
+    center.click(FIRST_ON_PAGE);
+    wait_until("the first page's first tile pressed", || {
+        center.setting("org.gnome.desktop.interface", "color-scheme") != "'prefer-dark'"
+    });
+}
+
+#[test]
+fn a_tile_held_at_the_side_of_the_card_turns_the_page_and_stays_under_the_pointer() {
+    // Where the pointer is, at the card's right.
+    const SIDE: (i32, i32) = (940, 135);
+    let center = Center::start_with(TWO_PAGES);
+    center.open_menu();
+    center.click_and_settle(EDIT);
+    let compositor = center.session.compositor();
+    compositor.hold_dragged(FIRST_ON_PAGE, SIDE);
+    let held = dark_style_at(&center, FIRST_ON_PAGE.1).expect("Dark Style carried");
+    // Its own place on the second page is left empty under it.
+    wait_until("the page turned", || {
+        center.shows((NETWORK_PAGE.0, FIRST_ON_PAGE.1), MENU_COLOR)
+    });
+    compositor.settle();
+    assert_eq!(dark_style_at(&center, FIRST_ON_PAGE.1), Some(held));
+    compositor.release();
+    wait_until("the tile kept on the second page", || {
+        layout(&center).ends_with("('dark-style', 'medium')]")
+    });
+}
+
+#[test]
+fn a_tile_let_go_before_the_wait_at_the_side_stays_on_its_page() {
+    let center = Center::start_with(TWO_PAGES);
+    center.open_menu();
+    center.click_and_settle(EDIT);
+    let compositor = center.session.compositor();
+    let kept = layout(&center);
+    compositor.drag(FIRST_ON_PAGE, (940, 135));
+    wait_until("the tile moved along the row", || layout(&center) != kept);
+    let moved = layout(&center);
+    assert!(
+        moved.starts_with("[('keep-awake', 'medium'), ('dark-style', 'medium')"),
+        "not at the row's far end: {moved}"
+    );
+}
+
+#[test]
+fn dots_show_the_page_only_while_there_are_pages() {
+    // Under the two rows, the dots' row, and the two dots around its middle.
+    const ROW: i32 = 251;
+    const FIRST_DOT: (i32, i32) = (711, ROW);
+    const SECOND_DOT: (i32, i32) = (724, ROW);
+    let center = Center::start_with(TWO_PAGES);
+    center.open_menu();
+    let compositor = center.session.compositor();
+    compositor.settle();
+    let brightness = |at: (i32, i32)| center.screenshot().pixel(at.0, at.1)[0];
+    let (first, second) = (brightness(FIRST_DOT), brightness(SECOND_DOT));
+    assert!(first > second, "the first not marked: {first} {second}");
+    compositor.move_pointer(FIRST_ON_PAGE.0, FIRST_ON_PAGE.1);
+    compositor.scroll(0.0, 15.0);
+    wait_until("the second marked", || {
+        compositor.settle();
+        brightness(SECOND_DOT) > brightness(FIRST_DOT)
+    });
+    set_control_center(
+        &center,
+        "layout",
+        "[('dark-style', 'medium'), ('keep-awake', 'medium'), ('do-not-disturb', 'medium'), \
+         ('performance-overlay', 'medium')]",
+    );
+    wait_until("the dots gone", || {
+        close_to(
+            center.screenshot().pixel(FIRST_DOT.0, FIRST_DOT.1),
+            MENU_COLOR,
+            3,
+        ) && close_to(
+            center.screenshot().pixel(SECOND_DOT.0, SECOND_DOT.1),
+            MENU_COLOR,
+            3,
+        )
+    });
+}
+
+#[test]
+fn a_finger_sets_a_slider_on_a_later_page() {
+    let center = Center::start_with(&[
+        ("org/meridian/control-center", "visible-rows", "2"),
+        (
+            "org/meridian/control-center",
+            "layout",
+            "[('dark-style', 'medium'), ('keep-awake', 'medium'), ('do-not-disturb', 'medium'), \
+             ('performance-overlay', 'medium'), ('sound', 'medium')]",
+        ),
+    ]);
+    let compositor = center.session.compositor();
+    compositor.fake(meridian_testing::Fake::Touchscreen(true));
+    let_services_be_read();
+    center.open_menu();
+    compositor.touch_drag(&[((880, 135), (540, 135))], false);
+    compositor.settle();
+    let before = center.volume();
+    compositor.touch_drag(&[((600, 135), (680, 135))], false);
+    wait_until("the volume set", || (center.volume() - before).abs() > 0.01);
 }

@@ -1,12 +1,12 @@
-//! The Control Center's tiles of one's own, which run commands. The shell
-//! shows them; this makes, changes and removes them. A new one goes at the
-//! end of the card, and one removed leaves it.
+//! The Control Center's settings: its rows of tiles, and its tiles of one's own, which run commands. The shell shows them; this
+//! makes, changes and removes them. A new one goes at the end of the card, and
+//! one removed leaves it.
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Sender, Sides, View, action_row, boxed_list, entry, entry_row, form_dialog, icon, label,
-    preferences_group, preferences_page,
+    Align, Sender, Sides, Steps, View, action_row, boxed_list, entry, entry_row, form_dialog, icon,
+    label, preferences_group, preferences_page, spin_row,
     style::{DIM, Style},
     switch_row,
 };
@@ -19,6 +19,9 @@ use crate::{
 
 const TILES: &str = "custom-tiles";
 const LAYOUT: &str = "layout";
+const ROWS: &str = "visible-rows";
+const FEWEST_ROWS: f64 = 2.0;
+const MOST_ROWS: f64 = 6.0;
 /// How a tile of one's own is named in the layout, before its id.
 const PREFIX: &str = "custom:";
 const DEFAULT_ICON: &str = "utilities-terminal-symbolic";
@@ -61,6 +64,9 @@ pub enum Field {
 
 #[derive(Clone)]
 pub enum Message {
+    /// The rows of a page typed, or set.
+    RowsTyped(String),
+    Rows(f64),
     Edit(Option<String>),
     Typed(Field, String),
     Focused(Field, bool),
@@ -78,12 +84,14 @@ struct Editing {
 
 struct ControlCenter {
     settings: Option<gio::Settings>,
+    rows_typed: Option<String>,
     editing: Option<Editing>,
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     Box::new(ControlCenter {
         settings: installed_settings(sender, "org.meridian.control-center"),
+        rows_typed: None,
         editing: None,
     })
 }
@@ -141,6 +149,12 @@ impl Page for ControlCenter {
             return;
         };
         match message {
+            Message::RowsTyped(text) => self.rows_typed = Some(text.clone()),
+            Message::Rows(rows) => {
+                #[expect(clippy::cast_possible_truncation, reason = "within its steps")]
+                write(settings, ROWS, &(rows.round() as i32).to_variant());
+                self.rows_typed = None;
+            }
             Message::Edit(id) => {
                 let kept = id.as_ref().and_then(|id| {
                     Self::tiles(settings)
@@ -252,8 +266,29 @@ impl Page for ControlCenter {
             Shown::ControlCenter(Message::Edit(None)),
         )
         .key("add");
+        let rows_on_page = settings.int(ROWS);
+        let look = [spin_row(
+            style,
+            gettext("Rows of Tiles"),
+            gettext("Tiles that do not fit go on to the next page"),
+            self.rows_typed
+                .as_deref()
+                .unwrap_or(&rows_on_page.to_string()),
+            f64::from(rows_on_page),
+            Steps::new(FEWEST_ROWS, MOST_ROWS, 1.0),
+            |text| Shown::ControlCenter(Message::RowsTyped(text)),
+            |rows| Shown::ControlCenter(Message::Rows(rows)),
+        )
+        .key(ROWS)];
         preferences_page([
             description,
+            preferences_group(
+                gettext("Tiles"),
+                "",
+                None,
+                Some(boxed_list(style, false, None, look)),
+            )
+            .key("look"),
             preferences_group(
                 gettext("Tiles of Your Own"),
                 gettext(

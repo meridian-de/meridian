@@ -1,8 +1,8 @@
 //! Laying the controls out, while the layout's schema is installed: the
 //! edit button turns it on and off. A control clicked meanwhile, or its
 //! corner's badge, gives it its next size; one dragged goes where the pointer
-//! takes it as the others move out of its way, and its other badge takes it
-//! off. Under the controls,
+//! takes it as the others move out of its way, held at the card's side turns
+//! the page, and its other badge takes it off. Under the controls,
 //! Add Controls opens a page of those left out, and Reset, which a first
 //! click arms for a while, turning it red, puts the default layout back
 //! with a second. The two come in split from a seam between them, and go
@@ -18,7 +18,7 @@ use meridian_toolkit::{
 };
 
 use super::{
-    Event, Page,
+    CARD_PADDING, Event, Page,
     controls::Control,
     parts::{SYMBOL, choice, flat_circle, page},
 };
@@ -44,6 +44,10 @@ const JOINED: f32 = 0.6;
 /// and out on.
 const ARMED: Duration = Duration::from_secs(3);
 const ARMING: Spring = Spring::QUICK;
+/// How near the card's side the pointer turns the page with a tile held
+/// there, and how long it is held there before each.
+const SIDE: f32 = 32.0;
+const SIDE_WAIT: Duration = meridian_motion::SPRING_LOADING;
 
 #[derive(Default)]
 pub(super) struct Editing {
@@ -71,8 +75,10 @@ impl Editing {
 struct Moving {
     id: String,
     from: Placed,
+    by: (f32, f32),
     at: (f32, f32),
     layout: Vec<(String, Size)>,
+    turning: Option<(bool, Timer)>,
 }
 
 impl Bars {
@@ -104,10 +110,10 @@ impl Bars {
         style: &Style,
         control: &Control,
         view: View<Message>,
+        page: u32,
     ) -> View<Message> {
         let center = &self.center;
         let id = control.id.as_ref();
-        let editable = center.settings.layout.is_some();
         let mut layers = vec![view.animate(MOVE)];
         if center.editing.on {
             let dragged = id.to_owned();
@@ -117,33 +123,76 @@ impl Bars {
                     .on_drag(move |drag| Message::Center(Event::Dragged(dragged.clone(), drag))),
             );
         }
-        // Kept there faded while the controls are not laid out, for the
-        // badge to fade in rather than show at once, whatever comes before
-        // it.
-        if editable {
-            layers.push(badge(style, id, center.editing.on).key("badge"));
-            if control.sizes.len() > 1 {
-                layers.push(size_badge(style, id, center.editing.on).key("size badge"));
-            }
-        }
-        let placed_id = id.to_owned();
-        let laid_out = overlay(layers).on_placed(move |placed| {
-            Message::Center(Event::ControlPlaced(placed_id.clone(), placed))
-        });
-        match (&center.editing.moving, center.editing.grid) {
-            (Some(moving), Some(grid)) if moving.id == id => {
-                laid_out.drawn_at(moving.at.0 - grid.x, moving.at.1 - grid.y)
-            }
-            _ => laid_out.animate(MOVE),
-        }
-    }
-
-    pub(super) fn dragging(&self, id: &str) -> bool {
-        self.center
+        layers.extend(self.badges(style, control));
+        let moving = center
             .editing
             .moving
             .as_ref()
-            .is_some_and(|moving| moving.id == id)
+            .filter(|moving| moving.id == id);
+        // In a view of its own, for it to show at once as it is let go of,
+        // whatever the rest glides on.
+        let face = overlay(layers).opacity(if moving.is_some() { 0.0 } else { 1.0 });
+        let placed_id = id.to_owned();
+        let laid_out = overlay([face]).on_placed(move |placed| {
+            Message::Center(Event::ControlPlaced(placed_id.clone(), placed))
+        });
+        match moving {
+            Some(moving) => {
+                #[expect(clippy::cast_precision_loss, reason = "a few pages")]
+                let pages_on = self.page_of_tiles(&moving.layout) as f32 - page as f32;
+                laid_out.drawn_at(moving.at.0 + pages_on * self.tile_pitch(), moving.at.1)
+            }
+            None => laid_out.animate(MOVE),
+        }
+    }
+
+    fn badges(&self, style: &Style, control: &Control) -> Vec<View<Message>> {
+        let center = &self.center;
+        let id = control.id.as_ref();
+        let mut badges = Vec::new();
+        if center.settings.layout.is_some() {
+            badges.push(badge(style, id, center.editing.on).key("badge"));
+            if control.sizes.len() > 1 {
+                badges.push(size_badge(style, id, center.editing.on).key("size badge"));
+            }
+        }
+        badges
+    }
+
+    pub(super) fn carried_tile(&self, style: &Style) -> Option<View<Message>> {
+        let moving = self.center.editing.moving.as_ref()?;
+        let shown = self.shown_in(&moving.layout);
+        let &(control, size) = shown.iter().find(|(control, _)| control.id == moving.id)?;
+        let mut layers = vec![self.control_view(style, control, size)];
+        layers.extend(self.badges(style, control));
+        Some(
+            overlay(layers)
+                .least(moving.from.width, moving.from.height)
+                .most_across(moving.from.width)
+                .most_down(moving.from.height)
+                .align(Align::Start, Align::Start)
+                .drawn_at(moving.at.0 + CARD_PADDING.left, moving.at.1)
+                .inert()
+                .key("carried"),
+        )
+    }
+
+    fn page_of_tiles(&self, layout: &[(String, Size)]) -> usize {
+        let last = self.pages_of_tiles(layout).saturating_sub(1);
+        self.center.tile_page.min(last as usize)
+    }
+
+    fn pages_of_tiles(&self, layout: &[(String, Size)]) -> u32 {
+        layout::page_count(&self.placed_in(layout))
+    }
+
+    fn placed_in(&self, layout: &[(String, Size)]) -> Vec<layout::Cell> {
+        let sizes: Vec<Size> = self
+            .shown_in(layout)
+            .iter()
+            .map(|&(_, size)| size)
+            .collect();
+        layout::pack(&sizes, self.center.rows())
     }
 
     pub(super) fn edit_pills(&self, style: &Style) -> Option<View<Message>> {
@@ -272,23 +321,82 @@ impl Bars {
             DragPhase::Began | DragPhase::Moved => {
                 let center = &mut self.center;
                 if center.editing.moving.is_none() {
-                    let Some(&from) = center.editing.frames.get(id) else {
+                    let (Some(&frame), Some(grid)) =
+                        (center.editing.frames.get(id), center.editing.grid)
+                    else {
                         return;
+                    };
+                    // Both as far back as the pages are turned.
+                    let from = Placed {
+                        x: frame.x - grid.x,
+                        y: frame.y - grid.y,
+                        ..frame
                     };
                     center.editing.moving = Some(Moving {
                         id: id.to_owned(),
                         from,
+                        by: (0.0, 0.0),
                         at: (from.x, from.y),
                         layout: center.layout(),
+                        turning: None,
                     });
                 }
                 self.drag_to(id, drag.dx, drag.dy);
+                self.turn_at_side(drag.x);
             }
             DragPhase::Ended | DragPhase::Refused => {
                 if let Some(moving) = self.center.editing.moving.take() {
                     self.center.keep(&moving.layout);
                 }
             }
+        }
+    }
+
+    fn turn_at_side(&mut self, x: f32) {
+        let Some(card) = self.center.card_placed else {
+            return;
+        };
+        let way = if x < card.x + SIDE {
+            Some(false)
+        } else if x > card.x + card.width - SIDE {
+            Some(true)
+        } else {
+            None
+        };
+        let sender = self.sender.clone();
+        if let Some(moving) = self.center.editing.moving.as_mut()
+            && moving.turning.as_ref().map(|(way, _)| *way) != way
+        {
+            moving.turning = way.map(|way| {
+                (
+                    way,
+                    sender.every(SIDE_WAIT, Message::Center(Event::EdgeTurn)),
+                )
+            });
+        }
+    }
+
+    pub(super) fn edge_turn(&mut self) {
+        let Some(moving) = self.center.editing.moving.as_ref() else {
+            return;
+        };
+        let Some((forward, _)) = moving.turning else {
+            return;
+        };
+        let (id, by, page) = (
+            moving.id.clone(),
+            moving.by,
+            self.page_of_tiles(&moving.layout),
+        );
+        let last = self.pages_of_tiles(&moving.layout).saturating_sub(1) as usize;
+        let next = if forward {
+            (page + 1).min(last)
+        } else {
+            page.saturating_sub(1)
+        };
+        if next != page {
+            self.center.tile_page = next;
+            self.drag_to(&id, by.0, by.1);
         }
     }
 
@@ -303,14 +411,12 @@ impl Bars {
         }
         let from = moving.from;
         let at = (
-            (from.x + dx).clamp(grid.x, (grid.x + grid.width - from.width).max(grid.x)),
-            (from.y + dy).clamp(grid.y, (grid.y + grid.height - from.height).max(grid.y)),
+            (from.x + dx).clamp(0.0, (grid.width - from.width).max(0.0)),
+            (from.y + dy).clamp(0.0, (grid.height - from.height).max(0.0)),
         );
+        moving.by = (dx, dy);
         moving.at = at;
-        let middle = (
-            at.0 + from.width / 2.0 - grid.x,
-            at.1 + from.height / 2.0 - grid.y,
-        );
+        let middle = (at.0 + from.width / 2.0, at.1 + from.height / 2.0);
         self.move_nearest(id, middle, grid.width);
     }
 
@@ -318,6 +424,7 @@ impl Bars {
         let Some(moving) = self.center.editing.moving.as_ref() else {
             return;
         };
+        let page = u32::try_from(self.page_of_tiles(&moving.layout)).unwrap_or(0);
         let shown = self.shown_in(&moving.layout);
         let Some(from) = shown.iter().position(|(control, _)| control.id == id) else {
             return;
@@ -337,8 +444,12 @@ impl Bars {
             &sizes,
             &heights,
             from,
-            (f64::from(middle.0), f64::from(middle.1)),
-            f64::from(width),
+            (page, (f64::from(middle.0), f64::from(middle.1))),
+            layout::Paged {
+                width: f64::from(width),
+                rows: self.center.rows(),
+                pitch: f64::from(self.tile_pitch()),
+            },
         );
         if to == from {
             return;
@@ -386,6 +497,14 @@ impl Bars {
             let mut layout = self.center.layout();
             layout.push((id.to_owned(), control.sizes[0]));
             self.center.keep(&layout);
+            if let Some(cell) = self
+                .shown_in(&layout)
+                .iter()
+                .position(|(shown, _)| shown.id == id)
+                .and_then(|at| self.placed_in(&layout).get(at).copied())
+            {
+                self.center.tile_page = cell.page as usize;
+            }
         }
         self.turn_to(Page::Card);
     }

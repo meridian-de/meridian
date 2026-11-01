@@ -132,6 +132,8 @@ pub(super) enum Event {
     Disarm,
     PressedAt(f32, f32),
     PutBack(String),
+    TilesTurned(usize),
+    EdgeTurn,
     Network(network::Heard),
     Bluetooth(bluetooth::Heard),
     HdrSwitch(String),
@@ -189,6 +191,7 @@ pub(super) struct Center {
     key_brightness: KeyStep,
     osd: Rc<Osd>,
     editing: editing::Editing,
+    tile_page: usize,
     network: network::Network,
     bluetooth: bluetooth::Bluetooth,
     hdr: Option<hdr::Hdr>,
@@ -243,6 +246,7 @@ impl Center {
             key_brightness: KeyStep::default(),
             osd: Osd::new(display),
             editing: editing::Editing::default(),
+            tile_page: 0,
             network: network::Network::new(sender),
             bluetooth: bluetooth::Bluetooth::new(sender),
             hdr: hdr::Hdr::new(sender),
@@ -258,6 +262,7 @@ impl Center {
         self.held = None;
         self.surface_placed = None;
         self.card_placed = None;
+        self.tile_page = 0;
         self.editing.end();
     }
 
@@ -565,6 +570,8 @@ impl Bars {
             Event::Disarm => self.center.editing.armed = None,
             Event::PressedAt(x, y) => self.pressed_at(x, y),
             Event::PutBack(id) => self.put_back(&id),
+            Event::TilesTurned(page) => self.center.tile_page = page,
+            Event::EdgeTurn => self.edge_turn(),
             Event::Network(heard) => self.network_heard(heard),
             Event::Bluetooth(heard) => self.bluetooth_heard(heard),
             Event::HdrSwitch(name) => {
@@ -755,6 +762,12 @@ impl Bars {
                 let width = shown.width as f32;
                 CARD_ACROSS.min(width - CARD_MARGIN.left - CARD_MARGIN.right)
             })
+    }
+
+    /// How far one page of tiles is from the next: the card's whole width,
+    /// so adjacent pages align to the card edges outside its inner padding.
+    fn tile_pitch(&self) -> f32 {
+        self.card_inside() + CARD_PADDING.left + CARD_PADDING.right
     }
 
     fn card_inside(&self) -> f32 {

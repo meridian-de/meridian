@@ -5119,9 +5119,9 @@ mod control_center {
     use super::*;
 
     const SCHEMA: &str = "org.meridian.control-center";
-    const ADD: (i32, i32) = (859, 161);
-    const FIRST_TILE: i32 = 230;
-    const EDIT_X: i32 = 803;
+    const ADD: (i32, i32) = (859, 279);
+    const FIRST_TILE: i32 = 348;
+    const EDIT_X: i32 = 799;
     const REMOVE_X: i32 = 845;
     const LAMP: &str =
         "('t', 'Lamp', 'weather-clear-symbolic', 'toggle', 'touch on', 'rm on', 'test -e on')";
@@ -5142,6 +5142,22 @@ mod control_center {
                 ),
         )
         .at(Page::ControlCenter)
+    }
+
+    #[test]
+    fn the_rows_of_a_page_go_up_and_down_within_their_range() {
+        const UP: (i32, i32) = (848, 198);
+        const DOWN: (i32, i32) = (808, 198);
+        let settings = with_lamp();
+        settings.click(UP.0, UP.1);
+        settings.wait_value(SCHEMA, "visible-rows", "5");
+        settings.click(UP.0, UP.1);
+        settings.wait_value(SCHEMA, "visible-rows", "6");
+        settings.click(UP.0, UP.1);
+        settings.session.compositor().settle();
+        assert_eq!(settings.get(SCHEMA, "visible-rows"), "6");
+        settings.click(DOWN.0, DOWN.1);
+        settings.wait_value(SCHEMA, "visible-rows", "5");
     }
 
     #[test]
