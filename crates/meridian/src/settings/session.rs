@@ -22,8 +22,12 @@ use super::{
     displays::{self, Layout},
     parse_color,
     shortcuts::{Binding, command_shortcuts, meridian_bindings, shortcuts_of, window_bindings},
+    style,
 };
-use crate::config::SettingsSource;
+use crate::{
+    config::SettingsSource,
+    control::{Response, StyleAsk},
+};
 
 const WM: &str = "org.gnome.desktop.wm.preferences";
 const INTERFACE: &str = "org.gnome.desktop.interface";
@@ -44,12 +48,19 @@ const CUSTOM_SHORTCUTS: &str = "custom-shortcuts";
 
 thread_local! {
     static DISPLAYS_KEPT: RefCell<Option<gio::Settings>> = const { RefCell::new(None) };
+    static STYLE_KEYS: RefCell<Option<style::Keys>> = const { RefCell::new(None) };
+}
+
+pub(crate) enum SettingsTold {
+    Desktop(Box<Desktop>),
+    Style(Box<Response>),
 }
 
 /// Reads the session's settings until dropped.
 pub struct Watcher {
     main_loop: glib::MainLoop,
     thread: Option<JoinHandle<()>>,
+    told: Sender<SettingsTold>,
 }
 
 impl Watcher {
@@ -58,8 +69,12 @@ impl Watcher {
     ///
     /// # Errors
     /// When the thread cannot be started.
-    pub fn start(source: SettingsSource, changed: Sender<Desktop>) -> io::Result<(Self, Desktop)> {
+    pub fn start(
+        source: SettingsSource,
+        told: Sender<SettingsTold>,
+    ) -> io::Result<(Self, Desktop)> {
         let (started, starting) = mpsc::channel();
+        let changed = told.clone();
         let thread = thread::Builder::new()
             .name("settings".to_owned())
             .spawn(move || {
@@ -70,11 +85,13 @@ impl Watcher {
                 let pushed = context.with_thread_default(|| {
                     let store = Rc::new(Store::open(&source));
                     DISPLAYS_KEPT.set(store.displays.clone());
+                    STYLE_KEYS.set(Some(store.style_keys()));
                     let read = store.read();
                     let watched = Rc::downgrade(&store);
                     store.connect_changed(move || {
                         if let Some(store) = watched.upgrade() {
-                            let _ = changed.send(store.read());
+                            let read = Box::new(store.read());
+                            let _ = changed.send(SettingsTold::Desktop(read));
                         }
                     });
                     // Handed out once it runs: a quit before then is lost.
@@ -99,6 +116,7 @@ impl Watcher {
             Self {
                 main_loop,
                 thread: Some(thread),
+                told,
             },
             read,
         ))
@@ -122,6 +140,27 @@ impl Watcher {
     }
 }
 
+impl Watcher {
+    pub(crate) fn ask_style(&self, ask: StyleAsk, answered: bool) {
+        let told = self.told.clone();
+        self.main_loop.context().invoke(move || {
+            let response = STYLE_KEYS.with_borrow(|keys| match keys {
+                Some(keys) => keys.answer(ask),
+                None => Err("no settings here".to_owned()),
+            });
+            let response = response.unwrap_or_else(|error| {
+                if !answered {
+                    warn!("the style was not changed: {error}");
+                }
+                Response::error(error)
+            });
+            if answered {
+                let _ = told.send(SettingsTold::Style(Box::new(response)));
+            }
+        });
+    }
+}
+
 impl Drop for Watcher {
     fn drop(&mut self) {
         self.main_loop.quit();
@@ -132,6 +171,10 @@ impl Drop for Watcher {
 }
 
 struct Store {
+    style_keys: (
+        Option<gio::SettingsSchemaSource>,
+        Option<gio::SettingsBackend>,
+    ),
     wm: Option<gio::Settings>,
     interface: Option<gio::Settings>,
     a11y: Option<gio::Settings>,
@@ -199,6 +242,7 @@ impl Store {
                 (gio::SettingsSchemaSource::default(), None)
             }
         };
+        let style_keys = (schemas.clone(), backend.clone());
         let open = |id: &str, keys: &[&str]| {
             let schema = schemas.as_ref()?.lookup(id, true);
             let Some(schema) = schema.filter(|schema| keys.iter().all(|key| schema.has_key(key)))
@@ -217,6 +261,7 @@ impl Store {
         let mut meridian_keys = binding_keys(&meridian_bindings());
         meridian_keys.push(CUSTOM_SHORTCUTS);
         Self {
+            style_keys,
             wm: open(WM, &["button-layout", "titlebar-font"]),
             interface: open(
                 INTERFACE,
@@ -296,6 +341,11 @@ impl Store {
             dock: open(DOCK, &["live-previews"]),
             behaviour: open(BEHAVIOUR, &BEHAVIOUR_KEYS),
         }
+    }
+
+    fn style_keys(&self) -> style::Keys {
+        let (schemas, backend) = self.style_keys.clone();
+        style::Keys::new(schemas, backend)
     }
 
     fn connect_changed(&self, changed: impl Fn() + Clone + 'static) {

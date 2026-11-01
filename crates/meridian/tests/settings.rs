@@ -14,7 +14,7 @@ use std::{
 
 use meridian::{
     config::SettingsSource,
-    control::{KeyAction, Request, Switch},
+    control::{KeyAction, Request, Response, StyleAsk, StyleInUse, StyleKind, StyleSide, Switch},
 };
 use tempfile::TempDir;
 
@@ -96,6 +96,107 @@ fn the_background_is_the_session_s_colour() {
         || session.screenshot().pixel(10, 10) == [0x30, 0x50, 0x70],
         "the background colour",
     );
+}
+
+fn style_of(session: &Session, ask: StyleAsk) -> Response {
+    session.request(Request::Style(ask))
+}
+
+fn in_use(session: &Session) -> StyleInUse {
+    match style_of(session, StyleAsk::InUse) {
+        Response::StyleInUse(in_use) => *in_use,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_style_goes_to_the_setting_and_a_window_follows() {
+    let keyfile = Keyfile::new(&[]);
+    let session = keyfile.session();
+    let (_client, window) = session.open_window(Solid::new("solid", 0xFF0000).size(300, 200));
+    let spot = (window.x + 40, window.y + TITLEBAR / 2);
+    let dark_titlebar = |session: &Session| {
+        session
+            .screenshot()
+            .pixel(spot.0, spot.1)
+            .iter()
+            .all(|&channel| channel < 80)
+    };
+    assert_eq!(in_use(&session).style, "light");
+    assert_eq!(
+        style_of(&session, StyleAsk::Go(Switch::On)),
+        Response::StyleIs { dark: true }
+    );
+    wait_until(|| dark_titlebar(&session), "the titlebar turning dark");
+    assert_eq!(in_use(&session).style, "dark");
+    assert_eq!(
+        style_of(&session, StyleAsk::Go(Switch::Toggle)),
+        Response::StyleIs { dark: false }
+    );
+    wait_until(|| !dark_titlebar(&session), "the titlebar turning light");
+}
+
+#[test]
+fn the_shortcut_toggles_the_style() {
+    let keyfile = Keyfile::new(&[]);
+    let session = keyfile.session();
+    session.chord(&["Control_L", "Super_L", "t"]);
+    wait_until(|| in_use(&session).style == "dark", "the dark style");
+    session.chord(&["Control_L", "Super_L", "t"]);
+    wait_until(|| in_use(&session).style == "light", "the light style");
+}
+
+#[test]
+fn a_cursor_theme_not_there_is_refused_and_a_size_is_kept() {
+    let keyfile = Keyfile::new(&[]);
+    let session = keyfile.session();
+    let refused = session
+        .ask(Request::Style(StyleAsk::Cursor {
+            name: Some("no-such-theme".to_owned()),
+            side: Some(StyleSide::Dark),
+            size: None,
+        }))
+        .recv()
+        .unwrap();
+    assert!(matches!(refused, Response::Error(_)), "{refused:?}");
+    assert_eq!(
+        style_of(
+            &session,
+            StyleAsk::Cursor {
+                name: None,
+                side: None,
+                size: Some(48),
+            }
+        ),
+        Response::Done
+    );
+    assert_eq!(in_use(&session).cursor.size, 48);
+}
+
+#[test]
+fn an_accent_is_picked_by_name_and_listed_in_use() {
+    let keyfile = Keyfile::new(&[]);
+    let session = keyfile.session();
+    style_of(
+        &session,
+        StyleAsk::Pick(StyleKind::Accent, "green".to_owned()),
+    );
+    assert_eq!(in_use(&session).accent, "green");
+    let Response::StyleChoices(choices) = style_of(&session, StyleAsk::Choices(StyleKind::Accent))
+    else {
+        panic!("no choices");
+    };
+    let marked: Vec<_> = choices
+        .iter()
+        .filter(|choice| !choice.uses.is_empty())
+        .map(|choice| choice.id.as_str())
+        .collect();
+    assert_eq!(marked, ["green"]);
+    style_of(
+        &session,
+        StyleAsk::Pick(StyleKind::Accent, "wallpaper".to_owned()),
+    );
+    assert_eq!(in_use(&session).accent, "wallpaper");
 }
 
 #[test]

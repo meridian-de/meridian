@@ -66,6 +66,9 @@ pub enum Request {
     },
     /// Each character as a key tapped.
     Type(String),
+    /// Shows or sets the look, the session's settings being kept where they
+    /// are read.
+    Style(StyleAsk),
     /// Opens or closes the overview, if asked, and answers with where it has
     /// the windows.
     Overview(Option<Switch>),
@@ -199,6 +202,91 @@ impl Switch {
             Self::Toggle => !current,
         }
     }
+}
+
+/// What `meridian style` picks among.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StyleKind {
+    Gtk,
+    Icon,
+    Cursor,
+    Accent,
+    Wallpaper,
+    Sound,
+}
+
+impl StyleKind {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Gtk => "gtk",
+            Self::Icon => "icon",
+            Self::Cursor => "cursor",
+            Self::Accent => "accent",
+            Self::Wallpaper => "wallpaper",
+            Self::Sound => "sound",
+        }
+    }
+}
+
+/// The light or the dark style alone, where each has a choice of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StyleSide {
+    Light,
+    Dark,
+}
+
+/// What `meridian style` is asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StyleAsk {
+    /// Everything in use.
+    InUse,
+    /// The dark style for on.
+    Go(Switch),
+    Choices(StyleKind),
+    Pick(StyleKind, String),
+    Cursor {
+        name: Option<String>,
+        side: Option<StyleSide>,
+        size: Option<i32>,
+    },
+    Wallpaper {
+        name: String,
+        side: Option<StyleSide>,
+    },
+}
+
+/// The look in use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StyleInUse {
+    pub style: &'static str,
+    pub accent: String,
+    pub gtk: String,
+    pub icon: String,
+    pub cursor: StyleCursor,
+    pub wallpaper: StylePictures,
+    pub sound: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StyleCursor {
+    pub light: String,
+    pub dark: String,
+    pub size: i32,
+}
+
+/// The URIs of each style's picture.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StylePictures {
+    pub light: String,
+    pub dark: String,
+}
+
+/// Something to pick, and what shows it now: "in use", or the styles that do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StyleChoice {
+    pub id: String,
+    pub name: String,
+    pub uses: Vec<&'static str>,
 }
 
 /// What a screenshot shows.
@@ -338,6 +426,11 @@ pub enum Response {
         image: Image,
         frame: Option<[i32; 4]>,
     },
+    StyleIs {
+        dark: bool,
+    },
+    StyleInUse(Box<StyleInUse>),
+    StyleChoices(Vec<StyleChoice>),
     Overview {
         active: bool,
         selected: Option<WindowId>,

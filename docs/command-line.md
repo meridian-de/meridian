@@ -63,6 +63,31 @@ keeps nothing, and `--dry-run` only checks it.
     meridian output brightness 70%      # the display under the pointer
     meridian output all brightness down 10
 
+## The look
+
+    meridian style                      # everything in use
+    meridian style dark                 # light, dark or toggle
+    meridian style icon                 # what can be picked, what is in use marked
+    meridian style icon Papirus         # pick one
+
+`gtk`, `icon`, `cursor`, `sound`, `accent` and `wallpaper` each list and pick the
+same way. `gtk` is the theme of GTK 3 apps; libadwaita apps have no theme to pick.
+A name that isn't there is refused with status 1, so a script can tell.
+
+    meridian style accent blue          # or wallpaper, for the wallpaper's own
+    meridian style wallpaper Amber      # by the name listed, or an image file
+    meridian style wallpaper ~/night.jpg --dark
+
+A cursor or wallpaper picked goes for both styles unless `--light` or `--dark` says
+one, as "Different in Dark Style" does in Settings. A file given as a wallpaper is
+copied among the wallpapers added, as Settings does, so it stays when the file is
+moved. `meridian style cursor --size 32` sets the cursor's size. With `-j`, `style`
+answers with each part by name and a list answers with `choices`, each with its
+`id`, `name` and the `uses` showing it now:
+
+    meridian style -j | jq -r .icon
+    meridian style cursor -j | jq -r '.choices[].id'
+
 ## Everything else
 
 | Command | Does |

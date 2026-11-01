@@ -88,6 +88,11 @@
       <summary>Pick an emoji</summary>
       <description>The emoji picked is typed into the window in use.</description>
     </key>
+    <key name="toggle-style" type="as">
+      <default><![CDATA[['<Control><Super>t']]]></default>
+      <summary>Switch between the light and dark styles</summary>
+      <description>Goes from the style in use to the other, as the Dark Style control does.</description>
+    </key>
     <key name="pick-color" type="as">
       <default><![CDATA[['<Shift><Super>c']]]></default>
       <summary>Pick a colour on the screen</summary>

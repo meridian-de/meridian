@@ -49,6 +49,8 @@ pub enum Action {
     RestoreShortcuts,
     /// Shows how fast frames come, or hides it.
     PerformanceOverlay,
+    /// Goes from the light style to the dark one, or back.
+    ToggleStyle,
     Overview,
     /// Moves the windows aside to show the desktop, or brings them back.
     ShowDesktop,
@@ -109,7 +111,7 @@ impl Action {
 }
 
 /// What `meridian action` runs, each with the word it takes, if any.
-pub const ACTION_NAMES: [&str; 39] = [
+pub const ACTION_NAMES: [&str; 40] = [
     "close",
     "minimize",
     "maximize",
@@ -123,6 +125,7 @@ pub const ACTION_NAMES: [&str; 39] = [
     "home-folder",
     "lock-screen",
     "performance-overlay",
+    "toggle-style",
     "overview",
     "show-desktop",
     "home",
@@ -170,6 +173,7 @@ impl Action {
             ["home-folder"] => Self::HomeFolder,
             ["lock-screen"] => Self::LockScreen,
             ["performance-overlay"] => Self::PerformanceOverlay,
+            ["toggle-style"] => Self::ToggleStyle,
             ["overview"] => Self::Overview,
             ["show-desktop"] => Self::ShowDesktop,
             ["home"] => Self::Home,
@@ -212,6 +216,7 @@ impl Action {
             Self::LockScreen => "lock-screen",
             Self::RestoreShortcuts => "restore-shortcuts",
             Self::PerformanceOverlay => "performance-overlay",
+            Self::ToggleStyle => "toggle-style",
             Self::Overview => "overview",
             Self::ShowDesktop => "show-desktop",
             Self::Home => "home",
@@ -619,6 +624,7 @@ pub fn meridian_bindings() -> Vec<Binding> {
             Action::PerformanceOverlay,
             &["<Shift><Super>F12"],
         ),
+        binding("toggle-style", Action::ToggleStyle, &["<Control><Super>t"]),
         shell_binding(ShellAction::VolumeUp, &["XF86AudioRaiseVolume"]),
         shell_binding(ShellAction::VolumeDown, &["XF86AudioLowerVolume"]),
         shell_binding(ShellAction::VolumeMute, &["XF86AudioMute"]),

@@ -6,7 +6,7 @@ use calloop::timer::{TimeoutAction, Timer};
 use tracing::warn;
 
 use crate::{
-    control::KeyAction,
+    control::{KeyAction, StyleAsk, Switch},
     outputs::Output,
     protocols::shortcuts::meridian_shortcut_v1::MeridianShortcutV1,
     seat::{
@@ -357,6 +357,11 @@ impl State {
             Action::RestoreShortcuts => self.restore_shortcuts(),
             Action::PerformanceOverlay => {
                 self.shell.performance.shown = !self.shell.performance.shown;
+            }
+            Action::ToggleStyle => {
+                if let Some(settings) = &self.settings {
+                    settings.ask_style(StyleAsk::Go(Switch::Toggle), false);
+                }
             }
             Action::Overview => self.toggle_overview(),
             Action::ShowDesktop => self.toggle_show_desktop(),

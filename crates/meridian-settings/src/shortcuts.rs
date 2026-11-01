@@ -39,7 +39,7 @@ const fn meridian(key: &'static str, title: &'static str, group: &'static str) -
     }
 }
 
-const ACTIONS: [Action; 55] = [
+const ACTIONS: [Action; 56] = [
     action("close", gettext_noop("Close Window"), "windows"),
     action(
         "switch-applications",
@@ -212,6 +212,11 @@ const ACTIONS: [Action; 55] = [
     meridian(
         "performance-overlay",
         gettext_noop("Show Frame Rate and Delays"),
+        "system",
+    ),
+    meridian(
+        "toggle-style",
+        gettext_noop("Switch Between Light and Dark"),
         "system",
     ),
     meridian("volume-up", gettext_noop("Volume Up"), "media"),

@@ -4,9 +4,10 @@
 mod rules;
 mod session;
 mod shortcuts;
+mod style;
 
 pub use self::rules::{WindowRule, window_rule};
-pub(crate) use self::session::Watcher;
+pub(crate) use self::session::{SettingsTold, Watcher};
 pub use self::shortcuts::{
     ACTION_NAMES, Action, Modifiers, ShellAction, Shortcut, Side, WorkspaceTarget,
     default_shortcuts, lower, parse_accelerator,

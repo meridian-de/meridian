@@ -27,6 +27,7 @@ types in your layout.
 | Super+Space, Super+Shift+Space | Next or previous keyboard layout |
 | Super+Escape | Take the shortcuts back from an app holding them |
 | Super+Shift+F12 | Show how fast frames come |
+| Super+Ctrl+T | Switch between the light and dark styles |
 
 ## Windows
 

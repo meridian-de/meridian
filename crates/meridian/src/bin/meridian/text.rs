@@ -71,6 +71,9 @@ pub fn answer(request: &str, answer: &Value) -> Option<String> {
             if shown { "up" } else { "down" }
         ));
     }
+    if let Some(said) = style_answer(answer) {
+        return Some(said);
+    }
     if request == "overview" {
         let open = answer["active"] == true;
         return Some(format!(
@@ -455,6 +458,64 @@ fn priority_text(resources: &[(&str, Prioritized)]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn style_answer(answer: &Value) -> Option<String> {
+    if let Some(Value::Array(choices)) = answer.get("choices") {
+        return Some(style_choices(choices));
+    }
+    if let Some(accent) = answer.get("accent") {
+        return Some(style_in_use(answer, accent));
+    }
+    answer
+        .get("style")
+        .and_then(Value::as_str)
+        .map(|style| format!("The style is {style}"))
+}
+
+fn style_choices(choices: &[Value]) -> String {
+    columns(
+        choices
+            .iter()
+            .map(|choice| {
+                let uses: Vec<&str> = choice["uses"]
+                    .as_array()
+                    .map(|uses| uses.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                vec![
+                    choice["id"].as_str().unwrap_or_default().to_owned(),
+                    uses.join(", "),
+                ]
+            })
+            .collect(),
+    )
+    .join("\n")
+}
+
+fn style_in_use(answer: &Value, accent: &Value) -> String {
+    let word = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let both = |value: &Value| {
+        let (light, dark) = (word(&value["light"]), word(&value["dark"]));
+        if light == dark {
+            light
+        } else {
+            format!("{light} (light), {dark} (dark)")
+        }
+    };
+    let cursor = &answer["cursor"];
+    columns(vec![
+        vec!["style".to_owned(), word(&answer["style"])],
+        vec!["accent".to_owned(), word(accent)],
+        vec!["gtk".to_owned(), word(&answer["gtk"])],
+        vec!["icon".to_owned(), word(&answer["icon"])],
+        vec![
+            "cursor".to_owned(),
+            format!("{} at {}", both(cursor), cursor["size"]),
+        ],
+        vec!["wallpaper".to_owned(), both(&answer["wallpaper"])],
+        vec!["sound".to_owned(), word(&answer["sound"])],
+    ])
+    .join("\n")
 }
 
 #[cfg(test)]

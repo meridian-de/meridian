@@ -1,6 +1,6 @@
 use std::{
     cell::Cell,
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     ffi::OsString,
     os::unix::net::UnixStream,
     os::unix::process::ExitStatusExt,
@@ -72,7 +72,7 @@ use crate::{
         tablet::Tablets,
     },
     session::{self, DesktopSession, ShellActions},
-    settings::{Desktop, Input, KeyboardLayout, Wallpaper, Watcher, WindowButton},
+    settings::{Desktop, Input, KeyboardLayout, SettingsTold, Wallpaper, Watcher, WindowButton},
     shell::output_area,
     snap_layouts::SnapLayouts,
     spawner::{self, Program, Spawner, Started},
@@ -159,6 +159,7 @@ pub struct State {
     pub x11: Option<Xwayland>,
     /// Following the session's settings, unless they are fixed.
     pub settings: Option<Watcher>,
+    style_replies: VecDeque<Reply>,
     /// The windows the last frame had out of sight, drawing at a crawl.
     pub out_of_sight: Vec<WindowId>,
     pub waits: Waits,
@@ -745,6 +746,7 @@ impl State {
             sounds: config.sounds,
             x11: None,
             settings: None,
+            style_replies: VecDeque::new(),
             out_of_sight: Vec::new(),
             waits: Waits::default(),
             subscribers: Vec::new(),
@@ -864,12 +866,34 @@ impl State {
         Ok(state)
     }
 
+    fn settings_told(&mut self, told: SettingsTold) {
+        match told {
+            SettingsTold::Desktop(desktop) => self.apply_desktop(*desktop),
+            SettingsTold::Style(response) => {
+                if let Some(reply) = self.style_replies.pop_front() {
+                    reply.send(*response);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn ask_style(&mut self, ask: crate::control::StyleAsk, reply: Reply) {
+        let Some(settings) = &self.settings else {
+            reply.send(crate::control::Response::error(
+                "this session has no settings to change",
+            ));
+            return;
+        };
+        settings.ask_style(ask, true);
+        self.style_replies.push_back(reply);
+    }
+
     fn follow_settings(&mut self, source: SettingsSource) -> anyhow::Result<()> {
         let (sender, receiver) = channel::channel();
         self.loop_handle
             .insert_source(receiver, |event, (), state: &mut State| {
-                if let channel::Event::Msg(desktop) = event {
-                    state.apply_desktop(desktop);
+                if let channel::Event::Msg(told) = event {
+                    state.settings_told(told);
                 }
             })
             .map_err(|error| anyhow::anyhow!("listening for settings: {error}"))?;

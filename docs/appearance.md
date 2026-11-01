@@ -6,7 +6,9 @@ The look is set on three pages of Settings: Appearance, Themes and Fonts.
 
 Appearance offers two cards, Light and Dark. "Dark Style on a Schedule" switches
 between them at the hours you set, by default dark from 20:00 to 07:00. Dark
-Style is also a control in the Control Center.
+Style is also a control in the Control Center, Super+Ctrl+T switches between the
+two, and `meridian style` sets it and the rest of this page from a script, as
+[command-line.md](command-line.md#the-look) tells.
 
 **Always Dark**, under Shell, keeps the panel, the dock and their menus dark in
 the light style too.

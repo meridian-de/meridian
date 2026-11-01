@@ -8,7 +8,11 @@ mod msg;
 mod output;
 mod text;
 
-use std::{io::IsTerminal, path::PathBuf, process::ExitCode};
+use std::{
+    io::IsTerminal,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, ValueEnum, ValueHint};
 use clap_complete::{ArgValueCandidates, CompleteEnv};
@@ -107,6 +111,9 @@ enum Command {
     Layer(Plain),
     /// The keyboard layouts and the active one, or switching.
     KeyboardLayout(KeyboardLayoutCommand),
+    /// The look: goes to the light or the dark style, lists and picks themes,
+    /// the accent and the wallpaper, or says what is in use.
+    Style(StyleCommand),
     /// Opens or leaves the overview, or says how it is.
     Overview(OverviewCommand),
     /// The screen, a display or a window, written to a PNG.
@@ -293,6 +300,26 @@ struct KeyboardLayoutCommand {
     /// next, prev, or a number from 1.
     #[arg(value_name = "next|prev|NUMBER", add = ArgValueCandidates::new(completions::keyboard_layouts))]
     switch: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct StyleCommand {
+    #[command(flatten)]
+    client: Client,
+    /// light, dark or toggle to go to a style; or what to list or pick among.
+    #[arg(value_parser = ["light", "dark", "toggle", "gtk", "icon", "cursor", "accent", "wallpaper", "sound"])]
+    what: Option<String>,
+    /// What to pick; a wallpaper can be an image file too.
+    name: Option<String>,
+    /// Only for the light style: a cursor or a wallpaper.
+    #[arg(long, requires = "name", conflicts_with = "dark")]
+    light: bool,
+    /// Only for the dark style: a cursor or a wallpaper.
+    #[arg(long, requires = "name")]
+    dark: bool,
+    /// The size of the cursor, in pixels.
+    #[arg(long, value_name = "PIXELS")]
+    size: Option<u32>,
 }
 
 #[derive(Debug, Args)]
@@ -601,6 +628,24 @@ fn main() -> ExitCode {
             let mut words = words;
             words.pop();
             words.push(file.to_string_lossy().into_owned());
+            msg::ask(&command.client, &words)
+        }
+        Command::Style(command) => {
+            // Read by the compositor, which has a directory of its own.
+            let file = command
+                .name
+                .as_deref()
+                .filter(|name| Path::new(name).is_file())
+                .and_then(|name| std::path::absolute(name).ok());
+            let words: Vec<String> = words
+                .into_iter()
+                .map(|word| match &file {
+                    Some(file) if Some(word.as_str()) == command.name.as_deref() => {
+                        file.to_string_lossy().into_owned()
+                    }
+                    _ => word,
+                })
+                .collect();
             msg::ask(&command.client, &words)
         }
         Command::Event(command) => msg::follow(&command.client, &words),

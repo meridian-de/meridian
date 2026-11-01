@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::{
     Action, Fake, KeyAction, LayoutSwitch, PointerAction, Request, Response, SearchSignal, Shot,
-    Switch, TouchAction, WindowMatch, WorkspaceTarget, notation,
+    StyleAsk, StyleKind, StyleSide, Switch, TouchAction, WindowMatch, WorkspaceTarget, notation,
 };
 use crate::window::WindowId;
 
@@ -126,6 +126,7 @@ pub fn parse(
         ("on-screen-keyboard", []) => single(Request::OnScreenKeyboard(None)),
         ("on-screen-keyboard", [word]) => single(Request::OnScreenKeyboard(Some(switch(word)?))),
         ("on-screen-keyboard", _) => Err("on-screen-keyboard takes on, off or toggle".into()),
+        ("style", words) => single(Request::Style(style_ask(words)?)),
         ("overview", []) => single(Request::Overview(None)),
         ("overview", [word]) => single(Request::Overview(Some(switch(word)?))),
         ("overview", _) => Err("overview takes on, off or toggle".into()),
@@ -316,6 +317,76 @@ fn plugged(word: &str) -> Result<bool, ParseError> {
         "unplug" => Ok(false),
         _ => Err(format!("expected plug or unplug, not {word}").into()),
     }
+}
+
+fn style_ask(words: &[&str]) -> Result<StyleAsk, ParseError> {
+    let Some((first, rest)) = words.split_first() else {
+        return Ok(StyleAsk::InUse);
+    };
+    let kind = match *first {
+        "dark" | "light" | "toggle" if rest.is_empty() => {
+            return Ok(StyleAsk::Go(match *first {
+                "dark" => Switch::On,
+                "light" => Switch::Off,
+                _ => Switch::Toggle,
+            }));
+        }
+        "gtk" => StyleKind::Gtk,
+        "icon" => StyleKind::Icon,
+        "cursor" => StyleKind::Cursor,
+        "accent" => StyleKind::Accent,
+        "wallpaper" => StyleKind::Wallpaper,
+        "sound" => StyleKind::Sound,
+        other => {
+            return Err(format!(
+                "style takes light, dark, toggle, gtk, icon, cursor, accent, wallpaper or sound, not {other}"
+            )
+            .into());
+        }
+    };
+    let (mut name, mut side, mut pixels) = (None, None, None);
+    let mut rest = rest.iter();
+    while let Some(word) = rest.next() {
+        match *word {
+            "--light" | "--dark" if side.is_some() => {
+                return Err("--light and --dark go one at a time".into());
+            }
+            "--light" => side = Some(StyleSide::Light),
+            "--dark" => side = Some(StyleSide::Dark),
+            "--size" => {
+                let given = rest.next().ok_or("--size takes a number of pixels")?;
+                pixels = Some(
+                    given
+                        .parse::<i32>()
+                        .ok()
+                        .filter(|pixels| *pixels > 0)
+                        .ok_or_else(|| format!("{given} is no cursor size"))?,
+                );
+            }
+            other if name.is_none() => name = Some(other.to_owned()),
+            other => return Err(format!("{other} is one word too many").into()),
+        }
+    }
+    if side.is_some() && !matches!(kind, StyleKind::Cursor | StyleKind::Wallpaper) {
+        return Err(format!("{} is the same for both styles", kind.word()).into());
+    }
+    if pixels.is_some() && kind != StyleKind::Cursor {
+        return Err("--size is for the cursor".into());
+    }
+    if side.is_some() && name.is_none() {
+        return Err("--light and --dark go with a name".into());
+    }
+    Ok(match (kind, name, side, pixels) {
+        (StyleKind::Cursor, None, None, None) => StyleAsk::Choices(kind),
+        (StyleKind::Cursor, name, side, pixels) => StyleAsk::Cursor {
+            name,
+            side,
+            size: pixels,
+        },
+        (StyleKind::Wallpaper, Some(name), side, _) => StyleAsk::Wallpaper { name, side },
+        (kind, Some(name), ..) => StyleAsk::Pick(kind, name),
+        (kind, None, ..) => StyleAsk::Choices(kind),
+    })
 }
 
 fn switch(word: &str) -> Result<Switch, ParseError> {
@@ -545,6 +616,20 @@ pub fn encode(response: &Response) -> Value {
         Response::Screenshot { image, frame } => {
             json!({ "ok": true, "width": image.width, "height": image.height, "frame": frame })
         }
+        Response::StyleIs { dark } => {
+            json!({ "ok": true, "style": if *dark { "dark" } else { "light" } })
+        }
+        Response::StyleInUse(in_use) => json!({
+            "ok": true,
+            "style": in_use.style,
+            "accent": in_use.accent,
+            "gtk": in_use.gtk,
+            "icon": in_use.icon,
+            "cursor": in_use.cursor,
+            "wallpaper": in_use.wallpaper,
+            "sound": in_use.sound,
+        }),
+        Response::StyleChoices(choices) => json!({ "ok": true, "choices": choices }),
         Response::Overview {
             active,
             selected,
@@ -664,6 +749,63 @@ mod tests {
             [Request::Touch(TouchAction::Up { finger: 1 })]
         );
         assert_eq!(mistake("input touch down x 1 2"), "x is no finger");
+    }
+
+    #[test]
+    fn the_style_is_read_gone_to_and_picked() {
+        assert_eq!(requests("style"), [Request::Style(StyleAsk::InUse)]);
+        assert_eq!(
+            requests("style dark"),
+            [Request::Style(StyleAsk::Go(Switch::On))]
+        );
+        assert_eq!(
+            requests("style toggle"),
+            [Request::Style(StyleAsk::Go(Switch::Toggle))]
+        );
+        assert_eq!(
+            requests("style icon"),
+            [Request::Style(StyleAsk::Choices(StyleKind::Icon))]
+        );
+        assert_eq!(
+            requests("style gtk adw-gtk3"),
+            [Request::Style(StyleAsk::Pick(
+                StyleKind::Gtk,
+                "adw-gtk3".to_owned()
+            ))]
+        );
+        assert_eq!(
+            requests("style cursor Bibata --dark"),
+            [Request::Style(StyleAsk::Cursor {
+                name: Some("Bibata".to_owned()),
+                side: Some(StyleSide::Dark),
+                size: None,
+            })]
+        );
+        assert_eq!(
+            requests("style cursor --size 32"),
+            [Request::Style(StyleAsk::Cursor {
+                name: None,
+                side: None,
+                size: Some(32),
+            })]
+        );
+        assert_eq!(
+            requests("style wallpaper /a.png --light"),
+            [Request::Style(StyleAsk::Wallpaper {
+                name: "/a.png".to_owned(),
+                side: Some(StyleSide::Light),
+            })]
+        );
+        assert_eq!(
+            mistake("style icon Papirus --dark"),
+            "icon is the same for both styles"
+        );
+        assert_eq!(mistake("style icon --size 3"), "--size is for the cursor");
+        assert_eq!(
+            mistake("style cursor --dark"),
+            "--light and --dark go with a name"
+        );
+        assert_eq!(mistake("style cursor --size x"), "x is no cursor size");
     }
 
     #[test]
