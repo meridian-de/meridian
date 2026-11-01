@@ -770,8 +770,9 @@ impl Screen {
 
     /// The topmost of `elements` where its client's buffer covers the whole
     /// display, opaque and as it is, for the primary plane to show the
-    /// buffer itself: in SDR, set up already. On a turned display, a buffer
-    /// its client turned the same way has its rows as the panel has its.
+    /// buffer itself, scaled if it is smaller, where the card can: in SDR,
+    /// set up already. On a turned display, a buffer its client turned the
+    /// same way has its rows as the panel has its.
     pub fn covering<'a>(
         &self,
         device: &Device,
@@ -799,8 +800,7 @@ impl Screen {
                 .iter()
                 .any(|region| region.contains_rect(whole));
         let unturned = sampled.transform == turn && !dmabuf.y_inverted();
-        let whole_buffer =
-            dmabuf.size() == size && sampled.src == Rectangle::from_size(size.to_f64());
+        let whole_buffer = sampled.src == Rectangle::from_size(dmabuf.size().to_f64());
         let unblended = element.geometry == whole
             && element.alpha.to_bits() == 1.0f32.to_bits()
             && element.clip.is_none_or(|clip| clip.contains_rect(whole))
@@ -1411,8 +1411,9 @@ impl Screen {
         request.set(plane, props, "SRC_H", u64::from(height) << 16)?;
         request.set(plane, props, "CRTC_X", 0)?;
         request.set(plane, props, "CRTC_Y", 0)?;
-        request.set(plane, props, "CRTC_W", u64::from(width))?;
-        request.set(plane, props, "CRTC_H", u64::from(height))?;
+        let (shown_width, shown_height) = mode.size();
+        request.set(plane, props, "CRTC_W", u64::from(shown_width))?;
+        request.set(plane, props, "CRTC_H", u64::from(shown_height))?;
         if let Some(fence) = fence
             && props.get("IN_FENCE_FD").is_some()
         {
