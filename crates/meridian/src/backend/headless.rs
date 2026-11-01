@@ -14,6 +14,7 @@ use super::{
 use crate::{
     geometry::{Physical, Size, Transform},
     outputs::{Mode, Output, PhysicalProperties, Subpixel},
+    protocols::frames::meridian_output_frames_v1::MeridianOutputFramesV1,
     state::Shell,
 };
 
@@ -110,7 +111,54 @@ impl Headless {
     }
 
     pub fn remove_output(&mut self, output: &Output) {
-        self.outputs.retain(|screen| screen.output != *output);
+        if let Some(index) = self
+            .outputs
+            .iter()
+            .position(|screen| screen.output == *output)
+        {
+            self.outputs.remove(index).stop_frames();
+        }
+    }
+
+    fn screen_mut(&mut self, output: &Output) -> Option<&mut MemoryScreen> {
+        self.outputs
+            .iter_mut()
+            .find(|screen| screen.output == *output)
+    }
+
+    pub fn give_frames(&mut self, output: &Output, taker: &MeridianOutputFramesV1) -> bool {
+        let Some(index) = self
+            .outputs
+            .iter()
+            .position(|screen| screen.output == *output)
+        else {
+            return false;
+        };
+        self.outputs[index]
+            .give_frames(&mut self.gpu, taker.clone())
+            .inspect_err(|error| tracing::warn!("{} gives no frames: {error:#}", output.name()))
+            .unwrap_or(false)
+    }
+
+    pub fn frame_released(&mut self, output: &Output, serial: u32) -> bool {
+        self.screen_mut(output)
+            .is_some_and(|screen| screen.frame_released(serial))
+    }
+
+    pub fn take_frames_back(&mut self, output: &Output, taker: &MeridianOutputFramesV1) -> bool {
+        let Some(index) = self
+            .outputs
+            .iter()
+            .position(|screen| screen.output == *output)
+        else {
+            return false;
+        };
+        self.outputs[index]
+            .take_frames_back(&mut self.gpu, taker)
+            .inspect_err(|error| {
+                tracing::warn!("{} has no images left: {error:#}", output.name());
+            })
+            .unwrap_or(false)
     }
 
     pub fn gamma_size(&self, output: &Output) -> Option<usize> {

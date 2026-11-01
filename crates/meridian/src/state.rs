@@ -823,6 +823,7 @@ impl State {
             .map_err(|error| anyhow::anyhow!("watching icons decoded: {}", error.error))?;
         let assets = &state.backend.gpu_mut().assets;
         assets.theme_icons.wake_with(decoded);
+        crate::frames::create_global(&state.display);
         crate::tearing::create_global(&state.display);
         crate::toplevel_drag::create_global(&state.display);
         crate::virtual_pointer::create_global(&state.display);

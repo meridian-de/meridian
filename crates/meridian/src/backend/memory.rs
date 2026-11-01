@@ -1,15 +1,20 @@
 //! An output that is only memory, drawn by the GPU into images taken in
 //! turn.
 
-use std::time::Instant;
+use std::{os::fd::AsFd, time::Instant};
 
 use anyhow::Context;
 use meridian_vulkan::{Ended, Texture};
+use wayland_server::Resource;
 
 use super::gpu::{Capture, Frames, Gpu, captured_on};
 use crate::{
+    clock,
+    dmabuf::Dmabuf,
+    frames::tell_frame,
     geometry::{Physical, Rectangle, Size},
     outputs::Output,
+    protocols::frames::meridian_output_frames_v1::MeridianOutputFramesV1,
     render::{glass::Panes, target::Target},
     renderer,
     scene::{self, Tracker},
@@ -28,6 +33,14 @@ pub(super) struct MemoryScreen {
     captured: Option<bool>,
     frames: Frames,
     pub panes: Panes,
+    taker: Option<Taker>,
+}
+
+struct Taker {
+    resource: MeridianOutputFramesV1,
+    held: [Option<u32>; IMAGES],
+    next_serial: u32,
+    starved: bool,
 }
 
 impl MemoryScreen {
@@ -40,13 +53,105 @@ impl MemoryScreen {
             captured: None,
             frames: Frames::default(),
             panes: Panes::default(),
+            taker: None,
         })
     }
 
     pub fn resize(&mut self, gpu: &mut Gpu, size: Size<i32, Physical>) -> anyhow::Result<()> {
+        let taker = self.taker.take_if(|taker| taker.resource.is_alive());
         self.images = Images::new(gpu, size)?;
         self.frames.forget();
+        if let Some(taker) = taker {
+            taker.resource.reset();
+            self.give_frames(gpu, taker.resource)?;
+        }
         Ok(())
+    }
+
+    /// Draws into images shared with `resource` from now on, and tells them.
+    /// False when something already takes its frames.
+    pub fn give_frames(
+        &mut self,
+        gpu: &mut Gpu,
+        resource: MeridianOutputFramesV1,
+    ) -> anyhow::Result<bool> {
+        if self
+            .taker
+            .as_ref()
+            .is_some_and(|taker| taker.resource.is_alive())
+        {
+            return Ok(false);
+        }
+        let node = gpu.node().context("no GPU to share images on")?;
+        let size = self.images.size();
+        self.images = Images::shared(gpu, size)?;
+        self.frames.forget();
+        self.damage.reset();
+        resource.device(node.dev_id().to_ne_bytes().to_vec());
+        for (index, dmabuf) in (0u32..).zip(self.images.shared.iter().flatten()) {
+            let format = dmabuf.format();
+            let dmabuf_size = dmabuf.size();
+            resource.image(
+                index,
+                dmabuf_size.w.cast_unsigned(),
+                dmabuf_size.h.cast_unsigned(),
+                format.fourcc,
+                (format.modifier >> 32) as u32,
+                format.modifier as u32,
+            );
+            for plane in dmabuf.planes() {
+                resource.plane(plane.fd.as_fd(), plane.offset, plane.stride);
+            }
+        }
+        resource.done();
+        self.taker = Some(Taker {
+            resource,
+            held: [None; IMAGES],
+            next_serial: 0,
+            starved: false,
+        });
+        Ok(true)
+    }
+
+    /// Lets go of the frame told as `serial`: whether a frame now has an
+    /// image it was waiting for.
+    pub fn frame_released(&mut self, serial: u32) -> bool {
+        let Some(taker) = &mut self.taker else {
+            return false;
+        };
+        for held in &mut taker.held {
+            if *held == Some(serial) {
+                *held = None;
+                return std::mem::take(&mut taker.starved);
+            }
+        }
+        false
+    }
+
+    /// Draws into images of its own again, if `resource` took its frames:
+    /// whether it did.
+    pub fn take_frames_back(
+        &mut self,
+        gpu: &mut Gpu,
+        resource: &MeridianOutputFramesV1,
+    ) -> anyhow::Result<bool> {
+        if self
+            .taker
+            .take_if(|taker| taker.resource == *resource)
+            .is_none()
+        {
+            return Ok(false);
+        }
+        self.images = Images::new(gpu, self.images.size())?;
+        self.frames.forget();
+        self.damage.reset();
+        Ok(true)
+    }
+
+    pub fn stop_frames(&mut self) {
+        if let Some(taker) = self.taker.take() {
+            taker.resource.stopped();
+        }
     }
 
     /// What it holds as drawn frame by frame, damage on damage: the image
@@ -98,6 +203,16 @@ impl MemoryScreen {
         now: Instant,
         at: Instant,
     ) -> Option<Ended> {
+        let held = self
+            .taker
+            .as_ref()
+            .map_or([None; IMAGES], |taker| taker.held);
+        let Some((index, age)) = self.images.next(&held) else {
+            if let Some(taker) = &mut self.taker {
+                taker.starved = true;
+            }
+            return None;
+        };
         // Only memory, the output shows the cursor only where a picture of
         // it asks for it.
         let cursor =
@@ -116,7 +231,6 @@ impl MemoryScreen {
             painted.elements.clone()
         };
         let transform = self.output.current_transform();
-        let (index, age) = self.images.next();
         let target = self.images.textures[index].clone();
         let (width, height) = target.size();
         let size =
@@ -142,6 +256,19 @@ impl MemoryScreen {
                     };
                     self.frames
                         .drawn(&target, now, self.damage.last_damage(), cursor, transform);
+                    if !shell.blacks_out(&self.output)
+                        && let (Some(taker), Some(ended)) = (&mut self.taker, &ended)
+                    {
+                        taker.next_serial = taker.next_serial.wrapping_add(1);
+                        taker.held[index] = Some(taker.next_serial);
+                        tell_frame(
+                            &taker.resource,
+                            ended.sync_file(),
+                            taker.next_serial,
+                            u32::try_from(index).unwrap_or(0),
+                            clock::of(at),
+                        );
+                    }
                 }
                 Err(error) => {
                     tracing::warn!("{} could not be drawn: {error}", self.output.name());
@@ -169,8 +296,10 @@ impl MemoryScreen {
 
 struct Images {
     textures: Vec<Texture>,
+    shared: Option<Vec<Dmabuf>>,
     drawn: Vec<u64>,
     frames: u64,
+    size: Size<i32, Physical>,
 }
 
 impl Images {
@@ -181,22 +310,42 @@ impl Images {
             .context("making an output's images")?;
         Ok(Self {
             textures,
+            shared: None,
             drawn: vec![0; IMAGES],
             frames: 0,
+            size,
         })
     }
 
-    fn next(&self) -> (usize, usize) {
+    fn shared(gpu: &mut Gpu, size: Size<i32, Physical>) -> anyhow::Result<Self> {
+        let (buffers, textures) = (0..IMAGES)
+            .map(|_| gpu.shared_target((size.w, size.h)))
+            .collect::<anyhow::Result<(Vec<_>, Vec<_>)>>()
+            .context("making an output's shared images")?;
+        Ok(Self {
+            textures,
+            shared: Some(buffers),
+            drawn: vec![0; IMAGES],
+            frames: 0,
+            size,
+        })
+    }
+
+    fn size(&self) -> Size<i32, Physical> {
+        self.size
+    }
+
+    fn next(&self, held: &[Option<u32>; IMAGES]) -> Option<(usize, usize)> {
         let index = (0..IMAGES)
-            .min_by_key(|&index| self.drawn[index])
-            .unwrap_or(0);
+            .filter(|&index| held[index].is_none())
+            .min_by_key(|&index| self.drawn[index])?;
         let drawn = self.drawn[index];
         let age = if drawn == 0 {
             0
         } else {
             usize::try_from(self.frames + 1 - drawn).unwrap_or(0)
         };
-        (index, age)
+        Some((index, age))
     }
 
     fn drawn(&mut self, index: usize) {

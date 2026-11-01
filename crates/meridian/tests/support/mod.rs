@@ -23,6 +23,7 @@ pub mod dmabuf;
 pub mod dnd;
 pub mod eis;
 pub mod fractional;
+pub mod frames;
 pub mod gamma;
 pub mod handoff;
 pub mod hdr;

@@ -383,6 +383,44 @@ impl Gpu {
         .ok()
     }
 
+    /// A buffer `size` large in xrgb8888, in a layout this GPU both draws
+    /// into and reads from, for a client on it to take in, and the image
+    /// drawing into it.
+    pub fn shared_target(
+        &mut self,
+        (width, height): (i32, i32),
+    ) -> anyhow::Result<(Dmabuf, Texture)> {
+        const XRGB8888: u32 = DrmFourcc::Xrgb8888 as u32;
+        let allocator = self
+            .allocator
+            .as_ref()
+            .context("nothing allocates on this GPU")?;
+        let of = |formats: Vec<Format>| -> Vec<u64> {
+            formats
+                .into_iter()
+                .filter(|format| format.fourcc == XRGB8888)
+                .map(|format| format.modifier)
+                .collect()
+        };
+        let drawn = of(renderer::dmabuf_formats(&self.renderer, true));
+        let read = of(renderer::dmabuf_formats(&self.renderer, false));
+        let modifiers: Vec<u64> = drawn
+            .into_iter()
+            .filter(|modifier| read.contains(modifier))
+            .collect();
+        let dmabuf = Dmabuf::allocate(
+            allocator,
+            (width.cast_unsigned(), height.cast_unsigned()),
+            XRGB8888,
+            &modifiers,
+            BufferObjectFlags::RENDERING,
+        )
+        .context("allocating a shared image")?;
+        let texture = renderer::import_dmabuf(&mut self.renderer, &dmabuf, true)
+            .context("taking in a shared image")?;
+        Ok((dmabuf, texture))
+    }
+
     /// Draws a window as it is, titlebar and all, `size` large into
     /// `target`. The GPU may still be drawing when this returns; a client
     /// reading the buffer waits for it.

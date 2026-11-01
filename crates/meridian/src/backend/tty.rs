@@ -67,6 +67,7 @@ use crate::{
     night_light,
     outputs::{Mode, Output, PhysicalProperties, Subpixel, gamma::Ramps},
     presentation::{Presented, Refresh},
+    protocols::frames::meridian_output_frames_v1::MeridianOutputFramesV1,
     render::target::Target,
     seat::keyboard::LedState,
     settings::Input,
@@ -317,11 +318,43 @@ impl Tty {
         else {
             return Err(anyhow!("{} has to be unplugged", output.name()));
         };
-        self.virtuals
-            .remove(index)
-            .screen
-            .fail_captures("the output is gone");
+        let mut display = self.virtuals.remove(index);
+        display.screen.fail_captures("the output is gone");
+        display.screen.stop_frames();
         Ok(())
+    }
+
+    pub fn give_frames(&mut self, output: &Output, taker: &MeridianOutputFramesV1) -> bool {
+        let Self { gpu, virtuals, .. } = self;
+        virtuals
+            .iter_mut()
+            .find(|display| display.output() == output)
+            .is_some_and(|display| {
+                display
+                    .screen
+                    .give_frames(gpu, taker.clone())
+                    .inspect_err(|error| warn!("{} gives no frames: {error:#}", output.name()))
+                    .unwrap_or(false)
+            })
+    }
+
+    pub fn frame_released(&mut self, output: &Output, serial: u32) -> bool {
+        self.virtual_display_mut(output)
+            .is_some_and(|display| display.screen.frame_released(serial))
+    }
+
+    pub fn take_frames_back(&mut self, output: &Output, taker: &MeridianOutputFramesV1) -> bool {
+        let Self { gpu, virtuals, .. } = self;
+        virtuals
+            .iter_mut()
+            .find(|display| display.output() == output)
+            .is_some_and(|display| {
+                display
+                    .screen
+                    .take_frames_back(gpu, taker)
+                    .inspect_err(|error| warn!("{} has no images left: {error:#}", output.name()))
+                    .unwrap_or(false)
+            })
     }
 
     /// Shows every display at a warmth, through its LUT, but those an app

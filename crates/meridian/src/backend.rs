@@ -21,6 +21,7 @@ use crate::{
     geometry::{Physical, Size},
     outputs::{Mode, Output, gamma::Ramps},
     presentation::{Presented, Refresh},
+    protocols::frames::meridian_output_frames_v1::MeridianOutputFramesV1,
     render::target::Target,
     seat::keyboard::LedState,
     settings::Input,
@@ -133,6 +134,36 @@ impl Backend {
                 Ok(())
             }
             Self::Tty(tty) => tty.remove_output(output),
+        }
+    }
+
+    /// Hands `taker` the frames of an output that is only memory. False
+    /// when it is not, or something already takes them.
+    pub fn give_frames(&mut self, output: &Output, taker: &MeridianOutputFramesV1) -> bool {
+        match self {
+            Self::Headless(headless) => headless.give_frames(output, taker),
+            Self::Nested(_) => false,
+            Self::Tty(tty) => tty.give_frames(output, taker),
+        }
+    }
+
+    /// Lets go of a frame handed over: whether a frame now has an image it
+    /// was waiting for.
+    pub fn frame_released(&mut self, output: &Output, serial: u32) -> bool {
+        match self {
+            Self::Headless(headless) => headless.frame_released(output, serial),
+            Self::Nested(_) => false,
+            Self::Tty(tty) => tty.frame_released(output, serial),
+        }
+    }
+
+    /// Stops handing an output's frames to `taker`, if it took them: whether
+    /// it did.
+    pub fn take_frames_back(&mut self, output: &Output, taker: &MeridianOutputFramesV1) -> bool {
+        match self {
+            Self::Headless(headless) => headless.take_frames_back(output, taker),
+            Self::Nested(_) => false,
+            Self::Tty(tty) => tty.take_frames_back(output, taker),
         }
     }
 

@@ -1,0 +1,124 @@
+//! meridian-frames-v1: the images a display that is only memory is drawn
+//! into, handed to what encodes it frame by frame as they are drawn.
+
+use std::time::Duration;
+
+use wayland_server::{Client, DataInit, DisplayHandle, New, backend::ClientId};
+
+use crate::{
+    dispatch::{Binds, Requests},
+    outputs::Output,
+    protocols::frames::{
+        meridian_frames_v1::{self, MeridianFramesV1},
+        meridian_output_frames_v1::{self, MeridianOutputFramesV1},
+    },
+    security::unsandboxed,
+    state::State,
+};
+
+pub fn create_global(display: &DisplayHandle) {
+    display.create_global::<State, MeridianFramesV1, _>(1, ManagerGlobal);
+}
+
+#[derive(Debug)]
+struct ManagerGlobal;
+
+impl Binds<MeridianFramesV1> for ManagerGlobal {
+    fn bind(
+        &self,
+        _state: &mut State,
+        _display: &DisplayHandle,
+        _client: &Client,
+        resource: New<MeridianFramesV1>,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        data_init.init(resource, Manager);
+    }
+
+    fn can_view(&self, client: &Client) -> bool {
+        unsandboxed(client)
+    }
+}
+
+#[derive(Debug)]
+struct Manager;
+
+impl Requests<MeridianFramesV1> for Manager {
+    fn request(
+        &self,
+        state: &mut State,
+        _client: &Client,
+        _resource: &MeridianFramesV1,
+        request: meridian_frames_v1::Request,
+        _display: &DisplayHandle,
+        data_init: &mut DataInit<'_, State>,
+    ) {
+        let meridian_frames_v1::Request::GetOutput { id, output } = request else {
+            return;
+        };
+        let shown = Output::from_resource(&output);
+        let taker = data_init.init(
+            id,
+            Taker {
+                output: shown.clone(),
+            },
+        );
+        if shown.is_some_and(|shown| state.backend.give_frames(&shown, &taker)) {
+            state.queue_frame();
+        } else {
+            taker.stopped();
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Taker {
+    output: Option<Output>,
+}
+
+impl Requests<MeridianOutputFramesV1> for Taker {
+    fn request(
+        &self,
+        state: &mut State,
+        _client: &Client,
+        _resource: &MeridianOutputFramesV1,
+        request: meridian_output_frames_v1::Request,
+        _display: &DisplayHandle,
+        _data_init: &mut DataInit<'_, State>,
+    ) {
+        if let meridian_output_frames_v1::Request::Release { serial } = request
+            && let Some(output) = &self.output
+            && state.backend.frame_released(output, serial)
+        {
+            state.queue_frame();
+        }
+    }
+
+    fn destroyed(&self, state: &mut State, _client: ClientId, resource: &MeridianOutputFramesV1) {
+        if let Some(output) = &self.output
+            && state.backend.take_frames_back(output, resource)
+        {
+            state.queue_frame();
+        }
+    }
+}
+
+pub(crate) fn tell_frame(
+    taker: &MeridianOutputFramesV1,
+    fence: Option<std::os::fd::BorrowedFd<'_>>,
+    serial: u32,
+    image: u32,
+    at: Duration,
+) {
+    if let Some(fence) = fence {
+        taker.fence(fence);
+    }
+    let seconds = at.as_secs();
+    taker.frame(
+        serial,
+        image,
+        (seconds >> 32) as u32,
+        seconds as u32,
+        at.subsec_nanos(),
+    );
+}

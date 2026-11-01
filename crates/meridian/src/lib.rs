@@ -29,6 +29,7 @@ mod events;
 mod extension;
 mod fonts;
 mod foreign;
+mod frames;
 pub mod geometry;
 mod gestures;
 mod glass;

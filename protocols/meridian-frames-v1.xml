@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="meridian_frames_v1">
+  <copyright>
+    Copyright (c) 2026 sachesi
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+  </copyright>
+
+  <interface name="meridian_frames_v1" version="1">
+    <description summary="the frames of a display, as they are drawn">
+      For what encodes a display that is only memory: the images it is drawn
+      into themselves, each frame told as soon as its drawing is handed to the
+      GPU. Nothing is copied, and nothing waits for a frame to be asked for.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager">
+        Displays got from it are left alone.
+      </description>
+    </request>
+
+    <request name="get_output">
+      <arg name="id" type="new_id" interface="meridian_output_frames_v1"/>
+      <arg name="output" type="object" interface="wl_output"/>
+    </request>
+  </interface>
+
+  <interface name="meridian_output_frames_v1" version="1">
+    <description summary="the frames of one display">
+      Tells the images the display is drawn into, then each frame drawn into
+      one of them. A frame's image is not drawn into again until the frame is
+      released, so what is not released in time holds the display back: it
+      draws nothing once every image is held.
+
+      No frame is told while the display shows what is kept out of captures:
+      a password prompt, the lock screen, a window kept out by its app.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="stop taking frames">
+        Frames still held are released with it.
+      </description>
+    </request>
+
+    <request name="release">
+      <description summary="done with a frame">
+        Its image can be drawn into again. A serial from before a reset is
+        ignored.
+      </description>
+      <arg name="serial" type="uint"/>
+    </request>
+
+    <event name="device">
+      <description summary="the GPU the images are on">
+        Told before the images, and again after a reset: its device number, a
+        dev_t in the machine's byte order.
+      </description>
+      <arg name="device" type="array"/>
+    </event>
+
+    <event name="image">
+      <description summary="an image the display is drawn into">
+        Followed by a plane event for each of its planes.
+      </description>
+      <arg name="index" type="uint"/>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint"/>
+      <arg name="fourcc" type="uint"/>
+      <arg name="modifier_hi" type="uint"/>
+      <arg name="modifier_lo" type="uint"/>
+    </event>
+
+    <event name="plane">
+      <description summary="a plane of the image told last"/>
+      <arg name="fd" type="fd"/>
+      <arg name="offset" type="uint"/>
+      <arg name="stride" type="uint"/>
+    </event>
+
+    <event name="done">
+      <description summary="every image has been told"/>
+    </event>
+
+    <event name="reset">
+      <description summary="the images are gone">
+        The display changed size. Images follow anew, and frames still held
+        need no release.
+      </description>
+    </event>
+
+    <event name="fence">
+      <description summary="when the next frame is drawn">
+        A sync file that signals when the GPU is done with the frame told next.
+        Without one, it is done already.
+      </description>
+      <arg name="fd" type="fd"/>
+    </event>
+
+    <event name="frame">
+      <description summary="a frame was drawn into an image">
+        The time is when the display's clock shows it, on the monotonic clock.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="image" type="uint"/>
+      <arg name="tv_sec_hi" type="uint"/>
+      <arg name="tv_sec_lo" type="uint"/>
+      <arg name="tv_nsec" type="uint"/>
+    </event>
+
+    <event name="stopped">
+      <description summary="no frames will come">
+        The display is gone, is not only memory, or already has its frames
+        taken. Nothing more is sent.
+      </description>
+    </event>
+  </interface>
+</protocol>
