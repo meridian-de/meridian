@@ -31,15 +31,18 @@ use crate::{
 
 const DEFAULT_LAYOUT: &[(&str, Size)] = &[
     ("network", Size::Medium),
-    ("bluetooth", Size::Medium),
     ("media", Size::Large),
+    ("bluetooth", Size::Medium),
     ("dark-style", Size::Small),
-    ("do-not-disturb", Size::Small),
+    ("keep-awake", Size::Small),
     ("power-mode", Size::Small),
     ("night-light", Size::Small),
     ("display", Size::Medium),
     ("sound", Size::Medium),
-    (AUTO_BRIGHTNESS, Size::Small),
+    ("do-not-disturb", Size::Medium),
+    ("glass", Size::Medium),
+    (AUTO_BRIGHTNESS, Size::Medium),
+    ("rotation-lock", Size::Medium),
 ];
 pub(super) const AUTO_BRIGHTNESS: &str = "auto-brightness";
 pub(super) const AUTO_BRIGHTNESS_PLACED: &str = "auto-brightness-placed";
@@ -760,4 +763,36 @@ pub(super) fn titled(title: &str, subtitle: Option<&str>) -> View<Message> {
 
 fn whole(count: u32) -> usize {
     usize::try_from(count).unwrap_or(usize::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DEFAULT_LAYOUT;
+    use crate::control_center::layout::{self, Size};
+
+    const SCHEMA: &str =
+        include_str!("../../../../../data/org.meridian.control-center.gschema.xml");
+
+    #[test]
+    fn the_layout_without_the_schema_is_the_schema_s_default() {
+        let written: Vec<String> = DEFAULT_LAYOUT
+            .iter()
+            .map(|(id, size)| format!("('{id}', '{}')", size.name()))
+            .collect();
+        let default = format!("<default>[{}]</default>", written.join(", "));
+        assert!(SCHEMA.contains(&default), "not in the schema: {default}");
+    }
+
+    #[test]
+    fn the_default_ends_its_first_page_with_the_sliders() {
+        let sizes: Vec<Size> = DEFAULT_LAYOUT.iter().map(|&(_, size)| size).collect();
+        let cells = layout::pack(&sizes, 4);
+        for id in ["display", "sound"] {
+            let at = DEFAULT_LAYOUT
+                .iter()
+                .position(|(kept, _)| *kept == id)
+                .expect("a slider in the default");
+            assert_eq!((cells[at].page, cells[at].row), (0, 3), "{id}");
+        }
+    }
 }

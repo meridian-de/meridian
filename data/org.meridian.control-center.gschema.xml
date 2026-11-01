@@ -2,7 +2,7 @@
 <schemalist gettext-domain="meridian">
   <schema id="org.meridian.control-center" path="/org/meridian/control-center/">
     <key name="layout" type="a(ss)">
-      <default>[('network', 'medium'), ('bluetooth', 'medium'), ('media', 'large'), ('dark-style', 'small'), ('do-not-disturb', 'small'), ('power-mode', 'small'), ('night-light', 'small'), ('display', 'medium'), ('sound', 'medium'), ('auto-brightness', 'small')]</default>
+      <default>[('network', 'medium'), ('media', 'large'), ('bluetooth', 'medium'), ('dark-style', 'small'), ('keep-awake', 'small'), ('power-mode', 'small'), ('night-light', 'small'), ('display', 'medium'), ('sound', 'medium'), ('do-not-disturb', 'medium'), ('glass', 'medium'), ('auto-brightness', 'medium'), ('rotation-lock', 'medium')]</default>
       <summary>The controls on the Control Center, in order</summary>
       <description>Each control's id and size: "small" takes one of the card's four columns, "medium" two, "large" two across and two down, "wide" all four. They go in this order, each into the first room it fits in. Custom tiles are named "custom:" and their id.</description>
     </key>

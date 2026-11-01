@@ -774,6 +774,8 @@ fn player_app(session: &Session) -> std::path::PathBuf {
 /// Tall enough for the card with every control there and notifications
 /// under it.
 const SIZE: (i32, i32) = (960, 760);
+const LAID_OUT: &str = "[('network', 'medium'), ('bluetooth', 'medium'), ('media', 'large'), ('dark-style', 'small'), ('do-not-disturb', 'small'), ('power-mode', 'small'), ('night-light', 'small'), ('display', 'medium'), ('sound', 'medium'), ('auto-brightness', 'small')]";
+const DEFAULT: &str = "[('network', 'medium'), ('media', 'large'), ('bluetooth', 'medium'), ('dark-style', 'small'), ('keep-awake', 'small'), ('power-mode', 'small'), ('night-light', 'small'), ('display', 'medium'), ('sound', 'medium'), ('do-not-disturb', 'medium'), ('glass', 'medium'), ('auto-brightness', 'medium'), ('rotation-lock', 'medium')]";
 
 struct Center {
     session: Session,
@@ -829,6 +831,7 @@ impl Center {
                     // The clock as wide whatever the day, so the rest stays
                     // put.
                     .setting("org/gnome/desktop/interface", "clock-show-date", "false")
+                    .setting("org/meridian/control-center", "layout", LAID_OUT)
                     .dark(),
                 |builder, &(path, key, value)| builder.setting(path, key, value),
             )
@@ -2598,7 +2601,6 @@ fn a_control_dragged_off_the_card_stays_at_its_edge() {
 fn reset_asks_once_more_then_puts_the_default_layout_back() {
     let center = Center::start();
     center.open_menu();
-    let default = layout(&center);
     center.click_and_settle(EDIT);
     center.click(DARK_STYLE_BADGE);
     wait_until("Dark Style off", || !layout(&center).contains("dark-style"));
@@ -2607,7 +2609,11 @@ fn reset_asks_once_more_then_puts_the_default_layout_back() {
     center.session.compositor().settle();
     assert_eq!(layout(&center), taken_off, "reset without asking");
     center.click(RESET);
-    wait_until("the default layout", || layout(&center) == default);
+    wait_until("the default layout", || layout(&center) == DEFAULT);
+    assert!(
+        !DEFAULT.contains("microphone"),
+        "the microphone on the card"
+    );
 }
 
 #[test]
@@ -3483,6 +3489,7 @@ fn clear_all_closes_the_card_up_to_the_end() {
         .system_bus()
         .dark()
         .size(960, 1000)
+        .setting("org/meridian/control-center", "layout", LAID_OUT)
         .setting("org/gnome/desktop/interface", "enable-animations", "true")
         .setting("org/meridian/appearance", "animation-speed", "0.25")
         .start();
@@ -3601,6 +3608,7 @@ fn listed(count: usize, check: impl FnOnce(&Image, i32, i32)) {
         .system_bus()
         .dark()
         .size(960, 1000)
+        .setting("org/meridian/control-center", "layout", LAID_OUT)
         .start();
     let _shell = session.client(session.command(SHELL));
     let bus = session.session_bus();
@@ -3646,6 +3654,7 @@ fn notifications_are_listed_again_once_the_shell_starts_again() {
         .system_bus()
         .dark()
         .size(960, 1000)
+        .setting("org/meridian/control-center", "layout", LAID_OUT)
         .start();
     let compositor = session.compositor();
     let bus = session.session_bus();
@@ -4014,6 +4023,7 @@ fn an_app_s_notifications_go_together_until_all_are_asked_for() {
         .system_bus()
         .dark()
         .size(960, 1000)
+        .setting("org/meridian/control-center", "layout", LAID_OUT)
         .start();
     let _shell = session.client(session.command(SHELL));
     let bus = session.session_bus();
