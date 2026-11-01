@@ -121,11 +121,12 @@ use tracing::info;
 pub use crate::{config::Config, instance::Instance, window::WindowId};
 use crate::{control::ControlSocket, session::DesktopSession, state::State};
 
-/// Runs Meridian until it is told to quit.
+/// Runs Meridian until it is told to quit, or its startup command ends where
+/// it ends with that: then the command's status, else 0.
 ///
 /// # Errors
 /// When the display, the backend or the control socket cannot be set up.
-pub fn run(config: &Config) -> anyhow::Result<()> {
+pub fn run(config: &Config) -> anyhow::Result<u8> {
     let mut event_loop = EventLoop::try_new().context("creating the event loop")?;
     let mut state = State::new(config, &mut event_loop, true)?;
     let socket = state.socket_name.clone().context("no Wayland socket")?;
@@ -175,5 +176,5 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
     if let Some(goodbye) = goodbye {
         let _ = goodbye.join();
     }
-    ran
+    ran.map(|()| state.startup_status())
 }

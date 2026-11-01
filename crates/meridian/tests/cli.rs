@@ -693,6 +693,57 @@ fn with_x11_a_display_is_named_for_what_is_started() {
     assert!(holds_x11_socket(meridian.0.id()));
 }
 
+fn ended_with(arguments: &[&str]) -> std::process::ExitStatus {
+    let directory = tempfile::tempdir().unwrap();
+    let mut meridian = Running(
+        Command::new(env!("CARGO_BIN_EXE_meridian"))
+            .args(["--headless", "--no-x11", "--control"])
+            .arg(directory.path().join("control.sock"))
+            .args(arguments)
+            .env("XDG_RUNTIME_DIR", directory.path())
+            .env_remove("WAYLAND_DISPLAY")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("meridian runs"),
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(status) = meridian.0.try_wait().unwrap() {
+            return status;
+        }
+        assert!(Instant::now() < deadline, "still running");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_headless_run_ends_with_its_startup_command_and_its_status() {
+    let run = |command: &str| ended_with(&["--end-with-startup", "--startup", command]).code();
+    assert_eq!(run("exit 0"), Some(0));
+    assert_eq!(run("exit 3"), Some(3));
+    // As a shell tells of a program a signal killed.
+    assert_eq!(run("sh -c 'kill -TERM $$'; exit $?"), Some(143));
+    assert_eq!(run("exec kill -KILL $$"), Some(137));
+}
+
+#[test]
+fn ending_with_the_startup_command_needs_one_and_a_headless_run() {
+    let mistaken = |arguments: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_meridian"))
+            .args(arguments)
+            .output()
+            .unwrap()
+            .status
+            .code()
+    };
+    assert_eq!(mistaken(&["--headless", "--end-with-startup"]), Some(2));
+    assert_eq!(
+        mistaken(&["--end-with-startup", "--startup", "true"]),
+        Some(2)
+    );
+}
+
 #[test]
 fn the_client_options_go_before_or_after_any_noun_and_verb() {
     let directory = tempfile::tempdir().unwrap();

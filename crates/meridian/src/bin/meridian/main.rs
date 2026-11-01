@@ -73,6 +73,9 @@ struct Compositor {
     /// Run no Xwayland: no X11 display, and DISPLAY unset for what is started.
     #[arg(long)]
     no_x11: bool,
+    /// With --headless, stop when the startup command ends, with its status.
+    #[arg(long, requires_all = ["startup", "headless"])]
+    end_with_startup: bool,
 }
 
 /// How a command reaches the compositor and answers.
@@ -714,7 +717,7 @@ fn compositor(cli: Compositor) -> ExitCode {
         output_size: cli.output_size,
         control_socket: cli.control,
         startup: cli.startup,
-        ends_with_startup: cli.greeter,
+        ends_with_startup: cli.greeter || cli.end_with_startup,
         settings,
         wallpaper: cli.greeter.then(login_wallpaper),
         // The login screen types in the system's layouts, being no one's.
@@ -747,7 +750,8 @@ fn compositor(cli: Compositor) -> ExitCode {
         ..Config::default()
     };
     match meridian::run(&config) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(status) if cli.end_with_startup => ExitCode::from(status),
+        Ok(_) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!("{error:#}");
             ExitCode::FAILURE

@@ -3,6 +3,8 @@ use std::{
     collections::{HashMap, HashSet},
     ffi::OsString,
     os::unix::net::UnixStream,
+    os::unix::process::ExitStatusExt,
+    process::ExitStatus,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -98,6 +100,7 @@ const UNTIL_DRAWN: Duration = Duration::from_secs(1);
 pub struct State {
     pub display: DisplayHandle,
     stopped: Cell<bool>,
+    startup_status: Cell<u8>,
     pub loop_handle: LoopHandle<'static, State>,
     pub started: Instant,
     /// The Wayland clients connected, Xwayland's own aside.
@@ -580,6 +583,13 @@ impl ClientData for ClientState {
     }
 }
 
+fn status_byte(status: ExitStatus) -> u8 {
+    let code = status
+        .code()
+        .or_else(|| status.signal().map(|signal| 128 + signal));
+    code.map_or(1, |code| u8::try_from(code & 0xff).unwrap_or(1))
+}
+
 impl State {
     #[expect(
         clippy::too_many_lines,
@@ -672,6 +682,7 @@ impl State {
             seat,
             display: dh,
             stopped: Cell::new(false),
+            startup_status: Cell::new(0),
             loop_handle: handle.clone(),
             started: Instant::now(),
             clients: Arc::default(),
@@ -1003,11 +1014,16 @@ impl State {
     /// once when it cannot run.
     pub fn spawn_to_end(&self, command: &str) {
         let Some(started) = self.run_command(command) else {
+            // As a shell says of a command it cannot run.
+            self.startup_status.set(127);
             self.stop();
             return;
         };
-        let (ended, heard) = calloop::channel::channel::<()>();
-        let inserted = self.loop_handle.insert_source(heard, |_, (), state| {
+        let (ended, heard) = calloop::channel::channel::<Option<ExitStatus>>();
+        let inserted = self.loop_handle.insert_source(heard, |event, (), state| {
+            if let calloop::channel::Event::Msg(Some(status)) = event {
+                state.startup_status.set(status_byte(status));
+            }
             state.stop();
         });
         if inserted.is_err() {
@@ -1016,9 +1032,12 @@ impl State {
             return;
         }
         std::thread::spawn(move || {
-            started.wait();
-            let _ = ended.send(());
+            let _ = ended.send(started.wait());
         });
+    }
+
+    pub(crate) fn startup_status(&self) -> u8 {
+        self.startup_status.get()
     }
 
     fn run_command(&self, command: &str) -> Option<Started> {

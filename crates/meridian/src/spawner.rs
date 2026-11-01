@@ -21,8 +21,8 @@ use std::{
         unix::process::CommandExt,
     },
     path::Path,
-    process::{Command, ExitCode, Stdio},
-    sync::OnceLock,
+    process::{Command, ExitCode, ExitStatus, Stdio},
+    sync::{OnceLock, mpsc},
     thread,
     time::Duration,
 };
@@ -80,16 +80,19 @@ pub struct Program {
 pub struct Started {
     pub pid: u32,
     pub ended: OwnedFd,
+    status: Option<mpsc::Receiver<ExitStatus>>,
 }
 
 impl Started {
-    /// Waits for the program to end.
-    pub fn wait(&self) {
+    /// Waits for the program to end, and says how it did when that can be
+    /// known.
+    pub fn wait(&self) -> Option<ExitStatus> {
         let mut fds = [PollFd::new(&self.ended, PollFlags::IN)];
         while matches!(
             rustix::event::poll(&mut fds, None),
             Err(rustix::io::Errno::INTR)
         ) {}
+        self.status.as_ref()?.recv().ok()
     }
 }
 
@@ -170,7 +173,13 @@ impl Spawner {
             match (answer, fds.pop()) {
                 // The answer to a run asked for before, too late.
                 (Answer::Started(of, _) | Answer::Failed(of, _), _) if of != run => {}
-                (Answer::Started(_, pid), Some(ended)) => return Ok(Started { pid, ended }),
+                (Answer::Started(_, pid), Some(ended)) => {
+                    return Ok(Started {
+                        pid,
+                        ended,
+                        status: None,
+                    });
+                }
                 (Answer::Failed(_, why), _) => return Err(io::Error::other(why)),
                 (Answer::Started(..), None) => {
                     return Err(io::Error::from(io::ErrorKind::InvalidData));
@@ -246,12 +255,21 @@ impl Program {
             .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
             .and_then(|pid| Ok(rustix::process::pidfd_open(pid, PidfdFlags::empty())?));
         let name = self.program;
+        let (told, status) = mpsc::channel();
         thread::spawn(move || match child.wait() {
-            Ok(status) if !status.success() => warn!("{} ended: {status}", name.display()),
-            Ok(_) => {}
+            Ok(status) => {
+                if !status.success() {
+                    warn!("{} ended: {status}", name.display());
+                }
+                let _ = told.send(status);
+            }
             Err(error) => warn!("{} was lost: {error}", name.display()),
         });
-        Ok(Started { pid, ended: ended? })
+        Ok(Started {
+            pid,
+            ended: ended?,
+            status: Some(status),
+        })
     }
 }
 
