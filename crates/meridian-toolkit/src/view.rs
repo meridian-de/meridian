@@ -725,6 +725,8 @@ pub(crate) struct Handlers<M> {
     pub(crate) sized: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) placed: Option<Rc<dyn Fn(Placed) -> M>>,
     pub(crate) insensitive: bool,
+    pub(crate) spills: bool,
+    pub(crate) inert: bool,
     pub(crate) tooltip: Option<String>,
     pub(crate) opens_menu: bool,
     pub(crate) cursor: Option<Cursor>,
@@ -768,6 +770,8 @@ impl<M> Default for Handlers<M> {
             sized: None,
             placed: None,
             insensitive: false,
+            spills: false,
+            inert: false,
             tooltip: None,
             opens_menu: false,
             cursor: None,
@@ -1695,6 +1699,23 @@ impl<M> View<M> {
     #[must_use]
     pub fn sensitive(mut self, sensitive: bool) -> Self {
         self.handlers.insensitive = !sensitive;
+        self
+    }
+
+    /// Drawn as it is, but taking nothing, all input going to what is under
+    /// it: a picture of a view being dragged.
+    #[must_use]
+    pub fn inert(mut self) -> Self {
+        self.handlers.inert = true;
+        self
+    }
+
+    /// What is in it takes presses where it is drawn past this view's own
+    /// room, as it is drawn there: views moved on to further pages, in the
+    /// first of a set of pages.
+    #[must_use]
+    pub fn spills(mut self) -> Self {
+        self.handlers.spills = true;
         self
     }
 

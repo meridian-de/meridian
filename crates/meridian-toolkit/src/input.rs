@@ -150,11 +150,12 @@ impl Fingers {
         now: Instant,
     ) -> Option<Instant> {
         let pressed = match *input {
+            // Moved while held, as what is dragged goes over others.
             Input::Moved {
                 by: Finger::Pointer,
                 ..
-            }
-            | Input::Left
+            } => self.presses.iter().any(|press| press.by == Finger::Pointer),
+            Input::Left
             | Input::Up {
                 by: Finger::Pointer,
             } => false,
@@ -551,6 +552,10 @@ impl Frame {
             x >= 0.0 && y >= 0.0 && x < node.place.width && y < node.place.height
         })
     }
+
+    fn may_hold<M>(self, node: &Node<M>, at: (f32, f32)) -> bool {
+        node.handlers.spills || self.covers(node, at)
+    }
 }
 
 pub(crate) fn unlaid<M>(node: &Node<M>) -> (f32, f32) {
@@ -682,10 +687,10 @@ fn reading_fingers<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
 
 fn touchable<M>(node: &Node<M>, parent: Frame, at: (f32, f32)) -> Option<NodeId> {
     let frame = parent.of(node);
-    if !frame.covers(node, at) || node.handlers.insensitive {
+    if !frame.may_hold(node, at) || node.handlers.insensitive {
         return None;
     }
-    if node.handlers.touch.is_some() {
+    if node.handlers.touch.is_some() && frame.covers(node, at) {
         return id_of(node);
     }
     let inner = frame.within(node);
@@ -698,10 +703,15 @@ fn touchable<M>(node: &Node<M>, parent: Frame, at: (f32, f32)) -> Option<NodeId>
 
 pub(crate) fn pressed_within<M>(node: &Node<M>, parent: Frame, at: (f32, f32), told: &mut Vec<M>) {
     let frame = parent.of(node);
-    if !frame.covers(node, at) || node.handlers.insensitive {
+    if !frame.may_hold(node, at) || node.handlers.insensitive {
         return;
     }
-    if let Some(pressed) = &node.handlers.press_within {
+    if let Some(pressed) = node
+        .handlers
+        .press_within
+        .as_ref()
+        .filter(|_| frame.covers(node, at))
+    {
         told.push(pressed(at.0, at.1));
     }
     let inner = frame.within(node);
@@ -827,9 +837,10 @@ enum Hit {
 
 fn hit<M>(node: &Node<M>, parent: Frame, at: (f32, f32), wanted: &dyn Fn(&Node<M>) -> bool) -> Hit {
     let frame = parent.of(node);
-    if !frame.covers(node, at) || node.handlers.insensitive {
+    if !frame.may_hold(node, at) || node.handlers.insensitive || node.handlers.inert {
         return Hit::Missed;
     }
+    let covers = frame.covers(node, at);
     let inner = frame.within(node);
     let under = node
         .children
@@ -839,7 +850,7 @@ fn hit<M>(node: &Node<M>, parent: Frame, at: (f32, f32), wanted: &dyn Fn(&Node<M
         .map(|child| hit(child, inner, at, wanted))
         .find(|hit| !matches!(hit, Hit::Missed))
         .unwrap_or(Hit::Missed);
-    match (under, id_of(node).filter(|_| wanted(node))) {
+    match (under, id_of(node).filter(|_| covers && wanted(node))) {
         (Hit::Found(id), _) | (_, Some(id)) => Hit::Found(id),
         (Hit::Blocked, None) => Hit::Blocked,
         (Hit::Missed, None) if node.handlers.solid => Hit::Blocked,
@@ -849,7 +860,7 @@ fn hit<M>(node: &Node<M>, parent: Frame, at: (f32, f32), wanted: &dyn Fn(&Node<M
 
 fn stop_glides<M>(node: &mut Node<M>, parent: Frame, at: (f32, f32), now: Instant) {
     let frame = parent.of(node);
-    if !frame.covers(node, at) {
+    if !frame.may_hold(node, at) {
         return;
     }
     // Pages turning go on to their page, but for what moves them.
@@ -1067,10 +1078,8 @@ fn moved<M>(
                 return Some(Away::Lift(lift));
             }
         } else if let Some((scroll, axis)) = scroller(root, press.target)
-            // Only fingers drag what scrolls, but for pages, which the
-            // pointer drags too.
             && let Some(scrolled) = scrolled(root, scroll)
-            && (matches!(press.by, Finger::Touch(_)) || scrolled.paged.is_some())
+            && dragged_by(scrolled, press.by)
         {
             if let Some(paged) = &mut scrolled.paged {
                 paged.held = true;
@@ -1088,6 +1097,14 @@ fn moved<M>(
         }
     }
     None
+}
+
+fn dragged_by(scrolled: &Scrolled, finger: Finger) -> bool {
+    if scrolled.paged.is_some() {
+        scrolled.most > 0.0
+    } else {
+        matches!(finger, Finger::Touch(_))
+    }
 }
 
 fn drags<M>(node: &Node<M>, from: (f32, f32), to: (f32, f32)) -> bool {
@@ -1401,6 +1418,102 @@ mod tests {
             Shown::Scroll(scrolled) => (scrolled.offset, scrolled.glide.is_some()),
             _ => unreachable!("a scroll view"),
         }
+    }
+
+    fn clicked(surface: &mut Surface, x: f32, y: f32) -> Vec<Told> {
+        surface.take(&Input::Moved {
+            by: Finger::Pointer,
+            x,
+            y,
+        });
+        surface.take(&Input::Down {
+            by: Finger::Pointer,
+            x,
+            y,
+        });
+        surface.take(&Input::Up {
+            by: Finger::Pointer,
+        })
+    }
+
+    #[test]
+    fn a_view_drawn_past_one_that_spills_takes_presses_and_past_one_that_does_not_none() {
+        let beside = || {
+            empty()
+                .least(50.0, 100.0)
+                .align(Align::Start, Align::Start)
+                .offset(100.0, 0.0)
+                .on_press(Told::Pressed(1))
+        };
+        let mut kept = Surface::new(row([
+            overlay([beside()]).least(50.0, 100.0),
+            empty().least(150.0, 100.0),
+        ]));
+        assert_eq!(clicked(&mut kept, 120.0, 50.0), []);
+        let mut spilling = Surface::new(row([
+            overlay([beside()]).least(50.0, 100.0).spills(),
+            empty().least(150.0, 100.0),
+        ]));
+        assert_eq!(clicked(&mut spilling, 120.0, 50.0), [Told::Pressed(1)]);
+    }
+
+    #[test]
+    fn a_view_reading_fingers_drawn_past_one_that_spills_reads_them() {
+        let mut surface = Surface::new(row([
+            overlay([empty()
+                .least(50.0, 100.0)
+                .align(Align::Start, Align::Start)
+                .offset(100.0, 0.0)
+                .on_touch(|touch| Some(Told::Touched(touch)))])
+            .least(50.0, 100.0)
+            .spills(),
+            empty().least(150.0, 100.0),
+        ]));
+        let told = surface.take(&Input::Down {
+            by: Finger::Touch(1),
+            x: 120.0,
+            y: 50.0,
+        });
+        assert_eq!(told.len(), 1, "{told:?}");
+    }
+
+    #[test]
+    fn what_is_inert_lets_a_press_through_to_what_is_under_it() {
+        let mut surface = Surface::new(overlay([
+            empty().least(100.0, 100.0).on_press(Told::Pressed(1)),
+            empty()
+                .least(100.0, 100.0)
+                .on_press(Told::Pressed(2))
+                .inert(),
+        ]));
+        assert_eq!(clicked(&mut surface, 50.0, 50.0), [Told::Pressed(1)]);
+    }
+
+    #[test]
+    fn pages_with_no_other_to_turn_to_leave_a_click_that_slips_to_what_it_is_on() {
+        let mut surface = Surface::new(pages(
+            Axis::Across,
+            [empty().least(100.0, 100.0).on_press(Told::Pressed(1))],
+        ));
+        surface.take(&Input::Moved {
+            by: Finger::Pointer,
+            x: 20.0,
+            y: 50.0,
+        });
+        surface.take(&Input::Down {
+            by: Finger::Pointer,
+            x: 20.0,
+            y: 50.0,
+        });
+        surface.take(&Input::Moved {
+            by: Finger::Pointer,
+            x: 60.0,
+            y: 50.0,
+        });
+        let told = surface.take(&Input::Up {
+            by: Finger::Pointer,
+        });
+        assert_eq!(told, [Told::Pressed(1)]);
     }
 
     #[test]
