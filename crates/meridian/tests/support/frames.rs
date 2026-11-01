@@ -78,6 +78,39 @@ impl Taker {
                 told,
                 image: None,
                 fence: None,
+                releases: false,
+            };
+            while queue.blocking_dispatch(&mut client).is_ok() {}
+        });
+        Self {
+            client,
+            connection,
+            taker,
+        }
+    }
+
+    /// Has the whole session moved to a display as asked, and takes its frames.
+    pub fn take_session(
+        stream: UnixStream,
+        (width, height): (u32, u32),
+        millihertz: u32,
+        scale: u32,
+    ) -> Self {
+        let connection =
+            Connection::from_socket(stream.try_clone().unwrap()).expect("a connection");
+        let (globals, mut queue) = registry_queue_init::<Client>(&connection).expect("the globals");
+        let handle = queue.handle();
+        let manager: MeridianFramesV1 = globals
+            .bind(&handle, 1..=1, ())
+            .expect("meridian_frames_v1");
+        let taker = manager.take_session(width, height, millihertz, scale, &handle, ());
+        connection.flush().expect("the request sent");
+        let client = Running::spawn(stream, move |_, told| {
+            let mut client = Client {
+                told,
+                image: None,
+                fence: None,
+                releases: true,
             };
             while queue.blocking_dispatch(&mut client).is_ok() {}
         });
@@ -110,6 +143,7 @@ struct Client {
     told: std::sync::mpsc::Sender<Told>,
     image: Option<(u32, u32, u32, u32)>,
     fence: Option<std::os::fd::OwnedFd>,
+    releases: bool,
 }
 
 impl Client {
@@ -128,14 +162,21 @@ impl Client {
 impl Dispatch<MeridianOutputFramesV1, ()> for Client {
     fn event(
         client: &mut Self,
-        _: &MeridianOutputFramesV1,
+        taker: &MeridianOutputFramesV1,
         event: meridian_output_frames_v1::Event,
         (): &(),
-        _: &Connection,
+        connection: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if client.releases
+            && let meridian_output_frames_v1::Event::Frame { serial, .. } = &event
+        {
+            taker.release(*serial);
+            let _ = connection.flush();
+        }
         match event {
             meridian_output_frames_v1::Event::Device { .. }
+            | meridian_output_frames_v1::Event::Display { .. }
             | meridian_output_frames_v1::Event::PointerHeld { .. } => {}
             meridian_output_frames_v1::Event::Image {
                 index,

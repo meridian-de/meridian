@@ -1,0 +1,346 @@
+//! A session taken over by a stream, as `meridian_frames_v1` asks: everything on
+//! a display made for it, the monitors out of the layout, and the lock for
+//! someone at the PC.
+
+mod support;
+
+use std::time::{Duration, Instant};
+
+use meridian::{
+    WindowId,
+    control::{Image, LayoutSwitch, Request, Response, Shot},
+    settings::{KeyboardLayout, WindowRule},
+};
+use support::{
+    Heard, Session, Solid,
+    displays::set_power,
+    idle::{self, Idleness},
+    frames::{Taker, Told},
+    locker::{Locker, Locking},
+    solid,
+};
+
+const WINDOW: u32 = 0x33_66_99;
+const LOCK: u32 = 0xaa_55_00;
+const DISPLAY: &str = "STREAM-1";
+const MONITOR: &str = "HEADLESS-1";
+
+fn rgb(color: u32) -> [u8; 3] {
+    let [_, r, g, b] = color.to_be_bytes();
+    [r, g, b]
+}
+
+fn close(got: [u8; 3], wanted: [u8; 3]) -> bool {
+    got.iter()
+        .zip(wanted)
+        .all(|(got, wanted)| got.abs_diff(wanted) <= 6)
+}
+
+fn wait_until(mut holds: impl FnMut() -> bool, what: &str) {
+    let started = Instant::now();
+    while !holds() {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "never came to pass: {what}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn outputs(session: &Session) -> Vec<String> {
+    session
+        .outputs()
+        .into_iter()
+        .filter(|output| output.width > 0)
+        .map(|output| output.name)
+        .collect()
+}
+
+fn with_window(session: &Session) -> (solid::Running, WindowId) {
+    let (client, window) = session.open_window(Solid::new("moved", WINDOW));
+    session.request(Request::Move {
+        window: window.id,
+        x: 90,
+        y: 70,
+    });
+    session.settle();
+    (client, window.id)
+}
+
+fn take(session: &Session) -> Taker {
+    let taker = Taker::take_session(session.connect(), (1600, 900), 90_000, 180);
+    let told = taker.client.heard().wait_for("the images", |told| {
+        matches!(told, Told::Done | Told::Stopped)
+    });
+    assert_eq!(told, Told::Done, "no frames from the display made");
+    session.settle();
+    taker
+}
+
+fn shot_of(session: &Session, output: &str) -> Image {
+    match session.request(Request::Screenshot(Shot::Output(output.to_owned()))) {
+        Response::Screenshot { image, .. } => image,
+        other => panic!("no picture of {output}: {other:?}"),
+    }
+}
+
+fn tap(session: &Session, key: &str) {
+    session.chord(&[key]);
+}
+
+fn window_shows(session: &Session, id: WindowId, output: &str) -> bool {
+    let window = session.window(id);
+    let placed = session.output(output);
+    let x = window.x + window.width / 2 - placed.x;
+    let y = window.y + window.height / 2 - placed.y;
+    let shot = shot_of(session, output);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a scale of 1.5 at the most in these tests"
+    )]
+    let at = |v: i32| (f64::from(v) * placed.scale) as i32;
+    close(shot.pixel(at(x), at(y)), rgb(WINDOW))
+}
+
+#[test]
+fn the_session_moves_to_a_display_like_the_clients_and_the_monitors_leave() {
+    let session = Session::start();
+    let (_client, window) = with_window(&session);
+    let _taker = take(&session);
+    assert_eq!(outputs(&session), [DISPLAY]);
+    let display = session.output(DISPLAY);
+    // 1600 x 900 pixels at a scale of 1.5.
+    assert_eq!((display.width, display.height), (1067, 600));
+    assert!(window_shows(&session, window, DISPLAY));
+}
+
+#[test]
+fn losing_the_stream_changes_nothing_and_the_next_picks_up() {
+    let session = Session::start();
+    let (_client, window) = with_window(&session);
+    let taker = take(&session);
+    let at = session.window(window);
+    taker.stop();
+    session.settle();
+    assert_eq!(outputs(&session), [DISPLAY]);
+    assert_eq!(session.window(window).x, at.x);
+    let shown = |session: &Session| {
+        session
+            .outputs()
+            .into_iter()
+            .find(|output| output.name == DISPLAY)
+            .is_some_and(|output| output.powered)
+    };
+    wait_until(|| !shown(&session), "the display dark with nobody watching");
+    let _again = take(&session);
+    assert_eq!(outputs(&session), [DISPLAY]);
+    wait_until(|| shown(&session), "the display lit for who came back");
+    assert!(window_shows(&session, window, DISPLAY));
+}
+
+#[test]
+fn connecting_at_another_size_fits_the_display() {
+    let session = Session::start();
+    drop(take(&session));
+    session.settle();
+    let taker = Taker::take_session(session.connect(), (800, 600), 60_000, 120);
+    taker.client.heard().wait_for("the images", |told| {
+        matches!(told, Told::Done | Told::Stopped)
+    });
+    session.settle();
+    let display = session.output(DISPLAY);
+    assert_eq!((display.width, display.height), (800, 600));
+    assert_eq!(outputs(&session), [DISPLAY]);
+}
+
+#[test]
+fn a_key_at_the_pc_brings_the_lock_on_the_monitors_alone() {
+    let session = Session::start();
+    let (client, window) = with_window(&session);
+    let _taker = take(&session);
+    let mark = client.heard().mark();
+    tap(&session, "a");
+    wait_until(
+        || outputs(&session).contains(&MONITOR.to_owned()),
+        "the monitors back for the lock",
+    );
+    let locker = Locker::lock(session.connect(), LOCK);
+    locker.wait_locked();
+    wait_until(
+        || {
+            let shot = shot_of(&session, MONITOR);
+            close(shot.pixel(10, 10), rgb(LOCK))
+        },
+        "the lock on the monitor",
+    );
+    assert!(
+        window_shows(&session, window, DISPLAY),
+        "the stream's display goes on showing the session"
+    );
+    tap(&session, "b");
+    locker
+        .heard()
+        .wait_for("the key", |heard| matches!(heard, Locking::Key(_)));
+    session.settle();
+    let reached = client.heard().heard().split_off(mark);
+    assert!(
+        !reached.iter().any(|heard| matches!(heard, Heard::Text(_))),
+        "keys at the PC reached the session: {reached:?}"
+    );
+}
+
+#[test]
+fn keys_at_the_pc_reach_the_lock_in_the_layout_in_use() {
+    let layout = KeyboardLayout::from_sources([("xkb", "us"), ("xkb", "de")], &[]);
+    let session = Session::configured(|config| config.desktop.input.layout = layout);
+    session.request(Request::KeyboardLayouts(Some(LayoutSwitch::Next)));
+    let _taker = take(&session);
+    tap(&session, "a");
+    let locker = Locker::lock_in(session.connect(), LOCK, Manner::FollowsDisplays);
+    locker.wait_locked();
+    wait_until(
+        || outputs(&session).contains(&MONITOR.to_owned()),
+        "the monitors back for the lock",
+    );
+    tap(&session, "b");
+    locker
+        .heard()
+        .wait_for("the key", |heard| matches!(heard, Locking::Key(_)));
+    let heard = locker.heard().heard();
+    let told = heard.iter().find_map(|heard| match heard {
+        Locking::Layout(layout) => Some(*layout),
+        _ => None,
+    });
+    assert_eq!(told, Some(1), "the lock was told {heard:?}");
+}
+
+#[test]
+fn someone_at_the_pc_keeps_the_session_from_idling() {
+    let session = Session::start();
+    let _taker = take(&session);
+    let idleness = idle::watch(session.connect(), 500, true);
+    idleness
+        .heard()
+        .wait_for("the session idle", |heard| *heard == Idleness::Idled);
+    tap(&session, "a");
+    idleness
+        .heard()
+        .wait_for("the session used again", |heard| {
+            *heard == Idleness::Resumed
+        });
+}
+
+#[test]
+fn a_key_at_the_pc_lights_monitors_turned_dark_under_the_lock() {
+    let session = Session::start();
+    let _taker = take(&session);
+    tap(&session, "a");
+    let locker = Locker::lock_in(session.connect(), LOCK, Manner::FollowsDisplays);
+    locker.wait_locked();
+    wait_until(
+        || outputs(&session).contains(&MONITOR.to_owned()),
+        "the monitors back for the lock",
+    );
+    let powered = |session: &Session| session.output(MONITOR).powered;
+    assert!(set_power(session.connect(), MONITOR, false));
+    wait_until(|| !powered(&session), "the monitor dark");
+    tap(&session, "b");
+    wait_until(|| powered(&session), "the monitor lit again");
+}
+
+#[test]
+fn unlocking_at_the_pc_hands_everything_back_where_it_was() {
+    let session = Session::start();
+    let (_client, window) = with_window(&session);
+    let before = session.window(window);
+    let taker = take(&session);
+    tap(&session, "a");
+    wait_until(
+        || outputs(&session).contains(&MONITOR.to_owned()),
+        "the monitors back for the lock",
+    );
+    let locker = Locker::lock(session.connect(), LOCK);
+    locker.wait_locked();
+    locker.unlock();
+    taker
+        .client
+        .heard()
+        .wait_for("the frames ended", |told| *told == Told::Stopped);
+    session.settle();
+    assert_eq!(outputs(&session), [MONITOR]);
+    let after = session.window(window);
+    assert_eq!((after.x, after.y), (before.x, before.y));
+    assert!(window_shows(&session, window, MONITOR));
+}
+
+#[test]
+fn a_lock_held_opens_for_a_stream() {
+    let session = Session::start();
+    let (_client, window) = with_window(&session);
+    let locker = Locker::lock(session.connect(), LOCK);
+    locker.wait_locked();
+    let _taker = take(&session);
+    locker
+        .heard()
+        .wait_for("the lock let go", |heard| *heard == Locking::Finished);
+    assert!(window_shows(&session, window, DISPLAY));
+}
+
+#[test]
+fn a_lock_from_the_streams_side_shows_on_its_display_and_it_goes_on() {
+    let session = Session::start();
+    let (_client, window) = with_window(&session);
+    let taker = take(&session);
+    let locker = Locker::lock(session.connect(), LOCK);
+    locker.wait_locked();
+    wait_until(
+        || close(shot_of(&session, DISPLAY).pixel(10, 10), rgb(LOCK)),
+        "the lock on the stream's display",
+    );
+    let mark = taker.client.heard().mark();
+    locker.unlock();
+    session.request(Request::Move {
+        window,
+        x: 120,
+        y: 90,
+    });
+    session.settle();
+    assert_eq!(outputs(&session), [DISPLAY], "it stays with the stream");
+    wait_until(
+        || {
+            taker.client.heard().heard()[mark..]
+                .iter()
+                .any(|told| matches!(told, Told::Frame { .. }))
+        },
+        "frames going on",
+    );
+    assert!(window_shows(&session, window, DISPLAY));
+}
+
+#[test]
+fn frames_go_on_while_a_window_is_kept_out_of_captures() {
+    let session = Session::start();
+    let (_client, window) = with_window(&session);
+    session.change_settings(|desktop| {
+        desktop.window_rules = vec![WindowRule {
+            app_id: "moved".to_owned(),
+            hidden_from_captures: true,
+            ..WindowRule::default()
+        }];
+    });
+    let taker = take(&session);
+    let mark = taker.client.heard().mark();
+    session.request(Request::Move {
+        window,
+        x: 140,
+        y: 90,
+    });
+    wait_until(
+        || {
+            taker.client.heard().heard()[mark..]
+                .iter()
+                .any(|told| matches!(told, Told::Frame { .. }))
+        },
+        "a frame told",
+    );
+}

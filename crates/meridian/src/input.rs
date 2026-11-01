@@ -34,6 +34,16 @@ use crate::{
 
 impl State {
     pub(crate) fn process_input(&mut self, event: Event) {
+        // A stream has the session: what is touched here only wakes the lock.
+        if self.stream_session.is_some()
+            && matches!(
+                event,
+                Event::Pointer(_) | Event::Touch(_) | Event::Gesture(_)
+            )
+        {
+            self.input_at_pc();
+            return;
+        }
         match event {
             Event::Device(DeviceEvent::Added(added)) => self.device_added(&added.device()),
             Event::Device(DeviceEvent::Removed(removed)) => self.device_removed(&removed.device()),

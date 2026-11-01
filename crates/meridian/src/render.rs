@@ -212,10 +212,15 @@ pub fn output_elements(
         shell.desktop.glass,
     );
     painter.theme_fade(output, shell.theme_fade.as_ref());
-    if shell.locked.is_some() {
+    let shows_session = shell.stream_display.as_ref() == Some(output);
+    let lock = shell
+        .locked
+        .as_ref()
+        .filter(|locked| !(locked.monitors_only() && shows_session));
+    if lock.is_some() {
         painter.keyboard_over_lock(output, shell);
     }
-    if painter.lock(output, shell.locked.as_ref()) {
+    if painter.lock(output, lock) {
         return Painted {
             wallpaper: painter.elements.len(),
             elements: painter.finished(),

@@ -15,6 +15,7 @@ use crate::{
     seat::constraints::Object,
     security::unsandboxed,
     state::State,
+    stream_session::Wanted,
 };
 
 pub fn create_global(display: &DisplayHandle) {
@@ -54,16 +55,38 @@ impl Requests<MeridianFramesV1> for Manager {
         _display: &DisplayHandle,
         data_init: &mut DataInit<'_, State>,
     ) {
-        let meridian_frames_v1::Request::GetOutput { id, output } = request else {
-            return;
+        let (id, shown, made) = match request {
+            meridian_frames_v1::Request::GetOutput { id, output } => {
+                (id, Output::from_resource(&output), false)
+            }
+            meridian_frames_v1::Request::TakeSession {
+                id,
+                width,
+                height,
+                millihertz,
+                scale,
+            } => {
+                let shown = wanted(width, height, millihertz, scale).and_then(|wanted| {
+                    state
+                        .take_session(wanted)
+                        .inspect_err(|error| {
+                            tracing::warn!("no display for a stream: {error:#}");
+                        })
+                        .ok()
+                });
+                (id, shown, true)
+            }
+            _ => return,
         };
-        let shown = Output::from_resource(&output);
         let taker = data_init.init(
             id,
             Taker {
                 output: shown.clone(),
             },
         );
+        if made && let Some(shown) = &shown {
+            taker.display(shown.name());
+        }
         if shown.is_some_and(|shown| state.backend.give_frames(&shown, &taker)) {
             if state.pointer_is_locked() {
                 taker.pointer_held(1);
@@ -74,6 +97,19 @@ impl Requests<MeridianFramesV1> for Manager {
             taker.stopped();
         }
     }
+}
+
+fn wanted(width: u32, height: u32, millihertz: u32, scale: u32) -> Option<Wanted> {
+    const MOST_SIDE: u32 = 16_384;
+    let in_reason = (1..=MOST_SIDE).contains(&width)
+        && (1..=MOST_SIDE).contains(&height)
+        && (1000..=1_000_000).contains(&millihertz)
+        && (30..=1200).contains(&scale);
+    in_reason.then(|| Wanted {
+        size: (width.cast_signed(), height.cast_signed()).into(),
+        millihertz: millihertz.cast_signed(),
+        scale: f64::from(scale) / 120.0,
+    })
 }
 
 #[derive(Debug)]
@@ -104,16 +140,30 @@ impl Requests<MeridianOutputFramesV1> for Taker {
                 period_ns,
                 shift_ns,
             } => state.backend.steer_frames(output, period_ns, shift_ns),
+            meridian_output_frames_v1::Request::Fit {
+                width,
+                height,
+                millihertz,
+                scale,
+            } => {
+                if let Some(wanted) = wanted(width, height, millihertz, scale)
+                    && state.shell.stream_display.as_ref() == Some(output)
+                    && let Err(error) = state.fit_stream_display(output, wanted)
+                {
+                    tracing::warn!("the stream's display stays as it is: {error:#}");
+                }
+            }
             _ => {}
         }
     }
 
     fn destroyed(&self, state: &mut State, _client: ClientId, resource: &MeridianOutputFramesV1) {
         state.frame_takers.retain(|taker| taker != resource);
-        if let Some(output) = &self.output
-            && state.backend.take_frames_back(output, resource)
-        {
-            state.queue_frame();
+        if let Some(output) = &self.output {
+            if state.backend.take_frames_back(output, resource) {
+                state.queue_frame();
+            }
+            state.stream_left(output);
         }
     }
 }

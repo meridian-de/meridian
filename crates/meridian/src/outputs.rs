@@ -138,6 +138,10 @@ impl State {
             variable_refresh_rate: nested,
             refresh_following: nested,
         });
+        if self.stream_monitor_plugged(output) {
+            self.publish_outputs();
+            return;
+        }
         self.enable(output);
         self.rehome_layers();
         self.publish_outputs();
@@ -155,6 +159,9 @@ impl State {
     }
 
     pub(crate) fn restore_layout(&mut self) {
+        if self.shell.stream_display.is_some() {
+            return;
+        }
         let connected: Vec<Identity> = self
             .heads
             .iter()

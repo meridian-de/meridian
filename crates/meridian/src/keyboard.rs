@@ -81,6 +81,15 @@ impl State {
         time: InputTime,
         origin: KeyOrigin,
     ) {
+        if self.stream_session.is_some() {
+            if origin == KeyOrigin::Local {
+                if self.key_at_pc(code, state, time) {
+                    return;
+                }
+            } else {
+                self.key_from_stream();
+            }
+        }
         let pressed = state == KeyState::Pressed;
         // Only a press lights the displays: the power button is let go of
         // after the machine was told to sleep and turned them off.

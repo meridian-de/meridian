@@ -228,6 +228,14 @@ struct Typed {
     modifiers: SerializedModifiers,
 }
 
+/// Keys told to a surface apart from the one with the keyboard, with modifiers
+/// of their own: those at a PC whose session a stream has, for its lock.
+pub struct KeysAside {
+    state: xkb::State,
+    surface: Option<WlSurface>,
+    held: Vec<Keycode>,
+}
+
 pub struct Keyboard {
     context: xkb::Context,
     keymap: xkb::Keymap,
@@ -442,6 +450,68 @@ impl Keyboard {
 
     fn source_file(&self) -> &KeymapFile {
         self.typing().map_or(&self.file, |typed| &typed.file)
+    }
+
+    /// Keys to tell apart from the keyboard's own, in the layout in use and
+    /// with its Caps Lock and Num Lock.
+    pub fn keys_aside(&self) -> KeysAside {
+        let mut state = xkb::State::new(&self.keymap);
+        let modifiers = self.modifiers.serialized;
+        state.update_mask(0, 0, modifiers.locked, 0, 0, modifiers.layout);
+        KeysAside {
+            state,
+            surface: None,
+            held: Vec::new(),
+        }
+    }
+
+    /// Tells `surface` of a key, the keyboard coming to it first if it has
+    /// not. The keyboard's own focus knows nothing of it.
+    pub fn send_aside(
+        &self,
+        keys: &mut KeysAside,
+        surface: &WlSurface,
+        code: Keycode,
+        state: KeyState,
+        time: InputTime,
+    ) {
+        let direction = match state {
+            KeyState::Pressed if keys.held.contains(&code) => return,
+            KeyState::Pressed => {
+                keys.held.push(code);
+                xkb::KeyDirection::Down
+            }
+            KeyState::Released => {
+                let Some(at) = keys.held.iter().position(|&held| held == code) else {
+                    return;
+                };
+                keys.held.swap_remove(at);
+                xkb::KeyDirection::Up
+            }
+        };
+        let serial = Serial::next();
+        if keys.surface.as_ref() != Some(surface) {
+            keys.surface = Some(surface.clone());
+            let modifiers = SerializedModifiers::of(&keys.state);
+            for keyboard in self.ready_keyboards_of(surface) {
+                keyboard.enter(serial.into(), surface, Vec::new());
+                modifiers.send(keyboard, serial);
+            }
+        }
+        let changed = keys.state.update_key(code, direction);
+        let wayland_state = match state {
+            KeyState::Pressed => wl_keyboard::KeyState::Pressed,
+            KeyState::Released => wl_keyboard::KeyState::Released,
+        };
+        let modifiers = SerializedModifiers::of(&keys.state);
+        for keyboard in self.ready_keyboards_of(surface) {
+            stamp(keyboard, time);
+            keyboard.key(serial.into(), time.millis(), code.raw() - 8, wayland_state);
+            if changed != 0 {
+                modifiers.send(keyboard, serial);
+            }
+        }
+        serials::note(surface, serial);
     }
 
     fn source_modifiers(&self) -> SerializedModifiers {

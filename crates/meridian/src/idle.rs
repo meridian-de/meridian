@@ -144,7 +144,7 @@ impl State {
                 None => break,
             }
         }
-        if let Some(locked) = &self.shell.locked {
+        if let Some(locked) = self.shell.locked.as_ref().filter(|_| self.locked()) {
             return self
                 .shell
                 .outputs

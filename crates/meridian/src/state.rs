@@ -196,6 +196,7 @@ pub struct State {
     pub shortcut_inhibitors: Vec<ZwpKeyboardShortcutsInhibitorV1>,
     pub frame_takers:
         Vec<crate::protocols::frames::meridian_output_frames_v1::MeridianOutputFramesV1>,
+    pub stream_session: Option<crate::stream_session::StreamSession>,
     pub pointer_held_told: bool,
     pub whole_touch: crate::seat::whole_touch::WholeTouch,
     pub tablets: Tablets,
@@ -243,6 +244,9 @@ pub struct Shell {
     pub unplaced_layers: Vec<LayerSurface>,
     /// While a locker holds the session, nothing else is shown or reached.
     pub locked: Option<Locked>,
+    /// The display a stream shows the session on, the only one that shows it
+    /// while there is one.
+    pub stream_display: Option<Output>,
     /// Where the pointer is, in the layout.
     pub pointer: Point<f64, Logical>,
     /// What a client drags, drawn at the pointer, or at the finger carrying
@@ -702,6 +706,7 @@ impl State {
             captures: Captures::new(&dh),
             shortcut_inhibitors: Vec::new(),
             frame_takers: Vec::new(),
+            stream_session: None,
             pointer_held_told: false,
             whole_touch: crate::seat::whole_touch::WholeTouch::default(),
             tablets: Tablets::default(),

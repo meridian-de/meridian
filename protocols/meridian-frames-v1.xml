@@ -39,6 +39,22 @@
       <arg name="id" type="new_id" interface="meridian_output_frames_v1"/>
       <arg name="output" type="object" interface="wl_output"/>
     </request>
+
+    <request name="take_session">
+      <description summary="move the whole session to a display for this">
+        For what shows the session on another machine, to someone who proved
+        who they are: everything moves to a display made for it, or stays on
+        the one made before, fitted to what is asked. The monitors leave the
+        layout. A lock on the session opens for it. The session stays so when
+        the object goes, until someone unlocks it at the machine itself, which
+        ends the frames.
+      </description>
+      <arg name="id" type="new_id" interface="meridian_output_frames_v1"/>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint"/>
+      <arg name="millihertz" type="uint"/>
+      <arg name="scale" type="uint" summary="in 120ths"/>
+    </request>
   </interface>
 
   <interface name="meridian_output_frames_v1" version="1">
@@ -76,6 +92,23 @@
       <arg name="period_ns" type="uint"/>
       <arg name="shift_ns" type="int"/>
     </request>
+
+    <request name="fit">
+      <description summary="change the display a session was moved to">
+        As take_session asked it. Images follow anew after a reset.
+      </description>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint"/>
+      <arg name="millihertz" type="uint"/>
+      <arg name="scale" type="uint" summary="in 120ths"/>
+    </request>
+
+    <event name="display">
+      <description summary="the name of the display a session was moved to">
+        Told first after take_session.
+      </description>
+      <arg name="name" type="string"/>
+    </event>
 
     <event name="device">
       <description summary="the GPU the images are on">

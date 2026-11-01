@@ -33,6 +33,7 @@ use crate::{
     serial::Serial,
     shell::output_area,
     state::State,
+    stream_session::StreamSession,
 };
 
 const VERSION: u32 = 1;
@@ -52,6 +53,7 @@ pub struct Locked {
     holder: ExtSessionLockV1,
     told: bool,
     over_abandoned: bool,
+    monitors_only: bool,
     surfaces: Vec<Shown>,
     pub cover: Id,
     asked: Instant,
@@ -67,6 +69,19 @@ struct Shown {
 }
 
 impl Locked {
+    /// Whether it holds the monitors of a session a stream has, and not the
+    /// session itself.
+    pub fn monitors_only(&self) -> bool {
+        self.monitors_only
+    }
+
+    /// Tells its client the session no longer needs it.
+    pub fn give_up(&self) {
+        if self.holder.is_alive() {
+            self.holder.finished();
+        }
+    }
+
     /// Whether the client holding the lock is gone without unlocking.
     pub fn abandoned(&self) -> bool {
         !self.holder.is_alive()
@@ -117,7 +132,10 @@ impl Locked {
 
 impl State {
     pub fn locked(&self) -> bool {
-        self.shell.locked.is_some()
+        self.shell
+            .locked
+            .as_ref()
+            .is_some_and(|locked| !locked.monitors_only)
     }
 
     fn lock(&mut self, lock: ExtSessionLockV1) {
@@ -140,16 +158,25 @@ impl State {
             || self.shell.locked.is_some()
             || self.shell.curtain.as_ref().is_some_and(Curtain::holding)
             || !self.backend.showing();
+        let monitors_only = self
+            .stream_session
+            .as_ref()
+            .is_some_and(StreamSession::awake);
+        let at_once = at_once || monitors_only;
         self.shell.locked = Some(Locked {
             holder: lock,
             told: false,
             over_abandoned: self.shell.locked.is_some(),
+            monitors_only,
             surfaces: Vec::new(),
             cover: Id::new(),
             asked: now,
             shown: at_once.then(|| Animated::at(1.0)),
             spring: animations.spring(Spring::SMOOTH),
         });
+        if monitors_only {
+            return;
+        }
         self.pressed_button = None;
         self.give_input_back(None);
         self.close_overview(None);
@@ -165,9 +192,23 @@ impl State {
 
     fn unlock(&mut self) {
         self.fade_unlock();
-        self.shell.locked = None;
+        let monitors_only = self
+            .shell
+            .locked
+            .take()
+            .is_some_and(|locked| locked.monitors_only);
+        self.unlocked_with_stream(monitors_only);
         self.repoint(InputTime::now());
         self.update_keyboard_focus();
+    }
+
+    pub(crate) fn lock_on_monitors(&self) -> Option<WlSurface> {
+        let locked = self.shell.locked.as_ref()?;
+        self.shell
+            .outputs
+            .iter()
+            .filter(|output| self.shell.stream_display.as_ref() != Some(*output))
+            .find_map(|output| locked.surface_on(output).cloned())
     }
 
     pub(crate) fn lock_drawn(&mut self) {
@@ -177,10 +218,14 @@ impl State {
             return;
         };
         locked.surfaces.retain(|shown| shown.surface.is_alive());
+        let shows_session = |output: &Output| {
+            locked.monitors_only && self.shell.stream_display.as_ref() == Some(output)
+        };
         let drawn = self
             .shell
             .outputs
             .iter()
+            .filter(|output| !shows_session(output))
             .all(|output| locked.surface_on(output).is_some());
         if locked.shown.is_none() && (drawn || now - locked.asked >= DRAW_WAIT) {
             locked.shown = Some(Animated::at(0.0).toward(1.0, locked.spring, now));

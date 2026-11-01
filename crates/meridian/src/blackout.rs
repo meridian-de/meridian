@@ -59,8 +59,13 @@ impl Shell {
             .collect()
     }
 
-    /// Whether a capture of `output` has anything to show black.
+    /// Whether a capture of `output` has anything to show black. A stream's
+    /// display has nothing: it is the user at their own PC, who gave the
+    /// password.
     pub fn blacks_out(&self, output: &Output) -> bool {
+        if self.stream_display.as_ref() == Some(output) {
+            return false;
+        }
         self.locked.is_some()
             || !self.kept_out().is_empty()
             || map_of(output).layers().any(LayerSurface::prompt)

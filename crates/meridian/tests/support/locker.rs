@@ -42,6 +42,8 @@ pub enum Locking {
     Drawn,
     /// An evdev key code, pressed.
     Key(u32),
+    /// The layout its keyboard was told is in use.
+    Layout(u32),
     /// A pointer button went down on one of its surfaces.
     Button,
     /// It was ended for a protocol error: the interface and the code.
@@ -358,13 +360,14 @@ impl Dispatch<WlKeyboard, ()> for Client {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_keyboard::Event::Key {
-            key,
-            state: WEnum::Value(wl_keyboard::KeyState::Pressed),
-            ..
-        } = event
-        {
-            client.hear(Locking::Key(key));
+        match event {
+            wl_keyboard::Event::Key {
+                key,
+                state: WEnum::Value(wl_keyboard::KeyState::Pressed),
+                ..
+            } => client.hear(Locking::Key(key)),
+            wl_keyboard::Event::Modifiers { group, .. } => client.hear(Locking::Layout(group)),
+            _ => {}
         }
     }
 }

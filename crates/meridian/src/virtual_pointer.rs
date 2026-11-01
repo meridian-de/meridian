@@ -200,6 +200,11 @@ fn axis_of(axis: WEnum<wl_pointer::Axis>) -> Option<Axis> {
 
 impl State {
     pub(crate) fn layout_bounds(&self) -> Rectangle<i32, Logical> {
+        // Monitors lit for someone at the PC are beside a stream's display, out
+        // of the stream's reach.
+        if let Some(display) = &self.shell.stream_display {
+            return output_area(display);
+        }
         self.shell
             .outputs
             .iter()

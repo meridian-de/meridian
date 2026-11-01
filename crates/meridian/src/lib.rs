@@ -82,6 +82,7 @@ mod snap_layouts;
 mod sounds;
 pub mod spawner;
 mod state;
+mod stream_session;
 mod swallowing;
 mod switcher;
 mod syncobj;
