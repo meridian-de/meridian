@@ -380,6 +380,59 @@ mod tests {
     }
 
     #[test]
+    fn a_mirror_presses_what_it_is_told_and_lets_go() {
+        let description = PadDescription {
+            pad: 3,
+            name: "mirrored pad".to_owned(),
+            ids: (3, 0x045e, 0x028e, 0x110),
+            keys: vec![KeyCode::BTN_SOUTH.0],
+            axes: vec![PadAxis {
+                code: AbsoluteAxisCode::ABS_X.0,
+                value: 0,
+                minimum: -32768,
+                maximum: 32767,
+                fuzz: 16,
+                flat: 128,
+                resolution: 0,
+            }],
+        };
+        let Ok(mut mirror) = Mirror::made(&description) else {
+            return;
+        };
+        let node = mirror
+            .device
+            .enumerate_dev_nodes_blocking()
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        let seen = evdev::Device::open(node).unwrap();
+        assert_eq!(seen.name(), Some("mirrored pad"));
+        assert_eq!(seen.input_id().vendor(), 0x045e);
+        assert!(is_a_pad(
+            &seen.supported_keys().unwrap().iter().map(|key| key.0).collect::<Vec<_>>(),
+            &seen
+                .supported_absolute_axes()
+                .unwrap()
+                .iter()
+                .map(|axis| axis.0)
+                .collect::<Vec<_>>(),
+        ));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        mirror.event(KEY, KeyCode::BTN_SOUTH.0, 1);
+        mirror.event(AXIS, AbsoluteAxisCode::ABS_X.0, 12000);
+        mirror.event(SYNCHRONIZE, 0, 0);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(seen.get_key_state().unwrap().contains(KeyCode::BTN_SOUTH));
+        let axis = |seen: &evdev::Device| seen.get_abs_state().unwrap()[0].value;
+        assert_eq!(axis(&seen), 12000);
+        mirror.let_go();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!seen.get_key_state().unwrap().contains(KeyCode::BTN_SOUTH));
+        assert_eq!(axis(&seen), 0);
+    }
+
+    #[test]
     fn something_with_only_buttons_is_none() {
         assert!(!is_a_pad(&[KeyCode::BTN_SOUTH.0], &[]));
     }
