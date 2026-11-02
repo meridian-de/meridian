@@ -15,7 +15,7 @@ use spake2::{Ed25519Group, Identity as SpakeName, Password, Spake2};
 use zeroize::Zeroizing;
 
 use super::{
-    identity::{Identity, IdentityError, Paired},
+    identity::{Identity, IdentityError, Paired, clean_name},
     secure::{self, Channel, PAIRING},
     wire,
 };
@@ -170,16 +170,20 @@ pub fn with_pc(
     let mut message = vec![0; secure::NOISE_MESSAGE];
     let mut read_out = vec![0; secure::NOISE_MESSAGE];
     let length = noise.write_message(&[], &mut message)?;
-    let (_, second) = exchange(
+    let (step, second) = exchange(
         socket,
         to,
         &datagram(STEP_NOISE_1, &message[..length]),
-        &[STEP_NOISE_2],
+        &[STEP_NOISE_2, STEP_WRONG],
     )?;
+    if step == STEP_WRONG {
+        return Err(PairError::Wrong);
+    }
     let named = noise
         .read_message(&second, &mut read_out)
         .map_err(|_| PairError::Wrong)?;
     let name = String::from_utf8_lossy(&read_out[..named]).into_owned();
+    let name = clean_name(&name);
     let pc_key = noise.get_remote_static().ok_or(PairError::Wrong)?.to_vec();
     let length = noise.write_message(this_machine().as_bytes(), &mut message)?;
     let (step, done) = exchange(
@@ -202,7 +206,7 @@ pub fn with_pc(
 }
 
 enum Trying {
-    Spake(Box<Spake2<Ed25519Group>>, Vec<u8>),
+    Spake(Box<Spake2<Ed25519Group>>, Vec<u8>, Vec<u8>),
     Noise(Box<HandshakeState>, Vec<u8>, Option<Vec<u8>>),
 }
 
@@ -224,10 +228,15 @@ pub fn with_client(
     let mut read_out = vec![0; secure::NOISE_MESSAGE];
     // One client is dealt with at a time; another has to wait for its try.
     let mut peer: Option<(SocketAddr, Trying)> = None;
+    let mut heard = started;
     socket.set_read_timeout(Some(AGAIN_AFTER))?;
     loop {
         if started.elapsed() > patience {
             return Err(PairError::NoAnswer);
+        }
+        // Nobody keeps the next one waiting by going quiet halfway.
+        if heard.elapsed() > GIVE_UP_AFTER {
+            peer = None;
         }
         if let Some(knock) = knock
             && peer.is_none()
@@ -254,17 +263,20 @@ pub fn with_client(
         if peer.as_ref().is_some_and(|(address, _)| *address != from) {
             continue;
         }
+        heard = Instant::now();
         match (step, peer.take()) {
-            (STEP_SPAKE_A, None | Some((_, Trying::Spake(..)))) => {
-                let (spake, ours) = Spake2::<Ed25519Group>::start_b(
-                    &Password::new(code.as_bytes()),
-                    &SpakeName::new(CLIENT_NAME),
-                    &SpakeName::new(HOST_NAME),
-                );
-                socket.send_to(&datagram(STEP_SPAKE_B, &ours), from)?;
-                peer = Some((from, Trying::Spake(Box::new(spake), bytes.to_vec())));
+            // The same message again: its answer was lost or is late, and the
+            // client may have it already, so the answer has to stay the same.
+            (STEP_SPAKE_A, Some((address, Trying::Spake(spake, theirs, ours))))
+                if theirs == bytes =>
+            {
+                socket.send_to(&ours, from)?;
+                peer = Some((address, Trying::Spake(spake, theirs, ours)));
             }
-            (STEP_NOISE_1, Some((_, Trying::Spake(spake, theirs)))) => {
+            (STEP_SPAKE_A, None | Some((_, Trying::Spake(..)))) => {
+                peer = Some((from, answer_first(socket, from, bytes, code)?));
+            }
+            (STEP_NOISE_1, Some((_, Trying::Spake(spake, theirs, _)))) => {
                 let Ok(key) = spake.finish(&theirs) else {
                     continue;
                 };
@@ -273,7 +285,12 @@ pub fn with_client(
                     continue;
                 };
                 let mut noise = secure::handshake(PAIRING, &identity.private, Some(key), false)?;
+                // Here is where a wrong code first shows.
                 if noise.read_message(bytes, &mut read_out).is_err() {
+                    failures += 1;
+                    if tell_wrong(socket, from, failures)? {
+                        return Err(PairError::TooMany);
+                    }
                     continue;
                 }
                 let written = noise.write_message(this_machine().as_bytes(), &mut message)?;
@@ -287,14 +304,10 @@ pub fn with_client(
             }
             (STEP_NOISE_3, Some((_, Trying::Noise(mut noise, _, None)))) => {
                 let Ok(named) = noise.read_message(bytes, &mut read_out) else {
-                    failures += 1;
-                    socket.send_to(&datagram(STEP_WRONG, &[]), from)?;
-                    if failures >= TRIES {
-                        return Err(PairError::TooMany);
-                    }
                     continue;
                 };
                 let name = String::from_utf8_lossy(&read_out[..named]).into_owned();
+                let name = clean_name(&name);
                 let client_key = noise.get_remote_static().ok_or(PairError::Wrong)?.to_vec();
                 let channel = Channel::new(*noise)?;
                 let mut sealed = Vec::new();
@@ -308,6 +321,27 @@ pub fn with_client(
             (_, kept) => peer = kept,
         }
     }
+}
+
+fn answer_first(
+    socket: &UdpSocket,
+    client: SocketAddr,
+    theirs: &[u8],
+    code: &str,
+) -> Result<Trying, PairError> {
+    let (spake, ours) = Spake2::<Ed25519Group>::start_b(
+        &Password::new(code.as_bytes()),
+        &SpakeName::new(CLIENT_NAME),
+        &SpakeName::new(HOST_NAME),
+    );
+    let ours = datagram(STEP_SPAKE_B, &ours);
+    socket.send_to(&ours, client)?;
+    Ok(Trying::Spake(Box::new(spake), theirs.to_vec(), ours))
+}
+
+fn tell_wrong(socket: &UdpSocket, client: SocketAddr, failures: u32) -> Result<bool, PairError> {
+    socket.send_to(&datagram(STEP_WRONG, &[]), client)?;
+    Ok(failures >= TRIES)
 }
 
 fn linger(

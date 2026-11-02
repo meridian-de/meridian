@@ -13,9 +13,9 @@ use snow::{Builder, HandshakeState, StatelessTransportState, params::NoiseParams
 use zeroize::Zeroizing;
 
 pub const SESSION: &str = "Noise_XX_25519_AESGCM_SHA256";
-/// With the key a pairing code came to, so that the keys are told only to
-/// someone who knew it.
-pub const PAIRING: &str = "Noise_XXpsk3_25519_AESGCM_SHA256";
+/// With the key a pairing code came to, from the first message on, so that the
+/// keys and names are told only to someone who knew it.
+pub const PAIRING: &str = "Noise_XXpsk0_25519_AESGCM_SHA256";
 
 /// Noise's own limit on a message.
 pub const NOISE_MESSAGE: usize = 65_535;
@@ -51,7 +51,7 @@ pub fn handshake(
 ) -> Result<HandshakeState, snow::Error> {
     let builder = Builder::new(params(pattern)?).local_private_key(private)?;
     let builder = match psk {
-        Some(psk) => builder.psk(3, psk)?,
+        Some(psk) => builder.psk(0, psk)?,
         None => builder,
     };
     if initiator {
@@ -83,7 +83,8 @@ impl Replay {
         let newest_word = self.newest / 64;
         let word = number / 64;
         if word > newest_word {
-            for _ in newest_word..word {
+            // However far ahead the other end jumps, the window only turns over.
+            for _ in 0..(word - newest_word).min(words) {
                 self.seen.push_back(0);
                 if self.seen.len() as u64 > words {
                     self.seen.pop_front();
@@ -174,6 +175,15 @@ mod tests {
         assert!(replay.accept(100 + 2 * REPLAY_WINDOW));
         assert!(!replay.accept(100));
         assert!(replay.accept(2 * REPLAY_WINDOW + 50));
+    }
+
+    #[test]
+    fn a_number_as_far_ahead_as_can_be_is_quick_and_taken_once() {
+        let mut replay = Replay::default();
+        assert!(replay.accept(0));
+        assert!(replay.accept(u64::MAX));
+        assert!(!replay.accept(u64::MAX));
+        assert!(!replay.accept(0));
     }
 
     fn pair(pattern: &str, psk: Option<&[u8; 32]>) -> (HandshakeState, HandshakeState) {
