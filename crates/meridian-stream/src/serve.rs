@@ -429,26 +429,35 @@ impl Server<'_> {
             millihertz: 60_000,
             scale: 120,
         });
-        let source = match &self.cli.output {
-            Some(named) => FrameSource::open(named),
-            None => FrameSource::take_session(&wanted),
+        let turn = talking.turn.unwrap_or(Transform::Normal);
+        let source = if let Some(named) = &self.cli.output {
+            FrameSource::open(named)
+        } else {
+            // Found out now: the monitors have gone dark once the session moves.
+            if let Err(error) = can_encode(&wanted, turn) {
+                tracing::warn!("cannot encode for {address}: {error}");
+                self.refuse(
+                    address,
+                    talking,
+                    format!("the PC cannot encode this: {error}"),
+                );
+                return Ok(());
+            }
+            FrameSource::take_session(&wanted)
         };
-        let channel = Arc::new(talking.channel);
         let source = match source {
             Ok(source) => source,
             Err(error) => {
                 tracing::warn!("no display for {address}: {error}");
-                let mut control = talking.control;
-                control.send(&Message::Bye(format!(
-                    "the PC has no display for this: {error}"
-                )));
-                if let Some(word) = control.due(Instant::now()) {
-                    let mut out = Vec::new();
-                    send_sealed(&self.socket, address, &channel, &word, &mut out)?;
-                }
+                self.refuse(
+                    address,
+                    talking,
+                    format!("the PC has no display for this: {error}"),
+                );
                 return Ok(());
             }
         };
+        let channel = Arc::new(talking.channel);
         let display = source.display().to_owned();
         let now = Instant::now();
         self.arrivals.stream_to(Some(Live {
@@ -476,7 +485,7 @@ impl Server<'_> {
             control: talking.control,
             source,
             encoder: None,
-            turn: talking.turn.unwrap_or(Transform::Normal),
+            turn,
             pictures_a_second: self.cli.rate.unwrap_or_else(|| pictures_of(&wanted)),
             to_try: 0,
             recovery: Recovery::default(),
@@ -495,6 +504,13 @@ impl Server<'_> {
             held: false,
         });
         Ok(())
+    }
+
+    fn refuse(&mut self, address: SocketAddr, mut talking: Talking, why: String) {
+        talking.tries_left = 0;
+        talking.control.send(&Message::Bye(why));
+        self.pending
+            .insert(address, Pending::Talking(Box::new(talking)));
     }
 
     fn say_what_is_due(&mut self) -> Result<(), ServeError> {
@@ -811,6 +827,21 @@ fn opened_log(path: Option<&PathBuf>) -> Result<Option<io::BufWriter<std::fs::Fi
             .map_err(ServeError::Socket)
     })
     .transpose()
+}
+
+fn can_encode(wanted: &WantedDisplay, turn: Transform) -> Result<(), EncodeFailure> {
+    let device = FrameSource::gpu_of_session()?;
+    let size = (wanted.width, wanted.height);
+    Encoder::check(device, size, turn, pictures_of(wanted))?;
+    Ok(())
+}
+
+#[derive(Debug, thiserror::Error)]
+enum EncodeFailure {
+    #[error(transparent)]
+    Frames(#[from] FramesError),
+    #[error(transparent)]
+    Encode(#[from] EncodeError),
 }
 
 /// Serves until killed.

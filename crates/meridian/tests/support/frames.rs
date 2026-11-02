@@ -29,7 +29,7 @@ mod protocol {
 }
 
 use protocol::{
-    meridian_frames_v1::MeridianFramesV1,
+    meridian_frames_v1::{self, MeridianFramesV1},
     meridian_output_frames_v1::{self, MeridianOutputFramesV1},
 };
 
@@ -227,6 +227,46 @@ impl Dispatch<MeridianOutputFramesV1, ()> for Client {
 }
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Client {
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+/// What the compositor says of its GPU to one who asks for nothing else.
+pub fn gpu_told(stream: UnixStream) -> Option<u64> {
+    let connection = Connection::from_socket(stream).expect("a connection");
+    let (globals, mut queue) = registry_queue_init::<GpuTold>(&connection).expect("the globals");
+    let mut told = GpuTold(None);
+    let _manager: MeridianFramesV1 = globals
+        .bind(&queue.handle(), 1..=1, ())
+        .expect("meridian_frames_v1");
+    queue.roundtrip(&mut told).expect("an answer");
+    told.0
+}
+
+struct GpuTold(Option<u64>);
+
+impl Dispatch<MeridianFramesV1, ()> for GpuTold {
+    fn event(
+        told: &mut Self,
+        _: &MeridianFramesV1,
+        event: meridian_frames_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let meridian_frames_v1::Event::Device { device } = event;
+        told.0 = device.try_into().ok().map(u64::from_ne_bytes);
+    }
+}
+
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for GpuTold {
     fn event(
         _: &mut Self,
         _: &wl_registry::WlRegistry,

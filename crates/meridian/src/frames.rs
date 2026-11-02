@@ -28,13 +28,16 @@ struct ManagerGlobal;
 impl Binds<MeridianFramesV1> for ManagerGlobal {
     fn bind(
         &self,
-        _state: &mut State,
+        state: &mut State,
         _display: &DisplayHandle,
         _client: &Client,
         resource: New<MeridianFramesV1>,
         data_init: &mut DataInit<'_, State>,
     ) {
-        data_init.init(resource, Manager);
+        let manager = data_init.init(resource, Manager);
+        if let Some(gpu) = state.backend.gpu_device() {
+            manager.device(gpu.to_ne_bytes().to_vec());
+        }
     }
 
     fn can_view(&self, client: &Client) -> bool {

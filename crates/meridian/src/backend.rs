@@ -137,6 +137,16 @@ impl Backend {
         }
     }
 
+    /// The device number of the GPU the session is drawn on.
+    pub fn gpu_device(&self) -> Option<libc::dev_t> {
+        let gpu = match self {
+            Self::Headless(headless) => &headless.gpu,
+            Self::Nested(_) => return None,
+            Self::Tty(tty) => &tty.gpu,
+        };
+        gpu.node().map(|node| node.dev_id())
+    }
+
     /// Hands `taker` the frames of an output that is only memory. False
     /// when it is not, or something already takes them.
     pub fn give_frames(&mut self, output: &Output, taker: &MeridianOutputFramesV1) -> bool {

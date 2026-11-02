@@ -46,7 +46,7 @@ mod protocol {
 }
 
 use protocol::{
-    meridian_frames_v1::MeridianFramesV1,
+    meridian_frames_v1::{self, MeridianFramesV1},
     meridian_output_frames_v1::{self, MeridianOutputFramesV1},
 };
 
@@ -160,6 +160,23 @@ impl FrameSource {
             taker,
             display: name.to_owned(),
         })
+    }
+
+    /// The number of the GPU the session draws on.
+    ///
+    /// # Errors
+    /// When there is no compositor, or it does not say.
+    pub fn gpu_of_session() -> Result<u64, FramesError> {
+        let connection = Connection::connect_to_env()
+            .map_err(|error| FramesError::Connect(error.to_string()))?;
+        let (globals, mut queue) = registry_queue_init::<State>(&connection)
+            .map_err(|error| FramesError::Connect(error.to_string()))?;
+        let mut state = State::default();
+        let _manager: MeridianFramesV1 = globals
+            .bind(&queue.handle(), 1..=1, ())
+            .map_err(|_| FramesError::Missing("meridian_frames_v1"))?;
+        queue.roundtrip(&mut state).map_err(|_| FramesError::Lost)?;
+        state.device.ok_or(FramesError::NoDevice)
     }
 
     /// Moves the session to a display as `wanted` and starts taking its frames.
@@ -408,12 +425,14 @@ impl Dispatch<WlRegistry, GlobalListContents> for State {
 
 impl Dispatch<MeridianFramesV1, ()> for State {
     fn event(
-        _: &mut Self,
+        state: &mut Self,
         _: &MeridianFramesV1,
-        _: <MeridianFramesV1 as Proxy>::Event,
+        event: <MeridianFramesV1 as Proxy>::Event,
         (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        let meridian_frames_v1::Event::Device { device } = event;
+        state.device = device.try_into().ok().map(u64::from_ne_bytes);
     }
 }

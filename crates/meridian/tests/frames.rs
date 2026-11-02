@@ -12,7 +12,7 @@ use meridian::{
 use support::{
     Session, Solid,
     displays::{self, Ask, Outcome},
-    frames::{Taker, Told},
+    frames::{Taker, Told, gpu_told},
     locker::Locker,
     solid,
 };
@@ -76,6 +76,16 @@ fn wait_for_frame_past(taker: &Taker, mark: usize) -> (u32, u32, bool) {
         } => (serial, image, fenced),
         other => panic!("{other:?} is no frame"),
     }
+}
+
+#[test]
+fn the_gpu_is_told_without_taking_a_display() {
+    if std::env::var_os("MERIDIAN_TESTS_WITHOUT_GPU").is_some() {
+        return;
+    }
+    let session = Session::start();
+    assert!(gpu_told(session.connect()).is_some());
+    assert!(taking(&session).is_some(), "a display stays free to take");
 }
 
 #[test]

@@ -35,6 +35,14 @@
       </description>
     </request>
 
+    <event name="device">
+      <description summary="the GPU the session is drawn on">
+        Told when this is bound, unless the session is not drawn on a GPU of
+        its own: its device number, a dev_t in the machine's byte order.
+      </description>
+      <arg name="device" type="array"/>
+    </event>
+
     <request name="get_output">
       <arg name="id" type="new_id" interface="meridian_output_frames_v1"/>
       <arg name="output" type="object" interface="wl_output"/>

@@ -45,8 +45,13 @@ pub enum RunError {
     Write(PathBuf, io::Error),
 }
 
+/// Any rate does, for finding out what the GPU can do at all.
+const LEAST_START_FOR_CHECK: u64 = 2_000_000;
+
 #[derive(Debug, thiserror::Error)]
 pub enum EncodeError {
+    #[error("this GPU encodes only what the other machine does not decode")]
+    NoH265,
     #[error(transparent)]
     Gpu(#[from] GpuError),
     #[error("the compositor told no such image as {0}")]
@@ -143,6 +148,37 @@ impl Encoder {
             encoder,
             gpu,
         })
+    }
+
+    /// Whether the GPU numbered `device` encodes what the other machine decodes,
+    /// as large as a display of `size` turned by `turn`.
+    ///
+    /// # Errors
+    /// When it does not, saying why.
+    pub fn check(
+        device: u64,
+        size: (u32, u32),
+        turn: Transform,
+        pictures: u32,
+    ) -> Result<(), EncodeError> {
+        let turned = place::upright_size(undoing(turn), size);
+        let gpu = Gpu::open(device)?;
+        let encoder = VideoEncoder::new(
+            &gpu,
+            (turned.0 & !1, turned.1 & !1),
+            video::Settings {
+                quality: Quality::Standard,
+                pictures,
+                matrix: MATRIX,
+                rate: Rate::Bits(LEAST_START_FOR_CHECK),
+                kept: 1,
+            },
+        )?;
+        if encoder.codec == nal::Codec::H265 {
+            Ok(())
+        } else {
+            Err(EncodeError::NoH265)
+        }
     }
 
     /// How large the pictures are.
