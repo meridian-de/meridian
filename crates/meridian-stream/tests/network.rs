@@ -691,6 +691,55 @@ fn the_pcs_pointer_is_drawn_on_the_client() {
 }
 
 #[test]
+fn the_pcs_pointer_taking_another_size_is_drawn_so_on_the_client() {
+    let Some(streaming) = streaming() else {
+        return;
+    };
+    let (x, y, width, height) = streaming.window_place();
+    let (at_x, at_y) = (x + width / 2, y + height / 2);
+    let hands = streaming.hands();
+    // Off the blue somewhere in `from..to` right and below the pointer.
+    let drawn_within = |from: i32, to: i32| {
+        hands.settle();
+        let shot = screencopy::screencopy(hands.connect(), "HEADLESS-1", None, true).unwrap();
+        (from..to)
+            .flat_map(|down| (from..to).map(move |across| (across, down)))
+            .any(|(across, down)| {
+                let pixel = shot.pixel(at_x + across, at_y + down);
+                pixel[0] > 64 || pixel[1] > 64 || pixel[2] < 192
+            })
+    };
+    let wait_for = |what: &str, from: i32, to: i32| {
+        let started = Instant::now();
+        let mut nudge = 0;
+        while !drawn_within(from, to) {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "{what}\nthe PC: {}\nthe client: {}",
+                fs::read_to_string(streaming.pc.data.join("said")).unwrap_or_default(),
+                fs::read_to_string(streaming.client.data.join("said")).unwrap_or_default(),
+            );
+            nudge = 1 - nudge;
+            hands.move_pointer(at_x, at_y + nudge);
+            thread::sleep(Duration::from_millis(50));
+        }
+    };
+    hands.move_pointer(at_x, at_y);
+    wait_for("no pointer was drawn", 0, 16);
+    assert!(
+        streaming
+            .pc
+            .session
+            .command("gsettings")
+            .args(["set", "org.gnome.desktop.interface", "cursor-size", "96"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    wait_for("the pointer stayed small", 32, 48);
+}
+
+#[test]
 fn a_window_on_the_pc_holding_the_pointer_hears_how_it_moves_on_the_client() {
     let Some(streaming) = streaming() else {
         return;

@@ -165,12 +165,20 @@ impl Watching {
     }
 
     fn capture(&mut self, handle: &QueueHandle<Self>) {
-        let (Some(session), Some(memory)) = (&self.session, &self.memory) else {
-            return;
-        };
         if self.frame_out {
             return;
         }
+        let current = self.memory.as_ref().map(|memory| memory.size);
+        if current != Some(self.size)
+            && let Err(error) = self.make_memory(handle)
+        {
+            tracing::warn!("no memory for the look of the pointer: {error}");
+            self.failed = true;
+            return;
+        }
+        let (Some(session), Some(memory)) = (&self.session, &self.memory) else {
+            return;
+        };
         let frame = session.create_frame(handle, ());
         frame.attach_buffer(&memory.buffer);
         frame.damage_buffer(0, 0, memory.size.0, memory.size.1);
@@ -319,17 +327,7 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, ()> for Watching {
             ext_image_copy_capture_session_v1::Event::BufferSize { width, height } => {
                 watching.size = (width.cast_signed(), height.cast_signed());
             }
-            ext_image_copy_capture_session_v1::Event::Done => {
-                let current = watching.memory.as_ref().map(|memory| memory.size);
-                if current != Some(watching.size)
-                    && let Err(error) = watching.make_memory(handle)
-                {
-                    tracing::warn!("no memory for the look of the pointer: {error}");
-                    watching.failed = true;
-                    return;
-                }
-                watching.capture(handle);
-            }
+            ext_image_copy_capture_session_v1::Event::Done => watching.capture(handle),
             ext_image_copy_capture_session_v1::Event::Stopped => watching.failed = true,
             _ => {}
         }
@@ -358,8 +356,8 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for Watching {
                 frame.destroy();
                 watching.frame_out = false;
                 match reason {
-                    // A new size is on its way, and with its `done` a new try.
-                    WEnum::Value(FailureReason::BufferConstraints) => {}
+                    // Of another size now, told before this frame failed.
+                    WEnum::Value(FailureReason::BufferConstraints) => watching.capture(handle),
                     _ => watching.failed = true,
                 }
             }
