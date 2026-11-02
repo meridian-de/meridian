@@ -1,5 +1,5 @@
-//! Frames turned from the compositor's BGRX into NV12 by a compute shader:
-//! luma and chroma each in an image of their own, from which they are
+//! Frames turned from the compositor's BGRX into NV12 or P010 by a compute
+//! shader: luma and chroma each in an image of their own, from which they are
 //! copied into whatever encodes them. Where the encoder takes a change of
 //! quantizer for each block, a second shader works it out from the luma.
 
@@ -11,12 +11,16 @@ use ash::vk;
 
 use crate::{
     gpu::{Called, Gpu, GpuError, Image, Readable, color_range},
-    place::Place,
+    place::{Depth, Place},
     video::DeltaMap,
 };
 
 const SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/convert.comp.spv"));
+const TEN_BIT_SHADER: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/shaders/convert_ten.comp.spv"));
 const DELTAS_SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/deltas.comp.spv"));
+const TEN_BIT_DELTAS_SHADER: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/shaders/deltas_ten.comp.spv"));
 const GROUP_PIXELS: u32 = 16;
 /// Bytes of what the delta pass is told: ten words.
 const DELTAS_TOLD: u32 = 40;
@@ -33,6 +37,7 @@ pub struct Converter {
     sets: HashMap<vk::ImageView, vk::DescriptorSet>,
     /// The picture's size, rounded up to what the encoder takes.
     pub coded: (u32, u32),
+    pub depth: Depth,
     pub luma: Image,
     pub chroma: Image,
     deltas: Option<Deltas>,
@@ -56,7 +61,7 @@ impl Deltas {
             .into_iter()
             .chain([map.range.0, map.range.1].map(i32::cast_unsigned))
             .chain([place.levels[0], place.levels[1]].map(f32::to_bits))
-            .chain([map.bytes, 0])
+            .chain([map.bytes, place.store.to_bits()])
             .flat_map(u32::to_ne_bytes)
             .collect()
     }
@@ -194,22 +199,32 @@ fn compute_pipeline(
 }
 
 impl Converter {
+    /// A converter into samples `depth` deep.
+    ///
     /// # Errors
     /// When the GPU cannot make the pipeline or the images.
-    pub fn new(gpu: &Rc<Gpu>, coded: (u32, u32)) -> Result<Self, GpuError> {
+    pub fn new(gpu: &Rc<Gpu>, coded: (u32, u32), depth: Depth) -> Result<Self, GpuError> {
         let device = &gpu.device;
         let usage = vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_SRC;
-        let luma = Image::new(gpu, vk::Format::R8_UNORM, coded, usage, "the luma image")?;
+        let (luma_format, chroma_format, shader) = match depth {
+            Depth::Eight => (vk::Format::R8_UNORM, vk::Format::R8G8_UNORM, SHADER),
+            Depth::Ten => (
+                vk::Format::R16_UNORM,
+                vk::Format::R16G16_UNORM,
+                TEN_BIT_SHADER,
+            ),
+        };
+        let luma = Image::new(gpu, luma_format, coded, usage, "the luma image")?;
         let chroma = Image::new(
             gpu,
-            vk::Format::R8G8_UNORM,
+            chroma_format,
             (coded.0 / 2, coded.1 / 2),
             usage,
             "the chroma image",
         )?;
         let (set_layout, pipeline_layout, pipeline) = compute_pipeline(
             gpu,
-            SHADER,
+            shader,
             &[
                 vk::DescriptorType::SAMPLED_IMAGE,
                 vk::DescriptorType::SAMPLER,
@@ -259,6 +274,7 @@ impl Converter {
                 pool,
                 sets: HashMap::new(),
                 coded,
+                depth,
                 luma,
                 chroma,
                 deltas: None,
@@ -278,8 +294,12 @@ impl Converter {
             vk::DescriptorType::STORAGE_IMAGE,
             vk::DescriptorType::STORAGE_BUFFER,
         ];
+        let shader = match self.depth {
+            Depth::Eight => DELTAS_SHADER,
+            Depth::Ten => TEN_BIT_DELTAS_SHADER,
+        };
         let (set_layout, pipeline_layout, pipeline) =
-            compute_pipeline(gpu, DELTAS_SHADER, &kinds, DELTAS_TOLD)?;
+            compute_pipeline(gpu, shader, &kinds, DELTAS_TOLD)?;
         let size = (map.blocks.0 * map.blocks.1 * map.bytes).next_multiple_of(4);
         let buffer = Readable::new(
             gpu,
@@ -554,7 +574,10 @@ impl Converter {
                 self.chroma.image,
                 vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
                 buffer,
-                &[region(u64::from(width * height), (width / 2, height / 2))],
+                &[region(
+                    u64::from(width * height * self.depth.bytes()),
+                    (width / 2, height / 2),
+                )],
             );
             device.cmd_pipeline_barrier2(
                 commands,

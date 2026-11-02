@@ -116,7 +116,7 @@ pub(crate) fn decoder(
     rgb: bool,
 ) -> Result<Box<dyn Decoder>, PlayError> {
     let output = if !rgb && window.takes(NV12, LINEAR) {
-        Some(Output::Nv12)
+        Some(Output::Yuv)
     } else if window.takes(XRGB8888, LINEAR) {
         Some(Output::Rgb)
     } else {

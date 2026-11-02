@@ -1,9 +1,10 @@
 #version 450
 
-// A recorded picture turned from BGRX into the NV12 encoders take: in the
-// range and by the weights it is given, each invocation writing a 2x2 block
-// of luma and the chroma they share. Where the picture shows nothing of the
-// source, as around a window that has shrunk, it is black.
+// A recorded picture turned from BGRX into the NV12 encoders take, or P010
+// built with TEN_BITS: in the range and by the weights it is given, each
+// invocation writing a 2x2 block of luma and the chroma they share. Where the
+// picture shows nothing of the source, as around a window that has shrunk,
+// it is black.
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -14,17 +15,24 @@ layout(push_constant) uniform Place {
     vec4 row_y;
     // The picture's size; past it, up to the coded size, it is black.
     uvec2 size;
+    // What a sample's code is written as.
+    float store;
     // How much red, green and blue make up luma.
     vec4 weights;
-    // In a byte's values: where luma starts, how far it spans, and how far
-    // chroma spans.
+    // In a sample's codes: where luma starts, how far it spans, how far
+    // chroma spans and where its middle is.
     vec4 levels;
 } place;
 
 layout(binding = 0) uniform texture2D source;
 layout(binding = 1) uniform sampler filtering;
+#ifdef TEN_BITS
+layout(binding = 2, r16) uniform writeonly image2D luma;
+layout(binding = 3, rg16) uniform writeonly image2D chroma;
+#else
 layout(binding = 2, r8) uniform writeonly image2D luma;
 layout(binding = 3, rg8) uniform writeonly image2D chroma;
+#endif
 
 vec3 colour_at(uvec2 pixel) {
     if (any(greaterThanEqual(pixel, place.size))) {
@@ -49,7 +57,8 @@ void main() {
             uvec2 pixel = corner + uvec2(dx, dy);
             vec3 colour = colour_at(pixel);
             float y = dot(colour, place.weights.rgb);
-            imageStore(luma, ivec2(pixel), vec4((place.levels.x + place.levels.y * y) / 255.0, 0.0, 0.0, 1.0));
+            float code = round(place.levels.x + place.levels.y * y);
+            imageStore(luma, ivec2(pixel), vec4(code * place.store, 0.0, 0.0, 1.0));
             sum += colour;
         }
     }
@@ -57,6 +66,6 @@ void main() {
     float y = dot(colour, place.weights.rgb);
     float cb = (colour.b - y) / (2.0 * (1.0 - place.weights.b));
     float cr = (colour.r - y) / (2.0 * (1.0 - place.weights.r));
-    vec2 codes = 128.0 + place.levels.z * vec2(cb, cr);
-    imageStore(chroma, ivec2(gl_GlobalInvocationID.xy), vec4(codes / 255.0, 0.0, 1.0));
+    vec2 codes = round(place.levels.w + place.levels.z * vec2(cb, cr));
+    imageStore(chroma, ivec2(gl_GlobalInvocationID.xy), vec4(codes * place.store, 0.0, 1.0));
 }

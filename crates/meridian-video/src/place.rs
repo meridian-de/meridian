@@ -21,28 +21,61 @@ pub struct Place {
     pub row_x: [f32; 4],
     pub row_y: [f32; 4],
     pub size: [u32; 2],
-    pub padding: [u32; 2],
+    /// What a sample's code is written as into an image of normalized
+    /// samples.
+    pub store: f32,
+    pub padding: u32,
     /// How much red, green and blue make up luma, the last unused.
     pub weights: [f32; 4],
-    /// In a byte's values: where luma starts, how far it spans and how far
-    /// chroma spans, the last unused.
+    /// In a sample's codes: where luma starts, how far it spans, how far
+    /// chroma spans and where its middle is.
     pub levels: [f32; 4],
 }
 
-/// What part of a byte's values luma and chroma take.
+/// How many bits a luma or chroma sample takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Depth {
+    #[default]
+    Eight,
+    /// Held in the top of sixteen.
+    Ten,
+}
+
+impl Depth {
+    /// Bytes a sample is held in.
+    #[must_use]
+    pub fn bytes(self) -> u32 {
+        match self {
+            Self::Eight => 1,
+            Self::Ten => 2,
+        }
+    }
+
+    fn store(self) -> f32 {
+        match self {
+            Self::Eight => 1.0 / 255.0,
+            Self::Ten => 64.0 / 65535.0,
+        }
+    }
+}
+
+/// What part of a sample's codes luma and chroma take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Range {
-    /// From 16 to 235 for luma, 16 to 240 for chroma.
+    /// From 16 to 235 for luma, 16 to 240 for chroma, four times that in ten
+    /// bits.
     #[default]
     Limited,
     Full,
 }
 
 impl Range {
-    fn levels(self) -> [f32; 4] {
-        match self {
-            Self::Limited => [16.0, 219.0, 224.0, 0.0],
-            Self::Full => [0.0, 255.0, 255.0, 0.0],
+    fn levels(self, depth: Depth) -> [f32; 4] {
+        match (self, depth) {
+            (Self::Limited, Depth::Eight) => [16.0, 219.0, 224.0, 128.0],
+            (Self::Limited, Depth::Ten) => [64.0, 876.0, 896.0, 512.0],
+            (Self::Full, Depth::Eight) => [0.0, 255.0, 255.0, 128.0],
+            (Self::Full, Depth::Ten) => [0.0, 1023.0, 1023.0, 512.0],
         }
     }
 }
@@ -80,12 +113,9 @@ impl Place {
             .iter()
             .chain(&self.row_y)
             .flat_map(|value| value.to_ne_bytes())
-            .chain(
-                self.size
-                    .iter()
-                    .chain(&self.padding)
-                    .flat_map(|value| value.to_ne_bytes()),
-            )
+            .chain(self.size.iter().flat_map(|value| value.to_ne_bytes()))
+            .chain(self.store.to_ne_bytes())
+            .chain(self.padding.to_ne_bytes())
             .chain(self.weights.iter().flat_map(|value| value.to_ne_bytes()))
             .chain(self.levels.iter().flat_map(|value| value.to_ne_bytes()))
             .collect()
@@ -98,10 +128,12 @@ impl Place {
         self
     }
 
-    /// The same, its colors taking `range` of a byte's values.
+    /// The same, its colors taking `range` of the codes of samples
+    /// `depth` deep.
     #[must_use]
-    pub fn in_range(mut self, range: Range) -> Self {
-        self.levels = range.levels();
+    pub fn in_range(mut self, range: Range, depth: Depth) -> Self {
+        self.levels = range.levels(depth);
+        self.store = depth.store();
         self
     }
 
@@ -205,9 +237,10 @@ pub fn place(
             0.0,
         ],
         size: [picture.0, picture.1],
-        padding: [0; 2],
+        store: Depth::Eight.store(),
+        padding: 0,
         weights: Matrix::Bt709.weights(),
-        levels: Range::Limited.levels(),
+        levels: Range::Limited.levels(Depth::Eight),
     }
 }
 

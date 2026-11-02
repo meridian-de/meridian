@@ -20,7 +20,7 @@ use meridian_video::{
     convert::Converter,
     gpu::{Commands, Gpu, GpuError, Imported, Planes, Readable, Timeline},
     nal::Codec,
-    place::{self, Area, Matrix, Place, Range},
+    place::{self, Area, Depth, Matrix, Place, Range},
     video::{self, VideoEncoder},
 };
 
@@ -524,6 +524,7 @@ impl Recording {
                 pictures: self.options.rate,
                 matrix: Matrix::default(),
                 range: Range::Limited,
+                depth: Depth::Eight,
                 rate: video::Rate::Constant,
                 kept: 1,
             };
@@ -533,7 +534,7 @@ impl Recording {
                     return Ok((
                         Encoding::Gpu {
                             gpu: Rc::clone(gpu),
-                            converter: Converter::new(gpu, encoder.coded)?,
+                            converter: Converter::new(gpu, encoder.coded, encoder.depth)?,
                             commands: Commands::new(gpu, gpu.family)?,
                             converted: Timeline::new(gpu)?,
                             frames: 0,
@@ -552,7 +553,7 @@ impl Recording {
             picture.1.next_multiple_of(16),
         );
         if let Some(gpu) = gpu {
-            let converter = Converter::new(gpu, coded)?;
+            let converter = Converter::new(gpu, coded, Depth::Eight)?;
             let commands = Commands::new(gpu, gpu.family)?;
             let readable = Readable::new(
                 gpu,

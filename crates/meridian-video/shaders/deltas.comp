@@ -16,10 +16,12 @@ layout(push_constant) uniform Blocks {
     uvec2 block;
     // The furthest a change may go down and up.
     ivec2 range;
-    // In a byte's values: where luma starts and how far it spans.
+    // In a sample's codes: where luma starts and how far it spans.
     vec2 levels;
     // 1 or 4.
     uint bytes;
+    // What a sample's code was written as.
+    float store;
 } blocks;
 
 const uint GROUP = 16u;
@@ -29,7 +31,11 @@ const float DARK = 64.0 / 255.0;
 // cost others at the same bits.
 const float STRENGTH = 4.0;
 
+#ifdef TEN_BITS
+layout(binding = 0, r16) uniform readonly image2D luma;
+#else
 layout(binding = 0, r8) uniform readonly image2D luma;
+#endif
 // Cleared before the pass: blocks sharing a word are or-ed into it.
 layout(binding = 1) buffer Deltas {
     uint deltas[];
@@ -59,7 +65,7 @@ void main() {
         return;
     }
     float count = float((end.x - start.x) * (end.y - start.y));
-    float y = (sums[0] / count * 255.0 - blocks.levels.x) / blocks.levels.y;
+    float y = (sums[0] / count / blocks.store - blocks.levels.x) / blocks.levels.y;
     float darkness = max(0.0, 1.0 - y / DARK);
     int delta = clamp(-int(round(STRENGTH * darkness)), blocks.range.x, blocks.range.y);
     uint at = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;

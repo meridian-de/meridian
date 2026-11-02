@@ -3,7 +3,10 @@
 //! which earlier pictures it refers to. Main profile only, the one streams are
 //! coded in.
 
-use crate::nal::{Bits, unescape};
+use crate::{
+    nal::{Bits, unescape},
+    place::Depth,
+};
 
 pub const VPS: u8 = 32;
 pub const SPS: u8 = 33;
@@ -340,6 +343,15 @@ impl Default for Signal {
 }
 
 impl Sps {
+    /// How many bits its samples take.
+    pub fn depth(&self) -> Depth {
+        if self.bit_depth_luma_minus8 == 2 {
+            Depth::Ten
+        } else {
+            Depth::Eight
+        }
+    }
+
     /// The largest number of pictures it keeps as references.
     pub fn references(&self) -> usize {
         let top = usize::from(self.sub_layers_minus1);
@@ -403,8 +415,11 @@ fn read_sps(bits: &mut Bits<'_>) -> Result<Option<Sps>, H265Error> {
     };
     let bit_depth_luma_minus8 = get!(bits.golomb()) as u8;
     let bit_depth_chroma_minus8 = get!(bits.golomb()) as u8;
-    if bit_depth_luma_minus8 != 0 || bit_depth_chroma_minus8 != 0 {
-        return Err(H265Error::Unsupported("more than 8 bits a sample"));
+    if !matches!(
+        (bit_depth_luma_minus8, bit_depth_chroma_minus8),
+        (0, 0) | (2, 2)
+    ) {
+        return Err(H265Error::Unsupported("samples of other than 8 or 10 bits"));
     }
     let log2_max_poc_lsb_minus4 = get!(bits.golomb()) as u8;
     let (ordering_info_present, buffering) = get!(buffering(bits, sub_layers_minus1));
@@ -999,6 +1014,14 @@ mod tests {
         );
         assert_eq!(
             signal_of(&format!("{ours}9b8080830040")),
+            Signal {
+                full_range: true,
+                matrix: 6
+            }
+        );
+        // In ten bits a sample.
+        assert_eq!(
+            signal_of("42010102200000030090000003000003007ba00808081365ae490a5489b808083004"),
             Signal {
                 full_range: true,
                 matrix: 6

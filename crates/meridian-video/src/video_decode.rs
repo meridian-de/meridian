@@ -23,7 +23,8 @@ use crate::{
     gpu::{Called, Commands, Decoding, Gpu, GpuError, Image, Planes, Timeline, color_range},
     h265::{self, PictureReferences, References, SliceHeader},
     nal,
-    video::zeroed,
+    place::Depth,
+    video::{component_bits, h265_profile, picture_format, zeroed},
 };
 
 use sets::Told;
@@ -31,6 +32,7 @@ use to_rgb::ToRgb;
 
 const LINEAR: u64 = 0;
 const NV12: u32 = u32::from_le_bytes(*b"NV12");
+const P010: u32 = u32::from_le_bytes(*b"P010");
 const XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
 const START_CODE: [u8; 3] = [0, 0, 1];
 const NO_REFERENCE: u8 = 0xff;
@@ -42,20 +44,21 @@ const PLANE_ALIGNMENT: u32 = 4096;
 /// What a picture is handed to the compositor as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Output {
-    Nv12,
+    /// Luma and chroma as decoded: NV12, or P010 for ten bits a sample.
+    Yuv,
     /// For a compositor that does not take NV12.
     Rgb,
 }
 
-fn with_profile<R>(then: impl FnOnce(&vk::VideoProfileInfoKHR<'_>) -> R) -> R {
-    let mut h265 = vk::VideoDecodeH265ProfileInfoKHR::default()
-        .std_profile_idc(native::StdVideoH265ProfileIdc_STD_VIDEO_H265_PROFILE_IDC_MAIN);
+fn with_profile<R>(depth: Depth, then: impl FnOnce(&vk::VideoProfileInfoKHR<'_>) -> R) -> R {
+    let mut h265 =
+        vk::VideoDecodeH265ProfileInfoKHR::default().std_profile_idc(h265_profile(depth));
     let mut usage = vk::VideoDecodeUsageInfoKHR::default()
         .video_usage_hints(vk::VideoDecodeUsageFlagsKHR::STREAMING);
     let profile = vk::VideoProfileInfoKHR::default()
         .chroma_subsampling(vk::VideoChromaSubsamplingFlagsKHR::TYPE_420)
-        .luma_bit_depth(vk::VideoComponentBitDepthFlagsKHR::TYPE_8)
-        .chroma_bit_depth(vk::VideoComponentBitDepthFlagsKHR::TYPE_8)
+        .luma_bit_depth(component_bits(depth))
+        .chroma_bit_depth(component_bits(depth))
         .video_codec_operation(vk::VideoCodecOperationFlagsKHR::DECODE_H265)
         .push_next(&mut h265)
         .push_next(&mut usage);
@@ -73,8 +76,8 @@ struct Capabilities {
     coincide: bool,
 }
 
-fn capabilities(gpu: &Gpu, decoding: &Decoding) -> Result<Capabilities, GpuError> {
-    with_profile(|profile| {
+fn capabilities(gpu: &Gpu, decoding: &Decoding, depth: Depth) -> Result<Capabilities, GpuError> {
+    with_profile(depth, |profile| {
         let mut h265 = vk::VideoDecodeH265CapabilitiesKHR::default();
         let mut decode = vk::VideoDecodeCapabilitiesKHR::default();
         let mut video = vk::VideoCapabilitiesKHR::default()
@@ -119,9 +122,10 @@ fn capabilities(gpu: &Gpu, decoding: &Decoding) -> Result<Capabilities, GpuError
 fn format(
     gpu: &Gpu,
     decoding: &Decoding,
+    depth: Depth,
     usage: vk::ImageUsageFlags,
 ) -> Result<vk::VideoFormatPropertiesKHR<'static>, GpuError> {
-    with_profile(|profile| {
+    with_profile(depth, |profile| {
         let profiles = std::slice::from_ref(profile);
         let mut list = vk::VideoProfileListInfoKHR::default().profiles(profiles);
         let info = vk::PhysicalDeviceVideoFormatInfoKHR::default()
@@ -158,7 +162,7 @@ fn format(
         .called("asking for the decoder's formats")?;
         formats
             .into_iter()
-            .find(|format| format.format == vk::Format::G8_B8R8_2PLANE_420_UNORM)
+            .find(|format| format.format == picture_format(depth))
             .map(|format| {
                 vk::VideoFormatPropertiesKHR::default()
                     .format(format.format)
@@ -173,13 +177,13 @@ fn format(
 
 fn video_image(
     gpu: &Rc<Gpu>,
-    decoding: &Decoding,
+    (decoding, depth): (&Decoding, Depth),
     format: &vk::VideoFormatPropertiesKHR<'_>,
     usage: vk::ImageUsageFlags,
     (width, height): (u32, u32),
     layers: u32,
 ) -> Result<Image, GpuError> {
-    with_profile(|profile| {
+    with_profile(depth, |profile| {
         let profiles = std::slice::from_ref(profile);
         let mut list = vk::VideoProfileListInfoKHR::default().profiles(profiles);
         let families = [gpu.family, decoding.family];
@@ -224,9 +228,9 @@ struct Bitstream {
 }
 
 impl Bitstream {
-    fn new(gpu: &Rc<Gpu>, size: usize) -> Result<Self, GpuError> {
+    fn new(gpu: &Rc<Gpu>, size: usize, depth: Depth) -> Result<Self, GpuError> {
         let device = &gpu.device;
-        let buffer = with_profile(|profile| {
+        let buffer = with_profile(depth, |profile| {
             let profiles = std::slice::from_ref(profile);
             let mut list = vk::VideoProfileListInfoKHR::default().profiles(profiles);
             let info = vk::BufferCreateInfo::default()
@@ -406,6 +410,7 @@ impl Drop for Exported {
 #[derive(Clone, Copy)]
 struct Layout {
     shown: (u32, u32),
+    bytes: u32,
     offset: (u32, u32),
     stride: u32,
     chroma_at: u32,
@@ -418,10 +423,12 @@ impl Layout {
         let offset = sps
             .crop
             .map_or((0, 0), |[left, _, top, _]| (2 * left, 2 * top));
-        let stride = shown.0.next_multiple_of(ROW_ALIGNMENT);
+        let bytes = sps.depth().bytes();
+        let stride = (shown.0 * bytes).next_multiple_of(ROW_ALIGNMENT);
         let chroma_at = (stride * shown.1).next_multiple_of(PLANE_ALIGNMENT);
         Self {
             shown,
+            bytes,
             offset,
             stride,
             chroma_at,
@@ -455,6 +462,7 @@ pub struct VideoDecoder {
     references: References,
     log2_max_poc_lsb: u32,
     coded: (u32, u32),
+    depth: Depth,
     layout: Layout,
     slots: Slots,
     bitstream: Bitstream,
@@ -495,7 +503,11 @@ impl VideoDecoder {
             .next()
             .cloned()
             .ok_or(h265::H265Error::Short("stream's start"))?;
-        let capabilities = capabilities(gpu, decoding)?;
+        let depth = sps.depth();
+        if depth == Depth::Ten && output == Output::Rgb {
+            return Err(h265::H265Error::Unsupported("ten bits a sample turned into RGB").into());
+        }
+        let capabilities = capabilities(gpu, decoding, depth)?;
         let coded = (sps.width, sps.height);
         if coded.0 > capabilities.largest.width
             || coded.1 > capabilities.largest.height
@@ -505,18 +517,18 @@ impl VideoDecoder {
             return Err(GpuError::TooLarge(coded));
         }
         let slot_count = sps.references().min(capabilities.dpb_slots as usize);
-        let slots = make_slots(gpu, decoding, &capabilities, coded, slot_count)?;
+        let slots = make_slots(gpu, (decoding, depth), &capabilities, coded, slot_count)?;
         let device = &gpu.device;
-        let session = with_profile(|profile| {
+        let session = with_profile(depth, |profile| {
             let info = vk::VideoSessionCreateInfoKHR::default()
                 .queue_family_index(decoding.family)
                 .video_profile(profile)
-                .picture_format(vk::Format::G8_B8R8_2PLANE_420_UNORM)
+                .picture_format(picture_format(depth))
                 .max_coded_extent(vk::Extent2D {
                     width: coded.0,
                     height: coded.1,
                 })
-                .reference_picture_format(vk::Format::G8_B8R8_2PLANE_420_UNORM)
+                .reference_picture_format(picture_format(depth))
                 .max_dpb_slots(slot_count as u32)
                 .max_active_reference_pictures(
                     (slot_count as u32).min(capabilities.active_references),
@@ -548,9 +560,10 @@ impl VideoDecoder {
             references: References::default(),
             log2_max_poc_lsb: u32::from(sps.log2_max_poc_lsb_minus4) + 4,
             coded,
+            depth,
             layout,
             slots,
-            bitstream: Bitstream::new(gpu, bitstream_size)?,
+            bitstream: Bitstream::new(gpu, bitstream_size, depth)?,
             alignment: capabilities.alignment,
             decoding: Commands::new(gpu, decoding.family)?,
             copying: Commands::new(gpu, gpu.family)?,
@@ -710,7 +723,7 @@ impl VideoDecoder {
                 .told
                 .sps
                 .values()
-                .any(|sps| (sps.width, sps.height) != self.coded)
+                .any(|sps| (sps.width, sps.height) != self.coded || sps.depth() != self.depth)
             {
                 return Err(GpuError::SizeChanged);
             }
@@ -993,12 +1006,18 @@ impl VideoDecoder {
                     depth: 1,
                 })
         };
+        // Rows are told in texels: a sample of luma, a pair of chroma's.
         let regions = [
-            plane(vk::ImageAspectFlags::PLANE_0, 0, layout.stride, 1),
+            plane(
+                vk::ImageAspectFlags::PLANE_0,
+                0,
+                layout.stride / layout.bytes,
+                1,
+            ),
             plane(
                 vk::ImageAspectFlags::PLANE_1,
                 layout.chroma_at,
-                layout.stride / 2,
+                layout.stride / (2 * layout.bytes),
                 2,
             ),
         ];
@@ -1114,7 +1133,7 @@ impl Drop for VideoDecoder {
 
 fn make_slots(
     gpu: &Rc<Gpu>,
-    decoding: &Decoding,
+    (decoding, depth): (&Decoding, Depth),
     capabilities: &Capabilities,
     coded: (u32, u32),
     count: usize,
@@ -1126,15 +1145,15 @@ fn make_slots(
     } else {
         dpb
     };
-    let slot_format = format(gpu, decoding, slot_usage)?;
+    let slot_format = format(gpu, decoding, depth, slot_usage)?;
     let images = if capabilities.separate_references {
         (0..count)
-            .map(|_| video_image(gpu, decoding, &slot_format, slot_usage, coded, 1))
+            .map(|_| video_image(gpu, (decoding, depth), &slot_format, slot_usage, coded, 1))
             .collect::<Result<Vec<_>, _>>()?
     } else {
         vec![video_image(
             gpu,
-            decoding,
+            (decoding, depth),
             &slot_format,
             slot_usage,
             coded,
@@ -1144,8 +1163,15 @@ fn make_slots(
     let apart = if capabilities.coincide {
         None
     } else {
-        let format = format(gpu, decoding, written)?;
-        Some(video_image(gpu, decoding, &format, written, coded, 1)?)
+        let format = format(gpu, decoding, depth, written)?;
+        Some(video_image(
+            gpu,
+            (decoding, depth),
+            &format,
+            written,
+            coded,
+            1,
+        )?)
     };
     let mut slots = Slots {
         images,
@@ -1178,7 +1204,7 @@ fn make_outputs(
     let (width, height) = layout.shown;
     let rgb_stride = (width * 4).next_multiple_of(ROW_ALIGNMENT);
     let (size, usage) = match output {
-        Output::Nv12 => (layout.size, vk::BufferUsageFlags::TRANSFER_DST),
+        Output::Yuv => (layout.size, vk::BufferUsageFlags::TRANSFER_DST),
         Output::Rgb => (
             u64::from(rgb_stride) * u64::from(height),
             vk::BufferUsageFlags::STORAGE_BUFFER,
@@ -1198,16 +1224,17 @@ fn make_outputs(
             })
         };
         let planes = match output {
-            Output::Nv12 => vec![
+            Output::Yuv => vec![
                 (cloned(&fd)?, 0, layout.stride),
                 (fd, layout.chroma_at, layout.stride),
             ],
             Output::Rgb => vec![(fd, 0, rgb_stride)],
         };
         buffers.push(Planes {
-            fourcc: match output {
-                Output::Nv12 => NV12,
-                Output::Rgb => XRGB8888,
+            fourcc: match (output, layout.bytes) {
+                (Output::Yuv, 1) => NV12,
+                (Output::Yuv, _) => P010,
+                (Output::Rgb, _) => XRGB8888,
             },
             modifier: LINEAR,
             width,
@@ -1217,7 +1244,7 @@ fn make_outputs(
         outputs.push(exported);
     }
     let converting = match output {
-        Output::Nv12 => None,
+        Output::Yuv => None,
         Output::Rgb => {
             let (nv12, _) = Exported::new(
                 gpu,

@@ -19,7 +19,7 @@ use meridian_video::{
     convert::Converter,
     gpu::{Commands, Gpu, GpuError, Imported, Planes, SyncFile, Timeline},
     nal,
-    place::{self, Matrix, Place, Range},
+    place::{self, Depth, Matrix, Place, Range},
     video::{self, Rate, VideoEncoder},
 };
 use wayland_client::protocol::wl_output::Transform;
@@ -135,19 +135,20 @@ impl Encoder {
                 pictures: asked.pictures,
                 matrix: MATRIX,
                 range: asked.range,
+                depth: Depth::Eight,
                 rate: asked.rate,
                 kept: asked.kept,
             },
         )?;
         tracing::info!("encoding {:?} on the GPU at {picture:?}", encoder.codec);
-        let mut converter = Converter::new(&gpu, encoder.coded)?;
+        let mut converter = Converter::new(&gpu, encoder.coded, encoder.depth)?;
         if let Some(map) = encoder.delta_map() {
             converter.work_out_deltas(map)?;
         }
         Ok(Self {
             place: place::place(from_panel, size, None, picture)
                 .by(MATRIX)
-                .in_range(asked.range),
+                .in_range(asked.range, encoder.depth),
             converter,
             commands: Commands::new(&gpu, gpu.family)?,
             converted: Timeline::new(&gpu)?,
@@ -180,6 +181,7 @@ impl Encoder {
                 pictures,
                 matrix: MATRIX,
                 range: Range::Limited,
+                depth: Depth::Eight,
                 rate: Rate::Bits(LEAST_START_FOR_CHECK),
                 kept: 1,
             },

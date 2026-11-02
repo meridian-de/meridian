@@ -15,7 +15,7 @@ use crate::{
     Encoded, Quality,
     gpu::{Called, Commands, Gpu, GpuError, Image, Readable},
     nal::{self, Codec, ParameterSets},
-    place::{Matrix, Range},
+    place::{Depth, Matrix, Range},
     quantization,
 };
 
@@ -44,9 +44,34 @@ struct Capabilities {
     level: u32,
 }
 
-fn with_profile<R>(codec: Codec, then: impl FnOnce(&vk::VideoProfileInfoKHR<'_>) -> R) -> R {
-    let mut h265 = vk::VideoEncodeH265ProfileInfoKHR::default()
-        .std_profile_idc(native::StdVideoH265ProfileIdc_STD_VIDEO_H265_PROFILE_IDC_MAIN);
+pub(crate) fn picture_format(depth: Depth) -> vk::Format {
+    match depth {
+        Depth::Eight => vk::Format::G8_B8R8_2PLANE_420_UNORM,
+        Depth::Ten => vk::Format::G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16,
+    }
+}
+
+pub(crate) fn component_bits(depth: Depth) -> vk::VideoComponentBitDepthFlagsKHR {
+    match depth {
+        Depth::Eight => vk::VideoComponentBitDepthFlagsKHR::TYPE_8,
+        Depth::Ten => vk::VideoComponentBitDepthFlagsKHR::TYPE_10,
+    }
+}
+
+pub(crate) fn h265_profile(depth: Depth) -> native::StdVideoH265ProfileIdc {
+    match depth {
+        Depth::Eight => native::StdVideoH265ProfileIdc_STD_VIDEO_H265_PROFILE_IDC_MAIN,
+        Depth::Ten => native::StdVideoH265ProfileIdc_STD_VIDEO_H265_PROFILE_IDC_MAIN_10,
+    }
+}
+
+fn with_profile<R>(
+    codec: Codec,
+    depth: Depth,
+    then: impl FnOnce(&vk::VideoProfileInfoKHR<'_>) -> R,
+) -> R {
+    let mut h265 =
+        vk::VideoEncodeH265ProfileInfoKHR::default().std_profile_idc(h265_profile(depth));
     let mut h264 = vk::VideoEncodeH264ProfileInfoKHR::default()
         .std_profile_idc(native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_HIGH);
     let mut usage = vk::VideoEncodeUsageInfoKHR::default()
@@ -55,8 +80,8 @@ fn with_profile<R>(codec: Codec, then: impl FnOnce(&vk::VideoProfileInfoKHR<'_>)
         .tuning_mode(vk::VideoEncodeTuningModeKHR::LOW_LATENCY);
     let profile = vk::VideoProfileInfoKHR::default()
         .chroma_subsampling(vk::VideoChromaSubsamplingFlagsKHR::TYPE_420)
-        .luma_bit_depth(vk::VideoComponentBitDepthFlagsKHR::TYPE_8)
-        .chroma_bit_depth(vk::VideoComponentBitDepthFlagsKHR::TYPE_8);
+        .luma_bit_depth(component_bits(depth))
+        .chroma_bit_depth(component_bits(depth));
     let profile = match codec {
         Codec::H265 => profile
             .video_codec_operation(vk::VideoCodecOperationFlagsKHR::ENCODE_H265)
@@ -69,9 +94,9 @@ fn with_profile<R>(codec: Codec, then: impl FnOnce(&vk::VideoProfileInfoKHR<'_>)
     then(&profile)
 }
 
-fn capabilities(gpu: &Gpu, codec: Codec) -> Result<Capabilities, GpuError> {
+fn capabilities(gpu: &Gpu, codec: Codec, depth: Depth) -> Result<Capabilities, GpuError> {
     let encoding = gpu.encoding.as_ref().ok_or(GpuError::NoEncoder)?;
-    with_profile(codec, |profile| {
+    with_profile(codec, depth, |profile| {
         let mut h265 = vk::VideoEncodeH265CapabilitiesKHR::default();
         let mut h264 = vk::VideoEncodeH264CapabilitiesKHR::default();
         let mut encode = vk::VideoEncodeCapabilitiesKHR::default();
@@ -162,10 +187,11 @@ fn capabilities(gpu: &Gpu, codec: Codec) -> Result<Capabilities, GpuError> {
 fn format(
     gpu: &Gpu,
     codec: Codec,
+    depth: Depth,
     usage: vk::ImageUsageFlags,
 ) -> Result<vk::VideoFormatPropertiesKHR<'static>, GpuError> {
     let encoding = gpu.encoding.as_ref().ok_or(GpuError::NoEncoder)?;
-    with_profile(codec, |profile| {
+    with_profile(codec, depth, |profile| {
         let profiles = std::slice::from_ref(profile);
         let mut list = vk::VideoProfileListInfoKHR::default().profiles(profiles);
         let info = vk::PhysicalDeviceVideoFormatInfoKHR::default()
@@ -202,7 +228,7 @@ fn format(
         .called("asking for the encoder's formats")?;
         formats
             .into_iter()
-            .find(|format| format.format == vk::Format::G8_B8R8_2PLANE_420_UNORM)
+            .find(|format| format.format == picture_format(depth))
             .map(|format| {
                 vk::VideoFormatPropertiesKHR::default()
                     .format(format.format)
@@ -218,10 +244,11 @@ fn format(
 fn delta_map_format(
     gpu: &Gpu,
     codec: Codec,
+    depth: Depth,
     ctb: u8,
 ) -> Option<(vk::VideoFormatPropertiesKHR<'static>, vk::Extent2D, u32)> {
     let encoding = gpu.encoding.as_ref()?;
-    with_profile(codec, |profile| {
+    with_profile(codec, depth, |profile| {
         let profiles = std::slice::from_ref(profile);
         let mut list = vk::VideoProfileListInfoKHR::default().profiles(profiles);
         let info = vk::PhysicalDeviceVideoFormatInfoKHR::default()
@@ -408,7 +435,7 @@ pub fn largest(gpu: &Gpu) -> Option<(u32, u32)> {
     } else {
         Codec::H264
     };
-    let capabilities = capabilities(gpu, codec).ok()?;
+    let capabilities = capabilities(gpu, codec, Depth::Eight).ok()?;
     Some((capabilities.largest.width, capabilities.largest.height))
 }
 
@@ -436,6 +463,8 @@ pub struct Settings {
     pub pictures: u32,
     pub matrix: Matrix,
     pub range: Range,
+    /// Ten bits a sample where the GPU encodes them, eight otherwise.
+    pub depth: Depth,
     pub rate: Rate,
     /// Pictures that can be kept to predict from at once, past the one being
     /// encoded. More than one lets a picture lost on the way be gone around.
@@ -481,6 +510,7 @@ pub struct DeltaMap {
 pub struct VideoEncoder {
     gpu: Rc<Gpu>,
     pub codec: Codec,
+    pub depth: Depth,
     matrix: Matrix,
     range: Range,
     session: vk::VideoSessionKHR,
@@ -518,14 +548,23 @@ impl VideoEncoder {
     pub fn new(gpu: &Rc<Gpu>, picture: (u32, u32), settings: Settings) -> Result<Self, GpuError> {
         let encoding = gpu.encoding.as_ref().ok_or(GpuError::NoEncoder)?;
         let mut failed = GpuError::NoEncoder;
-        for (codec, offered) in [(Codec::H265, encoding.h265), (Codec::H264, encoding.h264)] {
+        let tried = [
+            (
+                Codec::H265,
+                Depth::Ten,
+                encoding.h265 && settings.depth == Depth::Ten,
+            ),
+            (Codec::H265, Depth::Eight, encoding.h265),
+            (Codec::H264, Depth::Eight, encoding.h264),
+        ];
+        for (codec, depth, offered) in tried {
             if !offered {
                 continue;
             }
-            match Self::with_codec(gpu, codec, picture, settings) {
+            match Self::with_codec(gpu, codec, depth, picture, settings) {
                 Ok(encoder) => return Ok(encoder),
                 Err(error) => {
-                    tracing::warn!("cannot encode {codec:?} on the GPU: {error}");
+                    tracing::warn!("cannot encode {codec:?} at {depth:?} bits on the GPU: {error}");
                     failed = error;
                 }
             }
@@ -540,6 +579,7 @@ impl VideoEncoder {
     fn with_codec(
         gpu: &Rc<Gpu>,
         codec: Codec,
+        depth: Depth,
         picture: (u32, u32),
         settings: Settings,
     ) -> Result<Self, GpuError> {
@@ -550,9 +590,10 @@ impl VideoEncoder {
             range,
             rate,
             kept,
+            ..
         } = settings;
         let encoding = gpu.encoding.as_ref().ok_or(GpuError::NoEncoder)?;
-        let capabilities = capabilities(gpu, codec)?;
+        let capabilities = capabilities(gpu, codec, depth)?;
         if !capabilities
             .rate_control
             .contains(vk::VideoEncodeRateControlModeFlagsKHR::DISABLED)
@@ -603,7 +644,7 @@ impl VideoEncoder {
         }
         .clamp(capabilities.qp.0, capabilities.qp.1);
         let maps = capabilities.delta_maps.and_then(|(largest, range)| {
-            let (format, texel, bytes) = delta_map_format(gpu, codec, capabilities.ctb)?;
+            let (format, texel, bytes) = delta_map_format(gpu, codec, depth, capabilities.ctb)?;
             let blocks = vk::Extent2D {
                 width: extent.0.div_ceil(texel.width),
                 height: extent.1.div_ceil(texel.height),
@@ -621,13 +662,22 @@ impl VideoEncoder {
         let source_format = format(
             gpu,
             codec,
+            depth,
             vk::ImageUsageFlags::VIDEO_ENCODE_SRC_KHR | vk::ImageUsageFlags::TRANSFER_DST,
         )?;
-        let reference_format = format(gpu, codec, vk::ImageUsageFlags::VIDEO_ENCODE_DPB_KHR)?;
+        let reference_format =
+            format(gpu, codec, depth, vk::ImageUsageFlags::VIDEO_ENCODE_DPB_KHR)?;
         let device = &gpu.device;
         let video = &encoding.video;
 
-        let references = video_image(gpu, codec, &reference_format, extent, slots as u32, false)?;
+        let references = video_image(
+            gpu,
+            (codec, depth),
+            &reference_format,
+            extent,
+            slots as u32,
+            false,
+        )?;
         let mut slot_views = Vec::with_capacity(slots);
         for layer in 0..slots as u32 {
             let view = vk::ImageViewCreateInfo::default()
@@ -641,10 +691,10 @@ impl VideoEncoder {
             slot_views.push(view);
         }
         let flight = || -> Result<Flight, GpuError> {
-            let bitstream = with_profile(codec, |profile| {
+            let bitstream = with_profile(codec, depth, |profile| {
                 let profiles = std::slice::from_ref(profile);
                 let mut list = vk::VideoProfileListInfoKHR::default().profiles(profiles);
-                let size = u64::from(extent.0 * extent.1 * 3 / 2)
+                let size = u64::from(extent.0 * extent.1 * 3 / 2 * depth.bytes())
                     .next_multiple_of(capabilities.alignment.max(1));
                 Readable::made(
                     gpu,
@@ -656,17 +706,17 @@ impl VideoEncoder {
                 )
             })?;
             Ok(Flight {
-                source: video_image(gpu, codec, &source_format, extent, 1, true)?,
+                source: video_image(gpu, (codec, depth), &source_format, extent, 1, true)?,
                 bitstream,
                 commands: Commands::new(gpu, encoding.family)?,
                 encoding: None,
                 deltas: maps
-                    .map(|maps| map_image(gpu, codec, &maps).map(|map| (map, false)))
+                    .map(|maps| map_image(gpu, (codec, depth), &maps).map(|map| (map, false)))
                     .transpose()?,
             })
         };
         let flights = [flight()?, flight()?];
-        let session = with_profile(codec, |profile| {
+        let session = with_profile(codec, depth, |profile| {
             let info = vk::VideoSessionCreateInfoKHR::default()
                 .flags(if maps.is_some() {
                     quantization::ALLOW_DELTA_MAP
@@ -703,6 +753,7 @@ impl VideoEncoder {
             range,
             gpu: Rc::clone(gpu),
             codec,
+            depth,
             session,
             memory: Vec::new(),
             parameters: vk::VideoSessionParametersKHR::null(),
@@ -726,7 +777,7 @@ impl VideoEncoder {
             maps,
         };
         encoder.bind_memory()?;
-        encoder.feedback = with_profile(codec, |profile| {
+        encoder.feedback = with_profile(codec, depth, |profile| {
             let mut feedback = vk::QueryPoolVideoEncodeFeedbackCreateInfoKHR::default()
                 .encode_feedback_flags(
                     vk::VideoEncodeFeedbackFlagsKHR::BITSTREAM_BUFFER_OFFSET
@@ -843,8 +894,7 @@ impl VideoEncoder {
         let mut tier_level: native::StdVideoH265ProfileTierLevel = zeroed();
         tier_level.flags.set_general_progressive_source_flag(1);
         tier_level.flags.set_general_frame_only_constraint_flag(1);
-        tier_level.general_profile_idc =
-            native::StdVideoH265ProfileIdc_STD_VIDEO_H265_PROFILE_IDC_MAIN;
+        tier_level.general_profile_idc = h265_profile(self.depth);
         tier_level.general_level_idc = level;
         let mut buffering: native::StdVideoH265DecPicBufMgr = zeroed();
         buffering.max_dec_pic_buffering_minus1[0] = (self.slot_views.len() - 1) as u8;
@@ -879,6 +929,12 @@ impl VideoEncoder {
         }
         sps.chroma_format_idc =
             native::StdVideoH265ChromaFormatIdc_STD_VIDEO_H265_CHROMA_FORMAT_IDC_420;
+        let extra_bits = match self.depth {
+            Depth::Eight => 0,
+            Depth::Ten => 2,
+        };
+        sps.bit_depth_luma_minus8 = extra_bits;
+        sps.bit_depth_chroma_minus8 = extra_bits;
         sps.pic_width_in_luma_samples = width;
         sps.pic_height_in_luma_samples = height;
         sps.log2_max_pic_order_cnt_lsb_minus4 = 4;
@@ -1631,8 +1687,12 @@ fn rate_control<'a>(
         .initial_virtual_buffer_size_in_ms(buffer_ms / 2)
 }
 
-fn map_image(gpu: &Rc<Gpu>, codec: Codec, maps: &Maps) -> Result<Image, GpuError> {
-    with_profile(codec, |profile| {
+fn map_image(
+    gpu: &Rc<Gpu>,
+    (codec, depth): (Codec, Depth),
+    maps: &Maps,
+) -> Result<Image, GpuError> {
+    with_profile(codec, depth, |profile| {
         let profiles = std::slice::from_ref(profile);
         let mut list = vk::VideoProfileListInfoKHR::default().profiles(profiles);
         let encoding = gpu.encoding.as_ref().ok_or(GpuError::NoEncoder)?;
@@ -1671,13 +1731,13 @@ fn map_image(gpu: &Rc<Gpu>, codec: Codec, maps: &Maps) -> Result<Image, GpuError
 
 fn video_image(
     gpu: &Rc<Gpu>,
-    codec: Codec,
+    (codec, depth): (Codec, Depth),
     format: &vk::VideoFormatPropertiesKHR<'_>,
     (width, height): (u32, u32),
     layers: u32,
     source: bool,
 ) -> Result<Image, GpuError> {
-    with_profile(codec, |profile| {
+    with_profile(codec, depth, |profile| {
         let profiles = std::slice::from_ref(profile);
         let mut list = vk::VideoProfileListInfoKHR::default().profiles(profiles);
         let encoding = gpu.encoding.as_ref().ok_or(GpuError::NoEncoder)?;
