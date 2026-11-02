@@ -410,7 +410,12 @@ mod tests {
         assert_eq!(seen.name(), Some("mirrored pad"));
         assert_eq!(seen.input_id().vendor(), 0x045e);
         assert!(is_a_pad(
-            &seen.supported_keys().unwrap().iter().map(|key| key.0).collect::<Vec<_>>(),
+            &seen
+                .supported_keys()
+                .unwrap()
+                .iter()
+                .map(|key| key.0)
+                .collect::<Vec<_>>(),
             &seen
                 .supported_absolute_axes()
                 .unwrap()

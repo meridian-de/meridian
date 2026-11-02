@@ -728,7 +728,7 @@ impl Active {
                 frames::Event::Images => self.start_encoding(bits)?,
                 frames::Event::Reset => {
                     self.encoder = None;
-                    self.recovery = Recovery::default();
+                    self.recovery.start_over();
                     self.kept_frame = None;
                 }
                 frames::Event::Stopped => self.ended = Some("stopped on the PC".to_owned()),

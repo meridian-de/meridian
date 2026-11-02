@@ -19,6 +19,7 @@ use std::{
 };
 
 use glib::prelude::ToVariant;
+use meridian::control::{PlugMode, Request};
 use meridian_testing::{Compositor, Fake, Input, KeyAction, Service, Session, TouchAction, Window};
 
 #[path = "../../meridian/tests/support/screencopy.rs"]
@@ -899,6 +900,64 @@ fn automatic_keeps_the_size_two_machines_keep_up_with() {
             "no trial: {said}"
         );
         thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn pictures_go_on_after_automatic_settles_on_a_smaller_size() {
+    const PANEL: &str = "QUICK-1";
+    if !can_check_passwords() {
+        return;
+    }
+    let (pc, client, port, window) = paired_with_window(0xff_0000);
+    // Far too fast a panel for either machine to keep up at its whole size.
+    client.session.compositor().request(Request::Plug {
+        name: Some(PANEL.to_owned()),
+        mode: Some(PlugMode {
+            width: 3840,
+            height: 2400,
+            millihertz: 480_000,
+        }),
+    });
+    let _serving = serve_session(&pc, port, &[]);
+    let _connected = connect(&client, port, &["--on", PANEL], RIGHT);
+    wait_for_output(&pc, "STREAM-1");
+    let said = client.data.join("said");
+    wait_for_line_in(&said, "trying", Duration::from_secs(20));
+    wait_for_line_in(&said, "of the panel, in", Duration::from_secs(20));
+    let compositor = pc.session.compositor();
+    let display = compositor.output("STREAM-1");
+    let shown = compositor.wait_window("stream");
+    compositor.move_window(
+        shown.id,
+        display.x + (display.width - shown.width) / 2,
+        display.y + (display.height - shown.height) / 2,
+    );
+    // Each new color has to come through what follows the last picture tried.
+    for colour in [(0x0000ff, [0, 0, 255]), (0x00ff00, [0, 255, 0])] {
+        window.paint(colour.0);
+        let started = Instant::now();
+        loop {
+            let shot = client.session.compositor().screenshot_of(PANEL);
+            let middle = shot.pixel(
+                i32::try_from(shot.width / 2).unwrap(),
+                i32::try_from(shot.height / 2).unwrap(),
+            );
+            if middle
+                .iter()
+                .zip(colour.1)
+                .all(|(got, want)| got.abs_diff(want) <= 16)
+            {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "the client's middle stayed {middle:?}, not {:?}\n{}",
+                colour.1,
+                fs::read_to_string(&said).unwrap_or_default(),
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
     }
 }
 

@@ -33,6 +33,16 @@ pub struct Recovery {
 }
 
 impl Recovery {
+    /// A new encoder has nothing kept, while the client goes on expecting the
+    /// numbers that follow what it has.
+    pub fn start_over(&mut self) {
+        *self = Self {
+            next: self.next,
+            dealt_with_before: self.next,
+            ..Self::default()
+        };
+    }
+
     /// Whether a picture has to go even if the display has not changed.
     pub fn needs_a_picture(&self) -> bool {
         self.around_loss
@@ -142,6 +152,16 @@ mod tests {
             good: Some(number),
             ..Report::default()
         }
+    }
+
+    #[test]
+    fn starting_over_goes_on_counting_with_a_picture_on_its_own() {
+        let mut recovery = Recovery::default();
+        encode(&mut recovery, 0);
+        encode(&mut recovery, 1);
+        recovery.start_over();
+        let (number, refers_to, plan) = encode(&mut recovery, 0);
+        assert_eq!((number, refers_to, plan.from), (2, None, None));
     }
 
     #[test]

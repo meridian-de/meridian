@@ -866,11 +866,8 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
         ),
         trying,
         asks,
-        resized: false,
         rgb: cli.rgb,
         size: (width, height),
-        // As large as a picture could ever need, since none can be known ahead.
-        largest: (width as usize) * (height as usize) * 3 / 2,
         log: open_log(cli.log.as_deref())?,
         counts: Counts::default(),
         decoder: None,
@@ -936,12 +933,7 @@ impl Player {
                         self.queue.push_back(arrived);
                     }
                     FromNetwork::Accepted(width, height) => {
-                        if (width, height) != self.size {
-                            tracing::info!("pictures of {width}x{height} from now on");
-                            self.size = (width, height);
-                            self.largest = (width as usize) * (height as usize) * 3 / 2;
-                            self.resized = true;
-                        }
+                        tracing::info!("pictures of {width}x{height} from now on");
                     }
                     FromNetwork::EncodeTook(took) => {
                         if let Some(trying) = &mut self.trying {
@@ -982,10 +974,8 @@ struct Player {
     steering: Steering,
     trying: Option<Trial>,
     asks: Sender<Message>,
-    resized: bool,
     rgb: bool,
     size: (u32, u32),
-    largest: usize,
     log: Option<io::BufWriter<std::fs::File>>,
     counts: Counts,
     decoder: Option<Box<dyn Decoder>>,
@@ -1068,47 +1058,33 @@ impl Player {
         }
     }
 
-    fn start_of_new_size(&mut self) {
-        if !self.resized {
-            return;
-        }
-        let Some(first) = self.queue.front() else {
-            return;
-        };
-        let mut sets = nal::ParameterSets::default();
-        sets.hear(nal::Codec::H265, &first.bytes);
-        if sets.sps.is_some() {
-            self.decoder = None;
-            self.in_decoder.clear();
-            self.window.forget_buffers();
-            self.resized = false;
-        }
-    }
-
     fn decode(&mut self) -> Result<(), ConnectError> {
-        self.start_of_new_size();
-        if self.decoder.is_none()
-            && let Some(first) = self.queue.front()
-        {
-            let mut sets = nal::ParameterSets::default();
-            sets.hear(nal::Codec::H265, &first.bytes);
-            let size = sets
-                .sps
-                .as_deref()
-                .and_then(nal::h265_size)
-                .unwrap_or(self.size);
-            self.decoder = Some(play::decoder(
-                &self.window,
-                &first.bytes,
-                size,
-                self.largest,
-                self.rgb,
-            )?);
-        }
-        let Some(decoder) = &mut self.decoder else {
-            return Ok(());
-        };
         while let Some(next) = self.queue.front() {
+            let mut sets = nal::ParameterSets::default();
+            sets.hear(nal::Codec::H265, &next.bytes);
+            let told = sets.sps.as_deref().and_then(nal::h265_size);
+            if let Some(told) = told
+                && self.decoder.is_some()
+                && told != self.size
+            {
+                self.decoder = None;
+                self.in_decoder.clear();
+                self.window.forget_buffers();
+            }
+            if self.decoder.is_none() {
+                self.size = told.unwrap_or(self.size);
+                let largest = (self.size.0 as usize) * (self.size.1 as usize) * 3 / 2;
+                self.decoder = Some(play::decoder(
+                    &self.window,
+                    &next.bytes,
+                    self.size,
+                    largest,
+                    self.rgb,
+                )?);
+            }
+            let Some(decoder) = &mut self.decoder else {
+                return Ok(());
+            };
             if !decoder.feed(&next.bytes)? {
                 break;
             }
@@ -1129,6 +1105,9 @@ impl Player {
             self.in_decoder.push_back(number);
             self.queue.pop_front();
         }
+        let Some(decoder) = &mut self.decoder else {
+            return Ok(());
+        };
         while let Some(index) = decoder.take()? {
             if !self.window.has_buffers() {
                 self.window.take_buffers(decoder.buffers());
