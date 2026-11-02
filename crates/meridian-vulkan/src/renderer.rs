@@ -16,7 +16,9 @@ use ash::{khr, vk};
 use crate::{
     Access, Called, Commands, Device, Dmabuf, Encoding, FOURCCS, Format, Host, Image, Imported,
     Mapped, Pass, Pixels, Row, Semaphore, Shader, Timeline, Views, VulkanError, color_range,
-    export_sync_file, format_of,
+    export_sync_file,
+    format::planes_of,
+    format_of,
     heap::Heap,
     held::{Counted, Held, Holding},
     image::{Released, Spares, Ycbcr, features_for, makes},
@@ -31,6 +33,14 @@ const MEMORY_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
         | vk::ImageUsageFlags::TRANSFER_SRC.as_raw()
         | vk::ImageUsageFlags::TRANSFER_DST.as_raw(),
 );
+
+/// The DRM modifier of rows one after another, which each plane of such a
+/// buffer is in as well.
+const LINEAR: u64 = 0;
+
+fn splits(dmabuf: &Dmabuf<'_>) -> bool {
+    dmabuf.modifier == LINEAR && dmabuf.planes.len() == 2 && planes_of(dmabuf.fourcc).is_some()
+}
 
 /// How a texture is sampled where it is drawn smaller or larger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -83,6 +93,12 @@ enum Storage {
     Shared {
         image: Imported,
     },
+    Split {
+        format: Format,
+        luma: Texture,
+        chroma: Texture,
+        block: [f32; 8],
+    },
 }
 
 struct TextureInner {
@@ -118,6 +134,7 @@ impl Texture {
         match &self.0.storage {
             Storage::Own(image) => image.size,
             Storage::Shared { image, .. } => image.size,
+            Storage::Split { luma, .. } => luma.size(),
         }
     }
 
@@ -125,6 +142,7 @@ impl Texture {
         match &self.0.storage {
             Storage::Own(image) => image.format,
             Storage::Shared { image, .. } => image.format,
+            Storage::Split { format, .. } => *format,
         }
     }
 
@@ -133,7 +151,7 @@ impl Texture {
     }
 
     pub fn is_shared(&self) -> bool {
-        matches!(self.0.storage, Storage::Shared { .. })
+        !matches!(self.0.storage, Storage::Own(_))
     }
 
     /// Whether it can be read back: a dmabuf whose modifier does not let
@@ -144,6 +162,7 @@ impl Texture {
             Storage::Shared { image, .. } => {
                 image.usage.contains(vk::ImageUsageFlags::TRANSFER_SRC)
             }
+            Storage::Split { .. } => false,
         }
     }
 
@@ -151,8 +170,20 @@ impl Texture {
     /// does not let it be sampled cannot.
     pub fn drawable_from(&self) -> bool {
         match &self.0.storage {
-            Storage::Own(_) => true,
+            Storage::Own(_) | Storage::Split { .. } => true,
             Storage::Shared { image, .. } => image.usage.contains(vk::ImageUsageFlags::SAMPLED),
+        }
+    }
+
+    pub(crate) fn split(&self) -> Option<(&Self, &Self, &[f32; 8])> {
+        match &self.0.storage {
+            Storage::Split {
+                luma,
+                chroma,
+                block,
+                ..
+            } => Some((luma, chroma, block)),
+            _ => None,
         }
     }
 
@@ -165,6 +196,7 @@ impl Texture {
         match &self.0.storage {
             Storage::Own(image) => image.image,
             Storage::Shared { image, .. } => image.image,
+            Storage::Split { luma, .. } => luma.image(),
         }
     }
 
@@ -172,12 +204,13 @@ impl Texture {
         match &self.0.storage {
             Storage::Own(image) => image.views,
             Storage::Shared { image, .. } => image.views,
+            Storage::Split { luma, .. } => luma.views(),
         }
     }
 
     pub(crate) fn ycbcr(&self) -> Option<Ycbcr> {
         match &self.0.storage {
-            Storage::Own(_) => None,
+            Storage::Own(_) | Storage::Split { .. } => None,
             Storage::Shared { image } => image.ycbcr,
         }
     }
@@ -192,7 +225,7 @@ impl Texture {
 
     fn files(&self) -> &[OwnedFd] {
         match &self.0.storage {
-            Storage::Own(_) => &[],
+            Storage::Own(_) | Storage::Split { .. } => &[],
             Storage::Shared { image } => &image.files,
         }
     }
@@ -253,6 +286,7 @@ pub(crate) fn before(texture: &Texture, wanted: Use) -> vk::ImageMemoryBarrier2<
                 .subresource_range(color_range())
         }
         Storage::Shared { image, .. } => image.acquiring(layout, stage, access),
+        Storage::Split { luma, .. } => before(luma, wanted),
     }
 }
 
@@ -261,6 +295,7 @@ pub(crate) fn after(texture: &Texture, used: Use) -> Option<vk::ImageMemoryBarri
     match &texture.0.storage {
         Storage::Own(_) => None,
         Storage::Shared { image, .. } => Some(image.releasing(layout, stage, access)),
+        Storage::Split { luma, .. } => after(luma, used),
     }
 }
 
@@ -712,6 +747,10 @@ impl Renderer {
         self.samplers[at]
     }
 
+    pub(crate) fn linear_sampler(&self) -> vk::Sampler {
+        self.samplers[0]
+    }
+
     /// Makes `shader` known, to draw with.
     ///
     /// # Errors
@@ -727,10 +766,12 @@ impl Renderer {
             let Some(format) = format_of(fourcc) else {
                 continue;
             };
-            if format.yuv && !self.device.ycbcr {
-                continue;
-            }
-            for modifier in modifiers(&self.device, format.vk) {
+            let whole = if format.yuv && !self.device.ycbcr {
+                Vec::new()
+            } else {
+                modifiers(&self.device, format.vk)
+            };
+            for modifier in whole {
                 let features = modifier.drm_format_modifier_tiling_features;
                 if features.contains(features_for(usage))
                     && (!format.yuv
@@ -751,8 +792,44 @@ impl Renderer {
                     });
                 }
             }
+            let planes = DmabufFormat {
+                fourcc,
+                modifier: LINEAR,
+                planes: 2,
+            };
+            if usage == vk::ImageUsageFlags::SAMPLED
+                && !formats.contains(&planes)
+                && self.takes_planes(fourcc)
+            {
+                formats.push(planes);
+            }
         }
         formats
+    }
+
+    fn takes_planes(&self, fourcc: u32) -> bool {
+        let Some((luma, chroma, _)) = planes_of(fourcc) else {
+            return false;
+        };
+        let needed = features_for(vk::ImageUsageFlags::SAMPLED)
+            | vk::FormatFeatureFlags2::SAMPLED_IMAGE_FILTER_LINEAR;
+        [luma, chroma].into_iter().all(|plane| {
+            format_of(plane).is_some_and(|plane| {
+                modifiers(&self.device, plane.vk).iter().any(|modifier| {
+                    modifier.drm_format_modifier == LINEAR
+                        && modifier
+                            .drm_format_modifier_tiling_features
+                            .contains(needed)
+                }) && importable(
+                    &self.device,
+                    plane.vk,
+                    LINEAR,
+                    vk::ImageUsageFlags::SAMPLED,
+                    false,
+                    (1, 1),
+                )
+            })
+        })
     }
 
     /// An image of the GPU's own, to draw into, draw from and read back.
@@ -842,6 +919,9 @@ impl Renderer {
             }
             made = Imported::converted(&self.device, dmabuf, usage, &conversions);
         }
+        if made.is_err() && !target && splits(dmabuf) {
+            return self.import_split(dmabuf, y_inverted);
+        }
         let mut image = made?;
         image.released = Some(Arc::clone(&self.released));
         let mut files: Vec<OwnedFd> = Vec::new();
@@ -870,6 +950,50 @@ impl Renderer {
         Ok(Texture(Arc::new(TextureInner {
             _counted: self.held.count(what, bytes),
             storage: Storage::Shared { image },
+            y_inverted,
+        })))
+    }
+
+    fn import_split(
+        &mut self,
+        dmabuf: &Dmabuf<'_>,
+        y_inverted: bool,
+    ) -> Result<Texture, VulkanError> {
+        let (Some(format), Some((luma, chroma, bits)), [luma_plane, chroma_plane]) = (
+            format_of(dmabuf.fourcc),
+            planes_of(dmabuf.fourcc),
+            dmabuf.planes,
+        ) else {
+            return Err(VulkanError::Unimportable(dmabuf.fourcc, dmabuf.modifier));
+        };
+        let plane = |renderer: &mut Self, fourcc, plane, (width, height)| {
+            let plane = Dmabuf {
+                width,
+                height,
+                fourcc,
+                modifier: dmabuf.modifier,
+                planes: std::slice::from_ref(plane),
+                encoding: Encoding::default(),
+            };
+            renderer.import_dmabuf(&plane, y_inverted, false)
+        };
+        let (width, height) = (dmabuf.width, dmabuf.height);
+        let luma = plane(self, luma, luma_plane, (width, height))?;
+        let chroma = plane(
+            self,
+            chroma,
+            chroma_plane,
+            (width.div_ceil(2), height.div_ceil(2)),
+        )?;
+        Ok(Texture(Arc::new(TextureInner {
+            // Its planes count what they hold.
+            _counted: self.held.count("YUV taken in plane by plane", 0),
+            storage: Storage::Split {
+                format,
+                luma,
+                chroma,
+                block: dmabuf.encoding.planes_block(bits),
+            },
             y_inverted,
         })))
     }

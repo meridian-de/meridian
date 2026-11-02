@@ -11,7 +11,7 @@ use ash::vk;
 use crate::{
     Ended, Params, Pass, Shader, VulkanError,
     image::Ycbcr,
-    pipeline::{Fragment, PARAMS, Standard, TEXTURE},
+    pipeline::{Fragment, PARAMS, SECOND, Standard, TEXTURE},
     renderer::{Fenced, Region, Renderer, Texture, Use, after, before, push_standard},
 };
 
@@ -23,6 +23,7 @@ struct Draw {
     fragment: Fragment,
     texture: Option<usize>,
     sampler: vk::Sampler,
+    second: Option<usize>,
     standard: Standard,
     first: u32,
     count: u32,
@@ -40,6 +41,7 @@ pub struct Frame<'r> {
     /// aligned as Vulkan has them read.
     data: Vec<u8>,
     sampled: Vec<Texture>,
+    pictured: Vec<(Texture, Texture)>,
     waits: Vec<OwnedFd>,
     /// Kept alive until the run drawing the frame ends.
     kept: Vec<Box<dyn Any>>,
@@ -64,6 +66,7 @@ impl Renderer {
             draws: Vec::new(),
             data: Vec::new(),
             sampled: Vec::new(),
+            pictured: Vec::new(),
             waits: Vec::new(),
             kept: Vec::new(),
             fenced: Vec::new(),
@@ -103,13 +106,19 @@ impl Frame<'_> {
         if size == 0 {
             return Ok(None);
         }
+        Ok(Some(self.uniform(size, write)))
+    }
+
+    /// Appends `size` bytes `write` fills to the arena, aligned as a
+    /// uniform block: where they are, and how many.
+    fn uniform(&mut self, size: usize, write: impl FnOnce(&mut [u8])) -> (usize, usize) {
         let start = self
             .data
             .len()
             .next_multiple_of(self.renderer.uniform_align);
         self.data.resize(start + size, 0);
         write(&mut self.data[start..start + size]);
-        Ok(Some((start, size)))
+        (start, size)
     }
 
     fn sample(&mut self, texture: &Texture) -> Result<usize, VulkanError> {
@@ -138,6 +147,7 @@ impl Frame<'_> {
             fragment: Fragment::Solid,
             texture: None,
             sampler: vk::Sampler::null(),
+            second: None,
             standard: Standard {
                 matrix,
                 color,
@@ -164,12 +174,16 @@ impl Frame<'_> {
         if rects.is_empty() {
             return Ok(());
         }
+        if let Some((luma, chroma, block)) = texture.split() {
+            return self.planes(luma, chroma, *block, standard, rects, blend);
+        }
         let texture = self.sample(texture)?;
         let (first, count) = self.instances(rects);
         self.draws.push(Draw {
             fragment: Fragment::Texture,
             texture: Some(texture),
             sampler: self.renderer.sampler(),
+            second: None,
             standard,
             first,
             count,
@@ -177,6 +191,68 @@ impl Frame<'_> {
             blend,
         });
         Ok(())
+    }
+
+    fn planes(
+        &mut self,
+        luma: &Texture,
+        chroma: &Texture,
+        block: [f32; 8],
+        standard: Standard,
+        rects: &[[f32; 4]],
+        blend: bool,
+    ) -> Result<(), VulkanError> {
+        let (luma, chroma) = (self.sample(luma)?, self.sample(chroma)?);
+        let params = self.uniform(size_of_val(&block), |into| {
+            for (into, value) in into.chunks_exact_mut(4).zip(block) {
+                into.copy_from_slice(&value.to_ne_bytes());
+            }
+        });
+        let (first, count) = self.instances(rects);
+        self.draws.push(Draw {
+            fragment: Fragment::Split,
+            texture: Some(luma),
+            sampler: self.renderer.sampler(),
+            second: Some(chroma),
+            standard,
+            first,
+            count,
+            params: Some(params),
+            blend,
+        });
+        Ok(())
+    }
+
+    fn sampled_by_effects(&mut self, texture: &Texture) -> Result<Texture, VulkanError> {
+        let Some((luma, chroma, block)) = texture.split() else {
+            return Ok(texture.clone());
+        };
+        if let Some((_, picture)) = self.pictured.iter().find(|(split, _)| split.same(texture)) {
+            return Ok(picture.clone());
+        }
+        let size = texture.size();
+        let (width, height) = (size.0 as f32, size.1 as f32);
+        let picture =
+            self.renderer
+                .create_picture(u32::from_le_bytes(*b"XB30"), size, "YUV drawn as RGB")?;
+        let mut frame = self.renderer.frame(&picture, size)?;
+        let whole = Standard {
+            matrix: [[2.0 / width, 0.0], [0.0, 2.0 / height], [-1.0, -1.0]],
+            tex_matrix: [[1.0 / width, 0.0], [0.0, 1.0 / height], [0.0, 0.0]],
+            alpha: 1.0,
+            ..Standard::default()
+        };
+        frame.planes(
+            luma,
+            chroma,
+            *block,
+            whole,
+            &[[0.0, 0.0, width, height]],
+            false,
+        )?;
+        frame.finish()?;
+        self.pictured.push((texture.clone(), picture.clone()));
+        Ok(picture)
     }
 
     /// Draws with `shader`, from `texture` when it samples one, over
@@ -249,13 +325,17 @@ impl Frame<'_> {
                 "a texture for a shader that samples none, or none for one that does",
             ));
         }
-        let texture = texture.map(|texture| self.sample(texture)).transpose()?;
+        let texture = texture
+            .map(|texture| self.sampled_by_effects(texture))
+            .transpose()?;
+        let texture = texture.map(|texture| self.sample(&texture)).transpose()?;
         let params = self.block(shader, size, write)?;
         let (first, count) = self.instances(rects);
         self.draws.push(Draw {
             fragment: Fragment::Effect(shader.name),
             texture,
             sampler: self.renderer.sampler(),
+            second: None,
             standard,
             first,
             count,
@@ -305,6 +385,7 @@ impl Frame<'_> {
             draws,
             data,
             sampled,
+            pictured: _,
             waits,
             kept,
             fenced,
@@ -387,13 +468,19 @@ unsafe fn push_sets(
             .image_view(sampled[at].sampled_view())
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)]
     });
+    let seconds = draw.second.map(|at| {
+        [vk::DescriptorImageInfo::default()
+            .sampler(renderer.linear_sampler())
+            .image_view(sampled[at].sampled_view())
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)]
+    });
     let buffers = draw.params.map(|(offset, range)| {
         [vk::DescriptorBufferInfo::default()
             .buffer(arena)
             .offset(base + offset as u64)
             .range(range as u64)]
     });
-    let mut writes = Vec::with_capacity(2);
+    let mut writes = Vec::with_capacity(3);
     if let Some(images) = &images {
         writes.push(
             vk::WriteDescriptorSet::default()
@@ -408,6 +495,14 @@ unsafe fn push_sets(
                 .dst_binding(PARAMS)
                 .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
                 .buffer_info(buffers),
+        );
+    }
+    if let Some(seconds) = &seconds {
+        writes.push(
+            vk::WriteDescriptorSet::default()
+                .dst_binding(SECOND)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(seconds),
         );
     }
     if !writes.is_empty() {

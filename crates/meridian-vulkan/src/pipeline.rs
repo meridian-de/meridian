@@ -26,6 +26,7 @@ use crate::{Called, Device, Matrix, Shader, VulkanError, image::Ycbcr};
 const QUAD_SPIRV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/quad.vert.spv"));
 const TEXTURE_SPIRV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/texture.frag.spv"));
 const SOLID_SPIRV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/solid.frag.spv"));
+const SPLIT_SPIRV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/split.frag.spv"));
 
 const MAIN: &CStr = c"main";
 
@@ -81,6 +82,8 @@ pub enum Fragment {
     Texture,
     /// One color.
     Solid,
+    /// A YUV buffer from its luma and chroma, each a texture of its own.
+    Split,
     /// A shader of the compositor's.
     Effect(&'static str),
 }
@@ -90,6 +93,7 @@ impl Fragment {
         match self {
             Self::Texture => "texture",
             Self::Solid => "solid",
+            Self::Split => "split",
             Self::Effect(name) => name,
         }
     }
@@ -324,6 +328,11 @@ impl Pipelines {
                 .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(SECOND)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
         ];
         let info = vk::DescriptorSetLayoutCreateInfo::default()
             .flags(vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR)
@@ -400,6 +409,7 @@ impl Pipelines {
         let spirv = match fragment {
             Fragment::Texture => TEXTURE_SPIRV,
             Fragment::Solid => SOLID_SPIRV,
+            Fragment::Split => SPLIT_SPIRV,
             Fragment::Effect(name) => return Err(VulkanError::UnknownShader(name)),
         };
         let made = module(&self.maker.device, spirv, "making a shader")?;
@@ -611,5 +621,6 @@ impl Drop for Pipelines {
     }
 }
 
-// The descriptor bindings the shaders are built with: TEXTURE and PARAMS.
+// The descriptor bindings the shaders are built with: TEXTURE, PARAMS and
+// SECOND.
 include!(concat!(env!("OUT_DIR"), "/shaders/bindings.rs"));
