@@ -24,6 +24,27 @@ pub struct Place {
     pub padding: [u32; 2],
     /// How much red, green and blue make up luma, the last unused.
     pub weights: [f32; 4],
+    /// In a byte's values: where luma starts, how far it spans and how far
+    /// chroma spans, the last unused.
+    pub levels: [f32; 4],
+}
+
+/// What part of a byte's values luma and chroma take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Range {
+    /// From 16 to 235 for luma, 16 to 240 for chroma.
+    #[default]
+    Limited,
+    Full,
+}
+
+impl Range {
+    fn levels(self) -> [f32; 4] {
+        match self {
+            Self::Limited => [16.0, 219.0, 224.0, 0.0],
+            Self::Full => [0.0, 255.0, 255.0, 0.0],
+        }
+    }
 }
 
 /// The equations colors are turned into luma and chroma by. A stream names
@@ -66,6 +87,7 @@ impl Place {
                     .flat_map(|value| value.to_ne_bytes()),
             )
             .chain(self.weights.iter().flat_map(|value| value.to_ne_bytes()))
+            .chain(self.levels.iter().flat_map(|value| value.to_ne_bytes()))
             .collect()
     }
 
@@ -73,6 +95,13 @@ impl Place {
     #[must_use]
     pub fn by(mut self, matrix: Matrix) -> Self {
         self.weights = matrix.weights();
+        self
+    }
+
+    /// The same, its colors taking `range` of a byte's values.
+    #[must_use]
+    pub fn in_range(mut self, range: Range) -> Self {
+        self.levels = range.levels();
         self
     }
 
@@ -178,6 +207,7 @@ pub fn place(
         size: [picture.0, picture.1],
         padding: [0; 2],
         weights: Matrix::Bt709.weights(),
+        levels: Range::Limited.levels(),
     }
 }
 

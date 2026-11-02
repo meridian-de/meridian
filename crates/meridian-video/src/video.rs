@@ -15,7 +15,7 @@ use crate::{
     Encoded, Quality,
     gpu::{Called, Commands, Gpu, GpuError, Image, Readable},
     nal::{self, Codec, ParameterSets},
-    place::Matrix,
+    place::{Matrix, Range},
 };
 
 const NO_REFERENCE: u8 = 0xff;
@@ -326,6 +326,7 @@ pub struct Settings {
     /// Most pictures a second.
     pub pictures: u32,
     pub matrix: Matrix,
+    pub range: Range,
     pub rate: Rate,
     /// Pictures that can be kept to predict from at once, past the one being
     /// encoded. More than one lets a picture lost on the way be gone around.
@@ -346,6 +347,7 @@ pub struct VideoEncoder {
     gpu: Rc<Gpu>,
     pub codec: Codec,
     matrix: Matrix,
+    range: Range,
     session: vk::VideoSessionKHR,
     memory: Vec<vk::DeviceMemory>,
     parameters: vk::VideoSessionParametersKHR,
@@ -409,6 +411,7 @@ impl VideoEncoder {
             quality,
             pictures,
             matrix,
+            range,
             rate,
             kept,
         } = settings;
@@ -537,6 +540,7 @@ impl VideoEncoder {
         })?;
         let mut encoder = Self {
             matrix,
+            range,
             gpu: Rc::clone(gpu),
             codec,
             session,
@@ -691,6 +695,8 @@ impl VideoEncoder {
         vui.colour_primaries = 1;
         vui.transfer_characteristics = 1;
         vui.matrix_coeffs = self.matrix.h273();
+        vui.flags
+            .set_video_full_range_flag(u32::from(self.range == Range::Full));
 
         let (width, height) = self.coded;
         let mut sps: native::StdVideoH265SequenceParameterSet = zeroed();
@@ -750,6 +756,8 @@ impl VideoEncoder {
         vui.colour_primaries = 1;
         vui.transfer_characteristics = 1;
         vui.matrix_coefficients = self.matrix.h273();
+        vui.flags
+            .set_video_full_range_flag(u32::from(self.range == Range::Full));
 
         let (width, height) = self.coded;
         let mut sps: native::StdVideoH264SequenceParameterSet = zeroed();

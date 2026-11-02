@@ -306,6 +306,37 @@ pub struct Sps {
     pub long_term_used: Vec<bool>,
     pub temporal_mvp: bool,
     pub strong_intra: bool,
+    pub signal: Signal,
+}
+
+/// How a stream's samples stand for colors, as its parameters say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Signal {
+    /// Luma and chroma take every value of a sample, not only the middle.
+    pub full_range: bool,
+    /// Its number among H.273's matrix coefficients; 2 when unsaid.
+    pub matrix: u8,
+}
+
+impl Signal {
+    /// How much red and blue make up luma, by its matrix; BT.601's for one
+    /// unsaid or not known here, as streams are coded unless they say.
+    pub fn weights(self) -> (f32, f32) {
+        match self.matrix {
+            1 => (0.2126, 0.0722),
+            9 | 10 => (0.2627, 0.0593),
+            _ => (0.299, 0.114),
+        }
+    }
+}
+
+impl Default for Signal {
+    fn default() -> Self {
+        Self {
+            full_range: false,
+            matrix: 2,
+        }
+    }
 }
 
 impl Sps {
@@ -426,6 +457,11 @@ fn read_sps(bits: &mut Bits<'_>) -> Result<Option<Sps>, H265Error> {
     }
     let temporal_mvp = get!(bits.bit()) == 1;
     let strong_intra = get!(bits.bit()) == 1;
+    let signal = if bits.bit() == Some(1) {
+        video_signal(bits).unwrap_or_default()
+    } else {
+        Signal::default()
+    };
     Ok(Some(Sps {
         vps_id,
         id,
@@ -456,7 +492,32 @@ fn read_sps(bits: &mut Bits<'_>) -> Result<Option<Sps>, H265Error> {
         long_term_used,
         temporal_mvp,
         strong_intra,
+        signal,
     }))
+}
+
+fn video_signal(bits: &mut Bits<'_>) -> Option<Signal> {
+    if bits.bit()? == 1 {
+        const EXTENDED_SAR: u32 = 255;
+        if bits.read(8)? == EXTENDED_SAR {
+            bits.read(32)?;
+        }
+    }
+    if bits.bit()? == 1 {
+        bits.bit()?;
+    }
+    if bits.bit()? == 0 {
+        return Some(Signal::default());
+    }
+    bits.read(3)?;
+    let full_range = bits.bit()? == 1;
+    let matrix = if bits.bit()? == 1 {
+        bits.read(16)?;
+        bits.read(8)? as u8
+    } else {
+        2
+    };
+    Some(Signal { full_range, matrix })
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -916,6 +977,44 @@ pub fn is_slice(kind: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn signal_of(hex: &str) -> Signal {
+        let bytes: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap_or_default())
+            .collect();
+        parse_sps(&bytes).map(|sps| sps.signal).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_sequence_says_how_its_samples_stand_for_colours() {
+        // As streams are coded here, in limited range and in full.
+        let ours = "42010101400000030090000003000003007ba002e080391c233e5ae490a548";
+        assert_eq!(
+            signal_of(&format!("{ours}9a8080830040")),
+            Signal {
+                full_range: false,
+                matrix: 6
+            }
+        );
+        assert_eq!(
+            signal_of(&format!("{ours}9b8080830040")),
+            Signal {
+                full_range: true,
+                matrix: 6
+            }
+        );
+        // From another encoder, which says more before it.
+        assert_eq!(
+            signal_of(
+                "42010101600000030090000003000003001ea020810596566924caf016e040402080000003008000000c84"
+            ),
+            Signal {
+                full_range: true,
+                matrix: 1
+            }
+        );
+    }
 
     fn header(lsb: u32, idr: bool) -> SliceHeader {
         SliceHeader {

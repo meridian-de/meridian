@@ -1,5 +1,5 @@
-// A recorded picture turned from BGRX into the NV12 encoders take: in limited
-// range by the weights it is given, each invocation writing a 2x2 block of luma and the
+// A recorded picture turned from BGRX into the NV12 encoders take: in the
+// range and by the weights it is given, each invocation writing a 2x2 block of luma and the
 // chroma they share. Where the picture shows nothing of the source, as
 // around a window that has shrunk, it is black.
 
@@ -12,6 +12,9 @@ struct Place {
     size: vec2<u32>,
     // How much red, green and blue make up luma.
     weights: vec4<f32>,
+    // In a byte's values: where luma starts, how far it spans, and how far
+    // chroma spans.
+    levels: vec4<f32>,
 }
 
 var<immediate> place: Place;
@@ -45,7 +48,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             let pixel = corner + vec2<u32>(dx, dy);
             let colour = colour_at(pixel);
             let y = dot(colour, place.weights.rgb);
-            textureStore(luma, pixel, vec4<f32>((16.0 + 219.0 * y) / 255.0, 0.0, 0.0, 1.0));
+            textureStore(luma, pixel, vec4<f32>((place.levels.x + place.levels.y * y) / 255.0, 0.0, 0.0, 1.0));
             sum += colour;
         }
     }
@@ -53,5 +56,6 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let y = dot(colour, place.weights.rgb);
     let cb = (colour.b - y) / (2.0 * (1.0 - place.weights.b));
     let cr = (colour.r - y) / (2.0 * (1.0 - place.weights.r));
-    textureStore(chroma, id.xy, vec4<f32>((128.0 + 224.0 * cb) / 255.0, (128.0 + 224.0 * cr) / 255.0, 0.0, 1.0));
+    let codes = 128.0 + place.levels.z * vec2<f32>(cb, cr);
+    textureStore(chroma, id.xy, vec4<f32>(codes / 255.0, 0.0, 1.0));
 }

@@ -537,7 +537,7 @@ impl VideoDecoder {
             .map(|()| session)
         })?;
         let layout = Layout::of(&sps);
-        let (outputs, planes, converting) = make_outputs(gpu, layout, output)?;
+        let (outputs, planes, converting) = make_outputs(gpu, layout, output, sps.signal)?;
         let bitstream_size = largest.next_multiple_of(4096) + 4096;
         let mut decoder = Self {
             gpu: Rc::clone(gpu),
@@ -1169,7 +1169,12 @@ fn make_slots(
 
 type Outputs = (Vec<Exported>, Vec<Planes>, Option<(Exported, ToRgb)>);
 
-fn make_outputs(gpu: &Rc<Gpu>, layout: Layout, output: Output) -> Result<Outputs, GpuError> {
+fn make_outputs(
+    gpu: &Rc<Gpu>,
+    layout: Layout,
+    output: Output,
+    signal: h265::Signal,
+) -> Result<Outputs, GpuError> {
     let (width, height) = layout.shown;
     let rgb_stride = (width * 4).next_multiple_of(ROW_ALIGNMENT);
     let (size, usage) = match output {
@@ -1227,6 +1232,7 @@ fn make_outputs(gpu: &Rc<Gpu>, layout: Layout, output: Output) -> Result<Outputs
                 &targets,
                 layout.shown,
                 (layout.stride, layout.chroma_at, rgb_stride / 4),
+                signal,
             )?;
             Some((nv12, to_rgb))
         }

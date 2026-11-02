@@ -5,7 +5,10 @@ use std::{io::Cursor, rc::Rc};
 
 use ash::vk;
 
-use crate::gpu::{Called, Gpu, GpuError};
+use crate::{
+    gpu::{Called, Gpu, GpuError},
+    h265::Signal,
+};
 
 const SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/to_rgb.spv"));
 const GROUP_PIXELS: u32 = 8;
@@ -17,6 +20,26 @@ struct Push {
     stride: u32,
     chroma_at: u32,
     rgb_stride: u32,
+    padding: [u32; 3],
+    levels: [f32; 4],
+    coefficients: [f32; 4],
+}
+
+fn equations(signal: Signal) -> ([f32; 4], [f32; 4]) {
+    let levels = if signal.full_range {
+        [0.0, 1.0, 1.0, 0.0]
+    } else {
+        [16.0, 255.0 / 219.0, 255.0 / 224.0, 0.0]
+    };
+    let (red, blue) = signal.weights();
+    let green = 1.0 - red - blue;
+    let coefficients = [
+        2.0 * (1.0 - red),
+        2.0 * blue * (1.0 - blue) / green,
+        2.0 * red * (1.0 - red) / green,
+        2.0 * (1.0 - blue),
+    ];
+    (levels, coefficients)
 }
 
 pub struct ToRgb {
@@ -30,7 +53,8 @@ pub struct ToRgb {
 }
 
 impl ToRgb {
-    /// Turns what is in `nv12` into each of `outputs`, pictures `size` large.
+    /// Turns what is in `nv12` into each of `outputs`, pictures `size` large
+    /// whose samples stand for colors as `signal` says.
     ///
     /// # Errors
     /// When the GPU cannot make the pipeline.
@@ -44,6 +68,7 @@ impl ToRgb {
         outputs: &[vk::Buffer],
         size: (u32, u32),
         (stride, chroma_at, rgb_stride): (u32, u32, u32),
+        signal: Signal,
     ) -> Result<Self, GpuError> {
         let device = &gpu.device;
         let code = ash::util::read_spv(&mut Cursor::new(SHADER)).map_err(|_| {
@@ -142,11 +167,17 @@ impl ToRgb {
                 pipeline,
                 pool,
                 sets,
-                push: Push {
-                    size: [size.0, size.1],
-                    stride,
-                    chroma_at,
-                    rgb_stride,
+                push: {
+                    let (levels, coefficients) = equations(signal);
+                    Push {
+                        size: [size.0, size.1],
+                        stride,
+                        chroma_at,
+                        rgb_stride,
+                        padding: [0; 3],
+                        levels,
+                        coefficients,
+                    }
                 },
             })
         }

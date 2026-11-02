@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use meridian_video::{nal, video::Rate};
+use meridian_video::{nal, place::Range, video::Rate};
 use meridian_watchdog::Heart;
 use snow::HandshakeState;
 use wayland_client::protocol::wl_output::Transform;
@@ -884,6 +884,7 @@ impl Active {
             turn: self.turn,
             rate: Rate::Bits(LEAST_START),
             kept: 3,
+            range: Range::Limited,
         };
         let mut encoder = Encoder::new(device, self.source.images(), asked)?;
         if encoder.codec() != nal::Codec::H265 {

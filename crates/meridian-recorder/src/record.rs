@@ -20,7 +20,7 @@ use meridian_video::{
     convert::Converter,
     gpu::{Commands, Gpu, GpuError, Imported, Planes, Readable, Timeline},
     nal::Codec,
-    place::{self, Area, Matrix, Place},
+    place::{self, Area, Matrix, Place, Range},
     video::{self, VideoEncoder},
 };
 
@@ -523,6 +523,7 @@ impl Recording {
                 quality: self.options.quality,
                 pictures: self.options.rate,
                 matrix: Matrix::default(),
+                range: Range::Limited,
                 rate: video::Rate::Constant,
                 kept: 1,
             };

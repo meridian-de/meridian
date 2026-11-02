@@ -19,7 +19,7 @@ use meridian_video::{
     convert::Converter,
     gpu::{Commands, Gpu, GpuError, Imported, Planes, SyncFile, Timeline},
     nal,
-    place::{self, Matrix, Place},
+    place::{self, Matrix, Place, Range},
     video::{self, Rate, VideoEncoder},
 };
 use wayland_client::protocol::wl_output::Transform;
@@ -103,6 +103,8 @@ pub struct Asked {
     pub rate: Rate,
     /// Pictures kept to predict from.
     pub kept: usize,
+    /// Limited, as some display engines show nothing else on a plane.
+    pub range: Range,
 }
 
 impl Encoder {
@@ -132,13 +134,16 @@ impl Encoder {
                 quality: Quality::Standard,
                 pictures: asked.pictures,
                 matrix: MATRIX,
+                range: asked.range,
                 rate: asked.rate,
                 kept: asked.kept,
             },
         )?;
         tracing::info!("encoding {:?} on the GPU at {picture:?}", encoder.codec);
         Ok(Self {
-            place: place::place(from_panel, size, None, picture).by(MATRIX),
+            place: place::place(from_panel, size, None, picture)
+                .by(MATRIX)
+                .in_range(asked.range),
             converter: Converter::new(&gpu, encoder.coded)?,
             commands: Commands::new(&gpu, gpu.family)?,
             converted: Timeline::new(&gpu)?,
@@ -170,6 +175,7 @@ impl Encoder {
                 quality: Quality::Standard,
                 pictures,
                 matrix: MATRIX,
+                range: Range::Limited,
                 rate: Rate::Bits(LEAST_START_FOR_CHECK),
                 kept: 1,
             },
@@ -343,6 +349,7 @@ pub fn run(cli: &EncodeArgs) -> Result<(), RunError> {
                             turn: cli.turn,
                             rate: Rate::Constant,
                             kept: 1,
+                            range: Range::Limited,
                         },
                     )?);
                 }
