@@ -411,6 +411,19 @@ impl State {
 
     fn eis_input(&mut self, session: SessionId, device: &mut Device, request: EisRequest) {
         let time = InputTime::now();
+        // A client can send anything, and the pointer stays wherever one such
+        // number puts it.
+        let numbers = match &request {
+            EisRequest::PointerMotion(motion) => [motion.dx, motion.dy],
+            EisRequest::PointerMotionAbsolute(motion) => [motion.dx_absolute, motion.dy_absolute],
+            EisRequest::ScrollDelta(scroll) => [scroll.dx, scroll.dy],
+            EisRequest::TouchDown(down) => [down.x, down.y],
+            EisRequest::TouchMotion(motion) => [motion.x, motion.y],
+            _ => [0.0; 2],
+        };
+        if !numbers.iter().all(|number| number.is_finite()) {
+            return;
+        }
         if matches!(
             request,
             EisRequest::PointerMotion(_)

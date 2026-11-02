@@ -246,6 +246,23 @@ fn motion_buttons_keys_text_and_scrolling_arrive() {
 }
 
 #[test]
+fn a_motion_that_is_no_number_leaves_the_pointer_where_it_is() {
+    let probe = Probe::start();
+    let mut emulator = probe.emulator(Granted::Pointer, &[]);
+    let mark = probe.client.heard().mark();
+    let (x, y) = probe.at(50, 14);
+    assert!(emulator.move_to(x, y, None));
+    assert!(emulator.move_by(f32::NAN, 5.0));
+    assert!(emulator.move_by(f32::INFINITY, 0.0));
+    assert!(emulator.move_by(10.0, 5.0));
+    let pointed = pointing(&probe.heard_since(mark));
+    assert!(
+        pointed.contains(&Pointing::Motion(60.0, 19.0)),
+        "{pointed:?}"
+    );
+}
+
+#[test]
 fn a_window_target_is_a_region_the_size_of_its_surface() {
     let probe = Probe::start();
     let identifier = probe.identifier();
