@@ -1481,7 +1481,7 @@ impl State {
             .iter()
             .filter(|window| window.mapped && !(live && window.minimized))
             .partition(|window| {
-                self.shell.shows(window) && !self.shell.covered(window)
+                self.shell.shows(window) && !self.shell.covered(window) && self.on_lit(window)
                     || pictured && window.shown()
                     || self.captured(window.id)
             });
@@ -1492,6 +1492,16 @@ impl State {
             .map(|window| (window, self.home_of(window).or_else(|| first.cloned())))
             .collect();
         (told, hidden)
+    }
+
+    fn on_lit(&self, window: &Window) -> bool {
+        let frame = window.frame();
+        self.shell.unlit.is_empty()
+            || self
+                .shell
+                .outputs
+                .iter()
+                .any(|output| self.lit(output) && frame.overlaps(output_area(output)))
     }
 
     fn output_surfaces(&self, output: &Output) -> Vec<WlSurface> {

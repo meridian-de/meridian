@@ -48,6 +48,10 @@ impl State {
 
     pub(crate) fn wake_outputs(&mut self) {
         let unlit = std::mem::take(&mut self.shell.unlit);
+        let (kept, unlit): (Vec<_>, Vec<_>) = unlit
+            .into_iter()
+            .partition(|output| self.nobody_watches(output));
+        self.shell.unlit = kept;
         for output in &unlit {
             self.tell_power(output);
         }

@@ -175,6 +175,16 @@ impl State {
         })
     }
 
+    pub(crate) fn nobody_watches(&self, output: &Output) -> bool {
+        self.shell.stream_display.as_ref() == Some(output)
+            && !self.frame_takers.iter().any(|taker| {
+                taker
+                    .data::<Taker>()
+                    .and_then(|taker| taker.output.as_ref())
+                    == Some(output)
+            })
+    }
+
     pub(crate) fn stop_stream(&mut self) {
         let Some(output) = self.shell.stream_display.clone() else {
             return;

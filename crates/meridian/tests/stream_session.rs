@@ -366,3 +366,59 @@ fn stopping_a_stream_ends_its_frames_and_keeps_the_display() {
     );
     drop(again);
 }
+
+fn framed_in(client: &solid::Running, span: Duration) -> usize {
+    let mark = client.heard().mark();
+    std::thread::sleep(span);
+    client.heard().heard()[mark..]
+        .iter()
+        .filter(|heard| matches!(heard, Heard::Framed(_)))
+        .count()
+}
+
+fn take_with_window_drawing(session: &Session) -> Taker {
+    let taker = Taker::take_session(session.connect(), (1600, 900), 90_000, 180);
+    let told = taker.client.heard().wait_for("the images", |told| {
+        matches!(told, Told::Done | Told::Stopped)
+    });
+    assert_eq!(told, Told::Done, "no frames from the display made");
+    std::thread::sleep(Duration::from_millis(500));
+    taker
+}
+
+#[test]
+fn with_nobody_watching_a_window_draws_about_once_a_second() {
+    let session = Session::start();
+    let client = session.open(Solid::new("game", WINDOW).playing().with_input());
+    session.wait_count(1);
+    let taker = take_with_window_drawing(&session);
+    let shown = framed_in(&client, Duration::from_secs(1));
+    drop(taker);
+    std::thread::sleep(Duration::from_millis(500));
+    let dark = framed_in(&client, Duration::from_secs(3));
+    let again = take_with_window_drawing(&session);
+    let back = framed_in(&client, Duration::from_secs(1));
+    drop(again);
+    assert!(shown >= 30, "{shown} in a second watched");
+    assert!(
+        (1..=4).contains(&dark),
+        "{dark} in 3 s with nobody watching"
+    );
+    assert!(back > shown / 2, "{back} in a second, {shown} before");
+}
+
+#[test]
+fn a_key_at_the_pc_leaves_a_display_nobody_watches_dark() {
+    let session = Session::start();
+    let client = session.open(Solid::new("game", WINDOW).playing().with_input());
+    session.wait_count(1);
+    drop(take_with_window_drawing(&session));
+    std::thread::sleep(Duration::from_millis(500));
+    tap(&session, "a");
+    std::thread::sleep(Duration::from_millis(500));
+    let dark = framed_in(&client, Duration::from_secs(3));
+    assert!(
+        (1..=4).contains(&dark),
+        "{dark} in 3 s after a key at the PC"
+    );
+}
