@@ -25,6 +25,8 @@ and install it, how to use it, how its parts fit together, and how to extend it.
 - [The panel and the dock](panel-and-dock.md): their styles and the applets
   placed on them.
 - [Keyboard shortcuts](shortcuts.md): every shortcut the session starts with.
+- [Streaming](streaming.md): showing the session on another machine, pairing
+  it, and what happens on the PC meanwhile.
 - [Screenshots and recording](screenshots-and-recording.md): the screenshot
   tool, painting on a shot, recording the screen, and the colour picker.
 - [Displays](displays.md): arrangement, scale, refresh rates, night light and
