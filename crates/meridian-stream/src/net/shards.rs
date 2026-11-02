@@ -11,6 +11,9 @@ const SEALING: usize = 1 + 8 + super::secure::TAG;
 /// A picture's bytes in one shard: even, as the coding needs.
 pub const SHARD_BYTES: usize = (DATAGRAM - SEALING - ShardHeader::SIZE) & !1;
 const MOST_SHARDS: usize = 32_000;
+/// Pictures still coming at once: past this the oldest is hopeless anyway, and
+/// memory is not the PC's to fill.
+const MOST_COMING: usize = 64;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ShardError {
@@ -115,6 +118,9 @@ impl Assembler {
             return Ok(None);
         }
         self.got += 1;
+        if !self.coming.contains_key(&header.number) && self.coming.len() >= MOST_COMING {
+            self.coming.pop_first();
+        }
         let coming = self.coming.entry(header.number).or_insert_with(|| Coming {
             refers_to: header.refers_to,
             bytes: header.bytes as usize,
@@ -172,7 +178,7 @@ impl Assembler {
 
     /// Marks everything up to and including `number` as dealt with.
     pub fn done_with(&mut self, number: u32) {
-        self.give_up_before(number + 1);
+        self.give_up_before(number.saturating_add(1));
     }
 }
 
@@ -297,6 +303,22 @@ mod tests {
         let mut assembler = Assembler::default();
         let whole = deliver(&mut assembler, 0, 10, 0.1, |at| at == 0).unwrap();
         assert_eq!(whole.bytes, picture(10));
+    }
+
+    #[test]
+    fn only_so_many_pictures_are_kept_coming() {
+        let mut assembler = Assembler::default();
+        let shard = vec![0; SHARD_BYTES];
+        let now = Instant::now();
+        for number in 0..MOST_COMING as u32 * 2 {
+            let header = headers(number, None, SHARD_BYTES * 2, 0, 0, (2, 2))
+                .next()
+                .unwrap();
+            assert!(assembler.take(&header, &shard, now).unwrap().is_none());
+        }
+        assert_eq!(assembler.coming.len(), MOST_COMING);
+        assert!(!assembler.is_coming(0));
+        assert!(assembler.is_coming(MOST_COMING as u32 * 2 - 1));
     }
 
     #[test]

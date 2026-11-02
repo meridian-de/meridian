@@ -161,8 +161,8 @@ pub fn h265_size(sps: &[u8]) -> Option<(u32, u32)> {
     let (left, right) = (bits.golomb()?, bits.golomb()?);
     let (top, bottom) = (bits.golomb()?, bits.golomb()?);
     Some((
-        width.checked_sub((left + right) * sub_x)?,
-        height.checked_sub((top + bottom) * sub_y)?,
+        width.checked_sub(left.checked_add(right)?.checked_mul(sub_x)?)?,
+        height.checked_sub(top.checked_add(bottom)?.checked_mul(sub_y)?)?,
     ))
 }
 

@@ -5,6 +5,7 @@ use super::wire::Message;
 
 const PART: usize = 1200;
 const PIXEL: usize = 4;
+const MOST_SIDE: u16 = 1024;
 
 /// A picture of the pointer in 32-bit pixels.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,12 +99,21 @@ impl Gathering {
         last: bool,
         bytes: &[u8],
     ) -> Option<(u64, Look)> {
+        if width > MOST_SIDE || height > MOST_SIDE {
+            self.bytes.clear();
+            return None;
+        }
+        let expected = usize::from(width) * usize::from(height) * PIXEL;
+        // Packed, a picture comes to at most a run for each of its pixels.
+        if self.bytes.len() + bytes.len() > expected / PIXEL * (2 + PIXEL) {
+            self.bytes.clear();
+            return None;
+        }
         self.bytes.extend_from_slice(bytes);
         if !last {
             return None;
         }
         let packed = std::mem::take(&mut self.bytes);
-        let expected = usize::from(width) * usize::from(height) * PIXEL;
         let pixels = unpack(&packed, expected)?;
         Some((
             look,
@@ -120,6 +130,18 @@ impl Gathering {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_look_too_large_is_not_made_room_for() {
+        let mut gathering = Gathering::default();
+        let run = [0xff, 0xff, 1, 2, 3, 4];
+        assert_eq!(
+            gathering.take(1, (u16::MAX, u16::MAX), (0, 0), true, &run),
+            None
+        );
+        assert_eq!(gathering.take(1, (1, 1), (0, 0), false, &[0; 1200]), None);
+        assert!(gathering.bytes.is_empty());
+    }
 
     fn gather(messages: Vec<Message>) -> Option<(u64, Look)> {
         let mut gathering = Gathering::default();
