@@ -461,6 +461,13 @@ impl Speakers {
             return;
         }
         let missed = number - next;
+        if missed > 0 {
+            tracing::debug!(
+                missed,
+                recoverable = !before.is_empty(),
+                "sound was lost on the way"
+            );
+        }
         if missed == 1 && !before.is_empty() {
             self.play(before);
         } else {
@@ -496,6 +503,9 @@ fn run_speakers(
             *keys::NODE_LATENCY => latency.as_str(),
         },
     )?;
+    // This runs on the graph's real-time thread, where a late answer is a gap
+    // heard as a click: reuses a single preallocated buffer.
+    let mut samples = vec![0.0f32; PACKET * 8 * CHANNELS];
     let _listener = stream
         .add_local_listener()
         .process(move |stream, ()| {
@@ -503,17 +513,23 @@ fn run_speakers(
                 return;
             };
             let stride = STRIDE.cast_unsigned() as usize;
+            let frames_wanted = match buffer.requested() {
+                0 => PACKET,
+                requested => usize::try_from(requested).unwrap_or(PACKET),
+            };
             let data = &mut buffer.datas_mut()[0];
             let Some(bytes) = data.data() else {
                 return;
             };
-            let frames = (bytes.len() / stride).min(PACKET * 4);
-            let mut samples = vec![0.0f32; frames * CHANNELS];
+            // As much as this round of the graph wants: more would sit in the
+            // stream ahead of it, and run out what is kept for the network.
+            let frames = (bytes.len() / stride).min(frames_wanted).min(PACKET * 8);
+            let samples = &mut samples[..frames * CHANNELS];
             playout
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .pull(&mut samples);
-            for (bytes, sample) in bytes.chunks_exact_mut(size_of::<f32>()).zip(&samples) {
+                .pull(samples);
+            for (bytes, sample) in bytes.chunks_exact_mut(size_of::<f32>()).zip(samples.iter()) {
                 bytes.copy_from_slice(&sample.to_le_bytes());
             }
             let chunk = data.chunk_mut();
@@ -527,7 +543,7 @@ fn run_speakers(
     stream.connect(
         Direction::Output,
         None,
-        StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS,
+        StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS | StreamFlags::RT_PROCESS,
         &mut [format],
     )?;
     let quitting = main_loop.clone();

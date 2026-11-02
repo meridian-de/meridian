@@ -55,6 +55,11 @@ impl Playout {
         {
             self.wanted = (self.wanted + STEP).min(MOST);
             self.since_short = 0;
+            tracing::debug!(
+                starved,
+                wanted = self.wanted,
+                "the speakers ran out of sound"
+            );
         }
         self.samples.extend(samples);
         if self.frames() > self.wanted + TOO_FAR {
