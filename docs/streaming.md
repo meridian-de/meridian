@@ -43,8 +43,10 @@ Its monitors go dark and the session moves to a display made for the stream, the
 size of the client's. A locked session opens for a client that gave the password.
 Sound goes to the client and comes back to the PC's speakers afterwards. Meanwhile
 there is one volume, the client's: turning it up or down at either end does so on
-both, and each gets back the level it had once the stream ends. The panel on that
-display shows a stream going on, with a menu to stop it.
+both, and each gets back the level it had once the stream ends. Brightness goes the
+same way: the PC's brightness keys and slider set the client's screen, its own
+changes show on the PC, and it is put back afterwards. The panel on that display
+shows a stream going on, with a menu to stop it.
 
 A key at the PC lights its monitors with the lock screen, while the stream goes on
 untouched. Unlocking there ends the stream and puts every window back where it was;

@@ -848,8 +848,29 @@ const AUDIO_XML: &str = r#"<node><interface name="org.meridian.Audio">
   <property name="DefaultOutput" type="s" access="read"/>
 </interface></node>"#;
 
-fn sound_daemon(machine: &Machine, volume: f64) -> Service {
+const BRIGHTNESS_PATH: &str = "/org/meridian/Brightness";
+const BRIGHTNESS_XML: &str = r#"<node><interface name="org.meridian.Brightness">
+  <method name="SetBrightness"><arg type="d" direction="in"/></method>
+  <property name="Available" type="b" access="read"/>
+  <property name="Brightness" type="d" access="read"/>
+</interface></node>"#;
+
+fn levels_daemon(machine: &Machine, volume: f64, brightness: f64) -> Service {
     Service::builder("org.meridian.Daemon")
+        .object_with_properties(
+            BRIGHTNESS_PATH,
+            BRIGHTNESS_XML,
+            &[
+                ("Available", true.to_variant()),
+                ("Brightness", brightness.to_variant()),
+            ],
+            |call, properties| {
+                if call.method == "SetBrightness" {
+                    properties.set("Brightness", call.parameters.child_value(0));
+                }
+                Ok(None)
+            },
+        )
         .object_with_properties(
             AUDIO_PATH,
             AUDIO_XML,
@@ -897,11 +918,15 @@ fn wait_for_sink_volume(pc: &Machine, wanted: f64) {
 }
 
 fn wait_for_volume_set(daemon: &Service, wanted: f64) {
+    wait_for_set(daemon, "SetVolume", wanted);
+}
+
+fn wait_for_set(daemon: &Service, method: &str, wanted: f64) {
     let started = Instant::now();
     let mut set = Vec::new();
     while started.elapsed() < Duration::from_secs(10) {
         set = daemon
-            .calls_to("SetVolume")
+            .calls_to(method)
             .iter()
             .filter_map(|call| call.parameters.child_value(0).get::<f64>())
             .collect();
@@ -910,7 +935,7 @@ fn wait_for_volume_set(daemon: &Service, wanted: f64) {
         }
         thread::sleep(Duration::from_millis(20));
     }
-    panic!("the volume set was {set:?}, not ending at {wanted}");
+    panic!("{method} set {set:?}, not ending at {wanted}");
 }
 
 #[test]
@@ -920,7 +945,7 @@ fn the_pc_and_the_client_play_at_the_clients_volume() {
     }
     let pc = Machine::start_with_speakers("pc");
     let client = Machine::start_with_speakers("client");
-    let daemon = sound_daemon(&client, 0.4);
+    let daemon = levels_daemon(&client, 0.4, 0.5);
     pair(&pc, &client, free_port());
     let window = Window::open(pc.session.compositor(), "stream");
     window.paint(0x0000ff);
@@ -966,6 +991,92 @@ fn the_pc_and_the_client_play_at_the_clients_volume() {
     drop(connecting.0.stdin.take());
     assert!(connecting.0.wait().unwrap().success());
     wait_for_volume_set(&daemon, 0.4);
+}
+
+const STREAM_DISPLAY: &str = "org.meridian.StreamDisplay";
+const STREAM_DISPLAY_PATH: &str = "/org/meridian/StreamDisplay";
+
+fn wait_for_stream_display(pc: &Machine, wanted: f64) -> String {
+    let bus = pc.session.session_bus().connect();
+    let started = Instant::now();
+    let mut said = None;
+    while started.elapsed() < Duration::from_secs(10) {
+        said = bus
+            .call_sync(
+                Some(STREAM_DISPLAY),
+                STREAM_DISPLAY_PATH,
+                "org.freedesktop.DBus.Properties",
+                "GetAll",
+                Some(&(STREAM_DISPLAY,).to_variant()),
+                None,
+                gio::DBusCallFlags::NONE,
+                1000,
+                gio::Cancellable::NONE,
+            )
+            .ok()
+            .map(|all| glib::VariantDict::new(Some(&all.child_value(0))))
+            .and_then(|all| {
+                Some((
+                    all.lookup::<String>("Display").ok()??,
+                    all.lookup::<f64>("Brightness").ok()??,
+                ))
+            });
+        if let Some((display, level)) = &said
+            && (level - wanted).abs() < 0.01
+        {
+            return display.clone();
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    panic!("the PC's bus had the stream display as {said:?}, not at {wanted}");
+}
+
+#[test]
+fn the_pcs_brightness_controls_light_the_clients_screen() {
+    let Some((pc, client, port, _window)) =
+        can_check_passwords().then(|| paired_with_window(0x00_00ff))
+    else {
+        return;
+    };
+    let daemon = levels_daemon(&client, 0.4, 0.5);
+    let _serving = serve(&pc, port, &[]);
+    let mut connecting = connect_with_input(&client, port);
+    writeln!(connecting.0.stdin.as_mut().unwrap(), "{RIGHT}").unwrap();
+    wait_for_colour(&pc, &client, [0, 0, 255]);
+    assert_eq!(wait_for_stream_display(&pc, 0.5), "HEADLESS-1");
+
+    let bus = pc.session.session_bus().connect();
+    bus.call_sync(
+        Some(STREAM_DISPLAY),
+        STREAM_DISPLAY_PATH,
+        STREAM_DISPLAY,
+        "SetBrightness",
+        Some(&(0.8,).to_variant()),
+        None,
+        gio::DBusCallFlags::NONE,
+        1000,
+        gio::Cancellable::NONE,
+    )
+    .unwrap();
+    wait_for_set(&daemon, "SetBrightness", 0.8);
+
+    // The client's own keys.
+    daemon
+        .properties(BRIGHTNESS_PATH)
+        .set("Brightness", 0.3.to_variant());
+    wait_for_stream_display(&pc, 0.3);
+
+    drop(connecting.0.stdin.take());
+    assert!(connecting.0.wait().unwrap().success());
+    wait_for_set(&daemon, "SetBrightness", 0.5);
+    let started = Instant::now();
+    while pc.session.session_bus().has_owner(&bus, STREAM_DISPLAY) {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the stream display stayed on the PC's bus"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 fn wait_for_output(machine: &Machine, name: &str) -> meridian::control::OutputInfo {

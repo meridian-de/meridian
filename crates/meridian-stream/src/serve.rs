@@ -9,7 +9,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        mpsc::{self, Receiver},
+        mpsc::{self, Receiver, Sender},
     },
     thread,
     time::{Duration, Instant},
@@ -25,6 +25,7 @@ use crate::{
     ServeArgs,
     arrivals::{Arrival, Arrivals, Live},
     at_pc,
+    display_brightness::DisplayBrightness,
     encode::{Asked, EncodeError, Encoder, RunError},
     frames::{self, FrameSource, FramesError},
     net::{
@@ -135,6 +136,9 @@ struct Active {
     _looks: Option<Watch>,
     sink: Option<Sink>,
     levels: Receiver<Level>,
+    brightness: Option<DisplayBrightness>,
+    brightness_set: Sender<f32>,
+    brightnesses: Receiver<f32>,
     _awake: Option<OwnedFd>,
     looks_told: HashSet<u64>,
     look: Option<u64>,
@@ -356,6 +360,29 @@ impl Server<'_> {
                         sink.set_level(level);
                     }
                 }
+                Some(Message::Brightness(level)) => match &active.brightness {
+                    Some(brightness) => brightness.tell(level),
+                    None => {
+                        active.brightness = self
+                            .arrivals
+                            .wake()
+                            .try_clone()
+                            .and_then(|wake| {
+                                DisplayBrightness::start(
+                                    active.source.display().to_owned(),
+                                    level,
+                                    active.brightness_set.clone(),
+                                    wake,
+                                )
+                            })
+                            .inspect_err(|error| {
+                                tracing::warn!(
+                                    "the PC cannot set the client's brightness: {error}"
+                                );
+                            })
+                            .ok();
+                    }
+                },
                 _ => {}
             },
             Some(&wire::STEER) => {
@@ -542,6 +569,7 @@ impl Server<'_> {
         )
         .inspect_err(|error| tracing::warn!("the PC's sound stays on the PC: {error}"))
         .ok();
+        let (brightness_set, brightnesses) = mpsc::channel();
         let awake = at_pc::keep_awake()
             .inspect_err(|error| tracing::warn!("the PC may sleep under the stream: {error}"))
             .ok();
@@ -565,6 +593,9 @@ impl Server<'_> {
             _looks: looks,
             sink,
             levels,
+            brightness: None,
+            brightness_set,
+            brightnesses,
             _awake: awake,
             looks_told: HashSet::new(),
             look: None,
@@ -644,7 +675,7 @@ impl Server<'_> {
             return Ok(());
         }
         active.tell_pointer();
-        active.tell_volume();
+        active.tell_levels();
         let mut frames = active.source.take_frames();
         let newest = frames.pop();
         for older in frames {
@@ -811,9 +842,12 @@ impl Active {
         Ok(())
     }
 
-    fn tell_volume(&mut self) {
+    fn tell_levels(&mut self) {
         for level in self.levels.try_iter() {
             self.control.send(&Message::Volume(level));
+        }
+        for level in self.brightnesses.try_iter() {
+            self.control.send(&Message::Brightness(level));
         }
     }
 

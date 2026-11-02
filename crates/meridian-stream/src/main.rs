@@ -5,10 +5,12 @@ mod arrivals;
 mod at_pc;
 mod connect;
 mod decode;
+mod display_brightness;
 mod emulate;
 mod encode;
 mod frames;
 mod hands;
+mod levels;
 mod net;
 mod pads;
 mod panel;
@@ -18,7 +20,6 @@ mod play;
 mod pointer_look;
 mod serve;
 mod sound;
-mod volume;
 mod window;
 
 use std::{

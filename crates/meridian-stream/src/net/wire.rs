@@ -224,6 +224,9 @@ pub enum Message {
     PadGone(u8),
     /// Either way: how loud the client plays the PC's sound, set at this end.
     Volume(Level),
+    /// Either way: how bright the client's screen is, from 0 to 1, set at this
+    /// end.
+    Brightness(f32),
 }
 
 /// A volume on the scale volume controls show, the cube root of a linear one.
@@ -395,6 +398,7 @@ impl std::fmt::Debug for Message {
             Self::PadAdded(pad) => write!(f, "PadAdded {} {}", pad.pad, pad.name),
             Self::PadGone(pad) => write!(f, "PadGone {pad}"),
             Self::Volume(level) => write!(f, "Volume {level:?}"),
+            Self::Brightness(level) => write!(f, "Brightness {level}"),
         }
     }
 }
@@ -489,6 +493,10 @@ impl Message {
                 out.extend_from_slice(&level.volume.to_bits().to_le_bytes());
                 out.push(u8::from(level.muted));
             }
+            Self::Brightness(level) => {
+                out.push(13);
+                out.extend_from_slice(&level.to_bits().to_le_bytes());
+            }
         }
         out
     }
@@ -534,6 +542,9 @@ impl Message {
                     .filter(|volume| (0.0..=MOST_VOLUME).contains(volume))?,
                 muted: reader.u8()? != 0,
             }),
+            13 => Self::Brightness(
+                Some(f32::from_bits(reader.u32()?)).filter(|level| (0.0..=1.0).contains(level))?,
+            ),
             _ => return None,
         })
     }
@@ -569,6 +580,14 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_brightness_past_either_end_is_not_read() {
+        for level in [f32::NAN, -0.1, 1.5] {
+            let bytes = Message::Brightness(level).to_bytes();
+            assert_eq!(Message::read(&bytes), None, "{level}");
+        }
+    }
 
     #[test]
     fn a_volume_no_control_has_is_not_read() {
@@ -680,6 +699,7 @@ mod tests {
                 volume: 0.25,
                 muted: true,
             }),
+            Message::Brightness(0.5),
         ] {
             assert_eq!(Message::read(&message.to_bytes()), Some(message));
         }

@@ -28,6 +28,7 @@ use crate::{
     ConnectArgs,
     decode::{DecodeError, Decoder},
     hands::{self, FromPc, Link, Told},
+    levels::{self, Setter},
     net::{
         self,
         control::Control,
@@ -44,7 +45,6 @@ use crate::{
     play::{self, PlayError},
     serve::clock_us,
     sound::Speakers,
-    volume::{self, Setter},
     window::{Presented, Window, WindowError},
 };
 
@@ -393,7 +393,7 @@ struct Listening {
     told: Told,
     pads: Receiver<Message>,
     rumbles: Option<RumbleTold>,
-    volume: Option<Setter>,
+    levels: Option<Setter>,
     said: Receiver<Message>,
     speakers: Option<Speakers>,
     gathering: Gathering,
@@ -663,8 +663,13 @@ impl Listening {
             Message::HideShape => self.told.tell(FromPc::Hide),
             Message::PointerHeld(held) => self.told.tell(FromPc::Held(held)),
             Message::Volume(level) => {
-                if let Some(volume) = &self.volume {
-                    volume.set(level);
+                if let Some(levels) = &self.levels {
+                    levels.set_volume(level);
+                }
+            }
+            Message::Brightness(level) => {
+                if let Some(levels) = &self.levels {
+                    levels.set_brightness(level);
                 }
             }
             _ => {}
@@ -746,7 +751,7 @@ fn start_listening(
     control: Control,
     pads: Receiver<Message>,
     rumbles: Option<RumbleTold>,
-    volume: Option<Setter>,
+    levels: Option<Setter>,
     said: Receiver<Message>,
     wake: OwnedFd,
 ) -> Receiver<FromNetwork> {
@@ -759,7 +764,7 @@ fn start_listening(
         told,
         pads,
         rumbles,
-        volume,
+        levels,
         said,
         speakers,
         gathering: Gathering::default(),
@@ -857,9 +862,9 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
         Arc::clone(&taken),
     )?;
     let (asks, said) = mpsc::channel();
-    // Dropped as this returns, which puts the volume here back as it was.
-    let volume = volume::Following::start(asks.clone())
-        .inspect_err(|error| tracing::warn!("the volume here does not follow the PC's: {error}"))
+    // Dropped as this returns, which puts the levels here back as they were.
+    let levels = levels::Following::start(asks.clone())
+        .inspect_err(|error| tracing::warn!("the levels here do not follow the PC's: {error}"))
         .ok();
     let (pads_said, pads_heard) = mpsc::channel();
     let rumbles = pads::follow(link.clone(), taken, pads_said)
@@ -873,7 +878,7 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
         control,
         pads_heard,
         rumbles,
-        volume.as_ref().map(volume::Following::setter),
+        levels.as_ref().map(levels::Following::setter),
         said,
         wake.try_clone()?,
     );
