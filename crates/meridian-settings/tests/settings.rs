@@ -3675,6 +3675,7 @@ mod date_time {
     const ADD_CLOCK: (i32, i32) = (859, 280);
     const HOUR_UP: (i32, i32) = (455, 575);
     const SET: (i32, i32) = (479, 632);
+    const WEEK: i32 = 36;
 
     fn with_timedated(ntp: bool) -> (Settings, Service) {
         let mut services = Vec::new();
@@ -3757,10 +3758,16 @@ mod date_time {
     #[test]
     fn the_time_set_by_hand_an_hour_on() {
         let (settings, timedated) = with_timedated(false);
-        let hour = glib::DateTime::now_local().unwrap().hour();
+        let now = glib::DateTime::now_local().unwrap();
+        let hour = now.hour();
+        let first = now.add_days(1 - now.day_of_month()).unwrap();
+        let days = first.add_months(1).unwrap().difference(&first).as_days();
+        let weeks = i64::from(first.day_of_week() - 1).saturating_add(days + 6) / 7;
+        // The dialog stays centered, so each week more moves what is below by half.
+        let lower = (i32::try_from(weeks).unwrap() - 5) * WEEK / 2;
         settings.click_to_open(NOW.0, NOW.1);
-        settings.click(HOUR_UP.0, HOUR_UP.1);
-        settings.click(SET.0, SET.1);
+        settings.click(HOUR_UP.0, HOUR_UP.1 + lower);
+        settings.click(SET.0, SET.1 + lower);
         let (usec, relative, _): (i64, bool, bool) =
             wait_call(&timedated, "SetTime").get().unwrap();
         assert!(!relative);
