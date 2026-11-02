@@ -4,13 +4,17 @@
 
 use std::{
     cell::RefCell,
+    collections::VecDeque,
     fs,
     io::Cursor,
     net::{SocketAddr, UdpSocket},
     path::PathBuf,
     rc::Rc,
-    sync::{Arc, Mutex, PoisonError},
-    thread,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::{self, Thread},
 };
 
 use pipewire::{
@@ -42,6 +46,10 @@ use crate::{
 
 /// 5 ms, the shortest Opus has that sounds as it should at this rate.
 const PACKET: usize = 240;
+const GRAPH_CYCLE: usize = 256;
+/// Samples kept for an encoder running late; sound older than a quarter of a
+/// second is of no use to anyone listening.
+const MOST_HELD: usize = RATE * CHANNELS / 4;
 const BITRATE: i32 = 160_000;
 const SINK: &str = "meridian-stream";
 const CONFIGURED_SINK: &str = "default.configured.audio.sink";
@@ -155,6 +163,13 @@ impl Sink {
     }
 }
 
+/// What the graph's thread leaves for the encoder, so that the graph never waits
+/// on the encoder or on a socket full of pictures.
+struct Heard {
+    samples: Mutex<VecDeque<f32>>,
+    over: AtomicBool,
+}
+
 struct Encoding {
     listener: Listener,
     encoder: opus::Encoder,
@@ -165,8 +180,21 @@ struct Encoding {
 }
 
 impl Encoding {
-    fn heard(&mut self, samples: impl Iterator<Item = f32>) {
-        self.waiting.extend(samples);
+    fn run(mut self, heard: &Heard) {
+        while !heard.over.load(Ordering::Relaxed) {
+            thread::park();
+            self.waiting.extend(
+                heard
+                    .samples
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .drain(..),
+            );
+            self.send_whole_packets();
+        }
+    }
+
+    fn send_whole_packets(&mut self) {
         let whole = PACKET * CHANNELS;
         let mut used = 0;
         while self.waiting.len() - used >= whole {
@@ -288,15 +316,25 @@ fn run_sink(
         opus::Application::LowDelay,
     )?;
     encoder.set_bitrate(opus::Bitrate::Bits(BITRATE))?;
-    let encoding = Rc::new(RefCell::new(Encoding {
+    let heard = Arc::new(Heard {
+        samples: Mutex::new(VecDeque::with_capacity(MOST_HELD)),
+        over: AtomicBool::new(false),
+    });
+    let encoding = Encoding {
         listener: listener.clone(),
         encoder,
         waiting: Vec::new(),
         number: 0,
         last: Vec::new(),
         scratch: Vec::new(),
-    }));
-    let (stream, _listener) = sink_stream(&core, &encoding)?;
+    };
+    let encoder = {
+        let heard = Arc::clone(&heard);
+        thread::Builder::new()
+            .name("sound encoder".to_owned())
+            .spawn(move || encoding.run(&heard))?
+    };
+    let (stream, _listener) = sink_stream(&core, Arc::clone(&heard), encoder.thread().clone())?;
     round_trip(&main_loop, &core)?;
     defaults.borrow_mut().take();
 
@@ -306,6 +344,9 @@ fn run_sink(
 
     defaults.borrow().give_back();
     drop(stream);
+    heard.over.store(true, Ordering::Relaxed);
+    encoder.thread().unpark();
+    let _ = encoder.join();
     round_trip(&main_loop, &core)?;
     Ok(())
 }
@@ -354,9 +395,10 @@ fn round_trip(main_loop: &MainLoopRc, core: &CoreRc) -> Result<(), pipewire::Err
 
 fn sink_stream(
     core: &CoreRc,
-    encoding: &Rc<RefCell<Encoding>>,
+    heard: Arc<Heard>,
+    encoder: Thread,
 ) -> Result<(StreamRc, StreamListener<()>), pipewire::Error> {
-    let latency = format!("{PACKET}/{RATE}");
+    let latency = format!("{GRAPH_CYCLE}/{RATE}");
     let stream = StreamRc::new(
         core.clone(),
         SINK,
@@ -371,7 +413,6 @@ fn sink_stream(
             "node.want-driver" => "true",
         },
     )?;
-    let encoding = Rc::clone(encoding);
     let listener = stream
         .add_local_listener()
         .process(move |stream, ()| {
@@ -386,7 +427,15 @@ fn sink_stream(
             let samples = bytes[..size.min(bytes.len())]
                 .chunks_exact(size_of::<f32>())
                 .map(|sample| f32::from_le_bytes(sample.try_into().unwrap_or_default()));
-            encoding.borrow_mut().heard(samples);
+            let mut held = heard.samples.lock().unwrap_or_else(PoisonError::into_inner);
+            for sample in samples {
+                if held.len() == MOST_HELD {
+                    held.pop_front();
+                }
+                held.push_back(sample);
+            }
+            drop(held);
+            encoder.unpark();
         })
         .register()?;
     let format = format();
@@ -394,7 +443,7 @@ fn sink_stream(
     stream.connect(
         Direction::Input,
         None,
-        StreamFlags::MAP_BUFFERS,
+        StreamFlags::MAP_BUFFERS | StreamFlags::RT_PROCESS,
         &mut [format],
     )?;
     Ok((stream, listener))
@@ -489,7 +538,7 @@ fn run_speakers(
     let main_loop = MainLoopRc::new(None)?;
     let context = ContextRc::new(&main_loop, None)?;
     let core = context.connect_rc(None)?;
-    let latency = format!("{PACKET}/{RATE}");
+    let latency = format!("{GRAPH_CYCLE}/{RATE}");
     let stream = StreamRc::new(
         core.clone(),
         "meridian-stream",
