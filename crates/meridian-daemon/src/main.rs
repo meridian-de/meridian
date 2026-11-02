@@ -11,6 +11,7 @@ mod levels;
 mod mixer;
 mod picture;
 mod sounds;
+mod streamed;
 
 use std::{cell::RefCell, rc::Rc};
 

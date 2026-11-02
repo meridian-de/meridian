@@ -453,3 +453,54 @@ fn a_display_left_alone_is_not_offered() {
     daemon.gsettings("brightness-off", "[]");
     wait_until("the built-in display back", || displays() == Some(1));
 }
+
+const STREAMED: &str = "/org/meridian/StreamDisplay";
+const STREAMED_XML: &str = r#"<node><interface name="org.meridian.StreamDisplay">
+  <method name="SetBrightness"><arg type="d" direction="in"/></method>
+  <property name="Display" type="s" access="read"/>
+  <property name="Brightness" type="d" access="read"/>
+</interface></node>"#;
+
+#[test]
+fn a_display_a_stream_shows_is_the_only_one_and_lit_by_the_device_streaming() {
+    let daemon = Daemon::start();
+    let streamed = Service::builder("org.meridian.StreamDisplay")
+        .object_with_properties(
+            STREAMED,
+            STREAMED_XML,
+            &[
+                ("Display", "STREAM-1".to_variant()),
+                ("Brightness", 0.3.to_variant()),
+            ],
+            |call, properties| {
+                if call.method == "SetBrightness" {
+                    properties.set("Brightness", call.parameters.child_value(0));
+                }
+                Ok(None)
+            },
+        )
+        .start(&daemon.address);
+    let only = |name: &str, level: f64| {
+        let displays = daemon.displays();
+        displays.len() == 1 && displays[0].0 == name && close(displays[0].1, level)
+    };
+    wait_until("the streamed display alone", || only("STREAM-1", 0.3));
+
+    daemon.set_main(0.6);
+    wait_until("the device streaming set", || {
+        streamed
+            .calls_to("SetBrightness")
+            .last()
+            .and_then(|call| call.parameters.child_value(0).get::<f64>())
+            .is_some_and(|level| close(level, 0.6))
+    });
+    // The device's own keys.
+    streamed
+        .properties(STREAMED)
+        .set("Brightness", 0.2.to_variant());
+    wait_until("the device's level told", || only("STREAM-1", 0.2));
+    assert!(close(daemon.property("Brightness").get().unwrap(), 0.2));
+
+    drop(streamed);
+    wait_until("the built-in display back", || only("eDP-1", 0.4));
+}

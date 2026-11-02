@@ -51,7 +51,9 @@ drawing.
 The brightness keys and the Control Center's sliders set the brightness of the
 display under the pointer. Built-in panels are set through their backlight.
 Displays plugged in by cable are set over DDC/CI, which needs the `i2c-dev`
-module and the udev rule `just install` puts in place.
+module and the udev rule `just install` puts in place. While the session is
+streamed to another device, the display made for the stream is the only one,
+and its brightness is that device's screen's.
 
 Settings > Displays also has:
 

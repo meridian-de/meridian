@@ -3,8 +3,11 @@
 //! built-in display's backlight is read from sysfs and set through logind,
 //! which lets the session's user set it; displays plugged in by cable are
 //! set over DDC/CI, when `org.meridian.displays` allows; one in HDR with
-//! neither is dimmed in the picture by the compositor. What changes, here or
-//! by the firmware's own keys, is announced by `PropertiesChanged`.
+//! neither is dimmed in the picture by the compositor. While a stream shows
+//! the session on a device of its own, the display made for it is the only
+//! one, as the others are dark, and its brightness is the device's screen's.
+//! What changes, here or by the firmware's own keys, is announced by
+//! `PropertiesChanged`.
 //!
 //! A display plugged in by cable tells nobody when its brightness moves, and
 //! many keep one for HDR and another for SDR. So it is asked again before a
@@ -33,6 +36,7 @@ use crate::{
     ddc::{self, Found},
     external::External,
     picture::Picture,
+    streamed::Streamed,
 };
 
 const PATH: &str = "/org/meridian/Brightness";
@@ -261,6 +265,7 @@ struct Shared {
     picture: RefCell<Option<Rc<Picture>>>,
     in_hdr: RefCell<Option<Vec<String>>>,
     switched: RefCell<HashMap<String, Switched>>,
+    streamed: RefCell<Option<Rc<Streamed>>>,
 }
 
 impl Brightness {
@@ -291,6 +296,7 @@ impl Brightness {
             picture: RefCell::default(),
             in_hdr: RefCell::default(),
             switched: RefCell::default(),
+            streamed: RefCell::default(),
         });
         let interface = bus::interface(INTROSPECTION, INTERFACE)?;
         let called = Rc::downgrade(&shared);
@@ -345,6 +351,14 @@ impl Brightness {
             })
             .build()?;
         shared.registration.set(Some(registration));
+        let streaming = Rc::downgrade(&shared);
+        shared
+            .streamed
+            .replace(Some(Streamed::follow(connection, move || {
+                if let Some(shared) = streaming.upgrade() {
+                    shared.announce();
+                }
+            })));
         shared.watch.set(watch(&shared));
         shared.follow_settings();
         Ok(Self { shared })
@@ -418,6 +432,14 @@ impl Shared {
     }
 
     fn displays(&self) -> Vec<(String, f64, bool)> {
+        let streamed = self
+            .streamed
+            .borrow()
+            .as_ref()
+            .and_then(|streamed| streamed.shown());
+        if let Some((name, level)) = streamed {
+            return vec![(name, level, false)];
+        }
         let mut displays: Vec<(String, f64, bool)> = self
             .backlight()
             .map(|backlight| {
@@ -622,8 +644,15 @@ impl Shared {
         let built_in = self
             .backlight()
             .map(|backlight| backlight.connector.as_str());
+        let streamed = self.streamed.borrow().clone();
         let mut told_later = false;
         for name in chosen {
+            if streamed
+                .as_ref()
+                .is_some_and(|streamed| streamed.set(name, level))
+            {
+                continue;
+            }
             if let Some(external) = externals.iter().find(|external| external.connector == name) {
                 self.switched.borrow_mut().remove(name);
                 external.set(level);
