@@ -912,11 +912,19 @@ impl Active {
         let now = Instant::now();
         self.good = report.good.max(self.good);
         if self.recovery.report(report) {
+            let before = self.rate.bits();
             self.rate.lost_a_picture(now);
+            if self.rate.bits() != before {
+                self.rate_changed();
+            }
         }
-        if self.rate.report(report, now)
-            && let Some(encoder) = &mut self.encoder
-        {
+        if self.rate.report(report, now) {
+            self.rate_changed();
+        }
+    }
+
+    fn rate_changed(&mut self) {
+        if let Some(encoder) = &mut self.encoder {
             encoder.set_rate(self.rate.bits());
         }
     }
