@@ -61,6 +61,9 @@ const LOOK_EVERY: Duration = Duration::from_millis(2);
 /// this long after the next one started will not be finished.
 const NEXT_PICTURE_STARTED_FOR: Duration = Duration::from_millis(4);
 const NOTHING_MORE_FOR: Duration = Duration::from_millis(30);
+/// How far ahead of the one awaited a picture can be: seconds of a display's
+/// fastest rate, more than a stream goes without being heard.
+const MOST_AHEAD: u32 = 4096;
 const INPUT_AGAIN_EVERY: Duration = Duration::from_millis(20);
 const GOOD_REMEMBERED: usize = 512;
 
@@ -438,6 +441,10 @@ impl Listening {
         let Some((header, bytes)) = ShardHeader::read(plain) else {
             return Ok(());
         };
+        // Every picture passed over is given up on and answered in its turn.
+        if header.number > self.expected.saturating_add(MOST_AHEAD) {
+            return Ok(());
+        }
         self.last_sent_us = header.sent_us;
         self.last_came_us = clock_us();
         if self

@@ -223,6 +223,9 @@ pub enum Message {
     PadGone(u8),
 }
 
+/// As much of a gamepad's name as a device made on the PC can have, in bytes.
+pub const MOST_PAD_NAME: usize = 78;
+
 /// A gamepad, as the kernel tells of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PadDescription {
@@ -245,10 +248,17 @@ pub struct PadAxis {
     pub resolution: i32,
 }
 
+fn readable(said: &[u8]) -> String {
+    String::from_utf8_lossy(said)
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect()
+}
+
 impl PadDescription {
     fn write(&self, out: &mut Vec<u8>) {
         out.push(self.pad);
-        let name = &self.name.as_bytes()[..self.name.len().min(80)];
+        let name = &self.name.as_bytes()[..self.name.len().min(MOST_PAD_NAME)];
         out.push(name.len() as u8);
         out.extend_from_slice(name);
         for id in [self.ids.0, self.ids.1, self.ids.2, self.ids.3] {
@@ -282,7 +292,7 @@ impl PadDescription {
         }
         let (name, rest) = reader.0.split_at(name_length);
         reader.0 = rest;
-        let name = String::from_utf8_lossy(name).into_owned();
+        let name = readable(name);
         let ids = (reader.u16()?, reader.u16()?, reader.u16()?, reader.u16()?);
         let keys = (0..reader.u16()?)
             .map(|_| reader.u16())
@@ -456,7 +466,7 @@ impl Message {
                 height: reader.u32()?,
                 rate: reader.u32()?,
             },
-            5 => Self::Bye(String::from_utf8_lossy(reader.0).into_owned()),
+            5 => Self::Bye(readable(reader.0)),
             6 => Self::Shape {
                 look: reader.u64()?,
                 width: reader.u16()?,

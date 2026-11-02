@@ -30,7 +30,7 @@ use crate::{
     hands::Link,
     net::{
         input::Input,
-        wire::{Message, PadAxis, PadDescription},
+        wire::{MOST_PAD_NAME, Message, PadAxis, PadDescription},
     },
 };
 
@@ -38,6 +38,7 @@ const INPUT_DIRECTORY: &str = "/dev/input";
 const SYNCHRONIZE: u16 = EventType::SYNCHRONIZATION.0;
 const KEY: u16 = EventType::KEY.0;
 const AXIS: u16 = EventType::ABSOLUTE.0;
+const MOST_WAITING: usize = 256;
 
 fn is_a_pad(keys: &[u16], axes: &[u16]) -> bool {
     let has_key = |code: KeyCode| keys.contains(&code.0);
@@ -46,6 +47,10 @@ fn is_a_pad(keys: &[u16], axes: &[u16]) -> bool {
     let touched = has_key(KeyCode::BTN_TOUCH) || has_key(KeyCode::BTN_TOOL_FINGER);
     let gamepad = has_key(KeyCode::BTN_SOUTH) || has_key(KeyCode::BTN_TRIGGER);
     moves && gamepad && !touched
+}
+
+fn is_a_pads_button(code: u16) -> bool {
+    matches!(code, 0x100..=0x109 | 0x120..=0x13f | 0x220..=0x223 | 0x2c0..=0x2e7)
 }
 
 fn describe(number: u8, device: &Device) -> Option<PadDescription> {
@@ -237,11 +242,23 @@ struct Mirror {
 
 impl Mirror {
     fn made(description: &PadDescription) -> io::Result<Self> {
-        let keys: AttributeSet<KeyCode> =
-            description.keys.iter().map(|key| KeyCode(*key)).collect();
+        let codes: Vec<u16> = description
+            .keys
+            .iter()
+            .copied()
+            .filter(|code| is_a_pads_button(*code))
+            .collect();
+        let axes: Vec<u16> = description.axes.iter().map(|axis| axis.code).collect();
+        if !is_a_pad(&description.keys, &axes) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} is no gamepad", description.name),
+            ));
+        }
+        let keys: AttributeSet<KeyCode> = codes.iter().map(|key| KeyCode(*key)).collect();
         let (bus, vendor, product, version) = description.ids;
         let mut builder = VirtualDevice::builder()?
-            .name(&description.name)
+            .name(&description.name.as_bytes()[..description.name.len().min(MOST_PAD_NAME)])
             .input_id(InputId::new(BusType(bus), vendor, product, version))
             .with_keys(&keys)?;
         for axis in &description.axes {
@@ -273,6 +290,8 @@ impl Mirror {
     fn event(&mut self, kind: u16, code: u16, value: i32) {
         match kind {
             SYNCHRONIZE => self.report(),
+            // Nobody is owed an end to a report that never ends.
+            _ if self.waiting.len() >= MOST_WAITING => {}
             KEY => {
                 if value == 0 {
                     self.pressed.remove(&code);
@@ -357,6 +376,16 @@ mod tests {
     const STICK: [u16; 2] = [AbsoluteAxisCode::ABS_X.0, AbsoluteAxisCode::ABS_Y.0];
 
     #[test]
+    fn a_keyboard_key_or_mouse_button_is_no_pads_button() {
+        assert!(is_a_pads_button(KeyCode::BTN_SOUTH.0));
+        assert!(is_a_pads_button(KeyCode::BTN_TRIGGER.0));
+        assert!(is_a_pads_button(KeyCode::BTN_DPAD_UP.0));
+        assert!(!is_a_pads_button(KeyCode::KEY_A.0));
+        assert!(!is_a_pads_button(KeyCode::BTN_LEFT.0));
+        assert!(!is_a_pads_button(KeyCode::BTN_TOUCH.0));
+    }
+
+    #[test]
     fn a_gamepad_is_one() {
         assert!(is_a_pad(&[KeyCode::BTN_SOUTH.0], &STICK));
     }
@@ -377,6 +406,54 @@ mod tests {
             &[KeyCode::BTN_TOUCH.0, KeyCode::BTN_SOUTH.0],
             &STICK
         ));
+    }
+
+    fn pad_with(name: &str, keys: &[KeyCode]) -> PadDescription {
+        PadDescription {
+            pad: 0,
+            name: name.to_owned(),
+            ids: (3, 1, 2, 3),
+            keys: keys.iter().map(|key| key.0).collect(),
+            axes: vec![PadAxis {
+                code: AbsoluteAxisCode::ABS_X.0,
+                value: 0,
+                minimum: -1,
+                maximum: 1,
+                fuzz: 0,
+                flat: 0,
+                resolution: 0,
+            }],
+        }
+    }
+
+    #[test]
+    fn what_says_it_is_a_keyboard_is_not_made() {
+        let refused = Mirror::made(&pad_with("keys", &[KeyCode::KEY_A]))
+            .err()
+            .unwrap();
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn a_mirror_has_only_a_pads_buttons_and_a_name_that_fits() {
+        let long = "x".repeat(200);
+        let Ok(mut mirror) = Mirror::made(&pad_with(
+            &long,
+            &[KeyCode::BTN_SOUTH, KeyCode::KEY_A, KeyCode::BTN_LEFT],
+        )) else {
+            return;
+        };
+        let node = mirror
+            .device
+            .enumerate_dev_nodes_blocking()
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        let seen = evdev::Device::open(node).unwrap();
+        assert_eq!(seen.name().map(str::len), Some(MOST_PAD_NAME));
+        let keys: Vec<KeyCode> = seen.supported_keys().unwrap().iter().collect();
+        assert_eq!(keys, [KeyCode::BTN_SOUTH]);
     }
 
     #[test]
