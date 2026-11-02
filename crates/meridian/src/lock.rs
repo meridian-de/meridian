@@ -175,6 +175,7 @@ impl State {
             spring: animations.spring(Spring::SMOOTH),
         });
         if monitors_only {
+            self.light_monitors();
             return;
         }
         self.pressed_button = None;

@@ -73,6 +73,8 @@ pub enum Manner {
     Doubled,
     /// Unlocks as soon as it asks for the lock.
     UnlocksAtOnce,
+    /// Covers displays that come while it holds the lock too.
+    FollowsDisplays,
 }
 
 pub struct Locker {
@@ -109,6 +111,7 @@ impl Locker {
             manner,
             drawn: Vec::new(),
             heard: None,
+            lock: lock.clone(),
             _seat: seat,
         };
         let mut outputs = Vec::new();
@@ -228,6 +231,7 @@ impl Locker {
 }
 
 struct Client {
+    lock: ExtSessionLockV1,
     compositor: WlCompositor,
     shm: WlShm,
     color: u32,
@@ -408,13 +412,25 @@ impl Dispatch<WlBuffer, ()> for Client {
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Client {
     fn event(
-        _: &mut Self,
-        _: &wl_registry::WlRegistry,
-        _: wl_registry::Event,
+        client: &mut Self,
+        registry: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
         _: &GlobalListContents,
         _: &Connection,
-        _: &QueueHandle<Self>,
+        handle: &QueueHandle<Self>,
     ) {
+        if client.manner == Manner::FollowsDisplays
+            && let wl_registry::Event::Global {
+                name, interface, ..
+            } = event
+            && interface == "wl_output"
+        {
+            let output: WlOutput = registry.bind(name, 4, handle, ());
+            let surface = client.compositor.create_surface(handle, ());
+            client
+                .lock
+                .get_lock_surface(&surface, &output, handle, surface.clone());
+        }
     }
 }
 

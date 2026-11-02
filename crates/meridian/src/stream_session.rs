@@ -222,13 +222,22 @@ impl State {
         if !asleep {
             return;
         }
-        let monitors = session.monitors.clone();
-        let display = session.display.clone();
-        // Taken before anything shows: the monitors show nothing but the lock.
+        // The monitors light when the lock is there to show: nothing of the
+        // session comes before it.
         if self.shell.locked.is_none() {
             ask_for_lock();
+        } else {
+            self.light_monitors();
         }
-        let right = output_area(&display);
+        self.wait_for_pc_to_rest(AWAKE);
+    }
+
+    pub(crate) fn light_monitors(&mut self) {
+        let Some(session) = &self.stream_session else {
+            return;
+        };
+        let monitors = session.monitors.clone();
+        let right = output_area(&session.display);
         let settings = monitors
             .into_iter()
             .map(|(monitor, mut change)| {
@@ -242,7 +251,6 @@ impl State {
             tracing::warn!("the monitors stay dark: {error}");
         }
         self.publish_outputs();
-        self.wait_for_pc_to_rest(AWAKE);
     }
 
     fn wait_for_pc_to_rest(&self, after: Duration) {

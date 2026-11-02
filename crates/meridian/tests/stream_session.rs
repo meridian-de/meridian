@@ -16,7 +16,7 @@ use support::{
     displays::set_power,
     idle::{self, Idleness},
     frames::{Taker, Told},
-    locker::{Locker, Locking},
+    locker::{Locker, Locking, Manner},
     screencopy::screencopy,
     solid,
 };
@@ -161,12 +161,17 @@ fn a_key_at_the_pc_brings_the_lock_on_the_monitors_alone() {
     let _taker = take(&session);
     let mark = client.heard().mark();
     tap(&session, "a");
+    session.settle();
+    assert!(
+        !outputs(&session).contains(&MONITOR.to_owned()),
+        "nothing shows on the monitors before the lock"
+    );
+    let locker = Locker::lock_in(session.connect(), LOCK, Manner::FollowsDisplays);
+    locker.wait_locked();
     wait_until(
         || outputs(&session).contains(&MONITOR.to_owned()),
         "the monitors back for the lock",
     );
-    let locker = Locker::lock(session.connect(), LOCK);
-    locker.wait_locked();
     wait_until(
         || {
             let shot = shot_of(&session, MONITOR);
@@ -256,12 +261,12 @@ fn unlocking_at_the_pc_hands_everything_back_where_it_was() {
     let before = session.window(window);
     let taker = take(&session);
     tap(&session, "a");
+    let locker = Locker::lock(session.connect(), LOCK);
+    locker.wait_locked();
     wait_until(
         || outputs(&session).contains(&MONITOR.to_owned()),
         "the monitors back for the lock",
     );
-    let locker = Locker::lock(session.connect(), LOCK);
-    locker.wait_locked();
     locker.unlock();
     taker
         .client
