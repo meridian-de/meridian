@@ -1,6 +1,6 @@
 //! Frames drawn on the GPU and read back: solid quads, textures placed by
 //! their matrices, blending, damage, uploads, padded targets, a carried-over GLES shader
-//! with a uniform block, and dmabufs drawn from and into.
+//! with a uniform block, and dmabufs drawn from and into, ten-bit YUV among them.
 
 mod support;
 
@@ -8,8 +8,8 @@ use std::os::fd::AsFd;
 
 use gbm::{BufferObject, BufferObjectFlags, Format as GbmFormat, Modifier};
 use meridian_vulkan::{
-    Affine, Dmabuf, Filter, Params, Plane, Region, Renderer, Shader, Standard, Texture,
-    VulkanError, put, put_mat3, signalled_at,
+    Affine, Dmabuf, Encoding, Filter, Matrix, Params, Plane, Region, Renderer, Shader, Standard,
+    Texture, VulkanError, put, put_mat3, signalled_at,
 };
 use support::{Gpu, gpu};
 
@@ -733,6 +733,124 @@ fn a_dmabuf_draws_as_its_owner_filled_it() {
         .expect("the texture is drawn");
     frame.finish().expect("the frame is drawn");
     assert_eq!(read(&mut renderer, &target), pattern_bytes(size));
+}
+
+fn p010_bo(
+    gpu: &Gpu,
+    size: (u32, u32),
+    samples: impl Fn(u32, u32) -> [u16; 3],
+) -> (BufferObject<()>, u32, u32) {
+    let mut bo = gpu
+        .gbm
+        .create_buffer_object_with_modifiers2::<()>(
+            size.0 * 2,
+            size.1 * 3 / 2,
+            GbmFormat::R8,
+            [Modifier::Linear].into_iter(),
+            BufferObjectFlags::RENDERING,
+        )
+        .expect("a linear buffer");
+    let stride = bo.stride_for_plane(0);
+    let chroma_at = stride * size.1;
+    bo.map_mut(0, 0, size.0 * 2, size.1 * 3 / 2, |mapped| {
+        let bytes = mapped.buffer_mut();
+        let mut put = |at: u32, sample: u16| {
+            bytes[at as usize..at as usize + 2].copy_from_slice(&(sample << 6).to_le_bytes());
+        };
+        for y in 0..size.1 {
+            for x in 0..size.0 {
+                put(y * stride + x * 2, samples(x, y)[0]);
+            }
+        }
+        for y in 0..size.1 / 2 {
+            for x in 0..size.0 / 2 {
+                let [_, cb, cr] = samples(2 * x, 2 * y);
+                put(chroma_at + y * stride + x * 4, cb);
+                put(chroma_at + y * stride + x * 4 + 2, cr);
+            }
+        }
+    })
+    .expect("the buffer maps");
+    (bo, stride, chroma_at)
+}
+
+#[test]
+fn a_dmabuf_of_ten_bit_yuv_draws_as_the_colours_it_holds() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    renderer.downscale = Filter::Nearest;
+    renderer.upscale = Filter::Nearest;
+    let size = (16, 8);
+    let colours = [[230, 40, 30], [20, 200, 60], [40, 60, 220], [128, 128, 128]];
+    let colour = |x: u32, y: u32| colours[(x / 8 + 2 * (y / 4)) as usize];
+    // BT.709 in full range, in ten bits.
+    let ycbcr = |[r, g, b]: [u8; 3]| {
+        let [r, g, b] = [r, g, b].map(|value| f32::from(value) / 255.0);
+        let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        [
+            1023.0 * luma,
+            512.0 + 1023.0 * (b - luma) / 1.8556,
+            512.0 + 1023.0 * (r - luma) / 1.5748,
+        ]
+        .map(|value| value.round() as u16)
+    };
+    let (bo, row_bytes, chroma_at) = p010_bo(&gpu, size, |x, y| ycbcr(colour(x, y)));
+    let fd = bo.fd_for_plane(0).expect("the plane exports");
+    let planes = [
+        Plane {
+            fd: fd.as_fd(),
+            offset: 0,
+            stride: row_bytes,
+        },
+        Plane {
+            fd: fd.as_fd(),
+            offset: chroma_at,
+            stride: row_bytes,
+        },
+    ];
+    let dmabuf = Dmabuf {
+        width: size.0,
+        height: size.1,
+        fourcc: u32::from_le_bytes(*b"P010"),
+        modifier: u64::from(Modifier::Linear),
+        planes: &planes,
+        encoding: Encoding {
+            matrix: Matrix::Bt709,
+            full_range: true,
+        },
+    };
+    let Ok(texture) = renderer.import_dmabuf(&dmabuf, false, false) else {
+        eprintln!("skipped: the GPU takes no linear P010");
+        return;
+    };
+    let target = renderer
+        .create_texture(ABGR, size, "test")
+        .expect("a target");
+    let mut frame = renderer.frame(&target, size).expect("a frame");
+    let standard = Standard {
+        matrix: projection(size),
+        tex_matrix: coordinates(size),
+        alpha: 1.0,
+        ..Standard::default()
+    };
+    frame
+        .texture(&texture, standard, &[whole(size)], false)
+        .expect("the texture is drawn");
+    frame.finish().expect("the frame is drawn");
+    let pixels = read(&mut renderer, &target);
+    for y in [1, 2, 5, 6] {
+        for x in [2, 5, 10, 13] {
+            let [r, g, b, _] = pixel(&pixels, size.0, (x, y));
+            let sent = colour(x, y);
+            for (got, sent) in [r, g, b].into_iter().zip(sent) {
+                assert!(
+                    got.abs_diff(sent) <= 2,
+                    "({x}, {y}) shows {:?} for {sent:?}",
+                    [r, g, b]
+                );
+            }
+        }
+    }
 }
 
 fn open_on(bo: &BufferObject<()>) -> usize {

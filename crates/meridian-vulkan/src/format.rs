@@ -37,11 +37,12 @@ const fn fourcc(code: [u8; 4]) -> u32 {
 }
 
 const NV12: u32 = fourcc(*b"NV12");
+const P010: u32 = fourcc(*b"P010");
 
 /// The DRM formats are little-endian words; Vulkan's packed formats are
 /// named from the high bits down, its byte formats from the low byte up.
 /// Those clients hand in come first; the rest are Meridian's own.
-const FORMATS: [Format; 12] = [
+const FORMATS: [Format; 13] = [
     Format {
         fourcc: fourcc(*b"AR24"),
         vk: vk::Format::B8G8R8A8_UNORM,
@@ -108,6 +109,13 @@ const FORMATS: [Format; 12] = [
         alpha: false,
         yuv: true,
     },
+    // As NV12, ten bits a sample in the top of sixteen.
+    Format {
+        fourcc: P010,
+        vk: vk::Format::G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16,
+        alpha: false,
+        yuv: true,
+    },
     // One channel of coverage, as glyphs and icons are rasterized into.
     Format {
         fourcc: fourcc(*b"R8  "),
@@ -118,8 +126,8 @@ const FORMATS: [Format; 12] = [
 ];
 
 /// Every format Meridian draws that clients may hand in.
-pub const FOURCCS: [u32; 11] = {
-    let mut fourccs = [0; 11];
+pub const FOURCCS: [u32; 12] = {
+    let mut fourccs = [0; 12];
     let mut at = 0;
     while at < fourccs.len() {
         fourccs[at] = FORMATS[at].fourcc;
@@ -154,6 +162,7 @@ impl Format {
             vk::Format::R8_UNORM => 1,
             // One and a half, rounded up: only ever a count of what is held.
             vk::Format::G8_B8R8_2PLANE_420_UNORM => 2,
+            vk::Format::G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16 => 3,
             _ => 4,
         }
     }
@@ -190,8 +199,10 @@ mod tests {
 
     #[test]
     fn yuv_is_read_opaque_through_a_conversion() {
-        let format = format_of(NV12).unwrap();
-        assert!(format.yuv && !format.alpha);
-        assert!(FOURCCS.contains(&NV12));
+        for fourcc in [NV12, P010] {
+            let format = format_of(fourcc).unwrap();
+            assert!(format.yuv && !format.alpha);
+            assert!(FOURCCS.contains(&fourcc));
+        }
     }
 }

@@ -39,9 +39,11 @@ mod yuv {
 
     use super::*;
 
-    /// Pure red in BT.601 and in BT.709, both limited to 16-235.
+    /// Pure red in BT.601 and in BT.709, both limited to 16-235, and in
+    /// BT.709 in ten bits, limited to 64-940.
     const RED_601: [u8; 3] = [81, 90, 240];
     const RED_709: [u8; 3] = [63, 102, 240];
+    const RED_709_TEN: [u16; 3] = [250, 409, 960];
 
     fn middle_of(session: &Session, window: &meridian::control::WindowInfo) -> [u8; 3] {
         session.settle();
@@ -54,6 +56,15 @@ mod yuv {
     fn a_buffer_saying_nothing_is_taken_as_bt709() {
         let session = Session::start();
         let (_client, window) = session.open_window(Solid::new("video", 0).nv12(RED_709));
+        session.settle();
+        let middle = (window.x + window.width / 2, window.y + window.height / 2);
+        assert_color(&session.screenshot(), middle, RED);
+    }
+
+    #[test]
+    fn a_buffer_of_ten_bits_a_sample_shows_in_its_colours() {
+        let session = Session::start();
+        let (_client, window) = session.open_window(Solid::new("video", 0).p010(RED_709_TEN));
         session.settle();
         let middle = (window.x + window.width / 2, window.y + window.height / 2);
         assert_color(&session.screenshot(), middle, RED);

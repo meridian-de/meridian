@@ -733,7 +733,8 @@ impl Renderer {
             for modifier in modifiers(&self.device, format.vk) {
                 let features = modifier.drm_format_modifier_tiling_features;
                 if features.contains(features_for(usage))
-                    && (!format.yuv || Ycbcr::of(Encoding::default(), features).is_some())
+                    && (!format.yuv
+                        || Ycbcr::of(format.vk, Encoding::default(), features).is_some())
                     && importable(
                         &self.device,
                         format.vk,

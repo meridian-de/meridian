@@ -172,12 +172,13 @@ impl Scanned {
 }
 
 /// Formats with no alpha: whose fourth channel, if any, is padding.
-const OPAQUE_FOURCCS: [u32; 5] = [
+const OPAQUE_FOURCCS: [u32; 6] = [
     u32::from_le_bytes(*b"XR24"),
     u32::from_le_bytes(*b"XB24"),
     u32::from_le_bytes(*b"XR30"),
     u32::from_le_bytes(*b"XB30"),
     u32::from_le_bytes(*b"NV12"),
+    u32::from_le_bytes(*b"P010"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

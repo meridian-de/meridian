@@ -47,6 +47,7 @@ pub struct Dmabuf<'a> {
 /// modifier lets the GPU do with chroma, which has fewer samples than pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Ycbcr {
+    pub format: vk::Format,
     pub encoding: Encoding,
     /// Chroma is blended between its samples, not taken from the nearest.
     pub linear: bool,
@@ -55,10 +56,15 @@ pub struct Ycbcr {
 }
 
 impl Ycbcr {
-    pub(crate) fn of(encoding: Encoding, features: vk::FormatFeatureFlags2) -> Option<Self> {
+    pub(crate) fn of(
+        format: vk::Format,
+        encoding: Encoding,
+        features: vk::FormatFeatureFlags2,
+    ) -> Option<Self> {
         let midpoint = features.contains(vk::FormatFeatureFlags2::MIDPOINT_CHROMA_SAMPLES);
         let cosited = features.contains(vk::FormatFeatureFlags2::COSITED_CHROMA_SAMPLES);
         (midpoint || cosited).then_some(Self {
+            format,
             encoding,
             linear: features
                 .contains(vk::FormatFeatureFlags2::SAMPLED_IMAGE_YCBCR_CONVERSION_LINEAR_FILTER),
@@ -535,7 +541,7 @@ fn check(
             return Err(unimportable());
         }
         let features = modifier.drm_format_modifier_tiling_features;
-        Some(Ycbcr::of(dmabuf.encoding, features).ok_or_else(unimportable)?)
+        Some(Ycbcr::of(format.vk, dmabuf.encoding, features).ok_or_else(unimportable)?)
     } else {
         None
     };

@@ -240,8 +240,8 @@ pub struct Solid {
     pub tint: Option<u32>,
     /// Drawn into buffers on the GPU, handed over as dmabufs.
     pub dmabuf: bool,
-    /// Those buffers in NV12, all of one luma and chroma.
-    pub nv12: Option<[u8; 3]>,
+    /// Those buffers in YUV, all of one luma and chroma.
+    pub yuv: Option<Samples>,
     /// What it says of the colors of its buffers.
     pub said: Option<(
         wp_color_representation_surface_v1::Coefficients,
@@ -412,7 +412,7 @@ impl Solid {
             icon_memory_reused: false,
             tint: None,
             dmabuf: false,
-            nv12: None,
+            yuv: None,
             said: None,
             explicit_sync: false,
             single_pixel: false,
@@ -518,7 +518,15 @@ impl Solid {
     /// In buffers on the GPU of NV12: the same `y`, `u` and `v` everywhere.
     pub fn nv12(mut self, yuv: [u8; 3]) -> Self {
         self.dmabuf = true;
-        self.nv12 = Some(yuv);
+        self.yuv = Some(Samples::Nv12(yuv));
+        self
+    }
+
+    /// In buffers on the GPU of P010: the same ten-bit `y`, `u` and `v`
+    /// everywhere.
+    pub fn p010(mut self, yuv: [u16; 3]) -> Self {
+        self.dmabuf = true;
+        self.yuv = Some(Samples::P010(yuv));
         self
     }
 
@@ -1494,8 +1502,8 @@ impl Client {
             object.set_coefficients_and_range(coefficients, range);
         }
         if let Some((manager, device)) = &self.dmabufs {
-            let (buffer, object) = match self.options.nv12 {
-                Some(yuv) => nv12(manager, device, (width, height), yuv, handle),
+            let (buffer, object) = match self.options.yuv {
+                Some(samples) => yuv(manager, device, (width, height), samples, handle),
                 None => dmabuf(manager, device, (width, height), pixels, handle),
             };
             window.objects.push(object);
@@ -1822,13 +1830,40 @@ where
     (buffer, object)
 }
 
-/// A linear NV12 buffer on the GPU of one `[y, u, v]`, its chroma in the same
+/// One luma and chroma everywhere in a YUV buffer.
+#[derive(Debug, Clone, Copy)]
+pub enum Samples {
+    Nv12([u8; 3]),
+    /// Ten bits a sample, each in the top of sixteen.
+    P010([u16; 3]),
+}
+
+impl Samples {
+    fn fourcc(self) -> u32 {
+        match self {
+            Self::Nv12(_) => GbmFormat::Nv12 as u32,
+            Self::P010(_) => GbmFormat::P010 as u32,
+        }
+    }
+
+    fn bytes(self) -> (Vec<u8>, Vec<u8>) {
+        match self {
+            Self::Nv12([luma, cb, cr]) => (vec![luma], vec![cb, cr]),
+            Self::P010([luma, cb, cr]) => {
+                let held = |sample: u16| (sample << 6).to_le_bytes();
+                (held(luma).to_vec(), [held(cb), held(cr)].concat())
+            }
+        }
+    }
+}
+
+/// A linear YUV buffer on the GPU of one `samples`, its chroma in the same
 /// file after its luma, as a video decoder lays one out.
-pub fn nv12<D>(
+pub fn yuv<D>(
     manager: &zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
     device: &GbmDevice<File>,
     (width, height): (i32, i32),
-    [luma, cb, cr]: [u8; 3],
+    samples: Samples,
     handle: &QueueHandle<D>,
 ) -> (wl_buffer::WlBuffer, BufferObject<()>)
 where
@@ -1836,12 +1871,14 @@ where
         + Dispatch<wl_buffer::WlBuffer, ()>
         + 'static,
 {
+    let (luma, chroma) = samples.bytes();
     let (columns, lines) = (width.unsigned_abs(), height.unsigned_abs());
+    let row_bytes = columns * luma.len() as u32;
     // Whole pages of rows between the planes, whatever the GPU's rows are.
-    let rows = lines + lines / 2 + 4096 / columns.max(1) + 2;
+    let rows = lines + lines / 2 + 4096 / row_bytes.max(1) + 2;
     let mut object = device
         .create_buffer_object_with_modifiers2::<()>(
-            columns,
+            row_bytes,
             rows,
             GbmFormat::R8,
             [Modifier::Linear].into_iter(),
@@ -1851,18 +1888,21 @@ where
     let stride = object.stride_for_plane(0) as usize;
     let chroma_at = (stride * lines as usize).next_multiple_of(4096);
     object
-        .map_mut(0, 0, columns, rows, |mapped| {
+        .map_mut(0, 0, row_bytes, rows, |mapped| {
             let stride = mapped.stride() as usize;
             let bytes = mapped.buffer_mut();
             for row in bytes[..stride * lines as usize].chunks_mut(stride) {
-                row[..columns as usize].fill(luma);
+                for sample in row[..row_bytes as usize].chunks_exact_mut(luma.len()) {
+                    sample.copy_from_slice(&luma);
+                }
             }
+            let pairs = (columns as usize / 2) * chroma.len();
             for row in bytes[chroma_at..]
                 .chunks_mut(stride)
                 .take(lines as usize / 2)
             {
-                for pair in row[..columns as usize & !1].chunks_exact_mut(2) {
-                    pair.copy_from_slice(&[cb, cr]);
+                for pair in row[..pairs].chunks_exact_mut(chroma.len()) {
+                    pair.copy_from_slice(&chroma);
                 }
             }
         })
@@ -1875,7 +1915,7 @@ where
     let buffer = params.create_immed(
         width,
         height,
-        GbmFormat::Nv12 as u32,
+        samples.fourcc(),
         zwp_linux_buffer_params_v1::Flags::empty(),
         handle,
         (),

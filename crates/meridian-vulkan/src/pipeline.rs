@@ -438,7 +438,7 @@ impl Pipelines {
             vk::ChromaLocation::COSITED_EVEN
         };
         let info = vk::SamplerYcbcrConversionCreateInfo::default()
-            .format(vk::Format::G8_B8R8_2PLANE_420_UNORM)
+            .format(ycbcr.format)
             .ycbcr_model(match ycbcr.encoding.matrix {
                 Matrix::Bt601 => vk::SamplerYcbcrModelConversion::YCBCR_601,
                 Matrix::Bt709 => vk::SamplerYcbcrModelConversion::YCBCR_709,
