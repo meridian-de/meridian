@@ -1104,6 +1104,13 @@ fn someone_at_the_pc_lets_a_device_in() {
         lines_with(&pc.data.join("serve.log"), "picture").is_empty(),
         "pictures before anyone allowed it"
     );
+    // A click on a notification's button hands over a token before the action.
+    notifications.emit(
+        NOTIFICATIONS_PATH,
+        NOTIFICATIONS,
+        "ActivationToken",
+        Some(&(7_u32, "a token").to_variant()),
+    );
     notifications.emit(
         NOTIFICATIONS_PATH,
         NOTIFICATIONS,

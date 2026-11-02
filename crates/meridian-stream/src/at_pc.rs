@@ -74,14 +74,18 @@ fn notify_and_wait(context: &glib::MainContext, device: &str) -> Result<bool, gl
                 if id.is_none() || id != told.get() {
                     return;
                 }
-                if signal.signal_name == "ActionInvoked" {
-                    let action = signal
-                        .parameters
-                        .try_child_value(1)
-                        .and_then(|action| action.get::<String>());
-                    allowed.set(action.as_deref() == Some(ALLOW));
+                match signal.signal_name {
+                    "ActionInvoked" => {
+                        let action = signal
+                            .parameters
+                            .try_child_value(1)
+                            .and_then(|action| action.get::<String>());
+                        allowed.set(action.as_deref() == Some(ALLOW));
+                        main_loop.quit();
+                    }
+                    "NotificationClosed" => main_loop.quit(),
+                    _ => {}
                 }
-                main_loop.quit();
             },
         )
     };
