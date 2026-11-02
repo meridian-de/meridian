@@ -249,6 +249,10 @@ fn a_chain_with_a_wrong_name_leaves_nothing_held() {
     client
         .heard()
         .wait_since(mark, "x", |heard| *heard == Heard::Text("x".to_owned()));
+    // The letter comes with its press, a moment before its release.
+    client.heard().wait_since(mark, "x let go of", |heard| {
+        matches!(heard, Heard::Key { pressed: false, .. })
+    });
     assert_eq!(
         keys_since(&client, mark).len(),
         2,
