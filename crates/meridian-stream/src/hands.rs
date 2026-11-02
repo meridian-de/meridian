@@ -203,6 +203,7 @@ struct Hands {
 
 impl Hands {
     fn push(&mut self, input: Input) {
+        tracing::debug!(?input, "input for the PC");
         self.link
             .sending
             .lock()
@@ -558,6 +559,12 @@ fn run(
             queue.dispatch_pending(hands).map_err(|_| lost())?;
             continue;
         };
+        // The window's thread reads this connection too, and may have read what
+        // is for here since the last look. With the guard held it can read no
+        // more, so nothing waits in the queue through the poll.
+        if queue.dispatch_pending(hands).map_err(|_| lost())? > 0 {
+            continue;
+        }
         let compositor = guard.connection_fd();
         let mut fds = [
             PollFd::new(&compositor, PollFlags::IN),

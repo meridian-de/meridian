@@ -278,6 +278,7 @@ impl Reading {
         let Some((new, through)) = self.receiving.take(plain) else {
             return Ok(());
         };
+        tracing::debug!(?new, "input from the client");
         for input in &new {
             match *input {
                 Input::Pad {

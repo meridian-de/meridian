@@ -451,7 +451,14 @@ impl Streaming {
             }
             thread::sleep(Duration::from_millis(5));
         }
-        panic!("{what} never reached the PC: {:#?}", self.window.input());
+        let said =
+            |machine: &Machine| fs::read_to_string(machine.data.join("said")).unwrap_or_default();
+        panic!(
+            "{what} never reached the PC: {:#?}\nthe PC said: {}\nthe client said: {}",
+            self.window.input(),
+            said(&self.pc),
+            said(&self.client),
+        );
     }
 
     fn window_place(&self) -> (i32, i32, i32, i32) {

@@ -352,6 +352,16 @@ impl Window {
         let Some(guard) = self.queue.prepare_read() else {
             return self.dispatch();
         };
+        // The thread following the hands reads this connection too, and may have
+        // read what is for here since the last look. With the guard held it can
+        // read no more, so nothing waits in the queue through the poll.
+        let waiting = self
+            .queue
+            .dispatch_pending(&mut self.state)
+            .map_err(|_| WindowError::Lost)?;
+        if waiting > 0 {
+            return self.dispatch();
+        }
         let connection = guard.connection_fd();
         let mut fds = vec![PollFd::new(&connection, PollFlags::IN)];
         for (fd, flags) in others {
