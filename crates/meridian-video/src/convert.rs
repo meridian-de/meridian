@@ -13,7 +13,7 @@ use crate::{
     place::Place,
 };
 
-const SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/convert.spv"));
+const SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/convert.comp.spv"));
 const GROUP_PIXELS: u32 = 16;
 /// Frame buffers there are descriptor sets for.
 const SOURCES: u32 = 8;

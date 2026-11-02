@@ -1,0 +1,63 @@
+#version 450
+
+// A decoded picture turned from NV12 into XRGB for a compositor that does not
+// take NV12, both in buffers, by the range and matrix the stream says;
+// chroma was taken over each 2x2 block of pixels, so each pixel leans on the
+// sample nearest it and a quarter on the next.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant) uniform Picture {
+    uvec2 size;
+    // Bytes between rows of luma, and of chroma, and where chroma starts.
+    uint stride;
+    uint chroma_at;
+    // Pixels between rows of what is written.
+    uint rgb_stride;
+    // Where luma starts, and what luma and chroma are stretched by.
+    vec4 levels;
+    // What of chroma makes red, takes from green, and makes blue: red's of
+    // red chroma, green's of blue and of red chroma, blue's of blue chroma.
+    vec4 coefficients;
+} picture;
+
+layout(binding = 0) readonly buffer Nv12 {
+    uint nv12[];
+};
+layout(binding = 1) writeonly buffer Rgb {
+    uint rgb[];
+};
+
+float byte_at(uint at) {
+    return float((nv12[at / 4u] >> ((at % 4u) * 8u)) & 0xffu);
+}
+
+vec2 chroma_at(uint x, uint y) {
+    uvec2 half_size = picture.size / 2u;
+    uint at = picture.chroma_at + min(y, half_size.y - 1u) * picture.stride
+        + min(x, half_size.x - 1u) * 2u;
+    return vec2(byte_at(at), byte_at(at + 1u));
+}
+
+void main() {
+    uvec2 id = gl_GlobalInvocationID.xy;
+    if (any(greaterThanEqual(id, picture.size))) {
+        return;
+    }
+    uvec2 near = id / 2u;
+    // The neighbour on the side of the block this pixel is on.
+    uint far_x = id.x % 2u == 1u ? near.x + 1u : max(near.x, 1u) - 1u;
+    uint far_y = id.y % 2u == 1u ? near.y + 1u : max(near.y, 1u) - 1u;
+    vec2 chroma = ((chroma_at(near.x, near.y) * 9.0
+        + chroma_at(far_x, near.y) * 3.0
+        + chroma_at(near.x, far_y) * 3.0
+        + chroma_at(far_x, far_y)) / 16.0 - 128.0) * picture.levels.z;
+    float luma = (byte_at(id.y * picture.stride + id.x) - picture.levels.x) * picture.levels.y;
+    vec4 made = picture.coefficients;
+    vec3 colour = vec3(
+        luma + made.x * chroma.y,
+        luma - made.y * chroma.x - made.z * chroma.y,
+        luma + made.w * chroma.x);
+    uvec3 bytes = uvec3(clamp(colour + 0.5, vec3(0.0), vec3(255.0)));
+    rgb[id.y * picture.rgb_stride + id.x] = 0xff000000u | (bytes.r << 16u) | (bytes.g << 8u) | bytes.b;
+}

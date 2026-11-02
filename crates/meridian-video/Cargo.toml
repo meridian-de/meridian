@@ -16,7 +16,7 @@ tracing.workspace = true
 wayland-client.workspace = true
 
 [build-dependencies]
-naga = { version = "30", features = ["wgsl-in", "spv-out"] }
+meridian-glsl.workspace = true
 
 [lints]
 workspace = true

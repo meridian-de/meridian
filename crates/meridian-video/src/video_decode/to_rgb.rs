@@ -10,7 +10,7 @@ use crate::{
     h265::Signal,
 };
 
-const SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/to_rgb.spv"));
+const SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/to_rgb.comp.spv"));
 const GROUP_PIXELS: u32 = 8;
 
 #[repr(C)]

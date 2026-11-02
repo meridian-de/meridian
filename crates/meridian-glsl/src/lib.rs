@@ -36,6 +36,7 @@ layout(push_constant) uniform Standard {
 pub enum Stage {
     Vertex,
     Fragment,
+    Compute,
 }
 
 impl Stage {
@@ -43,6 +44,7 @@ impl Stage {
         match self {
             Self::Vertex => "vert",
             Self::Fragment => "frag",
+            Self::Compute => "comp",
         }
     }
 }
