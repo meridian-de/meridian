@@ -27,6 +27,8 @@ use crate::{
 /// How many images an output draws into in turn, as a display's swapchain
 /// does, so that each frame is drawn over one a few frames old.
 const IMAGES: usize = 3;
+/// What a display's refresh can be, from 1000 Hz to 1 Hz, in nanoseconds.
+const PERIODS_STEERED_TO: std::ops::RangeInclusive<u32> = 1_000_000..=1_000_000_000;
 
 pub(super) struct MemoryScreen {
     pub output: Output,
@@ -76,11 +78,13 @@ impl Steered {
         tick
     }
 
+    /// Takes up what a client asks. A period no display has is not taken: frames
+    /// drawn to it would hold up the whole session.
     pub fn steer(&mut self, period_ns: u32, shift_ns: i32) {
-        if period_ns > 0 {
+        if PERIODS_STEERED_TO.contains(&period_ns) {
             self.period = Duration::from_nanos(u64::from(period_ns));
         }
-        let shift = Duration::from_nanos(u64::from(shift_ns.unsigned_abs()));
+        let shift = Duration::from_nanos(u64::from(shift_ns.unsigned_abs())).min(self.period);
         self.tick = if shift_ns < 0 {
             self.tick.checked_sub(shift).unwrap_or(self.tick)
         } else {
@@ -433,5 +437,28 @@ impl Images {
             .filter(|&index| self.drawn[index] != 0)
             .max_by_key(|&index| self.drawn[index])
             .map(|index| &self.textures[index])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_period_no_display_has_is_not_steered_to() {
+        const PERIOD: Duration = Duration::from_millis(10);
+        let now = Instant::now();
+        let mut steered = Steered {
+            tick: now,
+            period: PERIOD,
+            drawn: None,
+        };
+        steered.steer(1, 0);
+        assert_eq!(steered.period, PERIOD);
+        steered.steer(u32::MAX, i32::MAX);
+        assert_eq!(steered.period, PERIOD);
+        assert_eq!(steered.tick, now + PERIOD, "moved by a period at most");
+        steered.steer(5_000_000, 0);
+        assert_eq!(steered.period, Duration::from_millis(5));
     }
 }
