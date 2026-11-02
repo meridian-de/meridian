@@ -12,6 +12,7 @@ use meridian_toolkit::{
     overlay, preferences_group, preferences_page, secret_entry, shade, style::Style, window,
     window_buttons,
 };
+use zeroize::Zeroizing;
 
 use crate::{
     net::identity::{Identity, Machine, Paired},
@@ -216,6 +217,7 @@ impl Streams {
         let arguments = [
             program_name(),
             "pair-enter".into(),
+            "--".into(),
             address.trim().to_owned().into(),
         ];
         let line = format!("{}\n", code.trim());
@@ -255,9 +257,8 @@ impl Streams {
             if connecting.told.is_none() {
                 connecting.told = Some(gettext("Checking the password"));
                 connecting.wrong = None;
-                let line = format!("{}\n", connecting.password.as_str());
+                give_password(program, &connecting.password);
                 connecting.password = Secret::default();
-                give_password(program, line);
             }
             return;
         }
@@ -270,7 +271,6 @@ impl Streams {
         let mut arguments = vec![
             program_name(),
             "connect".into(),
-            machine.address.clone().into(),
             "--status".into(),
             "--size".into(),
             size.into(),
@@ -278,6 +278,7 @@ impl Streams {
         if let Some(millihertz) = millihertz {
             arguments.extend(["--millihertz".into(), millihertz.to_string().into()]);
         }
+        arguments.extend(["--".into(), machine.address.clone().into()]);
         let started = gio::Subprocess::newv(
             &arguments
                 .iter()
@@ -310,9 +311,8 @@ impl Streams {
                     (&mut self.asking, &self.program)
                 {
                     connecting.told = Some(gettext("Checking the password"));
-                    let line = format!("{}\n", connecting.password.as_str());
+                    give_password(program, &connecting.password);
                     connecting.password = Secret::default();
-                    give_password(program, line);
                 }
             }
             "wrong" => {
@@ -581,18 +581,14 @@ fn field(text: View<Message>) -> View<Message> {
     .focus_within()
 }
 
-fn give_password(program: &Program, line: String) {
-    let Some(input) = program.input.clone() else {
+fn give_password(program: &Program, password: &Secret) {
+    let Some(input) = &program.input else {
         return;
     };
-    glib::spawn_future_local(async move {
-        if let Err((_, error)) = input
-            .write_all_future(line.into_bytes(), glib::Priority::DEFAULT)
-            .await
-        {
-            tracing::warn!("the password did not reach the program: {error}");
-        }
-    });
+    let line = Zeroizing::new(format!("{}\n", password.as_str()));
+    if let Err(error) = input.write_all(line.as_bytes(), gio::Cancellable::NONE) {
+        tracing::warn!("the password did not reach the program: {error}");
+    }
 }
 
 fn follow_status(program: &gio::Subprocess, sender: &Sender<Message>) {

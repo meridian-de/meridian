@@ -162,7 +162,8 @@ fn shake_hands(
     let mut noise = secure::handshake(SESSION, &identity.private, None, true)?;
     let mut first = vec![wire::HANDSHAKE, 0];
     first.resize(2 + secure::NOISE_MESSAGE, 0);
-    let written = noise.write_message(&[], &mut first[2..])?;
+    let padding = [0; secure::LEAST_GREETING];
+    let written = noise.write_message(&padding, &mut first[2..])?;
     first.truncate(2 + written);
     socket.set_read_timeout(Some(AGAIN_AFTER))?;
     let started = Instant::now();

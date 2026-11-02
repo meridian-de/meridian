@@ -51,6 +51,8 @@ pub struct Identity {
     pub private: Zeroizing<Vec<u8>>,
 }
 
+const NAME_LENGTH: usize = 64;
+
 fn data_home() -> Result<PathBuf, IdentityError> {
     std::env::var_os("XDG_DATA_HOME")
         .filter(|path| !path.is_empty())
@@ -142,6 +144,12 @@ impl Identity {
         address: Option<&str>,
     ) -> Result<(), IdentityError> {
         make_private_directory(&self.directory.join(list.directory()))?;
+        // Said by the other machine, and read back line by line.
+        let name: String = name
+            .chars()
+            .filter(|character| !character.is_control())
+            .take(NAME_LENGTH)
+            .collect();
         let told = format!("{name}\n{}", address.unwrap_or_default());
         write_private(&self.listed(list, public), told.as_bytes())
     }

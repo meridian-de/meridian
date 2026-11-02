@@ -259,6 +259,7 @@ fn run(command: Command) -> Result<(), StreamError> {
 }
 
 fn main() -> ExitCode {
+    password::keep_memory_private();
     meridian_i18n::init();
     tracing_subscriber::fmt()
         .with_env_filter(

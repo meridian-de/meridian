@@ -104,6 +104,7 @@ struct Talking {
     control: Control,
     tries_left: u8,
     checking: Option<Receiver<bool>>,
+    key: Vec<u8>,
     asking: Option<Receiver<bool>>,
     device: String,
     turn: Option<Transform>,
@@ -141,6 +142,7 @@ struct Server<'a> {
     socket: Arc<UdpSocket>,
     identity: Identity,
     pending: HashMap<SocketAddr, Pending>,
+    guesses: password::Guesses,
     active: Option<Active>,
     pictures: PictureSending,
     arrivals: Arrivals,
@@ -212,15 +214,26 @@ impl Server<'_> {
         if let Some(Pending::Greeting(_, second)) = self.pending.get(&from) {
             return send_datagram(&self.socket, from, second);
         }
+        // Anyone can greet, and nobody can push out a device already talking.
         if self.pending.len() >= MOST_PENDING {
-            let oldest = self.pending.keys().next().copied();
-            if let Some(oldest) = oldest {
-                self.pending.remove(&oldest);
+            let greeting = self
+                .pending
+                .iter()
+                .find(|(_, pending)| matches!(pending, Pending::Greeting(..)))
+                .map(|(address, _)| *address);
+            match greeting {
+                Some(greeting) => {
+                    self.pending.remove(&greeting);
+                }
+                None => return Ok(()),
             }
         }
         let mut noise = secure::handshake(SESSION, &self.identity.private, None, false)?;
         let mut read = vec![0; secure::NOISE_MESSAGE];
-        if noise.read_message(message, &mut read).is_err() {
+        // No larger answer than what asked for it, so that nobody gets it sent
+        // to someone else for less than it costs them.
+        if message.len() < secure::LEAST_GREETING || noise.read_message(message, &mut read).is_err()
+        {
             return Ok(());
         }
         let mut second = vec![wire::HANDSHAKE, 1];
@@ -244,29 +257,37 @@ impl Server<'_> {
         if noise.read_message(message, &mut read).is_err() {
             return Ok(());
         }
-        let device = noise
-            .get_remote_static()
-            .and_then(|key| self.identity.name_of(Paired::Devices, key));
+        let key = noise.get_remote_static().unwrap_or_default().to_vec();
+        let device = self.identity.name_of(Paired::Devices, &key);
+        let now = Instant::now();
+        let waiting = !self.guesses.may_try(&key, now);
         let known = device.is_some();
         let mut talking = Talking {
             channel: Channel::new(*noise)?,
             control: Control::default(),
             tries_left: PASSWORD_TRIES,
             checking: None,
+            key,
             asking: None,
             device: device.unwrap_or_default(),
             turn: None,
             wanted: None,
-            heard: Instant::now(),
+            heard: now,
         };
-        if known {
-            tracing::info!("a paired device came from {from}");
-        } else {
+        if !known {
             tracing::info!("a device that was not paired came from {from}");
             talking.control.send(&Message::Bye(
                 "this device is not paired with the PC".to_owned(),
             ));
             talking.tries_left = 0;
+        } else if waiting {
+            tracing::info!("{} has to wait to try again", talking.device);
+            talking
+                .control
+                .send(&Message::Bye("too many wrong passwords".to_owned()));
+            talking.tries_left = 0;
+        } else {
+            tracing::info!("a paired device came from {from}");
         }
         self.pending
             .insert(from, Pending::Talking(Box::new(talking)));
@@ -381,6 +402,12 @@ impl Server<'_> {
                 continue;
             };
             talking.checking = None;
+            let now = Instant::now();
+            // Tried on another connection meanwhile, it may be too late for this one.
+            let answer = answer && self.guesses.may_try(&talking.key, now);
+            if answer {
+                self.guesses.right(&talking.key);
+            }
             if answer && at_pc::confirm_connections() {
                 tracing::info!("asking at the PC about {} at {address}", talking.device);
                 talking.asking = Some(at_pc::ask_to_allow(talking.device.clone()));
@@ -391,7 +418,12 @@ impl Server<'_> {
                 right = Some(*address);
                 break;
             }
-            talking.tries_left = talking.tries_left.saturating_sub(1);
+            talking.tries_left = self
+                .guesses
+                .wrong(&talking.key, now)
+                .min(u32::from(talking.tries_left).saturating_sub(1))
+                .try_into()
+                .unwrap_or(0);
             tracing::info!(
                 "a wrong password from {address}, {} left",
                 talking.tries_left
@@ -867,6 +899,7 @@ pub fn run(cli: &ServeArgs) -> Result<(), ServeError> {
         arrivals,
         identity: Identity::load()?,
         pending: HashMap::new(),
+        guesses: password::Guesses::default(),
         active: None,
         pictures,
         last_knock: None,

@@ -19,6 +19,9 @@ pub const PAIRING: &str = "Noise_XXpsk3_25519_AESGCM_SHA256";
 
 /// Noise's own limit on a message.
 pub const NOISE_MESSAGE: usize = 65_535;
+/// How long a session's first handshake message is, its padding counted: longer
+/// than the answer to it.
+pub const LEAST_GREETING: usize = 128;
 pub const TAG: usize = 16;
 /// How far behind the newest a datagram may arrive and still be taken.
 const REPLAY_WINDOW: u64 = 4096;
