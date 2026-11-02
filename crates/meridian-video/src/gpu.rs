@@ -13,6 +13,8 @@ use std::{
 use ash::{ext, khr, vk};
 use rustix::event::{PollFd, PollFlags, poll};
 
+use crate::quantization;
+
 #[derive(Debug, thiserror::Error)]
 pub enum GpuError {
     #[error("there is no Vulkan: {0}")]
@@ -56,6 +58,8 @@ pub struct Encoding {
     pub video_instance: khr::video_queue::Instance,
     pub video: khr::video_queue::Device,
     pub encode: khr::video_encode_queue::Device,
+    /// Whether it takes maps of how finely each block is quantized.
+    pub delta_maps: bool,
 }
 
 /// The queue family that decodes H.265.
@@ -246,6 +250,16 @@ impl Gpu {
             names.push(khr::video_decode_queue::NAME.as_ptr());
             names.push(khr::video_decode_h265::NAME.as_ptr());
         }
+        let mut map_features = quantization::Features::default();
+        let delta_maps = encode_family.is_some() && has(&extensions, quantization::NAME) && {
+            let mut asked = vk::PhysicalDeviceFeatures2::default().push_next(&mut map_features);
+            // SAFETY: the chain is valid for the call.
+            unsafe { instance.get_physical_device_features2(physical, &mut asked) };
+            map_features.maps == vk::TRUE
+        };
+        if delta_maps {
+            names.push(quantization::NAME.as_ptr());
+        }
         if encode_family.is_some() {
             names.push(khr::video_encode_queue::NAME.as_ptr());
             if h265 {
@@ -285,6 +299,9 @@ impl Gpu {
             )
             .push_next(&mut vulkan12)
             .push_next(&mut vulkan13);
+        if delta_maps {
+            features = features.push_next(&mut map_features);
+        }
         let create = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queues)
             .enabled_extension_names(&names)
@@ -303,6 +320,7 @@ impl Gpu {
             video_instance: khr::video_queue::Instance::new(&entry, instance),
             video: khr::video_queue::Device::new(instance, &logical),
             encode: khr::video_encode_queue::Device::new(instance, &logical),
+            delta_maps,
         });
         let decoding = decode_family.map(|decode_family| Decoding {
             family: decode_family,

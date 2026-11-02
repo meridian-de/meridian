@@ -13,7 +13,9 @@ pairs devices and lists the ones paired. The PC has to be awake and logged in.
 
 The PC's GPU has to encode H.265 through Vulkan Video, which depends on the GPU and
 on how its driver was built. A PC that cannot encode tells the client so, and its
-session stays as it was.
+session stays as it was. Where the GPU takes a quantizer for each block of a
+picture, dark blocks are coded finer than the rest, as banding and blocking show
+most there.
 
 The stream uses UDP port 47990, and pairing port 47991. A firewall on the PC has to
 let both in from the network the client is on.

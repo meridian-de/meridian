@@ -6,6 +6,7 @@ pub mod gpu;
 pub mod h265;
 pub mod nal;
 pub mod place;
+mod quantization;
 pub mod video;
 pub mod video_decode;
 

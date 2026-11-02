@@ -1,0 +1,70 @@
+#version 450
+
+// How much finer than rate control chose each block of a converted picture
+// is quantized: the darker a block below a quarter of luma's span, the finer,
+// as banding and blocking show most in dark flat areas. Each workgroup sums
+// one block's luma and writes its change into a map of signed integers, one
+// or four bytes each.
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(push_constant) uniform Blocks {
+    // The picture's size; past it, up to the coded size, it is padding and
+    // counts for nothing.
+    uvec2 size;
+    // The pixels a block stands for.
+    uvec2 block;
+    // The furthest a change may go down and up.
+    ivec2 range;
+    // In a byte's values: where luma starts and how far it spans.
+    vec2 levels;
+    // 1 or 4.
+    uint bytes;
+} blocks;
+
+const uint GROUP = 16u;
+// Below this luma a block is quantized finer.
+const float DARK = 64.0 / 255.0;
+// How much finer a black block is. Stronger helped some dark scenes and
+// cost others at the same bits.
+const float STRENGTH = 4.0;
+
+layout(binding = 0, r8) uniform readonly image2D luma;
+// Cleared before the pass: blocks sharing a word are or-ed into it.
+layout(binding = 1) buffer Deltas {
+    uint deltas[];
+};
+
+shared float sums[GROUP * GROUP];
+
+void main() {
+    uvec2 start = gl_WorkGroupID.xy * blocks.block;
+    uvec2 end = min(start + blocks.block, blocks.size);
+    uint index = gl_LocalInvocationIndex;
+    float sum = 0.0;
+    for (uint y = start.y + gl_LocalInvocationID.y; y < end.y; y += GROUP) {
+        for (uint x = start.x + gl_LocalInvocationID.x; x < end.x; x += GROUP) {
+            sum += imageLoad(luma, ivec2(x, y)).r;
+        }
+    }
+    sums[index] = sum;
+    barrier();
+    for (uint half_count = GROUP * GROUP / 2u; half_count > 0u; half_count >>= 1u) {
+        if (index < half_count) {
+            sums[index] += sums[index + half_count];
+        }
+        barrier();
+    }
+    if (index != 0u || any(greaterThanEqual(start, end))) {
+        return;
+    }
+    float count = float((end.x - start.x) * (end.y - start.y));
+    float y = (sums[0] / count * 255.0 - blocks.levels.x) / blocks.levels.y;
+    float darkness = max(0.0, 1.0 - y / DARK);
+    int delta = clamp(-int(round(STRENGTH * darkness)), blocks.range.x, blocks.range.y);
+    uint at = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
+    uint per_word = 4u / blocks.bytes;
+    uint shift = (at % per_word) * 8u * blocks.bytes;
+    uint mask = 0xffffffffu >> (32u - 8u * blocks.bytes);
+    atomicOr(deltas[at / per_word], (uint(delta) & mask) << shift);
+}

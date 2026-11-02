@@ -16,6 +16,7 @@ use crate::{
     gpu::{Called, Commands, Gpu, GpuError, Image, Readable},
     nal::{self, Codec, ParameterSets},
     place::{Matrix, Range},
+    quantization,
 };
 
 const NO_REFERENCE: u8 = 0xff;
@@ -33,6 +34,7 @@ struct Capabilities {
     largest: vk::Extent2D,
     header_version: vk::ExtensionProperties,
     rate_control: vk::VideoEncodeRateControlModeFlagsKHR,
+    delta_maps: Option<(vk::Extent2D, (i32, i32))>,
     max_bitrate: u64,
     dpb_slots: u32,
     qp: (i32, i32),
@@ -73,11 +75,19 @@ fn capabilities(gpu: &Gpu, codec: Codec) -> Result<Capabilities, GpuError> {
         let mut h265 = vk::VideoEncodeH265CapabilitiesKHR::default();
         let mut h264 = vk::VideoEncodeH264CapabilitiesKHR::default();
         let mut encode = vk::VideoEncodeCapabilitiesKHR::default();
+        let mut maps = quantization::Capabilities::default();
+        let mut deltas = match codec {
+            Codec::H265 => quantization::DeltaRange::h265(),
+            Codec::H264 => quantization::DeltaRange::h264(),
+        };
         let mut video = vk::VideoCapabilitiesKHR::default().push_next(&mut encode);
         video = match codec {
             Codec::H265 => video.push_next(&mut h265),
             Codec::H264 => video.push_next(&mut h264),
         };
+        if encoding.delta_maps {
+            video = video.push_next(&mut maps).push_next(&mut deltas);
+        }
         // SAFETY: the profile and the chain are valid for the call.
         unsafe {
             (encoding
@@ -135,6 +145,9 @@ fn capabilities(gpu: &Gpu, codec: Codec) -> Result<Capabilities, GpuError> {
             largest,
             header_version,
             rate_control: encode.rate_control_modes,
+            delta_maps: (encoding.delta_maps
+                && encode.flags.contains(quantization::DELTA_MAP_CAPABILITY))
+            .then_some((maps.largest, (deltas.min, deltas.max))),
             max_bitrate: encode.max_bitrate,
             dpb_slots,
             qp,
@@ -199,6 +212,102 @@ fn format(
                     .image_usage_flags(format.image_usage_flags)
             })
             .ok_or(GpuError::NoEncoder)
+    })
+}
+
+fn delta_map_format(
+    gpu: &Gpu,
+    codec: Codec,
+    ctb: u8,
+) -> Option<(vk::VideoFormatPropertiesKHR<'static>, vk::Extent2D, u32)> {
+    let encoding = gpu.encoding.as_ref()?;
+    with_profile(codec, |profile| {
+        let profiles = std::slice::from_ref(profile);
+        let mut list = vk::VideoProfileListInfoKHR::default().profiles(profiles);
+        let info = vk::PhysicalDeviceVideoFormatInfoKHR::default()
+            .image_usage(quantization::DELTA_MAP_USAGE)
+            .push_next(&mut list);
+        let query = encoding
+            .video_instance
+            .fp()
+            .get_physical_device_video_format_properties_khr;
+        let mut count = 0;
+        // SAFETY: the info is valid; the first call asks the count, the
+        // second fills room for it.
+        unsafe {
+            query(
+                gpu.physical,
+                &raw const info,
+                &raw mut count,
+                ptr::null_mut(),
+            )
+        }
+        .result()
+        .ok()?;
+        let mut ctbs: Vec<_> = (0..count)
+            .map(|_| quantization::H265FormatProperties::default())
+            .collect();
+        let mut texels: Vec<_> = ctbs
+            .iter_mut()
+            .map(|ctbs| {
+                let mut texel = quantization::FormatProperties::default();
+                if codec == Codec::H265 {
+                    texel.p_next = (&raw mut *ctbs).cast();
+                }
+                texel
+            })
+            .collect();
+        let mut formats: Vec<_> = texels
+            .iter_mut()
+            .map(|texel| vk::VideoFormatPropertiesKHR {
+                p_next: (&raw mut *texel).cast(),
+                ..Default::default()
+            })
+            .collect();
+        // SAFETY: as above, each with room for its texel size chained.
+        unsafe {
+            query(
+                gpu.physical,
+                &raw const info,
+                &raw mut count,
+                formats.as_mut_ptr(),
+            )
+        }
+        .result()
+        .ok()?;
+        let ctb = match ctb {
+            6 => vk::VideoEncodeH265CtbSizeFlagsKHR::TYPE_64,
+            5 => vk::VideoEncodeH265CtbSizeFlagsKHR::TYPE_32,
+            _ => vk::VideoEncodeH265CtbSizeFlagsKHR::TYPE_16,
+        };
+        formats
+            .iter()
+            .zip(&texels)
+            .zip(&ctbs)
+            .filter(|((_, texel), ctbs)| {
+                texel.texel.width > 0 && (codec == Codec::H264 || ctbs.ctbs.contains(ctb))
+            })
+            .filter_map(|((format, texel), _)| {
+                let bytes = match format.format {
+                    vk::Format::R8_SINT => 1,
+                    vk::Format::R32_SINT => 4,
+                    _ => return None,
+                };
+                Some((format, texel.texel, bytes))
+            })
+            .min_by_key(|(format, ..)| format.image_tiling != vk::ImageTiling::OPTIMAL)
+            .map(|(format, texel, bytes)| {
+                (
+                    vk::VideoFormatPropertiesKHR::default()
+                        .format(format.format)
+                        .image_create_flags(format.image_create_flags)
+                        .image_type(format.image_type)
+                        .image_tiling(format.image_tiling)
+                        .image_usage_flags(format.image_usage_flags),
+                    texel,
+                    bytes,
+                )
+            })
     })
 }
 
@@ -338,6 +447,32 @@ struct Flight {
     bitstream: Readable,
     commands: Commands,
     encoding: Option<(Duration, bool)>,
+    deltas: Option<(Image, bool)>,
+}
+
+#[derive(Clone, Copy)]
+struct Maps {
+    format: vk::Format,
+    tiling: vk::ImageTiling,
+    flags: vk::ImageCreateFlags,
+    texel: vk::Extent2D,
+    extent: vk::Extent2D,
+    bytes: u32,
+    range: (i32, i32),
+}
+
+/// How the encoder takes a change of quantizer for each block of a picture,
+/// on top of what rate control chose: signed integers, row by row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeltaMap {
+    /// How many blocks across and down.
+    pub blocks: (u32, u32),
+    /// The pixels a block stands for, across and down.
+    pub block: (u32, u32),
+    /// 1 or 4.
+    pub bytes: u32,
+    /// The furthest a change may go down and up.
+    pub range: (i32, i32),
 }
 
 /// Encodes on the GPU a picture behind: a picture's bits are read once the
@@ -371,6 +506,7 @@ pub struct VideoEncoder {
     told_rate: Rate,
     rate_mode: vk::VideoEncodeRateControlModeFlagsKHR,
     max_bitrate: u64,
+    maps: Option<Maps>,
 }
 
 impl VideoEncoder {
@@ -466,6 +602,22 @@ impl VideoEncoder {
             (Codec::H264, Quality::Standard) => 26,
         }
         .clamp(capabilities.qp.0, capabilities.qp.1);
+        let maps = capabilities.delta_maps.and_then(|(largest, range)| {
+            let (format, texel, bytes) = delta_map_format(gpu, codec, capabilities.ctb)?;
+            let blocks = vk::Extent2D {
+                width: extent.0.div_ceil(texel.width),
+                height: extent.1.div_ceil(texel.height),
+            };
+            (blocks.width <= largest.width && blocks.height <= largest.height).then_some(Maps {
+                format: format.format,
+                tiling: format.image_tiling,
+                flags: format.image_create_flags,
+                texel,
+                extent: blocks,
+                bytes,
+                range,
+            })
+        });
         let source_format = format(
             gpu,
             codec,
@@ -508,11 +660,19 @@ impl VideoEncoder {
                 bitstream,
                 commands: Commands::new(gpu, encoding.family)?,
                 encoding: None,
+                deltas: maps
+                    .map(|maps| map_image(gpu, codec, &maps).map(|map| (map, false)))
+                    .transpose()?,
             })
         };
         let flights = [flight()?, flight()?];
         let session = with_profile(codec, |profile| {
             let info = vk::VideoSessionCreateInfoKHR::default()
+                .flags(if maps.is_some() {
+                    quantization::ALLOW_DELTA_MAP
+                } else {
+                    vk::VideoSessionCreateFlagsKHR::empty()
+                })
                 .queue_family_index(encoding.family)
                 .video_profile(profile)
                 .picture_format(source_format.format)
@@ -563,6 +723,7 @@ impl VideoEncoder {
             told_rate: Rate::Constant,
             rate_mode,
             max_bitrate: capabilities.max_bitrate,
+            maps,
         };
         encoder.bind_memory()?;
         encoder.feedback = with_profile(codec, |profile| {
@@ -649,9 +810,15 @@ impl VideoEncoder {
         next: &mut dyn vk::ExtendsVideoSessionParametersCreateInfoKHR,
     ) -> Result<vk::VideoSessionParametersKHR, GpuError> {
         let encoding = self.gpu.encoding.as_ref().ok_or(GpuError::NoEncoder)?;
-        let info = vk::VideoSessionParametersCreateInfoKHR::default()
+        let mut maps = self
+            .maps
+            .map(|maps| quantization::SessionParameters::new(maps.texel));
+        let mut info = vk::VideoSessionParametersCreateInfoKHR::default()
             .video_session(self.session)
             .push_next(next);
+        if let Some(maps) = &mut maps {
+            info = info.flags(quantization::MAP_COMPATIBLE).push_next(maps);
+        }
         let mut parameters = vk::VideoSessionParametersKHR::null();
         // SAFETY: the info and its chain are valid for the call.
         unsafe {
@@ -729,6 +896,9 @@ impl VideoEncoder {
 
         let mut pps: native::StdVideoH265PictureParameterSet = zeroed();
         pps.flags.set_pps_loop_filter_across_slices_enabled_flag(1);
+        // Each block's quantizer may differ from the slice's by a map.
+        pps.flags
+            .set_cu_qp_delta_enabled_flag(u32::from(self.maps.is_some()));
 
         let (vpss, spss, ppss) = ([vps], [sps], [pps]);
         let add = vk::VideoEncodeH265SessionParametersAddInfoKHR::default()
@@ -862,6 +1032,74 @@ impl VideoEncoder {
     /// it free.
     pub fn source(&self) -> vk::Image {
         self.flights[self.next].source.image
+    }
+
+    /// How it takes a change of quantizer for each block; none when the GPU
+    /// takes no such maps.
+    pub fn delta_map(&self) -> Option<DeltaMap> {
+        self.maps.map(|maps| DeltaMap {
+            blocks: (maps.extent.width, maps.extent.height),
+            block: (maps.texel.width, maps.texel.height),
+            bytes: maps.bytes,
+            range: maps.range,
+        })
+    }
+
+    /// Records on `commands`, run on the queue the source image is copied
+    /// on, copying `deltas`, laid out as `delta_map` says, into the next
+    /// picture's map.
+    pub fn record_deltas(&mut self, commands: vk::CommandBuffer, deltas: vk::Buffer) {
+        let Some((maps, (map, written))) = self.maps.zip(self.flights[self.next].deltas.as_mut())
+        else {
+            return;
+        };
+        let range = crate::gpu::color_range();
+        let writable = vk::ImageMemoryBarrier2::default()
+            .dst_stage_mask(vk::PipelineStageFlags2::COPY)
+            .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+            .old_layout(vk::ImageLayout::UNDEFINED)
+            .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+            .image(map.image)
+            .subresource_range(range);
+        let readable = vk::ImageMemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::COPY)
+            .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+            .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+            .new_layout(quantization::MAP_LAYOUT)
+            .image(map.image)
+            .subresource_range(range);
+        let region = vk::BufferImageCopy::default()
+            .image_subresource(
+                vk::ImageSubresourceLayers::default()
+                    .aspect_mask(vk::ImageAspectFlags::COLOR)
+                    .layer_count(1),
+            )
+            .image_extent(vk::Extent3D {
+                width: maps.extent.width,
+                height: maps.extent.height,
+                depth: 1,
+            });
+        let device = &self.gpu.device;
+        // SAFETY: the command buffer is recording on the copying queue, and
+        // the map is this flight's, free once its last picture was read.
+        unsafe {
+            device.cmd_pipeline_barrier2(
+                commands,
+                &vk::DependencyInfo::default().image_memory_barriers(&[writable]),
+            );
+            device.cmd_copy_buffer_to_image(
+                commands,
+                deltas,
+                map.image,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &[region],
+            );
+            device.cmd_pipeline_barrier2(
+                commands,
+                &vk::DependencyInfo::default().image_memory_barriers(&[readable]),
+            );
+        }
+        *written = true;
     }
 
     /// The parameter sets, as an Annex B stream starts with them.
@@ -1299,13 +1537,24 @@ impl VideoEncoder {
         if self.started {
             begin = begin.push_next(&mut told_control);
         }
-        let encode_info = vk::VideoEncodeInfoKHR::default()
+        let mut map = flight
+            .deltas
+            .as_ref()
+            .filter(|(_, written)| *written)
+            .zip(self.maps)
+            .map(|((map, _), maps)| quantization::MapInfo::new(map.view, maps.extent));
+        let mut encode_info = vk::VideoEncodeInfoKHR::default()
             .dst_buffer(flight.bitstream.buffer)
             .dst_buffer_range(flight.bitstream.size as u64)
             .src_picture_resource(source)
             .setup_reference_slot(&setup)
             .reference_slots(&read)
             .push_next(picture);
+        if let Some(map) = &mut map {
+            encode_info = encode_info
+                .flags(quantization::WITH_DELTA_MAP)
+                .push_next(map);
+        }
         let video = &encoding.video;
         // The picture before, which this one may predict from, is written
         // into its slot first: it may still be encoding, a run earlier on
@@ -1360,6 +1609,9 @@ impl VideoEncoder {
         }
         self.started = true;
         self.told_rate = self.rate;
+        if let Some((_, written)) = &mut self.flights[self.next].deltas {
+            *written = false;
+        }
         Ok(())
     }
 }
@@ -1377,6 +1629,44 @@ fn rate_control<'a>(
         .layers(layers)
         .virtual_buffer_size_in_ms(buffer_ms)
         .initial_virtual_buffer_size_in_ms(buffer_ms / 2)
+}
+
+fn map_image(gpu: &Rc<Gpu>, codec: Codec, maps: &Maps) -> Result<Image, GpuError> {
+    with_profile(codec, |profile| {
+        let profiles = std::slice::from_ref(profile);
+        let mut list = vk::VideoProfileListInfoKHR::default().profiles(profiles);
+        let encoding = gpu.encoding.as_ref().ok_or(GpuError::NoEncoder)?;
+        let families = [gpu.family, encoding.family];
+        let mut info = vk::ImageCreateInfo::default()
+            .flags(maps.flags)
+            .image_type(vk::ImageType::TYPE_2D)
+            .format(maps.format)
+            .extent(vk::Extent3D {
+                width: maps.extent.width,
+                height: maps.extent.height,
+                depth: 1,
+            })
+            .mip_levels(1)
+            .array_layers(1)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .tiling(maps.tiling)
+            .usage(quantization::DELTA_MAP_USAGE | vk::ImageUsageFlags::TRANSFER_DST)
+            .initial_layout(vk::ImageLayout::UNDEFINED)
+            .push_next(&mut list);
+        info = if gpu.family == encoding.family {
+            info.sharing_mode(vk::SharingMode::EXCLUSIVE)
+        } else {
+            info.sharing_mode(vk::SharingMode::CONCURRENT)
+                .queue_family_indices(&families)
+        };
+        Image::made(
+            gpu,
+            &info,
+            maps.format,
+            vk::MemoryPropertyFlags::DEVICE_LOCAL,
+            "the encoder's quantizer map",
+        )
+    })
 }
 
 fn video_image(

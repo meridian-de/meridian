@@ -1,6 +1,7 @@
 //! Frames turned from the compositor's BGRX into NV12 by a compute shader:
 //! luma and chroma each in an image of their own, from which they are
-//! copied into whatever encodes them.
+//! copied into whatever encodes them. Where the encoder takes a change of
+//! quantizer for each block, a second shader works it out from the luma.
 
 #![expect(unsafe_code, reason = "Vulkan is called through raw function pointers")]
 
@@ -9,12 +10,16 @@ use std::{collections::HashMap, io::Cursor, rc::Rc};
 use ash::vk;
 
 use crate::{
-    gpu::{Called, Gpu, GpuError, Image, color_range},
+    gpu::{Called, Gpu, GpuError, Image, Readable, color_range},
     place::Place,
+    video::DeltaMap,
 };
 
 const SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/convert.comp.spv"));
+const DELTAS_SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/deltas.comp.spv"));
 const GROUP_PIXELS: u32 = 16;
+/// Bytes of what the delta pass is told: ten words.
+const DELTAS_TOLD: u32 = 40;
 /// Frame buffers there are descriptor sets for.
 const SOURCES: u32 = 8;
 
@@ -30,15 +35,167 @@ pub struct Converter {
     pub coded: (u32, u32),
     pub luma: Image,
     pub chroma: Image,
+    deltas: Option<Deltas>,
+}
+
+struct Deltas {
+    gpu: Rc<Gpu>,
+    map: DeltaMap,
+    set_layout: vk::DescriptorSetLayout,
+    pipeline_layout: vk::PipelineLayout,
+    pipeline: vk::Pipeline,
+    pool: vk::DescriptorPool,
+    set: vk::DescriptorSet,
+    buffer: Readable,
+}
+
+impl Deltas {
+    fn told(&self, place: &Place) -> Vec<u8> {
+        let map = &self.map;
+        [place.size[0], place.size[1], map.block.0, map.block.1]
+            .into_iter()
+            .chain([map.range.0, map.range.1].map(i32::cast_unsigned))
+            .chain([place.levels[0], place.levels[1]].map(f32::to_bits))
+            .chain([map.bytes, 0])
+            .flat_map(u32::to_ne_bytes)
+            .collect()
+    }
+
+    fn record_clearing(&self, commands: vk::CommandBuffer) {
+        let copied = vk::MemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
+            .dst_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER);
+        let cleared = vk::MemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
+            .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+            .dst_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+            .dst_access_mask(
+                vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::SHADER_STORAGE_WRITE,
+            );
+        let device = &self.gpu.device;
+        // SAFETY: the command buffer is recording, and the buffer lives
+        // until the run is waited for.
+        unsafe {
+            device.cmd_pipeline_barrier2(
+                commands,
+                &vk::DependencyInfo::default().memory_barriers(std::slice::from_ref(&copied)),
+            );
+            device.cmd_fill_buffer(commands, self.buffer.buffer, 0, vk::WHOLE_SIZE, 0);
+            device.cmd_pipeline_barrier2(
+                commands,
+                &vk::DependencyInfo::default().memory_barriers(std::slice::from_ref(&cleared)),
+            );
+        }
+    }
+
+    fn record_pass(&self, commands: vk::CommandBuffer, place: &Place) {
+        let converted = vk::MemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+            .src_access_mask(vk::AccessFlags2::SHADER_STORAGE_WRITE)
+            .dst_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+            .dst_access_mask(vk::AccessFlags2::SHADER_STORAGE_READ);
+        let worked_out = vk::MemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+            .src_access_mask(vk::AccessFlags2::SHADER_STORAGE_WRITE)
+            .dst_stage_mask(vk::PipelineStageFlags2::COPY | vk::PipelineStageFlags2::HOST)
+            .dst_access_mask(vk::AccessFlags2::TRANSFER_READ | vk::AccessFlags2::HOST_READ);
+        let device = &self.gpu.device;
+        // SAFETY: the command buffer is recording, and everything bound
+        // lives until the run is waited for.
+        unsafe {
+            device.cmd_pipeline_barrier2(
+                commands,
+                &vk::DependencyInfo::default().memory_barriers(std::slice::from_ref(&converted)),
+            );
+            device.cmd_bind_pipeline(commands, vk::PipelineBindPoint::COMPUTE, self.pipeline);
+            device.cmd_bind_descriptor_sets(
+                commands,
+                vk::PipelineBindPoint::COMPUTE,
+                self.pipeline_layout,
+                0,
+                &[self.set],
+                &[],
+            );
+            device.cmd_push_constants(
+                commands,
+                self.pipeline_layout,
+                vk::ShaderStageFlags::COMPUTE,
+                0,
+                &self.told(place),
+            );
+            device.cmd_dispatch(commands, self.map.blocks.0, self.map.blocks.1, 1);
+            device.cmd_pipeline_barrier2(
+                commands,
+                &vk::DependencyInfo::default().memory_barriers(std::slice::from_ref(&worked_out)),
+            );
+        }
+    }
+}
+
+fn compute_pipeline(
+    gpu: &Gpu,
+    spv: &[u8],
+    bindings: &[vk::DescriptorType],
+    push: u32,
+) -> Result<(vk::DescriptorSetLayout, vk::PipelineLayout, vk::Pipeline), GpuError> {
+    let device = &gpu.device;
+    let code = ash::util::read_spv(&mut Cursor::new(spv))
+        .map_err(|_| GpuError::Call("reading the shader", vk::Result::ERROR_INVALID_SHADER_NV))?;
+    let bindings: Vec<_> = (0..)
+        .zip(bindings)
+        .map(|(binding, &kind)| {
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(binding)
+                .descriptor_type(kind)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE)
+        })
+        .collect();
+    let push = [vk::PushConstantRange::default()
+        .stage_flags(vk::ShaderStageFlags::COMPUTE)
+        .size(push)];
+    // SAFETY: every info lives through its call; what was made before a
+    // failure is let go of with the device.
+    unsafe {
+        let set_layout = device
+            .create_descriptor_set_layout(
+                &vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings),
+                None,
+            )
+            .called("making the shader's layout")?;
+        let pipeline_layout = device
+            .create_pipeline_layout(
+                &vk::PipelineLayoutCreateInfo::default()
+                    .set_layouts(std::slice::from_ref(&set_layout))
+                    .push_constant_ranges(&push),
+                None,
+            )
+            .called("making the shader's layout")?;
+        let module = device
+            .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&code), None)
+            .called("making the shader")?;
+        let stage = vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::COMPUTE)
+            .module(module)
+            .name(c"main");
+        let pipeline = device
+            .create_compute_pipelines(
+                vk::PipelineCache::null(),
+                &[vk::ComputePipelineCreateInfo::default()
+                    .stage(stage)
+                    .layout(pipeline_layout)],
+                None,
+            )
+            .map_err(|(_, error)| error)
+            .called("making the shader")?[0];
+        device.destroy_shader_module(module, None);
+        Ok((set_layout, pipeline_layout, pipeline))
+    }
 }
 
 impl Converter {
     /// # Errors
     /// When the GPU cannot make the pipeline or the images.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the pipeline's parts, each made before what needs it"
-    )]
     pub fn new(gpu: &Rc<Gpu>, coded: (u32, u32)) -> Result<Self, GpuError> {
         let device = &gpu.device;
         let usage = vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_SRC;
@@ -50,25 +207,17 @@ impl Converter {
             usage,
             "the chroma image",
         )?;
-        let code = ash::util::read_spv(&mut Cursor::new(SHADER)).map_err(|_| {
-            GpuError::Call("reading the shader", vk::Result::ERROR_INVALID_SHADER_NV)
-        })?;
-        let bindings = [
-            (0, vk::DescriptorType::SAMPLED_IMAGE),
-            (1, vk::DescriptorType::SAMPLER),
-            (2, vk::DescriptorType::STORAGE_IMAGE),
-            (3, vk::DescriptorType::STORAGE_IMAGE),
-        ]
-        .map(|(binding, kind)| {
-            vk::DescriptorSetLayoutBinding::default()
-                .binding(binding)
-                .descriptor_type(kind)
-                .descriptor_count(1)
-                .stage_flags(vk::ShaderStageFlags::COMPUTE)
-        });
-        let push = [vk::PushConstantRange::default()
-            .stage_flags(vk::ShaderStageFlags::COMPUTE)
-            .size(u32::try_from(std::mem::size_of::<Place>()).unwrap_or(64))];
+        let (set_layout, pipeline_layout, pipeline) = compute_pipeline(
+            gpu,
+            SHADER,
+            &[
+                vk::DescriptorType::SAMPLED_IMAGE,
+                vk::DescriptorType::SAMPLER,
+                vk::DescriptorType::STORAGE_IMAGE,
+                vk::DescriptorType::STORAGE_IMAGE,
+            ],
+            u32::try_from(std::mem::size_of::<Place>()).unwrap_or(64),
+        )?;
         let sizes = [
             vk::DescriptorPoolSize::default()
                 .ty(vk::DescriptorType::SAMPLED_IMAGE)
@@ -93,38 +242,6 @@ impl Converter {
                     None,
                 )
                 .called("making the sampler")?;
-            let set_layout = device
-                .create_descriptor_set_layout(
-                    &vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings),
-                    None,
-                )
-                .called("making the shader's layout")?;
-            let pipeline_layout = device
-                .create_pipeline_layout(
-                    &vk::PipelineLayoutCreateInfo::default()
-                        .set_layouts(std::slice::from_ref(&set_layout))
-                        .push_constant_ranges(&push),
-                    None,
-                )
-                .called("making the shader's layout")?;
-            let module = device
-                .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&code), None)
-                .called("making the shader")?;
-            let stage = vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::COMPUTE)
-                .module(module)
-                .name(c"main");
-            let pipeline = device
-                .create_compute_pipelines(
-                    vk::PipelineCache::null(),
-                    &[vk::ComputePipelineCreateInfo::default()
-                        .stage(stage)
-                        .layout(pipeline_layout)],
-                    None,
-                )
-                .map_err(|(_, error)| error)
-                .called("making the shader")?[0];
-            device.destroy_shader_module(module, None);
             let pool = device
                 .create_descriptor_pool(
                     &vk::DescriptorPoolCreateInfo::default()
@@ -144,8 +261,94 @@ impl Converter {
                 coded,
                 luma,
                 chroma,
+                deltas: None,
             })
         }
+    }
+
+    /// Also works out, with each picture converted, a change of quantizer
+    /// for each block of it, laid out as `map` says.
+    ///
+    /// # Errors
+    /// When the GPU cannot make the pass.
+    pub fn work_out_deltas(&mut self, map: DeltaMap) -> Result<(), GpuError> {
+        let gpu = &self.gpu;
+        let device = &gpu.device;
+        let kinds = [
+            vk::DescriptorType::STORAGE_IMAGE,
+            vk::DescriptorType::STORAGE_BUFFER,
+        ];
+        let (set_layout, pipeline_layout, pipeline) =
+            compute_pipeline(gpu, DELTAS_SHADER, &kinds, DELTAS_TOLD)?;
+        let size = (map.blocks.0 * map.blocks.1 * map.bytes).next_multiple_of(4);
+        let buffer = Readable::new(
+            gpu,
+            size as usize,
+            vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_SRC
+                | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let sizes = kinds.map(|kind| {
+            vk::DescriptorPoolSize::default()
+                .ty(kind)
+                .descriptor_count(1)
+        });
+        // SAFETY: every info lives through its call; what was made before a
+        // failure is let go of with the device.
+        unsafe {
+            let pool = device
+                .create_descriptor_pool(
+                    &vk::DescriptorPoolCreateInfo::default()
+                        .max_sets(1)
+                        .pool_sizes(&sizes),
+                    None,
+                )
+                .called("making descriptors")?;
+            let set = device
+                .allocate_descriptor_sets(
+                    &vk::DescriptorSetAllocateInfo::default()
+                        .descriptor_pool(pool)
+                        .set_layouts(std::slice::from_ref(&set_layout)),
+                )
+                .called("making descriptors")?[0];
+            let luma = [vk::DescriptorImageInfo::default()
+                .image_view(self.luma.view)
+                .image_layout(vk::ImageLayout::GENERAL)];
+            let written = [vk::DescriptorBufferInfo::default()
+                .buffer(buffer.buffer)
+                .range(vk::WHOLE_SIZE)];
+            let writes = [
+                vk::WriteDescriptorSet::default()
+                    .dst_set(set)
+                    .dst_binding(0)
+                    .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                    .image_info(&luma),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(set)
+                    .dst_binding(1)
+                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                    .buffer_info(&written),
+            ];
+            device.update_descriptor_sets(&writes, &[]);
+            self.deltas = Some(Deltas {
+                gpu: Rc::clone(gpu),
+                map,
+                set_layout,
+                pipeline_layout,
+                pipeline,
+                pool,
+                set,
+                buffer,
+            });
+        }
+        Ok(())
+    }
+
+    /// The change of quantizer for each block of the last picture converted,
+    /// laid out as asked of `work_out_deltas`; ready to be copied or read
+    /// once the commands have run.
+    pub fn deltas(&self) -> Option<&Readable> {
+        self.deltas.as_ref().map(|deltas| &deltas.buffer)
     }
 
     fn set_for(&mut self, source: vk::ImageView) -> Result<vk::DescriptorSet, GpuError> {
@@ -202,7 +405,7 @@ impl Converter {
 
     /// Records converting `source`, a frame buffer the compositor owns
     /// until it is taken from it here and handed back after; luma and
-    /// chroma are then ready to be copied from.
+    /// chroma are then ready to be copied from, as are the deltas.
     ///
     /// # Errors
     /// When the GPU cannot make the descriptors.
@@ -266,6 +469,9 @@ impl Converter {
             readable(self.luma.image),
             readable(self.chroma.image),
         ];
+        if let Some(deltas) = &self.deltas {
+            deltas.record_clearing(commands);
+        }
         // SAFETY: the command buffer is recording, and everything bound
         // lives until the run is waited for.
         unsafe {
@@ -295,6 +501,12 @@ impl Converter {
                 self.coded.1.div_ceil(GROUP_PIXELS),
                 1,
             );
+        }
+        if let Some(deltas) = &self.deltas {
+            deltas.record_pass(commands, place);
+        }
+        // SAFETY: as above.
+        unsafe {
             device.cmd_pipeline_barrier2(
                 commands,
                 &vk::DependencyInfo::default().image_memory_barriers(&after),
@@ -442,6 +654,12 @@ impl Drop for Converter {
         let device = &self.gpu.device;
         // SAFETY: the GPU is done: every run is waited for.
         unsafe {
+            if let Some(deltas) = &self.deltas {
+                device.destroy_descriptor_pool(deltas.pool, None);
+                device.destroy_pipeline(deltas.pipeline, None);
+                device.destroy_pipeline_layout(deltas.pipeline_layout, None);
+                device.destroy_descriptor_set_layout(deltas.set_layout, None);
+            }
             device.destroy_descriptor_pool(self.pool, None);
             device.destroy_pipeline(self.pipeline, None);
             device.destroy_pipeline_layout(self.pipeline_layout, None);

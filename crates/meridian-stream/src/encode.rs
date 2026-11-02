@@ -140,11 +140,15 @@ impl Encoder {
             },
         )?;
         tracing::info!("encoding {:?} on the GPU at {picture:?}", encoder.codec);
+        let mut converter = Converter::new(&gpu, encoder.coded)?;
+        if let Some(map) = encoder.delta_map() {
+            converter.work_out_deltas(map)?;
+        }
         Ok(Self {
             place: place::place(from_panel, size, None, picture)
                 .by(MATRIX)
                 .in_range(asked.range),
-            converter: Converter::new(&gpu, encoder.coded)?,
+            converter,
             commands: Commands::new(&gpu, gpu.family)?,
             converted: Timeline::new(&gpu)?,
             fence: SyncFile::new(&gpu)?,
@@ -227,6 +231,9 @@ impl Encoder {
             vk::PipelineStageFlags2::NONE,
             vk::AccessFlags2::NONE,
         );
+        if let Some(deltas) = self.converter.deltas() {
+            self.encoder.record_deltas(recording, deltas.buffer);
+        }
         let kept = fence
             .as_ref()
             .and_then(|fence| fence.as_fd().try_clone_to_owned().ok());
