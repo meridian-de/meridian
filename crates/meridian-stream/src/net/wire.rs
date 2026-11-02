@@ -165,7 +165,7 @@ impl WantedDisplay {
 }
 
 /// What must arrive, in order.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq)]
 pub enum Message {
     /// From the client, first.
     Hello {
@@ -222,7 +222,18 @@ pub enum Message {
     PadAdded(PadDescription),
     /// From the client: that gamepad is gone.
     PadGone(u8),
+    /// Either way: how loud the client plays the PC's sound, set at this end.
+    Volume(Level),
 }
+
+/// A volume on the scale volume controls show, the cube root of a linear one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Level {
+    pub volume: f32,
+    pub muted: bool,
+}
+
+const MOST_VOLUME: f32 = 2.0;
 
 /// As much of a gamepad's name as a device made on the PC can have, in bytes.
 pub const MOST_PAD_NAME: usize = 78;
@@ -383,6 +394,7 @@ impl std::fmt::Debug for Message {
             Self::PointerHeld(held) => write!(f, "PointerHeld {held}"),
             Self::PadAdded(pad) => write!(f, "PadAdded {} {}", pad.pad, pad.name),
             Self::PadGone(pad) => write!(f, "PadGone {pad}"),
+            Self::Volume(level) => write!(f, "Volume {level:?}"),
         }
     }
 }
@@ -472,6 +484,11 @@ impl Message {
                 out.push(11);
                 out.push(*pad);
             }
+            Self::Volume(level) => {
+                out.push(12);
+                out.extend_from_slice(&level.volume.to_bits().to_le_bytes());
+                out.push(u8::from(level.muted));
+            }
         }
         out
     }
@@ -512,6 +529,11 @@ impl Message {
             9 => Self::PointerHeld(reader.u8()? != 0),
             10 => Self::PadAdded(PadDescription::read(&mut reader)?),
             11 => Self::PadGone(reader.u8()?),
+            12 => Self::Volume(Level {
+                volume: Some(f32::from_bits(reader.u32()?))
+                    .filter(|volume| (0.0..=MOST_VOLUME).contains(volume))?,
+                muted: reader.u8()? != 0,
+            }),
             _ => return None,
         })
     }
@@ -547,6 +569,18 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_volume_no_control_has_is_not_read() {
+        for volume in [f32::NAN, -0.5, 3.0] {
+            let bytes = Message::Volume(Level {
+                volume,
+                muted: false,
+            })
+            .to_bytes();
+            assert_eq!(Message::read(&bytes), None, "{volume}");
+        }
+    }
 
     #[test]
     fn a_shard_reads_as_it_was_written() {
@@ -642,6 +676,10 @@ mod tests {
                 rumble: true,
             }),
             Message::PadGone(3),
+            Message::Volume(Level {
+                volume: 0.25,
+                muted: true,
+            }),
         ] {
             assert_eq!(Message::read(&message.to_bytes()), Some(message));
         }

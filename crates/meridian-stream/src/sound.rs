@@ -1,18 +1,26 @@
 //! All the PC's sound, played on the client: a sink of the stream's own made the
 //! default while the stream lasts, for what plays to move to it and its speakers
-//! to go quiet, encoded a short packet at a time.
+//! to go quiet, encoded a short packet at a time. Its volume is the client's,
+//! told both ways and applied there alone.
+
+#![expect(
+    unsafe_code,
+    reason = "a stream's properties are set through libpipewire"
+)]
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::VecDeque,
     fs,
     io::Cursor,
     net::{SocketAddr, UdpSocket},
+    os::fd::OwnedFd,
     path::PathBuf,
     rc::Rc,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
+        mpsc::Sender,
     },
     thread::{self, Thread},
 };
@@ -26,12 +34,16 @@ use pipewire::{
     properties::properties,
     registry::RegistryRc,
     spa::{
+        param::ParamType,
         param::audio::{AudioFormat, AudioInfoRaw, MAX_CHANNELS},
-        pod::{Object, Pod, Value, serialize::PodSerializer},
+        pod::{
+            Object, Pod, Property, PropertyFlags, Value, ValueArray, deserialize::PodDeserializer,
+            serialize::PodSerializer,
+        },
         sys as spa_sys,
         utils::Direction,
     },
-    stream::{StreamFlags, StreamListener, StreamRc},
+    stream::{Stream, StreamFlags, StreamListener, StreamRc},
     types::ObjectType,
 };
 
@@ -39,7 +51,7 @@ use crate::{
     net::{
         playout::{CHANNELS, Playout, RATE},
         secure::Channel,
-        wire::{AUDIO, Reader},
+        wire::{AUDIO, Level, Reader},
     },
     serve::send_sealed,
 };
@@ -129,13 +141,18 @@ pub struct Listener {
 
 /// Stops taking the PC's sound and puts its default back, when dropped.
 pub struct Sink {
-    stop: pipewire::channel::Sender<()>,
+    told: pipewire::channel::Sender<ToSink>,
     thread: Option<thread::JoinHandle<()>>,
+}
+
+enum ToSink {
+    Level(Level),
+    Stop,
 }
 
 impl Drop for Sink {
     fn drop(&mut self) {
-        let _ = self.stop.send(());
+        let _ = self.told.send(ToSink::Stop);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -147,19 +164,170 @@ impl Sink {
     ///
     /// # Errors
     /// When the thread cannot be started.
-    pub fn start(listener: Listener) -> Result<Self, SoundError> {
-        let (stop, stopping) = pipewire::channel::channel();
+    /// Its volume as set at the PC goes to `levels`, waking `wake`.
+    pub fn start(
+        listener: Listener,
+        levels: Sender<Level>,
+        wake: OwnedFd,
+    ) -> Result<Self, SoundError> {
+        let (told, telling) = pipewire::channel::channel();
         let thread = thread::Builder::new()
             .name("sound".to_owned())
             .spawn(move || {
-                if let Err(error) = run_sink(&listener, stopping) {
+                let level = Rc::new(SinkLevel {
+                    levels,
+                    wake,
+                    known: Cell::new(None),
+                });
+                if let Err(error) = run_sink(&listener, telling, level) {
                     tracing::warn!("the PC's sound stays on the PC: {error}");
                 }
             })?;
         Ok(Self {
-            stop,
+            told,
             thread: Some(thread),
         })
+    }
+
+    /// The client's volume was set there.
+    pub fn set_level(&self, level: Level) {
+        let _ = self.told.send(ToSink::Level(level));
+    }
+}
+
+/// The sink's volume, which is the client's: reported here for the PC's controls
+/// to show and set, and applied by the client alone, so it is not applied twice.
+struct SinkLevel {
+    levels: Sender<Level>,
+    wake: OwnedFd,
+    known: Cell<Option<Level>>,
+}
+
+impl SinkLevel {
+    fn props_changed(&self, stream: &Stream, param: &Pod) {
+        // A client that never tells its volume does not follow the PC's either,
+        // which the sink then applies as any other.
+        let (Some(reported), Some(known)) = (reported(param), self.known.get()) else {
+            return;
+        };
+        set_props(stream, &reported.props);
+        let level = Level {
+            volume: reported.volume.unwrap_or(known.volume),
+            muted: reported.muted.unwrap_or(known.muted),
+        };
+        if !same_level(known, level) {
+            self.known.set(Some(level));
+            if self.levels.send(level).is_ok() {
+                let _ = rustix::io::write(&self.wake, &1_u64.to_ne_bytes());
+            }
+        }
+    }
+
+    fn set_by_client(&self, stream: &Stream, level: Level) {
+        self.known.set(Some(level));
+        let linear = level.volume.powi(3);
+        set_props(
+            stream,
+            &props(vec![
+                (
+                    spa_sys::SPA_PROP_channelVolumes,
+                    volumes(vec![linear; CHANNELS]),
+                ),
+                (spa_sys::SPA_PROP_mute, Value::Bool(level.muted)),
+                (spa_sys::SPA_PROP_softVolumes, volumes(vec![1.0; CHANNELS])),
+                (spa_sys::SPA_PROP_softMute, Value::Bool(false)),
+            ]),
+        );
+    }
+}
+
+const SAME_VOLUME: f32 = 0.005;
+
+fn same_level(one: Level, other: Level) -> bool {
+    one.muted == other.muted && (one.volume - other.volume).abs() < SAME_VOLUME
+}
+
+fn volumes(linear: Vec<f32>) -> Value {
+    Value::ValueArray(ValueArray::Float(linear))
+}
+
+fn props(properties: Vec<(u32, Value)>) -> Vec<u8> {
+    let object = Value::Object(Object {
+        type_: spa_sys::SPA_TYPE_OBJECT_Props,
+        id: spa_sys::SPA_PARAM_Props,
+        properties: properties
+            .into_iter()
+            .map(|(key, value)| Property {
+                key,
+                flags: PropertyFlags::empty(),
+                value,
+            })
+            .collect(),
+    });
+    PodSerializer::serialize(Cursor::new(Vec::new()), &object)
+        .map(|(bytes, _)| bytes.into_inner())
+        .unwrap_or_default()
+}
+
+#[derive(Debug, PartialEq)]
+struct Reported {
+    props: Vec<u8>,
+    volume: Option<f32>,
+    muted: Option<bool>,
+}
+
+fn reported(param: &Pod) -> Option<Reported> {
+    let Ok((_, Value::Object(object))) = PodDeserializer::deserialize_any_from(param.as_bytes())
+    else {
+        return None;
+    };
+    if object.type_ != spa_sys::SPA_TYPE_OBJECT_Props {
+        return None;
+    }
+    let mut linear: Option<Vec<f32>> = None;
+    let mut muted = None;
+    let mut kept = Vec::new();
+    for property in object.properties {
+        match (property.key, &property.value) {
+            (spa_sys::SPA_PROP_channelVolumes, Value::ValueArray(ValueArray::Float(channels))) => {
+                linear = Some(channels.clone());
+            }
+            (spa_sys::SPA_PROP_mute, Value::Bool(mute)) => muted = Some(*mute),
+            (spa_sys::SPA_PROP_softVolumes | spa_sys::SPA_PROP_softMute, _) => continue,
+            _ => {}
+        }
+        kept.push((property.key, property.value));
+    }
+    let linear = linear.filter(|channels| !channels.is_empty());
+    if linear.is_none() && muted.is_none() {
+        return None;
+    }
+    let channels = linear.as_ref().map_or(CHANNELS, Vec::len);
+    kept.push((spa_sys::SPA_PROP_softVolumes, volumes(vec![1.0; channels])));
+    kept.push((spa_sys::SPA_PROP_softMute, Value::Bool(false)));
+    let volume = linear.map(|channels| {
+        #[expect(clippy::cast_precision_loss, reason = "a few channels")]
+        let count = channels.len() as f32;
+        (channels.iter().sum::<f32>() / count).max(0.0).cbrt()
+    });
+    Some(Reported {
+        props: props(kept),
+        volume,
+        muted,
+    })
+}
+
+fn set_props(stream: &Stream, props: &[u8]) {
+    let Some(pod) = Pod::from_bytes(props) else {
+        return;
+    };
+    // SAFETY: both pointers are valid for the call, which copies the pod.
+    unsafe {
+        pipewire::sys::pw_stream_set_param(
+            stream.as_raw_ptr(),
+            ParamType::Props.as_raw(),
+            pod.as_raw_ptr(),
+        );
     }
 }
 
@@ -281,7 +449,8 @@ impl Defaults {
 
 fn run_sink(
     listener: &Listener,
-    stopping: pipewire::channel::Receiver<()>,
+    telling: pipewire::channel::Receiver<ToSink>,
+    level: Rc<SinkLevel>,
 ) -> Result<(), SoundError> {
     pipewire::init();
     let main_loop = MainLoopRc::new(None)?;
@@ -334,12 +503,20 @@ fn run_sink(
             .name("sound encoder".to_owned())
             .spawn(move || encoding.run(&heard))?
     };
-    let (stream, _listener) = sink_stream(&core, Arc::clone(&heard), encoder.thread().clone())?;
+    let (stream, _listener) = sink_stream(
+        &core,
+        Arc::clone(&heard),
+        encoder.thread().clone(),
+        Rc::clone(&level),
+    )?;
     round_trip(&main_loop, &core)?;
     defaults.borrow_mut().take();
 
-    let quitting = main_loop.clone();
-    let _stopping = stopping.attach(main_loop.loop_(), move |()| quitting.quit());
+    let (quitting, stream_told) = (main_loop.clone(), stream.clone());
+    let _telling = telling.attach(main_loop.loop_(), move |told| match told {
+        ToSink::Level(told) => level.set_by_client(&stream_told, told),
+        ToSink::Stop => quitting.quit(),
+    });
     main_loop.run();
 
     defaults.borrow().give_back();
@@ -397,6 +574,7 @@ fn sink_stream(
     core: &CoreRc,
     heard: Arc<Heard>,
     encoder: Thread,
+    level: Rc<SinkLevel>,
 ) -> Result<(StreamRc, StreamListener<()>), pipewire::Error> {
     let latency = format!("{GRAPH_CYCLE}/{RATE}");
     let stream = StreamRc::new(
@@ -415,6 +593,13 @@ fn sink_stream(
     )?;
     let listener = stream
         .add_local_listener()
+        .param_changed(move |stream, (), id, param| {
+            if id == ParamType::Props.as_raw()
+                && let Some(param) = param
+            {
+                level.props_changed(stream, param);
+            }
+        })
         .process(move |stream, ()| {
             let Some(mut buffer) = stream.dequeue_buffer() else {
                 return;
@@ -615,5 +800,66 @@ mod tests {
         assert_eq!(read_datagram(&plain[..6]), None);
         let cut = datagram(7, &[1, 2, 3], &[]);
         assert_eq!(read_datagram(&cut[..cut.len() - 1]), None);
+    }
+
+    fn reported_by(properties: Vec<(u32, Value)>) -> Option<Reported> {
+        let bytes = props(properties);
+        reported(Pod::from_bytes(&bytes).expect("a pod"))
+    }
+
+    fn set(reported: &Reported) -> Vec<(u32, Value)> {
+        let Ok((_, Value::Object(object))) = PodDeserializer::deserialize_any_from(&reported.props)
+        else {
+            panic!("the properties are an object");
+        };
+        object
+            .properties
+            .into_iter()
+            .map(|property| (property.key, property.value))
+            .collect()
+    }
+
+    #[test]
+    fn the_pcs_volume_is_reported_and_none_of_it_applied() {
+        let reported = reported_by(vec![
+            (
+                spa_sys::SPA_PROP_channelVolumes,
+                volumes(vec![0.125, 0.125]),
+            ),
+            (spa_sys::SPA_PROP_mute, Value::Bool(true)),
+            (spa_sys::SPA_PROP_softVolumes, volumes(vec![0.125, 0.125])),
+            (spa_sys::SPA_PROP_softMute, Value::Bool(true)),
+        ])
+        .expect("a volume");
+        assert_eq!(reported.volume, Some(0.5));
+        assert_eq!(reported.muted, Some(true));
+        assert_eq!(
+            set(&reported),
+            vec![
+                (
+                    spa_sys::SPA_PROP_channelVolumes,
+                    volumes(vec![0.125, 0.125])
+                ),
+                (spa_sys::SPA_PROP_mute, Value::Bool(true)),
+                (spa_sys::SPA_PROP_softVolumes, volumes(vec![1.0, 1.0])),
+                (spa_sys::SPA_PROP_softMute, Value::Bool(false)),
+            ]
+        );
+    }
+
+    #[test]
+    fn muting_alone_says_nothing_of_the_volume() {
+        let reported =
+            reported_by(vec![(spa_sys::SPA_PROP_mute, Value::Bool(true))]).expect("a mute");
+        assert_eq!(reported.volume, None);
+        assert_eq!(reported.muted, Some(true));
+    }
+
+    #[test]
+    fn properties_other_than_the_volume_report_none() {
+        assert_eq!(
+            reported_by(vec![(spa_sys::SPA_PROP_volume, Value::Float(0.5))]),
+            None
+        );
     }
 }

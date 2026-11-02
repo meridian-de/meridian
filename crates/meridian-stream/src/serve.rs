@@ -36,7 +36,7 @@ use crate::{
         secure::{self, Channel, SESSION},
         shards::ShardError,
         steer::Steer,
-        wire::{self, Message, Report, WantedDisplay},
+        wire::{self, Level, Message, Report, WantedDisplay},
     },
     password,
     picture_sending::{Picture, PictureSending},
@@ -133,7 +133,8 @@ struct Active {
     good: Option<u32>,
     looks_seen: Receiver<Seen>,
     _looks: Option<Watch>,
-    _sink: Option<Sink>,
+    sink: Option<Sink>,
+    levels: Receiver<Level>,
     _awake: Option<OwnedFd>,
     looks_told: HashSet<u64>,
     look: Option<u64>,
@@ -350,6 +351,11 @@ impl Server<'_> {
                 Some(Message::TryPictures) => active.to_try = PICTURES_TRIED,
                 Some(Message::PadAdded(pad)) => self.arrivals.add_pad(&pad),
                 Some(Message::PadGone(pad)) => self.arrivals.remove_pad(pad),
+                Some(Message::Volume(level)) => {
+                    if let Some(sink) = &active.sink {
+                        sink.set_level(level);
+                    }
+                }
                 _ => {}
             },
             Some(&wire::STEER) => {
@@ -524,11 +530,16 @@ impl Server<'_> {
         let looks = pointer_look::watch(&display, seen, self.arrivals.wake().try_clone()?)
             .inspect_err(|error| tracing::warn!("the pointer's look is not told: {error}"))
             .ok();
-        let sink = Sink::start(Listener {
-            socket: Arc::clone(&self.socket),
-            address,
-            channel: Arc::clone(&channel),
-        })
+        let (levels_told, levels) = mpsc::channel();
+        let sink = Sink::start(
+            Listener {
+                socket: Arc::clone(&self.socket),
+                address,
+                channel: Arc::clone(&channel),
+            },
+            levels_told,
+            self.arrivals.wake().try_clone()?,
+        )
         .inspect_err(|error| tracing::warn!("the PC's sound stays on the PC: {error}"))
         .ok();
         let awake = at_pc::keep_awake()
@@ -552,7 +563,8 @@ impl Server<'_> {
             good: None,
             looks_seen,
             _looks: looks,
-            _sink: sink,
+            sink,
+            levels,
             _awake: awake,
             looks_told: HashSet::new(),
             look: None,
@@ -632,6 +644,7 @@ impl Server<'_> {
             return Ok(());
         }
         active.tell_pointer();
+        active.tell_volume();
         let mut frames = active.source.take_frames();
         let newest = frames.pop();
         for older in frames {
@@ -796,6 +809,12 @@ impl Active {
             }
         }
         Ok(())
+    }
+
+    fn tell_volume(&mut self) {
+        for level in self.levels.try_iter() {
+            self.control.send(&Message::Volume(level));
+        }
     }
 
     fn tell_pointer(&mut self) {

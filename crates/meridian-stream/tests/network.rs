@@ -839,6 +839,135 @@ fn the_pcs_sound_plays_on_the_client_and_its_speakers_come_back() {
     pc.wait_for_default_sink("speakers");
 }
 
+const AUDIO_PATH: &str = "/org/meridian/Audio";
+const AUDIO_XML: &str = r#"<node><interface name="org.meridian.Audio">
+  <method name="SetVolume"><arg type="d" direction="in"/></method>
+  <method name="SetMuted"><arg type="b" direction="in"/></method>
+  <property name="Volume" type="d" access="read"/>
+  <property name="Muted" type="b" access="read"/>
+  <property name="DefaultOutput" type="s" access="read"/>
+</interface></node>"#;
+
+fn sound_daemon(machine: &Machine, volume: f64) -> Service {
+    Service::builder("org.meridian.Daemon")
+        .object_with_properties(
+            AUDIO_PATH,
+            AUDIO_XML,
+            &[
+                ("Volume", volume.to_variant()),
+                ("Muted", false.to_variant()),
+                ("DefaultOutput", "speakers".to_variant()),
+            ],
+            |call, properties| {
+                let property = match call.method.as_str() {
+                    "SetVolume" => "Volume",
+                    "SetMuted" => "Muted",
+                    _ => return Ok(None),
+                };
+                properties.set(property, call.parameters.child_value(0));
+                Ok(None)
+            },
+        )
+        .start(machine.session.session_bus().address())
+}
+
+fn wait_for_sink_volume(pc: &Machine, wanted: f64) {
+    let started = Instant::now();
+    let mut said = String::new();
+    while started.elapsed() < Duration::from_secs(10) {
+        let output = pc
+            .session
+            .command("wpctl")
+            .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .clone_into(&mut said);
+        let volume = said
+            .strip_prefix("Volume: ")
+            .and_then(|volume| volume.split_whitespace().next())
+            .and_then(|volume| volume.parse::<f64>().ok());
+        if volume.is_some_and(|volume| (volume - wanted).abs() < 0.01) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    panic!("the sink's volume stayed {said:?}, not {wanted}");
+}
+
+fn wait_for_volume_set(daemon: &Service, wanted: f64) {
+    let started = Instant::now();
+    let mut set = Vec::new();
+    while started.elapsed() < Duration::from_secs(10) {
+        set = daemon
+            .calls_to("SetVolume")
+            .iter()
+            .filter_map(|call| call.parameters.child_value(0).get::<f64>())
+            .collect();
+        if set.last().is_some_and(|last| (last - wanted).abs() < 0.01) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    panic!("the volume set was {set:?}, not ending at {wanted}");
+}
+
+#[test]
+fn the_pc_and_the_client_play_at_the_clients_volume() {
+    if !can_check_passwords() {
+        return;
+    }
+    let pc = Machine::start_with_speakers("pc");
+    let client = Machine::start_with_speakers("client");
+    let daemon = sound_daemon(&client, 0.4);
+    pair(&pc, &client, free_port());
+    let window = Window::open(pc.session.compositor(), "stream");
+    window.paint(0x0000ff);
+    pc.session.compositor().settle();
+    let port = free_port();
+    let _serving = serve(&pc, port, &[]);
+    thread::sleep(Duration::from_millis(200));
+    let mut connecting = connect_with_input(&client, port);
+    writeln!(connecting.0.stdin.as_mut().unwrap(), "{RIGHT}").unwrap();
+    wait_for_colour(&pc, &client, [0, 0, 255]);
+    pc.wait_for_default_sink("meridian-stream");
+    wait_for_sink_volume(&pc, 0.4);
+
+    pc.pipewire("wpctl", &["set-volume", "@DEFAULT_AUDIO_SINK@", "0.7"]);
+    wait_for_volume_set(&daemon, 0.7);
+
+    // Turned down once, at the client: the sink at the PC lets it all through.
+    let heard = client.data.join("heard.wav");
+    let recording = client
+        .session
+        .command("pw-record")
+        .args(["--format", "s16", "--target", "speakers"])
+        .args(["-P", "{ stream.capture.sink=true }"])
+        .arg(&heard)
+        .spawn()
+        .unwrap();
+    let recording = Killed(recording);
+    let tone = pc.data.join("tone.wav");
+    write_tone(&tone);
+    let playing = Killed(pc.session.command("pw-play").arg(&tone).spawn().unwrap());
+    thread::sleep(Duration::from_secs(2));
+    drop(playing);
+    drop(recording);
+    let loudest = loudest_in(&heard);
+    assert!((loudest - 8192).abs() < 1600, "loudest {loudest}");
+
+    // The client's own keys.
+    daemon
+        .properties(AUDIO_PATH)
+        .set("Volume", 0.25.to_variant());
+    wait_for_sink_volume(&pc, 0.25);
+
+    drop(connecting.0.stdin.take());
+    assert!(connecting.0.wait().unwrap().success());
+    wait_for_volume_set(&daemon, 0.4);
+}
+
 fn wait_for_output(machine: &Machine, name: &str) -> meridian::control::OutputInfo {
     let started = Instant::now();
     loop {

@@ -18,6 +18,7 @@ mod play;
 mod pointer_look;
 mod serve;
 mod sound;
+mod volume;
 mod window;
 
 use std::{

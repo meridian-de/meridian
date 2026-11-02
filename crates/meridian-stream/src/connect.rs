@@ -44,6 +44,7 @@ use crate::{
     play::{self, PlayError},
     serve::clock_us,
     sound::Speakers,
+    volume::{self, Setter},
     window::{Presented, Window, WindowError},
 };
 
@@ -392,6 +393,7 @@ struct Listening {
     told: Told,
     pads: Receiver<Message>,
     rumbles: Option<RumbleTold>,
+    volume: Option<Setter>,
     said: Receiver<Message>,
     speakers: Option<Speakers>,
     gathering: Gathering,
@@ -660,6 +662,11 @@ impl Listening {
             Message::ShowShape(look) => self.told.tell(FromPc::Show(look)),
             Message::HideShape => self.told.tell(FromPc::Hide),
             Message::PointerHeld(held) => self.told.tell(FromPc::Held(held)),
+            Message::Volume(level) => {
+                if let Some(volume) = &self.volume {
+                    volume.set(level);
+                }
+            }
             _ => {}
         }
     }
@@ -732,12 +739,14 @@ fn write_line(
     log.flush()
 }
 
+#[expect(clippy::too_many_arguments, reason = "the listening thread's ends")]
 fn start_listening(
     link: Link,
     told: Told,
     control: Control,
     pads: Receiver<Message>,
     rumbles: Option<RumbleTold>,
+    volume: Option<Setter>,
     said: Receiver<Message>,
     wake: OwnedFd,
 ) -> Receiver<FromNetwork> {
@@ -750,6 +759,7 @@ fn start_listening(
         told,
         pads,
         rumbles,
+        volume,
         said,
         speakers,
         gathering: Gathering::default(),
@@ -847,6 +857,10 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
         Arc::clone(&taken),
     )?;
     let (asks, said) = mpsc::channel();
+    // Dropped as this returns, which puts the volume here back as it was.
+    let volume = volume::Following::start(asks.clone())
+        .inspect_err(|error| tracing::warn!("the volume here does not follow the PC's: {error}"))
+        .ok();
     let (pads_said, pads_heard) = mpsc::channel();
     let rumbles = pads::follow(link.clone(), taken, pads_said)
         .inspect_err(|error| tracing::warn!("gamepads here stay here: {error}"))
@@ -859,6 +873,7 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
         control,
         pads_heard,
         rumbles,
+        volume.as_ref().map(volume::Following::setter),
         said,
         wake.try_clone()?,
     );
