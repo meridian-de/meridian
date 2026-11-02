@@ -66,6 +66,9 @@ const KNOCK_EVERY: Duration = Duration::from_millis(250);
 const UNCONFIRMED_FOR: Duration = Duration::from_millis(150);
 /// Connections being talked to at once, before the oldest is let go of.
 const MOST_PENDING: usize = 4;
+/// Answering a greeting costs key agreement on the thread sending pictures, and
+/// anyone can greet: more than this in a second wait for the next.
+const MOST_GREETINGS_A_SECOND: u32 = 32;
 const PICTURES_TRIED: u8 = 5;
 
 #[derive(Debug, thiserror::Error)]
@@ -137,12 +140,29 @@ struct Active {
     held: bool,
 }
 
+struct GreetingsLately {
+    since: Instant,
+    answered: u32,
+}
+
+impl GreetingsLately {
+    fn one_more(&mut self, now: Instant) -> bool {
+        if now.duration_since(self.since) >= Duration::from_secs(1) {
+            self.since = now;
+            self.answered = 0;
+        }
+        self.answered += 1;
+        self.answered <= MOST_GREETINGS_A_SECOND
+    }
+}
+
 struct Server<'a> {
     cli: &'a ServeArgs,
     socket: Arc<UdpSocket>,
     identity: Identity,
     pending: HashMap<SocketAddr, Pending>,
     guesses: password::Guesses,
+    greetings: GreetingsLately,
     active: Option<Active>,
     pictures: PictureSending,
     arrivals: Arrivals,
@@ -213,6 +233,9 @@ impl Server<'_> {
     fn first_message(&mut self, message: &[u8], from: SocketAddr) -> Result<(), ServeError> {
         if let Some(Pending::Greeting(_, second)) = self.pending.get(&from) {
             return send_datagram(&self.socket, from, second);
+        }
+        if !self.greetings.one_more(Instant::now()) {
+            return Ok(());
         }
         // Anyone can greet, and nobody can push out a device already talking.
         if self.pending.len() >= MOST_PENDING {
@@ -903,6 +926,10 @@ pub fn run(cli: &ServeArgs) -> Result<(), ServeError> {
         active: None,
         pictures,
         last_knock: None,
+        greetings: GreetingsLately {
+            since: Instant::now(),
+            answered: 0,
+        },
     };
     loop {
         heart.beat();

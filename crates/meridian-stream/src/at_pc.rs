@@ -94,7 +94,7 @@ fn notify_and_wait(context: &glib::MainContext, device: &str) -> Result<bool, gl
         gettext("A device wants to stream this session"),
         gettext_f(
             "{device} gave the password and is waiting to be let in.",
-            &[("device", device)],
+            &[("device", glib::markup_escape_text(device).as_str())],
         ),
         vec![
             ALLOW.to_owned(),
