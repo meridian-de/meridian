@@ -327,7 +327,7 @@ impl MemoryScreen {
                     };
                     self.frames
                         .drawn(&target, now, self.damage.last_damage(), cursor, transform);
-                    if !shell.blacks_out(&self.output)
+                    if !shell.holds_frames_back(&self.output)
                         && let (Some(taker), Some(ended)) = (&mut self.taker, &ended)
                     {
                         taker.next_serial = taker.next_serial.wrapping_add(1);

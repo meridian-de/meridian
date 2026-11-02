@@ -17,6 +17,7 @@ use support::{
     idle::{self, Idleness},
     frames::{Taker, Told},
     locker::{Locker, Locking},
+    screencopy::screencopy,
     solid,
 };
 
@@ -420,5 +421,30 @@ fn a_key_at_the_pc_leaves_a_display_nobody_watches_dark() {
     assert!(
         (1..=4).contains(&dark),
         "{dark} in 3 s after a key at the PC"
+    );
+}
+
+#[test]
+fn another_capture_of_a_streams_display_shows_the_lock_black() {
+    let session = Session::start();
+    let (_client, _window) = with_window(&session);
+    let taker = take(&session);
+    let mark = taker.client.heard().mark();
+    let locker = Locker::lock(session.connect(), LOCK);
+    locker.wait_locked();
+    session.settle();
+    wait_until(
+        || {
+            taker.client.heard().heard()[mark..]
+                .iter()
+                .any(|told| matches!(told, Told::Frame { .. }))
+        },
+        "the stream shown the lock",
+    );
+    let copied = screencopy(session.connect(), DISPLAY, None, false).expect("a copy");
+    assert!(
+        close(copied.pixel(10, 10), [0, 0, 0]),
+        "{:?}",
+        copied.pixel(10, 10)
     );
 }
