@@ -348,8 +348,8 @@ impl Server<'_> {
                     active.source.fit(&wanted);
                 }
                 Some(Message::TryPictures) => active.to_try = PICTURES_TRIED,
-                Some(Message::PadAdded(pad)) => self.arrivals.pads().add(&pad),
-                Some(Message::PadGone(pad)) => self.arrivals.pads().remove(pad),
+                Some(Message::PadAdded(pad)) => self.arrivals.add_pad(&pad),
+                Some(Message::PadGone(pad)) => self.arrivals.remove_pad(pad),
                 _ => {}
             },
             Some(&wire::STEER) => {

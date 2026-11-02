@@ -2,9 +2,9 @@
 
 A PC running Meridian can show its whole session on another machine running
 Meridian, such as a tablet or a laptop on the same network, with the second
-machine's keyboard, pointer, touch and gamepads going to the PC and the PC's
-sound playing on it. It is meant for playing games from the PC, so everything in
-it is built around latency.
+machine's keyboard, pointer, touch and gamepads going to the PC, and the PC's
+sound and a game's rumble coming back. It is meant for playing games from the
+PC, so everything in it is built around latency.
 
 ## On the PC
 

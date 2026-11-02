@@ -37,9 +37,9 @@ use crate::{
         secure::{self, Channel, SESSION},
         shards::{Assembler, ShardError},
         steer::{Steering, refreshes_a_picture},
-        wire::{self, Message, Reader, Report, ShardHeader, WantedDisplay},
+        wire::{self, Message, Reader, Report, Rumble, ShardHeader, WantedDisplay},
     },
-    pads,
+    pads::{self, RumbleTold},
     panel::{self, Panel},
     play::{self, PlayError},
     serve::clock_us,
@@ -391,6 +391,7 @@ struct Listening {
     link: Link,
     told: Told,
     pads: Receiver<Message>,
+    rumbles: Option<RumbleTold>,
     said: Receiver<Message>,
     speakers: Option<Speakers>,
     gathering: Gathering,
@@ -538,6 +539,13 @@ impl Listening {
                             Some(&wire::AUDIO) => {
                                 if let Some(speakers) = &mut self.speakers {
                                     speakers.heard(plain);
+                                }
+                            }
+                            Some(&wire::RUMBLE) => {
+                                if let (Some(rumbles), Some(rumble)) =
+                                    (&self.rumbles, Rumble::read(plain))
+                                {
+                                    rumbles.tell(rumble);
                                 }
                             }
                             Some(&wire::INPUT_HEARD) => {
@@ -729,6 +737,7 @@ fn start_listening(
     told: Told,
     control: Control,
     pads: Receiver<Message>,
+    rumbles: Option<RumbleTold>,
     said: Receiver<Message>,
     wake: OwnedFd,
 ) -> Receiver<FromNetwork> {
@@ -740,6 +749,7 @@ fn start_listening(
         link,
         told,
         pads,
+        rumbles,
         said,
         speakers,
         gathering: Gathering::default(),
@@ -838,9 +848,9 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
     )?;
     let (asks, said) = mpsc::channel();
     let (pads_said, pads_heard) = mpsc::channel();
-    if let Err(error) = pads::follow(link.clone(), taken, pads_said) {
-        tracing::warn!("gamepads here stay here: {error}");
-    }
+    let rumbles = pads::follow(link.clone(), taken, pads_said)
+        .inspect_err(|error| tracing::warn!("gamepads here stay here: {error}"))
+        .ok();
     let wake =
         eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK).map_err(io::Error::from)?;
     let from_network = start_listening(
@@ -848,6 +858,7 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
         told,
         control,
         pads_heard,
+        rumbles,
         said,
         wake.try_clone()?,
     );

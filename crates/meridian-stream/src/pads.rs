@@ -1,27 +1,30 @@
 //! Gamepads: the client's read as the kernel has them and told to the PC, where
 //! the same device is made for games to find, by its name and numbers as much as
-//! by its buttons, since that is how they tell what its buttons are for.
+//! by its buttons, since that is how they tell what its buttons are for. What a
+//! game has it rumble there goes back the other way.
 
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsStr,
     fs, io,
-    os::fd::{AsFd, BorrowedFd},
+    os::fd::{AsFd, BorrowedFd, OwnedFd},
     path::{Path, PathBuf},
     sync::{
         Arc, PoisonError,
         atomic::{AtomicBool, Ordering},
-        mpsc::Sender,
+        mpsc::{self, Receiver, Sender, SyncSender},
     },
     thread,
+    time::{Duration, Instant},
 };
 
 use evdev::{
-    AbsInfo, AbsoluteAxisCode, AttributeSet, BusType, Device, EventType, InputEvent, InputId,
-    KeyCode, UinputAbsSetup, uinput::VirtualDevice,
+    AbsInfo, AbsoluteAxisCode, AttributeSet, BusType, Device, EventSummary, EventType, FFEffect,
+    FFEffectCode, FFEffectData, FFEffectKind, FFReplay, FFTrigger, InputEvent, InputId, KeyCode,
+    UInputCode, UinputAbsSetup, uinput::VirtualDevice,
 };
 use rustix::{
-    event::{PollFd, PollFlags, poll},
+    event::{EventfdFlags, PollFd, PollFlags, eventfd, poll},
     fs::inotify,
     io::Errno,
 };
@@ -30,7 +33,7 @@ use crate::{
     hands::Link,
     net::{
         input::Input,
-        wire::{MOST_PAD_NAME, Message, PadAxis, PadDescription},
+        wire::{MOST_PAD_NAME, Message, PadAxis, PadDescription, Rumble},
     },
 };
 
@@ -39,6 +42,14 @@ const SYNCHRONIZE: u16 = EventType::SYNCHRONIZATION.0;
 const KEY: u16 = EventType::KEY.0;
 const AXIS: u16 = EventType::ABSOLUTE.0;
 const MOST_WAITING: usize = 256;
+const MOST_EFFECTS: u32 = 16;
+const RUMBLE_AGAIN_AFTER: Duration = Duration::from_millis(100);
+/// How many ms a gamepad goes on with a rumble it was told of. Told again before
+/// then it goes on longer; with the network gone, it stops by itself.
+const RUMBLE_LASTS: u16 = 500;
+const MOST_RUMBLES_WAITING: usize = 32;
+/// How many times an end to rumbling is said after the first.
+const STOPS_AGAIN: u8 = 2;
 
 fn is_a_pad(keys: &[u16], axes: &[u16]) -> bool {
     let has_key = |code: KeyCode| keys.contains(&code.0);
@@ -78,7 +89,25 @@ fn describe(number: u8, device: &Device) -> Option<PadDescription> {
         ids: (id.bus_type().0, id.vendor(), id.product(), id.version()),
         keys,
         axes,
+        rumble: device
+            .supported_ff()
+            .is_some_and(|effects| effects.contains(FFEffectCode::FF_RUMBLE)),
     })
+}
+
+/// What the PC said of rumbling, on its way to the thread following the gamepads.
+pub struct RumbleTold {
+    sent: SyncSender<Rumble>,
+    wake: OwnedFd,
+}
+
+impl RumbleTold {
+    pub fn tell(&self, rumble: Rumble) {
+        // More than this waiting is more than a gamepad can follow, and what is
+        // dropped is said again.
+        let _ = self.sent.try_send(rumble);
+        let _ = rustix::io::write(&self.wake, &1_u64.to_ne_bytes());
+    }
 }
 
 /// Follows the gamepads on a thread of its own, for as long as there is a
@@ -86,7 +115,13 @@ fn describe(number: u8, device: &Device) -> Option<PadDescription> {
 ///
 /// # Errors
 /// When the thread cannot be started.
-pub fn follow(link: Link, taken: Arc<AtomicBool>, said: Sender<Message>) -> io::Result<()> {
+pub fn follow(link: Link, taken: Arc<AtomicBool>, said: Sender<Message>) -> io::Result<RumbleTold> {
+    let wake = eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?;
+    let (sent, rumbles) = mpsc::sync_channel(MOST_RUMBLES_WAITING);
+    let told = RumbleTold {
+        sent,
+        wake: wake.try_clone()?,
+    };
     thread::Builder::new()
         .name("gamepads".to_owned())
         .spawn(move || {
@@ -96,12 +131,52 @@ pub fn follow(link: Link, taken: Arc<AtomicBool>, said: Sender<Message>) -> io::
                 said,
                 open: HashMap::new(),
                 next: 0,
+                rumbles,
+                wake,
+                rumbling: Rumbling::default(),
             };
             if let Err(error) = following.run() {
                 tracing::warn!("gamepads here stay here: {error}");
             }
         })?;
-    Ok(())
+    Ok(told)
+}
+
+#[derive(Default)]
+struct Rumbling {
+    effects: HashMap<u8, FFEffect>,
+}
+
+impl Rumbling {
+    fn apply(&mut self, device: &mut Device, rumble: Rumble) -> io::Result<()> {
+        if rumble.strong == 0 && rumble.weak == 0 {
+            if let Some(effect) = self.effects.get_mut(&rumble.pad) {
+                effect.stop()?;
+            }
+            return Ok(());
+        }
+        let data = FFEffectData {
+            direction: 0,
+            trigger: FFTrigger::default(),
+            replay: FFReplay {
+                length: RUMBLE_LASTS,
+                delay: 0,
+            },
+            kind: FFEffectKind::Rumble {
+                strong_magnitude: rumble.strong,
+                weak_magnitude: rumble.weak,
+            },
+        };
+        if let Some(effect) = self.effects.get_mut(&rumble.pad) {
+            effect.update(data)?;
+            effect.play(1)
+        } else {
+            let mut effect = device.upload_ff_effect(data)?;
+            effect.play(1)?;
+            self.effects.insert(rumble.pad, effect);
+            Ok(())
+        }
+    }
 }
 
 struct Following {
@@ -110,6 +185,9 @@ struct Following {
     said: Sender<Message>,
     open: HashMap<u8, (PathBuf, Device)>,
     next: u8,
+    rumbles: Receiver<Rumble>,
+    wake: OwnedFd,
+    rumbling: Rumbling,
 }
 
 impl Following {
@@ -170,8 +248,21 @@ impl Following {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
             Err(error) => {
                 tracing::info!("a gamepad went: {error}");
+                self.rumbling.effects.remove(&number);
                 self.open.remove(&number);
                 let _ = self.said.send(Message::PadGone(number));
+            }
+        }
+    }
+
+    fn rumble(&mut self) {
+        let mut drained = [0; 8];
+        let _ = rustix::io::read(&self.wake, &mut drained);
+        for rumble in self.rumbles.try_iter() {
+            if let Some((_, device)) = self.open.get_mut(&rumble.pad)
+                && let Err(error) = self.rumbling.apply(device, rumble)
+            {
+                tracing::debug!("a gamepad did not rumble: {error}");
             }
         }
     }
@@ -193,7 +284,10 @@ impl Following {
         let mut names = [std::mem::MaybeUninit::uninit(); 4096];
         loop {
             let numbers: Vec<u8> = self.open.keys().copied().collect();
-            let mut fds = vec![PollFd::new(&watching, PollFlags::IN)];
+            let mut fds = vec![
+                PollFd::new(&watching, PollFlags::IN),
+                PollFd::new(&self.wake, PollFlags::IN),
+            ];
             let borrowed: Vec<BorrowedFd<'_>> = numbers
                 .iter()
                 .filter_map(|number| self.open.get(number))
@@ -210,12 +304,16 @@ impl Following {
             }
             let ready: Vec<u8> = numbers
                 .iter()
-                .zip(fds.iter().skip(1))
+                .zip(fds.iter().skip(2))
                 .filter(|(_, fd)| !fd.revents().is_empty())
                 .map(|(number, _)| *number)
                 .collect();
             let directory_changed = !fds[0].revents().is_empty();
+            let told_to_rumble = !fds[1].revents().is_empty();
             drop(fds);
+            if told_to_rumble {
+                self.rumble();
+            }
             for number in ready {
                 self.read(number);
             }
@@ -238,6 +336,33 @@ struct Mirror {
     pressed: HashSet<u16>,
     resting: HashMap<u16, i32>,
     moved: HashSet<u16>,
+    effects: HashMap<u16, Effect>,
+    playing: HashMap<u16, (Instant, u32)>,
+    told_rumble: (u16, u16),
+    told_rumble_at: Option<Instant>,
+    stops_left: u8,
+}
+
+#[derive(Clone, Copy)]
+struct Effect {
+    strong: u16,
+    weak: u16,
+    delay: Duration,
+    length: Duration,
+}
+
+impl Effect {
+    fn over(&self, played_for: Duration, times: u32) -> bool {
+        !self.length.is_zero() && played_for >= (self.delay + self.length) * times
+    }
+
+    fn sounding(&self, played_for: Duration) -> bool {
+        if self.length.is_zero() {
+            return played_for >= self.delay;
+        }
+        let each = (self.delay + self.length).as_nanos();
+        played_for.as_nanos() % each >= self.delay.as_nanos()
+    }
 }
 
 impl Mirror {
@@ -261,6 +386,11 @@ impl Mirror {
             .name(&description.name.as_bytes()[..description.name.len().min(MOST_PAD_NAME)])
             .input_id(InputId::new(BusType(bus), vendor, product, version))
             .with_keys(&keys)?;
+        if description.rumble {
+            let rumble: AttributeSet<FFEffectCode> =
+                [FFEffectCode::FF_RUMBLE].into_iter().collect();
+            builder = builder.with_ff(&rumble)?.with_ff_effects_max(MOST_EFFECTS);
+        }
         for axis in &description.axes {
             builder = builder.with_absolute_axis(&UinputAbsSetup::new(
                 AbsoluteAxisCode(axis.code),
@@ -274,8 +404,11 @@ impl Mirror {
                 ),
             ))?;
         }
+        let device = builder.build()?;
+        // Read on the thread input arrives on, which never waits for a gamepad.
+        rustix::fs::fcntl_setfl(device.as_fd(), rustix::fs::OFlags::NONBLOCK)?;
         Ok(Self {
-            device: builder.build()?,
+            device,
             waiting: Vec::new(),
             pressed: HashSet::new(),
             resting: description
@@ -284,7 +417,108 @@ impl Mirror {
                 .map(|axis| (axis.code, axis.value))
                 .collect(),
             moved: HashSet::new(),
+            effects: HashMap::new(),
+            playing: HashMap::new(),
+            told_rumble: (0, 0),
+            told_rumble_at: None,
+            stops_left: 0,
         })
+    }
+
+    /// Takes in what a game asked of the device. A game asking waits for the
+    /// answer, so this is not to wait for anything else.
+    fn heard(&mut self, now: Instant) -> io::Result<()> {
+        let events: Vec<InputEvent> = match self.device.fetch_events() {
+            Ok(events) => events.collect(),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        for event in events {
+            match event.destructure() {
+                EventSummary::UInput(upload, UInputCode::UI_FF_UPLOAD, _) => {
+                    let mut upload = self.device.process_ff_upload(upload)?;
+                    let effect = upload.effect();
+                    if let FFEffectKind::Rumble {
+                        strong_magnitude,
+                        weak_magnitude,
+                    } = effect.kind
+                    {
+                        self.effects.insert(
+                            upload.effect_id().cast_unsigned(),
+                            Effect {
+                                strong: strong_magnitude,
+                                weak: weak_magnitude,
+                                delay: Duration::from_millis(u64::from(effect.replay.delay)),
+                                length: Duration::from_millis(u64::from(effect.replay.length)),
+                            },
+                        );
+                    } else {
+                        upload.set_retval(-libc::EINVAL);
+                    }
+                }
+                EventSummary::UInput(erase, UInputCode::UI_FF_ERASE, _) => {
+                    let erase = self.device.process_ff_erase(erase)?;
+                    let number = erase.effect_id() as u16;
+                    self.effects.remove(&number);
+                    self.playing.remove(&number);
+                }
+                EventSummary::ForceFeedback(_, FFEffectCode(number), times) => {
+                    self.play(number, times, now);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn play(&mut self, number: u16, times: i32, now: Instant) {
+        if times <= 0 {
+            self.playing.remove(&number);
+        } else if self.effects.contains_key(&number) {
+            self.playing.insert(number, (now, times.cast_unsigned()));
+        }
+    }
+
+    fn rumble_now(&mut self, now: Instant) -> (u16, u16) {
+        let effects = &self.effects;
+        self.playing.retain(|number, (since, times)| {
+            effects
+                .get(number)
+                .is_some_and(|effect| !effect.over(now.duration_since(*since), *times))
+        });
+        self.playing
+            .iter()
+            .filter_map(|(number, (since, _))| {
+                let effect = effects.get(number)?;
+                effect
+                    .sounding(now.duration_since(*since))
+                    .then_some((effect.strong, effect.weak))
+            })
+            .fold((0, 0), |(strong, weak): (u16, u16), (more, more_weak)| {
+                (strong.saturating_add(more), weak.saturating_add(more_weak))
+            })
+    }
+
+    /// What is to be said of rumbling at `now`, if anything: a change, or how it
+    /// stands again since it can be lost on the way.
+    fn rumble_to_tell(&mut self, now: Instant) -> Option<(u16, u16)> {
+        let rumble = self.rumble_now(now);
+        let quiet = rumble == (0, 0);
+        let changed = rumble != self.told_rumble;
+        let due = self
+            .told_rumble_at
+            .is_some_and(|at| now.duration_since(at) >= RUMBLE_AGAIN_AFTER);
+        if !changed && (!due || (quiet && self.stops_left == 0)) {
+            return None;
+        }
+        if changed {
+            self.stops_left = STOPS_AGAIN;
+        } else if quiet {
+            self.stops_left -= 1;
+        }
+        self.told_rumble = rumble;
+        self.told_rumble_at = Some(now);
+        Some(rumble)
     }
 
     fn event(&mut self, kind: u16, code: u16, value: i32) {
@@ -317,6 +551,7 @@ impl Mirror {
 
     fn let_go(&mut self) {
         self.waiting.clear();
+        self.playing.clear();
         for code in std::mem::take(&mut self.pressed) {
             self.waiting.push(InputEvent::new(KEY, code, 0));
         }
@@ -367,6 +602,49 @@ impl Mirrors {
             mirror.let_go();
         }
     }
+
+    /// What to wait on for a game to have asked something of each gamepad. The
+    /// copies hold the devices open, so they are to be let go of when one goes.
+    pub fn waiting_on(&self) -> Vec<(u8, OwnedFd)> {
+        self.pads
+            .iter()
+            .filter_map(|(pad, mirror)| {
+                let fd = mirror.device.as_fd().try_clone_to_owned().ok()?;
+                Some((*pad, fd))
+            })
+            .collect()
+    }
+
+    /// A game asked something of this gamepad.
+    pub fn heard(&mut self, pad: u8, now: Instant) {
+        if let Some(mirror) = self.pads.get_mut(&pad)
+            && let Err(error) = mirror.heard(now)
+        {
+            tracing::warn!("a game's rumble was not taken up: {error}");
+        }
+    }
+
+    /// What is to be said of rumbling at `now`.
+    pub fn rumbles(&mut self, now: Instant) -> Vec<Rumble> {
+        self.pads
+            .iter_mut()
+            .filter_map(|(pad, mirror)| {
+                let (strong, weak) = mirror.rumble_to_tell(now)?;
+                Some(Rumble {
+                    pad: *pad,
+                    strong,
+                    weak,
+                })
+            })
+            .collect()
+    }
+
+    /// Whether anything about rumbling will be due without a game asking.
+    pub fn rumbling(&self) -> bool {
+        self.pads
+            .values()
+            .any(|mirror| !mirror.playing.is_empty() || mirror.stops_left > 0)
+    }
 }
 
 #[cfg(test)]
@@ -413,6 +691,7 @@ mod tests {
             pad: 0,
             name: name.to_owned(),
             ids: (3, 1, 2, 3),
+            rumble: true,
             keys: keys.iter().map(|key| key.0).collect(),
             axes: vec![PadAxis {
                 code: AbsoluteAxisCode::ABS_X.0,
@@ -457,11 +736,101 @@ mod tests {
     }
 
     #[test]
+    fn a_rumble_is_told_again_then_stops_by_itself_when_told_no_more() {
+        let Ok(mut mirror) = Mirror::made(&pad_with("rumbling", &[KeyCode::BTN_SOUTH])) else {
+            return;
+        };
+        let node = mirror
+            .device
+            .enumerate_dev_nodes_blocking()
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        let mut device = evdev::Device::open(node).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        let client = std::thread::spawn(move || {
+            let mut rumbling = Rumbling::default();
+            let told = Rumble {
+                pad: 0,
+                strong: 40_000,
+                weak: 1000,
+            };
+            rumbling.apply(&mut device, told).unwrap();
+            let lasts = Duration::from_millis(u64::from(RUMBLE_LASTS));
+            std::thread::sleep(lasts + RUMBLE_AGAIN_AFTER * 6);
+        });
+        let mut said = Vec::new();
+        // The client leaving takes its effect away, which it waits to have answered.
+        while !client.is_finished() {
+            let mut ready = [PollFd::new(&mirror.device, PollFlags::IN)];
+            let timeout = rustix::time::Timespec {
+                tv_sec: 0,
+                tv_nsec: 20_000_000,
+            };
+            poll(&mut ready, Some(&timeout)).unwrap();
+            let readable = !ready[0].revents().is_empty();
+            let now = Instant::now();
+            if readable {
+                mirror.heard(now).unwrap();
+            }
+            said.extend(mirror.rumble_to_tell(now));
+        }
+        client.join().unwrap();
+        assert_eq!(said.first(), Some(&(40_000, 1000)), "{said:?}");
+        let rumbling = said.iter().filter(|told| **told != (0, 0)).count();
+        assert!(rumbling > 2, "{said:?}");
+        assert_eq!(
+            said.iter().filter(|told| **told == (0, 0)).count(),
+            3,
+            "{said:?}"
+        );
+        assert_eq!(said.last(), Some(&(0, 0)));
+        assert!(mirror.effects.is_empty(), "the client's effect is erased");
+    }
+
+    #[test]
+    fn an_effect_waits_rumbles_and_is_over_after_as_many_times_as_asked() {
+        let effect = Effect {
+            strong: 1,
+            weak: 1,
+            delay: Duration::from_millis(10),
+            length: Duration::from_millis(20),
+        };
+        let at = Duration::from_millis;
+        assert!(!effect.sounding(at(5)));
+        assert!(effect.sounding(at(15)));
+        assert!(!effect.sounding(at(35)), "waiting again");
+        assert!(effect.sounding(at(45)));
+        assert!(!effect.over(at(59), 2));
+        assert!(effect.over(at(60), 2));
+        let until_stopped = Effect {
+            length: Duration::ZERO,
+            ..effect
+        };
+        assert!(!until_stopped.sounding(at(5)));
+        assert!(until_stopped.sounding(at(100_000)));
+        assert!(!until_stopped.over(at(100_000), 1));
+    }
+
+    #[test]
+    fn what_rumbling_says_comes_back_as_it_went() {
+        let rumble = Rumble {
+            pad: 2,
+            strong: 500,
+            weak: 7,
+        };
+        assert_eq!(Rumble::read(&rumble.to_bytes()), Some(rumble));
+        assert_eq!(Rumble::read(&rumble.to_bytes()[..5]), None);
+    }
+
+    #[test]
     fn a_mirror_presses_what_it_is_told_and_lets_go() {
         let description = PadDescription {
             pad: 3,
             name: "mirrored pad".to_owned(),
             ids: (3, 0x045e, 0x028e, 0x110),
+            rumble: false,
             keys: vec![KeyCode::BTN_SOUTH.0],
             axes: vec![PadAxis {
                 code: AbsoluteAxisCode::ABS_X.0,

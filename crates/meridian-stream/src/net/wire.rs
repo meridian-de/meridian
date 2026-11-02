@@ -18,9 +18,10 @@ pub const INPUT: u8 = 6;
 pub const INPUT_HEARD: u8 = 7;
 pub const STEER: u8 = 8;
 pub const AUDIO: u8 = 9;
+pub const RUMBLE: u8 = 10;
 
 /// What this end speaks.
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 pub const CODEC_H265: u32 = 1;
 
 /// The part of a shard before its bytes.
@@ -234,6 +235,35 @@ pub struct PadDescription {
     pub ids: (u16, u16, u16, u16),
     pub keys: Vec<u16>,
     pub axes: Vec<PadAxis>,
+    /// Whether it can rumble.
+    pub rumble: bool,
+}
+
+/// How hard a gamepad is to rumble now, from the PC: nothing for not at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rumble {
+    pub pad: u8,
+    pub strong: u16,
+    pub weak: u16,
+}
+
+impl Rumble {
+    pub fn to_bytes(self) -> [u8; 6] {
+        let (strong, weak) = (self.strong.to_le_bytes(), self.weak.to_le_bytes());
+        [RUMBLE, self.pad, strong[0], strong[1], weak[0], weak[1]]
+    }
+
+    pub fn read(plain: &[u8]) -> Option<Self> {
+        let mut reader = Reader(plain);
+        if reader.u8()? != RUMBLE {
+            return None;
+        }
+        Some(Self {
+            pad: reader.u8()?,
+            strong: reader.u16()?,
+            weak: reader.u16()?,
+        })
+    }
 }
 
 /// One of its axes, and where it rests.
@@ -282,6 +312,7 @@ impl PadDescription {
                 out.extend_from_slice(&value.to_le_bytes());
             }
         }
+        out.push(u8::from(self.rumble));
     }
 
     fn read(reader: &mut Reader<'_>) -> Option<Self> {
@@ -316,6 +347,7 @@ impl PadDescription {
             ids,
             keys,
             axes,
+            rumble: reader.u8()? != 0,
         })
     }
 }
@@ -607,6 +639,7 @@ mod tests {
                     flat: 128,
                     resolution: 2,
                 }],
+                rumble: true,
             }),
             Message::PadGone(3),
         ] {
