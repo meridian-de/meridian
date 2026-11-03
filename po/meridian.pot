@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-02 05:20+0200\n"
+"POT-Creation-Date: 2026-11-04 16:38+0200\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -34,7 +34,7 @@ msgstr ""
 #: crates/meridian-settings/src/multitasking.rs:33
 #: crates/meridian-settings/src/shortcuts.rs:241
 #: crates/meridian-shell/src/bar/applets.rs:191
-#: crates/meridian-shell/src/bar/switcher.rs:183
+#: crates/meridian-shell/src/bar/switcher.rs:192
 msgid "Workspaces"
 msgstr ""
 
@@ -72,7 +72,7 @@ msgstr ""
 
 #: crates/meridian-applets/src/lib.rs:345
 #: crates/meridian-settings/src/window.rs:256
-#: crates/meridian-shell/src/bar/control_center.rs:800
+#: crates/meridian-shell/src/bar/control_center.rs:805
 msgid "Control Center"
 msgstr ""
 
@@ -106,7 +106,7 @@ msgstr ""
 #: crates/meridian-applets/src/lib.rs:351
 #: crates/meridian-settings/src/notifications.rs:117
 #: crates/meridian-shell/src/bar/applets.rs:241
-#: crates/meridian-shell/src/bar/control_center/controls.rs:209
+#: crates/meridian-shell/src/bar/control_center/controls.rs:218
 msgid "Do Not Disturb"
 msgstr ""
 
@@ -340,7 +340,7 @@ msgstr ""
 
 #: crates/meridian-face/src/lib.rs:101
 #: crates/meridian-settings/src/power.rs:322
-#: crates/meridian-shell/src/bar/control_center.rs:923
+#: crates/meridian-shell/src/bar/control_center.rs:929
 #: crates/meridian-shell/src/search.rs:190
 msgid "Suspend"
 msgstr ""
@@ -363,7 +363,6 @@ msgstr ""
 #: crates/meridian-settings/src/users.rs:782
 #: crates/meridian-settings/src/users.rs:906
 #: crates/meridian-settings/src/wifi.rs:339
-#: crates/meridian-stream/src/app.rs:497
 msgid "Password"
 msgstr ""
 
@@ -646,7 +645,7 @@ msgstr ""
 #: crates/meridian-portal/src/input_capture.rs:542
 #: crates/meridian-portal/src/question.rs:166
 #: crates/meridian-portal/src/screencast.rs:493
-#: crates/meridian-stream/src/at_pc.rs:102
+#: crates/meridian-stream/src/at_pc.rs:106
 msgid "Allow"
 msgstr ""
 
@@ -778,12 +777,13 @@ msgstr ""
 #: crates/meridian-settings/src/privacy.rs:303
 #: crates/meridian-settings/src/screen_time.rs:160
 #: crates/meridian-settings/src/shortcuts.rs:784
+#: crates/meridian-settings/src/streaming.rs:770
 #: crates/meridian-settings/src/users.rs:992
 #: crates/meridian-settings/src/users.rs:1125
 #: crates/meridian-settings/src/wifi.rs:359
 #: crates/meridian-settings/src/wifi.rs:440
 #: crates/meridian-settings/src/window_rules.rs:755
-#: crates/meridian-stream/src/app.rs:476 crates/meridian-stream/src/app.rs:534
+#: crates/meridian-stream/src/connect.rs:1158
 msgid "Cancel"
 msgstr ""
 
@@ -949,7 +949,7 @@ msgid "Screens"
 msgstr ""
 
 #: crates/meridian-portal/src/screencast.rs:747
-#: crates/meridian-settings/src/appearance.rs:892
+#: crates/meridian-settings/src/appearance.rs:880
 #: crates/meridian-settings/src/behaviour.rs:127
 #: crates/meridian-settings/src/shortcuts.rs:240
 msgid "Windows"
@@ -1105,7 +1105,7 @@ msgid "Around a picture that does not fill the display, or without one"
 msgstr ""
 
 #: crates/meridian-settings/src/appearance.rs:767
-#: crates/meridian-shell/src/bar/control_center/controls.rs:233
+#: crates/meridian-shell/src/bar/control_center/controls.rs:242
 msgid "Glass"
 msgstr ""
 
@@ -1123,109 +1123,109 @@ msgstr ""
 msgid "From frosted to as clear as keeps text readable"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:803
+#: crates/meridian-settings/src/appearance.rs:791
 msgid "Tint with Accent"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:804
+#: crates/meridian-settings/src/appearance.rs:792
 msgid "Glass leans slightly to the accent color"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:814
+#: crates/meridian-settings/src/appearance.rs:802
 msgid "Tint Strength"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:815
+#: crates/meridian-settings/src/appearance.rs:803
 msgid "From just seen to slight"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:824
+#: crates/meridian-settings/src/appearance.rs:812
 msgid "Always Dark"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:825
+#: crates/meridian-settings/src/appearance.rs:813
 msgid "The dock, the top bar and its menus stay dark in the light style too"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:828
+#: crates/meridian-settings/src/appearance.rs:816
 msgid "Shell"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:854
+#: crates/meridian-settings/src/appearance.rs:842
 msgid "Titlebar Buttons"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:857
+#: crates/meridian-settings/src/appearance.rs:845
 msgid "Close Only"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:858
+#: crates/meridian-settings/src/appearance.rs:846
 msgid "Minimize and Close"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:859
+#: crates/meridian-settings/src/appearance.rs:847
 msgid "Minimize, Maximize and Close"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:875
+#: crates/meridian-settings/src/appearance.rs:863
 msgid "Button Placement"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:877
+#: crates/meridian-settings/src/appearance.rs:865
 #: crates/meridian-settings/src/mouse.rs:86
 #: crates/meridian-settings/src/panel.rs:201
 #: crates/meridian-settings/src/sound.rs:490
 msgid "Left"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:877
+#: crates/meridian-settings/src/appearance.rs:865
 #: crates/meridian-settings/src/mouse.rs:87
 #: crates/meridian-settings/src/panel.rs:201
 #: crates/meridian-settings/src/sound.rs:504
 msgid "Right"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:906
-#: crates/meridian-settings/src/appearance.rs:954
-#: crates/meridian-shell/src/bar/control_center/controls.rs:241
+#: crates/meridian-settings/src/appearance.rs:894
+#: crates/meridian-settings/src/appearance.rs:942
+#: crates/meridian-shell/src/bar/control_center/controls.rs:250
 msgid "Animations"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:907
+#: crates/meridian-settings/src/appearance.rs:895
 msgid "Windows open, close and change size with short animations"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:926
+#: crates/meridian-settings/src/appearance.rs:914
 msgid "Animation Speed"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:927
+#: crates/meridian-settings/src/appearance.rs:915
 msgid "From half as fast to twice as fast"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:944
+#: crates/meridian-settings/src/appearance.rs:932
 msgid "Minimize Effect"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:947
+#: crates/meridian-settings/src/appearance.rs:935
 #: crates/meridian-settings/src/displays.rs:624
 msgid "Scale"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:948
+#: crates/meridian-settings/src/appearance.rs:936
 msgid "Magic Lamp"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:1031
+#: crates/meridian-settings/src/appearance.rs:1019
 msgid "Add Pictures"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:1034
+#: crates/meridian-settings/src/appearance.rs:1022
 #: crates/meridian-settings/src/users.rs:432
 msgid "Pictures"
 msgstr ""
 
-#: crates/meridian-settings/src/appearance.rs:1133
+#: crates/meridian-settings/src/appearance.rs:1121
 #: crates/meridian-settings/src/applets.rs:996
 #: crates/meridian-settings/src/panel.rs:238
 msgid "Choose a Color"
@@ -1235,6 +1235,7 @@ msgstr ""
 #: crates/meridian-settings/src/autostart.rs:201
 #: crates/meridian-settings/src/control_center.rs:422
 #: crates/meridian-settings/src/shortcuts.rs:758
+#: crates/meridian-settings/src/streaming.rs:772
 #: crates/meridian-settings/src/users.rs:929
 #: crates/meridian-settings/src/window_rules.rs:749
 msgid "Add"
@@ -1301,6 +1302,7 @@ msgstr ""
 #: crates/meridian-shell/src/dock/menus.rs:167
 #: crates/meridian-shell/src/screenshot/bars.rs:202
 #: crates/meridian-shell/src/window_menu.rs:204
+#: crates/meridian-stream/src/connect.rs:1321
 #: crates/meridian-toolkit/src/dialog.rs:110
 #: crates/meridian-toolkit/src/dialog.rs:308
 #: crates/meridian-toolkit/src/preferences.rs:113
@@ -1404,7 +1406,7 @@ msgid "Applet Settings"
 msgstr ""
 
 #: crates/meridian-settings/src/applets.rs:923
-#: crates/meridian-shell/src/bar/control_center/controls.rs:281
+#: crates/meridian-shell/src/bar/control_center/controls.rs:290
 msgid "Display"
 msgstr ""
 
@@ -1577,6 +1579,8 @@ msgid "Save to the Videos Folder"
 msgstr ""
 
 #: crates/meridian-settings/src/behaviour.rs:234
+#: crates/meridian-settings/src/streaming.rs:830
+#: crates/meridian-settings/src/streaming.rs:834
 msgid "Quality"
 msgstr ""
 
@@ -1595,7 +1599,7 @@ msgstr ""
 
 #: crates/meridian-settings/src/behaviour.rs:265
 #: crates/meridian-settings/src/power.rs:26
-#: crates/meridian-shell/src/bar/control_center/controls.rs:107
+#: crates/meridian-shell/src/bar/control_center/controls.rs:108
 msgid "Performance"
 msgstr ""
 
@@ -1690,7 +1694,7 @@ msgstr ""
 #: crates/meridian-settings/src/window.rs:186
 #: crates/meridian-shell/src/bar/control_center/bluetooth.rs:237
 #: crates/meridian-shell/src/bar/control_center/bluetooth.rs:276
-#: crates/meridian-shell/src/bar/control_center/controls.rs:177
+#: crates/meridian-shell/src/bar/control_center/controls.rs:178
 #: crates/meridian-shell/src/search.rs:46
 msgid "Bluetooth"
 msgstr ""
@@ -1698,6 +1702,7 @@ msgstr ""
 #: crates/meridian-settings/src/bluetooth.rs:254
 #: crates/meridian-settings/src/bluetooth.rs:288
 #: crates/meridian-settings/src/shortcuts.rs:769
+#: crates/meridian-settings/src/streaming.rs:666
 #: crates/meridian-settings/src/users.rs:695
 msgid "Name"
 msgstr ""
@@ -1829,8 +1834,9 @@ msgstr ""
 #: crates/meridian-settings/src/notifications.rs:210
 #: crates/meridian-settings/src/proxy.rs:79
 #: crates/meridian-shell/src/bar/control_center/bluetooth.rs:218
-#: crates/meridian-shell/src/bar/control_center/controls.rs:547
+#: crates/meridian-shell/src/bar/control_center/controls.rs:558
 #: crates/meridian-shell/src/bar/control_center/network.rs:725
+#: crates/meridian-shell/src/bar/control_center/stream.rs:75
 msgid "Off"
 msgstr ""
 
@@ -2173,7 +2179,7 @@ msgid "Resolution"
 msgstr ""
 
 #: crates/meridian-settings/src/displays.rs:479
-#: crates/meridian-stream/src/app.rs:521
+#: crates/meridian-settings/src/streaming.rs:850
 msgid "Refresh Rate"
 msgstr ""
 
@@ -2210,7 +2216,7 @@ msgid "Smoother, but can make some displays flicker"
 msgstr ""
 
 #: crates/meridian-settings/src/displays.rs:527
-#: crates/meridian-shell/src/bar/control_center/controls.rs:273
+#: crates/meridian-shell/src/bar/control_center/controls.rs:282
 #: crates/meridian-shell/src/bar/control_center/hdr.rs:178
 msgid "HDR"
 msgstr ""
@@ -2316,7 +2322,7 @@ msgstr ""
 
 #: crates/meridian-settings/src/displays.rs:883
 #: crates/meridian-settings/src/displays.rs:955
-#: crates/meridian-shell/src/bar/control_center/controls.rs:217
+#: crates/meridian-shell/src/bar/control_center/controls.rs:226
 msgid "Night Light"
 msgstr ""
 
@@ -2408,6 +2414,7 @@ msgid "Pinned apps stay"
 msgstr ""
 
 #: crates/meridian-settings/src/dock.rs:170
+#: crates/meridian-settings/src/streaming.rs:644
 msgid "Live Previews"
 msgstr ""
 
@@ -2487,8 +2494,8 @@ msgid "Search font name"
 msgstr ""
 
 #: crates/meridian-settings/src/fonts.rs:305
+#: crates/meridian-settings/src/streaming.rs:847
 #: crates/meridian-settings/src/window_rules.rs:624
-#: crates/meridian-stream/src/app.rs:509
 msgid "Size"
 msgstr ""
 
@@ -2739,7 +2746,6 @@ msgstr ""
 
 #: crates/meridian-settings/src/network.rs:99
 #: crates/meridian-shell/src/bar/control_center/network.rs:140
-#: crates/meridian-stream/src/app.rs:304
 msgid "Connecting"
 msgstr ""
 
@@ -2806,7 +2812,7 @@ msgstr ""
 
 #: crates/meridian-settings/src/notifications.rs:27
 #: crates/meridian-settings/src/window.rs:192
-#: crates/meridian-shell/src/bar/control_center/controls.rs:289
+#: crates/meridian-shell/src/bar/control_center/controls.rs:298
 #: crates/meridian-shell/src/search.rs:52
 msgid "Sound"
 msgstr ""
@@ -2985,7 +2991,7 @@ msgid "Fastest, using the most power"
 msgstr ""
 
 #: crates/meridian-settings/src/power.rs:31
-#: crates/meridian-shell/src/bar/control_center/controls.rs:102
+#: crates/meridian-shell/src/bar/control_center/controls.rs:103
 msgid "Balanced"
 msgstr ""
 
@@ -2994,7 +3000,7 @@ msgid "Fast when needed, saving power otherwise"
 msgstr ""
 
 #: crates/meridian-settings/src/power.rs:36
-#: crates/meridian-shell/src/bar/control_center/controls.rs:97
+#: crates/meridian-shell/src/bar/control_center/controls.rs:98
 msgid "Power Saver"
 msgstr ""
 
@@ -3024,7 +3030,7 @@ msgid "Not Charging"
 msgstr ""
 
 #: crates/meridian-settings/src/power.rs:176
-#: crates/meridian-shell/src/bar/control_center/controls.rs:201
+#: crates/meridian-shell/src/bar/control_center/controls.rs:210
 msgid "Power Mode"
 msgstr ""
 
@@ -3212,8 +3218,7 @@ msgid "Keep the text copied since login, in memory only"
 msgstr ""
 
 #: crates/meridian-settings/src/privacy.rs:274
-#: crates/meridian-settings/src/streaming.rs:297
-#: crates/meridian-stream/src/app.rs:361
+#: crates/meridian-settings/src/streaming.rs:574
 msgid "Forget"
 msgstr ""
 
@@ -3244,7 +3249,9 @@ msgid "Mode"
 msgstr ""
 
 #: crates/meridian-settings/src/proxy.rs:80
-#: crates/meridian-stream/src/app.rs:552 crates/meridian-stream/src/app.rs:569
+#: crates/meridian-settings/src/streaming.rs:248
+#: crates/meridian-settings/src/streaming.rs:274
+#: crates/meridian-settings/src/streaming.rs:288
 msgid "Automatic"
 msgstr ""
 
@@ -3276,21 +3283,21 @@ msgstr ""
 msgid "Proxy"
 msgstr ""
 
-#: crates/meridian-settings/src/rows.rs:467
+#: crates/meridian-settings/src/rows.rs:484
 #, rust-format
 msgid "{hours} hour"
 msgid_plural "{hours} hours"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/meridian-settings/src/rows.rs:475
+#: crates/meridian-settings/src/rows.rs:492
 #, rust-format
 msgid "{minutes} minute"
 msgid_plural "{minutes} minutes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/meridian-settings/src/rows.rs:482
+#: crates/meridian-settings/src/rows.rs:499
 #, rust-format
 msgid "{seconds} second"
 msgid_plural "{seconds} seconds"
@@ -3379,7 +3386,7 @@ msgstr ""
 #: crates/meridian-settings/src/window.rs:590
 #: crates/meridian-settings/src/window.rs:886
 #: crates/meridian-shell/src/apps.rs:173
-#: crates/meridian-shell/src/bar/control_center.rs:969
+#: crates/meridian-shell/src/bar/control_center.rs:975
 #: crates/meridian-shell/src/search_card.rs:522
 #: data/org.meridian.Settings.desktop.in:3
 msgid "Settings"
@@ -3518,7 +3525,7 @@ msgid "Open Home Folder"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:173
-#: crates/meridian-shell/src/bar/control_center.rs:974
+#: crates/meridian-shell/src/bar/control_center.rs:980
 #: crates/meridian-shell/src/search.rs:184
 msgid "Lock Screen"
 msgstr ""
@@ -3548,7 +3555,7 @@ msgid "Show the Apps"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:191
-#: crates/meridian-shell/src/bar/control_center.rs:953
+#: crates/meridian-shell/src/bar/control_center.rs:959
 msgid "Take a Screenshot"
 msgstr ""
 
@@ -3601,7 +3608,7 @@ msgid "Mute"
 msgstr ""
 
 #: crates/meridian-settings/src/shortcuts.rs:227
-#: crates/meridian-shell/src/bar/control_center/controls.rs:265
+#: crates/meridian-shell/src/bar/control_center/controls.rs:274
 msgid "Mute Microphone"
 msgstr ""
 
@@ -3807,53 +3814,139 @@ msgstr ""
 msgid "Percent for each press of a volume key"
 msgstr ""
 
-#: crates/meridian-settings/src/streaming.rs:262
-#: crates/meridian-settings/src/streaming.rs:270
-msgid "Allow Streaming"
+#: crates/meridian-settings/src/streaming.rs:249
+msgid "Native"
 msgstr ""
 
-#: crates/meridian-settings/src/streaming.rs:263
-msgid "Paired devices can show this session, after typing your password"
+#: crates/meridian-settings/src/streaming.rs:250
+msgid "Three-Quarters"
 msgstr ""
 
-#: crates/meridian-settings/src/streaming.rs:271
+#: crates/meridian-settings/src/streaming.rs:251
+msgid "Half"
+msgstr ""
+
+#: crates/meridian-settings/src/streaming.rs:258
+#, rust-format
+msgid "{size}, {width} × {height}"
+msgstr ""
+
+#: crates/meridian-settings/src/streaming.rs:277
+#, rust-format
+msgid "{hertz} Hz"
+msgstr ""
+
+#: crates/meridian-settings/src/streaming.rs:289
+msgid "Sharper"
+msgstr ""
+
+#: crates/meridian-settings/src/streaming.rs:290
+msgid "Faster"
+msgstr ""
+
+#: crates/meridian-settings/src/streaming.rs:539
+#: crates/meridian-settings/src/streaming.rs:547
+msgid "Allow Connections"
+msgstr ""
+
+#: crates/meridian-settings/src/streaming.rs:540
+msgid "Asks for your password each time"
+msgstr ""
+
+#: crates/meridian-settings/src/streaming.rs:548
 msgid "Not available in this session"
 msgstr ""
 
-#: crates/meridian-settings/src/streaming.rs:282
+#: crates/meridian-settings/src/streaming.rs:559
 msgid "Ask Here Each Time"
 msgstr ""
 
-#: crates/meridian-settings/src/streaming.rs:283
-msgid "Someone at this computer allows each device that connects"
+#: crates/meridian-settings/src/streaming.rs:560
+msgid "Someone at this PC allows each connection"
 msgstr ""
 
-#: crates/meridian-settings/src/streaming.rs:309
-#: crates/meridian-settings/src/streaming.rs:356
+#: crates/meridian-settings/src/streaming.rs:586
+#: crates/meridian-settings/src/streaming.rs:694
 msgid "Pair a Device"
 msgstr ""
 
-#: crates/meridian-settings/src/streaming.rs:318
+#: crates/meridian-settings/src/streaming.rs:592
+msgid "Connect to This PC"
+msgstr ""
+
+#: crates/meridian-settings/src/streaming.rs:593
+msgid "Paired devices can show and control this PC."
+msgstr ""
+
+#: crates/meridian-settings/src/streaming.rs:614
+#: crates/meridian-settings/src/streaming.rs:870
+#: crates/meridian-stream/src/connect.rs:1321
+msgid "Connect"
+msgstr ""
+
+#: crates/meridian-settings/src/streaming.rs:628
+#: crates/meridian-settings/src/streaming.rs:768
+msgid "Add a PC"
+msgstr ""
+
+#: crates/meridian-settings/src/streaming.rs:645
+msgid "Streams not shown keep playing in the overview"
+msgstr ""
+
+#: crates/meridian-settings/src/streaming.rs:652
+msgid "Connect to Another PC"
+msgstr ""
+
+#: crates/meridian-settings/src/streaming.rs:653
+msgid "Its screen shows here, on a workspace of its own."
+msgstr ""
+
+#: crates/meridian-settings/src/streaming.rs:668
+msgid "Local Network"
+msgstr ""
+
+#: crates/meridian-settings/src/streaming.rs:678
 msgid ""
-"While a device streams, the monitors here are dark and everything moves to "
-"it. Any key here brings up the lock screen, and unlocking takes the session "
-"back. A firewall has to let in UDP ports 47990 and 47991."
+"On the other device, press Add a PC and type this code with one of these."
 msgstr ""
 
-#: crates/meridian-settings/src/streaming.rs:327
-msgid "Paired Devices"
+#: crates/meridian-settings/src/streaming.rs:686
+msgid ""
+"No device paired. A code works for two minutes and three tries, and a "
+"firewall here has to let in UDP ports 47990 and 47991."
 msgstr ""
 
-#: crates/meridian-settings/src/streaming.rs:328
-msgid "Devices that entered a code shown here"
+#: crates/meridian-settings/src/streaming.rs:743
+msgid "Pairing"
 msgstr ""
 
-#: crates/meridian-settings/src/streaming.rs:343
-msgid "Type this code on the other device, in its Stream app."
+#: crates/meridian-settings/src/streaming.rs:745
+msgid "That did not work. Check the code and the address, and try again."
 msgstr ""
 
-#: crates/meridian-settings/src/streaming.rs:349
-msgid "No device paired. A code is good for two minutes, for three tries."
+#: crates/meridian-settings/src/streaming.rs:747
+msgid "On the PC, press Pair a Device under Connect to This PC."
+msgstr ""
+
+#: crates/meridian-settings/src/streaming.rs:754
+msgid "Name or Address"
+msgstr ""
+
+#: crates/meridian-settings/src/streaming.rs:757
+msgid "Code"
+msgstr ""
+
+#: crates/meridian-settings/src/streaming.rs:836
+msgid "The PC's encoder has one quality"
+msgstr ""
+
+#: crates/meridian-settings/src/streaming.rs:838
+msgid ""
+"Automatic, until the PC tells what its encoder offers when first connected to"
+msgstr ""
+
+#: crates/meridian-settings/src/streaming.rs:873
+msgid "Forget This PC"
 msgstr ""
 
 #: crates/meridian-settings/src/tailscale.rs:100
@@ -4213,7 +4306,7 @@ msgstr ""
 #: crates/meridian-settings/src/wifi.rs:145
 #: crates/meridian-settings/src/wifi.rs:182
 #: crates/meridian-settings/src/window.rs:174
-#: crates/meridian-shell/src/bar/control_center/controls.rs:169
+#: crates/meridian-shell/src/bar/control_center/controls.rs:170
 #: crates/meridian-shell/src/bar/control_center/network.rs:750
 #: crates/meridian-shell/src/bar/control_center/network.rs:793
 #: crates/meridian-shell/src/bar/control_center/network.rs:797
@@ -4275,7 +4368,7 @@ msgid "Displays"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:198
-#: crates/meridian-shell/src/bar/control_center.rs:919
+#: crates/meridian-shell/src/bar/control_center.rs:925
 #: crates/meridian-shell/src/low_battery.rs:202
 #: crates/meridian-shell/src/search.rs:58
 msgid "Power"
@@ -4332,7 +4425,8 @@ msgid "Autostart"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:320
-#: crates/meridian-stream/src/app.rs:366 crates/meridian-stream/src/at_pc.rs:92
+#: crates/meridian-shell/src/streams.rs:421
+#: crates/meridian-stream/src/at_pc.rs:96
 msgid "Streaming"
 msgstr ""
 
@@ -4365,7 +4459,7 @@ msgid "Tagged “{tag}”"
 msgstr ""
 
 #: crates/meridian-settings/src/window_rules.rs:171
-#: crates/meridian-shell/src/bar/switcher.rs:437
+#: crates/meridian-shell/src/bar/switcher.rs:446
 #, rust-format
 msgid "Workspace {number}"
 msgstr ""
@@ -4543,7 +4637,7 @@ msgid "Internet"
 msgstr ""
 
 #: crates/meridian-shell/src/app_grid/folders.rs:21
-#: crates/meridian-shell/src/bar/control_center/controls.rs:161
+#: crates/meridian-shell/src/bar/control_center/controls.rs:162
 msgid "Media"
 msgstr ""
 
@@ -4597,36 +4691,36 @@ msgstr ""
 msgid "Pin to Dock"
 msgstr ""
 
-#: crates/meridian-shell/src/bar.rs:713
+#: crates/meridian-shell/src/bar.rs:717
 msgid "Restart?"
 msgstr ""
 
-#: crates/meridian-shell/src/bar.rs:713
+#: crates/meridian-shell/src/bar.rs:717
 msgid "_Restart"
 msgstr ""
 
-#: crates/meridian-shell/src/bar.rs:715
+#: crates/meridian-shell/src/bar.rs:719
 msgid "Shut Down?"
 msgstr ""
 
-#: crates/meridian-shell/src/bar.rs:715
+#: crates/meridian-shell/src/bar.rs:719
 msgid "_Shut Down"
 msgstr ""
 
-#: crates/meridian-shell/src/bar.rs:717
+#: crates/meridian-shell/src/bar.rs:721
 msgid "Log Out?"
 msgstr ""
 
-#: crates/meridian-shell/src/bar.rs:717
+#: crates/meridian-shell/src/bar.rs:721
 msgid "_Log Out"
 msgstr ""
 
-#: crates/meridian-shell/src/bar.rs:725
+#: crates/meridian-shell/src/bar.rs:729
 msgid "Open windows close, and whatever is unsaved in them is lost."
 msgstr ""
 
 #: crates/meridian-shell/src/bar/applets.rs:231
-#: crates/meridian-shell/src/bar/control_center/controls.rs:193
+#: crates/meridian-shell/src/bar/control_center/controls.rs:202
 msgid "Keep the Screen On"
 msgstr ""
 
@@ -4693,24 +4787,24 @@ msgstr ""
 msgid "Tomorrow"
 msgstr ""
 
-#: crates/meridian-shell/src/bar/control_center.rs:924
+#: crates/meridian-shell/src/bar/control_center.rs:930
 msgid "Restart…"
 msgstr ""
 
-#: crates/meridian-shell/src/bar/control_center.rs:925
+#: crates/meridian-shell/src/bar/control_center.rs:931
 msgid "Power Off…"
 msgstr ""
 
-#: crates/meridian-shell/src/bar/control_center.rs:926
+#: crates/meridian-shell/src/bar/control_center.rs:932
 msgid "Log Out…"
 msgstr ""
 
-#: crates/meridian-shell/src/bar/control_center.rs:979
+#: crates/meridian-shell/src/bar/control_center.rs:985
 msgid "Power Off or Log Out"
 msgstr ""
 
 #: crates/meridian-shell/src/bar/control_center/bluetooth.rs:220
-#: crates/meridian-shell/src/bar/control_center/controls.rs:547
+#: crates/meridian-shell/src/bar/control_center/controls.rs:558
 msgid "On"
 msgstr ""
 
@@ -4726,36 +4820,42 @@ msgstr[1] ""
 msgid "{device} · {level}%"
 msgstr ""
 
-#: crates/meridian-shell/src/bar/control_center/controls.rs:185
+#: crates/meridian-shell/src/bar/control_center/controls.rs:186
+#: crates/meridian-shell/src/bar/control_center/stream.rs:89
+#: crates/meridian-shell/src/bar/control_center/stream.rs:144
+msgid "Stream"
+msgstr ""
+
+#: crates/meridian-shell/src/bar/control_center/controls.rs:194
 msgid "Dark Style"
 msgstr ""
 
-#: crates/meridian-shell/src/bar/control_center/controls.rs:225
+#: crates/meridian-shell/src/bar/control_center/controls.rs:234
 msgid "Automatic Brightness"
 msgstr ""
 
-#: crates/meridian-shell/src/bar/control_center/controls.rs:249
+#: crates/meridian-shell/src/bar/control_center/controls.rs:258
 msgid "Performance Overlay"
 msgstr ""
 
-#: crates/meridian-shell/src/bar/control_center/controls.rs:257
+#: crates/meridian-shell/src/bar/control_center/controls.rs:266
 msgid "Rotation Lock"
 msgstr ""
 
-#: crates/meridian-shell/src/bar/control_center/controls.rs:524
+#: crates/meridian-shell/src/bar/control_center/controls.rs:535
 #, rust-format
 msgid "Power Mode: {mode}"
 msgstr ""
 
-#: crates/meridian-shell/src/bar/control_center/controls.rs:790
+#: crates/meridian-shell/src/bar/control_center/controls.rs:801
 msgid "Screen On"
 msgstr ""
 
-#: crates/meridian-shell/src/bar/control_center/controls.rs:791
+#: crates/meridian-shell/src/bar/control_center/controls.rs:802
 msgid "Auto Brightness"
 msgstr ""
 
-#: crates/meridian-shell/src/bar/control_center/controls.rs:792
+#: crates/meridian-shell/src/bar/control_center/controls.rs:803
 msgid "Perf. Overlay"
 msgstr ""
 
@@ -4825,12 +4925,39 @@ msgstr ""
 msgid "Sound Input"
 msgstr ""
 
-#: crates/meridian-shell/src/bar/switcher.rs:466
+#: crates/meridian-shell/src/bar/control_center/stream.rs:78
+#, rust-format
+msgid "{count} PCs"
+msgid_plural "{count} PCs"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/meridian-shell/src/bar/control_center/stream.rs:113
+#, rust-format
+msgid "{pc} · Connecting"
+msgstr ""
+
+#: crates/meridian-shell/src/bar/control_center/stream.rs:115
+#, rust-format
+msgid "{pc} · Lost"
+msgstr ""
+
+#: crates/meridian-shell/src/bar/control_center/stream.rs:134
+#: crates/meridian-stream/src/connect.rs:1159
+msgid "Disconnect"
+msgstr ""
+
+#: crates/meridian-shell/src/bar/switcher.rs:471
+#, rust-format
+msgid "Workspace {number}, streamed"
+msgstr ""
+
+#: crates/meridian-shell/src/bar/switcher.rs:500
 #: crates/meridian-shell/src/dock/menus.rs:194
 msgid "Quit All Windows"
 msgstr ""
 
-#: crates/meridian-shell/src/bar/switcher.rs:468
+#: crates/meridian-shell/src/bar/switcher.rs:502
 #: crates/meridian-shell/src/dock/menus.rs:196
 msgid "Quit"
 msgstr ""
@@ -5197,6 +5324,84 @@ msgstr ""
 msgid "Nothing found"
 msgstr ""
 
+#: crates/meridian-shell/src/streams.rs:196
+msgid "The stream could not start."
+msgstr ""
+
+#: crates/meridian-shell/src/streams.rs:237
+#, rust-format
+msgid "Wrong password. Tries left: {left}."
+msgstr ""
+
+#: crates/meridian-shell/src/streams.rs:275
+#, rust-format
+msgid "Connect to {pc}"
+msgstr ""
+
+#: crates/meridian-shell/src/streams.rs:278
+#, rust-format
+msgid "Type the password of your account on {pc}."
+msgstr ""
+
+#: crates/meridian-shell/src/streams.rs:282
+msgid "_Connect"
+msgstr ""
+
+#: crates/meridian-shell/src/streams.rs:317
+#: crates/meridian-stream/src/connect.rs:1155
+#, rust-format
+msgid "Disconnect from {pc}?"
+msgstr ""
+
+#: crates/meridian-shell/src/streams.rs:318
+msgid "Its apps go on running on the PC."
+msgstr ""
+
+#: crates/meridian-shell/src/streams.rs:319
+msgid "_Disconnect"
+msgstr ""
+
+#: crates/meridian-shell/src/streams.rs:402
+msgid ""
+"The PC did not answer. It has to be awake and logged in, with streaming "
+"allowed."
+msgstr ""
+
+#: crates/meridian-shell/src/streams.rs:405
+msgid "The PC does not know this device any more. Pair with it again."
+msgstr ""
+
+#: crates/meridian-shell/src/streams.rs:407
+msgid "Too many wrong passwords."
+msgstr ""
+
+#: crates/meridian-shell/src/streams.rs:408
+msgid "Nobody at the PC allowed this."
+msgstr ""
+
+#: crates/meridian-shell/src/streams.rs:410
+msgid "Another device took the stream over."
+msgstr ""
+
+#: crates/meridian-shell/src/streams.rs:412
+msgid "The stream was stopped on the PC."
+msgstr ""
+
+#: crates/meridian-shell/src/streams.rs:413
+#, rust-format
+msgid "The PC ended the stream: {why}"
+msgstr ""
+
+#: crates/meridian-shell/src/streams.rs:414
+#, rust-format
+msgid "The stream failed: {why}"
+msgstr ""
+
+#: crates/meridian-shell/src/streams.rs:424
+#, rust-format
+msgid "No stream from {pc}"
+msgstr ""
+
 #. Translators: short for the processor, beside how busy it is.
 #: crates/meridian-shell/src/system_monitor.rs:103
 msgid "CPU"
@@ -5254,153 +5459,22 @@ msgstr ""
 msgid "Minimize"
 msgstr ""
 
-#: crates/meridian-stream/src/app.rs:269 crates/meridian-stream/src/app.rs:325
-msgid "Checking the password"
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:312
-msgid "The stream could not start."
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:334
-#, rust-format
-msgid "Wrong password, {left} tries left."
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:341
-msgid "Waiting for someone at the PC to allow this"
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:391 crates/meridian-stream/src/app.rs:472
-msgid "Pair with a PC"
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:403
-#, rust-format
-msgid "Streaming from {pc}"
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:405
-msgid "Meta+Insert, or five fingers held still, takes the input back from it."
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:414
-msgid "Stop"
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:427
-msgid "Another computer's session, shown here and answering this one's input"
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:431
-msgid "PCs"
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:449
-msgid "Pairing"
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:451
-msgid "That did not work. Check the code and the address, and try again."
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:453
-msgid "Turn on Allow Streaming on the PC, and press Pair a Device there."
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:459
-msgid "The PC's name or address"
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:466
-msgid "The code it shows"
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:477
-msgid "Pair"
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:490
-msgid "The account password on the PC"
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:536
-msgid "Connect"
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:553
-msgid "Native"
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:554
-msgid "Three-Quarters"
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:555
-msgid "Half"
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:572
-#, rust-format
-msgid "{hertz} Hz"
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:629
-msgid ""
-"The PC did not answer. It has to be awake and logged in, with streaming "
-"allowed."
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:632
-msgid "The PC does not know this device any more. Pair with it again."
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:634
-msgid "The connection was lost."
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:635
-msgid "Too many wrong passwords."
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:636
-msgid "Nobody at the PC allowed this."
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:638
-msgid "Another device took the stream over."
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:640
-msgid "The stream was stopped on the PC."
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:641
-#, rust-format
-msgid "The PC ended the stream: {why}"
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:642
-#, rust-format
-msgid "The stream failed: {why}"
-msgstr ""
-
-#: crates/meridian-stream/src/app.rs:738 crates/meridian-stream/src/app.rs:765
-#: data/org.meridian.Stream.desktop.in:3
-msgid "Stream"
-msgstr ""
-
-#: crates/meridian-stream/src/at_pc.rs:95
+#: crates/meridian-stream/src/at_pc.rs:99
 msgid "A device wants to stream this session"
 msgstr ""
 
-#: crates/meridian-stream/src/at_pc.rs:97
+#: crates/meridian-stream/src/at_pc.rs:101
 #, rust-format
 msgid "{device} gave the password and is waiting to be let in."
 msgstr ""
 
-#: crates/meridian-stream/src/at_pc.rs:104
+#: crates/meridian-stream/src/at_pc.rs:108
 msgid "Refuse"
+msgstr ""
+
+#: crates/meridian-stream/src/connect.rs:1317
+#, rust-format
+msgid "The connection to {pc} was lost"
 msgstr ""
 
 #: crates/meridian-toolkit/src/rows.rs:537
@@ -5429,14 +5503,6 @@ msgstr ""
 
 #: data/org.meridian.Settings.desktop.in:8
 msgid "Preferences;Display;Network;Bluetooth;Sound;Wallpaper;Keyboard;Shortcuts;Mouse;Touchpad;Power;"
-msgstr ""
-
-#: data/org.meridian.Stream.desktop.in:4
-msgid "Show another computer's session here, and use it from here"
-msgstr ""
-
-#: data/org.meridian.Stream.desktop.in:8
-msgid "Remote;Desktop;Game;"
 msgstr ""
 
 #: data/org.meridian.appearance.gschema.xml:7
@@ -5479,99 +5545,99 @@ msgid ""
 "behind is blurred less, and dark glass darkens it less."
 msgstr ""
 
-#: data/org.meridian.appearance.gschema.xml:37
+#: data/org.meridian.appearance.gschema.xml:32
 msgid "Whether glass is tinted with the accent"
 msgstr ""
 
-#: data/org.meridian.appearance.gschema.xml:38
+#: data/org.meridian.appearance.gschema.xml:33
 msgid ""
 "The tint of glass, the shell's and what the compositor draws, is mixed "
 "slightly with the accent colour; rims and text are left as they are."
 msgstr ""
 
-#: data/org.meridian.appearance.gschema.xml:43
+#: data/org.meridian.appearance.gschema.xml:38
 msgid "How strongly glass is tinted with the accent"
 msgstr ""
 
-#: data/org.meridian.appearance.gschema.xml:44
+#: data/org.meridian.appearance.gschema.xml:39
 msgid ""
 "From 0, just seen, to 1, the most glass is tinted, which is still slight."
 msgstr ""
 
-#: data/org.meridian.appearance.gschema.xml:48
+#: data/org.meridian.appearance.gschema.xml:43
 msgid "The dark style on a schedule"
 msgstr ""
 
-#: data/org.meridian.appearance.gschema.xml:49
+#: data/org.meridian.appearance.gschema.xml:44
 msgid ""
 "Turns the dark style on each day at dark-style-from and back to the light "
 "one at dark-style-until; either can still be chosen by hand in between."
 msgstr ""
 
-#: data/org.meridian.appearance.gschema.xml:54
+#: data/org.meridian.appearance.gschema.xml:49
 msgid "When the scheduled dark style starts"
 msgstr ""
 
-#: data/org.meridian.appearance.gschema.xml:55
+#: data/org.meridian.appearance.gschema.xml:50
 #: data/org.meridian.notifications.gschema.xml:13
 msgid "In minutes after midnight, local time."
 msgstr ""
 
-#: data/org.meridian.appearance.gschema.xml:60
+#: data/org.meridian.appearance.gschema.xml:55
 msgid "When the scheduled dark style ends"
 msgstr ""
 
-#: data/org.meridian.appearance.gschema.xml:61
+#: data/org.meridian.appearance.gschema.xml:56
 msgid ""
 "In minutes after midnight, local time; before dark-style-from, it ends the "
 "next day."
 msgstr ""
 
-#: data/org.meridian.appearance.gschema.xml:65
+#: data/org.meridian.appearance.gschema.xml:60
 msgid "Whether the accent colour is taken from the wallpaper"
 msgstr ""
 
-#: data/org.meridian.appearance.gschema.xml:66
+#: data/org.meridian.appearance.gschema.xml:61
 msgid ""
 "The colours in wallpaper-accent take the place of the one "
 "org.gnome.desktop.interface accent-color names, which is kept at the nearest "
 "of its own for apps that only read it."
 msgstr ""
 
-#: data/org.meridian.appearance.gschema.xml:70
+#: data/org.meridian.appearance.gschema.xml:65
 msgid "The wallpaper's accent colours"
 msgstr ""
 
-#: data/org.meridian.appearance.gschema.xml:71
+#: data/org.meridian.appearance.gschema.xml:66
 msgid ""
 "As #rrggbb, taken from the light picture and from the dark one. The shell "
 "keeps them while accent-from-wallpaper is on; either is empty when its "
 "picture has next to no colour."
 msgstr ""
 
-#: data/org.meridian.appearance.gschema.xml:75
+#: data/org.meridian.appearance.gschema.xml:70
 msgid "The cursor theme of the light style"
 msgstr ""
 
-#: data/org.meridian.appearance.gschema.xml:76
+#: data/org.meridian.appearance.gschema.xml:71
 msgid ""
 "While it and cursor-theme-dark are both set, the shell keeps "
 "org.gnome.desktop.interface cursor-theme at the one of the style in use."
 msgstr ""
 
-#: data/org.meridian.appearance.gschema.xml:80
+#: data/org.meridian.appearance.gschema.xml:75
 msgid "The cursor theme of the dark style"
 msgstr ""
 
-#: data/org.meridian.appearance.gschema.xml:81
+#: data/org.meridian.appearance.gschema.xml:76
 msgid "See cursor-theme-light."
 msgstr ""
 
-#: data/org.meridian.appearance.gschema.xml:85
+#: data/org.meridian.appearance.gschema.xml:80
 msgid "Whether the shell is always dark"
 msgstr ""
 
-#: data/org.meridian.appearance.gschema.xml:86
+#: data/org.meridian.appearance.gschema.xml:81
 msgid ""
 "The dock, the top bar, its menus and the Control Center stay dark in the "
 "light style too."
@@ -6929,6 +6995,28 @@ msgid ""
 "On top of pairing and the password, someone at this computer allows each "
 "device that connects. While the session is already with a stream nobody can, "
 "so reconnecting then needs unlocking here first."
+msgstr ""
+
+#: data/org.meridian.stream.gschema.xml:11
+msgid "The PC streamed from last"
+msgstr ""
+
+#: data/org.meridian.stream.gschema.xml:12
+msgid ""
+"The key of the paired PC a stream last played from, which the Control "
+"Center's Stream tile connects to."
+msgstr ""
+
+#: data/org.meridian.stream.gschema.xml:16
+msgid "Play streams in their previews"
+msgstr ""
+
+#: data/org.meridian.stream.gschema.xml:17
+msgid ""
+"A stream from a PC whose workspace is not the one shown goes on playing in "
+"its preview in the overview, a few pictures a second, rather than resting at "
+"its last picture. Without a hardware decoder, those pictures are decoded on "
+"the processor."
 msgstr ""
 
 #: data/org.meridian.workspaces.gschema.xml:6
