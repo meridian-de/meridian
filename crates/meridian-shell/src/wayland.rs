@@ -154,6 +154,8 @@ struct PictureBuffer {
     offset: u32,
 }
 
+const STREAM_ID: &str = "stream-";
+
 #[derive(Debug, Clone)]
 pub struct Workspace {
     pub name: String,
@@ -162,6 +164,8 @@ pub struct Workspace {
     pub active: bool,
     /// A window on it wants attention.
     pub urgent: bool,
+    /// Another machine's display, streamed here.
+    pub stream: bool,
     handle: ExtWorkspaceHandleV1,
     group: Option<ExtWorkspaceGroupHandleV1>,
 }
@@ -939,6 +943,7 @@ impl Dispatch<ExtWorkspaceManagerV1, ()> for State {
                     position: 0,
                     active: false,
                     urgent: false,
+                    stream: false,
                     handle: workspace,
                     group: None,
                 });
@@ -1024,6 +1029,9 @@ impl Dispatch<ExtWorkspaceHandleV1, ()> for State {
         };
         match event {
             ext_workspace_handle_v1::Event::Name { name } => workspace.name = name,
+            ext_workspace_handle_v1::Event::Id { id } => {
+                workspace.stream = id.starts_with(STREAM_ID);
+            }
             ext_workspace_handle_v1::Event::Coordinates { coordinates } => {
                 if let Some(bytes) = coordinates.first_chunk::<4>() {
                     workspace.position = u32::from_ne_bytes(*bytes);

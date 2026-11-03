@@ -33,6 +33,9 @@ use crate::{
 const DOT: f32 = 6.0;
 const LONG: f32 = 22.0;
 const DOT_SIDES: f32 = 4.0;
+const RING_REACH: f32 = 3.0;
+const RING: f32 = 1.5;
+const STREAM_PILL: f32 = 22.0;
 const HOLDING: f32 = 0.6;
 const EMPTY: f32 = 0.25;
 const CAPSULE_HEIGHT: f32 = 20.0;
@@ -115,13 +118,17 @@ impl Bars {
             .iter()
             .zip(&residents)
             .map(|(workspace, residents)| {
-                // An empty workspace is a dot, opened into nothing.
+                // An empty workspace is a dot, opened into nothing, and
+                // another machine's display is never opened.
                 let opened = !residents.is_empty()
+                    && !workspace.stream
                     && match looked_into {
                         Some(looked_into) => looked_into.name == workspace.name,
                         None => workspace.active,
                     };
-                let body = if opened {
+                let body = if workspace.stream {
+                    stream_dot(style, workspace)
+                } else if opened {
                     let least = if workspace.active { 0.0 } else { shown_width };
                     self.capsule(style, on_glass, spot, workspace, residents, least)
                 } else {
@@ -134,7 +141,7 @@ impl Bars {
                     dot(style, workspace, !residents.is_empty(), long)
                 };
                 // Pointing at an empty one leaves open what is open.
-                let opens = workspace.active || !residents.is_empty();
+                let opens = !workspace.stream && (workspace.active || !residents.is_empty());
                 segment(output, workspace, body, opened, opens, tall)
             });
         let (left, wheeled) = (output.clone(), output.clone());
@@ -404,6 +411,29 @@ fn dot(style: &Style, workspace: &Workspace, holding: bool, long: bool) -> View<
             "Workspace {number}",
             &[("number", &workspace.name)],
         ))
+}
+
+fn stream_dot(style: &Style, workspace: &Workspace) -> View<Message> {
+    let accent = Paint::Color(style.accent.color);
+    let (width, fill) = if workspace.active {
+        (STREAM_PILL, accent)
+    } else {
+        (DOT, Paint::Current(HOLDING))
+    };
+    overlay([overlay::<Message>([])
+        .least(width, DOT)
+        .radius(DOT / 2.0)
+        .fill(fill)
+        .animate(SPRING)
+        .align(Align::Center, Align::Center)])
+    .least(width + 2.0 * RING_REACH, DOT + 2.0 * RING_REACH)
+    .radius(DOT / 2.0 + RING_REACH)
+    .border(RING, accent)
+    .animate(SPRING)
+    .accessible_name(gettext_f(
+        "Workspace {number}, streamed",
+        &[("number", &workspace.name)],
+    ))
 }
 
 #[expect(clippy::cast_precision_loss, reason = "a few apps")]
