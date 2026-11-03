@@ -3084,7 +3084,6 @@ dependencies = [
  "meridian-i18n",
  "meridian-paired",
  "meridian-testing",
- "meridian-toolkit",
  "meridian-video",
  "meridian-vulkan",
  "meridian-watchdog",

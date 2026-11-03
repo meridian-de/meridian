@@ -61,11 +61,6 @@ impl Identity {
         meridian_paired::file_of(&self.directory, list, &hex::encode(public))
     }
 
-    /// The machines paired with, by name.
-    pub fn machines(&self, list: List) -> Vec<Machine> {
-        meridian_paired::machines_in(&self.directory, list)
-    }
-
     /// The machine with this key, when it was paired with.
     pub fn machine(&self, list: List, public: &[u8]) -> Option<Machine> {
         Machine::read(self.listed(list, public))

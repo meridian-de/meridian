@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Stream
-Comment=Show another computer's session here, and use it from here
-Exec=@bindir@/meridian-stream app
-Icon=network-transmit
-Categories=Network;RemoteAccess;
-Keywords=Remote;Desktop;Game;
-StartupNotify=true

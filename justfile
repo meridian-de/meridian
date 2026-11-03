@@ -72,8 +72,6 @@ check:
     mkdir -p {{check_dir}}
     {{paths}} data/org.meridian.Settings.desktop.in > {{check_dir}}/org.meridian.Settings.desktop
     desktop-file-validate {{check_dir}}/org.meridian.Settings.desktop
-    {{paths}} data/org.meridian.Stream.desktop.in > {{check_dir}}/org.meridian.Stream.desktop
-    desktop-file-validate {{check_dir}}/org.meridian.Stream.desktop
     for lang in $(cat po/LINGUAS); do msgfmt --check -o /dev/null po/$lang.po; done
 
 # Every crate's tests. They run a headless compositor on the GPU's render node.
@@ -157,7 +155,9 @@ install:
     # Display managers list the sessions they can start from wayland-sessions.
     {{translated}} data/meridian.desktop.in | {{paths}} > {{datadir}}/wayland-sessions/meridian.desktop
     {{translated}} data/org.meridian.Settings.desktop.in | {{paths}} > {{datadir}}/applications/org.meridian.Settings.desktop
-    {{translated}} data/org.meridian.Stream.desktop.in | {{paths}} > {{datadir}}/applications/org.meridian.Stream.desktop
+    # A stream from a PC is started from the Control Center or Settings; the
+    # entry an earlier install left runs a command that is no longer there.
+    rm -f {{datadir}}/applications/org.meridian.Stream.desktop
     # Search shows Screen Time's icon as an app's.
     install -Dm644 data/icons/screen-time-symbolic.svg {{datadir}}/icons/hicolor/scalable/apps/screen-time-symbolic.svg
     # The desktop's own icons, found by name as the compositor draws its

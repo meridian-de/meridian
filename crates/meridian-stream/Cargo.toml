@@ -25,7 +25,6 @@ libc.workspace = true
 meridian-dm = { path = "../meridian-dm" }
 meridian-i18n.workspace = true
 meridian-paired.workspace = true
-meridian-toolkit.workspace = true
 meridian-watchdog.workspace = true
 meridian-video.workspace = true
 meridian-vulkan.workspace = true
