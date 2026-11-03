@@ -213,6 +213,38 @@ fn send_datagram(socket: &UdpSocket, to: SocketAddr, datagram: &[u8]) -> Result<
     }
 }
 
+fn encodable(wanted: WantedDisplay, largest: Option<(u32, u32)>) -> WantedDisplay {
+    let Some((most_wide, most_high)) = largest else {
+        return wanted;
+    };
+    let fits = |(width, height)| width <= most_wide && height <= most_high;
+    let (width, height) = (wanted.width, wanted.height);
+    if fits((width, height)) || fits((height, width)) || width == 0 || height == 0 {
+        return wanted;
+    }
+    let (over, under) =
+        if u64::from(width) * u64::from(most_high) > u64::from(height) * u64::from(most_wide) {
+            (most_wide, width)
+        } else {
+            (most_high, height)
+        };
+    let shrunk = |side: u32| {
+        u32::try_from(u64::from(side) * u64::from(over) / u64::from(under)).unwrap_or(side)
+    };
+    let fitted = WantedDisplay {
+        width: shrunk(width) & !1,
+        height: shrunk(height) & !1,
+        scale: u16::try_from(shrunk(u32::from(wanted.scale))).unwrap_or(wanted.scale),
+        ..wanted
+    };
+    tracing::info!(
+        "the GPU encodes nothing as large as {width}x{height}: the display is {}x{}",
+        fitted.width,
+        fitted.height
+    );
+    fitted
+}
+
 fn pictures_of(wanted: &WantedDisplay) -> u32 {
     wanted.millihertz.div_ceil(1000).clamp(1, 240)
 }
@@ -350,6 +382,8 @@ impl Server<'_> {
                 Some(Message::Fit(wanted)) => {
                     active.pictures_a_second =
                         self.cli.rate.unwrap_or_else(|| pictures_of(&wanted));
+                    let device = active.source.device().ok();
+                    let wanted = encodable(wanted, device.and_then(Encoder::largest));
                     active.source.fit(&wanted);
                 }
                 Some(Message::TryPictures) => active.to_try = PICTURES_TRIED,
@@ -518,30 +552,10 @@ impl Server<'_> {
             scale: 120,
         });
         let turn = talking.turn.unwrap_or(Transform::Normal);
-        let source = if let Some(named) = &self.cli.output {
-            FrameSource::open(named)
-        } else {
-            // Found out now: the monitors have gone dark once the session moves.
-            if let Err(error) = can_encode(&wanted, turn) {
-                tracing::warn!("cannot encode for {address}: {error}");
-                self.refuse(
-                    address,
-                    talking,
-                    format!("the PC cannot encode this: {error}"),
-                );
-                return Ok(());
-            }
-            FrameSource::take_session(&wanted)
-        };
-        let source = match source {
+        let source = match self.source_for(address, &wanted, turn) {
             Ok(source) => source,
-            Err(error) => {
-                tracing::warn!("no display for {address}: {error}");
-                self.refuse(
-                    address,
-                    talking,
-                    format!("the PC has no display for this: {error}"),
-                );
+            Err(why) => {
+                self.refuse(address, talking, why);
                 return Ok(());
             }
         };
@@ -602,6 +616,30 @@ impl Server<'_> {
             held: false,
         });
         Ok(())
+    }
+
+    fn source_for(
+        &self,
+        address: SocketAddr,
+        wanted: &WantedDisplay,
+        turn: Transform,
+    ) -> Result<FrameSource, String> {
+        let source = if let Some(named) = &self.cli.output {
+            FrameSource::open(named)
+        } else {
+            let device = FrameSource::gpu_of_session().ok();
+            let wanted = encodable(*wanted, device.and_then(Encoder::largest));
+            // Found out now: the monitors have gone dark once the session moves.
+            if let Err(error) = can_encode(&wanted, turn) {
+                tracing::warn!("cannot encode for {address}: {error}");
+                return Err(format!("the PC cannot encode this: {error}"));
+            }
+            FrameSource::take_session(&wanted)
+        };
+        source.map_err(|error| {
+            tracing::warn!("no display for {address}: {error}");
+            format!("the PC has no display for this: {error}")
+        })
     }
 
     fn refuse(&mut self, address: SocketAddr, mut talking: Talking, why: String) {
@@ -1002,5 +1040,38 @@ pub fn run(cli: &ServeArgs) -> Result<(), ServeError> {
         server.stream_step()?;
         server.end_if_over();
         server.knock()?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn display(width: u32, height: u32) -> WantedDisplay {
+        WantedDisplay {
+            width,
+            height,
+            millihertz: 60_000,
+            scale: 240,
+        }
+    }
+
+    #[test]
+    fn a_display_the_gpu_encodes_one_way_up_or_the_other_is_kept() {
+        for size in [(2880, 1800), (1800, 2880), (4096, 2176)] {
+            let wanted = display(size.0, size.1);
+            assert_eq!(encodable(wanted, Some((4096, 2176))), wanted);
+        }
+        assert_eq!(encodable(display(7680, 4320), None), display(7680, 4320));
+    }
+
+    #[test]
+    fn a_display_too_large_to_encode_shrinks_to_what_is_not_keeping_its_shape() {
+        let fitted = encodable(display(3840, 2400), Some((4096, 2176)));
+        assert_eq!((fitted.width, fitted.height), (3480, 2176));
+        assert_eq!(fitted.scale, 217);
+        assert_eq!(fitted.millihertz, 60_000);
+        let fitted = encodable(display(8192, 2160), Some((4096, 2176)));
+        assert_eq!((fitted.width, fitted.height), (4096, 1080));
     }
 }

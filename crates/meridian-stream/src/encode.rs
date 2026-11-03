@@ -193,6 +193,12 @@ impl Encoder {
         }
     }
 
+    /// The largest picture the GPU numbered `device` encodes, where it
+    /// encodes any.
+    pub fn largest(device: u64) -> Option<(u32, u32)> {
+        video::largest(&*Gpu::open(device).ok()?)
+    }
+
     /// How large the pictures are.
     pub fn picture(&self) -> (u32, u32) {
         (self.place.size[0], self.place.size[1])
