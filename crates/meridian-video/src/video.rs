@@ -41,6 +41,7 @@ struct Capabilities {
     ctb: u8,
     transform: (u8, u8),
     h264_syntax: vk::VideoEncodeH264StdFlagsKHR,
+    h265_syntax: vk::VideoEncodeH265StdFlagsKHR,
     level: u32,
 }
 
@@ -185,6 +186,7 @@ fn capabilities(gpu: &Gpu, codec: Codec, depth: Depth) -> Result<Capabilities, G
             ctb,
             transform,
             h264_syntax: h264.std_syntax_flags,
+            h265_syntax: h265.std_syntax_flags,
             level,
         })
     })
@@ -563,6 +565,7 @@ pub struct VideoEncoder {
     rate_mode: vk::VideoEncodeRateControlModeFlagsKHR,
     max_bitrate: u64,
     maps: Option<Maps>,
+    adaptive_offsets: bool,
 }
 
 impl VideoEncoder {
@@ -801,6 +804,10 @@ impl VideoEncoder {
             rate_mode,
             max_bitrate: capabilities.max_bitrate,
             maps,
+            adaptive_offsets: codec == Codec::H265
+                && capabilities.h265_syntax.contains(
+                    vk::VideoEncodeH265StdFlagsKHR::SAMPLE_ADAPTIVE_OFFSET_ENABLED_FLAG_SET,
+                ),
         };
         encoder.bind_memory()?;
         encoder.feedback = with_profile(codec, depth, |profile| {
@@ -946,6 +953,8 @@ impl VideoEncoder {
         sps.flags.set_sps_temporal_id_nesting_flag(1);
         sps.flags.set_sps_sub_layer_ordering_info_present_flag(1);
         sps.flags.set_amp_enabled_flag(1);
+        sps.flags
+            .set_sample_adaptive_offset_enabled_flag(u32::from(self.adaptive_offsets));
         sps.flags.set_vui_parameters_present_flag(1);
         if (width, height) != picture {
             sps.flags.set_conformance_window_flag(1);
@@ -1431,6 +1440,12 @@ impl VideoEncoder {
             StdVideoH265SliceType_STD_VIDEO_H265_SLICE_TYPE_I
         };
         header.MaxNumMergeCand = 5;
+        header
+            .flags
+            .set_slice_sao_luma_flag(u32::from(self.adaptive_offsets));
+        header
+            .flags
+            .set_slice_sao_chroma_flag(u32::from(self.adaptive_offsets));
         let slices = [vk::VideoEncodeH265NaluSliceSegmentInfoKHR::default()
             .constant_qp(if self.spends_bits() { 0 } else { self.qp })
             .std_slice_segment_header(&header)];
