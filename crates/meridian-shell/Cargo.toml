@@ -27,6 +27,7 @@ meridian-icons.workspace = true
 meridian-malloc.workspace = true
 meridian-media.workspace = true
 meridian-motion.workspace = true
+meridian-paired.workspace = true
 meridian-tailscale.workspace = true
 meridian-toolkit.workspace = true
 meridian-typing.workspace = true
@@ -43,6 +44,7 @@ wayland-protocols = { workspace = true, features = ["unstable", "staging"] }
 wayland-protocols-misc.workspace = true
 wayland-protocols-wlr.workspace = true
 wayland-scanner.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 meridian-testing.workspace = true

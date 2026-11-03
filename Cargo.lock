@@ -3043,6 +3043,7 @@ dependencies = [
  "meridian-malloc",
  "meridian-media",
  "meridian-motion",
+ "meridian-paired",
  "meridian-tailscale",
  "meridian-testing",
  "meridian-toolkit",
@@ -3060,6 +3061,7 @@ dependencies = [
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
  "wayland-scanner",
+ "zeroize",
 ]
 
 [[package]]

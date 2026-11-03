@@ -38,6 +38,7 @@ mod search;
 mod search_card;
 mod session;
 mod sounds;
+mod streams;
 mod system_monitor;
 mod wayland;
 mod window_menu;
@@ -66,7 +67,7 @@ use crate::{
 pub struct Shell {
     /// Where the parts drawn by Meridian's toolkit are shown.
     pub display: meridian_toolkit::Display,
-    pub questions: Questions,
+    pub questions: Rc<Questions>,
     pub wayland: Rc<Wayland>,
     pub apps: Rc<Apps>,
     pub screenshots: Rc<Screenshots>,
@@ -79,6 +80,8 @@ pub struct Shell {
     /// Control Center lists.
     pub notifications: Rc<notifications::Notifications>,
     pub open_card: control_center::open_card::OpenCard,
+    /// Streams from the PCs paired with.
+    pub streams: Rc<streams::Streams>,
 }
 
 fn dark_style_hours() -> Option<Rc<Schedule>> {
@@ -151,8 +154,10 @@ fn main() -> glib::ExitCode {
         gtk_loupe::keep_hidden();
         let notifications = notifications::Notifications::new();
         let screenshots = Screenshots::new(&display, &wayland, application);
+        let questions = Rc::new(Questions::new(&display));
         let shell = Rc::new(Shell {
-            questions: Questions::new(&display),
+            streams: streams::Streams::new(Rc::clone(&questions), application),
+            questions,
             display,
             screenshots,
             wayland,

@@ -43,6 +43,7 @@ const DEFAULT_LAYOUT: &[(&str, Size)] = &[
     ("glass", Size::Medium),
     (AUTO_BRIGHTNESS, Size::Medium),
     ("rotation-lock", Size::Medium),
+    ("stream", Size::Medium),
 ];
 pub(super) const AUTO_BRIGHTNESS: &str = "auto-brightness";
 pub(super) const AUTO_BRIGHTNESS_PLACED: &str = "auto-brightness-placed";
@@ -157,6 +158,14 @@ pub(super) const CONTROLS: &[Control] = &[
         icon: Cow::Borrowed("bluetooth-active-symbolic"),
         sizes: TILE_SIZES,
         settings_page: Some("bluetooth"),
+        made: None,
+    },
+    Control {
+        id: Cow::Borrowed("stream"),
+        title: Cow::Borrowed(gettext_noop("Stream")),
+        icon: Cow::Borrowed("video-display-symbolic"),
+        sizes: TILE_SIZES,
+        settings_page: Some("streaming"),
         made: None,
     },
     Control {
@@ -364,6 +373,7 @@ impl Bars {
             made if made.starts_with(MADE_PREFIX) => true,
             "network" => self.center.network.shows(),
             "bluetooth" => self.center.bluetooth.shows(),
+            "stream" => self.stream_shows(),
             "display" => self.display_shows(),
             "sound" => self.center.volume().is_some(),
             AUTO_BRIGHTNESS => self.center.light_sensor() && self.control_on(id).is_some(),
@@ -477,6 +487,7 @@ impl Bars {
             "media" => self.media_view(style, size),
             "network" => self.network_view(style, size),
             "bluetooth" => self.bluetooth_view(style, size),
+            "stream" => self.stream_view(style, size),
             "display" => self.display_view(style),
             "sound" => self.sound_view(style),
             "power-mode" => {

@@ -788,7 +788,7 @@ fn player_app(session: &Session) -> std::path::PathBuf {
 /// under it.
 const SIZE: (i32, i32) = (960, 760);
 const LAID_OUT: &str = "[('network', 'medium'), ('bluetooth', 'medium'), ('media', 'large'), ('dark-style', 'small'), ('do-not-disturb', 'small'), ('power-mode', 'small'), ('night-light', 'small'), ('display', 'medium'), ('sound', 'medium'), ('auto-brightness', 'small')]";
-const DEFAULT: &str = "[('network', 'medium'), ('media', 'large'), ('bluetooth', 'medium'), ('dark-style', 'small'), ('keep-awake', 'small'), ('power-mode', 'small'), ('night-light', 'small'), ('display', 'medium'), ('sound', 'medium'), ('do-not-disturb', 'medium'), ('glass', 'medium'), ('auto-brightness', 'medium'), ('rotation-lock', 'medium')]";
+const DEFAULT: &str = "[('network', 'medium'), ('media', 'large'), ('bluetooth', 'medium'), ('dark-style', 'small'), ('keep-awake', 'small'), ('power-mode', 'small'), ('night-light', 'small'), ('display', 'medium'), ('sound', 'medium'), ('do-not-disturb', 'medium'), ('glass', 'medium'), ('auto-brightness', 'medium'), ('rotation-lock', 'medium'), ('stream', 'medium')]";
 
 struct Center {
     session: Session,
@@ -5171,4 +5171,97 @@ fn a_tile_goes_past_the_card_s_side_only_where_there_is_a_page_that_way() {
         (held - WITHIN).abs() <= 3,
         "past the side with no page: {held}"
     );
+}
+
+/// The stream tile where the network's would be, the display's after it
+/// taking its place until a PC is paired.
+const STREAM_LAYOUT: &str = "[('stream', 'medium'), ('display', 'medium'), ('sound', 'medium')]";
+const STREAM_PAGE: (i32, i32) = NETWORK_PAGE;
+const STREAM_TOGGLE: (i32, i32) = NETWORK_TOGGLE;
+
+fn pair_with_desk(session: &Session) -> (std::path::PathBuf, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = session.directory();
+    let (started, heard) = (
+        directory.join("stream-started"),
+        directory.join("stream-heard"),
+    );
+    let program = directory.join("bin/meridian-stream");
+    fs::create_dir_all(directory.join("bin")).expect("the session's programs");
+    fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\necho \"$@\" > '{started}'\necho password\nwhile read line; do\n  echo \"$line\" >> '{heard}'\n  case \"$line\" in\n    password*) echo playing ;;\n    bye) exit 0 ;;\n  esac\ndone\n",
+            started = started.display(),
+            heard = heard.display(),
+        ),
+    )
+    .expect("the stand-in written");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("it runs");
+    let pcs = directory.join("data/meridian-stream/pcs");
+    fs::create_dir_all(&pcs).expect("the PCs' folder");
+    fs::write(pcs.join("ab12"), "Desk\ndesk.lan\nauto\n\nfaster\n2").expect("the PC's file");
+    (started, heard)
+}
+
+fn read(path: &std::path::Path) -> String {
+    fs::read_to_string(path).unwrap_or_default()
+}
+
+#[test]
+fn a_pc_paired_with_is_connected_to_from_its_tile_with_the_password() {
+    let center = Center::start_with(&[("org/meridian/control-center", "layout", STREAM_LAYOUT)]);
+    center.open_menu();
+    let unpaired = center.screenshot().pixel(STREAM_PAGE.0, STREAM_PAGE.1);
+    let (started, heard) = pair_with_desk(&center.session);
+    wait_until("the stream tile, once a PC is paired", || {
+        center.screenshot().pixel(STREAM_PAGE.0, STREAM_PAGE.1) != unpaired
+    });
+    let off = center.screenshot().pixel(STREAM_TOGGLE.0, STREAM_TOGGLE.1);
+    center.click_and_settle(STREAM_PAGE);
+    center.click(choice(0));
+    wait_until("the PC asked for its password", || {
+        read(&started) == "connect --status --size auto --quality faster -- desk.lan\n"
+    });
+    // The card for the password has the keyboard.
+    thread::sleep(Duration::from_millis(500));
+    center.session.compositor().type_text("hunter2");
+    center.key("Return");
+    wait_until("the password given", || {
+        read(&heard) == "password hunter2\n"
+    });
+    center.open_menu();
+    wait_until("the tile lit while the stream plays", || {
+        center.screenshot().pixel(STREAM_TOGGLE.0, STREAM_TOGGLE.1) != off
+    });
+}
+
+#[test]
+fn settings_connects_to_a_pc_through_the_shell() {
+    let center = Center::start();
+    let (started, _) = pair_with_desk(&center.session);
+    let bus = center.session.session_bus();
+    bus.connect()
+        .call_sync(
+            Some("org.meridian.Shell"),
+            "/org/meridian/Shell",
+            "org.gtk.Actions",
+            "Activate",
+            Some(
+                &(
+                    "stream-connect",
+                    vec!["ab12".to_variant()],
+                    HashMap::<String, Variant>::new(),
+                )
+                    .to_variant(),
+            ),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .expect("the shell takes the action");
+    wait_until("the stream started", || {
+        read(&started).ends_with("desk.lan\n")
+    });
 }

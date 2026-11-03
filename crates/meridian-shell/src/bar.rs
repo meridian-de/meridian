@@ -318,6 +318,10 @@ impl Bars {
         shell
             .notifications
             .follow(move || changed.send(Message::Center(control_center::Event::Changed)));
+        let changed = sender.clone();
+        shell
+            .streams
+            .follow(move || changed.send(Message::Center(control_center::Event::Changed)));
         let playback =
             now_playing::Playback::new(&shell.media, &shell.display, &sender, Message::NowPlaying);
         Self {

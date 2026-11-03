@@ -17,6 +17,7 @@ mod network;
 mod notices;
 mod parts;
 mod sound;
+mod stream;
 
 use std::{collections::HashMap, rc::Rc};
 
@@ -85,6 +86,7 @@ pub(super) enum Page {
     Gallery,
     Network,
     Bluetooth,
+    Stream,
     Hdr,
 }
 
@@ -137,6 +139,7 @@ pub(super) enum Event {
     EdgeTurn,
     Network(network::Heard),
     Bluetooth(bluetooth::Heard),
+    Stream(stream::Heard),
     HdrSwitch(String),
     HdrLost,
     Custom(custom::Heard),
@@ -585,6 +588,7 @@ impl Bars {
             Event::EdgeTurn => self.edge_turn(),
             Event::Network(heard) => self.network_heard(heard),
             Event::Bluetooth(heard) => self.bluetooth_heard(heard),
+            Event::Stream(heard) => self.stream_heard(heard),
             Event::HdrSwitch(name) => {
                 if let Some(hdr) = &self.center.hdr {
                     hdr.switch(&name);
@@ -813,6 +817,7 @@ impl Bars {
             Page::Gallery => self.gallery_page(style),
             Page::Network => self.network_page(style),
             Page::Bluetooth => self.bluetooth_page(style),
+            Page::Stream => self.stream_page(style),
             Page::Hdr => self.hdr_page(style),
             Page::Outputs => self.devices_page(style, false),
             Page::Inputs => self.devices_page(style, true),
