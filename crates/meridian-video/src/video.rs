@@ -126,7 +126,13 @@ fn capabilities(gpu: &Gpu, codec: Codec, depth: Depth) -> Result<Capabilities, G
         .called("asking what the GPU encodes")?;
         let alignment = video.min_bitstream_buffer_size_alignment;
         let smallest = video.min_coded_extent;
-        let largest = video.max_coded_extent;
+        let largest = vk::Extent2D {
+            width: video.max_coded_extent.width,
+            height: video
+                .max_coded_extent
+                .height
+                .min(tallest_encoded(gpu).unwrap_or(u32::MAX)),
+        };
         let header_version = video.std_header_version;
         let dpb_slots = video.max_dpb_slots;
         let (ctb, transform, qp, level) = match codec {
@@ -182,6 +188,26 @@ fn capabilities(gpu: &Gpu, codec: Codec, depth: Depth) -> Result<Capabilities, G
             level,
         })
     })
+}
+
+/// The most rows a GPU encodes where its driver says more than it takes.
+/// AMD's VCN 1 and 2 encoders code no more than 2176 rows, 34 rows of 64-pixel
+/// blocks, while their kernel driver says 4096; a taller picture hangs the
+/// encoder until the device is lost.
+fn tallest_encoded(gpu: &Gpu) -> Option<u32> {
+    const AMD: u32 = 0x1002;
+    // SAFETY: the device comes from this instance.
+    let properties = unsafe { gpu.instance.get_physical_device_properties(gpu.physical) };
+    let vcn_1_or_2 = matches!(
+        properties.device_id,
+        // Raven, Picasso and Raven2.
+        0x15d8 | 0x15dd
+        // Renoir, Cezanne, Lucienne and Barcelo.
+        | 0x1636 | 0x1638 | 0x164c | 0x15e7
+        // Navi 10, 14 and 12.
+        | 0x7310..=0x731f | 0x7340..=0x734f | 0x7360..=0x736f
+    );
+    (properties.vendor_id == AMD && vcn_1_or_2).then_some(2176)
 }
 
 fn format(
