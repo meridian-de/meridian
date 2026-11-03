@@ -603,6 +603,61 @@ fn the_stream_is_a_workspace_of_its_own_after_the_last() {
 }
 
 #[test]
+fn a_stream_not_shown_is_sent_nothing_until_it_is_shown_again() {
+    let Some(streaming) = streaming() else {
+        return;
+    };
+    let hands = streaming.hands();
+    hands.show_workspace(1);
+    hands.settle();
+    thread::sleep(Duration::from_millis(300));
+    let log = streaming.pc.data.join("serve.log");
+    let before = lines_with(&log, "picture").len();
+    for step in 0..30 {
+        streaming.window.paint(0x00_8000 + step);
+        thread::sleep(Duration::from_millis(16));
+    }
+    thread::sleep(Duration::from_millis(300));
+    let sent = lines_with(&log, "picture").len() - before;
+    assert!(sent <= 1, "{sent} pictures sent to a stream not shown");
+    streaming.window.paint(0x00ff00);
+    hands.show_workspace(2);
+    wait_for_colour(&streaming.pc, &streaming.client, [0, 255, 0]);
+}
+
+#[test]
+fn a_stream_not_shown_plays_on_slowly_with_live_previews() {
+    let Some(streaming) = streaming() else {
+        return;
+    };
+    assert!(
+        streaming
+            .client
+            .session
+            .command("gsettings")
+            .args(["set", "org.meridian.stream", "live-previews", "true"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let hands = streaming.hands();
+    hands.show_workspace(1);
+    hands.settle();
+    thread::sleep(Duration::from_millis(300));
+    let log = streaming.pc.data.join("serve.log");
+    let before = lines_with(&log, "picture").len();
+    for step in 0..120 {
+        streaming.window.paint(0x00_8000 + step);
+        thread::sleep(Duration::from_millis(16));
+    }
+    let sent = lines_with(&log, "picture").len() - before;
+    assert!(
+        (3..=40).contains(&sent),
+        "{sent} pictures sent for a live preview"
+    );
+}
+
+#[test]
 fn keys_pressed_on_the_client_are_pressed_on_the_pc() {
     let Some(streaming) = streaming() else {
         return;

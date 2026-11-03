@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_paired::{List, Machine};
 use meridian_video::nal;
@@ -1040,6 +1041,7 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
             wake.try_clone()?,
         );
         let over = player.play_until_over(&from_network, &wake, lines.as_ref());
+        player.playing = false;
         player.tell_counts();
         match over {
             // Nothing is lost on the PC: it is there to connect to again.
@@ -1056,6 +1058,17 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
         reached = player.connect_again(&reaching, &wake)?;
         player.link.renew(reached.way.clone());
     }
+}
+
+const LIVE_PREVIEW_MILLIHERTZ: u32 = 4000;
+const SCHEMA: &str = "org.meridian.stream";
+const LIVE_PREVIEWS: &str = "live-previews";
+
+fn live_previews() -> bool {
+    let installed = gio::SettingsSchemaSource::default()
+        .and_then(|source| source.lookup(SCHEMA, true))
+        .is_some_and(|schema| schema.has_key(LIVE_PREVIEWS));
+    installed && gio::Settings::new(SCHEMA).boolean(LIVE_PREVIEWS)
 }
 
 impl Player {
@@ -1125,6 +1138,8 @@ impl Player {
             queue: VecDeque::new(),
             in_decoder: VecDeque::new(),
             name: reached.machine.name.clone(),
+            shown: true,
+            playing: false,
         };
         Ok((player, kept))
     }
@@ -1151,6 +1166,10 @@ impl Player {
         if self.trying.is_some() {
             let _ = self.asks.send(Message::TryPictures);
         }
+        if !self.shown {
+            let _ = self.asks.send(hidden());
+        }
+        self.playing = true;
     }
 
     fn tell_counts(&self) {
@@ -1283,6 +1302,16 @@ impl Player {
     }
 
     fn follow_workspace(&mut self) -> Result<bool, ConnectError> {
+        // A stream not shown needs no pictures, nor sound, unless its preview
+        // plays on.
+        if let Some(shown) = self.window.take_shown() {
+            self.shown = shown;
+            if self.playing {
+                let _ = self
+                    .asks
+                    .send(if shown { Message::Shown } else { hidden() });
+            }
+        }
         let mut connect = false;
         for asked in self.window.take_asked() {
             match asked {
@@ -1305,6 +1334,14 @@ impl Player {
     }
 }
 
+fn hidden() -> Message {
+    Message::Hidden(if live_previews() {
+        LIVE_PREVIEW_MILLIHERTZ
+    } else {
+        0
+    })
+}
+
 struct Player {
     window: Window,
     link: Link,
@@ -1321,6 +1358,8 @@ struct Player {
     queue: VecDeque<Arrived>,
     in_decoder: VecDeque<u64>,
     name: String,
+    shown: bool,
+    playing: bool,
 }
 
 struct Trial {

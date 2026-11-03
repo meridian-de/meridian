@@ -174,6 +174,7 @@ struct State {
     format_table: Vec<(u32, u64)>,
     formats: Vec<(u32, u64)>,
     outputs: Vec<(WlOutput, String)>,
+    shown: Option<bool>,
     asked: Vec<Asked>,
 }
 
@@ -387,6 +388,12 @@ impl Window {
 
     pub fn take_presented(&mut self) -> Vec<Presented> {
         std::mem::take(&mut self.state.presented)
+    }
+
+    /// Whether its workspace became shown or stopped being so, since last
+    /// asked.
+    pub fn take_shown(&mut self) -> Option<bool> {
+        self.state.shown.take()
     }
 
     /// What the user asked of its workspace since last taken.
@@ -762,7 +769,7 @@ impl Dispatch<MeridianStreamWorkspaceV1, ()> for State {
         _: &QueueHandle<Self>,
     ) {
         match event {
-            meridian_stream_workspace_v1::Event::Shown { .. } => {}
+            meridian_stream_workspace_v1::Event::Shown { shown } => state.shown = Some(shown != 0),
             meridian_stream_workspace_v1::Event::Disconnect => state.asked.push(Asked::Disconnect),
             meridian_stream_workspace_v1::Event::Connect => state.asked.push(Asked::Connect),
             meridian_stream_workspace_v1::Event::End => state.asked.push(Asked::End),

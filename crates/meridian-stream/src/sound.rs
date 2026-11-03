@@ -137,6 +137,8 @@ pub struct Listener {
     pub socket: Arc<UdpSocket>,
     pub address: SocketAddr,
     pub channel: Arc<Channel>,
+    /// Set while the client does not show the stream, and hears nothing of it.
+    pub away: Arc<AtomicBool>,
 }
 
 /// Stops taking the PC's sound and puts its default back, when dropped.
@@ -366,6 +368,10 @@ impl Encoding {
         let whole = PACKET * CHANNELS;
         let mut used = 0;
         while self.waiting.len() - used >= whole {
+            if self.listener.away.load(Ordering::Relaxed) {
+                used += whole;
+                continue;
+            }
             let mut packet = vec![0; MOST_ENCODED];
             match self
                 .encoder

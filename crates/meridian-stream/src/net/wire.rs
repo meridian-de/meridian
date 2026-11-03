@@ -235,6 +235,12 @@ pub enum Message {
     Accepted(Accepted),
     /// From the client: pictures from now on coded so, Sharper or Faster.
     Quality(Quality),
+    /// From the client: its stream is not shown, and needs pictures only so
+    /// many times a second, in thousandths, for a preview; none at all while
+    /// that is 0. The sound is not heard meanwhile.
+    Hidden(u32),
+    /// From the client: its stream is shown again.
+    Shown,
     /// Either way: this is the end, and why.
     Bye(String),
     /// From the PC: part of what the pointer looks like, packed. Told once for
@@ -421,6 +427,8 @@ impl std::fmt::Debug for Message {
             Self::WrongPassword { left } => write!(f, "WrongPassword {left}"),
             Self::Accepted(accepted) => write!(f, "{accepted:?}"),
             Self::Quality(quality) => write!(f, "Quality {quality:?}"),
+            Self::Hidden(millihertz) => write!(f, "Hidden {millihertz}"),
+            Self::Shown => f.write_str("Shown"),
             Self::Bye(why) => write!(f, "Bye {why}"),
             Self::Shape {
                 look, bytes, last, ..
@@ -437,6 +445,7 @@ impl std::fmt::Debug for Message {
 }
 
 impl Message {
+    #[expect(clippy::too_many_lines, reason = "a branch for each kind of message")]
     pub fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
         let mut out = Zeroizing::new(Vec::with_capacity(64));
         match self {
@@ -486,6 +495,11 @@ impl Message {
                 out.push(24);
                 out.push(quality_byte(*quality));
             }
+            Self::Hidden(millihertz) => {
+                out.push(25);
+                out.extend_from_slice(&millihertz.to_le_bytes());
+            }
+            Self::Shown => out.push(26),
             Self::Bye(why) => {
                 out.push(5);
                 out.extend_from_slice(why.as_bytes());
@@ -552,6 +566,8 @@ impl Message {
             22 => Self::TryPictures,
             23 => Self::AskingAtPc,
             24 => Self::Quality(quality_of(reader.u8()?)?),
+            25 => Self::Hidden(reader.u32()?),
+            26 => Self::Shown,
             1 => Self::AskPassword,
             2 => Self::Password(Zeroizing::new(reader.0.to_vec())),
             3 => Self::WrongPassword { left: reader.u8()? },
@@ -711,6 +727,8 @@ mod tests {
                 qualities: true,
             }),
             Message::Quality(Quality::Sharper),
+            Message::Hidden(4000),
+            Message::Shown,
             Message::Bye("over".to_owned()),
             Message::Shape {
                 look: 9,

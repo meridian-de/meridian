@@ -9,6 +9,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
     },
     thread,
@@ -79,6 +80,9 @@ const PICTURES_TRIED: u8 = 5;
 const TELL_ENCODER_ABOVE: f64 = 1.15;
 /// Pixels a picture with nothing in it takes a byte for: about a coding block.
 const EMPTY_PICTURE_PIXELS: u32 = 64 * 64;
+/// How often the display refreshes while the client does not show the stream
+/// and wants no preview of it: as seldom as windows out of sight draw.
+const RESTING_PERIOD_NS: u32 = 1_000_000_000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServeError {
@@ -133,7 +137,10 @@ struct Active {
     encoder: Option<Encoder>,
     turn: Transform,
     pictures_a_second: u32,
+    millihertz: u32,
     sharper: bool,
+    hidden: Option<u32>,
+    sound_away: Arc<AtomicBool>,
     to_try: u8,
     recovery: Recovery,
     rate: RateControl,
@@ -402,6 +409,7 @@ impl Server<'_> {
                 Some(Message::Fit(wanted)) => {
                     active.pictures_a_second =
                         self.cli.rate.unwrap_or_else(|| pictures_of(&wanted));
+                    active.millihertz = wanted.millihertz;
                     let device = active.source.device().ok();
                     let wanted = encodable(wanted, device.and_then(Encoder::largest));
                     active.source.fit(&wanted);
@@ -414,6 +422,8 @@ impl Server<'_> {
                         active.encode_again(self.cli.bits);
                     }
                 }
+                Some(Message::Hidden(millihertz)) => active.hide(millihertz),
+                Some(Message::Shown) => active.show(),
                 Some(Message::PadAdded(pad)) => self.arrivals.add_pad(&pad),
                 Some(Message::PadGone(pad)) => self.arrivals.remove_pad(pad),
                 Some(Message::Volume(level)) => {
@@ -446,7 +456,7 @@ impl Server<'_> {
                 },
                 _ => {}
             },
-            Some(&wire::STEER) => {
+            Some(&wire::STEER) if active.hidden.is_none() => {
                 if let Some(steer) = Steer::read(plain) {
                     active.source.steer(steer.period_ns, steer.shift_ns);
                 }
@@ -601,11 +611,13 @@ impl Server<'_> {
             .inspect_err(|error| tracing::warn!("the pointer's look is not told: {error}"))
             .ok();
         let (levels_told, levels) = mpsc::channel();
+        let sound_away = Arc::new(AtomicBool::new(false));
         let sink = Sink::start(
             Listener {
                 socket: Arc::clone(&self.socket),
                 address,
                 channel: Arc::clone(&channel),
+                away: Arc::clone(&sound_away),
             },
             levels_told,
             self.arrivals.wake().try_clone()?,
@@ -624,7 +636,10 @@ impl Server<'_> {
             encoder: None,
             turn,
             pictures_a_second: self.cli.rate.unwrap_or_else(|| pictures_of(&wanted)),
+            millihertz: wanted.millihertz,
             sharper: talking.quality != Quality::Faster,
+            hidden: None,
+            sound_away,
             to_try: 0,
             recovery: Recovery::default(),
             rate: RateControl::new(1, 1, now),
@@ -879,7 +894,8 @@ impl Active {
     }
 
     fn encode_due(&mut self, newest: Option<Frame>) -> Option<Encoded> {
-        let Some(encoder) = &mut self.encoder else {
+        let resting = self.hidden == Some(0);
+        let Some(encoder) = self.encoder.as_mut().filter(|_| !resting) else {
             if let Some(frame) = newest {
                 self.source.release(frame.serial);
             }
@@ -935,7 +951,8 @@ impl Active {
             encoder
                 .encode(image, None, shown, Some(&plan), || {})
                 .map(|took| (took, told_us))
-        } else if self.refinement.is_due(now)
+        } else if self.hidden.is_none()
+            && self.refinement.is_due(now)
             && let Some((_, image, shown)) = self.kept_frame
         {
             refines = true;
@@ -1078,6 +1095,27 @@ impl Active {
             self.control.send(&Message::Bye(why.clone()));
             self.ended = Some(why);
         }
+    }
+
+    fn hide(&mut self, millihertz: u32) {
+        self.hidden = Some(millihertz);
+        self.sound_away.store(true, Ordering::Relaxed);
+        let period_ns = if millihertz == 0 {
+            RESTING_PERIOD_NS
+        } else {
+            u32::try_from(1_000_000_000_000 / u64::from(millihertz))
+                .unwrap_or(RESTING_PERIOD_NS)
+                .min(RESTING_PERIOD_NS)
+        };
+        self.source.steer(period_ns, 0);
+    }
+
+    fn show(&mut self) {
+        self.hidden = None;
+        self.sound_away.store(false, Ordering::Relaxed);
+        let period_ns = u32::try_from(1_000_000_000_000 / u64::from(self.millihertz.max(1000)))
+            .unwrap_or(RESTING_PERIOD_NS);
+        self.source.steer(period_ns, 0);
     }
 
     fn report(&mut self, report: &Report) {
