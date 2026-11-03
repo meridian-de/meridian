@@ -21,6 +21,12 @@ use crate::{
 
 const NO_REFERENCE: u8 = 0xff;
 
+/// The finest quantizer rate control may choose. A still picture coded again
+/// gets no better below it, as the encoder then skips what is left to add,
+/// and a change after a still spell starts from that floor instead of from the
+/// finest of all, which only a picture with nothing in it can afford.
+const FINEST_QP: i32 = 12;
+
 pub(crate) fn zeroed<T: Copy>() -> T {
     // SAFETY: only ever called for the bindgen structs of the std-video
     // headers: integers, bitfields and pointers, for which zero is valid.
@@ -571,6 +577,7 @@ pub struct VideoEncoder {
     max_bitrate: u64,
     maps: Option<Maps>,
     quality_level: u32,
+    finest_qp: i32,
     adaptive_offsets: bool,
 }
 
@@ -812,6 +819,7 @@ impl VideoEncoder {
             max_bitrate: capabilities.max_bitrate,
             maps,
             quality_level: quality_level.min(capabilities.quality_levels.saturating_sub(1)),
+            finest_qp: FINEST_QP.clamp(capabilities.qp.0, capabilities.qp.1),
             adaptive_offsets: codec == Codec::H265
                 && capabilities.h265_syntax.contains(
                     vk::VideoEncodeH265StdFlagsKHR::SAMPLE_ADAPTIVE_OFFSET_ENABLED_FLAG_SET,
@@ -1322,6 +1330,11 @@ impl VideoEncoder {
         Ok(order)
     }
 
+    /// The finest quantizer rate control may choose.
+    pub fn finest_qp(&self) -> i32 {
+        self.finest_qp
+    }
+
     /// Asks for about `bits` a second from the next picture on.
     pub fn set_rate(&mut self, bits: u64) {
         self.rate = Rate::Bits(bits.min(self.max_bitrate.max(1)));
@@ -1381,6 +1394,51 @@ impl VideoEncoder {
             .encoding
             .as_ref()
             .map_or(self.gpu.queue, |encoding| encoding.queue)
+    }
+
+    fn h265_floor(&self) -> vk::VideoEncodeH265RateControlLayerInfoKHR<'static> {
+        let qp = self.finest_qp;
+        vk::VideoEncodeH265RateControlLayerInfoKHR::default()
+            .use_min_qp(true)
+            .min_qp(vk::VideoEncodeH265QpKHR {
+                qp_i: qp,
+                qp_p: qp,
+                qp_b: qp,
+            })
+    }
+
+    fn h264_floor(&self) -> vk::VideoEncodeH264RateControlLayerInfoKHR<'static> {
+        let qp = self.finest_qp;
+        vk::VideoEncodeH264RateControlLayerInfoKHR::default()
+            .use_min_qp(true)
+            .min_qp(vk::VideoEncodeH264QpKHR {
+                qp_i: qp,
+                qp_p: qp,
+                qp_b: qp,
+            })
+    }
+
+    fn layers<'a>(
+        &self,
+        rate: Rate,
+        h265: &'a mut vk::VideoEncodeH265RateControlLayerInfoKHR<'static>,
+        h264: &'a mut vk::VideoEncodeH264RateControlLayerInfoKHR<'static>,
+    ) -> Vec<vk::VideoEncodeRateControlLayerInfoKHR<'a>> {
+        let Rate::Bits(bits) = rate else {
+            return Vec::new();
+        };
+        if self.rate_mode == vk::VideoEncodeRateControlModeFlagsKHR::DISABLED {
+            return Vec::new();
+        }
+        let layer = vk::VideoEncodeRateControlLayerInfoKHR::default()
+            .average_bitrate(bits)
+            .max_bitrate(bits)
+            .frame_rate_numerator(self.pictures.max(1))
+            .frame_rate_denominator(1);
+        vec![match self.codec {
+            Codec::H265 => layer.push_next(h265),
+            Codec::H264 => layer.push_next(h264),
+        }]
     }
 
     fn picture(&self, slot: usize) -> vk::VideoPictureResourceInfoKHR<'static> {
@@ -1619,21 +1677,10 @@ impl VideoEncoder {
                 .slot_index(-1)
                 .picture_resource(&own_picture),
         );
-        let layers_of = |rate: Rate| match rate {
-            Rate::Bits(bits)
-                if self.rate_mode != vk::VideoEncodeRateControlModeFlagsKHR::DISABLED =>
-            {
-                vec![
-                    vk::VideoEncodeRateControlLayerInfoKHR::default()
-                        .average_bitrate(bits)
-                        .max_bitrate(bits)
-                        .frame_rate_numerator(self.pictures.max(1))
-                        .frame_rate_denominator(1),
-                ]
-            }
-            _ => Vec::new(),
-        };
-        let (told_layers, asked_layers) = (layers_of(self.told_rate), layers_of(self.rate));
+        let (mut h265_told, mut h265_asked) = (self.h265_floor(), self.h265_floor());
+        let (mut h264_told, mut h264_asked) = (self.h264_floor(), self.h264_floor());
+        let told_layers = self.layers(self.told_rate, &mut h265_told, &mut h264_told);
+        let asked_layers = self.layers(self.rate, &mut h265_asked, &mut h264_asked);
         // Two pictures' worth, so that a picture stays near its share rather
         // than running up what a queue on the way would have to hold.
         let buffer_ms = (2000 / self.pictures.max(1)).max(1);

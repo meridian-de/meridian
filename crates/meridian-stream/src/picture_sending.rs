@@ -29,6 +29,10 @@ pub struct Picture {
     pub channel: Arc<Channel>,
     pub number: u32,
     pub refers_to: Option<u32>,
+    /// Whether it is the last frame coded again finer.
+    pub refines: bool,
+    /// The quantizer it starts from, where that could be read.
+    pub quantizer: Option<i32>,
     pub key: bool,
     pub stream: Vec<u8>,
     pub told_us: u64,
@@ -114,9 +118,13 @@ impl Sending {
         };
         writeln!(
             log,
-            "picture n={} key={} refers={} bytes={} shards={shards} encoded={:.3} sending={:.3} bits={}",
+            "picture n={} key={} refines={} qp={} refers={} bytes={} shards={shards} encoded={:.3} sending={:.3} bits={}",
             picture.number,
             u8::from(picture.key),
+            u8::from(picture.refines),
+            picture
+                .quantizer
+                .map_or_else(|| "-".to_owned(), |qp| qp.to_string()),
             picture
                 .refers_to
                 .map_or_else(|| "-".to_owned(), |to| to.to_string()),
@@ -143,6 +151,7 @@ impl Sending {
         let headers = shards::headers(
             picture.number,
             picture.refers_to,
+            picture.refines,
             picture.stream.len(),
             picture.told_us,
             picture.after_input,

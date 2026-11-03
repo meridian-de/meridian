@@ -378,6 +378,51 @@ fn a_stream_comes_through_in_rgb_too() {
 }
 
 #[test]
+fn a_still_display_is_coded_finer_until_nothing_is_left_to_add() {
+    if !can_check_passwords() {
+        return;
+    }
+    let (pc, client) = (Machine::start("pc"), Machine::start("client"));
+    pair(&pc, &client, free_port());
+    let window = Window::open(pc.session.compositor(), "stream");
+    window.paint(0x0000ff);
+    pc.session.compositor().settle();
+    let port = free_port();
+    let _serving = serve(&pc, port, &[]);
+    thread::sleep(Duration::from_millis(200));
+    let _connecting = connect(&client, port, &[], RIGHT);
+    wait_for_colour(&pc, &client, [0, 0, 255]);
+    let log = pc.data.join("serve.log");
+    let started = Instant::now();
+    let mut lines = lines_with(&log, "picture");
+    while started.elapsed() < Duration::from_secs(10) {
+        thread::sleep(Duration::from_millis(500));
+        let later = lines_with(&log, "picture");
+        let still = later.len() == lines.len();
+        lines = later;
+        if still {
+            break;
+        }
+    }
+    let quantizer = |line: &str| -> Option<i32> {
+        line.split(' ')
+            .find_map(|part| part.strip_prefix("qp="))?
+            .parse()
+            .ok()
+    };
+    let refined: Vec<i32> = lines
+        .iter()
+        .filter(|line| line.contains("refines=1"))
+        .filter_map(|line| quantizer(line))
+        .collect();
+    let (Some(&finest), Some(last)) = (refined.iter().min(), lines.last()) else {
+        panic!("nothing was refined: {lines:#?}");
+    };
+    assert!(last.contains("refines=1"), "{lines:#?}");
+    assert_eq!(quantizer(last), Some(finest), "{lines:#?}");
+}
+
+#[test]
 fn a_display_too_tall_to_code_turned_comes_in_its_own_rows() {
     if !can_check_passwords() {
         return;

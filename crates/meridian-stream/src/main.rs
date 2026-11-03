@@ -18,6 +18,7 @@ mod password;
 mod picture_sending;
 mod play;
 mod pointer_look;
+mod refinement;
 mod serve;
 mod sound;
 mod window;

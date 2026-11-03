@@ -18,7 +18,7 @@ use meridian_video::{
     Quality,
     convert::Converter,
     gpu::{Commands, Gpu, GpuError, Imported, Planes, SyncFile, Timeline},
-    nal,
+    h265, nal,
     place::{self, Depth, Matrix, Place, Range},
     video::{self, Rate, VideoEncoder},
 };
@@ -79,6 +79,8 @@ pub struct Took {
     pub key: bool,
     /// Its order since the last picture on its own.
     pub order: u32,
+    /// The quantizer it starts from, where its header could be read.
+    pub quantizer: Option<i32>,
     /// When the compositor's GPU was done with the frame, as the kernel says.
     pub fenced: Option<Instant>,
     /// When it was converted and copied, and its image free again.
@@ -97,6 +99,7 @@ pub struct Encoder {
     fence: SyncFile,
     frames: u64,
     encoder: VideoEncoder,
+    sets: Option<(h265::Pps, h265::Sps)>,
 }
 
 /// What an encoder is asked to do with its images.
@@ -148,6 +151,14 @@ impl Encoder {
             },
         )?;
         tracing::info!("encoding {:?} on the GPU at {picture:?}", encoder.codec);
+        let mut sets = nal::ParameterSets::default();
+        sets.hear(nal::Codec::H265, &encoder.parameter_sets());
+        let sets = sets
+            .pps
+            .as_deref()
+            .zip(sets.sps.as_deref())
+            .filter(|_| encoder.codec == nal::Codec::H265)
+            .and_then(|(pps, sps)| Some((h265::parse_pps(pps).ok()?, h265::parse_sps(sps).ok()?)));
         let mut converter = Converter::new(&gpu, encoder.coded, encoder.depth)?;
         if let Some(map) = encoder.delta_map() {
             converter.work_out_deltas(map)?;
@@ -163,6 +174,7 @@ impl Encoder {
             frames: 0,
             images: imported,
             encoder,
+            sets,
             gpu,
         })
     }
@@ -219,6 +231,18 @@ impl Encoder {
 
     pub fn set_rate(&mut self, bits: u64) {
         self.encoder.set_rate(bits);
+    }
+
+    /// The finest quantizer rate control may choose.
+    pub fn finest_quantizer(&self) -> i32 {
+        self.encoder.finest_qp()
+    }
+
+    fn quantizer_of(&self, stream: &[u8]) -> Option<i32> {
+        let (pps, sps) = self.sets.as_ref()?;
+        let slice =
+            nal::units(stream).find(|unit| h265::nal_type(unit).is_some_and(h265::is_slice))?;
+        h265::slice_quantizer(slice, pps, sps)
     }
 
     /// Encodes the frame in image `index` once `fence` signals, shown at
@@ -284,6 +308,7 @@ impl Encoder {
             nal::annex_b_into(&encoded.sample, &mut stream);
         }
         Ok(Took {
+            quantizer: self.quantizer_of(&stream),
             stream,
             key,
             order,

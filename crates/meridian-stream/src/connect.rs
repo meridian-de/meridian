@@ -364,6 +364,7 @@ fn get_accepted(
 struct Arrived {
     number: u32,
     bytes: Vec<u8>,
+    refines: bool,
     told_us: u64,
     after_input: u32,
     first_us: u64,
@@ -457,6 +458,7 @@ impl Listening {
                 whole.number,
                 Arrived {
                     number: whole.number,
+                    refines: whole.refines,
                     told_us: told_us.cast_unsigned(),
                     after_input: whole.after_input,
                     first_us: self.last_came_us - since(whole.first),
@@ -696,6 +698,7 @@ struct Counts {
 
 #[derive(Clone, Copy)]
 struct Line {
+    refines: bool,
     told_us: u64,
     after_input: u32,
     committed_us: u64,
@@ -721,7 +724,8 @@ fn write_line(
     };
     writeln!(
         log,
-        "picture n={number} at={:.3} told_at={:.3} bytes={} after_input={} first={:.3} last={:.3} fed={:.3} decoded={:.3} committed={:.3} shown={:.3} zero_copy={} discarded={}",
+        "picture n={number} refines={} at={:.3} told_at={:.3} bytes={} after_input={} first={:.3} last={:.3} fed={:.3} decoded={:.3} committed={:.3} shown={:.3} zero_copy={} discarded={}",
+        u8::from(line.refines),
         presented.shown_us as f64 / 1000.0,
         line.told_us as f64 / 1000.0,
         line.bytes,
@@ -1130,6 +1134,7 @@ impl Player {
             self.counts.lines.insert(
                 number,
                 Line {
+                    refines: next.refines,
                     told_us: next.told_us,
                     after_input: next.after_input,
                     committed_us: 0,
@@ -1194,7 +1199,9 @@ impl Player {
             } else {
                 self.counts.presented += 1;
                 self.counts.zero_copy += u64::from(presented.zero_copy);
-                if let Some(line) = &line {
+                // Refinements are coded when a frame did not come, so they
+                // arrive apart from where frames do and say nothing of it.
+                if let Some(line) = line.as_ref().filter(|line| !line.refines) {
                     let took = presented.shown_us.cast_signed() - line.committed_us.cast_signed();
                     self.steering.shown(
                         took,

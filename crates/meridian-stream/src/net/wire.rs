@@ -21,7 +21,7 @@ pub const AUDIO: u8 = 9;
 pub const RUMBLE: u8 = 10;
 
 /// What this end speaks.
-pub const VERSION: u16 = 5;
+pub const VERSION: u16 = 6;
 pub const CODEC_H265: u32 = 1;
 
 /// The part of a shard before its bytes.
@@ -30,6 +30,9 @@ pub struct ShardHeader {
     pub number: u32,
     /// The picture it is predicted from: none for one on its own.
     pub refers_to: Option<u32>,
+    /// Whether it is a frame already sent coded again finer, which no
+    /// refresh of the display drew and none waits for.
+    pub refines: bool,
     /// How long the picture is.
     pub bytes: u32,
     pub index: u16,
@@ -50,7 +53,7 @@ impl ShardHeader {
     pub fn write(&self, out: &mut Vec<u8>) {
         out.push(SHARD);
         out.extend_from_slice(&self.number.to_le_bytes());
-        out.push(u8::from(self.refers_to.is_some()));
+        out.push(u8::from(self.refers_to.is_some()) | u8::from(self.refines) << 1);
         out.extend_from_slice(&self.refers_to.unwrap_or(0).to_le_bytes());
         out.extend_from_slice(&self.bytes.to_le_bytes());
         out.extend_from_slice(&self.index.to_le_bytes());
@@ -68,12 +71,13 @@ impl ShardHeader {
             return None;
         }
         let number = reader.u32()?;
-        let refers = reader.u8()? != 0;
+        let kind = reader.u8()?;
         let refers_to = reader.u32()?;
         Some((
             Self {
                 number,
-                refers_to: refers.then_some(refers_to),
+                refers_to: (kind & 1 != 0).then_some(refers_to),
+                refines: kind & 2 != 0,
                 bytes: reader.u32()?,
                 index: reader.u16()?,
                 originals: reader.u16()?,
@@ -613,6 +617,7 @@ mod tests {
         let header = ShardHeader {
             number: 7,
             refers_to: Some(5),
+            refines: true,
             bytes: 1234,
             index: 3,
             originals: 4,

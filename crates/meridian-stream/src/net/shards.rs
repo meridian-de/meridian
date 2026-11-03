@@ -63,6 +63,7 @@ pub fn cut(picture: &[u8], overhead: f32) -> Result<Vec<Vec<u8>>, ShardError> {
 
 struct Coming {
     refers_to: Option<u32>,
+    refines: bool,
     bytes: usize,
     originals: usize,
     recovery: usize,
@@ -78,6 +79,7 @@ struct Coming {
 pub struct Whole {
     pub number: u32,
     pub refers_to: Option<u32>,
+    pub refines: bool,
     pub bytes: Vec<u8>,
     pub told_us: u64,
     pub after_input: u32,
@@ -123,6 +125,7 @@ impl Assembler {
         }
         let coming = self.coming.entry(header.number).or_insert_with(|| Coming {
             refers_to: header.refers_to,
+            refines: header.refines,
             bytes: header.bytes as usize,
             originals,
             recovery,
@@ -146,6 +149,7 @@ impl Assembler {
         Ok(Some(Whole {
             number: header.number,
             refers_to: coming.refers_to,
+            refines: coming.refines,
             told_us: coming.told_us,
             after_input: coming.after_input,
             first: coming.first,
@@ -219,6 +223,7 @@ fn restored(coming: &Coming) -> Result<Vec<u8>, ShardError> {
 pub fn headers(
     number: u32,
     refers_to: Option<u32>,
+    refines: bool,
     bytes: usize,
     told_us: u64,
     after_input: u32,
@@ -227,6 +232,7 @@ pub fn headers(
     (0..originals + recovery).map(move |index| ShardHeader {
         number,
         refers_to,
+        refines,
         bytes: bytes as u32,
         index: index as u16,
         originals: originals as u16,
@@ -257,7 +263,7 @@ mod tests {
         let counted = counts(length, overhead);
         let now = Instant::now();
         let mut whole = None;
-        for (at, (header, shard)) in headers(number, None, length, 0, 0, counted)
+        for (at, (header, shard)) in headers(number, None, false, length, 0, 0, counted)
             .zip(&shards)
             .enumerate()
         {
@@ -311,7 +317,7 @@ mod tests {
         let shard = vec![0; SHARD_BYTES];
         let now = Instant::now();
         for number in 0..MOST_COMING as u32 * 2 {
-            let header = headers(number, None, SHARD_BYTES * 2, 0, 0, (2, 2))
+            let header = headers(number, None, false, SHARD_BYTES * 2, 0, 0, (2, 2))
                 .next()
                 .unwrap();
             assert!(assembler.take(&header, &shard, now).unwrap().is_none());

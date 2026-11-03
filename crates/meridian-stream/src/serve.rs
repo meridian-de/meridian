@@ -42,6 +42,7 @@ use crate::{
     password,
     picture_sending::{Picture, PictureSending},
     pointer_look::{self, Seen, Watch},
+    refinement::Refinement,
     sound::{Listener, Sink},
     turn_from,
 };
@@ -75,6 +76,8 @@ const PICTURES_TRIED: u8 = 5;
 /// is told, its rate control starts over and spends less for a while, so the
 /// small steps the rate creeps up by are gathered.
 const TELL_ENCODER_ABOVE: f64 = 1.15;
+/// Pixels a picture with nothing in it takes a byte for: about a coding block.
+const EMPTY_PICTURE_PIXELS: u32 = 64 * 64;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServeError {
@@ -132,6 +135,7 @@ struct Active {
     recovery: Recovery,
     rate: RateControl,
     told_bits: u64,
+    refinement: Refinement,
     kept_frame: Option<(u32, usize, Duration)>,
     accepted: bool,
     ended: Option<String>,
@@ -154,6 +158,7 @@ struct Encoded {
     took: Took,
     plan: Plan,
     told_us: u64,
+    refines: bool,
 }
 
 struct GreetingsLately {
@@ -610,6 +615,7 @@ impl Server<'_> {
             recovery: Recovery::default(),
             rate: RateControl::new(1, 1, now),
             told_bits: 0,
+            refinement: Refinement::default(),
             kept_frame: None,
             accepted: false,
             ended: None,
@@ -735,6 +741,7 @@ impl Server<'_> {
             took,
             plan,
             told_us,
+            refines,
         }) = active.encode_due(newest)
         else {
             return;
@@ -754,6 +761,8 @@ impl Server<'_> {
             channel: Arc::clone(&active.channel),
             number,
             refers_to,
+            refines,
+            quantizer: took.quantizer,
             key: took.key,
             stream: took.stream,
             told_us,
@@ -798,9 +807,13 @@ impl Server<'_> {
 
     fn wait(&mut self) -> Result<(), ServeError> {
         if let Some(active) = &mut self.active {
+            let within = active.refinement.next().map_or(LOOK_EVERY, |next| {
+                next.saturating_duration_since(Instant::now())
+                    .min(LOOK_EVERY)
+            });
             active
                 .source
-                .wait(self.arrivals.wake().as_fd(), Some(LOOK_EVERY))?;
+                .wait(self.arrivals.wake().as_fd(), Some(within))?;
             return Ok(());
         }
         let mut fds = [rustix::event::PollFd::new(
@@ -869,6 +882,10 @@ impl Active {
             });
         }
         let mut plan = self.recovery.plan();
+        let now = Instant::now();
+        let period = Duration::from_secs(1) / self.pictures_a_second.max(1);
+        let mut refines = false;
+        let started = Instant::now();
         let picture = if let Some(mut frame) = newest {
             let told_us = clock_us() - frame.told.elapsed().as_micros() as u64;
             let fence = frame.fence.take();
@@ -881,10 +898,14 @@ impl Active {
                     source.release(serial);
                 }
             });
+            self.refinement
+                .changed(frame.told, period, self.pictures_a_second);
             took.map(|took| (took, told_us))
         } else if self.recovery.needs_a_picture()
             && let Some((_, image, shown)) = self.kept_frame
         {
+            // Gone around from an older picture, it may come out coarser.
+            self.refinement.changed(now, period, self.pictures_a_second);
             let told_us = clock_us();
             encoder
                 .encode(image, None, shown, Some(&plan), || {})
@@ -895,10 +916,19 @@ impl Active {
             // On its own, the most an encoder has to do for a picture, whatever
             // happens to be moving on the display just now.
             plan = Recovery::plan_on_its_own();
+            self.refinement.changed(now, period, self.pictures_a_second);
             let told_us = clock_us();
             encoder
                 .encode(image, None, shown, Some(&plan), || {})
                 .map(|took| (took, told_us))
+        } else if self.refinement.is_due(now)
+            && let Some((_, image, shown)) = self.kept_frame
+        {
+            refines = true;
+            let told_us = clock_us();
+            let took = encoder.encode(image, None, shown, Some(&plan), || {});
+            self.refinement.refined(Instant::now());
+            took.map(|took| (took, told_us))
         } else {
             return None;
         };
@@ -915,10 +945,21 @@ impl Active {
                 return None;
             }
         };
+        let (width, height) = encoder.picture();
+        // From when the frame was drawn, as a refinement waits for nothing.
+        let from = took.fenced.map_or(started, |fenced| fenced.max(started));
+        self.refinement.coded(
+            took.quantizer,
+            encoder.finest_quantizer(),
+            took.stream.len(),
+            (width * height / EMPTY_PICTURE_PIXELS) as usize + 64,
+            took.encoded.saturating_duration_since(from),
+        );
         Some(Encoded {
             took,
             plan,
             told_us,
+            refines,
         })
     }
 
@@ -997,6 +1038,7 @@ impl Active {
         self.rate = RateControl::new(start, start * MOST_OVER_START, Instant::now());
         encoder.set_rate(start);
         self.told_bits = start;
+        self.refinement = Refinement::default();
         tracing::info!("sending {picture:?} from {start} bits a second");
         self.encoder = Some(encoder);
         self.accepted = true;
