@@ -956,7 +956,7 @@ impl Reaching<'_> {
             .millihertz
             .unwrap_or(self.panel.millihertz)
             .clamp(1000, self.panel.millihertz.max(1000));
-        let parts = panel::parts(cli.size);
+        let parts = cli.size.parts();
         let asking = Asking {
             turn: cli.turn.unwrap_or(self.panel.turn),
             wanted: self.panel.wanted(parts[0], millihertz),

@@ -59,6 +59,17 @@ impl Size {
         }
     }
 
+    /// The parts of the panel to try for it, the largest first, the layout
+    /// kept as the scale follows.
+    pub fn parts(self) -> &'static [(u32, u32)] {
+        match self {
+            Self::Automatic => &[(1, 1), (3, 4), (1, 2)],
+            Self::Native => &[(1, 1)],
+            Self::ThreeQuarters => &[(3, 4)],
+            Self::Half => &[(1, 2)],
+        }
+    }
+
     /// # Errors
     /// When it is none of the sizes, saying so.
     pub fn parse(said: &str) -> Result<Self, String> {
@@ -135,6 +146,11 @@ pub fn directory() -> Option<PathBuf> {
                 .map(|home| PathBuf::from(home).join(".local/share"))
         })
         .map(|data| data.join("meridian-stream"))
+}
+
+/// A side of a part of the panel, in pixels: even, as coders work on blocks.
+pub fn part_of(side: u32, (over, under): (u32, u32)) -> u32 {
+    (side * over / under) & !1
 }
 
 /// A name as another machine gave it, fit to show and to keep line by line.
@@ -310,6 +326,20 @@ mod tests {
         assert_eq!(machine.size, Size::Automatic);
         assert_eq!(machine.quality, Quality::Automatic);
         assert_eq!((machine.millihertz, machine.qualities), (None, None));
+    }
+
+    #[test]
+    fn automatic_goes_from_the_largest_down() {
+        assert_eq!(Size::parse("auto").unwrap().parts()[0], (1, 1));
+        assert_eq!(Size::parse("half").unwrap().parts(), &[(1, 2)]);
+        assert!(Size::parse("huge").is_err());
+    }
+
+    #[test]
+    fn parts_are_even() {
+        assert_eq!(part_of(1921, (1, 1)), 1920);
+        assert_eq!(part_of(1800, (3, 4)), 1350);
+        assert_eq!(part_of(1438, (1, 2)), 718);
     }
 
     #[test]

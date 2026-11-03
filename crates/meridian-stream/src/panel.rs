@@ -13,20 +13,9 @@ use wayland_protocols::xdg::xdg_output::zv1::client::{
     zxdg_output_v1::{self, ZxdgOutputV1},
 };
 
-use meridian_paired::Size;
+use meridian_paired::part_of;
 
 use crate::{net::wire::WantedDisplay, window::WindowError};
-
-/// The parts of the panel to try for a size, the largest first, the layout
-/// kept as the scale follows.
-pub fn parts(size: Size) -> &'static [(u32, u32)] {
-    match size {
-        Size::Automatic => &[(1, 1), (3, 4), (1, 2)],
-        Size::Native => &[(1, 1)],
-        Size::ThreeQuarters => &[(3, 4)],
-        Size::Half => &[(1, 2)],
-    }
-}
 
 /// A display of the client's.
 #[derive(Debug, Clone, PartialEq)]
@@ -44,11 +33,9 @@ pub struct Panel {
 impl Panel {
     /// The display to ask of the PC for `part` of this panel at `millihertz`.
     pub fn wanted(&self, (over, under): (u32, u32), millihertz: u32) -> WantedDisplay {
-        // Coders work on blocks: even sizes at the very least.
-        let even = |side: u32| (side * over / under) & !1;
         WantedDisplay {
-            width: even(self.width),
-            height: even(self.height),
+            width: part_of(self.width, (over, under)),
+            height: part_of(self.height, (over, under)),
             millihertz,
             scale: u16::try_from(u32::from(self.scale) * over / under).unwrap_or(120),
         }
@@ -231,12 +218,5 @@ mod tests {
         };
         let whole = panel.wanted((1, 1), 60_000);
         assert_eq!((whole.width % 2, whole.height % 2), (0, 0));
-    }
-
-    #[test]
-    fn automatic_goes_from_the_largest_down() {
-        assert_eq!(parts(Size::parse("auto").unwrap())[0], (1, 1));
-        assert_eq!(parts(Size::parse("half").unwrap()), &[(1, 2)]);
-        assert!(Size::parse("huge").is_err());
     }
 }
