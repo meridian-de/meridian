@@ -681,6 +681,8 @@ pub struct SliceHeader {
     pub nal_type: u8,
     pub temporal_id: u8,
     pub pps_id: u8,
+    /// B, P or I, as 0, 1 or 2.
+    pub slice_type: u32,
     pub poc_lsb: u32,
     pub set: ShortTermSet,
     /// Which of the sequence's sets it is, none where it is coded here.
@@ -743,6 +745,69 @@ pub fn parse_slice(
     read_slice(&mut bits, nal_type, temporal_id, pps_of)?.ok_or(short)
 }
 
+/// The quantizer a picture's first slice `unit` starts from, coded with `pps`
+/// and `sps`: none where its header cannot be read that far, as with weighted
+/// prediction, which is never written here.
+pub fn slice_quantizer(unit: &[u8], pps: &Pps, sps: &Sps) -> Option<i32> {
+    const B: u32 = 0;
+    const P: u32 = 1;
+    let (&first, &second) = (unit.first()?, unit.get(1)?);
+    let nal_type = (first >> 1) & 0x3f;
+    let temporal_id = (second & 7).saturating_sub(1);
+    let rbsp = unescape(&unit[2..unit.len().min(2 + 512)]);
+    let mut bits = Bits::new(&rbsp);
+    let header = read_slice(&mut bits, nal_type, temporal_id, |_| {
+        Some((pps.clone(), sps.clone()))
+    })
+    .ok()??;
+    let temporal_mvp = !header.is_idr() && sps.temporal_mvp && bits.bit()? == 1;
+    if sps.sao {
+        bits.skip(if sps.chroma_format == 0 { 1 } else { 2 })?;
+    }
+    if matches!(header.slice_type, B | P) {
+        let b = header.slice_type == B;
+        let (mut l0, mut l1) = (
+            u32::from(pps.ref_l0_default_minus1),
+            u32::from(pps.ref_l1_default_minus1),
+        );
+        if bits.bit()? == 1 {
+            l0 = bits.golomb()?;
+            if b {
+                l1 = bits.golomb()?;
+            }
+        }
+        let used = |deltas: &[(i32, bool)]| deltas.iter().filter(|(_, used)| *used).count();
+        let total = used(&header.set.before)
+            + used(&header.set.after)
+            + header.long_term.iter().filter(|kept| kept.used).count();
+        if pps.lists_modification && total > 1 {
+            let entry = (usize::BITS - (total - 1).leading_zeros()) as usize;
+            for (count, read) in [(l0, true), (l1, b)] {
+                if read && bits.bit()? == 1 {
+                    bits.skip((count as usize + 1) * entry)?;
+                }
+            }
+        }
+        if b {
+            bits.bit()?;
+        }
+        if pps.cabac_init_present {
+            bits.bit()?;
+        }
+        if temporal_mvp {
+            let from_l0 = !b || bits.bit()? == 1;
+            if (from_l0 && l0 > 0) || (!from_l0 && l1 > 0) {
+                bits.golomb()?;
+            }
+        }
+        if (pps.weighted_pred && !b) || (pps.weighted_bipred && b) {
+            return None;
+        }
+        bits.golomb()?;
+    }
+    Some(26 + i32::from(pps.init_qp_minus26) + signed_golomb(&mut bits)?)
+}
+
 fn read_slice(
     bits: &mut Bits<'_>,
     nal_type: u8,
@@ -765,7 +830,7 @@ fn read_slice(
     let pps_id = get!(bits.golomb());
     let (pps, sps) = pps_of(pps_id).ok_or(H265Error::NoParameterSet(pps_id))?;
     get!(bits.skip(usize::from(pps.extra_slice_header_bits)));
-    get!(bits.golomb());
+    let slice_type = get!(bits.golomb());
     if pps.output_flag_present {
         get!(bits.bit());
     }
@@ -773,6 +838,7 @@ fn read_slice(
         nal_type,
         temporal_id,
         pps_id: pps_id as u8,
+        slice_type,
         poc_lsb: 0,
         set: ShortTermSet::default(),
         set_index: None,
@@ -993,12 +1059,37 @@ pub fn is_slice(kind: u8) -> bool {
 mod tests {
     use super::*;
 
-    fn signal_of(hex: &str) -> Signal {
-        let bytes: Vec<u8> = (0..hex.len())
+    fn bytes(hex: &str) -> Vec<u8> {
+        (0..hex.len())
             .step_by(2)
             .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap_or_default())
-            .collect();
-        parse_sps(&bytes).map(|sps| sps.signal).unwrap_or_default()
+            .collect()
+    }
+
+    fn signal_of(hex: &str) -> Signal {
+        parse_sps(&bytes(hex))
+            .map(|sps| sps.signal)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_slice_says_the_quantizer_it_starts_from() {
+        // The sets the GPU's encoder wrote with sample adaptive offsets on, and
+        // the start of a picture coded on its own and of three coded from the
+        // one before.
+        let sps = parse_sps(&bytes(
+            "42010101400000030090000003000003007ba002e080391c233e593924295a26a02020c010",
+        ))
+        .unwrap();
+        let pps = parse_pps(&bytes("4401e073c089")).unwrap();
+        for (slice, quantizer) in [
+            ("2601af582ad0a79b6dfffa86cc82c156c0609161f7c71d86", 27),
+            ("0201d0097d15802db29b3e8e1b5d59f28f86db1c94c9fc2f", 31),
+            ("0201d0297d36fbe143d85a4a7f340000079e7a4a64906b4b", 29),
+            ("0201d1417d067847c281c5809b6164d61a69f53608f1c8e7", 1),
+        ] {
+            assert_eq!(slice_quantizer(&bytes(slice), &pps, &sps), Some(quantizer));
+        }
     }
 
     #[test]
@@ -1044,6 +1135,7 @@ mod tests {
             nal_type: if idr { IDR_W_RADL } else { 1 },
             temporal_id: 0,
             pps_id: 0,
+            slice_type: if idr { 2 } else { 1 },
             poc_lsb: lsb,
             set: ShortTermSet {
                 before: if idr { Vec::new() } else { vec![(-1, true)] },
