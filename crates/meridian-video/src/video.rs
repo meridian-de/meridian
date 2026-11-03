@@ -577,6 +577,7 @@ pub struct VideoEncoder {
     max_bitrate: u64,
     maps: Option<Maps>,
     quality_level: u32,
+    quality_levels: u32,
     finest_qp: i32,
     adaptive_offsets: bool,
 }
@@ -819,6 +820,7 @@ impl VideoEncoder {
             max_bitrate: capabilities.max_bitrate,
             maps,
             quality_level: quality_level.min(capabilities.quality_levels.saturating_sub(1)),
+            quality_levels: capabilities.quality_levels.max(1),
             finest_qp: FINEST_QP.clamp(capabilities.qp.0, capabilities.qp.1),
             adaptive_offsets: codec == Codec::H265
                 && capabilities.h265_syntax.contains(
@@ -1328,6 +1330,16 @@ impl VideoEncoder {
         self.order = order;
         self.next = 1 - self.next;
         Ok(order)
+    }
+
+    /// How many quality levels the GPU has for the codec, from 0 up.
+    pub fn quality_levels(&self) -> u32 {
+        self.quality_levels
+    }
+
+    /// The quality level it codes at.
+    pub fn quality_level(&self) -> u32 {
+        self.quality_level
     }
 
     /// The finest quantizer rate control may choose.

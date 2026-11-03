@@ -35,12 +35,6 @@ use crate::{
 /// reads this: msm's reads nothing else.
 const MATRIX: Matrix = Matrix::Bt601;
 
-/// Better pictures in the same bits for a little more time each. On AMD's
-/// encoders this is their quality preset: scrolled text in under half the
-/// bits, for about a tenth more time a picture, 0.3 ms at 1440x900 and 1.2 ms
-/// at 2880x1800.
-const QUALITY_LEVEL: u32 = 2;
-
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
     #[error(transparent)]
@@ -114,7 +108,16 @@ pub struct Asked {
     pub kept: usize,
     /// Limited, as some display engines show nothing else on a plane.
     pub range: Range,
+    /// Coded at the encoder's best quality level, else at its quickest.
+    /// Better pictures in the same bits for more time each: on RADV's VCN 2,
+    /// scrolled text in under half the bits for about a tenth more time a
+    /// picture, 0.3 ms at 1440x900 and 1.2 ms at 2880x1800.
+    pub sharper: bool,
 }
+
+/// The highest level there is, which the encoder holds to the highest the GPU
+/// has.
+const BEST_LEVEL: u32 = u32::MAX;
 
 impl Encoder {
     /// An encoder of `images` on the GPU numbered `device`.
@@ -147,10 +150,15 @@ impl Encoder {
                 depth: Depth::Eight,
                 rate: asked.rate,
                 kept: asked.kept,
-                quality_level: QUALITY_LEVEL,
+                quality_level: if asked.sharper { BEST_LEVEL } else { 0 },
             },
         )?;
-        tracing::info!("encoding {:?} on the GPU at {picture:?}", encoder.codec);
+        tracing::info!(
+            "encoding {:?} on the GPU at {picture:?}, quality level {} of {}",
+            encoder.codec,
+            encoder.quality_level(),
+            encoder.quality_levels(),
+        );
         let mut sets = nal::ParameterSets::default();
         sets.hear(nal::Codec::H265, &encoder.parameter_sets());
         let sets = sets
@@ -203,7 +211,7 @@ impl Encoder {
                 depth: Depth::Eight,
                 rate: Rate::Bits(LEAST_START_FOR_CHECK),
                 kept: 1,
-                quality_level: QUALITY_LEVEL,
+                quality_level: 0,
             },
         )?;
         if encoder.codec == nal::Codec::H265 {
@@ -227,6 +235,11 @@ impl Encoder {
     /// The codec it came to.
     pub fn codec(&self) -> nal::Codec {
         self.encoder.codec
+    }
+
+    /// Whether its sharper and faster pictures differ.
+    pub fn has_qualities(&self) -> bool {
+        self.encoder.quality_levels() > 1
     }
 
     pub fn set_rate(&mut self, bits: u64) {
@@ -398,6 +411,7 @@ pub fn run(cli: &EncodeArgs) -> Result<(), RunError> {
                             rate: Rate::Constant,
                             kept: 1,
                             range: Range::Limited,
+                            sharper: true,
                         },
                     )?);
                 }

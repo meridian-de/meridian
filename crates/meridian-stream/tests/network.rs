@@ -422,6 +422,42 @@ fn a_still_display_is_coded_finer_until_nothing_is_left_to_add() {
     assert_eq!(quantizer(last), Some(finest), "{lines:#?}");
 }
 
+fn quality_level(pc: &Machine) -> (u32, u32) {
+    let said = fs::read_to_string(pc.data.join("said")).unwrap();
+    let line = said
+        .lines()
+        .rfind(|line| line.contains("quality level"))
+        .unwrap_or_else(|| panic!("no quality level was said: {said}"));
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let at = words.iter().position(|&word| word == "level").unwrap();
+    (
+        words[at + 1].parse().unwrap(),
+        words[at + 3].parse().unwrap(),
+    )
+}
+
+#[test]
+fn pictures_are_coded_at_the_encoders_best_or_quickest_as_asked() {
+    if !can_check_passwords() {
+        return;
+    }
+    let (pc, client) = (Machine::start("pc"), Machine::start("client"));
+    pair(&pc, &client, free_port());
+    let window = Window::open(pc.session.compositor(), "stream");
+    window.paint(0x00ff00);
+    pc.session.compositor().settle();
+    for (asked, best) in [("faster", false), ("sharper", true)] {
+        let port = free_port();
+        let _serving = serve(&pc, port, &[]);
+        thread::sleep(Duration::from_millis(200));
+        let _connecting = connect(&client, port, &["--quality", asked], RIGHT);
+        wait_for_colour(&pc, &client, [0, 255, 0]);
+        let (level, levels) = quality_level(&pc);
+        let wanted = if best { levels - 1 } else { 0 };
+        assert_eq!(level, wanted, "{asked}: level {level} of {levels}");
+    }
+}
+
 #[test]
 fn a_display_too_tall_to_code_turned_comes_in_its_own_rows() {
     if !can_check_passwords() {

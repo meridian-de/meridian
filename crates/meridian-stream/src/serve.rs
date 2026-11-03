@@ -37,7 +37,7 @@ use crate::{
         secure::{self, Channel, SESSION},
         shards::ShardError,
         steer::Steer,
-        wire::{self, Level, Message, Report, WantedDisplay},
+        wire::{self, Level, Message, Quality, Report, WantedDisplay},
     },
     password,
     picture_sending::{Picture, PictureSending},
@@ -120,6 +120,7 @@ struct Talking {
     device: String,
     turn: Option<Transform>,
     wanted: Option<WantedDisplay>,
+    quality: Quality,
     heard: Instant,
 }
 
@@ -131,6 +132,7 @@ struct Active {
     encoder: Option<Encoder>,
     turn: Transform,
     pictures_a_second: u32,
+    sharper: bool,
     to_try: u8,
     recovery: Recovery,
     rate: RateControl,
@@ -348,6 +350,7 @@ impl Server<'_> {
             device: device.unwrap_or_default(),
             turn: None,
             wanted: None,
+            quality: Quality::Automatic,
             heard: now,
         };
         if !known {
@@ -403,6 +406,13 @@ impl Server<'_> {
                     active.source.fit(&wanted);
                 }
                 Some(Message::TryPictures) => active.to_try = PICTURES_TRIED,
+                Some(Message::Quality(quality)) => {
+                    let sharper = quality != Quality::Faster;
+                    if active.sharper != sharper {
+                        active.sharper = sharper;
+                        active.encode_again(self.cli.bits);
+                    }
+                }
                 Some(Message::PadAdded(pad)) => self.arrivals.add_pad(&pad),
                 Some(Message::PadGone(pad)) => self.arrivals.remove_pad(pad),
                 Some(Message::Volume(level)) => {
@@ -451,6 +461,7 @@ impl Server<'_> {
                 codecs,
                 turn,
                 wanted,
+                quality,
             } => {
                 if talking.tries_left == 0 {
                     return;
@@ -464,6 +475,7 @@ impl Server<'_> {
                 }
                 talking.turn = turn_from(&turn.to_string()).ok();
                 talking.wanted = Some(wanted);
+                talking.quality = quality;
                 talking.control.send(&Message::AskPassword);
             }
             Message::Password(given) => {
@@ -611,6 +623,7 @@ impl Server<'_> {
             encoder: None,
             turn,
             pictures_a_second: self.cli.rate.unwrap_or_else(|| pictures_of(&wanted)),
+            sharper: talking.quality != Quality::Faster,
             to_try: 0,
             recovery: Recovery::default(),
             rate: RateControl::new(1, 1, now),
@@ -1006,6 +1019,7 @@ impl Active {
             rate: Rate::Bits(LEAST_START),
             kept: 3,
             range: Range::Limited,
+            sharper: self.sharper,
         };
         let mut encoder = match Encoder::new(device, self.source.images(), asked) {
             // The client's window is turned for the first pictures; later ones
@@ -1040,16 +1054,29 @@ impl Active {
         self.told_bits = start;
         self.refinement = Refinement::default();
         tracing::info!("sending {picture:?} from {start} bits a second");
+        let encoder_qualities = encoder.has_qualities();
         self.encoder = Some(encoder);
         self.accepted = true;
-        self.control.send(&Message::Accepted {
+        self.control.send(&Message::Accepted(wire::Accepted {
             codec: wire::CODEC_H265,
             width: picture.0,
             height: picture.1,
             rate,
             turn: degrees(self.turn),
-        });
+            qualities: encoder_qualities,
+        }));
         Ok(())
+    }
+
+    fn encode_again(&mut self, bits: Option<u64>) {
+        self.encoder = None;
+        self.recovery.start_over();
+        if let Err(error) = self.start_encoding(bits) {
+            tracing::warn!("cannot encode for {}: {error}", self.address);
+            let why = format!("the PC cannot encode: {error}");
+            self.control.send(&Message::Bye(why.clone()));
+            self.ended = Some(why);
+        }
     }
 
     fn report(&mut self, report: &Report) {

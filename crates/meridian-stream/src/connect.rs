@@ -39,7 +39,7 @@ use crate::{
         secure::{self, Channel, SESSION},
         shards::{Assembler, ShardError},
         steer::{Steering, refreshes_a_picture},
-        wire::{self, Message, Reader, Report, Rumble, ShardHeader, WantedDisplay},
+        wire::{self, Message, Quality, Reader, Report, Rumble, ShardHeader, WantedDisplay},
     },
     pads::{self, RumbleTold},
     panel::{self, Panel},
@@ -250,6 +250,13 @@ fn password_coming() -> Receiver<Typed> {
     coming
 }
 
+#[derive(Clone, Copy)]
+struct Asking {
+    turn: Transform,
+    wanted: WantedDisplay,
+    quality: Quality,
+}
+
 /// Talks to the PC until it says pictures follow. It waits for a person on
 /// either side for as long as they take, saying it is still there so that the
 /// PC keeps the connection.
@@ -258,15 +265,15 @@ fn get_accepted(
     pc: SocketAddr,
     channel: &Channel,
     control: &mut Control,
-    turn: Transform,
-    wanted: WantedDisplay,
+    asking: Asking,
     status: bool,
-) -> Result<(u32, u32, u32, u16), ConnectError> {
+) -> Result<wire::Accepted, ConnectError> {
     control.send(&Message::Hello {
         version: wire::VERSION,
         codecs: wire::CODEC_H265,
-        turn: degrees(turn),
-        wanted,
+        turn: degrees(asking.turn),
+        wanted: asking.wanted,
+        quality: asking.quality,
     });
     socket.set_read_timeout(Some(Duration::from_millis(20)))?;
     let mut datagram = [0; 2048];
@@ -348,13 +355,7 @@ fn get_accepted(
                 say(status, "asking");
                 asked_at_pc = true;
             }
-            Some(Message::Accepted {
-                width,
-                height,
-                rate,
-                turn,
-                ..
-            }) => return Ok((width, height, rate, turn)),
+            Some(Message::Accepted(accepted)) => return Ok(accepted),
             Some(Message::Bye(why)) => return Err(ConnectError::Bye(why)),
             _ => {}
         }
@@ -553,8 +554,11 @@ impl Listening {
                             }
                             Some(&wire::CONTROL) => match self.control.heard(plain) {
                                 Some(Message::Bye(why)) => return Ok(ConnectError::Bye(why)),
-                                Some(Message::Accepted { width, height, .. }) => {
-                                    self.tell_player(FromNetwork::Accepted(width, height));
+                                Some(Message::Accepted(accepted)) => {
+                                    self.tell_player(FromNetwork::Accepted(
+                                        accepted.width,
+                                        accepted.height,
+                                    ));
                                 }
                                 Some(Message::EncodeTook(took)) => {
                                     self.tell_player(FromNetwork::EncodeTook(took));
@@ -826,15 +830,33 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
         .clamp(1000, panel.millihertz.max(1000));
     let parts = cli.size.parts();
     let wanted = panel.wanted(parts[0], millihertz);
-    let (width, height, rate, coded_turn) = get_accepted(
+    let wire::Accepted {
+        width,
+        height,
+        rate,
+        turn: coded_turn,
+        qualities,
+        ..
+    } = get_accepted(
         &socket,
         pc,
         &channel,
         &mut control,
-        turn,
-        wanted,
+        Asking {
+            turn,
+            wanted,
+            quality: cli.quality,
+        },
         cli.status,
     )?;
+    say(
+        cli.status,
+        if qualities {
+            "qualities 2"
+        } else {
+            "qualities 1"
+        },
+    );
     let asked = turn;
     let turn = turn_from(&coded_turn.to_string()).unwrap_or(Transform::Normal);
     if turn != asked {
@@ -886,11 +908,13 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
         wake.try_clone()?,
     );
     let panel_millihertz = panel.millihertz;
-    let trying = (parts.len() > 1).then(|| Trial {
+    let choosing_quality = cli.quality == Quality::Automatic && qualities;
+    let trying = (parts.len() > 1 || choosing_quality).then(|| Trial {
         panel,
         parts,
         at: 0,
         millihertz,
+        choosing_quality,
         encode_us: Vec::new(),
         decode_us: Vec::new(),
         since: None,
@@ -1030,6 +1054,7 @@ struct Trial {
     parts: &'static [(u32, u32)],
     at: usize,
     millihertz: u32,
+    choosing_quality: bool,
     encode_us: Vec<u32>,
     decode_us: Vec<u32>,
     since: Option<Instant>,
@@ -1065,8 +1090,19 @@ impl Trial {
             "{:?} of the panel, in {most} us",
             self.parts[self.at],
         );
-        if encoding && decoding {
-            return Some(Verdict::Stay);
+        let last = self.at + 1 == self.parts.len();
+        if (encoding && decoding) || last {
+            // Sharper pictures are worth it while encoding leaves half a refresh
+            // for everything else a picture goes through on its way.
+            let sharper_fits = self
+                .encode_us
+                .get(self.encode_us.len() / 2)
+                .is_none_or(|&middle| u64::from(middle) <= period_us / 2);
+            return Some(if self.choosing_quality && !sharper_fits {
+                Verdict::Faster
+            } else {
+                Verdict::Stay
+            });
         }
         self.at += 1;
         let Some(&part) = self.parts.get(self.at) else {
@@ -1081,6 +1117,7 @@ impl Trial {
 
 enum Verdict {
     Stay,
+    Faster,
     Fit(WantedDisplay),
 }
 
@@ -1092,6 +1129,11 @@ impl Player {
         match trying.judge(Instant::now()) {
             None => {}
             Some(Verdict::Stay) => self.trying = None,
+            Some(Verdict::Faster) => {
+                tracing::info!("pictures coded faster, as sharper ones take too long here");
+                let _ = self.asks.send(Message::Quality(Quality::Faster));
+                self.trying = None;
+            }
             Some(Verdict::Fit(wanted)) => {
                 tracing::info!("trying {}x{}", wanted.width, wanted.height);
                 let _ = self.asks.send(Message::Fit(wanted));

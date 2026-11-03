@@ -21,7 +21,7 @@ pub const AUDIO: u8 = 9;
 pub const RUMBLE: u8 = 10;
 
 /// What this end speaks.
-pub const VERSION: u16 = 6;
+pub const VERSION: u16 = 7;
 pub const CODEC_H265: u32 = 1;
 
 /// The part of a shard before its bytes.
@@ -168,6 +168,52 @@ impl WantedDisplay {
     }
 }
 
+/// How the client wants pictures coded, of what the PC's encoder offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quality {
+    /// Sharper, unless the pictures tried at connect say the encoder is then
+    /// too slow for the size and rate chosen.
+    Automatic,
+    /// The best the encoder codes.
+    Sharper,
+    /// The quickest the encoder codes.
+    Faster,
+}
+
+impl Quality {
+    fn to_byte(self) -> u8 {
+        match self {
+            Self::Automatic => 0,
+            Self::Sharper => 1,
+            Self::Faster => 2,
+        }
+    }
+
+    fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
+            0 => Some(Self::Automatic),
+            1 => Some(Self::Sharper),
+            2 => Some(Self::Faster),
+            _ => None,
+        }
+    }
+}
+
+/// Pictures of this codec, this large, so many a second.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Accepted {
+    pub codec: u32,
+    pub width: u32,
+    pub height: u32,
+    pub rate: u32,
+    /// In degrees, how the pictures are turned for the client's panel: as it
+    /// asked, or 0 where they are coded in the display's own rows.
+    pub turn: u16,
+    /// Whether the encoder's sharper and faster pictures differ; where they do
+    /// not, it has one quality.
+    pub qualities: bool,
+}
+
 /// What must arrive, in order.
 #[derive(Clone, PartialEq)]
 pub enum Message {
@@ -178,6 +224,7 @@ pub enum Message {
         /// How its panel is turned, in degrees.
         turn: u16,
         wanted: WantedDisplay,
+        quality: Quality,
     },
     /// From the client: the display is to be this now.
     Fit(WantedDisplay),
@@ -196,16 +243,10 @@ pub enum Message {
     WrongPassword {
         left: u8,
     },
-    /// From the PC: pictures follow, of this codec, this large, so many a second.
-    Accepted {
-        codec: u32,
-        width: u32,
-        height: u32,
-        rate: u32,
-        /// In degrees, how the pictures are turned for the client's panel:
-        /// as it asked, or 0 where they are coded in the display's own rows.
-        turn: u16,
-    },
+    /// From the PC: pictures follow, as these.
+    Accepted(Accepted),
+    /// From the client: pictures from now on coded so, Sharper or Faster.
+    Quality(Quality),
     /// Either way: this is the end, and why.
     Bye(String),
     /// From the PC: part of what the pointer looks like, packed. Told once for
@@ -381,7 +422,8 @@ impl std::fmt::Debug for Message {
                 codecs,
                 turn,
                 wanted,
-            } => write!(f, "Hello {version} {codecs} {turn} {wanted:?}"),
+                quality,
+            } => write!(f, "Hello {version} {codecs} {turn} {wanted:?} {quality:?}"),
             Self::Fit(wanted) => write!(f, "Fit {wanted:?}"),
             Self::TryPictures => f.write_str("TryPictures"),
             Self::EncodeTook(took) => write!(f, "EncodeTook {took}"),
@@ -389,13 +431,8 @@ impl std::fmt::Debug for Message {
             Self::AskingAtPc => f.write_str("AskingAtPc"),
             Self::Password(_) => f.write_str("Password"),
             Self::WrongPassword { left } => write!(f, "WrongPassword {left}"),
-            Self::Accepted {
-                codec,
-                width,
-                height,
-                rate,
-                turn,
-            } => write!(f, "Accepted {codec} {width}x{height}@{rate} {turn}"),
+            Self::Accepted(accepted) => write!(f, "{accepted:?}"),
+            Self::Quality(quality) => write!(f, "Quality {quality:?}"),
             Self::Bye(why) => write!(f, "Bye {why}"),
             Self::Shape {
                 look, bytes, last, ..
@@ -429,12 +466,14 @@ impl Message {
                 codecs,
                 turn,
                 wanted,
+                quality,
             } => {
                 out.push(0);
                 out.extend_from_slice(&version.to_le_bytes());
                 out.extend_from_slice(&codecs.to_le_bytes());
                 out.extend_from_slice(&turn.to_le_bytes());
                 wanted.write(&mut out);
+                out.push(quality.to_byte());
             }
             Self::AskPassword => out.push(1),
             Self::AskingAtPc => out.push(23),
@@ -446,19 +485,18 @@ impl Message {
                 out.push(3);
                 out.push(*left);
             }
-            Self::Accepted {
-                codec,
-                width,
-                height,
-                rate,
-                turn,
-            } => {
+            Self::Accepted(accepted) => {
                 out.push(4);
-                out.extend_from_slice(&codec.to_le_bytes());
-                out.extend_from_slice(&width.to_le_bytes());
-                out.extend_from_slice(&height.to_le_bytes());
-                out.extend_from_slice(&rate.to_le_bytes());
-                out.extend_from_slice(&turn.to_le_bytes());
+                out.extend_from_slice(&accepted.codec.to_le_bytes());
+                out.extend_from_slice(&accepted.width.to_le_bytes());
+                out.extend_from_slice(&accepted.height.to_le_bytes());
+                out.extend_from_slice(&accepted.rate.to_le_bytes());
+                out.extend_from_slice(&accepted.turn.to_le_bytes());
+                out.push(u8::from(accepted.qualities));
+            }
+            Self::Quality(quality) => {
+                out.push(24);
+                out.push(quality.to_byte());
             }
             Self::Bye(why) => {
                 out.push(5);
@@ -519,21 +557,24 @@ impl Message {
                 codecs: reader.u32()?,
                 turn: reader.u16()?,
                 wanted: WantedDisplay::read(&mut reader)?,
+                quality: Quality::from_byte(reader.u8()?)?,
             },
             20 => Self::Fit(WantedDisplay::read(&mut reader)?),
             21 => Self::EncodeTook(reader.u32()?),
             22 => Self::TryPictures,
             23 => Self::AskingAtPc,
+            24 => Self::Quality(Quality::from_byte(reader.u8()?)?),
             1 => Self::AskPassword,
             2 => Self::Password(Zeroizing::new(reader.0.to_vec())),
             3 => Self::WrongPassword { left: reader.u8()? },
-            4 => Self::Accepted {
+            4 => Self::Accepted(Accepted {
                 codec: reader.u32()?,
                 width: reader.u32()?,
                 height: reader.u32()?,
                 rate: reader.u32()?,
                 turn: reader.u16()?,
-            },
+                qualities: reader.u8()? != 0,
+            }),
             5 => Self::Bye(readable(reader.0)),
             6 => Self::Shape {
                 look: reader.u64()?,
@@ -659,6 +700,7 @@ mod tests {
                     millihertz: 90_050,
                     scale: 240,
                 },
+                quality: Quality::Faster,
             },
             Message::Fit(WantedDisplay {
                 width: 1440,
@@ -672,13 +714,15 @@ mod tests {
             Message::AskingAtPc,
             Message::Password(Zeroizing::new(b"secret".to_vec())),
             Message::WrongPassword { left: 2 },
-            Message::Accepted {
+            Message::Accepted(Accepted {
                 codec: CODEC_H265,
                 width: 1800,
                 height: 2880,
                 rate: 90,
                 turn: 270,
-            },
+                qualities: true,
+            }),
+            Message::Quality(Quality::Sharper),
             Message::Bye("over".to_owned()),
             Message::Shape {
                 look: 9,

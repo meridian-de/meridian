@@ -90,6 +90,15 @@ pub(crate) fn turn_from(degrees: &str) -> Result<Transform, String> {
     }
 }
 
+fn quality_from(said: &str) -> Result<net::wire::Quality, String> {
+    match said {
+        "auto" | "automatic" => Ok(net::wire::Quality::Automatic),
+        "sharper" => Ok(net::wire::Quality::Sharper),
+        "faster" => Ok(net::wire::Quality::Faster),
+        other => Err(format!("{other} is none of auto, sharper and faster")),
+    }
+}
+
 pub(crate) fn degrees(turn: Transform) -> u16 {
     match turn {
         Transform::_90 => 90,
@@ -190,6 +199,10 @@ pub(crate) struct ConnectArgs {
     /// Refreshes a second, in thousandths, instead of the panel's.
     #[arg(long)]
     pub millihertz: Option<u32>,
+    /// How pictures are coded: auto, sharper or faster, of what the PC's
+    /// encoder offers.
+    #[arg(long, default_value = "auto", value_parser = quality_from)]
+    pub quality: net::wire::Quality,
     /// Says how it goes on standard output, a line for each thing, for what
     /// started it.
     #[arg(long)]
