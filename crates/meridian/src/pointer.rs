@@ -274,7 +274,9 @@ impl State {
         if state == ButtonState::Pressed {
             self.super_tap = SuperTap::Up;
             self.pressed_by_finger(false);
-            if self.close_menus_elsewhere(self.shell.pointer, time) {
+            if self.close_menus_elsewhere(self.shell.pointer, time)
+                || self.press_lost_stream(self.shell.pointer)
+            {
                 self.closing_press = Some(button);
                 return;
             }
@@ -359,7 +361,14 @@ impl State {
             return;
         }
         let held = self.desktop_held();
-        if self.super_held() && !self.locked() && !self.desktop_out_of_reach() {
+        // Over a client holding the shortcuts, Super and the wheel are its,
+        // and Super and Control with it go between workspaces.
+        let modifiers = self.seat.keyboard.modifier_state();
+        if modifiers.logo
+            && (modifiers.ctrl || !self.shortcuts_inhibited())
+            && !self.locked()
+            && !self.desktop_out_of_reach()
+        {
             self.super_tap = SuperTap::Up;
             self.scroll_workspaces(&frame);
             return;
@@ -484,7 +493,8 @@ impl State {
         if self.shell.modal_child(id).is_some() {
             return true;
         }
-        let super_held = self.super_held();
+        // A client holding the shortcuts has Super with the buttons too.
+        let super_held = self.super_held() && !self.shortcuts_inhibited();
         let resize_button = if self.shell.desktop.behaviour.resize_with_right_button {
             BTN_RIGHT
         } else {

@@ -389,7 +389,7 @@ impl State {
         let cascaded = area
             .filter(|_| parent.is_none() && self.shell.desktop.behaviour.cascade_windows)
             .and_then(|area| self.cascaded(id, area));
-        let active = self.current_workspace();
+        let active = self.ordinary_workspace();
         let Some(window) = self.shell.window_mut(id) else {
             return;
         };
@@ -430,7 +430,8 @@ impl State {
         if opening {
             self.float_as_opened(id);
         }
-        if opening && parent.is_none() {
+        let stream = opening && self.place_stream(id);
+        if opening && parent.is_none() && !stream {
             self.apply_window_rule(id);
             self.follow_display(id);
             self.keep_picture_in_picture(id);
@@ -462,7 +463,11 @@ impl State {
             .shell
             .window(id)
             .is_some_and(|window| self.shell.workspaces.shows(window));
-        if here {
+        if stream && let Some(window) = self.shell.window(id) {
+            // Another machine's display opens where the user goes to see it.
+            let workspace = window.workspace;
+            self.switch_to_workspace(workspace);
+        } else if here {
             self.close_overview(None);
             self.focus(Some(id));
         }
@@ -525,6 +530,7 @@ impl State {
         }
         self.overview_forget(id);
         self.switcher_forget(id);
+        self.stream_window_unmapped(id);
         self.shell.focus_order.retain(|&other| other != id);
         if was_focused {
             self.focus_back(terminal);
@@ -741,8 +747,12 @@ impl State {
         }
     }
 
+    /// Asks the client to close a window; one showing another machine's
+    /// display is asked to end the stream, which it has the user confirm.
     pub fn close(&self, id: WindowId) {
-        if let Some(window) = self.shell.window(id) {
+        if let Some(stream) = self.stream_of_window(id) {
+            stream.ask_to_disconnect();
+        } else if let Some(window) = self.shell.window(id) {
             window.close();
         }
     }

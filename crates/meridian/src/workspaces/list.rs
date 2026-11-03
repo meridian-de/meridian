@@ -31,6 +31,8 @@ pub struct Listed {
     pub active: bool,
     /// A window on it wants attention.
     pub urgent: bool,
+    /// Another machine's display, streamed here.
+    pub stream: bool,
 }
 
 /// The workspaces of a display, by its name.
@@ -184,7 +186,12 @@ impl Manager {
             )
             .ok()?;
         self.resource.workspace(&resource);
-        resource.id(listed.id.0.to_string());
+        // A stream's says so, for a panel to show it apart.
+        resource.id(if listed.stream {
+            format!("stream-{}", listed.id.0)
+        } else {
+            listed.id.0.to_string()
+        });
         resource.capabilities(WorkspaceCapabilities::Activate);
         send(&resource, listed);
         if let Some(group) = self.groups.iter().find(|group| group.output == output)
@@ -280,6 +287,7 @@ impl State {
                             .windows
                             .iter()
                             .any(|window| window.attention && window.workspace == id),
+                        stream: row.is_stream(id),
                     })
                     .collect(),
             })

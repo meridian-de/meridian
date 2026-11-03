@@ -1,7 +1,9 @@
 //! Workspaces: sets of windows, each display with a row of its own, one of
 //! them shown at a time, slid between from left to right. A window is on
 //! the display its workspace is on, and the rows change apart: showing a
-//! workspace on one display leaves the others as they are.
+//! workspace on one display leaves the others as they are. Another
+//! machine's display streamed here has a workspace of its own at the end of
+//! a row, after the last of the others, which come and go before it.
 
 mod list;
 
@@ -33,6 +35,7 @@ pub struct Row {
     /// display is on.
     pub output: String,
     order: Vec<WorkspaceId>,
+    streams: Vec<WorkspaceId>,
     active: WorkspaceId,
     before: Option<WorkspaceId>,
     travel: Option<Travel>,
@@ -74,6 +77,26 @@ impl Row {
 
     pub fn ids(&self) -> &[WorkspaceId] {
         &self.order
+    }
+
+    /// How many of the row are the session's own, ahead of the streams.
+    pub fn ordinary(&self) -> usize {
+        self.order.len() - self.streams.len()
+    }
+
+    pub fn is_stream(&self, id: WorkspaceId) -> bool {
+        self.streams.contains(&id)
+    }
+
+    /// Picks a local session workspace for a window, skipping stream
+    /// workspaces: the one shown, or else the one shown before the stream, or
+    /// else the last.
+    pub fn ordinary_active(&self) -> WorkspaceId {
+        [Some(self.active), self.before]
+            .into_iter()
+            .flatten()
+            .find(|&id| self.order.contains(&id) && !self.is_stream(id))
+            .unwrap_or(self.order[self.ordinary() - 1])
     }
 
     /// Where the workspace active before is, while it is still there.
@@ -192,8 +215,34 @@ impl Row {
     }
 
     fn add(&mut self, next: &mut u64) {
-        self.order.push(WorkspaceId(*next));
+        let at = self.ordinary();
+        self.order.insert(at, WorkspaceId(*next));
         *next += 1;
+    }
+
+    fn add_stream(&mut self, next: &mut u64) -> WorkspaceId {
+        let id = WorkspaceId(*next);
+        *next += 1;
+        self.order.push(id);
+        self.streams.push(id);
+        id
+    }
+
+    fn remove_stream(&mut self, id: WorkspaceId) -> WorkspaceId {
+        let into = [self.before]
+            .into_iter()
+            .flatten()
+            .find(|&before| before != id && self.order.contains(&before))
+            .unwrap_or_else(|| self.ordinary_active());
+        self.order.retain(|&other| other != id);
+        self.streams.retain(|&other| other != id);
+        if self.active == id {
+            self.active = into;
+            self.travel = None;
+        }
+        self.before.take_if(|before| *before == id);
+        self.leaving.take_if(|(leaving, _)| *leaving == id);
+        into
     }
 
     fn remove(&mut self, index: usize, into: WorkspaceId) -> (WorkspaceId, WorkspaceId) {
@@ -214,11 +263,11 @@ impl Row {
         let mut removed = Vec::new();
         if let WorkspaceCount::Fixed(wanted) = count {
             let wanted = wanted.max(1);
-            while self.order.len() < wanted {
+            while self.ordinary() < wanted {
                 self.add(next);
             }
-            while self.order.len() > wanted {
-                let last = self.order.len() - 1;
+            while self.ordinary() > wanted {
+                let last = self.ordinary() - 1;
                 removed.push(self.remove(last, self.order[last - 1]));
             }
             return removed;
@@ -230,17 +279,17 @@ impl Row {
                 || row.leaving.is_some_and(|(leaving, _)| leaving == id)
         };
         // Empty ones before the last go once they are left.
-        for index in (0..self.order.len() - 1).rev() {
+        for index in (0..self.ordinary() - 1).rev() {
             if !kept(self, index) && !occupied(self.order[index]) {
                 removed.push(self.remove(index, self.active));
             }
         }
-        if occupied(self.order[self.order.len() - 1]) {
+        if occupied(self.order[self.ordinary() - 1]) {
             self.add(next);
         }
         // Only one empty one after the last with windows, unless it is shown.
-        while self.order.len() > 1 {
-            let last = self.order.len() - 1;
+        while self.ordinary() > 1 {
+            let last = self.ordinary() - 1;
             if kept(self, last) || occupied(self.order[last]) || occupied(self.order[last - 1]) {
                 break;
             }
@@ -270,6 +319,7 @@ impl Default for Workspaces {
             rows: vec![Row {
                 output: String::new(),
                 order: vec![first],
+                streams: Vec::new(),
                 active: first,
                 before: None,
                 travel: None,
@@ -442,10 +492,27 @@ impl Workspaces {
     pub fn grow_to(&mut self, output: &str, count: usize) {
         let Self { rows, next, .. } = self;
         if let Some(row) = rows.iter_mut().find(|row| row.output == output) {
-            while row.order.len() < count {
+            while row.ordinary() < count {
                 row.add(next);
             }
         }
+    }
+
+    /// Adds a workspace for a stream at the end of a display's row.
+    pub fn add_stream(&mut self, output: &str) -> Option<WorkspaceId> {
+        let Self { rows, next, .. } = self;
+        let row = rows.iter_mut().find(|row| row.output == output)?;
+        Some(row.add_stream(next))
+    }
+
+    /// Takes a stream's workspace away: the workspace its windows go to,
+    /// shown instead if it was.
+    pub fn remove_stream(&mut self, id: WorkspaceId) -> Option<WorkspaceId> {
+        Some(self.row_of_mut(id)?.remove_stream(id))
+    }
+
+    pub fn is_stream(&self, id: WorkspaceId) -> bool {
+        self.row_of(id).is_some_and(|row| row.is_stream(id))
     }
 
     /// Keeps every row as `count` has it, given which workspaces have
@@ -478,6 +545,7 @@ impl Workspaces {
         self.rows.push(Row {
             output: output.to_owned(),
             order: vec![id],
+            streams: Vec::new(),
             active: id,
             before: None,
             travel: None,
@@ -493,11 +561,16 @@ impl Workspaces {
             return Vec::new();
         };
         let gone = self.rows.remove(index);
-        self.grow_to(into, gone.order.len());
-        let Some(row) = self.row(into) else {
+        self.grow_to(into, gone.ordinary());
+        let Some(row) = self.row_mut(into) else {
             return Vec::new();
         };
-        gone.order
+        // Streams go along, each its own workspace still.
+        for &stream in &gone.streams {
+            row.order.push(stream);
+            row.streams.push(stream);
+        }
+        gone.order[..gone.ordinary()]
             .iter()
             .copied()
             .zip(row.order.iter().copied())
@@ -520,6 +593,12 @@ impl State {
         self.current_row()
             .or_else(|| self.shell.workspaces.rows().first())
             .map_or(WorkspaceId(0), Row::active)
+    }
+
+    pub(crate) fn ordinary_workspace(&self) -> WorkspaceId {
+        self.current_row()
+            .or_else(|| self.shell.workspaces.rows().first())
+            .map_or(WorkspaceId(0), Row::ordinary_active)
     }
 
     pub(crate) fn row_of_window(&self, id: WindowId) -> Option<&Row> {
@@ -567,6 +646,7 @@ impl State {
             }
         }
         self.overview_sync();
+        self.tell_streams_shown();
     }
 
     /// Shows the workspace at `index` of the display the pointer is on,
@@ -634,7 +714,12 @@ impl State {
             })
             .or_else(|| self.seat.touch.moved_window())?;
         let window = self.shell.window(held)?;
-        if window.sticky || window.workspace == SCRATCHPAD || window.workspace == to {
+        if window.sticky
+            || window.workspace == SCRATCHPAD
+            || window.workspace == to
+            || self.shell.workspaces.is_stream(to)
+            || self.shell.workspaces.is_stream(window.workspace)
+        {
             return None;
         }
         self.row_of_window(held)?.index_of(to)?;
@@ -660,7 +745,7 @@ impl State {
     }
 
     pub(crate) fn fetch_minimized(&mut self, id: WindowId) {
-        let here = self.current_workspace();
+        let here = self.ordinary_workspace();
         let away = self.shell.window(id).is_some_and(|window| {
             window.minimized
                 && !window.sticky
@@ -686,6 +771,13 @@ impl State {
     }
 
     pub(crate) fn send_to_workspace(&mut self, id: WindowId, target: WorkspaceId) {
+        let on_stream = self
+            .shell
+            .window(id)
+            .is_some_and(|window| self.shell.workspaces.is_stream(window.workspace));
+        if on_stream || self.shell.workspaces.is_stream(target) {
+            return;
+        }
         let from = self
             .row_of_window(id)
             .map(|row| row.output.clone())
@@ -741,7 +833,10 @@ impl State {
         {
             return;
         }
-        let Some(target) = workspaces.row(&output.name()).map(Row::active) else {
+        if workspaces.is_stream(window.workspace) {
+            return;
+        }
+        let Some(target) = workspaces.row(&output.name()).map(Row::ordinary_active) else {
             return;
         };
         for id in self.family(id) {
@@ -955,6 +1050,42 @@ mod tests {
         assert_eq!(row(&workspaces).count(), 1);
         tidy(&mut workspaces, &[0]);
         assert_eq!(row(&workspaces).count(), 2);
+    }
+
+    #[test]
+    fn a_stream_stays_after_the_last_as_the_others_come_and_go() {
+        let mut workspaces = Workspaces::default();
+        let stream = workspaces.add_stream("").unwrap();
+        // The stream's window keeps its workspace occupied.
+        let occupied = |stream: WorkspaceId, others: &[usize], row: &Row| {
+            let mut ids: Vec<WorkspaceId> = others.iter().map(|&at| row.order[at]).collect();
+            ids.push(stream);
+            ids
+        };
+        let ids = occupied(stream, &[0], row(&workspaces));
+        workspaces.tidy(WorkspaceCount::Dynamic, |id| ids.contains(&id));
+        let row_now = row(&workspaces);
+        assert_eq!((row_now.count(), row_now.ordinary()), (3, 2));
+        assert_eq!(row_now.ids().last(), Some(&stream));
+        let ids = occupied(stream, &[], row(&workspaces));
+        workspaces.tidy(WorkspaceCount::Dynamic, |id| ids.contains(&id));
+        assert_eq!(row(&workspaces).ids(), [row(&workspaces).order[0], stream]);
+        workspaces.tidy(WorkspaceCount::Fixed(3), |id| id == stream);
+        let row_now = row(&workspaces);
+        assert_eq!((row_now.count(), row_now.ids()[3]), (4, stream));
+    }
+
+    #[test]
+    fn a_stream_taken_away_shows_the_workspace_shown_before() {
+        let mut workspaces = Workspaces::default();
+        let (_, second, _) = three(&mut workspaces);
+        activate(&mut workspaces, 1, None);
+        let stream = workspaces.add_stream("").unwrap();
+        workspaces.activate(stream, None);
+        assert_eq!(row(&workspaces).ordinary_active(), second);
+        assert_eq!(workspaces.remove_stream(stream), Some(second));
+        assert_eq!(row(&workspaces).active(), second);
+        assert!(!row(&workspaces).ids().contains(&stream));
     }
 
     #[test]

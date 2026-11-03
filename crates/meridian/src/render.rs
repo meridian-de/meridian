@@ -11,6 +11,7 @@ pub mod rounded;
 pub mod shadow;
 pub mod shelves;
 pub mod snapshot;
+pub mod stream;
 pub mod strikes;
 pub mod svg;
 pub mod target;
@@ -291,7 +292,17 @@ pub fn output_elements(
         let pose = overview.pose(id, now, window.pose(now))?;
         Some((id, pose, f64::from(window.frame().size.w)))
     });
-    if let (Some(overview), Some((_, pose, _))) = (overview, selected) {
+    let streams = &shell.streams;
+    let is_stream = |id: WindowId| {
+        windows_ids.contains(&id)
+            && windows
+                .iter()
+                .find(|window| window.id == id)
+                .is_some_and(|window| streams.of_surface(window.wl_surface()).is_some())
+    };
+    if let (Some(overview), Some((id, pose, _))) = (overview, selected)
+        && !is_stream(id)
+    {
         painter.overview_title(overview, pose);
     }
     // Topmost first, so each goes right after the window it stays under.
@@ -340,13 +351,25 @@ pub fn output_elements(
         leaving_over(&mut painter, Some(window.id));
         let spread = overview.and_then(|open| open.pose(window.id, now, window.pose(now)));
         let offset = workspaces.window_offset(window, output, now);
+        let stream = streams.of_surface(window.wl_surface());
         if let (Some(pose), Some(overview)) = (spread, overview) {
-            let selected = selected.filter(|_| lifted(window.id));
+            let selected = selected.filter(|_| lifted(window.id) && stream.is_none());
             if pose.frame.overlaps(output_area(output).to_f64()) {
+                if let Some(stream) = stream {
+                    let shown = workspaces.is_active(window.workspace);
+                    painter.spread_stream(stream, window, pose, overview, shown);
+                }
                 painter.spread_window(window, pose, dimmed, overview, selected);
+                painter.rounded = None;
             }
         } else if let Some(offset) = offset.filter(|_| window.drawn()) {
             let opacity = workspaces.window_opacity(window, now);
+            if let Some(stream) = stream {
+                let mut pose = window.pose(now);
+                pose.frame.loc.x += offset;
+                let accent = painter.accent();
+                painter.stream_lost(stream, (pose.frame, 0.0, 1.0), accent, opacity);
+            }
             painter.window_on_workspace(window, dimmed, output, offset, opacity);
         }
         if let Some(snapping) = snapping.filter(|snapping| snapping.window == window.id) {
@@ -359,6 +382,13 @@ pub fn output_elements(
         painter.elements.append(&mut under_glass);
     }
     if let Some(overview) = overview {
+        if let Some((workspace, card, shown)) = overview.asking(output, now)
+            && let Some(stream) = streams.of_workspace(workspace)
+            && let Some(question) = &stream.question
+        {
+            let alpha = shown * overview.content(now) as f32;
+            painter.stream_question(stream, (question, question.places(card)), alpha);
+        }
         let ringed = [
             workspaces.row(&output.name()).map(Row::active),
             overview.drop_target(shell.pointer, now),
@@ -430,6 +460,7 @@ struct Painter<'a> {
     now: Instant,
     elements: Vec<OutputElement>,
     blackout: Option<&'a [WindowId]>,
+    rounded: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -526,6 +557,7 @@ impl<'a> Painter<'a> {
             now,
             elements: Vec::new(),
             blackout: None,
+            rounded: None,
         }
     }
 
@@ -806,7 +838,8 @@ impl<'a> Painter<'a> {
             self.dim(window, &framing, dimmed);
         }
         self.surfaces(window, &framing);
-        if window.gets_shadow() && pose.round > 0.0 {
+        // One drawn as a card casts none, as cards do.
+        if window.gets_shadow() && pose.round > 0.0 && self.rounded.is_none() {
             self.shadow(window, &framing);
         }
     }
@@ -1169,11 +1202,11 @@ impl<'a> Painter<'a> {
         overview: &Overview,
         selected: Option<(WindowId, Pose, f64)>,
     ) {
-        if overview.closer() == Some(window.id) {
+        if overview.closer() == Some(window.id) && self.rounded.is_none() {
             self.overview_close_button(overview, pose);
         }
         let rim = overview.close_rim(window.id, self.now);
-        if rim > 0.0 {
+        if rim > 0.0 && self.rounded.is_none() {
             self.overview_close_rim(overview, pose, window.frame().size.w, rim);
         }
         self.window(window, pose, dimmed);
@@ -1413,6 +1446,18 @@ impl<'a> Painter<'a> {
             .filter(|thumbnail| &thumbnail.output == output && thumbnail.texture.is_some())
         {
             let radius = overview.picture_radius(thumbnail);
+            let stream = shell.streams.of_workspace(thumbnail.workspace);
+            if let Some(stream) = stream {
+                let active = shell.workspaces.is_active(thumbnail.workspace);
+                let thrown = shell
+                    .windows
+                    .iter()
+                    .find(|window| window.workspace == thumbnail.workspace)
+                    .map_or(0.0, |window| overview.close_rim(window.id, self.now));
+                let color = stream::ring_color([r, g, b, 1.0], thrown);
+                let closer = overview.stream_closer() == Some(thumbnail.workspace);
+                self.stream_in_strip(stream, (thumbnail, radius), (active, closer, color), shown);
+            }
             self.strip_marks(
                 thumbnail,
                 wanting.contains(&thumbnail.workspace),
@@ -1700,8 +1745,10 @@ impl<'a> Painter<'a> {
             .and_then(|asked| framing.content.intersection(asked.to_f64()));
         let shape = place.physical_rect(asked.unwrap_or(framing.content));
         // A window with glass of its own draws its own shape and shadow.
-        let own_shape = !window.gets_shadow();
-        let radii = if own_shape {
+        let own_shape = !window.gets_shadow() && self.rounded.is_none();
+        let radii = if let Some(radius) = self.rounded {
+            Radii::all(radius)
+        } else if own_shape {
             Radii::default()
         } else if window.decorated && framing.titlebar > 0.0 {
             Radii::bottom(framing.radius())

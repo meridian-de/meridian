@@ -63,6 +63,40 @@ use wayland_protocols::{
     },
 };
 
+mod protocol {
+    #![allow(
+        clippy::wildcard_imports,
+        clippy::single_component_path_imports,
+        reason = "wayland-scanner's code needs these in scope, where an expect is never fulfilled"
+    )]
+
+    use wayland_client;
+    use wayland_protocols::xdg::shell::client::*;
+
+    pub mod __interfaces {
+        use wayland_client::backend as wayland_backend;
+        use wayland_protocols::xdg::shell::client::__interfaces::*;
+        wayland_scanner::generate_interfaces!("../../protocols/meridian-stream-workspace-v1.xml");
+    }
+    use self::__interfaces::*;
+
+    wayland_scanner::generate_client_code!("../../protocols/meridian-stream-workspace-v1.xml");
+}
+
+use protocol::{
+    meridian_stream_workspace_v1::{self, MeridianStreamWorkspaceV1},
+    meridian_stream_workspaces_v1::MeridianStreamWorkspacesV1,
+};
+
+/// What the user asked of the stream's workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    Disconnect,
+    Connect,
+    /// To end it, answering its question or closing it once lost.
+    End,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum WindowError {
     #[error("cannot reach the compositor: {0}")]
@@ -120,6 +154,7 @@ pub struct Window {
     presentation: WpPresentation,
     representation: WpColorRepresentationSurfaceV1,
     _feedback: Option<ZwpLinuxDmabufFeedbackV1>,
+    workspace: Option<MeridianStreamWorkspaceV1>,
     _toplevel: XdgToplevel,
     _xdg_surface: XdgSurface,
     _seat: Option<WlSeat>,
@@ -139,6 +174,7 @@ struct State {
     format_table: Vec<(u32, u64)>,
     formats: Vec<(u32, u64)>,
     outputs: Vec<(WlOutput, String)>,
+    asked: Vec<Asked>,
 }
 
 const NV12: u32 = u32::from_le_bytes(*b"NV12");
@@ -162,11 +198,18 @@ where
 
 impl Window {
     /// Opens it fullscreen, its buffers turned by `turn`, and waits to be told
-    /// its size. With `no_pointer`, the pointer is not drawn over it.
+    /// its size. With `no_pointer`, the pointer is not drawn over it. Given the
+    /// name of the machine it shows, it is shown on a workspace of its own
+    /// where the compositor has those.
     ///
     /// # Errors
     /// When there is no compositor, or it lacks what this needs.
-    pub fn open(turn: Transform, no_pointer: bool, on: Option<&str>) -> Result<Self, WindowError> {
+    pub fn open(
+        turn: Transform,
+        no_pointer: bool,
+        on: Option<&str>,
+        machine: Option<&str>,
+    ) -> Result<Self, WindowError> {
         let connection = Connection::connect_to_env()
             .map_err(|error| WindowError::Connect(error.to_string()))?;
         let (globals, mut queue) = registry_queue_init::<State>(&connection)
@@ -197,6 +240,10 @@ impl Window {
         let toplevel = xdg_surface.get_toplevel(&handle, ());
         toplevel.set_title("Stream".to_owned());
         toplevel.set_app_id("meridian-stream".to_owned());
+        let workspace = machine.and_then(|name| {
+            let workspaces: MeridianStreamWorkspacesV1 = globals.bind(&handle, 1..=1, ()).ok()?;
+            Some(workspaces.get_stream_workspace(&toplevel, name.to_owned(), &handle, ()))
+        });
         let mut state = State::default();
         let target = on.and_then(|on| {
             for global in globals.contents().clone_list() {
@@ -236,6 +283,7 @@ impl Window {
             presentation,
             representation: said,
             _feedback: feedback,
+            workspace,
             _toplevel: toplevel,
             _xdg_surface: xdg_surface,
             _seat: seat,
@@ -339,6 +387,48 @@ impl Window {
 
     pub fn take_presented(&mut self) -> Vec<Presented> {
         std::mem::take(&mut self.state.presented)
+    }
+
+    /// What the user asked of its workspace since last taken.
+    pub fn take_asked(&mut self) -> Vec<Asked> {
+        std::mem::take(&mut self.state.asked)
+    }
+
+    /// Tells how well the stream arrives, from 0 to 3, beside its name.
+    pub fn set_signal(&self, bars: u32) {
+        if let Some(workspace) = &self.workspace {
+            workspace.set_signal(bars);
+        }
+    }
+
+    /// Has its picture darkened, saying `text`, with a button closing the
+    /// stream and one connecting again.
+    pub fn set_lost(&self, text: String, close: String, connect: String) {
+        if let Some(workspace) = &self.workspace {
+            workspace.set_lost(text, close, connect);
+        }
+    }
+
+    /// Has its picture shown as it is again, once connected.
+    pub fn set_connected(&self) {
+        if let Some(workspace) = &self.workspace {
+            workspace.set_connected();
+        }
+    }
+
+    /// What the overview asks once its picture is thrown away: `text`, with
+    /// a button keeping the stream and one ending it.
+    pub fn set_end_question(&self, text: String, keep: String, end: String) {
+        if let Some(workspace) = &self.workspace {
+            workspace.set_end_question(text, keep, end);
+        }
+    }
+
+    /// Shows its workspace.
+    pub fn show_workspace(&self) {
+        if let Some(workspace) = &self.workspace {
+            workspace.show();
+        }
     }
 
     /// Waits until the compositor tells something, one of `others` is ready
@@ -662,6 +752,25 @@ impl Dispatch<WlRegistry, GlobalListContents> for State {
     }
 }
 
+impl Dispatch<MeridianStreamWorkspaceV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &MeridianStreamWorkspaceV1,
+        event: meridian_stream_workspace_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            meridian_stream_workspace_v1::Event::Shown { .. } => {}
+            meridian_stream_workspace_v1::Event::Disconnect => state.asked.push(Asked::Disconnect),
+            meridian_stream_workspace_v1::Event::Connect => state.asked.push(Asked::Connect),
+            meridian_stream_workspace_v1::Event::End => state.asked.push(Asked::End),
+        }
+    }
+}
+
+delegate_noop!(State: ignore MeridianStreamWorkspacesV1);
 delegate_noop!(State: ignore WlCompositor);
 delegate_noop!(State: ignore WlSurface);
 delegate_noop!(State: ignore ZwpLinuxDmabufV1);

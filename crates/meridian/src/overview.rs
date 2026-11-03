@@ -20,6 +20,7 @@ use crate::{
     gestures::{Hold, rubber, snap},
     layers::usable_area,
     outputs::Output,
+    render::stream::{CHIP_ROOM, close_button as stream_close_button},
     scene::Id,
     seat::{
         events::{AxisFrame, AxisSource, InputTime},
@@ -27,6 +28,7 @@ use crate::{
     },
     shell::output_area,
     state::{Shell, State},
+    stream_workspaces::Streams,
     window::{Window, WindowId, center},
     workspaces::{WorkspaceId, Workspaces},
 };
@@ -89,11 +91,13 @@ pub struct Overview {
     pub dim: Id,
     pub highlight: Id,
     closer: Option<WindowId>,
+    stream_closer: Option<WorkspaceId>,
     pub close_button: Id,
     pub close_icon: Id,
     rim: Animated,
     pub close_rim: Id,
     closing: Option<(WindowId, Instant)>,
+    thrown: Option<Thrown>,
     views: Vec<View>,
     /// Every workspace on every output, along the top of those that have
     /// more than one.
@@ -130,6 +134,20 @@ struct Press {
     velocity: Point<f64, Logical>,
     moved: Instant,
     line: Option<f64>,
+    stream: Option<WorkspaceId>,
+}
+
+#[derive(Debug)]
+struct Thrown {
+    workspace: WorkspaceId,
+    down: Animated,
+    asked: Animated,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    Keep,
+    End,
 }
 
 impl Press {
@@ -197,12 +215,17 @@ impl Overview {
     /// is at rest.
     pub fn pose(&self, id: WindowId, now: Instant, here: Pose) -> Option<Pose> {
         let carried = self.dragged() == Some(id);
-        let pose = self.flight_pose(id, now, here).or_else(|| {
-            let place = self.places.iter().find(|place| place.id == id)?;
-            Some(self.place_pose(place, now, here, carried))
-        })?;
+        let place = self.places.iter().find(|place| place.id == id);
+        let pose = self
+            .flight_pose(id, now, here)
+            .or_else(|| Some(self.place_pose(place?, now, here, carried)))?;
+        let (frame, left) = match place {
+            Some(place) => self.lowered(place.workspace, pose.frame, now),
+            None => (pose.frame, 1.0),
+        };
         let pose = Pose {
-            alpha: pose.alpha * self.cover(now) as f32,
+            frame,
+            alpha: pose.alpha * left * self.cover(now) as f32,
             ..pose
         };
         Some(match self.pressed {
@@ -212,6 +235,7 @@ impl Overview {
                 from,
                 dragged: Some(pointer),
                 line,
+                stream: None,
                 ..
             }) if dragged == id => {
                 let pose = if from.is_none() {
@@ -277,11 +301,150 @@ impl Overview {
     /// middle grows out of the output as the overview opens, or only fades
     /// in, and the ones at its sides slide in.
     pub fn cards(&self, output: &Output, now: Instant) -> Vec<CardShown> {
+        let mut cards = self.resting_cards(output, now);
+        for card in &mut cards {
+            let (frame, left) = self.lowered(card.workspace, card.frame, now);
+            card.frame = frame;
+            card.alpha *= left;
+        }
+        cards
+    }
+
+    fn resting_cards(&self, output: &Output, now: Instant) -> Vec<CardShown> {
         self.views
             .iter()
             .find(|view| view.output == *output)
             .map(|view| view.cards(self.progress(now), self.reduced, now))
             .unwrap_or_default()
+    }
+
+    fn resting_card(&self, workspace: WorkspaceId, now: Instant) -> Option<CardShown> {
+        self.views
+            .iter()
+            .flat_map(|view| view.cards(self.progress(now), self.reduced, now))
+            .find(|card| card.workspace == workspace)
+    }
+
+    fn lowered(
+        &self,
+        workspace: WorkspaceId,
+        frame: Rectangle<f64, Logical>,
+        now: Instant,
+    ) -> (Rectangle<f64, Logical>, f32) {
+        let down = self.card_down(workspace, now);
+        let asked = self
+            .thrown
+            .as_ref()
+            .filter(|thrown| thrown.workspace == workspace)
+            .map_or(0.0, |thrown| thrown.asked.value(now).clamp(0.0, 1.0));
+        let mut moved = frame;
+        moved.loc.y += down;
+        let left = (1.0 - down / frame.size.h.max(1.0)).clamp(0.0, 1.0) * (1.0 - asked);
+        (moved, left as f32)
+    }
+
+    fn card_down(&self, workspace: WorkspaceId, now: Instant) -> f64 {
+        if let Some(Press {
+            at,
+            dragged: Some(pointer),
+            stream: Some(taken),
+            ..
+        }) = self.pressed
+            && taken == workspace
+        {
+            return (pointer.y - at.y).max(0.0);
+        }
+        self.thrown
+            .as_ref()
+            .filter(|thrown| thrown.workspace == workspace)
+            .map_or(0.0, |thrown| thrown.down.value(now).max(0.0))
+    }
+
+    /// The stream whose card is away, its place asking whether to end it,
+    /// where that place is on `output`, and how far the question shows.
+    pub fn asking(
+        &self,
+        output: &Output,
+        now: Instant,
+    ) -> Option<(WorkspaceId, Rectangle<f64, Logical>, f32)> {
+        let thrown = self.thrown.as_ref()?;
+        let shown = thrown.asked.value(now).clamp(0.0, 1.0);
+        let card = self
+            .resting_cards(output, now)
+            .into_iter()
+            .find(|card| card.workspace == thrown.workspace)?;
+        (shown > 0.0).then_some((thrown.workspace, card.frame, shown as f32))
+    }
+
+    fn answer_at(
+        &self,
+        streams: &Streams,
+        point: Point<f64, Logical>,
+        now: Instant,
+    ) -> Option<(WorkspaceId, Option<Answer>)> {
+        let thrown = self
+            .thrown
+            .as_ref()
+            .filter(|thrown| thrown.asked.target() > 0.0)?;
+        let card = self.resting_card(thrown.workspace, now)?;
+        if !card.frame.contains(point) {
+            return None;
+        }
+        let places = streams
+            .of_workspace(thrown.workspace)?
+            .question
+            .as_ref()?
+            .places(card.frame);
+        let answer = if places.keep.contains(point) {
+            Some(Answer::Keep)
+        } else if places.end.contains(point) {
+            Some(Answer::End)
+        } else {
+            None
+        };
+        Some((thrown.workspace, answer))
+    }
+
+    fn throw(
+        &mut self,
+        workspace: WorkspaceId,
+        (down, velocity): (f64, f64),
+        away: Option<f64>,
+        speed: f64,
+        now: Instant,
+    ) {
+        let spring = Spring::SMOOTH.at_speed(speed);
+        let asked = Animated::at(0.0);
+        self.thrown = Some(Thrown {
+            workspace,
+            down: Animated::let_go(down, velocity, away.unwrap_or(0.0), spring, now),
+            asked: if away.is_some() {
+                asked.toward(1.0, spring, now)
+            } else {
+                asked
+            },
+        });
+    }
+
+    fn answered(&mut self, answer: Answer, speed: f64, now: Instant) {
+        let Some(thrown) = self.thrown.as_mut() else {
+            return;
+        };
+        let spring = Spring::SMOOTH.at_speed(speed);
+        thrown.asked = thrown.asked.toward(0.0, spring, now);
+        if answer == Answer::Keep {
+            thrown.down = thrown.down.toward(0.0, spring, now);
+        }
+    }
+
+    /// How round the cards are at `now`: square on the desktop, and as round
+    /// as they get once open, or at once with reduced motion.
+    pub fn card_radius(&self, now: Instant) -> f64 {
+        if self.reduced {
+            CARD_RADIUS
+        } else {
+            CARD_RADIUS * self.progress(now)
+        }
     }
 
     /// How round a picture in the strip is: as round as the card it stands
@@ -383,6 +546,11 @@ impl Overview {
             .filter(|_| self.active && self.dragged().is_none())
     }
 
+    pub fn stream_closer(&self) -> Option<WorkspaceId> {
+        self.stream_closer
+            .filter(|_| self.active && self.dragged().is_none())
+    }
+
     fn on_close_button(
         &self,
         id: WindowId,
@@ -423,6 +591,10 @@ impl Overview {
             || self.flights.iter().any(|flight| !flight.motion.done(now))
             || !self.rim.done(now)
             || self.closing.is_some()
+            || self
+                .thrown
+                .as_ref()
+                .is_some_and(|thrown| !thrown.down.done(now) || !thrown.asked.done(now))
     }
 
     /// Whether it has closed and every window is back.
@@ -467,6 +639,18 @@ impl Overview {
         self.dragged()?;
         self.workspace_at(pointer)
             .or_else(|| self.peek_at(pointer, now))
+    }
+
+    fn stream_close_at(
+        &self,
+        streams: &Streams,
+        point: Point<f64, Logical>,
+    ) -> Option<WorkspaceId> {
+        self.strip
+            .iter()
+            .filter(|thumbnail| streams.of_workspace(thumbnail.workspace).is_some())
+            .find(|thumbnail| stream_close_button(thumbnail.frame).contains(point))
+            .map(|thumbnail| thumbnail.workspace)
     }
 
     fn workspace_at(&self, point: Point<f64, Logical>) -> Option<WorkspaceId> {
@@ -588,11 +772,13 @@ impl State {
             dim: Id::new(),
             highlight: Id::new(),
             closer: None,
+            stream_closer: None,
             close_button: Id::new(),
             close_icon: Id::new(),
             rim: Animated::at(0.0),
             close_rim: Id::new(),
             closing: None,
+            thrown: None,
             views: Vec::new(),
             strip: Vec::new(),
             flights: Vec::new(),
@@ -609,6 +795,7 @@ impl State {
         self.lay_out_overview();
         self.select(self.focused());
         self.repoint(InputTime::now());
+        self.shortcuts_follow_focus(self.keyboard_focus().as_ref());
         self.shell_actions
             .activate_with("overview", Some(true.to_variant()));
     }
@@ -632,11 +819,13 @@ impl State {
         overview.active = false;
         overview.selected = None;
         overview.pressed = None;
+        overview.stream_closer = None;
         overview.title = None;
         overview.flights.clear();
         overview.waiting = None;
         overview.riding = None;
         overview.closing = None;
+        overview.thrown = None;
         overview.rim = Animated::at(0.0);
         let searching = overview.search.active;
         overview.search.withdraw(now, speed);
@@ -647,6 +836,7 @@ impl State {
             self.focus(Some(chosen));
         }
         self.repoint(InputTime::now());
+        self.shortcuts_follow_focus(self.keyboard_focus().as_ref());
         self.shell_actions
             .activate_with("overview", Some(false.to_variant()));
         if searching {
@@ -857,6 +1047,7 @@ impl State {
     }
 
     pub(crate) fn overview_hover(&mut self, point: Point<f64, Logical>) {
+        self.stream_closer_follows(point);
         let line = self.close_line(point);
         let speed = self.overview_speed();
         let Some(overview) = self.shell.overview.as_mut() else {
@@ -892,6 +1083,7 @@ impl State {
                 }
                 press.dragged = Some(point);
                 press.line = line;
+                let streamed = press.stream.is_some();
                 let now = Instant::now();
                 let elapsed = now.saturating_duration_since(press.moved).as_secs_f64();
                 if elapsed > 0.0 {
@@ -901,6 +1093,11 @@ impl State {
                 }
                 let past = line.is_some_and(|line| point.y >= line);
                 overview.mark_closing(past, speed, now);
+                // A stream's card goes down with the press, and nowhere else.
+                if streamed {
+                    self.queue_frame();
+                    return;
+                }
                 let by = point - last;
                 // Taken out of a picture, the window shown is the picture
                 // carried, even when it has a place of its own too.
@@ -933,11 +1130,34 @@ impl State {
                 .find(|window| window.id == id)
                 .is_some_and(|window| overview.on_close_button(id, window.pose(now), now, point))
         });
-        overview.closer = kept.or(hovered);
+        // A stream is ended from its picture in the strip, not over it.
+        let streams = &self.shell.streams;
+        overview.closer = kept
+            .or(hovered)
+            .filter(|&id| streams.of_window(&self.shell.windows, id).is_none());
         if std::mem::replace(&mut overview.under_pointer, hovered) != hovered
             && let Some(hovered) = hovered
         {
             self.select(Some(hovered));
+        }
+    }
+
+    fn stream_closer_follows(&mut self, point: Point<f64, Logical>) {
+        let streams = &self.shell.streams;
+        let Some(overview) = self.shell.overview.as_mut() else {
+            return;
+        };
+        let over = overview
+            .strip
+            .iter()
+            .filter(|thumbnail| streams.of_workspace(thumbnail.workspace).is_some())
+            .find(|thumbnail| {
+                thumbnail.frame.contains(point)
+                    || stream_close_button(thumbnail.frame).contains(point)
+            })
+            .map(|thumbnail| thumbnail.workspace);
+        if std::mem::replace(&mut overview.stream_closer, over) != over {
+            self.queue_frame();
         }
     }
 
@@ -983,25 +1203,35 @@ impl State {
                 .is_some_and(|window| overview.on_close_button(id, window.pose(now), now, point))
         };
         if pressed {
+            let streams = &self.shell.streams;
             let closing = overview
                 .closer()
                 .filter(|&id| on_close_button(overview, id));
-            let pictured = overview.pictured_at(&self.shell.windows, &self.shell.workspaces, point);
+            let ending = overview.stream_close_at(streams, point).is_some()
+                || overview.answer_at(streams, point, now).is_some();
+            let pictured = overview
+                .pictured_at(&self.shell.windows, &self.shell.workspaces, point)
+                .filter(|_| !ending);
+            let window = if closing.is_some() || ending {
+                None
+            } else {
+                overview
+                    .place_at(&self.shell.windows, point, now)
+                    .or(pictured.map(|(id, _, _)| id))
+            };
+            let stream = window
+                .filter(|_| pictured.is_none())
+                .and_then(|id| streams.of_window(&self.shell.windows, id)?.workspace);
             overview.pressed = Some(Press {
                 at: point,
-                window: if closing.is_some() {
-                    None
-                } else {
-                    overview
-                        .place_at(&self.shell.windows, point, now)
-                        .or(pictured.map(|(id, _, _)| id))
-                },
+                window,
                 from: pictured.map(|(_, workspace, at)| (workspace, at)),
                 dragged: None,
                 closing,
                 velocity: Point::default(),
                 moved: now,
                 line,
+                stream,
             });
             return;
         }
@@ -1027,6 +1257,12 @@ impl State {
             }
             return;
         }
+        if self.stream_let_go(press, point, carried) {
+            return;
+        }
+        let Some(overview) = self.shell.overview.as_mut() else {
+            return;
+        };
         if let (Some(id), Some(_)) = (press.window, press.dragged)
             && press.closes(point, now)
         {
@@ -1048,6 +1284,84 @@ impl State {
                 self.close_overview(chosen);
             }
         }
+    }
+
+    fn stream_let_go(
+        &mut self,
+        press: Press,
+        point: Point<f64, Logical>,
+        carried: Option<Pose>,
+    ) -> bool {
+        let now = Instant::now();
+        let speed = self.overview_speed();
+        let streams = &self.shell.streams;
+        let Some(overview) = self.shell.overview.as_mut() else {
+            return false;
+        };
+        if let Some(ending) = overview.stream_close_at(streams, press.at) {
+            if overview.stream_close_at(streams, point) == Some(ending)
+                && let Some(stream) = streams.of_workspace(ending)
+            {
+                stream.ask_to_disconnect();
+            }
+            return true;
+        }
+        if let Some((asked, answer)) = overview.answer_at(streams, press.at, now) {
+            if let Some(answer) = answer.filter(|&answer| {
+                overview.answer_at(streams, point, now) == Some((asked, Some(answer)))
+            }) {
+                if answer == Answer::End
+                    && let Some(stream) = streams.of_workspace(asked)
+                {
+                    stream.end();
+                }
+                overview.answered(answer, speed, now);
+            }
+            return true;
+        }
+        if let (Some(workspace), Some(_)) = (press.stream, press.dragged) {
+            overview.mark_closing(false, speed, now);
+            let stream = streams.of_workspace(workspace);
+            let closes = press.closes(point, now);
+            let away = if closes && stream.is_some_and(|stream| stream.question.is_some()) {
+                overview
+                    .resting_card(workspace, now)
+                    .map(|card| card.frame.size.h)
+            } else {
+                if let Some(stream) = stream.filter(|_| closes) {
+                    stream.ask_to_disconnect();
+                }
+                None
+            };
+            let down = (point.y - press.at.y).max(0.0);
+            overview.throw(workspace, (down, press.velocity.y), away, speed, now);
+            return true;
+        }
+        let Some((id, stream)) = press
+            .window
+            .and_then(|id| Some((id, streams.of_window(&self.shell.windows, id)?)))
+        else {
+            return false;
+        };
+        overview.mark_closing(false, speed, now);
+        // Carried out of its picture in the strip.
+        if press.dragged.is_some() {
+            // Its client has the user confirm first, so it goes back to its
+            // place instead of waiting to close.
+            if press.closes(point, now) {
+                stream.ask_to_disconnect();
+            }
+            let own = stream.workspace;
+            self.drop_on_workspace(id, None, own, carried, true, false);
+            return true;
+        }
+        if let Some(window) = self.shell.windows.iter().find(|window| window.id == id)
+            && let Some(pose) = overview.pose(id, now, window.pose(now))
+        {
+            let width = f64::from(window.frame().size.w.max(1));
+            return stream.press_lost(pose.frame, pose.frame.size.w / width, point);
+        }
+        false
     }
 
     pub(crate) fn overview_workspace(&mut self, workspace: WorkspaceId) {
@@ -1436,7 +1750,8 @@ impl State {
 
     /// How far the cards keep above the foot of `output`, past what layer
     /// surfaces exclude: a margin, and more where the dock's plate reaches
-    /// higher, so that it stays outside the cards.
+    /// higher, so that it stays outside the cards and a stream's chip under
+    /// its card.
     fn card_bottom_room(&self, output: &Output) -> f64 {
         let margin = f64::from(layout::MARGIN);
         let there = crate::layers::map_of(output)
@@ -1445,9 +1760,16 @@ impl State {
         if self.shell.dock_reach <= 0 || !there || self.shell.overview_hides("dock") {
             return margin;
         }
+        let streamed = (self.shell.workspaces.row(&output.name()))
+            .is_some_and(|row| row.ordinary() < row.ids().len());
+        let gap = if streamed {
+            layout::CARD_GAP.max(CHIP_ROOM)
+        } else {
+            layout::CARD_GAP
+        };
         let (area, usable) = (output_area(output), usable_area(output));
         let excluded = (area.loc.y + area.size.h) - (usable.loc.y + usable.size.h);
-        margin.max(f64::from(self.shell.dock_reach - excluded) + layout::CARD_GAP)
+        margin.max(f64::from(self.shell.dock_reach - excluded) + gap)
     }
 
     pub(crate) fn dock_reach_request(&mut self, reach: i32) -> crate::control::Response {
@@ -1458,6 +1780,20 @@ impl State {
             }
         }
         crate::control::Response::Done
+    }
+
+    fn lay_out_card(
+        &self,
+        workspace: WorkspaceId,
+        windows: Vec<(WindowId, Rectangle<i32, Logical>)>,
+        frame: Rectangle<f64, Logical>,
+    ) -> (Vec<Spread>, Vec<Spread>) {
+        if self.shell.streams.of_workspace(workspace).is_none() {
+            return self.spread_over(windows, inside(frame));
+        }
+        let card = frame.to_i32_round();
+        let placed = windows.into_iter().map(|(id, _)| (id, card, 0)).collect();
+        (placed, Vec::new())
     }
 
     fn spread_over(
@@ -1511,7 +1847,7 @@ impl State {
                     .map(|window| (window.id, window.frame()))
                     .collect();
                 let first = laid.len();
-                let (placed, over_parents) = self.spread_over(windows, inside(frame));
+                let (placed, over_parents) = self.lay_out_card(workspace, windows, frame);
                 let group = first..first + placed.len();
                 laid.extend(
                     placed

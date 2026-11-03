@@ -588,9 +588,18 @@ impl Streaming {
     }
 }
 
-fn taken_back_by_super_insert(streaming: &Streaming) {
+fn super_insert(streaming: &Streaming) {
     streaming.hands().chord(&["Super_L", "Insert"]);
     streaming.hands().settle();
+}
+
+#[test]
+fn the_stream_is_a_workspace_of_its_own_after_the_last() {
+    let Some(streaming) = streaming() else {
+        return;
+    };
+    let hands = streaming.hands();
+    assert_eq!((hands.workspaces(), hands.shown_workspace()), (2, 2));
 }
 
 #[test]
@@ -700,13 +709,15 @@ fn a_gesture_on_the_client_is_a_gesture_on_the_pc() {
 }
 
 #[test]
-fn super_insert_takes_input_back_and_gives_it_again() {
+fn super_insert_opens_the_overview_here_and_closes_it_onto_the_stream() {
     let Some(streaming) = streaming() else {
         return;
     };
-    taken_back_by_super_insert(&streaming);
+    super_insert(&streaming);
+    assert!(streaming.hands().overview_shown());
     streaming.key_stays_here("b", KEY_B);
-    taken_back_by_super_insert(&streaming);
+    super_insert(&streaming);
+    assert!(!streaming.hands().overview_shown());
     streaming.hands().tap("c");
     streaming.window.wait_key(KEY_C);
     assert!(
@@ -734,7 +745,7 @@ fn taking_input_back_lets_go_of_what_is_held_on_the_pc() {
     };
     streaming.hands().key("a", KeyAction::Press);
     streaming.window.wait_key(KEY_A);
-    taken_back_by_super_insert(&streaming);
+    super_insert(&streaming);
     streaming.wait_for_input("the key let go of", |input| {
         matches!(
             input,
@@ -748,24 +759,32 @@ fn taking_input_back_lets_go_of_what_is_held_on_the_pc() {
 }
 
 #[test]
-fn five_fingers_held_take_input_back() {
+fn five_fingers_up_open_the_overview_here() {
     let Some(streaming) = streaming() else {
         return;
     };
     let hands = streaming.hands();
+    let x = |finger: u32| f64::from(200 + finger * 100);
     for finger in 0..5 {
+        let x = x(finger);
         hands.touch(TouchAction::Down {
             finger,
-            x: f64::from(200 + finger * 100),
+            x,
             y: 300.0,
         });
     }
-    hands.settle();
-    thread::sleep(Duration::from_millis(1300));
+    for step in 1..=10 {
+        for finger in 0..5 {
+            let (x, y) = (x(finger), 300.0 - 25.0 * f64::from(step));
+            hands.touch(TouchAction::Move { finger, x, y });
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
     for finger in 0..5 {
         hands.touch(TouchAction::Up { finger });
     }
     hands.settle();
+    assert!(hands.overview_shown());
     streaming.key_stays_here("b", KEY_B);
 }
 
@@ -1064,7 +1083,7 @@ fn the_pc_and_the_client_play_at_the_clients_volume() {
     let _serving = serve(&pc, port, &[]);
     thread::sleep(Duration::from_millis(200));
     let mut connecting = connect_with_input(&client, port);
-    writeln!(connecting.0.stdin.as_mut().unwrap(), "{RIGHT}").unwrap();
+    writeln!(connecting.0.stdin.as_mut().unwrap(), "password {RIGHT}").unwrap();
     wait_for_colour(&pc, &client, [0, 0, 255]);
     pc.wait_for_default_sink("meridian-stream");
     wait_for_sink_volume(&pc, 0.4);
@@ -1151,7 +1170,7 @@ fn the_pcs_brightness_controls_light_the_clients_screen() {
     let daemon = levels_daemon(&client, 0.4, 0.5);
     let _serving = serve(&pc, port, &[]);
     let mut connecting = connect_with_input(&client, port);
-    writeln!(connecting.0.stdin.as_mut().unwrap(), "{RIGHT}").unwrap();
+    writeln!(connecting.0.stdin.as_mut().unwrap(), "password {RIGHT}").unwrap();
     wait_for_colour(&pc, &client, [0, 0, 255]);
     assert_eq!(wait_for_stream_display(&pc, 0.5), "HEADLESS-1");
 
@@ -1387,15 +1406,196 @@ fn the_stream_ending_leaves_the_session_and_the_next_picks_it_up() {
 fn connect_with_input(client: &Machine, port: u16) -> Killed {
     let address = format!("127.0.0.1:{port}");
     let said = fs::File::create(client.data.join("said")).unwrap();
+    let status = fs::File::create(client.data.join("status")).unwrap();
     Killed(
         client
             .stream(&["connect", &address, "--status"])
             .stdin(Stdio::piped())
-            .stdout(Stdio::null())
+            .stdout(status)
             .stderr(said)
             .spawn()
             .expect("the client connects"),
     )
+}
+
+fn wait_for_lines(path: &Path, wanted: &str, times: usize) {
+    let started = Instant::now();
+    let count = || {
+        fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| *line == wanted)
+            .count()
+    };
+    while count() < times {
+        assert!(
+            started.elapsed() < Duration::from_secs(15),
+            "{} never said {wanted} {times} times: {}",
+            path.display(),
+            fs::read_to_string(path).unwrap_or_default(),
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn wait_for_colour_at(client: &Machine, at: (i32, i32), wanted: [u8; 3]) {
+    let started = Instant::now();
+    loop {
+        let got = client.session.compositor().screenshot().pixel(at.0, at.1);
+        if got
+            .iter()
+            .zip(wanted)
+            .all(|(got, want)| got.abs_diff(want) <= 16)
+        {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the client's {at:?} stayed {got:?}, not {wanted:?}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_stream_lost_waits_darkened_and_connects_again_in_its_window() {
+    let Some((pc, client, port, window)) =
+        can_check_passwords().then(|| paired_with_window(0xff_0000))
+    else {
+        return;
+    };
+    let serving = serve(&pc, port, &[]);
+    let mut connecting = connect_with_input(&client, port);
+    let mut input = connecting.0.stdin.take().unwrap();
+    writeln!(input, "password {RIGHT}").unwrap();
+    wait_for_colour(&pc, &client, [255, 0, 0]);
+    let windows = client.session.compositor().windows();
+    let corner = client.session.compositor().screenshot().pixel(10, 10);
+    drop(serving);
+    let status = client.data.join("status");
+    wait_for_lines(&status, "lost", 1);
+    // Darkened by the shade of a stream lost, 58% black.
+    let darkened = corner.map(|channel| (f64::from(channel) * 0.42).round() as u8);
+    wait_for_colour_at(&client, (10, 10), darkened);
+
+    let _serving = serve(&pc, port, &[]);
+    thread::sleep(Duration::from_millis(200));
+    window.paint(0x0000ff);
+    writeln!(input, "connect").unwrap();
+    wait_for_lines(&status, "password", 2);
+    writeln!(input, "password {RIGHT}").unwrap();
+    wait_for_colour(&pc, &client, [0, 0, 255]);
+    wait_for_colour_at(&client, (10, 10), corner);
+    let again = client.session.compositor().windows();
+    assert_eq!(
+        again.iter().map(|window| window.id).collect::<Vec<_>>(),
+        windows.iter().map(|window| window.id).collect::<Vec<_>>(),
+    );
+}
+
+#[test]
+fn a_stream_lost_ends_by_its_close_button() {
+    let Some((pc, client, port, _window)) =
+        can_check_passwords().then(|| paired_with_window(0xff_0000))
+    else {
+        return;
+    };
+    let serving = serve(&pc, port, &[]);
+    let mut connecting = connect_with_input(&client, port);
+    let mut input = connecting.0.stdin.take().unwrap();
+    writeln!(input, "password {RIGHT}").unwrap();
+    wait_for_colour(&pc, &client, [255, 0, 0]);
+    let shot = client.session.compositor().screenshot();
+    let middle = (
+        i32::try_from(shot.width / 2).unwrap(),
+        i32::try_from(shot.height / 2).unwrap(),
+    );
+    let darken = |colour: [u8; 3]| colour.map(|channel| (f64::from(channel) * 0.42).round() as u8);
+    let (corner, window) = (shot.pixel(10, 10), shot.pixel(middle.0, middle.1));
+    drop(serving);
+    wait_for_lines(&client.data.join("status"), "lost", 1);
+    wait_for_colour_at(&client, (10, 10), darken(corner));
+    let [close, _connect] = buttons_over(&client, darken(window));
+    client.session.compositor().click(close.0, close.1);
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = connecting.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the stream went on after Close"
+        );
+        thread::sleep(Duration::from_millis(50));
+    };
+    assert!(status.success(), "{status:?}");
+    let said = fs::read_to_string(client.data.join("status")).unwrap();
+    assert!(!said.contains("disconnect-asked"), "{said}");
+}
+
+fn buttons_over(client: &Machine, darkened: [u8; 3]) -> [(i32, i32); 2] {
+    let shot = client.session.compositor().screenshot();
+    let near = |got: [u8; 3]| {
+        got.iter()
+            .zip(darkened)
+            .all(|(got, want)| got.abs_diff(want) <= 16)
+    };
+    let (width, height) = (
+        i32::try_from(shot.width).unwrap(),
+        i32::try_from(shot.height).unwrap(),
+    );
+    let rows: Vec<(i32, Vec<i32>)> = (height / 2..height)
+        .map(|y| {
+            let mut middles = Vec::new();
+            let mut from = None;
+            for x in 0..width {
+                match (near(shot.pixel(x, y)), from) {
+                    (false, None) => from = Some(x),
+                    (true, Some(start)) => {
+                        if start > 0 && x - start > 40 {
+                            middles.push(i32::midpoint(start, x));
+                        }
+                        from = None;
+                    }
+                    _ => {}
+                }
+            }
+            (y, middles)
+        })
+        .filter(|(_, middles)| middles.len() == 2)
+        .collect();
+    let Some((y, middles)) = rows.get(rows.len() / 2) else {
+        panic!("no two buttons over the lost picture");
+    };
+    [(middles[0], *y), (middles[1], *y)]
+}
+
+#[test]
+fn closing_the_stream_asks_first_and_bye_ends_it() {
+    let Some((pc, client, port, window)) =
+        can_check_passwords().then(|| paired_with_window(0xff_0000))
+    else {
+        return;
+    };
+    let _serving = serve(&pc, port, &[]);
+    let mut connecting = connect_with_input(&client, port);
+    let mut input = connecting.0.stdin.take().unwrap();
+    writeln!(input, "password {RIGHT}").unwrap();
+    wait_for_colour(&pc, &client, [255, 0, 0]);
+    let compositor = client.session.compositor();
+    let stream = compositor.windows()[0].id;
+    compositor.close(stream);
+    wait_for_lines(&client.data.join("status"), "disconnect-asked", 1);
+    window.paint(0x0000ff);
+    wait_for_colour(&pc, &client, [0, 0, 255]);
+    writeln!(input, "bye").unwrap();
+    let status = connecting.0.wait().unwrap();
+    assert!(status.success(), "{status:?}");
+    wait_for_line_in(
+        &pc.data.join("said"),
+        "the client left",
+        Duration::from_secs(2),
+    );
 }
 
 fn wait_for_line_in(path: &Path, wanted: &str, patience: Duration) {
@@ -1422,7 +1622,7 @@ fn a_password_taking_long_to_type_still_gets_through() {
     let mut connecting = connect_with_input(&client, port);
     thread::sleep(Duration::from_secs(7));
     let input = connecting.0.stdin.as_mut().unwrap();
-    writeln!(input, "{RIGHT}").unwrap();
+    writeln!(input, "password {RIGHT}").unwrap();
     window.paint(0x0000ff);
     wait_for_colour(&pc, &client, [0, 0, 255]);
 }
@@ -1437,7 +1637,7 @@ fn closing_its_input_ends_the_stream_at_once_on_both_ends() {
     let _serving = serve(&pc, port, &[]);
     let mut connecting = connect_with_input(&client, port);
     let input = connecting.0.stdin.as_mut().unwrap();
-    writeln!(input, "{RIGHT}").unwrap();
+    writeln!(input, "password {RIGHT}").unwrap();
     window.paint(0x0000ff);
     wait_for_colour(&pc, &client, [0, 0, 255]);
     drop(connecting.0.stdin.take());

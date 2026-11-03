@@ -65,44 +65,48 @@ use crate::{
     window::Extent,
 };
 
-mod protocol {
-    #![allow(
-        clippy::wildcard_imports,
-        clippy::single_component_path_imports,
-        reason = "wayland-scanner's code needs these in scope, where an expect is never fulfilled"
-    )]
-
-    use wayland_client;
-    use wayland_client::protocol::*;
-
-    pub mod __interfaces {
-        use wayland_client::backend as wayland_backend;
-        use wayland_client::protocol::__interfaces::*;
-        wayland_scanner::generate_interfaces!("../../protocols/meridian-whole-touch-v1.xml");
-    }
-    use self::__interfaces::*;
-
-    wayland_scanner::generate_client_code!("../../protocols/meridian-whole-touch-v1.xml");
-}
-
-use protocol::{
-    meridian_whole_touch_surface_v1::MeridianWholeTouchSurfaceV1,
-    meridian_whole_touch_v1::MeridianWholeTouchV1,
-};
-
 const KEY_LEFTMETA: u32 = 125;
 const KEY_RIGHTMETA: u32 = 126;
 
-/// How input gets to the PC, shared with the thread listening to it.
+/// How input gets to the PC, shared with the thread listening to it. It
+/// follows the connection as it is made again after one is lost.
 #[derive(Clone)]
 pub struct Link {
     pub socket: Arc<UdpSocket>,
-    pub pc: SocketAddr,
-    pub channel: Arc<Channel>,
+    way: Arc<Mutex<Way>>,
     pub sending: Arc<Mutex<Sending>>,
 }
 
+/// Where the PC is and the channel to it, for one connection.
+#[derive(Clone)]
+pub struct Way {
+    pub pc: SocketAddr,
+    pub channel: Arc<Channel>,
+}
+
 impl Link {
+    pub fn new(socket: Arc<UdpSocket>, way: Way) -> Self {
+        Self {
+            socket,
+            way: Arc::new(Mutex::new(way)),
+            sending: Arc::new(Mutex::new(Sending::default())),
+        }
+    }
+
+    /// The connection as it is now.
+    pub fn way(&self) -> Way {
+        self.way
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Goes over a connection made again, the input on it counted afresh.
+    pub fn renew(&self, way: Way) {
+        *self.way.lock().unwrap_or_else(PoisonError::into_inner) = way;
+        *self.sending.lock().unwrap_or_else(PoisonError::into_inner) = Sending::default();
+    }
+
     /// Says what the PC has not heard of yet, if anything.
     pub fn say_unheard(&self) {
         let plain = self
@@ -117,12 +121,13 @@ impl Link {
 
     /// Says something to the PC that it can do without.
     pub fn say(&self, plain: &[u8]) {
+        let way = self.way();
         let mut out = vec![wire::SEALED];
-        if let Err(error) = self.channel.seal(plain, &mut out) {
+        if let Err(error) = way.channel.seal(plain, &mut out) {
             tracing::warn!("cannot seal what the PC is told: {error}");
             return;
         }
-        if let Err(error) = self.socket.send_to(&out, self.pc) {
+        if let Err(error) = self.socket.send_to(&out, way.pc) {
             tracing::debug!("cannot say it to the PC: {error}");
         }
     }
@@ -481,10 +486,6 @@ pub fn start(
     let inhibitor = inhibiting
         .as_ref()
         .map(|manager| manager.inhibit_shortcuts(&surface, &seat, &handle, ()));
-    let whole_touch: Option<MeridianWholeTouchV1> = bound(&globals, &handle, 1);
-    let whole_surface = whole_touch
-        .as_ref()
-        .map(|manager| manager.take(&surface, &handle, ()));
     taken_shared.store(inhibitor.is_none(), Ordering::Relaxed);
     let cursor = compositor.create_surface(&handle, ());
     let cursor_view = viewporter.get_viewport(&cursor, &handle, ());
@@ -530,7 +531,7 @@ pub fn start(
         .name("hands".to_owned())
         .spawn(move || {
             // Kept for as long as the window has what they asked for.
-            let _kept = (inhibiting, inhibitor, whole_touch, whole_surface, seat);
+            let _kept = (inhibiting, inhibitor, seat);
             if run(&connection, queue, &mut hands, &from_pc, &wake).is_err() {
                 tracing::warn!("lost the compositor following the hands");
             }
@@ -837,5 +838,3 @@ delegate_noop!(Hands: ignore ZwpKeyboardShortcutsInhibitManagerV1);
 delegate_noop!(Hands: ignore ZwpPointerConstraintsV1);
 delegate_noop!(Hands: ignore ZwpLockedPointerV1);
 delegate_noop!(Hands: ignore ZwpRelativePointerManagerV1);
-delegate_noop!(Hands: ignore MeridianWholeTouchV1);
-delegate_noop!(Hands: ignore MeridianWholeTouchSurfaceV1);

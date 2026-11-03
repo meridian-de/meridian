@@ -40,6 +40,7 @@ pub mod screencopy;
 pub mod shm;
 pub mod shortcuts;
 pub mod solid;
+pub mod stream_workspace;
 pub mod subsurfaces;
 pub mod syncobj;
 pub mod toplevels;

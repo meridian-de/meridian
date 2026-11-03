@@ -89,8 +89,7 @@ impl State {
             return;
         }
         self.finger_places.insert(id, at);
-        self.follow_held_fingers();
-        if self.touch_is_whole() || !self.touch_gesture_down(id, at, time) {
+        if !self.touch_gesture_down(id, at, time) {
             self.deliver_down(id, at, time);
         }
     }
@@ -135,8 +134,7 @@ impl State {
         if let Some(place) = self.finger_places.get_mut(&id) {
             *place = at;
         }
-        self.follow_held_fingers();
-        if self.touch_is_whole() || !self.touch_gesture_moved(id, at, time) {
+        if !self.touch_gesture_moved(id, at, time) {
             self.deliver_moved(id, at, time);
         }
     }
@@ -189,8 +187,7 @@ impl State {
         self.backend
             .log_event("input", format_args!("touch up id={id}"));
         self.finger_places.remove(&id);
-        self.follow_held_fingers();
-        if self.touch_is_whole() || !self.touch_gesture_up(id, time) {
+        if !self.touch_gesture_up(id, time) {
             self.deliver_up(id, time);
         }
     }
@@ -354,6 +351,9 @@ impl State {
         }
         if self.overview_active() {
             return self.pointer_finger();
+        }
+        if self.press_lost_stream(at) {
+            return Finger::Nothing;
         }
         if self
             .resize_target_at(at, crate::pointer::FINGER_BORDER)

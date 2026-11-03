@@ -90,6 +90,16 @@ pub enum Heard {
     Focus(bool),
     /// Whether the client has the shortcuts to itself.
     ShortcutsInhibited(bool),
+    /// The stream workspace its window was given, to set things on.
+    StreamWorkspace(super::stream_workspace::MeridianStreamWorkspaceV1),
+    /// Whether its stream's workspace is the one shown.
+    StreamShown(bool),
+    /// The user asked to end its stream.
+    DisconnectAsked,
+    /// The user pressed the button on its lost stream.
+    ConnectAsked,
+    /// The user ended its stream, answering its question.
+    Ended,
     /// A window it opened, for asking things of the compositor about it
     /// over the client's own connection.
     Opened {

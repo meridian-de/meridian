@@ -198,7 +198,6 @@ pub struct State {
         Vec<crate::protocols::frames::meridian_output_frames_v1::MeridianOutputFramesV1>,
     pub stream_session: Option<crate::stream_session::StreamSession>,
     pub pointer_held_told: bool,
-    pub whole_touch: crate::seat::whole_touch::WholeTouch,
     pub tablets: Tablets,
     pub selections: crate::selection::Selections,
     pub activation: crate::activation::Tokens,
@@ -247,6 +246,8 @@ pub struct Shell {
     /// The display a stream shows the session on, the only one that shows it
     /// while there is one.
     pub stream_display: Option<Output>,
+    /// Other machines' displays streamed here, each on a workspace of its own.
+    pub streams: crate::stream_workspaces::Streams,
     /// Where the pointer is, in the layout.
     pub pointer: Point<f64, Logical>,
     /// What a client drags, drawn at the pointer, or at the finger carrying
@@ -656,7 +657,7 @@ impl State {
         crate::seat::warp::create_global(&dh);
         text_input::create_globals(&dh);
         crate::seat::shortcuts_inhibit::create_global(&dh);
-        crate::seat::whole_touch::create_global(&dh);
+        crate::stream_workspaces::create_global(&dh);
         crate::toplevel_tag::create_global(&dh);
         crate::seat::gestures::create_global(&dh);
         crate::pacing::fifo::create_global(&dh);
@@ -708,7 +709,6 @@ impl State {
             frame_takers: Vec::new(),
             stream_session: None,
             pointer_held_told: false,
-            whole_touch: crate::seat::whole_touch::WholeTouch::default(),
             tablets: Tablets::default(),
             closing_press: None,
             seat,

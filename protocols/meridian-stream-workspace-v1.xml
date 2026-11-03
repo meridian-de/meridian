@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="meridian_stream_workspace_v1">
+  <copyright>
+    Copyright (c) 2026 sachesi
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+  </copyright>
+
+  <interface name="meridian_stream_workspaces_v1" version="1">
+    <description summary="another machine's display as a workspace of its own">
+      For what shows another machine's display. A window given a stream
+      workspace before its first commit opens on a workspace of its own,
+      after the last of the display it opens on, and it is shown. While that
+      workspace is shown and the overview is not open, the window has the
+      keyboard and every finger, and the compositor's gestures and edges stay
+      out of the way, but for those of five fingers, which do what three
+      fingers do elsewhere. Those, the shortcut that takes the shortcuts
+      back, and Super and Control with the wheel are the ways out; the
+      overview has the input until the stream's workspace is picked again.
+    </description>
+
+    <enum name="error">
+      <entry name="mapped" value="0" summary="the window was already committed"/>
+      <entry name="given" value="1" summary="the window has a stream workspace already"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager">
+        Stream workspaces got from it are left as they are.
+      </description>
+    </request>
+
+    <request name="get_stream_workspace">
+      <arg name="id" type="new_id" interface="meridian_stream_workspace_v1"/>
+      <arg name="toplevel" type="object" interface="xdg_toplevel"/>
+      <arg name="name" type="string" summary="the other machine's name, to show"/>
+    </request>
+  </interface>
+
+  <interface name="meridian_stream_workspace_v1" version="1">
+    <description summary="the workspace of a window showing another machine">
+      The workspace goes when its window is unmapped or this is destroyed.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="the window becomes a window again"/>
+    </request>
+
+    <request name="set_signal">
+      <description summary="how well the stream arrives">
+        From 0, barely, to 3, well; told beside the name.
+      </description>
+      <arg name="bars" type="uint"/>
+    </request>
+
+    <request name="set_lost">
+      <description summary="the other machine cannot be reached">
+        The window's picture is darkened, with text over it and two buttons
+        side by side under the text: one closing the stream, which sends end,
+        and one connecting again, which sends connect.
+      </description>
+      <arg name="text" type="string"/>
+      <arg name="close" type="string"/>
+      <arg name="connect" type="string"/>
+    </request>
+
+    <request name="set_connected">
+      <description summary="the other machine is reached again"/>
+    </request>
+    <request name="set_end_question">
+      <description summary="what is asked once the workspace is thrown away">
+        The question asked in the place of the workspace's picture once it is
+        thrown away in the overview, with a button keeping the stream, which
+        brings the picture back, and one ending it, which sends end. Until it
+        is set, a picture thrown away goes back to its place and disconnect
+        is sent.
+      </description>
+      <arg name="text" type="string"/>
+      <arg name="keep" type="string"/>
+      <arg name="end" type="string"/>
+    </request>
+
+    <request name="show">
+      <description summary="show the workspace">
+        On its display, the overview closing, as when it is picked there.
+      </description>
+    </request>
+
+    <event name="shown">
+      <description summary="whether the workspace is the one its display shows">
+        Told once its window is mapped, and whenever it changes.
+        One not shown needs pictures for the overview's preview only.
+      </description>
+      <arg name="shown" type="uint"/>
+    </event>
+
+    <event name="disconnect">
+      <description summary="the user asked to end the stream">
+        From the overview, by the button on its picture in the strip, or by
+        throwing its picture away while no question is set. Nothing else
+        happens until the client acts on it.
+      </description>
+    </event>
+    <event name="end">
+      <description summary="the user ended the stream">
+        By the button ending it under the question set with
+        set_end_question, or by the one closing it once lost. The workspace
+        stays until its window is unmapped or this is destroyed.
+      </description>
+    </event>
+
+    <event name="connect">
+      <description summary="the user pressed the button connecting again"/>
+    </event>
+  </interface>
+</protocol>

@@ -61,7 +61,7 @@ const PRIVILEGED: &[&str] = &[
     "meridian_window_boxes_v1",
     "meridian_window_icons_v1",
     "meridian_frames_v1",
-    "meridian_whole_touch_v1",
+    "meridian_stream_workspaces_v1",
     "meridian_canvas_manager_v1",
     "meridian_hdr_manager_v1",
     "zxdg_importer_v2",

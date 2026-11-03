@@ -25,6 +25,7 @@ use crate::{
     seat::events::InputTime,
     shell::output_area,
     state::State,
+    stream_workspaces::STREAM_FINGERS,
 };
 
 const BAND: f64 = 20.0;
@@ -165,12 +166,16 @@ impl State {
             Some(TouchGesture::Resting { .. }) => self.release_resting(),
             None => {}
         }
-        if self.finger_places.len() >= 3 && !self.locked() && !self.desktop_out_of_reach() {
+        // Over a stream with every finger, five take the gestures of three
+        // back from the other machine.
+        let whole = self.touch_is_whole();
+        let fingers = if whole { STREAM_FINGERS } else { 3 };
+        if self.finger_places.len() >= fingers && !self.locked() && !self.desktop_out_of_reach() {
             self.withdraw_touches();
             self.touch_gesture = Some(TouchGesture::fingers(&self.finger_places));
             return true;
         }
-        if self.finger_places.len() > 1 {
+        if whole || self.finger_places.len() > 1 {
             return false;
         }
         let edge = if self.bottom_swipes_at(at) {

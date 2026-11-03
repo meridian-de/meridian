@@ -63,11 +63,14 @@ impl Toplevels {
 
 impl State {
     pub(crate) fn publish_toplevels(&mut self) {
+        // A stream's window represents another machine's display, so docks
+        // and window pickers omit it from app lists.
         let toplevels: Vec<(WindowId, Toplevel)> = self
             .shell
             .windows
             .iter()
             .filter(|window| window.mapped && !window.swallowed)
+            .filter(|window| self.shell.streams.of_surface(window.wl_surface()).is_none())
             .map(|window| (window.id, self.toplevel(window)))
             .collect();
         self.toplevels.publish(&toplevels);

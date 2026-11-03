@@ -365,7 +365,7 @@ impl State {
             Action::HomeFolder => self.spawn_app("gio open \"$HOME\"", "home-folder"),
             // A lock daemon already running takes the request over.
             Action::LockScreen => self.spawn("meridian-lock"),
-            Action::RestoreShortcuts => self.restore_shortcuts(),
+            Action::RestoreShortcuts => self.leave_or_enter_stream(),
             Action::PerformanceOverlay => {
                 self.shell.performance.shown = !self.shell.performance.shown;
             }

@@ -94,6 +94,7 @@ use xkbcommon::xkb;
 pub use super::heard::Running;
 use super::{
     heard::{Gesturing, Heard, Penning, Pointing, Shell, Touching},
+    stream_workspace::{MeridianStreamWorkspacesV1, meridian_stream_workspace_v1},
     turns::Turns,
 };
 
@@ -230,6 +231,9 @@ pub struct Solid {
     pub icon_name: Option<String>,
     /// What it calls its window, over xdg-toplevel-tag.
     pub tag: Option<String>,
+    /// Shows another machine of this name, fullscreen on a stream
+    /// workspace.
+    pub stream: Option<String>,
     /// A 16 by 16 icon of this color, 0xRRGGBB.
     pub icon_color: Option<u32>,
     /// The icon's memory drawn over in white once Meridian has the icon,
@@ -408,6 +412,7 @@ impl Solid {
             content: None,
             icon_name: None,
             tag: None,
+            stream: None,
             icon_color: None,
             icon_memory_reused: false,
             tint: None,
@@ -688,6 +693,14 @@ impl Solid {
         self
     }
 
+    /// Shows the machine `name` on a stream workspace, with the keyboard
+    /// and pointer as the stream client takes them.
+    pub fn streaming(mut self, name: &str) -> Self {
+        self.stream = Some(name.to_owned());
+        self.pointer = true;
+        self.inhibiting_shortcuts()
+    }
+
     pub fn hearing_pointer(mut self) -> Self {
         self.input = true;
         self.pointer = true;
@@ -889,6 +902,7 @@ struct Client {
     idle_inhibitors: Option<zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1>,
     icons: Option<xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1>,
     tags: Option<xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1>,
+    streams: Option<MeridianStreamWorkspacesV1>,
     icon_memory: Option<File>,
     awaiting_frame: Vec<usize>,
     dmabufs: Option<(zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, GbmDevice<File>)>,
@@ -954,6 +968,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         idle_inhibitors: globals.bind(&handle, 1..=1, ()).ok(),
         icons: globals.bind(&handle, 1..=1, ()).ok(),
         tags: globals.bind(&handle, 1..=1, ()).ok(),
+        streams: globals.bind(&handle, 1..=1, ()).ok(),
         icon_memory: None,
         awaiting_frame: Vec::new(),
         dmabufs: None,
@@ -1103,6 +1118,19 @@ impl Client {
         }
     }
 
+    fn stream_on(&self, toplevel: &xdg_toplevel::XdgToplevel, handle: &QueueHandle<Self>) {
+        let Some(name) = &self.options.stream else {
+            return;
+        };
+        let streams = self
+            .streams
+            .as_ref()
+            .expect("meridian_stream_workspaces_v1");
+        toplevel.set_fullscreen(None);
+        let workspace = streams.get_stream_workspace(toplevel, name.clone(), handle, ());
+        self.hear(Heard::StreamWorkspace(workspace));
+    }
+
     fn open(&mut self, handle: &QueueHandle<Self>, parent: Option<&xdg_toplevel::XdgToplevel>) {
         let index = self.windows.len();
         let surface = self.window_surface(handle);
@@ -1127,6 +1155,9 @@ impl Client {
         }
         if self.options.maximized_at_start && !child {
             toplevel.set_maximized();
+        }
+        if !child {
+            self.stream_on(&toplevel, handle);
         }
         let modal = if child {
             self.options.child == Some(Child::Modal)
@@ -2677,6 +2708,24 @@ impl Dispatch<zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitor
     }
 }
 
+impl Dispatch<meridian_stream_workspace_v1::MeridianStreamWorkspaceV1, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &meridian_stream_workspace_v1::MeridianStreamWorkspaceV1,
+        event: meridian_stream_workspace_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        client.hear(match event {
+            meridian_stream_workspace_v1::Event::Shown { shown } => Heard::StreamShown(shown != 0),
+            meridian_stream_workspace_v1::Event::Disconnect => Heard::DisconnectAsked,
+            meridian_stream_workspace_v1::Event::Connect => Heard::ConnectAsked,
+            meridian_stream_workspace_v1::Event::End => Heard::Ended,
+        });
+    }
+}
+
 macro_rules! ignore_events {
     ($($interface:ty),* $(,)?) => {$(
         impl Dispatch<$interface, ()> for Client {
@@ -2908,6 +2957,7 @@ impl Dispatch<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1, ()> for Cl
 }
 
 ignore_events!(
+    MeridianStreamWorkspacesV1,
     zwp_tablet_manager_v2::ZwpTabletManagerV2,
     zwp_tablet_v2::ZwpTabletV2,
     zwp_tablet_pad_v2::ZwpTabletPadV2,

@@ -154,7 +154,7 @@ pub fn play(path: &Path, turn: Transform, rgb: bool, log: Option<&Path>) -> Resu
         .map(|picture| picture.len())
         .max()
         .unwrap_or(0);
-    let mut window = Window::open(turn, true, None)?;
+    let mut window = Window::open(turn, true, None, None)?;
     let mut decoder = decoder(
         &window,
         pictures.first().copied().unwrap_or(&[]),

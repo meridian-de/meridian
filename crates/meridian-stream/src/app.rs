@@ -591,7 +591,7 @@ fn give_password(program: &Program, password: &Secret) {
     let Some(input) = &program.input else {
         return;
     };
-    let line = Zeroizing::new(format!("{}\n", password.as_str()));
+    let line = Zeroizing::new(format!("password {}\n", password.as_str()));
     if let Err(error) = input.write_all(line.as_bytes(), gio::Cancellable::NONE) {
         tracing::warn!("the password did not reach the program: {error}");
     }

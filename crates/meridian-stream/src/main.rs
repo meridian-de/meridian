@@ -11,6 +11,7 @@ mod encode;
 mod frames;
 mod hands;
 mod levels;
+mod lines;
 mod net;
 mod pads;
 mod panel;
@@ -69,8 +70,8 @@ enum Command {
     Play(PlayArgs),
     /// Waits for a paired device with the right password and sends it a display.
     Serve(ServeArgs),
-    /// Connects to a paired PC and shows its display, fullscreen. The password
-    /// comes from standard input.
+    /// Connects to a paired PC and shows its display on a workspace of its
+    /// own. The password comes from standard input.
     Connect(ConnectArgs),
     /// Shows a code for a device to pair with this PC by.
     PairShow(PairShowArgs),

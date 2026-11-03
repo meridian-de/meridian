@@ -83,6 +83,7 @@ mod sounds;
 pub mod spawner;
 mod state;
 mod stream_session;
+mod stream_workspaces;
 mod swallowing;
 mod switcher;
 mod syncobj;

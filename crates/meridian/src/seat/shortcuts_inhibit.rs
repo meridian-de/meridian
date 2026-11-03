@@ -161,6 +161,7 @@ impl State {
     }
 
     pub(crate) fn shortcuts_follow_focus(&self, focused: Option<&WlSurface>) {
+        let focused = focused.filter(|_| !self.overview_active());
         for inhibitor in &self.shortcut_inhibitors {
             if Some(&inhibitor_of(inhibitor).surface) == focused {
                 activate(inhibitor);
