@@ -380,6 +380,23 @@ pub fn row_button(icon: &str, tooltip: &str, pressed: Message) -> View<Message> 
         .key(icon.to_owned())
 }
 
+/// A button with `text`, at the end of a row.
+pub fn text_button(text: String) -> View<Message> {
+    overlay([label(text)
+        .font(meridian_toolkit::HEADING_FONT)
+        .align(Align::Center, Align::Center)
+        .margin(Sides {
+            left: 10.0,
+            right: 10.0,
+            ..Sides::default()
+        })])
+    .least(0.0, ROW_BUTTON)
+    .radius(8.0)
+    .fill(Paint::Current(0.1))
+    .hovered_fill(Paint::Current(0.15))
+    .pressed_fill(Paint::Current(0.3))
+}
+
 /// Minutes after midnight that `key` holds, as an hour and a minute each
 /// in a spin button going round, shown as a clock shows them: 07:05.
 pub fn time(ui: &Ui, settings: &gio::Settings, key: &'static str) -> View<Message> {

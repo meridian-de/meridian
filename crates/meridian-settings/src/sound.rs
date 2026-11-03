@@ -26,7 +26,7 @@ use meridian_toolkit::{
 use crate::{
     rows::{
         Choice, Pill, SUFFIX_SPACING, choices, follow, group, installed_settings, pill, spin,
-        switch, write,
+        switch, text_button, write,
     },
     window::{Message as Shown, Page, Ui},
 };
@@ -977,22 +977,6 @@ fn mute_button(name: &str, muted: bool, pressed: Shown) -> View<Shown> {
     .tooltip(gettext("Mute"))
     .on_press(pressed)
     .key("mute")
-}
-
-fn text_button(text: String) -> View<Shown> {
-    overlay([label(text)
-        .font(meridian_toolkit::HEADING_FONT)
-        .align(Align::Center, Align::Center)
-        .margin(Sides {
-            left: 10.0,
-            right: 10.0,
-            ..Sides::default()
-        })])
-    .least(0.0, MUTE)
-    .radius(8.0)
-    .fill(Paint::Current(0.1))
-    .hovered_fill(Paint::Current(0.15))
-    .pressed_fill(Paint::Current(0.3))
 }
 
 fn find_app_icon(icon: &str, app_id: &str, name: &str) -> gio::Icon {

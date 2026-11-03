@@ -1,22 +1,23 @@
-//! Streaming this session to other devices: whether this computer waits for
-//! them, as `meridian-stream.service`, the devices paired with it, as
-//! `meridian-stream` keeps them in files named by their keys, and pairing one
-//! more with a code that the program shows.
+//! Streaming, both ways. This computer's session shown on other devices:
+//! whether it waits for them, as `meridian-stream.service`, the devices
+//! paired with it, and pairing one more with a code that the program shows.
+//! Other computers' sessions shown here: the PCs paired with, pairing with
+//! one more by its code, what each is shown at, and connecting to one,
+//! which the shell does.
 
-use std::{
-    ffi::OsStr,
-    path::{Path, PathBuf},
-};
+use std::{collections::HashMap, ffi::OsStr, rc::Rc};
 
 use gio::prelude::*;
-use meridian_i18n::gettext;
+use meridian_displays::client::Outputs;
+use meridian_i18n::{gettext, gettext_f};
+use meridian_paired::{List, Machine, Quality, Size};
 use meridian_toolkit::{
-    Align, Sender, TITLE_FONT, View, action_row, boxed_list, column, dialog, label,
-    preferences_group, preferences_page, style::Style,
+    Align, Sender, TITLE_FONT, View, action_row, boxed_list, column, combo_row, dialog, entry,
+    entry_row, form_dialog, icon, label, preferences_group, preferences_page, style::Style,
 };
 
 use crate::{
-    rows::{button_row, installed_settings, row_button, switch},
+    rows::{Pill, button_row, installed_settings, pill, row_button, switch, text_button},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -25,6 +26,15 @@ const SYSTEMD: &str = "org.freedesktop.systemd1";
 const SYSTEMD_PATH: &str = "/org/freedesktop/systemd1";
 const SYSTEMD_MANAGER: &str = "org.freedesktop.systemd1.Manager";
 const CODE_WIDTH: f32 = 360.0;
+const DIALOG_WIDTH: f32 = 420.0;
+const SHELL: &str = "org.meridian.Shell";
+const SHELL_PATH: &str = "/org/meridian/Shell";
+const USUAL_RATES: [u32; 7] = [120_000, 90_000, 75_000, 60_000, 50_000, 45_000, 30_000];
+const SIZE_MENU: &str = "streaming:size";
+const RATE_MENU: &str = "streaming:rate";
+const QUALITY_MENU: &str = "streaming:quality";
+const ADDRESS_FIELD: &str = "streaming:address";
+const CODE_FIELD: &str = "streaming:code";
 
 #[derive(Clone, Debug)]
 pub enum Message {
@@ -35,13 +45,21 @@ pub enum Message {
     Pair,
     Code(String),
     PairingOver(bool),
-    Forget(PathBuf),
+    /// A device that may connect here is forgotten, by its key.
+    Forget(String),
+    PairPc,
+    PcAddress(String),
+    PcCode(String),
+    PairPcNow,
+    PcPairingOver(bool),
+    /// A PC's options are shown, by its key.
+    Details(String),
+    Size(String, usize),
+    Rate(String, usize),
+    Quality(String, usize),
+    Connect(String),
+    ForgetPc(String),
     Close,
-}
-
-struct Device {
-    name: String,
-    file: PathBuf,
 }
 
 enum Pairing {
@@ -60,12 +78,36 @@ impl Drop for Running {
     }
 }
 
+#[derive(Default)]
+struct PcPairing {
+    address: String,
+    code: String,
+    trying: bool,
+    wrong: bool,
+}
+
+impl PcPairing {
+    fn ready(&self) -> bool {
+        !self.trying && !self.address.trim().is_empty() && !self.code.trim().is_empty()
+    }
+}
+
+struct Panel {
+    width: u32,
+    height: u32,
+    millihertz: u32,
+}
+
 struct Streaming {
     sender: Sender<Shown>,
     settings: Option<gio::Settings>,
     allowed: Option<bool>,
-    devices: Vec<Device>,
+    devices: Vec<Machine>,
     pairing: Option<Pairing>,
+    pcs: Vec<Machine>,
+    panel: Option<Panel>,
+    pc_pairing: Option<PcPairing>,
+    details: Option<String>,
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
@@ -77,37 +119,100 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         sender: sender.clone(),
         settings: installed_settings(sender, "org.meridian.stream"),
         allowed: None,
-        devices: devices(&devices_directory()),
+        devices: meridian_paired::machines(List::Devices),
         pairing: None,
+        pcs: meridian_paired::machines(List::Pcs),
+        panel: panel(),
+        pc_pairing: None,
+        details: None,
     })
 }
 
-fn devices_directory() -> PathBuf {
-    glib::user_data_dir().join("meridian-stream/devices")
+fn panel() -> Option<Panel> {
+    let outputs = Outputs::connect()
+        .inspect_err(|error| tracing::warn!("this display's size is not known: {error}"))
+        .ok()?;
+    let (heads, primary) = (outputs.heads(), outputs.primary());
+    let shown = || heads.iter().filter(|head| head.enabled);
+    let head = shown()
+        .find(|head| primary.as_ref() == Some(&head.name))
+        .or_else(|| shown().next())?;
+    let mode = head.current?;
+    let (width, height) = (
+        u32::try_from(mode.width).ok()?,
+        u32::try_from(mode.height).ok()?,
+    );
+    let (width, height) = if head.transform % 2 == 1 {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    let millihertz = u32::try_from(mode.refresh)
+        .ok()
+        .filter(|&rate| rate > 0)
+        .unwrap_or(60_000);
+    Some(Panel {
+        width,
+        height,
+        millihertz,
+    })
 }
 
-fn devices(directory: &Path) -> Vec<Device> {
-    let mut devices: Vec<Device> = std::fs::read_dir(directory)
-        .map(|listing| {
-            listing
-                .filter_map(Result::ok)
-                .filter_map(|entry| {
-                    let told = std::fs::read(entry.path()).ok()?;
-                    let name = String::from_utf8_lossy(&told)
-                        .lines()
-                        .next()
-                        .unwrap_or_default()
-                        .to_owned();
-                    Some(Device {
-                        name,
-                        file: entry.path(),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    devices.sort_by_cached_key(|device| device.name.to_lowercase());
-    devices
+fn rates(panel: u32) -> Vec<u32> {
+    let mut rates = vec![panel, panel / 2];
+    rates.extend(USUAL_RATES.into_iter().filter(|&rate| rate <= panel));
+    rates.sort_unstable_by(|left, right| right.cmp(left));
+    // Rates within a hertz of each other are one choice.
+    rates.dedup_by(|lower, higher| higher.abs_diff(*lower) < 1000);
+    rates
+}
+
+fn size_name(size: Size, panel: Option<&Panel>) -> String {
+    let name = match size {
+        Size::Automatic => return gettext("Automatic"),
+        Size::Native => gettext("Native"),
+        Size::ThreeQuarters => gettext("Three-Quarters"),
+        Size::Half => gettext("Half"),
+    };
+    let Some(panel) = panel else {
+        return name;
+    };
+    let part = size.parts()[0];
+    gettext_f(
+        "{size}, {width} × {height}",
+        &[
+            ("size", &name),
+            (
+                "width",
+                &meridian_paired::part_of(panel.width, part).to_string(),
+            ),
+            (
+                "height",
+                &meridian_paired::part_of(panel.height, part).to_string(),
+            ),
+        ],
+    )
+}
+
+fn rate_names(offered: &[u32]) -> Vec<String> {
+    std::iter::once(gettext("Automatic"))
+        .chain(offered.iter().map(|millihertz| {
+            gettext_f(
+                "{hertz} Hz",
+                &[("hertz", &millihertz.div_ceil(1000).to_string())],
+            )
+        }))
+        .collect()
+}
+
+const QUALITIES: [Quality; 3] = [Quality::Automatic, Quality::Sharper, Quality::Faster];
+
+fn quality_name(quality: Quality) -> String {
+    match quality {
+        Quality::Automatic => gettext("Automatic"),
+        Quality::Sharper => gettext("Sharper"),
+        Quality::Faster => gettext("Faster"),
+    }
 }
 
 async fn systemd(
@@ -195,6 +300,498 @@ fn spaced(code: &str) -> String {
     format!("{start} {end}")
 }
 
+fn pair_with_pc(sender: &Sender<Shown>, address: &str, code: &str) {
+    let started = gio::Subprocess::newv(
+        &[
+            OsStr::new("meridian-stream"),
+            OsStr::new("pair-enter"),
+            OsStr::new("--"),
+            OsStr::new(address),
+        ],
+        gio::SubprocessFlags::STDIN_PIPE | gio::SubprocessFlags::STDERR_SILENCE,
+    );
+    let sender = sender.clone();
+    let program = match started {
+        Ok(program) => program,
+        Err(error) => {
+            tracing::warn!("cannot start pairing with {address}: {error}");
+            sender.send(Shown::Streaming(Message::PcPairingOver(false)));
+            return;
+        }
+    };
+    let line = format!("{code}\n");
+    glib::spawn_future_local(async move {
+        let paired =
+            program.communicate_utf8_future(Some(line)).await.is_ok() && program.is_successful();
+        sender.send(Shown::Streaming(Message::PcPairingOver(paired)));
+    });
+}
+
+fn connect(key: &str) {
+    let key = key.to_owned();
+    glib::spawn_future_local(async move {
+        let called = async {
+            let bus = gio::bus_get_future(gio::BusType::Session).await?;
+            bus.call_future(
+                Some(SHELL),
+                SHELL_PATH,
+                "org.gtk.Actions",
+                "Activate",
+                Some(
+                    &(
+                        "stream-connect",
+                        vec![key.to_variant()],
+                        HashMap::<String, glib::Variant>::new(),
+                    )
+                        .to_variant(),
+                ),
+                None,
+                gio::DBusCallFlags::NONE,
+                -1,
+            )
+            .await
+        };
+        if let Err(error) = called.await {
+            tracing::warn!("the shell did not connect to {key}: {error}");
+        }
+    });
+}
+
+impl Streaming {
+    fn read_machines(&mut self) {
+        self.devices = meridian_paired::machines(List::Devices);
+        self.pcs = meridian_paired::machines(List::Pcs);
+    }
+
+    fn pc(&self, key: &str) -> Option<&Machine> {
+        self.pcs.iter().find(|pc| pc.key() == key)
+    }
+
+    /// Changes what is chosen for a PC, as its file is now: the stream
+    /// may have written to it since it was read.
+    fn choose(&mut self, key: &str, choose: impl FnOnce(&mut Machine)) {
+        let Some(mut machine) = self.pc(key).and_then(|pc| Machine::read(pc.file.clone())) else {
+            return;
+        };
+        choose(&mut machine);
+        if let Err(error) = machine.keep() {
+            tracing::warn!("what was chosen for {} is not kept: {error}", machine.name);
+        }
+        self.read_machines();
+    }
+
+    fn pair_pc_now(&mut self) {
+        let Some(pairing) = self.pc_pairing.as_mut().filter(|pairing| pairing.ready()) else {
+            return;
+        };
+        pairing.trying = true;
+        pairing.wrong = false;
+        pair_with_pc(&self.sender, pairing.address.trim(), pairing.code.trim());
+    }
+
+    fn update_pcs(&mut self, message: &Message) {
+        match message {
+            Message::PairPc => self.pc_pairing = Some(PcPairing::default()),
+            Message::PcAddress(told) => {
+                if let Some(pairing) = &mut self.pc_pairing {
+                    pairing.address.clone_from(told);
+                }
+            }
+            Message::PcCode(told) => {
+                if let Some(pairing) = &mut self.pc_pairing {
+                    pairing.code.clone_from(told);
+                }
+            }
+            Message::PairPcNow => self.pair_pc_now(),
+            Message::PcPairingOver(paired) => {
+                if *paired {
+                    self.pc_pairing = None;
+                } else if let Some(pairing) = &mut self.pc_pairing {
+                    pairing.trying = false;
+                    pairing.wrong = true;
+                }
+                self.read_machines();
+            }
+            Message::Details(key) => {
+                self.read_machines();
+                self.details = Some(key.clone());
+            }
+            Message::Size(key, at) => {
+                let size = Size::ALL.get(*at).copied().unwrap_or_default();
+                self.choose(key, |pc| pc.size = size);
+            }
+            Message::Rate(key, at) => {
+                let millihertz = at.checked_sub(1).and_then(|at| {
+                    let panel = self.panel.as_ref().map_or(60_000, |panel| panel.millihertz);
+                    rates(panel).get(at).copied()
+                });
+                self.choose(key, |pc| pc.millihertz = millihertz);
+            }
+            Message::Quality(key, at) => {
+                let quality = QUALITIES.get(*at).copied().unwrap_or_default();
+                self.choose(key, |pc| pc.quality = quality);
+            }
+            Message::Connect(key) => {
+                self.details = None;
+                connect(key);
+            }
+            Message::ForgetPc(key) => {
+                if let Some(pc) = self.pc(key)
+                    && let Err(error) = pc.forget()
+                {
+                    tracing::warn!("cannot forget {}: {error}", pc.name);
+                }
+                self.details = None;
+                self.read_machines();
+            }
+            _ => {}
+        }
+    }
+
+    fn this_pc_group(&self, style: &Style) -> View<Shown> {
+        let mut allowing = Vec::new();
+        if let Some(allowed) = self.allowed {
+            allowing.push(meridian_toolkit::switch_row(
+                style,
+                gettext("Allow Connections"),
+                gettext("Asks for your password each time"),
+                allowed,
+                Shown::Streaming(Message::Allow(!allowed)),
+            ));
+        } else {
+            allowing.push(action_row(
+                style,
+                gettext("Allow Connections"),
+                gettext("Not available in this session"),
+                [],
+                [],
+                None,
+            ));
+        }
+        if let Some(settings) = &self.settings {
+            allowing.push(switch(
+                style,
+                settings,
+                "confirm-connections",
+                gettext("Ask Here Each Time"),
+                gettext("Someone at this PC allows each connection"),
+            ));
+        }
+        let mut paired: Vec<View<Shown>> = self
+            .devices
+            .iter()
+            .map(|device| {
+                action_row(
+                    style,
+                    device.name.clone(),
+                    String::new(),
+                    [],
+                    [row_button(
+                        "user-trash-symbolic",
+                        &gettext("Forget"),
+                        Shown::Streaming(Message::Forget(device.key().to_owned())),
+                    )],
+                    None,
+                )
+                .key(device.key().to_owned())
+            })
+            .collect();
+        paired.push(
+            button_row(
+                style,
+                Some("list-add-symbolic"),
+                gettext("Pair a Device"),
+                Shown::Streaming(Message::Pair),
+            )
+            .key("pair"),
+        );
+        preferences_group(
+            gettext("Connect to This PC"),
+            gettext("Paired devices can show and control this PC."),
+            None,
+            [
+                boxed_list(style, false, None, allowing).key("allowing"),
+                boxed_list(style, false, None, paired).key("devices"),
+            ],
+        )
+        .key("this-pc")
+    }
+
+    fn pcs_group(&self, style: &Style) -> View<Shown> {
+        let mut pcs: Vec<View<Shown>> = self
+            .pcs
+            .iter()
+            .map(|pc| {
+                action_row(
+                    style,
+                    pc.name.clone(),
+                    pc.address.clone(),
+                    [icon("computer-symbolic", 24.0)],
+                    [
+                        text_button(gettext("Connect"))
+                            .on_press(Shown::Streaming(Message::Connect(pc.key().to_owned())))
+                            .key("connect"),
+                        icon("go-next-symbolic", 16.0),
+                    ],
+                    Some(Shown::Streaming(Message::Details(pc.key().to_owned()))),
+                )
+                .key(pc.key().to_owned())
+            })
+            .collect();
+        pcs.push(
+            button_row(
+                style,
+                Some("list-add-symbolic"),
+                gettext("Add a PC"),
+                Shown::Streaming(Message::PairPc),
+            )
+            .key("pair-pc"),
+        );
+        let mut lists = vec![boxed_list(style, false, None, pcs).key("pcs")];
+        if let Some(settings) = &self.settings {
+            lists.push(
+                boxed_list(
+                    style,
+                    false,
+                    None,
+                    [switch(
+                        style,
+                        settings,
+                        "live-previews",
+                        gettext("Live Previews"),
+                        gettext("Streams not shown keep playing in the overview"),
+                    )],
+                )
+                .key("previews"),
+            );
+        }
+        preferences_group(
+            gettext("Connect to Another PC"),
+            gettext("Its screen shows here, on a workspace of its own."),
+            None,
+            lists,
+        )
+        .key("from-a-pc")
+    }
+
+    fn code_dialog(style: &Style, pairing: &Pairing) -> View<Shown> {
+        let content = match pairing {
+            Pairing::Waiting { code, .. } => column([
+                label(code.as_deref().map_or_else(String::new, spaced))
+                    .font(TITLE_FONT)
+                    .align(Align::Center, Align::Center),
+                label(gettext(
+                    "On the other device, press Add a PC and type this code.",
+                ))
+                .wrap()
+                .align(Align::Center, Align::Center),
+            ]),
+            Pairing::Failed => column([label(gettext(
+                "No device paired. A code works for two minutes and three tries, and a \
+                 firewall here has to let in UDP ports 47990 and 47991.",
+            ))
+            .wrap()
+            .align(Align::Center, Align::Center)]),
+        };
+        dialog(
+            style,
+            gettext("Pair a Device"),
+            CODE_WIDTH,
+            Shown::Streaming(Message::Close),
+            content
+                .spacing(12.0)
+                .margin(meridian_toolkit::Sides::all(18.0)),
+        )
+    }
+
+    fn field(ui: &Ui, style: &Style, id: &str, title: String, text: &str) -> View<Shown> {
+        let edited = id.to_owned();
+        let field = entry(text)
+            .on_input(move |text| {
+                Shown::Streaming(if edited == ADDRESS_FIELD {
+                    Message::PcAddress(text)
+                } else {
+                    Message::PcCode(text)
+                })
+            })
+            .on_submit(Shown::Streaming(Message::PairPcNow))
+            .on_focus({
+                let id = id.to_owned();
+                move |focus| {
+                    if focus {
+                        Shown::Draft(id.clone(), String::new())
+                    } else {
+                        Shown::Undraft(id.clone())
+                    }
+                }
+            })
+            .align(Align::Fill, Align::Center);
+        let field = if id == ADDRESS_FIELD {
+            field.take_focus(id.to_owned())
+        } else {
+            field
+        };
+        entry_row(
+            style,
+            title,
+            ui.draft(id).is_some(),
+            text.is_empty(),
+            field,
+            [],
+        )
+        .key(id.to_owned())
+    }
+
+    fn pc_pairing_dialog(ui: &Ui, style: &Style, pairing: &PcPairing) -> View<Shown> {
+        let description = if pairing.trying {
+            gettext("Pairing")
+        } else if pairing.wrong {
+            gettext("That did not work. Check the code and the address, and try again.")
+        } else {
+            gettext("On the PC, press Pair a Device under Connect to This PC.")
+        };
+        let rows = [
+            Self::field(
+                ui,
+                style,
+                ADDRESS_FIELD,
+                gettext("Name or Address"),
+                &pairing.address,
+            ),
+            Self::field(ui, style, CODE_FIELD, gettext("Code"), &pairing.code),
+        ];
+        let content = preferences_page([preferences_group(
+            "",
+            description,
+            None,
+            [boxed_list(style, false, None, rows)],
+        )])
+        .grows_to(ui.dialog_room());
+        form_dialog(
+            style,
+            gettext("Add a PC"),
+            DIALOG_WIDTH,
+            (gettext("Cancel"), Shown::Streaming(Message::Close)),
+            (
+                gettext("Add"),
+                pairing
+                    .ready()
+                    .then_some(Shown::Streaming(Message::PairPcNow)),
+            ),
+            content,
+        )
+    }
+
+    fn options(&self, ui: &Ui, style: &Style, pc: &Machine) -> [View<Shown>; 3] {
+        let key = pc.key().to_owned();
+        let panel = self.panel.as_ref();
+        let menu = |id: &str,
+                    title: String,
+                    names: &[String],
+                    chosen: usize,
+                    picked: fn(String, usize) -> Message| {
+            let key = key.clone();
+            combo_row(
+                style,
+                title,
+                "",
+                names,
+                chosen,
+                ui.is_open(id),
+                Shown::Open(id.to_owned()),
+                move |at| {
+                    Shown::Both(Rc::from([
+                        Shown::Dismiss,
+                        Shown::Streaming(picked(key.clone(), at)),
+                    ]))
+                },
+                Shown::Dismiss,
+            )
+            .key(id.to_owned())
+        };
+        let sizes: Vec<String> = Size::ALL
+            .iter()
+            .map(|&size| size_name(size, panel))
+            .collect();
+        let size = Size::ALL
+            .iter()
+            .position(|&size| size == pc.size)
+            .unwrap_or(0);
+        let offered = rates(panel.map_or(60_000, |panel| panel.millihertz));
+        let rate_names = rate_names(&offered);
+        let rate = pc
+            .millihertz
+            .and_then(|asked| offered.iter().position(|&rate| rate == asked))
+            .map_or(0, |at| at + 1);
+        let quality = match pc.qualities {
+            Some(true) => {
+                let names: Vec<String> = QUALITIES.into_iter().map(quality_name).collect();
+                let chosen = QUALITIES
+                    .iter()
+                    .position(|&quality| quality == pc.quality)
+                    .unwrap_or(0);
+                menu(QUALITY_MENU, gettext("Quality"), &names, chosen, Message::Quality)
+            }
+            offered => action_row(
+                style,
+                gettext("Quality"),
+                if offered.is_some() {
+                    gettext("The PC's encoder has one quality")
+                } else {
+                    gettext("Automatic, until the PC tells what its encoder offers when first connected to")
+                },
+                [],
+                [],
+                None,
+            )
+            .key(QUALITY_MENU),
+        };
+        [
+            menu(SIZE_MENU, gettext("Size"), &sizes, size, Message::Size),
+            menu(
+                RATE_MENU,
+                gettext("Refresh Rate"),
+                &rate_names,
+                rate,
+                Message::Rate,
+            ),
+            quality,
+        ]
+    }
+
+    fn details_dialog(&self, ui: &Ui, style: &Style, pc: &Machine) -> View<Shown> {
+        let key = pc.key().to_owned();
+        let content = preferences_page([
+            preferences_group(
+                "",
+                pc.address.clone(),
+                None,
+                [boxed_list(style, false, None, self.options(ui, style, pc))],
+            )
+            .key("shown-at"),
+            column([
+                pill(style, gettext("Connect"), Pill::Suggested)
+                    .on_press(Shown::Streaming(Message::Connect(key.clone())))
+                    .key("connect"),
+                pill(style, gettext("Forget This PC"), Pill::Destructive)
+                    .on_press(Shown::Streaming(Message::ForgetPc(key.clone())))
+                    .key("forget"),
+            ])
+            .spacing(12.0)
+            .align(Align::Center, Align::Center)
+            .key("buttons"),
+        ])
+        .grows_to(ui.dialog_room());
+        dialog(
+            style,
+            pc.name.clone(),
+            DIALOG_WIDTH,
+            Shown::Streaming(Message::Close),
+            content,
+        )
+    }
+}
+
 impl Page for Streaming {
     fn update(&mut self, _: &Ui, message: &Shown) {
         let message = match message {
@@ -235,123 +832,43 @@ impl Page for Streaming {
                 if self.pairing.is_some() {
                     self.pairing = (!paired).then_some(Pairing::Failed);
                 }
-                self.devices = devices(&devices_directory());
+                self.read_machines();
             }
-            Message::Forget(file) => {
-                if let Err(error) = std::fs::remove_file(file) {
-                    tracing::warn!("cannot forget {}: {error}", file.display());
+            Message::Forget(key) => {
+                if let Some(device) = self.devices.iter().find(|device| device.key() == key)
+                    && let Err(error) = device.forget()
+                {
+                    tracing::warn!("cannot forget {}: {error}", device.name);
                 }
-                self.devices = devices(&devices_directory());
+                self.read_machines();
             }
-            Message::Close => self.pairing = None,
+            Message::Close => {
+                self.pairing = None;
+                self.pc_pairing = None;
+                self.details = None;
+            }
+            _ => self.update_pcs(message),
         }
     }
 
     fn view(&self, _: &Ui, style: &Style) -> View<Shown> {
-        let mut allowing = Vec::new();
-        if let Some(allowed) = self.allowed {
-            allowing.push(meridian_toolkit::switch_row(
-                style,
-                gettext("Allow Streaming"),
-                gettext("Paired devices can show this session, after typing your password"),
-                allowed,
-                Shown::Streaming(Message::Allow(!allowed)),
-            ));
-        } else {
-            allowing.push(action_row(
-                style,
-                gettext("Allow Streaming"),
-                gettext("Not available in this session"),
-                [],
-                [],
-                None,
-            ));
-        }
-        if let Some(settings) = &self.settings {
-            allowing.push(switch(
-                style,
-                settings,
-                "confirm-connections",
-                gettext("Ask Here Each Time"),
-                gettext("Someone at this computer allows each device that connects"),
-            ));
-        }
-        let mut paired: Vec<View<Shown>> = self
-            .devices
-            .iter()
-            .map(|device| {
-                action_row(
-                    style,
-                    device.name.clone(),
-                    String::new(),
-                    [],
-                    [row_button(
-                        "user-trash-symbolic",
-                        &gettext("Forget"),
-                        Shown::Streaming(Message::Forget(device.file.clone())),
-                    )],
-                    None,
-                )
-                .key(device.file.to_string_lossy().into_owned())
-            })
-            .collect();
-        paired.push(
-            button_row(
-                style,
-                Some("list-add-symbolic"),
-                gettext("Pair a Device"),
-                Shown::Streaming(Message::Pair),
-            )
-            .key("pair"),
-        );
-        preferences_page([
-            preferences_group(
-                String::new(),
-                gettext(
-                    "While a device streams, the monitors here are dark and everything \
-                     moves to it. Any key here brings up the lock screen, and unlocking \
-                     takes the session back. A firewall has to let in UDP ports 47990 and 47991.",
-                ),
-                None,
-                [boxed_list(style, false, None, allowing)],
-            )
-            .key("allowing"),
-            preferences_group(
-                gettext("Paired Devices"),
-                gettext("Devices that entered a code shown here"),
-                None,
-                [boxed_list(style, false, None, paired)],
-            )
-            .key("devices"),
-        ])
+        preferences_page([self.this_pc_group(style), self.pcs_group(style)])
     }
 
-    fn dialog(&self, _: &Ui, style: &Style) -> Option<View<Shown>> {
-        let content = match self.pairing.as_ref()? {
-            Pairing::Waiting { code, .. } => column([
-                label(code.as_deref().map_or_else(String::new, spaced))
-                    .font(TITLE_FONT)
-                    .align(Align::Center, Align::Center),
-                label(gettext(
-                    "Type this code on the other device, in its Stream app.",
-                ))
-                .wrap()
-                .align(Align::Center, Align::Center),
-            ]),
-            Pairing::Failed => column([label(gettext(
-                "No device paired. A code is good for two minutes, for three tries.",
-            ))
-            .wrap()
-            .align(Align::Center, Align::Center)]),
-        };
-        Some(dialog(
-            style,
-            gettext("Pair a Device"),
-            CODE_WIDTH,
-            Shown::Streaming(Message::Close),
-            content
-                .spacing(12.0)
-                .margin(meridian_toolkit::Sides::all(18.0)),
-        ))
+    fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+        if let Some(pairing) = &self.pairing {
+            return Some(Self::code_dialog(style, pairing));
+        }
+        if let Some(pairing) = &self.pc_pairing {
+            return Some(Self::pc_pairing_dialog(ui, style, pairing));
+        }
+        let pc = self.pc(self.details.as_deref()?)?;
+        Some(self.details_dialog(ui, style, pc))
+    }
+
+    fn showing(&mut self, shown: bool) {
+        if shown {
+            self.read_machines();
+        }
     }
 }
