@@ -71,6 +71,10 @@ const MOST_PENDING: usize = 4;
 /// anyone can greet: more than this in a second wait for the next.
 const MOST_GREETINGS_A_SECOND: u32 = 32;
 const PICTURES_TRIED: u8 = 5;
+/// A rate this far above what the encoder was told is told to it. Each time it
+/// is told, its rate control starts over and spends less for a while, so the
+/// small steps the rate creeps up by are gathered.
+const TELL_ENCODER_ABOVE: f64 = 1.15;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServeError {
@@ -127,6 +131,7 @@ struct Active {
     to_try: u8,
     recovery: Recovery,
     rate: RateControl,
+    told_bits: u64,
     kept_frame: Option<(u32, usize, Duration)>,
     accepted: bool,
     ended: Option<String>,
@@ -598,6 +603,7 @@ impl Server<'_> {
             to_try: 0,
             recovery: Recovery::default(),
             rate: RateControl::new(1, 1, now),
+            told_bits: 0,
             kept_frame: None,
             accepted: false,
             ended: None,
@@ -954,6 +960,7 @@ impl Active {
         let start = bits.unwrap_or_else(|| start_rate(picture, rate));
         self.rate = RateControl::new(start, start * MOST_OVER_START, Instant::now());
         encoder.set_rate(start);
+        self.told_bits = start;
         tracing::info!("sending {picture:?} from {start} bits a second");
         self.encoder = Some(encoder);
         self.accepted = true;
@@ -983,8 +990,14 @@ impl Active {
     }
 
     fn rate_changed(&mut self) {
-        if let Some(encoder) = &mut self.encoder {
-            encoder.set_rate(self.rate.bits());
+        let bits = self.rate.bits();
+        let risen_enough = bits as f64 >= self.told_bits as f64 * TELL_ENCODER_ABOVE
+            || (bits == self.rate.most() && bits != self.told_bits);
+        if (bits < self.told_bits || risen_enough)
+            && let Some(encoder) = &mut self.encoder
+        {
+            encoder.set_rate(bits);
+            self.told_bits = bits;
         }
     }
 }

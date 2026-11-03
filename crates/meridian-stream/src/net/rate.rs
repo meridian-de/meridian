@@ -53,6 +53,10 @@ impl RateControl {
         self.bits
     }
 
+    pub fn most(&self) -> u64 {
+        self.most
+    }
+
     /// How much more than a picture to send to get it through what is lost.
     pub fn overhead(&self) -> f32 {
         if self.lossy {
