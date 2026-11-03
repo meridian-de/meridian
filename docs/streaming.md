@@ -8,8 +8,9 @@ PC, so everything in it is built around latency.
 
 ## On the PC
 
-Streaming is off until it is turned on under Streaming in Settings, which also
-pairs devices and lists the ones paired. The PC has to be awake and logged in.
+Streaming is off until Allow Connections is turned on under Connect to This PC, on
+the Streaming page in Settings, which also pairs devices and lists the ones paired.
+The PC has to be awake and logged in.
 
 The PC's GPU has to encode H.265 through Vulkan Video, which depends on the GPU and
 on how its driver was built. A PC that cannot encode tells the client so, and its
@@ -27,17 +28,42 @@ could then make a keyboard too; to do without gamepads, remove
 
 ## On the client
 
-The Stream app lists the PCs paired with. Pairing takes the code the PC shows, and
-each connection takes the account password on the PC, as well as someone at the PC
-allowing it if Ask Here Each Time is turned on there. The app also has the size of the
-picture, Automatic by default, which tries a few pictures when connecting and takes
-the largest size both machines keep up with, and the refresh rate.
+Pairing with a PC is under Connect to Another PC on the Streaming page in Settings:
+Add a PC takes the PC's name or address and the code it shows. Once a PC is paired,
+the Control Center has a Stream tile: its button connects to the PC streamed from
+last, and its menu lists every PC paired with, to connect to, show or disconnect. A
+PC's row in Settings connects to it too, and its options hold the size of the
+picture, the refresh rate and the quality. Each connection takes the account password on the PC, asked for in a prompt
+here, as well as someone at the PC allowing it if Ask Here Each Time is turned on
+there.
+
+The size is Automatic by default, which tries a few pictures when connecting and takes
+the largest size both machines keep up with at this panel's refresh rate. The quality
+is Automatic too: Sharper, the best the PC's encoder codes, where it keeps up at that
+size, and Faster otherwise. After the first connect a PC's options offer Sharper and
+Faster themselves, or say that the PC's encoder has one quality.
+
+Each PC streamed from has a workspace of its own after the client's last, ringed in
+the accent in the overview, with the PC's name and how well the stream arrives under
+it, and a ringed dot in the bar's workspace switcher. While it is shown, everything
+goes to the PC, the top edge of a touch screen included, but for five fingers, which
+do what three do elsewhere: swiped up they open the overview, and across they go to
+the workspace before. Meta+Insert or Meta+Escape open the overview too, and
+Meta+Ctrl with the wheel goes between workspaces. Picking the stream in the overview
+gives the PC the input back. Several PCs can stream at once, and only the one
+shown is decoded: the others rest at their last picture, while their PCs' displays
+refresh once a second and send no sound. Live Previews in Settings keeps them playing
+in the overview instead, a few pictures a second, at the cost of decoding them.
+
+The X on a stream's small picture in the overview, which shows while the pointer is
+over that picture, ends it once confirmed. Swiping its big picture straight down takes
+the whole card away and asks in its place whether to disconnect; Cancel, or leaving
+the overview, brings the card back. Disconnect in the Stream tile's menu ends it at
+once. The PC's apps go on running. A connection lost leaves the last picture darkened
+with a Close button, which ends the stream, and a Connect button, which asks for the
+password again; the same ways lead out of it.
 
 Decoding uses Vulkan Video where the driver has it, and otherwise a V4L2 decoder.
-
-Everything goes to the PC while a stream has the input, the top edge of a touch
-screen included. Meta+Insert takes the input back and gives it again; holding five
-fingers still does the same where there is no keyboard.
 
 ## What happens on the PC meanwhile
 
@@ -88,4 +114,5 @@ shown.
 `meridian-stream serve` is what the Settings switch starts as a user unit,
 `meridian-stream.service`. `meridian-stream pair-show` and `pair-enter` pair,
 and `meridian-stream connect ADDRESS` connects, reading the password from standard
-input.
+input. The shell runs it with `--status`, which takes the password and what to do
+next as lines on standard input and tells how the stream goes on standard output.
