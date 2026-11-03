@@ -35,6 +35,12 @@ use crate::{
 /// reads this: msm's reads nothing else.
 const MATRIX: Matrix = Matrix::Bt601;
 
+/// Better pictures in the same bits for a little more time each. On AMD's
+/// encoders this is their quality preset: scrolled text in under half the
+/// bits, for about a tenth more time a picture, 0.3 ms at 1440x900 and 1.2 ms
+/// at 2880x1800.
+const QUALITY_LEVEL: u32 = 2;
+
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
     #[error(transparent)]
@@ -138,6 +144,7 @@ impl Encoder {
                 depth: Depth::Eight,
                 rate: asked.rate,
                 kept: asked.kept,
+                quality_level: QUALITY_LEVEL,
             },
         )?;
         tracing::info!("encoding {:?} on the GPU at {picture:?}", encoder.codec);
@@ -184,6 +191,7 @@ impl Encoder {
                 depth: Depth::Eight,
                 rate: Rate::Bits(LEAST_START_FOR_CHECK),
                 kept: 1,
+                quality_level: QUALITY_LEVEL,
             },
         )?;
         if encoder.codec == nal::Codec::H265 {

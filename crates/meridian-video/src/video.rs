@@ -34,6 +34,7 @@ struct Capabilities {
     largest: vk::Extent2D,
     header_version: vk::ExtensionProperties,
     rate_control: vk::VideoEncodeRateControlModeFlagsKHR,
+    quality_levels: u32,
     delta_maps: Option<(vk::Extent2D, (i32, i32))>,
     max_bitrate: u64,
     dpb_slots: u32,
@@ -177,6 +178,7 @@ fn capabilities(gpu: &Gpu, codec: Codec, depth: Depth) -> Result<Capabilities, G
             largest,
             header_version,
             rate_control: encode.rate_control_modes,
+            quality_levels: encode.max_quality_levels,
             delta_maps: (encoding.delta_maps
                 && encode.flags.contains(quantization::DELTA_MAP_CAPABILITY))
             .then_some((maps.largest, (deltas.min, deltas.max))),
@@ -497,6 +499,9 @@ pub struct Settings {
     /// Pictures that can be kept to predict from at once, past the one being
     /// encoded. More than one lets a picture lost on the way be gone around.
     pub kept: usize,
+    /// The encoder's quality level, held to those the GPU has: higher ones
+    /// generally code a picture better in the same bits and take longer.
+    pub quality_level: u32,
 }
 
 struct Flight {
@@ -565,6 +570,7 @@ pub struct VideoEncoder {
     rate_mode: vk::VideoEncodeRateControlModeFlagsKHR,
     max_bitrate: u64,
     maps: Option<Maps>,
+    quality_level: u32,
     adaptive_offsets: bool,
 }
 
@@ -619,6 +625,7 @@ impl VideoEncoder {
             range,
             rate,
             kept,
+            quality_level,
             ..
         } = settings;
         let encoding = gpu.encoding.as_ref().ok_or(GpuError::NoEncoder)?;
@@ -804,6 +811,7 @@ impl VideoEncoder {
             rate_mode,
             max_bitrate: capabilities.max_bitrate,
             maps,
+            quality_level: quality_level.min(capabilities.quality_levels.saturating_sub(1)),
             adaptive_offsets: codec == Codec::H265
                 && capabilities.h265_syntax.contains(
                     vk::VideoEncodeH265StdFlagsKHR::SAMPLE_ADAPTIVE_OFFSET_ENABLED_FLAG_SET,
@@ -897,9 +905,13 @@ impl VideoEncoder {
         let mut maps = self
             .maps
             .map(|maps| quantization::SessionParameters::new(maps.texel));
+        // Parameters are only used at the level they were made for.
+        let mut level =
+            vk::VideoEncodeQualityLevelInfoKHR::default().quality_level(self.quality_level);
         let mut info = vk::VideoSessionParametersCreateInfoKHR::default()
             .video_session(self.session)
-            .push_next(next);
+            .push_next(next)
+            .push_next(&mut level);
         if let Some(maps) = &mut maps {
             info = info.flags(quantization::MAP_COMPATIBLE).push_next(maps);
         }
@@ -1689,9 +1701,16 @@ impl VideoEncoder {
                     vk::VideoCodingControlFlagsKHR::RESET
                         | vk::VideoCodingControlFlagsKHR::ENCODE_RATE_CONTROL
                 };
+                let mut level =
+                    vk::VideoEncodeQualityLevelInfoKHR::default().quality_level(self.quality_level);
                 let control = vk::VideoCodingControlInfoKHR::default()
-                    .flags(flags)
-                    .push_next(&mut asked_control);
+                    .flags(if self.started {
+                        flags
+                    } else {
+                        flags | vk::VideoCodingControlFlagsKHR::ENCODE_QUALITY_LEVEL
+                    })
+                    .push_next(&mut asked_control)
+                    .push_next(&mut level);
                 (video.fp().cmd_control_video_coding_khr)(commands, &raw const control);
             }
             device.cmd_begin_query(

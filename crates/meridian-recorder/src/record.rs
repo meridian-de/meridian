@@ -527,6 +527,7 @@ impl Recording {
                 depth: Depth::Eight,
                 rate: video::Rate::Constant,
                 kept: 1,
+                quality_level: 0,
             };
             match VideoEncoder::new(gpu, picture, settings) {
                 Ok(encoder) => {

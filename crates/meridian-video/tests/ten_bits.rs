@@ -55,6 +55,7 @@ fn encoded(gpu: &Rc<Gpu>) -> Option<Vec<u8>> {
         depth: Depth::Ten,
         rate: Rate::Constant,
         kept: 1,
+        quality_level: 0,
     };
     let mut encoder = VideoEncoder::new(gpu, SIZE, settings).ok()?;
     if encoder.depth != Depth::Ten {
