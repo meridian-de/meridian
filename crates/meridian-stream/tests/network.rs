@@ -50,7 +50,10 @@ struct Machine {
 
 impl Machine {
     fn start(name: &str) -> Self {
-        let session = Session::start();
+        Self::start_with(name, Session::start())
+    }
+
+    fn start_with(name: &str, session: Session) -> Self {
         let data = session.directory().join(name);
         fs::create_dir_all(&data).unwrap();
         Self { session, data }
@@ -372,6 +375,32 @@ fn a_paired_device_with_the_password_sees_the_display() {
 #[test]
 fn a_stream_comes_through_in_rgb_too() {
     stream_comes_through(&[], &["--rgb"]);
+}
+
+#[test]
+fn a_display_too_tall_to_code_turned_comes_in_its_own_rows() {
+    if !can_check_passwords() {
+        return;
+    }
+    let pc = Machine::start_with("pc", Session::builder().size(2880, 1800).start());
+    let client = Machine::start("client");
+    pair(&pc, &client, free_port());
+    let window = Window::open(pc.session.compositor(), "stream");
+    window.paint(0x0040_80c0);
+    pc.session.compositor().settle();
+    let port = free_port();
+    let _serving = serve(&pc, port, &[]);
+    thread::sleep(Duration::from_millis(200));
+    let _connecting = connect(&client, port, &["--turn", "270"], RIGHT);
+    wait_for_colour(&pc, &client, [0x40, 0x80, 0xc0]);
+    let pc_said = fs::read_to_string(pc.data.join("said")).unwrap_or_default();
+    let said = fs::read_to_string(client.data.join("said")).unwrap_or_default();
+    if pc_said.contains("pictures go in the display's rows") {
+        assert!(said.contains("pictures of 2880x1800"), "{said}");
+        assert!(said.contains("they are turned here"), "{said}");
+    } else {
+        assert!(said.contains("pictures of 1800x2880"), "{said}");
+    }
 }
 
 #[test]

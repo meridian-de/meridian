@@ -27,6 +27,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::{
     ConnectArgs,
     decode::{DecodeError, Decoder},
+    degrees,
     hands::{self, FromPc, Link, Told},
     levels::{self, Setter},
     net::{
@@ -45,6 +46,7 @@ use crate::{
     play::{self, PlayError},
     serve::clock_us,
     sound::Speakers,
+    turn_from,
     window::{Presented, Window, WindowError},
 };
 
@@ -109,15 +111,6 @@ impl ConnectError {
             Self::Bye(why) => format!("ended bye {why}"),
             other => format!("ended failed {other}"),
         }
-    }
-}
-
-fn degrees(turn: Transform) -> u16 {
-    match turn {
-        Transform::_90 => 90,
-        Transform::_180 => 180,
-        Transform::_270 => 270,
-        _ => 0,
     }
 }
 
@@ -268,7 +261,7 @@ fn get_accepted(
     turn: Transform,
     wanted: WantedDisplay,
     status: bool,
-) -> Result<(u32, u32, u32), ConnectError> {
+) -> Result<(u32, u32, u32, u16), ConnectError> {
     control.send(&Message::Hello {
         version: wire::VERSION,
         codecs: wire::CODEC_H265,
@@ -359,8 +352,9 @@ fn get_accepted(
                 width,
                 height,
                 rate,
+                turn,
                 ..
-            }) => return Ok((width, height, rate)),
+            }) => return Ok((width, height, rate, turn)),
             Some(Message::Bye(why)) => return Err(ConnectError::Bye(why)),
             _ => {}
         }
@@ -828,7 +822,7 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
         .clamp(1000, panel.millihertz.max(1000));
     let parts = cli.size.parts();
     let wanted = panel.wanted(parts[0], millihertz);
-    let (width, height, rate) = get_accepted(
+    let (width, height, rate, coded_turn) = get_accepted(
         &socket,
         pc,
         &channel,
@@ -837,6 +831,11 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
         wanted,
         cli.status,
     )?;
+    let asked = turn;
+    let turn = turn_from(&coded_turn.to_string()).unwrap_or(Transform::Normal);
+    if turn != asked {
+        tracing::info!("the PC codes pictures in its display's rows: they are turned here");
+    }
     tracing::info!("pictures of {width}x{height}, {rate} a second");
     say(cli.status, "playing");
 

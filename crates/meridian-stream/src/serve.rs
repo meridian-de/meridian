@@ -24,7 +24,7 @@ use zeroize::Zeroize;
 use crate::{
     ServeArgs,
     arrivals::{Arrival, Arrivals, Live},
-    at_pc,
+    at_pc, degrees,
     display_brightness::DisplayBrightness,
     encode::{Asked, EncodeError, Encoder, RunError},
     frames::{self, FrameSource, FramesError},
@@ -924,7 +924,26 @@ impl Active {
             kept: 3,
             range: Range::Limited,
         };
-        let mut encoder = Encoder::new(device, self.source.images(), asked)?;
+        let mut encoder = match Encoder::new(device, self.source.images(), asked) {
+            // The client's window is turned for the first pictures; later ones
+            // keep to that.
+            Err(error) if !self.accepted && self.turn != Transform::Normal => {
+                tracing::info!(
+                    "pictures go in the display's rows, as they cannot be coded turned for the \
+                     client's panel: {error}"
+                );
+                self.turn = Transform::Normal;
+                Encoder::new(
+                    device,
+                    self.source.images(),
+                    Asked {
+                        turn: Transform::Normal,
+                        ..asked
+                    },
+                )?
+            }
+            made => made?,
+        };
         if encoder.codec() != nal::Codec::H265 {
             let why = "this GPU encodes only what the other machine does not decode".to_owned();
             self.control.send(&Message::Bye(why.clone()));
@@ -943,6 +962,7 @@ impl Active {
             width: picture.0,
             height: picture.1,
             rate,
+            turn: degrees(self.turn),
         });
         Ok(())
     }
@@ -987,8 +1007,13 @@ fn opened_log(path: Option<&PathBuf>) -> Result<Option<io::BufWriter<std::fs::Fi
 fn can_encode(wanted: &WantedDisplay, turn: Transform) -> Result<(), EncodeFailure> {
     let device = FrameSource::gpu_of_session()?;
     let size = (wanted.width, wanted.height);
-    Encoder::check(device, size, turn, pictures_of(wanted))?;
-    Ok(())
+    let pictures = pictures_of(wanted);
+    Encoder::check(device, size, turn, pictures)
+        .or_else(|error| match turn {
+            Transform::Normal => Err(error),
+            _ => Encoder::check(device, size, Transform::Normal, pictures).map_err(|_| error),
+        })
+        .map_err(EncodeFailure::from)
 }
 
 #[derive(Debug, thiserror::Error)]

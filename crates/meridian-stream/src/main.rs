@@ -89,6 +89,15 @@ pub(crate) fn turn_from(degrees: &str) -> Result<Transform, String> {
     }
 }
 
+pub(crate) fn degrees(turn: Transform) -> u16 {
+    match turn {
+        Transform::_90 => 90,
+        Transform::_180 => 180,
+        Transform::_270 => 270,
+        _ => 0,
+    }
+}
+
 #[derive(Debug, Args)]
 pub(crate) struct EncodeArgs {
     /// The display to encode, by its name.

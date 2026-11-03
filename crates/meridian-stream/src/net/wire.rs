@@ -21,7 +21,7 @@ pub const AUDIO: u8 = 9;
 pub const RUMBLE: u8 = 10;
 
 /// What this end speaks.
-pub const VERSION: u16 = 4;
+pub const VERSION: u16 = 5;
 pub const CODEC_H265: u32 = 1;
 
 /// The part of a shard before its bytes.
@@ -198,6 +198,9 @@ pub enum Message {
         width: u32,
         height: u32,
         rate: u32,
+        /// In degrees, how the pictures are turned for the client's panel:
+        /// as it asked, or 0 where they are coded in the display's own rows.
+        turn: u16,
     },
     /// Either way: this is the end, and why.
     Bye(String),
@@ -387,7 +390,8 @@ impl std::fmt::Debug for Message {
                 width,
                 height,
                 rate,
-            } => write!(f, "Accepted {codec} {width}x{height}@{rate}"),
+                turn,
+            } => write!(f, "Accepted {codec} {width}x{height}@{rate} {turn}"),
             Self::Bye(why) => write!(f, "Bye {why}"),
             Self::Shape {
                 look, bytes, last, ..
@@ -443,12 +447,14 @@ impl Message {
                 width,
                 height,
                 rate,
+                turn,
             } => {
                 out.push(4);
                 out.extend_from_slice(&codec.to_le_bytes());
                 out.extend_from_slice(&width.to_le_bytes());
                 out.extend_from_slice(&height.to_le_bytes());
                 out.extend_from_slice(&rate.to_le_bytes());
+                out.extend_from_slice(&turn.to_le_bytes());
             }
             Self::Bye(why) => {
                 out.push(5);
@@ -522,6 +528,7 @@ impl Message {
                 width: reader.u32()?,
                 height: reader.u32()?,
                 rate: reader.u32()?,
+                turn: reader.u16()?,
             },
             5 => Self::Bye(readable(reader.0)),
             6 => Self::Shape {
@@ -665,6 +672,7 @@ mod tests {
                 width: 1800,
                 height: 2880,
                 rate: 90,
+                turn: 270,
             },
             Message::Bye("over".to_owned()),
             Message::Shape {
