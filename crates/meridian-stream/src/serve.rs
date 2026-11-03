@@ -26,14 +26,14 @@ use crate::{
     arrivals::{Arrival, Arrivals, Live},
     at_pc, degrees,
     display_brightness::DisplayBrightness,
-    encode::{Asked, EncodeError, Encoder, RunError},
-    frames::{self, FrameSource, FramesError},
+    encode::{Asked, EncodeError, Encoder, RunError, Took},
+    frames::{self, Frame, FrameSource, FramesError},
     net::{
         self,
         control::Control,
         identity::{Identity, IdentityError, Paired},
         rate::RateControl,
-        recovery::Recovery,
+        recovery::{Plan, Recovery},
         secure::{self, Channel, SESSION},
         shards::ShardError,
         steer::Steer,
@@ -148,6 +148,12 @@ struct Active {
     looks_told: HashSet<u64>,
     look: Option<u64>,
     held: bool,
+}
+
+struct Encoded {
+    took: Took,
+    plan: Plan,
+    told_us: u64,
 }
 
 struct GreetingsLately {
@@ -703,10 +709,10 @@ impl Server<'_> {
         Ok(())
     }
 
-    fn stream_step(&mut self) -> Result<(), ServeError> {
+    fn stream_step(&mut self) {
         let bits = self.cli.bits;
         let Some(active) = &mut self.active else {
-            return Ok(());
+            return;
         };
         let after_input = self.arrivals.inputs();
         // A GPU that cannot do this ends this stream, and the next may be fine.
@@ -716,7 +722,7 @@ impl Server<'_> {
                 .control
                 .send(&Message::Bye(format!("the PC cannot encode this: {error}")));
             active.ended = Some(error.to_string());
-            return Ok(());
+            return;
         }
         active.tell_pointer();
         active.tell_levels();
@@ -725,53 +731,13 @@ impl Server<'_> {
         for older in frames {
             active.source.release(older.serial);
         }
-        let Some(encoder) = &mut active.encoder else {
-            if let Some(frame) = newest {
-                active.source.release(frame.serial);
-            }
-            return Ok(());
-        };
-        if newest.is_none()
-            && let Some((number, sent)) = active.last_sent
-            && active.good.is_none_or(|good| good < number)
-            && sent.elapsed() >= UNCONFIRMED_FOR
-        {
-            active.recovery.report(&Report {
-                lost: Some(number),
-                ..Report::default()
-            });
-        }
-        let mut plan = active.recovery.plan();
-        let (took, told_us) = if let Some(mut frame) = newest {
-            let told_us = clock_us() - frame.told.elapsed().as_micros() as u64;
-            let fence = frame.fence.take();
-            let held = active
-                .kept_frame
-                .replace((frame.serial, frame.image, frame.shown));
-            let source = &active.source;
-            let took = encoder.encode(frame.image, fence, frame.shown, Some(&plan), || {
-                if let Some((serial, ..)) = held {
-                    source.release(serial);
-                }
-            })?;
-            (took, told_us)
-        } else if active.recovery.needs_a_picture()
-            && let Some((_, image, shown)) = active.kept_frame
-        {
-            let told_us = clock_us();
-            let took = encoder.encode(image, None, shown, Some(&plan), || {})?;
-            (took, told_us)
-        } else if active.to_try > 0
-            && let Some((_, image, shown)) = active.kept_frame
-        {
-            // On its own, the most an encoder has to do for a picture, whatever
-            // happens to be moving on the display just now.
-            plan = Recovery::plan_on_its_own();
-            let told_us = clock_us();
-            let took = encoder.encode(image, None, shown, Some(&plan), || {})?;
-            (took, told_us)
-        } else {
-            return Ok(());
+        let Some(Encoded {
+            took,
+            plan,
+            told_us,
+        }) = active.encode_due(newest)
+        else {
+            return;
         };
         if active.to_try > 0 {
             active.to_try -= 1;
@@ -800,7 +766,6 @@ impl Server<'_> {
             bits,
         };
         self.pictures.send(picture);
-        Ok(())
     }
 
     fn end_if_over(&mut self) {
@@ -884,6 +849,77 @@ impl Active {
             }
         }
         Ok(())
+    }
+
+    fn encode_due(&mut self, newest: Option<Frame>) -> Option<Encoded> {
+        let Some(encoder) = &mut self.encoder else {
+            if let Some(frame) = newest {
+                self.source.release(frame.serial);
+            }
+            return None;
+        };
+        if newest.is_none()
+            && let Some((number, sent)) = self.last_sent
+            && self.good.is_none_or(|good| good < number)
+            && sent.elapsed() >= UNCONFIRMED_FOR
+        {
+            self.recovery.report(&Report {
+                lost: Some(number),
+                ..Report::default()
+            });
+        }
+        let mut plan = self.recovery.plan();
+        let picture = if let Some(mut frame) = newest {
+            let told_us = clock_us() - frame.told.elapsed().as_micros() as u64;
+            let fence = frame.fence.take();
+            let held = self
+                .kept_frame
+                .replace((frame.serial, frame.image, frame.shown));
+            let source = &self.source;
+            let took = encoder.encode(frame.image, fence, frame.shown, Some(&plan), || {
+                if let Some((serial, ..)) = held {
+                    source.release(serial);
+                }
+            });
+            took.map(|took| (took, told_us))
+        } else if self.recovery.needs_a_picture()
+            && let Some((_, image, shown)) = self.kept_frame
+        {
+            let told_us = clock_us();
+            encoder
+                .encode(image, None, shown, Some(&plan), || {})
+                .map(|took| (took, told_us))
+        } else if self.to_try > 0
+            && let Some((_, image, shown)) = self.kept_frame
+        {
+            // On its own, the most an encoder has to do for a picture, whatever
+            // happens to be moving on the display just now.
+            plan = Recovery::plan_on_its_own();
+            let told_us = clock_us();
+            encoder
+                .encode(image, None, shown, Some(&plan), || {})
+                .map(|took| (took, told_us))
+        } else {
+            return None;
+        };
+        let (took, told_us) = match picture {
+            Ok(picture) => picture,
+            // A GPU failing ends this stream, said why, and the next starts on a
+            // new encoder.
+            Err(error) => {
+                tracing::warn!("cannot encode for {}: {error}", self.address);
+                let why = format!("the PC cannot encode: {error}");
+                self.control.send(&Message::Bye(why.clone()));
+                self.ended = Some(why);
+                self.encoder = None;
+                return None;
+            }
+        };
+        Some(Encoded {
+            took,
+            plan,
+            told_us,
+        })
     }
 
     fn tell_levels(&mut self) {
@@ -1075,7 +1111,7 @@ pub fn run(cli: &ServeArgs) -> Result<(), ServeError> {
         server.take_arrivals()?;
         server.check_passwords()?;
         server.say_what_is_due()?;
-        server.stream_step()?;
+        server.stream_step();
         server.end_if_over();
         server.knock()?;
     }
