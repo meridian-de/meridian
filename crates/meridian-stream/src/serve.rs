@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use meridian_paired::List;
 use meridian_video::{nal, place::Range, video::Rate};
 use meridian_watchdog::Heart;
 use snow::HandshakeState;
@@ -31,7 +32,7 @@ use crate::{
     net::{
         self,
         control::Control,
-        identity::{Identity, IdentityError, Paired},
+        identity::{Identity, IdentityError},
         rate::RateControl,
         recovery::{Plan, Recovery},
         secure::{self, Channel, SESSION},
@@ -336,7 +337,7 @@ impl Server<'_> {
             return Ok(());
         }
         let key = noise.get_remote_static().unwrap_or_default().to_vec();
-        let device = self.identity.name_of(Paired::Devices, &key);
+        let device = self.identity.name_of(List::Devices, &key);
         let now = Instant::now();
         let waiting = !self.guesses.may_try(&key, now);
         let known = device.is_some();

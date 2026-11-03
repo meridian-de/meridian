@@ -1,0 +1,15 @@
+[package]
+name = "meridian-paired"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The machines a stream is paired with, as meridian-stream, the shell and Settings keep them"
+repository.workspace = true
+publish = false
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

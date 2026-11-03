@@ -10,12 +10,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use meridian_paired::List;
 use snow::HandshakeState;
 use spake2::{Ed25519Group, Identity as SpakeName, Password, Spake2};
 use zeroize::Zeroizing;
 
 use super::{
-    identity::{Identity, IdentityError, Paired, clean_name},
+    identity::{Identity, IdentityError},
     secure::{self, Channel, PAIRING},
     wire,
 };
@@ -183,7 +184,7 @@ pub fn with_pc(
         .read_message(&second, &mut read_out)
         .map_err(|_| PairError::Wrong)?;
     let name = String::from_utf8_lossy(&read_out[..named]).into_owned();
-    let name = clean_name(&name);
+    let name = meridian_paired::clean_name(&name);
     let pc_key = noise.get_remote_static().ok_or(PairError::Wrong)?.to_vec();
     let length = noise.write_message(this_machine().as_bytes(), &mut message)?;
     let (step, done) = exchange(
@@ -201,7 +202,7 @@ pub fn with_pc(
     if &read_out[..opened] != DONE {
         return Err(PairError::Wrong);
     }
-    identity.remember(Paired::Pcs, &pc_key, &name, Some(address))?;
+    identity.remember(List::Pcs, &pc_key, &name, Some(address))?;
     Ok(name)
 }
 
@@ -307,13 +308,13 @@ pub fn with_client(
                     continue;
                 };
                 let name = String::from_utf8_lossy(&read_out[..named]).into_owned();
-                let name = clean_name(&name);
+                let name = meridian_paired::clean_name(&name);
                 let client_key = noise.get_remote_static().ok_or(PairError::Wrong)?.to_vec();
                 let channel = Channel::new(*noise)?;
                 let mut sealed = Vec::new();
                 channel.seal(DONE, &mut sealed)?;
                 let done = datagram(STEP_DONE, &sealed);
-                identity.remember(Paired::Devices, &client_key, &name, None)?;
+                identity.remember(List::Devices, &client_key, &name, None)?;
                 socket.send_to(&done, from)?;
                 linger(socket, from, &done, &mut buffer)?;
                 return Ok(name);

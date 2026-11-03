@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use meridian_paired::List;
 use meridian_video::nal;
 use rustix::{
     event::{EventfdFlags, PollFlags, eventfd},
@@ -33,7 +34,7 @@ use crate::{
     net::{
         self,
         control::Control,
-        identity::{Identity, IdentityError, Paired},
+        identity::{Identity, IdentityError},
         input,
         look::Gathering,
         secure::{self, Channel, SESSION},
@@ -195,7 +196,7 @@ fn shake_hands(
     // all: that is what guards against a fake one.
     let known = noise
         .get_remote_static()
-        .is_some_and(|key| identity.name_of(Paired::Pcs, key).is_some());
+        .is_some_and(|key| identity.name_of(List::Pcs, key).is_some());
     if !known {
         return Err(ConnectError::NotPaired);
     }
@@ -828,7 +829,7 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
         .millihertz
         .unwrap_or(panel.millihertz)
         .clamp(1000, panel.millihertz.max(1000));
-    let parts = cli.size.parts();
+    let parts = panel::parts(cli.size);
     let wanted = panel.wanted(parts[0], millihertz);
     let wire::Accepted {
         width,

@@ -2904,6 +2904,13 @@ name = "meridian-motion"
 version = "0.1.0"
 
 [[package]]
+name = "meridian-paired"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "meridian-polkit-agent"
 version = "0.1.0"
 dependencies = [
@@ -3072,6 +3079,7 @@ dependencies = [
  "meridian",
  "meridian-dm",
  "meridian-i18n",
+ "meridian-paired",
  "meridian-testing",
  "meridian-toolkit",
  "meridian-video",

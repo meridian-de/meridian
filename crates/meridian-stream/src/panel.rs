@@ -13,37 +13,18 @@ use wayland_protocols::xdg::xdg_output::zv1::client::{
     zxdg_output_v1::{self, ZxdgOutputV1},
 };
 
+use meridian_paired::Size;
+
 use crate::{net::wire::WantedDisplay, window::WindowError};
 
-/// How a picture is sized against the panel, its layout kept as the scale
-/// follows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Size {
-    Automatic,
-    Native,
-    ThreeQuarters,
-    Half,
-}
-
-impl Size {
-    pub fn parse(said: &str) -> Result<Self, String> {
-        match said {
-            "auto" | "automatic" => Ok(Self::Automatic),
-            "native" => Ok(Self::Native),
-            "3/4" | "three-quarters" => Ok(Self::ThreeQuarters),
-            "1/2" | "half" => Ok(Self::Half),
-            _ => Err(format!("{said} is none of auto, native, 3/4 and half")),
-        }
-    }
-
-    /// The parts of the panel to try, the largest first.
-    pub fn parts(self) -> &'static [(u32, u32)] {
-        match self {
-            Self::Automatic => &[(1, 1), (3, 4), (1, 2)],
-            Self::Native => &[(1, 1)],
-            Self::ThreeQuarters => &[(3, 4)],
-            Self::Half => &[(1, 2)],
-        }
+/// The parts of the panel to try for a size, the largest first, the layout
+/// kept as the scale follows.
+pub fn parts(size: Size) -> &'static [(u32, u32)] {
+    match size {
+        Size::Automatic => &[(1, 1), (3, 4), (1, 2)],
+        Size::Native => &[(1, 1)],
+        Size::ThreeQuarters => &[(3, 4)],
+        Size::Half => &[(1, 2)],
     }
 }
 
@@ -254,8 +235,8 @@ mod tests {
 
     #[test]
     fn automatic_goes_from_the_largest_down() {
-        assert_eq!(Size::parse("auto").unwrap().parts()[0], (1, 1));
-        assert_eq!(Size::parse("half").unwrap().parts(), &[(1, 2)]);
+        assert_eq!(parts(Size::parse("auto").unwrap())[0], (1, 1));
+        assert_eq!(parts(Size::parse("half").unwrap()), &[(1, 2)]);
         assert!(Size::parse("huge").is_err());
     }
 }

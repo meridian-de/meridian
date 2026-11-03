@@ -14,8 +14,10 @@ use meridian_toolkit::{
 };
 use zeroize::Zeroizing;
 
+use meridian_paired::{List, Machine};
+
 use crate::{
-    net::identity::{Identity, Machine, Paired},
+    net::identity::Identity,
     panel::{self, Panel},
 };
 
@@ -142,7 +144,7 @@ impl Streams {
             .ok();
         let pcs = identity
             .as_ref()
-            .map_or_else(Vec::new, |identity| identity.machines(Paired::Pcs));
+            .map_or_else(Vec::new, |identity| identity.machines(List::Pcs));
         Self {
             sender,
             held: Some(held),
@@ -161,7 +163,7 @@ impl Streams {
 
     fn read_pcs(&mut self) {
         if let Some(identity) = &self.identity {
-            self.pcs = identity.machines(Paired::Pcs);
+            self.pcs = identity.machines(List::Pcs);
         }
     }
 
@@ -181,7 +183,7 @@ impl Streams {
         };
         let size = SIZES
             .iter()
-            .position(|(said, _)| *said == machine.size)
+            .position(|(said, _)| *said == machine.size.as_arg())
             .unwrap_or(0);
         let rate = machine
             .millihertz
@@ -267,7 +269,11 @@ impl Streams {
         };
         let size = SIZES[connecting.size].0;
         let millihertz = connecting.rate.checked_sub(1).and_then(|at| rates.get(at));
-        machine.keep_choices(size, millihertz.copied());
+        machine.size = meridian_paired::Size::parse(size).unwrap_or_default();
+        machine.millihertz = millihertz.copied();
+        if let Err(error) = machine.keep() {
+            tracing::warn!("what was chosen for {} is not kept: {error}", machine.name);
+        }
         let mut arguments = vec![
             program_name(),
             "connect".into(),
@@ -634,8 +640,10 @@ impl Component for Streams {
         match message {
             Message::Pick(pc) => self.pick(pc),
             Message::Forget(pc) => {
-                if let Some(machine) = self.pcs.get(pc) {
-                    machine.forget();
+                if let Some(machine) = self.pcs.get(pc)
+                    && let Err(error) = machine.forget()
+                {
+                    tracing::warn!("cannot forget {}: {error}", machine.name);
                 }
                 self.read_pcs();
             }

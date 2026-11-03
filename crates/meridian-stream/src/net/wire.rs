@@ -168,34 +168,22 @@ impl WantedDisplay {
     }
 }
 
-/// How the client wants pictures coded, of what the PC's encoder offers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Quality {
-    /// Sharper, unless the pictures tried at connect say the encoder is then
-    /// too slow for the size and rate chosen.
-    Automatic,
-    /// The best the encoder codes.
-    Sharper,
-    /// The quickest the encoder codes.
-    Faster,
+pub use meridian_paired::Quality;
+
+fn quality_byte(quality: Quality) -> u8 {
+    match quality {
+        Quality::Automatic => 0,
+        Quality::Sharper => 1,
+        Quality::Faster => 2,
+    }
 }
 
-impl Quality {
-    fn to_byte(self) -> u8 {
-        match self {
-            Self::Automatic => 0,
-            Self::Sharper => 1,
-            Self::Faster => 2,
-        }
-    }
-
-    fn from_byte(byte: u8) -> Option<Self> {
-        match byte {
-            0 => Some(Self::Automatic),
-            1 => Some(Self::Sharper),
-            2 => Some(Self::Faster),
-            _ => None,
-        }
+fn quality_of(byte: u8) -> Option<Quality> {
+    match byte {
+        0 => Some(Quality::Automatic),
+        1 => Some(Quality::Sharper),
+        2 => Some(Quality::Faster),
+        _ => None,
     }
 }
 
@@ -473,7 +461,7 @@ impl Message {
                 out.extend_from_slice(&codecs.to_le_bytes());
                 out.extend_from_slice(&turn.to_le_bytes());
                 wanted.write(&mut out);
-                out.push(quality.to_byte());
+                out.push(quality_byte(*quality));
             }
             Self::AskPassword => out.push(1),
             Self::AskingAtPc => out.push(23),
@@ -496,7 +484,7 @@ impl Message {
             }
             Self::Quality(quality) => {
                 out.push(24);
-                out.push(quality.to_byte());
+                out.push(quality_byte(*quality));
             }
             Self::Bye(why) => {
                 out.push(5);
@@ -557,13 +545,13 @@ impl Message {
                 codecs: reader.u32()?,
                 turn: reader.u16()?,
                 wanted: WantedDisplay::read(&mut reader)?,
-                quality: Quality::from_byte(reader.u8()?)?,
+                quality: quality_of(reader.u8()?)?,
             },
             20 => Self::Fit(WantedDisplay::read(&mut reader)?),
             21 => Self::EncodeTook(reader.u32()?),
             22 => Self::TryPictures,
             23 => Self::AskingAtPc,
-            24 => Self::Quality(Quality::from_byte(reader.u8()?)?),
+            24 => Self::Quality(quality_of(reader.u8()?)?),
             1 => Self::AskPassword,
             2 => Self::Password(Zeroizing::new(reader.0.to_vec())),
             3 => Self::WrongPassword { left: reader.u8()? },
