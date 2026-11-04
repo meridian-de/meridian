@@ -4,7 +4,7 @@
 
 use std::{any::Any, rc::Rc, time::Instant};
 
-use meridian_canvas::{Curve, Motion, NodeData, NodeId};
+use meridian_canvas::{Curve, Motion, NodeData, NodeId, Point};
 use meridian_motion::Spring;
 use meridian_text::{Font, Set};
 
@@ -335,6 +335,7 @@ pub(crate) struct Departing<M> {
     pub(crate) spring: Spring,
     pub(crate) node: Node<M>,
     pub(crate) cookie: Option<u32>,
+    pub(crate) shift: Point,
 }
 
 pub(crate) struct Node<M> {
@@ -355,6 +356,7 @@ pub(crate) struct Node<M> {
     pub(crate) tooltip: Option<Box<Popover<M>>>,
     pub(crate) rest: Option<Rest>,
     pub(crate) window: Option<(Axis, f32, f32)>,
+    pub(crate) cut_spring: Option<Spring>,
     pub(crate) glide: Option<(Curve, Option<[f32; 4]>, u32)>,
     /// A lazy grid's cells let go of since it was last drawn.
     pub(crate) dropped: Vec<Node<M>>,
@@ -497,6 +499,7 @@ impl<M> Node<M> {
             tooltip: None,
             rest: None,
             window: None,
+            cut_spring: None,
             glide: None,
             dropped: Vec::new(),
             measured: Vec::new(),
@@ -713,6 +716,7 @@ impl<M> Node<M> {
                     spring,
                     node,
                     cookie: None,
+                    shift: Point::default(),
                 }),
                 None => gone.push(node),
             }

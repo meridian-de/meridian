@@ -263,6 +263,7 @@ pub(crate) struct Look {
     pub(crate) wave: Option<Wave>,
     pub(crate) pulse: bool,
     pub(crate) arrival: Option<(Point, f32, Key)>,
+    pub(crate) folds: bool,
     pub(crate) held: Option<Point>,
 }
 
@@ -296,6 +297,7 @@ impl Default for Look {
             leap: None,
             wave: None,
             pulse: false,
+            folds: false,
             arrival: None,
             held: None,
         }
@@ -2071,6 +2073,19 @@ impl<M> View<M> {
     #[must_use]
     pub fn sinks(mut self) -> Self {
         self.look.sinks = true;
+        self
+    }
+
+    /// Has it come into a view already drawn with its clip opening down
+    /// from nothing as it fades in, and go with its clip folding back up as
+    /// it fades out, on its spring, while what is after it glides into or
+    /// out of its room: a row coming into a list or going from it. Rows of
+    /// a column coming or going together each open or fold along the edge
+    /// of the one above. It is to clip and animate; on a surface drawn for
+    /// the first time it is there at once.
+    #[must_use]
+    pub fn folds(mut self) -> Self {
+        self.look.folds = true;
         self
     }
 

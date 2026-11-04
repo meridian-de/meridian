@@ -143,6 +143,69 @@ fn group_of<M>(node: &Node<M>, whole: Rect) -> NodeData {
     })
 }
 
+fn unfolds<M>(node: &Node<M>) -> bool {
+    node.look.folds && node.look.spring.is_some() && node.sent.group.is_none()
+}
+
+#[derive(Default)]
+struct Folds {
+    spacing: f32,
+    folding: Vec<(f32, f32)>,
+    unfolding: Vec<(f32, f32)>,
+}
+
+impl Folds {
+    fn of<M>(node: &Node<M>, drawn: bool) -> Self {
+        let Shown::Boxed {
+            axis: Axis::Down,
+            spacing,
+            ..
+        } = node.shown
+        else {
+            return Self::default();
+        };
+        let span = |node: &Node<M>| (node.place.y, node.place.height);
+        let folding = (node.departing.iter())
+            .filter(|departing| departing.cookie.is_none() && departing.node.look.folds)
+            .map(|departing| span(&departing.node))
+            .collect();
+        let unfolding = (node.children.iter())
+            .filter(|child| drawn && unfolds(child))
+            .map(span)
+            .collect();
+        Self {
+            spacing,
+            folding,
+            unfolding,
+        }
+    }
+
+    fn room(&self, rows: &[(f32, f32)], y: f32, at: bool) -> f32 {
+        (rows.iter())
+            .filter(|&&(top, _)| if at { top <= y } else { top < y })
+            .map(|(_, height)| height + self.spacing)
+            .sum()
+    }
+
+    fn unfolding_from(&self, y: f32) -> Point {
+        Point {
+            x: 0.0,
+            y: self.room(&self.folding, y, true) - self.room(&self.unfolding, y, false),
+        }
+    }
+
+    fn folding_to(&self, y: f32) -> Point {
+        Point {
+            x: 0.0,
+            y: self.room(&self.unfolding, y, false) - self.room(&self.folding, y, false),
+        }
+    }
+}
+
+fn shut(bounds: [f32; 4]) -> [f32; 4] {
+    [bounds[0], bounds[1], bounds[2], 0.0]
+}
+
 fn posed(look: &Look, place: Place, zoom: f32) -> (Point, Point) {
     let scale = look.scale * zoom;
     let grown = 1.0 - scale;
@@ -166,6 +229,8 @@ pub(crate) enum Fade {
     In(Spring, Option<f32>),
     Out(Spring, u32, Option<f32>),
     Gone(Option<f32>),
+    Unfold(Spring, Point),
+    Fold(Spring, u32, Point),
 }
 
 type Slot = Option<(NodeId, NodeData)>;
@@ -374,6 +439,15 @@ impl Drawing<'_> {
     ) -> bool {
         let shown = |channel| group.channel(channel).unwrap_or_default();
         let (translation, scale) = (shown(Channel::Translation), shown(Channel::Scale));
+        let clip = group.channel(Channel::Bounds);
+        let off = |shift: Point| {
+            [
+                translation[0] + shift.x,
+                translation[1] + shift.y,
+                translation[2],
+                translation[3],
+            ]
+        };
         let zoomed = zoomed.map(|(translation, scale)| {
             (
                 [translation.x, translation.y, 0.0, 0.0],
@@ -398,6 +472,23 @@ impl Drawing<'_> {
                 let opacity = shown(Channel::Opacity)[0];
                 self.fade(slot, opacity, spring, 0)
             }
+            Fade::Unfold(spring, shift) => {
+                if !drawn {
+                    let mut hidden = group.clone();
+                    hidden.set_channel(Channel::Opacity, [0.0; 4]);
+                    hidden.set_channel(Channel::Translation, off(shift));
+                    if let Some(clip) = clip {
+                        hidden.set_channel(Channel::Bounds, shut(clip));
+                    }
+                    self.send(slot, hidden);
+                }
+                if let Some(clip) = clip {
+                    self.animate(slot, Channel::Bounds, clip, curve(spring), 0);
+                }
+                self.animate(slot, Channel::Translation, translation, curve(spring), 0);
+                let opacity = shown(Channel::Opacity)[0];
+                self.fade(slot, opacity, spring, 0)
+            }
             Fade::Out(spring, cookie, _) => {
                 group.set_channel(Channel::Opacity, [0.0; 4]);
                 if let Some((translation, scale)) = zoomed {
@@ -406,6 +497,16 @@ impl Drawing<'_> {
                     self.animate(slot, Channel::Scale, scale, curve(spring), 0);
                     self.animate(slot, Channel::Translation, translation, curve(spring), 0);
                 }
+                self.fade(slot, 0.0, spring, cookie)
+            }
+            Fade::Fold(spring, cookie, shift) => {
+                group.set_channel(Channel::Opacity, [0.0; 4]);
+                if let Some(clip) = clip {
+                    group.set_channel(Channel::Bounds, shut(clip));
+                    self.animate(slot, Channel::Bounds, shut(clip), curve(spring), 0);
+                }
+                group.set_channel(Channel::Translation, off(shift));
+                self.animate(slot, Channel::Translation, off(shift), curve(spring), 0);
                 self.fade(slot, 0.0, spring, cookie)
             }
             Fade::Gone(_) => {
@@ -461,7 +562,7 @@ impl Drawing<'_> {
             Some(Fade::In(_, zoom) | Fade::Out(_, _, zoom) | Fade::Gone(zoom)) => {
                 zoom.map(|zoom| posed(look, place, zoom))
             }
-            None => None,
+            Some(Fade::Unfold(..) | Fade::Fold(..)) | None => None,
         };
         let faded = fade.is_some_and(|fade| {
             self.fade_group(&mut node.sent.group, &mut group, drawn, fade, zoomed)
@@ -504,6 +605,8 @@ impl Drawing<'_> {
                 Some(Spring::QUICK),
                 &SUNK_CHANNELS,
             )
+        } else if let (None, Some(cut)) = (spring, node.cut_spring) {
+            self.send_gliding(&mut node.sent.group, group, Some(cut), &[Channel::Bounds])
         } else {
             self.send_moving(&mut node.sent.group, group, spring)
         };
@@ -516,8 +619,9 @@ impl Drawing<'_> {
         let mut children = Vec::new();
         self.own(node, &mut children);
         let own = children.len();
-        self.children(node, drawn, &mut children);
-        self.departing(node, own, &mut children);
+        let folds = Folds::of(node, drawn);
+        self.children(node, drawn, &folds, &mut children);
+        self.departing(node, own, &folds, &mut children);
         let ring = (node.touched.focused && !node.look.ringless).then(|| {
             let (color, width) = self.focus_ring;
             NodeData::Rectangle(Rectangle {
@@ -740,12 +844,24 @@ impl Drawing<'_> {
         }
     }
 
-    fn children<M>(&mut self, node: &mut Node<M>, drawn: bool, ids: &mut Vec<NodeId>) {
+    fn children<M>(
+        &mut self,
+        node: &mut Node<M>,
+        drawn: bool,
+        folds: &Folds,
+        ids: &mut Vec<NodeId>,
+    ) {
         self.scroll(node);
         let crossfade = match node.shown {
             Shown::Stack { crossfade, .. } => crossfade,
             _ => None,
         };
+        // A scroll view's content is cut to its room, which glides as the
+        // view does, for what folds or glides in it not to be cut short.
+        let cut_spring = node
+            .look
+            .spring
+            .filter(|_| matches!(node.shown, Shown::Scroll(_)));
         let Node {
             shown,
             children,
@@ -753,6 +869,7 @@ impl Drawing<'_> {
             ..
         } = node;
         for child in children {
+            child.cut_spring = cut_spring;
             let attached = child
                 .sent
                 .group
@@ -762,11 +879,17 @@ impl Drawing<'_> {
                 if child.sent.group.is_none() && !self.ids.fit() {
                     continue;
                 }
-                // Only a stack drawn before crossfades: what first shows is
-                // there at once.
-                let fade = crossfade
+                // Only a stack drawn before crossfades, and only a view
+                // drawn before has what folds come into it: what first
+                // shows is there at once.
+                let crossfading = crossfade
                     .filter(|_| drawn && (!attached || child.leaving.is_some()))
-                    .map(|crossfade| Fade::In(crossfade, None));
+                    .map(|spring| Fade::In(spring, None));
+                let unfolding = (drawn && unfolds(child))
+                    .then_some(child.look.spring)
+                    .flatten()
+                    .map(|spring| Fade::Unfold(spring, folds.unfolding_from(child.place.y)));
+                let fade = crossfading.or(unfolding);
                 child.leaving = None;
                 ids.push(self.node(child, fade).0);
             } else if let Some(crossfade) = crossfade.filter(|_| attached) {
@@ -819,13 +942,26 @@ impl Drawing<'_> {
         content.glide = Some((glide.curve, velocity, cookie));
     }
 
-    fn departing<M>(&mut self, node: &mut Node<M>, own: usize, ids: &mut Vec<NodeId>) {
+    fn departing<M>(
+        &mut self,
+        node: &mut Node<M>,
+        own: usize,
+        folds: &Folds,
+        ids: &mut Vec<NodeId>,
+    ) {
         let mut at = 0;
         while at < node.departing.len() {
             let departing = &mut node.departing[at];
             let starting = departing.cookie.is_none();
+            if starting {
+                departing.shift = folds.folding_to(departing.node.place.y);
+            }
             let cookie = *departing.cookie.get_or_insert_with(|| self.ids.cookie());
-            let fade = Fade::Out(departing.spring, cookie, None);
+            let fade = if departing.node.look.folds {
+                Fade::Fold(departing.spring, cookie, departing.shift)
+            } else {
+                Fade::Out(departing.spring, cookie, None)
+            };
             let (id, faded) = self.node(&mut departing.node, Some(fade));
             if starting && !faded {
                 let gone = node.departing.remove(at);
@@ -2265,6 +2401,164 @@ mod tests {
             2
         );
         assert_eq!(canvas.root.sent.children, [staying]);
+    }
+
+    fn folding(key: u32) -> View<()> {
+        overlay([empty().least(10.0, 10.0).fill([1.0; 4])])
+            .key(key)
+            .clip()
+            .folds()
+            .animate(Spring::SWIFT)
+    }
+
+    fn clip_and_opacity(edits: &[Edit], node: NodeId) -> Option<(f32, f32)> {
+        edits.iter().rev().find_map(|edit| match edit {
+            Edit::Node {
+                id,
+                node: NodeData::Group(group),
+            } if *id == node => Some((group.clip.as_ref()?.rect.height, group.opacity)),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_view_that_folds_opens_from_nothing_as_it_comes_into_a_drawn_one() {
+        let mut canvas = Canvas::new(column([folding(1)]));
+        canvas.draw(None);
+        let edits = canvas.draw(Some(column([folding(2), folding(1)])));
+        let coming = group_of(&canvas.root.children[0]);
+        assert_eq!(
+            clip_and_opacity(&edits, coming),
+            Some((0.0, 0.0)),
+            "{edits:?}"
+        );
+        let gliding: Vec<_> = animations(&edits)
+            .into_iter()
+            .filter(|animation| animation.node == coming)
+            .map(|animation| (animation.channel, animation.target))
+            .collect();
+        assert_eq!(
+            gliding,
+            [
+                (Channel::Bounds, [0.0, 0.0, 200.0, 10.0]),
+                (Channel::Opacity, [1.0, 0.0, 0.0, 0.0])
+            ]
+        );
+        assert_eq!(canvas.draw(None), []);
+    }
+
+    #[test]
+    fn a_view_that_folds_is_there_at_once_on_a_surface_drawn_first() {
+        let mut canvas = Canvas::new(column([folding(1), folding(2)]));
+        let edits = canvas.draw(None);
+        assert_eq!(animations(&edits), [], "{edits:?}");
+        let first = group_of(&canvas.root.children[0]);
+        assert_eq!(clip_and_opacity(&edits, first), Some((10.0, 1.0)));
+    }
+
+    #[test]
+    fn a_view_that_folds_folds_up_as_it_fades_out_when_taken_away() {
+        let mut canvas = Canvas::new(column([folding(1), folding(2)]));
+        canvas.draw(None);
+        let leaving = group_of(&canvas.root.children[0]);
+        let edits = canvas.draw(Some(column([folding(2)])));
+        let going: Vec<_> = animations(&edits)
+            .into_iter()
+            .filter(|animation| animation.node == leaving)
+            .map(|animation| (animation.channel, animation.target))
+            .collect();
+        assert_eq!(
+            going,
+            [
+                (Channel::Bounds, [0.0, 0.0, 200.0, 0.0]),
+                (Channel::Opacity, [0.0; 4])
+            ],
+            "{edits:?}"
+        );
+        assert_eq!(canvas.draw(None), []);
+    }
+
+    fn sent_and_gliding_to(edits: &[Edit], node: NodeId) -> (Option<f32>, Option<f32>) {
+        let sent = edits.iter().find_map(|edit| match edit {
+            Edit::Node {
+                id,
+                node: NodeData::Group(group),
+            } if *id == node => Some(group.translation.y),
+            _ => None,
+        });
+        let gliding = animations(edits)
+            .into_iter()
+            .find(|animation| animation.node == node && animation.channel == Channel::Translation)
+            .map(|animation| animation.target[1]);
+        (sent, gliding)
+    }
+
+    #[test]
+    fn rows_unfolding_together_open_each_from_the_edge_of_the_one_above() {
+        let mut canvas = Canvas::new(column([folding(1), folding(9)]).spacing(2.0));
+        canvas.draw(None);
+        let edits = canvas.draw(Some(
+            column([folding(1), folding(2), folding(3), folding(9)]).spacing(2.0),
+        ));
+        let second = group_of(&canvas.root.children[1]);
+        let third = group_of(&canvas.root.children[2]);
+        assert_eq!(sent_and_gliding_to(&edits, second), (Some(12.0), None));
+        assert_eq!(
+            sent_and_gliding_to(&edits, third),
+            (Some(12.0), Some(24.0)),
+            "{edits:?}"
+        );
+    }
+
+    #[test]
+    fn rows_folding_away_together_go_each_with_the_edge_of_the_one_above() {
+        let mut canvas =
+            Canvas::new(column([folding(1), folding(2), folding(3), folding(9)]).spacing(2.0));
+        canvas.draw(None);
+        let second = group_of(&canvas.root.children[1]);
+        let third = group_of(&canvas.root.children[2]);
+        let edits = canvas.draw(Some(column([folding(1), folding(9)]).spacing(2.0)));
+        let gliding_to = |node| sent_and_gliding_to(&edits, node).1;
+        assert_eq!(gliding_to(second), None);
+        assert_eq!(gliding_to(third), Some(12.0), "{edits:?}");
+    }
+
+    #[test]
+    fn a_row_unfolding_where_one_folds_away_opens_below_it() {
+        let mut canvas = Canvas::new(column([folding(1), folding(9)]));
+        canvas.draw(None);
+        let leaving = group_of(&canvas.root.children[0]);
+        let edits = canvas.draw(Some(column([folding(2), folding(9)])));
+        let coming = group_of(&canvas.root.children[0]);
+        assert_eq!(sent_and_gliding_to(&edits, coming), (Some(10.0), Some(0.0)));
+        assert_eq!(sent_and_gliding_to(&edits, leaving).1, None, "{edits:?}");
+    }
+
+    #[test]
+    fn a_gliding_scroll_view_glides_the_cut_of_what_it_scrolls() {
+        let list = |keys: &[u32]| {
+            crate::view::scroll(
+                crate::view::Axis::Down,
+                column(keys.iter().map(|&key| folding(key))),
+            )
+            .grows_to(f32::INFINITY)
+            .animate(Spring::SWIFT)
+        };
+        let mut canvas = Canvas::new(column([list(&[1, 2, 3])]));
+        canvas.draw(None);
+        let content = group_of(&canvas.root.children[0].children[0]);
+        let edits = canvas.draw(Some(column([list(&[1, 3])])));
+        let cut: Vec<_> = animations(&edits)
+            .into_iter()
+            .filter(|animation| animation.node == content)
+            .map(|animation| (animation.channel, animation.target))
+            .collect();
+        assert_eq!(
+            cut,
+            [(Channel::Bounds, [0.0, 0.0, 200.0, 20.0])],
+            "{edits:?}"
+        );
+        assert_eq!(clip_and_opacity(&edits, content), None, "{edits:?}");
     }
 
     #[test]
