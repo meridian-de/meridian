@@ -1,12 +1,16 @@
 //! The notifications listed at the bottom of the card, by app, the app
 //! with the newest first: the newest of each, and the rest of an app's
 //! under it once asked for. A click on one does what it offers and closes
-//! the card; dragged aside far enough, or dismissed, it is gone, and Clear
-//! All takes them all.
+//! the card; dragged aside far enough, or dismissed, it slides out as its
+//! room closes, and Clear All slides them all out one after another. Rows
+//! come and go folding, so that none is drawn over another as the list
+//! makes room or closes up.
 
 use std::{
     collections::{HashMap, HashSet},
+    hash::Hash,
     rc::Rc,
+    time::Duration,
 };
 
 use meridian_i18n::{gettext, ngettext_f};
@@ -27,12 +31,17 @@ const ROW_SPACING: f32 = 7.0;
 const HEADING_FONT: &str = "Adwaita Sans Bold 11";
 const HEADING_ABOVE: f32 = 7.0;
 const GLIDE: Spring = Spring::SWIFT;
+/// How long after the one above it each row starts sliding out for Clear
+/// All, at the usual pace.
+const CLEARING_MSEC: u32 = 40;
 
 #[derive(Clone)]
 pub(in crate::bar) enum Heard {
     Row(notice::Heard),
     Gone(u32),
     Clear,
+    Aside(u32),
+    Cleared,
     More(String),
 }
 
@@ -40,8 +49,9 @@ pub(in crate::bar) enum Heard {
 pub(super) struct Notices {
     expanded: HashSet<String>,
     dragged: Option<(u32, f32)>,
-    going: HashMap<u32, (f32, Timer)>,
+    going: HashMap<u32, (f32, Option<Timer>)>,
     copied: Option<u32>,
+    clearing: Vec<Timer>,
 }
 
 fn heard(heard: Heard) -> Message {
@@ -57,7 +67,16 @@ impl Bars {
                 self.center.notices.going.remove(&id);
                 notifications.dismiss(id);
             }
-            Heard::Clear => notifications.clear(),
+            Heard::Clear => self.clear_all(),
+            Heard::Aside(id) => {
+                self.center.notices.going.insert(id, (1.0, None));
+            }
+            Heard::Cleared => {
+                let notices = &mut self.center.notices;
+                notices.going.clear();
+                notices.clearing.clear();
+                notifications.clear();
+            }
             Heard::More(app) => {
                 let expanded = &mut self.center.notices.expanded;
                 if !expanded.remove(&app) {
@@ -108,7 +127,37 @@ impl Bars {
         let gone = self
             .sender
             .after(motion::lingers(GLIDE), heard(Heard::Gone(id)));
-        self.center.notices.going.insert(id, (toward, gone));
+        self.center.notices.going.insert(id, (toward, Some(gone)));
+    }
+
+    fn clear_all(&mut self) {
+        if !self.center.notices.clearing.is_empty() {
+            return;
+        }
+        let groups = self.shell.notifications.notices();
+        let expanded = &self.center.notices.expanded;
+        let shown: Vec<u32> = groups
+            .iter()
+            .flat_map(|(app, group)| {
+                let shown = if expanded.contains(app) {
+                    group.len()
+                } else {
+                    1
+                };
+                group[..shown].iter().map(|notice| notice.id)
+            })
+            .collect();
+        let apart = Duration::from_millis(motion::at_speed(CLEARING_MSEC).into());
+        let mut clearing: Vec<Timer> = (0u32..)
+            .zip(&shown)
+            .map(|(at, &id)| self.sender.after(apart * at, heard(Heard::Aside(id))))
+            .collect();
+        let last = apart * u32::try_from(shown.len().saturating_sub(1)).unwrap_or(u32::MAX);
+        clearing.push(
+            self.sender
+                .after(last + motion::lingers(GLIDE), heard(Heard::Cleared)),
+        );
+        self.center.notices.clearing = clearing;
     }
 
     pub(super) fn notices_view(&self, style: &Style) -> Option<View<Message>> {
@@ -117,28 +166,34 @@ impl Bars {
             return None;
         }
         let notices = &self.center.notices;
+        let clearing = !notices.clearing.is_empty();
         let width = self.card_inside();
         let row_heard: Rc<dyn Fn(notice::Heard) -> Message> = Rc::new(|row| heard(Heard::Row(row)));
         let mut rows = Vec::new();
+        // Room above every one but the first that stays.
+        let mut above = 0.0;
         for (app, group) in groups.iter() {
             let expanded = notices.expanded.contains(app);
             let shown = if expanded { group.len() } else { 1 };
-            rows.extend(group[..shown].iter().map(|notice| {
+            for notice in &group[..shown] {
+                let going = notices.going.get(&notice.id).map(|(toward, _)| *toward);
                 let shown = Shown {
                     copied: notices.copied == Some(notice.id),
                     dragged: notices
                         .dragged
                         .filter(|(dragged, _)| *dragged == notice.id)
                         .map(|(_, dx)| dx),
-                    going: notices.going.get(&notice.id).map(|(toward, _)| *toward),
+                    going,
                     sideways: true,
                     ..Shown::default()
                 };
-                notice::view(style, notice, shown, width, &row_heard)
-                    .key(notice.id)
-                    .animate(GLIDE)
-            }));
-            if group.len() > 1 {
+                let row = notice::view(style, notice, shown, width, &row_heard).animate(GLIDE);
+                rows.push(element(row, notice.id, above, going.is_some()));
+                if going.is_none() {
+                    above = ROW_SPACING;
+                }
+            }
+            if group.len() > 1 && !clearing {
                 let text = if expanded {
                     gettext("Show Less")
                 } else {
@@ -150,12 +205,11 @@ impl Bars {
                         &[("count", &more.to_string()), ("app", app)],
                     )
                 };
-                rows.push(
-                    pill(style, &text, PILL, heard(Heard::More(app.clone())))
-                        .align(Align::Center, Align::Start)
-                        .key(format!("more {app}"))
-                        .animate(GLIDE),
-                );
+                let more = pill(style, &text, PILL, heard(Heard::More(app.clone())))
+                    .align(Align::Center, Align::Start)
+                    .animate(GLIDE);
+                rows.push(element(more, format!("more {app}"), above, false));
+                above = ROW_SPACING;
             }
         }
         let heading = row([
@@ -166,12 +220,14 @@ impl Bars {
             pill(style, &gettext("Clear All"), PILL, heard(Heard::Clear)),
         ])
         .spacing(ROW_SPACING);
-        let list =
-            overlay(
-                [scroll(Axis::Down, column(rows).spacing(ROW_SPACING)).grows_to(f32::INFINITY)],
-            )
-            .radius(notice::RADIUS)
-            .clip();
+        // The list's own clip and scroll glide with the rows, for those
+        // folding away not to be cut off at once.
+        let list = overlay([scroll(Axis::Down, column(rows))
+            .grows_to(f32::INFINITY)
+            .animate(GLIDE)])
+        .radius(notice::RADIUS)
+        .clip()
+        .animate(GLIDE);
         Some(
             column([heading, list])
                 .spacing(ROW_SPACING)
@@ -180,7 +236,22 @@ impl Bars {
                     ..Sides::default()
                 })
                 .key("notices")
+                .clip()
+                .folds()
                 .animate(GLIDE),
         )
     }
+}
+
+fn element(content: View<Message>, key: impl Hash, above: f32, going: bool) -> View<Message> {
+    let content = content.margin(Sides {
+        top: if going { 0.0 } else { above },
+        ..Sides::default()
+    });
+    let content = if going {
+        content.cut_down(0.0)
+    } else {
+        content
+    };
+    overlay([content]).clip().folds().key(key).animate(GLIDE)
 }
