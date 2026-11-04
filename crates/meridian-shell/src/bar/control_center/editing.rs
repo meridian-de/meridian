@@ -30,14 +30,14 @@ use crate::{
 pub(super) const MOVE: Spring = Spring::QUICK;
 /// The badge taking a control off: how wide, and how small before it
 /// comes in.
-const BADGE: f32 = 22.0;
+const BADGE: f32 = 20.0;
 const BADGE_AWAY: f32 = 0.5;
 const BADGE_FADE: Spring = Spring::QUICK;
-const PILL: f32 = 28.0;
-const PILL_SIDES: f32 = 14.0;
+const PILL: f32 = 26.0;
+const PILL_SIDES: f32 = 12.0;
 const PILL_FONT: &str = "Adwaita Sans Medium 10.83";
-const PILLS_SPACING: f32 = 8.0;
-const PILLS_ABOVE: f32 = 12.0;
+const PILLS_SPACING: f32 = 7.0;
+const PILLS_ABOVE: f32 = 10.0;
 /// How small each is at the seam, before they split.
 const JOINED: f32 = 0.6;
 /// How long Reset waits for its second click, and what its red fades in

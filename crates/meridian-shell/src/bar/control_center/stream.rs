@@ -28,7 +28,7 @@ fn heard(heard: Heard) -> Message {
     Message::Center(Event::Stream(heard))
 }
 
-const ROW_SPACING: f32 = 6.0;
+const ROW_SPACING: f32 = 5.0;
 
 impl Bars {
     pub(super) fn stream_shows(&self) -> bool {

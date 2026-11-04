@@ -6,28 +6,28 @@ use meridian_toolkit::{
     Align, Axis, Sides, Spring, View, column, icon, label, overlay, row, scroll, style::Style,
 };
 
-const CIRCLE: f32 = 40.0;
-const CIRCLE_SYMBOL: f32 = 18.0;
-pub(super) const TOP_BUTTON: f32 = 38.0;
-pub(super) const TOP_SYMBOL: f32 = 20.0;
+const CIRCLE: f32 = 34.0;
+const CIRCLE_SYMBOL: f32 = 16.0;
+pub(super) const TOP_BUTTON: f32 = 34.0;
+pub(super) const TOP_SYMBOL: f32 = 18.0;
 pub(super) const SYMBOL: f32 = 16.0;
 const PAGE_TITLE_FONT: &str = "Adwaita Sans Semi-Bold 12";
-const PAGE_SPACING: f32 = 8.0;
-const HEADING_SPACING: f32 = 12.0;
+const PAGE_SPACING: f32 = 7.0;
+const HEADING_SPACING: f32 = 10.0;
 /// The most a page's list grows to before it scrolls.
-const LIST_HEIGHT: f32 = 420.0;
-const HEADING: f32 = 26.0;
+const LIST_HEIGHT: f32 = 364.0;
+const HEADING: f32 = 23.0;
 const HEADING_PADDING: Sides = Sides {
-    top: 10.0,
-    right: 12.0,
+    top: 9.0,
+    right: 10.0,
     bottom: 2.0,
-    left: 12.0,
+    left: 10.0,
 };
 const HEADING_FONT: &str = "Adwaita Sans Bold 10";
 const HEADING_OPACITY: f32 = 0.6;
-const CHOICE: f32 = 44.0;
-const CHOICE_SIDES: f32 = 18.0;
-const CHOICE_SPACING: f32 = 10.0;
+const CHOICE: f32 = 38.0;
+const CHOICE_SIDES: f32 = 16.0;
+const CHOICE_SPACING: f32 = 9.0;
 const CHOICE_FONT: &str = "Adwaita Sans Semi-Bold 11";
 const CHOICES_SPACING: f32 = 4.0;
 const CHOSEN: Spring = Spring::SWIFT;

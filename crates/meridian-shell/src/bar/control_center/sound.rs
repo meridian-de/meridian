@@ -26,13 +26,13 @@ pub(super) const STEP: f64 = 0.05;
 const LOUDER: f64 = 1.5;
 const KEY_HOLD_USEC: i64 = 1_000_000;
 const TILE_SIDES: Sides = Sides {
-    top: 6.0,
-    right: 10.0,
-    bottom: 6.0,
-    left: 10.0,
+    top: 5.0,
+    right: 9.0,
+    bottom: 5.0,
+    left: 9.0,
 };
-const ROW_SPACING: f32 = 6.0;
-const SLIDER_ICON: f32 = 32.0;
+const ROW_SPACING: f32 = 5.0;
+const SLIDER_ICON: f32 = 28.0;
 
 type Displays = Vec<(String, f64, bool)>;
 

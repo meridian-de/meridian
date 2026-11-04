@@ -58,18 +58,18 @@ const CARD_MARGIN: Sides = Sides {
     left: 12.0,
 };
 const CARD_PADDING: Sides = Sides {
-    top: 15.0,
-    right: 20.0,
-    bottom: 18.0,
-    left: 20.0,
+    top: 13.0,
+    right: 16.0,
+    bottom: 15.0,
+    left: 16.0,
 };
-const CARD_ACROSS: f32 = 460.0;
-const CARD_RADIUS: f32 = 38.0;
-const SPACING: f32 = 12.0;
-const TOP_SPACING: f32 = 8.0;
+const CARD_ACROSS: f32 = 420.0;
+const CARD_RADIUS: f32 = 32.0;
+const SPACING: f32 = 10.0;
+const TOP_SPACING: f32 = 7.0;
 const BATTERY_FONT: &str = "Adwaita Sans 11.25";
 const BATTERY_OPACITY: f32 = 0.8;
-const BATTERY_SIDES: f32 = 14.0;
+const BATTERY_SIDES: f32 = 12.0;
 const INDICATOR_SPACING: f32 = 8.0;
 const BATTERY_SPACING: f32 = 4.0;
 const SIDES: f32 = 12.0;

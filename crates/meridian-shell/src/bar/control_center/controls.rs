@@ -52,27 +52,27 @@ const BUTTON_SIZES: &[Size] = &[Size::Small, Size::Medium];
 const TILE_SIZES: &[Size] = &[Size::Medium, Size::Small];
 const MEDIA_SIZES: &[Size] = &[Size::Large, Size::Wide, Size::Medium];
 const SLIDER_SIZES: &[Size] = &[Size::Medium, Size::Wide];
-const SPACING: f32 = 12.0;
+const SPACING: f32 = 10.0;
 const ROWS: u32 = 4;
 const DOTS_ABOVE: f32 = 4.0;
-pub(super) const TILE: f32 = 60.0;
-const TILE_ICON: f32 = 40.0;
+pub(super) const TILE: f32 = 52.0;
+const TILE_ICON: f32 = 34.0;
 const TILE_ICON_INSET: f32 = (TILE - TILE_ICON) / 2.0;
 const TILE_SIDES: Sides = Sides {
     top: 0.0,
-    right: 16.0,
+    right: 14.0,
     bottom: 0.0,
-    left: 10.0,
+    left: 9.0,
 };
-const TILE_SPACING: f32 = 10.0;
+const TILE_SPACING: f32 = 8.0;
 const OPENER_SIDES: Sides = Sides {
     top: 0.0,
-    right: 16.0,
+    right: 14.0,
     bottom: 0.0,
-    left: 10.0,
+    left: 9.0,
 };
-pub(super) const TILE_SYMBOL: f32 = 20.0;
-const SMALL_SYMBOL: f32 = 22.0;
+pub(super) const TILE_SYMBOL: f32 = 18.0;
+const SMALL_SYMBOL: f32 = 20.0;
 const TILE_TURN: Spring = Spring::SWIFT;
 const TITLE_FONT: &str = "Adwaita Sans Semi-Bold 11";
 const SUBTITLE_FONT: &str = "Adwaita Sans 9.17";

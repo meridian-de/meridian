@@ -23,9 +23,9 @@ use crate::{
     notice::{self, PILL, Shown, pill},
 };
 
-const ROW_SPACING: f32 = 8.0;
+const ROW_SPACING: f32 = 7.0;
 const HEADING_FONT: &str = "Adwaita Sans Bold 11";
-const HEADING_ABOVE: f32 = 8.0;
+const HEADING_ABOVE: f32 = 7.0;
 const GLIDE: Spring = Spring::SWIFT;
 
 #[derive(Clone)]

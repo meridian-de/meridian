@@ -17,24 +17,24 @@ use crate::{
 };
 
 const PADDING: Sides = Sides {
-    top: 16.0,
-    right: 12.0,
-    bottom: 8.0,
-    left: 16.0,
+    top: 14.0,
+    right: 10.0,
+    bottom: 7.0,
+    left: 14.0,
 };
-const RADIUS: f32 = 30.0;
-const COVER: f32 = 56.0;
-const COVER_RADIUS: f32 = 16.0;
-const NO_COVER: f32 = 24.0;
-const SPACING: f32 = 12.0;
-const SHORT_PADDING: f32 = 10.0;
+const RADIUS: f32 = 26.0;
+const COVER: f32 = 48.0;
+const COVER_RADIUS: f32 = 14.0;
+const NO_COVER: f32 = 21.0;
+const SPACING: f32 = 10.0;
+const SHORT_PADDING: f32 = 9.0;
 const SHORT_COVER: f32 = TILE - 2.0 * SHORT_PADDING;
-const SHORT_NO_COVER: f32 = 20.0;
-const SHORT_SPACING: f32 = 10.0;
+const SHORT_NO_COVER: f32 = 18.0;
+const SHORT_SPACING: f32 = 8.0;
 /// How tall the buttons are, how wide where they do not share the tile's
 /// width, and how far apart from what is before them.
-const BUTTON: f32 = 32.0;
-const SHORT_BUTTON: f32 = 34.0;
+const BUTTON: f32 = 28.0;
+const SHORT_BUTTON: f32 = 30.0;
 
 impl Bars {
     pub(super) fn media_view(&self, style: &Style, size: Size) -> View<Message> {
