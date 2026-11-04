@@ -352,6 +352,41 @@ fn a_stream_given_up_leaves_its_window_on_the_session_s_workspace() {
     assert_color(&session.screenshot(), (SIZE.0 / 2, SIZE.1 / 2), RED);
 }
 
+#[test]
+fn a_stream_s_card_shows_nothing_of_what_is_under_it() {
+    let session = Session::start();
+    let _stream = stream(&session);
+    session.chord(&["Super_L", "Insert"]);
+    wait_until(|| overview_active(&session), "the overview open");
+    session.settle();
+    let shot = session.screenshot();
+    let x = SIZE.0 / 2;
+    let edge = (0..SIZE.1 / 2)
+        .rev()
+        .find(|&y| shot.pixel(x, y) != RED)
+        .expect("the top of the picture");
+    let ring = (0..edge)
+        .rev()
+        .find(|&y| close_to(shot.pixel(x, y), ACCENT))
+        .expect("the ring over the picture");
+    let backdrop = shot.pixel(x, ring - 4);
+    // No shadow between the ring and the picture, and the picture's edge
+    // mixed with the backdrop alone, as far as it covers its pixel.
+    for y in ring + 1..edge {
+        assert_eq!(
+            shot.pixel(x, y),
+            backdrop,
+            "between the ring and the picture at {y}"
+        );
+    }
+    let [red, green, _] = shot.pixel(x, edge);
+    let mixed = f64::from(red) / 255.0 + f64::from(green) / f64::from(backdrop[1]);
+    assert!(
+        (mixed - 1.0).abs() < 0.1,
+        "the edge at {edge} is {red}, {green}"
+    );
+}
+
 fn overview_active(session: &Session) -> bool {
     match session.request(Request::Overview(None)) {
         Response::Overview { active, .. } => active,

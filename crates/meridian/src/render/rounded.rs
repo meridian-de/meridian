@@ -9,7 +9,7 @@ use crate::{
     color::Conversion,
     geometry::{Logical, Physical, Rectangle, Scale, Size},
     renderer::programs::{rounded_rect, rounded_texture, rounded_texture_converted},
-    scene::{Draw, Element, Id, Image, Input, Sampled, sampling_matrix},
+    scene::{Draw, Element, Id, Image, Input, Sampled, opaque_within, sampling_matrix},
 };
 
 /// How far each corner is rounded.
@@ -210,6 +210,15 @@ pub fn rounded_surface(
         };
         element.opaque =
             Rectangle::subtract_rects_many(std::mem::take(&mut element.opaque), corners);
+    }
+    // Placed whole, the surface may start on the pixel the shape's edge only
+    // partly covers: what is under that pixel still shows through it.
+    if !in_place {
+        let inside = opaque_within(shape, (0.0, 0.0));
+        element.opaque = std::mem::take(&mut element.opaque)
+            .into_iter()
+            .filter_map(|rect| rect.intersection(inside?))
+            .collect();
     }
     if let Draw::Texture(sampled) = element.draw {
         element.draw = shaped(sampled, element.geometry, Some((shape, radii)), conversion);
@@ -420,7 +429,7 @@ mod tests {
     }
 
     #[test]
-    fn a_surface_moved_is_opaque_but_where_its_corners_may_reach() {
+    fn a_surface_moved_is_opaque_only_on_pixels_its_shape_covers() {
         let geometry = Rectangle::from_size((100, 80).into());
         let mut element = OutputElement::new(Id::new(), geometry, Draw::Solid([1.0; 4]));
         element.opaque = vec![geometry];
@@ -431,7 +440,9 @@ mod tests {
             .iter()
             .map(|rect| rect.size.w * rect.size.h)
             .sum();
-        assert_eq!(area, 100 * 80 - 4 * 11 * 11);
+        // The pixels its edges cover half of, and the corners, are left out.
+        assert_eq!(area, 98 * 78 - 4 * 10 * 10);
         assert!(!element.opaque.iter().any(|rect| rect.contains((10, 10))));
+        assert!(!element.opaque.iter().any(|rect| rect.contains((0, 40))));
     }
 }
